@@ -12,9 +12,8 @@ use std::collections::{BTreeSet, HashSet};
 
 use serde_json::Value;
 use spock_ir::Program;
+use spock_lint::Lint;
 use spock_report::json::Location;
-
-use crate::lint_cmd::Lint;
 
 /// An arm's key across models: the decision's place and the arm's index. Ids digest the
 /// model, so they differ between models.
@@ -126,6 +125,7 @@ fn dead_arm(arm: &Value, taken_in: Option<&str>, constant: bool) -> Lint {
                  this model's settings switch it off"
             ),
             location,
+            span: None,
             fix: "nothing, if this model is meant to leave it out; otherwise change the \
                   model's constants"
                 .into(),
@@ -144,6 +144,7 @@ fn dead_arm(arm: &Value, taken_in: Option<&str>, constant: bool) -> Lint {
              through it, so the code there never runs and its implementation goes untested"
         ),
         location,
+        span: None,
         fix: "find what keeps the decision one way (an input `next` never offers, a value \
               that can't arise) and widen the model, or remove the arm if it can't happen"
             .into(),

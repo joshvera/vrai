@@ -27,7 +27,9 @@ impl Lowerer<'_> {
         let local = body.bind(&name.text, elem, name.span);
         let outcome = self.block(body, outcome, Some(state));
         body.leave();
-        Ok(ir::Step::Random { local, domain, outcome: outcome? })
+        let outcome = outcome?;
+        self.check_action_return(body, &outcome)?;
+        Ok(ir::Step::Random { local, domain, outcome })
     }
 
     pub(super) fn probability_property(

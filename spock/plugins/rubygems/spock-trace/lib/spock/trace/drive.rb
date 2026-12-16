@@ -176,14 +176,23 @@ module Spock
           saw += @system.saw.map { |s| Sanitizer.sanitize_state(s) } if @system.respond_to?(:saw)
           case applied
           when TOOK then { "applied" => "took", "state" => observe, "saw" => saw }
-          when Refused then { "applied" => "refused", "why" => applied.why.to_s, "state" => observe, "saw" => saw }
+          when Refused
+            { "applied" => "refused", "why" => applied.why.to_s, "state" => observe(refused: true), "saw" => saw }
           when Unsupported then { "applied" => "unsupported", "why" => applied.why.to_s, "saw" => saw }
           else raise TypeError, "apply returned #{applied.inspect}, not TOOK, Refused or Unsupported"
           end
         end
 
-        def observe
-          Sanitizer.sanitize_state(@system.observe)
+        def observe(refused: false)
+          state = @system.observe
+          # A scalar would sanitize to {} and become a valid-looking refusal stutter.
+          if refused
+            case state
+            when TrueClass, FalseClass, Integer, Float, String
+              raise TypeError, "observe must return a state object after refusal"
+            end
+          end
+          Sanitizer.sanitize_state(state)
         end
 
         def dump

@@ -946,7 +946,7 @@ def guardSignature (x : Ident) : FnItem :=
   let t : Span := ⟨a+4,a+8⟩
   ⟨false,.fn,x,some ⟨.move,a,a+4⟩,[],
     .mk (.path ⟨[⟨"Bool",t⟩],t⟩ []) t,
-    .mk [] (.mk (.bool true) ⟨a+8,a+12⟩) ⟨a+8,a+13⟩,⟨x.span.lo,a+13⟩⟩
+    .mk [] (.mk (.bool true) ⟨a+8,a+12⟩) ⟨a+8,a+13⟩,⟨x.span.lo,a+13⟩,[]⟩
 
 theorem Placed.guardSignature {f : FnItem} (ok : Placed f) :
     Placed (Syntax.guardSignature f.name) := by

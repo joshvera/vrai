@@ -75,6 +75,7 @@ def tyTextAt : Nat → TypeExpr → String
     | .path p args => s!"{pathText p}<{list args}>"
     | .anyTrait p [] => s!"any {pathText p}"
     | .anyTrait p args => s!"any {pathText p}<{list args}>"
+    | .fnType ts r => s!"fn({list ts}) -> {tyTextAt f r}"
     | .tuple ts => s!"({list ts})"
     | .range lo hi inc => exprTextAt checkDepth lo ++ (if inc then "..=" else "..") ++ exprTextAt checkDepth hi
 
@@ -107,6 +108,7 @@ def substTyAt (m : TySub) : Nat → TypeExpr → TypeExpr
     | .path p args => .mk (.path p (args.map (substTyAt m f))) sp
     | .anyTrait p args => .mk (.anyTrait p (args.map (substTyAt m f))) sp
     | .tuple ts => .mk (.tuple (ts.map (substTyAt m f))) sp
+    | .fnType ts r => .mk (.fnType (ts.map (substTyAt m f)) (substTyAt m f r)) sp
     | .range .. => t
 
 def substTy (m : TySub) (t : TypeExpr) : TypeExpr :=
@@ -127,6 +129,7 @@ mutual
       let acc := acc.push t
       match k with
       | .path _ args | .anyTrait _ args | .tuple args => args.foldl (walkTy fuel) acc
+      | .fnType ts r => walkTy fuel (ts.foldl (walkTy fuel) acc) r
       | .range .. => acc
 
   def blockTys (fuel : Nat) (acc : Array TypeExpr) : Block → Array TypeExpr :=
@@ -156,6 +159,7 @@ mutual
       let es := fun (acc : Array TypeExpr) (xs : List Expr) => xs.foldl e acc
       let args := fun (acc : Array TypeExpr) (xs : List Arg) => xs.foldl (fun acc (.mk _ v) => e acc v) acc
       match k with
+      | .floatLit _ | .charLit _ | .strLit _ => acc
       | .bool _ | .int _ | .bitVec _ | .path _ | .selfValue | .hole => acc
       | .genericPath _ ts _ => ts.foldl (walkTy fuel) acc
       | .tuple xs | .set xs | .seq xs => es acc xs
@@ -177,6 +181,14 @@ mutual
       | .if_ c t o =>
         let acc := blockTys fuel (e acc c) t
         match o with | some o => e acc o | none => acc
+      | .try_ v => e acc v
+      | .guardedMatch s arms => arms.foldl (fun acc (.mk _ b _, g) =>
+          e (match g with | some v => e acc v | none => acc) b) (e acc s)
+      | .lambda _ ps r b =>
+        let add := fun acc (t : Option TypeExpr) => match t with
+          | some t => walkTy fuel acc t
+          | none => acc
+        e (add (ps.foldl (fun acc (.mk _ t _) => add acc t) acc) r) b
       | .match_ s arms => arms.foldl (fun acc (.mk _ b _) => e acc b) (e acc s)
       | .block b | .within _ b => blockTys fuel acc b
       | .quant _ bs b => blockTys fuel (bindersTys fuel acc bs) b
@@ -275,7 +287,11 @@ structure Case where
   law : FnItem
   inst : TypeExpr
 
-instance : Inhabited Case := ⟨{ ctor := "", law := ⟨false, .fn, default, none, [], default, default, default⟩, inst := default }⟩
+instance : Inhabited Case :=
+  let law : FnItem :=
+    { isSpec := false, kind := .fn, name := default, selfParam := none, params := [],
+      ret := default, body := default, span := default, typeParams := [] }
+  ⟨{ ctor := "", law, inst := default }⟩
 
 structure Desugar where
   file : File
@@ -326,7 +342,7 @@ def finiteAt (file : File) : Nat → TypeExpr → Bool
     let rec_ := finiteAt file f
     match k with
     | .range .. => true
-    | .anyTrait .. => false
+    | .anyTrait .. | .fnType .. => false
     | .tuple ts => ts.all rec_
     | .path ⟨[h], _⟩ args =>
       match h.text with
@@ -442,7 +458,7 @@ def sizeAt (file : File) (sizes : Sizes) : Nat → TypeExpr → Option Nat
       let hi ← sizes.int hi
       let n := hi - lo + (if inc then 1 else 0)
       return n.toNat
-    | .anyTrait .. => none
+    | .anyTrait .. | .fnType .. => none
     | .tuple ts => prod (ts.map rec_)
     | .path ⟨[h], _⟩ args =>
       match h.text, args with

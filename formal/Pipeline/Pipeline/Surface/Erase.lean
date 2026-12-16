@@ -73,6 +73,7 @@ mutual
     | .mk k _ => typeExprKind k
   def typeExprKind : Surface.TypeExprKind → E Pipeline.Surface.TypeExpr
     | .path p args => return .path (path p) (← typeExprs args)
+    | .fnType .. => throw "Unsupported: function type"
     | .anyTrait .. => throw "Unsupported: any Trait"
     | .tuple ts => return .tuple (← typeExprs ts)
     | .range lo hi incl => return .range (← expr lo) (← expr hi) incl
@@ -100,6 +101,9 @@ mutual
   def exprKind : Surface.ExprKind → E Pipeline.Surface.Expr
     | .bool b => return .bool b
     | .int n => return .int n
+    | .floatLit _ => throw "Unsupported: float literal"
+    | .charLit _ => throw "Unsupported: char literal"
+    | .strLit _ => throw "Unsupported: string literal"
     | .bitVec s => return .bitvec s
     | .path p => return .path (path p)
     | .genericPath .. => throw "Unsupported: turbofish path"
@@ -122,6 +126,10 @@ mutual
     | .binary op l r => return .binary (binaryOp op) (← expr l) (← expr r)
     | .range lo hi incl => return .range (← expr lo) (← expr hi) incl
     | .if_ c t o => return .if_ (← expr c) (← block t) (← optExpr o)
+    | .guardedMatch .. => throw "Unsupported: guarded match"
+    | .try_ .. => throw "Unsupported: try expression"
+    | .lambda _ ps none b => return .closure (← closureParams ps) (← expr b)
+    | .lambda _ _ (some _) _ => throw "Unsupported: closure return type"
     | .match_ s arms => return .match_ (← expr s) (← armList arms)
     | .block b => return .block (← block b)
     | .within n b => return .within n (← block b)
@@ -153,6 +161,12 @@ mutual
   def armList : List Surface.Arm → E (List Pipeline.Surface.Arm)
     | [] => return []
     | .mk p b _ :: as => return .mk (pattern p) (← expr b) :: (← armList as)
+  -- The compact exporter accepts either spelling for a named, typed closure.
+  def closureParams : List Surface.ClosureParam → E (List Pipeline.Surface.Param)
+    | [] => return []
+    | .mk (.mk (.path ⟨[n], _⟩) _) (some t) _ :: ps =>
+      return .mk (ident n) (← typeExpr t) :: (← closureParams ps)
+    | _ => throw "Unsupported: inferred or pattern closure parameter"
   def params : List Surface.Param → E (List Pipeline.Surface.Param)
     | [] => return []
     | .mk n t _ :: ps => return .mk (ident n) (← typeExpr t) :: (← params ps)
@@ -202,6 +216,7 @@ def item : Surface.Item → E Pipeline.Surface.Item
   | .fn f => return .fn (← fnItem f)
   | .spec s => return .spec (ident s.name) (← s.entries.mapM modelEntry)
   | .model m => return .model (ident m.name) (m.base.map ident) (← m.entries.mapM modelEntry)
+  | .test _ => throw "Unsupported: test declaration"
   | .trait _ => throw "Unsupported: trait"
   | .interface i =>
     return .interface (ident i.name) (← i.ops.mapM fun o => return {

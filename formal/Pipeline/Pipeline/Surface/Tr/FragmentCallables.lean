@@ -85,9 +85,10 @@ def install (id : Nat) (st : St) (h : Header) : St :=
 
 private theorem walk {s id} (hs : List Header)
     (step : CheckedHeader → PUnit → Check.M (ForInStep PUnit))
-    (act : ∀ h st, RecordScope s id st → Signature s h → st.callables.contains (headerKey h) = false →
+    (act : ∀ (h : Header) st, RecordScope s id st → h.2.typeParams = [] →
+      Signature s h → st.callables.contains (headerKey h) = false →
       (step (checkedHeader h) .unit).run st = .ok (.yield .unit, install id st h))
-    (nd : (hs.map headerKey).Nodup) (typed : ∀ h ∈ hs, Signature s h)
+    (nd : (hs.map headerKey).Nodup) (typed : ∀ h ∈ hs, h.2.typeParams = [] ∧ Signature s h)
     (st : St) (scope : RecordScope s id st)
     (fresh : ∀ h ∈ hs, st.callables.contains (headerKey h) = false) :
     (forIn (hs.map checkedHeader) PUnit.unit step).run st = .ok (.unit, hs.foldl (install id) st) := by
@@ -106,7 +107,7 @@ private theorem walk {s id} (hs : List Header)
         fun e => nd.1 (List.mem_map.mpr ⟨a, ha, e.symm⟩)
       simp only [install, Std.HashMap.contains_insert, tail a ha, beq_eq_false_iff_ne.mpr ne]
       rfl
-    rw [List.map_cons, List.forIn_cons, StateT.run_bind, act h st scope ty one]
+    rw [List.map_cons, List.forIn_cons, StateT.run_bind, act h st scope ty.1 ty.2 one]
     exact ih nd.2 rest _ next remain
 
 private abbrev Returns := Std.HashMap (String × String) _root_.Surface.TypeExpr
@@ -185,9 +186,11 @@ private theorem declare {s id st} (scope : RecordScope s id st)
         StateT.run_pure, pure_bind, scope.plain.cur, StateT.run_bind, idle (s := s) _ _ (fun i hi => ⟨inputs.simple i hi, ord i hi⟩) pre skip,
         ok_bind, StateT.run_bind, fn_items scope inputs.simple, ok_bind, StateT.run_bind]
   generalize stepEq : (fun (_ : CheckedHeader) (_ : PUnit) => _) = step
-  have act : ∀ h cur, RecordScope s id cur → Signature s h → cur.callables.contains (headerKey h) = false →
+  have act : ∀ (h : Header) cur, RecordScope s id cur → h.2.typeParams = [] →
+      Signature s h → cur.callables.contains (headerKey h) = false →
       (step (checkedHeader h) .unit).run cur = .ok (.yield .unit, install id cur h) := by
-    rintro ⟨o, f⟩ cur sc sig fresh
+    rintro ⟨o, f⟩ cur sc mono sig fresh
+    change f.typeParams = [] at mono
     let mid := {cur with fnDefs := cur.fnDefs.insert (headerKey (o, f)) (f, 0)}
     have sc' : RecordScope s id mid :=
       ⟨⟨sc.plain.cur, sc.plain.root, sc.plain.subs, sc.plain.structs, sc.plain.types⟩,
@@ -196,6 +199,7 @@ private theorem declare {s id st} (scope : RecordScope s id st)
     obtain ⟨no, ret⟩ := signature_ty sc' (f.kind == .action) sig.2.1
     rw [← stepEq]
     dsimp only [checkedHeader]
+    simp only [mono, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind]
     rw [StateT.run_bind, (key_owner sc sig).1, ok_bind, StateT.run_bind, StateT.run_get, pure_bind]
     dsimp only
     rw [fresh]
@@ -228,7 +232,8 @@ private theorem declare {s id st} (scope : RecordScope s id st)
       erw [StateT.run_bind, StateT.run_get, pure_bind, StateT.run_bind, record, ok_bind]
       simp only [Option.isNone_some, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
       rfl
-  have loop := walk _ step act inputs.unique inputs.typed st scope (by simp [empty])
+  have loop := walk _ step act inputs.unique
+    (fun h hh => ⟨inputs.mono h hh, inputs.typed h hh⟩) st scope (by simp [empty])
   rw [loop]
   rfl
 

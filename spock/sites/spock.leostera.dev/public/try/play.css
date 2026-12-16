@@ -3,7 +3,7 @@
 
 body.play {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
@@ -29,7 +29,7 @@ body.play {
   font: 800 21px/1 'Bricolage', ui-sans-serif, system-ui, sans-serif;
   letter-spacing: -0.7px;
 }
-.home img { display: block; border-radius: 7px; }
+.home img { display: block; }
 .crumb {
   margin: 1px 6px 0 -8px;
   font: 600 13px/1 'SFMono-Regular', ui-monospace, Menlo, monospace;

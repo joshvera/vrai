@@ -66,7 +66,7 @@ def limitLt : NamedLt :=
 def limitHeader : Header :=
   (some orderedMethods.ty,
     ⟨false, .fn, ident "allowed" 86, none, [.mk (ident "B" 94) (ty "S" 97) ⟨94,98⟩],
-      ty "Bool" 103, .mk [] (limitLt.term limitLt.kind) ⟨108,118⟩, ⟨83,118⟩⟩)
+      ty "Bool" 103, .mk [] (limitLt.term limitLt.kind) ⟨108,118⟩, ⟨83,118⟩, []⟩)
 
 def pairedMethods : ImplItem :=
   {shadowMethods with items := shadowMethods.items.set 1 limitHeader.2}

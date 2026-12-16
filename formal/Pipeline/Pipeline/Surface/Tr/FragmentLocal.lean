@@ -183,10 +183,10 @@ def localInit : LocalRecord :=
 def localMethods : ImplItem :=
   { orderedMethods with items := orderedMethods.items.take 2 ++ [
     ⟨false, .action, ident "start" 130, none, [], ty "S" 141,
-      localInit.body ⟨143,168⟩, ⟨123,168⟩⟩,
+      localInit.body ⟨143,168⟩, ⟨123,168⟩, []⟩,
     ⟨false, .fn, ident "safe" 176, receiver 181, [], ty "Bool" 190,
       .mk [] (.mk (.unary .not (.mk (.unary .not (.mk (.bool true) ⟨199,203⟩)) ⟨198,203⟩))
-        ⟨197,203⟩) ⟨195,205⟩, ⟨173,205⟩⟩] }
+        ⟨197,203⟩) ⟨195,205⟩, ⟨173,205⟩, []⟩] }
 
 def localGraph := withMethods localMethods
 

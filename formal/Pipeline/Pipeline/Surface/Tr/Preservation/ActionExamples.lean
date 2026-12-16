@@ -16,11 +16,11 @@ def seven : MixedActuals.Arg :=
 
 def helper (body : _root_.Surface.Block) : Target :=
   ⟨"S::put",⟨false,.action,Witness.ident "put" 5,Witness.receiver 9,[offset.param],
-    Witness.ty "S" 24,body,⟨0,59⟩⟩,0⟩
+    Witness.ty "S" 24,body,⟨0,59⟩,[]⟩,0⟩
 
 def reset : Target :=
   ⟨"reset",⟨false,.action,Witness.ident "reset" 60,none,[seven.param],Witness.ty "S" 74,
-    .mk [] (Witness.ret 80 90 (Witness.ref "y" 87)) ⟨78,92⟩,⟨60,92⟩⟩,0⟩
+    .mk [] (Witness.ret 80 90 (Witness.ref "y" 87)) ⟨78,92⟩,⟨60,92⟩,[]⟩,0⟩
 
 def call := methodAt (Witness.ident "put" 116) ⟨111,115⟩ ⟨111,131⟩ [offset]
 def other := freeAt (Witness.path "reset" 144) ⟨144,149⟩ ⟨144,152⟩ [seven]
@@ -120,7 +120,7 @@ theorem nested (first : Leaf schema (defs body) (context body) 20 call) :
 /-- Synthetic ASTs retain repeated nodes and reuse their lookup entries. -/
 def step (enabled : Bool) : SFn :=
   ⟨false,.action,Witness.ident "step" 170,Witness.receiver 175,[],Witness.ty "S" 182,
-    .mk [.require (.mk (.bool enabled) ⟨100,104⟩) ⟨93,105⟩] tree ⟨92,161⟩,⟨91,161⟩⟩
+    .mk [.require (.mk (.bool enabled) ⟨100,104⟩) ⟨93,105⟩] tree ⟨92,161⟩,⟨91,161⟩,[]⟩
 
 def run (enabled : Bool) :=
   stepActOf (table body) .int (step enabled,0,"S::step") Γ true
