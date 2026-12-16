@@ -61,7 +61,8 @@ jobs:
     if: inputs.d3
     needs: registration-digest
     runs-on: ubuntu-24.04
-    timeout-minutes: 105
+    # At most 8 minutes for setup and 99 for the checks. Reserve five for evidence.
+    timeout-minutes: 112
     container:
       image: ubuntu:24.04
       options: --memory=12g --memory-swap=12g
@@ -71,6 +72,7 @@ jobs:
         working-directory: research/vrai-symmetry
     steps:
       - name: Prepare hosted runner
+        timeout-minutes: 5
         working-directory: /
         run: |
           apt-get -o Acquire::Retries=3 update
@@ -78,28 +80,35 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v5
+        timeout-minutes: 1
         with:
           persist-credentials: false
       - uses: actions/checkout@v5
+        timeout-minutes: 1
         with:
           ref: 2877d8fb1fcbf30f08e14b1a3279df08bf6a1030
           path: before
           persist-credentials: false
       - uses: extractions/setup-just@v3
+        timeout-minutes: 1
       - name: Build independent release binaries
         id: builds
+        timeout-minutes: 23
         run: just d3-build
-      - name: Compare full JIT and VM reports
-        run: just d3-compare
       - name: Compare the oracle pairs against the baseline
-        if: always() && steps.builds.outcome == 'success'
+        timeout-minutes: 14
         run: just d3-baseline
       - name: Exercise symmetry races and lint the engine
-        if: always() && steps.builds.outcome == 'success'
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        timeout-minutes: 7
         run: |
           rustup component add --toolchain 1.97 clippy rustfmt
           (cd ../../spock && rustfmt +1.97 --check --edition 2024 --config skip_children=true crates/spock_engine/src/search.rs)
           just d3-tests
+      - name: Compare all models and retain incomplete results
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        timeout-minutes: 55
+        run: just d3-compare
       - uses: actions/upload-artifact@v4
         if: always()
         with:
