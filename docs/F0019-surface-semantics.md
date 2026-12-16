@@ -245,10 +245,10 @@ Every result has empty ignored and property-error lists.
 The [census](../formal/Pipeline/Pipeline/Surface/Tr/ThreeData/Census.lean)
 checks parser agreement and the recording premises, then compares the
 translated results. Its 15 source mutations must translate and match the
-predicted changes before they can count as rejected. These three instances,
-the two hour clocks and plant bring experimental coverage to **6 of 264**.
-This counts whole-model translations. It establishes neither behavioral
-preservation nor successful verification of the models.
+predicted changes before they can count as rejected. The recipe counts three
+additional whole-model translations among the 264 inventory models.
+These results establish neither behavioral preservation nor successful
+verification of the models.
 
 **Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
 evaluates positional integer arguments in the caller and runs one resolved helper body

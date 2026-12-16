@@ -85,7 +85,7 @@ local macro "read_sites " h:ident : tactic =>
 local macro "reduce_action" : tactic =>
   `(tactic| (
     simp only [
-      *,emptyHit,stepActOf,stepIn,Steps.act,AB.start,Wire.start,Channel.start,method,build,draw,
+      *,emptyHit,Steps.act,AB.start,Wire.start,Channel.start,method,build,draw,
       Front.lay,Front.layAll,List.map_cons,List.map_nil,show "d".utf8ByteSize = 1 from rfl,
       show "s_bit".utf8ByteSize = 5 from rfl,show "sent".utf8ByteSize = 4 from rfl,
       show "rcvd".utf8ByteSize = 4 from rfl,show (Check.Ty.def_ 1 == .nat) = false from rfl,trA,
@@ -121,14 +121,40 @@ local macro "reduce_action" : tactic =>
     refine ⟨_,rfl,?_⟩
     rfl))
 
+-- Expose stepIn while the function body is still abstract. With a concrete
+-- body, kernel conversion can unfold the translator's entire fuel recursion.
+private theorem openInit (st : Check.St) (S : Ty) (f : SFn) (Γ : TyEnv) :
+    stepActOf st S (f,0,"State::init") Γ false =
+    (let .mk ss e _ := f.body
+     let cx : Cx :=
+       {st, unit := 0, fn := f.name.text, key := "State::init", stack := [f.name.text]}
+     trBlockA 1000 .empty Γ cx _ (Alg.act .empty S) (Out.top S) ss e) := by
+  rfl
+
+private theorem openNext (st : Check.St) (S : Ty) (f : SFn) (Γ : TyEnv)
+    (q : SelfParam) (eq : f.selfParam = some q) (no : st.effects = []) :
+    stepActOf st S (f,0,"State::next") Γ true =
+    (let .mk ss e _ := f.body
+     let cx : Cx :=
+       {st, unit := 0, fn := f.name.text, key := "State::next", stack := [f.name.text],
+        self := some "self"}
+     trBlockA 1000 .empty Γ cx _ (Alg.act .empty S) (Out.top S) ss e) := by
+  simp only [stepActOf,stepIn,Cx.checkedState,no,eq,Cx.bindState,List.isEmpty,
+    Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte,bind,Except.bind,pure,Except.pure]
+  rfl
+
 theorem Tables.init (h : Tables p st) :
     ∃ a : Initial p.state, stepActOf st p.state (p.source.start,0,"State::init")
       (fun _ => none) false = .ok a ∧ a.a = p.initial := by
+  rw [openInit]
   cases p <;> read_sites h <;> reduce_action
 
 theorem Tables.step (h : Tables p st) :
     ∃ a : Step p.state, stepActOf st p.state (p.source.step,0,"State::next")
       (Pipeline.Model.selfTy p.state) true = .ok a ∧ a.a = p.next := by
+  have receiver : ∃ q, p.source.step.selfParam = some q := by cases p <;> exact ⟨_,rfl⟩
+  obtain ⟨q,eq⟩ := receiver
+  rw [openNext _ _ _ _ q eq h.effects]
   cases p <;> read_sites h <;> reduce_action
 
 theorem Tables.generated (h : Tables p st) :
