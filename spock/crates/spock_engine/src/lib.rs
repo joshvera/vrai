@@ -5,6 +5,7 @@
 pub mod cert;
 pub mod cover;
 pub mod hash;
+pub mod history;
 pub mod memory;
 pub mod probability;
 pub mod report;

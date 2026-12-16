@@ -677,6 +677,8 @@ enum Mode<'r> {
     Check,
     /// [`Mode::Check`], then a shortest behavior to a step of each action.
     Cover,
+    /// History stage, optionally rooted at a previous stage's witnesses.
+    CoverFrom(&'r crate::history::Seeds<'r>),
     /// Explore nothing: walk from an initial state at random ([`crate::walk`]).
     Walk(&'r crate::walk::Walk),
     /// Explore nothing: take many walks, one after another ([`crate::walks`]).
@@ -760,6 +762,14 @@ pub(crate) fn cover_actions(
     backend: Backend,
 ) -> (Report, Option<Coverage>) {
     checked(program, options, backend, Mode::Cover, None, true)
+}
+
+pub(crate) fn cover_from(
+    program: &Program,
+    options: &Options,
+    seeds: &crate::history::Seeds<'_>,
+) -> (Report, Option<Coverage>) {
+    checked(program, options, Backend::default(), Mode::CoverFrom(seeds), None, true)
 }
 
 fn checked(
@@ -1569,6 +1579,7 @@ fn seed_here<R: Send>(
             options,
             budget_spent: false,
             targets: None,
+            seed_writer: None,
         };
         let res = std::panic::catch_unwind(AssertUnwindSafe(|| {
             if let Some((outcome, depth)) = search.initial(Mode::Check) {
@@ -1831,7 +1842,8 @@ fn run(
             || !branch.formulas.is_empty()
             || past.plan.is_some()
             || lowered.cert.is_some(),
-        firsts: matches!(mode, Mode::Cover).then(|| Firsts::new(program.actions.len())),
+        firsts: matches!(mode, Mode::Cover | Mode::CoverFrom(_))
+            .then(|| Firsts::new(program.actions.len())),
     };
     let por_active = !compiled.por_candidates.is_empty();
     let result = std::thread::scope(|s| {
@@ -1854,6 +1866,7 @@ fn run(
             options,
             budget_spent: false,
             targets: None,
+            seed_writer: None,
         };
         // The workers wait at the start of a task whenever this thread runs, so if it panics
         // they are released, and the check reports the bug.
@@ -1912,7 +1925,7 @@ fn run(
                 // A walk explores one behavior, so no graph check has a graph to check.
                 return (outcome, depth, false, Vec::new());
             }
-            let cover = matches!(mode, Mode::Cover);
+            let cover = matches!(mode, Mode::Cover | Mode::CoverFrom(_));
             // Every level is still kept, so the coverage walks them again before the graph
             // checks; it is kept only if they pass too.
             // A search the budget stopped still covers what it reached; what it didn't is
@@ -2099,6 +2112,8 @@ struct Search<'a, 'm> {
     budget_spent: bool,
     /// The states a [`Mode::Reach`] searches for; the levels stop once each is found.
     targets: Option<Targets<'a>>,
+    /// The coordinator's arena has a single writer, reused by inline levels.
+    seed_writer: Option<crate::seen::Writer<'m>>,
 }
 
 /// The places a [`Mode::Reach`] searches for, and where each was found first.
@@ -2142,7 +2157,17 @@ impl<'a> Search<'a, '_> {
         if !shared.check_memory(0) {
             return Some((temporal_error(Error::limit(crate::memory::OUT_OF_MEMORY)), 0));
         }
-        shared.run_task(Task::Init, self.crew.as_mut());
+        let mut found = if let Mode::CoverFrom(seeds) = mode
+            && let Some(roots) = seeds.roots
+        {
+            match self.seeded(roots) {
+                Ok(found) => vec![found],
+                Err(err) => return Some((temporal_error(err), 0)),
+            }
+        } else {
+            shared.run_task(Task::Init, self.crew.as_mut());
+            std::mem::take(&mut *shared.found.lock().expect("found"))
+        };
         if shared.needs_growth() {
             // SAFETY: the workers wait at the start barrier.
             unsafe { shared.grow_tables() };
@@ -2151,7 +2176,6 @@ impl<'a> Search<'a, '_> {
         if !shared.check_memory(0) {
             return Some((temporal_error(Error::limit(crate::memory::OUT_OF_MEMORY)), 0));
         }
-        let mut found = std::mem::take(&mut *shared.found.lock().expect("found"));
         self.keep(&mut found, None);
         let seen = shared.seen;
         let mut new: Vec<(u64, StateId)> =
@@ -2167,7 +2191,7 @@ impl<'a> Search<'a, '_> {
         // Only a check needs a root. Walks and replays handle their own empty starts.
         // Keep the initial problems above first, even on states the constraints excluded.
         if new.is_empty()
-            && matches!(mode, Mode::Check | Mode::Cover | Mode::Certify { .. })
+            && matches!(mode, Mode::Check | Mode::Cover | Mode::CoverFrom(_) | Mode::Certify { .. })
             && !shared.program.model.assumptions_only
         {
             let message = if self.generated == 0 {
@@ -2195,6 +2219,51 @@ impl<'a> Search<'a, '_> {
             self.distinct_by_depth.push(self.distinct as u64);
         }
         None
+    }
+
+    /// Insert trusted roots in witness order while the crew is parked. The
+    /// original transition into each root already satisfied step constraints.
+    fn seeded(&mut self, roots: &[State]) -> Result<Found, Error> {
+        let shared = self.shared;
+        let compiled = shared.compiled;
+        let mut writer = shared.seen.writer(shared.workers);
+        let mut checks = Vm::new(&compiled.code, compiled.vars);
+        let mut keys = Keys::default();
+        let mut found = Found::default();
+        for (index, root) in roots.iter().enumerate() {
+            if shared.needs_growth() {
+                // SAFETY: no task has started and the workers wait at the barrier.
+                unsafe { shared.grow_tables() };
+            }
+            if !shared.check_memory(0) {
+                return Err(Error::limit(crate::memory::OUT_OF_MEMORY));
+            }
+            let state = crate::history::encode(&compiled.code.layout, &mut self.heap, root)?;
+            if failing(
+                &mut checks,
+                &mut self.heap,
+                &compiled.constraints,
+                &state,
+                None,
+                Fields::ALL,
+            )?
+            .is_some()
+            {
+                continue;
+            }
+            let entry = keys.entry(compiled, &mut checks, &mut self.heap, &state)?;
+            if let Inserted::New(id) = writer.put(as_u32(entry), index as u64) {
+                found.new.push(id);
+                if let Some(v) =
+                    violated(&mut checks, &mut self.heap, compiled, &state, None, Fields::ALL)?
+                {
+                    found.violations.push((id, Ok(v)));
+                }
+            }
+        }
+        found.units.push((0, roots.len() as u64));
+        self.seed_writer = Some(writer);
+        Ok(found)
     }
 
     /// The first problem among the initial states, in the order one worker would meet them,
@@ -2290,7 +2359,8 @@ impl<'a> Search<'a, '_> {
         let mut prev_level_us: u128 = 0;
         // Coordinator-owned writer & scratch for small, low-fanout frontiers: avoids waking
         // worker barriers on deep narrow graphs while keeping narrow high-fanout levels parallel.
-        let mut inline_writer = shared.seen.writer(shared.workers);
+        let mut inline_writer =
+            self.seed_writer.take().unwrap_or_else(|| shared.seen.writer(shared.workers));
         let mut inline_checks = Vm::new(&shared.compiled.code, shared.compiled.vars);
         let mut inline_keys = Keys::default();
         loop {
