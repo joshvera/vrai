@@ -181,7 +181,9 @@ fn keyed_replay_observes_repeated_initial_hits_and_the_exact_final_key() {
         .replace("#reads: h }", "#reads: self.#reads.update(at, h) }")
         .replace("Reads::started, Reads::done", "Reads::empty, Reads::empty, Reads::done");
 
-    let result = cover(d, &source, &["--cases", "out"], 0);
+    // Key 1 stays empty throughout. Retain just the earliest seed so the
+    // final witness must include both observations at the initial state.
+    let result = cover(d, &source, &["--history-seeds", "1", "--cases", "out"], 0);
     let file = d.join(format!("out/{}.json", result["history"][2]["id"].as_str().unwrap()));
     let mut case: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(case["stages"][1]["input_index"], 0);
