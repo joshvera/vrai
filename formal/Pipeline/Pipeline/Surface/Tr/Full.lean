@@ -130,7 +130,13 @@ def propsOf (st : _root_.Surface.Check.St) (S : Ty) :
   (((setting st "properties").map listOf).getD []).foldl (fun (ok, errs) ref =>
     match trProp st S ref with
     | .ok p => (ok ++ [p], errs)
-    | .error e => (ok, errs ++ [(pathLast ref, e)]))
+    | .error e =>
+      -- Rust numbers all effective properties, including named ones. Keep
+      -- the byte offset too, so a reordered response cannot change owners.
+      let name := match ref with
+        | .mk (.path _) _ => pathLast ref
+        | _ => s!"property {ok.length + errs.length + 1}@{ref.sp.lo}"
+      (ok, errs ++ [(name, e)]))
     ([], [])
 
 /-- The settings no verdict speaks about: the fairness where it is

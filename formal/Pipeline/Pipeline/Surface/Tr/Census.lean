@@ -68,7 +68,7 @@ private def requests (g : _root_.Surface.Graph) (m : String) : E Json := do
       if kind == "temporal" && !(ref matches .mk (.path _) _) then
         let name := s!"property {i + 1}"
         claims := claims.push <| Json.mkObj [("kind", toJson kind), ("name", toJson name),
-          ("file", toJson g.entry), ("alias", toJson name), ("inline", toJson true),
+          ("file", toJson g.entry), ("alias", toJson s!"{name}@{ref.sp.lo}"), ("inline", toJson true),
           ("offset", toJson ref.sp.lo)]
         continue
       let (f, u, name) ← refFn st ref
