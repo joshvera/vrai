@@ -79,6 +79,36 @@ bounds independently of what the current translator happens to accept.
 typed model for validated pairs. Neither proposed result by itself verifies the Rust parser,
 source graph export or execution of the binary.
 
+**Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
+evaluates positional integer arguments in the caller and runs one resolved helper body
+in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body
+builder. Free actions return a parameter in a record. The source declaration at each
+site must agree with the checker’s resolution and declaration tables.
+[ActionForest](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionForest.lean)
+composes these calls under nested binder-free choices and leading `require` statements.
+For a selected receiver step it proves translation and equality of ordered successors
+and the error bit, including overflow. The examples supply checker entries directly.
+This leaves parser acceptance, derivation of those entries and recursive calls open.
+The `experimental-preservation` recipe checks these proofs.
+
+**Experimental first-match actions (#249).** [FirstMatch.dispatch](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/MatchDispatch.lean)
+aligns the source's first written match with the translator's branch for each
+nullary constructor. The arm list must cover the tags, possibly with a final
+wildcard. A selected arm that runs `require false` produces no successors and
+no error. A later wildcard cannot run in its place.
+[FirstMatch.preserves](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/MatchPreservation.lean)
+lifts this result to a single integer field and a constructor path at the head
+of `S::step`. It needs matching source and checker lookups and evidence for
+each arm body. The `experimental-preservation` recipe exercises real checker
+recordings on synthetic two- and three-tag trees. Deriving the recordings
+from arbitrary accepted graphs remains open.
+
+The result preserves the selected body's ordered candidates and error bit.
+If a nested choice mixes candidates and errors, Lean retains both in its raw
+result and rejects expansion on error. Serial Spock search stops at the first
+error, as described in the [scope ledger](research/scope-ledger.md). This
+theorem makes no claim about serial search order.
+
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
@@ -322,6 +352,25 @@ The note follows RFD0001, and the engine where RFD0001 is silent; each is a reco
 8. `enabled`, `steps_to` and refinement's step condition are first-success without symmetry and
    exhaustive with it (above).
 9. Constants are evaluated once, before anything else; an erroring constant fails the model.
+
+### Experimental integer collections (#249)
+
+The [collection proofs](../formal/Pipeline/Pipeline/Surface/Tr/Collections/Image.lean)
+use the finite interval binder's ordered enumeration and lexical extension.
+For a single named integer binder, the source image keeps each selected body
+value in order. A failed filter or selected body fails the image. Sets sort
+and deduplicate the result. A map comprehension with the binder as key pairs
+each distinct key with its own unfiltered value, including repeated values.
+An integer sequence literal evaluates every element and retains positions
+and duplicates. Indexing starts at zero. Missing keys, negative positions
+and positions at or beyond the length give evaluation errors.
+
+The theorems assume the scalar layout, local checker facts and bounded scalar
+derivations in related environments. They connect the source operations to
+the typed translator and evaluator. Frontend acceptance, IR lowering and
+engine execution remain separate obligations. The Pipeline recipe
+`experimental-preservation` runs `experimental-collections` for the concrete
+translation controls and axiom audit.
 
 ### Explicit initialization (#170)
 
@@ -839,6 +888,28 @@ state) does not express.
 Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts that ran `elab` in
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
 the kernel. That cutover is done (below), and so is (B), in the form below.
+
+**Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
+use lexical depth and a role prefixed by `$`, outside the source identifier alphabet.
+Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
+named `__m` or `__p` remain visible in arm bodies.
+
+A speculative match or comprehension retries only after a completed refusal. Exhaustion
+propagates, so increasing the budget cannot switch one successful translation to another.
+For a flat expression match, `matchChain` walks the constructor list structurally. Each
+branch gets the same budget. In both expressions and steps, `fieldLets` builds payload
+projections without spending the arm body's fuel. At the 1,000 units used by `stepIn`,
+a wildcard match still fits after 496 ordinary lets and a `Some(y) => 1 + 1` arm fits
+after 495. The `experimental-preservation` recipe also checks generated matches against
+the budgets accepted at `1943249e` before the fuel changes.
+
+`Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
+for every success and every refusal except exhaustion. This includes the `blockTr` action
+specialization. For a recorded `Body` with its `Layout`, `Body.uniform` gives one action for
+all sufficient depth and fuel pairs. In related environments the ordered rows and error bit
+are stable, including on arithmetic errors. The independent source evaluator also reports
+depth exhaustion as an error, so this depth claim requires a sufficient starting depth.
+The minima in `Body.budgets` are for derivations. The translator may succeed earlier.
 
 **The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
 is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the

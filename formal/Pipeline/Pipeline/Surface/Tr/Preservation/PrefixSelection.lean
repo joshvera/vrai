@@ -14,16 +14,13 @@ open _root_.Surface
 def Selected (src : Source) (es : List _root_.Surface.Expr) : Prop :=
   ∃ sp outer, src.next.decl.body = .mk [] (.mk (.any [] (.arms es)) sp) outer
 
-private def readArms : _root_.Surface.Block → Option (List _root_.Surface.Expr)
-  | .mk [] (.mk (.any [] (.arms es)) _) _ => some es
-  | _ => none
-
 theorem unique {src : Source} {xs ys} (left : Selected src xs) (right : Selected src ys) :
     xs = ys := by
   obtain ⟨_,_,a⟩ := left
   obtain ⟨_,_,b⟩ := right
-  have same : some xs = some ys := congrArg readArms (a.symm.trans b)
-  exact Option.some.inj same
+  have tailEq := (_root_.Surface.Block.mk.inj (a.symm.trans b)).2.1
+  have choiceEq := (_root_.Surface.Expr.mk.inj tailEq).1
+  exact _root_.Surface.AnyBody.arms.inj (_root_.Surface.ExprKind.any.inj choiceEq).2
 
 /-- The index relates the actual prefix and alternatives. An invalid
 statement cannot acquire a Prefix derivation merely from this syntax. -/

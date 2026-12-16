@@ -1,6 +1,13 @@
 review-render:
     python3 tools/review/review.py render
 
+scope-counts exporter:
+    python3 -B docs/research/scope_counts.py {{quote(exporter)}}
+
+approximation-ledger:
+    python3 -B docs/research/check_approximation.py
+    python3 -B -m unittest discover -s ci -p 'test_approximation_ledger.py'
+
 review-check testbed=(home_directory() / "github/conformance-testbed"):
     python3 tools/review/review.py check --testbed "{{testbed}}"
 
@@ -425,3 +432,19 @@ fragment-ci:
     python3 ci/fragment.py "$log" "$exporter"
     sha256sum -c "$RUNNER_TEMP/exporter.sha256"
     git diff --no-ext-diff --exit-code HEAD
+
+# Experimental F0024 proof boundary. Commit the manifest before repair.
+experimental-spec-freeze package module +targets:
+    python3 -B ci/spec_freeze.py --experimental record {{quote(package)}} {{quote(module)}} {{quote(targets)}}
+
+experimental-spec-check:
+    python3 -B ci/spec_freeze.py --experimental check
+
+experimental-spec-ci base subject:
+    python3 -B ci/spec_freeze.py --experimental ci {{quote(base)}} {{quote(subject)}}
+
+experimental-spec-isolation-controls:
+    python3 -B ci/spec_freeze_isolation_controls.py
+
+experimental-spec-controls:
+    python3 -B ci/spec_freeze_controls.py

@@ -1,5 +1,6 @@
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Preservation.RecordReordered
+import Pipeline.Surface.Tr.Preservation.MixedExamples
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
@@ -35,6 +36,7 @@ import Pipeline.Surface.Tr.Preservation.InlineResolution
 import Pipeline.Surface.Tr.Preservation.MixedActuals
 import Pipeline.Surface.Tr.Preservation.ParamReturn
 import Pipeline.Surface.Tr.Preservation.PrefixSelection
+import Pipeline.Surface.Tr.Preservation.ActionExtension
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -72,6 +74,154 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRCover
 import Pipeline.Surface.Tr.Preservation.ScalarIRDual
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.FuelProbe
+open TypedTLA
+
+-- A raw translation input, deliberately outside the Body grammar.
+def ctx : Cx :=
+  { st := { units := #[], model := default,
+            tyAt := ({} : Std.HashMap (Nat × Nat × Nat) _root_.Surface.Check.Ty).insert (0,8,9) .int }
+    unit := 0
+    fn := "f" }
+
+def ignored : List SStmt :=
+  [.let_ (.mk .wild ⟨4,5⟩) none (.mk (.int 0) ⟨8,9⟩) ⟨0,10⟩]
+
+def lastExpr : SExpr := .mk (.int 1) ⟨11,12⟩
+
+def binder : Except String Step → Option String
+  | .error _ => none
+  | .ok t => match t.a with
+    | .letAct x _ _ => some x
+    | _ => none
+
+def outOfFuel {α} : Except String α → Bool
+  | .error msg => msg == "translator: out of fuel"
+  | .ok _ => false
+
+-- Executable checks only. None feed any theorem.
+#guard outOfFuel (blockTr Γ ctx 4 ignored lastExpr)
+#guard binder (blockTr Γ ctx 5 ignored lastExpr) == some "f.$l0"
+#guard binder (blockTr Γ ctx 6 ignored lastExpr) == some "f.$l0"
+
+-- Check the dependence on lexical capture, using the real target evaluator.
+def readBack (x : String) (k : Nat) : Option Int := do
+  let st := { ctx.st with resAt := ctx.st.resAt.insert (0,11,15) (.local_ x) }
+  let cx := ({ ctx with st := st } : Cx).bind x
+  let e : SExpr := .mk (.path ⟨[⟨x,⟨11,15⟩⟩],⟨11,15⟩⟩) ⟨11,15⟩
+  let .ok t := blockTr (Γ.extend (ctx.name x) .int) cx k ignored e | none
+  let ρ := ValEnv.extend (fun _ => none) (ctx.name x) (.int 7)
+  let ([.int n],false) := evalActionM elabCfg ρ t.a | none
+  return n
+
+#guard readBack "__l4" 6 == some 7
+#guard readBack "__l4" 7 == some 7
+#guard readBack "__l5" 6 == some 7
+#guard readBack "__l5" 7 == some 7
+
+-- A pure match inside a named initializer. Check the shape independently of names.
+def armCtx : Cx :=
+  let entries := ({} : Std.HashMap (Nat × Nat × Nat) _root_.Surface.Check.Ty)
+    |>.insert (0,8,30) .int |>.insert (0,14,18) (.option .int)
+  { ctx with st := { ctx.st with tyAt := entries }, self := some "self" }
+
+def arm : SExpr :=
+  .mk (.match_ (.mk .selfValue ⟨14,18⟩)
+    [.mk (.mk .wild ⟨21,22⟩) (.mk (.int 1) ⟨26,27⟩) ⟨21,27⟩]) ⟨8,30⟩
+
+def armStmts : List SStmt :=
+  [.let_ (.mk (.path ⟨[⟨"x",⟨4,5⟩⟩],⟨4,5⟩⟩) ⟨4,5⟩) none arm ⟨0,31⟩]
+
+def armRun (k : Nat) :=
+  blockTr (TyEnv.extend (fun _ => none) "self" (.sum .bool .int)) armCtx k armStmts (.mk (.int 0) ⟨32,33⟩)
+
+def shape {Δ : TyEnv} : Except String (Ta .empty Δ .int) → Option Bool
+  | .error _ => none
+  | .ok t => match t.a with
+    | .letAct _ (.letIn ..) _ => some false
+    | .letAct _ (.matchSum ..) _ => some true
+    | _ => none
+
+#guard outOfFuel (armRun 6)
+#guard shape (armRun 7) == some true
+#guard shape (armRun 8) == some true
+#guard shape (armRun 9) == some true
+#guard shape (armRun 10) == some true
+
+def namedLet (x : String) (init : SExpr) : SStmt :=
+  .let_ (.mk (.path ⟨[⟨x,⟨4,5⟩⟩],⟨4,5⟩⟩) ⟨4,5⟩) none init ⟨0,41⟩
+
+-- A one-field state S { o: Option<Int> }. Use the same action budget as stepIn.
+def optionStep (k : Nat) (before : List SStmt) (arms : List _root_.Surface.Arm)
+    (after : List SStmt) (localName := "") :=
+  let st := { ctx.st with
+    types := #[⟨"S", .struct [⟨"o", .option .int⟩]⟩]
+    tyAt := ctx.st.tyAt.insert (0,8,40) .int |>.insert (0,14,20) (.option .int)
+      |>.insert (0,14,18) (.def_ 0)
+    resAt := ctx.st.resAt.insert (0,30,33) (.local_ localName) |>.insert (0,50,51) (.local_ "x") }
+  let cx := { ctx with st, self := some "self" }
+  let o : SExpr := .mk (.field (.mk .selfValue ⟨14,18⟩) ⟨"o",⟨19,20⟩⟩) ⟨14,20⟩
+  let init : SExpr := .mk (.match_ o arms) ⟨8,40⟩
+  let ty := Ty.sum .bool .int
+  let Δ := TyEnv.extend (fun _ => none) "self" ty
+  trBlockA k .empty Δ cx _ (Alg.act .empty ty) (Out.top ty)
+    (before ++ [namedLet "x" init] ++ after) (.mk .selfValue ⟨60,64⟩)
+
+def wildcard (body : SExpr) : _root_.Surface.Arm :=
+  .mk (.mk .wild ⟨25,26⟩) body ⟨25,33⟩
+
+def boundary (k : Nat) :=
+  optionStep k ((List.range 496).map fun i => namedLet s!"a{i}" (.mk (.int 0) ⟨8,9⟩))
+    [wildcard lastExpr] []
+
+#guard (boundary 1000).isOk
+#guard (boundary 1001).isOk
+
+def pathAt (x : String) : _root_.Surface.Path := ⟨[⟨x,⟨30,33⟩⟩],⟨30,33⟩⟩
+
+def someY : _root_.Surface.Pattern :=
+  .mk (.positional (pathAt "Some") [.mk (.path (pathAt "y")) ⟨26,27⟩]) ⟨21,28⟩
+
+def sumArm : SExpr := .mk (.binary .add lastExpr lastExpr) ⟨30,35⟩
+
+-- 495 lets leave ten units for let x = match self.o { Some(y) => 1 + 1, _ => 1 }; self.
+def boundBoundary (k : Nat) :=
+  optionStep k ((List.range 495).map fun i => namedLet s!"a{i}" (.mk (.int 0) ⟨8,9⟩))
+    [.mk someY sumArm ⟨21,35⟩, wildcard lastExpr] []
+
+#guard (boundBoundary 1000).isOk
+
+-- let __m = 7; let x = match self.o { _ => __m }; require x == 7; self
+-- Also exercise the payload binder with Some(y) => __p.
+def capture (name : String) (payload : Bool) : Bool := Id.run do
+  let read : SExpr := .mk (.path (pathAt name)) ⟨30,33⟩
+  let arms : List _root_.Surface.Arm :=
+    if payload then [.mk someY read ⟨21,33⟩, wildcard lastExpr] else [wildcard read]
+  let x : SExpr := .mk (.path ⟨[⟨"x",⟨50,51⟩⟩],⟨50,51⟩⟩) ⟨50,51⟩
+  let seven : SExpr := .mk (.int 7) ⟨55,56⟩
+  let req : SStmt := .require (.mk (.binary .eq x seven) ⟨50,56⟩) ⟨42,57⟩
+  let .ok t := optionStep 1000 [namedLet name seven] arms [req] name | return false
+  let input := Val.inr (.int 0)
+  return evalActionM elabCfg (ValEnv.extend (fun _ => none) "self" input) t.a == ([input], false)
+
+#guard capture "__m" false
+#guard capture "__p" true
+
+-- A nested payload must leave both variables in scope.
+
+def nestedNames : Option (List String) := do
+  let path (x : String) : _root_.Surface.Path := ⟨[⟨x,⟨0,1⟩⟩],⟨0,1⟩⟩
+  let somePat (p : _root_.Surface.Pattern) : _root_.Surface.Pattern :=
+    .mk (.positional (path "Some") [p]) ⟨0,1⟩
+  let pat := somePat (somePat (.mk (.path (path "x")) ⟨0,1⟩))
+  let ty := Ty.sum .bool (.sum .bool .int)
+  let .ok r := matchPat (Φ := .empty) 12 ctx pat (.option (.option .int)) ty
+      (fun _ => varAt "self" ty) | none
+  return r.lets.map (·.x)
+
+#guard nestedNames == some ["f.$p0", "f.$p1", "f.x"]
+end Pipeline.Surface.Tr.Fragment.Preservation.FuelProbe
 
 -- Fix the two experimental contracts independently of the runtime checks.
 -- In particular, keep both budget quantifiers and the retained evaluator.
@@ -684,6 +834,16 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``IntLayout.Example.pair_construct, ``IntLayout.Example.pair_project, ``IntLayout.Example.pair_self,
       ``IntLayout.Example.pair_update, ``IntLayout.Example.pair_swapped,
       ``IntLayout.Example.reordered,
+      ``MixedLayout.Layout.installed, ``MixedLayout.Layout.lay, ``MixedLayout.Layout.layout_fields,
+      ``MixedLayout.index, ``MixedLayout.field_value, ``MixedLayout.Written.overlay,
+      ``MixedLayout.row_lookup, ``MixedLayout.construct_source, ``MixedLayout.update_source,
+      ``MixedLayout.fields_run, ``MixedLayout.packaged, ``MixedLayout.at_shape, ``MixedLayout.self_term,
+      ``MixedLayout.construct_wp, ``MixedLayout.update_wp, ``MixedLayout.project_wp,
+      ``MixedLayout.construct, ``MixedLayout.update, ``MixedLayout.receiver, ``MixedLayout.project,
+      ``MixedLayout.ordinary_projection, ``MixedLayout.unchanged, ``MixedLayout.rejects,
+      ``MixedLayout.Example.constructor_input, ``MixedLayout.Example.permuted,
+      ``MixedLayout.Example.reordered, ``MixedLayout.Example.expected,
+      ``MixedLayout.Example.swapped, ``MixedLayout.Example.wrong_tag,
       ``ChoiceShape.Forest.append, ``ChoiceShape.Forest.all, ``ForestStep.plain, ``ForestStep.selected,
       ``ForestStep.withPair, ``ForestStep.paired, ``ForestStep.receiver_control, ``ForestStep.error_control,
       ``DirectSafety.Supports.trace, ``DirectSafety.Supports.constant, ``DirectSafety.Supports.safety,
@@ -872,6 +1032,37 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ParamReturn.realized,
       ``ParamReturn.return_method,
       ``ParamReturn.parameter_control,
+      ``Composition.Examples.increment_body,
+      ``Composition.Examples.increment_leaf,
+      ``Composition.Examples.fixed_leaf,
+      ``Composition.Examples.extended_choice,
+      ``Composition.Examples.boundaries,
+      ``Composition.actual,
+      ``Composition.static_scope,
+      ``Composition.bindings,
+      ``Composition.scope_layout,
+      ``Composition.uniform,
+      ``Composition.method,
+      ``Composition.picked,
+      ``Composition.free,
+      ``Composition.siblings,
+      ``Composition.choice,
+      ``Composition.forest,
+      ``Composition.bare,
+      ``Composition.guarded,
+      ``Composition.selected,
+      ``Composition.Examples.layout,
+      ``Composition.Examples.put_site,
+      ``Composition.Examples.reset_leaf,
+      ``Composition.Examples.put,
+      ``Composition.Examples.put_leaf,
+      ``Composition.Examples.mismatched,
+      ``Composition.Examples.nested,
+      ``Composition.Examples.running,
+      ``Composition.Examples.observed,
+      ``Composition.Examples.outcomes,
+      ``Composition.Examples.skipped,
+      ``Composition.Examples.insufficient,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,

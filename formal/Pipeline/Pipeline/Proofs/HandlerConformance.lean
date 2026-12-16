@@ -69,24 +69,24 @@ private def holders : TypedTLA.Expr := .fst (.var "self")
 private def pass : FAct :=
   let n := Expr.var "State::pass.n"
   let sent := Expr.var "State::pass.$s"
-  let result := Expr.var "State::pass.__l986"
+  let result := Expr.var "State::pass.$l0"
   let state := fun has => FAct.ret (.pair has (.var "State::pass.net"))
-  let branch := fun b => Expr.matchSum sent "_" (.boolLit b) "State::pass.__m"
-    (.letIn "_" (.var "State::pass.__m") (.boolLit (!b)))
+  let branch := fun b => Expr.matchSum sent "_" (.boolLit b) "State::pass.$m"
+    (.letIn "_" (.var "State::pass.$m") (.boolLit (!b)))
   .oneOf "next.n" nodes <|
   .letAct "State::pass.n" (.var "next.n") <|
   .req (.mapIdx holders n) <|
-  .op "Net.send" (.pair (.mod (.add n (.intLit 1)) (.intLit 3)) preE) "State::pass.__r986" <|
-  .letAct "State::pass.__l986" (.pair preE (.var "State::pass.__r986")) <|
+  .op "Net.send" (.pair (.mod (.add n (.intLit 1)) (.intLit 3)) preE) "State::pass.$r0" <|
+  .letAct "State::pass.$l0" (.pair preE (.var "State::pass.$r0")) <|
   .letAct "State::pass.net" (.fst result) <|
   .letAct "State::pass.sent" (.snd result) <|
   .letAct "State::pass.$s" (.var "State::pass.sent") <|
   .any [.req (branch true) (state (.mapUpdate holders n preE)), .req (branch false) (state holders)]
 
 private def receive : FAct :=
-  let result := Expr.var "State::deliver.__l992"
-  .op "Net.recv" (.boolLit true) "State::deliver.__r992" <|
-  .letAct "State::deliver.__l992" (.pair preE (.var "State::deliver.__r992")) <|
+  let result := Expr.var "State::deliver.$l0"
+  .op "Net.recv" (.boolLit true) "State::deliver.$r0" <|
+  .letAct "State::deliver.$l0" (.pair preE (.var "State::deliver.$r0")) <|
   .letAct "State::deliver.net" (.fst result) <|
   .letAct "State::deliver.to" (.fst (.snd result)) <|
   .letAct "State::deliver.m" (.snd (.snd result)) <|
@@ -103,9 +103,9 @@ def atMostOne : TypedTLA.Expr :=
 def ring (ops : Ops) : FxModel where
   ops := ops
   cfg := elabCfg
-  init := .op "Net.new" (.boolLit true) "init.__r998" <|
-    .letAct "init.__l998" preE <|
-    .letAct "init.net" (.var "init.__l998") <|
+  init := .op "Net.new" (.boolLit true) "init.$r0" <|
+    .letAct "init.$l0" preE <|
+    .letAct "init.net" (.var "init.$l0") <|
     .ret (.pair (.mapOf "init.n" nodes (.eq (.var "init.n") (.intLit 0))) (.var "init.net"))
   next := .any [pass, receive]
   invs := [.forallIn "type_ok.399" (.mapDom holders) (.mem (.var "type_ok.399") nodes), atMostOne]

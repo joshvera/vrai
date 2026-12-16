@@ -807,7 +807,7 @@ theorem bare_tag (d : Nat) {st : St} {key sp id i name cs} (x : Ident) (p : Span
   apply record_inner fresh
   rw [exprBodyAt.eq_def]
   simp only [Expr.k]
-  rw [pathExprAt, resolveCtorAt]
+  simp only [pathExprAt, resolveCtorAt]
   simp only [Check.lookup, scopedPath, scopedPath.go, StateT.run_bind, StateT.run_get,
     StateT.run_pure, pure_bind, free, plain.cur, plain.root, String.empty_append, empty,
     action, ctxIsModelConst, Bool.false_eq_true, ↓reduceIte, beq_eq_false_iff_ne.mpr other.1,
@@ -908,7 +908,7 @@ theorem comparison_body (r : FieldLt) (d : Nat) {st t id key k name fs}
   unfold term
   rw [exprBodyAt.eq_def]
   simp only [Expr.k]
-  rw [binaryAt, defaultBinaryAt] <;> try solve | simp
+  simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.run_bind,
     r.pair d leaf layout found slots, ok_bind]
   rw [binaryValuesAt]

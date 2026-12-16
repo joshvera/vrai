@@ -69,7 +69,7 @@ private theorem bare_run (d : Nat) (p : Span) (b : Basis s st) (ctx : st.body.ct
   obtain ⟨lt,slot⟩ := Array.getElem?_eq_some_iff.mp layout
   obtain ⟨bound,atI⟩ := List.getElem?_eq_some_iff.mp tag
   have miss := free _ tree.absent
-  rw [pathExprAt,resolveCtorAt]
+  simp only [pathExprAt, resolveCtorAt]
   simp only [Check.lookup,scopedPath,scopedPath.go,StateT.run_bind,StateT.run_get,StateT.run_pure,
     pure_bind,miss,b.plain.cur,b.plain.root,String.empty_append,b.empty,Std.HashMap.contains_empty,
     ctx,ctxIsModelConst,Bool.false_eq_true,↓reduceIte]
@@ -96,7 +96,7 @@ private theorem qualified_run (d : Nat) (p : Span) (a : Ident) (b : Basis s st)
   obtain ⟨ds,layout,found,tag⟩ := entry.layout
   obtain ⟨lt,slot⟩ := Array.getElem?_eq_some_iff.mp layout
   obtain ⟨bound,atI⟩ := List.getElem?_eq_some_iff.mp tag
-  rw [pathExprAt,resolveCtorAt]
+  simp only [pathExprAt, resolveCtorAt]
   cases syn : st.synthetic <;>
     simp only [scopedPath,scopedPath.go,StateT.run_bind,StateT.run_get,StateT.run_pure,
       pure_bind,b.plain.cur,b.plain.root,b.uses,List.lookup_nil,String.empty_append,
