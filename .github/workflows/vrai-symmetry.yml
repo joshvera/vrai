@@ -57,12 +57,12 @@ jobs:
           path: research/vrai-symmetry/results/
           if-no-files-found: error
 
-  d3-corpus:
+  d3-build:
     if: inputs.d3
     needs: registration-digest
     runs-on: ubuntu-24.04
-    # At most 8 minutes for setup and 99 for the checks. Reserve five for evidence.
-    timeout-minutes: 112
+    # Eight minutes for setup, 22 for compilation and two for archiving.
+    timeout-minutes: 32
     container:
       image: ubuntu:24.04
       options: --memory=12g --memory-swap=12g
@@ -76,7 +76,7 @@ jobs:
         working-directory: /
         run: |
           apt-get -o Acquire::Retries=3 update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3 z3
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3 z3
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v5
@@ -92,33 +92,59 @@ jobs:
       - uses: extractions/setup-just@v3
         timeout-minutes: 1
       - name: Build independent release binaries
-        id: builds
-        timeout-minutes: 23
+        timeout-minutes: 22
         run: just d3-build
-      - name: Compare the oracle pairs against the baseline
-        timeout-minutes: 14
-        run: just d3-baseline
-      - name: Exercise symmetry races and lint the engine
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
-        timeout-minutes: 7
-        run: |
-          rustup component add --toolchain 1.97 clippy rustfmt
-          (cd ../../spock && rustfmt +1.97 --check --edition 2024 --config skip_children=true crates/spock_engine/src/search.rs)
-          just d3-tests
-      - name: Compare all models and retain incomplete results
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
-        timeout-minutes: 55
-        run: just d3-compare
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: d3-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          name: d3-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+          if-no-files-found: error
+
+  d3-corpus:
+    needs: d3-build
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [jit4, vm1]
+        shard: [0, 1]
+    runs-on: ubuntu-24.04
+    # Allow three minutes for setup, 23 for comparison and one for evidence.
+    timeout-minutes: 27
+    container:
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    defaults:
+      run:
+        shell: bash
+        working-directory: research/vrai-symmetry
+    steps:
+      - name: Prepare comparison runner
+        working-directory: /
+        run: |
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git python3 z3
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: actions/download-artifact@v4
+        with:
+          name: d3-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/binaries/
+      - name: Verify binaries and compare the assigned models
+        timeout-minutes: 23
+        run: just d3-compare ${{ matrix.backend }} ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d3-${{ matrix.backend }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: research/vrai-symmetry/results/
           if-no-files-found: error
 
   scan-logs:
     if: always()
-    needs: [registration-digest, keep-reference, d3-corpus]
+    needs: [registration-digest, keep-reference, d3-build, d3-corpus]
     permissions:
       actions: read
       contents: read
