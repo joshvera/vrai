@@ -9,7 +9,8 @@ from collections.abc import Iterable
 # The prefix survives URL quoting. Match encoded copies as well as bare
 # credentials. Neither the old nor the current secret is needed for scanning.
 TOKEN = re.compile(rb"(?i:\bjog(?:_|%5f|(?:-|%2d)(?=[a-z0-9_-]{28}))[a-z0-9._~+/=-]{16,})|am9n[XL][A-Za-z0-9_+/=-]{20,}")
-FIELD = re.compile(rb"\b(JOG_TOKEN|TURBO_TOKEN|NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN|"
+# A Bash substring expansion uses a colon too, but isn't a header.
+FIELD = re.compile(rb"(?<!\x24\{)\b(JOG_TOKEN|TURBO_TOKEN|NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN|"
                    rb"SCCACHE_WEBDAV_TOKEN|CCACHE_REMOTE_STORAGE)[:=]\s*(\S+)")
 BEARER = re.compile(rb"(?i)\b(?:bearer(?:\s+|%20)|bearer-token=)[a-z0-9_~+/.-]{16,}")
 
