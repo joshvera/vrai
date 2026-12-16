@@ -7,7 +7,7 @@ on:
 jobs:
   # Require complete excerpts and current human sign-offs for every filled row.
   check:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5

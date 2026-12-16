@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   proof:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
@@ -36,7 +36,7 @@ jobs:
           just experimental-scalar "$RUNNER_TEMP/scalar-evidence"
 
   certified-run:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
