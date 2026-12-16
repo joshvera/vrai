@@ -68,30 +68,30 @@ private def holders : TypedTLA.Expr := .fst (.var "self")
 
 private def pass : FAct :=
   let n := Expr.var "State::pass.n"
-  let sent := Expr.var "State::pass.$s"
-  let result := Expr.var "State::pass.$l0"
+  let sent := Expr.var "$s"
+  let result := Expr.var "$l:0:State::pass"
   let state := fun has => FAct.ret (.pair has (.var "State::pass.net"))
-  let branch := fun b => Expr.matchSum sent "_" (.boolLit b) "State::pass.$m"
-    (.letIn "_" (.var "State::pass.$m") (.boolLit (!b)))
+  let branch := fun b => Expr.matchSum sent "$ignore" (.boolLit b) "$m"
+    (.letIn "$ignore" (.var "$m") (.boolLit (!b)))
   .oneOf "next.n" nodes <|
   .letAct "State::pass.n" (.var "next.n") <|
   .req (.mapIdx holders n) <|
-  .op "Net.send" (.pair (.mod (.add n (.intLit 1)) (.intLit 3)) preE) "State::pass.$r0" <|
-  .letAct "State::pass.$l0" (.pair preE (.var "State::pass.$r0")) <|
+  .op "Net.send" (.pair (.mod (.add n (.intLit 1)) (.intLit 3)) preE) "$r:0:State::pass" <|
+  .letAct "$l:0:State::pass" (.pair preE (.var "$r:0:State::pass")) <|
   .letAct "State::pass.net" (.fst result) <|
   .letAct "State::pass.sent" (.snd result) <|
-  .letAct "State::pass.$s" (.var "State::pass.sent") <|
+  .letAct "$s" (.var "State::pass.sent") <|
   .any [.req (branch true) (state (.mapUpdate holders n preE)), .req (branch false) (state holders)]
 
 private def receive : FAct :=
-  let result := Expr.var "State::deliver.$l0"
-  .op "Net.recv" (.boolLit true) "State::deliver.$r0" <|
-  .letAct "State::deliver.$l0" (.pair preE (.var "State::deliver.$r0")) <|
+  let result := Expr.var "$l:0:State::deliver"
+  .op "Net.recv" (.boolLit true) "$r:0:State::deliver" <|
+  .letAct "$l:0:State::deliver" (.pair preE (.var "$r:0:State::deliver")) <|
   .letAct "State::deliver.net" (.fst result) <|
   .letAct "State::deliver.to" (.fst (.snd result)) <|
   .letAct "State::deliver.m" (.snd (.snd result)) <|
-  .letAct "State::deliver.$s" (.var "State::deliver.m") <|
-  .any [.req (.letIn "_" (.var "State::deliver.$s") (.boolLit true))
+  .letAct "$s" (.var "State::deliver.m") <|
+  .any [.req (.letIn "$ignore" (.var "$s") (.boolLit true))
     (.ret (.pair (.mapUpdate holders (.var "State::deliver.to") (.boolLit true))
       (.var "State::deliver.net")))]
 
@@ -103,13 +103,13 @@ def atMostOne : TypedTLA.Expr :=
 def ring (ops : Ops) : FxModel where
   ops := ops
   cfg := elabCfg
-  init := .op "Net.new" (.boolLit true) "init.$r0" <|
-    .letAct "init.$l0" preE <|
-    .letAct "init.net" (.var "init.$l0") <|
+  init := .op "Net.new" (.boolLit true) "$r:0:init" <|
+    .letAct "$l:0:init" preE <|
+    .letAct "init.net" (.var "$l:0:init") <|
     .ret (.pair (.mapOf "init.n" nodes (.eq (.var "init.n") (.intLit 0))) (.var "init.net"))
   next := .any [pass, receive]
-  invs := [.forallIn "type_ok.399" (.mapDom holders) (.mem (.var "type_ok.399") nodes), atMostOne]
-  hinvs := [.forallIn "type_ok.398" (.var hV) (.mem (.fst (.var "type_ok.398")) nodes)]
+  invs := [.forallIn "$type399" (.mapDom holders) (.mem (.var "$type399") nodes), atMostOne]
+  hinvs := [.forallIn "$type398" (.var hV) (.mem (.fst (.var "$type398")) nodes)]
 
 -- Local equality for the nested branch lists of FAct.
 mutual

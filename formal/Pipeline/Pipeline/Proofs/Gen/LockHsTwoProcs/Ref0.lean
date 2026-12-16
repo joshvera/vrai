@@ -29,31 +29,28 @@ def specNext : Action :=
       "lock::State::step.p"
       (TypedTLA.Expr.var "next.p")
       (TypedTLA.Action.letAct
-        "lock::State::step.$s"
+        "$s"
         (TypedTLA.Expr.mapIdx
           (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
           (TypedTLA.Expr.var "lock::State::step.p"))
         (TypedTLA.Action.any
           [TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "lock::State::step.$s")
-               "_"
+               (TypedTLA.Expr.var "$s")
+               "$ignore"
                (TypedTLA.Expr.boolLit true)
-               "lock::State::step.$m"
+               "$m"
                (TypedTLA.Expr.matchSum
-                 (TypedTLA.Expr.var "lock::State::step.$m")
-                 "_"
+                 (TypedTLA.Expr.var "$m")
+                 "$ignore"
                  (TypedTLA.Expr.boolLit false)
-                 "lock::State::step.$m"
+                 "$m"
                  (TypedTLA.Expr.matchSum
-                   (TypedTLA.Expr.var "lock::State::step.$m")
-                   "_"
+                   (TypedTLA.Expr.var "$m")
+                   "$ignore"
                    (TypedTLA.Expr.boolLit false)
-                   "lock::State::step.$m"
-                   (TypedTLA.Expr.letIn
-                     "_"
-                     (TypedTLA.Expr.var "lock::State::step.$m")
-                     (TypedTLA.Expr.boolLit false)))))
+                   "$m"
+                   (TypedTLA.Expr.letIn "$ignore" (TypedTLA.Expr.var "$m") (TypedTLA.Expr.boolLit false)))))
              (TypedTLA.Action.ret
                (TypedTLA.Expr.pair
                  (TypedTLA.Expr.mapUpdate
@@ -63,24 +60,21 @@ def specNext : Action :=
                  (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "lock::State::step.$s")
-               "_"
+               (TypedTLA.Expr.var "$s")
+               "$ignore"
                (TypedTLA.Expr.boolLit false)
-               "lock::State::step.$m"
+               "$m"
                (TypedTLA.Expr.matchSum
-                 (TypedTLA.Expr.var "lock::State::step.$m")
-                 "_"
+                 (TypedTLA.Expr.var "$m")
+                 "$ignore"
                  (TypedTLA.Expr.boolLit true)
-                 "lock::State::step.$m"
+                 "$m"
                  (TypedTLA.Expr.matchSum
-                   (TypedTLA.Expr.var "lock::State::step.$m")
-                   "_"
+                   (TypedTLA.Expr.var "$m")
+                   "$ignore"
                    (TypedTLA.Expr.boolLit false)
-                   "lock::State::step.$m"
-                   (TypedTLA.Expr.letIn
-                     "_"
-                     (TypedTLA.Expr.var "lock::State::step.$m")
-                     (TypedTLA.Expr.boolLit false)))))
+                   "$m"
+                   (TypedTLA.Expr.letIn "$ignore" (TypedTLA.Expr.var "$m") (TypedTLA.Expr.boolLit false)))))
              (TypedTLA.Action.req
                (TypedTLA.Expr.eq (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")) (TypedTLA.Expr.intLit 1))
                (TypedTLA.Action.ret
@@ -93,24 +87,21 @@ def specNext : Action :=
                    (TypedTLA.Expr.intLit 0)))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "lock::State::step.$s")
-               "_"
+               (TypedTLA.Expr.var "$s")
+               "$ignore"
                (TypedTLA.Expr.boolLit false)
-               "lock::State::step.$m"
+               "$m"
                (TypedTLA.Expr.matchSum
-                 (TypedTLA.Expr.var "lock::State::step.$m")
-                 "_"
+                 (TypedTLA.Expr.var "$m")
+                 "$ignore"
                  (TypedTLA.Expr.boolLit false)
-                 "lock::State::step.$m"
+                 "$m"
                  (TypedTLA.Expr.matchSum
-                   (TypedTLA.Expr.var "lock::State::step.$m")
-                   "_"
+                   (TypedTLA.Expr.var "$m")
+                   "$ignore"
                    (TypedTLA.Expr.boolLit true)
-                   "lock::State::step.$m"
-                   (TypedTLA.Expr.letIn
-                     "_"
-                     (TypedTLA.Expr.var "lock::State::step.$m")
-                     (TypedTLA.Expr.boolLit false)))))
+                   "$m"
+                   (TypedTLA.Expr.letIn "$ignore" (TypedTLA.Expr.var "$m") (TypedTLA.Expr.boolLit false)))))
              (TypedTLA.Action.ret
                (TypedTLA.Expr.pair
                  (TypedTLA.Expr.mapUpdate
@@ -120,24 +111,21 @@ def specNext : Action :=
                  (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "lock::State::step.$s")
-               "_"
+               (TypedTLA.Expr.var "$s")
+               "$ignore"
                (TypedTLA.Expr.boolLit false)
-               "lock::State::step.$m"
+               "$m"
                (TypedTLA.Expr.matchSum
-                 (TypedTLA.Expr.var "lock::State::step.$m")
-                 "_"
+                 (TypedTLA.Expr.var "$m")
+                 "$ignore"
                  (TypedTLA.Expr.boolLit false)
-                 "lock::State::step.$m"
+                 "$m"
                  (TypedTLA.Expr.matchSum
-                   (TypedTLA.Expr.var "lock::State::step.$m")
-                   "_"
+                   (TypedTLA.Expr.var "$m")
+                   "$ignore"
                    (TypedTLA.Expr.boolLit false)
-                   "lock::State::step.$m"
-                   (TypedTLA.Expr.letIn
-                     "_"
-                     (TypedTLA.Expr.var "lock::State::step.$m")
-                     (TypedTLA.Expr.boolLit true)))))
+                   "$m"
+                   (TypedTLA.Expr.letIn "$ignore" (TypedTLA.Expr.var "$m") (TypedTLA.Expr.boolLit true)))))
              (TypedTLA.Action.ret
                (TypedTLA.Expr.pair
                  (TypedTLA.Expr.mapUpdate
@@ -150,10 +138,10 @@ set_option maxRecDepth 100000 in
 def specInv0 : Expr :=
   TypedTLA.Expr.and
     (TypedTLA.Expr.forallIn
-      "type_ok.398"
+      "$type398"
       (TypedTLA.Expr.mapDom (TypedTLA.Expr.fst (TypedTLA.Expr.var "self")))
       (TypedTLA.Expr.mem
-        (TypedTLA.Expr.var "type_ok.398")
+        (TypedTLA.Expr.var "$type398")
         (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 1) (TypedTLA.Expr.intLit 2))))
     (TypedTLA.Expr.mem
       (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))
