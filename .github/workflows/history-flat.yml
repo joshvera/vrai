@@ -1,0 +1,22 @@
+name: History cover baseline
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/history-goals]
+    paths:
+      - spock/specs/history_read_index.spock
+      - spock/crates/spock_engine/tests/history.rs
+      - .github/workflows/history-flat.yml
+permissions:
+  contents: read
+jobs:
+  flat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just history-flat

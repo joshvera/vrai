@@ -481,3 +481,7 @@ experimental-spec-isolation-controls:
 
 experimental-spec-controls:
     python3 -B ci/spec_freeze_controls.py
+
+# F0027 reachable goal and fixed-budget flat cover baseline
+history-flat:
+    cd spock && cargo +1.97 test --locked -p spock_engine --test history -- --nocapture
