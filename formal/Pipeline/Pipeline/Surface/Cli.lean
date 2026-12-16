@@ -28,11 +28,13 @@ def typedJson (M : Model) : Json :=
   | .ok S => Json.mkObj [("ok", true), ("state", toString (repr S))]
   | .error e => Json.mkObj [("ok", false), ("error", e)]
 
-/-- One line per model of a file: whether the front end accepts it, and what it ignored. -/
+/-- One line per model of a file: whether the front end accepts it, whether it checks
+assumptions alone, and what it ignored. -/
 def censusLines (spec : String) (fe : Frontend) : List Json :=
   fe.models.map fun m =>
     match fe.meaning m with
     | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
+        ("assumptions_only", toJson r.assumptionsOnly),
         ("stabs", toJson (r.stabs.map (·.1))), ("typed", typedJson r.model)]
     | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
 
