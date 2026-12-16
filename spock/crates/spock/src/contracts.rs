@@ -1,4 +1,4 @@
-//! F0026 experimental admission and provider enumeration. No state search,
+//! F0026 standalone admission and provider enumeration. No state search,
 //! caller instrumentation or reusable summaries.
 use crate::{LoadMode, SPEC_ERROR, load_mode, suite::SuiteArgs};
 use spock_ir::{

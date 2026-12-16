@@ -1,0 +1,29 @@
+// Byte-sized refill from examples/token_bucket_rational.spock.
+// contracts.rs::eval (BvOp::Arith) and Check/Contracts.lean::eval must
+// saturate at 255. Short-circuiting keeps the checked sum defined.
+fn refill(tokens: u8) -> u8 { tokens.saturating_add(2) }
+fn low_space(tokens: u8) -> Bool { tokens >= 252 }
+fn capped(n: u8, result: u8) -> Bool {
+    (n >= 254 && result == 255) || (n < 254 && result == n + 2)
+}
+
+struct State { tokens: u8 }
+impl State {
+    action init() -> State { State { tokens: 252 } }
+    action next(self) -> State {
+        if self.tokens == 255 {
+            State { tokens: 252 }
+        } else {
+            State { tokens: refill(self.tokens) }
+        }
+    }
+    fn reserve(self) -> Bool { low_space(self.tokens) }
+}
+
+model bucket {
+    init = State::init;
+    next = State::next;
+    invariants = [State::reserve];
+    contracts = [(refill, low_space, capped)];
+    expect = ok;
+}

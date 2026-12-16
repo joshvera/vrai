@@ -47,9 +47,9 @@ variable {w : Nat → Nat} {ps : TypeWrites} {f : Labels} {src : Source}
 
 /-- Only the common comparison uses a maximum. Actual replay and the
 enclosing step use the original path, its residual depth and its frames. -/
-theorem history_step (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src) (sel : GuardPath es path pick) :
-    ∃ t as out, Corresponds (graph [] (choice es)) src ps t ∧
+theorem history_step {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (sel : GuardPath es path pick) :
+    ∃ t as out, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Along src.layout t.model.M.cfg 15 es as path pick out ∧
       ∀ i j, ∃ depth k xs ys putS putT,
         locate sourceFrame i j es path = some (xs,putS) ∧
@@ -126,8 +126,8 @@ theorem stage_bounds (test : TypedTLA.Expr) (bs : List TypedTLA.Action) :
 /-- Seven fits the first edit and the return to it, but the intervening
 edit needs eight. At their own depths all stages retain both flags,
 including a middle underflow between equal successful returns. -/
-theorem unequal_depths :
-    ∃ src t as test bs, Valid request "demo" src ∧ accept request "demo" = .ok t ∧
+theorem unequal_depths (req : InputFile := .demo) :
+    ∃ src t as test bs, Valid (nestedFor req) req.key src ∧ accept (nestedFor req) req.key = .ok t ∧
       t.model.M.next = .any as ∧ as[0]? = some (.req test (.any bs)) ∧
       let base := originalSite test bs
       let us := editsAtDepth test bs
@@ -142,7 +142,7 @@ theorem unequal_depths :
         see u.1 0 u.2 = (([],false),([],false)) ∧ see u.1 i64max u.2 = (([],true),([],true)) ∧
         see u.1 (i64min+1) u.2 =
           (([i64min,i64min].map (row "n"),true),([.int i64min,.int i64min],true)) := by
-  obtain ⟨src,t,as,test,bs,v,ok,next,slot,_,short,hits⟩ := reuse_eight
+  obtain ⟨src,t,as,test,bs,v,ok,next,slot,_,short,hits⟩ := reuse_eight req
   obtain ⟨distinct,peak,groups⟩ := stage_bounds test bs
   have first := groups (7,innerSite test bs) (by simp [editsAtDepth])
   have second := groups (8,outerSite test bs) (by simp [editsAtDepth])
@@ -167,8 +167,8 @@ def dropMiddle := [guardedAt 115 225 (.add 1 1) [shiftSite 158 1 (-1),shiftSite 
 
 /-- No common forest can explain a swap, lost duplicate or missing
 underflow, even allowing the typed lists to vary independently. -/
-theorem reject_mutations :
-    ∃ src, Valid request "demo" src ∧
+theorem reject_mutations (req : InputFile := .demo) :
+    ∃ src, Valid (nestedFor req) req.key src ∧
       segment src.layout (-1) steps 6 = ([-2,-3,-2].map (row "n"),false) ∧
       segment src.layout (-1) swapKids 8 = ([-3,-2,-2].map (row "n"),false) ∧
       segment src.layout (-1) dropDup 8 = ([-2,-3].map (row "n"),false) ∧
@@ -177,17 +177,19 @@ theorem reject_mutations :
       ∀ flat ys zs, Grouped 6 flat (steps,ys) →
         ¬ Grouped 8 flat (swapKids,zs) ∧ ¬ Grouped 8 flat (dropDup,zs) ∧
         ¬ Grouped 8 flat (dropMiddle,zs) := by
-  have parts : (bounded request "demo").map (fun s =>
+  have parts : (bounded (nestedFor req) req.key).map (fun s =>
       [segment s.layout (-1) steps 6,segment s.layout (-1) swapKids 8,
        segment s.layout (-1) dropDup 8,segment s.layout (i64min+1) steps 6,
        segment s.layout (i64min+1) dropMiddle 8]) =
       some [([-2,-3,-2].map (row "n"),false),([-3,-2,-2].map (row "n"),false),
         ([-2,-3].map (row "n"),false),([i64min,i64min].map (row "n"),true),
-        ([i64min,i64min].map (row "n"),false)] := by decide +kernel
+        ([i64min,i64min].map (row "n"),false)] := by
+    rw [nestedFor,bounded_at]
+    decide +kernel
   obtain ⟨src,bound,hits⟩ := Option.map_eq_some_iff.mp parts
   simp only [List.cons.injEq] at hits
   obtain ⟨orig,order,loss,err,clean,_⟩ := hits
-  obtain ⟨_,t,_⟩ := control
+  obtain ⟨_,t,_⟩ := control req
   refine ⟨src,bounded_iff.mp bound,orig,order,loss,err,clean,fun flat ys zs base => ⟨?_,?_,?_⟩⟩
   · intro h
     have eq := congrArg Prod.fst (h.agree base src.layout t.model.M.cfg (-1))

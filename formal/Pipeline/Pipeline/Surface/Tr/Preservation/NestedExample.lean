@@ -31,8 +31,8 @@ theorem nested_tree : ∃ flat, Operand nested nestedMarks flat 3 := by
 
 variable {src : Source} {q : Int}
 
-theorem nested_recordings (v : Valid (graph [] (withSiblings (nestedBlock q nested))) "demo" src) :
-    ∃ last id, Front.run (graph [] (withSiblings (nestedBlock q nested))) "demo" = .ok last ∧
+theorem nested_recordings {req : InputFile} (v : Valid (graphAt req [] (withSiblings (nestedBlock q nested))) req.key src) :
+    ∃ last id, Front.run (graphAt req [] (withSiblings (nestedBlock q nested))) req.key = .ok last ∧
       last.stateTy = some (.def_ id) ∧ Recorded id last (siblings ++ nestedWrites nestedMarks) ∧
       (Capture.stepCx last).tyAtRec 0 ⟨163,166⟩ = none ∧
       (Capture.stepCx last).tyAtRec 0 ⟨166,168⟩ = some .int ∧
@@ -81,30 +81,30 @@ theorem nested_execute {s : Schema} (fields : s.fields = [("n",.int)]) (q n : In
   · simp only [x,y] at ok
     simp [ok]
 
-theorem nested_source (v : Valid (graph (nestedBlock q nested) useX) "demo" src) (n : Int) :
+theorem nested_source {req : InputFile} (v : Valid (graphAt req (nestedBlock q nested) useX) req.key src) (n : Int) :
     successors src (row "n" n) = ((nestedOutcome q n).1.map (row "n"),(nestedOutcome q n).2) := by
   rw [selected_execute v]
-  exact nested_execute (Witness.select_methods v).fields q n 12
+  exact nested_execute (Witness.select_methods (template v)).fields q n 12
 
-theorem nested_outcomes (v : Valid (graph (nestedBlock q nested) useX) "demo" src) :
-    ∃ t, Corresponds (graph (nestedBlock q nested) useX) src (nestedWrites nestedMarks) t ∧
+theorem nested_outcomes {req : InputFile} (v : Valid (graphAt req (nestedBlock q nested) useX) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req (nestedBlock q nested) useX) src (nestedWrites nestedMarks) t ∧
       ∀ n, t.model.M.evA (targetEnv n) t.model.M.next =
         ((nestedOutcome q n).1.map TypedTLA.Val.int,(nestedOutcome q n).2) := by
   obtain ⟨_,tree⟩ := nested_tree
   obtain ⟨t,c⟩ := (nested_accepted tree nested_location v).2
   exact ⟨t,c,fun n => c.outcome (nested_source v n)⟩
 
-theorem nested_choice_source (v : Valid (graph [] (withSiblings (nestedBlock q nested))) "demo" src)
+theorem nested_choice_source {req : InputFile} (v : Valid (graphAt req [] (withSiblings (nestedBlock q nested))) req.key src)
     (n : Int) :
     successors src (row "n" n) =
       (((nestedOutcome q n).1 ++ [1,2,1]).map (row "n"),(nestedOutcome q n).2) := by
-  have fields := (Witness.select_methods v).fields
+  have fields := (Witness.select_methods (template v)).fields
   rw [selected_execute v,sibling_execute fields,nested_execute fields q n 10]
   simp [combine]
 
-theorem nested_choice_outcomes
-    (v : Valid (graph [] (withSiblings (nestedBlock q nested))) "demo" src) :
-    ∃ t, Corresponds (graph [] (withSiblings (nestedBlock q nested))) src
+theorem nested_choice_outcomes {req : InputFile}
+    (v : Valid (graphAt req [] (withSiblings (nestedBlock q nested))) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req [] (withSiblings (nestedBlock q nested))) src
       (siblings ++ nestedWrites nestedMarks) t ∧ ∀ n,
         t.model.M.evA (targetEnv n) t.model.M.next =
           (((nestedOutcome q n).1 ++ [1,2,1]).map TypedTLA.Val.int,(nestedOutcome q n).2) := by

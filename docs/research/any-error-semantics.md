@@ -3,7 +3,7 @@
 **Trying later arms preserves the safety verdict if every fault stays fatal.**
 For pure, terminating steps within budget, keeping and erasing post-fault
 candidates are observationally equivalent for pass/fail. Keep the ordered
-list and error bit ([F0019](../F0019-surface-semantics.md), [#249](https://github.com/joshvera/vrai/issues/249)).
+list and error bit ([F0019](../F0019-surface-semantics.md), [#249](https://github.com/vrai-lang/vrai/issues/249)).
 
 Start at `self.n = i64::MAX`. X returns `S { n: self.n + 1 }`, Z returns
 `S { n: 0 }`. A true `require` enters the choice without guaranteeing a
@@ -29,8 +29,8 @@ or a supplied absolute Spock path.
 
 ## Spock 0.18 differential
 
-[Experimental run](https://github.com/joshvera/vrai/actions/runs/49716226533) on
-[f53860cc](https://github.com/joshvera/vrai/commit/f53860cc7283fb2e05f1980771b41edfb14e29b4), based on
+[Experimental run](https://github.com/vrai-lang/vrai/actions/runs/49716226533) on
+[f53860cc](https://github.com/vrai-lang/vrai/commit/f53860cc7283fb2e05f1980771b41edfb14e29b4), based on
 `d8c90c30`. Run [`just docs/research/any-error/agreement`](any-error/justfile)
 on a hosted Linux runner with Rust 1.97 and the repository’s Lean toolchain.
 It builds the release CLI and both export tools before adding a test-only VM
@@ -92,7 +92,7 @@ the fixture states from init. [Hand-derived cases](any-error/cases.py) bound
 the state inputs and pin the event order. Reaching an unlisted value fails.
 This is fixture evidence for keeping faults fatal. It proves no general
 equivalence and admits no models. The 206 binder models overlap the 228
-nonliteral cases. [#383](https://github.com/joshvera/vrai/pull/383) did not refresh
+nonliteral cases. [#383](https://github.com/vrai-lang/vrai/pull/383) did not refresh
 the whole-model census, so there is no measured marginal admission count
 at `d8c90c30`.
 
@@ -172,7 +172,7 @@ instead of [Eval.lean:423][collect]'s stale 1832–1876.
 
 ## TLC and TLA+
 
-In [pinned TLC](https://github.com/joshvera/vrai/releases/tag/tlc-6926ea7),
+In [pinned TLC](https://github.com/vrai-lang/vrai/releases/tag/tlc-6926ea7),
 Boolean [`\E x \in S : P(x)`][exists], [disjunction lists][list] and [binary
 disjunction][or] stop at the first true operand or witness. Earlier
 exceptions propagate. With `P(x) == (1 \div x = 1)`, `P(1) \/ P(0)` skips

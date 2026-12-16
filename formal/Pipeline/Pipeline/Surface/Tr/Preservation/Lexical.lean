@@ -20,7 +20,8 @@ def outerNames : LocalWrites := [(⟨192,193⟩,"x")]
 def lexicalChoice (ss : List SStmt) : SExpr :=
   .mk (.any [] (.arms [.mk (.block (.mk ss useX ⟨143,181⟩)) ⟨143,181⟩,outerRead])) ⟨142,230⟩
 
-def lexicalGraph (ss : List SStmt) := graph [lexicalLet] (lexicalChoice ss)
+def lexicalGraphFor (req : InputFile) (ss : List SStmt) := graphAt req [lexicalLet] (lexicalChoice ss)
+def lexicalGraph (ss : List SStmt) := lexicalGraphFor .demo ss
 
 variable {s : Schema} {ss : List SStmt} {w : Writes} {src : Source}
 
@@ -162,8 +163,8 @@ theorem Suffix.lexical {ps xs id st m}
     (sp := ⟨142,230⟩) (lo := 185) (empty.push "x") both names
     (fun inner uses => seq.form (empty.push "x") rfl inner dispatch uses)
 
-theorem lexical_trace (syntaxOK : Series ss 143 w)
-    (v : Valid (lexicalGraph ss) "demo" src) :
+theorem lexical_trace {req : InputFile} (syntaxOK : Series ss 143 w)
+    (v : Valid (lexicalGraphFor req ss) req.key src) :
     Trace [lexicalLet] (lexicalChoice ss) ((returned 185 ++ w.types) ++ sumWrites)
       (outerNames ++ w.names) := by
   obtain ⟨enums,input⟩ := step_size v
@@ -184,9 +185,9 @@ theorem lexical_trace (syntaxOK : Series ss 143 w)
       (by decide) fits.2 last.2).1,
     fun a => frames.outer a rfl,fun hits dispatch names => seq.lexical hits dispatch names⟩
 
-theorem lexical_accepted (syntaxOK : Series ss 143 w)
-    (v : Valid (lexicalGraph ss) "demo" src) :
-    Resolved (lexicalGraph ss) src ((returned 185 ++ w.types) ++ sumWrites) (outerNames ++ w.names) :=
+theorem lexical_accepted {req : InputFile} (syntaxOK : Series ss 143 w)
+    (v : Valid (lexicalGraphFor req ss) req.key src) :
+    Resolved (name := req.key) (lexicalGraphFor req ss) src ((returned 185 ++ w.types) ++ sumWrites) (outerNames ++ w.names) :=
   (lexical_trace syntaxOK v).resolved v
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

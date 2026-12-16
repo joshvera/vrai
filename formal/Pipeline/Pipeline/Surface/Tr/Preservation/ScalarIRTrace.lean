@@ -26,17 +26,17 @@ def IREnd (c : SpockIR.Ctx) (tr : List Val) (P : SpockIR.Val → Prop) : Prop :=
   (∃ xs, c.initStates = .ok xs ∧ state 0 ∈ xs ∧ c.stateIn (state 0) = .ok true) ∧
     ∃ ls d, tr.reverse = .int 0 :: ls ∧ Composed.Prog.Steps (irLine c) (state 0) ls d ∧ P d
 
-variable {k : Int} {src : Source} {m : Model}
+variable {f : FileSites} {k : Int} {src : Source} {m : Model}
 
-private theorem fixed (v : Valid (family k) "demo" src) :
+private theorem fixed (v : Valid (requestAt f k) f.exterior.selection.key src) :
     admitted src (initial src) (row "n" 0) ∧
     ∀ n, predicate src.layout src.constraint (row "n" n) = some true := by
-  unfold family at v
+  unfold requestAt at v
   obtain ⟨reset,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed v
   rw [reset]
   exact ⟨⟨⟨_,rfl,.head _⟩,(preds 0).1⟩,fun n => (preds n).1⟩
 
-theorem line_iff (v : Valid (family k) "demo" src) (n j : Int) :
+theorem line_iff (v : Valid (requestAt f k) f.exterior.selection.key src) (n j : Int) :
     sourceLine src (row "n" n) (.int j) (row "n" j) ↔
       irLine (Dump.Unary.run k) (state n) (.int j) (state j) := by
   rcases expansions v n with ⟨ns,rows,vals⟩ | ⟨err,_,_,fail⟩
@@ -48,7 +48,7 @@ theorem line_iff (v : Valid (family k) "demo" src) (n j : Int) :
 
 /-- Induct over the supplied labels in order. Generalizing the
 starting integer also covers suffixes away from reset. -/
-theorem steps_iff (v : Valid (family k) "demo" src) (ls : List Val) (n : Int)
+theorem steps_iff (v : Valid (requestAt f k) f.exterior.selection.key src) (ls : List Val) (n : Int)
     (P : Record → Prop) (Q : SpockIR.Val → Prop)
     (related : ∀ j, P (row "n" j) ↔ Q (state j)) :
     (∃ r, Composed.Prog.Steps (sourceLine src) (row "n" n) ls r ∧ P r) ↔
@@ -73,7 +73,7 @@ theorem steps_iff (v : Valid (family k) "demo" src) (ls : List Val) (n : Int)
         obtain ⟨_,tail,hit⟩ := (ih j).mpr ⟨_,rest,h⟩
         exact ⟨_,.step ((line_iff v n j).mpr edge) tail,hit⟩
 
-theorem end_iff (v : Valid (family k) "demo" src) (tr : List Val)
+theorem end_iff (v : Valid (requestAt f k) f.exterior.selection.key src) (tr : List Val)
     (P : Record → Prop) (Q : SpockIR.Val → Prop)
     (related : ∀ n, P (row "n" n) ↔ Q (state n)) :
     SourceEnd src tr P ↔ IREnd (Dump.Unary.run k) tr Q := by
@@ -106,7 +106,7 @@ private theorem past_good (ls : List Val) (x : Val) (past : List Val)
 
 /-- Relate each actual constrained typed step to the source at the
 current origin. The final state's error bit is deliberately untested. -/
-private theorem checked_steps (v : Valid (family k) "demo" src)
+private theorem checked_steps (v : Valid (requestAt f k) f.exterior.selection.key src)
     (agree : ∀ n, Same "n" (successors src (row "n" n)) (m.evA (targetEnv n) m.next))
     (keep : ∀ n j, m.inModel (.int n) (.int j) = some true)
     (P : Record → Prop) (Q : Val → Prop) (related : ∀ n, P (row "n" n) ↔ Q (.int n))
@@ -152,8 +152,8 @@ private theorem checked_steps (v : Valid (family k) "demo" src)
 /-- One accepted model for all supplied traces and endpoint tests.
 The chronological path starts at the actual reset, including singleton
 traces. Empty or malformed traces cannot produce a checked endpoint. -/
-theorem finite (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem finite (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       t.model.M = targetAt (-k) ∧ Pipeline.Lowering.checkLowering (Dump.Unary.run k) t.model.M = true ∧
       (∀ n, Same "n" (successors src (row "n" n)) (t.model.M.evA (targetEnv n) t.model.M.next)) ∧
       ∀ (tr : List Val) (P : Record → Prop) (Q : Val → Prop),
@@ -192,8 +192,8 @@ def faultAt (c : SpockIR.Ctx) (s : SpockIR.Val) : Prop :=
 
 /-- A failed expansion can end a trace, never extend one. This rules
 out all proposed destinations, even those reachable by some other path. -/
-theorem failed_end (v : Valid (family k) "demo" src) {t}
-    (ok : accept (family k) "demo" = .ok t) (tr : List Val) :
+theorem failed_end (v : Valid (requestAt f k) f.exterior.selection.key src) {t}
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (tr : List Val) :
     let c := Dump.Unary.run k
     let failed := IREnd c tr (faultAt c)
     (failed ↔ SourceEnd src tr (fun r => expansion (successors src r) = none)) ∧
@@ -232,7 +232,7 @@ open Pipeline.Lowering (IRReach)
 
 /-- Recover a finite witness for the particular reachable IR state.
 No extra step is inserted for reset or for an empty suffix. -/
-theorem finite_ir (v : Valid (family k) "demo" src) (s : SpockIR.Val) :
+theorem finite_ir (v : Valid (requestAt f k) f.exterior.selection.key src) (s : SpockIR.Val) :
     IRReach (Dump.Unary.run k) s ↔ ∃ tr, IREnd (Dump.Unary.run k) tr (· = s) := by
   let c := Dump.Unary.run k
   have build {d} (h : IRReach c d) : ∃ ls, ∀ {more dst},

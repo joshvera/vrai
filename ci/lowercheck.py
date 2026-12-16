@@ -116,7 +116,9 @@ def main():
         failed |= bool(bad)
     if a.proved:
         for m in sorted((proved - checked) & ran):
-            print(f"UNEXPECTED {m}: proved check did not pass")
+            result = next(r for r in res if r["model"] == m)
+            reason = result.get("proved", result)
+            print(f"UNEXPECTED {m}: proved check did not pass: {json.dumps(reason)}")
         for m in sorted(checked - proved):
             print(f"UNEXPECTED {m}: proved check passes, add it to {a.proved}")
         failed |= proved != checked

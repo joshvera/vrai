@@ -1,6 +1,6 @@
 # F0026: Contracts at a checked boundary
 
-Design and experimental pilot, 2026-12-12. The original inventory
+Design and standalone byte checks. The original inventory from 2026-12-12
 uses `codex/contracts` at local `origin/main`
 `1dcdd874c4ce5518dff6aa1114983f5b109ccafe`. All line references are to
 that tree. The step 1 implementation starts from local `origin/main`
@@ -23,7 +23,7 @@ who must produce one.
   change (`docs/type-directed-syntax.md:19-39`,
   `docs/F0019-surface-semantics.md:1006-1018`).
 - Apply Josh's “Ship new checks behind a flag” rule from
-  [PR #212](https://github.com/joshvera/vrai/pull/212) to each check. It is
+  [PR #212](https://github.com/vrai-lang/vrai/pull/212) to each check. It is
   a launch requirement supplied for this design, absent from this base's
   `AGENTS.md`. A failing control and clean full-corpus CI are prerequisites
   for either default enablement or public documentation.
@@ -496,7 +496,8 @@ on the candidate revision.
 
 ## 7. Smallest acceptance tests, in order
 
-Step 1 is experimental. Steps 2 through 8 are proposals.
+Step 1 and standalone provider enumeration from step 2 are available.
+Runtime checks at call sites and the remaining steps are proposals.
 
 | Step | Passing control | Breaking model and expected result |
 | --- | --- | --- |
@@ -509,12 +510,25 @@ Step 1 is experimental. Steps 2 through 8 are proposals.
 | 7. Component composition | Prove the bit projection and connect a sender bounded by 2 to the receiver above. | Allow a reachable send of 3. Report the receiver's unmet assumption with the prefix. Let toggle change the count by one and reject the projection. |
 | 8. Driver evidence | Reset a one-slot store, take a write, observe it and refuse a disabled probe unchanged. | Acknowledge without writing, mutate on refusal, or refuse an everywhere-enabled write without hidden steps. Reject each trace or strict refusal. All unsupported gives no coverage. A broken harness gives no system verdict. |
 
-### Experimental step 1
+### Standalone contract checks
 
-`--experimental-contract-feasibility` selects only admission checking for
-one concrete model. Without the flag both checkers reject the setting.
+In `research/contracts`, run `just provider` to check the
+[counter](../spock/crates/spock/tests/fixtures/contracts/counter.spock).
+The model requests `contracts = [(bump, room, raised)];`. Of 256 inputs,
+`room` admits 255. For each of those, `bump` returns a byte that satisfies
+`raised`. The first witness is zero.
+
+On `spock check`, `--contract-feasibility` enumerates admissions for one
+concrete model. Add `--contract-provider` to evaluate the body and check the
+postcondition on each admitted input. A false postcondition reports the
+input and result and fails. An empty admission domain fails in either mode.
+Both modes replace state search. They do not check that callers satisfy
+the admission predicate. Without the feasibility flag both checkers
+reject the setting. The old `--experimental-contract-feasibility` and
+`--experimental-contract-provider` spellings remain aliases.
+
 Use the exact concrete model name, including any expanded bindings such as
-`counter[Net=Other]`. The pilot supports local, non-generic effect traits.
+`counter[Net=Other]`. The checker supports local, non-generic effect traits.
 An initializer in `impl State` selects the same instances whether it returns
 `Self` or `State`. Each selected handler must declare every required
 operation with the matching signature, including unused operations.
@@ -532,27 +546,42 @@ independent of reachability.
 
 Each request reports its model and resolved triple, the number checked,
 the number admitted and the first witness if any. An error-free full pass
-with no witness reports `empty` and fails. The experimental `--contract-limit`
+with no witness reports `empty` and fails. The `--contract-limit` option
 bounds the prefix length. An incomplete pass reports `unknown`, even with
 a witness, since definedness remains open. Undefined arithmetic reports the
-input and location. The pilot evaluates Boolean and byte literals, the
+input and location. The checker evaluates Boolean and byte literals, the
 argument, bound scalar constants, Boolean connectives, comparisons, simple
 conditionals and byte arithmetic (including wrapping and saturating
 addition, subtraction and multiplication). Unsupported expressions, including
 helper calls, stop the request without an emptiness verdict.
 
-Run `just rust`, `just breaking` and `just differential` in
-`research/contracts`. The differential uses the parser graph and the
-Surface executable. These are observed results. No theorem, provider check,
-caller check, state exploration, summary reuse or aggregate verdict follows.
-Full-corpus CI evidence is still required before promotion.
+Run `just differential` in `research/contracts` for the Rust and Lean Surface
+controls. The [contract differential](../.github/workflows/contracts.yml)
+runs `just corpus` nightly and on demand. It compares ordinary and
+contract-mode release IR, checks both spellings against both executables
+and saves one result per concrete model in `contract-results/models.jsonl`.
+These modes return before JIT or VM compilation. Only the ordinary
+counter control searches states on both backends.
+
+The current core and effects models declare no contracts. Their refusals
+are compatibility checks. The two SharedWire symmetry models in
+[`two_phase_sym.spock`](../spock/bench/effects/symmetry/two_phase_sym.spock)
+already fail Rust lowering because their queue depends on atom order.
+Surface accepts the setting and reports no contracts. The job checks
+these two identities and diagnostics separately. The [Spock 0.18 additions](../research/contracts/core-018.txt)
+pin 29 more core models by identity, Rust lowering result and Surface
+refusal. Seven already fail Rust lowering. On 13 more, Surface reports
+a front-end limit before checking for contracts. A new request needs
+an explicit expectation. The passing and breaking controls exercise
+the contract evaluator. These comparisons are executable observations,
+with no claim about summary reuse or whole-model safety.
 
 ## Decisions settled by Josh, 2026-12-12
 
 1. **Attachment.** Contracts start as model-scoped triples with explicit
    input domains and effective bindings.
 2. **Publication.** Reusable function summaries are named requests under
-   a model. Standalone checking stays experimental.
+   a model. Standalone checking started behind experimental flags.
 3. **Availability.** Potentially blocking handlers need explicit availability
    promises. Always enforce the nonempty-case rule.
 

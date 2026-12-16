@@ -49,7 +49,8 @@ def binding (c : Int) := bindSite p.binder p.stmt (p.init c)
 def arms (q b : Int) := [result p.first 1,
   blockAt p.arm ([.require (p.test.condition q b) p.test.req],readX p.restored),readX p.last]
 
-def model (c q b : Int) := graph [p.binding c] (choiceOf (p.arms q b))
+def model (c q b : Int) (req : InputFile := .demo) :=
+  graphAt req [p.binding c] (choiceOf (p.arms q b))
 
 def flat : TypeWrites :=
   [(p.offset,.number),(p.one,.number),(p.projection,.number),(p.base,.state)]
@@ -74,9 +75,9 @@ structure Placed (c q b : Int) : Prop where
 
 variable {p} {c q b : Int}
 
-theorem placed {src} (v : Valid (p.model c q b) "demo" src) : p.Placed c q b := by
+theorem placed {req : InputFile} {src} (v : Valid (p.model c q b req) req.key src) : p.Placed c q b := by
   obtain ⟨_,sub,seq,_⟩ := BlockAt.placed (b := ⟨112,233⟩) (ss := [p.binding c])
-    (e := choiceOf (p.arms q b)) v.2.1
+    (e := choiceOf (p.arms q b)) (template v).2.1
   unfold binding bindSite init at seq
   obtain ⟨start,r,_,sep,tail⟩ := seq.cons
   have root := tail.nil

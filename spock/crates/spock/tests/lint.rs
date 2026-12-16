@@ -1,6 +1,6 @@
 //! `spock lint`: findings with a fix, a way to verify it, and measured reductions.
 //!
-//! Adapted from Josh Vera's `tests/lint.rs` in `joshvera/vrai` (MIT).
+//! Adapted from Josh Vera's `tests/lint.rs` in `vrai-lang/vrai` (MIT).
 
 use std::process::Command;
 

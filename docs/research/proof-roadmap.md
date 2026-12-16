@@ -14,20 +14,20 @@ connection to an actual checker result. Expand from there.
 
 Three general proof objectives emerged from reviewing C1 and C4.
 
-- [#248](https://github.com/joshvera/vrai/issues/248) Translation completeness. Every valid input within independently specified bounds translates, including its requested properties and fairness conditions.
-- [#249](https://github.com/joshvera/vrai/issues/249) Semantic preservation. Relate independently specified source behavior to the typed model and IR, including errors and both directions of verdict transfer.
-- [#273](https://github.com/joshvera/vrai/issues/273) Released-binary verdicts. Establish what connects an answer from the distributed executable to the source-level guarantee.
+- [#248](https://github.com/vrai-lang/vrai/issues/248) Translation completeness. Every valid input within independently specified bounds translates, including its requested properties and fairness conditions.
+- [#249](https://github.com/vrai-lang/vrai/issues/249) Semantic preservation. Relate independently specified source behavior to the typed model and IR, including errors and both directions of verdict transfer.
+- [#273](https://github.com/vrai-lang/vrai/issues/273) Released-binary verdicts. Establish what connects an answer from the distributed executable to the source-level guarantee.
 
 The review also identified concrete gaps and a separate case-study decision.
 
-- [#255](https://github.com/joshvera/vrai/issues/255) Support weak and strong fairness with a `changes:` view, including its effect on enabledness.
-- [#163](https://github.com/joshvera/vrai/issues/163) Establish machine closure under constraints and distinguish unreachable property antecedents.
-- [#259](https://github.com/joshvera/vrai/issues/259) Reconcile the historical C8 review pins with the corrected redb store and the narrower certified configurations.
+- [#255](https://github.com/vrai-lang/vrai/issues/255) Support weak and strong fairness with a `changes:` view, including its effect on enabledness.
+- [#163](https://github.com/vrai-lang/vrai/issues/163) Establish machine closure under constraints and distinguish unreachable property antecedents.
+- [#259](https://github.com/vrai-lang/vrai/issues/259) Reconcile the historical C8 review pins with the corrected redb store and the narrower certified configurations.
 
 Two existing workstreams affect the eventual scope.
 
-- [#158](https://github.com/joshvera/vrai/issues/158) Extend the Lean checker and translator to the selected 0.16 language features.
-- [#40](https://github.com/joshvera/vrai/issues/40) Consider making proved lowering the production front end. This remains an architectural option.
+- [#158](https://github.com/vrai-lang/vrai/issues/158) Extend the Lean checker and translator to the selected 0.16 language features.
+- [#40](https://github.com/vrai-lang/vrai/issues/40) Consider making proved lowering the production front end. This remains an architectural option.
 
 The first three objectives are the main proof program. The remaining issues
 should have their own acceptance tests and schedules.

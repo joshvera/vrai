@@ -2,7 +2,7 @@
 
 **Status.** The [reading packet](headline-claims.md) limits C8 to the three
 corrected certificate runs below. The excerpts still pin `4fe6f53`.
-[#259](https://github.com/joshvera/vrai/issues/259) tracks moving those pins
+[#259](https://github.com/vrai-lang/vrai/issues/259) tracks moving those pins
 and reconciling the property inventory. The eviction-enabled `cert` in the
 historical excerpt has an unbounded pending sequence at the tested revision
 even with three versions. Testbed [PR 48](https://github.com/joshvera/conformance-testbed/pull/48)

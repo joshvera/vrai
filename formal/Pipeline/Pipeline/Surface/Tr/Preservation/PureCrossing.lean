@@ -78,13 +78,13 @@ section Adjustment
 
 variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround} {m : BlockAt.MethodSites}
   {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites} {limit c q b : Int} {src : Source} {t : TFull}
-  (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src)
+  (v : Valid (r.atThreshold limit d o h m u z p c q b) d.selection.key src)
 
 open _root_.Surface BlockAt in
 /-- Invert the independent step check before the new local is in scope.
 Keep the tail inference separate, since the choice sees the pushed binding. -/
 theorem inferred {e tail : SExpr} {x stmt}
-    (valid : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] tail)) "demo" src) :
+    (valid : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] tail)) d.selection.key src) :
     ∃ s val env out, expr s true 16 [("self",.state)] false none e = some val ∧
       expr s true 16 env true (some .state) tail = some out := by
   have run : read (Witness.withMethods (m.threshold limit o h u [bindSite x stmt e] tail)) "demo" = some src :=
@@ -446,7 +446,7 @@ section Offset
 
 variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround} {m : BlockAt.MethodSites}
   {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites} {limit q b : Int} {src : Source} {t : TFull}
-  (v : Valid (r.atThreshold limit d o h m u z p 0 q b) "demo" src)
+  (v : Valid (r.atThreshold limit d o h m u z p 0 q b) d.selection.key src)
 
 include v
 
@@ -582,7 +582,7 @@ end Offset
 
 variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround} {m : BlockAt.MethodSites}
   {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites} {limit : Int} {src : Source} {t : TFull}
-  (v : Valid (r.atThreshold limit d o h m u z p 0 1 4) "demo" src)
+  (v : Valid (r.atThreshold limit d o h m u z p 0 1 4) d.selection.key src)
 
 include v
 

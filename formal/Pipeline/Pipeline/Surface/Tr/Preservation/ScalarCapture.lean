@@ -233,22 +233,42 @@ theorem safe_ir : IRSafe (ctx .lt) := by
     · exact ⟨_,enabled,here (by apply result; decide +kernel) (by simp)⟩
     · exact ⟨_,disabled,here (by apply result; decide +kernel) (by simp)⟩
 
+theorem checked_at {f : FileSites} {src : Source}
+    (v : Valid (inputAt f) f.exterior.selection.key src) :
+    ∃ t, accept (inputAt f) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
+      checkLowering (ctx .lt) t.model.M = true ∧ checkLowering (ctx .le) t.model.M = false ∧
+      IRSafe (ctx .lt) ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
+  obtain ⟨t,a,label,eq,agreement⟩ := exact_target v
+  have pass : checkLowering (ctx .lt) t.model.M = true := by rw [eq]; exact compared
+  have safe := checkLowering_sound pass safe_ir
+  exact ⟨t,a,label,pass,by rw [eq]; exact refused,safe_ir,safe,agreement.mpr safe⟩
+
 theorem checked :
     ∃ src t, Valid input "demo" src ∧ accept input "demo" = .ok t ∧ t.invNames = ["safe"] ∧
       checkLowering (ctx .lt) t.model.M = true ∧ checkLowering (ctx .le) t.model.M = false ∧
       IRSafe (ctx .lt) ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
   obtain ⟨src,v⟩ := valid
-  obtain ⟨t,a,label,eq,agreement⟩ := exact_target v
-  have pass : checkLowering (ctx .lt) t.model.M = true := by rw [eq]; exact compared
-  have safe := checkLowering_sound pass safe_ir
-  exact ⟨src,t,v,a,label,pass,by rw [eq]; exact refused,safe_ir,safe,agreement.mpr safe⟩
+  obtain ⟨t,rest⟩ := checked_at v
+  exact ⟨src, t, v, rest⟩
+
+/-- This recognizer checks a fixed dump, including its model name.
+Lowering alone (checked_at) does not establish matching names. -/
+theorem recognized_at {f : FileSites} {src : Source}
+    (v : Valid (inputAt f) f.exterior.selection.key src) (name : (tree .lt).model.name = f.exterior.selection.key)
+    {s} (ok : recognize s = some .lt) :
+    ∃ p c t, decode s = .ok p ∧ p.model.name = f.exterior.selection.key ∧ SpockIR.Ctx.load p = .ok c ∧
+      accept (inputAt f) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧ checkLowering c t.model.M = true ∧
+      IRSafe c ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
+  obtain ⟨t,a,label,pass,_,rest⟩ := checked_at v
+  exact ⟨tree .lt,_,t,exact_decode.mp ok,name,loaded .lt,a,label,pass,rest⟩
 
 theorem recognized {s} (ok : recognize s = some .lt) :
     ∃ p c src t, decode s = .ok p ∧ SpockIR.Ctx.load p = .ok c ∧ Valid input "demo" src ∧
       accept input "demo" = .ok t ∧ t.invNames = ["safe"] ∧ checkLowering c t.model.M = true ∧
       IRSafe c ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
-  obtain ⟨src,t,v,a,label,pass,_,rest⟩ := checked
-  exact ⟨_,_,src,t,exact_decode.mp ok,loaded .lt,v,a,label,pass,rest⟩
+  obtain ⟨src,v⟩ := valid
+  obtain ⟨p,c,t,decoded,_,loaded,rest⟩ := recognized_at v rfl ok
+  exact ⟨p, c, src, t, decoded, loaded, v, rest⟩
 
 
 /-! Vary only the operand in the strict program term. No decoding or
@@ -269,8 +289,9 @@ theorem compared (fit : i64 k = true) :
   let receiver : TypedTLA.Expr := .add (.var "self") (.intLit 1)
   let sub : TypedTLA.Expr := .sub (.intLit 0) (.intLit k)
   let lit : TypedTLA.Expr := .intLit (-k)
-  change (((ceq cfgE sub lit || ceq cfgE (.add receiver sub) (.add receiver lit)) &&
-    true || false || false) && true && true && true && true && true) = true
+  -- The direct comparison succeeds before the alias-normalized alternative.
+  change ((((ceq cfgE sub lit || ceq cfgE (.add receiver sub) (.add receiver lit)) &&
+    true || false || false) || _) && true && true && true && true && true) = true
   suffices h : ceq cfgE sub lit = true by rw [h]; rfl
   unfold ceq
   change decide (TypedTLA.evalM cfgE .empty (fun _ => none) sub =

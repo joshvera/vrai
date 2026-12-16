@@ -1,6 +1,6 @@
 # Which walks find bugs sooner?
 
-Design for [Vrai #200](https://github.com/joshvera/vrai/issues/200). No campaign results yet.
+Design for [Vrai #200](https://github.com/vrai-lang/vrai/issues/200). No campaign results yet.
 Compare each policy with explicit uniform walks using the same clean model and
 faulty implementations. Guard reach can explain a result. It cannot win the comparison.
 

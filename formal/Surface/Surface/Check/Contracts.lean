@@ -320,7 +320,7 @@ private def selectedModel (g : Graph) (model : String) (enabled : Bool) :
   if model != base then
     unless model.endsWith "]" do throw invalid
     if model.contains ':' || model.contains '<' then
-      throw { span := rm.span, msg := "experimental contract bindings require local, non-generic effect traits" }
+      throw { span := rm.span, msg := "contract bindings require local, non-generic effect traits" }
     let suffix := ((model.drop (base.length + 1)).dropEnd 1).toString
     for part in suffix.splitOn ", " do
       let [name, handler] := part.splitOn "=" | throw invalid

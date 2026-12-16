@@ -1,0 +1,37 @@
+// A bounded FIFO as in specs/alternating_bit.spock. Two independent requests
+// exercise lower/contracts.rs::contracts and Check/Model.lean::resolveContracts.
+// Removal admits 1 and 2 only, so the provider never subtracts from zero.
+const CAP: u8 = 2;
+fn enqueue(n: u8) -> u8 { n + 1 }
+fn dequeue(n: u8) -> u8 { n - 1 }
+fn space(n: u8) -> Bool { n < CAP }
+fn occupied(n: u8) -> Bool { n > 0 && n <= CAP }
+fn grew(n: u8, result: u8) -> Bool { result == n + 1 && result <= CAP }
+fn shrank(n: u8, result: u8) -> Bool { result + 1 == n }
+
+struct State { q: Seq<u8>, count: u8 }
+impl State {
+    action init() -> State { State { q: [], count: 0 } }
+    action put(self) -> State {
+        require space(self.count);
+        State { q: self.q.push(self.count), count: enqueue(self.count) }
+    }
+    action take(self) -> State {
+        require occupied(self.count);
+        State { q: self.q.tail(), count: dequeue(self.count) }
+    }
+    action next(self) -> State { any { self.put(), self.take() } }
+    fn consistent(self) -> Bool {
+        self.count <= CAP && self.q.len() <= 2
+            && (self.q.len() == 0) == (self.count == 0)
+            && (self.q.len() == 1) == (self.count == 1)
+    }
+}
+
+model queue {
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+    contracts = [(enqueue, space, grew), (dequeue, occupied, shrank)];
+    expect = ok;
+}

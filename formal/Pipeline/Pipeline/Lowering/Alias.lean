@@ -2,7 +2,7 @@ import Pipeline.Lowering.AEq
 import Pipeline.SymEval
 
 /-!
-# Experimental right-hand action aliases (F0020, #249)
+# Right-hand aliases (F0020, #249)
 
 A right alias can leave two names for one left variable. Substitute on the right
 before using the existing single-target comparison. Only data variables are
@@ -201,53 +201,108 @@ theorem evalActionM_alias (c : Cfg) (ρ : ValEnv) (x z : Var) (a : Action) {v : 
     by_cases hu : u = x <;> simp [bind, ValEnv.extend, hu, hz]
   simp only [evalM, hz, SymEval.bindA, h]
 
+/-- The body is reached only after the binding succeeds. -/
+private theorem extend (D : List Var) (ρ : ValEnv) (h : ∀ z ∈ D, ρ z ≠ none) (x : Var) (v : Val) :
+    ∀ z ∈ x :: D, ρ.extend x v z ≠ none := by
+  intro z hz
+  by_cases hx : z = x
+  · simp [ValEnv.extend, hx]
+  · simpa [ValEnv.extend, hx] using h z ((List.mem_cons.mp hz).resolve_left hx)
+
+/-- A tuple pattern inside an inlined helper introduces a pure let instead of
+an action binding. Only simplify the leading let chain, in its own scope. -/
+def bindExpr (D : List Var) (x : Var) (e b : Expr) : Expr :=
+  match e with
+  | .var z => if z ∈ D then renameE (bind id x z) b else .letIn x e b
+  | _ => .letIn x e b
+
+def eliminateLets (D : List Var) : Expr → Expr
+  | .letIn x e b => bindExpr D x e (eliminateLets (x :: D) b)
+  | e => e
+
+theorem eval_eliminateLets (c : Cfg) (δ : FnEnv) (e : Expr) (D : List Var) (ρ : ValEnv)
+    (hD : ∀ z ∈ D, ρ z ≠ none) :
+    evalM c δ ρ (eliminateLets D e) = evalM c δ ρ e := by
+  induction e generalizing D ρ with
+  | letIn x e b _ ih =>
+    rw [eliminateLets]
+    have keep : evalM c δ ρ (.letIn x e (eliminateLets (x :: D) b)) =
+        evalM c δ ρ (.letIn x e b) := by
+      simp only [evalM]
+      split
+      · exact ih _ _ (extend D ρ hD x _)
+      · rfl
+    rw [← keep]
+    unfold bindExpr
+    split
+    · next z _ =>
+      split
+      · next hz =>
+        obtain ⟨v, hv⟩ := Option.ne_none_iff_exists'.1 (hD z hz)
+        have he : ρ ∘ bind id x z = ρ.extend x v := by
+          funext u
+          by_cases hu : u = x <;> simp [bind, ValEnv.extend, hu, hv]
+        simp only [eval_renameE, he, evalM, hv]
+      · rfl
+    · rfl
+  | _ => rfl
+
 /-- A missing source is an error even when the body never reads x. -/
 def bindRight (D : List Var) (x : Var) (e : Expr) (a : Action) : Action :=
   match e with
   | .var z => if z ∈ D then substA x z a else .letAct x e a
   | _ => .letAct x e a
 
+mutual
 /-- Work inside out, so the body is normalized in its original scope.
 The extended scope is reached only after the binding succeeds. -/
 def eliminate (D : List Var) : Action → Action
-  | .ret e => .ret e
-  | .letAct x e a => bindRight D x e (eliminate (x :: D) a)
-  | .req p a => .req p (eliminate D a)
-  | .oneOf x d a => .oneOf x d (eliminate (x :: D) a)
-  | .any bs => .any (bs.map (eliminate D))
+  | .ret e => .ret (eliminateLets D e)
+  | .letAct x e a => bindRight D x (eliminateLets D e) (eliminate (x :: D) a)
+  | .req p a => .req (eliminateLets D p) (eliminate D a)
+  | .oneOf x d a => .oneOf x (eliminateLets D d) (eliminate (x :: D) a)
+  | .any bs => .any (eliminateList D bs)
+
+/-- Recurse structurally through choices so kernel reduction can also decide
+negative comparisons, which must evaluate the normalizer. -/
+def eliminateList (D : List Var) : List Action → List Action
+  | [] => []
+  | a :: as => eliminate D a :: eliminateList D as
+end
+
+private theorem eliminateList_eq_map (D : List Var) (bs : List Action) :
+    eliminateList D bs = bs.map (eliminate D) := by
+  induction bs with
+  | nil => rfl
+  | cons a as ih => simp only [eliminateList, List.map_cons, ih]
 
 theorem eval_eliminate (c : Cfg) (a : Action) (D : List Var) (ρ : ValEnv)
     (hD : ∀ z ∈ D, ρ z ≠ none) :
     evalActionM c ρ (eliminate D a) = evalActionM c ρ a := by
-  have extend (D : List Var) (ρ : ValEnv) (h : ∀ z ∈ D, ρ z ≠ none) (x : Var) (v : Val) :
-      ∀ z ∈ x :: D, ρ.extend x v z ≠ none := by
-    intro z hz
-    by_cases hx : z = x
-    · simp [ValEnv.extend, hx]
-    · simpa [ValEnv.extend, hx] using h z ((List.mem_cons.mp hz).resolve_left hx)
   induction a using Pipeline.Action.ind generalizing D ρ with
-  | ret e => simp only [eliminate]
-  | req p a ih => simp only [eliminate, evalActionM, ih D ρ hD]
+  | ret e => simp only [eliminate, evalActionM, eval_eliminateLets c _ e D ρ hD]
+  | req p a ih => simp only [eliminate, evalActionM, eval_eliminateLets c _ p D ρ hD, ih D ρ hD]
   | any bs ih =>
-    simp only [eliminate]
+    simp only [eliminate, eliminateList_eq_map]
     induction bs with
     | nil => rfl
     | cons b bs rest =>
       simp only [List.map_cons, evalActionM_any_cons, ih b List.mem_cons_self D ρ hD,
         rest (fun a ha => ih a (List.mem_cons_of_mem _ ha))]
   | oneOf x d a ih =>
-    simp only [eliminate, evalActionM]
+    simp only [eliminate, evalActionM, eval_eliminateLets c _ d D ρ hD]
     split <;> try rfl
     exact oneOf_congr (fun v => ih _ _ (extend D ρ hD x v)) _
   | letAct x e a ih =>
     rw [eliminate]
-    have keep : evalActionM c ρ (.letAct x e (eliminate (x :: D) a)) =
+    have keep : evalActionM c ρ (.letAct x (eliminateLets D e) (eliminate (x :: D) a)) =
         evalActionM c ρ (.letAct x e a) := by
-      simp only [evalActionM]
+      simp only [evalActionM, eval_eliminateLets c _ e D ρ hD]
       split
       · exact ih _ _ (extend D ρ hD x _)
       · rfl
     rw [← keep]
+    generalize eliminateLets D e = rhs
     unfold bindRight
     split
     · next z =>
@@ -258,7 +313,7 @@ theorem eval_eliminate (c : Cfg) (a : Action) (D : List Var) (ρ : ValEnv)
       · rfl
     · rfl
 
-/-- Experimental extension of aeqA at the root of a comparison.
+/-- Extension of aeqA at the root of a comparison.
 Keep an existing match, including when the left side needs the paired binder. -/
 def aeqRight (c : Cfg) (D : List Var) (a b : Action) : Bool :=
   aeqA c D [] a b || aeqA c D [] a (eliminate D b)
@@ -269,5 +324,22 @@ theorem aeqRight_sound {c : Cfg} {D : List Var} {a b : Action} {ρ : ValEnv}
   rcases Bool.or_eq_true_iff.mp h with h | h
   · exact aeqA_sound _ _ h (agree_nil _ hD)
   · exact (aeqA_sound _ _ h (agree_nil _ hD)).trans (eval_eliminate c b D ρ hD)
+
+-- Spock 0.18 projects directly from a tuple local. The translator first binds a
+-- temporary, in an action (mc_reachability) or a pure helper (stale_shrink).
+#guard aeqRight {} ["self"] (.oneOf "s" (.var "self") (.ret (.fst (.var "s"))))
+  (.oneOf "s" (.var "self") (.letAct "t" (.var "s") (.ret (.fst (.var "t")))))
+#guard aeqRight {} ["self"]
+  (.ret (.letIn "view" (.pair (.var "self") (.intLit 0)) (.fst (.var "view"))))
+  (.ret (.letIn "view" (.pair (.var "self") (.intLit 0))
+    (.letIn "t" (.var "view") (.fst (.var "t")))))
+
+-- Neither a dead read of an undefined variable nor capture is harmless.
+#guard !aeqRight {} [] (.ret (.boolLit true))
+  (.letAct "t" (.var "missing") (.ret (.boolLit true)))
+#guard !aeqRight {} [] (.ret (.boolLit true))
+  (.ret (.letIn "t" (.var "missing") (.boolLit true)))
+#guard !aeqRight {} ["self"] (.ret (.letIn "x" (.intLit 7) (.var "x")))
+  (.ret (.letIn "t" (.var "self") (.letIn "self" (.intLit 7) (.var "t"))))
 
 end Pipeline.Lowering.Alias

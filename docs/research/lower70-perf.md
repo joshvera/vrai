@@ -1,7 +1,7 @@
 # Does #70 slow ordinary lowering?
 
 **No detectable regression** at the registered thresholds for either
-#70 alone (M/A) or pinned main (B/A). In [hosted run 49057131302](https://github.com/joshvera/vrai/actions/runs/49057131302),
+#70 alone (M/A) or pinned main (B/A). In [hosted run 49057131302](https://github.com/vrai-lang/vrai/actions/runs/49057131302),
 ordinary lowering changed by **−0.37%** for #70 (95% CI −1.37% to +0.72%).
 The interval allows a small slowdown. Lowering took **2.31% less time**
 on pinned main than on A. That comparison includes later changes.
@@ -121,7 +121,7 @@ thresholds. Distinguish later changes from #70 in the verdict.
 
 ## Hosted run and evidence
 
-[Run 49057131302, attempt 1](https://github.com/joshvera/vrai/actions/runs/49057131302/attempts/1)
+[Run 49057131302, attempt 1](https://github.com/vrai-lang/vrai/actions/runs/49057131302/attempts/1)
 used harness `200d1a4364565e834493f2df725eafe8b4cfe201` and the pins above.
 The `lower70` job in `engine-perf.yml` ran `just lower70-test` and
 `just lower70-perf` on one GitHub-hosted Ubuntu runner with four logical
@@ -152,7 +152,7 @@ Executable digests come from `machine.json`, recorded before warmup.
 
 ### Incomplete hosted run 49054522389
 
-[Run 49054522389](https://github.com/joshvera/vrai/actions/runs/49054522389)
+[Run 49054522389](https://github.com/vrai-lang/vrai/actions/runs/49054522389)
 at `5505fe4d` stopped on record 705 of 1,232. A's first one-worker
 `multi_paxos` warmup passed the check, but the 2,000-character stderr
 suffix began partway through a symmetry warning and contained no timer.

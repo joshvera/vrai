@@ -89,8 +89,8 @@ theorem rebind_choice_trace (q : Int) :
 
 variable {src : Source} {q : Int}
 
-theorem rebind_recordings (v : Valid (graph (rebind q) useX) "demo" src) :
-    ∃ last id, Front.run (graph (rebind q) useX) "demo" = .ok last ∧
+theorem rebind_recordings {req : InputFile} (v : Valid (graphAt req (rebind q) useX) req.key src) :
+    ∃ last id, Front.run (graphAt req (rebind q) useX) req.key = .ok last ∧
       last.stateTy = some (.def_ id) ∧ Recorded id last rebindWrites ∧
       (Capture.stepCx last).resAtRec 0 ⟨153,154⟩ = some (.local_ "x") ∧
       (Capture.stepCx last).resAtRec 0 ⟨175,176⟩ = some (.local_ "x") ∧
@@ -102,8 +102,8 @@ theorem rebind_recordings (v : Valid (graph (rebind q) useX) "demo" src) :
     reads.1 (⟨153,158⟩,.number) ?_,reads.1 (⟨128,132⟩,.state) ?_,reads.1 (⟨168,178⟩,.state) ?_⟩
   all_goals simp [rebindWrites,incrementWrites,returned,sumWrites,flatWrites]
 
-theorem rebind_choice_recordings (v : Valid (graph [] (withSiblings (rebind q))) "demo" src) :
-    ∃ last id, Front.run (graph [] (withSiblings (rebind q))) "demo" = .ok last ∧
+theorem rebind_choice_recordings {req : InputFile} (v : Valid (graphAt req [] (withSiblings (rebind q))) req.key src) :
+    ∃ last id, Front.run (graphAt req [] (withSiblings (rebind q))) req.key = .ok last ∧
       last.stateTy = some (.def_ id) ∧ Recorded id last (siblings ++ rebindWrites) ∧
       (Capture.stepCx last).resAtRec 0 ⟨153,154⟩ = some (.local_ "x") ∧
       (Capture.stepCx last).resAtRec 0 ⟨175,176⟩ = some (.local_ "x") := by
@@ -137,14 +137,14 @@ theorem rebind_execute {s : Schema} (fields : s.fields = [("n",.int)]) (q n : In
   unfold checked
   cases i64 q <;> cases i64 (n+1+1+q) <;> simp [return_value (d+2) fields]
 
-theorem rebind_source (v : Valid (graph (rebind q) useX) "demo" src) (n : Int) :
+theorem rebind_source {req : InputFile} (v : Valid (graphAt req (rebind q) useX) req.key src) (n : Int) :
     successors src (row "n" n) =
       ((rebindOutcome q n).1.map (row "n"), (rebindOutcome q n).2) := by
   rw [selected_execute v]
-  exact rebind_execute (Witness.select_methods v).fields q n 12
+  exact rebind_execute (Witness.select_methods (template v)).fields q n 12
 
-theorem rebind_outcomes (v : Valid (graph (rebind q) useX) "demo" src) :
-    ∃ t, Corresponds (graph (rebind q) useX) src rebindWrites t ∧ ∀ n,
+theorem rebind_outcomes {req : InputFile} (v : Valid (graphAt req (rebind q) useX) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req (rebind q) useX) src rebindWrites t ∧ ∀ n,
       t.model.M.evA (targetEnv n) t.model.M.next =
         ((rebindOutcome q n).1.map TypedTLA.Val.int,(rebindOutcome q n).2) := by
   obtain ⟨t,c⟩ := (rebind_trace q).accepted v
@@ -175,17 +175,17 @@ theorem sibling_execute {s : Schema} (fields : s.fields = [("n",.int)])
   rfl
 
 /-- Later alternatives are evaluated even if either initializer fails. -/
-theorem rebind_choice_source (v : Valid (graph [] (withSiblings (rebind q))) "demo" src)
+theorem rebind_choice_source {req : InputFile} (v : Valid (graphAt req [] (withSiblings (rebind q))) req.key src)
     (n : Int) :
     successors src (row "n" n) =
       (((rebindOutcome q n).1 ++ [1,2,1]).map (row "n"), (rebindOutcome q n).2) := by
-  have fields := (Witness.select_methods v).fields
+  have fields := (Witness.select_methods (template v)).fields
   rw [selected_execute v]
   rw [sibling_execute fields,rebind_execute fields q n 10]
   simp [combine]
 
-theorem rebind_choice_outcomes (v : Valid (graph [] (withSiblings (rebind q))) "demo" src) :
-    ∃ t, Corresponds (graph [] (withSiblings (rebind q))) src (siblings ++ rebindWrites) t ∧ ∀ n,
+theorem rebind_choice_outcomes {req : InputFile} (v : Valid (graphAt req [] (withSiblings (rebind q))) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req [] (withSiblings (rebind q))) src (siblings ++ rebindWrites) t ∧ ∀ n,
       t.model.M.evA (targetEnv n) t.model.M.next =
         (((rebindOutcome q n).1 ++ [1,2,1]).map TypedTLA.Val.int,(rebindOutcome q n).2) := by
   obtain ⟨t,c⟩ := (rebind_choice_trace q).accepted v

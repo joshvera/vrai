@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Preservation.BlockAt
 /-! # Experimental #249, scalar action locations
 
 All locations inside the two-let step body are parameters. Keep the
-surrounding declaration, single-token paths and the named request.
+surrounding declaration and single-token paths. Select the file separately.
 No relationship to a particular text or exporter is required.
 -/
 
@@ -60,7 +60,7 @@ def atMethod (m : MethodSites) (b : Span) (q : Int) := m.input b (a.body q) a.re
 
 def atBlock (b : Span) (q : Int) := BlockAt.input b (a.body q) a.result
 
-def input (q : Int) := graph (a.body q) a.result
+def input (q : Int) (req : InputFile := .demo) := graphAt req (a.body q) a.result
 
 def readSpan : Span := ⟨a.useAt,a.useAt+1⟩
 def paths : LocalWrites := [(a.readSpan,"x")]
@@ -142,8 +142,10 @@ theorem places_at {b} (wf : wellFormed (a.atBlock b q)) :
   obtain ⟨ok,ret⟩ := contain (sub.trans inside) seq
   exact ⟨ok,start,sub,inside.trans ret,Nat.lt_of_le_of_lt ret.2.2 strict⟩
 
-theorem places (wf : wellFormed (a.input q)) : a.Places :=
-  (places_at (a := a) (b := ⟨112,233⟩) (q := q) wf).1
+theorem places {req : InputFile} (wf : wellFormed (a.input q req)) : a.Places := by
+  have loc := (places_file (a := a) (q := q) (d := { Outer.standard with selection := req })
+    (o := 42) (p := .standard) (m := .standard) (b := ⟨112,233⟩) wf).1
+  exact ⟨loc.init,loc.next,loc.later,loc.types,loc.names⟩
 
 open _root_.Surface.Check
 open Mixed (write save)

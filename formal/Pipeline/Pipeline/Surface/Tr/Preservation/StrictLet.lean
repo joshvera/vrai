@@ -20,7 +20,8 @@ def again : SStmt := .let_ (.mk (.path (Witness.path "x" 149)) ⟨149,150⟩) no
 def useX := Witness.ret 168 178 (Witness.ref "x" 175)
 
 def bindings (shadow : Bool) := firstLet :: if shadow then [again] else []
-def letGraph (shadow : Bool) := graph (bindings shadow) useX
+def letGraphFor (req : InputFile) (shadow : Bool) := graphAt req (bindings shadow) useX
+def letGraph (shadow : Bool) := letGraphFor .demo shadow
 
 def secondWrites : TypeWrites := [(⟨153,154⟩,.number)]
 def letWrites (shadow : Bool) :=
@@ -305,8 +306,8 @@ theorem let_trace (shadow : Bool) :
 
 variable {src : Source} {shadow : Bool}
 
-theorem let_recordings (v : Valid (letGraph shadow) "demo" src) :
-    ∃ last id, Front.run (letGraph shadow) "demo" = .ok last ∧
+theorem let_recordings {req : InputFile} (v : Valid (letGraphFor req shadow) req.key src) :
+    ∃ last id, Front.run (letGraphFor req shadow) req.key = .ok last ∧
       last.stateTy = some (.def_ id) ∧ Recorded id last (letWrites shadow) ∧
       (Capture.stepCx last).resAtRec 0 ⟨175,176⟩ = some (.local_ "x") ∧
       (Capture.stepCx last).tyAtRec 0 ⟨128,132⟩ = some (.def_ id) ∧
@@ -317,8 +318,8 @@ theorem let_recordings (v : Valid (letGraph shadow) "demo" src) :
     reads.2 _ (by unfold Syntax.Inside; decide) ?_,reads.1 (⟨168,178⟩,.state) ?_⟩
   all_goals cases shadow <;> simp [letWrites,returned,secondWrites,sumWrites,flatWrites,Span.mk.injEq]
 
-theorem let_accepted (v : Valid (letGraph shadow) "demo" src) :
-    ∃ t, Corresponds (letGraph shadow) src (letWrites shadow) t :=
+theorem let_accepted {req : InputFile} (v : Valid (letGraphFor req shadow) req.key src) :
+    ∃ t, Corresponds (name := req.key) (letGraphFor req shadow) src (letWrites shadow) t :=
   (let_trace shadow).accepted v
 
 /-- Both programs evaluate the first initializer. Shadowing only
@@ -349,19 +350,19 @@ theorem return_value {s : Schema} (d : Nat) (fields : s.fields = [("n",.int)]) (
   rw [fields]
   rfl
 
-theorem selected_execute {ss e} (v : Valid (graph ss e) "demo" src) (n : Int) :
+theorem selected_execute {req : InputFile} {ss e} (v : Valid (graphAt req ss e) req.key src) (n : Int) :
     successors src (row "n" n) = execute src.layout 16 (receiver "n" n) ss e := by
-  have sel := Witness.select_methods (i := implementation ss e) v
+  have sel := Witness.select_methods (i := implementation ss e) (template v)
   have decl := next_decl v
   have params : src.next.decl.params = [] := by rw [decl]; rfl
   have body : src.next.decl.body = .mk ss e ⟨112,233⟩ := by rw [decl]
   simp only [successors, run, sel.roles.next.path, entry, params, body]
   rfl
 
-theorem let_source (v : Valid (letGraph shadow) "demo" src) (n : Int) :
+theorem let_source {req : InputFile} (v : Valid (letGraphFor req shadow) req.key src) (n : Int) :
     successors src (row "n" n) =
       ((letOutcome shadow n).1.map (row "n"), (letOutcome shadow n).2) := by
-  have sel := Witness.select_methods (i := implementation (bindings shadow) useX) v
+  have sel := Witness.select_methods (i := implementation (bindings shadow) useX) (template v)
   rw [selected_execute v]
   have first := outer_value src.layout n 12
   have name : one (Witness.path "x" 122) = some "x" := rfl
@@ -372,8 +373,8 @@ theorem let_source (v : Valid (letGraph shadow) "demo" src) (n : Int) :
   all_goals cases (i64 (n+1) && i64 (n+1+1)) <;>
     simp [value,show checked 2 = some (.scalar (.int 2)) by rfl,return_value 14 sel.fields]
 
-theorem let_outcomes (v : Valid (letGraph shadow) "demo" src) :
-    ∃ t, Corresponds (letGraph shadow) src (letWrites shadow) t ∧ ∀ n,
+theorem let_outcomes {req : InputFile} (v : Valid (letGraphFor req shadow) req.key src) :
+    ∃ t, Corresponds (name := req.key) (letGraphFor req shadow) src (letWrites shadow) t ∧ ∀ n,
       t.model.M.evA (targetEnv n) t.model.M.next =
         ((letOutcome shadow n).1.map TypedTLA.Val.int,(letOutcome shadow n).2) := by
   obtain ⟨t,c⟩ := let_accepted v
