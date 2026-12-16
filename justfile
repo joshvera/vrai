@@ -485,3 +485,13 @@ experimental-spec-controls:
 # F0027 reachable goal and fixed-budget flat cover baseline
 history-flat:
     cd spock && cargo +1.97 test --locked -p spock_engine --test history -- --nocapture
+
+# F0027 M1. Run the pinned effect verdicts on both sides of the ghost feature gate.
+history-carriers:
+    cd spock && cargo +1.97 test --locked -p spock_types --test ghost_carriers --test effects --test traits
+    cd spock && cargo +1.97 test --locked -p spock_types --lib effects::cases::
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --lib effects::cases::
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost --test ghost_carriers
+    cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_engine --test effects --test traits
