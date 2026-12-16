@@ -1,6 +1,11 @@
 name: Experimental symmetry reference
 on:
   workflow_dispatch:
+    inputs:
+      d3:
+        description: Compare the D3 extraction with its pinned parent
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +22,7 @@ jobs:
       - run: just --justfile research/vrai-symmetry/justfile registration-digest
 
   keep-reference:
+    if: ${{ !inputs.d3 }}
     needs: registration-digest
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -51,9 +57,59 @@ jobs:
           path: research/vrai-symmetry/results/
           if-no-files-found: error
 
+  d3-corpus:
+    if: inputs.d3
+    needs: registration-digest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    container:
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    defaults:
+      run:
+        shell: bash
+        working-directory: research/vrai-symmetry
+    steps:
+      - name: Prepare hosted runner
+        working-directory: /
+        run: |
+          apt-get -o Acquire::Retries=3 update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3 z3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 2877d8fb1fcbf30f08e14b1a3279df08bf6a1030
+          path: before
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Build independent release binaries
+        id: builds
+        run: just d3-build
+      - name: Compare full JIT and VM reports
+        run: just d3-compare
+      - name: Compare the oracle pairs against the baseline
+        if: always() && steps.builds.outcome == 'success'
+        run: just d3-baseline
+      - name: Exercise symmetry races and lint the engine
+        if: always() && steps.builds.outcome == 'success'
+        run: |
+          rustup component add --toolchain 1.97 clippy rustfmt
+          (cd ../../spock && rustfmt +1.97 --check --edition 2024 --config skip_children=true crates/spock_engine/src/search.rs)
+          just d3-tests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d3-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+          if-no-files-found: error
+
   scan-logs:
     if: always()
-    needs: [registration-digest, keep-reference]
+    needs: [registration-digest, keep-reference, d3-corpus]
     permissions:
       actions: read
       contents: read
