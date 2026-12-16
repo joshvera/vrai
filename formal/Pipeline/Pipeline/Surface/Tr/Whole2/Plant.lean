@@ -15,12 +15,12 @@ def setPhase (lo hi : Nat) (e : SExpr) : SExpr :=
 
 def start : SFn :=
   ⟨false,.action,ident "init" 197,none,[],ty "State" 207,
-    .mk [] (setPhase 215 233 (.mk (.int 0) ⟨230,231⟩)) ⟨213,235⟩,⟨190,235⟩⟩
+    .mk [] (setPhase 215 233 (.mk (.int 0) ⟨230,231⟩)) ⟨213,235⟩,⟨190,235⟩,[]⟩
 
 def move : SFn :=
   ⟨false,.action,ident "move_to" 247,Witness.receiver 255,
     [.mk (ident "dest" 261) (ty "Int" 267) ⟨261,270⟩],ty "State" 275,
-    .mk [] (setPhase 283 304 (ref "dest" 298)) ⟨281,306⟩,⟨240,306⟩⟩
+    .mk [] (setPhase 283 304 (ref "dest" 298)) ⟨281,306⟩,⟨240,306⟩,[]⟩
 
 def one := call (ident "move_to" 395) ⟨390,394⟩ ⟨403,404⟩ ⟨390,405⟩ 1
 def two := call (ident "move_to" 412) ⟨407,411⟩ ⟨420,421⟩ ⟨407,422⟩ 2
@@ -34,7 +34,7 @@ def branches : List _root_.Surface.Arm := [
 def step : SFn :=
   ⟨false,.action,ident "next" 318,Witness.receiver 323,[],ty "State" 332,
     .mk [] (.mk (.match_ (scrutinee (ident "phase" 359) ⟨354,358⟩ ⟨354,364⟩)
-      branches) ⟨348,492⟩) ⟨338,498⟩,⟨311,498⟩⟩
+      branches) ⟨348,492⟩) ⟨338,498⟩,⟨311,498⟩,[]⟩
 
 def plan : Plan :=
   ⟨⟨ident "State" 951,ident "init" 958,⟨951,962⟩,⟨951,962⟩,⟨944,948⟩,⟨944,963⟩,start,0,"State::init"⟩,

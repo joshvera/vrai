@@ -20,13 +20,13 @@ def offWrites : IntLayout.Entries :=
 
 def beginCell : SFn :=
   ⟨false,.action,ident "begin" 65,none,[],ty "Cell" 76,
-   .mk [] (.mk (.struct (path "Cell" 83) [] onWrites none) ⟨83,115⟩) ⟨81,117⟩,⟨58,117⟩⟩
+   .mk [] (.mk (.struct (path "Cell" 83) [] onWrites none) ⟨83,115⟩) ⟨81,117⟩,⟨58,117⟩,[]⟩
 def reset : SFn :=
   ⟨false,.action,ident "reset" 129,none,[],ty "Cell" 140,
-   .mk [] (.mk (.struct (path "Cell" 147) [] offWrites none) ⟨147,180⟩) ⟨145,182⟩,⟨122,182⟩⟩
+   .mk [] (.mk (.struct (path "Cell" 147) [] offWrites none) ⟨147,180⟩) ⟨145,182⟩,⟨122,182⟩,[]⟩
 def keep : SFn :=
   ⟨false,.action,ident "keep" 194,Witness.receiver 199,[],ty "Cell" 208,
-   .mk [] (.mk .selfValue ⟨215,219⟩) ⟨213,221⟩,⟨187,221⟩⟩
+   .mk [] (.mk .selfValue ⟨215,219⟩) ⟨213,221⟩,⟨187,221⟩,[]⟩
 
 def site (fn : SFn) (k lo hi : Nat) : Ref :=
   ⟨ident "Cell" lo,ident fn.name.text (lo+6),⟨lo,hi⟩,⟨lo,hi⟩,⟨k,k+4⟩,⟨k,hi+1⟩,fn,1,
