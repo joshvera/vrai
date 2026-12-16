@@ -1063,6 +1063,50 @@ impl Serialize for Fields<'_> {
     }
 }
 
+/// The first witness at each F0027 stage. Hit offsets count real inputs from
+/// init, so several predicates can hold at the same offset (including zero).
+#[cfg(feature = "experimental-history-goals")]
+pub fn history(
+    sources: &crate::Sources<'_>,
+    goals: &[spock_engine::history::HistoryGoal],
+) -> Result<Vec<serde_json::Value>, String> {
+    use serde_json::json;
+    use spock_ir::CarrierPath;
+    let program = sources.program;
+    let mut entries = Vec::with_capacity(goals.len());
+    for g in goals {
+        let (CarrierPath::Field(i) | CarrierPath::Keyed(i)) = g.goal.carrier;
+        let field = &program.state_fields()[i as usize];
+        let span = program.fns[g.goal.pred.index()].body.span;
+        let (_, source) = sources.source(span).ok_or("missing history predicate source")?;
+        let body = source
+            .get(span.lo as usize..span.hi as usize)
+            .ok_or("invalid history predicate span")?;
+        let mut entry = json!({
+            "goal": g.goal.name, "body": body, "carrier": field.name,
+            "keyed": matches!(g.goal.carrier, CarrierPath::Keyed(_)),
+            "stage": g.stage, "status": g.status.as_str(), "shortest": g.shortest,
+            "searched_depth": g.depth, "distinct": g.distinct,
+            "projected_distinct": g.projected_distinct,
+            "seeds": trace_json(program, &g.seeds),
+        });
+        if let Some(witness) = g.witnesses.first() {
+            let mut offset = 0;
+            let mut stages = Vec::new();
+            for (stage, hit) in goals.iter().zip(&witness.hits) {
+                offset += hit.depth;
+                let key = hit.key.as_ref().map(|k| value_json(program, k));
+                stages.push(json!({"goal": stage.goal.name, "input_index": offset, "depth": hit.depth, "key": key}));
+            }
+            entry["key"] = stages.last().map(|s| s["key"].clone()).unwrap_or_default();
+            entry["stages"] = stages.into();
+            entry["trace"] = trace_json(program, &witness.trace);
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
 /// A behavior as `spock check --json` writes a trace: each state with the action and
 /// arguments that reached it.
 pub fn trace_json(program: &Program, trace: &[State]) -> serde_json::Value {
