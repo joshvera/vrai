@@ -10,7 +10,11 @@ private def rawRoots : ModelEntry × Nat → List Work
     (listOf e).zipIdx.map fun (x,n) =>
       { part := if k.text == "fairness" then .clause x else .expr x
         pos := ⟨k.text,i,n,[]⟩
-        temporal := k.text == "properties"
+        mode := match k.text with
+          | "properties" => .property
+          | "fairness" => .trFairIn
+          | "init" | "next" => .behavior
+          | _ => .predicate
         fuel := if k.text == "fairness" then 999 else 1000 }
   | (e@(.const ..),i) | (e@(.atoms ..),i) =>
     [{ part := .entry e, pos := ⟨"binding",i,0,[]⟩ }]
@@ -44,7 +48,7 @@ private def earlier (x y : BoundRow) : Bool :=
 
 def layout (g : Graph) (st : Check.St) : List Work :=
   fields g st ++ (st.boundExprs.toList.mergeSort earlier).zipIdx.map fun ((k,e,u,_),i) =>
-    { part := .expr e, pos := ⟨"bound:" ++ k,i,0,[]⟩, unit := u }
+    { part := .expr e, pos := ⟨"bound:" ++ k,i,0,[]⟩, unit := u, fuel := 998 }
 
 def seeds (g : Graph) (st : Check.St) := entries st ++ layout g st
 
