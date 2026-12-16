@@ -194,16 +194,18 @@ model m {
     let bitset_ok = load_src(
         r#"
 type Node;
-struct State { voted: Set<Node>, round: 0..=4 }
+struct State { voted: Set<Node>, round: 0..=4, phase: Char }
 impl State {
-    action init() -> State { State { voted: {}, round: 0 } }
+    action init() -> State { State { voted: {}, round: 0, phase: 'A' } }
     action vote(self, n: Node) -> State {
         require !(n in self.voted);
-        Self { ..self, voted: self.voted | {n} }
+        Self { ..self, voted: self.voted | {n}, phase: 'B' }
     }
     action advance(self) -> State {
         require self.voted.len() >= 2 && self.round < 4;
-        Self { voted: {}, round: self.round + 1 }
+        // At equality, changing < to <= blocks every advance.
+        require !(self.phase < 'B');
+        Self { voted: {}, round: self.round + 1, phase: 'A' }
     }
     action next(self) -> State {
         any {
