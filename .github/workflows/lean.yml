@@ -2,6 +2,9 @@ name: lean
 on:
   # Pull requests and pushes to main run it through gate.yml, which holds its paths.
   workflow_call:
+    secrets:
+      JOG_TOKEN:
+        required: false
   workflow_dispatch:
 jobs:
   build:
@@ -9,6 +12,43 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
     timeout-minutes: 60
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
       - uses: ./.github/actions/lean
         with:
@@ -37,6 +77,7 @@ jobs:
           - package: Lentil
             pins: 08229d5850af73ac07d60d5f803e4cba30d30959
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/lean
         with:
@@ -60,3 +101,11 @@ jobs:
       # build on any other axiom; it logs one line per theorem. This step re-checks the log.
       - name: no sorry, no axioms beyond Lean's three
         run: python3 -B ci/lean_axioms.py formal/Interop/${{ matrix.package }}/build.log
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/lean.yml@')
+    needs: [build, interop]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
