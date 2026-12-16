@@ -99,14 +99,14 @@ private theorem dispatch (b : Bool) :
   refine ⟨_, rfl, ?_⟩
   cases b <;> rfl
 
-def MatchCase (x : String) (i : Nat) (ns : List Int) : Prop :=
-  ∃ src a, Valid (graph [] (matching x)) "demo" src ∧
+def MatchCase (req : InputFile) (x : String) (i : Nat) (ns : List Int) : Prop :=
+  ∃ src a, Valid (graphAt req [] (matching x)) req.key src ∧
     stepActOf (matchTable i) .int src.next.resolved Γ true = .ok a ∧
     successors src (row "n" 0) = (ns.map (row "n"), false) ∧
     evalActionM elabCfg (targetEnv 0) a.a = (ns.map Val.int, false)
 
-theorem match_steps : MatchCase "A" 0 [] ∧ MatchCase "B" 1 [1] := by
-  suffices both : ∀ b, MatchCase (tag b) (index b) (if b then [] else [1]) from
+theorem match_steps (req : InputFile) : MatchCase req "A" 0 [] ∧ MatchCase req "B" 1 [1] := by
+  suffices both : ∀ b, MatchCase req (tag b) (index b) (if b then [] else [1]) from
     ⟨both true, both false⟩
   intro b
   have obs : observed (graph [] (matching (tag b))) 0
@@ -116,7 +116,7 @@ theorem match_steps : MatchCase "A" 0 [] ∧ MatchCase "B" 1 [1] := by
     · exact first_arm.1
   obtain ⟨src,v,out⟩ := obs
   obtain ⟨a,built,ev⟩ := dispatch b
-  refine ⟨src,a,v,?_,out,?_⟩
+  refine ⟨src,a,reselect req v,?_,out,?_⟩
   · have next := next_decl v
     exact (selected_block (i := implementation [] (matching (tag b))) (st := matchTable (index b))
       (ss := []) (e := matching (tag b)) (sp := ⟨112,233⟩) v (by rw [next]; rfl)

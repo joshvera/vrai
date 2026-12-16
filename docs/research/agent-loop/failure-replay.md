@@ -316,6 +316,6 @@ Proposed additional F0024 §4 entry, `trace: packages cannot reproduce refusals 
 Drive can lose refusal identity in stutters and rewind hook checks. Flattening
 them risks false matches. Close with versioned per-call outcomes, ordered
 hooks and strict refusal parity tested offline and live. Claude owns issue
-creation and links. Keep F0022 [#159](https://github.com/joshvera/vrai/issues/159)
-and concurrent schedules [#199](https://github.com/joshvera/vrai/issues/199)
+creation and links. Keep F0022 [#159](https://github.com/vrai-lang/vrai/issues/159)
+and concurrent schedules [#199](https://github.com/vrai-lang/vrai/issues/199)
 separate.

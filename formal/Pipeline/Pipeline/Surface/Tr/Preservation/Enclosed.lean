@@ -48,18 +48,18 @@ theorem Supported.enclosed {s env j d p ps a as}
 
 /-- All fields are conclusions. In particular the body uses the actual
 checker state after the predicate and request writes. -/
-structure ChoiceDerivation (es : List SExpr) (src : Source) (w : Writes) : Prop where
+structure ChoiceDerivation (es : List SExpr) (src : Source) (w : Writes) (req : InputFile := .demo) : Prop where
   arms : Arms 143 es w
   trace : Trace [lexicalLet] (choiceOf es) (w.types ++ sumWrites) w.names
-  body : ∃ st id, Front.run (model es) "demo" = .ok st ∧ st.stateTy = some (.def_ id) ∧
+  body : ∃ st id, Front.run (modelFor req es) req.key = .ok st ∧ st.stateTy = some (.def_ id) ∧
     Witness.Action.Layout id (Capture.stepCx st) ∧ Recorded id st (w.types ++ sumWrites) ∧
     Mixed.Names (Capture.stepCx st) w.names ∧ Dispatch st ∧
     Preservation.Body id "n" (Capture.stepCx st) Γ 16 1000 [lexicalLet] (choiceOf es)
-  resolved : Resolved (model es) src (w.types ++ sumWrites) w.names
+  resolved : Resolved (name := req.key) (modelFor req es) src (w.types ++ sumWrites) w.names
 
-theorem Supported.realize {src es w room}
+theorem Supported.realize {req : InputFile} {src es w room}
     (tree : Supported src.layout true [("x",.int),("self",.state)] 15 es w room)
-    (v : Valid (model es) "demo" src) : ChoiceDerivation es src w := by
+    (v : Valid (modelFor req es) req.key src) : ChoiceDerivation (req := req) es src w := by
   obtain ⟨_,arms,_,_,step⟩ := tree.trace v
   obtain ⟨st,id,front,state,layout,reads,_,_,_,dispatch,names,_⟩ := step.front v
   exact ⟨arms rfl,step,⟨st,id,front,state,layout,reads,names,dispatch,
@@ -68,12 +68,12 @@ theorem Supported.realize {src es w room}
 
 /-- The outer siblings and the innermost children have independent
 syntax scans. The latter uses the residual depth from the source walk. -/
-private theorem enclose_root {src p ps a as es}
-    (v : Valid (model (enclose p ps (a::as) :: es)) "demo" src) :
+private theorem enclose_root {req : InputFile} {src p ps a as es}
+    (v : Valid (modelFor req (enclose p ps (a::as) :: es)) req.key src) :
     ∃ k, 15 = ps.length + 1 + (k+4) ∧ ∀ {u inner w room},
       choiceTrace false [("x",.int),("self",.state)] (k+4) (a::as) = some (u,inner) →
       choiceTrace true [("x",.int),("self",.state)] 15 es = some (w,room) →
-      ChoiceDerivation (enclose p ps (a::as) :: es) src (u.thenWrite w) := by
+      ChoiceDerivation (req := req) (enclose p ps (a::as) :: es) src (u.thenWrite w) := by
   have input : InputIn src.layout [("x",.int),("self",.state)] 0 15 (enclose p ps (a::as)) :=
     (inputs v).2.2.2 _ (.head _)
   obtain ⟨k,len,lift⟩ := Supported.enclosed input (by decide)
@@ -102,18 +102,18 @@ def lateAt (ps : List Span) (first delta second bump : Int) :=
   [enclose ⟨143,229⟩ ps [result 149 14,readX 159,
     blockAt ⟨188,213⟩ (guardedShifts 188 first delta second bump,readX 202),readX 213]]
 
-theorem direct_guarded_at {ps first delta second bump src}
-    (v : Valid (model (directAt ps first delta second bump)) "demo" src) :
-    ∃ w, ChoiceDerivation (directAt ps first delta second bump) src w ∧ w.names =
+theorem direct_guarded_at {req : InputFile} {ps first delta second bump src}
+    (v : Valid (modelFor req (directAt ps first delta second bump)) req.key src) :
+    ∃ w, ChoiceDerivation (req := req) (directAt ps first delta second bump) src w ∧ w.names =
       [(⟨220,221⟩,"x"),(⟨205,206⟩,"x"),(⟨192,193⟩,"x"),(⟨175,176⟩,"x"),
         (⟨166,167⟩,"x"),(⟨161,162⟩,"x"),(⟨159,160⟩,"x"),(⟨156,157⟩,"y"),
         (⟨155,156⟩,"x"),(⟨151,152⟩,"x")] := by
   obtain ⟨_,_,derive⟩ := enclose_root v
   exact ⟨_,derive rfl rfl,rfl⟩
 
-theorem late_sites_at {ps first delta second bump src}
-    (v : Valid (model (lateAt ps first delta second bump)) "demo" src) :
-    ∃ w, ChoiceDerivation (lateAt ps first delta second bump) src w ∧ w.names =
+theorem late_sites_at {req : InputFile} {ps first delta second bump src}
+    (v : Valid (modelFor req (lateAt ps first delta second bump)) req.key src) :
+    ∃ w, ChoiceDerivation (req := req) (lateAt ps first delta second bump) src w ∧ w.names =
       [(⟨220,221⟩,"x"),(⟨209,210⟩,"x"),(⟨200,201⟩,"x"),(⟨195,196⟩,"x"),
         (⟨193,194⟩,"x"),(⟨190,191⟩,"y"),(⟨189,190⟩,"x"),(⟨166,167⟩,"x")] := by
   obtain ⟨_,_,derive⟩ := enclose_root v

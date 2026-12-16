@@ -31,7 +31,7 @@ private theorem example_shape (b : Int) :
     (.leaf (.lit 141 1) (.guard 151 206 b (.leaf (.shift 167 i64min) .nil)
       (.leaf (.lit 207 1) .nil))) (.leaf (.lit 219 1) .nil))
 
-private theorem reached (v : Valid (exampleGraph b) "demo" src) :
+private theorem reached {req : InputFile} (v : Valid (graphAt req [] (choice (exampleArms b))) req.key src) :
     sourceReach src (row "n" (-3)) := by
   obtain ⟨reset,_,_,pred⟩ := ScalarDemo.fixed (ss := []) (e := choice (exampleArms b)) v
   have zero : sourceReach src (row "n" 0) := by
@@ -131,7 +131,7 @@ private theorem arithmetic_shape (q : Int) :
     CheckedBranches (fun _ => 19) (arithmeticArms q) (arithmeticWrites q) (arithmeticLabels q) :=
   sibling_shape 1 (.add q 0)
 
-private theorem first_edge {x : Int} {es} (v : Valid (graph [] (choice es)) "demo" src)
+private theorem first_edge {req : InputFile} {x : Int} {es} (v : Valid (graphAt req [] (choice es)) req.key src)
     (initial : successors src (row "n" 0) = ([row "n" x,row "n" x,row "n" x],false)) :
     sourceReach src (row "n" x) := by
   obtain ⟨reset,_,_,pred⟩ := ScalarDemo.fixed (ss := []) (e := choice es) v
@@ -143,8 +143,8 @@ private theorem first_edge {x : Int} {es} (v : Valid (graph [] (choice es)) "dem
   rw [initial]
   exact ⟨⟨[row "n" x,row "n" x,row "n" x],rfl,.head _⟩,(pred _).1⟩
 
-private theorem clean_cycle {x : Int} {es ps f w}
-    (shape : CheckedBranches w es ps f) (v : Valid (graph [] (choice es)) "demo" src)
+private theorem clean_cycle {req : InputFile} {x : Int} {es ps f w}
+    (shape : CheckedBranches w es ps f) (v : Valid (graphAt req [] (choice es)) req.key src)
     (zero : f 0 = [x,x,x]) (repeatAt : f x = [x,x,x]) (small : x < 2) (fit : i64 x = true) :
     ∀ n, sourceReach src (row "n" n) → n < 2 ∧ f n ≠ [] ∧ ∀ y ∈ f n, i64 y = true := by
   obtain ⟨reset,_,_,_⟩ := ScalarDemo.fixed (ss := []) (e := choice es) v

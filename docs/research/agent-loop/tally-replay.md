@@ -8,7 +8,7 @@ That leaves execution provenance, live reproduction and repair verification open
 
 **Experimental capture only.** This source comparison uses local Vrai
 `origin/main` at `20e73bd8699769e1bae9699a0687aaac6cacbec4` and the
-separate reviewed [replay M1 snapshot](https://github.com/joshvera/vrai/tree/25262363550c9493ae3e7e62c82b80d14e227983)
+separate reviewed [replay M1 snapshot](https://github.com/vrai-lang/vrai/tree/25262363550c9493ae3e7e62c82b80d14e227983)
 (`2526236`). Below, P means `spock/crates/spock/src/trace/package.rs`,
 D means its sibling `drive.rs`, and other Rust paths start at
 `spock/crates/spock/`. Compare the [package proposal](failure-replay.md)

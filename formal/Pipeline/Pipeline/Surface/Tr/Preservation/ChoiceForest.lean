@@ -50,10 +50,10 @@ theorem Forest.plan {es f D K} (forest : Forest es f D K) {outer : Span} {lo : N
 /-- No table, fuel or translation premise. The selected receiver, its
 checked state and one translated action work at every checked input.
 The common list records each error before either side folds its events. -/
-theorem translate_preserves_of_forest {es f D K} {src : Source}
-    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src) :
+theorem translate_preserves_of_forest {req : InputFile} {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graphAt req [] (choice es)) req.key src) :
     ∃ (last : Check.St) (id : Nat) (a : ChoiceBridge.Step) (tree : LabelTree),
-      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Front.run (graphAt req [] (choice es)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
       stepActOf last .int src.next.resolved ChoiceBridge.env true = .ok a ∧
       a.a = .any tree.arms ∧ 2 * tree.height ≤ 230 ∧
       ∀ (cfg : Cfg), cfg.ints = .checked64 → ∀ (n : Int) (below : Nat → List Action → List Event)
@@ -68,14 +68,14 @@ theorem translate_preserves_of_forest {es f D K} {src : Source}
     subst es
     have pos := (Flat.Forest.fits .nil v).1
     exact Nat.not_succ_le_zero 0 pos
-  have located := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice es))) rfl).1
+  have located := (header_ranges v.2.1 (f := sourceAt req (implementation [] (choice es))) rfl).1
     (stepHeader [] (choice es)) (.tail _ (.head _))
   have ranges := choice_ranges (es := es) (p := ⟨114,230⟩)
     (located.tail (stmts := []) (b := ⟨112,233⟩) rfl)
   obtain ⟨ps,checked,plan⟩ := forest.plan ranges
   obtain ⟨last,id,front,state,layout,recorded,_⟩ := (checked_traversal checked v).front v
   have decl := next_decl (ss := []) (e := choice es) v
-  have path := (Witness.select_methods (i := implementation [] (choice es)) v).roles.next.path
+  have path := (Witness.select_methods (i := implementation [] (choice es)) (template v)).roles.next.path
   have eq : ChoiceBridge.context src.next last = Capture.stepCx last := by
     unfold ChoiceBridge.context
     rw [decl,path] <;> rfl

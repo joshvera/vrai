@@ -5,7 +5,7 @@ umask 077
 [[ "$VEIL_MODE" == stock || "$VEIL_MODE" == source-only ]]
 
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
-[[ "$GITHUB_REPOSITORY" == joshvera/vrai && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+[[ "$GITHUB_REPOSITORY" == vrai-lang/vrai && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
 if [[ $# == 0 ]]; then
   [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true ]]
   driver=runner.py

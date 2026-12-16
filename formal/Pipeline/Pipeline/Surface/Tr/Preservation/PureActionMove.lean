@@ -12,21 +12,21 @@ def relocated : ActionSites :=
 
 def tight : ActionSites := {relocated with restored := 183, arm := ⟨154,194⟩, last := 219}
 
-theorem valid_pair :
-    (∃ src, Valid (relocated.model (-1) 1 4) "demo" src) ∧
-    (∃ src, Valid (relocated.model 0 1 4) "demo" src) ∧
-    (∃ src, Valid (tight.model (-1) 1 4) "demo" src) ∧
-    (∃ src, Valid (tight.model 0 1 4) "demo" src) := by
-  simp only [← bounded_iff,← Option.isSome_iff_exists]
+theorem valid_pair (req : InputFile := .demo) :
+    (∃ src, Valid (relocated.model (-1) 1 4 req) req.key src) ∧
+    (∃ src, Valid (relocated.model 0 1 4 req) req.key src) ∧
+    (∃ src, Valid (tight.model (-1) 1 4 req) req.key src) ∧
+    (∃ src, Valid (tight.model 0 1 4 req) req.key src) := by
+  simp only [← bounded_iff,← Option.isSome_iff_exists,model,bounded_at]
   decide +kernel
 
-theorem overlaps :
-    (¬ ∃ src, Valid ({relocated with offset := ⟨129,139⟩}.model (-1) 1 4) "demo" src) ∧
-    (¬ ∃ src, Valid ({relocated with first := 145}.model (-1) 1 4) "demo" src) ∧
-    (¬ ∃ src, Valid ({tight with restored := 182}.model (-1) 1 4) "demo" src) ∧
-    (¬ ∃ src, Valid ({relocated with last := 195}.model (-1) 1 4) "demo" src) ∧
-    (¬ ∃ src, Valid ({tight with last := 220}.model (-1) 1 4) "demo" src) := by
-  simp only [← bounded_iff,← Option.isSome_iff_exists]
+theorem overlaps (req : InputFile := .demo) :
+    (¬ ∃ src, Valid ({relocated with offset := ⟨129,139⟩}.model (-1) 1 4 req) req.key src) ∧
+    (¬ ∃ src, Valid ({relocated with first := 145}.model (-1) 1 4 req) req.key src) ∧
+    (¬ ∃ src, Valid ({tight with restored := 182}.model (-1) 1 4 req) req.key src) ∧
+    (¬ ∃ src, Valid ({relocated with last := 195}.model (-1) 1 4 req) req.key src) ∧
+    (¬ ∃ src, Valid ({tight with last := 220}.model (-1) 1 4 req) req.key src) := by
+  simp only [← bounded_iff,← Option.isSome_iff_exists,model,bounded_at]
   decide +kernel
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard.ActionSites

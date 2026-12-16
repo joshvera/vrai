@@ -293,9 +293,9 @@ theorem file_placement (wf : wellFormed (d.graph (m.ownedDecl o p b ss e)))
   rw [file_checks]
   exact ⟨fun h => h.2.2.2.2.1, fun fit => ⟨init,step,allow,safe,fit,order⟩⟩
 
-theorem move_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
+theorem move_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) d.selection.key src)
     (d' : Outer) (o' : Nat) (t : Span) :
-    Valid (d'.graph (m.ownedDecl o' {p with extent := t} b ss e)) "demo" src ↔ FitsFile d' p o' t := by
+    Valid (d'.graph (m.ownedDecl o' {p with extent := t} b ss e)) d'.selection.key src ↔ FitsFile d' p o' t := by
   have same := (d'.read_eq _).trans ((read_owner (m := m) (p := p) (o := o)
     (b := b) (ss := ss) (e := e) o' t).trans ((d.read_eq _).symm.trans v.1))
   unfold Valid
@@ -320,7 +320,7 @@ theorem move_owner (v : Valid (m.owned o p b ss e) "demo" src) (o' : Nat) (t : S
 
 /-- Recover the schema and all four bindings from the independent
 reader. In particular the complete next path survives relocation. -/
-theorem selection_threshold {k : Int} (v : Valid (d.graph (m.threshold k o p b ss e)) "demo" src) :
+theorem selection_threshold {k : Int} (v : Valid (d.graph (m.threshold k o p b ss e)) d.selection.key src) :
     src.layout.state = "S" ∧ src.layout.fields = [("n",.int)] ∧
     src.init = ⟨["S","start"],p.start.2⟩ ∧ src.constraint = ⟨["S","allowed"],p.allowed.2⟩ ∧
     src.invariant = ⟨["S","safe"],(p.safeAt k).2⟩ ∧ src.next = ⟨["S","step"],(m.header b ss e).2⟩ := by
@@ -337,7 +337,7 @@ theorem selection_threshold {k : Int} (v : Valid (d.graph (m.threshold k o p b s
   exact ⟨(Prod.mk.inj schema).1.symm,(Prod.mk.inj schema).2.symm,
     eq.1,(Prod.mk.inj eq.2).1,Prod.mk.inj (Prod.mk.inj eq.2).2⟩
 
-theorem selection_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src) :
+theorem selection_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) d.selection.key src) :
     src.layout.state = "S" ∧ src.layout.fields = [("n",.int)] ∧
     src.init = ⟨["S","start"],p.start.2⟩ ∧ src.constraint = ⟨["S","allowed"],p.allowed.2⟩ ∧
     src.invariant = ⟨["S","safe"],p.safe.2⟩ ∧ src.next = ⟨["S","step"],(m.header b ss e).2⟩ :=
@@ -518,10 +518,11 @@ structure TraceIn (m : MethodSites) (b : Span) (ss : List SStmt) (e : SExpr)
     Mixed.Names (Capture.stepCx st) xs →
     Preservation.Body id "n" (Capture.stepCx st) Γ 16 1000 ss e
 
-def CorrespondsIn (region : Span) (g : Graph) (src : Source) (ps : TypeWrites) (t : TFull) : Prop :=
-  ∃ last id, Front.run g "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+def CorrespondsIn (region : Span) (g : Graph) (src : Source) (ps : TypeWrites) (t : TFull)
+    (name : String := "demo") : Prop :=
+  ∃ last id, Front.run g name = .ok last ∧ last.stateTy = some (.def_ id) ∧
     Witness.Action.Layout id (stepCx last) ∧ RecordedIn region id last ps ∧
-    trFull last = .ok t ∧ accept g "demo" = .ok t ∧
+    trFull last = .ok t ∧ accept g name = .ok t ∧
     t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
     ∀ n, Same "n" (successors src (row "n" n)) (t.model.M.evA (targetEnv n) t.model.M.next)
 
@@ -635,16 +636,16 @@ private theorem allowed_term {last} (plain : NamedLt.Plain last) :
 retain evidence about the translated action, such as per-arm events.
 No assumption on the success of front checking or translation. -/
 theorem realize_threshold {k : Int} (walk : Traversal m b ss e ps xs)
-    (v : Valid (d.graph (m.threshold k o p b ss e)) "demo" src)
+    (v : Valid (d.graph (m.threshold k o p b ss e)) d.selection.key src)
     {cert : Step → Prop}
     (produce : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
       Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
       ∃ next : Step, blockTr Γ (stepCx last) 1000 ss e = .ok next ∧
         (∀ n, Same "n" (execute src.layout 16 (Preservation.receiver "n" n) ss e)
           (evalActionM elabCfg (targetEnv n) next.a)) ∧ cert next) :
-    ∃ t next, CorrespondsIn m.extent (d.graph (m.threshold k o p b ss e)) src ps t ∧
+    ∃ t next, CorrespondsIn (name := d.selection.key) m.extent (d.graph (m.threshold k o p b ss e)) src ps t ∧
       t.invNames = ["safe"] ∧ t.model.M = thresholdModel k next ∧ cert next ∧
-      ∃ last, Front.run (d.graph (m.threshold k o p b ss e)) "demo" = .ok last ∧
+      ∃ last, Front.run (d.graph (m.threshold k o p b ss e)) d.selection.key = .ok last ∧
         Mixed.Names (stepCx last) xs := by
   obtain ⟨state,fields,i,c,a,decl⟩ := selection_threshold v
   obtain ⟨f,mo,sp,us,ys,paths,id,st,prep⟩ := prepare v
@@ -758,30 +759,30 @@ theorem realize_threshold {k : Int} (walk : Traversal m b ss e ps xs)
   exact agree n
 
 theorem realize_file (walk : Traversal m b ss e ps xs)
-    (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
+    (v : Valid (d.graph (m.ownedDecl o p b ss e)) d.selection.key src)
     {cert : Step → Prop}
     (produce : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
       Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
       ∃ next : Step, blockTr Γ (stepCx last) 1000 ss e = .ok next ∧
         (∀ n, Same "n" (execute src.layout 16 (Preservation.receiver "n" n) ss e)
           (evalActionM elabCfg (targetEnv n) next.a)) ∧ cert next) :
-    ∃ t next, CorrespondsIn m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧
+    ∃ t next, CorrespondsIn (name := d.selection.key) m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧
       t.invNames = ["safe"] ∧ t.model.M = Capture.target next ∧ cert next ∧
-      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) "demo" = .ok last ∧
+      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) d.selection.key = .ok last ∧
         Mixed.Names (stepCx last) xs :=
   realize_threshold (k := 2) (d := d) (o := o) (p := p) (m := m) (b := b) (ss := ss) (e := e)
     walk v produce
 
 /-- Combine the four method checks in one traversal. The continuation
 supplies an exact step term from the final reads, never an assumed table. -/
-theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
+theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ownedDecl o p b ss e)) d.selection.key src)
     {next : Step}
     (exactStep : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
       Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
       blockTr Γ (stepCx last) 1000 ss e = .ok next) :
-    ∃ t, CorrespondsIn m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t, CorrespondsIn (name := d.selection.key) m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target next ∧
-      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) "demo" = .ok last ∧ Mixed.Names (stepCx last) xs := by
+      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) d.selection.key = .ok last ∧ Mixed.Names (stepCx last) xs := by
   have walk : Traversal m b ss e ps xs := ⟨trace.positions,trace.paths,trace.run⟩
   refine (realize_file (o := o) (p := p) (cert := fun u => u = next) walk v ?_).imp ?_
   · intro id last hits dispatch locals layout

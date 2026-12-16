@@ -29,7 +29,7 @@ Conformance-testbed PR 44 names the pending write. The
 [corrected runs](redb-reproduction.md#counterexamples) report refinement
 violations for `torn.spock` and the missing-page control, and compiled Lean
 certificate checks for the three configurations in C8. The old excerpts
-remain pinned under [#259](https://github.com/joshvera/vrai/issues/259).
+remain pinned under [#259](https://github.com/vrai-lang/vrai/issues/259).
 Testbed PR 48 and a certificate for eviction-enabled Reorder are pending.
 
 ## State and transition counts
@@ -83,13 +83,13 @@ agreements and runs outside Gate, so timeouts can still leave gaps.
 ## Translation and released verdicts
 
 **Open.** C4 gives a typed model on acceptance. A translator that refuses a
-valid input challenges completeness ([#248](https://github.com/joshvera/vrai/issues/248)).
+valid input challenges completeness ([#248](https://github.com/vrai-lang/vrai/issues/248)).
 Changing `<` to `<=` in a guard can preserve typing while adding a transition,
-which challenges semantic preservation ([#249](https://github.com/joshvera/vrai/issues/249)).
+which challenges semantic preservation ([#249](https://github.com/vrai-lang/vrai/issues/249)).
 The [#271 baseline](../../research/translation-gaps/README.md)
 records 264 accepts, 41 unsupported temporal translations and 76 pairs
 without passing proved lowering checks. It measures these gaps on the
-pinned corpus. [#273](https://github.com/joshvera/vrai/issues/273) also
+pinned corpus. [#273](https://github.com/vrai-lang/vrai/issues/273) also
 requires evidence that the released binary accounts for every request and
 ties its verdict and counterexamples to the input, settings and bounds.
 

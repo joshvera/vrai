@@ -58,7 +58,7 @@ def reconstruct(root, subject):
 
 
 def prepare(root, subject):
-    fetch(root, "https://github.com/joshvera/vrai.git", ANCHOR)
+    fetch(root, "https://github.com/vrai-lang/vrai.git", ANCHOR)
     reconstruct(root, subject)
     project = root / hosted.PROJECT
     raw = checked(project/"lake-manifest.json", LOCK)

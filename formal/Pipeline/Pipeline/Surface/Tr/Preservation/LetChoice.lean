@@ -117,8 +117,8 @@ theorem let_choice_trace : Trace [] letChoice choiceWrites letNames := by
     exact sibling_form (ps := letWrites true) hits dispatch
       (let_form true 10 980 (fun w mem => hits w (List.mem_append_right _ mem)) dispatch names)
 
-theorem let_choice_accepted {src} (v : Valid (graph [] letChoice) "demo" src) :
-    ∃ t, Corresponds (graph [] letChoice) src choiceWrites t :=
+theorem let_choice_accepted {req : InputFile} {src} (v : Valid (graphAt req [] letChoice) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req [] letChoice) src choiceWrites t :=
   let_choice_trace.accepted v
 
 /-- The overflow precedes three successful siblings. Neither stopping at

@@ -176,18 +176,18 @@ theorem Series.block {outer} (syntaxOK : Series ss 143 w)
     (by unfold Syntax.Inside; decide) (by decide)).2,
     fun p mem => outer.trans (fits.2.1 p mem),fits.2.2⟩
 
-theorem series_accepted (syntaxOK : Series ss 143 w)
-    (v : Valid (graph (firstLet :: ss) useX) "demo" src) :
-    Resolved (graph (firstLet :: ss) useX) src (w.types ++ sumWrites) w.names := by
+theorem series_accepted {req : InputFile} (syntaxOK : Series ss 143 w)
+    (v : Valid (graphAt req (firstLet :: ss) useX) req.key src) :
+    Resolved (name := req.key) (graphAt req (firstLet :: ss) useX) src (w.types ++ sumWrites) w.names := by
   obtain ⟨enums,input⟩ := step_size v
   obtain ⟨seq,ty,names⟩ := syntaxOK.block (m := 99971) (k := 998) enums input
     (by decide) (by decide) (by decide)
   have outer : Syntax.Inside ⟨89,233⟩ ⟨89,181⟩ := by unfold Syntax.Inside; decide
   exact (seq.trace ⟨fun p h => outer.trans (ty.inside p h),ty.unique⟩ names).resolved v
 
-theorem series_choice_accepted (syntaxOK : Series ss 143 w)
-    (v : Valid (graph [] (withSiblings (firstLet :: ss))) "demo" src) :
-    Resolved (graph [] (withSiblings (firstLet :: ss))) src
+theorem series_choice_accepted {req : InputFile} (syntaxOK : Series ss 143 w)
+    (v : Valid (graphAt req [] (withSiblings (firstLet :: ss))) req.key src) :
+    Resolved (name := req.key) (graphAt req [] (withSiblings (firstLet :: ss))) src
       (siblings ++ (w.types ++ sumWrites)) w.names := by
   obtain ⟨enums,input⟩ := step_size v
   obtain ⟨seq,ty,names⟩ := syntaxOK.block (m := 99968) (k := 994) enums (choice_size input)

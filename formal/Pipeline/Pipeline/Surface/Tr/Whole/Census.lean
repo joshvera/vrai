@@ -7,24 +7,20 @@ namespace Pipeline.Surface.Tr.Fragment.Whole
 open _root_.Surface _root_.Surface.Check
 
 def firstRefusal (g : Graph) (m : String) : Option String :=
-  match g.files with
-  | [f] =>
-    if g.models != [m] then some "model list"
-    else if (Effects.models f.ast).length != 1 then some "model declarations"
-    else if (f.ast.items.filterMap fun | .spec s => some s | _ => none).length != 1 then
-      some "spec count"
-    else match f.ast.items.filterMap fun | .struct s => some s | _ => none with
+  match select? g m with
+  | some (f,_,_) =>
+    match f.ast.items.filterMap fun | .struct s => some s | _ => none with
       | [r] =>
         match schema r [] with
         | some s => if s.fields == [("n",.int)] then none else some "record layout"
         | none => some "record layout"
       | _ => some "record count"
-  | _ => some "file count"
+  | none => some "selection"
 
 theorem necessary {g m p} (v : Valid g m p) : firstRefusal g m = none := by
   obtain ⟨r,records,read⟩ := v.record
-  simp [firstRefusal,v.files,v.models,v.selected]
-  erw [v.specs, records]
+  simp only [firstRefusal,v.selection.1]
+  erw [records]
   simp [read,v.fields] <;> rfl
 
 /-- Even a fairness request with an empty value cannot be left unexamined. -/

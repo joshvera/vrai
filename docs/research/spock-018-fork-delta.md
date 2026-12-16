@@ -1,8 +1,8 @@
 # Spock v0.18.0 fork inventory
 
-For [#319](https://github.com/joshvera/vrai/issues/319), compare the **root** of
+For [#319](https://github.com/vrai-lang/vrai/issues/319), compare the **root** of
 [stock v0.18.0](https://github.com/leostera/spock/tree/59c04aa3b50a7cb5f9dc74837fcf101a427d4668)
-with [Vrai’s `spock/` at 058b0fce](https://github.com/joshvera/vrai/tree/058b0fcec82c343d69b9d1936cedb1b22501f0fe/spock)
+with [Vrai’s `spock/` at 058b0fce](https://github.com/vrai-lang/vrai/tree/058b0fcec82c343d69b9d1936cedb1b22501f0fe/spock)
 (tree `1ae91b3e40384a92517314450603e7552cb89cbb`). The comparison covers **785 paths, including 286 Rust files**.
 It excludes Vrai files outside the vendor directory, including the parent repository’s CI.
 
