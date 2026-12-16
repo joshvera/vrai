@@ -6,12 +6,14 @@ permissions:
   contents: read
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 10
     steps:
       - name: Mask runner cache credentials
         shell: bash
         working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
         run: |
           set +x
           mask() {
@@ -26,15 +28,40 @@ jobs:
           if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
             mask "${BASH_REMATCH[1]}"
           fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
         with:
-          ref: 33f16b3eaae0e85e1e860135cbc02f438d24067d
+          ref: 4bf86d58bfed82d44a4e3ad4da3794568debf08a
           fetch-depth: 0
           persist-credentials: false
       - name: Check delivery revision
-        run: test "$(git rev-parse HEAD)" = 33f16b3eaae0e85e1e860135cbc02f438d24067d
+        run: test "$(git rev-parse HEAD)" = 4bf86d58bfed82d44a4e3ad4da3794568debf08a
       - name: Check suite input filters
         run: python3 ci/filters_check.py
       - uses: extractions/setup-just@v3
       - name: Run CI regression tests
         run: python3 -m unittest discover -s ci -p 'test_*.py'
+
+  scan-logs:
+    if: always()
+    needs: [ci]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
