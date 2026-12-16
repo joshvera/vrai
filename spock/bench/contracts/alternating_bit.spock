@@ -1,0 +1,27 @@
+// Sender and receiver from specs/alternating_bit.spock with one outstanding bit.
+// Both branches of the provider are reachable in contracts.rs::eval and
+// Check/Contracts.lean::eval. Acknowledgement enables the next send.
+fn flip(bit: u8) -> u8 { if bit == 0 { 1u8 } else { 0u8 } }
+fn valid(bit: u8) -> Bool { bit <= 1 }
+fn alternates(bit: u8, result: u8) -> Bool { result <= 1 && result != bit }
+
+struct State { sent: u8, ack: u8 }
+impl State {
+    action init() -> State { State { sent: 0, ack: 0 } }
+    action next(self) -> State {
+        if self.sent == self.ack {
+            State { ..self, sent: flip(self.sent) }
+        } else {
+            State { ..self, ack: self.sent }
+        }
+    }
+    fn bits(self) -> Bool { valid(self.sent) && valid(self.ack) }
+}
+
+model alternating_bit {
+    init = State::init;
+    next = State::next;
+    invariants = [State::bits];
+    contracts = [(flip, valid, alternates)];
+    expect = ok;
+}
