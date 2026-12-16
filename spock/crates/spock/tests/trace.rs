@@ -740,3 +740,173 @@ fn strict_judges_a_refusal_named_by_an_outer_action() {
     );
     assert_eq!(run.code, 14, "{}{}", run.stdout, run.stderr);
 }
+
+#[test]
+fn divergent_trace_json_includes_prefix_coverage() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(
+        d.path().join("counter.spock"),
+        r#"
+struct State { n: 0..=1 }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action inc(self) -> State { require self.n == 0; Self { n: 1 } }
+    action next(self) -> State { self.inc() }
+}
+model m { init = State::init; next = State::next; deadlock = false; }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.path().join("div.jsonl"),
+        "{\"state\":{\"n\":0}}\n{\"action\":\"State::inc\",\"state\":{\"n\":1}}\n{\"action\":\"State::inc\",\"state\":{\"n\":1}}\n",
+    )
+    .unwrap();
+    let (code, v) = json(
+        d.path(),
+        &["trace", "--no-daemon", "counter.spock", "div.jsonl", "--require-all-actions"],
+    );
+    assert_eq!(code, 14, "{v}");
+    assert_eq!(v["outcome"]["kind"], "diverges");
+    assert_eq!(v["coverage"]["actions"], serde_json::json!(["State::inc"]));
+    assert_eq!(v["coverage"]["missing_actions"], serde_json::json!([]));
+    assert_eq!(v["coverage"]["observed_fields"], serde_json::json!(["n"]));
+    assert_eq!(v["coverage"]["missing_fields"], serde_json::json!([]));
+}
+
+#[test]
+fn explicit_local_check_preserves_strict_refusal_before_coverage_gates() {
+    let lines = r#"{"state":{"keys":[]}}
+{"action":"State::add","args":["a"]}
+{"refused":true,"action":"State::add","args":["b"]}
+"#;
+    let d = dir(&[("store.spock", WRAPPED), ("t.jsonl", lines)]);
+    let (code, report) = json(
+        d.path(),
+        &[
+            "trace",
+            "check",
+            "--no-daemon",
+            "store.spock",
+            "t.jsonl",
+            "--strict",
+            "--require-actions",
+            "missing",
+        ],
+    );
+    assert_eq!(code, 14, "{report}");
+    assert_eq!(report["outcome"]["kind"], "diverges", "{report}");
+    assert_eq!(report["outcome"]["line"], 3, "{report}");
+    assert_eq!(report["outcome"]["refused"]["verdict"], "failed", "{report}");
+    assert_eq!(report["matched"], 2, "{report}");
+}
+
+#[test]
+fn locally_generated_counter_traces_pass_action_and_field_gates() {
+    let d = dir(&[]);
+    for strategy in ["coverage", "random", "bfs"] {
+        let generated = spock(
+            d.path(),
+            &[
+                "trace",
+                "gen",
+                "--no-daemon",
+                "counter.spock",
+                "--strategy",
+                strategy,
+                "--steps",
+                "2",
+                "--seed",
+                "42",
+            ],
+        );
+        assert_eq!(generated.code, 0, "{strategy}: {}", generated.stderr);
+        let events = generated.stdout.lines().count();
+        assert!(events >= 2, "{strategy}: {}", generated.stdout);
+        std::fs::write(d.path().join("run.jsonl"), generated.stdout).unwrap();
+        let (code, report) = json(
+            d.path(),
+            &[
+                "trace",
+                "check",
+                "--no-daemon",
+                "counter.spock",
+                "run.jsonl",
+                "--require-all-actions",
+                "--require-all-fields",
+            ],
+        );
+        assert_eq!(code, 0, "{strategy}: {report}");
+        assert_eq!(report["outcome"]["kind"], "matches", "{strategy}: {report}");
+        assert_eq!(report["matched"], events, "{strategy}: {report}");
+    }
+}
+
+fn check_bfs_coverage(count: usize) {
+    use spock_cli::daemon::protocol::TraceGenResult;
+    use spock_report::json::TraceCoverage;
+    use std::collections::BTreeSet;
+
+    let d = dir(&[("unchecked.spock", include_str!("fixtures/unchecked.spock"))]);
+    let run = spock(
+        d.path(),
+        &[
+            "trace",
+            "gen",
+            "--no-daemon",
+            "unchecked.spock",
+            "--model",
+            "base",
+            "--strategy",
+            "bfs",
+            "--count",
+            &count.to_string(),
+            "--steps",
+            "1",
+            "--json",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let generated: TraceGenResult = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(generated.traces.len(), count);
+    let mut replayed = BTreeSet::new();
+    for trace in &generated.traces {
+        std::fs::write(d.path().join("witness.ndjson"), &trace.ndjson).unwrap();
+        let (code, report) = json(
+            d.path(),
+            &[
+                "trace",
+                "check",
+                "--no-daemon",
+                "unchecked.spock",
+                "witness.ndjson",
+                "--model",
+                "base",
+                "--require-all-actions",
+            ],
+        );
+        // Each witness takes one of the two leaves. Only the pair covers both.
+        assert_eq!(code, 16, "{report}");
+        assert_eq!(report["outcome"]["kind"], "gate_failed", "{report}");
+        assert_eq!(report["matched"], 2, "{report}");
+        let coverage: TraceCoverage = serde_json::from_value(report["coverage"].clone()).unwrap();
+        assert_eq!(coverage.leaf_actions, ["State::incr", "State::bump"]);
+        assert_eq!(coverage.actions.len(), 1);
+        assert_eq!(coverage.missing_actions.len(), 1);
+        replayed.extend(coverage.actions);
+    }
+    assert_eq!(replayed.len(), count);
+    assert_eq!(generated.covered_actions.len(), count, "{generated:?}");
+    assert_eq!(generated.covered_actions.into_iter().collect::<BTreeSet<_>>(), replayed);
+    assert_eq!(generated.total_leaf_actions, 2, "initialization is not a step of next");
+}
+
+#[test]
+fn bfs_credits_only_the_emitted_witness() {
+    check_bfs_coverage(1);
+}
+
+#[test]
+fn bfs_counts_both_witnesses_without_initialization() {
+    check_bfs_coverage(2);
+}

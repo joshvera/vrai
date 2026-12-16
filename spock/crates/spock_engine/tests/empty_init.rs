@@ -11,7 +11,7 @@ const SPEC: &str = r#"
         action broken() -> State { State { x: 1 / 0 } }
         action next(self) -> State { require self.x < 4; State { x: self.x + 1 } }
         fn outside(self) -> Bool { self.x > 3 }
-        fn done() -> Temporal { eventually(|s: State| s.x == 4) }
+        fn done() -> Temporal { eventually(fn(s: State) { s.x == 4 }) }
     }
     fn yes() -> Bool { true }
     fn no() -> Bool { false }

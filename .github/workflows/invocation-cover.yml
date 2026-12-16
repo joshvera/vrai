@@ -1,0 +1,36 @@
+name: Invocation cover
+on:
+  push:
+    branches: ["codex/execution-binding", "codex/execution-binding-r*", "codex/plan-b-scalar"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: "false"
+      - name: Compile experimental.invocation.Proof and audit axioms
+        working-directory: ci/experimental/invocation
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          echo "Checking invocation cover at $SOURCE"
+          just cover-gate
+      - name: Check the experimental scalar source verdicts
+        working-directory: formal/experimental/scalar
+        run: |
+          rustup toolchain install 1.97 --profile minimal --no-self-update
+          just experimental-scalar "$RUNNER_TEMP/scalar-evidence"

@@ -63,9 +63,10 @@ pub(crate) fn check(program: &Program, reads: &HashSet<String>) -> Result<(), Di
 /// about (F0014 rev 2.12). An action outside is in no behaviour, so the checks skip it.
 fn reached(p: &Program) -> HashSet<usize> {
     let m = &p.model;
-    let refinements = m.refinements.iter().flat_map(|r| {
-        [r.init, r.next].into_iter().chain(r.fairness.iter().map(|f| f.action))
-    });
+    let refinements = m
+        .refinements
+        .iter()
+        .flat_map(|r| [r.init, r.next].into_iter().chain(r.fairness.iter().map(|f| f.action)));
     let mut todo: Vec<usize> = [m.init, m.next]
         .into_iter()
         .chain(m.hidden.iter().copied())
@@ -307,7 +308,15 @@ impl Check<'_> {
             Type::Set(t) | Type::Seq(t) => self.tainted_seen(*t, seen),
             Type::Map(k, v) => self.tainted_seen(*k, seen) || self.tainted_seen(*v, seen),
             Type::Tuple(ts) => ts.iter().any(|t| self.tainted_seen(*t, seen)),
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => false,
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Char
+            | Type::String => false,
         }
     }
 
@@ -1072,7 +1081,15 @@ impl Decls<'_> {
             Type::Set(t) | Type::Seq(t) => self.mention(*t),
             Type::Map(k, v) => self.mention(*k).or_else(|| self.mention(*v)),
             Type::Tuple(ts) => ts.iter().find_map(|t| self.mention(*t)),
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => None,
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Char
+            | Type::String => None,
         }
     }
 
@@ -1264,7 +1281,7 @@ model m { type Net = Bag; init = State::init; next = State::step; }
             .replace("model m {", "model m { properties = [State::progress];")
             + FLAG
             + items
-            + " impl State { fn progress() -> Temporal { eventually(|s: State| ready()) } }"
+            + " impl State { fn progress() -> Temporal { eventually(fn(s: State) { ready() }) } }"
     }
 
     #[track_caller]

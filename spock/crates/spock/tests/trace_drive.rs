@@ -335,3 +335,127 @@ fn drive_runs_the_seed_the_environment_names_alone_and_starts_it_by_that_seed() 
     assert!(child.wait().unwrap().success());
     assert_eq!(starts, [7]);
 }
+
+mod omissions {
+    use super::*;
+
+    const SPEC: &str = r#"
+        struct State { n: Int }
+        impl State {
+            action init() -> State { State { n: 0 } }
+            action send(self, tag: Option<String>) -> State { self }
+            action skip(self, n: Int) -> State { self }
+            action bump(self) -> State { State { n: self.n + 1 } }
+            action locked(self) -> State { require self.n > 0; self }
+            action absent(self) -> State { any { self.send(None), self.skip(self.n) } }
+            action mixed(self) -> State { any { self.send(None), self.bump(), self.skip(self.n) } }
+        }
+        model all_omitted { init = State::init; next = State::absent; }
+        model partial { init = State::init; next = State::mixed; }
+        model supported { init = State::init; next = State::bump; }
+        model empty { init = State::init; next = State::bump; inputs = []; }
+        model disabled { init = State::init; next = State::locked; }
+    "#;
+
+    fn run(model: &str, extra: &[&str]) -> (i32, Vec<Value>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("actions.spock"), SPEC).unwrap();
+        let replies = dir.path().join("replies");
+        let reply = if model == "disabled" {
+            json!({"applied":"refused","state":{"n":0}})
+        } else {
+            json!({"applied":"took","state":{"n":1}})
+        };
+        let start = json!({"state":{"n":0}});
+        std::fs::write(&replies, format!("{start}\n{reply}\n")).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+            .current_dir(dir.path())
+            .env_remove("SPOCK_DRIVE_SEED")
+            .env_remove("SPOCK_DRIVE_DUMP")
+            .args([
+                "trace",
+                "drive",
+                "actions.spock",
+                "--model",
+                model,
+                "--seeds",
+                "0",
+                "--steps",
+                "1",
+            ])
+            .args(extra)
+            .stdin(std::fs::File::open(replies).unwrap())
+            .output()
+            .unwrap();
+        let requests = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (output.status.code().unwrap(), requests, String::from_utf8(output.stderr).unwrap())
+    }
+
+    fn assert_reasons(message: &str) {
+        for reason in [
+            "State::send: input enumeration does not support String",
+            "State::skip: an Int argument has no finite list of values",
+        ] {
+            assert!(message.contains(reason), "missing {reason} in {message:?}");
+        }
+    }
+
+    #[test]
+    fn all_omitted_is_a_spec_error_before_the_handshake() {
+        let (code, requests, stderr) = run("all_omitted", &[]);
+        assert_eq!(code, 150, "{requests:?} {stderr}");
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        let done = &requests[0]["done"];
+        assert_eq!(done["failure"], "spec");
+        assert_reasons(done["message"].as_str().unwrap());
+        assert_reasons(&stderr);
+    }
+
+    #[test]
+    fn partial_alphabet_warns_and_drives_the_same_supported_inputs() {
+        let (code, supported, quiet) = run("supported", &[]);
+        assert_eq!(code, 0, "{quiet}");
+        assert!(quiet.is_empty(), "{quiet}");
+        let bump = json!({"action":"State::bump","args":[]});
+        assert_eq!(supported[0], json!({"protocol":1,"inputs":[bump]}));
+        assert_eq!(supported[1], json!({"start":{"seed":0}}));
+        assert_eq!(supported[2], json!({"apply":bump}));
+        assert_eq!(supported[3]["done"]["steps"], 1);
+        assert_eq!(supported[3]["done"]["unsupported"], 0);
+
+        let (code, mixed, stderr) = run("partial", &[]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(mixed, supported);
+        assert_reasons(&stderr);
+    }
+
+    #[test]
+    fn empty_and_disabled_inputs_are_not_omissions() {
+        let (code, empty, stderr) = run("empty", &[]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(empty[0], json!({"protocol":1,"inputs":[]}));
+        assert_eq!(empty[1], json!({"start":{"seed":0}}));
+        assert_eq!(empty[2]["done"]["steps"], 0);
+
+        let (code, disabled, stderr) = run("disabled", &[]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(disabled[2]["apply"]["action"], "State::locked");
+        assert_eq!(disabled[3]["done"]["refused"], 1);
+    }
+
+    #[test]
+    fn capture_still_requires_every_action() {
+        for model in ["all_omitted", "partial"] {
+            let (code, requests, stderr) = run(model, &["--capture", "sealed"]);
+            assert_eq!(code, 150, "{stderr}");
+            assert!(requests.is_empty(), "{requests:?}");
+            assert!(stderr.contains("capture requires a complete alphabet"), "{stderr}");
+        }
+    }
+}

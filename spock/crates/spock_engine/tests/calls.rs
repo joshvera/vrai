@@ -5,9 +5,9 @@
 
 mod common;
 
-use spock_engine::Outcome;
+use spock_engine::{Options, Outcome};
 
-use common::{check_both, load};
+use common::{check_both, check_worker_parity, load};
 
 /// The state counts `n` up to 6, and the invariant checks each function on `n`.
 const CALLS: &str = "
@@ -144,8 +144,24 @@ fn composable_actions_returning_primitives_and_tuples() {
             deadlock = false;
         }
     ";
-    let report = check_both(&load(src, "m"));
+    let prog = load(src, "m");
+    let report = check_both(&prog);
     assert_eq!(report.outcome, Outcome::Ok);
-    // (heads in {false, true}) x (delivered == acks in 0..=2) = 6 states.
+    // The default keeps both values of heads, with one worker and with four.
     assert_eq!(report.distinct, 6);
+    // Opting into COI projects out heads, leaving delivered == acks in 0..=2.
+    let coi = Options { coi: true, ..Options::exact() };
+    let combined = Options { por: true, ..coi };
+    // Upstream's check_both caps the search at 100,000 states. The cap disables
+    // POR, so also compare the workers with both reductions enabled and no cap.
+    let upstream = Options { max_distinct: Some(100_000), ..combined };
+    for options in [coi, upstream, combined] {
+        let reduced = check_worker_parity(&prog, options);
+        assert_eq!(reduced.outcome, Outcome::Ok);
+        assert_eq!(reduced.distinct, 3);
+    }
+    // Exact unreduced BFS explores (heads in {false, true}) x (0..=2) = 6 states.
+    let exact = spock_engine::check(&prog, &Options { workers: 1, ..Options::exact() });
+    assert_eq!(exact.outcome, Outcome::Ok);
+    assert_eq!(exact.distinct, 6);
 }

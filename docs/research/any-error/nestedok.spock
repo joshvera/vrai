@@ -1,0 +1,14 @@
+struct S { n: Int }
+impl S {
+    action init() -> S { S { n: 9223372036854775806 } }
+    action next(self) -> S {
+        require self.n == 9223372036854775806;
+        any { S { n: 0 }, any { S { n: self.n + 1 }, S { n: 0 } }, S { n: 0 } }
+    }
+    fn positive(self) -> Bool { self.n > 0 }
+}
+model test {
+    init = S::init;
+    next = S::next;
+    deadlock = false;
+}

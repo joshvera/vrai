@@ -820,6 +820,7 @@ fn seal(dir: &Path, receipt: Receipt<'_>) -> Result<String> {
         spec.to_str().ok_or("invalid path")?,
         Some(&capture.instance),
         Some(&root.join("model")),
+        crate::in_color(&std::io::stderr()),
     )
     .map_err(|e| e.message)?;
     if crate::inputs::all(&program).0 != capture.alphabet {

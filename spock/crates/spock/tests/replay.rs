@@ -79,7 +79,7 @@ fn run(mode: &str, capture: bool) -> (TempDir, Value) {
     } else if matches!(mode, "safety" | "liveness") {
         let op = if mode == "safety" { "always" } else { "eventually" };
         let source = CACHE.replace("impl State {", &format!(
-            "impl State {{ fn tracked() -> Temporal {{ {op}(|s: State| s.durable == s.durable) }}"))
+            "impl State {{ fn tracked() -> Temporal {{ {op}(fn(s: State) {{ s.durable == s.durable }}) }}"))
             .replace("model hook {", "model hook { properties = [State::tracked];");
         fs::write(root.join("cache.spock"), source).unwrap();
     } else if mode == "imports" {

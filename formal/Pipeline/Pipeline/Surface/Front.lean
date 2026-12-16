@@ -51,6 +51,7 @@ def lay (st : St) : Nat → CTy → Option TTy
   | 0, _ => none
   | _ + 1, .bool => some .bool
   | _ + 1, .int | _ + 1, .nat | _ + 1, .range .. => some .int
+  | _ + 1, .rational | _ + 1, .float _ | _ + 1, .char | _ + 1, .str => none
   | _ + 1, .bv s b => do
     let w ← match b with
       | 8 => some .w8 | 16 => some .w16 | 32 => some .w32 | 64 => some .w64 | _ => none

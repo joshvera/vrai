@@ -1,4 +1,5 @@
 import Surface
+import Surface.Check.StaticTest
 import Surface.Check.Contracts
 
 open Lean (Json)
@@ -47,7 +48,7 @@ def d0 (path : String) (min : Nat) : IO UInt32 := do
     | .error e => IO.eprintln s!"decode: {e}"; bad := bad + 1
     | .ok g =>
       for (m, rust) in g.lowered do
-        let lean := Surface.Check.checkModel g m
+        let lean := Surface.Check.checkStatic g m
         match rust, lean with
         | none, .ok _ => agree := agree + 1
         | some r, .error d =>
@@ -73,7 +74,7 @@ def why (path : String) : IO UInt32 := do
     let .ok j := Json.parse line | continue
     let .ok g := Surface.decodeGraph j | continue
     for (m, _) in g.lowered do
-      match Surface.Check.checkModel g m with
+      match Surface.Check.checkStatic g m with
       | .ok _ => IO.println s!"{g.entry} {m}: ok"
       | .error d => IO.println s!"{g.entry} {m}: {d.file.getD g.entry}:{d.span.lo}-{d.span.hi}: {d.msg}"
   return 0
@@ -95,7 +96,7 @@ def d05 (path : String) (min : Nat) : IO UInt32 := do
     let .ok g := Surface.decodeGraph j | broken := broken + 1
     for (m, rust) in g.lowered do
       if rust.isSome then continue
-      let .ok st := Surface.Check.checkModel g m (record := true) | broken := broken + 1
+      let .ok st := Surface.Check.checkStatic g m (record := true) | broken := broken + 1
       let .ok rs := (j.getObjValD "types").getObjValD m |>.getArr? | broken := broken + 1
       let mut ir : Std.HashMap (String × Nat × Nat) (List String) := {}
       for r in rs do
@@ -162,7 +163,7 @@ def mono (path : String) : IO UInt32 := do
     let .ok j := Json.parse line | continue
     let .ok g := Surface.decodeGraph j | continue
     for (m, _) in g.lowered do
-      let .ok st := Surface.Check.checkModel g m (record := true) | continue
+      let .ok st := Surface.Check.checkStatic g m (record := true) | continue
       if st.monoTy.isEmpty then continue
       let fns := (st.monoTy.toList.map (·.1.1)).eraseDups
       IO.println s!"{g.entry} {m}: {st.monoTy.size} types, {st.monoRes.size} names, {st.monoPat.size} patterns, {st.monoClash.size} clashes in {fns.length} instances"

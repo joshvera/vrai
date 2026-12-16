@@ -104,6 +104,9 @@ pub(super) fn self_to(t: &mut TypeExpr, name: &str) {
         TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {
             ts.iter_mut().for_each(|a| self_to(a, name))
         }
+        TypeExprKind::Fn { params, ret } => {
+            params.iter_mut().chain([ret.as_mut()]).for_each(|a| self_to(a, name))
+        }
         TypeExprKind::Range { .. } => {}
     }
 }
