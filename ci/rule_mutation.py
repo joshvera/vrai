@@ -121,7 +121,8 @@ def parity(output: str, code: int) -> str | None:
 CARGO = ["cargo", "+1.97", "build", "--profile", "gate", "--locked"]
 DUMP = Path("target/gate/examples")
 FAST = ["specs_hour_clock__hc2", "specs_history_idioms__clean",
-        "specs_increment_seq__seq_threads", "specs_lost_update__two_procs"]
+        "specs_increment_seq__seq_threads", "specs_lost_update__two_procs",
+        ".._ci_rules_arithmetic_boundaries__boundaries", ".._ci_rules_declared_bounds__upper_bound"]
 
 
 class BuildError(RuntimeError):
@@ -173,6 +174,7 @@ def translation(root: Path, work: Path, suite: str):
     pipeline = root / PIPELINE / ".lake/build/bin/pipeline"
     specs = sorted(str(f.relative_to(spock)) for d in ["specs", "examples"]
                    for f in (spock / d).rglob("*.spock"))
+    specs += ["../ci/rules/arithmetic_boundaries.spock", "../ci/rules/declared_bounds.spock"]
     graphs, ir, baseline = work / "graphs", work / "ir", work / "baseline"
     executable_only(root / PIPELINE)
     build(root / PIPELINE, ["lake", "build", "pipeline"], 1800)
