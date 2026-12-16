@@ -40,10 +40,11 @@ def searches(binaries: tuple[str, str], backend: str, repeats: int, out: Path) -
                      "inline": (rq1.ROOT / inline, inline_model)}
             runs = {v: {"base": [], "head": []} for v in rq1.VARIANTS}
             # One warm-up each, then the usual rotating variant order.
+            sides = list(zip(("base", "head"), binaries, strict=True))
             for k in range(-1, repeats):
                 start = max(k, 0) % len(rq1.VARIANTS)
                 for variant in rq1.VARIANTS[start:] + rq1.VARIANTS[:start]:
-                    for side, binary in zip(("base", "head"), binaries, strict=True):
+                    for side, binary in (sides if k < 0 or k % 2 == 0 else reversed(sides)):
                         run = rq1.run(binary, *files[variant], backend, 1, rq1.ROOT)
                         if k >= 0:
                             runs[variant][side].append(run)
@@ -91,11 +92,12 @@ def main(base: str, head: str, out: Path) -> None:
     if not perf or not effects:
         raise ValueError("empty benchmark suite")
     metadata = {k: os.environ[k] for k in ("BASE", "HEAD_SHA", "BACKEND", "REPEATS")}
-    data = dict(metadata, perf=perf, rq1=effects)
+    order = ["base/head" if i % 2 == 0 else "head/base" for i in range(repeats)]
+    data = dict(metadata, pair_order=order, perf=perf, rq1=effects)
     (out / "noise.json").write_text(json.dumps(data, indent=2) + "\n")
     lines = [f"## Paired {backend} performance", "",
              f'Base `{metadata["BASE"]}` and head `{metadata["HEAD_SHA"]}`.',
-             f"One worker, one warm-up each, {repeats} interleaved base/head pairs.",
+             f"One worker, one warm-up each, {repeats} pairs alternating base/head then head/base.",
              "Cells show median [min, max] ± median absolute deviation.",
              "Changes use 100 × (head / base − 1) per pair. Their MAD is in percentage points.",
              "", "### Perf wall time", "", *report(perf),

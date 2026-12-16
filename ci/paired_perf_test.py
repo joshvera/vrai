@@ -1,6 +1,12 @@
+from argparse import Namespace
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+import perf
+import rq1
 import unittest
 
-from paired_perf import report, summarize
+from paired_perf import report, searches, summarize
 
 
 class NoiseBand(unittest.TestCase):
@@ -15,3 +21,35 @@ class NoiseBand(unittest.TestCase):
         for head in ([1], [0, 1]):
             with self.assertRaises(ValueError):
                 summarize("example", [1, 2], head, 2)
+
+
+class PairOrder(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.log = self.root / "order"
+        self.binaries = (str(self.root / "base"), str(self.root / "head"))
+        for binary in self.binaries:
+            path = Path(binary)
+            path.write_text(f"""#!/bin/sh
+if [ "$4" = "--ir-json" ]; then echo '{{}}' > "$5"; exit 0; fi
+echo '{path.name}' >> '{self.log}'
+echo '{{"model":"m","outcome":{{"kind":"ok"}},"seconds":1,"distinct":1,"depth":1,"generated":1}}'
+""")
+            path.chmod(0o700)
+
+    def test_perf_alternates_pairs_after_warmup(self):
+        args = Namespace(workers=[1], repeats=3, warmup=True, timeout=5, answer_keys=perf.ANSWER_KEYS)
+        engines = [perf.parse_engine(f"{Path(b).name}={b}") for b in self.binaries]
+        perf.measure(args, engines, [dict(name="bench", model="m", spec="model.spock", args=[])])
+        self.assertEqual(self.log.read_text().splitlines(), ["base", "head"] * 2 +
+                         ["head", "base", "base", "head"])
+
+    def test_rq1_alternates_every_variant_after_warmup(self):
+        (self.root / "model.spock").write_text("model m {}")
+        benches = [("bench", "model.spock", "m", "model.spock", "m", {})]
+        with patch.object(rq1, "ROOT", self.root), patch.object(rq1, "BENCHES", benches):
+            searches(self.binaries, "jit", 3, self.root)
+        self.assertEqual(self.log.read_text().splitlines(), ["base", "head"] * 6 +
+                         ["head", "base"] * 3 + ["base", "head"] * 3)

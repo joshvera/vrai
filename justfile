@@ -490,7 +490,7 @@ negated-guards-test:
 paired-engine-perf:
     #!/usr/bin/env bash
     set -euo pipefail
-    PYTHONPATH=spock/bench/effects python3 -B -m unittest discover -s ci -p paired_perf_test.py
+    PYTHONPATH=spock/bench/effects:spock/bench/perf python3 -B -m unittest discover -s ci -p paired_perf_test.py
     mkdir paired-results
     [[ "$(git -C before rev-parse HEAD)" == "$BASE" ]]
     [[ "$(git -C after rev-parse HEAD)" == "$HEAD_SHA" ]]
