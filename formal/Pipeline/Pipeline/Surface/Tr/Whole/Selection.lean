@@ -44,6 +44,23 @@ structure Identity (st : Check.St) (f : SourceFile) (mo : ModelItem) : Prop wher
   name : st.model.name = mo.name
   span : st.model.span = mo.span
 
+/- State each mismatch independently of the predicate so weakening a
+field to a reflexive equality breaks the corresponding rejection proof. -/
+namespace Identity
+variable {st : Check.St} {f : SourceFile} {mo : ModelItem}
+
+theorem rejectsEntry (mismatch : st.units[0]?.map (·.path) ≠ some f.path) :
+    ¬ Identity st f mo :=
+  fun h => mismatch h.entry
+
+theorem rejectsName (mismatch : st.model.name ≠ mo.name) : ¬ Identity st f mo :=
+  fun h => mismatch h.name
+
+theorem rejectsSpan (mismatch : st.model.span ≠ mo.span) : ¬ Identity st f mo :=
+  fun h => mismatch h.span
+
+end Identity
+
 theorem Selection.resolve {g m f mo sp} (h : Selection g m f mo sp)
     {p} (useSpec : references mo = [p]) (ref : one p = some sp.name.text) :
     select? g m = some (f,mo,sp) := by

@@ -7,6 +7,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Controls
 open _root_.Surface
 
 private def audited : List Lean.Name := [
+  ``Identity.rejectsEntry, ``Identity.rejectsName, ``Identity.rejectsSpan,
   ``Selection.resolve, ``Valid.selection,
   ``Valid.inventory, ``Valid.assemble, ``initial, ``complete, ``Action.sound, ``scalarModel,
   ``membersSound, ``combined, ``Example.plan, ``Example.instanceOf, ``necessary, ``excludesFairness]

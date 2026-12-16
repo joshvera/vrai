@@ -124,7 +124,7 @@ experimental-whole-model:
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
-    grep -Fxq 'Verified 14 whole-model axiom reports' "$log"
+    grep -Fxq 'Verified 17 whole-model axiom reports' "$log"
     grep -Fxq 'Checked sibling selection and rejected mismatched identities' "$log"
     grep -Fxq 'Checked mixed whole model and missing-resolution control' "$log"
 
