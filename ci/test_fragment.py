@@ -1,4 +1,4 @@
-"""Regression tests for the experimental fragment run and required check."""
+"""Regression tests for the required check and its unconditional Lean builds."""
 
 from hashlib import sha256
 import json
@@ -20,11 +20,14 @@ OTHER = "b" * 40
 
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
-                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false") -> bool:
+                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
+                 root: str | None = "success") -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
         needs = {"changes": {"result": "success"}, "spock": {"result": other}}
+        if root is not None:
+            needs["pipeline-root"] = {"result": root}
         if decision is not None:
             needs["changes"]["outputs"] = {"spec-freeze": decision}
         if cover is not None:
@@ -46,6 +49,22 @@ class FragmentGate(unittest.TestCase):
     def test_exact_head_with_path_skips(self):
         self.assertTrue(self.required("success"))
         self.assertFalse(self.required("success", other="failure"))
+
+    def test_pipeline_root_must_pass_even_with_no_formal_changes(self):
+        for result in (None, "skipped", "failure", "cancelled"):
+            with self.subTest(result=result):
+                self.assertFalse(self.required("success", root=result))
+
+    def test_pipeline_library_built_on_the_gate_revision(self):
+        gate = Path(".github/workflows/gate.yml").read_text()
+        required = gate.split("\n  required:\n")[1].split("runs-on:", 1)[0]
+        self.assertRegex(required, r"needs: \[.*\bpipeline-root\b.*\]")
+        job = gate.split("\n  pipeline-root:\n")[1].split("\n  required:", 1)[0]
+        self.assertNotRegex(job, r"(?m)^ +(?:if|continue-on-error|ref):")
+        self.assertIn("uses: actions/checkout@", job)
+        self.assertIn("working-directory: formal/Pipeline", job)
+        # The lowercase pipeline executable does not import Ledger.
+        self.assertRegex(job, r"(?m)^ +run: lake build Pipeline$")
 
     def test_invocation_changes_require_the_cover_job(self):
         self.assertTrue(self.required("success", cover="success"))
