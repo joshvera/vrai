@@ -198,7 +198,6 @@ mod ladder {
             action next(self)",
             )
             .replace("any { any k", "any { self.mark(), any k");
-        let p = common::load(&source, "m");
         let plain = common::load("
             type Key = 1..3;
             struct State { n: Int }
@@ -213,9 +212,6 @@ mod ladder {
         ", "m");
         let checked = spock_engine::check(&plain, &options(1, 20));
         assert_eq!(checked.outcome, Outcome::Ok);
-        let mut a = stages(&p, 1, 20, 20);
-        assert_eq!(a[0].distinct, 8);
-        assert_eq!(a[0].projected_distinct, checked.distinct);
         // Enumerate the plain transition graph independently of the history search.
         let value = |s: &State| match s.fields.as_slice() {
             [Value::Int(n)] => *n,
@@ -234,20 +230,41 @@ mod ladder {
             }
         }
         assert_eq!(expected.len() as u64, checked.distinct);
-        let mut projected = std::collections::BTreeSet::new();
-        for w in &mut a[0].witnesses {
-            for s in &mut w.trace {
-                s.fields.pop();
-                if let Some(id) = s.action {
-                    let name = &p.actions[id.index()].name;
-                    let i = plain.actions.iter().position(|action| action.name == *name).unwrap();
-                    s.action = Some(spock_ir::ActionId(i as u32));
+        let project = |model: &str| {
+            let p = common::load(model, "m");
+            let mut a = stages(&p, 1, 20, 20);
+            assert_eq!(a[0].distinct, 8);
+            assert_eq!(a[0].projected_distinct, checked.distinct);
+            let mut projected = std::collections::BTreeSet::new();
+            for w in &mut a[0].witnesses {
+                for s in &mut w.trace {
+                    s.fields.pop();
+                    if let Some(id) = s.action {
+                        let name = &p.actions[id.index()].name;
+                        let i =
+                            plain.actions.iter().position(|action| action.name == *name).unwrap();
+                        s.action = Some(spock_ir::ActionId(i as u32));
+                    }
                 }
+                projected.insert(value(w.trace.last().unwrap()));
             }
-            replay(&plain, &w.trace);
-            projected.insert(value(w.trace.last().unwrap()));
-        }
+            (projected, a)
+        };
+
+        // Seed a wrong workload write while leaving the monitor unchanged.
+        // Both counts still agree. Only the reachable sets expose the swap.
+        let divergent = source.replace("n: 3, #reads: h", "n: 4, #reads: h");
+        let (wrong, _) = project(&divergent);
+        assert_eq!(wrong.len(), expected.len());
+        assert_eq!(expected.difference(&wrong).copied().collect::<Vec<_>>(), [3]);
+        assert_eq!(wrong.difference(&expected).copied().collect::<Vec<_>>(), [4]);
+        println!("projection control: equal counts, missing 3, unexpected 4");
+
+        let (projected, stages) = project(&source);
         assert_eq!(projected, expected);
+        for w in &stages[0].witnesses {
+            replay(&plain, &w.trace);
+        }
     }
 
     const TOY: &str = include_str!("fixtures/history_read_index.spock");
