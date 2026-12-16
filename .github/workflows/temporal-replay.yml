@@ -1,0 +1,32 @@
+name: Experimental temporal replay
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/issue-177]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/spock-bins
+      - uses: ./.github/actions/lean
+        with:
+          key: verdicts
+          save: "false"
+      - run: just init-constrained-cli
+      - run: just experimental-temporal-replay
+      - name: Inline request identity and comparison controls
+        if: ${{ !cancelled() }}
+        run: just experimental-temporal-controls
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: temporal-replay
+          path: temporal-replay/
+          if-no-files-found: error

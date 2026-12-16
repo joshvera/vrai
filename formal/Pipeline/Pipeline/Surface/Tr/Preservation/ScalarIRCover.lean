@@ -15,7 +15,7 @@ open Pipeline.Lowering (IRReach IRSafe checkLowering checkLowering_sound)
 open ScalarDemo.Export (state)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull} {paths : List (List Val)}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull} {paths : List (List Val)}
 
 namespace Scan
 
@@ -61,7 +61,7 @@ theorem closed_iff (k : Int) (xs : List SpockIR.Val) :
 
 /-- Induction on constrained reachability, with no enumeration bound.
 Checking a closed set suffices even if it contains extra states. -/
-theorem closed_sound (v : Valid (family k) "demo" src) {xs}
+theorem closed_sound (v : Valid (requestAt f k) f.exterior.selection.key src) {xs}
     (pass : closed (Unary.run k) xs = true) :
     (∀ x, IRReach (Unary.run k) x → x ∈ xs) ∧ IRSafe (Unary.run k) := by
   obtain ⟨reset,each⟩ := (closed_iff k xs).mp pass
@@ -86,8 +86,8 @@ theorem closed_sound (v : Valid (family k) "demo" src) {xs}
     obtain ⟨holds,ys,done,live,_⟩ := each _ (covered _ r)
     exact ⟨ys,done,(local_ir k n ys).mpr ⟨holds,live⟩⟩
 
-private theorem represented (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t)
+private theorem represented (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t)
     (pathsOK : ∀ tr ∈ paths, clean t.model.M tr = true ∧ isTraceCB t.model.M tr = true)
     {x} (mem : x ∈ endpoints paths) : IRReach (Unary.run k) x := by
   obtain ⟨tr,visit,head⟩ := List.mem_filterMap.mp mem
@@ -103,7 +103,7 @@ private theorem represented (v : Valid (family k) "demo" src)
       (end_iff v _ _ (· = state n) (fun _ => by simp [row,state])).mp h⟩
   · contradiction
 
-private theorem complete_set (v : Valid (family k) "demo" src) {xs}
+private theorem complete_set (v : Valid (requestAt f k) f.exterior.selection.key src) {xs}
     (exactSet : ∀ x, IRReach (Unary.run k) x ↔ x ∈ xs)
     (safe : IRSafe (Unary.run k)) : closed (Unary.run k) xs = true := by
   refine (closed_iff k xs).mpr ⟨(exactSet _).mp
@@ -119,8 +119,8 @@ private theorem complete_set (v : Valid (family k) "demo" src) {xs}
 /-- For this request, validated paths remove any extra states. Characterize
 success using independent path admission, exact endpoint coverage and IR
 safety. A rejected sample alone gives no counterexample. -/
-theorem cover_iff (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (paths : List (List Val)) :
+theorem cover_iff (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (paths : List (List Val)) :
     checkCover src t.model.M k paths = true ↔
       (∀ tr ∈ paths, SourceEnd src tr (fun _ => True)) ∧
       (∀ x, IRReach (Unary.run k) x ↔ x ∈ endpoints paths) ∧ IRSafe (Unary.run k) := by
@@ -148,8 +148,8 @@ theorem cover_iff (v : Valid (family k) "demo" src)
 
 /-- Two finite paths cover the cycle. The reset can also stutter, and
 the duplicate returns at 1 need no separate copies of that endpoint. -/
-theorem cycle (v : Valid (family 1) "demo" src)
-    (ok : accept (family 1) "demo" = .ok t) :
+theorem cycle (v : Valid (requestAt f 1) f.exterior.selection.key src)
+    (ok : accept (requestAt f 1) f.exterior.selection.key = .ok t) :
     checkCover src t.model.M 1 [[.int 0],[.int 1,.int 0]] = true := by
   have start := Unary.start 1
   have allow := Unary.permit 1 (state 0)
@@ -176,8 +176,8 @@ theorem cycle (v : Valid (family 1) "demo" src)
 /-- A successful finite certificate discharges positive safety in the
 actual accepted model and the source via the checked lowering. The last
 equivalence concerns existence of a certificate, not a particular sample. -/
-theorem positive (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem positive (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       checkLowering (Unary.run k) t.model.M = true ∧
       (∀ ps, checkCover src t.model.M k ps = true →
         SourceSafe src ∧ SafeC t.model.M ∧ IRSafe (Unary.run k) ∧

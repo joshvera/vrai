@@ -207,9 +207,9 @@ theorem nested_room {outer start ss qs} (loc : Syntax.Located outer (nestedAt st
 
 /-- At most two siblings can precede the nested arm. If it uses both
 shifts, at most one can precede it. Neither limit is a caller premise. -/
-theorem placement {pre post start ss qs w src}
+theorem placement {req : InputFile} {pre post start ss qs w src}
     (shape : Arms 143 (pre ++ nestedAt start ss qs :: post) w)
-    (v : Valid (model (pre ++ nestedAt start ss qs :: post)) "demo" src) :
+    (v : Valid (modelFor req (pre ++ nestedAt start ss qs :: post)) req.key src) :
     143 + 10*pre.length ≤ start ∧ start + 4*qs.length ≤ 168 ∧
     qs.length ≤ 2 ∧ pre.length ≤ 2 ∧ (qs.length = 2 → pre.length ≤ 1) := by
   obtain ⟨_,_,_,each⟩ := inputs v

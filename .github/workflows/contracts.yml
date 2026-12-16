@@ -1,0 +1,45 @@
+name: Contract differential
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: research/contracts
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: surface
+          save: 'false'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+          key: contracts
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: rustup toolchain install 1.97 --profile minimal
+      - name: F0026 release inventory and Rust/Lean controls
+        run: just corpus
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: contract-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: contract-results/
+          if-no-files-found: error
+      - name: Publish accounting
+        if: always()
+        run: |
+          if [[ -e ../../contract-results/summary.md ]]; then
+            cat ../../contract-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi

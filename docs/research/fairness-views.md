@@ -1,6 +1,6 @@
 # Fairness with a `changes:` view
 
-[#255](https://github.com/joshvera/vrai/issues/255), from the [proof roadmap](proof-roadmap.md#3-when-to-do-the-work). Source audit at `origin/main` commit `ee94f371f70268a3602b3efdc0ec319ab429ec07`. [F0019's fairness case](../F0019-surface-semantics.md#c4-review-cases) defines the acceptance requirement for the translator.
+[#255](https://github.com/vrai-lang/vrai/issues/255), from the [proof roadmap](proof-roadmap.md#3-when-to-do-the-work). Source audit at `origin/main` commit `ee94f371f70268a3602b3efdc0ec319ab429ec07`. [F0019's fairness case](../F0019-surface-semantics.md#c4-review-cases) defines the acceptance requirement for the translator.
 
 ## What counts
 

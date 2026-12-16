@@ -34,9 +34,9 @@ theorem mixed_body : Body 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] mixed 
       _root_.Surface.Expr.sp]
     simp <;> rfl
 
-theorem next_decl {ss e src} (v : Valid (graph ss e) "demo" src) :
+theorem next_decl {req : InputFile} {ss e src} (v : Valid (graphAt req ss e) req.key src) :
     src.next.decl = { Witness.step "val" with body := .mk ss e ⟨112,233⟩ } := by
-  have role := (Witness.select_methods (i := implementation ss e) v).roles.next
+  have role := (Witness.select_methods (i := implementation ss e) (template v)).roles.next
   have mem := role.mem
   have name := role.label
   change src.next.decl ∈ [_, _, _, _] at mem

@@ -66,11 +66,11 @@ Update RFD0001 and the Lean definition together when the language changes.
 We will prove two general results. Both remain open. Define the input language and resource
 bounds independently of what the current translator happens to accept.
 
-1. [Translation completeness (#248)](https://github.com/joshvera/vrai/issues/248).
+1. [Translation completeness (#248)](https://github.com/vrai-lang/vrai/issues/248).
    Prove that every valid model in scope translates to a well-typed model. Account for every
    requested property and fairness condition. Today's `accept_iff` includes successful
    translation in the definition of acceptance, so it cannot establish this result.
-2. [Semantic preservation (#249)](https://github.com/joshvera/vrai/issues/249).
+2. [Semantic preservation (#249)](https://github.com/vrai-lang/vrai/issues/249).
    Prove that the typed model and the IR preserve the source behaviour specified independently
    of translation. Relate initial states, steps, constraints, errors, deadlocks and property
    outcomes. State what transfers in each direction for safety and counterexamples.
@@ -90,13 +90,21 @@ their names and deadlock checking. The request plan permits an explicit true
 deadlock setting or the default. It excludes other settings, even empty
 fairness lists. No extra or ignored requests remain.
 
-[Valid](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Frame.lean) requires one file,
-one model without a base, one explicit spec and one record with field `n: Int`.
-It checks declarations, placement and the effective requests independently of
-translation. It also requires successful `Surface.Check.checkModel` with recording,
-an effect-free context and agreement of specific checker tables with the source.
-Deriving those facts from raw syntax alone remains open. Extra helper declarations
-are allowed. Coverage concerns the selected bodies and their called helpers.
+[Whole.Valid](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Frame.lean) allows
+additional files, models and specs. [Selection](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Selection.lean)
+uses the first file, whose path must equal the graph's entry path. The graph must
+list the requested model and the entry file must declare it exactly once. The
+model has no base and explicitly names one spec by an unqualified reference.
+The entry file must declare that spec exactly once. The record requirement
+remains one record whose only field is `n: Int`.
+
+The recording run of `Surface.Check.checkModel` must succeed in an effect-free
+context. Unit zero must match the entry path. The resolved model's identifier,
+declaration span and entries must match the source, and the checker must record
+the selected spec in unit zero. These checks and the request plan are independent
+of translation. Deriving the checker facts from raw syntax alone remains open.
+Extra helper declarations are allowed. Coverage concerns the selected bodies
+and their called helpers.
 
 The closed initializer constructs the record from an i64 literal. The other
 entries take a moved receiver and have a single tail expression. The next action
@@ -110,12 +118,18 @@ scalar builders start at depth 16. This judgment does not use the older
 or successor semantics. The translator and its handling of errors are unchanged.
 
 In `formal/Pipeline`, `experimental-preservation` includes `experimental-whole-model`.
-It audits the proofs and runs the mixed example and a missing-resolution control.
+It audits the proofs, including the rejection lemmas for entry path, model name
+and span mismatches. It runs the mixed example, a missing-resolution control
+and a graph with sibling declarations and an imported file.
 [Example.instanceOf](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Example.lean)
 proves the example's selection and body coverage conditional on the frontend run,
 table facts and builder checks. The concrete run is an executable observation.
 `whole-model-census` takes the path to `surface_ast_dump`, compares the parsed
 fixture to the Lean graph and matches exported model names against the inventory.
+
+At `3fb88152`, 47 of 264 models reached the record checks with matching checker
+identities. Of those, 15 failed record count and 32 failed field layout. The
+other 217 models lacked an explicit spec reference. No model qualified.
 
 At `d909990f`, **0 of 264** corpus models qualify. The first failing
 [necessary conditions](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Census.lean)
@@ -281,7 +295,7 @@ theorem makes no claim about serial search order.
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
-([#255](https://github.com/joshvera/vrai/issues/255)). The view determines both which
+([#255](https://github.com/vrai-lang/vrai/issues/255)). The view determines both which
 steps count and whether a counting step is enabled. Until the translator supports a
 requested condition, report it explicitly and withhold temporal and refinement verdicts
 that depend on it. This applies even when the property list is empty.
@@ -294,13 +308,13 @@ That message alone does not prove that fair runs are impossible.
 In `refuted`, the bit really does stay off, which also violates the invariant that it is on.
 In `mixed`, one property holds and another is unsupported. Neither individual success
 justifies aggregate success. Closure under constraints and checking whether an implication's
-trigger can ever occur remain open in [#163](https://github.com/joshvera/vrai/issues/163).
+trigger can ever occur remain open in [#163](https://github.com/vrai-lang/vrai/issues/163).
 
 **Guards and arm order.** A false `require` disables the branch. An evaluation error
 remains an error. A `match` selects the first matching pattern. If that arm executes
 `require false`, a later wildcard cannot supply a successor. The
 [IR proof](../formal/Pipeline/Pipeline/Lowering/SimMatch.lean) covers patterns where the
-constructor alone decides the arm. The [source preservation cases](https://github.com/joshvera/vrai/issues/249#issuecomment-7660617212)
+constructor alone decides the arm. The [source preservation cases](https://github.com/vrai-lang/vrai/issues/249#issuecomment-7660617212)
 remain open. Agreement with the binary is empirical.
 
 ## Architecture
@@ -1376,7 +1390,7 @@ error.
 
 ## Shortcuts
 
-Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
 
-- [#158](https://github.com/joshvera/vrai/issues/158): proof translation still excludes closures, match guards, `?`, generic fns, `#ghost`, floats, `Char` and `String`. The differential checks a subset statically. #131 is parked.
-- [#175](https://github.com/joshvera/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.
+- [#158](https://github.com/vrai-lang/vrai/issues/158): proof translation still excludes closures, match guards, `?`, generic fns, `#ghost`, floats, `Char` and `String`. The differential checks a subset statically. #131 is parked.
+- [#175](https://github.com/vrai-lang/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.

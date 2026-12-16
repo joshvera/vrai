@@ -38,9 +38,9 @@ private theorem locate_step {α : Type} {unpack : α → Option (List α × (Lis
 
 end
 namespace RebuildExample
-private theorem literals (v : Valid request "demo" src) (n : Int) (d : Nat) :
+private theorem literals {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.key src) (n : Int) (d : Nat) :
     segment src.layout n leaves (d+2) = ([7,2,7].map (row "n"),false) := by
-  have fields := (Witness.select_methods (i := implementation [] (choice steps)) v).fields
+  have fields := (Witness.select_methods (i := implementation [] (choice steps)) (template v)).fields
   have lit (p : Nat) (z : Int) (ok : i64 z = true) :
       action src.layout true (d+2) (receiver "n" n) (result p z) = ([row "n" z],false) := by
     change (match buildRecord src.layout (value src.layout true (d+1)) (receiver "n" n)
@@ -144,9 +144,9 @@ theorem Along.reopen {d} (h : Along s cfg d es as path pick out) (i j : Nat) :
 /-- The second edit runs on the first result, without requiring a fresh
 translation or alignment of the inserted arms. Check the two local transitions
 separately at the same input and residual depth, even under disabled guards. -/
-theorem successive_step (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src) (sel : GuardPath es path pick) :
-    ∃ t as out, Corresponds (graph [] (choice es)) src ps t ∧
+theorem successive_step {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (sel : GuardPath es path pick) :
+    ∃ t as out, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Along src.layout t.model.M.cfg 15 es as path pick out ∧
       ∀ i j, ∃ depth k xs ys putS putT,
         locate sourceFrame i j es path = some (xs,putS) ∧

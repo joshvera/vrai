@@ -13,7 +13,7 @@ open Pipeline.Witness (replayNamedInvC)
 open ScalarDemo.Export (state)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull} {tr : List Val}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull} {tr : List Val}
 
 /-- Select the earliest nonempty prefix satisfying any trace test.
 An earlier hit need not be adjacent to the endpoint. -/
@@ -45,7 +45,7 @@ theorem earliest_prefix {P : List Val → Prop}
 /-- A constrained path rules out errors on every traversed origin.
 Absence of an earlier false predicate then gives positive evaluations
 there, using the total scalar predicate on the actual reached states. -/
-theorem earlier_safe (v : Valid (family k) "demo" src)
+theorem earlier_safe (v : Valid (requestAt f k) f.exterior.selection.key src)
     {Q : SpockIR.Val → Prop} (path : IREnd (Unary.run k) tr Q)
     (first : BeforeEnd tr (fun pre => ¬ IREnd (Unary.run k) pre
       (fun s => (Unary.run k).predicate 1 s = .ok false))) :
@@ -71,8 +71,8 @@ theorem earlier_safe (v : Valid (family k) "demo" src)
 
 /-- The first violation must land on 2 via 1. In particular the
 violating endpoint itself still has a successful expansion. -/
-theorem first_named_state (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t)
+theorem first_named_state (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t)
     (before : typedPrefixes t.model.M tr) (bad : replayNamedInvC t.model.M tr 0 = true) :
     k = 0 ∧ ∃ past, tr = .int 2 :: .int 1 :: past ∧
       (Unary.run k).successors (state 2) = .ok [state 1,state 3] := by
@@ -125,8 +125,8 @@ theorem first_named_state (v : Valid (family k) "demo" src)
         exact ⟨rfl,ys,rfl,Unary.successors (by decide) (by decide) 2⟩
 
 /-- The same supplied prefix passes all three first-violation tests. -/
-theorem first_named_iff (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (tr : List Val) :
+theorem first_named_iff (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (tr : List Val) :
     let source := sourcePrefixes src tr ∧
       SourceEnd src tr (fun r => predicate src.layout src.invariant r = some false)
     (source ↔ typedPrefixes t.model.M tr ∧ replayNamedInvC t.model.M tr 0 = true) ∧
@@ -140,8 +140,8 @@ theorem first_named_iff (v : Valid (family k) "demo" src)
 
 /-- Cut a violating witness at its earliest violation. The discarded
 part may be empty. The retained part must come from the input trace. -/
-theorem extract_named (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) {i : Nat}
+theorem extract_named (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) {i : Nat}
     (bad : replayNamedInvC t.model.M tr i = true) :
     i = 0 ∧ ∃ newer pre, tr = newer ++ pre ∧ pre ≠ [] ∧
       (sourcePrefixes src pre ∧
@@ -167,8 +167,8 @@ theorem extract_named (v : Valid (family k) "demo" src)
 /-- Independent validity selects the translation and matching lowering.
 A first named violation exists exactly at k = 0, a first expansion fault
 exactly at k > 1. The stuttering case has neither kind of witness. -/
-theorem first_named (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem first_named (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       Pipeline.Lowering.checkLowering (Unary.run k) t.model.M = true ∧
       let source := fun tr => sourcePrefixes src tr ∧
         SourceEnd src tr (fun r => predicate src.layout src.invariant r = some false)

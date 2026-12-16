@@ -3,7 +3,7 @@
 Run `just -f research/relational/justfile replay --experimental` from the root.
 Requires Bash, Python 3, Git, sed, just and rustup with Rust 1.97.0.
 The local clone must contain the base commit. The recipe fetches the Garage
-commit from joshvera/vrai if absent. Cargo needs access to the locked crates.
+commit from vrai-lang/vrai if absent. Cargo needs access to the locked crates.
 
 ## Clean build on 2026-12-12
 

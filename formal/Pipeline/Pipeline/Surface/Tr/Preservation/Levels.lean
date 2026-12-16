@@ -43,7 +43,8 @@ def marks (lo : Nat) (w : Writes) : List Int → Writes
 def tail (qs : List Int) (ss : List SStmt) :=
   choiceAt 143 qs.length (body 143 ss qs) ⟨142,230⟩
 
-def model (qs : List Int) (ss : List SStmt) := graph [lexicalLet] (tail qs ss)
+def modelFor (req : InputFile) (qs : List Int) (ss : List SStmt) := graphAt req [lexicalLet] (tail qs ss)
+def model (qs : List Int) (ss : List SStmt) := modelFor .demo qs ss
 
 def writes (qs : List Int) (w : Writes) :=
   arms qs.length (marks 143 w qs)

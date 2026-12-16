@@ -14,7 +14,7 @@ permissions:
 jobs:
   translator:
     if: >-
-      github.repository == 'joshvera/vrai' &&
+      github.repository == 'vrai-lang/vrai' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.workflow_sha == github.sha
@@ -78,7 +78,7 @@ jobs:
 
   rebuild:
     if: >-
-      github.repository == 'joshvera/vrai' &&
+      github.repository == 'vrai-lang/vrai' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/codex/execution-binding' &&
       github.workflow_sha == github.sha

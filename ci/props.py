@@ -147,20 +147,13 @@ def inventory(a, stem):
 
 
 def lean_rows(where, aliases, pairs):
-    # propsOf appends translation errors in request order. Both trcensus and
-    # props print "?" for each inline refusal, after the translated properties.
-    # Consume one inline identity per refusal, never join on the placeholder.
-    inline = iter(a for a, q in aliases.items() if q.get("inline"))
-    rows = []
-    for alias, value in pairs:
-        if alias == "?":
-            alias = next(inline, None)
-            require(alias and value, f"{where}: unexpected anonymous property")
-        else:
-            require(not aliases.get(alias, {}).get("inline"), f"{where}: unexpected alias {alias}")
-        rows.append((alias, value))
-    result = unique(rows, where)
+    result = unique(pairs, where)
+    require("?" not in result, f"{where}: unexpected anonymous property")
     exact(where, aliases, result)
+    for alias, q in aliases.items():
+        if q.get("inline"):
+            require(alias == f"{q['name']}@{q['offset']}", f"{where}: wrong inline identity {alias}")
+            require(result[alias], f"{where}: missing refusal for {alias}")
     return result
 
 

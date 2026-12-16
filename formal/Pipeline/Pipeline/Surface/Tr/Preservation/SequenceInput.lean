@@ -51,12 +51,12 @@ def SmallBlock (s : Schema) (d : Nat) (ss : List SStmt) (tail : SExpr) (outer : 
   ∃ t, block s true (expr s true d) [("self",.state)] true (some .state)
     (.mk ss tail outer) = some t ∧ t.size.depth ≤ d
 
-theorem step_depth (v : Valid (graph ss e) "demo" src) :
+theorem step_depth {req : InputFile} (v : Valid (graphAt req ss e) req.key src) :
     src.layout.enums = [("E",["A","B"])] ∧
     ∃ t, block src.layout true (expr src.layout true 16) [("self",.state)] true (some .state)
       (.mk ss e ⟨112,233⟩) = some t ∧ t.size.depth + 3 ≤ 16 := by
-  obtain ⟨run,_,_,depth⟩ := v
-  unfold graph Witness.withMethods read at run
+  obtain ⟨run,_,_,depth⟩ := template v
+  unfold Witness.withMethods read at run
   simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
     Option.bind_eq_some_iff,pure,Option.some.injEq] at run
   obtain ⟨_,_,s,schemaOk,_,_,_,_,_,parts,rfl⟩ := run
@@ -73,7 +73,7 @@ theorem step_depth (v : Valid (graph ss e) "demo" src) :
   dsimp only at depth b
   exact ⟨t,hit,by omega⟩
 
-theorem step_size (v : Valid (graph ss e) "demo" src) :
+theorem step_size {req : InputFile} (v : Valid (graphAt req ss e) req.key src) :
     src.layout.enums = [("E",["A","B"])] ∧
     SmallBlock src.layout 16 ss e ⟨112,233⟩ := by
   obtain ⟨enums,t,run,depth⟩ := step_depth v

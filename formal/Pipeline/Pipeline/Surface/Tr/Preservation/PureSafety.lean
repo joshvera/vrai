@@ -59,7 +59,7 @@ theorem ThresholdAgreement.outcome {m u z x stmt ps e es w n ns err}
 
 theorem ThresholdAgreement.two_steps {m : BlockAt.MethodSites} {u z x stmt ps e es w j k}
     (a : ThresholdAgreement limit d o h m u z x stmt ps e es w src t)
-    (v : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] (ChoiceList.anyAt z es))) "demo" src)
+    (v : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] (ChoiceList.anyAt z es))) d.selection.key src)
     (zero : successors src (row "n" 0) = ([1,j,j].map (row "n"),false))
     (one : successors src (row "n" 1) = ([1,k,k].map (row "n"),false)) :
     ThresholdPath limit src t k := by
@@ -112,7 +112,7 @@ theorem FileAgreement.outcome {m u z x stmt ps e es w n ns err}
 
 theorem FileAgreement.two_steps {m : BlockAt.MethodSites} {u z x stmt ps e es w j k}
     (a : FileAgreement d o h m u z x stmt ps e es w src t)
-    (v : Valid (d.graph (m.ownedDecl o h u [bindSite x stmt e] (ChoiceList.anyAt z es))) "demo" src)
+    (v : Valid (d.graph (m.ownedDecl o h u [bindSite x stmt e] (ChoiceList.anyAt z es))) d.selection.key src)
     (zero : successors src (row "n" 0) = ([1,j,j].map (row "n"),false))
     (one : successors src (row "n" 1) = ([1,k,k].map (row "n"),false)) :
     RestoredPath src t k := by
@@ -175,7 +175,7 @@ theorem BoundAgreement.two_steps {e es w j k}
 /-- Only source evaluation erases the positions. The checker must
 record the actual sites of the supplied request. -/
 theorem Returns.raw_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
-    {c q b : Int} (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src)
+    {c q b : Int} (v : Valid (r.atThreshold limit d o h m u z p c q b) d.selection.key src)
     (n : Int) : successors src (row "n" n) =
       execute {src.layout with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
         (ChoiceList.choiceOf (pureArms q b)) := by
@@ -186,7 +186,7 @@ theorem Returns.raw_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.Sp
   rfl
 
 theorem Returns.raw_file {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
-    {c q b : Int} (v : Valid (r.atFile d o h m u z p c q b) "demo" src)
+    {c q b : Int} (v : Valid (r.atFile d o h m u z p c q b) d.selection.key src)
     (n : Int) : successors src (row "n" n) =
       execute {src.layout with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
         (ChoiceList.choiceOf (pureArms q b)) := by
@@ -279,7 +279,7 @@ private theorem closed (reset : initial src = ([row "n" 0],false))
 /-- The reachable cover closes. The intermediate addition can still
 fail at MAX, so reflection must use completeness on reachable states. -/
 theorem Returns.loop_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
-    (v : Valid (r.atThreshold limit d o h m u z p (-1) 1 4) "demo" src) :
+    (v : Valid (r.atThreshold limit d o h m u z p (-1) 1 4) d.selection.key src) :
     ∃ t,
       ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init (-1)) (r.arms p 1 4) (r.writes p) src t ∧
       ThresholdPath limit src t 1 ∧
@@ -340,7 +340,7 @@ theorem Returns.loop_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.S
   · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ .nil))
 
 theorem Returns.safe_file {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
-    (v : Valid (r.atFile d o h m u z p (-1) 1 4) "demo" src) :
+    (v : Valid (r.atFile d o h m u z p (-1) 1 4) d.selection.key src) :
     ∃ t,
       FileAgreement d o h m u z p.binder p.stmt p.totals (p.init (-1)) (r.arms p 1 4) (r.writes p) src t ∧
       RestoredPath src t 1 ∧
@@ -462,7 +462,7 @@ theorem safe_pure :
 /-- With final outer addend 0 the clean two-edge path ends at 2.
 Its endpoint violates the invariant iff limit ≤ 2 and expands completely. -/
 theorem Returns.cross_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
-    (v : Valid (r.atThreshold limit d o h m u z p 0 1 4) "demo" src) :
+    (v : Valid (r.atThreshold limit d o h m u z p 0 1 4) d.selection.key src) :
     ∃ t,
       ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init 0) (r.arms p 1 4) (r.writes p) src t ∧
       ThresholdPath limit src t 2 ∧ predicate src.layout src.invariant (row "n" 2) = some (decide (2 < limit)) ∧
@@ -491,7 +491,7 @@ theorem Returns.cross_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.
   exact ⟨unsafeSrc,fun ok => unsafeSrc (a.safety.mpr ok)⟩
 
 theorem Returns.unsafe_file {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
-    (v : Valid (r.atFile d o h m u z p 0 1 4) "demo" src) :
+    (v : Valid (r.atFile d o h m u z p 0 1 4) d.selection.key src) :
     ∃ t,
       FileAgreement d o h m u z p.binder p.stmt p.totals (p.init 0) (r.arms p 1 4) (r.writes p) src t ∧
       RestoredPath src t 2 ∧ predicate src.layout src.invariant (row "n" 2) = some false ∧

@@ -124,7 +124,8 @@ experimental-whole-model:
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
-    grep -Fxq 'Verified 12 whole-model axiom reports' "$log"
+    grep -Fxq 'Verified 17 whole-model axiom reports' "$log"
+    grep -Fxq 'Checked sibling selection and rejected mismatched identities' "$log"
     grep -Fxq 'Checked mixed whole model and missing-resolution control' "$log"
 
 # Both censuses compare the fixed translation-gaps inventory with current sources.
@@ -193,8 +194,16 @@ whole-model-refusals exporter output: experimental-whole-batch
     dump=$(realpath {{quote(exporter)}})
     (cd scripts/whole2 && "$dump" suite.spock) > "$tmp/suite"
     just whole-model-graphs "$dump" > "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.Whole.Records.Example Pipeline.Surface.Tr.Whole.Records.Increment
+    "$dump" scripts/whole_records.spock > "$tmp/whole-records"
+    lake env lean -j1 --run scripts/WholeRecordsTest.lean "$tmp/whole-records" "$tmp/graphs" | tee "$tmp/records-controls"
+    grep -Fxq 'Verified 14 Whole.Records axiom reports' "$tmp/records-controls"
     lake build Pipeline.Surface.Tr.TideFerry.Census
     lake env lean -j1 --run scripts/TideFerryTest.lean "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census
+    "$dump" scripts/whole_model.spock > "$tmp/frame-example"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/frame-example" | tee "$tmp/frame"
+    grep -Fxq '47/264 reached record checks with matching checker identities' "$tmp/frame"
     lake build Pipeline.Surface.Tr.RangeState.Census Pipeline.Surface.Tr.SumsEven.Census
     lake env lean -j1 --run scripts/SumsEvenTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl | tee "$tmp/sums"
     grep -Fxq '264 models, 1 sums_even instance: [specs/sums_even.spock mc]' "$tmp/sums"
@@ -235,7 +244,7 @@ experimental-calls:
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.RecordReordered Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ScalarIRDual Pipeline.Surface.Tr.Preservation.ReceiverSafety Pipeline.Surface.Tr.Preservation.Reuse Pipeline.Surface.Tr.Preservation.BudgetConsumers Pipeline.Surface.Tr.Preservation.ForestBudget Pipeline.Surface.Tr.Preservation.ForestSites Pipeline.Surface.Tr.Preservation.ChoiceBridge Pipeline.Surface.Tr.Preservation.Successive Pipeline.Surface.Tr.Preservation.FiniteEdits Pipeline.Surface.Tr.Preservation.Regroup Pipeline.Surface.Tr.Preservation.GuardedRegroup Pipeline.Surface.Tr.Preservation.GuardedDepth Pipeline.Surface.Tr.Preservation.GuardedHistory Pipeline.Surface.Tr.Preservation.ReplayJoin Pipeline.Surface.Tr.Preservation.ReplaySegments Pipeline.Surface.Tr.Preservation.ChoiceForest Pipeline.Surface.Tr.Preservation.ChoiceBounds Pipeline.Surface.Tr.Preservation.SelectedForest Pipeline.Surface.Tr.Preservation.StateEntry Pipeline.Surface.Tr.Preservation.HelperArgs Pipeline.Surface.Tr.Preservation.InlineResolution Pipeline.Surface.Tr.Preservation.MixedActuals Pipeline.Surface.Tr.Preservation.ParamReturn Pipeline.Surface.Tr.Preservation.PrefixSelection
+    lake build Pipeline.Surface.Tr.Preservation.RecordReordered Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.SelectorControl Pipeline.Surface.Tr.Preservation.SelectionReplay Pipeline.Surface.Tr.Preservation.SelectionLayout Pipeline.Surface.Tr.Preservation.SelectionPlacement Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ScalarIRDual Pipeline.Surface.Tr.Preservation.ScalarIRFrames Pipeline.Surface.Tr.Preservation.ReceiverSafety Pipeline.Surface.Tr.Preservation.Reuse Pipeline.Surface.Tr.Preservation.BudgetConsumers Pipeline.Surface.Tr.Preservation.ForestBudget Pipeline.Surface.Tr.Preservation.ForestSites Pipeline.Surface.Tr.Preservation.ChoiceBridge Pipeline.Surface.Tr.Preservation.Successive Pipeline.Surface.Tr.Preservation.FiniteEdits Pipeline.Surface.Tr.Preservation.Regroup Pipeline.Surface.Tr.Preservation.GuardedRegroup Pipeline.Surface.Tr.Preservation.GuardedDepth Pipeline.Surface.Tr.Preservation.GuardedHistory Pipeline.Surface.Tr.Preservation.ReplayJoin Pipeline.Surface.Tr.Preservation.ReplaySegments Pipeline.Surface.Tr.Preservation.ChoiceForest Pipeline.Surface.Tr.Preservation.ChoiceBounds Pipeline.Surface.Tr.Preservation.SelectedForest Pipeline.Surface.Tr.Preservation.StateEntry Pipeline.Surface.Tr.Preservation.HelperArgs Pipeline.Surface.Tr.Preservation.InlineResolution Pipeline.Surface.Tr.Preservation.MixedActuals Pipeline.Surface.Tr.Preservation.ParamReturn Pipeline.Surface.Tr.Preservation.PrefixSelection
     lake build Pipeline.Surface.Tr.Preservation.MixedExamples
     lake build Pipeline.Surface.Tr.Preservation.ActionExtension
     lake build Pipeline.Surface.Tr.Preservation.MatchPreservation
@@ -547,6 +556,15 @@ experimental-preservation:
     Cases.ScalarDemo.Sites.Comparison.relocate Cases.ScalarDemo.Sites.Comparison.window
     Cases.ScalarDemo.Sites.Comparison.atBytes_valid Cases.ScalarDemo.Sites.Comparison.overlap
     Cases.ScalarDemo.Sites.Comparison.shifted Cases.Trace.named_iff
+    Cases.template Cases.SelectorControl.selected Cases.SelectorControl.stale_selector
+    Cases.bounded_at Cases.reselect Cases.SelectorControl.crossed_export Cases.SelectorControl.replay
+    Cases.SelectorControl.shadow Cases.SelectorControl.duplicate
+    Cases.SelectorControl.moved_replay Cases.SelectorControl.moved_outcomes
+    Cases.ScalarDemo.Export.exact_program_for Cases.ScalarDemo.Export.rejects_name
+    Cases.ScalarDemo.Export.checked_for Cases.ScalarDemo.recognized_for
+    Cases.read_methods_at Cases.bounded_methods Cases.method_template
+    Cases.SelectorControl.placement Cases.SelectorControl.selected_labels
+    Cases.SelectorControl.forest_budget Cases.SelectorControl.forest_pair Cases.SelectorControl.signed_selection
     Cases.Corresponds.expansion_agreement
     Cases.BlockAt.MethodSites.CorrespondsIn.expansion_agreement
     Cases.ExpansionAgreement.deadlock Cases.ExpansionAgreement.enabled
@@ -909,6 +927,14 @@ experimental-preservation:
     Cases.LexicalGuard.ThreeArm.File.Scan.counter_budget
     Cases.LexicalGuard.ThreeArm.File.Scan.counter_sound
     Cases.LexicalGuard.ThreeArm.File.Scan.exclusive
+    Cases.LexicalGuard.ThreeArm.checked_at
+    Cases.LexicalGuard.ThreeArm.Dump.checked_at
+    Cases.LexicalGuard.ThreeArm.Dump.recognized_at
+    Cases.LexicalGuard.ThreeArm.File.window_at
+    Cases.LexicalGuard.ThreeArm.File.signed_control
+    Cases.LexicalGuard.ThreeArm.File.moved_valid
+    Cases.LexicalGuard.ThreeArm.File.outcomes
+    Cases.LexicalGuard.ThreeArm.File.both_files
     Cases.LexicalGuard.ThreeArm.File.Scan.alternatives
     Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.keys
     Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.Agrees
@@ -1987,12 +2013,12 @@ experimental-preservation:
             reuse[name] = required
     audits.extend(reuse)
 
-    if len(reuse) != 321 or len(set(audits)) != 1603 or len(set(observations)) != 709:
+    if len(reuse) != 321 or len(set(audits)) != 1634 or len(set(observations)) != 709:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
     expected = Counter(prefix + name for name in audits)
-    expected.update(observations + [mutation])
+    expected.update(observations + [mutation, "Checked 23 helper modules for fixed selection"])
     seen = Counter()
     mismatches = []
     for line in sys.stdin:

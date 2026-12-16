@@ -1,4 +1,4 @@
-# F0026 experimental checks. Set CARGO_TARGET_DIR to a private absolute path.
+# F0026 standalone checks. Set CARGO_TARGET_DIR to a private absolute path.
 rust *filters:
     cd ../../spock && cargo +1.97 test --locked -p spock-cli --test contracts {{filters}}
 
@@ -22,4 +22,36 @@ differential *filters: surface dump
     cd ../../spock && CONTRACT_SURFACE="$PWD/../formal/Surface/.lake/build/bin/surface" CONTRACT_DUMP="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/ast_dump" cargo +1.97 test --locked -p spock-cli --test contracts {{filters}}
 
 provider:
-    cd ../../spock && cargo +1.97 run --locked -p spock-cli --bin spock -- check --model counter --experimental-contract-feasibility --experimental-contract-provider crates/spock/tests/fixtures/contracts/counter.spock
+    cd ../../spock && cargo +1.97 run --locked -p spock-cli --bin spock -- check --model counter --contract-feasibility --contract-provider crates/spock/tests/fixtures/contracts/counter.spock
+
+# F0026 release evidence. Keep the ordinary binary and the observer on the same profile.
+corpus-test:
+    python3 -B test_corpus.py
+
+corpus-build: surface
+    cd ../../spock && cargo +1.97 build --locked --release -p spock_types --example ast_dump --example contract_inventory
+    cd ../../spock && cargo +1.97 build --locked --release --bin spock
+
+corpus-controls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../../spock
+    export CONTRACT_SURFACE="$PWD/../formal/Surface/.lake/build/bin/surface"
+    export CONTRACT_DUMP="${CARGO_TARGET_DIR:-$PWD/target}/release/examples/ast_dump"
+    mkdir -p ../contract-results
+    log=../contract-results/controls.log
+    cargo +1.97 test --locked --release -p spock-cli --test contracts -- --test-threads=1 --show-output | tee "$log"
+    for test in counts_and_witnesses_agree_for_inferred_and_explicit_bytes breaking_contradiction_requires_exhaustion \
+        provider_enumerates_only_admitted_returns breaking_provider_identity_fails_at_zero \
+        breaking_provider_rejects_empty_domain_without_evaluating_body breaking_unflagged_setting_is_rejected \
+        help_lists_public_flags_and_legacy_names_still_check_contracts; do
+        grep -Fx "test $test ... ok" "$log"
+    done
+
+corpus: corpus-test corpus-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    status=0
+    (cd ../../spock && python3 -B ../research/contracts/corpus.py ../contract-results) || status=$?
+    just corpus-controls
+    exit "$status"

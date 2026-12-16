@@ -26,8 +26,8 @@ inductive Forest : List SExpr → Labels → Nat → Nat → Prop where
       Forest (guardedAt p r (.add q b) cs :: es) (fun n => gate n q b (g n) ++ f n)
         (max (max 4 dc + 2) d) (max (max 11 (kc + 1) + 4) k)
 
-def Forms : Prop :=
-  ∀ {es f D K} {src : Source}, Forest es f D K → Valid (graph [] (choice es)) "demo" src →
+def Forms (req : InputFile) : Prop :=
+  ∀ {es f D K} {src : Source}, Forest es f D K → Valid (graphAt req [] (choice es)) req.key src →
     D ≤ 16 → K ≤ 1000 →
     ∃ ps, CheckedBranches (fun _ => 1) es ps f ∧
       ∀ {id : Nat} {st : _root_.Surface.Check.St}, Recorded id st ps → Dispatch st →
@@ -118,7 +118,7 @@ private theorem buildForest {es f D K} (h : Forest es f D K) :
 
 /-- The sole placement input comes from independent validity of the root.
 Only the positions projection of checked_traversal is needed. -/
-theorem forestLift : Forms := by
+theorem forestLift {req : InputFile} : Forms req := by
   intro es f D K src h v _ _
   obtain ⟨ps,shape,rebuild⟩ := buildForest h
   have ranges := (checked_traversal shape v).positions
@@ -193,16 +193,16 @@ private theorem forestMinimum {es f D K} (forest : Forest es f D K) {id cx d k}
 
 /-- The source and translation budgets of the retained request suffice.
 The existing traversal supplies the fixed form without any budget premise. -/
-theorem forestFits {es f D K} {src : Source} (forest : Forest es f D K)
-    (v : Valid (graph [] (choice es)) "demo" src) : D ≤ 16 ∧ K ≤ 1000 := by
+theorem forestFits {req : InputFile} {es f D K} {src : Source} (forest : Forest es f D K)
+    (v : Valid (graphAt req [] (choice es)) req.key src) : D ≤ 16 ∧ K ≤ 1000 := by
   obtain ⟨ps,shape,_⟩ := buildForest forest
   have trace := checked_traversal shape v
   obtain ⟨last,id,_,_,_,reads,_,_,_,dispatch,locals,_⟩ := trace.front v
   exact forestMinimum forest (trace.form reads.1 dispatch locals)
 
-theorem forestControl :
-    ∃ src st id, Valid (graph [] (choice liftSteps)) "demo" src ∧
-      Front.run (graph [] (choice liftSteps)) "demo" = .ok st ∧
+theorem forestControl (req : InputFile := .demo) :
+    ∃ src st id, Valid (graphAt req [] (choice liftSteps)) req.key src ∧
+      Front.run (graphAt req [] (choice liftSteps)) req.key = .ok st ∧
       st.stateTy = some (.def_ id) ∧
       Body id "n" (Capture.stepCx st) Γ 7 19 [] (choice liftSteps) ∧
       ¬ Body id "n" (Capture.stepCx st) Γ 6 19 [] (choice liftSteps) ∧
@@ -211,10 +211,10 @@ theorem forestControl :
       successors src (row "n" (-1)) = ([1,7,7].map (row "n"),false) ∧
       successors src (row "n" (i64max-1)) = ([7,7].map (row "n"),false) ∧
       successors src (row "n" i64max) = ([7,7].map (row "n"),true) := by
-  have parts : (bounded (graph [] (choice liftSteps)) "demo").map (fun s =>
+  have parts : (bounded (graphAt req [] (choice liftSteps)) req.key).map (fun s =>
       [successors s (row "n" (-1)), successors s (row "n" (i64max-1)), successors s (row "n" i64max)]) =
       some [([1,7,7].map (row "n"),false),([7,7].map (row "n"),false),
-        ([7,7].map (row "n"),true)] := by decide +kernel
+        ([7,7].map (row "n"),true)] := by rw [bounded_at]; decide +kernel
   obtain ⟨src,bound,hits⟩ := Option.map_eq_some_iff.mp parts
   simp only [List.cons.injEq] at hits
   obtain ⟨active,masked,failed,_⟩ := hits
@@ -230,13 +230,13 @@ open TypedTLA
 /-- A single set of checker records works for every sufficient budget pair.
 For each translation fuel the same action works at every sufficient source
 depth, with the ordered rows and error bit of the retained step. -/
-theorem forestPreserves (supply : Forms) {es f D K} {src : Source}
-    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src)
+theorem forestPreserves {req : InputFile} (supply : Forms req) {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graphAt req [] (choice es)) req.key src)
     (depth : D ≤ 16) (fuel : K ≤ 1000) :
     ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
-      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Front.run (graphAt req [] (choice es)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
       Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
-      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      accept (graphAt req [] (choice es)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧
       Retains src last t ∧ t.model.S = .int ∧
       (∀ d k, D ≤ d → K ≤ k →
         Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ∧
@@ -260,13 +260,13 @@ theorem forestPreserves (supply : Forms) {es f D K} {src : Source}
   exact ⟨a,hit,fun n => ⟨(atK n).1,fun d x => (atK n).2 d (Nat.le_trans hd x)⟩⟩
 
 /-- One checker run and accepted model for all sufficient budget pairs. -/
-theorem forestJoint {es f D K} {src : Source}
-    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src)
+theorem forestJoint {req : InputFile} {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graphAt req [] (choice es)) req.key src)
     (depth : D ≤ 16) (fuel : K ≤ 1000) :
     ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
-      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Front.run (graphAt req [] (choice es)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
       Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
-      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      accept (graphAt req [] (choice es)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧
       Retains src last t ∧ t.model.S = .int ∧
       (∀ d k, D ≤ d → K ≤ k →
         Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ∧
@@ -282,12 +282,12 @@ theorem forestJoint {es f D K} {src : Source}
 /-- Independent validity and the indexed syntax alone give the retained
 model and preservation at every sufficient pair. The converse bounds
 are exact for Body, not a minimum fuel claim about blockTr. -/
-theorem forestAll {es f D K} {src : Source}
-    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src) :
+theorem forestAll {req : InputFile} {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graphAt req [] (choice es)) req.key src) :
     ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
-      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Front.run (graphAt req [] (choice es)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
       Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
-      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      accept (graphAt req [] (choice es)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧
       Retains src last t ∧ t.model.S = .int ∧
       (∀ d k, Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ↔ D ≤ d ∧ K ≤ k) ∧
       (∀ d k, D ≤ d → K ≤ k →
@@ -309,17 +309,17 @@ theorem forestAll {es f D K} {src : Source}
 /-- Transfer the three source observations from forestControl to one action
 per fuel. The false guard masks an overflowing child, while guard overflow
 keeps both equal siblings and sets the error bit. -/
-theorem forestJointControl :
-    ∃ src last t, Valid (graph [] (choice liftSteps)) "demo" src ∧
-      Front.run (graph [] (choice liftSteps)) "demo" = .ok last ∧
-      accept (graph [] (choice liftSteps)) "demo" = .ok t ∧ Retains src last t ∧
+theorem forestJointControl (req : InputFile := .demo) :
+    ∃ src last t, Valid (graphAt req [] (choice liftSteps)) req.key src ∧
+      Front.run (graphAt req [] (choice liftSteps)) req.key = .ok last ∧
+      accept (graphAt req [] (choice liftSteps)) req.key = .ok t ∧ Retains src last t ∧
       ∀ k, 19 ≤ k → ∃ a : Step,
         blockTr Γ (Capture.stepCx last) k [] (choice liftSteps) = .ok a ∧
         evalActionM elabCfg (targetEnv (-1)) a.a = ([.int 1,.int 7,.int 7],false) ∧
         evalActionM elabCfg (targetEnv (i64max-1)) a.a = ([.int 7,.int 7],false) ∧
         evalActionM elabCfg (targetEnv i64max) a.a = ([.int 7,.int 7],true) ∧
         ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next := by
-  obtain ⟨src,_,_,v,_,_,_,_,_,_,active,masked,failed⟩ := forestControl
+  obtain ⟨src,_,_,v,_,_,_,_,_,_,active,masked,failed⟩ := forestControl req
   obtain ⟨_,last,_,t,_,front,_,_,_,_,acc,_,kept,_,_,_,stable⟩ :=
     forestAll liftShape v
   refine ⟨src,last,t,v,front,acc,kept,?_⟩
@@ -338,8 +338,8 @@ theorem forestJointControl :
 def sampleArms :=
   [guardedAt 115 180 (.add (-i64max) 0) [shiftSite 158 1 2],result 185 7,result 206 7]
 
-example :
-    ∃ src, Valid (graph [] (choice sampleArms)) "demo" src ∧
+example (req : InputFile) :
+    ∃ src, Valid (graphAt req [] (choice sampleArms)) req.key src ∧
       Forest sampleArms (fun n => gate n (-i64max) 0 [n+2] ++ [7,7]) 7 19 ∧
       execute src.layout 7 (receiver "n" (i64max-1)) [] (choice sampleArms) =
         ([7,7].map (row "n"),true) ∧
@@ -348,8 +348,8 @@ example :
       execute src.layout 7 (receiver "n" 0) [] (choice sampleArms) =
         ([2,7,7].map (row "n"),false) ∧
       (∃ last t, ∃ a : Step,
-        Front.run (graph [] (choice sampleArms)) "demo" = .ok last ∧
-        accept (graph [] (choice sampleArms)) "demo" = .ok t ∧
+        Front.run (graphAt req [] (choice sampleArms)) req.key = .ok last ∧
+        accept (graphAt req [] (choice sampleArms)) req.key = .ok t ∧
         blockTr Γ (Capture.stepCx last) 19 [] (choice sampleArms) = .ok a ∧
         evalActionM elabCfg (targetEnv (i64max-1)) a.a = ([.int 7,.int 7],true) ∧
         evalActionM elabCfg (targetEnv i64max) a.a = ([.int 7,.int 7],false) ∧
@@ -362,12 +362,12 @@ example :
   have shape : Forest sampleArms (fun n => gate n (-i64max) 0 [n+2] ++ [7,7]) 7 19 :=
     Forest.guarded (cs := [shiftSite 158 1 2]) 115 180 (-i64max) 0
       (by decide) (by decide) (by simp) child rest
-  have parts : (bounded (graph [] (choice sampleArms)) "demo").map (fun s =>
+  have parts : (bounded (graphAt req [] (choice sampleArms)) req.key).map (fun s =>
       [execute s.layout 7 (receiver "n" (i64max-1)) [] (choice sampleArms),
        execute s.layout 7 (receiver "n" i64max) [] (choice sampleArms),
        execute s.layout 7 (receiver "n" 0) [] (choice sampleArms)]) =
       some [([7,7].map (row "n"),true),([7,7].map (row "n"),false),
-        ([2,7,7].map (row "n"),false)] := by decide +kernel
+        ([2,7,7].map (row "n"),false)] := by rw [bounded_at]; decide +kernel
   obtain ⟨src,bound,hits⟩ := Option.map_eq_some_iff.mp parts
   have v := bounded_iff.mp bound
   simp only [List.cons.injEq] at hits

@@ -1,6 +1,6 @@
 //! Symmetry lints for Spock models (RFD0007).
 //!
-//! Adapted from Josh Vera's `spock_types::symmetry` analysis in `joshvera/vrai` (MIT).
+//! Adapted from Josh Vera's `spock_types::symmetry` analysis in `vrai-lang/vrai` (MIT).
 //!
 //! A symmetry tells the engine that renaming a permuted type's atoms changes no answer. The
 //! engine checks the constants, which are values, so that check is exact; and a spec can't
