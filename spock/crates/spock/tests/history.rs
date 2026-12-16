@@ -169,3 +169,65 @@ fn keyed_replay_observes_repeated_initial_hits_and_the_exact_final_key() {
     fs::write(file, serde_json::to_vec(&case).unwrap()).unwrap();
     run(d, &["cases", "check", "out"], 21);
 }
+
+#[test]
+fn history_cases_share_one_path_and_obey_step_constraints() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    // start(1) satisfies the first predicate but cannot finish. start(2)
+    // can finish, at which point both predicates hold.
+    let source = FORK.replace("self.#n > 0", "self.#n == 1 || self.#n == 3");
+    let result = cover(d, &source, &["--cases", "out"], 0);
+    let file = d.join(format!("out/{}.json", result["history"][1]["id"].as_str().unwrap()));
+    let mut case: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(case["stages"][0]["input_index"], 2);
+    // The outer action leaves both choices open.
+    case["inputs"][0] = json!({"action":"next","args":[],"expect":"taken"});
+    fs::write(&file, serde_json::to_vec(&case).unwrap()).unwrap();
+    run(d, &["cases", "check", "out"], 0);
+    let constrained = source
+        .replace(
+            "action next(self)",
+            "fn keep(self, after: State) -> Bool { after.n < 3 } action next(self)",
+        )
+        .replace("deadlock = false;", "deadlock = false; step_constraints = [State::keep];");
+    fs::write(d.join("bounded.spock"), constrained).unwrap();
+    run(d, &["cases", "check", "out", "--spec", "bounded.spock"], 21);
+    case["stages"][0]["input_index"] = 1.into();
+    case["stages"][0]["depth"] = 1.into();
+    case["stages"][1]["depth"] = 1.into();
+    fs::write(file, serde_json::to_vec(&case).unwrap()).unwrap();
+    run(d, &["cases", "check", "out"], 21);
+}
+
+#[test]
+fn mixed_cases_preserve_ordinary_files_and_manifest_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    cover(d, FORK, &["--cover", "guards,writes", "--cases", "mixed"], 0);
+    run(
+        d,
+        &["check", "--workers", "1", "--cover", "guards,writes", "--cases", "plain", "m.spock"],
+        0,
+    );
+    let manifest = |dir: &str| -> Value {
+        serde_json::from_slice(&fs::read(d.join(dir).join("goals.json")).unwrap()).unwrap()
+    };
+    let plain = manifest("plain");
+    let mut mixed = manifest("mixed");
+    let goals = mixed["goals"].as_array_mut().unwrap();
+    assert_eq!(goals.iter().filter(|g| g["family"] == "history").count(), 2);
+    goals.retain(|g| g["family"] != "history");
+    assert_eq!(mixed, plain);
+    let mut compared = 0;
+    for file in plain["goals"].as_array().unwrap().iter().filter_map(|g| g["case"].as_str()) {
+        assert_eq!(
+            fs::read(d.join("mixed").join(file)).unwrap(),
+            fs::read(d.join("plain").join(file)).unwrap(),
+            "{file}"
+        );
+        compared += 1;
+    }
+    assert!(compared > 0);
+    run(d, &["cases", "check", "mixed"], 0);
+}
