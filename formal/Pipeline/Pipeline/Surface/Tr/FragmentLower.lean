@@ -42,7 +42,8 @@ structure Root (st : St) : Prop where
   dispatch : st.plain = []
 
 def resolve (st : St) (lo hi : Nat) (fn : String) : St :=
-  {st with resAt := st.resAt.insert (0,lo,hi) (.fn fn)}
+  {st with resAt := st.resAt.insert (0,lo,hi) (.fn fn),
+           resClash := st.afterRes none 0 lo hi (.fn fn)}
 
 variable {st : St} {id : Nat}
 

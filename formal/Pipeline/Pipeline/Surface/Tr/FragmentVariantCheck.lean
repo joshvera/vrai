@@ -12,9 +12,11 @@ variable {s : Schema} {x : Ident} {owner key : String} {id i d : Nat} {st t : St
 def note (st : St) (key : String) (p : Span) (id i : Nat) : St :=
   let r := Res.ctor (.def_ id) i
   if st.synthetic then
-    {st with monoRes := st.monoRes.insertIfNew (key,st.cur,p.lo,p.hi) r}
+    {st with monoRes := st.monoRes.insertIfNew (key,st.cur,p.lo,p.hi) r,
+             resClash := st.afterRes (some key) st.cur p.lo p.hi r}
   else
-    {st with resAt := st.resAt.insert (st.cur,p.lo,p.hi) r}
+    {st with resAt := st.resAt.insert (st.cur,p.lo,p.hi) r,
+             resClash := st.afterRes none st.cur p.lo p.hi r}
 
 def written (st : St) (key : String) (p sp : Span) (id i : Nat) :=
   saveType (note st key p id i) key sp (.def_ id)
