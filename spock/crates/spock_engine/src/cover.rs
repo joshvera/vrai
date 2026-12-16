@@ -25,6 +25,22 @@ use crate::requires::{self, RequireGoal};
 use crate::writes::{self, WriteGoal};
 
 /// A goal family of `--cover`.
+#[cfg_attr(
+    not(feature = "experimental-history-goals"),
+    doc = r#"
+The experimental history APIs are absent from default builds.
+
+```compile_fail
+use spock_engine::cover::Family::History;
+```
+```compile_fail
+use spock_engine::cover::with_history;
+```
+```compile_fail
+use spock_engine::history;
+```
+"#
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Family {
     /// A shortest behavior ending in each action of `next`.
@@ -34,7 +50,30 @@ pub enum Family {
     /// A state where each plausible wrong write would write something else.
     Writes,
     /// Experimental F0027 ladder, searched independently after shared coverage.
+    #[cfg(feature = "experimental-history-goals")]
     History,
+}
+
+impl Family {
+    pub fn case_name(self) -> &'static str {
+        match self {
+            Self::Actions => "action",
+            Self::Guards => "guard",
+            Self::Writes => "write",
+            #[cfg(feature = "experimental-history-goals")]
+            Self::History => "history",
+        }
+    }
+
+    pub fn report_key(self) -> &'static str {
+        match self {
+            Self::Actions => "actions",
+            Self::Guards => "guards",
+            Self::Writes => "writes",
+            #[cfg(feature = "experimental-history-goals")]
+            Self::History => "history",
+        }
+    }
 }
 
 /// A positive test of refusal for case replay. The final input must match
@@ -50,6 +89,7 @@ pub struct RefusalProbe {
 #[derive(Debug, Default)]
 pub struct Covered {
     pub actions: Coverage,
+    #[cfg(feature = "experimental-history-goals")]
     pub history: Option<Vec<crate::history::HistoryGoal>>,
     pub guards: Option<Vec<RequireGoal>>,
     pub writes: Option<Vec<WriteGoal>>,
@@ -74,7 +114,9 @@ pub struct Covered {
 pub enum Unsupported {
     /// The model has step constraints; the family's goals are stutters.
     StepConstraints,
+    #[cfg(feature = "experimental-history-goals")]
     Symmetry,
+    #[cfg(feature = "experimental-history-goals")]
     Walks,
 }
 
@@ -83,7 +125,9 @@ impl Unsupported {
     pub fn as_str(self) -> &'static str {
         match self {
             Unsupported::StepConstraints => "step_constraints",
+            #[cfg(feature = "experimental-history-goals")]
             Unsupported::Symmetry => "symmetry",
+            #[cfg(feature = "experimental-history-goals")]
             Unsupported::Walks => "walks",
         }
     }
@@ -184,6 +228,7 @@ fn plan_selected(program: &Program, families: &[Family], refusals: bool) -> Cove
         ..Coverage::default()
     };
     let mut covered = Covered { actions, ..Covered::default() };
+    #[cfg(feature = "experimental-history-goals")]
     if families.contains(&Family::History) {
         covered.history = Some(crate::history::plan(program));
     }
@@ -211,6 +256,11 @@ fn cover_selected(
     families: &[Family],
     refusals: bool,
 ) -> (Report, Option<Covered>) {
+    #[cfg(not(feature = "experimental-history-goals"))]
+    {
+        shared_cover(program, options, families, refusals)
+    }
+    #[cfg(feature = "experimental-history-goals")]
     with_history(
         program,
         options,
@@ -221,6 +271,7 @@ fn cover_selected(
 }
 
 /// Experimental F0027 cover with a bound on the number of distinct seeds per stage.
+#[cfg(feature = "experimental-history-goals")]
 pub fn with_history(
     program: &Program,
     options: &Options,
@@ -370,6 +421,7 @@ pub fn cover_by_walks(
             found.witnesses.push((*goal, trace));
         }
         let mut covered = Covered { actions, searches: 1, ..Covered::default() };
+        #[cfg(feature = "experimental-history-goals")]
         if families.contains(&Family::History) {
             covered.unsupported.push((Family::History, Unsupported::Walks));
         }

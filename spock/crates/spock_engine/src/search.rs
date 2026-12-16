@@ -678,6 +678,7 @@ enum Mode<'r> {
     /// [`Mode::Check`], then a shortest behavior to a step of each action.
     Cover,
     /// History stage, optionally rooted at a previous stage's witnesses.
+    #[cfg(feature = "experimental-history-goals")]
     CoverFrom(&'r crate::history::Seeds<'r>),
     /// Explore nothing: walk from an initial state at random ([`crate::walk`]).
     Walk(&'r crate::walk::Walk),
@@ -696,6 +697,17 @@ enum Mode<'r> {
         #[cfg(test)]
         stop_after_graph: bool,
     },
+}
+
+impl Mode<'_> {
+    fn is_cover(self) -> bool {
+        match self {
+            Mode::Cover => true,
+            #[cfg(feature = "experimental-history-goals")]
+            Mode::CoverFrom(_) => true,
+            _ => false,
+        }
+    }
 }
 
 /// [`crate::certify`]: the check, and if it passes, the certificate in `request.found`.
@@ -764,6 +776,7 @@ pub(crate) fn cover_actions(
     checked(program, options, backend, Mode::Cover, None, true)
 }
 
+#[cfg(feature = "experimental-history-goals")]
 pub(crate) fn cover_from(
     program: &Program,
     options: &Options,
@@ -1579,6 +1592,7 @@ fn seed_here<R: Send>(
             options,
             budget_spent: false,
             targets: None,
+            #[cfg(feature = "experimental-history-goals")]
             seed_writer: None,
         };
         let res = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -1749,6 +1763,7 @@ fn run(
         &mut heap,
         backend,
         CompileOptions {
+            #[cfg(feature = "experimental-history-goals")]
             history: match mode {
                 Mode::CoverFrom(seeds) => seeds.probe,
                 _ => None,
@@ -1846,8 +1861,12 @@ fn run(
             || !branch.formulas.is_empty()
             || past.plan.is_some()
             || lowered.cert.is_some(),
-        firsts: (matches!(mode, Mode::Cover | Mode::CoverFrom(_)) && compiled.history.is_none())
-            .then(|| Firsts::new(program.actions.len())),
+        firsts: match mode {
+            #[cfg(feature = "experimental-history-goals")]
+            Mode::CoverFrom(_) if compiled.history.is_some() => None,
+            _ if mode.is_cover() => Some(Firsts::new(program.actions.len())),
+            _ => None,
+        },
     };
     let por_active = !compiled.por_candidates.is_empty();
     let result = std::thread::scope(|s| {
@@ -1870,6 +1889,7 @@ fn run(
             options,
             budget_spent: false,
             targets: None,
+            #[cfg(feature = "experimental-history-goals")]
             seed_writer: None,
         };
         // The workers wait at the start of a task whenever this thread runs, so if it panics
@@ -1929,7 +1949,7 @@ fn run(
                 // A walk explores one behavior, so no graph check has a graph to check.
                 return (outcome, depth, false, Vec::new());
             }
-            let cover = matches!(mode, Mode::Cover | Mode::CoverFrom(_));
+            let cover = mode.is_cover();
             // Every level is still kept, so the coverage walks them again before the graph
             // checks; it is kept only if they pass too.
             // A search the budget stopped still covers what it reached; what it didn't is
@@ -2117,6 +2137,7 @@ struct Search<'a, 'm> {
     /// The states a [`Mode::Reach`] searches for; the levels stop once each is found.
     targets: Option<Targets<'a>>,
     /// The coordinator's arena has a single writer, reused by inline levels.
+    #[cfg(feature = "experimental-history-goals")]
     seed_writer: Option<crate::seen::Writer<'m>>,
 }
 
@@ -2161,16 +2182,18 @@ impl<'a> Search<'a, '_> {
         if !shared.check_memory(0) {
             return Some((temporal_error(Error::limit(crate::memory::OUT_OF_MEMORY)), 0));
         }
-        let mut found = if let Mode::CoverFrom(seeds) = mode
-            && let Some(roots) = seeds.roots
-        {
-            match self.seeded(roots) {
-                Ok(found) => vec![found],
-                Err(err) => return Some((temporal_error(err), 0)),
+        let mut found = match mode {
+            #[cfg(feature = "experimental-history-goals")]
+            Mode::CoverFrom(crate::history::Seeds { roots: Some(roots), .. }) => {
+                match self.seeded(roots) {
+                    Ok(found) => vec![found],
+                    Err(err) => return Some((temporal_error(err), 0)),
+                }
             }
-        } else {
-            shared.run_task(Task::Init, self.crew.as_mut());
-            std::mem::take(&mut *shared.found.lock().expect("found"))
+            _ => {
+                shared.run_task(Task::Init, self.crew.as_mut());
+                std::mem::take(&mut *shared.found.lock().expect("found"))
+            }
         };
         if shared.needs_growth() {
             // SAFETY: the workers wait at the start barrier.
@@ -2195,7 +2218,7 @@ impl<'a> Search<'a, '_> {
         // Only a check needs a root. Walks and replays handle their own empty starts.
         // Keep the initial problems above first, even on states the constraints excluded.
         if new.is_empty()
-            && matches!(mode, Mode::Check | Mode::Cover | Mode::CoverFrom(_) | Mode::Certify { .. })
+            && (mode.is_cover() || matches!(mode, Mode::Check | Mode::Certify { .. }))
             && !shared.program.model.assumptions_only
         {
             let message = if self.generated == 0 {
@@ -2227,6 +2250,7 @@ impl<'a> Search<'a, '_> {
 
     /// Insert trusted roots in witness order while the crew is parked. The
     /// original transition into each root already satisfied step constraints.
+    #[cfg(feature = "experimental-history-goals")]
     fn seeded(&mut self, roots: &[State]) -> Result<Found, Error> {
         let shared = self.shared;
         let compiled = shared.compiled;
@@ -2363,6 +2387,9 @@ impl<'a> Search<'a, '_> {
         let mut prev_level_us: u128 = 0;
         // Coordinator-owned writer & scratch for small, low-fanout frontiers: avoids waking
         // worker barriers on deep narrow graphs while keeping narrow high-fanout levels parallel.
+        #[cfg(not(feature = "experimental-history-goals"))]
+        let mut inline_writer = shared.seen.writer(shared.workers);
+        #[cfg(feature = "experimental-history-goals")]
         let mut inline_writer =
             self.seed_writer.take().unwrap_or_else(|| shared.seen.writer(shared.workers));
         let mut inline_checks = Vm::new(&shared.compiled.code, shared.compiled.vars);
@@ -3076,6 +3103,7 @@ impl<'a> Search<'a, '_> {
     /// Visit the kept frontiers in BFS order, including the last complete
     /// frontier at a budget stop. Each state is distinct and contributes at
     /// most one hit, even when several map keys satisfy the read.
+    #[cfg(feature = "experimental-history-goals")]
     fn history_cover(&mut self, limit: usize) -> Result<Coverage, String> {
         let shared = self.shared;
         let compiled = shared.compiled;
@@ -3142,8 +3170,9 @@ impl<'a> Search<'a, '_> {
     /// it, and a shortest behavior through it; and the actions no reachable state takes. It
     /// runs `next` again on each level's states in TLC's order, stopping once every action has
     /// a step, so a model whose actions are all reachable early costs little.
-    fn cover(&mut self, mode: Mode<'_>) -> Result<Coverage, String> {
-        if let Mode::CoverFrom(seeds) = mode
+    fn cover(&mut self, _mode: Mode<'_>) -> Result<Coverage, String> {
+        #[cfg(feature = "experimental-history-goals")]
+        if let Mode::CoverFrom(seeds) = _mode
             && seeds.probe.is_some()
         {
             return self.history_cover(seeds.limit);

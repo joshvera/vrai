@@ -966,7 +966,14 @@ impl Session {
             &fns,
             &mut heap,
             backend,
-            CompileOptions { arms: false, gates: gated(), ops: true, por: false, history: None },
+            CompileOptions {
+                arms: false,
+                gates: gated(),
+                ops: true,
+                por: false,
+                #[cfg(feature = "experimental-history-goals")]
+                history: None,
+            },
         ) {
             Ok(compiled) => compiled,
             Err(err) => return Err(error(err.message, err.span)),
