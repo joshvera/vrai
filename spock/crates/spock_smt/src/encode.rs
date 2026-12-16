@@ -50,12 +50,14 @@ impl Skolem {
     }
 }
 
+const MAP_KEY_MISSING: &str = "the key isn't in the map";
+
 /// A well-definedness obligation emitted for a partial operation (`div`, `rem`, `slice`, etc.).
 #[derive(Debug, Clone)]
 pub struct EvalCheck {
     pub reason: String,
     pub smt: String,
-    /// Optional stronger (quantifier-short-circuit-free) form `forall x in D. wd(x)`. If `Unsat`
+    /// Optional stronger form without short-circuit guards. If `Unsat`
     /// under negation, `smt` holds immediately without invoking nested short-circuit quantifiers.
     pub simple_smt: Option<String>,
     /// Source span of the partial operation expression, when available.
@@ -221,9 +223,13 @@ impl Encoded<'_> {
         match &self.program.tys[ty.index()] {
             spock_ir::Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
             spock_ir::Type::Bool => "Bool".to_owned(),
-            spock_ir::Type::Int | spock_ir::Type::Nat | spock_ir::Type::Range { .. } => {
-                "Int".to_owned()
-            }
+            spock_ir::Type::Int
+            | spock_ir::Type::Nat
+            | spock_ir::Type::Range { .. }
+            | spock_ir::Type::Char => "Int".to_owned(),
+            spock_ir::Type::String => "String".to_owned(),
+            spock_ir::Type::Float(ft) => smt_float_sort(*ft).to_owned(),
+            spock_ir::Type::Rational => "Real".to_owned(),
             spock_ir::Type::Def(id) => format!("T_{}", id.0),
             spock_ir::Type::Tuple(_) => format!("Tup_{}", self.canonical_tys[ty.index()].0),
             spock_ir::Type::Set(elem) => format!("(Array {} Bool)", self.sort(*elem)),
@@ -338,6 +344,10 @@ impl Encoded<'_> {
 /// emitting standard SMT-LIB2 Skolem arrays with pointwise `forall` axioms.
 pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_>, EncodeError> {
     bitvec_eligibility(program)?;
+    // Datatype and constant declarations need sorts before TypeOK or literal encoding.
+    if program.tys.contains(&Type::Float(spock_ir::float::FloatType::F8)) {
+        return Err(EncodeError::new(F8_UNSUPPORTED, Some(program.model.span)));
+    }
     let commits = crate::commit::commit_obligations(program)?;
     probability_eligibility(program)?;
     fold_eligibility(program)?;
@@ -345,8 +355,10 @@ pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_
     enc.run(commits)
 }
 
-/// The reason of a bounds VC, and of `MIN / -1` and `MIN % -1`.
+/// The reason of a bounds VC, and of `MIN / -1`.
 const INT_OVERFLOW: &str = "integer overflow";
+
+const F8_UNSUPPORTED: &str = "SMT does not support f8 (OCP E4M3FN) yet; use f16, f32, or f64";
 
 const BITVEC_UNSUPPORTED: &str = "SMT does not support fixed-width integers";
 
@@ -440,6 +452,9 @@ enum DtNode {
 enum ErasedTy {
     Bool,
     Int,
+    String,
+    Float(spock_ir::float::FloatType),
+    Rational,
     Def(TypeId),
     Set(Box<ErasedTy>),
     Map(Box<ErasedTy>, Box<ErasedTy>),
@@ -451,7 +466,10 @@ fn erase_ty(p: &Program, ty: Ty) -> ErasedTy {
     match &p.tys[ty.index()] {
         Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
         Type::Bool => ErasedTy::Bool,
-        Type::Int | Type::Nat | Type::Range { .. } => ErasedTy::Int,
+        Type::Int | Type::Nat | Type::Range { .. } | Type::Char => ErasedTy::Int,
+        Type::String => ErasedTy::String,
+        Type::Float(ft) => ErasedTy::Float(*ft),
+        Type::Rational => ErasedTy::Rational,
         Type::Def(id) => ErasedTy::Def(*id),
         Type::Set(e) => ErasedTy::Set(Box::new(erase_ty(p, *e))),
         Type::Map(k, v) => ErasedTy::Map(Box::new(erase_ty(p, *k)), Box::new(erase_ty(p, *v))),
@@ -483,9 +501,10 @@ pub(crate) fn typeok_flags(program: &Program) -> Vec<bool> {
                 continue;
             }
             let need = match &program.tys[i] {
-                Type::Bool | Type::Int | Type::BitVec(_) => false,
+                Type::Bool | Type::Int | Type::BitVec(_) | Type::Float(_) | Type::Rational => false,
                 // A `Nat` has no upper bound here: only `0 <= x` (RFD0018).
-                Type::Range { .. } | Type::Nat => true,
+                // Char and String exclude surrogate code points.
+                Type::Range { .. } | Type::Nat | Type::Char | Type::String => true,
                 Type::Set(e) | Type::Seq(e) => flags[e.index()],
                 Type::Map(k, v) => flags[k.index()] || flags[v.index()],
                 Type::Tuple(es) => es.iter().any(|e| flags[e.index()]),
@@ -791,7 +810,10 @@ impl<'p> Encoder<'p> {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
             Type::Bool => "Bool".to_owned(),
-            Type::Int | Type::Nat | Type::Range { .. } => "Int".to_owned(),
+            Type::Int | Type::Nat | Type::Range { .. } | Type::Char => "Int".to_owned(),
+            Type::String => "String".to_owned(),
+            Type::Float(ft) => smt_float_sort(*ft).to_owned(),
+            Type::Rational => "Real".to_owned(),
             Type::Def(id) => format!("T_{}", id.0),
             Type::Set(elem) => format!("(Array {} Bool)", self.sort(*elem)),
             Type::Map(k, v) => format!("(Array {} Opt_{})", self.sort(*k), self.canon(*v).0),
@@ -1020,7 +1042,14 @@ impl<'p> Encoder<'p> {
     fn collect_dt_deps(&self, ty: Ty, out: &mut Vec<DtNode>) {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => {}
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } => {}
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Char
+            | Type::String => {}
             Type::Def(id) => {
                 if matches!(
                     self.p.types[id.index()].kind,
@@ -1146,7 +1175,7 @@ impl<'p> Encoder<'p> {
     }
 
     fn emit_typeok_fns(&mut self) -> Result<(), EncodeError> {
-        // Emit non-recursive TypeOK predicates in order; recursive TypeOK uses `define-fun-rec`.
+        // Emit dependencies first. Reject a cycle that needs a TypeOK predicate.
         let n = self.p.tys.len();
         let mut emitted = vec![false; n];
         let mut visiting = vec![false; n];
@@ -1169,7 +1198,7 @@ impl<'p> Encoder<'p> {
         }
         if visiting[ty.index()] {
             return Err(EncodeError::new(
-                "recursive types with range bounds are not supported in SMT yet",
+                "recursive types requiring TypeOK predicates are not supported in SMT yet",
                 None,
             ));
         }
@@ -1202,7 +1231,9 @@ impl<'p> Encoder<'p> {
                 TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {}
             },
             Type::BitVec(_) => return Err(bitvec_error(None)),
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } => {}
+            Type::Float(_) | Type::Rational => {}
+            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::Char | Type::String => {
+            }
         }
         let sort = self.sort(ty);
         let body = self.typeok_expr(ty, "x");
@@ -1215,8 +1246,14 @@ impl<'p> Encoder<'p> {
     fn typeok_expr(&self, ty: Ty, var: &str) -> String {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
-            Type::Bool | Type::Int => "true".to_owned(),
+            Type::Bool | Type::Int | Type::Float(_) | Type::Rational => "true".to_owned(),
             Type::Nat => format!("(<= 0 {var})"),
+            Type::Char => format!(
+                "(and (<= 0 {var}) (<= {var} 1114111) (not (and (<= 55296 {var}) (<= {var} 57343))))"
+            ),
+            Type::String => format!(
+                "(str.in_re {var} (re.* (re.union (re.range \"\\u{{0}}\" \"\\u{{d7ff}}\") (re.range \"\\u{{e000}}\" \"\\u{{2ffff}}\"))))"
+            ),
             Type::Range { lo, hi } => format!("(and (<= c_{} {var}) (<= {var} c_{}))", lo.0, hi.0),
             Type::Set(e) => {
                 if !self.ty_needs_typeok(*e) {
@@ -1455,6 +1492,22 @@ impl<'p> Encoder<'p> {
         }
         visited[fid.index()] = true;
         let f = &self.p.fns[fid.index()];
+        // An uninhabited defunctionalized `__apply_N` (whose only ctor is `__Empty`) has a
+        // placeholder self-call for exhaustiveness. Emit it as an uninterpreted function so
+        // unreachable arms (e.g. `Option<fn(...)>` always `None`) do not abort SMT proving.
+        if f.recursive && is_uninhabited_apply_fn(self.p, f) {
+            let param_sorts: Vec<String> =
+                (0..f.params).map(|i| self.sort(f.locals[i as usize].ty)).collect();
+            let ret_sort = self.sort(f.ret);
+            writeln!(
+                self.preamble,
+                "(declare-fun fn_{} ({}) {ret_sort})",
+                fid.0,
+                param_sorts.join(" ")
+            );
+            self.fn_defined.insert(fid);
+            return Ok(());
+        }
         if f.recursive || expr_needs_skolem(&f.body) {
             return Ok(());
         }
@@ -1883,14 +1936,7 @@ impl<'p> Encoder<'p> {
             && self.p.step_is_det_total(step)
             && let Some(folded_expr) = det_step_to_expr(step)
         {
-            return self.expand_step(
-                cur_action,
-                &Step::Yield(folded_expr),
-                env,
-                st,
-                prefix,
-                out,
-            );
+            return self.expand_step(cur_action, &Step::Yield(folded_expr), env, st, prefix, out);
         }
         match step {
             Step::Random { outcome, .. } => {
@@ -1911,7 +1957,7 @@ impl<'p> Encoder<'p> {
                 let mut axioms = st.axioms.clone();
                 axioms.extend(ctx.axioms);
                 let mut choose_defined = st.choose_defined.clone();
-                choose_defined.extend(ctx.choose_defined);
+                guard_choose_defined(&st.guards, ctx.choose_defined, &mut choose_defined);
                 let mut eval_checks = st.eval_checks.clone();
                 guard_eval_checks(&st.guards, ctx.eval_checks, &mut eval_checks);
                 out.push(Branch {
@@ -1950,7 +1996,7 @@ impl<'p> Encoder<'p> {
                 next_st.skolems.extend(skolems);
                 next_st.axioms.extend(axioms);
                 next_st.has_unbounded_choose |= has_uc;
-                next_st.choose_defined.extend(ch_def);
+                guard_choose_defined(&st.guards, ch_def, &mut next_st.choose_defined);
                 guard_eval_checks(&st.guards, ev_chk, &mut next_st.eval_checks);
                 next_st.skolems.push(Skolem::constant(vname.clone(), vsort));
                 next_st.guards.push(format!("(= {vname} {val})"));
@@ -1995,7 +2041,7 @@ impl<'p> Encoder<'p> {
                 next_st.skolems.extend(ctx.skolems);
                 next_st.axioms.extend(ctx.axioms);
                 next_st.has_unbounded_choose |= ctx.has_unbounded_choose;
-                next_st.choose_defined.extend(ctx.choose_defined);
+                guard_choose_defined(&st.guards, ctx.choose_defined, &mut next_st.choose_defined);
                 guard_eval_checks(&st.guards, ctx.eval_checks, &mut next_st.eval_checks);
                 next_st.skolems.push(Skolem::constant(vname.clone(), vsort));
                 if cond != "true" {
@@ -2033,7 +2079,7 @@ impl<'p> Encoder<'p> {
                 base.skolems.extend(ctx.skolems);
                 base.axioms.extend(ctx.axioms);
                 base.has_unbounded_choose |= ctx.has_unbounded_choose;
-                base.choose_defined.extend(ctx.choose_defined);
+                guard_choose_defined(&st.guards, ctx.choose_defined, &mut base.choose_defined);
                 guard_eval_checks(&st.guards, ctx.eval_checks, &mut base.eval_checks);
                 if !matches!(then.as_ref(), Step::Stop) {
                     let mut t_st = base.clone();
@@ -2067,7 +2113,7 @@ impl<'p> Encoder<'p> {
                 base.skolems.extend(skolems);
                 base.axioms.extend(axioms);
                 base.has_unbounded_choose |= has_uc;
-                base.choose_defined.extend(ch_def);
+                guard_choose_defined(&st.guards, ch_def, &mut base.choose_defined);
                 guard_eval_checks(&st.guards, ev_chk, &mut base.eval_checks);
                 base.skolems.push(Skolem::constant(sname.clone(), ssort));
                 base.guards.push(format!("(= {sname} {scr})"));
@@ -2075,7 +2121,7 @@ impl<'p> Encoder<'p> {
                 let mut prior_missed = Vec::new();
                 for (pat, body) in arms {
                     let mut arm_env = env.clone();
-                    let cond = self.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env);
+                    let cond = self.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env)?;
                     if !matches!(body, Step::Stop) {
                         let mut arm_st = base.clone();
                         for prev in &prior_missed {
@@ -2118,7 +2164,7 @@ impl<'p> Encoder<'p> {
                 base.skolems.extend(ctx.skolems);
                 base.axioms.extend(ctx.axioms);
                 base.has_unbounded_choose |= ctx.has_unbounded_choose;
-                base.choose_defined.extend(ctx.choose_defined);
+                guard_choose_defined(&st.guards, ctx.choose_defined, &mut base.choose_defined);
                 guard_eval_checks(&st.guards, ctx.eval_checks, &mut base.eval_checks);
 
                 let callee = &self.p.actions[action.index()];
@@ -2177,7 +2223,11 @@ impl<'p> Encoder<'p> {
                     cont_st.skolems.extend(mb.skolems);
                     cont_st.axioms.extend(mb.axioms);
                     cont_st.has_unbounded_choose |= mb.has_unbounded_choose;
-                    cont_st.choose_defined.extend(mb.choose_defined);
+                    guard_choose_defined(
+                        &base.guards,
+                        mb.choose_defined,
+                        &mut cont_st.choose_defined,
+                    );
                     guard_eval_checks(&base.guards, mb.eval_checks, &mut cont_st.eval_checks);
                     if mb.guard != "true" {
                         cont_st.guards.push(mb.guard);
@@ -2197,8 +2247,8 @@ impl<'p> Encoder<'p> {
         scr: &str,
         ty: Ty,
         bindings: &mut FxHashMap<LocalId, String>,
-    ) -> String {
-        match pat {
+    ) -> Result<String, EncodeError> {
+        Ok(match pat {
             Pattern::Wild => "true".to_owned(),
             Pattern::Bind(id) => {
                 bindings.insert(*id, scr.to_owned());
@@ -2207,6 +2257,10 @@ impl<'p> Encoder<'p> {
             Pattern::Bool(b) => format!("(= {scr} {b})"),
             Pattern::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
             Pattern::Int(n) => format!("(= {scr} {})", smt_int(*n)),
+            Pattern::Char(c) => format!("(= {scr} {})", *c as u32),
+            Pattern::Str(s) => format!("(= {scr} {})", smt_string_checked(s, None)?),
+            Pattern::Float(v) => format!("(= {scr} {})", smt_float(*v)),
+            Pattern::Rational(r) => format!("(= {scr} {})", smt_rational(*r)),
             Pattern::Atom(tid, a) => format!("(= {scr} T_{}_a{a})", tid.0),
             Pattern::Ctor(tid, ci, pats) => {
                 let mut conds = vec![format!("((_ is T_{}_c{ci}) {scr})", tid.0)];
@@ -2216,7 +2270,21 @@ impl<'p> Encoder<'p> {
                 let fields = &ctors[*ci as usize].fields;
                 for (fi, (p, f)) in pats.iter().zip(fields.iter()).enumerate() {
                     let access = format!("(T_{}_c{ci}_f{fi} {scr})", tid.0);
-                    let c = self.pattern_match(p, &access, f.ty, bindings);
+                    let c = self.pattern_match(p, &access, f.ty, bindings)?;
+                    if c != "true" {
+                        conds.push(c);
+                    }
+                }
+                smt_and(&conds)
+            }
+            Pattern::Struct(tid, pats) => {
+                let TypeDefKind::Struct(fields) = &self.p.types[tid.index()].kind else {
+                    unreachable!()
+                };
+                let mut conds = Vec::new();
+                for (fi, (p, f)) in pats.iter().zip(fields.iter()).enumerate() {
+                    let access = format!("(T_{}_f{fi} {scr})", tid.0);
+                    let c = self.pattern_match(p, &access, f.ty, bindings)?;
                     if c != "true" {
                         conds.push(c);
                     }
@@ -2229,7 +2297,7 @@ impl<'p> Encoder<'p> {
                 let mut conds = Vec::new();
                 for (i, (p, &et)) in pats.iter().zip(elems.iter()).enumerate() {
                     let access = format!("(tup_{ct}_{i} {scr})");
-                    let c = self.pattern_match(p, &access, et, bindings);
+                    let c = self.pattern_match(p, &access, et, bindings)?;
                     if c != "true" {
                         conds.push(c);
                     }
@@ -2242,7 +2310,7 @@ impl<'p> Encoder<'p> {
                 let mut alt_bindings: Vec<(String, FxHashMap<LocalId, String>)> = Vec::new();
                 for p in pats {
                     let mut b = FxHashMap::default();
-                    let c = self.pattern_match(p, scr, ty, &mut b);
+                    let c = self.pattern_match(p, scr, ty, &mut b)?;
                     alts.push(c.clone());
                     alt_bindings.push((c, b));
                 }
@@ -2257,7 +2325,7 @@ impl<'p> Encoder<'p> {
                 }
                 smt_or(&alts)
             }
-        }
+        })
     }
 
     /// Enumerates all values of `ty` ONLY when they cover the entire SMT sort (i.e. NO `Range`
@@ -2277,7 +2345,14 @@ impl<'p> Encoder<'p> {
     fn enumerate_elements(&self, ty: Ty, limit: usize, allow_range: bool) -> Option<Vec<String>> {
         match &self.p.tys[ty.index()] {
             Type::Bool => Some(vec!["false".to_owned(), "true".to_owned()]),
-            Type::Int | Type::Nat | Type::BitVec(_) | Type::Seq(_) => None,
+            Type::Int
+            | Type::Nat
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Seq(_)
+            | Type::Char
+            | Type::String => None,
             Type::Range { lo, hi } => {
                 if !allow_range {
                     return None;
@@ -2425,8 +2500,8 @@ impl<'p> Encoder<'p> {
                 let empty = format!("((as const {sort}) OptNone_{cv})");
                 let mut out = Vec::with_capacity(total);
                 for size in 0..=keys.len() {
-                    let mut k_idxs = Vec::with_capacity(size);
-                    emit_map_combinations(&keys, &vals, cv, size, 0, &mut k_idxs, &empty, &mut out);
+                    let mut chosen = Vec::with_capacity(size);
+                    emit_map_entries(&keys, &vals, cv, size, 0, &mut chosen, &empty, &mut out);
                 }
                 Some(out)
             }
@@ -2439,7 +2514,12 @@ impl<'p> Encoder<'p> {
         match &self.p.tys[ty.index()] {
             Type::BitVec(_) => None,
             Type::Bool => Some(format!("(and (not {a}) {b})")),
-            Type::Int | Type::Nat | Type::Range { .. } => Some(format!("(< {a} {b})")),
+            Type::Int | Type::Nat | Type::Range { .. } | Type::Char => Some(format!("(< {a} {b})")),
+            Type::String => Some(format!("(str.< {a} {b})")),
+            Type::Float(_) => Some(format!(
+                "(or (and (not (fp.isNaN {a})) (fp.isNaN {b})) (fp.lt {a} {b}) (and (fp.isZero {a}) (fp.isZero {b}) (fp.isNegative {a}) (fp.isPositive {b})))"
+            )),
+            Type::Rational => Some(format!("(< {a} {b})")),
             Type::Tuple(es) => {
                 let ct = self.canon(ty).0;
                 let fields: Vec<(Ty, String, String)> = es
@@ -2554,50 +2634,33 @@ fn emit_combinations(
     }
 }
 
+/// Emits all `remaining`-entry maps in exact RFD0001 canonical order: lexicographically by
+/// sorted `(key, value)` pairs (so `{0 -> false, 2 -> false}` precedes `{0 -> true, 1 -> false}`).
 #[allow(clippy::too_many_arguments)]
-fn emit_map_combinations(
+fn emit_map_entries(
     keys: &[String],
     vals: &[String],
     cv: u32,
     remaining: usize,
-    start: usize,
-    chosen_keys: &mut Vec<usize>,
+    start_key: usize,
+    chosen: &mut Vec<(usize, usize)>,
     empty: &str,
     out: &mut Vec<String>,
 ) {
     if remaining == 0 {
-        let mut chosen_vals = Vec::with_capacity(chosen_keys.len());
-        emit_map_val_tuples(keys, vals, cv, chosen_keys, &mut chosen_vals, empty, out);
-        return;
-    }
-    for i in start..=keys.len().saturating_sub(remaining) {
-        chosen_keys.push(i);
-        emit_map_combinations(keys, vals, cv, remaining - 1, i + 1, chosen_keys, empty, out);
-        chosen_keys.pop();
-    }
-}
-
-fn emit_map_val_tuples(
-    keys: &[String],
-    vals: &[String],
-    cv: u32,
-    chosen_keys: &[usize],
-    chosen_vals: &mut Vec<usize>,
-    empty: &str,
-    out: &mut Vec<String>,
-) {
-    if chosen_vals.len() == chosen_keys.len() {
         let mut acc = empty.to_owned();
-        for (&ki, &vi) in chosen_keys.iter().zip(chosen_vals.iter()) {
+        for &(ki, vi) in chosen.iter() {
             acc = format!("(store {acc} {} (OptSome_{cv} {}))", keys[ki], vals[vi]);
         }
         out.push(acc);
         return;
     }
-    for vi in 0..vals.len() {
-        chosen_vals.push(vi);
-        emit_map_val_tuples(keys, vals, cv, chosen_keys, chosen_vals, empty, out);
-        chosen_vals.pop();
+    for ki in start_key..=keys.len().saturating_sub(remaining) {
+        for vi in 0..vals.len() {
+            chosen.push((ki, vi));
+            emit_map_entries(keys, vals, cv, remaining - 1, ki + 1, chosen, empty, out);
+            chosen.pop();
+        }
     }
 }
 
@@ -2739,6 +2802,13 @@ fn step_may_eval_error_or_choose(p: &Program, step: &Step) -> bool {
     false
 }
 
+fn guard_choose_defined(prior_guards: &[String], checks: Vec<String>, out: &mut Vec<String>) {
+    let g = smt_and(prior_guards);
+    for cd in checks {
+        out.push(if g == "true" { cd } else { format!("(=> {g} {cd})") });
+    }
+}
+
 fn guard_eval_checks(prior_guards: &[String], checks: Vec<EvalCheck>, out: &mut Vec<EvalCheck>) {
     let g = smt_and(prior_guards);
     for ev in checks {
@@ -2761,7 +2831,7 @@ enum EvalCheckMode {
     /// Disabled (used for shadow short-circuit copies inside `any`/`all`).
     None,
     /// Every way an evaluation errs, in constants, actions and predicates alike: partial
-    /// operations (`div`/`rem` by zero, `MIN / -1`, `MIN % -1`, duplicate map keys,
+    /// operations (`div`/`rem` by zero, `MIN / -1`, duplicate map keys,
     /// slice/seq-index/seq-update bounds, empty `head`/`tail`/`min`/`max`), map key presence,
     /// and checked 64-bit overflow of `Add`/`Sub`/`Mul`/`Neg` and of a `sum`'s partial sums.
     Checked,
@@ -3011,7 +3081,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     }
 
     /// Records a well-definedness check for partial operations (division/remainder by zero,
-    /// `MIN / -1`, `MIN % -1`, duplicate map keys, slice/index/update bounds, empty
+    /// `MIN / -1`, duplicate map keys, slice/index/update bounds, empty
     /// `head`/`tail`/`min`/`max`, map key presence).
     fn emit_eval_check(&mut self, reason: &str, cond: String) {
         self.emit_eval_check_with_dom(reason, cond, None);
@@ -3451,6 +3521,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Bool(b) => Ok(b.to_string()),
             ExprKind::BitVec(_) => Err(bitvec_error(Some(e.span))),
             ExprKind::Int(n) => Ok(smt_int(*n)),
+            ExprKind::Char(c) => Ok((*c as u32).to_string()),
+            ExprKind::Str(s) => smt_string_checked(s, Some(e.span)),
+            ExprKind::Float(v) => {
+                if v.ty == spock_ir::float::FloatType::F8 {
+                    return Err(EncodeError::new(F8_UNSUPPORTED, Some(e.span)));
+                }
+                Ok(smt_float(*v))
+            }
+            ExprKind::Rational(r) => Ok(smt_rational(*r)),
             ExprKind::Atom(tid, a) => Ok(format!("T_{}_a{a}", tid.0)),
             // A constant whose integer is known is written as its literal: `c_i` equals it by
             // its definition in the preamble, and a product with a literal is linear.
@@ -3483,7 +3562,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                                     .is_some_and(|kty| self.expr_within_ty(key, kty)) =>
                             {
                                 self.emit_eval_check_with_dom(
-                                    "the key isn't in the map",
+                                    MAP_KEY_MISSING,
                                     format!("((_ is OptSome_{cv}) (select {b} {k}))"),
                                     Some(format!("dom_f{fi}")),
                                 );
@@ -3494,14 +3573,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                                     .is_some_and(|kty| self.expr_within_ty(key, kty)) =>
                             {
                                 self.emit_eval_check_with_dom(
-                                    "the key isn't in the map",
+                                    MAP_KEY_MISSING,
                                     format!("((_ is OptSome_{cv}) (select {b} {k}))"),
                                     Some(format!("dom2_f{fi}")),
                                 );
                             }
                             _ => {
                                 self.emit_eval_check(
-                                    "the key isn't in the map",
+                                    MAP_KEY_MISSING,
                                     format!("((_ is OptSome_{cv}) (select {b} {k}))"),
                                 );
                             }
@@ -3655,10 +3734,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     }
                     BinOp::Rem => {
                         self.emit_eval_check("division by zero", format!("(not (= {sb} 0))"));
-                        self.emit_eval_check(
-                            INT_OVERFLOW,
-                            format!("(not (and (= {sa} (- 9223372036854775808)) (= {sb} (- 1))))"),
-                        );
+                        // MIN % -1 is zero. Only the quotient overflows.
                         format!("(spock_rem {sa} {sb})")
                     }
                     BinOp::Union => {
@@ -3735,7 +3811,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let mut prior_missed = Vec::new();
                 for (pat, _) in arms {
                     let mut arm_env = self.env.clone();
-                    let cond = self.enc.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env);
+                    let cond = self.enc.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env)?;
                     let mut reach = prior_missed.clone();
                     if cond != "true" {
                         reach.push(cond.clone());
@@ -4527,6 +4603,54 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                             Some(e.span),
                         ));
                     }
+                    // Soundness: `enabled()` evaluates branches in order and short-circuits
+                    // once an earlier branch yields, so branch `b` is reached only when no
+                    // earlier branch succeeded. Emit `b.eval_checks` and `b.choose_defined`
+                    // under that reachability guard so partial ops / empty `choose` inside
+                    // `enabled()` are never silently dropped.
+                    let reached_guard =
+                        (!disj.is_empty()).then(|| format!("(not {})", smt_or(&disj)));
+                    let mut emit_branch_check = |reason: &str, formula: &str| {
+                        let inner = if b.axioms.is_empty() {
+                            formula.to_owned()
+                        } else {
+                            format!("(=> {} {formula})", smt_and(&b.axioms))
+                        };
+                        let used_decls: Vec<String> = b
+                            .skolems
+                            .iter()
+                            .filter(|sk| inner.contains(&sk.name))
+                            .map(|sk| format!("({} {})", sk.name, sk.ret))
+                            .collect();
+                        let closed = if used_decls.is_empty() {
+                            inner
+                        } else {
+                            format!("(forall ({}) {inner})", used_decls.join(" "))
+                        };
+                        if let Some(guard) = &reached_guard {
+                            // A map key may be present regardless of earlier alternatives.
+                            // Try that stronger goal first. Only a proof discharges the
+                            // check; otherwise keep the exact short-circuit semantics.
+                            self.scope.push(if reason == MAP_KEY_MISSING {
+                                ScopeFrame::ShortCircuitGuard(guard.clone())
+                            } else {
+                                ScopeFrame::Guard(guard.clone())
+                            });
+                            self.emit_eval_check(reason, closed);
+                            self.scope.pop();
+                        } else {
+                            self.emit_eval_check(reason, closed);
+                        }
+                    };
+                    for ev in &b.eval_checks {
+                        emit_branch_check(&ev.reason, &ev.smt);
+                    }
+                    for cd in &b.choose_defined {
+                        emit_branch_check(
+                            "choose found no element for which its condition holds",
+                            cd,
+                        );
+                    }
                     let mut parts = Vec::new();
                     if b.guard != "true" {
                         parts.push(b.guard);
@@ -4858,6 +4982,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             Builtin::Defined => {
                 Err(EncodeError::new("the SMT encoding doesn't take --cover's goals", Some(span)))
             }
+            Builtin::Float(op) => self.encode_float_op(op, args, span),
+            Builtin::Rational(op) => self.encode_rational_op(op, args, span),
+            Builtin::Text(op) => self.encode_text_op(op, args, ret_ty, span),
             Builtin::Len => {
                 let target = &args[0];
                 match &self.enc.p.tys[target.ty.index()] {
@@ -5086,6 +5213,365 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    fn encode_text_op(
+        &mut self,
+        op: spock_ir::TextOp,
+        args: &[Expr],
+        ret_ty: Ty,
+        span: Span,
+    ) -> Result<String, EncodeError> {
+        use spock_ir::TextOp as T;
+        match op {
+            T::CharCode => self.expr(&args[0]),
+            T::CharFromCode => {
+                let code = self.expr(&args[0])?;
+                let Type::Def(tid) = self.enc.p.tys[ret_ty.index()] else { unreachable!() };
+                let valid = format!(
+                    "(and (<= 0 {code}) (<= {code} 1114111) (not (and (<= 55296 {code}) (<= {code} 57343))))"
+                );
+                Ok(format!("(ite {valid} (T_{}_c1 {code}) T_{}_c0)", tid.0, tid.0))
+            }
+            T::CharLenUtf8 => {
+                let c = self.expr(&args[0])?;
+                Ok(format!("(ite (<= {c} 127) 1 (ite (<= {c} 2047) 2 (ite (<= {c} 65535) 3 4)))"))
+            }
+            T::CharIsAscii => {
+                let c = self.expr(&args[0])?;
+                Ok(format!("(<= {c} 127)"))
+            }
+            T::CharToString => {
+                let c = self.expr(&args[0])?;
+                self.emit_eval_check(
+                    "SMT string alphabet is limited to U+0000..=U+2FFFF",
+                    format!("(<= {c} 196607)"),
+                );
+                Ok(format!("(str.from_code {c})"))
+            }
+            T::StrLen => {
+                let s = self.expr(&args[0])?;
+                Ok(format!("(str.len {s})"))
+            }
+            T::StrConcat => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(str.++ {a} {b})"))
+            }
+            T::StrIndex => {
+                let s = self.expr(&args[0])?;
+                let idx = self.expr(&args[1])?;
+                self.emit_eval_check(
+                    "string index out of bounds",
+                    format!("(and (<= 0 {idx}) (< {idx} (str.len {s})))"),
+                );
+                Ok(format!("(str.to_code (str.at {s} {idx}))"))
+            }
+            T::StrSlice => {
+                let s = self.expr(&args[0])?;
+                let lo = self.expr(&args[1])?;
+                let hi = self.expr(&args[2])?;
+                self.emit_eval_check(
+                    "string slice out of bounds",
+                    format!("(and (<= 0 {lo}) (<= {lo} {hi}) (<= {hi} (str.len {s})))"),
+                );
+                Ok(format!("(str.substr {s} {lo} (- {hi} {lo}))"))
+            }
+            T::StrContains => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(str.contains {a} {b})"))
+            }
+            T::StrStartsWith => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(str.prefixof {b} {a})"))
+            }
+            T::StrEndsWith => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(str.suffixof {b} {a})"))
+            }
+            T::Lt | T::Le | T::Gt | T::Ge => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let is_char = matches!(self.enc.p.tys[args[0].ty.index()], Type::Char);
+                if is_char {
+                    let sym = match op {
+                        T::Lt => "<",
+                        T::Le => "<=",
+                        T::Gt => ">",
+                        T::Ge => ">=",
+                        _ => unreachable!(),
+                    };
+                    Ok(format!("({sym} {a} {b})"))
+                } else {
+                    Ok(match op {
+                        T::Lt => format!("(str.< {a} {b})"),
+                        T::Le => format!("(str.<= {a} {b})"),
+                        T::Gt => format!("(str.< {b} {a})"),
+                        T::Ge => format!("(str.<= {b} {a})"),
+                        _ => unreachable!(),
+                    })
+                }
+            }
+            T::StrByteLen | T::StrChars | T::StrBytes | T::StrFromChars => Err(EncodeError::new(
+                "SMT does not support UTF-8 byte/char-sequence conversions yet",
+                Some(span),
+            )),
+        }
+    }
+
+    fn encode_rational_op(
+        &mut self,
+        op: spock_ir::RationalOp,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<String, EncodeError> {
+        use spock_ir::RationalOp as RO;
+        fn eval_const_int(p: &Program, e: &Expr) -> Option<i64> {
+            match &e.kind {
+                ExprKind::Int(n) => Some(*n),
+                ExprKind::Unary(spock_ir::UnOp::Neg, x) => eval_const_int(p, x)?.checked_neg(),
+                ExprKind::Const(cid) => {
+                    p.consts[cid.index()].value.as_ref().and_then(|v| eval_const_int(p, v))
+                }
+                _ => None,
+            }
+        }
+        fn eval_const_rat(p: &Program, e: &Expr) -> Option<spock_ir::Rational> {
+            match &e.kind {
+                ExprKind::Rational(r) => Some(*r),
+                ExprKind::Const(cid) => {
+                    p.consts[cid.index()].value.as_ref().and_then(|v| eval_const_rat(p, v))
+                }
+                ExprKind::Builtin(Builtin::Rational(RO::FromInt), xs) if xs.len() == 1 => {
+                    Some(spock_ir::Rational::from_i64(eval_const_int(p, &xs[0])?))
+                }
+                ExprKind::Builtin(Builtin::Rational(RO::New), xs) if xs.len() == 2 => {
+                    let n = eval_const_int(p, &xs[0])?;
+                    let d = eval_const_int(p, &xs[1])?;
+                    spock_ir::Rational::new(n as i128, d as i128)
+                }
+                ExprKind::Builtin(Builtin::Rational(RO::Neg), xs) if xs.len() == 1 => {
+                    eval_const_rat(p, &xs[0])?.checked_neg()
+                }
+                ExprKind::Builtin(Builtin::Rational(RO::Abs), xs) if xs.len() == 1 => {
+                    eval_const_rat(p, &xs[0])?.abs()
+                }
+                ExprKind::Builtin(Builtin::Rational(RO::Add), xs) if xs.len() == 2 => {
+                    eval_const_rat(p, &xs[0])?.checked_add(eval_const_rat(p, &xs[1])?)
+                }
+                ExprKind::Builtin(Builtin::Rational(RO::Sub), xs) if xs.len() == 2 => {
+                    eval_const_rat(p, &xs[0])?.checked_sub(eval_const_rat(p, &xs[1])?)
+                }
+                ExprKind::Builtin(Builtin::Rational(RO::Mul), xs) if xs.len() == 2 => {
+                    eval_const_rat(p, &xs[0])?.checked_mul(eval_const_rat(p, &xs[1])?)
+                }
+                ExprKind::Builtin(Builtin::Rational(RO::Div), xs) if xs.len() == 2 => {
+                    eval_const_rat(p, &xs[0])?.checked_div(eval_const_rat(p, &xs[1])?)
+                }
+                _ => None,
+            }
+        }
+        let is_const_rat = |e: &Expr| eval_const_rat(self.enc.p, e);
+        match op {
+            RO::New => {
+                // Keep SMT inside linear LIRA and total (no variable divisor / div-by-zero).
+                let Some(d) = eval_const_int(self.enc.p, &args[1]) else {
+                    return Err(EncodeError::new(
+                        "SMT requires a constant nonzero denominator in Rational::new",
+                        Some(span),
+                    ));
+                };
+                if d == 0 {
+                    return Err(EncodeError::new("division by zero in Rational::new", Some(span)));
+                }
+                let a = self.expr(&args[0])?;
+                Ok(format!("(/ (to_real {a}) {})", smt_real_int(d)))
+            }
+            RO::FromInt => {
+                let a = self.expr(&args[0])?;
+                Ok(format!("(to_real {a})"))
+            }
+            RO::Add | RO::Sub => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let sym = if op == RO::Add { "+" } else { "-" };
+                Ok(format!("({sym} {a} {b})"))
+            }
+            RO::Mul => {
+                // Soundness guard: Q and R are elementarily equivalent for linear arithmetic,
+                // but diverge for nonlinear constraints (e.g. x * x == 2). Require at least one
+                // constant operand so the encoded formula stays strictly inside linear LIRA.
+                if is_const_rat(&args[0]).is_none() && is_const_rat(&args[1]).is_none() {
+                    return Err(EncodeError::new(
+                        "nonlinear Rational multiplication is not supported in SMT (to preserve soundness between Q and R)",
+                        Some(span),
+                    ));
+                }
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(* {a} {b})"))
+            }
+            RO::Div => {
+                let Some(rhs) = is_const_rat(&args[1]) else {
+                    return Err(EncodeError::new(
+                        "SMT requires a constant nonzero divisor for Rational division",
+                        Some(span),
+                    ));
+                };
+                if rhs.num() == 0 {
+                    return Err(EncodeError::new(
+                        "division by zero in Rational division",
+                        Some(span),
+                    ));
+                }
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                Ok(format!("(/ {a} {b})"))
+            }
+            RO::Neg => {
+                let a = self.expr(&args[0])?;
+                Ok(format!("(- {a})"))
+            }
+            RO::Abs => {
+                let a = self.expr(&args[0])?;
+                Ok(format!("(ite (< {a} 0.0) (- {a}) {a})"))
+            }
+            RO::Lt | RO::Le | RO::Gt | RO::Ge => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let sym = match op {
+                    RO::Lt => "<",
+                    RO::Le => "<=",
+                    RO::Gt => ">",
+                    RO::Ge => ">=",
+                    _ => unreachable!(),
+                };
+                Ok(format!("({sym} {a} {b})"))
+            }
+            RO::Floor => {
+                let a = self.expr(&args[0])?;
+                Ok(format!("(to_int {a})"))
+            }
+            RO::Ceil => {
+                let a = self.expr(&args[0])?;
+                Ok(format!("(- (to_int (- {a})))"))
+            }
+            RO::Trunc => {
+                let a = self.expr(&args[0])?;
+                Ok(format!("(ite (>= {a} 0.0) (to_int {a}) (- (to_int (- {a}))))"))
+            }
+            RO::Round => {
+                let a = self.expr(&args[0])?;
+                Ok(format!(
+                    "(ite (>= {a} 0.0) (to_int (+ {a} (/ 1.0 2.0))) (- (to_int (+ (- {a}) (/ 1.0 2.0)))))"
+                ))
+            }
+            RO::IsInt => {
+                let a = self.expr(&args[0])?;
+                Ok(format!("(is_int {a})"))
+            }
+            RO::Num | RO::Den => Err(EncodeError::new(
+                "Rational::num and Rational::den are not supported in SMT",
+                Some(span),
+            )),
+        }
+    }
+
+    fn encode_float_op(
+        &mut self,
+        op: spock_ir::float::FloatOp,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<String, EncodeError> {
+        use spock_ir::float::{FloatOp as F, FloatType as FT};
+        let fp_dims = |ft: FT| -> Result<(u32, u32), EncodeError> {
+            match ft {
+                FT::F8 => Err(EncodeError::new(F8_UNSUPPORTED, Some(span))),
+                FT::F16 => Ok((5, 11)),
+                FT::F32 => Ok((8, 24)),
+                FT::F64 => Ok((11, 53)),
+            }
+        };
+        match op {
+            F::Add | F::Sub | F::Mul | F::Div => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let name = match op {
+                    F::Add => "fp.add",
+                    F::Sub => "fp.sub",
+                    F::Mul => "fp.mul",
+                    F::Div => "fp.div",
+                    _ => unreachable!(),
+                };
+                Ok(format!("({name} RNE {a} {b})"))
+            }
+            F::Rem => Err(EncodeError::new(
+                "SMT does not support truncated floating-point remainder (`%`) yet; use `spock check`",
+                Some(span),
+            )),
+            F::Neg => Ok(format!("(fp.neg {})", self.expr(&args[0])?)),
+            F::Abs => Ok(format!("(fp.abs {})", self.expr(&args[0])?)),
+            F::Min | F::Max => {
+                let Type::Float(ft) = self.enc.p.tys[args[0].ty.index()] else { unreachable!() };
+                let (eb, sb) = fp_dims(ft)?;
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let va = self.enc.fresh("fa");
+                let vb = self.enc.fresh("fb");
+                let (op_name, zero_comb) =
+                    if op == F::Min { ("fp.min", "or") } else { ("fp.max", "and") };
+                Ok(format!(
+                    "(let (({va} {a}) ({vb} {b})) (ite (and (fp.isZero {va}) (fp.isZero {vb})) (ite ({zero_comb} (fp.isNegative {va}) (fp.isNegative {vb})) (_ -zero {eb} {sb}) (_ +zero {eb} {sb})) ({op_name} {va} {vb})))"
+                ))
+            }
+            F::Floor => Ok(format!("(fp.roundToIntegral RTN {})", self.expr(&args[0])?)),
+            F::Ceil => Ok(format!("(fp.roundToIntegral RTP {})", self.expr(&args[0])?)),
+            F::Round => Ok(format!("(fp.roundToIntegral RNE {})", self.expr(&args[0])?)),
+            F::Trunc => Ok(format!("(fp.roundToIntegral RTZ {})", self.expr(&args[0])?)),
+            F::Sqrt => Ok(format!("(fp.sqrt RNE {})", self.expr(&args[0])?)),
+            F::Eq => Ok(format!("(fp.eq {} {})", self.expr(&args[0])?, self.expr(&args[1])?)),
+            F::Ne => Ok(format!("(not (fp.eq {} {}))", self.expr(&args[0])?, self.expr(&args[1])?)),
+            F::Lt => Ok(format!("(fp.lt {} {})", self.expr(&args[0])?, self.expr(&args[1])?)),
+            F::Le => Ok(format!("(fp.leq {} {})", self.expr(&args[0])?, self.expr(&args[1])?)),
+            F::Gt => Ok(format!("(fp.gt {} {})", self.expr(&args[0])?, self.expr(&args[1])?)),
+            F::Ge => Ok(format!("(fp.geq {} {})", self.expr(&args[0])?, self.expr(&args[1])?)),
+            F::TotalEq => Ok(format!("(= {} {})", self.expr(&args[0])?, self.expr(&args[1])?)),
+            F::IsNan => Ok(format!("(fp.isNaN {})", self.expr(&args[0])?)),
+            F::IsInfinite => Ok(format!("(fp.isInfinite {})", self.expr(&args[0])?)),
+            F::IsFinite => {
+                let a = self.expr(&args[0])?;
+                Ok(format!("(not (or (fp.isNaN {a}) (fp.isInfinite {a})))"))
+            }
+            F::Cast(target) => {
+                let (eb, sb) = fp_dims(target)?;
+                let a = self.expr(&args[0])?;
+                Ok(format!("((_ to_fp {eb} {sb}) RNE {a})"))
+            }
+            F::FromInt(target) => {
+                let (eb, sb) = fp_dims(target)?;
+                let n = self.expr(&args[0])?;
+                Ok(format!("((_ to_fp {eb} {sb}) RNE (to_real {n}))"))
+            }
+            F::Nan(ft) => {
+                let (eb, sb) = fp_dims(ft)?;
+                Ok(format!("(_ NaN {eb} {sb})"))
+            }
+            F::Inf(ft) => {
+                let (eb, sb) = fp_dims(ft)?;
+                Ok(format!("(_ +oo {eb} {sb})"))
+            }
+            F::NegInf(ft) => {
+                let (eb, sb) = fp_dims(ft)?;
+                Ok(format!("(_ -oo {eb} {sb})"))
+            }
+            F::ToBits | F::FromBits(_) | F::ToInt => Err(EncodeError::new(
+                "SMT does not support float bit-reinterpretation or float-to-Int truncation yet",
+                Some(span),
+            )),
+        }
+    }
+
     fn apply_update(
         &mut self,
         cur: String,
@@ -5148,7 +5634,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         let cv = self.enc.canon(*vt).0;
                         if !rest.is_empty() {
                             self.emit_eval_check(
-                                "the key isn't in the map",
+                                MAP_KEY_MISSING,
                                 format!("((_ is OptSome_{cv}) (select {cur} {k}))"),
                             );
                         }
@@ -5986,6 +6472,104 @@ fn is_int_literal(term: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Encodes a Rust UTF-8 string as an SMT-LIB2 2.6 string literal (`""` for quote, `\u{5c}` for
+/// backslash so sequences like `\u{41}` are never interpreted as SMT-LIB escapes, and `\u{HHHH}`
+/// for non-printable-ASCII Unicode scalars).
+pub fn smt_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\"\""),
+            '\\' => out.push_str("\\u{5c}"),
+            c if (' '..='~').contains(&c) => out.push(c),
+            c => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn smt_string_checked(s: &str, span: Option<Span>) -> Result<String, EncodeError> {
+    if let Some(ch) = s.chars().find(|&c| (c as u32) > 0x2FFFF) {
+        return Err(EncodeError::new(
+            format!(
+                "SMT string theory only supports Unicode scalar values up to U+2FFFF (found U+{:04X}); use `spock check`",
+                ch as u32
+            ),
+            span,
+        ));
+    }
+    Ok(smt_string(s))
+}
+
+fn is_uninhabited_apply_fn(p: &Program, f: &spock_ir::Function) -> bool {
+    if !f.name.starts_with("__apply_") {
+        return false;
+    }
+    let ExprKind::Match { arms, .. } = &f.body.kind else {
+        return false;
+    };
+    if arms.len() != 1 {
+        return false;
+    }
+    let (Pattern::Ctor(tid, 0, pats), _) = &arms[0] else {
+        return false;
+    };
+    if !pats.is_empty() {
+        return false;
+    }
+    matches!(
+        &p.types[tid.index()].kind,
+        TypeDefKind::Variant(ctors) if ctors.len() == 1 && ctors[0].name == "__Empty"
+    )
+}
+
+fn smt_float_sort(ft: spock_ir::float::FloatType) -> &'static str {
+    match ft {
+        spock_ir::float::FloatType::F8 => unreachable!("f8 is rejected before SMT sort emission"),
+        spock_ir::float::FloatType::F16 => "Float16",
+        spock_ir::float::FloatType::F32 => "Float32",
+        spock_ir::float::FloatType::F64 => "Float64",
+    }
+}
+
+fn smt_real_int(n: i64) -> String {
+    if n < 0 { format!("(- {}.0)", n.unsigned_abs()) } else { format!("{n}.0") }
+}
+
+fn smt_rational(r: spock_ir::Rational) -> String {
+    if r.den() == 1 {
+        smt_real_int(r.num())
+    } else {
+        format!("(/ {} {})", smt_real_int(r.num()), smt_real_int(r.den()))
+    }
+}
+
+/// Encodes a canonical IEEE 754 `f16`/`f32`/`f64` as an exact SMT-LIB2 `(fp #bS #bE #bM)` literal.
+fn smt_float(v: spock_ir::float::FloatVal) -> String {
+    use spock_ir::float::FloatType as FT;
+    let (eb, mb) = match v.ty {
+        FT::F8 => unreachable!("f8 is rejected before SMT literal emission"),
+        FT::F16 => (5u32, 10u32),
+        FT::F32 => (8u32, 23u32),
+        FT::F64 => (11u32, 52u32),
+    };
+    let sign = (v.bits >> (eb + mb)) & 1;
+    let exp = (v.bits >> mb) & ((1u64 << eb) - 1);
+    let mant = v.bits & ((1u64 << mb) - 1);
+    format!(
+        "(fp #b{sign} #b{:0ewidth$b} #b{:0mwidth$b})",
+        exp,
+        mant,
+        ewidth = eb as usize,
+        mwidth = mb as usize
+    )
+}
+
 pub fn smt_and(parts: &[String]) -> String {
     let real: Vec<&String> = parts.iter().filter(|p| p.as_str() != "true").collect();
     match real.len() {
@@ -6564,9 +7148,22 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
                 is_seq || checked || go(p, base, checked, seen) || go(p, idx, checked, seen)
             }
             ExprKind::Choose { .. }
+            | ExprKind::Enabled(..)
             | ExprKind::Binary(BinOp::Div | BinOp::Rem, ..)
             | ExprKind::Builtin(
-                Builtin::Head | Builtin::Tail | Builtin::Slice | Builtin::Min | Builtin::Max,
+                Builtin::Head
+                | Builtin::Tail
+                | Builtin::Slice
+                | Builtin::Min
+                | Builtin::Max
+                | Builtin::ToNat
+                | Builtin::Text(
+                    spock_ir::TextOp::StrIndex
+                    | spock_ir::TextOp::StrSlice
+                    | spock_ir::TextOp::CharToString,
+                )
+                | Builtin::Float(spock_ir::float::FloatOp::ToInt)
+                | Builtin::Rational(spock_ir::RationalOp::New | spock_ir::RationalOp::Div),
                 _,
             ) => true,
             ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..)
@@ -6579,6 +7176,10 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_)
             | ExprKind::Local(_) => false,
@@ -6595,8 +7196,7 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             | ExprKind::Ctor(_, _, xs)
             | ExprKind::Tuple(xs)
             | ExprKind::Set(xs)
-            | ExprKind::Seq(xs)
-            | ExprKind::Enabled(_, xs) => xs.iter().any(|x| go(p, x, checked, seen)),
+            | ExprKind::Seq(xs) => xs.iter().any(|x| go(p, x, checked, seen)),
             ExprKind::Map(ps) => {
                 ps.iter().any(|(k, v)| go(p, k, checked, seen) || go(p, v, checked, seen))
             }
@@ -6614,14 +7214,43 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             ExprKind::Update { base, updates } => {
                 go(p, base, checked, seen)
                     || updates.iter().any(|(path, v)| {
-                        go(p, v, checked, seen)
-                            || path.iter().any(|s| match s {
-                                PathStep::Index(i) => {
-                                    matches!(p.tys[base.ty.index()], Type::Seq(_))
-                                        || go(p, i, checked, seen)
+                        if go(p, v, checked, seen) {
+                            return true;
+                        }
+                        let mut cur_ty = base.ty;
+                        for (pos, step) in path.iter().enumerate() {
+                            match step {
+                                PathStep::Field(fi) => {
+                                    if let Type::Def(tid) = p.tys[cur_ty.index()]
+                                        && let TypeDefKind::Struct(fields) =
+                                            &p.types[tid.index()].kind
+                                    {
+                                        cur_ty = fields[*fi as usize].ty;
+                                    }
                                 }
-                                _ => false,
-                            })
+                                PathStep::Component(ci) => {
+                                    if let Type::Tuple(ts) = &p.tys[cur_ty.index()] {
+                                        cur_ty = ts[*ci as usize];
+                                    }
+                                }
+                                PathStep::Index(i) => {
+                                    if go(p, i, checked, seen) {
+                                        return true;
+                                    }
+                                    match &p.tys[cur_ty.index()] {
+                                        Type::Seq(_) => return true,
+                                        Type::Map(_, vt) => {
+                                            if pos + 1 < path.len() {
+                                                return true;
+                                            }
+                                            cur_ty = *vt;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                        false
                     })
             }
             ExprKind::Quant { binders, body, .. } => {
@@ -6663,7 +7292,11 @@ fn expr_needs_skolem(e: &Expr) -> bool {
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => false,
+        | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Rational(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => false,
         ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
             expr_needs_skolem(x)
         }
@@ -6733,7 +7366,11 @@ fn collect_callees(e: &Expr, out: &mut Vec<FnId>) {
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => {}
+        | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Rational(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => {}
         ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
             collect_callees(x, out);
         }
@@ -6876,9 +7513,15 @@ fn ty_abstract_arity(
     visiting: &mut FxHashSet<usize>,
 ) -> SortArity {
     match &p.tys[ty.index()] {
-        Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) | Type::Range { .. } => {
-            SortArity::Finite(0)
-        }
+        Type::Bool
+        | Type::Int
+        | Type::Nat
+        | Type::BitVec(_)
+        | Type::Float(_)
+        | Type::Rational
+        | Type::Range { .. }
+        | Type::Char
+        | Type::String => SortArity::Finite(0),
         Type::Def(tid) => type_def_abstract_arity(p, tid.index(), target_id, visiting),
         Type::Tuple(elems) => {
             let mut acc = SortArity::Finite(0);
@@ -7340,6 +7983,143 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recursive_text_restriction_reaches_a_fixed_point_and_declines_emission() {
+        let mut p = Program::default();
+        let tree = p.intern(Type::Def(TypeId(0)));
+        let children = p.intern(Type::Seq(tree));
+        let text = p.intern(Type::String);
+        let span = p.model.span;
+        p.types.push(spock_ir::TypeDef {
+            name: "Tree".into(),
+            span,
+            kind: TypeDefKind::Struct(vec![
+                spock_ir::Field { name: "children".into(), ty: children, span },
+                spock_ir::Field { name: "label".into(), ty: text, span },
+            ]),
+        });
+        let mut enc = Encoder::new(&p, false);
+        assert!(enc.ty_needs_typeok(tree) && enc.ty_needs_typeok(children));
+        let err = enc.emit_typeok_fns().unwrap_err();
+        assert!(err.message.contains("recursive types"));
+    }
+
+    #[test]
+    fn f8_state_is_declined_before_sort_emission() {
+        let spec = r#"
+struct S { x: f8 }
+impl S {
+    action init() -> S { S { x: 0.0f8 } }
+    action next(self) -> S { self }
+}
+model m { init = S::init; next = S::next; }
+"#;
+        let f8 = spock_types::load("test.spock", spec, Some("m")).unwrap();
+        let f16 = spock_types::load("test.spock", &spec.replace("f8", "f16"), Some("m")).unwrap();
+        for solver in [crate::Solver::Z3, crate::Solver::Cvc5] {
+            let err = encode_for(&f8, solver).err().expect("f8 must be refused");
+            assert!(err.message.contains("does not support f8"));
+            encode_for(&f16, solver).unwrap();
+        }
+    }
+
+    #[test]
+    fn nested_updates_check_sequence_bounds_and_map_reads_but_allow_insertion() {
+        let mut p = Program::default();
+        let int = p.intern(Type::Int);
+        let seq = p.intern(Type::Seq(int));
+        let pair = p.intern(Type::Tuple(vec![int, seq]));
+        let map = p.intern(Type::Map(int, pair));
+        let span = p.model.span;
+        let zero = Expr { kind: ExprKind::Int(0), ty: int, span };
+        let index = PathStep::Index(zero.clone());
+        let empty = Expr { kind: ExprKind::Seq(vec![]), ty: seq, span };
+        let value = Expr { kind: ExprKind::Tuple(vec![zero.clone(), empty]), ty: pair, span };
+        let cases = [
+            (
+                pair,
+                vec![PathStep::Component(1), index.clone()],
+                zero.clone(),
+                Some("index out of range for sequence"),
+            ),
+            (
+                map,
+                vec![index.clone(), PathStep::Component(0)],
+                zero,
+                Some("the key isn't in the map"),
+            ),
+            (map, vec![index], value, None),
+        ];
+        for (ty, path, val, expected) in cases {
+            let base = Box::new(Expr { kind: ExprKind::Local(LocalId(0)), ty, span });
+            let update =
+                Expr { kind: ExprKind::Update { base, updates: vec![(path, val)] }, ty, span };
+            assert_eq!(
+                expr_may_eval_error(&p, &update, EvalCheckMode::Checked),
+                expected.is_some()
+            );
+            let mut enc = Encoder::new(&p, false);
+            let mut env = FxHashMap::default();
+            env.insert(LocalId(0), "base".to_owned());
+            let mut ctx = ExprCtx::new(&mut enc, &[], env);
+            ctx.expr(&update).unwrap();
+            assert!(ctx.eval_checks.iter().map(|c| c.reason.as_str()).eq(expected), "{expected:?}");
+        }
+    }
+
+    #[test]
+    fn only_division_needs_a_min_over_negative_one_check() {
+        for (operator, overflow) in [("/", true), ("%", false)] {
+            let source = format!(
+                "struct S {{ x: Int }}
+                 impl S {{
+                     action init() -> S {{ S {{ x: 0 }} }}
+                     action next(self) -> S {{ S {{ x: self.x {operator} -1 }} }}
+                 }}
+                 model m {{ init = S::init; next = S::next; }}"
+            );
+            let p = spock_types::load("test.spock", &source, Some("m")).unwrap();
+            for solver in [crate::Solver::Z3, crate::Solver::Cvc5] {
+                let enc = encode_for(&p, solver).unwrap();
+                let checks = &enc.next_branches[0].eval_checks;
+                assert_eq!(
+                    checks.iter().any(|check| {
+                        check.reason == INT_OVERFLOW
+                            && check.span.is_some_and(|span| {
+                                source[span.lo as usize..span.hi as usize]
+                                    == format!("self.x {operator} -1")
+                            })
+                    }),
+                    overflow,
+                    "wrong overflow check for {operator}: {checks:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn constants_keep_checked_arithmetic_with_and_without_an_abstract_operand() {
+        let spec = r#"
+const N: Int;
+const A: Int = 9223372036854775807 + N;
+const B: Int = 9223372036854775807 + 1;
+struct S { x: Int }
+impl S {
+    action init() -> S { S { x: A } }
+    action next(self) -> S { S { x: B } }
+}
+model m { init = S::init; next = S::next; }
+"#;
+        let p = spock_types::load_abstract("test.spock", spec, Some("m")).unwrap();
+        let enc = encode_for(&p, crate::Solver::Z3).unwrap();
+        for name in ["A", "B"] {
+            assert!(
+                enc.const_checks.iter().any(|c| c.name == name && c.message.contains(INT_OVERFLOW)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn herbrand_analyzer_walks_define_fun_bodies_with_polarity() {
         let spec = r#"
 type Node;
@@ -7366,6 +8146,39 @@ model every { init = State::init; next = State::next; deadlock = false; invarian
         );
         // Negated `forall` with 3 `Node` binders inside a `define-fun` adds 3 existential witnesses.
         assert_eq!(enc.abstract_crosscheck_bound(&smt_neg), Some(3));
+    }
+
+    #[test]
+    fn enabled_map_key_uses_the_exact_guard_when_the_key_can_be_absent() {
+        // The second branch reads a missing key. The stronger domain check must
+        // fail in both models, but only the second model reaches that read.
+        let spec = r#"
+struct S { values: Map<Bool, Int>, x: Int }
+impl S {
+    action init() -> S { S { values: { true -> 1 }, x: 0 } }
+    action first(self) -> S { require true; Self { ..self, x: 1 } }
+    action read(self) -> S { Self { ..self, x: self.values[false] } }
+    action pick(self) -> S { any { self.first(), self.read() } }
+    action step(self) -> S { self }
+    fn ok(self) -> Bool { enabled(self.pick()) }
+}
+model m { init = S::init; next = S::step; invariants = [S::ok]; }
+"#;
+        let load = |source: &str| spock_types::load("test.spock", source, Some("m")).unwrap();
+        let skipped = load(spec);
+        let enc = encode_for(&skipped, crate::Solver::Z3).unwrap();
+        let check = &enc.invariants[0].eval_checks[0];
+        assert!(check.simple_smt.is_some(), "expected a stronger map-key check");
+
+        let options = crate::ProveOptions { no_cache: true, ..Default::default() };
+        assert_eq!(crate::prove(&skipped, &options).outcome, crate::ProveOutcome::Proved);
+        let reached = load(&spec.replace("require true", "require false"));
+        let outcome = crate::prove(&reached, &options).outcome;
+        assert!(
+            matches!(&outcome, crate::ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.label.ends_with("the key isn't in the map"))),
+            "a reachable missing key must fail: {outcome:?}"
+        );
     }
 
     #[test]

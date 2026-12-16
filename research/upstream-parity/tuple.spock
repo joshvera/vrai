@@ -1,0 +1,13 @@
+struct State { x: (Int, Int) }
+
+impl State {
+    action init() -> State { State { x: (0, 1) } }
+    action next(self) -> State { State { x: (1, 2) } }
+    fn bounded() -> Temporal { always(fn(State { x: (a, b, c) }) -> Bool { a <= 1 }) }
+}
+
+model tuple_arity {
+    init = State::init;
+    next = State::next;
+    properties = [State::bounded];
+}

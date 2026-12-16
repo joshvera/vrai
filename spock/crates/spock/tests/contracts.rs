@@ -522,7 +522,7 @@ fn breaking_imported_binding_outside_surface() {
 #[test]
 fn breaking_out_of_range_inline_model_property() {
     let source = COUNTER
-        .replace("contracts =", "properties = [always(|s: State| s.n < 256u8)]; contracts =");
+        .replace("contracts =", "properties = [always(fn(s: State) { s.n < 256u8 })]; contracts =");
     check(&source, &[FLAG], 150, "does not fit in u8");
 }
 

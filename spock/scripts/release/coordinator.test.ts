@@ -38,7 +38,7 @@ function harness(withSource = false) {
   const root = temp();
   mkdirSync(join(root, ".git"));
   if (withSource) {
-    const paths = ["Cargo.toml", "Cargo.lock", "npm/spock-cli/package.json", "npm/vitest-spock/package.json",
+    const paths = ["Cargo.toml", "Cargo.lock", "npm/spock-cli/package.json", "plugins/npm/vitest-spock/package.json", "plugins/npm/tear-spock/package.json",
       ...readdirSync(join(checkout, "crates")).map(dir => `crates/${dir}/Cargo.toml`)];
     for (const path of paths) {
       mkdirSync(dirname(join(root, path)), { recursive: true });

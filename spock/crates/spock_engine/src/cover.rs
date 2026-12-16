@@ -111,10 +111,7 @@ fn augment(program: &Program, families: &[Family]) -> Augmented {
             cap: writes::MAX_PER_ACTION,
             left_out,
         }));
-        let next = p.model.next.index();
-        let mut body = p.actions[next].body.clone();
-        writes::bind_goals(&mut body, &goals.iter().collect::<Vec<_>>());
-        p.actions[next].body = body;
+        writes::bind_probes(&mut p, base, &goals);
         out.program = p;
         out.writes = Some(goals);
     }
@@ -301,8 +298,8 @@ pub fn cover_by_walks(
     crate::walks(&augmented.program, options, &batch)
 }
 
-/// The actions a guard, condition or write goal can be about ([`requires::probeable`]). Another
-/// step action of `next` gets action goals only.
+/// State methods reachable by tail calls on the current state. Other step actions
+/// get action goals only.
 pub fn probed(program: &Program) -> Vec<ActionId> {
     requires::guarded(program, program.actions.len())
 }

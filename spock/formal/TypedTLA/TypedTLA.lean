@@ -20,6 +20,13 @@ import TypedTLA.Tableau
 import TypedTLA.Structs
 import TypedTLA.COI
 import TypedTLA.POR
+import TypedTLA.Float
+import TypedTLA.Rational
+import TypedTLA.Ghost
+import TypedTLA.TraitsSROA
+import TypedTLA.Views
+import TypedTLA.ClosuresTry
+import TypedTLA.CoverageTransforms
 
 /-!
 # Typed Temporal Logic of Actions — Lean 4 Mechanization
@@ -159,3 +166,102 @@ axiom usage across every main theorem to confirm zero `sorryAx` and zero custom 
 #print axioms TypedTLA.por_nonvacuous_witness
 #print axioms TypedTLA.por_disabled_dependent_nonvacuous_witness
 #print axioms TypedTLA.por_bounded_depth_unsound_counterexample
+-- v0.16-v0.17: Sized Floats (`f8`, `f16`, `f32`, `f64`)
+#print axioms TypedTLA.FloatVal.fromBits_canonical
+#print axioms TypedTLA.FloatVal.fromBits_idempotent
+#print axioms TypedTLA.FloatVal.nan_unique_canonical
+#print axioms TypedTLA.FloatVal.totalKeyBV_toInt_eq
+#print axioms TypedTLA.FloatVal.totalKey_inj
+#print axioms TypedTLA.FloatVal.totalCmp_eq_iff
+#print axioms TypedTLA.FloatVal.totalCmp_swap
+#print axioms TypedTLA.FloatVal.totalLt_irrefl
+#print axioms TypedTLA.FloatVal.totalLt_trans
+#print axioms TypedTLA.FloatVal.totalLt_trichotomy
+#print axioms TypedTLA.FloatVal.negZero_lt_posZero
+#print axioms TypedTLA.FloatVal.f8_canonical_nan_greatest
+#print axioms TypedTLA.FloatVal.floatMin_comm
+#print axioms TypedTLA.FloatVal.floatMax_comm
+#print axioms TypedTLA.FloatVal.floatMin_assoc
+#print axioms TypedTLA.FloatVal.floatMax_assoc
+#print axioms TypedTLA.FloatVal.floatMin_signed_zero
+#print axioms TypedTLA.FloatVal.floatMax_signed_zero
+#print axioms TypedTLA.parse_small_float_scale_div_exact
+#print axioms TypedTLA.rne_round_decision_correct
+#print axioms TypedTLA.double_rounding_f8_witness
+-- v0.16-v0.17: Exact Rationals (`Rational` / `SmallRat`)
+#print axioms TypedTLA.Rat.zero_den_eq_one
+#print axioms TypedTLA.Rat.mkNorm_cross_mul
+#print axioms TypedTLA.Rat.eq_iff_cross_mul
+#print axioms TypedTLA.Rat.cmp_eq_iff
+#print axioms TypedTLA.Rat.cmp_swap
+#print axioms TypedTLA.Rat.lt_irrefl
+#print axioms TypedTLA.Rat.lt_trans
+#print axioms TypedTLA.Rat.lt_trichotomy
+#print axioms TypedTLA.Rat.add_sound
+#print axioms TypedTLA.Rat.sub_sound
+#print axioms TypedTLA.Rat.mul_sound
+#print axioms TypedTLA.Rat.div_sound
+#print axioms TypedTLA.Rat.add_comm
+#print axioms TypedTLA.Rat.add_assoc
+#print axioms TypedTLA.Rat.mul_comm
+#print axioms TypedTLA.Rat.mul_assoc
+#print axioms TypedTLA.Rat.add_neg_cancel
+#print axioms TypedTLA.Rat.mul_div_cancel
+#print axioms TypedTLA.smallRat_roundtrip
+#print axioms TypedTLA.smallRat_inj
+#print axioms TypedTLA.smallRat_cross_mul_no_i64_overflow
+-- v0.16-v0.17: `#field` Ghost Fields & Non-Interference
+#print axioms TypedTLA.ghost_taint_expr_noninterf
+#print axioms TypedTLA.ghost_taint_check_sound
+#print axioms TypedTLA.ghost_erasure_safety_iff
+#print axioms TypedTLA.ghost_erasure_deadlock_iff
+#print axioms TypedTLA.ghost_erasure_ltl_iff
+#print axioms TypedTLA.ghost_erasure_fair_liveness_iff
+#print axioms TypedTLA.ghost_only_stutter_liveness_counterexample
+-- v0.16-v0.17: Traits, Linearity, Inter-Procedural Commit Rule & SROA Flattening
+#print axioms TypedTLA.linearity_no_double_consume
+#print axioms TypedTLA.canStop_sound
+#print axioms TypedTLA.performsEffect_sound
+#print axioms TypedTLA.commit_rule_sound
+#print axioms TypedTLA.commit_rule_necessary_counterexample
+#print axioms TypedTLA.sroa_unflatten_flatten_eq
+#print axioms TypedTLA.sroa_flatten_unflatten_eq
+#print axioms TypedTLA.sroa_k_step_reach_iff
+#print axioms TypedTLA.sroa_safety_deadlock_iff
+#print axioms TypedTLA.sroa_temporal_iff
+#print axioms TypedTLA.sroa_fairness_iff
+#print axioms TypedTLA.sroa_trace_unflatten_iff
+-- v0.16-v0.17: RFD0007 State Views (`view = ..`)
+#print axioms TypedTLA.view_explorer_concrete_trace_sound
+#print axioms TypedTLA.view_congruence_reach_iff
+#print axioms TypedTLA.view_congruence_safety_sound_and_complete
+#print axioms TypedTLA.view_congruence_shortest_depth_exact
+#print axioms TypedTLA.view_symmetry_equivariant_congruence
+#print axioms TypedTLA.view_symmetry_commuting_rep_congruence
+#print axioms TypedTLA.view_noncongruent_drops_violation_counterexample
+#print axioms TypedTLA.view_noncongruent_breaks_liveness_counterexample
+-- v0.16-v0.17: Defunctionalized HOFs / Closures & `Result<T, E>` / `?` Hoisting
+#print axioms TypedTLA.defunc_eval_equiv
+#print axioms TypedTLA.hof_beta_reduce_equiv
+#print axioms TypedTLA.defunc_capture_preservation
+#print axioms TypedTLA.try_hoist_equiv_gen
+#print axioms TypedTLA.try_hoist_equiv
+#print axioms TypedTLA.try_short_circuit_skips_rhs
+#print axioms TypedTLA.try_hygiene_no_capture
+-- v0.16-v0.17: RFD0016 Guard & Write Coverage Transforms
+#print axioms TypedTLA.probe_augment_reach_iff
+#print axioms TypedTLA.probe_augment_minDist_iff
+#print axioms TypedTLA.probe_augment_safety_iff
+#print axioms TypedTLA.probe_first_witness_is_shortest
+#print axioms TypedTLA.probe_step_property_counterexample
+#print axioms TypedTLA.splitRequire_eval_eq
+#print axioms TypedTLA.splitRequire_atomic
+#print axioms TypedTLA.uniqueCause_goal_iff
+#print axioms TypedTLA.uniqueCause_any_goal_iff
+#print axioms TypedTLA.shortCircuit_goal_iff
+#print axioms TypedTLA.uniqueCause_implies_shortCircuit
+#print axioms TypedTLA.shortCircuit_avoids_undef_witness
+#print axioms TypedTLA.tailCall_wrapper_sound_and_complete
+#print axioms TypedTLA.writeGoal_sound_and_complete
+#print axioms TypedTLA.writeGoal_vs_guardGoal_separation_witness
+#print axioms TypedTLA.writeGoal_blame_drop_preserves_remaining

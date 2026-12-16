@@ -428,3 +428,110 @@ fn generated_inputs_catch_a_wrong_write_and_replay_after_repair() {
     }
     assert!(caught, "the inputs must expose the injected wrong write");
 }
+
+#[test]
+fn guard_inventory_follows_the_current_receiver_and_keeps_outer_guards() {
+    // Reproducer from #54: `next` reaches `mv` through `self.step()`, which itself has a guard.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("calls.spock");
+    std::fs::write(
+        &path,
+        r#"
+struct State { x: 0..=4 }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action mv(self, v: 0..=4) -> State { require v != 2; State { x: v } }
+    action step(self) -> State { require self.x < 4; self.mv(self.x + 1) }
+    action next(self) -> State { self.step() }
+}
+model calls { init = State::init; next = State::next; deadlock = false; }
+"#,
+    )
+    .unwrap();
+    let planned = json(&path, &["--model", "calls", "--criteria", "guards"]);
+    let v = json(&path, &["--model", "calls", "--criteria", "guards", "--search"]);
+    assert_eq!(ids(&planned), ids(&v));
+    assert!(v["unsupported_probe_actions"].as_array().unwrap().is_empty());
+    let guards = v["opportunities"].as_array().unwrap();
+    assert_eq!(guards.len(), 2);
+    assert!(guards.iter().all(|c| c["kind"] == "guard"));
+
+    // Both methods have guards. Refusing mv(2) prevents x from ever reaching 4.
+    let outer = guards.iter().find(|c| c["action"] == "State::step").unwrap();
+    assert_eq!(outer["source"]["text"], "self.x < 4");
+    assert_eq!(outer["status"], "unreachable");
+    assert!(outer.get("replay").is_none());
+    let inner = guards.iter().find(|c| c["action"] == "State::mv").unwrap();
+    assert_eq!(inner["source"]["text"], "v != 2");
+    assert_eq!(inner["status"], "reached");
+    assert_eq!(
+        inner["replay"],
+        serde_json::json!({
+            "expected": "refused",
+            "prefix": [{"action": "State::mv", "args": [1]}],
+            "trigger": {"action": "State::mv", "args": [2]}
+        })
+    );
+
+    // The dijkstra_mutex model dispatches all 13 label actions through `self.process(p)`.
+    let dijkstra = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs/dijkstra_mutex.spock");
+    let dv = json(&dijkstra, &["--model", "three", "--criteria", "guards"]);
+    assert!(
+        dv["unsupported_probe_actions"].as_array().unwrap().is_empty(),
+        "dijkstra_mutex tail-called actions should be supported: {}",
+        dv["unsupported_probe_actions"]
+    );
+    let dguards =
+        dv["opportunities"].as_array().unwrap().iter().filter(|c| c["kind"] == "guard").count();
+    assert!(
+        dguards >= 13,
+        "expected at least 13 guard opportunities on dijkstra_mutex, got {dguards}"
+    );
+
+    // A call on a freshly constructed state belongs to the caller's step.
+    let mutated = dir.path().join("mutated.spock");
+    std::fs::write(
+        &mutated,
+        r#"
+struct State { x: 0..=4 }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action mv(self, v: 0..=4) -> State { require v != 2; State { x: v } }
+    action step(self) -> State {
+        require self.x < 4;
+        let s = Self { x: self.x + 1 };
+        s.mv(s.x)
+    }
+    action next(self) -> State { self.step() }
+}
+model m { init = State::init; next = State::next; deadlock = false; }
+"#,
+    )
+    .unwrap();
+    let mv = json(&mutated, &["--model", "m", "--criteria", "guards", "--search"]);
+    let guards = mv["opportunities"].as_array().unwrap();
+    assert_eq!(guards.len(), 1);
+    assert_eq!(guards[0]["kind"], "guard");
+    assert_eq!(guards[0]["action"], "State::step");
+}
+
+#[test]
+fn views_allow_discovery_but_not_a_search_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("view.spock");
+    std::fs::write(&path, format!("{SPEC}\nmodel viewed {{ ..base; view = State::low; }}"))
+        .unwrap();
+    let listed = json(&path, &["--model", "viewed"]);
+    assert_eq!(listed["search"]["performed"], false);
+    assert!(listed["search"]["model_check"].is_null());
+    let id = ids(&listed)[0];
+    for flags in [&["--search"][..], &["--test", id]] {
+        let mut args = vec!["--model", "viewed"];
+        args.extend_from_slice(flags);
+        let out = call(&path, &args);
+        assert_eq!(out.status.code(), Some(150), "{flags:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("doesn't check views"));
+    }
+}

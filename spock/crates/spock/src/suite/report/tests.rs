@@ -13,9 +13,7 @@ impl<T> Bag<T> {
 ",
     )
     .unwrap();
-    let case = Case {
-        spec: dir.join("main.spock").to_str().unwrap().into(),
-        source: "use lib;
+    let source = "use lib;
 type P;
 struct State { bag: lib::Bag<P> }
 impl State {
@@ -30,12 +28,16 @@ model m {
     invariants = [State::ok];
     symmetry = [P];
 }
-"
-        .into(),
+";
+    let case = Case {
+        spec: dir.join("main.spock").to_str().unwrap().into(),
+        source: source.into(),
+        parsed: Some(spock_syntax::parse(source).unwrap().into()),
         subject: Subject::Model("m".into()),
     };
     fs::write(&case.spec, &*case.source).unwrap();
-    let loaded = spock_types::load_entry(
+    let loaded = spock_types::load_parsed(
+        case.parsed.as_deref().unwrap(),
         spock_types::Entry {
             path: &case.spec,
             source: &case.source,

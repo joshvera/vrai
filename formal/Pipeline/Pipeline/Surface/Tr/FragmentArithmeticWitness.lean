@@ -38,7 +38,7 @@ def comparison : SExpr := .mk (.binary .lt (ref "x" 305) rhs) ⟨305,365⟩
 
 def fixture : _root_.Surface.FnItem :=
   ⟨false,.fn,ident "__law_x" 269,none,[.mk (ident "arg" 277) (ty "Box" 282) ⟨277,285⟩],
-    ty "Bool" 290,.mk [first.stmt] comparison ⟨295,369⟩,⟨266,369⟩⟩
+    ty "Bool" 290,.mk [first.stmt] comparison ⟨295,369⟩,⟨266,369⟩,[]⟩
 
 def scope := push empty first.binder.text .num
 

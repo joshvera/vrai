@@ -1,0 +1,18 @@
+struct State { x: Int, spare: Bool }
+
+impl State {
+    action init() -> State { State { x: 0, spare: false } }
+    action next(self) -> State {
+        any {
+            State { x: 1, spare: self.spare },
+            State { x: self.x, spare: !self.spare },
+        }
+    }
+    fn bounded(self) -> Bool { self.x <= 1 }
+}
+
+model exact {
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+}

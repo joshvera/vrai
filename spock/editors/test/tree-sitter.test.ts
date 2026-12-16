@@ -11,9 +11,9 @@ const grammar: unknown = JSON.parse(readFileSync(resolve(grammarDir, 'src/gramma
 const highlights = readFileSync(resolve(grammarDir, 'queries/highlights.scm'), 'utf8');
 
 // Words the grammar reads only in one place, which the lexer leaves as names: `refines = [..]`
-// and `via` in a model, `random x in S { .. }` and `sum x in S { .. }` (parser.rs
-// `model_item`, `refinement`, `primary`).
-const contextual = ['effect', 'law', 'random', 'refines', 'sum', 'via'];
+// and `via` in a model, `random x in S { .. }` and `sum x in S { .. }`, and top-level `test`
+// (parser.rs `model_item`, `refinement`, `primary`, `test_item`).
+const contextual = ['effect', 'law', 'random', 'refines', 'sum', 'test', 'via'];
 // Tokens the lexer makes of two: adjacent `<` `<` and `>` `>` shift (parser.rs `infix`).
 // `//` starts a line comment, which the lexer skips.
 const composed = ['<<', '>>', '//'];
