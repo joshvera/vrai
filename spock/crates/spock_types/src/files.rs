@@ -90,6 +90,21 @@ pub(crate) fn read_graph<'a>(
         },
     };
     reader.read_uses(file, path)?;
+    #[cfg(feature = "experimental-certified-run")]
+    if std::env::var_os("VRAI_CAPTURE").is_some() {
+        let mut edges = Vec::new();
+        for ((parent, span), target) in &reader.graph.by_use {
+            let item = match target {
+                ResolvedUse::Item { item, .. } => Some(item),
+                ResolvedUse::Module { .. } => None,
+            };
+            if let Some(source) = reader.graph.sources.get(target.source()) {
+                edges.push((parent, span.lo, span.hi, &source.path, item));
+            }
+        }
+        edges.sort();
+        eprintln!("#273 edges {}", serde_json::json!(edges));
+    }
     Ok(reader.graph)
 }
 
@@ -219,6 +234,10 @@ impl Reader<'_, '_> {
         identity: FileIdentity,
         text: String,
     ) -> Result<usize, Diagnostic> {
+        #[cfg(feature = "experimental-certified-run")]
+        if std::env::var_os("VRAI_CAPTURE").is_some() {
+            eprintln!("#273 imported {}", serde_json::json!([path, text]));
+        }
         let parsed = spock_syntax::parse(&text).map_err(|d| d.in_file(&path))?;
         self.chain.push(Link { module, identity: Some(identity.clone()) });
         let read = crate::grow_stack(|| self.read_uses(&parsed, &path));

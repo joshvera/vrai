@@ -168,6 +168,10 @@ enum Cover {
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
+    /// Experimental: check one local file and model, then certify the actual result with Lean.
+    #[cfg(feature = "experimental-certified-run")]
+    #[arg(long)]
+    experimental_certified_run: bool,
     /// Experimental: enumerate contract admissions for one model (no state search).
     #[arg(long, conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
         "certificate", "json", "quiet", "filter", "max_distinct", "coi", "por", "reduce"])]
@@ -505,7 +509,29 @@ fn load_mode_with_color(
     Err(NotLoaded { text, message: first.message.clone(), location })
 }
 
+#[cfg(feature = "experimental-certified-run")]
+fn certified_run() -> ExitCode {
+    let result = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new("python3")
+            .args(["-I", "-B", "-c", include_str!("certified_run.py")])
+            .arg(exe)
+            .args(std::env::args_os().skip(1))
+            .status()
+    });
+    if let Ok(status) = &result
+        && let Some(code) = status.code().and_then(|n| u8::try_from(n).ok())
+    {
+        return ExitCode::from(code);
+    }
+    eprintln!("uncertified: collector failed {result:?}");
+    ExitCode::FAILURE
+}
+
 fn check(args: CheckArgs) -> ExitCode {
+    #[cfg(feature = "experimental-certified-run")]
+    if args.experimental_certified_run {
+        return certified_run();
+    }
     let defaults = match config::load(&args.config) {
         Ok(defaults) => defaults,
         Err(error) => {

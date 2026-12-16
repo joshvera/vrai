@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+experimental-certified-run = []
 # Development comparison only. Source agreement for these forms is pending.
 experimental-upstream = []
 

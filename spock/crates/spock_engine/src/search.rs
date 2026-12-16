@@ -1991,6 +1991,21 @@ fn run(
                 let coverage = coverage.filter(|_| outcome == Outcome::Ok || search.budget_spent);
                 let mut report = report(search.distinct, search.generated, depth, outcome);
                 report.unchecked = unchecked;
+                // The observer reads completed frontiers while the seen set is still alive.
+                // No probes or extra state storage in the search loop.
+                #[cfg(feature = "experimental-certified-run")]
+                if report.outcome == Outcome::Ok && std::env::var_os("VRAI_CAPTURE").is_some() {
+                    for level in &search.frontiers {
+                        for &id in level.iter() {
+                            let state = Value::Struct(program.state, search.values(id).fields);
+                            if let Ok(row) = serde_json::to_string(&state) {
+                                eprintln!("#273 row {row}");
+                            } else {
+                                eprintln!("#273 invalid row");
+                            }
+                        }
+                    }
+                }
                 report.search = Some(search.stats());
                 report.witnesses = witnesses;
                 report.distinct_by_depth = search.distinct_by_depth;
