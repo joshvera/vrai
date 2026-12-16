@@ -368,6 +368,48 @@ result and rejects expansion on error. Serial Spock search stops at the first
 error, as described in the [scope ledger](research/scope-ledger.md). This
 theorem makes no claim about serial search order.
 
+### Experimental temporal obligations
+
+Use `just experimental-obligations GRAPH MODEL` on the source export of one
+bound model. Save stdout and use `just experimental-obligations-recheck GRAPH MODEL SAVED`
+to recompute it. Replay compares the graph SHA-256 and the entire ordered
+report, including positions, binder values, empty families and duplicates.
+Each valuation needs its own check. Both commands require the Pipeline executable.
+
+The [report](../formal/Pipeline/Pipeline/ObligationReport.lean) answers three questions.
+
+* Which full-state steps count? Each weak or strong clause evaluates its
+  action independently of next. Both enabledness and occurrence require
+  a change of view. Occurrence additionally requires the actual target.
+  `constrained` checks enabledness inside the model, while `engine` also
+  counts alternatives pruned by constraints. Both follow the same legal
+  edges, with implicit stuttering. `activationCore` checks whether the clause
+  can be continuously enabled (weak) or infinitely often enabled (strong)
+  on a fair run. A reachable enabled state alone does not establish this.
+* Does every reachable prefix extend? `good` lists states admitting fair
+  suffixes. `unextendedPrefix` ends outside that set. Exit zero requires an
+  admitted initial state and closure in both readings. Failure, including
+  a fault in any fairness alternative or view, reports `inconclusive` and
+  exits nonzero. The search limit is 4,096 states.
+* Does the trigger occur on a fair run? For a root state implication test
+  only the initial position. For an always implication or leads-to, test
+  every reachable position. The second leads-to row asks whether a later
+  answer is ever owed. A prefix of state indices ends at the witness or
+  trapped trigger. The report distinguishes an unreachable trigger, absence
+  at initialization and having no fair run at all.
+
+Exit zero concerns closure alone. Inspect safety and each property separately.
+The property search is a graph diagnostic, including counterexample seeds
+even when another prefix is trapped. Unsupported contexts have no success
+verdict. The [proofs](../formal/Pipeline/Pipeline/Obligations.lean) cover
+the evaluated labels, closure and state hits on the validated graph.
+They do not certify the exporter, source correspondence, or the diagnostic
+search. Ordinary `props`, independent safety and both refinement guards
+remain unchanged. Projected fairness is experimental for ordinary
+unconstrained models only. The engine comparison in
+`just experimental-obligations-test` uses the release Spock CLI, source
+`ast_dump`, `walk_dump` and Pipeline on the [distinguishing models](../formal/Pipeline/scripts/obligations.spock).
+
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
