@@ -1055,6 +1055,7 @@ fn cover_value(
         }
         #[cfg(feature = "experimental-history-goals")]
         if let Some(stages) = &c.history {
+            cov.insert("history_searches".into(), c.history_searches.into());
             cov.insert("history".into(), json::history(sources, stages)?.into());
         }
         cov.insert("searches".into(), c.searches.into());

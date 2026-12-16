@@ -157,6 +157,17 @@ pub(crate) fn add_ids(model: &str, coverage: &mut Value) -> Result<(), String> {
             goals.iter_mut().for_each(&mut set);
         }
     }
+    if let Some(entries) = coverage.get_mut("history").and_then(Value::as_array_mut) {
+        // Bind the whole prefix, even when an earlier predicate changes under the same name.
+        let ids: Vec<_> = entries.iter().map(|e| e["id"].clone()).collect();
+        for entry in entries {
+            if let Some(hits) = entry.get_mut("stages").and_then(Value::as_array_mut) {
+                for (hit, id) in hits.iter_mut().zip(&ids) {
+                    hit["id"] = id.clone();
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -168,6 +179,7 @@ struct Goal {
     describes: Value,
     status: String,
     inputs: Option<Vec<Value>>,
+    stages: Option<Value>,
 }
 
 /// The goals of a coverage report that [`add_ids`] gave ids, with their cases' inputs.
@@ -195,6 +207,7 @@ fn goals(coverage: &Value) -> Vec<Goal> {
             action: action.clone(),
             describes,
             status: status(e),
+            stages: e.get("stages").cloned(),
             inputs,
         })
     };
@@ -221,6 +234,20 @@ fn goals(coverage: &Value) -> Vec<Goal> {
         });
         let describes = json!({ "expression": e["expression"], "with": e["with"] });
         goal(e, &e["action"], "write", describes, inputs);
+    }
+    for e in coverage["history"].as_array().into_iter().flatten() {
+        let inputs = e["trace"].as_array().map(|steps| {
+            steps
+                .iter()
+                .skip(1)
+                .map(|step| {
+                    let mut item = input(step, "taken");
+                    item["expect"] = "taken".into();
+                    item
+                })
+                .collect()
+        });
+        goal(e, &e["goal"], "history", e["body"].clone(), inputs);
     }
     out
 }
@@ -409,7 +436,12 @@ pub(crate) fn write(
         let name = format!("{}.json", goal.id);
         let path = dir.join(&name);
         if let Some(inputs) = &goal.inputs {
-            let drivable = inputs.iter().all(|i| i["expect"] != "either");
+            let drivable = inputs.iter().all(|i| {
+                i["expect"] != "either"
+                    && !i["action"]
+                        .as_str()
+                        .is_some_and(|name| coverage["roles"][name]["seen"] == "hidden")
+            });
             let mut case = json!({
                 "version": VERSION,
                 "model": model,
@@ -421,18 +453,22 @@ pub(crate) fn write(
                 "drivable": drivable,
                 "inputs": inputs,
             });
+            if let Some(stages) = &goal.stages {
+                case["stages"] = stages.clone();
+            }
             identity.record(&mut case);
             let text = serde_json::to_string_pretty(&case).expect("a case is JSON") + "\n";
             match write_whole(&path, &text, false) {
                 Ok(()) => out.written.push(name.clone()),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    // Only the inputs and their expectations decide: the spec's path or
+                    // Compare inputs, expectations and history hits: the spec's path or
                     // the text of the goal may be spelled differently by another run.
                     let kept: Option<Value> = std::fs::read_to_string(&path)
                         .ok()
                         .and_then(|t| serde_json::from_str(&t).ok());
                     if kept.is_some_and(|k| {
                         k["inputs"] == case["inputs"]
+                            && k["stages"] == case["stages"]
                             && <SpecIdentity as serde::Deserialize>::deserialize(&k).is_ok()
                     }) {
                         out.identical.push(name.clone());
@@ -543,6 +579,118 @@ struct CaseFile {
     #[allow(dead_code)]
     drivable: bool,
     inputs: Vec<CaseInput>,
+    #[cfg(feature = "experimental-history-goals")]
+    stages: Option<Vec<HistoryStage>>,
+}
+
+#[cfg(feature = "experimental-history-goals")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryStage {
+    goal: String,
+    id: String,
+    input_index: usize,
+    depth: usize,
+    key: Value,
+}
+
+#[cfg(feature = "experimental-history-goals")]
+struct HistoryProbes {
+    probes: spock_engine::history::ReplayProbes,
+    goals: Vec<Value>,
+}
+
+#[cfg(feature = "experimental-history-goals")]
+impl HistoryProbes {
+    fn new(sources: &spock_report::Sources<'_>) -> Result<Self, String> {
+        use spock_engine::cover::{Family, plan};
+        let program = sources.program;
+        let stages = plan(program, &[Family::History]).history.ok_or("history unsupported")?;
+        let mut coverage = json!({"history": spock_report::json::history(sources, &stages)?});
+        add_ids(&program.model.name, &mut coverage)?;
+        Ok(Self {
+            probes: spock_engine::history::ReplayProbes::new(program),
+            goals: serde_json::from_value(coverage["history"].take()).map_err(|e| e.to_string())?,
+        })
+    }
+
+    fn check(
+        &self,
+        program: &spock_ir::Program,
+        case: &CaseFile,
+        options: &spock_engine::Options,
+    ) -> Result<Option<(usize, String)>, String> {
+        let hits = case.stages.as_deref().unwrap_or_default();
+        let Some(last) = hits.last() else { return Err("missing history stages".into()) };
+        if case.inputs.iter().any(|i| !matches!(i.expect, CaseExpect::Taken)) {
+            return Err("history inputs must be taken".into());
+        }
+        // Insert observation steps at cumulative offsets. Keeping one frontier
+        // rules out splicing hits from incompatible nondeterministic paths.
+        let mut positions = Vec::new();
+        let mut previous = 0;
+        for (j, hit) in hits.iter().enumerate() {
+            if hit.input_index > case.inputs.len()
+                || hit.input_index.checked_sub(previous) != Some(hit.depth)
+                || !self.goals.get(j).is_some_and(|g| g["id"] == hit.id && g["goal"] == hit.goal)
+            {
+                return Ok(Some((previous, format!("history stage {} no longer matches", j + 1))));
+            }
+            positions.push(hit.input_index + j);
+            previous = hit.input_index;
+        }
+        if previous != case.inputs.len()
+            || last.id != case.goal
+            || case.action != last.goal
+            || case.describes.as_str().map(canonical)
+                != self.goals[hits.len() - 1]["body"].as_str().map(canonical)
+        {
+            return Ok(Some((previous, "wrong final history goal or offset".into())));
+        }
+        let expect = vec![spock_engine::walk::Expect::Taken; case.inputs.len() + hits.len()];
+        let value = |v: &spock_engine::Value| spock_report::json::value_json(program, v);
+        let matches =
+            |i: usize, action: spock_ir::ActionId, values: &[spock_engine::Value]| match positions
+                .binary_search(&i)
+            {
+                Ok(j) => {
+                    action == self.probes.actions[j]
+                        && match values {
+                            [] => hits[j].key.is_null(),
+                            [key] => value(key) == hits[j].key,
+                            _ => false,
+                        }
+                }
+                Err(before) => {
+                    let input = &case.inputs[i - before];
+                    program.actions.get(action.index()).is_some_and(|a| a.name == input.action)
+                        && values.iter().map(value).eq(input.args.iter().cloned())
+                }
+            };
+        let replay = spock_engine::walk::Replay {
+            expect: &expect,
+            matches: &matches,
+            found: Default::default(),
+        };
+        let report = self.probes.replay(options, &replay, &positions);
+        if report.outcome != spock_engine::Outcome::Ok {
+            return Err(format!("history replay failed: {:?}", report.outcome));
+        }
+        let found = replay.found.lock().map_err(|_| "history replay interrupted")?;
+        Ok(found.as_ref().map(|d| match positions.binary_search(&d.input) {
+            Ok(j) => (
+                hits[j].input_index,
+                format!(
+                    "history stage {} ({}) is false at this key and prefix",
+                    j + 1,
+                    hits[j].goal
+                ),
+            ),
+            Err(before) => {
+                (d.input - before, format!("input {} is not taken", d.input - before + 1))
+            }
+        }))
+    }
 }
 
 /// A case file's model and inputs, for a command that replays them as taken (`spock reach
@@ -746,6 +894,12 @@ fn check(args: &CheckArgs) -> ExitCode {
         files: &spock_report::Disk,
         color: false,
     };
+    let mut options = spock_engine::Options { progress: false, ..Default::default() };
+    if let Some(n) = args.workers {
+        options.workers = n;
+    }
+    #[cfg(feature = "experimental-history-goals")]
+    let history = OnceCell::new();
     let guards = OnceCell::new();
     let negated = OnceCell::new();
     let names = match case_names(&args.dir) {
@@ -773,7 +927,9 @@ fn check(args: &CheckArgs) -> ExitCode {
         } else if manifest.goals.iter().any(|g| g["id"] == case.goal && g["family"] != case.family)
         {
             Some("has a different family from its manifest goal".into())
-        } else if case.inputs.is_empty() {
+        } else if case.inputs.is_empty()
+            && !(cfg!(feature = "experimental-history-goals") && case.family == "history")
+        {
             Some("has no inputs".into())
         } else if format!("{}.json", case.goal) != *name {
             Some(format!("names goal {}, but its file name says otherwise", case.goal))
@@ -782,6 +938,21 @@ fn check(args: &CheckArgs) -> ExitCode {
         };
         if let Some(problem) = problem {
             return fail(format!("{} {problem}", path.display()));
+        }
+        #[cfg(feature = "experimental-history-goals")]
+        if case.family == "history" {
+            let probes = match history.get_or_init(|| HistoryProbes::new(&sources)) {
+                Ok(p) => p,
+                Err(e) => return fail(format!("{}: {e}", path.display())),
+            };
+            match probes.check(&program, &case, &options) {
+                Ok(None) => agree.push(name.clone()),
+                Ok(Some((input, why))) => conflicts.push((name.clone(), input, why)),
+                Err(e) => return fail(format!("{}: {e}", path.display())),
+            }
+            continue;
+        } else if case.stages.is_some() {
+            return fail(format!("{}: unexpected history stages", path.display()));
         }
         let inputs = &case.inputs;
         let last = inputs.len() - 1;
@@ -830,10 +1001,6 @@ fn check(args: &CheckArgs) -> ExitCode {
             matches: &matches,
             found: Default::default(),
         };
-        let mut options = spock_engine::Options { progress: false, ..Default::default() };
-        if let Some(n) = args.workers {
-            options.workers = n;
-        }
         let report = spock_engine::replay(target, &options, &replay);
         match &report.outcome {
             spock_engine::Outcome::Ok => {}
@@ -942,8 +1109,16 @@ mod tests {
             // Fix the two clocks and output directory at the serialization
             // boundary. Compare every field of the ordinary reports.
             report.elapsed = std::time::Duration::ZERO;
-            let text = crate::cover_text(&sources, &report, Some(&covered));
+            let mut text = crate::cover_text(&sources, &report, Some(&covered));
             let mut value = crate::cover_value(&sources, &report, Some(&covered), 0.0).unwrap();
+            if history {
+                let coverage = value["coverage"].as_object_mut().unwrap();
+                assert_eq!(coverage.remove("history").unwrap().as_array().unwrap().len(), 2);
+                assert_eq!(coverage.remove("history_searches").unwrap(), 2);
+                let start = text.find("experimental history:").unwrap();
+                let end = text[start..].split_inclusive('\n').take(3).map(str::len).sum::<usize>();
+                text.replace_range(start..start + end, "");
+            }
             let dir = tempfile::tempdir().unwrap();
             let files = write(
                 dir.path(),
