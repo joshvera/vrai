@@ -28,6 +28,16 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.refine_typed_of_tr, ``Pipeline.Surface.Tr.trFx_typed,
   ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.fxTyped_of_tr_alpha, ``Pipeline.Surface.Tr.refineFx_typed_of_tr,
   ``Pipeline.Surface.Tr.trRefineFx,
+  -- F0019 / #248: the tide ferry's guarded actions, fairness and terminal predicate
+  ``Pipeline.Surface.Tr.TideFerry.nextBlock,
+  ``Pipeline.Surface.Tr.TideFerry.fairness,
+  ``Pipeline.Surface.Tr.TideFerry.predicate,
+  ``Pipeline.Surface.Tr.TideFerry.request,
+  ``Pipeline.Surface.Tr.TideFerry.admitRecurring,
+  ``Pipeline.Surface.Tr.TideFerry.rejectChangedAction,
+  ``Pipeline.Surface.Tr.TideFerry.rejectWeakSail,
+  ``Pipeline.Surface.Tr.TideFerry.rejectMissingTerminal,
+  ``Pipeline.Surface.Tr.TideFerry.rejectChangedProperty,
   -- F0019 / #248: the direct range models and step predicate mutation
   ``Pipeline.Surface.Tr.RangeState.Layout.generated,
   ``Pipeline.Surface.Tr.RangeState.initial,
