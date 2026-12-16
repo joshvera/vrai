@@ -10,7 +10,7 @@ permissions:
   contents: write
 jobs:
   mirror:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     steps:
       - name: fetch the jar and read its tlaplus commit
         id: jar
