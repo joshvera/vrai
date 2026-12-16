@@ -59,6 +59,40 @@ recover the same spelling. Qualified, generic and synthetic declarations need
 their own selection proof. Models without actions remain under
 [Assumed](../../formal/Pipeline/Pipeline/Verify.lean#L48).
 
+## Shared state-predicate signature
+
+Use [`Records.BodyLimits.BooleanAt` from #440](https://github.com/vrai-lang/vrai/blob/4b075aec/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L47)
+as the single signature condition for every constraint and invariant in
+the assumptions, bodies and temporal frames.
+[Check.lowerModel](../../formal/Surface/Surface/Check/Model.lean#L1191)
+checks the parameter types but accepts any result.
+[Tr.statePredFn](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L271)
+translates the block at Bool. Require the following fact at request
+selection, before layout or body analysis.
+
+```lean
+-- In Records, project each installed Whole2.Ref to the shared root.
+def asRoot (r : Whole2.Ref) : BodyLimits.Root :=
+  ⟨r.key, r.decl, r.unit, r.pathSpan⟩
+
+-- BooleanAt st state (asRoot r) unfolds to
+-- st.callables.get? r.key = some (.fn [state] .bool)
+```
+
+Read `state` from `st.stateTy`. For a records input, `Valid.state` identifies
+it as `.def_ p.id`. Use the same key and declaration as the unit-zero
+resolution and `fnDefs` lookup in `Valid.installed`. Traverse
+`p.predicates` (constraints followed by invariants), retaining every
+occurrence and its path span, including duplicates.
+
+[Declaration checking](../../formal/Surface/Surface/Check/Model.lean#L480)
+counts a receiver as one parameter. Both `fn test(self) -> Bool` with no
+other parameters and `fn test(s: State) -> Bool` with no receiver must
+satisfy that same signature. In the plain context, `Cx.bindState` binds
+the receiver or maps the named local to the target variable `self`.
+A signature mismatch gives `.predicateSignature` at the request path.
+Keep the separate nullary check for assumptions.
+
 ## Proposed completeness statement
 
 The following signatures are schematic. `A` adds a closed-block judgment to
@@ -71,6 +105,8 @@ abbrev Closed := Tm .empty (fun _ => none) .bool
 
 theorem assumptionsComplete (rules : Sound G) (closed : ClosedSound A)
     (v : Valid (FromAssumptions ds cs a) g m p)
+    (signatures : ∀ r ∈ p.predicates,
+      BodyLimits.BooleanAt p.st (.def_ p.id) (asRoot r))
     (h : Covered G p) (ha : ∀ r ∈ roots a, A.covers p r)
     (reads : ValueCoverageA p ds cs a uses) :
     ∃ (t : TFull) (ts : List Closed), Front.run g m = .ok p.st ∧ trFull p.st = .ok t ∧
@@ -81,13 +117,13 @@ theorem assumptionsComplete (rules : Sound G) (closed : ClosedSound A)
 
 `Valid` retains `Check.checkModel g m true = .ok p.st`, plain context,
 action and predicate sites, state ownership, field order and checker slots.
-The frame adds the occurrences above. For the
-[#440 derivation](https://github.com/vrai-lang/vrai/blob/ee263c82/docs/research/whole-bodies.md),
-extend the request roots before layout inference. Recover each checked
-function block at expected Bool with empty locals and no receiver. Derive
-coverage or a witnessed limit at the actual key, unit and span. Use the
-same checker inversion, scoped child facts, instance overrides, call stack,
-type and fuel limits as for other pure blocks. No premise asks for a
+Keep `Valid` unchanged. The extra frame premise `signatures` supplies the
+proof on each test in [#440's RequestRoots](https://github.com/vrai-lang/vrai/blob/4b075aec/docs/research/whole-bodies.md#L34).
+Extend those roots with the assumptions before layout inference. Recover
+each checked assumption block at expected Bool with empty locals and no
+receiver. Derive coverage or a witnessed limit at the actual key, unit and
+span. Use the same checker inversion, scoped child facts, instance overrides,
+call stack, type and fuel limits as for other pure blocks. No premise asks for a
 translated term, successful lookup by the translator, evaluation to true,
 or a successful run of the search.
 
@@ -235,6 +271,11 @@ eight more fail the value screen. The other 11 fail the current one-Int-field
 record screen. This explains the 11 versus 23 projections in #440.
 No new constant candidate reaches layout, body proof or complete admission.
 
+Rechecking the shared signature with #440's `BodyLimits.roots` at
+`4b075aec` passed all nine constraint and 148 invariant occurrences in
+these 75 models. It also passed one constraint and three invariants in
+the separate atom group below. The refusal rows were identical.
+
 Separately, three atom models without constants pass the assumption sites.
 `consensus live` and `tcp two_peers` stop at properties. `consensus inductive`
 fails the one-atom-field record screen. Thus 78 settings advance overall,
@@ -281,6 +322,15 @@ Each group gives a file stem followed by its model names. Paths are under
 
 ## Acceptance checks for implementation
 
+* Keep a valid closed assumption and put `State::bad` between two valid
+  `State::good` occurrences, first in `invariants`, then in `constraints`.
+  Use `fn bad(self) -> Int { 0 }` and repeat with
+  `fn bad(s: State) -> Int { 0 }`. Require recording success, then
+  `.predicateSignature` in unit zero at the middle path with key
+  `State::bad`. Change the return type and body to `Bool { true }` and
+  require all three occurrences to pass. In a local Lean 4.37 probe the
+  old site screen accepted all four Int cases. The shared check rejected
+  all four at the expected path and accepted all four Boolean controls.
 * Use siblings with the same actions and different bindings for a constant
   read only by an assumption. Demonstrate successful translation for true,
   false and faulting cases. Check the first failing index and outcome with
