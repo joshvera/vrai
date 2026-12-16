@@ -131,7 +131,7 @@ theorem empty_sound {M : Model} (h : (initsC M).isEmpty = true) : ¬ ∃ s, M.In
   rintro ⟨s, hs⟩
   have mem : s ∈ initsC M := by
     simp only [initsC, List.mem_filter, beq_iff_eq]
-    exact hs
+    exact True.intro
   simp [List.isEmpty_iff.mp h] at mem
 
 theorem admissible_sound {M : Model} (h : admissible M = true) :
