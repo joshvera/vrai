@@ -1,0 +1,50 @@
+struct State { b: Bool }
+impl State {
+    action init() -> State { State { b: false } }
+    action next(self) -> State { State { b: !self.b } }
+    action advance(self) -> State { State { b: !self.b } }
+    fn ok(self) -> Bool { self.b }
+    fn edge(self, t: State) -> Bool { self.b != t.b }
+    fn same(self, t: State) -> Bool { self.b == t.b }
+    fn goal() -> Temporal { always(State::ok) }
+    fn change() -> Temporal { always(State::edge) }
+    fn count(self, t: State) -> Int { 1 }
+}
+model fair {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::advance)];
+}
+model state {
+    init = State::init;
+    next = State::next;
+    properties = [State::goal];
+}
+model modal {
+    init = State::init;
+    next = State::next;
+    properties = [State::change];
+}
+model step {
+    init = State::init;
+    next = State::next;
+    step_properties = [State::edge];
+}
+model wrong {
+    init = State::init;
+    next = State::next;
+    step_properties = [State::count];
+}
+model mixed {
+    init = State::init;
+    next = State::next;
+    step_properties = [State::edge, State::same, State::edge];
+    properties = [State::change, State::goal, State::change];
+    deadlock = false;
+    fairness = [strongly_fair(State::advance), weakly_fair(State::advance)];
+}
+model empty {
+    init = State::init;
+    next = State::next;
+    fairness = [];
+}

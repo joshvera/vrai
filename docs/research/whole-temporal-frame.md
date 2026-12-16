@@ -1,12 +1,33 @@
 # Checked fairness and temporal requests in whole models
 
-**Proposed statement for [#248](https://github.com/vrai-lang/vrai/issues/248).**
+**Statement for [#248](https://github.com/vrai-lang/vrai/issues/248).**
 For a checked inline model in the grammar below, prove that translation
 retains every requested fairness condition, temporal formula and step
 property in order. The conclusion is a typed translation with exact
 components. [Source-to-target behavior preservation](temporal-layer.md),
 existence of fair runs, reachable triggers and property verdicts each
 require separate evidence.
+
+## Implementation and evidence
+
+[temporalComplete](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalAssembly.lean)
+is conditional on the existing body grammar and a sound
+[request grammar](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalRequests.lean).
+The graph parameter keeps the selected declaration in scope for both
+coverage and retention. The frame proves the ordered expansions, formula
+translation and full assembly. Instantiating the grammar still requires
+proofs for the chosen open bodies, domains and captures. The theorem
+does not supply a checker-wide body grammar or a proof for each model.
+
+The Pipeline `whole-model-refusals` recipe checks the four pairs below
+and the non-Boolean step case through the recording checker. It also
+checks a mixed model with both strengths, distinct steps and repeated
+requests. The [recount](../../formal/Pipeline/scripts/WholeTemporalTest.lean)
+filters the full inventory by source entries, checker identities and
+request shapes before comparing the six names and counts. It reaches
+67 of 264 at record checks. It awards no credit for layout, body coverage
+or complete model proofs. The kernel audit includes the rejection of
+binder capture and swapped atom enumeration alongside the positive theorem.
 
 ## Recount on the 264 model identities
 
@@ -69,17 +90,17 @@ still fix the request list and empty temporal components. Extending only
 `Grammar.test` would leave those equations false. Keep the old theorem
 and give the richer frame its own assembly and retention theorem.
 
-Proposed signature in `Whole.Records`, with `p : Input`, ordered atom
+Signature in `Whole.Records`, with `p : Input`, ordered atom
 bindings `ds` and source request occurrences `r`.
 
 ```lean
 theorem temporalComplete
     (b : Sound bodies) (u : RequestSound requests)
     (v : Valid (FromTemporal ds r) g m p)
-    (h : Covered bodies p) (k : RequestCovered requests p r) :
+    (h : Covered bodies p) (k : RequestCovered requests g p r) :
     ∃ t, Front.run g m = .ok p.st ∧ trFull p.st = .ok t ∧
       accept g m = .ok t ∧ t.model.S = p.S ∧ t.model.M.Typed t.model.S ∧
-      AtomDomains p.st ds ∧ RetainsTemporal p r t ∧
+      AtomDomains p.st ds ∧ RetainsTemporal g p r t ∧
       t.propErrs = [] ∧ t.ignored = []
 ```
 
