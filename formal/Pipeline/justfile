@@ -141,13 +141,19 @@ whole-model-graphs exporter:
         next(inventory)
         entries = {row["model"].rsplit(" ", 1)[0] for row in map(json.loads, inventory)}
     outside = 0
+    history = []
     for line in sys.stdin:
         graph = json.loads(line)
         if graph["entry"] in entries or not graph["models"]:
             sys.stdout.write(line)
         else:
-            outside += len(graph["models"])
+            if graph["entry"] == "specs/history_read_index.spock":
+                history.extend(graph["models"])
+            else:
+                outside += len(graph["models"])
             print("Outside translation-gaps inventory:", graph["entry"], *graph["models"], file=sys.stderr)
+    if history != ["flat"]:
+        sys.exit(f"Expected only the F0027 flat baseline outside the inventory for history_read_index, saw {history}")
     if outside != 29:
         sys.exit(f"Expected the 29 additional Spock 0.18 models outside the inventory, saw {outside}")
     '
