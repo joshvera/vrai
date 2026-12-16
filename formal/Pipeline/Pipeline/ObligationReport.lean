@@ -237,6 +237,11 @@ def diagnostic (site : String) (bad : Nat → Bool) (hits : List Json) : Json :=
 def notice (site why : String) : Json :=
   Json.mkObj [("site", site), ("reason", why), ("search", "inconclusive")]
 
+/-- Turn a failed occurrence into its own row before combining siblings. -/
+private def rowsOrNotice (site : String) : E (List Json) → List Json
+  | .ok rs => rs
+  | .error msg => [notice site msg]
+
 def trigger (site : String) (ρ : ValEnv) (initial leads : Bool)
     (lhs rhs : TypedTLA.Expr) : E Json := do
   let p ← e.mask ρ lhs
@@ -255,13 +260,13 @@ def rows (e : Evidence) (ρ : ValEnv) (site : String) (φ : Temp) : E (List Json
   | .all x dom child | .any x dom child =>
     let some vs := domOf e.model ρ dom | throw "undefined binder domain"
     if vs.isEmpty then return [notice site "empty domain"]
-    return (← vs.zipIdx.mapM fun (v,i) => do
+    return vs.zipIdx.flatMap fun (v,i) =>
       let sub := s!"{site}/{x}[{i}]={reprStr v}"
-      match e.rows (ρ.extend x v) sub child with
-      | .ok rs => pure rs
-      | .error msg => pure [notice sub msg]).flatten
+      rowsOrNotice sub (e.rows (ρ.extend x v) sub child)
   | .and left right =>
-    return (← e.rows ρ (site ++ "/left") left) ++ (← e.rows ρ (site ++ "/right") right)
+    let l := site ++ "/left"
+    let r := site ++ "/right"
+    return rowsOrNotice l (e.rows ρ l left) ++ rowsOrNotice r (e.rows ρ r right)
   | .leadsTo (.state p) (.state q) => return [← e.trigger site ρ false true p q]
   | .always (.imp (.state p) (.state q)) => return [← e.trigger site ρ false false p q]
   | .imp (.state p) (.state q) => return [← e.trigger site ρ true false p q]
@@ -294,9 +299,7 @@ def properties (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) : List Json :=
       else
         let tt ← trTemp st S 400 (fun _ => none) { st, unit := 0, fn := "property" } ref
         e.rows (fun _ => none) path tt.φ
-    match result with
-    | .ok rows => rows
-    | .error msg => [notice path msg]
+    rowsOrNotice path result
 
 def report (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) : Json :=
   let missing := e.indices.find? fun i => !e.fairAt i

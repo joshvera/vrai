@@ -114,3 +114,8 @@ model no_fair_run { init = Phase::init; next = Phase::idle;
     fairness = [weakly_fair(Phase::leave)]; properties = [Phase::returns]; }
 model named_empty { init = Phase::init; next = Phase::toggle;
     fairness = [Phase::rule, all k in 1..=0 { weakly_fair(Phase::idle) }]; }
+model mixed_conjuncts { init = Phase::init; next = Phase::path;
+    properties = [
+        leads_to(Phase::good, Phase::zero) && leads_to(fn(s: Phase) { 1 / s.n == 0 }, Phase::zero),
+        leads_to(fn(s: Phase) { 1 / s.n == 0 }, Phase::zero) && leads_to(Phase::good, Phase::zero),
+    ]; }

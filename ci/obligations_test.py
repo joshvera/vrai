@@ -101,6 +101,26 @@ def check_walk(row: dict, data: dict) -> None:
     assert seen == set(range(len(nodes))), (row["model"], seen)
 
 
+def check_mixed_conjuncts(row: dict) -> None:
+    # The same pair in both orders catches short-circuiting on either side.
+    for mode in ("constrained", "engine"):
+        props = row[mode]["properties"]
+        assert len(props) == 4, (mode, props)
+        for i in range(2):
+            left, right = props[2 * i:2 * i + 2]
+            root, side = left["site"].rsplit("/", 1)
+            assert root.startswith(f"properties[{i}]@") and side == "left"
+            assert right["site"] == root + "/right"
+            valid, failed = (left, right) if i == 0 else (right, left)
+            assert valid["search"] == "fair counterexample" and valid["prefix"] == [0, 1]
+            trigger, owed = valid["triggers"]
+            assert trigger["site"] == valid["site"] and owed["site"] == valid["site"] + "/owed"
+            for hit in (trigger, owed):
+                assert hit["activation"] == "witnessed" and hit["prefix"] == [0, 1]
+            assert failed["search"] == "inconclusive"
+            assert failed["reason"] == "undefined state predicate"
+
+
 def check_obligations(rows: dict, rust: dict) -> None:
     assert {k for k, v in rows.items() if v["closure"] == "inconclusive"} == INCONCLUSIVE
     for name, row in rows.items():
@@ -137,6 +157,8 @@ def check_obligations(rows: dict, rust: dict) -> None:
     assert second["search"] == "fair counterexample" and second["prefix"] == [0, 1]
     assert rust["trapped"]["outcome"]["name"] == "Phase::visit_trap"
     assert rust["no_fair_run"]["outcome"]["cause"] == "fairness"
+    assert rust["mixed_conjuncts"]["outcome"]["cause"] == "undefined"
+    check_mixed_conjuncts(rows["mixed_conjuncts"])
 
     def props(name: str) -> list:
         return rows[name]["engine"]["properties"]
@@ -199,15 +221,15 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         graph = Path(tmp) / "models.json"
         graph.write_bytes(subprocess.check_output([EXPORT, SPEC]))
-        # Intentional property violations and a model with no admitted initial state.
+        # Intentional violations, excluded initialization and an undefined antecedent.
         run = subprocess.run([BIN / "spock", "check", "--workers", "1", "--json", SPEC],
                              stdout=subprocess.PIPE)
-        assert run.returncode == 150, run  # Outcome::Error on excluded and no_fair_run
+        assert run.returncode == 150, run  # Outcome::Error
         results = [json.loads(line) for line in run.stdout.splitlines()]
         rust = {r["model"]: r for r in results}
         assert list(rust) == json.loads(graph.read_bytes())["models"] and len(rust) == len(results)
         assert {k for k, r in rust.items() if r["outcome"]["kind"] == "error"} == {
-            "excluded", "no_fair_run"}
+            "excluded", "no_fair_run", "mixed_conjuncts"}
         saved = {name: evidence(graph, name) for name in rust}
         rows = {name: entry["report"] for name, entry in saved.items()}
         check_counters(rows, rust)
