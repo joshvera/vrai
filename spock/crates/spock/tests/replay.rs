@@ -135,11 +135,8 @@ fn run(mode: &str, capture: bool) -> (TempDir, Value) {
     let eof = received.exists();
     let done = if eof { read(&received)["done"].take() } else { Value::Null };
     assert!(!root.join("sealed").exists());
-    let revision = Command::new("git").args(["rev-parse", "HEAD"]).output().ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .filter(|s| s.len() == 40)
-        .unwrap_or_else(|| "0".repeat(40));
+    let revision = Command::new("git").args(["rev-parse", "HEAD"]).output().unwrap();
+    let revision = String::from_utf8(revision.stdout).unwrap();
     let mut receipt = json!({
         "done": done, "done_count": usize::from(eof), "eof": eof,
         "checker_exit": status.code(), "adapter_exit": adapter_status.code(),
