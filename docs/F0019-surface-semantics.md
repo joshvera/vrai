@@ -127,6 +127,26 @@ table facts and builder checks. The concrete run is an executable observation.
 `whole-model-census` takes the path to `surface_ast_dump`, compares the parsed
 fixture to the Lean graph and matches exported model names against the inventory.
 
+**Inline actions (#248, experimental).** The separate
+[Records.inlineComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Inline.lean)
+theorem uses the same entry, model and checker identities. A model without a
+base supplies its complete behavior in unit zero. It declares init and next,
+then optional constraints, invariants and deadlock, in that order. Every
+reference needs a recorded site and source declaration. The checked state
+type fixes the layout. The theorem requires a sound grammar and coverage
+of the layout and bodies. It preserves repeated predicate occurrences,
+generated checks and the deadlock setting, which defaults to true.
+
+`experimental-whole-model` checks [two siblings](../formal/Pipeline/scripts/whole_inline.spock)
+and mutations of entries, action identity, predicate order and deadlock.
+The [fixture theorem](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/InlineExample.lean)
+assumes the recording check and observed table facts. `whole-model-refusals`
+compares the exported graph to the Lean fixture and checks the
+[inline census](research/whole-inline-frame.md). Six of the 217 models
+without a spec reference reach record checks, raising the combined count
+from 47 to 53 of 264. None of the six has the checked Nat/Bool layout required
+by the fixture grammar. This adds no whole-model admissions to that grammar.
+
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The
 other 217 models lacked an explicit spec reference. No model qualified.
