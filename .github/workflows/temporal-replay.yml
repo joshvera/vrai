@@ -30,3 +30,11 @@ jobs:
           name: temporal-replay
           path: temporal-replay/
           if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [replay]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

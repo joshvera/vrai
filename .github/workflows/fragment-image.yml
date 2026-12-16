@@ -48,3 +48,11 @@ jobs:
         run: |
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "ghcr.io/vrai-lang/fragment-ci@$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  scan-logs:
+    if: always() && github.repository == 'vrai-lang/vrai'
+    needs: [publish]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

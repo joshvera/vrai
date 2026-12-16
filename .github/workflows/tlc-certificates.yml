@@ -3,6 +3,9 @@ on:
   # Pull requests and pushes to main run it through gate.yml, which holds its paths; the steps
   # marked `inputs.full` run only from nightly.yml (or by hand with `full`).
   workflow_call:
+    secrets:
+      JOG_TOKEN:
+        required: false
     inputs:
       full:
         description: also the checks of the checks (seeded bugs, mutants), nightly
@@ -36,6 +39,42 @@ jobs:
       TLAPM_COMMIT: b16145321187c954de9e7415f414db333088fbcd
       COMMUNITY_COMMIT: debd73dfc00836b85ce6691ca6a1273c4308f68c
     steps:
+      - name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v4
         with:
@@ -86,3 +125,11 @@ jobs:
         run: |
           tlc/differential.sh certs
           { echo; echo "### Spock/TLC differential"; cat certs/differential.md; } >> "$GITHUB_STEP_SUMMARY"
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/tlc-certificates.yml@')
+    needs: [end-to-end]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

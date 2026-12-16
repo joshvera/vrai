@@ -21,29 +21,45 @@ permissions:
 jobs:
   spock:
     if: ${{ !inputs.rules_only }}
+    # GitHub checks the callee's scan-logs permissions even when it skips.
+    permissions: &scan-permissions
+      contents: read
+      actions: read
     uses: ./.github/workflows/spock.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
     with:
       full: true
 
   spockir:
     if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
     uses: ./.github/workflows/spockir.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
     with:
       full: true
 
   discipline:
+    permissions: *scan-permissions
     uses: ./.github/workflows/discipline.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
     with:
       full: true
 
   tlc-certificates:
     if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
     uses: ./.github/workflows/tlc-certificates.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
     with:
       full: true
 
   contracts:
     if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
     uses: ./.github/workflows/contracts.yml
 
   rule-plan:
@@ -52,6 +68,43 @@ jobs:
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -83,6 +136,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.rule-plan.outputs.shards) }}
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -101,3 +155,11 @@ jobs:
           path: ${{ runner.temp }}/rules.jsonl
           if-no-files-found: error
           retention-days: 14
+
+  scan-logs:
+    if: always()
+    needs: [spock, spockir, discipline, tlc-certificates, contracts, rule-plan, rule-mutation]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

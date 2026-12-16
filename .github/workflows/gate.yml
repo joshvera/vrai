@@ -74,6 +74,43 @@ jobs:
       verdicts-hit: ${{ steps.memo.outputs.verdicts-hit }}
       verdicts-key: ${{ steps.memo.outputs.verdicts-key }}
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -302,93 +339,143 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
 
   diffo:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true'
+    # GitHub checks the callee's scan-logs permissions even when it skips.
+    permissions: &scan-permissions
+      contents: read
+      actions: read
     uses: ./.github/workflows/diffo.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   discipline:
     needs: changes
     if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/discipline.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   invocation-cover:
     needs: changes
     if: needs.changes.outputs.invocation-cover == 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/invocation-cover.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   lean:
     needs: changes
     if: needs.changes.outputs.lean == 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/lean.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   parser-roundtrip:
     needs: changes
     if: needs.changes.outputs.parser-roundtrip == 'true' && needs.changes.outputs.parser-roundtrip-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/parser-roundtrip.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   review:
     needs: changes
     if: needs.changes.outputs.review == 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/review.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   spec-freeze:
     needs: changes
     if: needs.changes.outputs.spec-freeze == 'true'
     uses: ./.github/workflows/spec-freeze.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   spock:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/spock.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   spock-perf:
     needs: changes
     if: needs.changes.outputs.spock-perf == 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/spock-perf.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   spockir:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/spockir.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   surface:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/surface.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   tlc-certificates:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/tlc-certificates.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   tree-sitter:
     needs: changes
     if: needs.changes.outputs.tree-sitter == 'true' && needs.changes.outputs.tree-sitter-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/tree-sitter.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   # The 62-model subset; the full set runs from verdicts.yml itself.
   verdicts:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/verdicts.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   # A push result can be superseded while the other suites run. Every PR,
   # including same-repository lanes, builds its exact head within this Gate.
   fragment:
+    # The scan reads job logs and the build pulls the pinned GHCR image.
     permissions:
       contents: read
+      actions: read
       packages: read
     uses: ./.github/workflows/fragment.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   required:
     if: always()
     needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
+      - *mask-cache
       - name: fragment passed at this head and every other suite passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -413,6 +500,7 @@ jobs:
     needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
+      - *mask-cache
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - if: needs.diffo.result == 'success'
         uses: actions/upload-artifact@v4
@@ -468,3 +556,11 @@ jobs:
           name: memo-verdicts-${{ needs.changes.outputs.verdicts-key }}
           path: memo.txt
           retention-days: 90
+
+  scan-logs:
+    if: always()
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, review, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
