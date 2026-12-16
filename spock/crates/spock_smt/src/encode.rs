@@ -50,12 +50,14 @@ impl Skolem {
     }
 }
 
+const MAP_KEY_MISSING: &str = "the key isn't in the map";
+
 /// A well-definedness obligation emitted for a partial operation (`div`, `rem`, `slice`, etc.).
 #[derive(Debug, Clone)]
 pub struct EvalCheck {
     pub reason: String,
     pub smt: String,
-    /// Optional stronger (quantifier-short-circuit-free) form `forall x in D. wd(x)`. If `Unsat`
+    /// Optional stronger form without short-circuit guards. If `Unsat`
     /// under negation, `smt` holds immediately without invoking nested short-circuit quantifiers.
     pub simple_smt: Option<String>,
     /// Source span of the partial operation expression, when available.
@@ -3560,7 +3562,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                                     .is_some_and(|kty| self.expr_within_ty(key, kty)) =>
                             {
                                 self.emit_eval_check_with_dom(
-                                    "the key isn't in the map",
+                                    MAP_KEY_MISSING,
                                     format!("((_ is OptSome_{cv}) (select {b} {k}))"),
                                     Some(format!("dom_f{fi}")),
                                 );
@@ -3571,14 +3573,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                                     .is_some_and(|kty| self.expr_within_ty(key, kty)) =>
                             {
                                 self.emit_eval_check_with_dom(
-                                    "the key isn't in the map",
+                                    MAP_KEY_MISSING,
                                     format!("((_ is OptSome_{cv}) (select {b} {k}))"),
                                     Some(format!("dom2_f{fi}")),
                                 );
                             }
                             _ => {
                                 self.emit_eval_check(
-                                    "the key isn't in the map",
+                                    MAP_KEY_MISSING,
                                     format!("((_ is OptSome_{cv}) (select {b} {k}))"),
                                 );
                             }
@@ -4608,16 +4610,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     // `enabled()` are never silently dropped.
                     let reached_guard =
                         (!disj.is_empty()).then(|| format!("(not {})", smt_or(&disj)));
-                    let close_over_branch = |formula: String, include_guard: bool| -> String {
-                        let mut prem = Vec::new();
-                        if include_guard && b.guard != "true" {
-                            prem.push(b.guard.clone());
-                        }
-                        prem.extend(b.axioms.iter().cloned());
-                        let inner = if prem.is_empty() {
-                            formula
+                    let mut emit_branch_check = |reason: &str, formula: &str| {
+                        let inner = if b.axioms.is_empty() {
+                            formula.to_owned()
                         } else {
-                            format!("(=> {} {formula})", smt_and(&prem))
+                            format!("(=> {} {formula})", smt_and(&b.axioms))
                         };
                         let used_decls: Vec<String> = b
                             .skolems
@@ -4630,20 +4627,28 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         } else {
                             format!("(forall ({}) {inner})", used_decls.join(" "))
                         };
-                        match &reached_guard {
-                            Some(rg) => format!("(=> {rg} {closed})"),
-                            None => closed,
+                        if let Some(guard) = &reached_guard {
+                            // A map key may be present regardless of earlier alternatives.
+                            // Try that stronger goal first. Only a proof discharges the
+                            // check; otherwise keep the exact short-circuit semantics.
+                            self.scope.push(if reason == MAP_KEY_MISSING {
+                                ScopeFrame::ShortCircuitGuard(guard.clone())
+                            } else {
+                                ScopeFrame::Guard(guard.clone())
+                            });
+                            self.emit_eval_check(reason, closed);
+                            self.scope.pop();
+                        } else {
+                            self.emit_eval_check(reason, closed);
                         }
                     };
                     for ev in &b.eval_checks {
-                        let check_smt = close_over_branch(ev.smt.clone(), false);
-                        self.emit_eval_check(&ev.reason, check_smt);
+                        emit_branch_check(&ev.reason, &ev.smt);
                     }
                     for cd in &b.choose_defined {
-                        let check_smt = close_over_branch(cd.clone(), false);
-                        self.emit_eval_check(
+                        emit_branch_check(
                             "choose found no element for which its condition holds",
-                            check_smt,
+                            cd,
                         );
                     }
                     let mut parts = Vec::new();
@@ -5629,7 +5634,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         let cv = self.enc.canon(*vt).0;
                         if !rest.is_empty() {
                             self.emit_eval_check(
-                                "the key isn't in the map",
+                                MAP_KEY_MISSING,
                                 format!("((_ is OptSome_{cv}) (select {cur} {k}))"),
                             );
                         }
@@ -8141,6 +8146,39 @@ model every { init = State::init; next = State::next; deadlock = false; invarian
         );
         // Negated `forall` with 3 `Node` binders inside a `define-fun` adds 3 existential witnesses.
         assert_eq!(enc.abstract_crosscheck_bound(&smt_neg), Some(3));
+    }
+
+    #[test]
+    fn enabled_map_key_uses_the_exact_guard_when_the_key_can_be_absent() {
+        // The second branch reads a missing key. The stronger domain check must
+        // fail in both models, but only the second model reaches that read.
+        let spec = r#"
+struct S { values: Map<Bool, Int>, x: Int }
+impl S {
+    action init() -> S { S { values: { true -> 1 }, x: 0 } }
+    action first(self) -> S { require true; Self { ..self, x: 1 } }
+    action read(self) -> S { Self { ..self, x: self.values[false] } }
+    action pick(self) -> S { any { self.first(), self.read() } }
+    action step(self) -> S { self }
+    fn ok(self) -> Bool { enabled(self.pick()) }
+}
+model m { init = S::init; next = S::step; invariants = [S::ok]; }
+"#;
+        let load = |source: &str| spock_types::load("test.spock", source, Some("m")).unwrap();
+        let skipped = load(spec);
+        let enc = encode_for(&skipped, crate::Solver::Z3).unwrap();
+        let check = &enc.invariants[0].eval_checks[0];
+        assert!(check.simple_smt.is_some(), "expected a stronger map-key check");
+
+        let options = crate::ProveOptions { no_cache: true, ..Default::default() };
+        assert_eq!(crate::prove(&skipped, &options).outcome, crate::ProveOutcome::Proved);
+        let reached = load(&spec.replace("require true", "require false"));
+        let outcome = crate::prove(&reached, &options).outcome;
+        assert!(
+            matches!(&outcome, crate::ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.label.ends_with("the key isn't in the map"))),
+            "a reachable missing key must fail: {outcome:?}"
+        );
     }
 
     #[test]
