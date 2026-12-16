@@ -103,6 +103,7 @@ def bound (x : String) (id : Nat) (st : St) : St :=
 def tagged (eid : Nat) (st : St) : St :=
   {st with
     resAt := st.resAt.insert (0,154,155) (.ctor (.def_ eid) 0)
+    resClash := st.afterRes none 0 154 155 (.ctor (.def_ eid) 0)
     typed := st.typed.push (st.units[st.cur]!.path, ⟨154,155⟩, .def_ eid)
     tyAt := st.tyAt.insert (st.cur,154,155) (.def_ eid)}
 
@@ -111,6 +112,7 @@ def used (x : String) (id : Nat) (st : St) : St :=
   let file := st.units[st.cur]!.path
   {st with
     resAt := st.resAt.insert (st.cur,p.lo,p.hi) (.local_ x)
+    resClash := st.afterRes none st.cur p.lo p.hi (.local_ x)
     typed := (st.typed.push (file, p, .int)).push (file, ⟨175,187⟩, .def_ id)
     tyAt := (st.tyAt.insert (st.cur,p.lo,p.hi) .int).insert (st.cur,175,187) (.def_ id)}
 
