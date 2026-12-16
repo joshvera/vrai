@@ -24,11 +24,11 @@ def keys : Domains.Interval :=
 
 def start : SFn :=
   ⟨false,.action,ident "start" 40,none,[],ty "S" 51,
-    .mk [] (ret 55 65 (.mk (.int 0) ⟨62,63⟩)) ⟨53,67⟩,⟨33,67⟩⟩
+    .mk [] (ret 55 65 (.mk (.int 0) ⟨62,63⟩)) ⟨53,67⟩,⟨33,67⟩,[]⟩
 
 def put : SFn :=
   ⟨false,.action,ident "put" 79,Witness.receiver 83,[arg.param],ty "S" 100,
-    .mk [] (ret 104 114 (ref "x" 111)) ⟨102,116⟩,⟨72,116⟩⟩
+    .mk [] (ret 104 114 (ref "x" 111)) ⟨102,116⟩,⟨72,116⟩,[]⟩
 
 def choose : SExpr := .mk (.any [dom.binder]
   (.block (.mk [] (ret 189 199 (ref "x" 196)) ⟨187,201⟩))) ⟨172,201⟩
@@ -37,18 +37,18 @@ def call := Composition.methodAt (ident "put" 220) ⟨215,219⟩ ⟨215,235⟩ [
 
 def step : SFn :=
   ⟨false,.action,ident "step" 128,Witness.receiver 133,[],ty "S" 142,
-    .mk [] (.mk (.any [] (.arms [choose,call])) ⟨154,246⟩) ⟨144,252⟩,⟨121,252⟩⟩
+    .mk [] (.mk (.any [] (.arms [choose,call])) ⟨154,246⟩) ⟨144,252⟩,⟨121,252⟩,[]⟩
 
 def allowed : SFn :=
   ⟨false,.fn,ident "allowed" 260,Witness.receiver 268,[],ty "Bool" 277,
-    .mk [] (.mk (.bool true) ⟨284,288⟩) ⟨282,290⟩,⟨257,290⟩⟩
+    .mk [] (.mk (.bool true) ⟨284,288⟩) ⟨282,290⟩,⟨257,290⟩,[]⟩
 
 def member : SExpr :=
   .mk (.binary .in_ (field 319) (.mk (.setOf (ref "x" 331) [keys.binder] none) ⟨329,350⟩)) ⟨319,350⟩
 
 def safe : SFn :=
   ⟨false,.fn,ident "safe" 298,Witness.receiver 303,[],ty "Bool" 312,
-    .mk [] member ⟨317,352⟩,⟨295,352⟩⟩
+    .mk [] member ⟨317,352⟩,⟨295,352⟩,[]⟩
 
 def spec : SpecItem := ⟨ident "behavior" 360, [
   .set (ident "init" 371) (methodRef "start" 378 386) ⟨371,387⟩,
