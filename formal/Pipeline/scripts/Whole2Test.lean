@@ -67,7 +67,38 @@ private def pair (b : Bool) : IO Unit := do
 
 open Plant
 
+-- Check the parser graph through the recording front end before comparing
+-- the entire graph to the theorem. A generic graph mismatch cannot pass a control.
+private def recording (g : Graph) : Except String Unit := do
+  let st ← Front.run g "plant"
+  let some (.mk (.bool false) _) := setting st "deadlock" | throw "expected deadlock = false"
+  let some (d,0) := st.fnDefs.get? helper.key | throw "no move_to"
+  unless encBlock d.body == encBlock move.body do throw "wrong move_to body"
+
+private def mutations (g : Graph) : IO Unit := do
+  let [f] := g.files | throw <| IO.userError "plant file"
+  let recItem :: .impl impl :: .model m :: siblings := f.ast.items
+    | throw <| IO.userError "plant items"
+  let init :: setter :: rest := impl.items | throw <| IO.userError "plant methods"
+  let variant := fun methods requests =>
+    let items := recItem :: .impl {impl with items := methods} :: .model requests :: siblings
+    {g with files := [{f with ast := ⟨items⟩}]}
+  let entries := m.entries.filter fun
+    | .set key _ _ => key.text != "deadlock"
+    | _ => true
+  let dropped := variant impl.items {m with entries}
+  let zero := setPhase 283 304 (.mk (.int 0) ⟨298,302⟩)
+  let constant := {setter with body := .mk [] zero ⟨281,306⟩}
+  let substituted := variant (init :: constant :: rest) m
+  for (input,reason) in [(dropped,"expected deadlock = false"),(substituted,"wrong move_to body")] do
+    match recording input with
+    | .ok _ => throw <| IO.userError s!"accepted mutation: {reason}"
+    | .error msg =>
+      unless msg == reason do throw <| IO.userError s!"expected {reason}, got {msg}"
+      IO.println s!"Rejected plant mutation: {reason}"
+
 def plant (g : Graph) : IO Unit := do
+  IO.ofExcept (recording g)
   let [f] := g.files | throw <| IO.userError "plant file"
   let _ :: .impl impl :: _ :: siblings := f.ast.items | throw <| IO.userError "plant items"
   let r : Rest := ⟨impl.items.drop 3,siblings,g.lowered⟩
@@ -94,6 +125,7 @@ def plant (g : Graph) : IO Unit := do
   unless ((caller broken).resAtRec 0 ⟨412,419⟩).isNone && (trFull broken).toOption.isNone do
     throw <| IO.userError "missing helper resolution did not block translation"
   IO.println "Checked fair_recovery.plant and missing-call control"
+  mutations g
 
 end Pipeline.Surface.Tr.Fragment.Whole2.Controls
 
