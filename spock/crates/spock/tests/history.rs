@@ -198,16 +198,19 @@ fn keyed_replay_observes_repeated_initial_hits_and_the_exact_final_key() {
 fn history_cases_share_one_path_and_obey_step_constraints() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    // start(1) satisfies the first predicate but cannot finish. start(2)
-    // can finish, at which point both predicates hold.
-    let source = FORK.replace("self.#n > 0", "self.#n == 1 || self.#n == 3");
+    // Give start an internal choice so one real input has two successors.
+    // Only k=1 satisfies the first predicate immediately. Only k=2 can
+    // finish, at which point both predicates hold.
+    let source = FORK
+        .replace("self.#n > 0", "self.#n == 1 || self.#n == 3")
+        .replace("start(self, k: Key) -> State {", "start(self) -> State { any k: Key {")
+        .replace("n: k, #reads: h }", "n: k, #reads: h } }")
+        .replace("any k: Key { self.start(k) }", "self.start()");
     let result = cover(d, &source, &["--cases", "out"], 0);
     let file = d.join(format!("out/{}.json", result["history"][1]["id"].as_str().unwrap()));
     let mut case: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(case["stages"][0]["input_index"], 2);
-    // The outer action leaves both choices open.
-    case["inputs"][0] = json!({"action":"next","args":[],"expect":"taken"});
-    fs::write(&file, serde_json::to_vec(&case).unwrap()).unwrap();
+    assert_eq!(case["inputs"][0]["args"], json!([]));
     run(d, &["cases", "check", "out"], 0);
     let constrained = source
         .replace(
