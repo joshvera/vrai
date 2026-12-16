@@ -76,7 +76,7 @@ theorem ir_sound (ok : check q ns = true) :
   refine Certificate273.cover_sound (parts ok).2 (fun f hf => ?_) ?_ ?_
   · exact nomatch (show f ∈ ([] : List SpockIR.FnId) from hf)
   · have init := (parts ok).1.1.2
-    refine ⟨_, Export.reset q, ⟨_, .head _, init⟩, ?_⟩
+    refine ⟨_, Export.reset InputFile.demo.key q, ⟨_, .head _, init⟩, ?_⟩
     intro x hx
     obtain rfl := List.mem_singleton.mp hx
     exact ⟨⟨true, init⟩, by rw [init]; simp⟩
@@ -108,7 +108,8 @@ theorem two_impossible (values : List Int) : check 2 values ≠ true := by
   obtain ⟨src, t, h⟩ := (supported 2).mpr (by decide)
   have reach := (admitted_iff h (state 2)).mpr ((h.exported _).mpr (.inr rfl))
   obtain ⟨_, _, facts⟩ := (ir_sound ok).2.local_ _ reach
-  have bad := facts.holds.2 1 (.head _)
+  have bad : (context (Export.fixtureFor InputFile.demo.key 2)).predicate 1 (state 2) = .ok true :=
+    facts.holds.2 1 (.head _)
   rw [Export.safe] at bad
   exact Bool.false_ne_true (Except.ok.inj bad)
 
