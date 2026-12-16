@@ -835,8 +835,7 @@ def spock_class(rep):
     if k == "error":
         # An erring step or a 64-bit overflow is a failing state of `SafeC`.
         cause = o.get("cause")
-        if cause == "internal" and o.get("message") in (
-                "no initial state was generated", "no initial state satisfies the constraints"):
+        if cause == "empty_init":
             return "empty_init"
         if cause == "undefined" or (cause == "limit" and "overflow" in o.get("message", "")):
             return "unsafe"

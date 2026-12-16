@@ -41,13 +41,24 @@ class Initialization(unittest.TestCase):
             row, = result["models"]
             return code, row, result["summary"]
 
+    def test_empty_init_depends_on_the_cause_not_the_message(self):
+        error = dict(kind="error", cause="empty_init", message="different wording")
+        code, row, summary = self.compare("empty_init", error, error, error)
+        self.assertEqual(row["class"], "empty_init")
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["agree"], 0)
+        internal = dict(kind="error", cause="internal", message="no initial state was generated")
+        code, row, _ = self.compare("empty_init", internal, internal, internal)
+        self.assertEqual(row["class"], "disagree")
+        self.assertEqual(code, 1)
+
     def test_disagreements(self):
-        error = dict(kind="error", cause="internal", message="no initial state was generated")
+        error = dict(kind="error", cause="empty_init", message="no initial state was generated")
         ok = dict(kind="ok")
         for verdict, reports in [
             ("safe", (error, None, ok)),
             ("empty_init", (error, None, ok)),
-            ("empty_init", (None, dict(error, message="other"), error)),
+            ("empty_init", (None, dict(error, cause="internal"), error)),
             ("empty_init", (error, {}, None)),
             ("safe", (error, error, error)),
             ("empty_init", (ok, ok, ok)),

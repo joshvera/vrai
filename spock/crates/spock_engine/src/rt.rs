@@ -45,6 +45,8 @@ pub enum ErrorKind {
     /// Anything else: what the engine doesn't check, or a broken invariant of its own.
     #[default]
     Internal,
+    /// A stateful search generated no initial state or admitted none under its constraints.
+    EmptyInit,
 }
 
 impl ErrorKind {
@@ -55,6 +57,7 @@ impl ErrorKind {
             ErrorKind::Budget => "budget",
             ErrorKind::Fairness => "fairness",
             ErrorKind::Internal => "internal",
+            ErrorKind::EmptyInit => "empty_init",
         }
     }
 }
