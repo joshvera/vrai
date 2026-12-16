@@ -230,6 +230,9 @@ theorem exact_target {src} (v : Valid input "demo" src) :
   simp only [same]
 
 theorem compared : checkLowering (run true) target = true := by decide +kernel
+
+-- Refusing ≤ in place of < checks both the original action and its alias-normalized form.
+set_option maxHeartbeats 1000000 in
 theorem refused : checkLowering (run false) target = false := by decide +kernel
 
 open SpockIR (budget stepD sem semAt evalF evalsF maxDepth)
