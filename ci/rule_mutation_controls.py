@@ -42,7 +42,7 @@ class RuleMutation(unittest.TestCase):
             spock = scratch / "spock"
             tests = spock / "crates/spock_gpu/tests"
             tests.mkdir(parents=True)
-            (tests / "parity.rs").write_text('#[cfg(any(target_os = "macos", target_os = "linux"))]')
+            (tests / "parity.rs").write_text((rules.ROOT / tests.relative_to(scratch) / "parity.rs").read_text())
             m = next(m for m in rules.inventory(rules.ROOT) if m.suite == "packed")
             file = scratch / m.path
             file.parent.mkdir()
@@ -58,7 +58,7 @@ class RuleMutation(unittest.TestCase):
                       ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR",
                        "CARGO_BUILD_DIR", "RUSTC_WRAPPER", "LAKE_BUILD_DIR", "LEAN_PATH")}
             with patch.dict(os.environ, PATH=str(base), **poison):
-                compare = rules.packed(scratch)
+                compare = rules.packed(scratch, {})
                 status, detail = rules.trial(scratch, m, lambda: compare(scratch))
             args, env = json.loads((spock / "seen").read_text())
             self.assertEqual(file.read_text(), source)
@@ -230,6 +230,26 @@ class RuleMutation(unittest.TestCase):
                 rules.command(path, [sys.executable, "-c", "import time;time.sleep(60)"], 0.1)
             self.assertEqual(rules.trial(path, m, hang)[0], "timeout")
             self.assertEqual(file.read_text(), original)
+
+    def test_packed_replay_is_bound_to_each_fixture(self):
+        labels = ["inline/lost_update_viol", "inline/int_auto_widen_300", "inline/deadlock",
+                  "inline/bitset64_step_prop", "inline/slab_84bit"]
+        def marker(label, flag):
+            return f"rule-replay {label} {flag}\n"
+        flags = [True, False, True, True, False]
+        output = "".join(marker(label, str(flag).lower()) for label, flag in zip(labels, flags))
+        self.assertEqual(rules.replay_flags(output, None), dict(zip(labels, flags)))
+        changed = output.replace("widen_300 false", "widen_300 true")
+        self.assertTrue(rules.replay_flags(changed, None)[labels[1]])
+        prefix = output.splitlines(keepends=True)[0]
+        self.assertEqual(rules.replay_flags(prefix, "inline/lost_update_viol: counts mismatch"),
+                         {labels[0]: True})
+        for malformed in ["", prefix, output + prefix, output.replace("false", "0"),
+                          output.replace(labels[1], labels[2]), output.replace("inline/", "")]:
+            with self.assertRaises(ValueError):
+                rules.replay_flags(malformed, None)
+        with self.assertRaises(ValueError):
+            rules.replay_flags(prefix, "inline/int_auto_widen_300: counts mismatch")
 
     def test_packed_parity_requires_named_comparison(self):
         name = "parity_inline_violations_and_features"

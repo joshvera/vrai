@@ -276,16 +276,43 @@ def packed_binary(log: str, spock: Path) -> Path:
     return binaries[0]
 
 
-def packed(root: Path):
+PACKED_CASES = ["inline/lost_update_viol", "inline/int_auto_widen_300", "inline/deadlock",
+                "inline/bitset64_step_prop", "inline/slab_84bit"]
+
+
+def replay_flags(output: str, witness: str | None) -> dict[str, bool]:
+    # A failing assertion terminates the test at the named fixture.
+    cases = PACKED_CASES
+    if witness is not None:
+        label = witness.split(":", 1)[0]
+        cases = cases[:cases.index(label) + 1]
+    records = [line for line in output.splitlines() if line.startswith("rule-replay ")]
+    if len(records) != len(cases):
+        raise ValueError(f"incomplete packed replay flags: {records}")
+    flags = {}
+    for label, line in zip(cases, records):
+        if line not in (f"rule-replay {label} true", f"rule-replay {label} false"):
+            raise ValueError(f"expected packed replay flag for {label}, got {line}")
+        flags[label] = line.endswith(" true")
+    return flags
+
+
+def packed(root: Path, replay: dict[str, bool]):
     # Hosted Linux has no CUDA device. Stage the CPU half of the existing parity
     # test in the disposable checkout, identically for control and mutant.
     spock = root / "spock"
     tests = spock / "crates/spock_gpu/tests"
     src = (tests / "parity.rs").read_text()
     native = '#[cfg(any(target_os = "macos", target_os = "linux"))]'
-    if src.count(native) != 1:
+    checked = "GpuCheckResult::Checked { report, .. } => report,"
+    observed = """GpuCheckResult::Checked { report, replayed_on_cpu, .. } => {
+            eprintln!("rule-replay {label} {replayed_on_cpu}");
+            report
+        },"""
+    if src.count(native) != 1 or src.count(checked) != 1:
         raise ValueError("packed parity test layout changed")
-    (tests / "rule_cpu.rs").write_text(src.replace(native, "#[cfg(any())]"))
+    staged = src.replace(native, "#[cfg(any())]").replace(checked, observed)
+    (tests / "rule_cpu.rs").write_text(staged)
 
     def compare(out: Path):
         log = build(spock, ["cargo", "+1.97", "test", "--profile", "gate", "--locked",
@@ -293,17 +320,19 @@ def packed(root: Path):
                             "--message-format=json-render-diagnostics"], 1200)
         # Run only the just-built libtest. A compiler exit 101 cannot be a kill.
         binary = packed_binary(log, spock)
-        code, raw = command(spock, [binary, "--exact", PACKED_TEST], 120, check=False)
-        return parity(raw, code)
+        code, raw = command(spock, [binary, "--exact", PACKED_TEST, "--show-output"], 120, check=False)
+        witness = parity(raw, code)
+        replay.update(replay_flags(raw, witness))
+        return witness
     return compare
 
 
-def prepare(root: Path, work: Path, suite: str):
+def prepare(root: Path, work: Path, suite: str, replay: dict[str, bool]):
     if suite != "packed":
         examples = root / "spock/crates/spock_types/examples"
         shutil.copyfile(root / "tools/spock/ir_dump.rs", examples / "ir_dump.rs")
     if suite in ("walk", "packed"):
-        compare = walks(root, work) if suite == "walk" else packed(root)
+        compare = walks(root, work) if suite == "walk" else packed(root, replay)
         (work / "baseline").mkdir()
         witness = compare(work / "baseline")
         if witness:
@@ -338,7 +367,12 @@ def run(shard: str, report: Path, rows: list[Mutant], expected: dict[str, str]) 
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     chosen = plan(rows)[shard]
     with report.open("x") as log, tempfile.TemporaryDirectory() as scratch:
+        replay = {}
+
         def emit(**data):
+            if replay:
+                data["replayed_on_cpu"] = replay.copy()
+                replay.clear()
             line = json.dumps(dict(head=head, shard=shard, **data), ensure_ascii=False)
             print(line, flush=True)
             print(line, file=log, flush=True)
@@ -349,7 +383,7 @@ def run(shard: str, report: Path, rows: list[Mutant], expected: dict[str, str]) 
             root = checkout(work, head)
             if inventory(root) != rows:
                 raise ValueError("working rules differ from HEAD")
-            compare = prepare(root, work, chosen[0].suite)
+            compare = prepare(root, work, chosen[0].suite, replay)
         except BuildError as exc:
             emit(baseline="build-error", detail=str(exc))
             return False
