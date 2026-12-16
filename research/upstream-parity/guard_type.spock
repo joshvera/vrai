@@ -1,0 +1,15 @@
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+
+    action next(self) -> State {
+        match self.x {
+            n if n == 0 => self,
+            n if n + 1 => State { x: 2 },
+            _ => self,
+        }
+    }
+}
+
+model guard_type { init = State::init; next = State::next; }

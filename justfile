@@ -1,8 +1,32 @@
 review-render:
     python3 tools/review/review.py render
 
+scope-counts exporter:
+    python3 -B docs/research/scope_counts.py {{quote(exporter)}}
+
+approximation-ledger:
+    python3 -B docs/research/check_approximation.py
+    python3 -B -m unittest discover -s ci -p 'test_approximation_ledger.py'
+
 review-check testbed=(home_directory() / "github/conformance-testbed"):
     python3 tools/review/review.py check --testbed "{{testbed}}"
+
+# Experimental. List translation-rule mutants without building either implementation.
+experimental-rule-list:
+    python3 -B ci/rule_mutation.py --experimental
+
+experimental-rule-plan:
+    python3 -B ci/rule_mutation.py --experimental --plan
+
+experimental-rule-exclusions:
+    python3 -B ci/rule_mutation.py --experimental --exclusions
+
+experimental-rule-controls:
+    python3 -B ci/rule_mutation_controls.py
+
+# Hosted only. Rebuild one mutated translator at a time in a disposable checkout.
+experimental-rule-mutation shard report:
+    python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
@@ -136,3 +160,316 @@ replay-m1-package:
 
 replay-m1-tally model=(home_directory() / "github/vrai-demo/model/sync.spock"):
     cd spock && REPLAY_TALLY_MODEL={{quote(model)}} cargo +1.97 test --locked -p spock-cli --test replay tally_
+
+# F0024 EXPERIMENTAL. Supply the same private directory to both recipes.
+replay-m2 target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{quote(target)}}
+    [[ "$target" == /private/tmp/* && ! -L "$target" && -O "$target" && -d "$target" ]]
+    cd spock
+    rustfmt --edition 2024 --check --config skip_children=true crates/spock/src/trace.rs crates/spock/src/trace/package.rs crates/spock/src/trace/package/{replay.rs,replay/*.rs} crates/spock/tests/replay.rs crates/spock_types/src/{lib,trace}.rs crates/spock_report/src/json.rs
+    cargo +1.97 test --offline --locked -p spock-cli --bin spock --test replay --no-run --target-dir "$target" --message-format=json-render-diagnostics >"$target/build.jsonl"
+    for name in spock replay; do
+        exe=$(jq -ser --arg name "$name" '[.[] | select(.target.name == $name and .profile.test and .executable) | .executable] | if length == 1 then .[0] else error("expected one test executable") end' "$target/build.jsonl")
+        cp "$exe" "$target/$name-tests"
+    done
+    python="$HOME/.local/share/mise/installs/python/latest/bin/python3"
+    echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
+    export PATH="$(dirname "$python"):$PATH"
+    cp "$target/debug/spock" "$target/m2-spock"
+    shasum -a 256 "$target/m2-spock" "$target/spock-tests" "$target/replay-tests" | tee "$target/pins"
+    shasum -a 256 -c "$target/pins"
+    cd crates/spock
+    export REPLAY_TEST_CLI="$target/m2-spock"
+    unset REPLAY_EVIDENCE REPLAY_TALLY_MODEL REPLAY_TEST_LOCK
+    "$target/replay-tests" | tee "$target/replay.log"
+    grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/replay.log"
+
+# EXPERIMENTAL. Capture, seal and confirm with the same pinned local binary.
+# Keep the seal and the independently received ID outside the fixture exports.
+replay-m2-positive target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{quote(target)}}
+    shasum -a 256 -c "$target/pins"
+    python="$HOME/.local/share/mise/installs/python/latest/bin/python3"
+    echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
+    export PATH="$(dirname "$python"):$PATH" REPLAY_TEST_CLI="$target/m2-spock"
+    unset REPLAY_TEST_LOCK
+    evidence=$(mktemp -d "$target/positive.XXXXXXXX")
+    echo "Evidence $evidence"
+    cd spock/crates/spock
+    PYTHONOPTIMIZE=2 REPLAY_EVIDENCE="$evidence" "$target/replay-tests" --exact relocated_flush_failure_agrees_with_batch | tee "$evidence/capture.log"
+    grep -Fq 'test result: ok. 1 passed' "$evidence/capture.log"
+    cd ../../..
+    just replay-m2-eof "$target" "$evidence/broken-true" spock/crates/spock/tests/fixtures/replay.py
+    cd "$evidence"
+    id=$(cat id)
+    result=0
+    "$REPLAY_TEST_CLI" trace experimental-replay sealed --package-id "$id" >confirmation.json || result=$?
+    [[ $result == 14 ]]
+    jq -e --arg id "$id" '.package_id == $id and .line == 13 and .actual.action == "State::flush" and .actual.args == [] and .actual.state.pending.c != null and (.misses | length) == 1' confirmation.json >/dev/null
+    echo "Local checker BLAKE3 $(jq -er .checker.binary sealed/manifest.json)"
+    echo "Local package $id -> $result at line 13"
+
+# The historical checker remains the only checker for the sealed exports.
+replay-m2-controls target before="": (replay-m2-positive target)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{quote(target)}}
+    export M2_CLI="$target/m2-spock"
+    export M1_CHECKER=/private/tmp/vrai-replay-corruption-2526236/debug/spock
+    export M2_REHASH=/private/tmp/replay-rehash-m2-round1 M2_CORRUPTION=/private/tmp/replay-corruption-m2-2526236
+    export M2_BACKEND="$HOME/github/vrai/.worktrees/codex/replay-rehash/research/tally-witnesses/backend-867.jsonl"
+    export M2_TALLY_MODEL="$HOME/github/vrai-demo/model/sync.spock"
+    shasum -a 256 -c "$target/pins"
+    shasum -a 256 -c - <<EOF
+    52887403af395e4d58e6e1e09af141c55d0626567e39d1a129e6e5885a3a9e25  $M1_CHECKER
+    d78135b2561235f9133cfff01f68a27699ed6db21d71eaa9c821512848ce35e0  $M2_REHASH/ids.json
+    c77a4798f1b3adb018cce43dc8fb81348735242d5e4aa64271dfd49ac770dd57  $M2_BACKEND
+    a80d02275b3014bfd7214e5394eed9ce05e13fb38cd2c05d8b37733c5d42d7d0  $M2_TALLY_MODEL
+    EOF
+    before={{quote(before)}}
+    tests="$target/spock-tests"
+    if [[ -n "$before" ]]; then
+        review="$target/review-base"
+        [[ ! "$before" -ef . && ! "$review" -ef . ]]
+        [[ $(git -C "$review" rev-parse HEAD) == d7c9b2fc8d6204a2274de223ff2a90780c879465 ]]
+        [[ -z $(git -C "$review" status --porcelain) ]]
+        round2="$target/round2-base"
+        [[ ! "$round2" -ef . && $(git -C "$round2" rev-parse HEAD) == 23be33beb22918cac59170c18544586c60975f68 ]]
+        [[ -z $(git -C "$round2" status --porcelain) ]]
+        shasum -a 256 -c - <<EOF
+    220fe6c19f2596a391527e5ca224834de483da06a68a52fd03632f125245be65  $target/23be33b-spock
+    07d562a2b20fed5d9e2506c8eae689f6de054e3e877c43cc39e249a98cf33322  $before/spock-first
+    f44c9d901ba284c19ac9757ed98e2b1f5a49eba97721efd0477ff0b64933a00a  $target/d7-spock
+    EOF
+        regressions() {
+            local root=$1 exe=$2 test=$3 count=$4 log="$target/$3.red" status=0
+            (cd "$root" && M2_CLI="$exe" "$tests" --ignored --nocapture "$test") >"$log" 2>&1 || status=$?
+            [[ $status == 101 ]]
+            grep -Fx "$count cases, $count failures" "$log"
+            [[ $(grep -c -- '-> 14' "$log") == "$count" ]]
+            grep -- '-> 14' "$log"
+            "$tests" --ignored --nocapture "$test" | tee "$target/$test.green"
+            grep -Fxq "$count cases, 0 failures" "$target/$test.green"
+        }
+        regressions "$before" "$before/spock-first" record_and_gate_controls 4
+        regressions "$review" "$target/d7-spock" malformed_saved_reports 14
+        regressions "$round2" "$target/23be33b-spock" impossible_report_steps 7
+    fi
+    cd spock/crates/spock
+    "$tests" --skip trace::package::replay::tests | tee "$target/unit.log"
+    grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/unit.log"
+    python="$HOME/.local/share/mise/installs/python/latest/bin/python3"
+    echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
+    unset REPLAY_EVIDENCE REPLAY_TEST_LOCK
+    export PATH="$(dirname "$python"):$PATH" REPLAY_TEST_CLI="$M2_CLI"
+    PYTHONOPTIMIZE=2 REPLAY_TALLY_MODEL="$M2_TALLY_MODEL" "$target/replay-tests" tally_ experimental_replay_is_hidden | tee "$target/demo.log"
+    grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/demo.log"
+
+    cd ../../..
+    [[ -f "$target/base.checkout" ]] || { echo "Run replay-m2-base first" >&2; exit 1; }
+    base=$(cat "$target/base.checkout")
+    [[ ! "$base" -ef . && $(git -C "$base" rev-parse HEAD) == 5ab159906da5a0e3af2af4837f1da63cc46d9ed7 ]]
+    [[ -z $(git -C "$base" status --porcelain) ]]
+    export M2_BATCH_BASE="$target/base-spock"
+    shasum -a 256 -c "$target/base.pin"
+    [[ $("$M2_BATCH_BASE" --version) == *"($(git -C "$base" rev-parse --short HEAD))" ]]
+    cd "$base/spock/crates/spock"
+    evidence=$(mktemp -d "$target/base-evidence.XXXXXXXX")
+    PYTHONOPTIMIZE=2 REPLAY_TEST_CLI="$M2_BATCH_BASE" REPLAY_TEST_LOCK="$base/spock/Cargo.lock" REPLAY_EVIDENCE="$evidence" "$target/replay-tests" --exact relocated_flush_failure_agrees_with_batch | tee "$evidence/capture.log"
+    grep -Fq 'test result: ok. 1 passed' "$evidence/capture.log"
+    id=$(cat "$evidence/id")
+    status=0
+    "$M2_BATCH_BASE" trace experimental-replay "$evidence/sealed" --package-id "$id" 2>"$evidence/base.error" || status=$?
+    [[ $status == 2 ]]
+    grep -F "unexpected argument '--package-id'" "$evidence/base.error"
+    replay() {
+        local expected=$1 reason=$2 status=0
+        shift 2
+        "$M2_CLI" trace experimental-replay "$evidence/sealed" "$@" >"$evidence/out" 2>"$evidence/err" || status=$?
+        echo "base seal $id $reason -> $status"
+        [[ $status == "$expected" ]]
+        if [[ $expected == 14 ]]; then
+            jq -e --arg id "$id" '.package_id == $id and .line == 13' "$evidence/out" >/dev/null
+        else
+            [[ ! -s "$evidence/out" ]]
+            grep -Fq "$reason" "$evidence/err"
+        fi
+    }
+    replay 14 confirmed --checker "$M2_BATCH_BASE" --package-id "$id"
+    replay 150 "missing original" --checker "$M2_BATCH_BASE"
+    replay 150 "ID mismatch" --checker "$M2_BATCH_BASE" --package-id "$(printf '%064d' 0)"
+    replay 150 "binary mismatch" --checker "$M2_CLI" --package-id "$id"
+    "$tests" --ignored --nocapture --test-threads=1 trace::package::replay::tests | tee "$target/green.log"
+    grep -q 'test result: ok. 9 passed' "$target/green.log"
+    for pair in 150:10 0:15 14:48; do
+        status=${pair%:*}
+        count=$(grep -c "base batch .* -> $status$" "$target/green.log")
+        echo "M1 batch $status: $count"
+        [[ $count == "${pair#*:}" ]]
+    done
+
+# Build the actual implementation base before replay-m2 reuses debug/spock.
+replay-m2-base target base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{quote(target)}}
+    base={{quote(base)}}
+    [[ "$target" == /private/tmp/* && ! -L "$target" && -O "$target" && -d "$target" ]]
+    [[ ! "$base" -ef . ]]
+    cd "$base"
+    check_base() {
+        [[ $(git rev-parse HEAD) == 5ab159906da5a0e3af2af4837f1da63cc46d9ed7 ]]
+        [[ -z $(git status --porcelain) ]]
+    }
+    check_base
+    # Isolate Cargo fingerprints, including build.rs which embeds the checkout path.
+    unset CARGO_ENCODED_RUSTFLAGS
+    export RUSTFLAGS="--remap-path-prefix=$PWD=/replay-m1-base"
+    (cd spock && cargo +1.97 build --offline --locked --target-dir "$target" -p spock-cli --bin spock)
+    check_base
+    cp "$target/debug/spock" "$target/base-spock"
+    shasum -a 256 "$target/base-spock" | tee "$target/base.pin"
+    shasum -a 256 -c "$target/base.pin"
+    "$target/base-spock" --version | tee "$target/base.version"
+    [[ $(cat "$target/base.version") == *"($(git rev-parse --short HEAD))" ]] || {
+        echo "Base executable version does not match the clean checkout" >&2
+        exit 1
+    }
+    pwd -P >"$target/base.checkout"
+
+# Replay a real checker transcript with and without a second terminal record.
+replay-m2-eof target transcript adapter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python="$HOME/.local/share/mise/installs/python/latest/bin/python3"
+    echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
+    dir=$(mktemp -d {{quote(target)}}/eof.XXXXXXXX)
+    cp {{quote(adapter)}} "$dir/adapter.py"
+    cp {{quote(transcript)}}/{requests.jsonl,received.json} "$dir"
+    cd "$dir"
+    mv received.json expected
+    mv requests.jsonl transcript
+    tail -n 1 transcript | cmp - expected
+    jq -e '.done.failure == "conformance"' expected >/dev/null
+    result=0
+    "$python" -OO adapter.py broken <transcript >/dev/null || result=$?
+    [[ $result == 14 ]]
+    cmp expected received.json
+    mv received.json single
+    cat transcript single >trailing
+    result=0
+    "$python" -OO adapter.py broken <trailing >/dev/null 2>error || result=$?
+    echo "optimized adapter: single -> 14, trailing -> $result, receipt=$([[ -e received.json ]] && echo yes || echo no)"
+    [[ $result == 1 && ! -e received.json ]]
+    grep -Fx 'RuntimeError: output after done' error
+
+# Check that README code blocks match their source files and real spock output.
+readme-check spock="spock/target/release/spock":
+    python3 tools/readme/check.py --spock {{spock}}
+
+# Read pinned trees only. Pass "detail" for per-path and per-commit evidence.
+upstream-inventory mode="summary":
+    python3 research/upstream-inventory/inventory.py {{quote(mode)}}
+
+upstream-inventory-test:
+    python3 -B research/upstream-inventory/test_releases.py
+
+lower70-test:
+    GIT_NO_REPLACE_OBJECTS=1 python3 -B -m unittest discover -s research/lower70
+
+lower70-perf:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "${LOWER70_RUNNER:-}" == github-hosted && "$RUNNER_OS" == Linux ]]
+    mkdir lower70-results
+    # Limit all descendants together, including parallel rustc processes.
+    sudo systemd-run --scope --quiet -p MemoryMax=14G -p MemorySwapMax=0 \
+        sudo -u "$(id -un)" env PATH="$PATH" GIT_NO_REPLACE_OBJECTS=1 python3 -B research/lower70/measure.py
+
+discipline-corpus-test:
+    python3 -B ci/discipline_corpus_test.py
+
+# Run after the discipline workflow's checker build and original IR mutant suite.
+discipline-corpus: discipline-corpus-test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    grep -Fx '42/42 as expected' discipline-controls.log
+    mkdir -p discipline/corpus
+    cd spock
+    log=../discipline/corpus/rust-controls.log
+    cargo +1.97 test --locked -p spock_types --lib effects::cases:: | tee "$log"
+    cargo +1.97 test --locked -p spock_types --test traits --test effects | tee -a "$log"
+    for test in effects::cases::each_half_decides_each_case_as_pinned \
+        commit_rule_closes_interprocedural_one_of_and_partial_trait_loopholes \
+        spell_effects_rewrites_effects_and_keeps_pure_traits \
+        only_explicit_conversion_opts_plain_traits_into_operation_tracing; do
+        grep -Fx "test $test ... ok" "$log"
+    done
+    cargo +1.97 build --locked --release -p spock_types --example ast_dump
+    cargo +1.97 build --locked --release --bin spock
+    python3 -B ../ci/discipline_corpus.py ../discipline/corpus
+
+# Fresh isolated checkouts and binaries for the F0014 migration audit.
+effect-optin-build work candidate="HEAD":
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B tools/effect_optin/build.py {{quote(work)}} {{quote(candidate)}}
+
+# Use the two isolated checkouts created by effect-optin-build.
+effect-optin-reduce work:
+    cd {{quote(absolute_path(work))}}/head/spock && GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B {{quote(justfile_directory())}}/spock/redteam/engine/effects_reduce_diff.py --base-root ../../base/spock --base ../../base/spock/target/gate/spock --spock target/gate/spock --timeout 180
+
+# Compare all migration exports and exercise real negative controls.
+effect-optin-compare work:
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -Bu tools/effect_optin/compare.py {{quote(work)}} {{quote(work / "audit")}}
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -Bu tools/effect_optin/controls.py {{quote(work)}} {{quote(work / "audit")}}
+
+# Run the complete pinned F0014 opt-in comparison in a new directory.
+effect-optin work candidate="HEAD": (effect-optin-build work candidate) (effect-optin-compare work) (effect-optin-reduce work)
+
+# Experimental #248. Run only in a fresh hosted checkout.
+[private]
+fragment-ci:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${RUNNER_TEMP:?requires a fresh hosted runner}"
+    test ! -e spock/target
+    test ! -e formal/Pipeline/.lake
+    git diff --no-ext-diff --exit-code HEAD
+    exporter="$PWD/spock/target/release/examples/surface_ast_dump"
+    (
+        cd spock
+        # pipeline.yml builds this example from the checked-in ast_dump.rs.
+        cmp crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs
+        cargo +1.97 build --locked --release -p spock_types --example surface_ast_dump
+    )
+    test -x "$exporter"
+    git diff --no-ext-diff --exit-code HEAD
+    sha256sum "$exporter" > "$RUNNER_TEMP/exporter.sha256"
+    read -r digest _ < "$RUNNER_TEMP/exporter.sha256"
+    printf 'source=%s surface_ast_dump SHA256=%s\n' "$SOURCE" "$digest"
+    log="$RUNNER_TEMP/fragment.log"
+    (cd formal/Pipeline && just experimental-fragment "$exporter" complete) 2>&1 | tee "$log"
+    python3 ci/fragment.py "$log" "$exporter"
+    (cd formal/Pipeline && lake env lean --version && just whole-model-refusals "$exporter" "$RUNNER_TEMP/refusals.jsonl")
+    test "$(wc -l < "$RUNNER_TEMP/refusals.jsonl")" -eq 264
+    sha256sum -c "$RUNNER_TEMP/exporter.sha256"
+    git diff --no-ext-diff --exit-code HEAD
+
+# Experimental F0024 proof boundary. Commit the manifest before repair.
+experimental-spec-freeze package module +targets:
+    python3 -B ci/spec_freeze.py --experimental record {{quote(package)}} {{quote(module)}} {{quote(targets)}}
+
+experimental-spec-check:
+    python3 -B ci/spec_freeze.py --experimental check
+
+experimental-spec-ci base subject:
+    python3 -B ci/spec_freeze.py --experimental ci {{quote(base)}} {{quote(subject)}}
+
+experimental-spec-isolation-controls:
+    python3 -B ci/spec_freeze_isolation_controls.py
+
+experimental-spec-controls:
+    python3 -B ci/spec_freeze_controls.py

@@ -1,0 +1,279 @@
+{
+  "once": {
+    "template": "history",
+    "property": "review_precedes_release",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "always(State::published ==> once(State::reviewed))",
+    "diagnostic": "translator: the temporal operator once",
+    "neighbor": "always(State::published ==> State::reviewed)"
+  },
+  "historically": {
+    "template": "history",
+    "property": "p_hist",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "always(State::published ==> historically(State::not_open))",
+    "diagnostic": "translator: the temporal operator historically",
+    "neighbor": "always(State::published ==> State::not_open)"
+  },
+  "since": {
+    "template": "history",
+    "property": "p_since",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "always(State::published ==> since(State::not_open, State::reviewed))",
+    "diagnostic": "translator: the temporal operator since",
+    "neighbor": "always(State::published ==> (State::not_open && State::reviewed))"
+  },
+  "prev_distinct": {
+    "template": "history",
+    "property": "p_pd",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "always(State::published ==> prev_distinct(State::not_open))",
+    "diagnostic": "translator: the temporal operator prev_distinct",
+    "neighbor": "always(State::published ==> State::not_open)"
+  },
+  "possibly": {
+    "template": "branches",
+    "property": "both_exits",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "always(State::pending ==> (possibly(State::done) && possibly(State::parked)))",
+    "diagnostic": "translator: the temporal operator possibly",
+    "neighbor": "always(State::pending ==> (State::done && State::parked))"
+  },
+  "possibly_next": {
+    "template": "branches",
+    "property": "two_ways_to_close",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "possibly_next(State::done)",
+    "diagnostic": "translator: the temporal operator possibly_next",
+    "neighbor": "eventually(State::done)"
+  },
+  "inevitably": {
+    "template": "branches",
+    "property": "must_settle",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "inevitably(State::done)",
+    "diagnostic": "translator: the temporal operator inevitably",
+    "neighbor": "eventually(State::done)"
+  },
+  "potentially_always": {
+    "template": "branches",
+    "property": "can_wait",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "potentially_always(State::pending)",
+    "diagnostic": "translator: the temporal operator potentially_always",
+    "neighbor": "always(State::pending)"
+  },
+  "always_branch": {
+    "template": "branches",
+    "property": "routes_exist",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "always_branch(possibly(State::done))",
+    "diagnostic": "translator: the temporal operator always_branch",
+    "neighbor": "always(eventually(State::done))",
+    "unwrapped": "possibly(State::done)",
+    "unwrapped_diagnostic": "translator: the temporal operator possibly"
+  },
+  "possibly_fair": {
+    "template": "fair-recovery",
+    "property": "fair_park",
+    "fairness": [
+      2,
+      2
+    ],
+    "rejected": "possibly_fair(State::parked)",
+    "diagnostic": "translator: the temporal operator possibly_fair",
+    "neighbor": "eventually(State::parked)"
+  },
+  "almost_surely": {
+    "template": "probability",
+    "property": "arrives",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "almost_surely(eventually(State::delivered))",
+    "diagnostic": "translator: the temporal operator almost_surely",
+    "neighbor": "eventually(State::delivered)"
+  },
+  "positively_all": {
+    "template": "probability",
+    "property": "has_a_chance",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "positively_all(eventually(State::delivered))",
+    "diagnostic": "translator: the temporal operator positively_all",
+    "neighbor": "eventually(State::delivered)"
+  },
+  "positively_exists": {
+    "template": "probability",
+    "property": "can_arrive",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "positively_exists(eventually(State::delivered))",
+    "diagnostic": "translator: the temporal operator positively_exists",
+    "neighbor": "eventually(State::delivered)"
+  },
+  "bounded_leads_to": {
+    "template": "progress",
+    "property": "respond_in_time",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "within(2) { leads_to(State::pending, State::done) }",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "leads_to(State::pending, State::done)"
+  },
+  "bounded_possibly": {
+    "template": "branches",
+    "property": "can_settle_in_one",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "within(1) { possibly(State::done) }",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "eventually(State::done)",
+    "unwrapped": "possibly(State::done)",
+    "unwrapped_diagnostic": "translator: the temporal operator possibly"
+  },
+  "bounded_branch_and": {
+    "template": "branches",
+    "property": "both_orders",
+    "fairness": [
+      0,
+      0
+    ],
+    "rejected": "within(2) { possibly(State::done) && possibly(State::parked) }",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "eventually(State::done) && eventually(State::parked)",
+    "unwrapped": "possibly(State::done) && possibly(State::parked)",
+    "unwrapped_diagnostic": "translator: the temporal operator possibly"
+  },
+  "bounded_possibly_fair": {
+    "template": "fair-recovery",
+    "property": "fair_repair",
+    "fairness": [
+      2,
+      2
+    ],
+    "rejected": "within(1) { possibly_fair(State::repaired) }",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "eventually(State::repaired)",
+    "unwrapped": "possibly_fair(State::repaired)",
+    "unwrapped_diagnostic": "translator: the temporal operator possibly_fair"
+  },
+  "temporal_call": {
+    "template": "temporal-call",
+    "property": "convergence",
+    "fairness": [
+      9,
+      1
+    ],
+    "rejected": "State::only_gossips_eventually() ==> always(eventually(State::in_sync))",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "eventually(always(State::gossips)) ==> always(eventually(State::in_sync))",
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/crdt.spock mc",
+    "fairness_declaration": "all n: Node, o: Node { weakly_fair(|s: State| s.gossip(n, o)) }"
+  },
+  "fairness_value": {
+    "template": "fairness-value",
+    "property": "liveness",
+    "fairness": [
+      2,
+      1
+    ],
+    "rejected": "[all p: Proc { weakly_fair(|s: State| s.do(p)) }, all p: Proc { weakly_fair(|s: State| s.rsp(p)) }]",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "all p: Proc { leads_to(|s: State| s.busy[p], |s: State| !s.busy[p]) }",
+    "checker_neighbor": "holds"
+  },
+  "temporal_call_writes": {
+    "template": "log-call",
+    "property": "convergence_if_only_writes",
+    "fairness": [
+      6,
+      1
+    ],
+    "fairness_declaration": "all n: Node, tx: Transaction { weakly_fair(|s: State| s.write_tx(n, tx)) }",
+    "rejected": "State::only_writes_eventually() ==> State::convergence()",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "(all n: Node, tx: Transaction { eventually(always(|s: State, t: State| t == s || steps_to(s.write_tx(n, tx), t))) }) ==> always(eventually(State::executed_all))",
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/replicated_log.spock mc"
+  },
+  "temporal_call_executions": {
+    "template": "log-call",
+    "property": "convergence_if_only_executions",
+    "fairness": [
+      3,
+      1
+    ],
+    "fairness_declaration": "all n: Node { weakly_fair(|s: State| s.execute_tx(n)) }",
+    "rejected": "State::only_executions_eventually() ==> State::convergence()",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "(all n: Node { eventually(always(|s: State, t: State| t == s || steps_to(s.execute_tx(n), t))) }) ==> always(eventually(State::executed_all))",
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/replicated_log.spock exec_fair"
+  },
+  "temporal_call_writes_under_execution_fairness": {
+    "template": "log-call",
+    "property": "convergence_if_only_writes",
+    "fairness": [
+      3,
+      1
+    ],
+    "fairness_declaration": "all n: Node { weakly_fair(|s: State| s.execute_tx(n)) }",
+    "rejected": "State::only_writes_eventually() ==> State::convergence()",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "(all n: Node, tx: Transaction { eventually(always(|s: State, t: State| t == s || steps_to(s.write_tx(n, tx), t))) }) ==> always(eventually(State::executed_all))",
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/replicated_log.spock effectively_false_a"
+  },
+  "temporal_call_executions_under_write_fairness": {
+    "template": "log-call",
+    "property": "convergence_if_only_executions",
+    "fairness": [
+      6,
+      1
+    ],
+    "fairness_declaration": "all n: Node, tx: Transaction { weakly_fair(|s: State| s.write_tx(n, tx)) }",
+    "rejected": "State::only_executions_eventually() ==> State::convergence()",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "(all n: Node { eventually(always(|s: State, t: State| t == s || steps_to(s.execute_tx(n), t))) }) ==> always(eventually(State::executed_all))",
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/replicated_log.spock effectively_false_b"
+  }
+}

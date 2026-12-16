@@ -1,12 +1,12 @@
 
 type Node = 0..3;
 type Sent = | Delivered | Lost;
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node) -> (Self, Sent);
     action recv(self) -> (Self, Node);
 }
-trait Net2 { action new() -> Self; action send(self, to: Node) -> (Self, Sent); action recv(self) -> (Self, Node); }
+effect Net2 { action new() -> Self; action send(self, to: Node) -> (Self, Sent); action recv(self) -> (Self, Node); }
 struct Bag { flight: Set<Node> }
 impl Net for Bag {
     action new() -> Bag { Bag { flight: {} } }

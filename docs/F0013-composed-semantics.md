@@ -29,9 +29,9 @@ layer, with a proved bridge between them.
 
 The same core models three existing semantics, each by a theorem: Typed TLA's `evalAction`
 (exact), Velvet's demonic `NonDetT` (sound; exact for partial correctness and for loop-free
-programs) and Veil's `VeilM` (exact). Velvet, Veil, Loom and Lentil pin Lean 4.35 and cannot
-be imported, so their theorems are about transcriptions in `formal/Composed`, each definition
-cited by file, line and commit. See Embeddings.
+programs) and Veil's `VeilM` (exact). The proofs in `formal/Composed` use transcriptions
+cited by file, line and commit. The packages in `formal/Interop` import the pinned upstream
+libraries and relate their definitions to those transcriptions. See Embeddings.
 
 Why: Spock targets arbitrary implementation languages through drivers, so the model language is
 the stable base. Its meaning should be one definition with executable, relational and
@@ -41,7 +41,7 @@ proof-theoretic readings that are proved to agree, not three definitions kept eq
 ## Scope
 
 `formal/Composed` has zero Mathlib, declares no axiom, has a path dependency on `formal/TypedTLA`,
-and Lean 4.36. CI builds it and fails on a `sorry` anywhere in the package. It checks axioms
+and uses Lean 4.37.0. CI builds it and fails on a `sorry` anywhere in the package. It checks axioms
 only for the theorems listed under `#print axioms` in `Composed.lean`, and fails if one of
 those depends on an axiom beyond `propext`, `Classical.choice` and `Quot.sound`. Every theorem
 this note names under "proved" is built by CI; the ones in that list are also axiom-checked.
@@ -77,8 +77,9 @@ Next, in order:
    the same members), so translation validation stays on `Act`. Open: leastness of the loop
    on `Sem`, a refinement preorder with `Equiv` as its kernel, `Conjunctive`/`Frame`
    instances for `Std.WP`.
-2. An interop package on Lean 4.35 that imports Velvet, Lentil and Loom at pinned commits and
-   proves the transcriptions equal the originals.
+2. Done. The three Interop packages build on Lean 4.37.0. They check the transcriptions
+   against Velvet `7bf27574`, Veil `b14c7a61` with Loom `1251ec43`, and Lentil `08229d58`.
+   Both the standalone Lentil package and Veil use the same Lentil revision.
 3. Translation validation of the Rust engine: diff `eval` on a model against `spock check`'s
    successor sets (milestone from the composable-algebras review: >=40/195 corpus models fit,
    kill if <20 by day 5).
@@ -311,7 +312,7 @@ step where an action can diverge: `nextDiv := stutterAt next Divergent`. Proved
   Lentil's `later` and bare action predicates have no Typed TLA counterpart; they are not
   stutter-invariant.
 
-Lentil is transcribed from verse-lab/Lentil 8626b0e (`Lentil/Basic.lean`; Veil pins 61e533f).
+Lentil is transcribed from verse-lab/Lentil 8626b0e (`Lentil/Basic.lean`).
 
 ### TLA's step operators on Lentil
 
@@ -351,9 +352,9 @@ history, stuttering and prophecy variables, and abstract specs with a subscript 
 
 Each theorem relates a source semantics to the step layer through an image function. All are
 proved in Lean against the definitions named; "transcription" means the source is copied into
-`formal/Composed` at one instance, with a citation per definition, because it pins Lean 4.35.
-Equality of the transcriptions with the originals is proposed (the interop package), not
-proved.
+`formal/Composed` at one instance, with a citation per definition. The revisions cited below
+identify the original sources. The Interop packages check the current pins listed above
+by definitional equality for Lentil and by translation theorems for Velvet and Veil.
 
 ### Typed TLA (proved, exact)
 
@@ -483,10 +484,10 @@ and "TLA's step operators on Lentil" for what transfers.
 
 ## Alternatives
 
-- **Depend on Velvet, Lentil and Loom directly.** They pin Lean 4.35; `formal/TypedTLA` is on
-  4.36. Velvet's `NonDetT.run` picks one witness per choice, so it cannot enumerate successors.
-  The interop package gets the same assurance without pinning the core to research code.
-- **Instantiate `Std.WP` first.** Lean 4.36 ships two frameworks, `Std.Do` (`PostShape`) and
+- **Depend on Velvet, Lentil and Loom directly.** The toolchains now agree. Keeping upstream
+  imports in Interop keeps the core independent of those dependencies. Velvet's `NonDetT.run`
+  picks one witness per choice, so it cannot enumerate successors.
+- **Instantiate `Std.WP` first.** Lean 4.37 ships two frameworks, `Std.Do` (`PostShape`) and
   `Std.WP` (`Pred`/`EPred`, which Velvet uses). The semantic `wp` comes first because it is
   the definition; the instances sit on the quotient `Sem` (Next, item 1), not on `Act`.
 - **A denotational carrier instead of the quotient.** `Den σ ε α := (σ → Out → Prop) × (σ →

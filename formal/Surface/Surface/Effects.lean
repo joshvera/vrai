@@ -3,10 +3,9 @@ import Surface.Syntax
 /-!
 # Effect traits and interfaces resolved to handlers (F0019 S2)
 
-Effects are written as traits (`trait Net { action new() -> Self; .. }`, fields `net: any Net`,
-`impl Net for Bag`, a model's `type Net = Bag;`). `lift` first reads each trait of the file
-with no type parameters as an interface, as `effects/traits.rs` does; a generic or imported
-trait is not an effect and is outside the Lean surface checker.
+Only local, non-generic `effect` declarations are lifted here. Generic and imported
+effects reach Discipline through the Rust exporter's operation marks. Plain traits
+remain traits, including when a field holds an `any` instance.
 
 `lower.rs` first replaces each interface of the entry file by the handler the model binds it to
 (`spock_types::effects::resolve`), so that checking sees an ordinary file. This is that
@@ -61,6 +60,7 @@ mutual
           | _ => .mk (.anyTrait p []) sp
         | .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (ty m))) sp
         | .mk (.tuple ts) sp => .mk (.tuple (ts.map (ty m))) sp
+        | .mk (.fnType ts r) sp => .mk (.fnType (ts.map (ty m)) (ty m r)) sp
         | t@(.mk (.range ..) _) => t
 
   def blockAt (fuel : Nat) (m : Sub) : Block → Block :=
@@ -124,6 +124,11 @@ mutual
         | .binary op l r => .binary op (expr m l) (expr m r)
         | .range lo hi inc => .range (expr m lo) (expr m hi) inc
         | .if_ c t o => .if_ (expr m c) (block m t) (o.map (expr m))
+        | .try_ v => .try_ (expr m v)
+        | .guardedMatch s arms => .guardedMatch (expr m s) (arms.map fun (.mk p b sp, g) =>
+            (.mk p (expr m b) sp, g.map (expr m)))
+        | .lambda style ps r b => .lambda style
+            (ps.map fun (.mk p t sp) => .mk p (t.map (ty m)) sp) (r.map (ty m)) (expr m b)
         | .match_ s arms => .match_ (expr m s) (arms.map fun (.mk p b sp) => .mk p (expr m b) sp)
         | .block b => .block (block m b)
         | .within k b => .within k (block m b)
@@ -228,23 +233,25 @@ def selfToAt (name : String) : Nat → TypeExpr → TypeExpr
       | _, _ => p
     .mk (.path p (args.map (selfToAt name n))) sp
   | n + 1, .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (selfToAt name n))) sp
+  | n + 1, .mk (.fnType ts r) sp =>
+    .mk (.fnType (ts.map (selfToAt name n)) (selfToAt name n r)) sp
   | n + 1, .mk (.tuple ts) sp => .mk (.tuple (ts.map (selfToAt name n))) sp
   | _ + 1, t => t
 
 def selfTo (name : String) : TypeExpr → TypeExpr := selfToAt name checkDepth
 
-/-- `traits::lift`: each trait of the file with no type parameters read as the interface of its
+/-- `traits::lift`: each effect of the file with no type parameters read as the interface of its
 actions, `any T` as `T`, `impl T for H` as `impl H`; `none` when the file declares no such
 trait. Type parameters are first renamed apart from the items they spell (`renameBound`). -/
 def lift (f : File) : Option File :=
   let effects := f.items.filterMap fun
-    | .trait t => if t.typeParams.isEmpty then some t.name.text else none
+    | .trait t => if t.keyword == .effect && t.typeParams.isEmpty then some t.name.text else none
     | _ => none
   if effects.isEmpty then none else
   let f := renameBound f
   let items := f.items.map fun
     | .trait t =>
-      if effects.contains t.name.text then
+      if t.keyword == .effect && t.typeParams.isEmpty then
         let own := selfTo t.name.text
         .interface { name := t.name, span := t.span, ops := t.items.map fun mt =>
           { name := mt.name, kind := mt.kind, selfParam := mt.selfParam.map (·.span),
@@ -291,6 +298,36 @@ def bindings (f : File) (model : Option String) : List (Ident × Ident) :=
           | none => out) out
       go fuel (m.base.bind fun b => ms.find? (·.name.text == b.text)) (m.name.text :: seen) out
   go (ms.length + 1) target [] []
+
+/-- Resolve local plain trait pins without erasing the trait from its impl or calls.
+The checker uses the selected concrete type for values and the trait for dispatch. -/
+def resolvePlain (f0 : File) (model : String) (named : Subst) : Except Diag (File × Subst) := do
+  let names := f0.items.filterMap fun
+    | .trait t => if t.keyword == .trait && t.typeParams.isEmpty then some t.name.text else none
+    | _ => none
+  if names.isEmpty then return (f0, [])
+  let f := renameBound f0
+  let pins := (bindings f (some model)).map fun (i, h) => (i.text, h.text)
+  let mut chosen : Subst := []
+  for name in names do
+    let impls := f.items.filterMap fun
+      | .impl i => if i.traitArgs.isEmpty && i.traitPath.any (fun p =>
+          p.segments.map (·.text) == [name]) then some i.ty else none
+      | _ => none
+    let target := (named.lookup name).orElse fun _ => pins.lookup name
+    match target, impls with
+    | some h, _ =>
+      unless impls.any (·.text == h) do
+        throw { span := default, msg := s!"{h} does not implement {name}" }
+      chosen := (name, h) :: chosen
+    | none, [h] => chosen := (name, h.text) :: chosen
+    | _, _ => pure ()
+  let items := f.items.map fun
+    | .model mo => .model { mo with entries := mo.entries.filter fun
+        | .type ⟨[n], _⟩ _ _ _ => !(names.contains n.text)
+        | _ => true }
+    | it => it
+  return ({ items }, chosen)
 
 /-- `I` or `Map<K, I>` for an interface `I`. -/
 def fieldIface (ifaces : List String) : TypeExpr → Option String

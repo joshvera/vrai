@@ -1,6 +1,6 @@
-use std::collections::HashMap;
 use spock_syntax::{Files, SourceRoot, parse};
 use spock_types::{Constants, Entry, load_entry, lower, models, models_in_entry};
+use std::collections::HashMap;
 
 fn ok(src: &str) -> spock_ir::Program {
     let file = parse(src).expect("parses");
@@ -365,7 +365,7 @@ impl<V> Store<V> for Mem<V> {
 struct S { db: any Store<0..=2> }
 "#;
 
-    // 1. Opaque field read rejected (Vrai's typed opacity: an action reads no handler field).
+    // 1. Opaque field read rejected.
     let opaque_err = fail(&format!(
         "{base}
 impl S {{
@@ -374,7 +374,7 @@ impl S {{
 }}
 model m {{ init = S::init; next = S::next; }}"
     ));
-    assert!(opaque_err.contains("reads a handler's field"), "{opaque_err}");
+    assert_eq!(opaque_err, "`any Store<0..=2>` is opaque; its fields cannot be read directly");
 
     // 2. Commit rule after consuming generic trait action rejected.
     let commit_err = fail(&format!(
@@ -517,7 +517,7 @@ model both {
     }
 }
 
-/// A generic trait is an effect as a file's own trait is (F0014): its bound implementation's
+/// A generic effect is marked after instantiation (F0014): its bound implementation's
 /// consuming actions are operations, one instance per key is a field `Map<K, any Log<V>>`, and
 /// Vrai's checks hold for it.
 #[test]
@@ -526,7 +526,7 @@ fn generic_trait_instances_are_effects_with_per_key_instances() {
 type Node = 0..2;
 type Val = 0..3;
 
-trait Log<V> {
+effect Log<V> {
     action new() -> Self;
     action append(self, x: V) -> Self;
     fn size(&self) -> Int;
@@ -587,7 +587,7 @@ fn two_fields_of_one_generic_trait_keep_their_instances_apart() {
     let src = r#"
 type Val = 0..2;
 
-trait Log<V> {
+effect Log<V> {
     action new() -> Self;
     action append(self, x: V) -> Self;
 }

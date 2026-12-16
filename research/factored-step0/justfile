@@ -1,0 +1,52 @@
+export GIT_NO_REPLACE_OBJECTS := "1"
+export PYTHONOPTIMIZE := "2"
+target := env("STEP0_TARGET")
+
+build:
+    cargo +1.97 build --manifest-path ../../spock/Cargo.toml --release --locked -p spock-cli --target-dir "{{target}}"
+
+factored-sanity: build
+    python3 -B baseline.py sanity "{{target}}/release/spock"
+
+factored-step0: build
+    python3 -B baseline.py panel "{{target}}/release/spock"
+
+factored-seeds: build
+    python3 -B seeds.py
+    python3 -B decision_tests.py panel "{{target}}/release/spock"
+
+factored-provenance:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "$STEP0_TARGET/evidence"
+    {
+      git rev-parse HEAD
+      cargo +1.97 --version
+      rustc +1.97 -Vv
+      python3 --version
+      just --version
+      echo "SHA-256"
+      shasum -a 256 "$(rustup which --toolchain 1.97 cargo)" "$(rustup which --toolchain 1.97 rustc)" \
+        "$(command -v just)" "$(python3 -c 'import sys; print(sys.executable)')" "$STEP0_TARGET/release/spock"
+      uname -a
+      if [[ $(uname -s) == Darwin ]]; then
+        python3 -c 'import os; print("cores", os.cpu_count(), "load", os.getloadavg())'
+        sysctl machdep.cpu.brand_string hw.memsize || echo "CPU model and RAM unavailable in sandbox"
+      else
+        nproc
+        lscpu
+        free -b
+        cat /proc/loadavg
+      fi
+    } | tee "$STEP0_TARGET/evidence/machine.txt"
+
+factored-load:
+    if [ "$(uname -s)" = Darwin ]; then python3 -c 'import os; print(os.getloadavg())'; else cat /proc/loadavg; fi >> "$STEP0_TARGET/evidence/machine.txt"
+
+# Recompute the hosted table without invoking the checker.
+factored-replay artifact:
+    python3 -B replay.py replay "{{artifact}}"
+
+# Run the clean replay and corruption controls on disposable artifact copies.
+factored-replay-controls artifact:
+    python3 -B replay_controls.py replay "{{artifact}}"

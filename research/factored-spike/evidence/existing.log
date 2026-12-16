@@ -1,0 +1,62 @@
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+    Finished `gate` profile [optimized] target(s) in 32.77s
+f7de91cde6cba4fada38a603dc221dbb399de87a9af2d775e9294680fe02858f  /private/tmp/factored-spike.DCfjCg/target/gate/deps/types-61f3780568bee3c0
+8 tests, 0 benchmarks
+
+running 8 tests
+test a_constant_outside_its_range_type_is_an_error_at_its_declaration ... ok
+test a_field_outside_its_range_is_a_violation ... ok
+test an_initial_state_outside_its_range_is_a_violation ... ok
+test ranges_are_checked_in_map_values_and_keys ... ok
+test ranges_are_checked_in_recursive_types ... ok
+test ranges_are_checked_in_sets_and_sequences ... ok
+test ranges_are_checked_in_structs_tuples_and_payloads ... ok
+test values_within_their_ranges_are_not_violations ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+4c1fbfb2b325ed15ab1b90dc301f4a0aee7a94219c46fe887d8643b3ede2c725  /private/tmp/factored-spike.DCfjCg/target/gate/deps/loops-211ff14edef2af39
+12 tests, 0 benchmarks
+
+running 12 tests
+test a_range_goes_over_large_integers_as_over_small_ones ... ok
+test a_require_on_outer_locals_rules_out_the_same_successors ... ok
+test a_require_stays_behind_a_statement_that_can_fail ... ok
+test a_require_stays_inside_a_loop_whose_domain_can_fail ... ok
+test a_statement_reading_a_local_that_stays_stays_too ... ok
+test a_statement_that_can_fail_stays_in_a_loop_that_doesnt_run ... ok
+test a_value_kept_in_a_called_action_follows_its_arguments ... ok
+test a_value_kept_in_a_loop_follows_the_loop_around_it ... ok
+test a_value_kept_in_the_innermost_loop_follows_the_middle_one ... ok
+test a_value_of_a_kept_value_follows_the_loop_the_first_follows ... ok
+test every_operation_that_can_fail_stays_in_a_loop_that_doesnt_run ... ok
+test the_first_violation_in_order_is_still_reported ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+9a1ab4129e17de096116616fb1822b9f4cb3462c9d689e2566a68a91d97b0bcf  /private/tmp/factored-spike.DCfjCg/target/gate/deps/assumptions-74fddc439373e8c8
+4 tests, 0 benchmarks
+
+running 4 tests
+test a_false_assumption_precedes_an_empty_init_error ... ok
+test a_false_assumption_stops_the_check_before_the_initial_states ... ok
+test an_assumption_that_fails_is_an_error_where_it_fails ... ok
+test true_assumptions_change_nothing ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+97d64041e301c142c7371239a23423427e4db6d47eb07e4eba9b8320795541df  /private/tmp/factored-spike.DCfjCg/target/gate/deps/traits-4e30d2f791937310
+8 tests, 0 benchmarks
+
+running 8 tests
+test coi_and_por_adversarial_edge_cases ... ok
+test coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks ... ok
+test coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples ... ok
+test por_reduces_disjoint_trait_pipelines_and_preserves_violations_deadlocks_and_c3_cycles ... ok
+test reductions_keep_the_commit_check_on_effect_models ... ok
+test sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces ... ok
+test trait_implementations_check_independently_on_both_backends ... ok
+test wrapper_impl_composes_over_inner_concrete_impl ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+

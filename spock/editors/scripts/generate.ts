@@ -62,6 +62,11 @@ export function textmate(): SourceGrammar {
       { include: '#line-comment' }, { include: '#block-comment' },
       declaration(['fn', 'action'], 'entity.name.function'),
       declaration(['struct', 'type', 'trait', 'impl'], 'entity.name.type'),
+      // `effect` is a keyword only at the start of an item (parser.rs `item`).
+      {
+        match: `^\\s*(effect)\\s+(${identifier})\\b`,
+        captures: { 1: { name: 'keyword.declaration.spock' }, 2: { name: 'entity.name.type.spock' } },
+      },
       declaration(['model', 'spec'], 'entity.name.namespace'),
       declaration(['const'], 'entity.name.constant'),
       {
@@ -115,6 +120,8 @@ export function vimSyntax(): string {
     `syntax match spockModuleName "${identifier}\\%(::${identifier}\\)*" contained`,
     'syntax keyword spockDeclaration fn action nextgroup=spockFunctionName skipwhite',
     'syntax keyword spockDeclaration struct type trait impl nextgroup=spockTypeName skipwhite',
+    // `effect` is a keyword only at the start of an item (parser.rs `item`).
+    'syntax match spockDeclaration "^\\s*\\zseffect\\ze\\s\\+\\h" nextgroup=spockTypeName skipwhite',
     'syntax keyword spockDeclaration model spec nextgroup=spockModelName skipwhite',
     'syntax keyword spockDeclaration const nextgroup=spockConstantName skipwhite',
     'syntax keyword spockDeclaration use nextgroup=spockModuleName skipwhite',

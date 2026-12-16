@@ -1,0 +1,176 @@
+================================================================================
+Generic functions, function types and closures
+================================================================================
+
+fn test<T>(xs: Seq<T>, f: fn(T) -> Bool) -> Bool { xs.all(fn(x) { f(x) }) }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (type_parameters
+      (type_identifier))
+    (parameters
+      (parameter
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier))))
+      (parameter
+        (identifier)
+        (function_type
+          (type_identifier)
+          (type_identifier))))
+    (type_identifier)
+    (block
+      (method_call_expression
+        (identifier)
+        (field_identifier)
+        (arguments
+          (closure_expression
+            (closure_parameters
+              (parameter
+                (identifier)))
+            (block
+              (call_expression
+                (identifier)
+                (arguments
+                  (identifier))))))))))
+
+================================================================================
+Closure patterns, typed return and guarded match
+================================================================================
+
+fn pick() -> Int { fn((x, y): (Int, Int)) -> Int { match x { a if a > y => a, _ => y } }(pair) }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (type_identifier)
+    (block
+      (call_expression
+        (closure_expression
+          (closure_parameters
+            (parameter
+              (tuple_pattern
+                (identifier)
+                (identifier))
+              (tuple_type
+                (type_identifier)
+                (type_identifier))))
+          (type_identifier)
+          (block
+            (match_expression
+              (identifier)
+              (match_block
+                (match_arm
+                  (identifier)
+                  (binary_expression
+                    (identifier)
+                    (identifier))
+                  (identifier))
+                (match_arm
+                  (wildcard_pattern)
+                  (identifier))))))
+        (arguments
+          (identifier))))))
+
+================================================================================
+Float, char and string literals
+================================================================================
+
+fn show(x: Char) -> Str { match x { 'a' if 1.5e-2f32 < 1f32 => "yes", _ => "no" } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (match_expression
+        (identifier)
+        (match_block
+          (match_arm
+            (char_literal)
+            (binary_expression
+              (float_literal)
+              (float_literal))
+            (string_literal))
+          (match_arm
+            (wildcard_pattern)
+            (string_literal)))))))
+
+================================================================================
+Test inheritance, calls and nested settings
+================================================================================
+
+test child { ..base; model = demo; args = ["a", { n: 3 }]; mode = check(S::safe); }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (test_declaration
+    (identifier)
+    (identifier)
+    (test_setting
+      (identifier))
+    (test_setting
+      (identifier)
+      (string_literal)
+      (identifier)
+      (integer_literal))
+    (test_setting
+      (identifier)
+      (identifier)
+      (scoped_identifier
+        (identifier)
+        (identifier)))))
+
+================================================================================
+Variant pipes next to closures and ghost fields
+================================================================================
+
+type T = | A | B
+fn read(t: T) -> Int { match t { A { #n: x } => x, B => 0 } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (variant_list
+      (constructor_declaration
+        (identifier))
+      (constructor_declaration
+        (identifier))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (match_expression
+        (identifier)
+        (match_block
+          (match_arm
+            (struct_pattern
+              (identifier)
+              (field_pattern
+                (field_identifier)
+                (identifier)))
+            (identifier))
+          (match_arm
+            (identifier)
+            (integer_literal)))))))

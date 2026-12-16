@@ -31,11 +31,13 @@
   "struct"
   "type"
   "trait"
+  "effect"
   "impl"
 ] @keyword.type
 
 [
   "const"
+  "test"
   "model"
   "spec"
   "let"
@@ -80,6 +82,9 @@
   (negative_literal)
 ] @number
 
+(float_literal) @number.float
+(char_literal) @character
+(string_literal) @string
 (boolean_literal) @boolean
 
 [
@@ -131,7 +136,8 @@
   name: (identifier) @function)
 
 (constructor_declaration
-  name: (identifier) @constructor)
+  name: (identifier) @constructor
+  (#not-any-of? @constructor "Some" "None"))
 
 (constant_identifier) @constant
 

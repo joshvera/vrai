@@ -26,10 +26,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod bitvec;
 mod branching;
+pub mod coi;
 pub mod commit;
+pub mod float;
 mod past;
 mod probability;
-pub mod coi;
+pub mod rational;
 pub mod sroa;
 mod subaction;
 mod trace;
@@ -40,6 +42,7 @@ pub mod value_bytes;
 pub use branching::{BranchFormula, BranchOp};
 pub use past::PastFormula;
 pub use probability::ProbabilityOp;
+pub use rational::Rational;
 pub use subaction::{SubActionRule, sub_action};
 pub use trace::{Edge, Event, Log, LogProbe, Logs, OpSeen, Order, Place, Seen, Trace};
 pub use validate::Invalid;
@@ -228,6 +231,14 @@ pub enum Type {
     Tuple(Vec<Ty>),
     /// A nominal machine integer, distinct even from an Int or a range with the same bounds.
     BitVec(bitvec::BitVecType),
+    /// A sized floating-point scalar (`f8`, `f16`, `f32`, `f64`).
+    Float(float::FloatType),
+    /// An exact `gcd`-normalized rational number (`p / q`, `q > 0`).
+    Rational,
+    /// A Unicode scalar value (`'a'`, `'🖖'`).
+    Char,
+    /// A valid UTF-8 string (`"hello 🖖"`).
+    String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -256,6 +267,13 @@ pub struct Field {
     pub name: String,
     pub ty: Ty,
     pub span: Span,
+}
+
+impl Field {
+    /// Returns `true` if this is a `#field` ghost field.
+    pub fn is_ghost(&self) -> bool {
+        self.name.starts_with('#')
+    }
 }
 
 /// A constructor of a variant. Its payload is its fields, in order. A positional payload
@@ -540,6 +558,14 @@ pub enum ExprKind {
     Enabled(ActionId, Vec<Expr>),
     /// A checked literal including its signedness and width, with all 64 bits intact.
     BitVec(bitvec::BitVec),
+    /// A sized floating-point literal with canonical bits.
+    Float(float::FloatVal),
+    /// An exact canonical rational literal.
+    Rational(rational::Rational),
+    /// A Unicode scalar literal (`'a'`, `'🖖'`).
+    Char(char),
+    /// A UTF-8 string literal (`"hello"`).
+    Str(String),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -633,6 +659,78 @@ pub enum Builtin {
     /// recursion too deep, is still an error. No spec writes it: `--cover` wraps each goal in
     /// it, so a goal undefined in a state is not met there and the search goes on.
     Defined,
+    /// Sized IEEE 754 / OCP FP8 floating-point operations.
+    Float(float::FloatOp),
+    /// Exact rational arithmetic and conversion operations.
+    Rational(RationalOp),
+    /// Unicode character and UTF-8 string operations.
+    Text(TextOp),
+}
+
+/// Operations on exact [`Type::Rational`] values.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RationalOp {
+    New,
+    FromInt,
+    Num,
+    Den,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Neg,
+    Abs,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Floor,
+    Ceil,
+    Trunc,
+    Round,
+    IsInt,
+}
+
+/// Operations on Unicode [`Type::Char`] and UTF-8 [`Type::String`].
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextOp {
+    /// `Char -> Int` (Unicode scalar codepoint `0..=0x10FFFF`).
+    CharCode,
+    /// `Int -> Option<Char>` (`Some(c)` for valid Unicode scalars, `None` otherwise).
+    CharFromCode,
+    /// `Char -> Int` (UTF-8 encoded length in bytes, `1..=4`).
+    CharLenUtf8,
+    /// `Char -> Bool`.
+    CharIsAscii,
+    /// `Char -> String`.
+    CharToString,
+    /// `String -> Int` (Unicode scalar count).
+    StrLen,
+    /// `String -> Int` (UTF-8 byte length).
+    StrByteLen,
+    /// `(String, String) -> String`.
+    StrConcat,
+    /// `(String, Int) -> Char` (0-indexed Unicode scalar access).
+    StrIndex,
+    /// `(String, Int, Int) -> String` (`[lo, hi)` Unicode scalar slice).
+    StrSlice,
+    /// `String -> Seq<Char>` (Unicode scalar values).
+    StrChars,
+    /// `String -> Seq<u8>` (UTF-8 bytes).
+    StrBytes,
+    /// `Seq<Char> -> String`.
+    StrFromChars,
+    /// `(String, String) -> Bool`.
+    StrContains,
+    /// `(String, String) -> Bool`.
+    StrStartsWith,
+    /// `(String, String) -> Bool`.
+    StrEndsWith,
+    /// `(Char, Char) -> Bool` or `(String, String) -> Bool`.
+    Lt,
+    Le,
+    Gt,
+    Ge,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -644,10 +742,16 @@ pub enum Pattern {
     Atom(TypeId, u32),
     /// A constructor and patterns for its payload, in order.
     Ctor(TypeId, u32, Vec<Pattern>),
+    /// A struct pattern: `State { a, b: p, .. }`, fields in declaration order.
+    Struct(TypeId, Vec<Pattern>),
     Tuple(Vec<Pattern>),
     /// Alternatives, which bind the same locals.
     Or(Vec<Pattern>),
     BitVec(bitvec::BitVec),
+    Float(float::FloatVal),
+    Rational(rational::Rational),
+    Char(char),
+    Str(String),
 }
 
 /// What a model checks. The functions it names have these shapes, which
@@ -1032,6 +1136,10 @@ impl Expr {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_)
             | ExprKind::Local(_) => {}
@@ -1258,9 +1366,7 @@ impl Program {
     /// Returns the index into [`Program::traits`] if `state_field` is a linear opaque `any Trait`
     /// field on `State`.
     pub fn opaque_field_trait(&self, state_field: u32) -> Option<usize> {
-        self.opaque_fields
-            .iter()
-            .find_map(|&(f, t)| (f == state_field).then_some(t as usize))
+        self.opaque_fields.iter().find_map(|&(f, t)| (f == state_field).then_some(t as usize))
     }
 
     /// Returns `(trait_index, SelfMode)` if `action` is a concrete trait action method.
@@ -1313,9 +1419,11 @@ impl Program {
                 !arms.is_empty() && arms.iter().all(|(_, arm)| self.step_is_det_total(arm))
             }
             Step::Any(branches) if branches.len() == 1 => self.step_is_det_total(&branches[0]),
-            Step::Stop | Step::OneOf { .. } | Step::Random { .. } | Step::Any(_) | Step::Bind { .. } => {
-                false
-            }
+            Step::Stop
+            | Step::OneOf { .. }
+            | Step::Random { .. }
+            | Step::Any(_)
+            | Step::Bind { .. } => false,
         }
     }
 
@@ -1327,9 +1435,7 @@ impl Program {
                 Type::Bool => true,
                 Type::Def(id) => match &self.def(*id).kind {
                     TypeDefKind::Atoms(atoms) => !atoms.is_empty(),
-                    TypeDefKind::Variant(ctors) => {
-                        ctors.iter().any(|c| c.fields.is_empty())
-                    }
+                    TypeDefKind::Variant(ctors) => ctors.iter().any(|c| c.fields.is_empty()),
                     _ => false,
                 },
                 _ => false,
@@ -1396,7 +1502,14 @@ impl Program {
         fn finite(p: &Program, ty: Ty, open: &mut Vec<TypeId>) -> bool {
             match p.ty(ty) {
                 Type::Bool | Type::Range { .. } => true,
-                Type::Int | Type::Nat | Type::Seq(_) | Type::BitVec(_) => false,
+                Type::Int
+                | Type::Nat
+                | Type::Seq(_)
+                | Type::BitVec(_)
+                | Type::Float(_)
+                | Type::Rational
+                | Type::Char
+                | Type::String => false,
                 Type::Set(t) => finite(p, *t, open),
                 Type::Map(k, v) => finite(p, *k, open) && finite(p, *v, open),
                 Type::Tuple(items) => items.iter().all(|t| finite(p, *t, open)),
@@ -1427,7 +1540,14 @@ impl Program {
     pub fn ty_consts(&self, ty: Ty, f: &mut impl FnMut(ConstId)) {
         fn walk(p: &Program, ty: Ty, f: &mut impl FnMut(ConstId), seen: &mut Vec<TypeId>) {
             match p.ty(ty) {
-                Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) => {}
+                Type::Bool
+                | Type::Int
+                | Type::Nat
+                | Type::BitVec(_)
+                | Type::Float(_)
+                | Type::Rational
+                | Type::Char
+                | Type::String => {}
                 Type::Range { lo, hi } => {
                     f(*lo);
                     f(*hi);
@@ -1525,6 +1645,10 @@ impl Program {
                     Type::Int => write!(f, "Int"),
                     Type::Nat => write!(f, "Nat"),
                     Type::BitVec(ty) => write!(f, "{ty}"),
+                    Type::Float(ty) => write!(f, "{ty}"),
+                    Type::Rational => write!(f, "Rational"),
+                    Type::Char => write!(f, "Char"),
+                    Type::String => write!(f, "String"),
                     Type::Range { lo, hi } => write!(
                         f,
                         "{}..={}",
@@ -1575,6 +1699,10 @@ fn drain_ir_expr(work: &mut Vec<DropItem>, kind: ExprKind) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Rational(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_) => {}
@@ -1769,9 +1897,16 @@ fn drain(mut work: Vec<DropItem>) {
                 | Pattern::Bool(_)
                 | Pattern::Int(_)
                 | Pattern::BitVec(_)
+                | Pattern::Float(_)
+                | Pattern::Rational(_)
+                | Pattern::Char(_)
+                | Pattern::Str(_)
                 | Pattern::Bind(_)
                 | Pattern::Atom(..) => {}
-                Pattern::Ctor(_, _, items) | Pattern::Tuple(items) | Pattern::Or(items) => {
+                Pattern::Ctor(_, _, items)
+                | Pattern::Struct(_, items)
+                | Pattern::Tuple(items)
+                | Pattern::Or(items) => {
                     work.extend(items.into_iter().map(DropItem::Pattern));
                 }
             },

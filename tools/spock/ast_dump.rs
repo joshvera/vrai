@@ -30,6 +30,7 @@ fn ty(t: &TypeExpr) -> J {
         TypeExprKind::Path(p, args) => json!({"Path": [path(p), list(args, ty)]}),
         TypeExprKind::Tuple(ts) => json!({"Tuple": list(ts, ty)}),
         TypeExprKind::AnyTrait(..) => json!({"Unsupported": "any Trait"}),
+        TypeExprKind::Fn { .. } => json!({"Unsupported": "function type"}),
         TypeExprKind::Range { lo, hi, inclusive } => {
             json!({"Range": {"lo": expr(lo), "hi": expr(hi), "inclusive": inclusive}})
         }
@@ -41,6 +42,9 @@ fn pattern(p: &Pattern) -> J {
         PatternKind::Wild => json!("Wild"),
         PatternKind::Path(q) => json!({"Path": path(q)}),
         PatternKind::Int(n) => json!({"Int": n}),
+        PatternKind::Float(_) => json!({"Unsupported": "float literal"}),
+        PatternKind::Char(_) => json!({"Unsupported": "char literal"}),
+        PatternKind::Str(_) => json!({"Unsupported": "string literal"}),
         PatternKind::BitVec(s) => json!({"BitVec": s}),
         PatternKind::Bool(b) => json!({"Bool": b}),
         PatternKind::Positional(q, ps) => json!({"Positional": [path(q), list(ps, pattern)]}),
@@ -128,6 +132,9 @@ fn expr_kind(kind: &ExprKind) -> J {
     match kind {
         ExprKind::Bool(b) => json!({"Bool": b}),
         ExprKind::Int(n) => json!({"Int": n}),
+        ExprKind::Float(_) => json!({"Unsupported": "float literal"}),
+        ExprKind::Char(_) => json!({"Unsupported": "char literal"}),
+        ExprKind::Str(_) => json!({"Unsupported": "string literal"}),
         ExprKind::BitVec(s) => json!({"BitVec": s}),
         ExprKind::Path(p) => json!({"Path": path(p)}),
         ExprKind::SelfValue => json!("SelfValue"),
@@ -176,6 +183,10 @@ fn expr_kind(kind: &ExprKind) -> J {
         }
         ExprKind::If { cond, then, otherwise } => json!({"If": {
             "cond": expr(cond), "then": block(then), "otherwise": opt(otherwise, |e| expr(e))}}),
+        ExprKind::Try(_) => json!({"Unsupported": "try expression"}),
+        ExprKind::Match { arms, .. } if arms.iter().any(|a| a.guard.is_some()) => {
+            json!({"Unsupported": "guarded match"})
+        }
         ExprKind::Match { scrutinee, arms } => json!({"Match": {
             "scrutinee": expr(scrutinee),
             "arms": list(arms, |a| json!({"pattern": pattern(&a.pattern), "body": expr(&a.body)}))}}),
@@ -194,8 +205,23 @@ fn expr_kind(kind: &ExprKind) -> J {
         }
         ExprKind::Random { name, set, outcome } => json!({"Random": {
             "name": id(name), "set": expr(set), "outcome": block(outcome)}}),
-        ExprKind::Closure { params, body } => {
-            json!({"Closure": {"params": list(params, param), "body": expr(body)}})
+        // The compact Lean schema represents only named, explicitly typed parameters.
+        // Keep the body (including block statements) and never erase a return annotation.
+        ExprKind::Closure { ret: Some(_), .. } => json!({"Unsupported": "closure return type"}),
+        ExprKind::Closure {
+            style: ClosureStyle::Fn | ClosureStyle::Pipe,
+            params,
+            ret: None,
+            body,
+        } => {
+            let mut encoded = Vec::with_capacity(params.len());
+            for p in params {
+                let (Some(name), Some(t)) = (p.as_ident(), &p.ty) else {
+                    return json!({"Unsupported": "inferred or pattern closure parameter"});
+                };
+                encoded.push(json!({"name": id(name), "ty": ty(t)}));
+            }
+            json!({"Closure": {"params": encoded, "body": expr(body)}})
         }
     }
 }
@@ -272,6 +298,7 @@ fn item(i: &Item) -> J {
         Item::Model(m) => json!({"Model": {
             "name": id(&m.name), "base": opt(&m.base, id),
             "entries": list(&m.entries, model_entry)}}),
+        Item::Test(_) => json!({"Unsupported": "test declaration"}),
         Item::Trait(_) => json!({"Unsupported": "trait"}),
         Item::Interface(i) if i.ops.iter().any(|o| o.read || o.spec) => {
             json!({"Unsupported": "trait with reads"})
@@ -299,5 +326,43 @@ fn main() {
         let name = format!("{}.json", spec.replace('/', "_").trim_end_matches(".spock"));
         std::fs::write(format!("{out_dir}/{name}"), doc.to_string()).unwrap();
         println!("{}", json!({"spec": spec, "items": file.items.len()}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_closure_keeps_the_binder_type_and_block() {
+        let e = spock_syntax::parse_expr("fn(s: State) { let x = s; x }").unwrap();
+        let j = expr(&e);
+        assert_eq!(
+            j["Closure"]["params"],
+            json!([{"name":"s","ty":{"Path":[["State"],[]]}}])
+        );
+        // This is a parser export. Lowering separately diagnoses legacy pipe syntax.
+        let pipe = spock_syntax::parse_expr("|s: State| s").unwrap();
+        assert_eq!(expr(&pipe)["Closure"]["params"], j["Closure"]["params"]);
+        let block = &j["Closure"]["body"]["Block"];
+        assert_eq!(block["stmts"][0]["Let"]["value"], json!({"Path":["s"]}));
+        assert_eq!(block["tail"], json!({"Path":["x"]}));
+    }
+
+    #[test]
+    fn unsupported_syntax_is_not_exported_as_a_simpler_expression() {
+        for source in [
+            "fn(s) { s }",
+            "fn((x, y): (Int, Int)) { x }",
+            "fn(x: Int) -> Int { x }",
+            "match x { y if y > 0 => y, _ => 0 }",
+            "x?",
+            "1.5",
+            "'x'",
+            r#""abc""#,
+        ] {
+            let e = spock_syntax::parse_expr(source).unwrap();
+            assert!(expr(&e)["Unsupported"].is_string(), "{source}");
+        }
     }
 }

@@ -5,6 +5,8 @@
 #[path = "drive/kvs_generated.rs"]
 #[rustfmt::skip]
 mod generated;
+#[path = "drive/kvs_bounded.rs"]
+mod bounded;
 #[path = "drive/kvs_store.rs"]
 mod store;
 

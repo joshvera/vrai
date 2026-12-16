@@ -1,16 +1,11 @@
-//! Effects are written as traits (Leo's 0.15 syntax): `trait Net { action new() -> Self;
-//! action send(self, ..) -> (Self, Sent); }`, a field `net: any Net`, handlers `impl Net for
-//! Bag { .. }`, and a model's `type Net = Bag;`. [`lift`] reads such a file as the effect
-//! checks know it: each trait of the file with no type parameters becomes the interface of
-//! its actions, `any Net` becomes `Net`, and `impl Net for Bag` becomes `impl Bag`. The
-//! checks and the handler substitution in [`super::resolve`] then run unchanged.
-//!
-//! A trait with type parameters, or one a file imports, is not an effect: it lowers as a
-//! trait, with the trait checks of `lower::traits`.
+//! Lift only local, non-generic `effect` declarations. Generic and imported effects
+//! are marked by `Lowerer::trait_effects` after binding. Plain traits stay opaque.
 
 use std::collections::{HashMap, HashSet};
 
-use spock_syntax::ast::{File, InterfaceItem, Item, OpDecl, SelfMode, TypeExpr, TypeExprKind};
+use spock_syntax::ast::{
+    File, InterfaceItem, Item, OpDecl, SelfMode, TraitKeyword, TypeExpr, TypeExprKind,
+};
 
 use super::visit::Subst;
 
@@ -20,7 +15,9 @@ pub fn lift(file: &File) -> Option<File> {
         .items
         .iter()
         .filter_map(|item| match item {
-            Item::Trait(t) if t.type_params.is_empty() => Some(t.name.text.as_str()),
+            Item::Trait(t) if t.keyword == TraitKeyword::Effect && t.type_params.is_empty() => {
+                Some(t.name.text.as_str())
+            }
             _ => None,
         })
         .collect();
@@ -36,7 +33,7 @@ pub fn lift(file: &File) -> Option<File> {
     let mut out = file.clone();
     for item in &mut out.items {
         match item {
-            Item::Trait(t) if map.contains_key(&t.name.text) => {
+            Item::Trait(t) if t.keyword == TraitKeyword::Effect && t.type_params.is_empty() => {
                 let name = t.name.clone();
                 let own = |ty: &TypeExpr| {
                     let mut ty = ty.clone();
@@ -106,6 +103,9 @@ pub(super) fn self_to(t: &mut TypeExpr, name: &str) {
         }
         TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {
             ts.iter_mut().for_each(|a| self_to(a, name))
+        }
+        TypeExprKind::Fn { params, ret } => {
+            params.iter_mut().chain([ret.as_mut()]).for_each(|a| self_to(a, name))
         }
         TypeExprKind::Range { .. } => {}
     }

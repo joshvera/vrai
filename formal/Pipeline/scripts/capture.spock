@@ -1,0 +1,12 @@
+fn fair(x: Int, y: Int) -> Int { y }
+struct S { n: Int }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action step(self, n: Int) -> S { S { n: n } }
+    action next(self) -> S { self.step(7) }
+}
+model mc {
+    init = S::init;
+    next = S::next;
+    fairness = [all x in {7} { weakly_fair(fn(s: S) { s.step(fair(1, x)) }) }];
+}

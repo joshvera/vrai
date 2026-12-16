@@ -1,0 +1,20 @@
+struct S { n: Int }
+impl S {
+    action start() -> S { S { n: 0 } }
+    action put(self, x: Int) -> S { S { n: x } }
+    action step(self) -> S {
+        any {
+            any x in 0..=2 { S { n: x } },
+            self.put(self.n + 1),
+        }
+    }
+    fn allowed(self) -> Bool { true }
+    fn safe(self) -> Bool { self.n in { x for x in 0..=10 } }
+}
+spec behavior { init = S::start; next = S::step; }
+model demo {
+    spec = behavior;
+    constraints = [S::allowed];
+    invariants = [S::safe];
+    deadlock = true;
+}

@@ -75,7 +75,7 @@ def trTemp (st : _root_.Surface.Check.St) (S : Ty) : Nat → (Γ : TyEnv) → Cx
       | .mk pat dom _ :: bs =>
         let (d, c, _) ← binderDom 1000 .empty Γ cx pat.sp dom
         let t ← setElem "a temporal binder" d.ty
-        let (v, lets, cx') ← bindPat (Φ := .empty) 1000 cx pat c t
+        let (v, lets, cx') ← bindPat (Φ := .empty) 1000 (cx.quantScope pat) pat c t
         if !lets.isEmpty then throw "translator: a temporal binder with a pattern"
         let dt : Tm .empty Γ (.set t) ← d.tm.at? (.set t) "a temporal binder's domain"
         let inner ← trTemp st S fuel (Γ.extend v t) cx' (.mk (.quant q bs (.mk [] tail bsp)) sp)

@@ -5,7 +5,7 @@ defaultTargets = ["InteropLentil"]
 [[require]]
 name = "lentil"
 git = "https://github.com/verse-lab/Lentil"
-rev = "8626b0e698f278710d6fdccb42282284381a78d9"
+rev = "08229d5850af73ac07d60d5f803e4cba30d30959"
 
 [[require]]
 name = "Composed"

@@ -1,0 +1,20 @@
+{
+  "git": {
+    "veil": "b1128cc5e0df337443b268e3c78dd2aaabf2706e",
+    "proofwidgets": "df72b022e558978a1c50264cfc4d7fec86fa8e04",
+    "aesop": "4a174c490d8707121c4a9290800489f105d85e07",
+    "batteries": "66e469188fe07963e5cf666c7d4433f45b8131c5",
+    "lentil": "61e533f322b95c58ba27822d365383122efec0c7",
+    "Lasso": "74515461312c16e466a0fbd1f0debc1acae564ad",
+    "VerifiedHAMT": "244601f8deb02c0d6d8f855bebc4bbe368ad0c98",
+    "Loom": "dc269f28f868233c64c96ccdf3b680558fc54186",
+    "smt": "b8633e75c15b51134b4e6d6d3d15668d959e519f",
+    "Qq": "dce0ad79c486cb1fb504af04f953c3466b0c6db8",
+    "cvc5": "d19a134c237ec7f0cb86c2027062eedeb577a9a9",
+    "auto": "30f46ddb9a68d6878f5a1337eb2565ba4e70126b"
+  },
+  "path": {
+    "Composed": "../../Composed",
+    "TypedTLA": "../../Composed/../TypedTLA"
+  }
+}

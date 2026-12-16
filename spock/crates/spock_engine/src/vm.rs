@@ -178,20 +178,13 @@ impl<'s> Iter<'s> {
     }
 }
 
-/// A call: where to return, and, for a call to a function already running, the running
-/// call's values the new one's body overwrites.
-struct Frame<'s> {
+/// A call: where to return, and, for a call to a function already running, the starting
+/// offsets into the VM's flat saved stacks (`saved_regs`, `saved_iters`, `saved_builders`).
+struct Frame {
     func: u32,
     ret: usize,
     dst: Reg,
-    saved: Option<Saved<'s>>,
-}
-
-/// A function's registers, loops and builders, of a call another call to it interrupts.
-struct Saved<'s> {
-    regs: Vec<Word>,
-    iters: Vec<Iter<'s>>,
-    builders: Vec<Builder>,
+    saved: Option<(usize, usize, usize)>,
 }
 
 /// The words a `BuildStart` to `BuildFinish` collects. Machine code pushes a word itself
@@ -276,7 +269,13 @@ pub(crate) struct Vm<'c, 's> {
     stack: Vec<u32>,
     /// How many states `emit` has been given, kept or not: [`Inst::Emitted`].
     emitted: u64,
-    frames: Vec<Frame<'s>>,
+    frames: Vec<Frame>,
+    /// Reusable flat stacks for recursive `CallFn` frame saves (zero per-call heap allocs).
+    saved_regs: Vec<Word>,
+    saved_iters: Vec<Iter<'s>>,
+    saved_builders: Vec<Builder>,
+    /// Pool of pre-allocated builders recycled across recursive `CallFn` frames (zero malloc/free).
+    free_builders: Vec<Builder>,
     /// How many of the frames are calls to each function.
     running: Vec<u32>,
     args: Vec<Word>,
@@ -288,6 +287,8 @@ pub(crate) struct Vm<'c, 's> {
     cur_overflow: Overflow,
     /// When running `init` on several workers: which of its units are this worker's.
     pub split: Option<Splitter<'c>>,
+    /// Optional loop/call budget for bounded compile-time constant folding (`usize::MAX` = unlimited).
+    step_budget: usize,
     /// The states the model's `log` action has set aside so far (`Inst::Note`).
     notes: Vec<Noted>,
     /// The operations the step being built has done so far (`Inst::OpPush`).
@@ -347,6 +348,10 @@ impl<'c, 's> Vm<'c, 's> {
             stack: Vec::with_capacity(64),
             emitted: 0,
             frames: Vec::new(),
+            saved_regs: Vec::new(),
+            saved_iters: Vec::new(),
+            saved_builders: Vec::new(),
+            free_builders: Vec::new(),
             running: vec![0; code.functions.len()],
             args: Vec::new(),
             next: vec![Word::FALSE; vars],
@@ -356,6 +361,7 @@ impl<'c, 's> Vm<'c, 's> {
             notes: Vec::new(),
             ops: Vec::new(),
             fuel: u64::MAX,
+            step_budget: usize::MAX,
             tries: Vec::new(),
             try_base: 0,
             images: HashSet::new(),
@@ -392,6 +398,10 @@ impl<'c, 's> Vm<'c, 's> {
             builders,
             stack,
             frames: Vec::new(),
+            saved_regs: Vec::new(),
+            saved_iters: Vec::new(),
+            saved_builders: Vec::new(),
+            free_builders: Vec::new(),
             running,
             args,
             next,
@@ -401,6 +411,7 @@ impl<'c, 's> Vm<'c, 's> {
             notes,
             ops: Vec::new(),
             fuel: u64::MAX,
+            step_budget: usize::MAX,
             tries,
             try_base: 0,
             emitted: 0,
@@ -447,6 +458,22 @@ impl<'c, 's> Vm<'c, 's> {
         }
     }
 
+    /// Runs `entry` on the VM loop with a step budget (for bounded compile-time folding).
+    pub fn run_bounded(
+        &mut self,
+        heap: &mut Heap<'s>,
+        entry: &Entry,
+        budget: usize,
+    ) -> Result<bool> {
+        let prev = self.step_budget;
+        self.step_budget = budget;
+        // Folding runs before promotion. Use the ordinary run boundary so a
+        // failed fold also unwinds try regions and operation records.
+        let r = self.run(heap, entry, &[], &mut |_, _, _| Ok(true));
+        self.step_budget = prev;
+        r
+    }
+
     /// Runs the code at `entry` in the current state `cur`. Returns `false` if `emit` stopped
     /// it.
     pub fn run(
@@ -461,7 +488,7 @@ impl<'c, 's> Vm<'c, 's> {
         let outer = std::mem::replace(&mut self.try_base, self.tries.len());
         let code = self.code;
         let pc = code.pos(entry.at);
-        let r = match &code.native {
+        let r = match code.native.get() {
             Some(native) => native.run(self, heap, pc, cur, emit, base),
             None => self.exec(heap, pc, cur, emit, base),
         };
@@ -472,6 +499,9 @@ impl<'c, 's> Vm<'c, 's> {
         for frame in self.frames.drain(..) {
             self.running[frame.func as usize] -= 1;
         }
+        self.saved_regs.clear();
+        self.saved_iters.clear();
+        self.saved_builders.clear();
         r
     }
 
@@ -498,26 +528,51 @@ impl<'c, 's> Vm<'c, 's> {
     pub(crate) fn enter(&mut self, func: u32, args: u32, dst: Reg, ret: usize) -> usize {
         let code = self.code;
         let f = &code.functions[func as usize];
-        self.args.clear();
-        for i in 0..f.params.len() {
-            self.args.push(self.regs[code.args[args as usize + i] as usize]);
+        let nparams = f.params.len();
+        let mut stack_args = [Word::FALSE; 8];
+        if nparams <= 8 {
+            for (i, dst_a) in stack_args[..nparams].iter_mut().enumerate() {
+                *dst_a = self.regs[code.args[args as usize + i] as usize];
+            }
+        } else {
+            self.args.clear();
+            for i in 0..nparams {
+                self.args.push(self.regs[code.args[args as usize + i] as usize]);
+            }
         }
         let saved = (self.running[func as usize] > 0).then(|| {
             let (r, i, b) = (f.regs, f.iters, f.builders);
-            Saved {
-                regs: self.regs[r.0 as usize..r.1 as usize].to_vec(),
-                iters: (i.0..i.1)
-                    .map(|i| std::mem::replace(&mut self.iters[i as usize], Iter::empty()))
-                    .collect(),
-                builders: (b.0..b.1)
-                    .map(|b| std::mem::take(&mut self.builders[b as usize]))
-                    .collect(),
+            let rs = self.saved_regs.len();
+            let is = self.saved_iters.len();
+            let bs = self.saved_builders.len();
+            self.saved_regs.extend_from_slice(&self.regs[r.0 as usize..r.1 as usize]);
+            for k in i.0..i.1 {
+                self.saved_iters
+                    .push(std::mem::replace(&mut self.iters[k as usize], Iter::empty()));
             }
+            for k in b.0..b.1 {
+                let mut fresh = self.free_builders.pop().unwrap_or_default();
+                fresh.len = 0;
+                // A builder recycled from an unbounded loop may have a larger buffer.
+                fresh.cap = if code.limited[k as usize].is_some() {
+                    fresh.buf.capacity().min(MAX_WORDS)
+                } else {
+                    fresh.buf.capacity()
+                };
+                self.saved_builders.push(std::mem::replace(&mut self.builders[k as usize], fresh));
+            }
+            (rs, is, bs)
         });
         self.running[func as usize] += 1;
         self.frames.push(Frame { func, ret, dst, saved });
-        for (p, v) in f.params.iter().zip(&self.args) {
-            self.regs[*p as usize] = *v;
+        if nparams <= 8 {
+            for (p, &v) in f.params.iter().zip(&stack_args[..nparams]) {
+                self.regs[*p as usize] = v;
+            }
+        } else {
+            for (p, &v) in f.params.iter().zip(&self.args) {
+                self.regs[*p as usize] = v;
+            }
         }
         code.pos(f.at)
     }
@@ -669,6 +724,24 @@ impl<'c, 's> Vm<'c, 's> {
         Ok(())
     }
 
+    /// `IterMaps`: loop `it` goes over the indices `0..|vals|^|keys|` of `maps(keys, vals)`.
+    fn iter_maps(&mut self, heap: &Heap<'s>, it: u32, keys: Word, vals: Word) -> Result<()> {
+        self.epochs[it as usize] += 1;
+        let n = heap.maps_count(keys, vals)?;
+        self.spend(n)?;
+        self.iters[it as usize] = Iter::range(0, n);
+        Ok(())
+    }
+
+    /// `IterSubsets`: loop `it` goes over the indices `0..2^|src|` of `src.subsets()`.
+    fn iter_subsets(&mut self, heap: &Heap<'s>, it: u32, src: Word) -> Result<()> {
+        self.epochs[it as usize] += 1;
+        let n = heap.subsets_count(src)?;
+        self.spend(n)?;
+        self.iters[it as usize] = Iter::range(0, n);
+        Ok(())
+    }
+
     /// `BuildPush`: `w` goes after the words builder `b` holds.
     #[inline]
     fn build_push(&mut self, heap: &Heap<'s>, b: u32, w: Word) -> Result<()> {
@@ -755,15 +828,20 @@ impl<'c, 's> Vm<'c, 's> {
     fn pop_frame(&mut self) -> (Reg, usize) {
         let frame = self.frames.pop().expect("a frame");
         self.running[frame.func as usize] -= 1;
-        if let Some(saved) = frame.saved {
+        if let Some((rs, is, bs)) = frame.saved {
             let f = &self.code.functions[frame.func as usize];
             let (r, i, b) = (f.regs, f.iters, f.builders);
-            self.regs[r.0 as usize..r.1 as usize].copy_from_slice(&saved.regs);
-            for (k, iter) in (i.0..i.1).zip(saved.iters) {
+            self.regs[r.0 as usize..r.1 as usize].copy_from_slice(&self.saved_regs[rs..]);
+            self.saved_regs.truncate(rs);
+            for (k, iter) in (i.0..i.1).zip(self.saved_iters.drain(is..)) {
                 self.iters[k as usize] = iter;
             }
-            for (k, builder) in (b.0..b.1).zip(saved.builders) {
-                self.builders[k as usize] = builder;
+            for (k, builder) in (b.0..b.1).zip(self.saved_builders.drain(bs..)) {
+                let mut old = std::mem::replace(&mut self.builders[k as usize], builder);
+                if old.buf.capacity() > 0 && self.free_builders.len() < 64 {
+                    old.len = 0;
+                    self.free_builders.push(old);
+                }
             }
         }
         (frame.dst, frame.ret)
@@ -820,6 +898,12 @@ impl<'c, 's> Vm<'c, 's> {
         }
         self.run(heap, entry, cur, &mut |_, _, _| Ok(true))?;
         Ok(heap.as_bool(self.regs[entry.result as usize]))
+    }
+
+    /// Evaluates a 1-state function (such as `view = State::view`) on `cur` and returns its word.
+    pub fn eval(&mut self, heap: &mut Heap<'s>, entry: &Entry, cur: &[Word]) -> Result<Word> {
+        self.run(heap, entry, cur, &mut |_, _, _| Ok(true))?;
+        Ok(self.regs[entry.result as usize])
     }
 
     /// The value of `param` with `args` in its parameters: in `cur`, or on the step from `cur`
@@ -917,6 +1001,25 @@ impl<'c, 's> Vm<'c, 's> {
         domain.map(heap, &self.state(cur, src)[slots])
     }
 
+    fn store_map_at(&mut self, heap: &mut Heap<'s>, field: u32, keys: Word, vals: Word, idx: Word) {
+        let (slots, domain) = self.map_field(field);
+        let ks = heap.store.words(keys);
+        if ks == domain.keys.as_slice() {
+            let vs = heap.store.words(vals);
+            let base = vs.len() as u64;
+            let mut rem = heap.as_int(idx) as u64;
+            for i in (0..ks.len()).rev() {
+                let d = (rem % base) as usize;
+                rem /= base;
+                self.next[slots.start + i] = vs[d];
+            }
+            self.next_overflow.set(field, None);
+        } else {
+            let map = heap.map_at(keys, vals, idx);
+            self.store_field(heap, field, map);
+        }
+    }
+
     fn store_field(&mut self, heap: &mut Heap, field: u32, map: Word) {
         let (slots, domain) = self.map_field(field);
         let fits = domain.spread(heap.store, map, &mut self.next[slots]);
@@ -1009,6 +1112,14 @@ impl<'c, 's> Vm<'c, 's> {
                     let map = self.regs[src as usize];
                     self.store_field(heap, field, map);
                 }
+                Inst::StoreMapAt { field, keys, vals, idx } => {
+                    let (keys, vals, idx) = (
+                        self.regs[keys as usize],
+                        self.regs[vals as usize],
+                        self.regs[idx as usize],
+                    );
+                    self.store_map_at(heap, field, keys, vals, idx);
+                }
                 Inst::CopyField { field } => {
                     // Slot by slot, as machine code does: `Fresh` let go of every field held
                     // whole, and a field is copied before anything writes it.
@@ -1077,10 +1188,26 @@ impl<'c, 's> Vm<'c, 's> {
                     let (lo, hi) = (self.regs[lo as usize], self.regs[hi as usize]);
                     tri!(self.iter_range(heap, it, lo, hi, inclusive));
                 }
-                Inst::IterNext { it, dst, done } => match self.iters[it as usize].next() {
-                    Some(w) => self.regs[dst as usize] = w,
-                    None => pc = done.0 as usize,
-                },
+                Inst::IterMaps { it, keys, vals } => {
+                    let (keys, vals) = (self.regs[keys as usize], self.regs[vals as usize]);
+                    tri!(self.iter_maps(heap, it, keys, vals));
+                }
+                Inst::IterSubsets { it, src } => {
+                    let src = self.regs[src as usize];
+                    tri!(self.iter_subsets(heap, it, src));
+                }
+                Inst::IterNext { it, dst, done } => {
+                    if self.step_budget != usize::MAX {
+                        if self.step_budget == 0 {
+                            return Err(Error::new("compile-time fold budget exceeded"));
+                        }
+                        self.step_budget -= 1;
+                    }
+                    match self.iters[it as usize].next() {
+                        Some(w) => self.regs[dst as usize] = w,
+                        None => pc = done.0 as usize,
+                    }
+                }
                 Inst::Cached { epoch, it, to } => {
                     // A loop has started at least once inside it, and registers start as
                     // false, raw 0: nothing is cached at first.
@@ -1118,6 +1245,22 @@ impl<'c, 's> Vm<'c, 's> {
                     let b = b.map(|r| self.regs[r as usize]);
                     self.regs[dst as usize] = tri!(crate::bitvec::eval(heap, op, a, b));
                 }
+                Inst::Float { op, dst, a, b } => {
+                    let a = self.regs[a as usize];
+                    let b = b.map(|r| self.regs[r as usize]);
+                    self.regs[dst as usize] = tri!(crate::float::eval(heap, op, a, b));
+                }
+                Inst::Rational { op, dst, a, b } => {
+                    let a = self.regs[a as usize];
+                    let b = b.map(|r| self.regs[r as usize]);
+                    self.regs[dst as usize] = tri!(crate::rational::eval(heap, op, a, b));
+                }
+                Inst::Text { op, dst, a, b, c, option_ty } => {
+                    let a = self.regs[a as usize];
+                    let b = b.map(|r| self.regs[r as usize]);
+                    let c = c.map(|r| self.regs[r as usize]);
+                    self.regs[dst as usize] = tri!(crate::text::eval(heap, op, a, b, c, option_ty));
+                }
                 Inst::Field { dst, src, index } => {
                     self.regs[dst as usize] = heap.field(self.regs[src as usize], index);
                 }
@@ -1129,6 +1272,12 @@ impl<'c, 's> Vm<'c, 's> {
                     self.regs[dst as usize] = heap.payload(self.regs[src as usize], index);
                 }
                 Inst::CallFn { func, args, dst } => {
+                    if self.step_budget != usize::MAX {
+                        if self.step_budget == 0 {
+                            return Err(Error::new("compile-time fold budget exceeded"));
+                        }
+                        self.step_budget -= 1;
+                    }
                     pc = tri!(self.call_fn(func, args, dst, pc));
                 }
                 Inst::RetFn { src } => pc = self.leave(src),
@@ -1145,6 +1294,8 @@ fn op3(heap: &mut Heap, op: Op3, a: Word, b: Word, c: Word) -> Result<Word> {
         Op3::Put => Ok(heap.put(a, b, c)),
         Op3::SetIndex => heap.set_index(a, b, c),
         Op3::Slice => heap.slice(a, b, c),
+        Op3::MapAt => Ok(heap.map_at(a, b, c)),
+        Op3::InMaps => Ok(Word::bool(heap.in_maps(a, b, c))),
     }
 }
 
@@ -1177,13 +1328,21 @@ fn build(heap: &mut Heap, kind: Build, builder: &mut Builder, limited: bool) -> 
         Build::Set => builder.with_words(|words| heap.set(words)),
         Build::Seq => heap.seq(words),
         Build::Map => {
-            let mut pairs: Vec<(Word, Word)> =
-                words.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
-            heap.map(&mut pairs)?
+            let chunks = words.as_chunks::<2>().0;
+            if chunks.len() <= 16 {
+                let mut stack = [(Word::FALSE, Word::FALSE); 16];
+                for (i, p) in chunks.iter().enumerate() {
+                    stack[i] = (p[0], p[1]);
+                }
+                heap.map(&mut stack[..chunks.len()])?
+            } else {
+                let mut pairs: Vec<(Word, Word)> = chunks.iter().map(|p| (p[0], p[1])).collect();
+                heap.map(&mut pairs)?
+            }
         }
         Build::SortedMap => heap.map_sorted(words),
         Build::Tuple => heap.tuple(words),
-        Build::Data => heap.data(words[0], &words[1..]),
+        Build::Data => heap.data_words(words),
     })
 }
 
@@ -1202,6 +1361,8 @@ fn op1(heap: &mut Heap, op: Op1, a: Word) -> Result<Word> {
         Op1::Max => heap.max(a)?,
         Op1::CtorOf => heap.ctor_of(a),
         Op1::ToNat => heap.to_nat(a)?,
+        Op1::SubsetsLen => heap.subsets_len(a)?,
+        Op1::RelClosure => heap.rel_closure(a),
     })
 }
 
@@ -1237,5 +1398,9 @@ fn op2(heap: &mut Heap, op: Op2, a: Word, b: Word) -> Result<Word> {
         Op2::Maps => heap.maps(a, b)?,
         Op2::With => heap.with_element(a, b),
         Op2::Without => heap.without_element(a, b),
+        Op2::SubsetAt => heap.subset_at(a, b),
+        Op2::MapsLen => heap.maps_len(a, b)?,
+        Op2::RelReachable => heap.rel_reachable(a, b),
+        Op2::RelJoin => heap.rel_join(a, b),
     })
 }

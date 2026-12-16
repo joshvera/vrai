@@ -230,7 +230,7 @@ impl<'p> Hoist<'p> {
 
     /// Whether evaluating `e` can be an error. False only when no operation in it can fail,
     /// whatever the values.
-    fn can_fail(&mut self, e: &Expr) -> bool {
+    pub(crate) fn can_fail(&mut self, e: &Expr) -> bool {
         let mut fails = false;
         let mut calls = Vec::new();
         e.visit(&mut |e| {
@@ -238,6 +238,10 @@ impl<'p> Hoist<'p> {
                 ExprKind::Bool(_)
                 | ExprKind::Int(_)
                 | ExprKind::BitVec(_)
+                | ExprKind::Float(_)
+                | ExprKind::Rational(_)
+                | ExprKind::Char(_)
+                | ExprKind::Str(_)
                 | ExprKind::Atom(..)
                 | ExprKind::Const(_)
                 | ExprKind::Local(_)
@@ -312,7 +316,10 @@ impl<'p> Hoist<'p> {
                     | Builtin::Min
                     | Builtin::Max
                     | Builtin::ToNat
-                    | Builtin::BitVec(_) => true,
+                    | Builtin::BitVec(_)
+                    | Builtin::Float(_)
+                    | Builtin::Rational(_)
+                    | Builtin::Text(_) => true,
                     // It catches only what is undefined: a limit inside it is still an error.
                     Builtin::Defined => true,
                 },

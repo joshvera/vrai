@@ -1,0 +1,17 @@
+struct State { delivered: Bool }
+
+impl State {
+    action init() -> State { State { delivered: false } }
+    action next(self) -> State {
+        @CHOICE@ ack in {false, true} { State { delivered: self.delivered || ack } }
+    }
+    fn delivered(self) -> Bool { self.delivered }
+    @DEFINITION@
+}
+
+model witness {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    properties = [State::@PROPERTY@];
+}

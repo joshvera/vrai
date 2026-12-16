@@ -105,6 +105,19 @@ structure WalkProbe where
   atState : Val → List Val → List (String × Json) × List Val := fun _ _ => ([], [])
   scrambled : Val → Val → List (String × Json) := fun _ _ => []
 
+/-- Only a well-formed 0.18 scalar at the first failed type can explain a load
+refusal. Malformed widths and unknown constructors must still fail the diff. -/
+private def unsupportedScalar (j : Json) : Bool :=
+  match j with
+  | .str "Rational" | .str "String" | .str "Char" => true
+  | _ => match variant j with
+    | .ok ("Float", .str width) => ["F8", "F16", "F32", "F64"].contains width
+    | _ => false
+
+#guard unsupportedScalar (tag "Float" (.str "F32"))
+#guard !(unsupportedScalar (tag "Float" (.str "F24")))
+#guard !(unsupportedScalar (.str "Unknown"))
+
 /-- `walks IR WALKS OUT`: how many initial states Lean has (or the error), then for every
 state of every walk the engine took: the state as Lean holds it (`state`), for a walk's
 first state whether it is one of Lean's initial states as written (`init`; `init_cmp` when
@@ -115,7 +128,18 @@ as `World.succL` filters them), how many of the values written are not canonical
 answers from its scrambled form (`scramble`). -/
 def walks (irPath walksPath outPath : String)
     (probe : Program → Ctx → WalkProbe := fun _ _ => {}) : IO UInt32 := do
-  let prog ← orThrow irPath (decodeProgram (← readJson irPath))
+  let ir ← readJson irPath
+  let decoded := decodeProgram ir
+  -- Surface can type these 0.18 scalars, but the walk evaluator has no semantics
+  -- for them. Report a load refusal (zero credit). Other decode failures stay fatal.
+  if let .error reason := decoded then
+    let tys ← orThrow irPath (field ir "tys" >>= arr)
+    let first := tys.find? fun t => (decodeTy t).toOption.isNone
+    if first.any unsupportedScalar then
+      let refusal := Json.mkObj [("kind", Json.str "unsupported"), ("msg", Json.str reason)]
+      IO.FS.writeFile outPath ((Json.mkObj [("load", refusal)]).compress ++ "\n")
+      return 0
+  let prog ← orThrow irPath decoded
   let doc ← readJson walksPath
   let out ← IO.FS.Handle.mk outPath .write
   match Ctx.load prog with

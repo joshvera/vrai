@@ -24,7 +24,7 @@ env:
   SPOCK_SYM_REV: 6dbf6807e95bbb515c136c15ec57952db9a9864d
 jobs:
   roundtrip:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -64,7 +64,7 @@ jobs:
   # (Cert.Spock's World: the mapping, the spec's steps, the fairness instances; F0014, "The
   # walk diff"). formal/Pipeline diffs elabRefine against the same World.
   walks:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -135,8 +135,9 @@ jobs:
       # The VM against the machine code (docs/F0014, "The walk diff on the VM"): every model's walk document
       # must be the same, exactly, so that the walk diff against Lean above holds for the VM
       # as written. A differing model is diffed against Lean on both backends' walks to say
-      # which one Lean agrees with. The VM's second dump must equal its first. Floors: 212
-      # models compared today, 53 refused (symmetry, constraints, no initial state); seeded
+      # which one Lean agrees with. The VM's second dump must equal its first. Both new
+      # protocol_frames models declare alert_budget. Check those refusals by name and keep
+      # the ceiling for the rest (symmetry, constraints, no initial state). All seeded
       # changes to the VM's documents must all be caught, and Lean must blame the VM for a
       # changed state value.
       - name: spock's VM against its machine code, attributed by Lean
@@ -144,6 +145,8 @@ jobs:
         run: >
           python3 ci/backenddiff.py walks walks-vm work-backends --again walks-vm-again --ir ir
           --lean formal/Cert/.lake/build/bin/spockwalk --lean-timeout 60 --known ci/backends_known.txt
+          --expect-constrained examples_protocol_frames__bounded_telemetry
+          --expect-constrained examples_protocol_frames__unchecked_drift
           --min-compared 205 --max-refused 56 --planted 8
 
   # The engine's symmetric evaluator against the Lean evaluator under a symmetry (`evalS`):
@@ -152,7 +155,7 @@ jobs:
   # this copy only. Walks of every corpus model with a symmetry, spock's symmetry corpus and
   # 300 specs of its symmetry fuzz.
   symwalks:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -214,7 +217,7 @@ jobs:
   # checks each model on spock's VM too, which must answer exactly as the machine code. A few
   # minutes, most of it the vouchers' 216 renamings in Lean.
   symeffects:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5

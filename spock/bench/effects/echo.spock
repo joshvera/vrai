@@ -45,7 +45,7 @@ fn connected() -> Bool {
 }
 
 // The network (F0014): each node's inbox, as an effect.
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, p: Node, q: Node, kind: Kind) -> Self;
     action multicast(self, p: Node, dest: Set<Node>, kind: Kind) -> Self;

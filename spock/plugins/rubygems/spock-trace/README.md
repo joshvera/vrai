@@ -13,6 +13,7 @@ Zero-dependency pure-Ruby core bridging stdlib `::Logger`, `ActiveSupport::Notif
 gem install spock-trace
 ```
 
+Use the CLI built from this tree for the adapter extensions. Validation runs locally.
 Requires the `spock` CLI on `PATH`, via `SPOCK_BIN`, or `spock_bin:`.
 
 ## Usage
@@ -101,6 +102,36 @@ are checked too: some behavior must pass through each. A failure raises `Drive::
 runs the loop and picks the inputs, so a seed gives the same run as Rust's `spock_trace::drive`
 and the other packages'.
 
+### 5. Experimental model-driven testing (`spock test` with `mode = drive`)
+
+```ruby
+require "spock/trace"
+
+Spock::Trace.drive(
+  reset: ->(run:, seed:, faults:) { StockLedger.new(2) },
+  state: ->(ledger) { ledger.snapshot }
+)
+```
+
+Or with explicit action handlers (automatically strips `State::` prefixes and recovers errors into `{"error": ...}`):
+
+```ruby
+Spock::Trace.drive do |d|
+  ledger = nil
+  d.on_reset { ledger = StockLedger.new(2); ledger.snapshot }
+  d.on("reserve") { ledger.reserve; ledger.snapshot }
+  d.on("cancel")  { ledger.cancel; ledger.snapshot }
+end
+```
+
+Direct emitters use open collectors eligible on the calling thread. With no
+eligible collector, they publish a `spock.*` event if ActiveSupport notifications
+are available. Passive listeners can observe these events. Certification
+requires direct capture and cannot rely on that fallback.
+
+Logger level assignments inside `with_level` apply to the innermost scope
+and restore on exit, including exceptional exits.
+
 ### Options
 
 | Option | Default | Meaning |
@@ -114,4 +145,46 @@ and the other packages'.
 | `mapper:` | `nil` | Translate notification/log events into `[:init, state]`, `[:step, action, state]`, or `nil` |
 | `coverage:` | `nil` | Suite-wide `Spock::Trace::CoverageTracker` |
 | `spock_bin:` | `$SPOCK_BIN` / `PATH` | Explicit path to the `spock` executable |
+| `daemon:` | `nil` | Omit or pass `false` for local validation |
+| `socket:` | `nil` | Any supplied socket is refused before validation |
 | `timeout:` | `30` | Subprocess timeout in seconds |
+
+### 6. Experimental deterministic Simulation Testing (`Spock::Dst` for `spock-dst-wasm`)
+
+`spock-trace` ships a zero-dependency pure-Ruby DST SDK under `Spock::Dst` (compatible with Ruby 2.6+ and `ruby.wasm`):
+
+- **`Spock::Dst::Ctl`**: `/dev/spock_ctl` JSON-lines client (`vfs_power_loss`, `vfs_inject_write_err`, `vfs_inject_torn_write`, `vfs_set_max_bytes`, `vfs_corrupt_file`, `vfs_stats`, `time_now`, `time_advance_ms`, `time_jump_wall_ms`, `net_partition`, `net_heal`, `faults_chaos`, `faults_clear`, `trace_enable`, `trace_read`, `snapshot_save`, `snapshot_restore`).
+- **`Spock::Dst::Sqlite`**: deterministic pure-Ruby client for `/dev/spock_sqlite` (host SQLite 3 with transactions, SQL UDFs, BLOBs, and sub-ms `:memory:` snapshot/restore).
+- **`Spock::Dst.warm_loop`**: `/dev/spock_seed` loop for `--warm` (boots Ruby/Rails once, yields `seed, steps, faults` per seed; falls back to `SPOCK_SEED`/`SPOCK_STEPS` natively).
+- **`Spock::Dst::Rng` & `Spock::Dst::Emitter`**: deterministic SplitMix64 PRNG and JSONL `init`/`step` trace emitter.
+- **`Spock::Dst::Spy`**: `Module#prepend` / singleton-method programmable spy with block-scoped auto-restore (`call_through`, `return_value`, `raise_error`, `sequence`, `calls`).
+- **`Spock::Dst::Barrier`**: deterministic Ruby `Fiber`-based race barrier (`spawn`, `arrive`/`wait`, `yield`, `run`, `Barrier.race`).
+
+```ruby
+require "spock/dst"
+
+ctl = Spock::Dst::Ctl.connect
+db  = Spock::Dst::Sqlite.open
+db.execute_batch("CREATE TABLE accounts (id TEXT PRIMARY KEY, balance INTEGER NOT NULL);")
+ctl.snapshot_save("boot")
+
+Spock::Dst.warm_loop(default_steps: 25) do |seed, steps, _faults|
+  ctl.snapshot_restore("boot")
+  rng = Spock::Dst::Rng.from_seed(seed)
+  out = Spock::Dst::Emitter.stdout
+
+  Spock::Dst::Spy.on(notifier, :emit) do |spy|
+    spy.sequence([:raise, IOError, "timeout"], :call_through)
+    # ... run deterministic simulation steps & emit JSONL ...
+  end
+
+  Spock::Dst::Barrier.race(
+    {
+      a: ->(b) { b.arrive(:go); debit(db, 1) },
+      b: ->(b) { b.arrive(:go); debit(db, 2) }
+    },
+    rng: rng
+  )
+  out.flush
+end
+```

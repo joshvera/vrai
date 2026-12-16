@@ -22,6 +22,11 @@ check reads the IR that `tools/spock/ir_dump.rs` already exports. No certificate
 What it adds over today's `elabdiff.py diff`: the diff compares the two sides on at most 300
 reachable states and 200 sampled ones. The check, once proved, covers every state.
 
+The [experimental scalar certificate](../formal/experimental/scalar/README.md)
+uses the recognized scalar export and #273 coverage to prove the named source
+invariant for one request. The recipe checks the captured IR outside the kernel
+and trusts binary execution. The scalar admission proof is specific to this family.
+
 ## Why not compare the two IRs
 
 The proved lowering `IR.lowerModel` (F0018 M3) maps Typed TLA to `spock_ir`, so a first idea is
@@ -164,6 +169,18 @@ lift writes the same (`SimRange`).
 `elabModel` checks a sequence's elements as `t[i-1]` for `i` in `1..=len(t)`, which does not
 overflow; `InTy` still bounds a sequence's length below `2^62`, a bound no state in memory
 reaches.
+
+## Shortcuts
+
+- [#285](https://github.com/joshvera/vrai/issues/285). The experimental lowering-six replay
+  uses pinned Lean artifacts and covers the eight compared models. A fresh full Pipeline
+  build of the reviewed revision, including `Pipeline.Proofs.Big`, generated proof modules
+  and the axiom audit, and a fresh lowering sweep of all 264 accepted models are deferred.
+  The cached replay cannot detect build, audit or corpus regressions beyond the inputs it
+  exercises. Close this after recording
+  the fresh build and audit and checking a sweep from pinned exports against the corrected
+  inventory's proved and exploratory dispositions. Record the exact revision, SHA-256 tool
+  pins, model counts and exit statuses, and resolve any differences.
 
 ## Coordination
 

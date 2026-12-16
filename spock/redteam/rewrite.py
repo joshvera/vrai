@@ -17,7 +17,7 @@ import re
 KEYWORDS = {"action", "all", "any", "as", "choose", "const", "else", "exists", "false", "fn",
             "for", "if", "impl", "in", "let", "match", "model", "require", "self", "spec",
             "struct", "trait", "true", "type", "use"}
-ITEM_KEYWORDS = {"use", "const", "type", "struct", "trait", "impl", "fn", "action", "spec",
+ITEM_KEYWORDS = {"effect", "use", "const", "type", "struct", "trait", "impl", "fn", "action", "spec",
                  "model"}
 PUNCTS = sorted(["{", "}", "(", ")", "[", "]", "<", ">", ",", ";", ":", "::", ".", "..", "..=",
                  "->", "=>", "==>", "==", "!=", "<=", ">=", "=", "!", "&&", "||", "|", "&",
@@ -127,7 +127,9 @@ class Code:
             elif t.kind == "punct" and t.text in ("}", ")", "]"):
                 depth -= 1
             elif depth == 0 and t.kind == "word" and t.text in ITEM_KEYWORDS:
-                starts.append(i)
+                # 'effect' remains legal as a name outside the declaration head.
+                if t.text != "effect" or (self.is_word(i + 1) and self.t(i + 2) in ("{", "<")):
+                    starts.append(i)
         out = []
         for k, s in enumerate(starts):
             e = (starts[k + 1] if k + 1 < len(starts) else len(self.sig)) - 1
@@ -303,7 +305,7 @@ CORE_BUILTINS = {"Int", "Bool", "Set", "Map", "Seq", "Option", "Some", "None", "
 def reserved(root):
     """Spellings a rewrite never renames or produces: keywords, every identifier-shaped
     string the front end compares a name against (`"len" =>`, `(_, "update") =>`,
-    `== "via"`), and the model setting keys (`SETTINGS` in lower.rs)."""
+    `== "via"`), excluding setting keys such as `init` that are protected by position."""
     out = set(KEYWORDS) | {"Self", "_"}
     w = r'"([A-Za-z_][A-Za-z0-9_]*)"'
     pat = re.compile(w + r'\s*\)?\s*(?:=>|\||if\b)|[!=]= ' + w + r'|\|\s*' + w + r'|\(\s*' + w + r'\s*,[^\n]*\)\s*(?:=>|\|)')
@@ -312,7 +314,10 @@ def reserved(root):
         for dp, _, fs in os.walk(d):
             for f in fs:
                 if f.endswith(".rs"):
-                    for m in pat.finditer(read(os.path.join(dp, f))):
+                    # Model-entry keys are protected by position. An action with
+                    # the same spelling (notably init) can still be alpha-renamed.
+                    source = re.sub(r'\bkey\.text == "[a-z_]+"', '', read(os.path.join(dp, f)))
+                    for m in pat.finditer(source):
                         out.add(next(g for g in m.groups() if g))
     # Bit-vector names the front end builds from parts (lower/bitvec.rs): types `u8`..`I64`,
     # casts `to_u8`, `wrapping_add`, `saturating_mul` and so on.
@@ -1205,7 +1210,7 @@ def type_binders(code):
     out = []
     for kw, name, s, e in code.items():
         lt = s + 1 if kw == "impl" else s + 2
-        if kw not in ("struct", "type", "trait", "impl") or code.t(lt) != "<":
+        if kw not in ("struct", "type", "trait", "effect", "impl") or code.t(lt) != "<":
             continue
         ps, i = [], lt + 1
         while code.is_word(i) and code.t(i + 1) in (",", ">"):
@@ -1266,7 +1271,7 @@ def r16_alpha(closure, rng, ctx):
     spells, so the program is the same."""
     d = decls(closure)
     traits = {name for c in closure.codes().values()
-              for kw, name, *_ in c.items() if kw == "trait" and name}
+              for kw, name, *_ in c.items() if kw in ("trait", "effect") and name}
     items = (set(d["structs"]) | d["types"] | traits) - ctx["reserved"]
     if not items:
         return None

@@ -1,0 +1,5 @@
+{"state":{"x":0}}
+{"action":"read","args":["a"],"state":{"x":0}}
+{"action":"read","args":["b"],"state":{"x":0}}
+{"action":"write","args":["a"],"state":{"x":1}}
+{"action":"write","args":["b"],"state":{"x":1}}

@@ -1,0 +1,8 @@
+# Run the STOP tests with an existing CLI and temporary models and caches.
+test spock:
+    SPOCK={{quote(absolute_path(spock))}} python3 -B -m unittest -v test_walk_oracle
+
+# Replay only the scheduled seed in a new scratch directory.
+replay spock out:
+    mkdir {{quote(absolute_path(out))}}
+    SPOCK_CACHE_DIR={{quote(absolute_path(out) / "cache")}} python3 -B walk_oracle.py 16054 16055 --walks 10 --jobs 1 --spock {{quote(absolute_path(spock))}} --out {{quote(absolute_path(out))}}

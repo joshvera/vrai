@@ -4,7 +4,7 @@
 // and the Lean checks (surface check, elab, Discipline) read it as two_counters: same states.
 
 type Node = 0..2;
-trait Counter {
+effect Counter {
     action new() -> Self;
     action add(self, by: Node) -> (Self, Int);
 }

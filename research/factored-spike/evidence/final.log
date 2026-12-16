@@ -1,0 +1,140 @@
+     Removed 44 files, 123.4MiB total
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+    Finished `gate` profile [optimized] target(s) in 1m 00s
+2528312154f3f8691e8e90f358fb1c32f36a36abae9f9bdee296e338ca334d91  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+11 tests, 0 benchmarks
+
+running 11 tests
+test factored::controls::factored_commit ... ok: distinct=90 generated=319 depth=9 exit=0
+ok depth=1 frontier=1 cumulative=4 generated=4
+ok depth=2 frontier=3 cumulative=12 generated=15
+ok depth=3 frontier=8 cumulative=28 generated=44
+ok depth=4 frontier=16 cumulative=51 generated=104
+ok depth=5 frontier=23 cumulative=72 generated=188
+ok depth=6 frontier=21 cumulative=85 generated=260
+ok depth=7 frontier=13 cumulative=89 generated=302
+ok depth=8 frontier=4 cumulative=90 generated=315
+ok depth=9 frontier=1 cumulative=90 generated=319
+gap: distinct=6 generated=6 depth=3 exit=150
+once: distinct=42 generated=75 depth=5 exit=150
+ok
+test factored::controls::factored_differentials ... m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=10
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=2 generated=3 depth=2 exit=12
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=4 generated=4 depth=4 exit=12
+m: distinct=2 generated=2 depth=2 exit=12
+m: distinct=2 generated=2 depth=2 exit=12
+m: distinct=1 generated=1 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=1
+m: distinct=1 generated=1 depth=1 exit=11
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=3 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=3
+m: distinct=1 generated=3 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=3
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+ok
+test factored::controls::factored_earlier_output_precedes_later_error ... m: distinct=2 generated=2 depth=2 exit=12
+m: distinct=2 generated=2 depth=2 exit=150
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=1 depth=1 exit=150
+ok
+test factored::controls::factored_jit_parent_order ... false: Report { distinct: 3, generated: 3, depth: 2, elapsed: 1.740958ms, outcome: InvariantViolated { name: "State::avoid_two", trace: [State { action: None, args: [], fields: [Int(0)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(2)] }] }, unchecked: [], search: Some(SearchStats { seen: Plain, distinct_by_depth: [2] }), witnesses: [] }
+true: Report { distinct: 3, generated: 3, depth: 2, elapsed: 1.568291ms, outcome: InvariantViolated { name: "State::avoid_three", trace: [State { action: None, args: [], fields: [Int(1)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(3)] }] }, unchecked: [], search: Some(SearchStats { seen: Plain, distinct_by_depth: [2] }), witnesses: [] }
+ok
+test factored::controls::factored_order_and_removed_candidate ... m: distinct=3 generated=3 depth=2 exit=12
+m: distinct=3 generated=3 depth=2 exit=12
+ok
+test factored::controls::factored_ring_every_subset ... 64/64 exact ring subsets, early and delayed
+bag: distinct=6 generated=7 depth=6 exit=0
+bag depth=1 frontier=1 cumulative=2 generated=2
+bag depth=2 frontier=1 cumulative=3 generated=3
+bag depth=3 frontier=1 cumulative=4 generated=4
+bag depth=4 frontier=1 cumulative=5 generated=5
+bag depth=5 frontier=1 cumulative=6 generated=6
+bag depth=6 frontier=1 cumulative=6 generated=7
+bag: distinct=3 generated=4 depth=3 exit=12
+ok
+test factored::differential::factored_mixed_once ... mixed once: 3 raw emissions before Error { message: "State::deliver_once did Net.recv and then took no step: an action that has done an operation must finish (F0014's commit rule)", span: Some(Span { file: 0, lo: 1481, hi: 1737 }), kind: Undefined }
+ok
+test factored::differential::factored_named ... eight: distinct=277726 generated=1454776 depth=25 exit=0
+eight depth=1 frontier=1 cumulative=9 generated=9
+eight depth=2 frontier=8 cumulative=45 generated=73
+eight depth=3 frontier=36 cumulative=165 generated=361
+eight depth=4 frontier=120 cumulative=495 generated=1321
+eight depth=5 frontier=330 cumulative=1279 generated=3945
+eight depth=6 frontier=784 cumulative=2931 generated=10105
+eight depth=7 frontier=1652 cumulative=6075 generated=22873
+eight depth=8 frontier=3144 cumulative=11542 generated=46665
+eight depth=9 frontier=5467 cumulative=20294 generated=86977
+eight depth=10 frontier=8752 cumulative=33266 generated=149569
+eight depth=11 frontier=12972 cumulative=51130 generated=239105
+eight depth=12 frontier=17864 cumulative=74030 generated=357457
+eight depth=13 frontier=22900 cumulative=101382 generated=502241
+eight depth=14 frontier=27352 cumulative=131806 generated=666177
+eight depth=15 frontier=30424 cumulative=163262 generated=837697
+eight depth=16 frontier=31456 cumulative=193407 generated=1003025
+eight depth=17 frontier=30145 cumulative=220047 generated=1149097
+eight depth=18 frontier=26640 cumulative=241599 generated=1266457
+eight depth=19 frontier=21552 cumulative=257407 generated=1351289
+eight depth=20 frontier=15808 cumulative=267743 generated=1405497
+eight depth=21 frontier=10336 cumulative=273631 generated=1435321
+eight depth=22 frontier=5888 cumulative=276447 generated=1448889
+eight depth=23 frontier=2816 cumulative=277471 generated=1453497
+eight depth=24 frontier=1024 cumulative=277726 generated=1454521
+eight depth=25 frontier=255 cumulative=277726 generated=1454776
+small: distinct=3409605 generated=56349379 depth=23 exit=0
+small depth=1 frontier=1 cumulative=4 generated=4
+small depth=2 frontier=3 cumulative=19 generated=28
+small depth=3 frontier=15 cumulative=66 generated=163
+small depth=4 frontier=47 cumulative=202 generated=649
+small depth=5 frontier=136 cumulative=613 generated=2257
+small depth=6 frontier=411 cumulative=1797 generated=7261
+small depth=7 frontier=1184 cumulative=5119 generated=22297
+small depth=8 frontier=3322 cumulative=13912 generated=66829
+small depth=9 frontier=8793 cumulative=35246 generated=189958
+small depth=10 frontier=21334 cumulative=82893 generated=501496
+small depth=11 frontier=47647 cumulative=180063 generated=1221091
+small depth=12 frontier=97170 cumulative=358837 generated=2723218
+small depth=13 frontier=178774 cumulative=654841 generated=5551216
+small depth=14 frontier=296004 cumulative=1090450 generated=10345483
+small depth=15 frontier=435609 cumulative=1643430 generated=17524678
+small depth=16 frontier=552980 cumulative=2233648 generated=26735320
+small depth=17 frontier=590218 cumulative=2753689 generated=36631444
+small depth=18 frontier=520041 cumulative=3120293 generated=45372280
+small depth=19 frontier=366604 cumulative=3316554 generated=51524356
+small depth=20 frontier=196261 cumulative=3390438 generated=54804052
+small depth=21 frontier=73884 cumulative=3407721 generated=56032492
+small depth=22 frontier=17283 cumulative=3409605 generated=56318371
+small depth=23 frontier=1884 cumulative=3409605 generated=56349379
+ok
+test factored::refusals::factored_image_alone_blocks_dispatch ... ok
+test factored::refusals::factored_settings_are_independently_refused ... ok
+test factored::ring::factored_pair_projection ... bag N=3: pairs {0, 1, 2, 4}, conserved {Ring(0, Some(0)), Ring(0, Some(1)), Ring(0, Some(2)), Ring(1, None), Ring(2, None), Ring(4, None)}
+ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 99 filtered out; finished in 1850.08s
+

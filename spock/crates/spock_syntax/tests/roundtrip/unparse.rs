@@ -170,7 +170,12 @@ fn item(i: &Item) -> R {
                     expr(&d.body.tail, FREE)?
                 ));
             }
-            format!("struct {}{} {{ {} }}", s.name.text, type_params(&s.type_params), fields.join(", "))
+            format!(
+                "struct {}{} {{ {} }}",
+                s.name.text,
+                type_params(&s.type_params),
+                fields.join(", ")
+            )
         }
         Item::Trait(t) => {
             let methods = join(&t.items, " ", |m| {
@@ -187,7 +192,8 @@ fn item(i: &Item) -> R {
                 Ok(format!("law {}({}) {}", l.name.text, params(None, &l.params)?, block(&l.body)?))
             })?;
             format!(
-                "trait {}{} {{ {} {} }}",
+                "{} {}{} {{ {} {} }}",
+                t.keyword.text(),
                 t.name.text,
                 type_params(&t.type_params),
                 methods,
@@ -215,6 +221,13 @@ fn item(i: &Item) -> R {
             let base = m.base.as_ref().map_or(String::new(), |b| format!("..{}; ", b.text));
             format!("model {} {{ {}{} }}", m.name.text, base, join(&m.entries, " ", model_entry)?)
         }
+        Item::Test(t) => {
+            let base = t.base.as_ref().map_or(String::new(), |b| format!("..{}; ", b.text));
+            let entries = join(&t.entries, " ", |e| {
+                Ok(format!("{} = {};", e.key.text, test_value(&e.value)?))
+            })?;
+            format!("test {} {{ {base}{entries} }}", t.name.text)
+        }
         Item::Interface(i) => {
             let ops = join(&i.ops, " ", |o| {
                 let self_param = o.self_param.map(|span| SelfParam { mode: SelfMode::Move, span });
@@ -227,6 +240,22 @@ fn item(i: &Item) -> R {
             })?;
             format!("interface {} {{ {} }}", i.name.text, ops)
         }
+    })
+}
+
+fn test_value(value: &TestValue) -> R {
+    Ok(match value {
+        TestValue::Str(s, _) => format!("{s:?}"),
+        TestValue::Int(n, _) => n.to_string(),
+        TestValue::Bool(b, _) => b.to_string(),
+        TestValue::Path(p) => path(p),
+        TestValue::Call { callee, arg, .. } => format!("{}({})", callee.text, path(arg)),
+        TestValue::Map { entries, .. } => {
+            let pairs =
+                join(entries, ", ", |(k, v)| Ok(format!("{}: {}", k.text, test_value(v)?)))?;
+            format!("{{ {pairs} }}")
+        }
+        TestValue::List { items, .. } => format!("[{}]", join(items, ", ", test_value)?),
     })
 }
 
@@ -333,10 +362,11 @@ fn param(p: &Param) -> R {
 
 fn fn_item(f: &FnItem) -> R {
     Ok(format!(
-        "{}{} {}({}) -> {} {}",
+        "{}{} {}{}({}) -> {} {}",
         if f.is_spec { "spec " } else { "" },
         kind_word(f.kind),
         f.name.text,
+        type_params(&f.type_params),
         params(f.self_param, &f.params)?,
         type_expr(&f.ret)?,
         block(&f.body)?
@@ -347,6 +377,9 @@ fn type_expr(t: &TypeExpr) -> R {
     Ok(match &t.kind {
         TypeExprKind::Path(p, args) if args.is_empty() => path(p),
         TypeExprKind::Path(p, args) => format!("{}<{}>", path(p), join(args, ", ", type_expr)?),
+        TypeExprKind::Fn { params, ret } => {
+            format!("fn({}) -> {}", join(params, ", ", type_expr)?, type_expr(ret)?)
+        }
         TypeExprKind::AnyTrait(p, args) => format!("any {}{}", path(p), type_args(args)?),
         TypeExprKind::Tuple(ts) if ts.len() < 2 => return no("a tuple type of fewer than two"),
         TypeExprKind::Tuple(ts) => format!("({})", join(ts, ", ", type_expr)?),
@@ -458,7 +491,9 @@ fn raw(e: &Expr, no_struct: bool) -> R {
     Ok(match &e.kind {
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Int(n) => n.to_string(),
-        ExprKind::BitVec(raw) => raw.clone(),
+        ExprKind::BitVec(raw) | ExprKind::Float(raw) => raw.clone(),
+        ExprKind::Char(c) => format!("{c:?}"),
+        ExprKind::Str(s) => format!("{s:?}"),
         ExprKind::Path(p) => path(p),
         ExprKind::GenericPath { path: p, type_args: ts, member } => {
             let member = member.as_ref().map_or(String::new(), |m| format!("::{}", m.text));
@@ -501,7 +536,8 @@ fn raw(e: &Expr, no_struct: bool) -> R {
                     None => name.text.clone(),
                 });
             }
-            let turbofish = if ts.is_empty() { String::new() } else { format!("::{}", type_args(ts)?) };
+            let turbofish =
+                if ts.is_empty() { String::new() } else { format!("::{}", type_args(ts)?) };
             format!("{}{} {{ {} }}", path(p), turbofish, parts.join(", "))
         }
         ExprKind::Call { callee, args: xs } => {
@@ -516,6 +552,10 @@ fn raw(e: &Expr, no_struct: bool) -> R {
             format!("{}.{}({})", postfix_base(receiver)?, method.text, args(xs)?)
         }
         ExprKind::Field { base, field } => format!("{}.{}", postfix_base(base)?, field.text),
+        // A bare integer followed by a dot and digits lexes as a float.
+        ExprKind::Component { base, index, .. } if matches!(base.kind, ExprKind::Int(_)) => {
+            format!("({}).{index}", expr(base, FREE)?)
+        }
         ExprKind::Component { base, index, .. } => format!("{}.{}", postfix_base(base)?, index),
         ExprKind::Index { base, index } => {
             format!("{}[{}]", postfix_base(base)?, expr(index, FREE)?)
@@ -559,7 +599,11 @@ fn raw(e: &Expr, no_struct: bool) -> R {
         }
         ExprKind::Match { scrutinee, arms } => {
             let arms = join(arms, " ", |a| {
-                Ok(format!("{} => {},", pattern(&a.pattern)?, branch(&a.body)?))
+                let guard = match &a.guard {
+                    Some(g) => format!(" if {}", expr(g, FREE)?),
+                    None => String::new(),
+                };
+                Ok(format!("{}{guard} => {},", pattern(&a.pattern)?, branch(&a.body)?))
             })?;
             format!("match {} {{ {} }}", expr(scrutinee, Ctx { min: 0, no_struct: true })?, arms)
         }
@@ -597,7 +641,17 @@ fn raw(e: &Expr, no_struct: bool) -> R {
                 format!("any {} {{ {}{} }}", binders(bs)?, join(arms, ", ", branch)?, sep)
             }
             (false, AnyBody::Block(b)) if b.stmts.is_empty() => {
-                format!("any {} {{ {} }}", binders(bs)?, branch(&b.tail)?)
+                // RFD0019 permits a bound choice whose entire body is
+                // an unbound choice to spell its arms directly.
+                if super::FLATTEN
+                    && let ExprKind::Any { binders: inner, body: AnyBody::Arms(arms) } = &b.tail.kind
+                    && inner.is_empty()
+                    && arms.len() >= 2
+                {
+                    format!("any {} {{ {} }}", binders(bs)?, join(arms, ", ", branch)?)
+                } else {
+                    format!("any {} {{ {} }}", binders(bs)?, branch(&b.tail)?)
+                }
             }
             (false, AnyBody::Block(b)) => format!("any {} {}", binders(bs)?, block(b)?),
             _ => return no("an `any` without arms, or a block without binders"),
@@ -608,11 +662,32 @@ fn raw(e: &Expr, no_struct: bool) -> R {
             expr(set, Ctx { min: UNION, no_struct: true })?,
             block(outcome)?
         ),
-        ExprKind::Closure { params: ps, body } => {
-            // `||` is the or operator.
-            let ps = if ps.is_empty() { " ".to_string() } else { join(ps, ", ", param)? };
-            // The body ends where the closure's context does, restriction included.
-            format!("|{}| {}", ps, expr(body, Ctx { min: 0, no_struct })?)
+        ExprKind::Try(inner) => format!("{}?", postfix_base(inner)?),
+        ExprKind::Closure { style, params, ret, body } => {
+            let ps = join(params, ", ", |p| {
+                let mut s = pattern_one(&p.pattern)?;
+                if let Some(t) = &p.ty {
+                    s += &format!(": {}", type_expr(t)?);
+                }
+                Ok(s)
+            })?;
+            match style {
+                ClosureStyle::Pipe if super::MIGRATE => match &body.kind {
+                    ExprKind::Block(b) => format!("fn({ps}) {}", block(b)?),
+                    _ => format!("fn({ps}) {{ {} }}", expr(body, FREE)?),
+                },
+                ClosureStyle::Pipe => format!("|{ps}| {}", expr(body, Ctx { min: 0, no_struct })?),
+                ClosureStyle::Fn => {
+                    let ExprKind::Block(b) = &body.kind else {
+                        return no("a function closure without a block");
+                    };
+                    let ret = match ret {
+                        Some(t) => format!(" -> {}", type_expr(t)?),
+                        None => String::new(),
+                    };
+                    format!("fn({ps}){ret} {}", block(b)?)
+                }
+            }
         }
     })
 }
@@ -639,7 +714,9 @@ fn pattern_one(p: &Pattern) -> R {
         PatternKind::Wild => "_".into(),
         PatternKind::Path(q) => path(q),
         PatternKind::Int(n) => n.to_string(),
-        PatternKind::BitVec(raw) => raw.clone(),
+        PatternKind::BitVec(raw) | PatternKind::Float(raw) => raw.clone(),
+        PatternKind::Char(c) => format!("{c:?}"),
+        PatternKind::Str(s) => format!("{s:?}"),
         PatternKind::Bool(b) => b.to_string(),
         PatternKind::Positional(q, ps) => format!("{}({})", path(q), join(ps, ", ", pattern)?),
         PatternKind::Named { path: q, fields, rest } => {

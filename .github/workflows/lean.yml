@@ -6,7 +6,7 @@ on:
 jobs:
   build:
     # An 8 GB runner killed a process for lack of memory on Dec 9 at a 7.5 GB peak; this needs 16 GB.
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'ubuntu-latest' }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER_16GB || 'ubuntu-latest') }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -18,17 +18,11 @@ jobs:
         shell: bash
         run: lake build 2>&1 | tee build.log
       - name: no sorry, no axioms beyond Lean's three
-        working-directory: formal/Composed
-        run: |
-          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
-          grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
-          if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
-          # a log with no axiom lines checked nothing
-          grep -q "depends on axioms" build.log
+        run: python3 -B ci/lean_axioms.py formal/Composed/build.log
   interop:
-    # Lean 4.35 packages that import the originals (Velvet, Veil/Loom, Lentil) at their pinned
+    # Lean 4.37 packages that import the originals (Velvet, Veil/Loom, Lentil) at their pinned
     # commits and prove the transcriptions in formal/Composed equal to them.
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -36,20 +30,22 @@ jobs:
         # pins: the full commit hashes of the originals that lake-manifest.json must resolve to.
         include:
           - package: Velvet
-            pins: ce0dc5c4082dfbeecdeb035b1884866627a9b1f8
+            pins: 7bf27574e81e42711e5ef7f866fde9d4f420f065
           - package: Veil
             # Veil, Loom, and the Lentil that Veil pins
-            pins: b1128cc5e0df337443b268e3c78dd2aaabf2706e dc269f28f868233c64c96ccdf3b680558fc54186 61e533f322b95c58ba27822d365383122efec0c7
+            pins: b14c7a61bb6fc2a39d8d5aef19337f3f751a1729 1251ec43f694ef6d4a022fe75420366d57c10ec9 08229d5850af73ac07d60d5f803e4cba30d30959
           - package: Lentil
-            pins: 8626b0e698f278710d6fdccb42282284381a78d9
+            pins: 08229d5850af73ac07d60d5f803e4cba30d30959
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/lean
         with:
           key: interop-${{ matrix.package }}
-      - name: check the toolchain is 4.35
+      - name: check the stable Lean 4.37.0 toolchain
         working-directory: formal/Interop/${{ matrix.package }}
-        run: grep -qx 'leanprover/lean4:v4.35.0' lean-toolchain && lean --version | grep -q 'version 4.35.0'
+        run: |
+          grep -Fxq 'leanprover/lean4:v4.37.0' lean-toolchain
+          lean --version | grep -Fq 'Lean (version 4.37.0,'
       - name: check the originals are at the pinned commits
         working-directory: formal/Interop/${{ matrix.package }}
         run: |
@@ -63,9 +59,4 @@ jobs:
       # The module ends with a command that checks every constant of its namespace and fails the
       # build on any other axiom; it logs one line per theorem. This step re-checks the log.
       - name: no sorry, no axioms beyond Lean's three
-        working-directory: formal/Interop/${{ matrix.package }}
-        run: |
-          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
-          grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
-          if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
-          grep -q "depends on axioms" build.log
+        run: python3 -B ci/lean_axioms.py formal/Interop/${{ matrix.package }}/build.log
