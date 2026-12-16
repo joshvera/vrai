@@ -1,0 +1,131 @@
+name: Check fragment exporter parity
+on:
+  push:
+    branches: [codex/ci-image]
+    paths: [.github/workflows/fragment-parity.yml]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 1ee08bcf6ab18ba99ebad80debbc9ee592850aab
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Rebuild the same revision in the two recorded environments
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 1ee08bcf6ab18ba99ebad80debbc9ee592850aab
+          test "$(git rev-parse HEAD~2)" = 4793546accd1187e34854d47e35d3841f65920f9
+          git diff --exit-code HEAD~2 HEAD -- spock formal justfile
+          mkdir "$RUNNER_TEMP/results"
+          git -C spock ls-files -z -- 'examples/*.spock' 'specs/*.spock' > "$RUNNER_TEMP/results/files"
+          git show HEAD~2:.github/workflows/fragment.yml |
+            sed -n '/export DEBIAN_FRONTEND=/,/echo ".*elan.*GITHUB_PATH"/p' > "$RUNNER_TEMP/prepare.sh"
+          grep -q 'rustup.rs' "$RUNNER_TEMP/prepare.sh"
+          for variant in bare image; do
+            if [ "$variant" = bare ]; then
+              image=ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+            else
+              image=$(awk '/^      image:/ {print $2}' .github/workflows/fragment.yml)
+            fi
+            docker run -i --rm --memory=12g --memory-swap=12g \
+              -e CARGO_BUILD_JOBS=2 -e CARGO_INCREMENTAL=0 -e HOME=/github/home -e GITHUB_PATH=/dev/null \
+              -v "$PWD:/source:ro" -v "$RUNNER_TEMP/results:/results" \
+              -v "$RUNNER_TEMP/prepare.sh:/prepare.sh:ro" -w /__w/vrai/vrai \
+              "$image" bash -eo pipefail -s -- "$variant" <<'BASH'
+          variant=$1
+          mkdir -p "$HOME" "/results/$variant"
+          cp -a /source/. .
+          if [ "$variant" = bare ]; then
+            bash -eo pipefail /prepare.sh
+            export PATH="$HOME/.cargo/bin:$HOME/.elan/bin:$PATH"
+            (cd formal/Pipeline && elan toolchain install "$(cat lean-toolchain)")
+          fi
+          git config --global --add safe.directory "$PWD"
+          cd spock
+          out=/results/$variant
+          {
+            cargo +1.97 -Vv
+            rustc +1.97 -Vv
+            dpkg-query -W libc6 libc6-dev gcc binutils
+            sha256sum /usr/bin/ld /usr/bin/cc /lib/x86_64-linux-gnu/libc.so.6
+          } | tee "$out/tools"
+          test ! -e target
+          cmp crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs
+          build() {
+            cargo +1.97 build --locked --release -q -p spock_types --example surface_ast_dump
+            cp target/release/examples/surface_ast_dump "$out/$1"
+            sha256sum "$out/$1"
+          }
+          build exporter
+          xargs -0 "$out/exporter" < /results/files > "$out/graphs.jsonl"
+          xargs -0 "$out/exporter" --inventory < /results/files > "$out/inventory.jsonl"
+          xargs -0 "$out/exporter" --inventory --types --rewritten < /results/files > "$out/full.jsonl"
+          (cd ../formal/Pipeline && just whole-model-graphs "$out/exporter") > "$out/filtered.jsonl"
+          sha256sum "$out"/*.jsonl
+          # Rebuild at the identical target path. Swap only Cargo's home.
+          mv target first-target
+          if [ "$variant" = bare ]; then
+            export CARGO_HOME=/opt/cargo
+          else
+            export CARGO_HOME=/github/home/.cargo
+          fi
+          build relocated
+          BASH
+          done
+      - name: Keep original bytes for independent verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fragment-exporter-parity
+          path: ${{ runner.temp }}/results
+          retention-days: 10
+          if-no-files-found: error
+      - name: Compare raw files and validate complete ordered input coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/results"
+          for stream in graphs inventory full filtered; do
+            cmp "bare/$stream.jsonl" "image/$stream.jsonl"
+            wc -lc "image/$stream.jsonl"
+          done
+          python3 - <<'PY'
+          import json, pathlib
+          files = pathlib.Path("files").read_bytes().decode().split("\0")
+          if files.pop() or len(set(files)) != 165 or len(files) != 165:
+              raise SystemExit("wrong corpus")
+          for mode in ("graphs", "inventory", "full"):
+              rows = [json.loads(line) for line in open(f"image/{mode}.jsonl")]
+              if [row["entry"] for row in rows] != files:
+                  raise SystemExit("missing or reordered entry")
+              print(mode, len(rows), "entries", sum(len(r.get("models", [])) for r in rows), "models",
+                    sum("error" in r for r in rows), "errors")
+              if not all(r.get("files") and "error" not in r for r in rows):
+                  raise SystemExit("incomplete graph")
+          PY
+          diff -u bare/tools image/tools
+          echo 'e0e22256bc3590195581ea1224072a304ab8f06935e463dd2643040fc0b17e4c  bare/exporter' | sha256sum -c -
+          echo 'fd5c8c5586c78340626ea734d48e294457b5d2cad683fd279e1b55edba467e34  image/exporter' | sha256sum -c -
+          cmp bare/exporter image/relocated
+          cmp image/exporter bare/relocated
+  scan-logs:
+    if: always()
+    needs: [compare]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
