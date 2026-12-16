@@ -565,10 +565,10 @@ def trBinary : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → _root_.Surface
       match ← cx.tyAt l.sp with
       | .set t =>
         -- Subset, as `elab` writes it: `let s = r; ∀ x ∈ l. x ∈ s`.
-        let (x, s) := (cx.name "__x", cx.name "__s")
+        let (x, s) := (cx.temp "subsetX", cx.temp "subsetS")
         let b ← trAt fuel Φ Γ cx (.set t) r
         let Γs := Γ.extend s (.set t)
-        let a ← trAt fuel Φ Γs cx (.set t) l
+        let a ← trAt fuel Φ Γs cx.deeper (.set t) l
         let body := Tm.mem (← varAt x t) (← varAt s (.set t))
         return ⟨.bool, Tm.letIn s b (Tm.forallIn x a body)⟩
       | _ => let (a, b) ← ints; return ⟨.bool, Tm.le a b⟩

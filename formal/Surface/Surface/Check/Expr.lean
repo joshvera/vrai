@@ -2668,6 +2668,7 @@ def actionCallAt (depth : Nat) (e : Expr) : M (Option ActionCall) :=
         let key := s!"{(← defOf id).name}::{mem.text}"
         let some (.action params ret) := (← get).callables.get? key | return none
         let _ ← callArgs args params s!"{pathText p}::<..>::{mem.text}" e.sp
+        noteRes p.span (.fn key)
         return some ⟨key, params, ret⟩
       | _ => return none
 
