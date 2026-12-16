@@ -4,7 +4,7 @@
 # RQ2: cargo-mutants over the effects front end (spock_types/src/effects), killed by
 # spock_types' tests, sorted into a per-check table.
 name: effects-eval
-# Started by hand only (workflow_dispatch), on Jog runners by default: RQ2 alone is 24 mutant
+# Started by hand only (workflow_dispatch), on GitHub-hosted runners: RQ2 alone is 24 mutant
 # shards. Keep it off Jog and off push triggers, so no branch push starts a mutant campaign.
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
         default: "7"
 jobs:
   rq1:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -98,7 +98,7 @@ jobs:
           name: rq1-${{ matrix.backend }}
           path: spock/rq1-${{ matrix.backend }}
   rq2-mutants:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -152,7 +152,7 @@ jobs:
   rq2-table:
     needs: rq2-mutants
     if: always()
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - *mask-cache

@@ -63,7 +63,7 @@ jobs:
     uses: ./.github/workflows/contracts.yml
 
   rule-plan:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -128,7 +128,7 @@ jobs:
   # Each shard has one scratch checkout and a clean control. Never save mutant builds.
   rule-mutation:
     needs: rule-plan
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 100
     strategy:
       fail-fast: false
