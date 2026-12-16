@@ -1,4 +1,4 @@
-# Every pull request into main, and every push to main, runs this workflow; its last job,
+# Pull requests into main, merge groups and pushes to main run this workflow. Its last job,
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
 # copy). The experimental fragment always needs a successful run at the exact head.
@@ -19,13 +19,15 @@
 name: Gate
 
 on:
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches: [main]
   push:
     branches: [main]
 
 concurrency:
-  group: gate-${{ github.event.pull_request.number || github.sha }}
+  group: gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -80,11 +82,18 @@ jobs:
       - name: Compare the formal tree
         id: freeze
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse --is-shallow-repository)" = false
+          # All default checkouts and the memo key must see the same queued tree
+          # as the explicit head builds. Do not fall back to a moving branch.
+          if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
+            test "$GITHUB_SHA" = "$SOURCE"
+            test "$(git rev-parse HEAD)" = "$SOURCE"
+          fi
           start="$BASE"
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             start=$(git merge-base --all "$BASE" "$SOURCE")
@@ -109,6 +118,10 @@ jobs:
       - uses: dorny/paths-filter@v3
         id: filter
         with:
+          # Compare the entire queue group, including earlier PRs in it.
+          # Empty on PRs and pushes, retaining the action's event defaults.
+          base: ${{ github.event.merge_group.base_sha }}
+          ref: ${{ github.event.merge_group.head_sha }}
           filters: |
             diffo:
               - "spock/**"
@@ -376,7 +389,7 @@ jobs:
       - name: fragment passed at this head and every other suite passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EXPECTED: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
+          EXPECTED: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e --arg head "$EXPECTED" '
