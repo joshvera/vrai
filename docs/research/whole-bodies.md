@@ -213,7 +213,9 @@ The original eleven controls cover these four additional boundaries.
 ### Name and resolution controls
 
 Every generated variable goes through [generated](../../formal/Pipeline/Pipeline/Surface/Tr/Base.lean#L29).
-It escapes periods and percent signs and prefixes a dollar. Source locals
+It escapes periods and percent signs and prefixes a dollar.
+[`generated_not_identifier`](../../formal/Pipeline/Pipeline/Surface/Tr/FragmentComplete.lean#L72)
+rules out every source identifier accepted by the fragment. Source locals
 always include a period between their scope and identifier.
 `generated_ne_source` and `generated_ne_state` prove disjointness even
 for arbitrary graph strings and the reserved names `self` and `next`.

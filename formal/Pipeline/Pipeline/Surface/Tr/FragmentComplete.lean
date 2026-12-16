@@ -67,6 +67,15 @@ theorem local_bytes (cx : Cx) (x : String) (hf : short cx.fn) (hx : short x) :
   simp only [Cx.name, String.utf8ByteSize_append, dot]
   omega
 
+/-- The source lexer excludes every compiler role, independently of the
+stronger separation of target variables in `generated_ne_source`. -/
+theorem generated_not_identifier (role suffix : String) :
+    identifier (generated role suffix) = false := by
+  unfold identifier
+  simp only [generated, String.toList_append, show "$".toList = ['$'] from rfl,
+    List.cons_append, List.nil_append]
+  rfl
+
 theorem match_bytes (cx : Cx) (hf : short cx.fn) :
     cx.matchVar.utf8ByteSize ≤ 35 := by
   change "$s".utf8ByteSize ≤ 35
