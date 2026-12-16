@@ -130,11 +130,9 @@ fn guard_inventory() {
             assert!(current.is_subset(&relaxed));
             for &id in relaxed.difference(&current) {
                 let name = &program.actions[id.index()].name;
-                println!(
-                    "{path} {model} {name} does_op={} input={}",
-                    program.does_op(id),
-                    program.model.role(id).input()
-                );
+                assert!(program.does_op(id), "{path} {model} {name} has no committing operation");
+                assert!(program.model.role(id).input(), "{path} {model} {name} is not an input");
+                println!("{path} {model} {name}");
                 excluded += 1;
             }
         }
