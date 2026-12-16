@@ -68,7 +68,7 @@ def evidence (path : String) (models : List String) : IO UInt32 := do
   let src ← IO.ofExcept (inventory g)
   let rows ← IO.ofExcept (models.mapM (observe g))
   IO.println (Json.mkObj [("inventory", src), ("rows", toJson rows)]).compress
-  return 0
+  return true
 
 def run (args : List String) : IO UInt32 := do
   try
