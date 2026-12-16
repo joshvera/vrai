@@ -13,6 +13,9 @@
 //! search, and every goal is the one the family asks for. Guards search their unique-cause and
 //! short-circuit goals together; each goal's report takes the witness its family prefers.
 
+#[path = "negated_guards.rs"]
+pub mod negated_guards;
+
 use std::collections::HashMap;
 
 use spock_ir::{ActionId, Program};
@@ -32,12 +35,23 @@ pub enum Family {
     Writes,
 }
 
+/// A positive test of refusal for case replay. The final input must match
+/// `entry` in the augmented program with the recorded arguments. Its stutter
+/// is evidence for the guard, never a step of the case's prefix.
+pub struct RefusalProbe {
+    pub action: ActionId,
+    pub spans: Vec<spock_ir::Span>,
+    pub entry: ActionId,
+}
+
 /// What the search found for each family asked for.
 #[derive(Debug, Default)]
 pub struct Covered {
     pub actions: Coverage,
     pub guards: Option<Vec<RequireGoal>>,
     pub writes: Option<Vec<WriteGoal>>,
+    /// Present only for explicit experimental whole-action coverage.
+    pub negated_guards: Option<Vec<negated_guards::NegatedGuardGoal>>,
     /// The goals a cap kept out, so none is left out silently.
     pub truncated: Vec<Truncated>,
     /// How many state-space searches it took: 1 for actions alone, 2 when the goals fit in
@@ -84,10 +98,11 @@ struct Augmented {
     base: usize,
     guards: Option<Vec<requires::Goal>>,
     writes: Option<Vec<writes::Goal>>,
+    refusals: Option<Vec<negated_guards::Goal>>,
     truncated: Vec<Truncated>,
 }
 
-fn augment(program: &Program, families: &[Family]) -> Augmented {
+fn augment(program: &Program, families: &[Family], refusals: bool) -> Augmented {
     let want = |f: Family| families.contains(&f);
     let mut augmented = program.clone();
     let model = &mut augmented.model;
@@ -97,8 +112,14 @@ fn augment(program: &Program, families: &[Family]) -> Augmented {
     model.properties.clear();
     model.fairness.clear();
     let base = augmented.actions.len();
-    let mut out =
-        Augmented { program: augmented, base, guards: None, writes: None, truncated: Vec::new() };
+    let mut out = Augmented {
+        program: augmented,
+        base,
+        guards: None,
+        writes: None,
+        refusals: None,
+        truncated: Vec::new(),
+    };
     if want(Family::Guards) {
         let (p, goals) = requires::augment(&out.program, base);
         out.program = p;
@@ -115,6 +136,9 @@ fn augment(program: &Program, families: &[Family]) -> Augmented {
         out.program = p;
         out.writes = Some(goals);
     }
+    if refusals {
+        out.refusals = Some(negated_guards::augment(program, &mut out.program));
+    }
     out
 }
 
@@ -125,6 +149,10 @@ fn finish(covered: &mut Covered, augmented: &Augmented, found: &Coverage, walked
     let (guards, writes) = (guards.clone(), writes.clone());
     covered.truncated.extend(truncated.iter().cloned());
     let mut reached: HashMap<ActionId, Vec<State>> = found.witnesses.iter().cloned().collect();
+    covered.negated_guards = augmented
+        .refusals
+        .as_ref()
+        .map(|goals| negated_guards::finish(goals, &mut reached, found, covered.searches == 0));
     covered.guards = guards.map(|g| requires::finish(g, &mut reached, found, walked));
     covered.writes = writes.map(|g| writes::finish(g, &mut reached, found));
 }
@@ -133,6 +161,10 @@ fn finish(covered: &mut Covered, augmented: &Augmented, found: &Coverage, walked
 /// actions of `next` are all missing and no goal has a witness. A plan's missing witnesses
 /// are not search results; its `actions.complete` is false and its depth 0.
 pub fn plan(program: &Program, families: &[Family]) -> Covered {
+    plan_selected(program, families, false)
+}
+
+fn plan_selected(program: &Program, families: &[Family], refusals: bool) -> Covered {
     let names = crate::trace::step_actions(program);
     let constrained =
         !program.model.constraints.is_empty() || !program.model.step_constraints.is_empty();
@@ -145,7 +177,7 @@ pub fn plan(program: &Program, families: &[Family]) -> Covered {
         ..Coverage::default()
     };
     let mut covered = Covered { actions, ..Covered::default() };
-    let augmented = augment(program, families);
+    let augmented = augment(program, families, refusals);
     let found = Coverage { complete: false, depth: 0, ..covered.actions.clone() };
     finish(&mut covered, &augmented, &found, false);
     covered
@@ -160,11 +192,20 @@ pub fn cover(
     options: &Options,
     families: &[Family],
 ) -> (Report, Option<Covered>) {
+    cover_selected(program, options, families, false)
+}
+
+fn cover_selected(
+    program: &Program,
+    options: &Options,
+    families: &[Family],
+    refusals: bool,
+) -> (Report, Option<Covered>) {
     let (report, coverage) = crate::cover_actions(program, options);
     let Some(actions) = coverage else { return (report, None) };
     let mut covered = Covered { actions, searches: 1, ..Covered::default() };
     let goals: Vec<Family> = families.iter().copied().filter(|f| *f != Family::Actions).collect();
-    if goals.is_empty() {
+    if goals.is_empty() && !refusals {
         return (report, Some(covered));
     }
     // Under step constraints only guard goals are searched (F0005): a guard goal's input is
@@ -177,12 +218,12 @@ pub fn cover(
             goals.iter().partition(|f| **f == Family::Guards);
         covered.unsupported =
             unsupported.iter().map(|f| (*f, Unsupported::StepConstraints)).collect();
-        if kept.is_empty() {
+        if kept.is_empty() && !refusals {
             return (report, Some(covered));
         }
         families.retain(|f| *f == Family::Actions || *f == Family::Guards);
     }
-    let augmented = augment(program, &families);
+    let augmented = augment(program, &families, refusals);
     // No family has a goal: nothing for a second search to find.
     let found = if augmented.program.actions.len() == augmented.base {
         Coverage { witnesses: Vec::new(), ..covered.actions.clone() }
@@ -231,7 +272,7 @@ pub fn cover_by_walks(
     each: &EachWalk<'_>,
 ) -> Report {
     let goals: Vec<Family> = families.iter().copied().filter(|f| *f != Family::Actions).collect();
-    let mut augmented = augment(program, &goals);
+    let mut augmented = augment(program, &goals, false);
     // A walk takes only the model's own steps (`pick_below`), so the states it passes are
     // the model's and their checks apply: the walk checks them as the search would. Goal
     // steps are only noted, never taken, so no goal state is checked. The properties' safety

@@ -531,6 +531,42 @@ pub fn requires_report(
     to_string(&json)
 }
 
+/// A concrete model refusal, or the reason no witness was produced.
+pub fn negated_guard(
+    program: &Program,
+    goal: &spock_engine::cover::negated_guards::NegatedGuardGoal,
+    conditions: Vec<serde_json::Value>,
+) -> serde_json::Value {
+    use spock_engine::cover::negated_guards::{Refusal, Unsupported};
+    let action = &program.actions[goal.action.index()].name;
+    let mut value = serde_json::json!({ "action": action, "conditions": conditions });
+    match &goal.result {
+        Refusal::Reached { prefix, probe } => {
+            value["trace"] = trace_json(program, prefix);
+            let args: Vec<_> = each(program, &probe.args).collect();
+            value["probe"] = serde_json::json!({
+                "action": action, "args": args, "expect": "refused"
+            });
+            set_status(&mut value, spock_engine::Status::Reached);
+        }
+        Refusal::Missed(status) => set_status(&mut value, *status),
+        Refusal::Planned => value["status"] = "planned".into(),
+        Refusal::Undefined => value["status"] = "undefined".into(),
+        Refusal::Unsupported(reason) => {
+            value["status"] = "unsupported".into();
+            value["reason"] = match reason {
+                Unsupported::EffectBeforeGuard => "operation before guard",
+                Unsupported::EffectInCaller => "operation in caller",
+                Unsupported::EffectInAlternative => {
+                    "refusal depends on an operation in an alternative"
+                }
+            }
+            .into();
+        }
+    }
+    value
+}
+
 /// A mutant of what an action writes, with its source text and place, for a report.
 pub struct WriteEntry<'a> {
     pub goal: &'a spock_engine::writes::WriteGoal,
