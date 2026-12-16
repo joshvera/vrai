@@ -245,6 +245,14 @@ fn run_case(
             Ok(loaded) => loaded,
             Err(problem) => return CaseRun::not_run(problem, NotRunCause::Source),
         };
+    #[cfg(feature = "experimental-certified-run")]
+    if std::env::var_os("VRAI_CAPTURE").is_some() {
+        let input = serde_json::json!({
+            "entry": case.spec, "source": case.source.as_ref(), "root": config.root,
+            "model": model,
+        });
+        eprintln!("#273 input {input}");
+    }
     match &config.engine {
         Engine::Proof(settings) => prove(loaded, workers, settings, &config.cache, context),
         Engine::Symbolic(settings) => symbolic(loaded, settings),
@@ -320,6 +328,25 @@ fn explicit(
         }
     };
     let Loaded { program, expect, warnings } = loaded;
+    #[cfg(feature = "experimental-certified-run")]
+    if let Ok(run) = std::env::var("VRAI_CAPTURE") {
+        // Bind the returned witness to the program actually selected by the child.
+        let observed = serde_json::json!({
+            "run": run, "model": program.model.name, "files": program.files,
+            "settings": {
+                "gpu": gpu, "workers": options.workers, "progress": options.progress,
+                "max_distinct": options.max_distinct, "expected_distinct": options.expected_distinct,
+                "max_memory_bytes": options.max_memory_bytes, "coi": options.coi, "por": options.por,
+                "backend": format!("{:?}", spock_engine::Backend::default()),
+                "cache": cache.is_some()
+            },
+            "cached": cached, "report": report,
+        });
+        eprintln!("#273 result {observed}");
+        if let Ok(ir) = serde_json::to_string(&program) {
+            eprintln!("#273 ir {ir}");
+        }
+    }
     CaseRun {
         actual: Actual::Answered {
             program: Box::new(program),
