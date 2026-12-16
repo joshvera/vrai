@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.AtomFrame
+import Pipeline.Surface.Tr.Whole.Records.BoundRead
 
 /-! Experimental F0019 / #248. A constant is identified by its root declaration
 and its position in the selected model, including the complete source value.
@@ -42,8 +43,8 @@ structure Slot (st : Check.St) (b : Binding) : Prop where
 end Constants
 
 /-- Position-tagged projections of the same full list fix both the interleaving
-and the binding order. Reject even unused range bounds. The expression grammar
-below does not follow the extra lookup performed by trBound. -/
+and the binding order. The ordinary expression walk excludes
+the separate trBound route, so rule out constant dependencies there. -/
 structure FromConstants (ds : List Atoms.Binding) (cs : List Constants.Binding)
     (g : Graph) (m : String) (p : Input) : Prop where
   unit : p.unit = 0
@@ -63,7 +64,7 @@ structure FromConstants (ds : List Atoms.Binding) (cs : List Constants.Binding)
   inventory : Constants.bindings p.st.model.entries = cs.map (·.entry)
   slots : ∀ b ∈ cs, Constants.Slot p.st b
   rest : Constants.requests p.st.model.entries = p.entries
-  bounds : p.st.boundExprs = {}
+  bounds : ¬ Constants.BoundRead p.st
 
 namespace Constants
 
@@ -135,10 +136,25 @@ theorem ignored (h : FromConstants ds cs g m p) : ignoredOf p.st true [] = [] :=
   unfold Input.entries Input.requests Input.actions
   cases p.constraints <;> cases p.invariants <;> cases p.flag <;> rfl
 
-theorem rejectsBound {key e u excl}
-    (hit : p.st.boundExprs.get? key = some (e,u,excl)) : ¬ FromConstants ds cs g m p := by
-  intro h
-  simp [h.bounds] at hit
+theorem rejectsBound {key e u excl owner name depth}
+    (hit : p.st.boundExprs.get? key = some (e,u,excl))
+    (done : none ∉ Bounds.scan p.st depth ⟨owner,u,e,[]⟩)
+    (found : some name ∈ Bounds.scan p.st depth ⟨owner,u,e,[]⟩) :
+    ¬ FromConstants ds cs g m p :=
+  fun h => h.bounds ⟨key,e,u,excl,owner,name,hit,(Bounds.scan_iff done).mp found⟩
+
+/-- The defining unit controls the literal's type. Preserve the exclusive
+upper-bound flag until tyDom applies the endpoint adjustment. -/
+theorem literalBound {cx : Cx} {Φ Γ key n sp u excl} (k : Nat)
+    (plain : NamedLt.Plain cx.st)
+    (hit : cx.st.boundExprs.get? key = some (.mk (.int n) sp,u,excl))
+    (ty : cx.tyAtRec u sp = some .int) :
+    trBound (k+3) Φ Γ cx key = .ok (Tm.intLit n,excl) := by
+  rw [trBound]
+  have mark : ({cx with unit := u, locals := [], self := none} : Cx).tyAtRec u sp =
+      some .int := ty
+  simp only [hit,trAt,tr,plain.want (c := {cx with unit := u, locals := [], self := none}),bvAt,mark]
+  rfl
 
 end Constants
 end Pipeline.Surface.Tr.Fragment.Whole.Records
