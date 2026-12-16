@@ -1,0 +1,24 @@
+name: Verify spec freeze image
+on:
+  push:
+    branches: [codex/spec-freeze-image]
+    paths: [.github/workflows/spec-freeze-image-check.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  spec-freeze:
+    if: github.event.before == '1f8428853210cc18081aceecf36c04c3083a74bd'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/spec-freeze.yml
+
+  scan-logs:
+    if: always()
+    needs: [spec-freeze]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
