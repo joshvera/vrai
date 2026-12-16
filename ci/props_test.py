@@ -62,13 +62,15 @@ class PropertyComparison(unittest.TestCase):
         self.graphs()
 
     def graphs(self):
-        data = subprocess.check_output([EXPORT, "specs/check.spock"], cwd=self.root)
+        specs = sorted(p.relative_to(self.root) for p in (self.root / "specs").glob("*.spock"))
+        data = subprocess.check_output([EXPORT, *specs], cwd=self.root)
         (self.root / "graphs").write_bytes(data)
         subprocess.run([sys.executable, DIFF, "graphs", "graphs", "src"], cwd=self.root,
                        check=True, capture_output=True)
 
-    def compare(self, rows=ROWS, *, error=None, only=None, rust=SPOCK, pipeline=PIPELINE):
-        (self.root / "ledger").write_text("".join(f"specs/check.spock {r}\n" for r in rows))
+    def compare(self, rows=ROWS, *, extra=(), error=None, only=None, rust=SPOCK, pipeline=PIPELINE):
+        ledger = [f"specs/check.spock {r}" for r in rows]
+        (self.root / "ledger").write_text("".join(f"{r}\n" for r in [*ledger, *extra]))
         cmd = [sys.executable, DIFF, "props", pipeline, "src", ".", "ledger",
                "--spock-bin", rust, "--exporter", EXPORT]
         if only:
@@ -90,20 +92,23 @@ class PropertyComparison(unittest.TestCase):
         self.assertIn("investigative subset", self.compare(only="mixed"))
 
     def test_source_only_inventory_requires_both_refusals_and_all_claims(self):
+        # trcensus requires a concrete model. Keep the ordinary batch and its verdicts.
+        ghost = self.source.with_name("ghost.spock")
         source = (ROOT / "spock/examples/escrow_ghost.spock").read_text().split("model leaked_fee")[0]
-        self.source.write_text(source)
+        ghost.write_text(source)
         self.graphs()
-        model = ("conserved_escrow | model | unlowered constrained | unsupported:a `let` binds "
+        model = ("specs/ghost.spock conserved_escrow | model | unlowered constrained | unsupported:a `let` binds "
                  "a name or a tuple of names; use `match` for the rest | unsupported:unsupported ghost fields")
-        claim = "conserved_escrow | invariant State::conserved | inventory" + " | unchecked:no concrete IR" * 2
-        self.compare([model, claim])
-        self.compare([model], error="invariant State::conserved")
+        claim = ("specs/ghost.spock conserved_escrow | invariant State::conserved | inventory"
+                 + " | unchecked:no concrete IR" * 2)
+        self.compare(extra=[model, claim])
+        self.compare(extra=[model], error="invariant State::conserved")
         for old in ("unsupported:a `let`", "unsupported:unsupported ghost fields"):
-            self.compare([model.replace(old, "ok"), claim], error="property regression")
-        self.compare([model.replace("unlowered", "run"), claim], error="no concrete IR")
-        self.source.write_text(source.replace("invariants =", "properties = [eventually(State::conserved)]; invariants ="))
+            self.compare(extra=[model.replace(old, "ok"), claim], error="property regression")
+        self.compare(extra=[model.replace("unlowered", "run"), claim], error="no concrete IR")
+        ghost.write_text(source.replace("invariants =", "properties = [eventually(State::conserved)]; invariants ="))
         self.graphs()
-        self.compare([model, claim], error="unsupported setting properties")
+        self.compare(extra=[model, claim], error="unsupported setting properties")
 
     def test_missing_model(self):
         self.compare([r for r in ROWS if not r.startswith("safety ")], error="specs/check.spock safety")
