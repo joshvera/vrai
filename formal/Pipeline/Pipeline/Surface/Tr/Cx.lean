@@ -91,6 +91,49 @@ def wantAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
 
 def name (cx : Cx) (x : String) : Var := cx.fn ++ "." ++ x
 
+/-- The target variables a later argument can still read. Include aliases,
+not just the names obtained by prefixing the source spellings. -/
+def live (cx : Cx) : List Var := cx.locals.map Prod.snd ++ cx.self.toList
+
+/-- Reserve a whole namespace before inlining. Keep existing names when
+possible. On collision use more dollars than any live target contains.
+This depends on lexical scope alone, independently of translation fuel. -/
+def freshScope (cx : Cx) (base : String) : String :=
+  if cx.live.any (fun v => (base ++ ".").toList.isPrefixOf v.toList) then
+    let counts := cx.live.map (fun v => v.toList.count '$')
+    String.ofList (List.replicate ((0 :: counts).max (by simp) + 1) '$')
+  else base
+
+theorem freshScope_avoids (cx : Cx) (base x : String) :
+    cx.freshScope base ++ "." ++ x ∉ cx.live := by
+  unfold freshScope
+  split
+  · intro hit
+    have bound := List.le_max_of_mem (List.mem_cons_of_mem 0
+      (List.mem_map_of_mem (f := fun v : Var => v.toList.count '$') hit))
+    simp only [String.toList_append, String.toList_ofList, List.count_append,
+      List.count_replicate_self] at bound
+    omega
+  · next free =>
+    intro hit
+    exact free (List.any_eq_true.mpr ⟨_, hit, by simp⟩)
+
+/-- A shadow needs a fresh target. Unrelated binders retain their names. -/
+def quantVar (cx : Cx) (x : String) : Cx :=
+  { cx with fn := if cx.name x ∈ cx.live then cx.freshScope cx.fn else cx.fn }
+
+theorem quantVar_avoids (cx : Cx) (x : String) :
+    (cx.quantVar x).name x ∉ cx.live := by
+  by_cases h : cx.name x ∈ cx.live
+  · simp only [quantVar, h, ↓reduceIte]
+    exact cx.freshScope_avoids cx.fn x
+  · simp [quantVar, h]
+
+/-- Destructuring can bind several names, so reserve the whole prefix. -/
+def quantScope (cx : Cx) : _root_.Surface.Pattern → Cx
+  | .mk (.path ⟨[x], _⟩) _ => cx.quantVar x.text
+  | _ => { cx with fn := cx.freshScope cx.fn }
+
 /-- The dollar is outside the source identifier alphabet. Roles distinguish
 multiple temporaries introduced together. Siblings may reuse a slot. -/
 def temp (cx : Cx) (role : String) : Var :=

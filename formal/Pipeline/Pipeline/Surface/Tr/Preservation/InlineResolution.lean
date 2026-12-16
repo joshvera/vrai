@@ -60,7 +60,7 @@ structure Target where
   unit : Nat
 
 def Target.context (d : Target) (cx : Cx) : Cx :=
-  { st := cx.st, unit := d.unit, key := d.key, fn := d.key,
+  { st := cx.st, unit := d.unit, key := d.key, fn := cx.freshScope d.key,
     stack := d.key :: d.decl.name.text :: cx.stack, recs := cx.recs, consts := cx.consts,
     tempDepth := cx.tempDepth }
 

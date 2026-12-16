@@ -5,8 +5,11 @@ bindings as choice. False stops evaluation before a later failing test. -/
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Domains
 open _root_.Surface TypedTLA Pipeline.SymEval Std.Do
+
+abbrev Interval.scope (b : Interval) (cx : Cx) : Cx := cx.quantVar b.name.text
+
 variable {s : Schema} {id d k : Nat} {cx : Cx} {key : String} {b : Interval} {Δ : TyEnv}
-  {e : SExpr} {t : Tm .empty (Δ.extend (cx.name b.name.text) .int) .bool}
+  {e : SExpr} {t : Tm .empty (Δ.extend ((b.scope cx).name b.name.text) .int) .bool}
 
 def every (b : Interval) (s : Schema) (d : Nat) (ρ : Locals) (e : SExpr) : Option Value :=
   b.values.foldr (fun i rest =>
@@ -15,36 +18,67 @@ def every (b : Interval) (s : Schema) (d : Nat) (ρ : Locals) (e : SExpr) : Opti
     | some (.scalar (.bool false)) => some (.scalar (.bool false))
     | _ => none) (some (.scalar (.bool true)))
 
+/-- A renamed scope has no old local under its new prefix. The lookup
+table itself still records all the caller's targets. -/
+private theorem quantExtend (h : Derivation s id key cx Δ k b) {ρ η}
+    (env : RelatedEnv key cx ρ η) (i : Int) :
+    RelatedEnv key ((b.scope cx).bind b.name.text) (b.push ρ i)
+      (η.extend ((b.scope cx).name b.name.text) (.int i)) := by
+  have src : b.name.text ≠ "self" := by
+    intro eq
+    obtain ⟨_,bad,_⟩ := (h.extend env i).self
+    simp [Interval.push,eq] at bad
+  have dst : (b.scope cx).name b.name.text ≠ "self" := by
+    intro eq
+    have dot : '.' ∈ "self".toList := by rw [← eq]; simp [Cx.name]
+    exact absurd dot (by decide)
+  have scope : RelatedEnv key (b.scope cx) ρ η := by
+    unfold Interval.scope Cx.quantVar
+    split
+    · refine ⟨env.self, ?_⟩
+      intro y hit
+      exfalso
+      apply cx.freshScope_avoids cx.fn y
+      change cx.locals.lookup y = some (cx.freshScope cx.fn ++ "." ++ y) at hit
+      obtain ⟨_,_,eq,_⟩ := List.lookup_eq_some_iff.mp hit
+      simp [Cx.live,eq]
+    · exact env
+  exact scope.extend src dst i
+
 private theorem universalWP (h : Derivation s id key cx Δ k b)
-    (body : Guard id (cx.bind b.name.text) key (Δ.extend (cx.name b.name.text) .int)
+    (body : Guard id ((b.scope cx).bind b.name.text) key (Δ.extend ((b.scope cx).name b.name.text) .int)
       d (k+1) e t) (Q : PostCond (Tm .empty Δ .bool) (.except String .pure)) :
     Triple (trQuant (k+5) .empty Δ cx true [b.binder] [] e)
-      (Q.1 (Tm.forallIn (cx.name b.name.text) (b.term Δ) t)) Q := by
+      (Q.1 (Tm.forallIn ((b.scope cx).name b.name.text) (b.term Δ) t)) Q := by
   have dom := h.domain
   simp only [Interval.binder, trQuant.eq_def]
   mvcgen [dom]
   change (wp⟦do
-    let (x, lets, scope) ← bindPat (Φ := .empty) (k+4) cx b.pat .int .int
+    let (x, lets, scope) ← bindPat (Φ := .empty) (k+4) (b.scope cx) b.pat .int .int
     let test ← wrapLets lets (Δ.extend x .int)
       (fun Γ' => trBlockAt (k+3) .empty Γ' scope .bool [] e)
     pure (Tm.forallIn x (b.term Δ) test)⟧ Q).down
-  rw [h.pattern]
+  have pattern : bindPat (Φ := .empty) (k+4) (b.scope cx) b.pat .int .int =
+      .ok ((b.scope cx).name b.name.text, [], (b.scope cx).bind b.name.text) := rfl
+  rw [pattern]
   change (wp⟦do
-    let test ← trBlockAt (k+3) .empty (Δ.extend (cx.name b.name.text) .int)
-      (cx.bind b.name.text) .bool [] e
-    pure (Tm.forallIn (cx.name b.name.text) (b.term Δ) test)⟧ Q).down
-  simp only [trBlockAt.eq_def, trBlock.eq_def, body.term h.layout]
+    let test ← trBlockAt (k+3) .empty (Δ.extend ((b.scope cx).name b.name.text) .int)
+      ((b.scope cx).bind b.name.text) .bool [] e
+    pure (Tm.forallIn ((b.scope cx).name b.name.text) (b.term Δ) test)⟧ Q).down
+  have layout : Layout s id ((b.scope cx).bind b.name.text) key :=
+    ⟨h.layout.fields, ⟨h.layout.target.plain, h.layout.target.slot⟩, h.layout.self⟩
+  simp only [trBlockAt.eq_def, trBlock.eq_def, body.term layout]
   assumption
 
 /-- The result distinguishes a false predicate from an evaluation error. -/
 theorem universal (h : Derivation s id key cx Δ k b)
-    (body : Guard id (cx.bind b.name.text) key (Δ.extend (cx.name b.name.text) .int)
+    (body : Guard id ((b.scope cx).bind b.name.text) key (Δ.extend ((b.scope cx).name b.name.text) .int)
       d (k+1) e t) (inner outer : Span) :
     ∃ u : Tm .empty Δ .bool,
       trAt (k+7) .empty Δ cx .bool (.mk (.quant .all [b.binder] (.mk [] e inner)) outer) = .ok u ∧
       ∀ {ρ η}, RelatedEnv key cx ρ η →
         BooleanResult (every b s d ρ e) (evalM elabCfg .empty η u.e) := by
-  refine ⟨Tm.forallIn (cx.name b.name.text) (b.term Δ) t, ?_, ?_⟩
+  refine ⟨Tm.forallIn ((b.scope cx).name b.name.text) (b.term Δ) t, ?_, ?_⟩
   · have spec := universalWP h body
     have plain : NamedLt.Plain cx.st := h.layout.target.plain
     rw [trAt.eq_def]
@@ -59,7 +93,7 @@ theorem universal (h : Derivation s id key cx Δ k b)
     | nil => exact .ok true
     | cons i is ih =>
       rw [List.foldr_cons, List.map_cons, evalForallList_cons]
-      rcases (body.evaluate s (h.extend env i)).casesOf with ⟨a,c⟩ | ⟨v,a,c⟩
+      rcases (body.evaluate s (quantExtend h env i)).casesOf with ⟨a,c⟩ | ⟨v,a,c⟩
       · rw [a,c]; exact .error
       · rw [a,c]
         cases v

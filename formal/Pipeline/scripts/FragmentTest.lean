@@ -4752,6 +4752,21 @@ private def parsed (exporter file : String) : IO Graph := do
   ensure (out.exitCode == 0) out.stderr
   IO.ofExcept (Lean.Json.parse out.stdout >>= decodeGraph)
 
+/-- #387. The quantifier's x must survive binding the first formal of fair. -/
+private def checkCallerCapture (exporter : String) : IO Unit := do
+  let graph ← parsed exporter "scripts/capture.spock"
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run graph "mc")
+  let t ← IO.ofExcept (trModel st)
+  let ([init], false) := TypedTLA.evalActionM t.M.cfg (fun _ => none) t.M.init
+    | throw (IO.userError "expected a single initial state")
+  let ev := TypedTLA.evalActionM t.M.cfg (TypedTLA.ValEnv.extend (fun _ => none) "self" init)
+  let [f] := t.M.fairness | throw (IO.userError "expected exactly one fairness action")
+  ensure (!f.strong) "expected weak fairness"
+  let ([.int 7], false) := ev t.M.next | throw (IO.userError "expected next to step to 7")
+  let ([.int 7], false) := ev f.act
+    | throw (IO.userError s!"expected fairness to step to 7, got {repr (ev f.act)}")
+  IO.println "Verified fair(1, x) preserves the quantified value 7"
+
 private def edit (g : Graph) (change : Item → Item) : Graph :=
   { g with files := g.files.map fun f => { f with ast := ⟨f.ast.items.map change⟩ } }
 
@@ -5042,6 +5057,7 @@ def main (args : List String) : IO Unit := do
   let ["--experimental-fragment", exporter, mode] := args
     | throw (IO.userError "expected --experimental-fragment EXPORTER complete|controls")
   ensure (["controls", "complete"].contains mode) "expected controls or complete"
+  checkCallerCapture exporter
   let capture ← fixture exporter "capture" (some (Witness.graph "__s"))
   let limit ← fixture exporter "bounds"
   let control := Witness.graph "val"

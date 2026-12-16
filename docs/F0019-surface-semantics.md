@@ -124,6 +124,15 @@ The last group contains twelve multi-field records and one record whose only
 field is `pc`. No model reached body analysis. The census stops for
 individual analysis if a model passes all these preliminary checks.
 
+**Lexical binding (#387).** Helper arguments read the caller's locals even
+after translation has introduced earlier formals. The inliner reserves a
+prefix disjoint from live target names, including aliases and the receiver.
+Resolution and recursion still use the original function key. Quantifiers
+translate their domain in the outer scope and give a shadowing binder a
+fresh target. In [capture.spock](../formal/Pipeline/scripts/capture.spock),
+the second argument of `fair(1, x)` must read the quantified 7. The
+`experimental-fragment` recipe evaluates both the next and fairness actions.
+
 **Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
 evaluates positional integer arguments in the caller and runs one resolved helper body
 in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body

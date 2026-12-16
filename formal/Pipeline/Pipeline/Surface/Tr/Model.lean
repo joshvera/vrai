@@ -166,7 +166,7 @@ def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (T
     | .mk (.quant .all (.mk pat dom _ :: bs) body) sp' =>
       let (d, c, _) ← binderDom 1000 .empty Γ cx pat.sp dom
       let t ← setElem "fairness" d.ty
-      let (v, lets, cx') ← bindPat (Φ := .empty) 1000 cx pat c t
+      let (v, lets, cx') ← bindPat (Φ := .empty) 1000 (cx.quantScope pat) pat c t
       if !lets.isEmpty then throw "translator: fairness over a pattern"
       let elems : List (Tm .empty Γ t) ← closedElems "fairness" t d.tm.e
       let inner ← trFairIn sp fuel (Γ.extend v t) cx' (.mk (.quant .all bs body) sp')

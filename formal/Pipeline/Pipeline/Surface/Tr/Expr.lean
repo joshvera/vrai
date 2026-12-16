@@ -320,17 +320,19 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
     | .quant .choose [.mk (.mk (.path ⟨[x], _⟩) psp) dom _] (.mk stmts tail _) =>
       let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
       let τ ← setElem "a choose's domain" d.ty
-      let v := cx.name x.text
-      let p ← trBlockAt fuel Φ (Γ.extend v τ) (cx.bind x.text) .bool stmts tail
+      let scope := cx.quantVar x.text
+      let v := scope.name x.text
+      let p ← trBlockAt fuel Φ (Γ.extend v τ) (scope.bind x.text) .bool stmts tail
       return ⟨τ, Tm.choose v (← d.at (.set τ) "a choose's domain") p⟩
     | .quant .sum [.mk (.mk (.path ⟨[x], _⟩) psp) dom _] (.mk stmts tail _) =>
       -- `elab`'s sum: from 0, one summand at a time in the order of the set's values.
       let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
       let τ ← setElem "a sum's domain" d.ty
-      let v := cx.name x.text
+      let scope := cx.quantVar x.text
+      let v := scope.name x.text
       match (closedElems "sum" τ d.tm.e : E (List (Tm Φ Γ τ))) with
       | .ok elems =>
-        let body ← trBlockAt fuel Φ (Γ.extend v τ) (cx.bind x.text) .int stmts tail
+        let body ← trBlockAt fuel Φ (Γ.extend v τ) (scope.bind x.text) .int stmts tail
         return ⟨.int, elems.foldl (fun acc c => Tm.add acc (Tm.letIn v c body)) (Tm.intLit 0)⟩
       | .error _ =>
         -- A set known only when evaluated: the same left fold in the order of the set's
@@ -345,7 +347,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
         let av ← varAt (Φ := Φ') (Γ := Γa) a argT
         let av' ← varAt (Φ := Φ') (Γ := Γv) a argT
         let xv ← varAt (Φ := Φ') (Γ := Γv) v τ
-        let body ← trBlockAt fuel Φ' Γv (cx.deeper.bind x.text) .int stmts tail
+        let body ← trBlockAt fuel Φ' Γv (scope.deeper.bind x.text) .int stmts tail
         let rest := Tm.setDiff (Tm.snd av') (Tm.setInsert xv (Tm.setEmpty τ))
         let again ← Tm.call f (Tm.pair (Tm.add (Tm.fst av') body) rest) .int
         let pick := Tm.choose (cx.name "__c") (Tm.snd av) (Tm.boolLit true)
@@ -931,7 +933,7 @@ def trQuant : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Bool → List S
       let (d, c, _) ← binderDom fuel Φ Γ cx pat.sp dom
       let t ← setElem "a binder's domain" d.ty
       let d ← d.at (.set t) "a binder's domain"
-      let (v, lets, cx') ← bindPat fuel cx pat c t
+      let (v, lets, cx') ← bindPat fuel (cx.quantScope pat) pat c t
       let body ← wrapLets lets (Γ.extend v t) fun Γ' => trQuant fuel Φ Γ' cx' isAll bs stmts tail
       return if isAll then Tm.forallIn v d body else Tm.existsIn v d body
 
@@ -1131,7 +1133,7 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
       let ⟨a', arg⟩ ← packed Φ self
       if a' != a then throw s!"translator: the call of {fname} at another type"
       return ⟨r, ← Tm.call rid arg r⟩
-    let callee : Cx := { st := cx.st, unit := u, key, fn := rid, stack := rid :: stack, recs,
+    let callee : Cx := { st := cx.st, unit := u, key, fn := cx.freshScope rid, stack := rid :: stack, recs,
                          tempDepth := cx.tempDepth, consts := cx.consts }
     -- Inlined, unless `fname` is being inlined around this call (`Elab.calleeCx`); then a
     -- `letRec` here, which the outer inlining holds once.
@@ -1452,7 +1454,7 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     let ret ← cx.lay retC
     if ← natDest retC then throw s!"translator: not yet the action {fname} to Nat"
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
-    let callee : Cx := { st := cx.st, unit := u, key, fn := rid, stack := rid :: fname :: cx.stack,
+    let callee : Cx := { st := cx.st, unit := u, key, fn := cx.freshScope rid, stack := rid :: fname :: cx.stack,
                          recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts }
     let .mk stmts tail _ := f.body
     match f.selfParam, recv, ptys with
