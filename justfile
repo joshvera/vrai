@@ -120,6 +120,16 @@ proof-timing-test:
         fi
     done
 
+# Check observed acknowledgements on both trace backends (#385).
+spock-abstract-sends:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    cargo +1.97 test --locked -p spock-cli --test trace_abstract_sends -- --nocapture --test-threads=1 | tee "$log"
+    grep -Fq 'ack oracle per backend: 3 matches, 197 divergences' "$log"
+
 # Exercise the same progress test with the recommended, reported and CI versions of Z3.
 triage-progress:
     #!/usr/bin/env bash
