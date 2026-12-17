@@ -2561,7 +2561,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
           unless cs[i]!.fields.isEmpty do
             bad span s!"{pathText path} has fields: `{pathText path}(..)` or `{pathText path} \{ .. }`"
           return .ctor i []
-        let firstUpper := ((path.segments.getLast!.text.toList.head?).map isUpper).getD false
+        let firstUpper := path.segments.getLast?.any fun x => x.text.toList.head?.any isUpper
         if path.segments.length > 1 || (firstUpper && (← get).ctors.contains (pathText path)) then
           err span s!"{pathText path} isn't a constructor of {← showQ t}"
         bindName (pathText path)
