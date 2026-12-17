@@ -231,7 +231,7 @@ inductive DeclaredCtors (st : St) : Check.Ty → List Check.Ctor → Prop where
 variable {c : Cx} {n i : Nat} {t : Check.Ty} {τ : Ty}
   {ts : List Ty} {cs : List Check.Ctor} {Φ : FnTyEnv} {Γ : TyEnv}
 
-private theorem fieldLayouts {fs : List Check.Ty} (le : n ≤ layDepth)
+theorem fieldLayouts {fs : List Check.Ty} (le : n ≤ layDepth)
     (h : layAll c.st n fs = some ts) : fs.mapM c.lay = .ok ts := by
   induction fs generalizing n ts with
   | nil =>
