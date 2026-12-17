@@ -59,6 +59,17 @@ jobs:
           path: testbed
           fetch-depth: 0
       - run: python3 tools/review/review.py check --testbed testbed
+      - uses: extractions/setup-just@v3
+      - name: Check C8 against the base inventory and print both review hashes
+        run: |
+          just review-check testbed
+          python3 ci/elabdiff.py props-inventory --base 1a995cb8
+          python3 tools/review/review.py hash C8
+          git worktree add --detach "$RUNNER_TEMP/before" 1a995cb8
+          (cd "$RUNNER_TEMP/before" && python3 tools/review/review.py hash C8)
+          cp "$RUNNER_TEMP/before/docs/review/headline-claims.md" docs/review/headline-claims.md
+          if just review-check testbed > stale.log; then exit 1; fi
+          grep "redb.store: expected one exact excerpt" stale.log
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/review.yml@')
