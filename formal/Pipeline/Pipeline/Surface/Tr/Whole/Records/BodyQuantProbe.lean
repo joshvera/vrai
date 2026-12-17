@@ -133,8 +133,7 @@ theorem membership {v : V} {z : St}
       exact rangeMembership plain bits terms.1 terms.2.1 terms.2.2
     · unfold PlainProbe at terms
       split at terms
-      · rename_i lo hi inc pos eq
-        exact False.elim (range ⟨lo,hi,inc,pos,eq⟩)
+      · exact False.elim (range ⟨_,_,_,_,rfl⟩)
       · obtain ⟨σ,probe,domain⟩ := terms
         exact setMembership plain bits range probe domain
 
