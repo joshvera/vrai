@@ -1247,6 +1247,56 @@ theorem actionZero :
 
 theorem boundRun : boundVisit c n e = visit 1001 c n (.value e) := rfl
 
+def expected (d : Nat) : ValueVisit := atType (walk d)
+
+/-- Bitvector literals are checked directly at their expected type. -/
+def immediate (a : Cx) (x : Expr) : Bool :=
+  match typed a x.sp, x.k with
+  | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => true
+  | _, _ => false
+
+theorem expectedZero : ∃ detail, expected d c 0 e =
+    .error ⟨.limit .bodyFuel,c.unit,c.key,e.sp,detail⟩ := ⟨_,rfl⟩
+
+theorem expectedSucc : expected d c (n+1) e =
+    if immediate c e then site c e.sp else visit d c n (.value e) := by
+  have paid : budget c e.sp (n+1) "expected type" = .ok () := rfl
+  unfold immediate
+  simp only [expected,atType,paid,Bind.bind,Except.bind,Nat.add_sub_cancel]
+  cases typed c e.sp with
+  | none => rfl
+  | some t =>
+    cases t <;> try rfl
+    cases e.k <;> try rfl
+    rename_i op arg
+    cases op <;> try rfl
+    cases arg with
+    | mk k _ => cases k <;> rfl
+
+theorem guardRun {s ys tail} :
+    suffix d c n step (.require e s :: ys) tail =
+      (expected d c (n-1) e >>= fun _ => suffix d c (n-1) step ys tail) := by
+  simp only [suffix,block,List.forIn_cons,expected]
+  cases atType (walk d) c (n-1) e <;> rfl
+
+def tested (d : Nat) (c : ScanCx) (n : Nat) (pat : Pattern) (e : Expr) : Result := do
+  visit d c n (.value e)
+  let some t := typed c e.sp | missing c e.sp "guard pattern"
+  pattern c false n t pat
+
+theorem matchRun {pat s ys tail} :
+    suffix d c n step (.requireLet pat e s :: ys) tail =
+      (tested d c (n-1) pat e >>= fun _ => suffix d c (n-1) step ys tail) := by
+  simp only [suffix,block,List.forIn_cons,tested,visit,value]
+  cases walk d c (n-1) (.value e) with
+  | error => rfl
+  | ok =>
+    cases typed c e.sp with
+    | none => simp [Bind.bind,Except.bind,missing]
+    | some t =>
+      simp only [Bind.bind,Except.bind]
+      cases pattern c false (n-1) t pat <;> rfl
+
 end Failure
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
