@@ -323,3 +323,65 @@ fn coi_keeps_the_size_of_a_state_type_domain() {
     assert_eq!(full, Outcome::Ok);
     assert_eq!(projected, full);
 }
+
+// Ghost fields load only with the experimental feature; liveness models project only those.
+#[cfg(feature = "experimental-history-goals")]
+mod ghost_fairness {
+    use super::*;
+
+    /// A liveness model whose `#spare` ghost field nothing observes, with `items` beside `State`
+    /// and `domain` as the domain of a fairness binder.
+    fn fair_model(items: &str, domain: &str) -> spock_ir::Program {
+        let source = format!(
+            "struct State {{ #spare: Int, n: Int, m: Int }}
+         {items}
+         impl State {{
+             action init() -> State {{ State {{ #spare: 0, n: 1, m: 0 }} }}
+             action next(self) -> State {{ self }}
+             fn ok(self) -> Bool {{ self.n == 1 }}
+             fn goal() -> Temporal {{ eventually(State::ok) }}
+         }}
+         model m {{
+             init = State::init;
+             next = State::next;
+             fairness = [all i in {domain} {{ weakly_fair(State::next) }}];
+             properties = [State::goal];
+         }}"
+        );
+        common::load(&source, "m")
+    }
+
+    fn keeps_fairness_domain_overflow(program: &spock_ir::Program) {
+        for options in [exact(), coi()] {
+            let outcome = check_on(program, &options, Backend::Vm).outcome;
+            assert!(
+                matches!(&outcome, Outcome::Error { kind: ErrorKind::Undefined, message, .. }
+                if message.contains("integer overflow")),
+                "COI={} gave {outcome:?}",
+                options.coi,
+            );
+        }
+    }
+
+    #[test]
+    fn coi_keeps_a_fairness_domain_that_reads_a_built_state() {
+        // The domain reads field `n` of a temporary `State`, which projection would renumber.
+        keeps_fairness_domain_overflow(&fair_model(
+            "fn probe() -> State { State { #spare: 0, n: 1, m: 0 } }",
+            "{ 9223372036854775807 + probe().n }",
+        ));
+    }
+
+    #[test]
+    fn coi_keeps_a_helper_only_a_fairness_domain_calls() {
+        // `dom` builds a `State` whose dead field overflows. Only the fairness domain calls it, and
+        // stubbing it as unreached would hide the overflow.
+        keeps_fairness_domain_overflow(&fair_model(
+            "fn dom() -> Set<Int> {
+             let s = State { #spare: 9223372036854775807 + 1, n: 1, m: 0 };
+             { s.n }
+         }",
+            "dom()",
+        ));
+    }
+}

@@ -2129,7 +2129,7 @@ impl StateFlow<'_> {
             && self.p.actions.iter().all(|a| self.step(&a.body))
             && self.p.consts.iter().all(|c| c.value.as_ref().is_none_or(|e| self.untouched(e)))
             && m.fairness.iter().all(|f| {
-                f.binders.iter().all(|(_, d)| self.domain(d))
+                f.binders.iter().all(|(_, d)| self.untouched_domain(d))
                     && f.args.iter().all(|e| self.untouched(e))
             })
             && m.properties.iter().all(|prop| self.temporal(&prop.formula))
@@ -2182,6 +2182,12 @@ impl StateFlow<'_> {
         !seen_state && self.expr(e, false)
     }
 
+    /// A domain the rewrite leaves as it is (a fairness or temporal binder): its set holds no
+    /// `State` value, since projection would renumber the fields it reads.
+    fn untouched_domain(&self, d: &Domain) -> bool {
+        d.expr().is_none_or(|e| self.untouched(e)) && self.domain(d)
+    }
+
     fn domain(&self, d: &Domain) -> bool {
         match d {
             Domain::Type(ty) => !self.holds_state(*ty),
@@ -2194,9 +2200,7 @@ impl StateFlow<'_> {
         match t {
             T::State(_, args) | T::Step(_, args) => args.iter().all(|e| self.untouched(e)),
             T::Not(a) | T::Always(a) | T::Eventually(a) => self.temporal(a),
-            T::All(_, dom, a) | T::Any(_, dom, a) => {
-                dom.expr().is_none_or(|e| self.untouched(e)) && self.domain(dom) && self.temporal(a)
-            }
+            T::All(_, dom, a) | T::Any(_, dom, a) => self.untouched_domain(dom) && self.temporal(a),
             T::And(xs) | T::Or(xs) => xs.iter().all(|x| self.temporal(x)),
             T::Implies(a, b) | T::LeadsTo(a, b) => self.temporal(a) && self.temporal(b),
             T::Branch(..) | T::Past(..) | T::Probability(..) => false,
@@ -2451,8 +2455,8 @@ fn reachable_items(p: &Program) -> (HashSet<FnId>, HashSet<ActionId>) {
         {
             fn_queue.push(changes);
         }
-        for arg in &fair.args {
-            collect_expr_calls(arg, &mut fns, &mut fn_queue, &mut actions, &mut act_queue);
+        for e in fair.binders.iter().filter_map(|(_, d)| d.expr()).chain(&fair.args) {
+            collect_expr_calls(e, &mut fns, &mut fn_queue, &mut actions, &mut act_queue);
         }
     }
     for c in &p.consts {
