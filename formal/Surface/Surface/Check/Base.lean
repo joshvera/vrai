@@ -35,9 +35,8 @@ open Surface
 /-! ## Types -/
 
 /-- A type, as `spock_ir::Type` with interned ids replaced by structure: `Option<T>` is its own
-constructor (`lower.rs` makes one variant per inner type), and a range's bounds are the
-canonical text of their constant expressions (`lower.rs` shares one constant per lowered
-expression). -/
+constructor (`lower.rs` makes one variant per inner type), and a range's bounds are keys in `St.boundExprs`.
+Display names are kept separately in `St.boundNames`. -/
 inductive Ty where
   | bool | int | nat
   | range (lo hi : String)
@@ -862,7 +861,7 @@ def V.negative (v : V) : Option Int :=
   | none, none => none
 
 /-- `bound_text`: render paths in the declaring unit, while it is still current.
-The display name is separate from the key computed by `canon`. -/
+The display name is separate from the lookup key. -/
 def boundText (e : Expr) (minusOne : Bool) : M String := do
   if !minusOne then return ← text checkDepth e
   if let .mk (.int n) _ := e then return toString (n - 1)
@@ -885,26 +884,67 @@ where
     | .intersect => "&" | .xor => "^" | .shl => "<<" | .shr => ">>" | .add => "+" | .sub => "-"
     | .concat => "++" | .mul => "*" | .div => "/" | .rem => "%"
 
-/-- The canonical text of a range bound, as `lower.rs` shares one constant per lowered
-expression: paths qualified, spans dropped. -/
-def canon (e : Expr) : M String := go checkDepth e
+/-- Identity of a checked Int bound. Only an integer value or a reference
+to the very same constant can be shared across distinct occurrences. -/
+inductive BoundId where
+  | literal (n : Int)
+  | constant (home : Nat) (key : String) (exclusive : Bool)
+  | site (unit lo hi : Nat) (exclusive : Bool)
+  deriving DecidableEq, Repr
+
+def _root_.Surface.Expr.sp : Expr → Span | .mk _ s => s
+
+abbrev BoundPayload := Expr × Nat × Bool
+
+/-- Match lower.rs's checked literal fold. Leave the minimum integer's
+exclusive endpoint intact for exclBounds, which handles the empty range. -/
+def boundPayload (e : Expr) (u : Nat) (exclusive : Bool) : BoundPayload :=
+  match e, exclusive with
+  | .mk (.int n) sp, true =>
+    if -(2^63 : Int) < n && n < 2^63 then (.mk (.int (n-1)) sp, u, false)
+    else (e,u,true)
+  | _, _ => (e,u,exclusive)
+
+/-- A constant path denotes its declaration, including through an import
+alias. All other computations use the full occurrence, even when their
+display strings or starting offsets coincide. -/
+def boundId (s : St) (b : BoundPayload) : BoundId :=
+  let (e,u,dec) := b
+  let site := BoundId.site u e.sp.lo e.sp.hi dec
+  match e, dec with
+  | .mk (.int n) _, false => .literal n
+  | _, _ =>
+    match barePath checkDepth e with
+    | some p =>
+      match scopedPath.go s u p.segments with
+      | (home,[name]) =>
+        let k := s.units[home]!.pre ++ name.text
+        if s.consts.contains k then .constant home k dec else site
+      | _ => site
+    | none => site
 where
-  go : Nat → Expr → M String
-  | 0, .mk _ sp => return s!"<expression at {sp.lo}>"
-  | d + 1, e@(.mk k _) =>
-    let canon := go d
-    match k with
-    | .int n => return toString n
-    | .bool b => return toString b
-    | .path p => qualify p
-    | .unary .neg x => return s!"(-{← canon x})"
-    | .unary .not x => return s!"(!{← canon x})"
-    | .binary op l r => return s!"({← canon l} {reprStr op} {← canon r})"
-    | .block (.mk [] t _) => canon t
-    | .call c args => return s!"{← canon c}({", ".intercalate (← args.mapM fun (.mk _ v) => canon v)})"
-    | .method r m args =>
-      return s!"{← canon r}.{m.text}({", ".intercalate (← args.mapM fun (.mk _ v) => canon v)})"
-    | .field b f => return s!"{← canon b}.{f.text}"
-    | _ => match e with | .mk _ sp => return s!"<expression at {sp.lo}>"
+  barePath : Nat → Expr → Option Path
+    | _+1, .mk (.path p) _ => some p
+    | d+1, .mk (.block (.mk [] t _)) _ => barePath d t
+    | _, _ => none
+
+/-- These strings are indices only. Equality of the strings is never
+sufficient to reuse a stored payload, including on arbitrary graphs. -/
+def BoundId.key : BoundId → String
+  | .literal n => toString n
+  | .constant _ k false => k
+  | .constant _ k true => s!"({k} - 1)"
+  | .site u lo hi dec => s!"<bound {u} {lo} {hi} {dec}>"
+
+def recordBound (s : St) (b : BoundPayload) (name : String) : Except Diag (String × St) :=
+  let id := boundId s b
+  let k := id.key
+  match s.boundExprs.get? k with
+  | some old =>
+    if boundId s old = id then .ok (k,s)
+    else .error { span := b.1.sp, msg := "check: conflicting range bound identities" }
+  | none =>
+    .ok (k, { s with boundNames := s.boundNames.insert k name,
+                     boundExprs := s.boundExprs.insert k b })
 
 end Surface.Check

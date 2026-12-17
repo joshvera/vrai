@@ -10,7 +10,6 @@ expression names types. Each definition carries the name of the `Lowerer` method
 namespace Surface.Check
 open Surface
 
-def _root_.Surface.Expr.sp : Expr → Span | .mk _ s => s
 def _root_.Surface.Expr.k : Expr → ExprKind | .mk k _ => k
 def _root_.Surface.Pattern.sp : Pattern → Span | .mk _ s => s
 def _root_.Surface.TypeExpr.sp : TypeExpr → Span | .mk _ s => s
@@ -511,7 +510,7 @@ def typeNamedAt (depth : Nat) (key : String) (name : Ident) : M Ty :=
         aliasTys := visited.foldl (fun m k => m.insert k t) s.aliasTys }
       return t
 
-/-- `bound_const`: a range bound, checked as an `Int` constant, as its canonical text. -/
+/-- `bound_const`: check an Int endpoint and intern its effective bound. -/
 def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
   match depth with
   | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
@@ -555,19 +554,12 @@ def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
     let step := stepAt depth
     do
       let v ← withBody (freshBody (.const false)) (expr e (some .int))
-      let text ← canon e
-      let key := if minusOne then
-          match v.lit with
-          | some n => toString (n - 1)
-          | none => s!"({text} - 1)"
-        else text
       let name ← match v.lit, minusOne with
         | some n, true => pure (toString (n - 1))
         | _, _ => boundText e minusOne
-      modify fun s => { s with boundNames := if s.boundNames.contains key then s.boundNames
-                                              else s.boundNames.insert key name,
-                               boundExprs := if s.boundExprs.contains key then s.boundExprs
-                                              else s.boundExprs.insert key (e, s.cur, minusOne) }
+      let s ← get
+      let (key, after) ← liftM <| recordBound s (boundPayload e s.cur minusOne) name
+      set after
       return key
 
 /-- `const_ty`: a constant's type, checked when first asked for. -/

@@ -189,6 +189,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked graph keys, receiver, Nat conversion, intrinsic and pattern collisions' "$log"
     grep -Fxq 'Checked occurrence keys before resolution, coercion and literal narrowing' "$log"
     grep -Fxq 'Checked 45 generated binder roles' "$log"
+    grep -Fxq 'Checked generated range invariants and binder domains across declaration orders and units' "$log"
     lake env lean -j1 scripts/CheckerWritesTest.lean | tee "$log"
     grep -Eq '^Checked [1-9][0-9]* checker write sites with clean and conflicting inputs$' "$log"
 

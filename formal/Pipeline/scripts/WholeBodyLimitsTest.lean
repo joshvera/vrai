@@ -526,4 +526,71 @@ open Pipeline.Surface.Tr TypedTLA in
         | throw <| IO.userError s!"captured local {x} under {slot}"
   IO.println s!"Checked {slots.length} generated binder roles"
 
+-- Range keys have to survive both unit lookup and endpoint adjustment.
+private def rangeField (lo hi : Expr) (inclusive := true) : TypeExpr :=
+  .mk (.range lo hi inclusive) ⟨lo.sp.lo,hi.sp.hi⟩
+
+private def rangeLit (n : Int) (pos : Nat) : Expr := .mk (.int n) ⟨pos,pos+1⟩
+
+private def twoRanges (state other : TypeExpr) (first imported : Bool) : Graph :=
+  let extra := Item.struct ⟨ident "Unused" 350, [],
+    [⟨ident "y" 360,other,⟨360,390⟩⟩], [], ⟨342,392⟩⟩
+  let g := graph state (some (rangeLit 1 115))
+  let entry := g.files.headD ⟨"limits.spock",none,⟨[]⟩⟩
+  let items := entry.ast.items
+  if imported then
+    let leaf := ident "leaf" 401
+    let useLeaf := Item.use ⟨⟨[],leaf,leaf.span⟩,none,.path,[],⟨397,406⟩⟩
+    { g with files := [{ entry with ast := ⟨useLeaf :: items⟩ },
+        ⟨"leaf.spock", some "leaf", ⟨[extra]⟩⟩] }
+  else { g with files := [{entry with ast := ⟨if first then extra :: items else items ++ [extra]⟩}] }
+
+private def rangeIndex (n : Int) (offset : Nat) : Expr :=
+  let seq := Expr.mk (.seq [rangeLit n (offset+2)]) ⟨offset+1,offset+4⟩
+  .mk (.index seq (rangeLit 0 (offset+5))) ⟨600,offset+7⟩
+
+-- Exercise both the actual invariant installed by trModel and the binder
+-- domain, including the otherwise unused declaration in its own unit.
+private def checkRanges (label : String) (g : Graph) (otherLo : Int) : IO Unit := do
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError fun d => s!"{label} checker {d.msg}")
+  if let .error p := scan st then throw <| IO.userError s!"{label} scan {repr p}"
+  let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+  let [inv] := model.M.invs | throw <| IO.userError s!"{label} expected generated invariant"
+  for i in [-1,0,1,2] do
+    let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int i)
+    let .ok (.bool accepted) := TypedTLA.evalM model.M.cfg .empty env inv
+      | throw <| IO.userError s!"{label} invariant failed to evaluate on {i}"
+    unless accepted == (i == 1) do
+      throw <| IO.userError s!"{label} invariant on {i} returned {accepted}, expected {i == 1}"
+  for (decl,j) in st.types.toList.zipIdx do
+    let .struct [⟨field,t⟩] := decl.kind | throw <| IO.userError s!"{label} field layout"
+    let some unit := st.typeUnits[j]? | throw <| IO.userError s!"{label} missing declaration unit"
+    let cx : Pipeline.Surface.Tr.Cx := { st, unit, fn := "domain" }
+    let dom ← IO.ofExcept (Pipeline.Surface.Tr.tyDom 1000 .empty (fun _ => none) cx t)
+    let .ok (.set xs) := TypedTLA.evalM model.M.cfg .empty (fun _ => none) dom.tm.e
+      | throw <| IO.userError s!"{label} domain failed to evaluate"
+    let expected := if field == "x" || otherLo == 1 then [TypedTLA.Val.int 1] else [.int 0,.int 1]
+    unless xs == expected do
+      throw <| IO.userError s!"{label} {decl.name} wrong domain {repr xs}"
+
+#eval show IO Unit from do
+  let state := rangeField (rangeLit 1 45) (rangeLit 1 49)
+  let unusedRange := rangeField (rangeLit 0 364) (rangeLit 2 367) false
+  let equal := rangeField (rangeLit 1 364) (rangeLit 1 367)
+  for first in [false,true] do
+    checkRanges s!"equal bounds, unused first = {first}" (twoRanges state equal first false) 1
+    checkRanges s!"exclusive upper, unused first = {first}" (twoRanges state unusedRange first false) 0
+
+#eval show IO Unit from do
+  let state := rangeField (rangeIndex 1 610) (rangeLit 1 625)
+  let other := rangeField (rangeIndex 0 640) (rangeLit 1 655)
+  for first in [true,false] do
+    checkRanges s!"different ends, unused first = {first}" (twoRanges state other first false) 0
+
+#eval show IO Unit from do
+  let state := rangeField (rangeIndex 1 610) (rangeLit 1 625)
+  let other := rangeField (rangeIndex 0 610) (rangeLit 1 625)
+  checkRanges "same positions in different units" (twoRanges state other false true) 0
+  IO.println "Checked generated range invariants and binder domains across declaration orders and units"
+
 end WholeBodyLimits
