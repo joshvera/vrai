@@ -143,19 +143,18 @@ theorem rejectsBound {key e u excl owner name depth}
     ¬ FromConstants ds cs g m p :=
   fun h => h.bounds ⟨key,e,u,excl,owner,name,hit,(Bounds.scan_iff done).mp found⟩
 
-/-- Read the literal's type in its defining unit under the retained owner.
-Preserve the exclusive flag until tyDom applies the endpoint adjustment. -/
+/-- The retained unit and recording owner control the literal's type. Preserve the exclusive
+upper-bound flag until tyDom applies the endpoint adjustment. -/
 theorem literalBound {cx : Cx} {Φ Γ key n sp u excl} (k : Nat)
     (plain : NamedLt.Plain cx.st)
     (hit : cx.st.boundExprs.get? key = some (.mk (.int n) sp,u,excl))
     (ty : ({cx with key := cx.st.boundOwner key} : Cx).tyAtRec u sp = some .int) :
     trBound (k+3) Φ Γ cx key = .ok (Tm.intLit n,excl) := by
   rw [trBound]
-  have mark : ({cx with
-      unit := u, key := cx.st.boundOwner key, locals := [], self := none} : Cx).tyAtRec u sp =
+  have mark : ({cx with unit := u, key := cx.st.boundOwner key, locals := [], self := none} : Cx).tyAtRec u sp =
       some .int := ty
-  simp only [hit,trAt,tr,plain.want (c := {cx with
-    unit := u, key := cx.st.boundOwner key, locals := [], self := none}),bvAt,mark]
+  simp only [hit,trAt,tr,plain.want (c :=
+    {cx with unit := u, key := cx.st.boundOwner key, locals := [], self := none}),bvAt,mark]
   rfl
 
 end Constants
