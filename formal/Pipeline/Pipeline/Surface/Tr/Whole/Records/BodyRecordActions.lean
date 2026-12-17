@@ -49,8 +49,7 @@ private theorem runs {seen : List IPat}
     exact .done h
   | cons arm rest ih =>
     obtain ⟨p,e,s⟩ := arm
-    unfold loopArms at h
-    rw [List.forIn_cons,bind_assoc] at h
+    simp only [loopArms,List.forIn_cons,bind_assoc] at h
     obtain ⟨pv,next,one,tail⟩ := bindRun h
     simp only [pure_bind] at tail
     obtain ⟨a,y,enter,inside,leave⟩ := scopeRun one
@@ -125,12 +124,12 @@ has fixed both the local environment and the translation context. -/
 inductive OrderedSteps (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (alg : Alg Φ F)
     (out : Out Φ F) (d : Nat) (t state : CTy) (b : St) (src : Arms) (σ : Ty) (v : Open Φ σ) :
     Nat → Arms → Prop where
-  | done {n} : OrderedSteps Φ Γ c alg out d t state b src σ v (n+1) []
-  | expand {n ps s body pos rest}
+  | done {n : Nat} : OrderedSteps Φ Γ c alg out d t state b src σ v (n+1) []
+  | expand {n : Nat} {ps : List Pattern} {s body pos rest}
       (more : OrderedSteps Φ Γ c alg out d t state b src σ v n
         (ps.map (_root_.Surface.Arm.mk · body pos) ++ rest)) :
       OrderedSteps Φ Γ c alg out d t state b src σ v (n+1) (.mk (.mk (.or ps) s) body pos :: rest)
-  | cons {n p body pos rest}
+  | cons {n : Nat} {p : Pattern} {body pos rest}
       (single : ∀ ps s, p ≠ Pattern.mk (.or ps) s)
       (plan : Origin d t state b src (.mk p body pos) → Matched Γ c n p t v)
       (child : ∀ r, Origin d t state b src (.mk p body pos) →

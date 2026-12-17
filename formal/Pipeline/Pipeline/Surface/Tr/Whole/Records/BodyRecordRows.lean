@@ -54,12 +54,12 @@ def Supplied (Φ : FnTyEnv) (Γ : TyEnv) (b : Check.St) (c : Cx) (gs : Entries)
 so source order, repeated expressions and equal field types are harmless. -/
 theorem suppliedRow (scope : BodyEntry.Scope b Γ c)
     (length : fs.length = ts.length)
-    (children : ∀ i f τ, fs[i]? = some f → ts[i]? = some τ →
+    (children : ∀ (i : Nat) f τ, fs[i]? = some f → ts[i]? = some τ →
       Supplied Φ Γ b c gs (k+1) base.isSome f τ) :
     ∃ xs, Row (k+1) c gs base 0 fs ts xs := by
   have go : ∀ (fields : List Check.Field) (types : List Ty) (j : Nat),
       fields.length = types.length →
-      (∀ i f τ, fields[i]? = some f → types[i]? = some τ →
+      (∀ (i : Nat) f τ, fields[i]? = some f → types[i]? = some τ →
         ts[j+i]? = some τ ∧ Supplied Φ Γ b c gs (k+1) base.isSome f τ) →
       ∃ xs, Row (k+1) c gs base j fields types xs := by
     intro fields

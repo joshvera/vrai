@@ -14,6 +14,8 @@ variable {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {t : CTy} {sp : Span}
 set_option maxHeartbeats 1500000 in
 theorem injectAt (slot : pts[i]? = some τ) (v : Tm Φ Γ τ) :
     ∃ a, Tm.inject pts i ⟨τ,v⟩ = .ok a := by
+  have cast : v.at? τ "a constructor's payload" = .ok v := by
+    simp only [Tm.at?,dite_eq_left rfl] <;> rfl
   induction pts generalizing i with
   | nil => simp at slot
   | cons a pts ih =>
@@ -23,15 +25,16 @@ theorem injectAt (slot : pts[i]? = some τ) (v : Tm Φ Γ τ) :
       | zero =>
         have eq : a = τ := by simpa using slot
         subst a
-        exact ⟨v,by simp [Tm.inject,Tm.at?,Tm.cast,pure,Except.pure]⟩
+        exact ⟨v,cast⟩
       | succ => simp at slot
     | cons b pts =>
       cases i with
       | zero =>
         have eq : a = τ := by simpa using slot
         subst a
-        refine ⟨Tm.inl (Front.sumTy (b::pts)) v,?_⟩
-        simp [Tm.inject,Tm.at?,Tm.cast,pure,Except.pure,Bind.bind,Except.bind]
+        let left : E (Tm Φ Γ τ) → E (Tm Φ Γ (Front.sumTy (τ::b::pts))) :=
+          fun r => do return Tm.inl (Front.sumTy (b::pts)) (← r)
+        exact ⟨Tm.inl (Front.sumTy (b::pts)) v,congrArg left cast⟩
       | succ j =>
         obtain ⟨u,hit⟩ := ih (i := j) (by simpa using slot)
         let right : E (Tm Φ Γ (Front.sumTy (b::pts))) →
@@ -142,7 +145,7 @@ theorem positional {decls : List (List CTy)}
     cases callee <;> rw [trCall] <;>
       simp only [pure,Except.pure,Bind.bind,Except.bind,resolution,types,ctors,index,fields,hit] <;> rfl
   | cons a ts =>
-    obtain ⟨u,hit⟩ := injectAt slot v
+    obtain ⟨u,hit⟩ := injectAt (τ := Front.tupTy (a::ts)) slot v
     refine ⟨u,?_⟩
     cases callee <;> rw [trCall] <;>
       simp only [pure,Except.pure,Bind.bind,Except.bind,resolution,types,ctors,index,fields,child,hit] <;> rfl
@@ -196,7 +199,7 @@ theorem namedVariant {id owner ctors} {ctor : Check.Ctor} {gs : Entries}
     ∃ a, tr (k+2) Φ Γ c (.mk (.struct p params gs none) sp) = .ok ⟨Front.sumTy pts,a⟩ := by
   have chosen : c.literalCtor (.def_ id) (c.resAtRec c.unit p.span) = some (i,ctor.fields) := by
     simp [Cx.literalCtor,recorded,Cx.ctorInfo,decl,List.getElem?_map,index,
-      Bind.bind,Except.bind,pure,Except.pure,guard]
+      Bind.bind,pure,Except.pure,guard]
   have table : c.ctors (.def_ id) = .ok (ctors.map fun x => x.fields.map (·.ty)) := by
     rw [Cx.ctors,decl]; rfl
   have slot := payloadSlot (i := i) types table (by rw [List.getElem?_map,index]; rfl)

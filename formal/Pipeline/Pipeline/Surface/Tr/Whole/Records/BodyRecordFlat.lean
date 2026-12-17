@@ -67,7 +67,8 @@ theorem flatStep {t : Check.Ty} {cs : List Constructor} {e : SExpr} {sp : Span}
     · rename_i empty
       obtain ⟨b,run⟩ := parts
       refine ⟨alg.req test b,?_⟩
-      simp only [branch,chosen,layouts,empty,↓reduceIte,Bind.bind,Except.bind,run,tag] <;> rfl
+      simp only [branch,chosen,layouts,empty,↓reduceIte,Bind.bind,Except.bind,tag]
+      erw [run] <;> rfl
     · rename_i nonempty
       obtain ⟨ready,run⟩ := parts
       have index : pts[i]? = some (pts.getD i .bool) := by
@@ -77,7 +78,7 @@ theorem flatStep {t : Check.Ty} {cs : List Constructor} {e : SExpr} {sp : Span}
         (body := fun env => trA k Φ env (fieldLets (Φ := Φ) c ts pv binds).2 F alg out body)
         ready run
       refine ⟨alg.req test (alg.letAct pv p b),?_⟩
-      simp only [branch,chosen,layouts,nonempty,↓reduceIte,Bind.bind,Except.bind,proj,tag]
+      simp only [branch,chosen,layouts,nonempty,Bind.bind,Except.bind,proj,tag]
       erw [wrapped] <;> rfl
   obtain ⟨bs,branches⟩ := mapped all
   refine ⟨alg.letAct c.matchVar a (alg.any bs),?_⟩

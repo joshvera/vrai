@@ -12,13 +12,13 @@ open BodyStmt.Guard (Lookups Each)
 variable {st : St} {rs : BodyLimits.RequestRoots st}
 
 /-- These trees have no constructor lookups, at any nesting depth. -/
-inductive LiteralTree : Pattern → Prop where
+inductive LiteralTree : _root_.Surface.Pattern → Prop where
   | wild {s} : LiteralTree (.mk .wild s)
   | bool {b s} : LiteralTree (.mk (.bool b) s)
   | int {i s} : LiteralTree (.mk (.int i) s)
   | tuple {ps s} (all : ∀ p ∈ ps, LiteralTree p) : LiteralTree (.mk (.tuple ps) s)
 
-theorem LiteralTree.lookups {p : Pattern} (tree : LiteralTree p) (a : Cx)
+theorem LiteralTree.lookups {p : _root_.Surface.Pattern} (tree : LiteralTree p) (a : Cx)
     (d : Nat) (b : St) (t : Check.Ty) : Lookups a d b p t := by
   induction d generalizing p b t with
   | zero => trivial
@@ -43,10 +43,10 @@ theorem LiteralTree.lookups {p : Pattern} (tree : LiteralTree p) (a : Cx)
 the continuation. The shared checker proof supplies constructor agreement
 even for paths and nested payloads. -/
 theorem guardPlan {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b u a m : St}
-    {d n : Nat} {p : Pattern} {e tail : SExpr} {s : Span} {xs : List SStmt}
+    {d n : Nat} {p : _root_.Surface.Pattern} {e tail : SExpr} {s : Span} {xs : List SStmt}
     {v : Check.V} {pat : Check.IPat} {missing} {σ : Ty}
     (selected : BodyLimits.roots st = .ok rs)
-    (modes : BodySound.Modes) (expr : BodySound.Expressions rs) (read : BodyStmt.GuardTypeAt rs)
+    (expr : BodySound.Expressions rs) (read : BodyStmt.GuardTypeAt rs)
     (here : StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail (n+1) Γ c)
     (run : (Check.exprAt d e none).run b = .ok (v,u))
     (checked : (Check.patternAt d p v.ty none).run u = .ok (pat,a))
@@ -61,7 +61,7 @@ theorem guardPlan {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b u a m : St}
   obtain ⟨_,raw,hit,scan⟩ := here.matchRead selected
   rw [read here run hit] at scan
   have keep := (expr.cases here).stable (.guardLet here) run
-  have after := (modes.expressionFrame selected here).transport keep
+  have after := (BodySound.checkedModes.expressionFrame selected here).transport keep
   have frame : BodyStmt.Frame u Γ c :=
     ⟨after.unit,after.owner,here.frame.active,after.recording,after.scope⟩
   rw [← here.finalState] at layout

@@ -11,6 +11,13 @@ open BodyHistory (bindRun)
 variable {Φ : FnTyEnv} {Γ : TyEnv} {c : ScanCx} {s : Span}
   {b z : St} {e : SExpr} {lo hi key : String} {d n : Nat} {visit : ValueVisit}
 
+private theorem liftedWrite {u y : St} {payload : Check.BoundPayload} {name : String}
+    (hit : (liftM (Check.recordBound u payload name) : Check.M _).run u =
+      .ok ((key,z),y)) : Check.recordBound u payload name = .ok (key,z) := by
+  cases h : Check.recordBound u payload name with
+  | error => rw [h] at hit; contradiction
+  | ok pair => cases pair; rw [h] at hit; cases hit; rfl
+
 set_option maxHeartbeats 1000000 in
 theorem boundWrite {dec : Bool}
     (run : (Check.boundConstAt d e dec).run b = .ok (key,z)) :
@@ -27,10 +34,7 @@ theorem boundWrite {dec : Bool}
       dsimp only at ok
       obtain ⟨⟨k,t⟩,y,hit,last⟩ := bindRun ok
       cases last
-      refine ⟨u,name,?_⟩
-      cases h : Check.recordBound u (Check.boundPayload e u.cur dec) name with
-      | error => rw [h] at hit; contradiction
-      | ok pair => cases pair; rw [h] at hit; cases hit; rfl
+      exact ⟨u,name,liftedWrite hit⟩
 
 /-- Only the lower endpoint is required to have no pending adjustment.
 For a folded upper literal, even an exclusive bound may have none. -/
@@ -48,7 +52,8 @@ theorem checkedBounds {l h : SExpr} {inclusive : Bool} {m : St}
   exact ⟨BodyLimits.recordBound_lower lower, x,u,adj,hit⟩
 
 def boundSite (c : ScanCx) (key : String) (u : Nat) : ScanCx :=
-  { c with unit := u, key := c.st.boundOwner key,
+  { c with
+    unit := u, key := c.st.boundOwner key,
     source := Thunk.mk fun _ => some (c.st.boundContext key) }
 
 private def visitKeys (visit : ValueVisit) (c : ScanCx) (s : Span) (keys : List String) :
@@ -89,7 +94,8 @@ private theorem seenKey {keys : List String} {u : Nat} {adj : Bool}
 def BoundChildren (visit : ValueVisit) (c : ScanCx) (Φ : FnTyEnv) (Γ : TyEnv) (key : String) :=
   ∀ {x u adj}, c.st.boundExprs.get? key = some (x,u,adj) →
     visit (boundSite c key u) 998 x = .ok () →
-    ∃ a, tr 998 Φ Γ { c.toCx with unit := u, key := c.st.boundOwner key,
+    ∃ a, tr 998 Φ Γ { c.toCx with
+      unit := u, key := c.st.boundOwner key,
       locals := [], self := none } x = .ok ⟨.int,a⟩
 
 private theorem scannedBound {u : Nat} {adj : Bool}
