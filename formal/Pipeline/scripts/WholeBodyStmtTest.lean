@@ -1002,7 +1002,7 @@ theorem mapScope : Annotation.Scoped (Annotation.context start) mapAnn := by
     rw [String.toList_copy_drop]; rfl
   have fixed : Check.bvType? "u16" = some (.bv false 16) := by simp [Check.bvType?,width]
   have off (name) : (Annotation.context start).generic name = false := by
-    simp [Annotation.context,Annotation.generic,start]
+    simp [Annotation.context,Annotation.Context.generic,Annotation.genericKey,start]
   exact .map (off _) .range (.unary .seq (off _) (.unary .option (off _)
     (.unary .set (off _) (.scalar (.fixed fixed) (off _)))))
 
@@ -1014,6 +1014,19 @@ theorem aliasPairScope {env : Annotation.Context}
     (map : env.generic "Map" = false) (opt : env.generic "Option" = false) :
     Annotation.Scoped env aliasPair :=
   .map map (.declared u) (.unary .option opt (.declared t))
+
+private def libPath : _root_.Surface.Path :=
+  ⟨[⟨"lib",default⟩,⟨"T",default⟩],default⟩
+
+private def traitAnn : TypeExpr :=
+  .mk (.anyTrait ⟨[⟨"Trait",default⟩],default⟩ []) default
+
+theorem libScope {env : Annotation.Context} {home x}
+    (path : Annotation.Imported env libPath home x) :
+    Annotation.Scoped env (.mk (.path libPath []) default) :=
+  .imported path
+
+theorem traitScope (env : Annotation.Context) : Annotation.Scoped env traitAnn := .trait
 
 theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importedRange := .range
 
@@ -1051,6 +1064,29 @@ theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importe
     | throw (IO.userError "nested type aliases did not replay from the key cache")
   unless first == .map m (.option m) && first == second do
     throw (IO.userError "map key and nested value disagreed on a shared alias")
+  let importedNames := b.names.insert "leaf::T" (.alias (simpleAnn "Bool") 1)
+  let external := { b with names := importedNames.insert "T" (.alias (simpleAnn "Int") 0) }
+  let imported : TypeExpr := .mk (.path libPath []) default
+  let .ok (.bool,foreign) := (Check.tyAt 16 imported).run external
+    | throw (IO.userError "lib::T did not select the imported alias")
+  let .ok (.bool,warm) := (Check.tyAt 2 imported).run foreign
+    | throw (IO.userError "lib::T missed its qualified cache entry")
+  let .error _ := (Check.tyAt 16 traitAnn).run warm
+    | throw (IO.userError "unselected trait resolved")
+  let chosen := { warm with plain := [("Trait","T")] }
+  let .ok (.int,impl) := (Check.tyAt 16 traitAnn).run chosen
+    | throw (IO.userError "trait did not use its selected local alias")
+  let .ok (.int,_) := (Check.tyAt 3 traitAnn).run impl
+    | throw (IO.userError "selected alias did not replay")
+  unless impl.aliasTys.get? "leaf::T" == some .bool && impl.aliasTys.get? "T" == some .int do
+    throw (IO.userError "local and imported aliases collided")
+  let scalars := { b with staticOnly := true, plain := [("Trait","Rational")] }
+  let .ok (.rational,_) := (Check.tyAt 3 traitAnn).run scalars
+    | throw (IO.userError "static scalar fallback failed")
+  let .ok (.rational,_) := (Check.tyAt 3 (simpleAnn "Rational")).run scalars
+    | throw (IO.userError "local scalar fallback failed")
+  let .error _ := (Check.tyAt 16 (simpleAnn "Result")).run b
+    | throw (IO.userError "builtin Result accepted zero arguments")
   IO.println "Checked fresh and cached imported bounds and nested container types"
 
 #eval show IO Unit from do
@@ -1249,6 +1285,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
     ``Annotation.contextEq, ``Annotation.boundIdentity, ``Annotation.boundAfter, ``Annotation.boundAgree, ``Annotation.rangeAgree, ``importedScope,
     ``Annotation.unaryRun, ``Annotation.mapRun, ``Annotation.namedReplay,
+    ``Annotation.missingName, ``Annotation.namedAgree, ``Annotation.importedRun, ``Annotation.importedAgree,
+    ``Annotation.traitRun, ``Annotation.traitAgree, ``libScope, ``traitScope,
     ``Annotation.declaredRun, ``Annotation.declaredAgree, ``StmtReached.annotationTables, ``aliasPairScope, ``mapScope,
     ``substitutedName, ``genericShadowsScalar,
     ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``LetLookups.annotation, ``nestedClosed, ``nestedOpen,

@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 419 named
+The `experimental-whole-batch` recipe builds it and checks all 427 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -29,6 +29,19 @@ and builtin precedence. For tuples and maps the induction carries a
 component's writes through the remaining original components and
 the earlier replayed components. The gate checks a map whose key
 fills an alias also used in the nested value type.
+
+`Annotation.importedAgree` uses the resolved unit's prefix, including
+when the local unit declares the same final identifier. `traitAgree`
+recovers the selected implementation from each successful check and
+identifies its key in the shared implementation table. Both use
+`namedAgree`. When there is no declaration, a successful static scalar
+fallback determines the type by spelling alone. The gate keeps local
+`T` and imported `lib::T` distinct, rejects a missing selection and
+checks both a selected alias and a scalar implementation.
+
+Generic instantiations, builtin `Result` and paths that resolve back
+to the current unit through imports still need replay proofs.
+`LetLookups.valueCall` remains open for inherited dispatch.
 
 ## Checkpoint 7, lookup-dependent annotations
 
@@ -80,8 +93,8 @@ tuples mixing these with closed annotations. `StmtPath.typeScope`
 follows the committed substitution and receiver through every checked
 prefix. `StmtReached.declaration` identifies them in the scanner's replay.
 Substitution wins even over `Self`. Scalar rules require the generic
-indexes to miss in the shared context. The residual declaration law covers
-other paths, trait selection and containers or tuples containing them.
+indexes to miss in the shared context. The remaining paths at that checkpoint
+included trait selection and declared names.
 The gate checks shadowing and replays nested ranges and a mixed tuple
 at different budgets.
 
