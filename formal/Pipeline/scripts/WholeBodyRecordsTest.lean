@@ -76,7 +76,9 @@ example (key : String) :
     ``checkedBounds, ``scannedRange, ``predicatePlan,
     ``Short.slot, ``suppliedRow, ``flatStep, ``flatFailure, ``retryStep,
     ``checkedAlternatives, ``AlternativeRuns.present,
-    ``ProbeAt.mem, ``probeCases, ``selectedProbe, ``exportLookup]
+    ``ProbeAt.mem, ``probeCases, ``selectedProbe, ``exportLookup,
+    ``checkedBoundName, ``AlternativeRuns.boundName,
+    ``CheckedHead.expand, ``Origin.checked, ``ArmRuns.selected]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
