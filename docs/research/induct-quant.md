@@ -106,32 +106,47 @@ pending review.
 * Closed values and cardinalities agree with the applicable enumeration
   strategy, including symbolic fallback and fresh environments.
 
-## Local premises for the shared checker trace
+## Round 9 reachability
 
-Until [Reached](whole-cache-coherence.md#shared-reachability-judgment)
-lands in Lean, the examples use concrete local projections.
+[BodyReached](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
+provides the frozen source judgment. `selectedTrace` applies
+`checkedReached` to the successful recording check. For a requested
+signature, it obtains a dispatch position and extracts the first committed
+visit of that key from the same history. The two positions can differ.
+It exposes the item, unit, signature, committed entry and bracketed
+`BlockTrace`. The proof is conditional on `BodyStmt.RootLookup` and
+declaration preservation at the visits. It does not import the three
+admissions in [CheckerLemmas](checker-lemmas.md).
 
-* `LocalReached` records the model check, selected roots, successful scan,
-  unit, recording key, active root, recursive signatures and local fuel.
-  `LocalScope` preserves the receiver and the innermost visible bindings
-  in each fresh extension.
-* `LocalValue` keeps the raw body check, recording boundary, expectation,
-  effective result and layout. `LocalBlock` relates a checked block result
-  to the type requested by its consumer.
-* `LocalBinders` retains the prefix run, type and tuple history, environment
-  extension, owner, active declarations and remaining allowance.
-* `LocalSteps` checks the whole suffix from its actual pre-state through
-  the tail. `LocalHandles` distinguishes a state return, the two Boolean
-  observations and a saved caller suffix. The choice induction hypothesis
-  uses the same tail, final state, result layout and handler.
+At the [statement boundary](induct-stmt.md#deriving-statement-visits)
+the local cases consume `ValueReached` or `ActionReached` and the shared
+frame, scope and continuation. They use the following projections.
 
-The regression theorems are `noMissingSelf`, `noBoolBlockAtInt`,
-`noBoolResultAtInt` and `noBoolActionAtInt`. They exclude a missing
-receiver, a Boolean block with an integer expectation or layout, and
-a Boolean action with an integer return handler.
+* `Operand` distinguishes predicate tails, value lets, guards, matching
+  guards, ordinary step lets, choice domains and action value tails.
+  It keeps the annotation and negative action probe where applicable.
+  The allowance for a direct expression in a guard is two below the
+  block allowance. An ordinary action let passes through `trLet` and
+  `trLetValue`, spending three before the unannotated expression.
+* `guardOperand` recovers the expression check and the checked suffix
+  at its post-state. `anyVisit` derives scope entry, the binder run,
+  the block or arm checks and scope exit from a reached action tail.
+  `choiceSuffix` applies `Move.choice` and `actionSuffix` under the
+  post-frame and live-variable preservation required for the draw.
+* `LocalValue` keeps the raw and effective values, recording boundary,
+  expectation and layout of the same operand. `LocalBlock` relates a
+  checked child block to its consumer. `LocalBinders` retains the
+  prefix run, type and tuple history, scope and remaining allowance.
+  The range-type case starts in a reached `any` binder.
 
-These projections do not establish a committed path from the selected
-request to each subrun. Deriving them from the shared trace, proving
-the cost and scope transitions, proving that saved continuations succeed,
-establishing the limit split and reproducing the three admitted models
-via `checkedSound` remain open. No example exports a soundness theorem.
+The regression theorems `noMissingSelf`, `noBoolBlockAtInt`,
+`noBoolResultAtInt` and `noBoolActionAtInt` exclude a missing receiver,
+a Boolean block with an integer expectation or layout, and a Boolean
+action with an integer return handler. The last one uses the statement
+family's `noBoolToIntReturn` directly.
+
+The local examples stop at direct statement operands and binder
+subproblems. The mutual induction still needs descent into nested uses,
+scope and fuel transport, general continuations, lookup agreement and
+the named limit split. Reproducing the three admitted models through
+`checkedSound` remains open. No example exports a soundness theorem.
