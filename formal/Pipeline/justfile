@@ -195,7 +195,10 @@ experimental-whole-batch:
     grep -Fxq 'Checked computed range equality at generic instantiation' "$log"
     grep -Fxq 'Checked declaration scope for alias cache in both orders' "$log"
     grep -Fxq 'Checked declaration scope for constant cache in both orders' "$log"
+    grep -Fxq 'Checked fresh cache resolution, mutations and reordered maps' "$log"
+    grep -Fxq 'Checked generic alias substitutions in both orders' "$log"
     lake env lean -j1 scripts/CheckerWritesTest.lean | tee "$log"
+    grep -Fxq 'Checked 11 recording tables and 19 semantic maps' "$log"
     grep -Fxq 'Checked 30 key policies, 17 declaration updates and 5 ordered appends' "$log"
     grep -Eq '^Checked [1-9][0-9]* checker write sites with clean and conflicting inputs$' "$log"
 
@@ -221,7 +224,8 @@ whole-model-refusals exporter output: experimental-whole-batch
     (cd scripts/whole2 && "$dump" suite.spock) > "$tmp/suite"
     just whole-model-graphs "$dump" > "$tmp/graphs"
     lake env lean -j1 --run scripts/WholeBodySpansTest.lean "$tmp/graphs" | tee "$tmp/spans"
-    grep -Fxq 'Verified 10 checker key axiom reports' "$tmp/spans"
+    grep -Fxq 'Checked semantic caches against fresh resolution for 264 models' "$tmp/spans"
+    grep -Fxq 'Verified 13 checker key axiom reports' "$tmp/spans"
     grep -Eq '^Checked occurrence keys in [1-9][0-9]* parsed file instances and [1-9][0-9]* checker units for 264 models$' "$tmp/spans"
     lake build Pipeline.Surface.Tr.Whole.Records.Example Pipeline.Surface.Tr.Whole.Records.Increment
     "$dump" scripts/whole_records.spock > "$tmp/whole-records"

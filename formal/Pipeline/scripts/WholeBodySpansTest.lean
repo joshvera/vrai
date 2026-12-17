@@ -12,7 +12,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
 #eval show Lean.CoreM Unit from do
   let proofs := [``checkSpans_iff, ``roots_spanInjective, ``Declaration.check_iff,
     ``roots_distinctDeclarations, ``literal_endpoint, ``boundAt_id, ``recordBound_preserves,
-    ``recordBound_lower, ``fresh_preserves, ``append_preserves]
+    ``recordBound_lower, ``fresh_preserves, ``append_preserves, ``Cache.coherence,
+    ``Cache.independent, ``roots_coherence]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -34,9 +35,15 @@ private def checkGraphs (path : String) : IO Unit := do
         throw <| IO.userError s!"{g.entry} {m} checker units {repr e}"
       unless Declaration.check st do
         throw <| IO.userError s!"{g.entry} {m} ambiguous declaration keys"
+      unless Cache.check st do
+        let some ref := Cache.fresh (Cache.source st)
+          | throw <| IO.userError s!"{g.entry} {m} fresh resolution failed"
+        let failed := Cache.inventory.filter (!·.agrees st ref)
+        throw <| IO.userError s!"{g.entry} {m} incoherent {failed.map (·.name)}"
       units := units + st.units.size
       models := models + 1
   unless models == 264 do throw <| IO.userError s!"expected 264 inventory models, got {models}"
+  IO.println s!"Checked semantic caches against fresh resolution for {models} models"
   IO.println s!"Checked occurrence keys in {files} parsed file instances and {units} checker units for {models} models"
 
 def main : List String → IO Unit

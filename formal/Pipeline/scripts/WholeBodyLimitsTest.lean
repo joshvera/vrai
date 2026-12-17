@@ -659,7 +659,7 @@ private def keep (reverse : Bool) (rhs : Int) : Graph :=
   let f : FnItem := ⟨false,.fn,ident "keep" 442,none,
     [.mk (ident "x" 447) (cell src 1) ⟨447,466⟩], cell dst rhs,
     .mk [] (ref "x" 500) ⟨498,503⟩,⟨430,503⟩,[]⟩
-  graph (ty "Int" 45) (some (rangeLit 1 115)) [decl,.fn f]
+  graph (ty "Int" 45) (some (rangeLit 1 115)) (if reverse then [.fn f,decl] else [decl,.fn f])
 
 #eval show IO Unit from do
   for reverse in [false,true] do
@@ -705,5 +705,88 @@ private def shadow (constant first : Bool) (x : String) : Graph :=
     unless d.span == ⟨449,454⟩ || d.span == ⟨453,454⟩ || d.span == ⟨525,526⟩ do
       throw <| IO.userError s!"unexpected constant failure at {repr d.span}: {d.msg}"
   IO.println "Checked declaration scope for constant cache in both orders"
+
+-- Declaration uniqueness cannot catch a different observation at the same key.
+private def acceptsRoots (label : String) (g : Graph) : IO Check.St := do
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  unless (roots st).isOk do throw <| IO.userError s!"{label}: original roots refused"
+  return st
+
+private def corrupt (label : String) (st : Check.St) : IO Unit := do
+  unless Declaration.check st && (checkSpans st).isOk do
+    throw <| IO.userError s!"{label}: mutation failed an earlier premise"
+  let .error { kind := .limit .siteConflict, detail, .. } := roots st
+    | throw <| IO.userError s!"{label}: corrupt cache reached root selection"
+  unless detail == "incoherent semantic cache" do
+    throw <| IO.userError s!"{label}: wrong refusal {detail}"
+  let some ref := Cache.fresh (Cache.source st) | throw <| IO.userError s!"{label}: replay failed"
+  let failed := (Cache.inventory.filter (!·.agrees st ref)).map (·.name)
+  unless failed == [label] do throw <| IO.userError s!"{label}: wrong cache failed {failed}"
+
+#eval show IO Unit from do
+  for first in [true,false] do
+    let a ← acceptsRoots "alias" (shadow false first "Bool")
+    let n ← acceptsRoots "constant" (shadow true first "Nat")
+    let b ← acceptsRoots "bound" (twoMethods first)
+    let some info := b.boundNames.get? "N" | throw <| IO.userError "missing N"
+    let k ← acceptsRoots "generic instance" (keep first 1)
+    let [(origin,.def_ id)] := k.monoTypes | throw <| IO.userError "missing generic instance"
+    let some (f,u) := k.fnDefs.get? "keep" | throw <| IO.userError "missing keep"
+    let changed := {f with body := .mk [] (rangeLit 9 500) ⟨498,503⟩}
+    let z : TypeItem := ⟨ident "Z" 700,[ident "T" 702],.alias (ty "T" 705),default⟩
+    let mutations : List (String × Check.St) := [
+      ("aliasTys", {a with aliasTys := a.aliasTys.insert "A" (.set .int)}),
+      ("constTys", {n with constTys := n.constTys.insert "N" .int}),
+      ("boundNames", {b with boundNames := b.boundNames.insert "N" {info with owner := "unrelated"}}),
+      ("boundExprs", {b with boundExprs := b.boundExprs.insert "N" (rangeLit 7 612,0,false)}),
+      ("monoTypes", {k with monoTypes := [(origin,.int)]}),
+      ("monoOrigin", {k with monoOrigin := k.monoOrigin.erase id}),
+      ("fnDefs", {k with fnDefs := k.fnDefs.insert "keep" (changed,u)}),
+      ("refs", {k with refs := k.refs.insert "keep" ["keep"]}),
+      ("callables", {k with callables := k.callables.erase "keep"}),
+      ("names", {a with names := a.names.erase "A"}),
+      ("consts", {b with consts := b.consts.erase "N"}),
+      ("specs", {b with specs := b.specs.insert "Extra" (⟨ident "Extra" 700,[],default⟩,0)}),
+      ("genericTypes", {b with genericTypes := b.genericTypes.insert "Z" (z,0)}),
+      ("genericStructs", {b with genericStructs := b.genericStructs.erase "G"}),
+      ("plainFields", {k with plainFields := k.plainFields.insert (id,"v") (.iface "Other")}),
+      ("plainReturns", {k with plainReturns := k.plainReturns.insert "keep" (.iface "Other")}),
+      ("stepped", {b with stepped := b.stepped.insert "extra" ["State::next"]}),
+      ("ctors", {k with ctors := k.ctors.insert "extra" [(id,0)]}),
+      ("atoms", {k with atoms := k.atoms.insert "extra" [(id,0)]}),
+      ("genericImpls", {b with genericImpls := b.genericImpls.erase "G"}),
+      ("types", {k with types := k.types.modify id fun t => {t with kind := .abstract}}),
+      ("typeUnits", {k with typeUnits := k.typeUnits.modify id (·+1)}),
+      ("stateTy", {k with stateTy := none}),
+      ("derived", {k with derived := [(id,"extra","keep",.int)]}),
+      ("constOrder", {b with constOrder := []}),
+      ("callableOrder", {b with callableOrder := []})]
+    for i in Cache.inventory do
+      unless (mutations.map Prod.fst).count i.name == 1 do
+        throw <| IO.userError s!"missing independent mutation of {i.name}"
+    for (label,bad) in mutations do corrupt label bad
+    let shuffled := {a with
+      aliasTys := .ofList a.aliasTys.toList.reverse,
+      names := .ofList a.names.toList.reverse, fnDefs := .ofList a.fnDefs.toList.reverse}
+    unless (roots shuffled).isOk do throw <| IO.userError "cache insertion order changed selection"
+  IO.println "Checked fresh cache resolution, mutations and reordered maps"
+
+-- This cache lives in a list. Reversing it preserves lookup, while
+-- reversing only the results exchanges two different substitutions.
+#eval show IO Unit from do
+  let alias := Item.type ⟨ident "Bucket" 401,[ident "T" 408],
+    .alias (applied "Set" 413 (ty "T" 417)),⟨396,420⟩⟩
+  let ints : FieldDecl := ⟨ident "xs" 440,applied "Bucket" 444 (ty "Int" 451),⟨440,455⟩⟩
+  let bools : FieldDecl := ⟨ident "ys" 460,applied "Bucket" 464 (ty "Bool" 471),⟨460,476⟩⟩
+  for fields in [[ints,bools],[bools,ints]] do
+    let store := Item.struct ⟨ident "Store" 432,[],fields,[],⟨425,478⟩⟩
+    let st ← acceptsRoots "generic alias" (graph (ty "Int" 45) (some (rangeLit 1 115)) [alias,store])
+    let [(p,u),(q,v)] := st.monoTypes | throw <| IO.userError "expected two generic aliases"
+    unless st.monoTypes.lookup ("Bucket",[.int]) == some (.set .int) &&
+        st.monoTypes.lookup ("Bucket",[.bool]) == some (.set .bool) &&
+        (roots {st with monoTypes := st.monoTypes.reverse}).isOk do
+      throw <| IO.userError "generic aliases depended on insertion order"
+    corrupt "monoTypes" {st with monoTypes := [(p,v),(q,u)]}
+  IO.println "Checked generic alias substitutions in both orders"
 
 end WholeBodyLimits
