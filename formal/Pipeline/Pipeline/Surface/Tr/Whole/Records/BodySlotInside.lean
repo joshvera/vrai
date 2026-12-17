@@ -94,6 +94,7 @@ theorem insideBody {n : Nat} {a : Expr} {b} (_a : Good k a.k) :
     rw [Check.exprBodyAt.eq_def]
     dsimp -zeta only
     split
+    all_goals split
     all_goals first | exact firstIf _ (by assumption) _a | checker_slots
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

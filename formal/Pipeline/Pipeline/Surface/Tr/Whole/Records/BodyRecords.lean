@@ -4,7 +4,7 @@ import Pipeline.Surface.Tr.Families.Flat
 import Pipeline.Surface.Tr.Model
 
 /-! F0019, #440. Records and pattern matching, first checkpoint.
-The named lemmas are independent of the unfinished examples below. -/
+The completed lemmas and induction principles are audited in WholeBodyRecordsTest. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
@@ -173,7 +173,7 @@ abbrev Arms := List _root_.Surface.Arm
 condition. The arm sees exactly the result of those lets. -/
 def Matched (Γ : TyEnv) (c : Cx) (n : Nat) (p : Pattern) (t : CTy)
     (u : Open Φ σ) : Prop :=
-  ∃ r, matchPat n c p t σ u = .ok r ∧ Ready r.lets Γ ∧ ∃ a, r.cond Γ = .ok a
+  ∃ r, matchPat .testing n c p t σ u = .ok r ∧ Ready r.lets Γ ∧ ∃ a, r.cond Γ = .ok a
 
 variable {u : Open Φ σ} {t : CTy} {p : Pattern} {arms : Arms}
 
@@ -182,14 +182,16 @@ theorem wildcard : Matched Γ cx (k+1) (.mk .wild sp) t u := by
   rw [matchPat]
   rfl
 
-theorem namePattern {x : Ident} {s : Span}
-    (free : ctorOf cx t ⟨[x],s⟩ = .ok none) (read : ∃ a, u Γ = .ok a) :
-    Matched Γ cx (k+1) (.mk (.path ⟨[x],s⟩) sp) t u := by
-  refine ⟨⟨trueO,true,[⟨cx.name x.text,σ,u⟩],cx.bind x.text⟩,?_,
+theorem namePattern {q : _root_.Surface.Path}
+    (free : ctorOf cx t q = .ok none)
+    (shape : (∃ pos, q = ⟨[],pos⟩) ∨ ∃ x pos, q = ⟨[x],pos⟩)
+    (read : ∃ a, u Γ = .ok a) :
+    Matched Γ cx (k+1) (.mk (.path q) sp) t u := by
+  let name := Check.pathText q
+  refine ⟨⟨trueO,true,[⟨cx.name name,σ,u⟩],cx.bind name⟩,?_,
     ⟨read,True.intro⟩,Tm.boolLit true,rfl⟩
-  rw [matchPat]
-  simp only [free]
-  rfl
+  rcases shape with ⟨pos,rfl⟩ | ⟨x,pos,rfl⟩ <;>
+    rw [matchPat] <;> simp only [free] <;> rfl
 
 theorem boolPattern {input : Open Φ .bool} {x : Tm Φ Γ .bool}
     (read : input Γ = .ok x) (b : Bool) :
@@ -227,7 +229,7 @@ theorem fixedPattern {s w} {input : Open Φ (.bv s w)} {x : Tm Φ Γ (.bv s w)}
     simp only [read,Bind.bind,Except.bind,Tm.at?,dite_eq_left rfl,pure,Except.pure] <;> rfl
 
 theorem noFields {ts : List Ty} {input : Open Φ (Front.tupTy ts)} (r : PRes Φ) :
-    subPats (k+1) cx ts input [] r = .ok r := by
+    subPats .testing (k+1) cx ts input [] r = .ok r := by
   rw [subPats]; rfl
 
 theorem binderWild :
@@ -251,7 +253,7 @@ theorem actionEnd :
 in r.cx and only the failure branch goes back to the outer scope. -/
 theorem actionCons {r : PRes Φ} {body : SExpr} {a : Tm Φ Γ .bool}
     (single : ∀ ps s, p ≠ Pattern.mk (.or ps) s)
-    (pattern : matchPat k cx p t σ u = .ok r)
+    (pattern : matchPat .testing k cx p t σ u = .ok r)
     (ready : Ready r.lets Γ)
     (child : ∃ b, trA k Φ (letEnv r.lets Γ) r.cx F alg out body = .ok b)
     (test : r.cond Γ = .ok a)
@@ -273,7 +275,7 @@ theorem actionCons {r : PRes Φ} {body : SExpr} {a : Tm Φ Γ .bool}
 theorem guardPattern {r : PRes Φ} {e tail : SExpr} {ss : List SStmt}
     {a : Tm Φ Γ σ} {cond : Tm Φ (Γ.extend (cx.temp "l") σ) .bool}
     (read : cx.checkTy e.sp = .ok t) (rhs : tr k Φ Γ cx e = .ok ⟨σ,a⟩)
-    (pat : matchPat (Φ := Φ) k cx.deeper p t σ (fun _ => varAt (cx.temp "l") σ) = .ok r)
+    (pat : matchPat (Φ := Φ) .testing k cx.deeper p t σ (fun _ => varAt (cx.temp "l") σ) = .ok r)
     (test : r.cond (Γ.extend (cx.temp "l") σ) = .ok cond)
     (ready : Ready r.lets (Γ.extend (cx.temp "l") σ))
     (child : ∃ b, trBlockA k Φ (letEnv r.lets (Γ.extend (cx.temp "l") σ))
@@ -428,12 +430,12 @@ theorem expandAt {ps : List Pattern} {e : SExpr} {a : Span} :
 /-- Each projection starts in the previous pattern's actual context. -/
 theorem subCons {ts : List Ty} {input : Open Φ (Front.tupTy ts)}
     {j : Nat} {rest : List (Nat × Pattern × CTy)} {acc r last : PRes Φ}
-    (first : matchPat k acc.cx p t (ts.getD j .bool)
+    (first : matchPat .testing k acc.cx p t (ts.getD j .bool)
       (fieldO ts j input (ts.getD j .bool)) = .ok r)
-    (later : subPats k cx ts input rest
+    (later : subPats .testing k cx ts input rest
       ⟨(andAlso acc.cond acc.isTrue r.cond r.isTrue).1,
        (andAlso acc.cond acc.isTrue r.cond r.isTrue).2,acc.lets ++ r.lets,r.cx⟩ = .ok last) :
-    subPats (k+1) cx ts input ((j,p,t)::rest) acc = .ok last := by
+    subPats .testing (k+1) cx ts input ((j,p,t)::rest) acc = .ok last := by
   rw [subPats]
   simp only [first,Bind.bind,Except.bind]
   exact later
@@ -462,63 +464,6 @@ theorem patternInduction (selected : BodyLimits.roots st = .ok rs)
         intro i smaller b q a r z edge child
         exact ih i (Nat.lt_succ_of_le smaller) edge child
 
-/- After arm expansion the two refused pattern forms are exactly the
-scanner branches BitPattern and NestedAlternative. -/
-set_option maxHeartbeats 1000000 in
-example (selected : BodyLimits.roots st = .ok rs)
-    (checked : ∃ g m, Check.checkModel g m true = .ok st)
-    (clear : BodyLimits.scan st = .ok ())
-    {result : Check.IPat} (path : PatternPath rs d before p t)
-    (run : (Check.patternAt d p t none).run before = .ok (result,after))
-    (owner : cx.st = st) (layout : Front.lay st Front.layDepth t = some σ)
-    (allowed : BodyLimits.pattern cx false (k+1) t p = .ok ())
-    (read : ∃ a, u Γ = .ok a) :
-    Matched Γ cx (k+1) p t u := by
-  refine patternInduction selected path run (fun _ _ q a _ _ =>
-    ∀ (c : Cx) (n : Nat) (Δ : TyEnv) (ty : Ty) (x : Open Φ ty),
-      c.st = st → Front.lay st Front.layDepth a = some ty →
-      BodyLimits.pattern c false (n+1) a q = .ok () →
-      (∃ v, x Δ = .ok v) → Matched Δ c (n+1) q a x)
-    ?_ cx k Γ σ u owner layout allowed read
-  intro depth b kind s a r z edge source spans ih c n Δ ty x final lay ok input
-  cases kind with
-  | wild => exact wildcard
-  | bool value =>
-    have eq : ty = .bool := by
-      sorry -- invert expectTy and use the Boolean layout
-    subst ty
-    obtain ⟨v,h⟩ := input
-    exact boolPattern h value
-  | int i =>
-    have shape : ty = .int ∨ ∃ sign width, ty = .bv sign width := by
-      sorry -- invert bvWant or isInt, including range types
-    rcases shape with rfl | ⟨sign,width,rfl⟩
-    · obtain ⟨v,h⟩ := input
-      exact intPattern h i
-    · obtain ⟨v,h⟩ := input
-      exact fixedPattern h i
-  | bitVec lit =>
-    rw [BodyLimits.pattern] at ok
-    contradiction
-  | path q =>
-    cases h : ctorOf c a q with
-    | error msg => sorry -- payload layout lookup
-    | ok ctor =>
-      cases ctor with
-      | some info => sorry -- nullary constructor test
-      | none =>
-        have one : ∃ id pos, q = ⟨[id],pos⟩ := by
-          sorry -- single-segment binding after failed constructor resolution
-        obtain ⟨id,pos,rfl⟩ := one
-        exact namePattern h input
-  | positional => sorry -- ordered payload projection under the temporary
-  | named => sorry -- declaration indices, shorthand and omitted rest
-  | tuple => sorry -- apply ih to each checked prefix, compose with subCons
-  | or =>
-    rw [BodyLimits.pattern] at ok
-    contradiction
-
-
 /-- The shared path and call dispatch belongs here only at constructors. -/
 inductive Form (c : Cx) : ExprKind → Prop where
   | tuple (xs) : Form c (.tuple xs)
@@ -535,10 +480,10 @@ inductive Form (c : Cx) : ExprKind → Prop where
       (ctor : (∃ t i, c.resAtRec c.unit p.span = some (.ctor t i)) ∨
         p.segments.map (·.text) = ["Some"]) : Form c (.call e args)
 
-variable {e : SExpr} {value : V} {z : St}
+variable {e : SExpr}
 
-/-- Strong induction at the raw checker equation. The motive below
-requires the recorded wrappers and a path back to the selected entry. -/
+/-- Strong induction at the raw checker equation. The motive can retain
+the recorded wrappers and the path back to the selected entry. -/
 theorem bodyInduction (selected : BodyLimits.roots st = .ok rs)
     (run : (Check.exprBodyAt d e want).run before = .ok (v,after))
     (P : Nat → St → SExpr → Option CTy → V → St → Prop)
@@ -560,73 +505,6 @@ theorem bodyInduction (selected : BodyLimits.roots st = .ok rs)
         intro i smaller b x w a m checked
         exact ih i (Nat.lt_succ_of_le smaller) checked
 
-set_option maxHeartbeats 1500000 in
-example (selected : BodyLimits.roots st = .ok rs)
-    (form : Form cx e.k)
-    (visit : Visit rs d before e want v after value z (k+1) Γ cx τ) :
-    ∃ a, tr (k+1) Φ Γ cx e = .ok ⟨τ,a⟩ := by
-  refine bodyInduction selected visit.body (fun i b x w r m => ∀ y q n Δ c target,
-    Form c x.k → Visit rs i b x w r m y q (n+1) Δ c target →
-    ∃ a, tr (n+1) Φ Δ c x = .ok ⟨target,a⟩) ?_ value z k Γ cx τ form visit
-  intro depth b kind s w r m checked spans ih y q n Δ c target which reached
-  by_cases direct : c.wantAtRec c.unit s = none ∧
-      Front.lay st Front.layDepth r.ty = some target
-  case neg => sorry -- conversion at the enclosing site, including Nat
-  obtain ⟨plain,layout⟩ := direct
-  change Form c kind at which
-  cases which with
-  | guarded =>
-    rw [Check.exprBodyAt.eq_def] at checked
-    simp only [_root_.Surface.Expr.k] at checked
-    contradiction
-  | tuple xs =>
-    cases xs with
-    | nil =>
-      cases n with
-      | zero => sorry -- BodyFuel for the empty list
-      | succ n =>
-        obtain ⟨_,ty,a,hit⟩ := emptyTuple (Φ := Φ) (Γ := Δ) (k := n) checked plain
-        rw [ty] at layout
-        have empty : Front.lay st Front.layDepth (.tuple []) = some (Front.tupTy []) := by
-          rw [Front.layDepth,Front.lay,Front.layAll] <;> rfl
-        rw [empty] at layout
-        cases layout
-        exact ⟨a,hit⟩
-    | cons x xs => sorry -- componentChecks, recorded children and tupleCons
-  | component => sorry -- checked index and layout, then component
-  | field x f =>
-    cases h : c.resAtRec c.unit f.span with
-    | none => sorry -- storedField and projection of the receiver
-    | some res => sorry -- derived field receiver and selected callable
-  | struct p args fs base =>
-    cases base with
-    | none =>
-      by_cases variant : ∃ id name cs, r.ty = .def_ id ∧
-          st.types[id]? = some ⟨name,.variant cs⟩
-      · sorry -- named payload row and injection, excluding OptionStruct
-      · sorry -- declaration-order row, explicit destinations and shorthands
-    | some x =>
-      by_cases variableBase : ∃ ts, ∃ u : Tm Φ Δ (Front.tupTy ts), ∃ name,
-          trAt n Φ Δ c (Front.tupTy ts) x = .ok u ∧ u.e = .var name
-      · sorry -- variable spread and inherited fields
-      · sorry -- computed base under its generated let
-  | path p t i ctor =>
-    have data : ∃ j ts, n = j+1 ∧ c.res p.span = .ok (.ctor t i) ∧
-        c.payloadTys t = .ok ts ∧ ts[i]? = some .bool ∧ target = Front.sumTy ts := by
-      sorry -- recover payload slot and fuel from the checker and scan
-    obtain ⟨j,ts,rfl,res,types,slot,rfl⟩ := data
-    obtain ⟨a,hit⟩ := constructorPath (Φ := Φ) (Γ := Δ) (sp := s) (k := j) res types slot
-    exact ⟨a,by rw [tr,plain]; exact hit⟩
-  | generic => sorry -- specialized nullary path under the instance owner
-  | call x args p callee ctor =>
-    rcases ctor with recorded | inferred
-    · sorry -- positional constructor, trArgs and injection
-    · sorry -- inferred Some after declaration precedence
-  | matchValue x xs =>
-    cases w with
-    | none => sorry -- inferred first arm, joinSiblings and source permutation
-    | some t => sorry -- flat dispatch or ordered retry, expandAt for alternatives
-
 theorem letWild (info : Check.Opaque) :
     Check.letPatternAt (d+1) (.mk .wild sp) t info = Check.bind "_" t := by
   rw [Check.letPatternAt] <;> rfl
@@ -647,75 +525,5 @@ theorem freshRead (x : Var) :
   refine ⟨t,?_⟩
   rw [varAt,h]
   simp [Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast] <;> rfl
-
-/- A predicate let starts at the actual statement suffix. For a
-destructuring let, recover the ordered reads from the very same plan. -/
-example {ss : List SStmt} {tail : SExpr} {ann : Option TypeExpr}
-    (selected : BodyLimits.roots st = .ok rs)
-    (site : StmtReached rs false (d+1) before (.let_ p ann e sp :: ss) tail (k+2) Γ cx)
-    (annotation : (ann.mapM (Check.tyAt (d+1))).run before = .ok (want,z))
-    (rhs : (Check.exprAt (d+1) e want).run z = .ok (v,after))
-    {post : St}
-    (binding : (Check.letPatternAt (d+1) p v.ty v.plain).run after = .ok ((),post))
-    (layout : Front.lay st Front.layDepth v.ty = some τ) :
-    (∃ x s pos, p = .mk (.path ⟨[x],s⟩) pos) ∨
-    ∃ r, matchBinding (Φ := Φ) (k+2) cx.deeper false (cx.temp "l") p v.ty τ = .ok r ∧
-      r.isTrue = true ∧ Ready r.lets (Γ.extend (cx.temp "l") τ) ∧
-      ∀ name, BodyBindings.SameRead after post cx.deeper r.cx (BodyBindings.origins p) name := by
-  cases p with
-  | mk kind pos =>
-    cases kind with
-    | wild =>
-      let r : PRes Φ := ⟨trueO,true,[⟨cx.deeper.name "_",τ,fun _ => varAt (cx.temp "l") τ⟩],
-        cx.deeper.bind "_"⟩
-      have plan : matchBinding (Φ := Φ) (k+2) cx.deeper false (cx.temp "l")
-          (.mk .wild pos) v.ty τ = .ok r := by
-        simp [matchBinding,bindingWrites,Bind.bind,Except.bind,pure,Except.pure] <;> rfl
-      exact Or.inr ⟨r,plan,rfl,⟨freshRead (Φ := Φ) (Γ := Γ) (τ := τ) (cx.temp "l"),True.intro⟩,
-        BodyBindings.valueReads binding plan⟩
-    | path q =>
-      obtain ⟨x,s,rfl⟩ : ∃ x s, q = ⟨[x],s⟩ := by
-        sorry -- invert the singleton test in letPatternAt
-      exact Or.inl ⟨x,s,pos,rfl⟩
-    | tuple => sorry -- recursive bindingWrites and ordered checker writes
-    | int | bool | bitVec | or | positional | named =>
-      rw [Check.letPatternAt.eq_def] at binding
-      contradiction
-
-/- Step matches use the continuation and budget of the same suffix. -/
-example (selected : BodyLimits.roots st = .ok rs)
-    (reached : BodyStmt.ActionReached rs (d+1) rs.state before []
-      (.mk (.match_ e arms) sp) after (k+1) Γ cx alg out) :
-    ∃ a, trA (k+1) Φ Γ cx F alg out (.mk (.match_ e arms) sp) = .ok a := by
-  have suffix := BodyStmt.actionSuffixes reached.run
-  cases suffix with
-  | action step =>
-    obtain ⟨ty,layout,handles⟩ := reached.continuation
-    rw [trA.eq_def]
-    change ∃ a, trMatchA k Φ Γ cx F alg out e arms = .ok a
-    by_cases flat : ∃ t cs, cx.checkTy e.sp = .ok t ∧ cx.ctorInfo t = .ok cs
-    · sorry -- constructor dispatch, including retry if a branch fails
-    · sorry -- ordered actionCons, actionEnd and expandAt
-
-/- The generated invariant starts at 400. A direct field has 399 left,
-and each bound restarts at 1000 in its own recording owner. -/
-example {id : Nat} {name lo hi : String} {fs : List Check.Field} {f : Check.Field}
-    {x : SOpen Φ} {a : Tm Φ Γ .int}
-    (checked : ∃ g m, Check.checkModel g m true = .ok st)
-    (selected : BodyLimits.roots st = .ok rs) (clear : BodyLimits.scan st = .ok ())
-    (state : rs.state = .def_ id) (decl : st.types[id]? = some ⟨name,.struct fs⟩)
-    (home : st.typeUnits[id]? = some rs.initial.unit)
-    (visible : st.opaqueTys.contains id = false)
-    (member : f ∈ fs) (range : f.ty = .range lo hi)
-    (context : cx = { st, unit := rs.initial.unit, fn := "type_ok" })
-    (field : x Γ = .ok ⟨.int,a⟩) :
-    ∃ p, tyOk cx rs.initial.unit 399 f.ty x = .ok (some p) ∧ ∃ q, p Γ = .ok q := by
-  have bounds : ∃ l h adjust, trBound 1000 Φ Γ cx lo = .ok (l,false) ∧
-      trBound 1000 Φ Γ cx hi = .ok (h,adjust) := by
-    sorry -- invert both boundConstAt visits and apply boundChild in each owner
-  obtain ⟨l,h,adjust,lower,upper⟩ := bounds
-  obtain ⟨p,build,run⟩ := rangeField (main := rs.initial.unit) (k := 398) lower upper field
-  rw [range]
-  exact ⟨p,build,_,run⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

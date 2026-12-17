@@ -14,7 +14,7 @@ theorem checkedModes : Modes where
     intro g m st w i p pos
     have eq := BodyHistory.Pass.modesAt pos
     rw [BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)] at eq
-    exact congrArg Prod.snd eq
+    exact congrArg (fun f => f.2.1) eq
   head := by
     intro step d stmt b m run ordinary
     exact (BodyStmt.headEffect run).staticOnly.trans ordinary

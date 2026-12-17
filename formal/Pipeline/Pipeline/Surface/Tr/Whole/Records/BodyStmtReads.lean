@@ -103,13 +103,7 @@ the post-state of a negative action probe. Only the variable scope
 comes from the child. -/
 theorem annotationEffect {a}
     (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Pass.Effect true b a := by
-  cases ann with
-  | none => cases read; exact .refl _
-  | some te =>
-    rw [Option.mapM_some,← bind_pure_comp] at read
-    obtain ⟨_,_,ty,ret⟩ := BodyHistory.bindRun read
-    cases ret
-    exact ((Pass.step d).tyAt te).run ty
+  exact BodyBindings.annotationPass read
 
 theorem probeEffect {call} (probe : Probe d b ann e w call z) : Pass.Effect true b z := by
   obtain ⟨_,read,hit⟩ := probe
@@ -184,7 +178,7 @@ theorem StmtReached.valueWrites
     ∃ v u, (Check.exprAt d e w).run z = .ok (v,u) ∧
       m = (BodyBindings.writes d p v.ty v.plain).foldl BodyBindings.push u := by
   obtain ⟨a,read,probe⟩ := source
-  cases actionHead head with
+  cases actionHead (here.plain selected) head with
   | step check intro post =>
     rw [read] at check
     cases check
@@ -211,7 +205,7 @@ theorem StmtReached.boundWrites {call}
       (Check.addStep call.key).run z = .ok ((),u) ∧
       BodyBindings.Introduced d p e w a true u ws ∧ m = ws.foldl BodyBindings.push u := by
   obtain ⟨a,read,probe⟩ := source
-  cases actionHead head with
+  cases actionHead (here.plain selected) head with
   | step check intro post =>
     obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj (check.symm.trans read))
     cases intro with

@@ -86,6 +86,31 @@ theorem advance_boundConstAt {n} (ih : Step n) e dec :
     cases rest
     exact pre.trans (boundWrite hit)
 
+/-- Result allocation appends one nominal type. Its origin occupies the
+new index, so every previously installed constructor row survives. -/
+theorem Safe.resultTy a b : Safe (Check.resultTy a b) := by
+  intro lock r s pre v t run
+  unfold Check.resultTy at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · cases run; exact pre
+  obtain ⟨_,_,left,run⟩ := bindRun run
+  obtain ⟨_,z,right,run⟩ := bindRun run
+  have kept := (pre.trans ((Safe.showTy a).progress left)).trans ((Safe.showTy b).progress right)
+  cases run
+  apply kept.trans
+  refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,
+    fun h => h,fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,?_,fun _ _ h => h⟩⟩
+  · simp
+  · intro i lt
+    exact (Array.getElem?_push_lt lt).trans (Array.getElem?_eq_getElem lt).symm
+  · intro i lt
+    exact (Std.HashMap.get?_insert).trans (ite_eq_right (by simpa using (Nat.ne_of_lt lt).symm))
+
+theorem Safe.discard {α : Type} {f : M α} {b r} (h : From b r f) :
+    From b r (discard f) := by
+  exact seq h (fun _ => ret)
+
 theorem advance_tyAt {n} (_ih : Step n) a : Safe (Check.tyAt (n+1) a) := by
   rw [Check.tyAt.eq_def]
   dsimp -zeta only

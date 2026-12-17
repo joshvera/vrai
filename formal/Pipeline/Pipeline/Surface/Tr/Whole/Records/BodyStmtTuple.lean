@@ -259,6 +259,9 @@ theorem checked (d : Nat) : Induction d := by
     rintro b z ⟨kind,sp⟩ t o run
     cases kind
     case tuple ps => exact tuple ih run
+    case named =>
+      intro Φ a c raw x root ξ τ v n k same layout safe mode read scan le
+      cases k <;> rw [BodyLimits.pattern.eq_def] at scan <;> contradiction
     all_goals rw [Check.letPatternAt] at run <;> try contradiction
     case path q =>
       split at run <;> try contradiction

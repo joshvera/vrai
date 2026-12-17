@@ -66,8 +66,10 @@ private theorem afterHead (ok : Good k stmt) (h : State k s)
   | true => exact ⟨((step d).stepStmtAt _ ok h run).1,
       (((Pass.step d).stepStmtAt _).run (b := true) run).record⟩
   | false =>
-    cases BodyStmt.valueHead run with
-    | value ann expr pat _ _ =>
+    cases stmt with
+    | require | requireLet => contradiction
+    | let_ _ _ _ sp =>
+      obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := BodyStmt.rhsRun (sp := sp) run
       obtain ⟨a,flag⟩ := afterAnn ok.1 h ann
       have b := ((step d).exprAt _ _ ok.2 a expr).1
       exact ⟨((step d).letPatternAt _ _ _ b pat).1,
@@ -197,7 +199,8 @@ theorem atSuffix {mode : Mode} (slot : SlotInSuffix e u ret tail act d s ss)
           exact ⟨afterSuffix more rest (post.symm ▸ afterWrites _ saved.atNode),saved⟩
 
 
-theorem fromSlot (occurrence : SlotInBlock q e u) :
+theorem fromSlot (plain : q.start.structLets = false) (root : q.sig.action = true ∨ q.sig.result = .bool)
+    (occurrence : SlotInBlock q e u) :
     Cost e.sp (bodySites q.item) 1 ∧ Local q e u := by
   obtain ⟨xs,tail,sp,b,_,_,_,body,entered,_,slot,_⟩ := occurrence
   constructor
@@ -207,6 +210,7 @@ theorem fromSlot (occurrence : SlotInBlock q e u) :
   rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites] at room
   have initial := (Safe.enter h entered).1
   have flag : b.record = true := by cases entered; exact active
+  have off : b.structLets = false := by cases entered; exact plain
   unfold checkBlock at run
   rw [body] at run
   split at run
@@ -216,19 +220,22 @@ theorem fromSlot (occurrence : SlotInBlock q e u) :
     rw [entered] at enter
     cases enter
     rw [action] at slot
-    obtain ⟨final,saved⟩ := atSuffix slot (actionSuffixes loop) initial flag room
+    obtain ⟨final,saved⟩ := atSuffix slot (actionSuffixes off loop) initial flag room
     exact ⟨(Safe.leave final left).1,saved⟩
   · rename_i value
     obtain ⟨_,_,block,last⟩ := bindRun run
     cases last
-    rw [Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at block
+    have result := root.resolve_left value
+    have ordinary : Check.fnBlock (.mk xs tail sp) q.sig.result =
+        Check.block (.mk xs tail sp) (some q.sig.result) := by rw [result]; rfl
+    rw [ordinary,Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at block
     obtain ⟨_,_,enter,run,left⟩ := scopeRun block
     rw [entered] at enter
     cases enter
     obtain ⟨_,_,loop,last⟩ := bindRun run
     cases last
     rw [Bool.eq_false_iff.mpr value] at slot
-    obtain ⟨final,saved⟩ := atSuffix slot (valueSuffixes loop) initial flag room
+    obtain ⟨final,saved⟩ := atSuffix slot (valueSuffixes off loop) initial flag room
     exact ⟨(Safe.leave final left).1,saved⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

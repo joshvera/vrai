@@ -179,15 +179,21 @@ theorem traceSuffixes {ret tail step result ss}
   | action h => exact .action h (stepValue h)
   | cons _ head _ ih => exact .cons head (traceHead head) ih
 
-def BlockVisits (p : BodyHistory.Block) : Prop :=
+def OrdinaryVisits (p : BodyHistory.Block) : Prop :=
   ∃ xs e sp b a v t, p.item.body = .mk xs e sp ∧
     Check.enter.run p.start = .ok ((),b) ∧
     Visits (checkDepth-2) p.sig.result e a p.sig.action v b xs ∧
     Check.leave.run a = .ok ((),t)
 
+def BlockVisits (p : BodyHistory.Block) : Prop :=
+  OrdinaryVisits p ∨ BodyStmt.ResultTrace p
+
 theorem traceBlock {p} (ok : BodyStmt.BlockTrace p) : BlockVisits p := by
-  obtain ⟨xs,e,sp,b,a,v,t,body,entered,run,left⟩ := ok
-  exact ⟨xs,e,sp,b,a,v,t,body,entered,traceSuffixes (d := checkDepth-2) run,left⟩
+  rcases ok with ok | result
+  · left
+    obtain ⟨xs,e,sp,b,a,v,t,body,entered,run,left⟩ := ok
+    exact ⟨xs,e,sp,b,a,v,t,body,entered,traceSuffixes (d := checkDepth-2) run,left⟩
+  · exact .inr result
 
 variable {st : St} {g : Graph} {model : String}
 

@@ -128,7 +128,7 @@ def parameters (f : FnItem) (sig : Signature) (o : Option Check.Ty) : M Check.Bo
 
 def checkBlock (sig : Signature) (f : FnItem) : M Unit := do
   if sig.action then Check.stepBlock f.body sig.result
-  else let _ ← Check.block f.body (some sig.result)
+  else let _ ← Check.fnBlock f.body sig.result
 
 def call (j : Job) (k : String) (sig : Signature) : M Unit := do
   let o ← j.owner
@@ -191,7 +191,7 @@ def blockAt (v : Visit) : Option Block := do
 
 def CheckedBlock (p : Block) : Prop :=
   ∃ z, if p.sig.action then (Check.stepBlock p.item.body p.sig.result).run p.start = .ok ((),z)
-    else ∃ r, (Check.block p.item.body (some p.sig.result)).run p.start = .ok (r,z)
+    else ∃ r, (Check.fnBlock p.item.body p.sig.result).run p.start = .ok (r,z)
 
 private theorem callBlock {j : Job} {k sig}
     (ok : (call j k sig).run s = .ok ((),t)) :

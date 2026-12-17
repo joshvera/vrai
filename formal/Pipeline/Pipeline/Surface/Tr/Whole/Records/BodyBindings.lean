@@ -1,12 +1,12 @@
 import Pipeline.Surface.Tr.Pattern
-import Pipeline.Surface.Tr.Whole.Records.BodyHistory
+import Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
 
 /-! F0019, #440. Binding provenance is an ordered list of checker writes.
 A source identifier may also be the spelling of an internal slot. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyBindings
 open _root_.Surface
 open _root_.Surface.Check (M St Opaque)
-open BodyHistory (bindRun bindResult okBind)
+open BodyHistory
 
 structure Write where
   origin : BindingOrigin
@@ -66,7 +66,22 @@ def origins : Pattern → List BindingOrigin
   | .mk (.path q) _ => [.source (Check.pathText q)]
   | .mk .wild _ => [.source "_"]
   | .mk (.tuple ps) _ => .tuple :: ps.flatMap origins
+  | .mk (.named _ fields _) _ => fields.flatMap fun field =>
+    match _h : field.2 with
+    | some sub => origins sub
+    | none => [.source field.1.text]
   | _ => []
+termination_by p => sizeOf p
+decreasing_by
+  all_goals
+    first | decreasing_tactic
+          | have lt := List.sizeOf_lt_of_mem (show field ∈ fields by assumption)
+            obtain ⟨x,q⟩ := field
+            change q = some sub at _h
+            subst q
+            simp_wf
+            simp only [Prod.mk.sizeOf_spec,Option.some.sizeOf_spec] at lt
+            omega
 
 private def parts (d : Nat) (o : Opaque) (xs : List (Pattern × Check.Ty)) (i n : Nat) :
     M Std.Legacy.Range :=
@@ -80,10 +95,10 @@ private def parts (d : Nat) (o : Opaque) (xs : List (Pattern × Check.Ty)) (i n 
 variable {s z : St} {d : Nat} {p : Pattern} {t : Check.Ty} {o : Opaque}
 
 private theorem partsRun
-    (ih : ∀ {a b p t o}, (Check.letPatternAt d p t o).run a = .ok ((),b) →
+    (ih : ∀ {a b : St} {p t o}, a.structLets = false → (Check.letPatternAt d p t o).run a = .ok ((),b) →
       b = (writes d p t o).foldl push a ∧ (writes d p t o).map Write.origin = origins p)
     {xs : List (Pattern × Check.Ty)} {i n r}
-    (len : i + xs.length ≤ n) (run : (parts d o xs i n).run s = .ok (r,z)) :
+    (len : i + xs.length ≤ n) (run : (parts d o xs i n).run s = .ok (r,z)) (plain : s.structLets = false) :
     let ws := (xs.zipIdx i).flatMap fun ((p,t),j) => writes d p t (o.component j)
     z = ws.foldl push s ∧ ws.map Write.origin = (xs.map Prod.fst).flatMap origins := by
   dsimp only
@@ -97,24 +112,29 @@ private theorem partsRun
     rw [List.forIn_cons,next,bind_assoc] at run
     obtain ⟨⟨⟩,a,head,tail⟩ := bindRun run
     simp only [pure_bind] at tail
-    specialize more (s := a) (i := i+1) (by simp at len; omega) tail
-    obtain ⟨eq,origin⟩ := ih head
+    have nextPlain := (((Pass.step d).letPatternAt _ _ _).run (b := true) head).structLets.trans plain
+    specialize more (s := a) (i := i+1) (by simp at len; omega) tail nextPlain
+    obtain ⟨eq,origin⟩ := ih plain head
     simp only [List.zipIdx_cons,List.flatMap_cons,List.map_append,List.map_cons,
       List.foldl_append,← eq,origin]
     exact ⟨more.1,congrArg _ more.2⟩
 
-theorem patternTrace (run : (Check.letPatternAt d p t o).run s = .ok ((),z)) :
+theorem patternTrace (plain : s.structLets = false) (run : (Check.letPatternAt d p t o).run s = .ok ((),z)) :
     z = (writes d p t o).foldl push s ∧ (writes d p t o).map Write.origin = origins p := by
   induction d generalizing s z p t o with
   | zero => rw [Check.letPatternAt] at run; contradiction
   | succ d ih =>
     obtain ⟨k,sp⟩ := p
-    cases k <;> rw [Check.letPatternAt] at run <;> try contradiction
+    cases k <;> rw [Check.letPatternAt.eq_def] at run <;> dsimp only at run <;> try contradiction
     case path q =>
       split at run
       · cases run; rw [origins]; exact ⟨rfl,rfl⟩
       · contradiction
     case wild => cases run; rw [origins]; exact ⟨rfl,rfl⟩
+    case named =>
+      rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+      simp only [plain,Bool.false_eq_true,↓reduceIte] at run
+      contradiction
     case tuple ps =>
       split at run
       · rename_i ts ty
@@ -128,7 +148,7 @@ theorem patternTrace (run : (Check.letPatternAt d p t o).run s = .ok ((),z)) :
           cases slot
           obtain ⟨r,b,sub,last⟩ := bindRun rest
           cases last
-          have subtrace := partsRun (i := 0) (n := ps.length) ih (by simp [Nat.min_le_left]) sub
+          have subtrace := partsRun (i := 0) (n := ps.length) ih (by simp [Nat.min_le_left]) sub plain
           dsimp only at subtrace
           rw [List.map_fst_zip (Nat.le_of_eq len.symm)] at subtrace
           rw [writes,List.foldl_cons,List.map_cons,origins]
@@ -136,15 +156,15 @@ theorem patternTrace (run : (Check.letPatternAt d p t o).run s = .ok ((),z)) :
       · obtain ⟨_,_,_,bad⟩ := bindRun run
         contradiction
 
-theorem patternRun (run : (Check.letPatternAt d p t o).run s = .ok ((),z)) :
-    z = (writes d p t o).foldl push s := (patternTrace run).1
+theorem patternRun (plain : s.structLets = false) (run : (Check.letPatternAt d p t o).run s = .ok ((),z)) :
+    z = (writes d p t o).foldl push s := (patternTrace plain run).1
 
-theorem patternVisible (run : (Check.letPatternAt d p t o).run s = .ok ((),z)) (name : String) :
+theorem patternVisible (plain : s.structLets = false) (run : (Check.letPatternAt d p t o).run s = .ok ((),z)) (name : String) :
     visible z name =
       match (writes d p t o).reverse.find? (fun w => w.origin.name == name) with
       | some w => some (w.ty,w.info)
       | none => visible s name := by
-  rw [patternRun run,latest]
+  rw [patternRun plain run,latest]
 
 /-- The state just before the writes and their source. Keep the result of
 a negative action probe, since it can still record a receiver. -/
@@ -190,16 +210,19 @@ private def ordinary (d : Nat) (p : Pattern) (e : SExpr) (want : Option Check.Ty
   let v ← Check.exprAt d e want
   Check.letPatternAt d p v.ty v.plain
 
-private theorem ordinaryRun {e want} (run : (ordinary d p e want).run s = .ok ((),z)) :
+private theorem ordinaryRun {e want} (plain : s.structLets = false) (run : (ordinary d p e want).run s = .ok ((),z)) :
     ∃ bound a ws, Introduced d p e want s bound a ws ∧ z = ws.foldl push a := by
   unfold ordinary at run
   obtain ⟨call,b,probe,next⟩ := bindRun run
+  have first := (((Pass.step d).actionCallAt _).run (b := true) probe).structLets.trans plain
   cases call with
   | none =>
     obtain ⟨v,a,rhs,pat⟩ := bindRun next
-    exact ⟨_,_,_,.value probe rhs (patternTrace pat).2,patternRun pat⟩
+    have second := (((Pass.step d).exprAt _ _).run (b := true) rhs).structLets.trans first
+    exact ⟨_,_,_,.value probe rhs (patternTrace second pat).2,patternRun second pat⟩
   | some call =>
     obtain ⟨_,a,edge,rest⟩ := bindRun next
+    have second := ((Pass.Safe.addStep _).run (b := true) edge).structLets.trans first
     dsimp only at rest
     split at rest
     · refine ⟨_,_,_,.action probe edge rfl,?_⟩
@@ -210,19 +233,32 @@ private theorem ordinaryRun {e want} (run : (ordinary d p e want).run s = .ok ((
       · contradiction
       · rename_i tuple
         obtain ⟨_,_,slot,body⟩ := bindRun rest
+        have plainSlot : _ := (Pass.Safe.bind _ _ _).run (b := true) slot
+        have flag := plainSlot.structLets.trans second
         cases slot
         rw [StateT.run_bind,StateT.run_get,pure_bind] at body
         obtain ⟨_,_,pat,last⟩ := bindRun body
         cases last
         exact ⟨_,_,_,.destruct probe edge miss (by simpa [Option.isSome_iff_ne_none] using tuple)
-          (patternTrace pat).2,patternRun pat⟩
+          (patternTrace flag pat).2,patternRun flag pat⟩
 
-theorem stepRun {ann e sp}
+theorem annotationPass {ann : Option TypeExpr} {w u}
+    (read : (ann.mapM (Check.tyAt d)).run s = .ok (w,u)) : Pass.Effect true s u := by
+  cases ann with
+  | none => cases read; exact .refl _
+  | some te =>
+    rw [Option.mapM_some,← bind_pure_comp] at read
+    obtain ⟨_,_,ty,ret⟩ := bindRun read
+    cases ret
+    exact ((Pass.step d).tyAt te).run ty
+
+theorem stepRun {ann e sp} (plain : s.structLets = false)
     (run : (Check.stepStmtAt (d+1) (.let_ p ann e sp)).run s = .ok ((),z)) :
     ∃ w u bound a ws, (ann.mapM (Check.tyAt d)).run s = .ok (w,u) ∧
       Introduced d p e w u bound a ws ∧ z = ws.foldl push a := by
   rw [Check.stepStmtAt] at run
   obtain ⟨w,u,annot,h⟩ := bindRun run
+  have nextPlain := (annotationPass annot).structLets.trans plain
   refine ⟨w,u,?_⟩
   suffices ∃ bound a ws, Introduced d p e w u bound a ws ∧ z = ws.foldl push a by
     obtain ⟨bound,a,ws,intro,eq⟩ := this
@@ -250,8 +286,8 @@ theorem stepRun {ann e sp}
           · obtain ⟨_,_,_,bad⟩ := bindRun result
             contradiction
       · contradiction
-    · exact ordinaryRun h
-  · exact ordinaryRun h
+    · exact ordinaryRun nextPlain h
+  · exact ordinaryRun nextPlain h
 
 open TypedTLA
 
@@ -290,6 +326,27 @@ theorem targetOrigins {ws : List (BindingWrite Φ)}
     cases kind <;> rw [bindingWrites.eq_def] at ok <;> dsimp only at ok <;> try contradiction
     case path => cases ok; rw [origins]; rfl
     case wild => cases ok; rw [origins]; rfl
+    case named path fields rest =>
+      split at ok <;> try contradiction
+      split at ok <;> try contradiction
+      rename_i fs _
+      cases lay : fs.mapM (c.lay ·.ty) with
+      | error _ => rw [lay] at ok; contradiction
+      | ok ts =>
+        rw [lay] at ok
+        simp only [Bind.bind,Except.bind] at ok
+        split at ok
+        · contradiction
+        · rename_i ys sub
+          cases ok
+          rw [origins]
+          refine mapChildren ?_ sub
+          rintro ⟨x,q⟩ ys h
+          dsimp only at h ⊢
+          split at h <;> try contradiction
+          cases q with
+          | some p => exact ih h
+          | none => simpa [origins,Check.pathText] using ih h
     case tuple ps =>
       split at ok
       · rename_i cs
@@ -407,11 +464,11 @@ theorem planReads {ws : List Write} {bound x} {r : PRes Φ}
     have found := List.find?_some a
     exact ⟨eq_of_beq found,_,_,_,rfl,rfl⟩
 
-theorem valueReads {x t' τ'} {r : PRes Φ}
+theorem valueReads {x t' τ'} {r : PRes Φ} (plain : s.structLets = false)
     (pat : (Check.letPatternAt d p t o).run s = .ok ((),z))
     (plan : matchBinding k c false x p t' τ' = .ok r) (name : String) :
     SameRead s z c r.cx (origins p) name := by
-  obtain ⟨post,order⟩ := patternTrace pat
+  obtain ⟨post,order⟩ := patternTrace plain pat
   exact planReads (p := p) (bound := false) post order plan name
 
 theorem actionReads {x e w u bound ws} {r : PRes Φ}

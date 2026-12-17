@@ -46,12 +46,20 @@ theorem tag_pattern (d : Nat) {st : St} {id i name cs} (x : Ident) (p sp : Span)
     Bool.false_or, Bool.false_eq_true, getElem!_pos cs i bound, atI, List.isEmpty_nil]
   rfl
 
+private theorem variant_not_struct {st : St} {id name cs}
+    (layout : st.types[id]? = some (TypeDef.mk name (.variant cs))) :
+    (Check.structFields (.def_ id)).run st = .ok (none, st) := by
+  obtain ⟨lt, atId⟩ := Array.getElem?_eq_some_iff.mp layout
+  simp only [Check.structFields, defOf, StateT.run_bind, StateT.run_get,
+    StateT.run_pure, pure_bind, getElem!_pos st.types id lt, atId]
+  rfl
+
 theorem tag_default_exhaustive {st : St} {id name a b} (sp : Span)
     (layout : st.types[id]? = some (TypeDef.mk name (.variant [⟨a, []⟩, ⟨b, []⟩]))) :
     (exhaustive (.def_ id) [.ctor 0 [], .wild] sp).run st = .ok ((), st) := by
   have hs : (heads (.def_ id)).run st =
       .ok (some [⟨.ctor 0, a, []⟩, ⟨.ctor 1, b, []⟩], st) := by
-    simp only [heads, StateT.run_bind, variants layout, ok_bind]
+    simp only [heads, StateT.run_bind, variant_not_struct layout, variants layout, ok_bind]
     rfl
   unfold exhaustive missing uncovered
   rw [show checkDepth = 99999 + 1 from rfl, uncoveredAt]

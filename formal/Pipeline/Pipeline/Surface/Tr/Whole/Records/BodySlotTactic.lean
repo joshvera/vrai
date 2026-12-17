@@ -84,6 +84,8 @@ private def splitValue : Name → Name
   | ``_root_.Surface.ExprKind.binary => ``Good.takeExprKind_binary
   | ``_root_.Surface.ExprKind.range => ``Good.takeExprKind_range
   | ``_root_.Surface.ExprKind.if_ => ``Good.takeExprKind_if_
+  | ``_root_.Surface.ExprKind.guardedMatch => ``Good.takeExprKind_guardedMatch
+  | ``_root_.Surface.ExprKind.try_ => ``Good.takeExprKind_try_
   | ``_root_.Surface.ExprKind.match_ => ``Good.takeExprKind_match_
   | ``_root_.Surface.ExprKind.block => ``Good.takeExprKind_block
   | ``_root_.Surface.ExprKind.within => ``Good.takeExprKind_within

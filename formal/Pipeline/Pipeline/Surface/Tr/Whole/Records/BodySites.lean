@@ -19,6 +19,7 @@ inductive Tag where
   | constantShorthand | atomShorthand | nestedNatShorthand
   | bitPattern | nestedAlternative | refutableBinding
   | bitDigits | bitNot | inferredQualifiedSome
+  | guardedMatch | resultTry | structPattern
   | receiverForm | foreignMethod | unclassifiedIntrinsic | choiceName | annotationScope
   | constantCycle | actionCycle | recursiveSignature
   | natChoice | natActionResult | natRecursion
@@ -146,6 +147,20 @@ theorem roots_distinctDeclarations {st : Check.St} {rs : RequestRoots st}
   split at selected
   · split at selected <;> simp_all
   all_goals contradiction
+
+theorem roots_state {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) : st.stateTy = some rs.state := by
+  unfold roots at selected
+  split at selected <;> try contradiction
+  split at selected <;> try contradiction
+  split at selected <;> try contradiction
+  unfold recordedRoots at selected
+  split at selected <;> try contradiction
+  rename_i t state
+  simp only [Bind.bind,Except.bind,pure,Except.pure] at selected
+  repeat split at selected <;> try contradiction
+  cases selected
+  exact state
 
 theorem roots_cache_check {st : Check.St} {rs : RequestRoots st}
     (selected : roots st = .ok rs) : Cache.check st = true := by

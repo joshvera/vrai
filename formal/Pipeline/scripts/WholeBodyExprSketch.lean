@@ -23,8 +23,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     ExprReached rs i b x w r z y q (n+1) f g c t →
     Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
-  have budget : PathBudget rs c := by
-    sorry -- [scanPathBudget] project site and positive fuel from the selected body scan
+  have projection : PathBudget rs c ∧ (∀ x arms, kind = .guardedMatch x arms →
+      ∃ j, BodyLimits.Scanned j c (n+1) (.value (.mk kind s))) := by
+    sorry -- [scanPathBudget] recover the site, fuel and guarded-match visit from the root scan
+  obtain ⟨budget,guarded⟩ := projection
   have stable : PathStable rs c := by
     sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
   have clean : LogicPlain rs c := by
@@ -182,7 +184,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,
       reached.ordinary] at checked
     contradiction
-  | hole | guardedMatch | try_ | within | random | closure | lambda =>
+  | guardedMatch x arms =>
+    obtain ⟨_,scan⟩ := guarded x arms rfl
+    exact False.elim scan.notGuarded
+  | hole | try_ | within | random | closure | lambda =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k] at checked
     contradiction

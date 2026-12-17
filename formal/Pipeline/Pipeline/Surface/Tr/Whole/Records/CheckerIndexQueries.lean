@@ -146,11 +146,49 @@ theorem Safe.methodKey a b c : Safe k (Check.methodKey a b c) := by
   unfold Check.methodKey
   checker_index
 
+theorem Safe.discard {α} [Bound α] {f : M α} (h : Safe k f) : Safe k (discard f) :=
+  seq h (fun _ _ _ _ => ret trivial)
+
+theorem Safe.structPattern a b c d e f (_b : Good k b) :
+    Safe k (Check.structPattern a b c d e f) := by
+  unfold Check.structPattern
+  checker_index
+
+theorem Safe.resultTy a b (va : Good k a) (vb : Good k b) : Safe k (Check.resultTy a b) := by
+  unfold Check.resultTy
+  apply read
+  intro s small hs
+  split
+  · rename_i t found
+    exact ret ((Good.lookup hs.monoTypes) t found)
+  apply seq (Safe.showTy a)
+  intro _ i hi _
+  apply seq (Safe.showTy b)
+  intro _ j hj _
+  intro z hz valid v t run
+  cases run
+  simp only [Array.size_push]
+  have le := Nat.le_succ z.types.size
+  have more := Nat.le_trans small (Nat.le_trans hi (Nat.le_trans hj (Nat.le_trans hz le)))
+  have ok := Bound.more more va
+  have err := Bound.more more vb
+  have args := Good.makePair (a := "$Result") trivial (Good.cons ok (Good.cons err Good.nil))
+  have fresh : Good (z.types.size+1) (Check.Ty.def_ z.types.size) :=
+    Nominal.single (Nat.lt_succ_self _)
+  have old := newer le valid
+  refine ⟨Nat.le_trans hz le,?_,fresh⟩
+  exact ⟨Good.arrayPush old.types (Good.row (Good.makeVariants (Good.cons
+    (Good.makeCtor (Good.cons (Good.makeField ok) Good.nil))
+    (Good.cons (Good.makeCtor (Good.cons (Good.makeField err) Good.nil)) Good.nil)))),
+    old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
+    old.self,old.subst,Good.cons (Good.makePair args fresh) old.monoTypes,
+    Good.insert old.origin args,old.pending,old.homes.push⟩
+
 theorem Safe.heads a : Safe k (Check.heads a) := by
   intro s h hs v t run
-  cases a <;> unfold Check.heads at run <;> simp only [Check.variantCtors,Check.defOf,
+  cases a <;> unfold Check.heads at run <;> simp only [Check.structFields,Check.variantCtors,Check.defOf,
     StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
-  all_goals repeat' first | (cases run; exact ⟨h,hs,allOpt fun _ => allList fun _ => trivial⟩) | split at run
+  all_goals repeat' first | (cases run; exact ⟨h,hs,allOpt fun _ => allList fun _ => trivial⟩) | split at run | simp only [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
 
 theorem Safe.uncoveredAt (n : Nat) ts rows : Safe k (Check.uncoveredAt n ts rows) := by
   induction n generalizing ts rows k <;> rw [Check.uncoveredAt.eq_def] <;> dsimp only <;> checker_index

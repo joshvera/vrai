@@ -221,7 +221,9 @@ and applies Nat conversions before counting elements. It reports
 `SiteConflict` at a reached conflicting key, `OpenEnumeration` for
 an unknown required cardinality and `UnclassifiedIntrinsic` for an
 unclassified call. A wildcard in a let binds `_`, including inside a tuple.
-Match wildcards leave scope unchanged. The `experimental-whole-batch` recipe
+Match wildcards leave scope unchanged. Under [ICR #7](research/whole-bodies.md#ordered-bindings-and-tests-icr-7-509),
+a nested let can shadow a constructor name. Guards and arms still test the
+constructor. The `experimental-whole-batch` recipe
 [checks every map and set key](research/whole-bodies.md#checker-write-coverage)
 and requires clean and conflicting fixtures for span and bound writes.
 `whole-model-refusals` checks occurrences on parser exports and checker
@@ -238,13 +240,17 @@ rules, including for choices and bound actions.
 The [shared reachability interface](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
 for #440 is frozen at round 9. `checkedReached` derives the visits and
 statement suffixes from a successful recording check. The
+[Result trace](research/whole-bodies.md#companion-amendment-for-result-and-guarded-matches)
+records the operand check, identical error type and success binding in a
+propagating let. Guarded matches, struct patterns and propagation have
+explicit scan limits. The
 [checker lemmas](research/checker-lemmas.md) connect selected declarations
 to completed visits. [BodySound.familySound](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyFamilySound.lean)
 uses the expression and statement inductions to prove `Records.Sound`
 conditionally. They now share the proofs for predicate results, guards
 and ordinary action returns. The [remaining obligations](research/whole-bodies.md#from-reached-visits-to-the-model-translators)
-include mode and lookup facts, binding and expression cases, and a general
-layout rule. This step admits no additional models.
+include the remaining binding and expression cases and a general layout
+rule. The checker mode facts now follow from the recording history. This step admits no additional models.
 
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The
@@ -434,7 +440,12 @@ covers two models using different specs from a second file. The two
 initializers differ in order and values. The deadlock settings differ too.
 [Plant.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Plant.lean)
 covers `specs/fair_recovery.spock plant`, including all three calls to
-`State::move_to`. The theorem leaves unused declarations in place.
+`State::move_to`. The hand-written target fixes the initial phase at 0.
+The next action tries destinations 1 and 2 in order at phase 0, moves to 3
+at phase 2 and returns the receiver otherwise. The theorem fixes the
+inlined bindings, both guards and their complements, disabled deadlock
+checking, empty fairness and all request fields. Unused declarations
+stay in the graph.
 Both results require the recording checker run and explicit table facts.
 The executable checks observe these inputs and the parser agreement.
 None of the proofs assumes translator success.
@@ -444,7 +455,9 @@ The [controls](../formal/Pipeline/scripts/Whole2Test.lean) run with
 census, `whole-model-refusals` takes the matching `surface_ast_dump` path
 and a JSONL output path in `formal/Pipeline`. It checks the two-file fixture
 and the complete plant graph against the parser and removes a helper
-resolution to check that translation fails. Of 264 inventory models,
+resolution to check that translation fails. Ten retention controls require
+successful translation before rejecting changed actions, deadlock,
+fairness or a sibling property against the plant target. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
 
@@ -916,7 +929,7 @@ or disappears from the corpus.
 | --- | --- |
 | `escrow_ghost` · `conserved_escrow`, `leaked_fee` | Struct destructuring in a `let` binding |
 | `generic_pipeline` · `calibrated_batch`, `unclipped_gain` | Generic function `map_seq<A, B>` |
-| `order_pipeline` · `unchecked_discount`, `validated_orders` | Type arguments on `Result<Int, Reject>` |
+| `order_pipeline` · `unchecked_discount`, `validated_orders` | Struct destructuring in `let` (experimental in Spock) |
 
 **Concrete translation needs a bound (`MAX_ATTEMPTS`).** The
 [`ddmin_unbounded` model](../spock/specs/ddmin.spock#L579) leaves constants symbolic.
@@ -1437,6 +1450,14 @@ Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts tha
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
 the kernel. That cutover is done (below), and so is (B), in the form below.
 
+**Map literals (#493).** A repeated key fails when the literal is evaluated, even
+if both entries have the same value. `trEntries` tests the evaluated key against
+the domain of the partial map before evaluating its value. It omits the test
+for keys visibly distinct from all previous keys (unequal integer, Boolean or
+atom literals, opposite sum injections, or a variable and a match that swaps
+its two tags). An explicit `update` still replaces
+an existing entry. `just map-literal-test` compares both cases with Spock and its IR.
+
 **Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
 use lexical depth and a role prefixed by `$`. All generated variables use
 [one encoding](../formal/Pipeline/Pipeline/Surface/Tr/Base.lean#L29).
@@ -1611,6 +1632,43 @@ Before the cutover, on 263 models spock lowered, the translator accepted
   type, and `check` does not record where), as are a recursive function and an action's
   result over `Nat`.
 
+**Guarded match expressions (#158).** In the ordinary typed translation,
+`checkMatch` checks the Boolean guard and body under the pattern bindings.
+Only unguarded arms count toward coverage. `trGuarded` binds the scrutinee
+once and tests arms in source order. `trAlternatives` selects the first
+matching alternative before evaluating its guard. A false guard skips
+the entire arm, an error propagates, and a missed pattern masks the guard.
+This uses the existing pattern and type layouts. Default Spock rejects
+guards in action bodies, including let initializers, so Lean does too.
+The compact effect and contract paths still exclude guarded matches.
+`just match-guards-test` compares refusals, reachable steps and predicates
+against Spock's lowerer and IR, and checks the defined example against the VM.
+
+**Result and struct patterns (#158).** The checker interns each built-in
+`Result<T, E>` as the ordered variant `Ok(T) | Err(E)`. For a function-body
+`let x = e?;`, the typed translation evaluates `e` once. Only `Ok` runs
+the rest of the function. `Err` returns the same payload immediately, even
+when the function changes the success type. Destructuring an earlier let
+keeps its bindings in scope and continues checking for later `?` bindings.
+The checker requires identical error types. Named struct patterns use
+declaration indices for projections and coverage, so fields can be omitted
+with `..`, renamed or reordered.
+The flat matcher checks the payload type before binding a name. For example,
+`Err(Zero)` tests the constructor `Zero` with the nested matcher. Treating it
+as a variable would also catch `Err(Negative)`.
+
+In a `let` or domain binder, a bare name always introduces a local, even
+inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
+first component even if `Wrap` is also a constructor. Match arms and
+`require let` still test constructors.
+
+Spock gates struct `let` patterns on `experimental-upstream`. Both default
+checkers refuse the whole `order_pipeline` file because one action uses
+that feature. The experimental `pipeline verdict --experimental-struct-lets`
+enables the same binding form for a safety comparison. `just result-patterns-test`
+compares both `order_pipeline` models with the opted-in VM and checks ordinary match
+patterns, error propagation and refusals against the default build.
+
 Refused: a constant whose value needs itself (spock refuses it; it was a `letRec` that never
 returns). Bit vectors: `u8`..`i64` lay out as Typed TLA's `Ty.bv`. An unsuffixed literal takes
 the expected fixed-width type; `+ - *` are checked `bvArith`, `/ %` `bvDivRem`, `& | ^ << >>`
@@ -1670,6 +1728,20 @@ callees. `Nat` nested in an option, tuple, set or map's values reads as
 ranges over `UNION {[D -> V] : D \in SUBSET K}`. Over 609 files the translator reads 582 of 583
 models `check` accepts; the one left is case0072's recursive variant. `trdiff` agrees on every
 model `elab` also reads, and `trir` on the 59 case models beyond `elab` (121,570 comparisons).
+
+**Impl selection (#487).** Resolve the call's type arguments in the caller. Resolve a
+concrete pattern in the declaring module with only the impl parameters bound by earlier
+arguments. The caller's type parameters and `Self` cannot change which method gets cached.
+For example, given `type X = Bool`, `impl H<X>` still matches `H<Bool>` when the first
+call comes from `G<X>` specialized at `Int`.
+
+Discovery and lowering match constructor arguments and tuple components from left to right.
+In `impl<X> H<(X, Bool), X>`, the first tuple component binds `X` and the second argument
+must equal it. Once all parameters in a pattern are bound, resolve the whole pattern in
+the declaration. A bound parameter takes precedence over a selective import even inside
+a tuple or alias argument. The alias body uses its own declaration scope.
+Given `type Row<U> = Seq<U>`, the pattern `Cell<T, Row<T>>` matches
+`Cell<Int, Seq<Int>>` because the first argument binds `T` before `Row<T>` expands.
 
 **Ledgers.** `elabdiff.py trir --refused LEDGER` holds the translator's refusals against a
 ledger (`ci/refusals.py`): `ci/tr_refused.txt` for the corpus (empty) and
@@ -1805,5 +1877,8 @@ error.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
 
-- [#158](https://github.com/vrai-lang/vrai/issues/158): proof translation still excludes closures, match guards, `?`, generic fns, `#ghost`, floats, `Char` and `String`. The differential checks a subset statically. #131 is parked.
+- [#158](https://github.com/vrai-lang/vrai/issues/158): the ordinary typed route handles guarded
+  match expressions within the supported pattern fragment. Higher-order closures,
+  `?` outside unannotated function-body name bindings, generic functions, ghost-field semantics, floats, `Char` and `String`
+  remain open. Static checking alone supplies no executable layout.
 - [#175](https://github.com/vrai-lang/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.

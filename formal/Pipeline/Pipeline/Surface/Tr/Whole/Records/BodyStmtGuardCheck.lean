@@ -158,7 +158,9 @@ private theorem namedCase {xs : Named} {other : Bool} (ih : Induction a d)
     (h : (Check.patternAt (d+1) (.mk (.named path xs other) s) t none).run b = .ok (pat,z))
     (sites : Lookups a (d+1) b (.mk (.named path xs other) s) t) :
     Translates a b (.mk (.named path xs other) s) t z := by
-  rw [Check.patternAt.eq_def] at h
+  rw [Lookups] at sites
+  obtain ⟨miss,sites⟩ := sites
+  rw [Check.patternAt.eq_def,StateT.run_bind,miss,BodyHistory.okBind] at h
   obtain ⟨result,m,resolve,rest⟩ := bindRun h
   clear h
   obtain _ | pair := result
@@ -178,7 +180,6 @@ private theorem namedCase {xs : Named} {other : Bool} (ih : Induction a d)
   have back : z = w := by
     repeat' first | split at last | contradiction | (cases last; rfl)
   subst w
-  rw [Lookups] at sites
   obtain ⟨lex,table,children⟩ := sites resolve ctors
   intro Φ c x ξ τ v n same unit layout safe input scan
   obtain ⟨pts,ts,ctor,rfl,index,mapped,items⟩ := table.2 τ layout
@@ -195,8 +196,21 @@ private theorem namedCase {xs : Named} {other : Bool} (ih : Induction a d)
     · exact False.elim (Nat.not_lt_zero _ budget.1)
     obtain ⟨r,run,post⟩ := orderedFields.payload budget same unit input index mapped
     refine ⟨r,?_,post.before lex⟩
+    have noStruct : ∀ id, t = .def_ id → ∀ name fs,
+        c.st.types[id]? ≠ some ⟨name,.struct fs⟩ := by
+      rintro id rfl name fs row
+      have fields := table.1
+      rw [same] at row
+      simp [BodyLimits.constructorFields,Cx.lookupCtor,Cx.ctorInfo,row,throw] at fields
     rw [matchPat.eq_def]
     simp only [(sameCtor same unit).trans ctor,Bind.bind,Except.bind]
+    split
+    · split
+      · exact False.elim (noStruct _ rfl _ _ (by assumption))
+      · change (namedArgs k.fields xs >>= fun subs =>
+          Tr.payload _ c (generated "m") pts i k.fields subs (Front.sumTy pts) v) = .ok r
+        rw [args]
+        exact run
     change (namedArgs k.fields xs >>= fun subs =>
       Tr.payload _ c (generated "m") pts i k.fields subs (Front.sumTy pts) v) = .ok r
     rw [args]
@@ -332,7 +346,7 @@ theorem matching {missing σ} {Γ : TyEnv}
     (run : (Check.patternAt d p t none).run b = .ok (pat,u))
     (miss : (Check.missing t [pat]).run u = .ok (some missing,z))
     (layout : lay a.st layDepth t = some σ) (scan : BodyLimits.pattern a false n t p = .ok ()) :
-    ∃ r : PRes Φ, matchPat n c.deeper p t σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
+    ∃ r : PRes Φ, matchPat .testing n c.deeper p t σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
       (∃ test, r.cond (Γ.extend (c.temp "l") σ) = .ok test) ∧
       Ready r.lets (Γ.extend (c.temp "l") σ) ∧ z.within = b.within ∧
       BodyEntry.Scope z (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx := by

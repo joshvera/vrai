@@ -49,10 +49,11 @@ variable {g : Graph} {model : String} {st b u z : St} {rs : RequestRoots st}
   {q : BodyHistory.Block} {i : Nat}
 
 theorem slotInBlock (w : History g model st) (visit : At w i q)
+    (mode : q.sig.action = true ∨ q.sig.result = .bool)
     {sp} (body : q.item.body = .mk xs tail sp) (enter : Check.enter.run q.start = .ok ((),b))
     (slot : SlotInSuffix e u q.sig.result tail q.sig.action (checkDepth-1) b xs) :
     SlotInBlock q e u := by
-  obtain ⟨ys,f,s,y,a,v,t,eq,h,run,exit⟩ := traceBlock visit.checked
+  obtain ⟨ys,f,s,y,a,v,t,eq,h,run,exit⟩ := (traceBlock visit).ordinary mode
   rw [body] at eq
   cases eq
   rw [enter] at h
@@ -96,6 +97,21 @@ private theorem chosen (w : History g model st) (selected : BodyLimits.roots st 
       rw [sig] at call
       rw [← Option.some.inj call] <;> rfl
 
+/-- Recording starts with struct lets disabled. Both sorts of head
+preserve that mode even when they instantiate a callable. -/
+theorem StmtReached.plain (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs step d b xs tail n Γ c) : b.structLets = false := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  have path := here.path
+  clear here
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,_,_,visit,_,_,_,entered⟩ := chosen w selected entry
+    cases entered
+    exact plainAt visit
+  | suffix _ head _ ih => exact (headEffect head).structLets.trans ih
+
 /-- Every target move preserves the original recording context. The
 checker prefix itself is recovered from the ordered head equations. -/
 theorem StmtPath.slot (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
@@ -107,7 +123,7 @@ theorem StmtPath.slot (w : History g model st) (selected : BodyLimits.roots st =
   | @root r b c xs sp Γ entry body =>
     obtain ⟨i,q,found,visit,item,act,ret,enter⟩ := chosen w selected entry
     rw [← item] at body
-    refine ⟨r,c,i,q,act.symm ▸ entry.requested,found,visit,slotInBlock w visit body enter ?_,rfl⟩
+    refine ⟨r,c,i,q,act.symm ▸ entry.requested,found,visit,slotInBlock w visit (by rw [act,ret]; cases step <;> simp) body enter ?_,rfl⟩
     rwa [act,ret]
   | suffix _ head move ih =>
     obtain ⟨r,a,i,q,req,found,visit,hit,eq⟩ := ih (.next head slot)

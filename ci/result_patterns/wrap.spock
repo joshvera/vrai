@@ -1,0 +1,25 @@
+// A let binds Wrap even though a match uses that name as a constructor.
+type V = | Wrap(Int);
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State {
+        let actual = Wrap(2);
+        let Wrap = Wrap(1);
+        let ((Wrap, _), _) = ((actual, 0), 0);
+        State { n: match Wrap { Wrap(x) => x, } }
+    }
+    fn value(self) -> Int {
+        let actual = Wrap(2);
+        let Wrap = Wrap(1);
+        let (Wrap, b) = (actual, 2);
+        let a = match Wrap { Wrap(x) => x, };
+        a + b + 3
+    }
+    fn old_value(self) -> Bool { self.value() == 6 }
+    fn old_step(self) -> Bool { self.n != 2 }
+    fn correct(self) -> Bool { self.value() == 7 && (self.n == 0 || self.n == 2) }
+}
+model wrap_value { init = State::init; next = State::next; invariants = [State::old_value]; }
+model wrap_step { init = State::init; next = State::next; invariants = [State::old_step]; }
+model wrap_correct { init = State::init; next = State::next; invariants = [State::correct]; }

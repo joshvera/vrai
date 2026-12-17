@@ -194,10 +194,13 @@ experimental-whole-batch:
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
+    grep -Fxq 'Verified 29 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
+    grep -Fxq 'Checked wildcard, empty tuple, Wrap shadowing and nested struct bindings' "$log"
     grep -Fxq 'Checked Some(None) translation at five and six fuel' "$log"
-    grep -Fxq 'Verified 364 statement axiom reports' "$log"
+    grep -Fxq 'Verified 370 statement axiom reports' "$log"
     grep -Fxq 'Checked tuple coercions, literal narrowing and instance type conflicts' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
     grep -Fxq 'Verified 30 checked body soundness axiom reports' "$log"
@@ -215,11 +218,13 @@ experimental-whole-batch:
     grep -Fxq 'Checked skipped arithmetic spans in instance and synthetic recordings' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
     lake env lean -j1 scripts/WholeBodyFamiliesTest.lean | tee "$log"
-    grep -Fxq 'Verified 26 expression and record composition axiom reports' "$log"
+    grep -Fxq 'Verified 27 expression and record composition axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     # A panic can return a default value and leave the evaluation successful.
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked receiver probe, function signature after binding, predicate RHS and tail' "$log"
+    grep -Fxq 'Checked constructor shadowing and arm tests in predicates and actions' "$log"
+    grep -Fxq 'Checked struct and guarded matches, Result continuation and incompatible error type' "$log"
     grep -Fxq 'Checked bare and qualified constructor fuel in require let' "$log"
     grep -Fxq 'Checked ordinary and static recording after an annotated binding' "$log"
     grep -Fxq 'Checked committed guard, disjoint write, same-site replay and duplicate syntax' "$log"
@@ -295,7 +300,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked generic alias substitutions in both orders' "$log"
     lake env lean -j1 scripts/CheckerWritesTest.lean | tee "$log"
     grep -Fxq 'Checked 11 recording tables and 19 semantic maps' "$log"
-    grep -Fxq 'Checked 30 key policies, 17 declaration updates and 5 ordered appends' "$log"
+    grep -Fxq 'Checked 30 key policies, 18 declaration updates and 5 ordered appends' "$log"
     grep -Eq '^Checked [1-9][0-9]* checker write sites with clean and conflicting inputs$' "$log"
 
 # Experimental #248. Audit both stateless proofs and check the sums_even mutations.
@@ -407,6 +412,7 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Checked fair_recovery.plant and missing-call control' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: expected deadlock = false' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: wrong move_to body' "$tmp/controls"
+    test "$(grep -c '^Rejected translated plant mutation: ' "$tmp/controls")" -eq 10
     lake build Pipeline.Surface.Tr.Families.BooleanModel Pipeline.Surface.Tr.Whole.Example
     lake env lean -j1 scripts/BooleanTest.lean | tee "$tmp/boolean"
     grep -Fxq 'Verified Boolean rules, 7 audits, truth tables, overflow and fuel boundary' "$tmp/boolean"

@@ -66,7 +66,8 @@ def Lookups (a : Cx) : Nat → St → Pattern → CTy → Prop
     | .tuple ps => ∀ cs, t = .tuple cs → Each d (Lookups a d) b (ps.zip cs)
     | .positional path ps => CtorRead a d b path t fun u fs =>
       Each d (Lookups a d) u (ps.zip (fs.map (·.ty)))
-    | .named path xs _ => CtorRead a d b path t fun u fs =>
+    | .named path xs _ => (Check.structFields t).run b = .ok (none,b) ∧
+      CtorRead a d b path t fun u fs =>
       Each d (Lookups a d) u (namedSites fs xs)
     | _ => True
 
