@@ -274,3 +274,17 @@ fn selective_import_preserves_bindings_inside_fully_bound_patterns() {
     check_imported_cell("Row<X>", "Seq<Int>", "Seq<Bool>");
     check_imported_cell("(X, Bool)", "(Int, Bool)", "(Bool, Bool)");
 }
+
+#[test]
+fn an_alias_body_keeps_its_own_import_when_an_impl_parameter_shadows_it() {
+    let source = CELL
+        .replace("trait Cell", "use lib::{R as X};\ntype Fixed = Seq<X>;\ntrait Cell")
+        .replace("impl<T> Cell<T, Seq<T>>", "impl<X> Cell<X, Fixed>")
+        .replace("Seq<Int>", "Seq<Bool>");
+    let root = SourceRoot::new("/proj");
+    let entry = Entry { path: "/proj/app.spock", source: &source, root: &root, files: &Library };
+    let names = models_in_entry(&spock_syntax::parse(&source).unwrap(), entry);
+    assert_eq!(names, ["m[Cell<Int, Seq<Bool>>=Bit]"]);
+    let loaded = load_entry(entry, Some(&names[0]), Constants::Bound).unwrap();
+    assert!(matches!(check_both(&loaded.program).outcome, Outcome::Ok));
+}

@@ -27,6 +27,22 @@ pub(super) fn match_args<C, T: Copy + Eq, E>(
     let mut bound = HashMap::new();
     let mut pending: Vec<_> = patterns.iter().zip(actuals.iter().copied()).rev().collect();
     while let Some((pat, actual)) = pending.pop() {
+        // A repeated parameter tests the first binding directly in both representations.
+        if let TypeExprKind::Path(path, args) = &pat.kind
+            && args.is_empty()
+            && let [param] = path.segments.as_slice()
+        {
+            if unbound.remove(param.text.as_str()) {
+                bound.insert(param.text.clone(), actual);
+                continue;
+            }
+            if let Some(&previous) = bound.get(&param.text) {
+                if previous != actual {
+                    return Ok(None);
+                }
+                continue;
+            }
+        }
         // Even a pattern mentioning an impl parameter can now be concrete.
         // Resolve it in its declaration so transparent aliases can expand.
         if unbound.is_empty() || !mentions(pat, &unbound) {
@@ -39,10 +55,6 @@ pub(super) fn match_args<C, T: Copy + Eq, E>(
             TypeExprKind::Tuple(items) => (Constructor::Tuple, items),
             TypeExprKind::Path(path, args) => {
                 let name = path.last().text.as_str();
-                if args.is_empty() && path.segments.len() == 1 && unbound.remove(name) {
-                    bound.insert(name.to_owned(), actual);
-                    continue;
-                }
                 let base = if path.segments.len() == 1
                     && matches!(name, "Seq" | "Set" | "Map" | "Option")
                 {
