@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       d3_bounded:
-        description: Compare just the ten bounded models on both engines
+        description: Compare the eleven bounded models on both engines
         type: boolean
         default: false
       d3_gap:
@@ -218,8 +218,8 @@ jobs:
       packages: read
     runs-on: ubuntu-24.04
     # Reserve three minutes for setup and one for upload. The bounded run
-    # takes at most 46 runner-minutes including registration (3) and log scanning (15).
-    timeout-minutes: ${{ inputs.d3_bounded && 28 || 40 }}
+    # takes at most 30 runner-minutes including registration (3) and log scanning (15).
+    timeout-minutes: ${{ inputs.d3_bounded && 12 || 40 }}
     container:
       image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
       credentials:
@@ -245,7 +245,7 @@ jobs:
           name: d3-build-49936302366-1
           path: research/vrai-symmetry/binaries/
       - name: Check the pinned binaries and compare every requested pair
-        timeout-minutes: ${{ inputs.d3_bounded && 24 || 36 }}
+        timeout-minutes: ${{ inputs.d3_bounded && 8 || 36 }}
         run: just --justfile research/vrai-symmetry/justfile d3-gap ${{ inputs.d3_bounded && 'bounded' || 'diagnostic' }}
       - uses: actions/upload-artifact@v4
         if: always()
