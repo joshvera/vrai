@@ -410,6 +410,14 @@ theorem pairNoAction :
   have shape : NonCall pairExpr := by trivial
   exact ⟨shape.noKey _,shape.negative _⟩
 
+/-- A path cannot reach a suffix with recording switched off, even
+without a layout or a supplied frame for its final state. -/
+theorem noLostRecording {g m st} {rs : BodyLimits.RequestRoots st} {e step d b xs n Γ c}
+    (ok : Check.checkModel g m true = .ok st)
+    (here : StmtPath rs e step d b xs n Γ c) (off : b.record = false) : False := by
+  rw [here.recording ok] at off
+  contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -460,6 +468,10 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
     ``LetLookups.valueReads, ``pairNoAction,
+    ``guardBoolean, ``annotationEffect, ``probeEffect, ``rhsEffect, ``Frame.afterCheck,
+    ``patternPost, ``RhsChildren.translate, ``valueCases, ``StmtReached.boundWrites,
+    ``Frame.afterStep, ``actionLet, ``actionCases, ``children, ``committedRecording,
+    ``StmtPath.recording, ``noLostRecording,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

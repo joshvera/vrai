@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 175 named
+The `experimental-whole-batch` recipe builds it and checks all 191 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -294,7 +294,7 @@ can enqueue more work. Each pop preserves the flag in the next job's input.
 `BodySound.recordingAtEntry` obtains the initial flag from the resolved
 input. It applies to every `At` without a selection or layout assumption.
 [`withLayouts`](../../formal/Pipeline/scripts/WholeBodySoundTest.lean)
-now needs only the child proofs. The shared `BodyLimits.scanRoom` supplies
+uses `BodyStmt.children` for the two statement inductions. The shared `BodyLimits.scanRoom` supplies
 the initial statement-count bound. `StmtPath.scanned` carries the successful
 scan through every move at the exact wrapper cost. At the empty suffix,
 `ActionReached.translateTail` supplies that scan, the actual step check
@@ -306,6 +306,36 @@ translation uses the same fuel in either case. The `missingElse` and
 The remaining `TailChildren` hypotheses are the expression and block
 translations for each checked branch, the state term for a record, and
 the other leaf steps. They never require the translation of an if chain.
+
+### Translating a reached suffix
+
+[BodyStmtChildren](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)
+proves `valueCases`, `actionCases` and their assembly `children`.
+`StmtPath.recording` also derives the flag at every suffix directly
+from the history and checked heads. The child proofs supply lexical scope
+and owner preservation. Checker effects carry the unit and recording
+flag. A successful pattern retains the caller's final checker state.
+
+* `LetLookups` covers declaration stability at annotated ordinary lets,
+  call resolution and signature tables, the absence of an effect
+  operation on a bound call, and layout agreement for destructuring.
+  A non-call expression needs no action lookup law.
+* `RhsChildren` covers the expression and any binding pattern after it.
+  The statement proof supplies the scan for each, including the exact
+  pattern budget and the raw read. It installs a simple name itself.
+* `ValueChildren` covers the predicate tail term and the recorded layout
+  used by a destructuring wrapper.
+* `ActionLetChildren` covers inline calls, bound patterns and set or map
+  expressions. `boundWrites` recovers the actual step edge and ordered
+  checker writes. The statement proof handles the caller's continuation.
+* `ActionChildren` covers guard expressions, scrutinee lookup, refutable
+  patterns and the children of the action tail. `guardBoolean` derives
+  the checked guard type. A matching guard retains the pattern result
+  and the successful refutability check.
+
+These are mutual proof obligations. None asks for the caller's suffix
+translation. The limit definitions, selection and checked judgments come
+from round 11 unchanged.
 
 ## Reusing statement visits in expressions
 
@@ -418,8 +448,5 @@ The special pattern now requires the literal name `maps`, in agreement
 with the checker and scan. The `binaryDraw` regression checks the whole
 dispatch equation independently of the child translations.
 
-The conditional theorems still need the mutual child proofs, including
-the frame and budget facts, the limit split and the lookup laws above.
 The local path starts at request blocks. Following nested bodies and
 assembling the three whole-model regressions belong to the shared proof.
-The statement, selection and limit inventory are unchanged.

@@ -1,0 +1,341 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyCases
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
+
+/-! F0019, #440. Supply the two statement inductions with children of
+the actual checker calls. Each child gets the scan at its own fuel.
+The statement proof owns the suffix, including after a bound action. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyLimits (RequestRoots RhsScan Scanned AtTypeScan PicksScan)
+open BodySound (ValueCases ActionCases Children)
+
+variable {st : St} {rs : RequestRoots st} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+  {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+  {step : Bool} {b z u m : St} {p : Pattern} {ann : Ann} {e tail : SExpr} {s : Span}
+  {xs : List SStmt} {d j n : Nat} {w : Option Check.Ty} {v : V}
+
+open BodyHistory
+
+/-- Carry the unit and recording flag through each RHS, including
+the post-state of a negative action probe. Only the lexical context
+(owner and variable scope) comes from the child. -/
+theorem annotationEffect {a}
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Pass.Effect true b a := by
+  cases ann with
+  | none => cases read; exact .refl _
+  | some te =>
+    rw [Option.mapM_some,← bind_pure_comp] at read
+    obtain ⟨_,_,ty,ret⟩ := BodyHistory.bindRun read
+    cases ret
+    exact ((Pass.step d).tyAt te).run ty
+
+theorem probeEffect {call} (probe : Probe d b ann e w call z) : Pass.Effect true b z := by
+  obtain ⟨_,read,hit⟩ := probe
+  exact (annotationEffect read).trans (((Pass.step d).actionCallAt e).run hit)
+
+theorem rhsEffect (start : BeforeRhs (p := p) step d b ann e w z)
+    (expr : (Check.exprAt d e w).run z = .ok (v,u)) : Pass.Effect true b u := by
+  have eff : Pass.Effect true b z := by
+    cases step
+    · exact annotationEffect (ann := ann) (d := d) (w := w) start
+    · exact probeEffect start.2
+  exact eff.trans (((Pass.step d).exprAt e w).run expr)
+
+theorem Frame.afterCheck (frame : Frame b Γ c) (effect : Pass.Effect true b u)
+    (owner : u.within = b.within) (scope : BodyEntry.Scope u Γ c) : Frame u Γ c :=
+  ⟨effect.cur.trans frame.unit,owner.trans frame.owner,frame.active,
+    effect.record.trans frame.recording,scope⟩
+
+/-- A successful pattern changes only locals and temporary depth.
+The caller provides the final state, even when no name was bound. -/
+theorem patternPost {c' : Cx} {Δ : TyEnv}
+    (finalState : c.st = st) (same : caller c' = caller c.deeper)
+    (frame : Frame b Γ c) (effect : Pass.Effect true b m)
+    (owner : m.within = b.within) (scope : BodyEntry.Scope m Δ c') : Post st m Δ c' := by
+  have unit := congrArg Cx.unit same
+  have key := congrArg Cx.key same
+  have active := congrArg Cx.active same
+  exact ⟨(congrArg Cx.st same).trans finalState,(effect.cur.trans frame.unit).trans unit.symm,
+    (owner.trans frame.owner).trans (congrArg some key.symm),
+    (active.trans frame.active).trans (congrArg List.singleton key.symm),
+    effect.record.trans frame.recording,scope⟩
+
+/-- The value and action inductions share the same two child proofs.
+The first starts after the annotation and any negative action probe.
+The second starts in the actual state left by that expression. -/
+structure RhsChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
+  term : ∀ {step d b p ann e s xs tail j Γ c w z v u},
+    StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs)
+      tail (if step then j+2 else j+1) Γ c →
+    BeforeRhs (p := p) step d b ann e w z →
+    (Check.exprAt d e w).run z = .ok (v,u) → RhsScan (scanCx c) j e w →
+    ∃ σ, Front.lay st Front.layDepth v.ty = some σ ∧ RhsTerm Φ Γ c j e σ w ∧
+      u.within = b.within ∧ BodyEntry.Scope u Γ c
+  binding : ∀ {step d b p ann e s xs tail j Γ c w z v u m raw σ},
+    StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs)
+      tail (if step then j+2 else j+1) Γ c →
+    BeforeRhs (p := p) step d b ann e w z →
+    (Check.exprAt d e w).run z = .ok (v,u) → Frame u Γ c →
+    (Check.letPatternAt d p v.ty v.plain).run u = .ok ((),m) → ¬ Simple p →
+    c.checkTy e.sp = .ok raw → Front.lay c.st Front.layDepth raw = some σ →
+    BodyLimits.pattern (scanCx c) true (j+1) raw p = .ok () →
+    ∃ r, PatternChild Φ c (j+1) p raw σ r ∧ Ready r.lets (Γ.extend (c.temp "l") σ) ∧
+      m.within = u.within ∧ BodyEntry.Scope m (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx
+
+theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs) (ih : RhsChildren rs Φ)
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs)
+      tail (if step then j+2 else j+1) Γ c)
+    (start : BeforeRhs (p := p) step d b ann e w z)
+    (expr : (Check.exprAt d e w).run z = .ok (v,u))
+    (pat : (Check.letPatternAt d p v.ty v.plain).run u = .ok ((),m)) :
+    ∃ σ, LetChild Φ Γ c (j+1) e w v.ty σ ∧
+      (∀ x path pos, p = .mk (.path ⟨[x],path⟩) pos →
+        Frame m (Γ.extend (c.name x.text) σ) (c.bind x.text)) ∧
+      (¬ Simple p → ∀ raw, c.checkTy e.sp = .ok raw →
+        ∃ r, PatternChild Φ c (j+1) p raw σ r ∧ Ready r.lets (Γ.extend (c.temp "l") σ) ∧
+          Post st m (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx) := by
+  obtain ⟨_,scan,pattern⟩ := laws.ordinary selected here start
+  obtain ⟨σ,layout,term,owner,scope⟩ := ih.term here start expr scan
+  have frame := here.frame.afterCheck (rhsEffect start expr) owner scope
+  rw [← here.finalState] at layout
+  refine ⟨σ,⟨layout,j,rfl,term⟩,?_,?_⟩
+  · rintro x path pos rfl
+    exact frame.afterName here.path.separate pat layout
+  · intro complex raw read
+    obtain ⟨t,found,seen⟩ := pattern complex
+    obtain rfl := Except.ok.inj (found.symm.trans read)
+    have lay := (laws.rawLayout here start expr complex found).trans layout
+    obtain ⟨r,ok,ready,owner',scope'⟩ := ih.binding here start expr frame pat complex found lay seen
+    exact ⟨r,ok,ready,patternPost here.finalState (bindingCaller ok.matched) frame
+      (((Pass.step d).letPatternAt _ _ _).run pat) owner' scope'⟩
+
+/-- For a complex predicate let the wrapper reads the layout at the
+eventual tail. This lookup is independent of the current RHS. -/
+structure ValueChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
+  result : ∀ {d want b p ann e s xs tail v z n Γ c τ},
+    ValueReached rs d want b (.let_ p ann e s :: xs) tail v z n Γ c τ →
+    ¬ Simple p → ∃ raw, c.tyAtRec c.unit tail.sp = some raw ∧
+      Front.lay st Front.layDepth raw = Front.lay st Front.layDepth v.ty
+  term : ∀ {d want b e v z n Γ c τ},
+    ValueReached rs d want b [] e v z n Γ c τ →
+    (Check.exprAt d e want).run b = .ok (v,z) → Scanned 1000 (scanCx c) n (.value e) →
+    ∃ t, tr n Φ Γ c e = .ok ⟨τ,t⟩
+
+theorem valueCases {want τ} (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (value : ValueChildren rs Φ) :
+    ValueCases rs d want tail v z Φ τ where
+  tailIH _ _ _ _ here run := value.term here run (here.site.scannedTail selected)
+  reads _ _ _ _ _ _ _ _ _ _ _ _ here source :=
+    laws.valueReads selected here source (value.result here)
+  rhsIH := by
+    rintro b m p ann e s rest n Δ c w t here source
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero
+      (Nat.ne_of_gt (Nat.zero_lt_of_lt here.site.budget))
+    obtain ⟨a,v,u,start,expr,rfl,pat⟩ := source.checked
+    obtain ⟨σ,child,name,pattern⟩ :=
+      rhs.translate (d := d) (j := j) selected laws here.site start expr pat
+    refine ⟨σ,child,name,?_⟩
+    intro complex raw read
+    obtain ⟨i,eq,room⟩ := here.site.letRoom selected complex
+    obtain ⟨r,matched,ready,post⟩ := pattern complex raw read
+    exact ⟨i,r,eq,room,matched,ready,post⟩
+
+/-- Recover the step edge and ordered writes for the very call seen
+by the probe. A draw cannot enter this branch. -/
+theorem StmtReached.boundWrites {call}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m))
+    (plain : ¬ Draw p e) (source : Probe d b ann e w (some call) z) :
+    ∃ a u ws, (ann.mapM (Check.tyAt d)).run b = .ok (w,a) ∧
+      (Check.addStep call.key).run z = .ok ((),u) ∧
+      BodyBindings.Introduced d p e w a true u ws ∧ m = ws.foldl BodyBindings.push u := by
+  obtain ⟨a,read,probe⟩ := source
+  cases actionHead head with
+  | step check intro post =>
+    obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj (check.symm.trans read))
+    cases intro with
+    | value neg _ _ =>
+      rw [probe] at neg
+      cases neg
+    | choice draw one _ _ _ =>
+      obtain ⟨_,eq⟩ := draw
+      exact False.elim (here.notChoice selected plain _ _ _ _ eq one)
+    | action found edge eq =>
+      rw [probe] at found
+      cases found
+      exact ⟨_,_,_,read,edge,.action probe edge eq,post⟩
+    | destruct found edge miss tuple order =>
+      rw [probe] at found
+      cases found
+      exact ⟨_,_,_,read,edge,.destruct probe edge miss tuple order,post⟩
+
+theorem Frame.afterStep {key} (frame : Frame z Γ c)
+    (edge : (Check.addStep key).run z = .ok ((),u)) : Frame u Γ c := by
+  simp only [Check.addStep,Check.addRef,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+    frame.owner] at edge
+  cases edge
+  exact ⟨frame.unit,rfl,frame.active,frame.recording,⟨frame.scope.receiver,frame.scope.visible⟩⟩
+
+structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
+  invoke : ∀ {d b p ann e s xs tail j Γ c w call z recv args},
+    StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
+    ¬ Draw p e → Probe d b ann e w (some call) z →
+    calledAction c e = some (call.key,recv,args) →
+    Scanned 1000 (scanCx c) (j+2) (.action e) →
+    ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ z.within = b.within ∧
+      BodyEntry.Scope z Γ c ∧
+      InlineChild Φ Γ c (j+1) alg call.key recv args σ
+  binding : ∀ {d b p ann e s xs tail j Γ c w call z a u ws σ},
+    StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
+    ¬ Draw p e → Probe d b ann e w (some call) z →
+    (ann.mapM (Check.tyAt d)).run b = .ok (w,a) →
+    (Check.addStep call.key).run z = .ok ((),u) → Frame u Γ c →
+    BodyBindings.Introduced d p e w a true u ws →
+    Front.lay st Front.layDepth call.state = some σ →
+    BodyLimits.pattern (scanCx c) true (j+1) call.state p = .ok () →
+    ∃ r, PatternChild Φ c (j+1) p call.state σ r true ∧
+      ∀ Δ, Preserves c Γ Δ → Ready r.lets (Δ.extend (c.temp "l") σ) ∧
+        (ws.foldl BodyBindings.push u).within = b.within ∧
+        BodyEntry.Scope (ws.foldl BodyBindings.push u) (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx
+  draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
+    StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
+      (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) s :: xs) tail n Γ c →
+    one.text = "one_of" → (ann.mapM (Check.tyAt d)).run b = .ok (w,z) →
+    (Check.exprAt d arg (w.map Check.Ty.set)).run z = .ok (v,u) → v.ty = .set t →
+    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ u.within = b.within ∧
+      BodyEntry.Scope u Γ c ∧
+      ((¬ ∃ keys vals, Maps arg keys vals) → Scanned 1000 (scanCx c) n (.value arg) →
+        ∃ t, tr n Φ Γ c arg = .ok ⟨.set σ,t⟩) ∧
+      (∀ keys vals, Maps arg keys vals → PicksScan (scanCx c) n keys vals →
+        MapsChild Φ Γ c n alg x.text keys vals σ)
+
+theorem actionLet (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (ih : ActionLetChildren rs alg)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m)) :
+    StepChild st d b m Γ c alg ann xs p e n := by
+  refine here.letCases (P := StepChild st d b m Γ c alg ann xs) selected head ?_ ?_ ?_
+  · rintro j w t rfl room plain source
+    obtain ⟨a,v,u,probe,expr,rfl,pat⟩ := source
+    have start : BeforeRhs (p := p) true d b ann e w a := ⟨plain,probe⟩
+    obtain ⟨σ,child,name,pattern⟩ := rhs.translate (j := j) selected laws here start expr pat
+    exact .value plain ⟨a,v,u,probe,expr,rfl,pat⟩ room child name pattern
+  · rintro j w call z rfl room plain source
+    obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := laws.positive here plain source
+    obtain ⟨_,seen,scan⟩ := (here.path.scanned selected here.scan).bound
+      (here.notChoice selected plain) key sig
+    obtain ⟨σ,lay,owner,scope,invoke⟩ := ih.invoke here plain source called scan
+    have frame := here.frame.afterCheck (probeEffect source) owner scope
+    obtain ⟨a,u,ws,read,edge,writes,rfl⟩ := here.boundWrites selected head plain source
+    obtain ⟨r,pat,resume⟩ := ih.binding here plain source read edge
+      (frame.afterStep edge) writes lay seen
+    refine .bound plain source room ?_ pat ?_ ?_
+    · rw [Cx.lay,here.finalState,lay]; rfl
+    · intro recv' args' hit
+      rw [called] at hit
+      cases hit
+      exact invoke
+    · intro Δ ext
+      obtain ⟨ready,owner',scope'⟩ := resume Δ ext
+      exact ⟨ready,patternPost here.finalState (bindingCaller pat.matched) here.frame
+        (((Pass.step (d+1)).stepStmtAt _).run head) owner' scope'⟩
+  · rintro j x one path pat pos fn arg sp w z v u t rfl _ name rfl rfl read expr set write
+    obtain ⟨σ,lay,owner,scope,term,maps⟩ := ih.draw here name read expr set
+    have frame := here.frame.afterCheck ((annotationEffect read).trans
+      (((Pass.step d).exprAt _ _).run expr)) owner scope
+    have key : Check.pathText ⟨[one],pos⟩ = "one_of" := by simp [Check.pathText,name]
+    have seen := (here.path.scanned selected here.scan).draw key
+    refine .draw name ⟨w,z,v,u,read,expr,set,write⟩ lay ?_ ?_ ?_
+    · intro other
+      rcases seen with ⟨_,scan⟩ | ⟨k,r,eq,_⟩
+      · exact term other scan
+      · exact False.elim (other ⟨k,r,eq⟩)
+    · intro keys vals pair
+      rcases seen with ⟨other,_⟩ | ⟨k,r,eq,scan⟩
+      · exact False.elim (other ⟨keys,vals,pair⟩)
+      · refine maps keys vals pair ?_
+        obtain ⟨_,_,_,_,_,_,rfl⟩ := pair
+        obtain ⟨_,_,_,_,_,_,h⟩ := eq
+        cases h
+        exact scan
+    · intro Δ ext
+      exact frame.afterChoice here.path.separate ext write (by rw [here.finalState]; exact lay)
+
+/-- Two expression sites, one refutable pattern and the children of
+the checked action tail. In a matching guard the scrutinee has no
+expected type, so the lookup law uses its exact type. -/
+structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F) : Prop where
+  guard : ∀ {d b e s xs tail n Γ c v m},
+    StmtReached rs true (d+1) b (.require e s :: xs) tail n Γ c →
+    (Check.exprAt d e (some .bool)).run b = .ok (v,m) → v.ty = .bool →
+    AtTypeScan 1000 (scanCx c) n e →
+    m.within = b.within ∧ BodyEntry.Scope m Γ c ∧ ∃ t, trAt n Φ Γ c .bool e = .ok t
+  lookup : ∀ {d b p e s xs tail n Γ c v u raw},
+    StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
+    (Check.exprAt d e none).run b = .ok (v,u) → c.checkTy e.sp = .ok raw → raw = v.ty
+  scrutinee : ∀ {d b p e s xs tail n Γ c v u},
+    StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
+    (Check.exprAt d e none).run b = .ok (v,u) → Scanned 1000 (scanCx c) n (.value e) →
+    ∃ σ t, Front.lay st Front.layDepth v.ty = some σ ∧ tr n Φ Γ c e = .ok ⟨σ,t⟩ ∧
+      u.within = b.within ∧ BodyEntry.Scope u Γ c
+  matching : ∀ {d b p e s xs tail n Γ c v u pat a missing m σ},
+    StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
+    (Check.exprAt d e none).run b = .ok (v,u) → Frame u Γ c →
+    (Check.patternAt d p v.ty none).run u = .ok (pat,a) →
+    (Check.missing v.ty [pat]).run a = .ok (some missing,m) →
+    Front.lay st Front.layDepth v.ty = some σ →
+    BodyLimits.pattern (scanCx c) false n v.ty p = .ok () →
+    ∃ r : PRes Φ, matchPat n c.deeper p v.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
+      (∃ test, r.cond (Γ.extend (c.temp "l") σ) = .ok test) ∧
+      Ready r.lets (Γ.extend (c.temp "l") σ) ∧ m.within = b.within ∧
+      BodyEntry.Scope m (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx
+  tail : ∀ {d state b e z n Γ c σ},
+    ActionReached rs (d+1) state b [] e z n Γ c alg out →
+    Front.lay st Front.layDepth state = some σ → TailChildren Γ c alg out state σ d n b z e
+
+theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs) (rhs : RhsChildren rs Φ)
+    (binding : ActionLetChildren rs alg) (ih : ActionChildren rs alg out) :
+    ActionCases rs d state tail z alg out where
+  tailIH _ _ _ _ here _ := here.translateTail selected (fun _ layout => ih.tail here layout)
+  reads _ _ _ _ _ _ _ _ _ _ here _ := laws.stepReads selected here.site
+  letIH _ _ _ _ _ _ _ _ _ _ here head := actionLet selected laws rhs binding here.site head
+  guardIH := by
+    intro b m e s rest n Δ c w here expr
+    have ty := guardBoolean expr
+    have scan := (here.site.path.scanned selected here.site.scan).guard
+    obtain ⟨owner,scope,term⟩ := ih.guard here.site expr ty scan
+    exact ⟨ty,here.site.frame.afterCheck (((Pass.step d).exprAt _ _).run expr) owner scope,term⟩
+  matchRead := by
+    intro b p e s rest n Δ c w u here expr
+    obtain ⟨_,raw,read,_⟩ := here.site.matchRead selected
+    rw [← ih.lookup here.site expr read]
+    exact read
+  matchIH := by
+    intro b m p e s rest n Δ c here head
+    cases actionHead head with
+    | matching expr pat miss =>
+      obtain ⟨scan,raw,read,seen⟩ := here.site.matchRead selected
+      rw [ih.lookup here.site expr read] at seen
+      obtain ⟨σ,t,lay,term,owner,scope⟩ := ih.scrutinee here.site expr scan
+      have frame := here.site.frame.afterCheck (((Pass.step d).exprAt _ _).run expr) owner scope
+      obtain ⟨r,run,test,ready,owner',scope'⟩ := ih.matching here.site expr frame pat miss lay seen
+      exact ⟨_,_,σ,t,r,expr,lay,term,run,test,ready,patternPost here.site.finalState
+        ((patternCaller Φ n).1 _ _ _ _ _ _ run) here.site.frame
+        (((Pass.step (d+1)).stepStmtAt _).run head) owner' scope'⟩
+
+/-- The request-level statement obligations, conditional only on
+lookup laws and the mutual children at actual checker occurrences. -/
+theorem children {S : Ty} (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs) (rhs : RhsChildren rs .empty) (value : ValueChildren rs .empty)
+    (binding : ActionLetChildren rs (Alg.act .empty S))
+    (action : ActionChildren rs (Alg.act .empty S) (Out.top S)) : Children rs S :=
+  ⟨fun _ _ _ => valueCases selected laws rhs value,
+    fun _ _ => actionCases selected laws rhs binding action⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
