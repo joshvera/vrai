@@ -146,17 +146,21 @@ class Ledger(unittest.TestCase):
         self.assertEqual(out["excluded"]["mixed"]["status"], "unchecked")
         self.assertNotIn("engine_outcome", out)
 
-    def test_reviewed_partial_still_exits_15(self):
+    def test_unsupported_fairness_withholds_safety(self):
         out = self.check("scripts/ledger-partial.spock", 15)
-        self.assertEqual(out["outcome"], "partial_safety")
-        self.assertEqual(out["models"]["safety_only"]["mandatory"]["closure"]["status"],
-                         "unsupported")
+        self.assertEqual(out["outcome"], "incomplete")
+        row = out["models"]["safety_only"]
+        self.assertFalse(row["accepted"])
+        self.assertEqual(row["safety"], "unsupported")
+        self.assertIn("model's fairness", row["raw"]["error"])
 
     def test_mixed(self):
         rows = self.check("scripts/temporal.spock", 1)["models"]
         self.assertEqual(rows["refuted"]["safety"], "refuted")
         self.assertEqual(rows["refuted"]["claims"][0]["lean"]["status"], "unchecked")
-        for name, status in (("ignored", "unsupported"), ("unclosed", "unknown"),
+        self.assertEqual(rows["ignored"]["outcome"], "incomplete")
+        self.assertEqual(rows["ignored"]["claims"][-1]["lean"]["status"], "unsupported")
+        for name, status in (("unclosed", "unknown"),
                              ("unproved", "unknown"), ("mixed", "unsupported")):
             self.assertEqual(rows[name]["claims"][-1]["lean"]["status"], status)
             self.assertEqual(rows[name]["outcome"], "partial_safety")

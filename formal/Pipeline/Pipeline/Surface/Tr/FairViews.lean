@@ -118,6 +118,16 @@ def requests (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) :
       | some f => rows := (site, f) :: rows
   return (empty.reverse, rows.reverse)
 
+/-- Both experimental commands require every action and view to translate.
+Use the source actions for the diagnostic graph. The property checker
+installs the projected actions and validates them against these rules. -/
+def sourceModel (st : _root_.Surface.Check.St) : E TModel := do
+  if stateless st then throw "no transition system"
+  unless st.effects.isEmpty do throw "effect fairness not supported"
+  trModelWith st fun S _ => do
+    let (_, rows) ← requests st S
+    return rows.map (·.2.source)
+
 /-- Check the *entire* enumeration, including siblings and successors outside
 Next. A view that is undefined even at a disabled source is inconclusive.
 For identity fairness the existing checker removes full-state stutter. -/
@@ -166,10 +176,10 @@ def install (m : TModel) (rows : Rows m.S) : TModel :=
 after translating every occurrence, then validate before any closure or property
 test, even if there are no properties. No search under a changed Next. -/
 def checked (g : _root_.Surface.Graph) (name : String) : E (Meaning × List Val) := do
-  let full ← accept g name
-  if full.assumptionsOnly then throw "no transition system"
+  let some entry := g.files.head? | throw "no entry file"
   let st ← Front.run g name
-  unless st.effects.isEmpty do throw "effect fairness not supported"
+  let full ← trFullFrom st (sourceModel st)
+  disciplineOf st (SurfaceErase.file entry.ast) name
   unless full.model.M.constraints.isEmpty && full.model.M.stepConstraints.isEmpty do
     throw "constraints not supported"
   let (_, rows) ← requests st full.model.S

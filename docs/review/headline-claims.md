@@ -746,10 +746,11 @@ valid source model in scope translates. [Semantic preservation](https://github.c
 asks whether translation preserves source behaviour through the typed model and IR. Changing
 `x < 10` to `x <= 10` would still type-check but would enable an extra step at `x = 10`.
 
-**Temporal coverage.** A safety verdict can stand even when the translator cannot read a
-property or fairness condition. `propsOf` records unsupported properties. When `fairOf` falls
-back to an empty list, `ignoredOf` marks the unmodelled fairness. `ElabProps` rules out both
-gaps and requires machine closure and safety. A property can still hold when a sibling is
+**Temporal coverage.** A safety verdict can stand even when `propsOf` records an
+unsupported temporal property. Ordinary `trFull` passes `trModel st` to `trFullFrom`.
+That model uses `trModelWith` with `fairOf`. The experimental view reader is separate.
+Failure to translate any fairness condition rejects the whole model. `ElabProps` requires
+complete temporal coverage, machine closure and safety. A property can still hold when a sibling is
 unsupported or an invariant fails. For example, `queens_pluscal.four` terminates even
 though its `no_solutions` invariant fails. An individual success still requires modelled
 fairness, the initial conditions, coverage of reachable states, machine closure and no
@@ -800,7 +801,7 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
 <!-- /item -->
 
 <!-- item: accept -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Accept.lean:22-30`](https://github.com/vrai-lang/vrai/blob/a0b40c5/formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L22-L30)
+[`formal/Pipeline/Pipeline/Surface/Tr/Accept.lean:22-30`](https://github.com/vrai-lang/vrai/blob/7f63b757/formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L22-L30)
 
 ```lean
 /-- **The Lean front end's acceptance of model `m` of a source graph**: `check`, the typed
@@ -850,11 +851,22 @@ theorem tr_meaning_of_accept {g : _root_.Surface.Graph} {m : String} {t : TFull}
 <!-- /item -->
 
 <!-- item: trFull -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:150-202`](https://github.com/vrai-lang/vrai/blob/a0b40c5/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L150-L202)
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:201-202`](https://github.com/vrai-lang/vrai/blob/d3f7195f/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L201-L202)
 
 ```lean
-def trFull (st : _root_.Surface.Check.St) : E TFull := do
-  let t ← trModel st
+def trFull (st : _root_.Surface.Check.St) : E TFull :=
+  trFullFrom st (trModel st)
+```
+<!-- /item -->
+
+<!-- item: trFullFrom -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:150-199`](https://github.com/vrai-lang/vrai/blob/d3f7195f/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L150-L199)
+
+```lean
+/-- Attach the same requests to either translation. Both routes require
+the entire fairness setting to translate before processing properties. -/
+def trFullFrom (st : _root_.Surface.Check.St) (translated : E TModel) : E TFull := do
+  let t ← translated
   let S := t.S
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   let names (k : String) : E (List String) := (refs k).mapM (refName st)
@@ -888,19 +900,14 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
   let plain := (refs "constraints").isEmpty && (refs "step_constraints").isEmpty &&
     (refs "step_properties").isEmpty && (setting st "terminal").isNone
   let stabs := if plain then stabs else []
-  let fairOk := match setting st "fairness" with
-    | none => true
-    | some e =>
-      let cx : Cx := { st, unit := behavior.unit, fn := "fair", self := some "self" }
-      (trFair S 1000 (Pipeline.Model.selfTy S) cx e).toOption.isSome
-  let leads := if !fairOk then [] else propRefs.filterMap fun ref => do
+  let leads := propRefs.filterMap fun ref => do
     let body ← propBody st ref
     let [p, q] ← callArgs "leads_to" body | none
     let φ ← (statePred st S p).toOption
     let ψ ← (statePred st S q).toOption
     return ((← (refName st ref).toOption), φ, ψ)
   let inductiveInv := ((refs "inductive").mapM (statePred st S)).toOption.map (typeOk.toList ++ ·)
-  return { model := t, state := behavior.state, invNames, stabs, props, propErrs, ignored := ignoredOf st fairOk propErrs, leads
+  return { model := t, state := behavior.state, invNames, stabs, props, propErrs, ignored := ignoredOf st true propErrs, leads
            inductiveInv, rankings := trRankings st S
            constraintNames := ← names "constraints"
            stepConstraintNames := ← names "step_constraints"
@@ -909,12 +916,15 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
 ```
 <!-- /item -->
 
-<!-- item: trModel -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:374-425`](https://github.com/vrai-lang/vrai/blob/a0b40c5/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L374-L425)
+<!-- item: trModelWith -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:400-454`](https://github.com/vrai-lang/vrai/blob/7f63b757/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L400-L454)
 
 ```lean
-/-- **The model `check` accepted, translated, with its typing.** -/
-def trModel (st : _root_.Surface.Check.St) : E TModel := do
+/-- Assemble the checked components using the selected fairness translator.
+The projected-obligation diagnostic additionally reads views at each action. -/
+def trModelWith (st : _root_.Surface.Check.St)
+    (readFair : (S : Ty) → Nat → E (List (TFair .empty (Pipeline.Model.selfTy S) S))) :
+    E TModel := do
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   if stateless st then
     -- `check` refused any other setting of a model without `init` and `next`.
@@ -939,7 +949,7 @@ def trModel (st : _root_.Surface.Check.St) : E TModel := do
   let next ← stepActOf st S behavior.next (Pipeline.Model.selfTy S) true
   let typeOk ← typeOkOf st c S main
   let invs ← (refs "invariants").mapM (statePred st S)
-  let fair := fairOf st S behavior.unit
+  let fair ← readFair S behavior.unit
   let constraints ← (refs "constraints").mapM (statePred st S)
   let stepConstraints ← (refs "step_constraints").mapM (stepPred st S)
   let stepProps ← (refs "step_properties").mapM (stepPred st S)
@@ -968,8 +978,18 @@ def trModel (st : _root_.Surface.Check.St) : E TModel := do
 ```
 <!-- /item -->
 
+<!-- item: trModel -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:456-458`](https://github.com/vrai-lang/vrai/blob/7f63b757/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L456-L458)
+
+```lean
+/-- **The model `check` accepted, translated, with its typing.** -/
+def trModel (st : _root_.Surface.Check.St) : E TModel :=
+  trModelWith st (fairOf st)
+```
+<!-- /item -->
+
 <!-- item: trModel_typed -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:431-435`](https://github.com/vrai-lang/vrai/blob/a0b40c5/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L431-L435)
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:464-468`](https://github.com/vrai-lang/vrai/blob/7f63b757/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L464-L468)
 
 ```lean
 /-- **Every model the translator gives is well typed** (F0019 S4e, part (A)): its `init`,
@@ -1057,18 +1077,18 @@ def propsOf (st : _root_.Surface.Check.St) (S : Ty) :
 <!-- /item -->
 
 <!-- item: fairOf -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:339-347`](https://github.com/vrai-lang/vrai/blob/a0b40c5/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L339-L347)
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:365-373`](https://github.com/vrai-lang/vrai/blob/7f63b757/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L365-L373)
 
 ```lean
-/-- The model's fairness, or `[]` where the translator does not model it (as `elab`, which
-then lists `fairness` as ignored). -/
+/-- Only absence supplies a default. A present list must translate in full. -/
 def fairOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (unit : Nat) :
-    List (TFair .empty (Pipeline.Model.selfTy S) S) :=
+    E (List (TFair .empty (Pipeline.Model.selfTy S) S)) :=
   match setting st "fairness" with
-  | none => []
+  | none => .ok []
   | some e =>
     let cx : Cx := { st, unit, fn := "fair", self := some "self" }
-    (trFair S 1000 _ cx e).toOption.getD []
+    (trFair S 1000 _ cx e).mapError fun reason =>
+      s!"translator: the model's fairness is not modelled ({reason})"
 ```
 <!-- /item -->
 
@@ -1147,7 +1167,7 @@ def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (T
 <!-- /item -->
 
 <!-- item: entriesOf -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:200-203`](https://github.com/vrai-lang/vrai/blob/a0b40c5/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L200-L203)
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:202-205`](https://github.com/vrai-lang/vrai/blob/7f63b757/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L202-L205)
 
 ```lean
 /-- Metadata readers can still inspect the source on a lookup error. Translation of
@@ -1159,9 +1179,8 @@ def entriesOf (st : _root_.Surface.Check.St) : List _root_.Surface.ModelEntry :=
 
 **Check.**
 
-1. Trace a `changes:` fairness view through `fairOf`, `ignoredOf` and `propsBlocker`. Can
-   the fallback list be mistaken for the absence of a fairness requirement? Compare
-   `trRefine`, which refuses ignored fairness.
+1. Trace a `changes:` fairness view and a failing action through `fairOf` and `trModelWith`.
+   Can either yield an accepted model? Compare absence and a valid empty expansion.
 2. Compare `mixed` and `unclosed` in `formal/Pipeline/scripts/temporal.spock`. What can
    `pipeline props` show for each property, and what more does `ElabProps` require?
 3. `require c` becomes `.req c`: false disables the step, an error is an error. Matches spock?

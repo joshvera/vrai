@@ -27,6 +27,15 @@ private def checkModel (fe : Frontend) (name : String) (ok : Bool)
   unless got == expected && (report.getObjValAs? String "why").toOption == why do
     throw <| IO.userError s!"{name}: expected {expected}, reason {why}"
 
+private def checkRejected (fe : Frontend) (name : String) : IO Unit := do
+  let reason := "translator: the model's fairness is not modelled (translator: fairness: not a list of fairness conditions)"
+  let (line, passed) := propsLine fe name
+  let report ← IO.ofExcept (Json.parse line)
+  unless !passed && !checkElabProps fe name &&
+      (report.getObjValAs? String "rejected").toOption == some reason &&
+      ((verdictLine fe name).getObjValAs? String "rejected").toOption == some reason do
+    throw <| IO.userError s!"{name}: expected refusal of both safety and temporal verdicts: {line}"
+
 def main (args : List String) : IO Unit := do
   let [path] := args | throw <| IO.userError "expected a source graph"
   let fe := Tr.Frontend.ofJson (← IO.FS.readFile path)
@@ -34,10 +43,10 @@ def main (args : List String) : IO Unit := do
   checkModel fe "supported" true [holds]
   checkModel fe "mixed" false [holds,
     ("can_stay", "not modelled: translator: the temporal operator potentially_always")]
-  checkModel fe "ignored" false [("stays_off", "not shown")] (some "fairness not modelled")
+  checkRejected fe "ignored"
   checkModel fe "unclosed" false [("stays_off", "not shown"), ("turns_on", "not shown")]
     (some "machine closure not shown")
   checkModel fe "unproved" false [("turns_on", "not shown")]
   checkModel fe "safety" true []
-  checkModel fe "fairness_only" false [] (some "fairness not modelled")
+  checkRejected fe "fairness_only"
   checkModel fe "refuted" false [holds] (some "safety not shown") "unsafe"

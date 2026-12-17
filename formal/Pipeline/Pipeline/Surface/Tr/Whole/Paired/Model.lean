@@ -92,13 +92,13 @@ private theorem full (v : Valid p g st) (b : Bodies p st x) :
     cases p.inv <;> cases p.flag <;> rfl
   have empty (k : String) (hk : k ∉ ["init","next","invariants","deadlock"]) :
       setting st k = none := (read k).trans (absent p hk)
-  have fair : fairOf st x.S 0 = [] := by rw [fairOf,empty "fairness" (by decide)]
+  have fair : fairOf st x.S 0 = .ok [] := by rw [fairOf,empty "fairness" (by decide)]
   cases gen with
   | none => contradiction
   | some t =>
     have et : t.e = x.generated := Option.some.inj eg
     have unit : p.root.first.resolved.2.1 = 0 := b.unit
-    simp only [trFull,trModel,Bind.bind,Except.bind,pure,Except.pure,v.expansion.2,
+    simp only [trFull,trFullFrom,trModel,trModelWith,Bind.bind,Except.bind,pure,Except.pure,v.expansion.2,
       Bool.false_eq_true,↓reduceIte,lay,v.behavior,unit,dead,hi,hn,
       empty "assumptions" (by decide),empty "constraints" (by decide),
       empty "step_constraints" (by decide),empty "step_properties" (by decide),

@@ -3,8 +3,7 @@ import Std.Do
 import Std.Tactic.Do
 
 /-! Experimental F0019 / #249. Assemble the translated components at
-the winning settings. Require successful fairness translation explicitly,
-since fairOf alone would also produce [] on failure. -/
+the winning settings. The fairness evidence supplies the successful bind. -/
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Extension
 open _root_.Surface TypedTLA Std.Do
@@ -55,12 +54,12 @@ variable {st : St} {q : Settings} {u main : Nat} {c : Check.Ty} {S : Ty}
   {x : Checks S} {i n : ResolvedFn} {a : Initial S} {b : Step S}
 
 theorem Built.fairness (built : Built st q u main c x) (r : Readings st q u) :
-    fairOf st S u = x.fair := by
+    fairOf st S u = .ok x.fair := by
   have h := built.fair
   rw [fairOf,r.setting]
   cases eq : q "fairness" <;> rw [eq] at h
-  · exact h.symm
-  · simp only [h,Except.toOption,Option.getD]
+  · exact congrArg Except.ok h.symm
+  · simp only [h, Except.mapError]
 
 theorem Built.flag (built : Built st q u main c x) (r : Readings st q u) :
     deadlockOf st = .ok x.deadlock := by
@@ -93,7 +92,7 @@ theorem assemble (r : Readings st q u) (no : st.effects = [])
     ∃ t, trModel st = .ok t ∧ t.S = S ∧ t.M = x.model a b := by
   obtain ⟨active,owner,actions⟩ := r.actions no init next
   apply success
-  simp only [trModel,active,Bool.false_eq_true,↓reduceIte,state,actions,r.setting,bindOk,
+  simp only [trModel,trModelWith,active,Bool.false_eq_true,↓reduceIte,state,actions,r.setting,bindOk,
     built.fairness r,built.flag r]
   have start := spec first
   have step := spec later

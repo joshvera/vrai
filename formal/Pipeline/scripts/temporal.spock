@@ -46,7 +46,7 @@ model unproved {
     properties = [State::turns_on];
 }
 
-// The only ignored key is fairness. There is no property error to mask it.
+// Unsupported fairness alone must prevent a safety verdict.
 model fairness_only {
     ..safety;
     fairness = [weakly_fair(State::idle, changes: fn(s: State) { s.b })];

@@ -23,7 +23,7 @@ theorem settings_of {st : St} (es : entriesIn st = .ok (expanded, 0)) : Settings
   constructor <;> rw [setting, entriesOf, es] <;> rfl
 
 theorem settings_run {st : St} (h : Settings st) :
-    fairOf st .int 0 = [] ∧ deadlockOf st = .ok true ∧
+    fairOf st .int 0 = .ok [] ∧ deadlockOf st = .ok true ∧
     (refsFor st "assumptions").mapM (assumption st) = .ok [] ∧
     (refsFor st "step_constraints").mapM (stepPred st .int) = .ok [] ∧
     (refsFor st "step_properties").mapM (stepPred st .int) = .ok [] ∧
@@ -53,13 +53,11 @@ theorem model_of {st : St} {id : Nat} {src : Source}
     ∃ t, trModel st = .ok t ∧ t.S = .int ∧ t.M = target next := by
   obtain ⟨fair, deadlock, assumptions, sc, sp, terminal⟩ := settings_run h
   unfold refsFor at assumptions sc sp c i
-  simp only [trModel, full, Bool.false_eq_true, ↓reduceIte, layout, behavior, Bind.bind,
+  simp only [trModel,trModelWith, full, Bool.false_eq_true, ↓reduceIte, layout, behavior, Bind.bind,
     Except.bind, assumptions, first, step, i, c, sc, sp, terminal, deadlock]
   erw [noRange]
-  refine ⟨_, rfl, rfl, ?_⟩
-  dsimp only
   erw [fair]
-  rfl
+  exact ⟨_, rfl, rfl, rfl⟩
 
 /-- All four source-selected bodies and the complete model value,
 including defaults for every setting absent from the source. -/

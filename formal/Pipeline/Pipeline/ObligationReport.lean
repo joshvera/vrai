@@ -241,12 +241,10 @@ graph again and binds rows to the positions in that input. The exit
 status concerns initialization and both closure checks only. -/
 def check (g : _root_.Surface.Graph) (name : String) (limit : Nat := 4096) :
     E (Json × Bool) := do
-  let full ← accept g name
-  if full.assumptionsOnly then throw "no transition system"
   let st ← Pipeline.Surface.Front.run g name
-  unless st.effects.isEmpty do throw "effect fairness not supported"
-  let S := full.model.S
-  let M := full.model.M
+  let model ← FairViews.sourceModel st
+  let S := model.S
+  let M := model.M
   let (empty, clauses) ← FairViews.requests st S
   let fs := clauses.map fun (site,f) => (site, f.rule)
   if fs.any (·.2.view.isSome) && !(M.constraints.isEmpty && M.stepConstraints.isEmpty) then

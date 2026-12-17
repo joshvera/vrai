@@ -70,7 +70,7 @@ theorem source {st : St} {t : TFull} (ok : trFull st = .ok t) (state : stateless
       typeOkOf st c t.model.S b.init.2.1 = .ok ty ∧
       t.inductiveInv = ((refs st "inductive").mapM (statePred st t.model.S)).toOption.map
         (ty.toList ++ ·) ∧ t.rankings = trRankings st t.model.S := by
-  simp only [trFull, state, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
+  simp only [trFull,trFullFrom, state, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
     Except.ok.injEq] at ok
   obtain ⟨_, _, b, hb, ⟨c, S⟩, hc, ty, ht, _, _, _, _, _, _, _, _, _, _, rfl⟩ := ok
   exact ⟨b, c, S, ty, hb, hc, ht, rfl, rfl⟩

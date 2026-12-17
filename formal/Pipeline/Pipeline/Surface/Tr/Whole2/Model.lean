@@ -50,20 +50,19 @@ theorem Selected.assemble (v : Selected j st u) {id S i n}
   have main : (j.source.request u).init.2.1 = j.source.init.unit := rfl
   have tr : ∃ t, trModel st = .ok t ∧ t.S = S ∧
       t.M = { init := i.a, next := n.a, invs := [], deadlock := j.source.deadlock, cfg := elabCfg } := by
-    simp only [trModel,empty,Bool.false_eq_true,↓reduceIte,state,behavior,Bind.bind,Except.bind,
+    simp only [trModel,trModelWith,empty,Bool.false_eq_true,↓reduceIte,state,behavior,Bind.bind,Except.bind,
       Plan.request,absent "assumptions" (by decide),Option.map_none,Option.getD_none,List.mapM_nil,
       pure,Except.pure,first,step,absent "constraints" (by decide),absent "invariants" (by decide),
       absent "step_constraints" (by decide),absent "step_properties" (by decide),
       absent "terminal" (by decide),Option.mapM_none,dead]
     erw [range]
-    refine ⟨_,rfl,rfl,?_⟩
     simp only [fairOf,absent "fairness" (by decide)]
-    rfl
+    exact ⟨_,rfl,rfl,rfl⟩
   obtain ⟨t,tr,ty,target⟩ := tr
   have full : trFull st = .ok (result j.source t) := by
     have lay : stateOf st = .ok (.def_ id,t.S) := by rw [ty]; exact state
     have rng : typeOkOf st (.def_ id) t.S j.source.init.unit = .ok none := by rw [ty]; exact range
-    simp only [trFull,tr,Bind.bind,Except.bind,empty,Bool.false_eq_true,↓reduceIte,
+    simp only [trFull,trFullFrom,tr,Bind.bind,Except.bind,empty,Bool.false_eq_true,↓reduceIte,
       behavior,lay,main,rng,absent "constraints" (by decide),absent "invariants" (by decide),
       absent "step_constraints" (by decide),absent "step_properties" (by decide),
       absent "terminal" (by decide),absent "fairness" (by decide),propsOf,trRankings,

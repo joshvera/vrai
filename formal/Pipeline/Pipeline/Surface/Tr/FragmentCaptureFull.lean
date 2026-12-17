@@ -48,7 +48,7 @@ theorem full_of {src : Source} {t : TModel} (tr : trModel st = .ok t) (ty : t.S 
   have present : (refsFor st "constraints").isEmpty = false := by
     rw [(predicate_entries es).1]; rfl
   unfold refsFor at i c present
-  simp only [trFull, tr, Bind.bind, Except.bind, full, Bool.false_eq_true, ↓reduceIte,
+  simp only [trFull,trFullFrom, tr, Bind.bind, Except.bind, full, Bool.false_eq_true, ↓reduceIte,
     behavior, layout, unit, noRange, i, c, h.stepConstraints, h.stepProps, h.terminal,
     h.fair, h.props, h.inductiveInv, props, rankings]
   erw [ignored]

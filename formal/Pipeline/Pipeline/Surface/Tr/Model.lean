@@ -362,15 +362,15 @@ def typeOkOf (st : _root_.Surface.Check.St) (c : CTy) (S : TypedTLA.Ty) (main : 
   | some p => return some (← p _)
   | none => return none
 
-/-- The model's fairness, or `[]` where the translator does not model it (as `elab`, which
-then lists `fairness` as ignored). -/
+/-- Only absence supplies a default. A present list must translate in full. -/
 def fairOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (unit : Nat) :
-    List (TFair .empty (Pipeline.Model.selfTy S) S) :=
+    E (List (TFair .empty (Pipeline.Model.selfTy S) S)) :=
   match setting st "fairness" with
-  | none => []
+  | none => .ok []
   | some e =>
     let cx : Cx := { st, unit, fn := "fair", self := some "self" }
-    (trFair S 1000 _ cx e).toOption.getD []
+    (trFair S 1000 _ cx e).mapError fun reason =>
+      s!"translator: the model's fairness is not modelled ({reason})"
 
 /-- After `check`, only an assumption-only model lacks both a spec and explicit behavior. -/
 def stateless (st : _root_.Surface.Check.St) : Bool :=
@@ -397,8 +397,11 @@ theorem mem_map_e {Γ : TyEnv} {τ : TypedTLA.Ty} (ts : List (Tm .empty Γ τ)) 
   obtain ⟨t, _, rfl⟩ := List.mem_map.1 h
   exact t.ok
 
-/-- **The model `check` accepted, translated, with its typing.** -/
-def trModel (st : _root_.Surface.Check.St) : E TModel := do
+/-- Assemble the checked components using the selected fairness translator.
+The projected-obligation diagnostic additionally reads views at each action. -/
+def trModelWith (st : _root_.Surface.Check.St)
+    (readFair : (S : Ty) → Nat → E (List (TFair .empty (Pipeline.Model.selfTy S) S))) :
+    E TModel := do
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   if stateless st then
     -- `check` refused any other setting of a model without `init` and `next`.
@@ -423,7 +426,7 @@ def trModel (st : _root_.Surface.Check.St) : E TModel := do
   let next ← stepActOf st S behavior.next (Pipeline.Model.selfTy S) true
   let typeOk ← typeOkOf st c S main
   let invs ← (refs "invariants").mapM (statePred st S)
-  let fair := fairOf st S behavior.unit
+  let fair ← readFair S behavior.unit
   let constraints ← (refs "constraints").mapM (statePred st S)
   let stepConstraints ← (refs "step_constraints").mapM (stepPred st S)
   let stepProps ← (refs "step_properties").mapM (stepPred st S)
@@ -449,6 +452,10 @@ def trModel (st : _root_.Surface.Check.St) : E TModel := do
       | none => cases h
       | some t => cases h; exact t.ok
     assumes := mem_map_e _ }⟩
+
+/-- **The model `check` accepted, translated, with its typing.** -/
+def trModel (st : _root_.Surface.Check.St) : E TModel :=
+  trModelWith st (fairOf st)
 
 end Pipeline.Surface.Tr
 

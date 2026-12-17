@@ -116,13 +116,12 @@ theorem Reads.full (h : Reads st) : ∃ ok, trFull st = .ok (result ok) := by
   have name : refName st stopRef = .ok "across" := by rw [refName,terminalLookup h]; rfl
   have ignored : ignoredOf st true [] = [] := by rw [ignoredOf,entriesOf,h.expanded]; rfl
   refine ⟨ok,?_⟩
-  simp only [trFull,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,
+  simp only [trFull,trFullFrom,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,
     h.behavior,h.toLayout.stateOf,h.toLayout.noCheck,absent "constraints" (by decide),
     absent "invariants" (by decide),absent "step_constraints" (by decide),
     absent "step_properties" (by decide),stop,fair,h.requestList,trRankings,read,
     absent "inductive" (by decide),absent "rankings" (by decide)]
-  erw [fairness h]
-  simp only [Except.toOption,Option.isSome_some,ignored,requests,listOf,Option.map_some,
+  simp only [Except.toOption,ignored,requests,listOf,Option.map_some,
     Option.getD_some,List.filterMap_cons,List.filterMap_nil,propBody,propertyLookup h,
     Option.mapM,name]
   rfl

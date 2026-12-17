@@ -501,8 +501,8 @@ unconstrained models only. The engine comparison in
 **Fairness.** Support weak and strong fairness with a `changes:` view
 ([#255](https://github.com/vrai-lang/vrai/issues/255)). The view determines both which
 steps count and whether a counting step is enabled. Until the translator supports a
-requested condition, report it explicitly and withhold temporal and refinement verdicts
-that depend on it. This applies even when the property list is empty.
+requested condition, ordinary translation rejects the model, including for safety and
+refinement. This applies even when the property list is empty.
 
 **Vacuity.** With an initial state, machine closure ensures that every legal finite
 prefix extends to a fair run. Compare the [temporal cases](../formal/Pipeline/scripts/temporal.spock).
@@ -1384,22 +1384,24 @@ up to 29 cases rejected by Rust's effect checks that the one pass does not mirro
 
 **Temporal coverage.** Acceptance gives a typed model for safety. The translator records
 unsupported properties in `TFull.propErrs`. When `trFair` cannot translate fairness (for
-example, a `changes:` view), `fairOf` uses an empty list and `ignoredOf` flags fairness.
+example, a `changes:` view or an unsupported action body), `trModel` rejects the model
+with the fairness error and its cause. Only an absent setting defaults to no fairness.
+The two experimental projected-fairness commands translate each action and its view.
 `ElabProps` requires no property errors and neither setting ignored, as well as `SafeC`,
 no state or step constraints, machine closure and satisfaction of every translated property.
 `checkElabProps_sound` proves this about the front end's reported meaning. It gives no
 guarantee about Rust's lowering or verdicts.
 
 `pipeline props` can show a supported property alongside an unsupported one, or prove
-termination despite an invariant violation, with aggregate `ok: false`. If fairness is
-ignored or machine closure is unproved, the report explains why
+termination despite an invariant violation, with aggregate `ok: false`. If machine closure
+is unproved, the report explains why
 and withholds individual successes. For each checked property, `goalDefined`
 requires Boolean state predicates on all searched states and Boolean step
 predicates on every explicit next edge, under each instantiated binder.
 An undefined trigger or target makes that property `not shown` with a reason
 and blocks aggregate success. A defined sibling can still hold.
 A failed proof attempt supplies no counterexample.
-`pipeline verdict` still checks safety independently. To reproduce from `formal/Pipeline`,
+For accepted models, `pipeline verdict` checks safety independently. To reproduce from `formal/Pipeline`,
 export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
 `lake env lean --run scripts/temporal.lean graph.json`.
 
@@ -1419,6 +1421,31 @@ counting relation. This is finite validation. It does not prove Rust equivalence
 `just experimental-fairness-views-test` compares property outcomes with Spock
 and scans the corpus, alongside the label comparisons in
 `just experimental-obligations-test`.
+
+**Failure handling in `Surface/Tr`.** A present fairness list is all-or-error, including
+when an earlier condition translated successfully. A valid expansion over an empty
+domain can still return `.ok []`. Other fallbacks have separate roles:
+
+- `Model.entriesOf` keeps raw entries available for inspection. `behaviorOf` binds
+  `entriesIn` directly, so failed spec expansion still rejects a stateful model.
+  A spec entry rules out the stateless path.
+- `Full.propBody`, `stabs` and `leads` can omit an unrecognised proof shape. The
+  corresponding checker needs a successful lookup. `propsOf` records each property
+  error separately. `inductiveInv` uses `none` on failure, which `inductionFor`
+  rejects. A failed conjunct cannot turn into an empty conjunction.
+- `Expr` retries sums, powersets and map choices with runtime operations when
+  `closedElems` cannot enumerate a set. `Cx.tryTranslation` retries matches,
+  comprehensions and recursive calls with another translation, preserving fuel
+  exhaustion. These paths still need a typed term for the entire expression.
+- `Fx.disciplineOf` skips its single-carrier check outside that layout (including
+  per-key handlers). The plain model uses substituted handlers. `trFx` requires
+  `carrierOf` to succeed before it can return an effect model.
+- `IRDiff.predsOf` defaults the diagnostic owner after a failed behavior lookup.
+  Stateful model construction already required the behavior. `graphOf` skips
+  undecodable lines and fails if it cannot find the requested graph.
+  `Reading.binds` defaults to false only for the effect census. `Census.requests`
+  can use static checking to inventory requests, while acceptance still runs
+  `accept`. The preservation recognizers use failed decodes to withhold evidence.
 
 **S4d on the translator (implemented).** `pipeline trcensus` runs `Tr.accept` on the
 exporter's model entries. It reports refusals and ignored settings and checks how often

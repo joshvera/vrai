@@ -9,7 +9,7 @@ open Capture (requested refsFor withNames)
 variable {src : Source} {ps : Paths} {id : Nat} {es : Entries} {last : St}
 
 theorem Result.defaults (r : Result src ps id es last) (S : TypedTLA.Ty) :
-    fairOf last S 0 = [] ∧
+    fairOf last S 0 = .ok [] ∧
     (refsFor last "assumptions").mapM (assumption last) = .ok [] ∧
     (refsFor last "step_constraints").mapM (stepPred last S) = .ok [] ∧
     (refsFor last "step_properties").mapM (stepPred last S) = .ok [] ∧
@@ -48,14 +48,12 @@ theorem Result.model (r : Result src ps id es last) {S : TypedTLA.Ty} {i n c v}
   rw [allow] at constraints
   rw [safe] at invariants
   unfold refsFor at assumptions sc sp constraints invariants
-  simp only [trModel, r.stateful, Bool.false_eq_true, ↓reduceIte, layout, r.behavior,
+  simp only [trModel,trModelWith, r.stateful, Bool.false_eq_true, ↓reduceIte, layout, r.behavior,
     Bind.bind, Except.bind, assumptions, first, step, invariants, constraints, sc, sp, terminal,
     r.deadlock, Except.map]
   erw [range]
-  refine ⟨_, rfl, rfl, ?_⟩
-  dsimp only
   erw [fair]
-  rfl
+  exact ⟨_, rfl, rfl, rfl⟩
 
 theorem Result.metadata (r : Result src ps id es last) (S : TypedTLA.Ty) :
     propsOf last S = ([], []) ∧ trRankings last S = .ok [] := by
@@ -74,7 +72,7 @@ theorem Result.with_names (r : Result src ps id es last) {t : TModel}
   obtain ⟨_, slot, _⟩ := r.allow.oneRef
   have present : (refsFor last "constraints").isEmpty = false := by rw [slot]; rfl
   unfold refsFor at i c present
-  simp only [trFull, tr, Bind.bind, Except.bind, r.stateful, Bool.false_eq_true, ↓reduceIte,
+  simp only [trFull,trFullFrom, tr, Bind.bind, Except.bind, r.stateful, Bool.false_eq_true, ↓reduceIte,
     r.behavior, layout, main, range, i, c, r.absent "step_constraints" (by unfold supported; decide),
     r.absent "step_properties" (by unfold supported; decide),
     r.absent "terminal" (by unfold supported; decide), r.absent "fairness" (by unfold supported; decide),

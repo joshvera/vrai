@@ -38,7 +38,7 @@ private theorem bind_ok {α β : Type} {x : E α} {f : α → E β} {v : β} :
 theorem full_expect {st : St} {t : TFull} (h : trFull st = .ok t) :
     "expect" ∈ t.ignored ↔ (setting st "expect").isSome := by
   cases hs : stateless st <;>
-    simp only [trFull, hs, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
+    simp only [trFull,trFullFrom, hs, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
       Except.ok.injEq] at h
   · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := h
     exact ignoredOf_expect st _ _

@@ -61,9 +61,10 @@ private def controls (yes no : Graph) : Except String Unit := do
     unless reason.startsWith (path ++ "@") && reason.contains "signature" do throw reason
     let t ← accept yes m
     match m,trFull b with
-    | "fair",.ok bad =>
+    | "fair",.error why =>
       unless counts == { clauses := 1, weak := 1 } && retained t [false] [] [] &&
-        bad.ignored == ["fairness"] && bad.model.M.fairness.isEmpty do throw "fairness loss"
+        why == "translator: the model's fairness is not modelled (translator: advance: self and the receiver do not match)" do
+        throw s!"fair: {why}"
     | "state",.ok bad | "modal",.ok bad =>
       let goal := if m == "state" then "goal" else "change"
       unless counts == { goals := 1 } && retained t [] [goal] [] &&

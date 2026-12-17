@@ -333,9 +333,16 @@ def observe(a, m, policy):
             yield key, "inventory", "unchecked:no concrete IR", "unchecked:no concrete IR"
         return
     if policy == "run":
-        require(m.census["ok"], f"{m.key}: translator refusal {m.census.get('error')}")
         lr = report([a.pipeline, "props", m.graph, m.name], None, m.key, "Lean")
-        aggregate, lean = lean_results(m, lr)
+        if m.census["ok"]:
+            aggregate, lean = lean_results(m, lr)
+        else:
+            # Still check Rust on untranslatable fairness. Other refusals need the blocked policy.
+            require(m.census["error"].startswith("translator: the model's fairness is not modelled ("),
+                    f"{m.key}: translator refusal {m.census['error']}")
+            require(lr == (1, {"rejected": m.census["error"]}), f"{m.key}: inconsistent refusal {lr}")
+            aggregate = "unsupported:" + m.blocker
+            lean = incomplete_lean(m, aggregate)
         rr = report([str(Path(a.spock_bin).resolve()), "check", m.source, "--model", m.name,
                      "--json", "--ignore-expect", "--no-cache"], a.spock, m.key, "Rust")
         engine, rust = rust_results(m, rr, aggregate, lean)

@@ -34,7 +34,7 @@ theorem Result.state_layout (r : p.Result g f src id st checked last)
     rfl
 
 /-- The input settings consumed by trModel and trFull. In particular,
-absence of fairness is established before fairOf can default to []. -/
+the absence of fairness yields a successful empty list. -/
 structure Settings (p : Positions) (last : St) : Prop where
   assumptions : setting last "assumptions" = none
   fair : setting last "fairness" = none
@@ -50,7 +50,7 @@ theorem Result.settings (r : p.Result g f src id st checked last) : Settings p l
   constructor <;> rw [setting, entriesOf, r.entries] <;> rfl
 
 theorem Settings.run (h : Settings p last) :
-    fairOf last .int 0 = [] ∧ deadlockOf last = .ok true ∧
+    fairOf last .int 0 = .ok [] ∧ deadlockOf last = .ok true ∧
     (refsFor last "assumptions").mapM (assumption last) = .ok [] ∧
     (refsFor last "step_constraints").mapM (stepPred last .int) = .ok [] ∧
     (refsFor last "step_properties").mapM (stepPred last .int) = .ok [] ∧
@@ -72,12 +72,10 @@ theorem Result.model (r : p.Result g f src id st checked last)
   have c := permit.list
   have v := check.list
   unfold refsFor at assumptions sc sp c v
-  simp only [trModel, full, Bool.false_eq_true, ↓reduceIte, layout, r.behavior,
+  simp only [trModel,trModelWith, full, Bool.false_eq_true, ↓reduceIte, layout, r.behavior,
     Bind.bind, Except.bind, assumptions, first, step, v, c, sc, sp, terminal, deadlock]
   erw [noRange]
-  refine ⟨_, rfl, rfl, ?_⟩
-  dsimp only
   erw [fair]
-  rfl
+  exact ⟨_, rfl, rfl, rfl⟩
 
 end Pipeline.Surface.Tr.Fragment.Positions

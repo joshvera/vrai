@@ -14,10 +14,10 @@ private theorem bind_ok {α β : Type} {x : E α} {f : α → E β} {v : β} :
 
 theorem Result.model_layout (r : Result src ps id es last) {t : TModel}
     (model : trModel last = .ok t) : stateOf last = .ok (.def_ id, t.S) := by
-  simp only [trModel, r.stateful, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
+  simp only [trModel,trModelWith, r.stateful, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
     Except.ok.injEq] at model
   obtain ⟨⟨c,S⟩, layout, rest⟩ := model
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := rest
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := rest
   have eq := layout
   rw [stateOf, r.state] at eq
   simp only [pure, Except.pure] at eq
@@ -28,7 +28,7 @@ theorem Result.model_layout (r : Result src ps id es last) {t : TModel}
 theorem Result.full_layout (r : Result src ps id es last) {t : TFull}
     (full : trFull last = .ok t) (names : t.invNames = [src.invariant.decl.name.text]) :
     stateOf last = .ok (.def_ id, t.model.S) ∧ typeOkOf last (.def_ id) t.model.S 0 = .ok none := by
-  simp only [trFull, r.stateful, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
+  simp only [trFull,trFullFrom, r.stateful, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
     Except.ok.injEq] at full
   obtain ⟨model, tr, behavior, beh, pair, layout, extra, range, inv, labels, rest⟩ := full
   obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := rest

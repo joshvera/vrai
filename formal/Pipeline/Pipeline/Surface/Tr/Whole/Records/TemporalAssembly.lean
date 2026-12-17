@@ -198,19 +198,17 @@ theorem full (v : Valid (FromTemporal ds r) g m p)
   have hp := Requests.properties p r
   have he := Requests.edges p r
   unfold refs at hc hi hp he
-  have good := complete.fair
-  rw [Requests.fairness] at good
   have ignored := Requests.ignored v.frameEvidence
   refine ⟨ok,?_⟩
-  simp only [trFull,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,behavior,
+  simp only [trFull,trFullFrom,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,behavior,
     layout.1,show p.init.resolved.2.1 = p.init.unit from rfl,layout.2,props.all v.frameEvidence,
     trRankings,read.setting,Requests.absent p r "step_constraints" (by decide) (by decide),
     Requests.absent p r "terminal" (by decide) (by decide),Requests.fairness,
     Requests.absent p r "inductive" (by decide) (by decide),
     Requests.absent p r "rankings" (by decide) (by decide),hc,hi,hp,he,allow,safe,step]
   unfold output stability weakNext
-  cases eq : r.fair.map FairList.expr <;> simp only [eq] at good <;>
-    simp only [good,Except.toOption,Option.isSome_some,ignored,Bool.not_true,Bool.false_eq_true,
+  cases r.fair.map FairList.expr <;>
+    simp only [Except.toOption,ignored,Bool.not_true,Bool.false_eq_true,
       ↓reduceIte,Option.map_none,Option.getD_none,Option.isNone_none,List.isEmpty_nil,Bool.and_true] <;>
     cases gen <;> rfl
 

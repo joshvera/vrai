@@ -18,8 +18,8 @@ theorem sameStateless {s t : St} (hs : stateless s = true) (ht : stateless t = t
     trFull s = trFull t := by
   unfold assumptions at terms
   have model : trModel s = trModel t := by
-    simp only [trModel, hs, ht, ↓reduceIte, terms, dead]
-  simp only [trFull, hs, ht, model, present, ↓reduceIte]
+    simp only [trModel,trModelWith, hs, ht, ↓reduceIte, terms, dead]
+  simp only [trFull,trFullFrom, hs, ht, model, present, ↓reduceIte]
 
 def idAt (x : String) (lo : Nat) : Ident := ⟨x, lo, lo + x.utf8ByteSize⟩
 def path (x : String) (lo : Nat) : Path := ⟨[idAt x lo], (idAt x lo).span⟩
@@ -90,7 +90,7 @@ theorem flip (info : ModelInfo) (names : info.assumptions = ["bad"])
     cases names
     rfl
   rw [← same h g]
-  simp only [trFull, trModel, h.stateless, ↓reduceIte, one, List.mapM_cons,
+  simp only [trFull,trFullFrom, trModel,trModelWith, h.stateless, ↓reduceIte, one, List.mapM_cons,
     List.mapM_nil, badTerm h, dead, classify, old, new, parsed]
   exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 

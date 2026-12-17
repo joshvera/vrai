@@ -110,13 +110,12 @@ theorem Reads.full (h : Reads st) : ∃ ok, trFull st = .ok (result ok) := by
     rw [h.readings.setting]; rfl
   have ignored : ignoredOf st true [] = [] := by rw [ignoredOf,entriesOf,h.expanded]; rfl
   refine ⟨ok,?_⟩
-  simp only [trFull,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,
+  simp only [trFull,trFullFrom,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,
     h.behavior,h.layout.stateOf,resolved,h.layout.generated,absent "constraints" (by decide),
     absent "invariants" (by decide),absent "step_constraints" (by decide),
     absent "step_properties" (by decide),absent "terminal" (by decide),fair,h.requestList,
     trRankings,read,absent "inductive" (by decide),absent "rankings" (by decide)]
-  erw [fairness h]
-  simp only [Except.toOption,Option.isSome_some,ignored,requests,listOf,Option.map_some,
+  simp only [Except.toOption,ignored,requests,listOf,Option.map_some,
     Option.getD_some,List.filterMap_cons,List.filterMap_nil,propBody,tickLookup h,timesLookup h]
   have args : callArgs "weakly_fair" (unaryCall "weakly_fair" ⟨1733,1744⟩ ⟨1733,1757⟩
       (fairRef.expr bounds plan.nextFn)) = some [fairRef.expr bounds plan.nextFn] := rfl

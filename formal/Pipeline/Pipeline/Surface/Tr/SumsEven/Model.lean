@@ -30,7 +30,7 @@ theorem assembleStateless {xs : Tests} (mode : stateless st = true)
     ∃ ok, trFull st = .ok (result xs ok) := by
   have model : ∃ ok, trModel st = .ok ⟨target xs,.bool,ok⟩ := by
     unfold refs at built
-    simp only [trModel,mode,↓reduceIte,built,deadlockOf,deadlock,bindOk,pure,Except.pure]
+    simp only [trModel,trModelWith,mode,↓reduceIte,built,deadlockOf,deadlock,bindOk,pure,Except.pure]
     refine ⟨{ init := (Ta.any (Φ := .empty) (Γ := RangeState.Closed) (τ := .bool) []).ok
               next := (Ta.any (Φ := .empty) (Γ := Pipeline.Model.selfTy .bool) (τ := .bool) []).ok
               assumes := mem_map_e xs
@@ -38,7 +38,7 @@ theorem assembleStateless {xs : Tests} (mode : stateless st = true)
               stepProps := ?_, terminal := ?_ },rfl⟩ <;> intro _ h <;> cases h
   obtain ⟨ok,hit⟩ := model
   refine ⟨ok,?_⟩
-  simp only [trFull,hit,bindOk,mode,↓reduceIte,expect]
+  simp only [trFull,trFullFrom,hit,bindOk,mode,↓reduceIte,expect]
   rfl
 
 def Inputs.tests (p : Inputs) : Tests := [p.lower,p.universal]

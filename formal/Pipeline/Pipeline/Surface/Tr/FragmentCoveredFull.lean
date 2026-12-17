@@ -31,13 +31,11 @@ theorem Traversal.model (pass : Traversal i src xs id st)
   have c := permit.list
   have v := check.list
   unfold refsFor at assumptions sc sp c v
-  simp only [trModel, pass.full, Bool.false_eq_true, ↓reduceIte, layout, behavior,
+  simp only [trModel,trModelWith, pass.full, Bool.false_eq_true, ↓reduceIte, layout, behavior,
     Bind.bind, Except.bind, assumptions, first, step, v, c, sc, sp, terminal, deadlock]
   erw [pass.range]
-  refine ⟨_, rfl, rfl, ?_⟩
-  dsimp only
   erw [fair]
-  rfl
+  exact ⟨_, rfl, rfl, rfl⟩
 
 /-- Both requests and both actions are read from one final state. No
 request order, lookup, behavior or translation success is assumed. -/

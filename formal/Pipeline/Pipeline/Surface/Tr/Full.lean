@@ -147,8 +147,10 @@ def ignoredOf (st : _root_.Surface.Check.St) (fairOk : Bool) (propErrs : List (S
     | .refines .. => some "refines"
     | _ => none).eraseDups
 
-def trFull (st : _root_.Surface.Check.St) : E TFull := do
-  let t ← trModel st
+/-- Attach the same requests to either translation. Both routes require
+the entire fairness setting to translate before processing properties. -/
+def trFullFrom (st : _root_.Surface.Check.St) (translated : E TModel) : E TFull := do
+  let t ← translated
   let S := t.S
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   let names (k : String) : E (List String) := (refs k).mapM (refName st)
@@ -182,24 +184,22 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
   let plain := (refs "constraints").isEmpty && (refs "step_constraints").isEmpty &&
     (refs "step_properties").isEmpty && (setting st "terminal").isNone
   let stabs := if plain then stabs else []
-  let fairOk := match setting st "fairness" with
-    | none => true
-    | some e =>
-      let cx : Cx := { st, unit := behavior.unit, fn := "fair", self := some "self" }
-      (trFair S 1000 (Pipeline.Model.selfTy S) cx e).toOption.isSome
-  let leads := if !fairOk then [] else propRefs.filterMap fun ref => do
+  let leads := propRefs.filterMap fun ref => do
     let body ← propBody st ref
     let [p, q] ← callArgs "leads_to" body | none
     let φ ← (statePred st S p).toOption
     let ψ ← (statePred st S q).toOption
     return ((← (refName st ref).toOption), φ, ψ)
   let inductiveInv := ((refs "inductive").mapM (statePred st S)).toOption.map (typeOk.toList ++ ·)
-  return { model := t, state := behavior.state, invNames, stabs, props, propErrs, ignored := ignoredOf st fairOk propErrs, leads
+  return { model := t, state := behavior.state, invNames, stabs, props, propErrs, ignored := ignoredOf st true propErrs, leads
            inductiveInv, rankings := trRankings st S
            constraintNames := ← names "constraints"
            stepConstraintNames := ← names "step_constraints"
            stepPropNames := ← names "step_properties"
            terminalName := ← (setting st "terminal").mapM (refName st) }
+
+def trFull (st : _root_.Surface.Check.St) : E TFull :=
+  trFullFrom st (trModel st)
 
 /-- The model as the commands read it (`Meaning`), its typing dropped. -/
 def TFull.meaning (t : TFull) : Meaning :=
