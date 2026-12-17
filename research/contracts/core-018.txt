@@ -1,5 +1,5 @@
-examples/escrow_ghost.spock conserved_escrow | unsupported ghost fields | a `let` binds a name or a tuple of names; use `match` for the rest
-examples/escrow_ghost.spock leaked_fee | unsupported ghost fields | a `let` binds a name or a tuple of names; use `match` for the rest
+examples/escrow_ghost.spock conserved_escrow | unsupported ghost fields | unsupported struct patterns in let bindings
+examples/escrow_ghost.spock leaked_fee | unsupported ghost fields | unsupported struct patterns in let bindings
 examples/fee_split_rational.spock exact_split | ok | there's no type Rational
 examples/fee_split_rational.spock rounding_dust | ok | there's no type Rational
 examples/fp_drift_vs_rational.spock exact_rational_sum | ok | there's no type Rational
@@ -7,8 +7,8 @@ examples/fp_drift_vs_rational.spock f16_overflow_nan | ok | there's no type Rati
 examples/fp_drift_vs_rational.spock f32_accumulation_drift | ok | there's no type Rational
 examples/generic_pipeline.spock calibrated_batch | unsupported generic functions | unsupported generic function
 examples/generic_pipeline.spock unclipped_gain | unsupported generic functions | unsupported generic function
-examples/order_pipeline.spock unchecked_discount | unsupported struct patterns in let bindings | Result takes 0 type arguments
-examples/order_pipeline.spock validated_orders | unsupported struct patterns in let bindings | Result takes 0 type arguments
+examples/order_pipeline.spock unchecked_discount | unsupported struct patterns in let bindings | unsupported struct patterns in let bindings
+examples/order_pipeline.spock validated_orders | unsupported struct patterns in let bindings | unsupported struct patterns in let bindings
 examples/protocol_frames.spock bounded_telemetry | ok | there's no type String
 examples/protocol_frames.spock unchecked_drift | ok | there's no type String
 examples/quorum_rational.spock half_quorum_splits | ok | `Int` has no method to_rational

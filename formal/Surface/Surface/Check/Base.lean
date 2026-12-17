@@ -356,6 +356,8 @@ structure St where
   /-- Conflicting resolutions are sticky, including when the original value is
   restored. Ordinary writes use none, instance writes use their exact key. -/
   resClash : Std.HashSet (Option String × Nat × Nat × Nat) := {}
+  /-- Only for comparisons with Spock built with experimental-upstream. -/
+  structLets : Bool := false
 
 /-- Keep this reducible so scope and type updates commute with recording
 by projection. Only the two resolution tables and their history matter. -/
