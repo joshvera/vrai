@@ -200,7 +200,7 @@ theorem checkedBoundName {path : _root_.Surface.Path}
         rw [probeThen,StateT.run_bind,probe,BodyHistory.okBind]
         dsimp only
         rw [StateT.run_bind,StateT.run_get,pure_bind]
-        simp only [short,↓reduceIte] <;> rfl
+        simp only [short] <;> rfl
     · contradiction
 
 /-- A later bare binder and the first alternative agree on all local
@@ -323,7 +323,7 @@ private theorem replayProduct (c : Cx) (names : Exports) (d : Nat) : ReplayAt c 
           exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,target⟩
         intro i m cs u hit
         rw [miss] at hit
-        contradiction
+        cases (Prod.mk.inj (Except.ok.inj hit)).1
       · unfold TypedLocals
         rw [write]
         exact List.forall_mem_cons.mpr ⟨found,typed⟩
@@ -338,9 +338,10 @@ private theorem replayProduct (c : Cx) (names : Exports) (d : Nat) : ReplayAt c 
       cases last
       obtain ⟨replay,lookups,final⟩ := replayFields ih checks children typed
       refine ⟨?_,?_,final⟩
-      · rw [if_neg len,StateT.run_bind,replay,BodyHistory.okBind] <;> rfl
+      · rw [ite_eq_right len,StateT.run_bind,replay,BodyHistory.okBind] <;> rfl
       · rw [Lookups]
-        rintro cs rfl
+        intro cs same
+        cases same
         exact lookups
     | bitVec | positional | named | or => exact False.elim sites
 
