@@ -79,7 +79,7 @@ jobs:
             sleep "$((5 * attempt))"
           done
           rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli -p spock_trace
+          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock-cli -p spock_trace
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
       - name: Check guarded map reads and checked integer arithmetic
         working-directory: spock
@@ -122,9 +122,22 @@ jobs:
       - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
         run: |
           SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
-  # F0017 M1c: `spock prove` proves ewd998's `small`, `four`, `five` and `six` as constrained
-  # models under checked 64-bit integers, each in under 5 s; `four` without `qb`, `four`
-  # without its constraint and two more seeded mutants must fail.
+      - uses: extractions/setup-just@v3
+        if: github.event_name == 'workflow_dispatch'
+      - name: Check proof verdicts and timing boundaries
+        if: github.event_name == 'workflow_dispatch'
+        run: just proof-timing-test
+      - name: Strict CLI lint
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          rustup component add clippy --toolchain 1.97
+          just spock-cli-lint
+      - name: Diagnostics help in both builds
+        if: github.event_name == 'workflow_dispatch' && !cancelled()
+        run: just diagnostics-help
+  # F0017 M1c: prove ewd998 under checked 64-bit integers. The liveness models target
+  # 5 s each, with five as the load reference for six. Four without qb, four without its
+  # constraint and two more seeded mutants must fail.
   # F0017 ML-S: their `rankings` certify the refinement's fairness and the leads-to, as do
   # those of `ci/rank`'s examples; the mutants of the rankings and the vacuous models must fail.
   proof-certs:
