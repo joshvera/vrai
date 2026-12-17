@@ -5,6 +5,23 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuant
 /-! F0019, #440. Audit the completed quantifier proofs independently of
 the open induction in WholeBodyQuantOpen. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
+open _root_.Surface TypedTLA
+
+/-- An ordinary any binder reuses the target of an outer integer local.
+Both suffix environments now expose Bool at that name. -/
+theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
+    (path pos : Span) (k : Nat) (outer : Γ (c.name x.text) = some .int)
+    (ext : BodyEntry.Extends Γ Δ) :
+    bindPat (Φ := .empty) k c (.mk (.path ⟨[x],path⟩) pos) .bool .bool =
+      .ok (c.name x.text, [], c.bind x.text) ∧
+    BodyEntry.Extends (Γ.extend (c.name x.text) .bool) (Δ.extend (c.name x.text) .bool) ∧
+    (Δ.extend (c.name x.text) .bool) (c.name x.text) = some .bool ∧
+    ¬ BodyEntry.Extends Γ (Δ.extend (c.name x.text) .bool) := by
+  refine ⟨rfl, extendBinder (Φ := .empty) ext (c.name x.text) .bool [], ?_, ?_⟩
+  · simp [TyEnv.extend]
+  · intro old
+    have wrong := old _ _ outer
+    simp [TyEnv.extend] at wrong
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -16,7 +33,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
     ``bindersInduction, ``booleanRun, ``anyNotValue, ``booleanNotStep,
     ``selectedTrace, ``choiceSuffix, ``guardOperand, ``anyVisit,
     ``selfAvailable, ``noMissingSelf, ``noBoolBlockAtInt, ``noBoolResultAtInt,
-    ``noBoolActionAtInt]
+    ``noBoolActionAtInt, ``extendBinder, ``LocalBinders.frame, ``anyShadowsInt]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

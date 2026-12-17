@@ -458,15 +458,35 @@ structure LocalBlock (d : Nat) (b : St) (block : SBlock) (t : Check.Ty) (τ : Ty
     Check.compatible v.ty t = true ∧ Front.lay st Front.layDepth v.ty = some τ
   result : Front.lay st Front.layDepth t = some τ
 
-/-- A prefix visits actual binders, carries both checker accumulators, and
-spends one unit per binder. The suffix is not a second root. -/
+/-- Replaying the same binder and ordered projections on both environments
+preserves extension, even when a write shadows a name at another type. -/
+theorem extendBinder {Δ : TyEnv} (ext : Extends Γ Δ) (x : Var) (τ : Ty)
+    (lets : List (PLet Φ)) :
+    Extends (BodyStmt.letEnv lets (Γ.extend x τ)) (BodyStmt.letEnv lets (Δ.extend x τ)) := by
+  have write {A B : TyEnv} (h : Extends A B) (v : Var) (t : Ty) :
+      Extends (A.extend v t) (B.extend v t) := by
+    intro y σ read
+    by_cases eq : y = v
+    · simpa [TyEnv.extend, eq] using read
+    · simp only [TyEnv.extend, if_neg eq] at read ⊢
+      exact h y σ read
+  suffices go : ∀ A B : TyEnv, Extends A B →
+      Extends (BodyStmt.letEnv lets A) (BodyStmt.letEnv lets B) from
+    go _ _ (write ext x τ)
+  induction lets with
+  | nil => exact fun _ _ h => h
+  | cons l ls ih => exact fun _ _ h => ih _ _ (write h l.x l.ty)
+
+/-- The checked prefix consumes one unit per binder. At entry, `bound`
+is the outer environment. Each recursive step replaces it with the
+environment after that binder and its pattern lets. -/
 structure LocalBinders (rs : BodyLimits.RequestRoots st) (d : Nat)
-    (start : St) (whole : List SBinder) (budget : Nat) (base : TyEnv) (parent : Cx)
+    (start : St) (whole : List SBinder) (budget : Nat) (bound : TyEnv) (parent : Cx)
     (b : St) (acc : History) (bs : List SBinder) (n : Nat)
     (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) : Prop where
   selected : BodyLimits.roots st = .ok rs
   scan : BodyLimits.scan st = .ok ()
-  frame : BodyStmt.Frame b Γ c
+  boundFrame : BodyStmt.Frame b bound c
   sameState : c.st = st
   recursive : ∀ x a r, (x,a,r) ∈ c.recs → Φ x = some (a,r)
   prefixRun : ∃ prior, whole = prior ++ bs ∧
@@ -474,8 +494,15 @@ structure LocalBinders (rs : BodyLimits.RequestRoots st) (d : Nat)
     n + prior.length = budget
   active : c.active = parent.active
   owner : c.key = parent.key
-  environment : Extends base Γ
+  environment : Extends bound Γ
   remaining : bs.length ≤ n
+
+theorem LocalBinders.frame {start : St} {whole : List SBinder} {budget : Nat}
+    {bound : TyEnv} {parent : Cx}
+    (h : LocalBinders rs d start whole budget bound parent before acc bs k Φ Γ cx) :
+    BodyStmt.Frame before Γ cx :=
+  ⟨h.boundFrame.unit, h.boundFrame.owner, h.boundFrame.active, h.boundFrame.recording,
+    BodyEntry.scopeExtend h.boundFrame.scope h.environment⟩
 
 /- Regression obligations for the three bad instantiations in #440. -/
 theorem selfAvailable {v : V} {want : Option Check.Ty} {τ : Ty} {Δ : TyEnv}

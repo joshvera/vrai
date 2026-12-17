@@ -15,7 +15,8 @@ variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k d : Nat}
 
 /- Each example is a local step of the pending mutual induction. The
 checked consumer, target type and suffix are fixed before generalizing
-over fresh environments and the remaining list. -/
+over the environment after each binder and the remaining list. Tuple
+names that collide with constructors await round 16 lookup. -/
 section
 variable {start mid finish : St} {raw : V} {want : Option Check.Ty} {τ : Ty}
   {base : TyEnv}
@@ -27,20 +28,20 @@ example (all : Bool) (blockSpan : Span) (selected : BodyLimits.roots st = .ok rs
     (enter : Check.enter.run start = .ok ((),before))
     (run : (Check.bindersAt (d+1) bs false).run before = .ok (result,after))
     (checked : LocalBlock (d+1) after (.mk ss tail blockSpan) .bool .bool st)
-    (body : ∀ n Δ c, LocalBinders rs d before bs k base cx after result [] n Φ Δ c →
+    (body : ∀ bound n Δ c, LocalBinders rs d before bs k bound cx after result [] n Φ Δ c →
       LocalBlock (d+1) after (.mk ss tail blockSpan) .bool .bool st →
       ∃ p, trBlockAt n Φ Δ c .bool ss tail = .ok p) :
     ∀ n Δ c, LocalBinders rs d before bs k base cx before ([],[]) bs n Φ Δ c →
       ∃ p, trQuant (n+1) Φ Δ c all bs ss tail = .ok p := by
-  refine bindersInduction selected run (fun s a xs => ∀ n Δ c,
-    LocalBinders rs d before bs k base cx s a xs n Φ Δ c →
-    ∃ p, trQuant (n+1) Φ Δ c all xs ss tail = .ok p) ?_ ?_ ?_
-  · intro n Δ c reached
-    obtain ⟨p,h⟩ := body n Δ c reached checked
+  refine bindersInduction selected run (fun s a xs => ∀ bound n Δ c,
+    LocalBinders rs d before bs k bound cx s a xs n Φ Δ c →
+    ∃ p, trQuant (n+1) Φ Δ c all xs ss tail = .ok p) ?_ ?_ ?_ base
+  · intro bound n Δ c reached
+    obtain ⟨p,h⟩ := body bound n Δ c reached checked
     exact ⟨p,quantNil all h⟩
-  · intro s m a r p e pos rest head next spans ih n Δ c reached
+  · intro s m a r p e pos rest head next spans ih bound n Δ c reached
     sorry -- expression domain: effective pattern type after notePat, then quantScope
-  · intro s m a r p t pos rest head next spans decls ih n Δ c reached
+  · intro s m a r p t pos rest head next spans decls ih bound n Δ c reached
     sorry -- type domain: same pattern law and substitution-stable type lookup
 
 example (b : _root_.Surface.AnyBody) (selected : BodyLimits.roots st = .ok rs)
@@ -51,42 +52,42 @@ example (b : _root_.Surface.AnyBody) (selected : BodyLimits.roots st = .ok rs)
     (checked : match b with
       | .block z => ∃ last, (Check.stepBlockAt (d+1) z state).run after = .ok ((),last)
       | .arms es => ∃ last, (branches (d+1) state es).run after = .ok ((),last))
-    (block : ∀ stmts last pos n Δ c, b = .block (.mk stmts last pos) →
-      LocalBinders rs d before bs k base cx after result [] n Φ Δ c →
+    (block : ∀ stmts last pos bound n Δ c, b = .block (.mk stmts last pos) →
+      LocalBinders rs d before bs k bound cx after result [] n Φ Δ c →
       ∀ τ, Front.lay st Front.layDepth state = some τ → BodyStmt.Handles Φ τ F alg out →
       ∀ z, (Check.stepBlockAt (d+1) (.mk stmts last pos) state).run after = .ok ((),z) →
       ∃ a, trBlockA n Φ Δ c F alg out stmts last = .ok a)
-    (branch : ∀ es n Δ c, b = .arms es →
-      LocalBinders rs d before bs k base cx after result [] n Φ Δ c →
+    (branch : ∀ es bound n Δ c, b = .arms es →
+      LocalBinders rs d before bs k bound cx after result [] n Φ Δ c →
       ∀ τ, Front.lay st Front.layDepth state = some τ → BodyStmt.Handles Φ τ F alg out →
       ∀ s m e, e ∈ es → (Check.stepBranchAt (d+1) e state).run s = .ok ((),m) →
         BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
         ∃ a, trA n Φ Δ c F alg out e = .ok a) :
     ∀ n Δ c, LocalBinders rs d before bs k base cx before ([],[]) bs n Φ Δ c →
       ∃ a, trAny (n+1) Φ Δ c F alg out bs b = .ok a := by
-  refine bindersInduction selected run (fun s a xs => ∀ n Δ c,
-    LocalBinders rs d before bs k base cx s a xs n Φ Δ c →
-    ∃ v, trAny (n+1) Φ Δ c F alg out xs b = .ok v) ?_ ?_ ?_
-  · intro n Δ c reached
+  refine bindersInduction selected run (fun s a xs => ∀ bound n Δ c,
+    LocalBinders rs d before bs k bound cx s a xs n Φ Δ c →
+    ∃ v, trAny (n+1) Φ Δ c F alg out xs b = .ok v) ?_ ?_ ?_ base
+  · intro bound n Δ c reached
     obtain ⟨σ,layout,handles⟩ := outer.continuation
     cases b with
     | block z =>
       obtain ⟨stmts,last,pos⟩ := z
       obtain ⟨endState,hcheck⟩ := checked
-      obtain ⟨v,h⟩ := block stmts last pos n Δ c rfl reached σ layout handles endState hcheck
+      obtain ⟨v,h⟩ := block stmts last pos bound n Δ c rfl reached σ layout handles endState hcheck
       exact ⟨v,anyBlock pos h⟩
     | arms es =>
       obtain ⟨endState,hcheck⟩ := checked
       have eq := reached.sameState
       subst st
       obtain ⟨as,_,h⟩ := anyArms (cx := c) (alg := alg) (out := out) (Γ := Δ) (k := n)
-        selected hcheck (branch es n Δ c rfl reached σ layout handles)
+        selected hcheck (branch es bound n Δ c rfl reached σ layout handles)
       exact ⟨alg.any as,h⟩
-  · intro s m a r p e pos rest head next spans ih n Δ c reached
+  · intro s m a r p e pos rest head next spans ih bound n Δ c reached
     cases mapsBinder (.mk p (.in_ e) pos) with
     | none => sorry -- effective pattern type and binding projections for oneOf
     | some args => sorry -- maps identity and closed keys, including repeated value reads
-  · intro s m a r p t pos rest head next spans decls ih n Δ c reached
+  · intro s m a r p t pos rest head next spans decls ih bound n Δ c reached
     sorry -- effective pattern type and finite type under the original substitution
 
 example (selected : BodyLimits.roots st = .ok rs)
@@ -104,16 +105,16 @@ example (selected : BodyLimits.roots st = .ok rs)
       raw.ty = .set v.ty ∧ Front.lay st Front.layDepth v.ty = some τ) :
     ∀ n Δ c, LocalBinders rs d before bs k base cx before ([],[]) bs n Φ Δ c →
       bs = [] ∨ ∃ t, trUnion (n+1) Φ Δ c τ bs value filter = .ok t := by
-  refine bindersInduction selected run (fun s a xs => ∀ n Δ c,
-    LocalBinders rs d before bs k base cx s a xs n Φ Δ c →
-    xs = [] ∨ ∃ t, trUnion (n+1) Φ Δ c τ xs value filter = .ok t) ?_ ?_ ?_
-  · exact fun _ _ _ _ => .inl rfl -- EmptySetOf
-  · intro s m a r p e pos rest head next spans ih n Δ c reached
+  refine bindersInduction selected run (fun s a xs => ∀ bound n Δ c,
+    LocalBinders rs d before bs k bound cx s a xs n Φ Δ c →
+    xs = [] ∨ ∃ t, trUnion (n+1) Φ Δ c τ xs value filter = .ok t) ?_ ?_ ?_ base
+  · exact fun _ _ _ _ _ => .inl rfl -- EmptySetOf
+  · intro s m a r p e pos rest head next spans ih bound n Δ c reached
     right
     cases rest with
     | nil => sorry -- final pattern type, optional filter and projection
     | cons b bs => sorry -- effective pattern type and closedValues agreement or symbolic union
-  · intro s m a r p t pos rest head next spans decls ih n Δ c reached
+  · intro s m a r p t pos rest head next spans decls ih bound n Δ c reached
     right
     cases rest with
     | nil => sorry -- substituted type and final pattern type
@@ -199,13 +200,13 @@ example (lo hi : SExpr) (inc : Bool)
   sorry -- effective endpoint and outer coercions for rangeValue
 
 example (lo hi : SExpr) (inc : Bool) (l h : String)
-    {start source : St} {budget : Nat} {base : TyEnv} {parent : Cx}
+    {start source : St} {budget : Nat} {base bound : TyEnv} {parent : Cx}
     (pattern : _root_.Surface.Pattern) (pos : Span) (rest whole : List SBinder)
     (body : _root_.Surface.AnyBody) (site : Span)
     (outer : ActionReached rs (d+4) state source [] (.mk (.any whole body) site) z
       (budget+2) base parent alg out)
     (entered : Check.enter.run source = .ok ((),start))
-    (reached : LocalBinders rs (d+2) start whole budget base parent before acc
+    (reached : LocalBinders rs (d+2) start whole budget bound parent before acc
       (.mk pattern (.type (.mk (.range lo hi inc) sp)) pos :: rest) (k+1) Φ Γ cx)
     (run : (Check.tyAt (d+1) (.mk (.range lo hi inc) sp)).run before = .ok (.range l h,after))
     (bounds : ∃ m, (Check.boundConstAt d lo false).run before = .ok (l,m) ∧

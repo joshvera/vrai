@@ -144,7 +144,17 @@ frame, scope and continuation. They use the following projections.
   expectation and layout of the same operand. `LocalBlock` relates a
   checked child block to its consumer. `LocalBinders` retains the
   prefix run, type and tuple history, scope and remaining allowance.
-  The range-type case starts in a reached `any` binder.
+  Its `bound` environment starts at the outer scope. Each suffix uses
+  the updated environment after the binder and its ordered pattern lets.
+  `extendBinder` proves that applying these writes on both sides preserves
+  extension. `LocalBinders.frame` transports the updated scope to the
+  suffix. The range-type case starts in a reached `any` binder.
+
+`anyShadowsInt` checks the ordinary `bindPat` rule when a Boolean `any`
+binder shadows an integer local. The new target reads as Bool. Requiring
+the suffix to extend the original integer binding gives a contradiction.
+Tuple components whose names collide with constructors remain open for
+the round 16 shared constructor lookup.
 
 The regression theorems `noMissingSelf`, `noBoolBlockAtInt`,
 `noBoolResultAtInt` and `noBoolActionAtInt` exclude a missing receiver,
