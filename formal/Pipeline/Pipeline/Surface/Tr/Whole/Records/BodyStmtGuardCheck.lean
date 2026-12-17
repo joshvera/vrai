@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolver
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtAgreement
 
 /-! F0019, #440. Translation of a checked require-let pattern by
 induction on the checker depth, under constructor table agreement. -/
@@ -220,7 +220,6 @@ private theorem pathCase
   clear flow probe read
   cases opt with
   | none =>
-    obtain ⟨lex,miss⟩ := sites.1 resolve
     dsimp only at rest
     obtain ⟨_,_,get,rest⟩ := bindRun rest
     cases get
@@ -232,6 +231,7 @@ private theorem pathCase
       apply Classical.byContradiction; intro high
       have gt : path.segments.length > 1 := by omega
       simp [gt] at short
+    obtain ⟨lex,miss⟩ := sites.1 one resolve
     cases rest
     intro Φ c x ξ τ v n same unit layout safe input scan
     cases n with

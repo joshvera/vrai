@@ -60,7 +60,6 @@ private theorem shortQuery (d : Nat) (b : St) (t : CTy)
           | none | some [] | some [(_,_)] | some (_::_::_) => rfl
     | _::_::_ => simp at short
 
-
 theorem bareHit {r : CTy × Nat}
     (someRows : variants b t = some cs)
     (hit : (bare d p t).run b = .ok (some r,m)) :
@@ -113,7 +112,6 @@ theorem probeThen {α β : Type} (cond : Prop) [Decidable cond]
     (if cond then f >>= k else g >>= k) = ((if cond then f else g) >>= k) := by
   split <;> rfl
 
-
 /-- The bare checker tests the index before reading its fields. Derive
 that bound from success, even for a singleton resolved by a global key. -/
 theorem ShortTables.lookups {pat : Check.IPat} (same : ShortTables a b t)
@@ -123,7 +121,7 @@ theorem ShortTables.lookups {pat : Check.IPat} (same : ShortTables a b t)
     Lookups a (d+2) b (.mk (.path p) sp) t := by
   rw [Lookups]
   refine ⟨?_,?_⟩
-  · intro m miss
+  · intro m _ miss
     obtain ⟨rfl,final⟩ := same.transfer short miss
     exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,bareMiss unit final⟩
   · intro i m cs u hit query
