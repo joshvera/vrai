@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 106 named
+The `experimental-whole-batch` recipe builds it and checks all 107 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -139,8 +139,11 @@ layout and preservation of the receiver and unshadowed targets.
 
 The [graph controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
 compare selected init, next and test entries with prior recordings,
-exercise a parameter named `(tuple)` and check the substitution and
-recording point of `G<Int>::make`. The old prefix projection returned
+exercise receiver and named forms of next and the test, and check the
+substitution and recording point of `G<Int>::make`. The predicate with a
+parameter named `(tuple)` uses its own selected root. Its argument check
+rejects missing, mistyped and extra arguments, a missing source parameter
+and an extra receiver. The old prefix projection returned
 an earlier init even when a later predicate failed. The new projection
 rejects that run with the checker diagnostic.
 
@@ -152,11 +155,18 @@ uniqueness. `StmtReached` remains a local projection of the
 The new derivation covers actual checker visits. Two bridges remain
 open for the state-only path from the earlier checkpoint.
 
-* **Selected declaration lookup.** `checkedRoot` turns `Requested` and
-  `RootLookup` into the graph-indexed `Entry`. For each selected key
-  prove membership in the schedule and agreement of the installed
-  item, unit and signature with the visit. `roots_callable` relates
-  two final tables. It does not establish when a key was dispatched.
+* **Selected declaration lookup.** `RootLookup` is the open law for
+  `roots st = .ok rs`. Each requested occurrence must have an installed
+  declaration and a dispatch. Every visit of its key must agree with
+  the selected item, unit, callable kind, arguments and result.
+  `selectedKeyUnique` rules out substituting another item or unit at
+  the same key under this law. `roots_callable` relates two final tables.
+  It does not establish when a key was dispatched.
+  `checkedRoot` uses the law to derive the graph-indexed `Entry` and
+  the initial scope. Init takes no receiver or parameters. Next and
+  indexed tests take exactly `[state]`, either a receiver alone or one
+  named parameter alone. Only these state arguments require a target
+  layout and a binding for the state variable.
 * **Recording input preservation.** `stateEntry` specializes that proof
   to the earlier state-only interface if the resolved input equals
   `recordingStart st`. Proving this equality requires preservation of
