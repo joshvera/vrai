@@ -367,26 +367,30 @@ inductive Operand (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
       (suffix : ValueReached rs d result b (.let_ p ann e s :: rest) last v z (n+2) Γ c τ)
       (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
       Operand rs Γ c d u e w n
-  | guard {Φ F} {alg : Alg Φ F} {out : Out Φ F} {d state b e s rest last z n}
+  | guard {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+      {d state b e s rest last z n}
       (suffix : ActionReached rs (d+1) state b (.require e s :: rest) last z (n+2) Γ c alg out) :
       Operand rs Γ c d b e (some .bool) n
-  | matching {Φ F} {alg : Alg Φ F} {out : Out Φ F} {d state b p e s rest last z n}
+  | matching {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+      {d state b p e s rest last z n}
       (suffix : ActionReached rs (d+1) state b (.requireLet p e s :: rest) last z (n+1) Γ c alg out) :
       Operand rs Γ c d b e none n
-  | stepLet {Φ F} {alg : Alg Φ F} {out : Out Φ F} {d state b p ann e s rest last z n w u a}
+  | stepLet {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+      {d state b p ann e s rest last z n w u a}
       (suffix : ActionReached rs (d+1) state b (.let_ p ann e s :: rest) last z (n+3) Γ c alg out)
       (plain : ¬ BodyStmt.Draw p e)
       (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
       (probe : (Check.actionCallAt d e).run u = .ok (none,a)) :
       Operand rs Γ c d a e w n
-  | choice {Φ F} {alg : Alg Φ F} {out : Out Φ F}
+  | choice {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
       {d state b p ann e s rest last z n w u one path fn label arg pos}
       (suffix : ActionReached rs (d+1) state b (.let_ p ann e s :: rest) last z (n+1) Γ c alg out)
       (call : e = .mk (.call (.mk (.path ⟨[one],path⟩) fn) [.mk label arg]) pos)
       (name : one.text = "one_of")
       (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
       Operand rs Γ c d u arg (w.map Check.Ty.set) n
-  | stepValue {Φ F} {alg : Alg Φ F} {out : Out Φ F} {d state b e z n u}
+  | stepValue {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+      {d state b e z n u}
       (tail : ActionReached rs (d+1) state b [] e z (n+2) Γ c alg out)
       (probe : (Check.actionCallAt d e).run b = .ok (none,u))
       (value : ∃ v, (Check.exprAt d e (some state)).run u = .ok (v,z)) :
