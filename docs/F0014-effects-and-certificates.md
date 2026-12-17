@@ -982,7 +982,10 @@ non-keyed carrier field. Arguments are integers, booleans, atoms, characters,
 strings or complete flat records of those values. Expansion is limited to
 65,536 argument slots across a trace. The reader rejects ambiguous or
 incomplete messages, a separate `ops` on the same step, mapped log lines
-and a trace with no batch. The flag is incompatible with multi-log, depth
+and a trace with no batch. In a mixed trace, every step after init with
+`ops` or `abstract_send` must name an action other than the model's log
+action. This prevents a stutter or mapping from skipping an operation
+observation. The flag is incompatible with multi-log, depth
 first, streaming, session and strict checks. Without it the standard reader
 rejects `abstract_send`.
 

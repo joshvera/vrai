@@ -48,15 +48,17 @@ impl Reader<'_> {
             return Err(fail("`abstract_send` needs a step after init with no separate `ops`"));
         }
         let mut event = self.json_event(line, first, &object)?;
-        if let Some(batch) = batch {
-            // An unnamed event may match a stutter. A model's log action is
-            // processed as a mapping, where no operation patterns are checked.
+        // Init checks ops directly. Later, an unnamed event can match a
+        // stutter and the log action maps events without checking their ops.
+        if !first && (batch.is_some() || event.ops.is_some()) {
             let Some((id, _)) = &event.action else {
-                return Err(fail("`abstract_send` requires a named action"));
+                return Err(fail("steps with `ops` or `abstract_send` require a named action"));
             };
             if Some(*id) == self.program.model.log {
-                return Err(fail("`abstract_send` cannot name the model's log action"));
+                return Err(fail("the model's log action cannot check `ops` or `abstract_send`"));
             }
+        }
+        if let Some(batch) = batch {
             event.ops = Some(
                 self.send_patterns(batch, remaining)
                     .map_err(|m| fail(&format!("abstract_send: {m}")))?,

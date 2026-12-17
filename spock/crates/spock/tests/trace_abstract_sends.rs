@@ -55,6 +55,8 @@ fn batch(op: &str, count: usize, designated: usize, to: i64, index: i64) -> Valu
 }
 
 const INIT: &str = r#"{"action":"State::init"}"#;
+const EXPLICIT_FLUSH: &str =
+    r#"{"action":"State::flush","ops":[{"op":"net.send"},{"op":"net.send"},{"op":"net.send"}]}"#;
 
 #[test]
 fn ordinary_traces_need_an_explicit_operation_per_send() {
@@ -157,6 +159,42 @@ fn a_spec_only_send_on_another_carrier_does_not_count() {
     let ordinary = spock_types::trace(&p, "acks.jsonl", &format!("{INIT}\n{explicit}")).unwrap();
     let control = spock_engine::validate(&p, &ordinary, &Default::default());
     assert!(matches!(control.outcome, spock_engine::trace::Outcome::Matches { .. }));
+}
+
+#[test]
+fn mixed_traces_refuse_ops_that_an_unnamed_step_could_skip_by_stuttering() {
+    let tail = r#"{"ops":[{"op":"other.send"}]}"#;
+    check_mixed_refusal(SPEC, tail, "named action");
+}
+
+#[test]
+fn mixed_traces_refuse_ops_that_a_named_log_action_would_discard() {
+    let spec = SPEC
+        .replace("impl State {", "impl State { action from_log(self, line: Int) -> State { self }")
+        .replace("deadlock = false;", "log = State::from_log; deadlock = false;");
+    let tail = r#"{"action":"State::from_log","args":[3],"ops":[{"op":"other.send"}]}"#;
+    check_mixed_refusal(&spec, tail, "log action");
+}
+
+fn check_mixed_refusal(spec: &str, tail: &str, reason: &str) {
+    let p = spock_types::load("acks.spock", spec, Some("acks")).unwrap();
+    let ordinary = format!("{INIT}\n{EXPLICIT_FLUSH}\n{tail}");
+    let trace = spock_types::trace(&p, "acks.jsonl", &ordinary).unwrap();
+    assert_eq!(trace.events[2].ops.as_ref().unwrap().len(), 1);
+
+    let first = batch("net.send", 3, 2, 7, 3);
+    let mixed = format!("{INIT}\n{first}\n{tail}");
+    let errors = spock_types::experimental_abstract_sends(&p, "acks.jsonl", &mixed).unwrap_err();
+    assert!(errors[0].message.contains(reason), "{errors:?}");
+}
+
+#[test]
+fn mixed_traces_check_explicit_ops_on_named_steps() {
+    let first = batch("net.send", 3, 2, 7, 3);
+    let text = format!("{INIT}\n{first}\n{EXPLICIT_FLUSH}");
+    assert_eq!(check(&text, &[FLAG], 0)["matched"], 3);
+    let wrong = EXPLICIT_FLUSH.replacen("net.send", "other.send", 1);
+    assert_eq!(check(&format!("{INIT}\n{first}\n{wrong}"), &[FLAG], 14)["matched"], 2);
 }
 
 #[test]
