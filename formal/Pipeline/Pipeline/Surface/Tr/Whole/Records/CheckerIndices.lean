@@ -7,13 +7,38 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St M)
 
-variable {α β κ : Type} {n m : Nat}
+/-- A checker value may refer to allocated rows and to endpoints.
+The latter are indexed by the earlier recordings still preserved here. -/
+structure Extent where
+  rows : Nat
+  retains : St → Prop
+
+def extent (s : St) : Extent := ⟨s.types.size, fun t => Pass.BoundFrame t s⟩
+
+instance : LE Extent := ⟨fun a b => a.rows ≤ b.rows ∧ ∀ t, a.retains t → b.retains t⟩
+
+theorem Extent.refl (n : Extent) : n ≤ n := ⟨Nat.le_refl _,fun _ => id⟩
+
+theorem Extent.trans {n m k : Extent} (a : n ≤ m) (b : m ≤ k) : n ≤ k :=
+  ⟨Nat.le_trans a.1 b.1,fun t h => b.2 t (a.2 t h)⟩
+
+def Extent.push (n : Extent) : Extent := { n with rows := n.rows + 1 }
+
+theorem Extent.grow (n : Extent) : n ≤ n.push := ⟨Nat.le_succ _,fun _ => id⟩
+
+/-- A range must come from a successful type check whose endpoint
+recordings are still available. No syntax restriction on either bound. -/
+def Origin (n : Extent) (l h : String) : Prop :=
+  ∃ d lo hi inclusive sp s t,
+    (Check.tyAt d (.mk (.range lo hi inclusive) sp)).run s = .ok (.range l h,t) ∧ n.retains t
+
+variable {α β κ : Type} {n m : Extent}
 
 class Bound (α : Type) where
-  holds : Nat → α → Prop
+  holds : Extent → α → Prop
   more : ∀ {n m a}, n ≤ m → holds n a → holds m a
 
-abbrev Good {α : Type} [Bound α] (n : Nat) (a : α) := Bound.holds n a
+abbrev Good {α : Type} [Bound α] (n : Extent) (a : α) := Bound.holds n a
 
 instance (priority := low) trivialBound : Bound α := ⟨fun _ _ => True, fun _ _ => trivial⟩
 
@@ -31,23 +56,27 @@ instance [Bound α] : Bound (ForInStep α) :=
 instance [BEq κ] [Hashable κ] [Bound α] : Bound (Std.HashMap κ α) :=
   ⟨fun n xs => ∀ k, Good n (xs.get? k), fun h p k => Bound.more h (p k)⟩
 
-inductive Nominal (n : Nat) : Check.Ty → Prop where
-  | single {i} (lt : i < n) : Nominal n (.def_ i)
+inductive Nominal (n : Extent) : Check.Ty → Prop where
+  | single {i} (lt : i < n.rows) : Nominal n (.def_ i)
   | list {ts} (xs : ∀ t ∈ ts, Nominal n t) : Nominal n (.tuple ts)
   | option {t} (x : Nominal n t) : Nominal n (.option t)
   | set {t} (x : Nominal n t) : Nominal n (.set t)
   | seq {t} (x : Nominal n t) : Nominal n (.seq t)
   | map {k v} (x : Nominal n k) (y : Nominal n v) : Nominal n (.map k v)
+  | range {l h} (source : Origin n l h) : Nominal n (.range l h)
   | scalar {t} (h : match t with
-      | .def_ _ | .tuple _ | .option _ | .set _ | .seq _ | .map .. => False
+      | .def_ _ | .tuple _ | .option _ | .set _ | .seq _ | .map .. | .range .. => False
       | _ => True) : Nominal n t
 
 instance : Bound Check.Ty := ⟨Nominal,by
   intro n m t h p
   induction p with
-  | single lt => exact .single (Nat.lt_of_lt_of_le lt h)
+  | single lt => exact .single (Nat.lt_of_lt_of_le lt h.1)
   | list _ ih => exact .list ih
   | map _ _ x y => exact .map x y
+  | range src =>
+    obtain ⟨d,lo,hi,inc,sp,s,t,run,keep⟩ := src
+    exact .range ⟨d,lo,hi,inc,sp,s,t,run,h.2 t keep⟩
   | scalar a => exact .scalar a
   | set _ a => exact .set a
   | option _ a => exact .option a
@@ -62,8 +91,8 @@ instance : Bound Check.DefKind := ⟨fun n k => match k with
   | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Bound.more h p⟩
 instance : Bound Check.TypeDef := ⟨fun n d => Good n d.kind, fun h p => Bound.more h p⟩
 instance : Bound Check.TypeName := ⟨fun n x => match x with
-  | .def_ i => i < n
-  | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Nat.lt_of_lt_of_le p h⟩
+  | .def_ i => i < n.rows
+  | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Nat.lt_of_lt_of_le p h.1⟩
 instance : Bound Check.Body :=
   ⟨fun n b => Good n (b.scopes,b.selfTy,b.owner), fun h p => Bound.more h p⟩
 instance : Bound Check.Pending :=
@@ -74,8 +103,8 @@ instance : Bound Check.Callable := ⟨fun n c => match c with
 instance : Bound Check.ActionCall :=
   ⟨fun n p => Good n (p.params,p.state), fun h p => Bound.more h p⟩
 
-def Ids (n : Nat) (xs : Std.HashMap String (List (Nat × Nat))) :=
-  ∀ k v, xs.get? k = some v → ∀ pair ∈ v, pair.1 < n
+def Ids (n : Extent) (xs : Std.HashMap String (List (Nat × Nat))) :=
+  ∀ k v, xs.get? k = some v → ∀ pair ∈ v, pair.1 < n.rows
 
 /-- Every allocated declaration has a unit at the same index. Filling a
 forward declaration changes its kind but keeps both tables the same size. -/
@@ -89,7 +118,7 @@ theorem Homes.push {rows : Array Check.TypeDef} {units : Array Nat} {d u}
     (h : Homes rows units) : Homes (rows.push d) (units.push u) := by
   simpa only [Homes,Array.size_push,Nat.add_right_cancel_iff] using h
 
-structure State (n : Nat) (s : St) : Prop where
+structure State (n : Extent) (s : St) : Prop where
   types : Good n s.types
   names : Good n s.names
   ctors : Ids n s.ctors
@@ -109,6 +138,6 @@ structure State (n : Nat) (s : St) : Prop where
 instance : Bound St := ⟨State, by
   intro n m a h p
   cases p
-  constructor <;> first | assumption | apply Bound.more h; assumption | (intro k v i pair j; apply Nat.lt_of_lt_of_le _ h; solve_by_elim)⟩
+  constructor <;> first | assumption | apply Bound.more h; assumption | (intro k v i pair j; apply Nat.lt_of_lt_of_le _ h.1; solve_by_elim)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

@@ -108,7 +108,7 @@ theorem step (n : Nat) : Step n := by
       advance_pureMethodAt prev,
       advance_selfCallAt prev⟩
 
-variable {k : Nat}
+variable {k : Extent}
 
 theorem Safe.ty a :
     Safe k (Check.ty a) :=
