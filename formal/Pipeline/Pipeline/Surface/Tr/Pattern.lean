@@ -175,12 +175,71 @@ def payload {Φ} : Nat → Cx → Var → (pts : List Ty) → Nat → List _root
 
 end
 
-/-- Only binding patterns introduce a local for a wildcard. In a match
-or a require-let the checker leaves the previous scope untouched. -/
-def bindingPattern : _root_.Surface.Pattern → _root_.Surface.Pattern
-  | .mk .wild sp => .mk (.path ⟨[⟨"_", sp⟩], sp⟩) sp
-  | .mk (.tuple ps) sp => .mk (.tuple (ps.map bindingPattern)) sp
-  | p => p
+/-- A graph may use the spelling of a checker slot as a source identifier.
+Keep the introducing operation until we install the ordered local writes. -/
+inductive BindingOrigin where
+  | source (name : String)
+  | tuple
+  | step
+  | key
+
+def BindingOrigin.name : BindingOrigin → String
+  | .source x => x
+  | .tuple => "(tuple)"
+  | .step => "(step)"
+  | .key => "(key)"
+
+/-- A slot may alias an existing scrutinee. A projected subtuple and a
+source component need a let at the point the checker introduces them. -/
+inductive BindingWrite (Φ : FnTyEnv) where
+  | alias (origin : BindingOrigin) (target : Var)
+  | define (origin : BindingOrigin) (value : PLet Φ)
+
+def BindingWrite.localEntry {Φ} : BindingWrite Φ → String × Var
+  | .alias origin x => (origin.name, x)
+  | .define origin l => (origin.name, l.x)
+
+def BindingWrite.toLet {Φ} : BindingWrite Φ → Option (PLet Φ)
+  | .alias .. => none
+  | .define _ l => some l
+
+/-- Follow letPatternAt, including its preorder tuple writes. All projections
+read the original scrutinee, so later subtuples can shadow the previous
+tuple slot without changing the value used by their siblings. -/
+def bindingWrites {Φ} : Nat → Cx → Option Var → _root_.Surface.Pattern → CTy →
+    (τ : Ty) → Open Φ τ → E (List (BindingWrite Φ))
+  | 0, _, _, _, _, _, _ => fuelErr
+  | fuel+1, cx, root, .mk k _, c, τ, v => do
+    match k with
+    | .path p =>
+      let x := _root_.Surface.Check.pathText p
+      return [.define (.source x) ⟨cx.name x, τ, v⟩]
+    | .wild => return [.define (.source "_") ⟨cx.name "_", τ, v⟩]
+    | .tuple pats =>
+      let .tuple cs := c | throw "translator: a tuple pattern on another type"
+      if pats.length != cs.length then throw "translator: a tuple pattern of the wrong length"
+      let ts ← cs.mapM cx.lay
+      let whole : Open Φ (Front.tupTy ts) := fun Γ => do (← v Γ).at? (Front.tupTy ts) "a tuple"
+      let slot : BindingWrite Φ := match root with
+        | some x => .alias .tuple x
+        | none => .define .tuple ⟨cx.temp "tuple", τ, v⟩
+      let parts ← (pats.zip cs).zipIdx.mapM fun ((q, t), i) =>
+        let ty := ts.getD i .bool
+        bindingWrites fuel cx none q t ty (fieldO ts i whole ty)
+      return slot :: parts.flatten
+    | _ => throw "translator: a binding needs a name or tuple"
+
+/-- Only a non-path action result adds the checker's step slot. The
+component writes come last and hence shadow any earlier slot or local. -/
+def matchBinding {Φ} (fuel : Nat) (cx : Cx) (bound : Bool) (x : Var)
+    (p : _root_.Surface.Pattern) (c : CTy) (τ : Ty) : E (PRes Φ) := do
+  let writes ← bindingWrites (Φ := Φ) fuel cx (some x) p c τ (fun _ => varAt x τ)
+  let writes := match bound, p with
+    | true, .mk (.path _) _ => writes
+    | true, _ => .alias .step x :: writes
+    | false, _ => writes
+  let locals := writes.foldl (fun ls w => w.localEntry :: ls) cx.locals
+  return ⟨trueO, true, writes.filterMap BindingWrite.toLet, { cx with locals }⟩
 
 /-- A binder's pattern (`Elab.bindOne`): the binder's variable, the bindings of the pattern's
 names from it, and the context with them bound. A pattern that may not match is refused. -/
@@ -191,7 +250,7 @@ def bindPat {Φ} (fuel : Nat) (cx : Cx) (pat : _root_.Surface.Pattern) (c : CTy)
   | .mk .wild _ => return (cx.name "_", [], cx.bind "_")
   | pat =>
     let x := cx.temp "b"
-    let r ← matchPat (Φ := Φ) fuel cx.deeper (bindingPattern pat) c τ (fun _ => varAt x τ)
+    let r ← matchBinding (Φ := Φ) fuel cx.deeper false x pat c τ
     if !r.isTrue then throw "translator: a binder with a pattern that may not match"
     return (x, r.lets, r.cx)
 
