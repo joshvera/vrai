@@ -156,6 +156,26 @@ private theorem checkedPair {u w} (h : (Check.pairCheckedV v y sp).run s = .ok (
     exact ⟨compat,rfl,same⟩
   · cases done; exact ⟨compat,rfl,same⟩
 
+/-- The join checks exactly the compatibility needed by expectedV.
+A sibling hint cannot narrow a literal to Nat. Coercions can still
+write to the recording tables, preserving the lexical body and owner. -/
+theorem siblingExpr {p q}
+    (inner : (Check.exprInnerAt d x (some (Check.siblingTy v.ty))).run s = .ok (y,a))
+    (join : (Check.pairCheckedV v y x.sp).run a = .ok ((p,q),z)) :
+    ∃ out, (Check.exprAt (d+1) x (some (Check.siblingTy v.ty))).run s =
+      .ok (Check.coerce y (Check.siblingTy v.ty),out) ∧
+      out.body = a.body ∧ out.within = a.within := by
+  have compat := (checkedPair join).1
+  have notNat : (Check.siblingTy v.ty == Check.Ty.nat) = false := by
+    cases v.ty <;> simp only [Check.siblingTy] <;> rfl
+  rw [Check.exprAt.eq_def]
+  dsimp only
+  rw [StateT.run_bind,inner,BodyHistory.okBind]
+  simp only [Check.expectedV,Check.expectTy,compat,Check.narrowsToNat,notNat,
+    Bool.not_true,Bool.false_and,Bool.and_false,Bool.false_eq_true,↓reduceIte]
+  split <;> simp only [StateT.run_bind,StateT.run_get,pure_bind]
+  repeat' first | exact ⟨_,rfl,rfl,rfl⟩ | split
+
 private theorem neutral {t u : Check.Ty} (kind : scalar t = some u) (y : Check.Ty) :
     (Check.siblingTy t == Check.Ty.nat) = false ∧
     Check.narrowsToNat y (Check.siblingTy t) = false ∧

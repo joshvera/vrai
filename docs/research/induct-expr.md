@@ -171,7 +171,7 @@ Checkpoint 16 removes `RootLookup` and `RecordingModes` from
 `checkedReached`. `OperandBindings.frames` uses the same effect law
 for both ordinary operands and direct collection slots. `operandBindings`
 still needs restoration of the lexical body and owner. The local example
-has 25 named `sorry` sites, down from 27.
+has 24 named `sorry` sites, down from 27.
 
 [BodyExprTyped](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprTyped.lean)
 recovers the first pair and each subsequent accumulator from the checker
@@ -190,13 +190,19 @@ smaller-depth hypothesis. `typedBinary` pays the extra level for a
 bit-vector left operand even when only the right span has a recording.
 The four operators now use `Descent.typedTerm` and are excluded from
 `Pending`. The proof establishes translation success under the visit,
-scan and recording premises. Two new obligations remain.
+scan and recording premises.
 
-* `typedPrefixRecording` excludes an effective coercion or bit-vector read
-  at the span of a skipped prefix.
-* `siblingBindings` restores the lexical body and owner after the inner
-  check of a joined sibling. The checker effect supplies the remaining
-  frame fields.
+For a joined sibling, `siblingExpr` reconstructs a successful `exprAt`
+from the actual inner check. The join supplies compatibility and
+`siblingTy` rules out a top-level Nat expectation. The extra `expectedV`
+step can write a coercion, but preserves the lexical body and owner.
+`Descent.typedSibling` uses `go.stable` on the reconstructed check to
+recover these fields for the inner state. Translation still follows
+the original inner check and join.
+
+`typedPrefixRecording` remains open. It excludes an effective coercion
+or bit-vector read at a skipped prefix. ICR #6 preserves slots after
+actual checks. A flattened prefix has no check of its own.
 
 Checkpoint 15 discharged `subsetLeft`. `Descent.subsetLeft` recovers the left operand's checker
 input in all three cases of `PairOrder`. When the right operand runs
@@ -463,7 +469,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 217 named results for dependencies outside `propext`,
+It checks 218 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The typed-chain controls exercise inferred and expected empty operands,
 reject pairs of untyped empty operands and check skipped bit-vector

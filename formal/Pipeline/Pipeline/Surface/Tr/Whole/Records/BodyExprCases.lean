@@ -162,7 +162,6 @@ structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   history : TypeHistory rs c
   skipped : SkippedWrites rs c
   typedPrefix : FlatTyped rs c
-  siblings : SiblingBindings rs c
   names : ∀ {i b p s w r u v z n Φ Γ τ},
     BodyUse rs i b (.mk (.path p) s) w r u v z n Φ Γ c τ →
     c.wantAtRec c.unit s = none → PathInfo b c p r.ty τ
@@ -359,7 +358,7 @@ theorem Cases.translate (casesAt : Cases rs c)
       cases layout
       exact term
     | union | intersect | sub | concat =>
-      exact go.typedTerm (by constructor) recording laws.siblings laws.typedPrefix plain
+      exact go.typedTerm (by constructor) recording laws.typedPrefix plain
         here.toFrame here.path checked layout
     | in_ => exact False.elim (pending trivial)
   | set xs => exact False.elim (setForm ⟨xs,rfl⟩)

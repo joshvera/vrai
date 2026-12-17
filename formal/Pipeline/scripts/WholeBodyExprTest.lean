@@ -29,7 +29,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``bitsLayout, ``negativeRun, ``negativeLayout, ``Trace.bitLayout, ``integerTerm,
     ``suffixTerm, ``bvArgument, ``Descent.negativeTerm, ``layoutMore, ``tupleRun,
     ``tupleLayout, ``layoutCons, ``Descent.items, ``Descent.tupleTerm, ``flattenedLeft,
-    ``scalarRhs, ``pairRun, ``Trace.scalarEq, ``scalarLayout, ``siteLayout, ``scalarRun,
+    ``siblingExpr, ``scalarRhs, ``pairRun, ``Trace.scalarEq, ``scalarLayout, ``siteLayout, ``scalarRun,
     ``scalarRead, ``numericScalar, ``Descent.scalarChild, ``Descent.scalarPair,
     ``scalarBinary, ``Descent.scalarTerm, ``Trace.scalarExpected, ``arithmeticValues,
     ``arithmeticRun, ``arithmeticBinary, ``Descent.arithmeticSpine,

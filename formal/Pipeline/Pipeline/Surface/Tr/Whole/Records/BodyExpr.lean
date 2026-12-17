@@ -1017,12 +1017,6 @@ def FlatTyped (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     TypedOp op → TypedOp.Spine op i w b (.mk (.binary op l r) sp) v z →
     c.wantAtRec c.unit sp = none ∧ bvAt c sp = none
 
-/-- The inner check of a joined operand has no expected-value wrapper. -/
-def SiblingBindings (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b x w n raw mid z}, ValuePath rs c (i+2) b x w n →
-    Finish rs c n i b x w raw mid raw z →
-    (Check.exprInnerAt (i+1) x w).run b = .ok (raw,z) → Restores b z
-
 theorem Descent.typedFull (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (recording : LayoutRecording rs cx) (path : ValuePath rs cx i before e want n)
     (frame : Frame st before Γ cx) (run : (Check.exprAt i e want).run before = .ok (v,after)) :
@@ -1038,7 +1032,7 @@ theorem Descent.typedFull (go : Descent rs d Φ Γ cx) (le : i ≤ d)
 
 theorem Descent.typedSibling {actual j a p q}
     (go : Descent rs d Φ Γ cx) (le : j ≤ d) (kind : TypedOp op)
-    (recording : LayoutRecording rs cx) (lex : SiblingBindings rs cx)
+    (recording : LayoutRecording rs cx)
     (parent : VisitPath rs cx actual (i+5) before (.mk (.binary op l r) sp) want n)
     (plain : cx.wantAtRec cx.unit sp = none)
     (prev : TypedOp.Sibling op want before l r i j v a) (frame : Frame st a Γ cx)
@@ -1057,7 +1051,10 @@ theorem Descent.typedSibling {actual j a p q}
       obtain ⟨b,body⟩ := innerRun inner
       have finish : Finish rs cx (n-3) j a r _ y b y u :=
         .typed parent kind plain prev rfl body inner join
-      have stable := (lex path finish inner).preserves
+      obtain ⟨_,full,scope,owner⟩ := siblingExpr inner join
+      obtain ⟨bindings,_,within,_,_⟩ := go.stable path full
+      have lexical : Restores a u := ⟨scope.symm.trans bindings,owner.symm.trans within⟩
+      have stable := lexical.preserves
         (((BodyHistory.Pass.step (j+1)).exprInnerAt r _).run inner)
       obtain ⟨_,layout,value⟩ := go.compared (by omega) recording path frame finish
       have last := joinedState join
@@ -1071,7 +1068,7 @@ theorem Descent.typedSibling {actual j a p q}
 /-- Preserve the actual inference order of the first pair. Once
 both checks finish, their terms are consumed in source order. -/
 theorem Descent.typedFirst {actual p q} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (kind : TypedOp op) (recording : LayoutRecording rs cx) (lex : SiblingBindings rs cx)
+    (kind : TypedOp op) (recording : LayoutRecording rs cx)
     (parent : VisitPath rs cx actual (i+5) before (.mk (.binary op l r) sp) want n)
     (plain : cx.wantAtRec cx.unit sp = none) (atomic : sameLeft op l ≠ true)
     (frame : Frame st before Γ cx)
@@ -1124,7 +1121,7 @@ theorem Descent.typedFirst {actual p q} (go : Descent rs d Φ Γ cx) (le : i ≤
       exact reverse order rhs lhs (fun _ _ => (joinedLayout join _ _).symm) (joinedLeftLayout join)
     | left order lhs rhs =>
       obtain ⟨mid,left⟩ := go.typedFull (by omega) recording (edge (.lhs order)) frame lhs
-      obtain ⟨done,same,pos,right⟩ := go.typedSibling (by omega) kind recording lex parent plain
+      obtain ⟨done,same,pos,right⟩ := go.typedSibling (by omega) kind recording parent plain
         (.head atomic infer order lhs) mid rhs
       refine ⟨done,pos,?_⟩
       intro τ lay
@@ -1132,7 +1129,7 @@ theorem Descent.typedFirst {actual p q} (go : Descent rs d Φ Γ cx) (le : i ≤
       exact ⟨left _ lay,right _ lay⟩
 
 theorem Descent.typedNext {actual a p q} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (kind : TypedOp op) (recording : LayoutRecording rs cx) (lex : SiblingBindings rs cx)
+    (kind : TypedOp op) (recording : LayoutRecording rs cx)
     (parent : VisitPath rs cx actual (i+5) before (.mk (.binary op l r) sp) want n)
     (plain : cx.wantAtRec cx.unit sp = none) (prev : TypedOp.Spine op i want before l v a)
     (frame : Frame st a Γ cx)
@@ -1149,13 +1146,13 @@ theorem Descent.typedNext {actual a p q} (go : Descent rs d Φ Γ cx) (le : i �
     obtain ⟨_,_,_,_,trace⟩ := traceExpr rhs
     exact ⟨done,fun _ _ => rfl,(go.budget rp).2.1,fun _ lay => right _
       (trace.expectedLayout.trans ((TypedOp.operandLayout op _ st _).trans lay))⟩
-  · exact go.typedSibling le kind recording lex parent plain (.later (by assumption) prev) frame run
+  · exact go.typedSibling le kind recording parent plain (.later (by assumption) prev) frame run
 
 /-- The prefix produces a frame before the next check. Its layout
 is requested only after that check supplies the sibling join. -/
 theorem Descent.typedSpine {actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (kind : TypedOp op) (recording : LayoutRecording rs cx)
-    (lex : SiblingBindings rs cx) (flat : FlatTyped rs cx)
+    (flat : FlatTyped rs cx)
     (tree : TypedOp.Spine op i want before e v after)
     (path : VisitPath rs cx actual (i+5) before e want n) (frame : Frame st before Γ cx)
     (root : actual = true → cx.wantAtRec cx.unit e.sp = none) :
@@ -1173,7 +1170,7 @@ theorem Descent.typedSpine {actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
   | start atomic pair combine =>
     obtain ⟨plain,miss⟩ := skipped path (.start atomic pair combine) root
     obtain ⟨rfl,same,form⟩ := TypedOp.values kind combine
-    obtain ⟨done,pos,values⟩ := go.typedFirst le kind recording lex path plain atomic frame pair
+    obtain ⟨done,pos,values⟩ := go.typedFirst le kind recording path plain atomic frame pair
     refine ⟨done,miss,?_⟩
     intro τ layout
     rw [same] at layout
@@ -1184,7 +1181,7 @@ theorem Descent.typedSpine {actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     obtain ⟨plain,miss⟩ := skipped path (.extend prev pair combine) root
     obtain ⟨rfl,same,form⟩ := TypedOp.values kind combine
     obtain ⟨mid,skip,left⟩ := ih (.typedPrefix path kind plain prev) nofun
-    obtain ⟨done,joined,pos,right⟩ := go.typedNext le kind recording lex path plain prev mid pair
+    obtain ⟨done,joined,pos,right⟩ := go.typedNext le kind recording path plain prev mid pair
     refine ⟨done,miss,?_⟩
     intro τ layout
     rw [same] at layout
@@ -1195,14 +1192,14 @@ theorem Descent.typedSpine {actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
 
 theorem Descent.typedTerm (go : Descent rs d Φ Γ cx)
     (kind : TypedOp op) (recording : LayoutRecording rs cx)
-    (lex : SiblingBindings rs cx) (flat : FlatTyped rs cx)
+    (flat : FlatTyped rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ) :
     ∃ z, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
   obtain ⟨i,rfl,tree⟩ := TypedOp.recover kind run
-  exact ((go.typedSpine (by omega) kind recording lex flat tree path frame
+  exact ((go.typedSpine (by omega) kind recording flat tree path frame
     (fun _ => plain)).2.2 τ layout).1
 
 end
@@ -2028,8 +2025,6 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
   have flatTyped : FlatTyped rs c := by
     sorry -- [typedPrefixRecording] no effective meet or bit-vector read at a skipped typed prefix
-  have siblings : SiblingBindings rs c := by
-    sorry -- [siblingBindings] restore the lexical body and owner after the joined inner check
   have writes : PathRecording rs c := by
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
@@ -2135,7 +2130,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨target,rawLayout,go.scalarTerm .ge recording plain reached.toFrame reached.path checked rawLayout⟩
     | in_ => sorry -- [membership] probe type, literal set or range bound owner
     | union | intersect | sub | concat =>
-      exact ⟨target,rawLayout,go.typedTerm (by constructor) recording siblings flatTyped plain
+      exact ⟨target,rawLayout,go.typedTerm (by constructor) recording flatTyped plain
         reached.toFrame reached.path checked rawLayout⟩
     | xor =>
       exact ⟨target,rawLayout,go.scalarTerm .xor recording plain reached.toFrame reached.path checked rawLayout⟩
