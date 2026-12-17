@@ -561,6 +561,95 @@ private theorem blockRoom {d fuel : Nat} {c : Cx} {step : Bool} {xs : List Stmt}
       | split at hx
       | (cases hx; refine ⟨_,rfl,?_⟩; repeat' first | omega | contradiction | split)
 
+/-- The scan of the statements remaining at translator fuel n. The
+extra unit belongs to the block wrapper, already crossed at entry. -/
+def BlockScan (c : Cx) (step : Bool) (n : Nat) (xs : List Stmt) (e : Expr) : Prop :=
+  block (walk 1000) c (n+1) step (.mk xs e default) = .ok ()
+
+private theorem peel {step : Bool} {x : Stmt} {xs : List Stmt} {n left : Nat}
+    {f : Stmt → Nat → Except Problem (ForInStep Nat)}
+    (loop : forIn (x :: xs) (n + stmtCost step x + 1) f = .ok left)
+    (cost : ∀ s j a, f s j = .ok a → a = .yield (j - stmtCost step s)) :
+    forIn xs (n+1) f = .ok left := by
+  rw [List.forIn_cons] at loop
+  obtain ⟨a,first,rest⟩ := splitRun loop
+  rw [cost _ _ _ first, show n + stmtCost step x + 1 - stmtCost step x = n+1 by omega] at rest
+  exact rest
+
+theorem BlockScan.suffix {step : Bool} {c : Cx} {n : Nat} {x : Stmt} {xs : List Stmt} {e : Expr}
+    (h : BlockScan c step (n + stmtCost step x) (x :: xs) e) :
+    BlockScan c step n xs e := by
+  unfold BlockScan block at h ⊢
+  obtain ⟨z,loop,last⟩ := splitRun h
+  have rest := peel (step := step) (n := n) (x := x) (xs := xs) loop (by
+    clear last loop
+    intro s j a hx
+    generalize walk 1000 = go at hx
+    cases s <;> cases step <;> simp only [stmtCost,Bool.false_eq_true,↓reduceIte] at hx ⊢
+    all_goals
+      repeat' first
+        | contradiction
+        | obtain ⟨_,_,hx⟩ := splitRun hx
+        | split at hx
+        | (cases hx; apply congrArg ForInStep.yield; repeat' first | omega | contradiction | split))
+  dsimp only
+  rw [rest]
+  exact last
+
+/-- The original depth index tracks syntax recursion separately from
+the translator fuel. A successful tail still has both. -/
+def Scanned (d : Nat) (c : Cx) (n : Nat) (j : Job) : Prop := walk d c n j = .ok ()
+
+def AtTypeScan (d : Nat) (c : Cx) (n : Nat) (e : Expr) : Prop :=
+  atType (walk d) c n e = .ok ()
+
+theorem BlockScan.tail {step : Bool} {c : Cx} {n : Nat} {e : Expr}
+    (h : BlockScan c step n [] e) :
+    Scanned 1000 c n (if step then .action e else .value e) := by
+  simp only [BlockScan,block] at h
+  rw [List.forIn_nil, pure_bind] at h
+  exact h
+
+theorem Scanned.actionRoom {d n : Nat} {c : Cx} {e : Expr}
+    (h : Scanned d c n (.action e)) : 0 < n := by
+  cases d with
+  | zero => contradiction
+  | succ d => exact tailRoom (d := d) (step := true) (e := e) h
+
+theorem Scanned.branches {d n : Nat} {c : Cx} {test no : Expr} {yes : Block} {sp : Span}
+    (h : Scanned d c (n+1) (.action (.mk (.if_ test yes (some no)) sp))) :
+    ∃ k, d = k+1 ∧ AtTypeScan k c n test ∧ Scanned k c n (.block true yes) ∧
+      Scanned k c n (.action no) := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Scanned,walk] at h
+    obtain ⟨_,_,h⟩ := splitRun h
+    simp only [action,Expr.k,Nat.add_sub_cancel] at h
+    obtain ⟨_,guard,h⟩ := splitRun h
+    obtain ⟨_,block,h⟩ := splitRun h
+    exact ⟨d,rfl,guard,block,h⟩
+
+theorem Scanned.actionBlock {d n : Nat} {c : Cx} {b : Block} {sp : Span}
+    (h : Scanned d c (n+1) (.action (.mk (.block b) sp))) :
+    ∃ k, d = k+1 ∧ Scanned k c n (.block true b) := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Scanned,walk] at h
+    obtain ⟨_,_,h⟩ := splitRun h
+    exact ⟨d,rfl,h⟩
+
+theorem Scanned.stateRecord {d n : Nat} {c : Cx} {p args fs base sp}
+    (h : Scanned d c (n+1) (.action (.mk (.struct p args fs base) sp))) :
+    ∃ k, d = k+1 ∧ Scanned k c n (.value (.mk (.struct p args fs base) sp)) := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Scanned,walk] at h
+    obtain ⟨_,_,h⟩ := splitRun h
+    exact ⟨d,rfl,h⟩
+
 private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUnit}
     (h : forIn xs PUnit.unit (fun x _ => do f x; pure (.yield PUnit.unit)) = .ok u) :
     ∀ x ∈ xs, f x = .ok () := by
@@ -575,12 +664,13 @@ private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUn
 
 /-- Keep enough room for every suffix and the final tail, including
 after any number of two-unit bindings. -/
-theorem scanCost {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
+theorem scanBlock {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
     {xs : List Stmt} {e : Expr} {sp}
     (selected : roots st = .ok rs) (ok : scan st = .ok ())
     (member : if step then r = rs.initial ∨ r = rs.next else ∃ p ∈ rs.tests, r = p.val)
     (body : r.fn.body = .mk xs e sp) :
-    (xs.map (stmtCost step)).sum < (if step then 999 else 998) := by
+    BlockScan (Cx.forCall st r.unit r.key r.fn.name.text) step
+      (if step then 999 else 998) xs e := by
   unfold scan at ok
   obtain ⟨_,sel,h⟩ := splitRun ok
   obtain rfl := Except.ok.inj (sel.symm.trans selected)
@@ -598,8 +688,16 @@ theorem scanCost {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
       · exact next
   rw [scanRoot,body,walk] at root
   obtain ⟨_,_,blockOk⟩ := splitRun root
-  have room := blockRoom (d := 999) (step := step) (xs := xs) (e := e) (sp := sp) blockOk
-  cases step <;> exact room
+  cases step <;> exact blockOk
+
+theorem scanCost {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
+    {xs : List Stmt} {e : Expr} {sp}
+    (selected : roots st = .ok rs) (ok : scan st = .ok ())
+    (member : if step then r = rs.initial ∨ r = rs.next else ∃ p ∈ rs.tests, r = p.val)
+    (body : r.fn.body = .mk xs e sp) :
+    (xs.map (stmtCost step)).sum < (if step then 999 else 998) := by
+  have root := scanBlock selected ok member body
+  exact blockRoom (d := 999) (step := step) (xs := xs) (e := e) (sp := default) root
 
 theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
     {xs : List Stmt} {e : Expr} {sp}

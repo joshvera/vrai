@@ -382,6 +382,26 @@ theorem tightLet {st : St} {rs : BodyLimits.RequestRoots st} {d b p ann sp tail 
   obtain ⟨j,h,room⟩ := here.letRoom selected ordinary
   omega
 
+/-- The scan may fall through on a missing else. No checked loop
+can enter this case, independent of its translation budget. -/
+theorem missingElse {d b z test yes sp state}
+    (run : (Check.stepAt (d+1) (.mk (.if_ test yes none) sp) state).run b = .ok ((),z)) :
+    False := by
+  refine stepIfInduction (P := fun _ e => e ≠ .mk (.if_ test yes none) sp) run ?_ ?_ rfl
+  · intro _ _ leaf _ eq
+    subst_vars
+    exact leaf
+  · intros
+    intro eq
+    cases eq
+
+/-- The no arm has its own fuel check even at the last else. -/
+theorem tightElse {l c test yes no sp}
+    (h : BodyLimits.Scanned l c 1 (.action (.mk (.if_ test yes (some no)) sp))) :
+    False := by
+  obtain ⟨_,_,_,_,other⟩ := h.branches
+  exact Nat.lt_irrefl 0 other.actionRoom
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -416,6 +436,11 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodySound.recordingAtEntry, ``BodySound.selectedTables, ``checkedRootLookup,
     ``BodyLimits.length_le_cost, ``BodyLimits.scanCost, ``oneOfPath, ``patternCost,
     ``actionLetCost, ``Move.cost, ``StmtPath.room, ``StmtReached.letRoom, ``tightLet,
+    ``BodyLimits.scanBlock, ``BodyLimits.BlockScan.suffix, ``BodyLimits.BlockScan.tail,
+    ``BodyLimits.Scanned.actionRoom, ``BodyLimits.Scanned.branches,
+    ``BodyLimits.Scanned.actionBlock, ``BodyLimits.Scanned.stateRecord,
+    ``StmtPath.scanned, ``StmtReached.scannedTail, ``stepIfInduction, ``actionLeaf,
+    ``actionChain, ``ActionReached.translateTail, ``missingElse, ``tightElse,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

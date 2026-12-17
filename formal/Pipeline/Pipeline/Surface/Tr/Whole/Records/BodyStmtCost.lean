@@ -107,4 +107,41 @@ theorem StmtReached.letRoom (selected : BodyLimits.roots st = .ok rs)
   have len := BodyLimits.length_le_cost step xs
   exact ⟨n-2,by omega,by omega⟩
 
+/-- The scanner does not install target variables. It uses the very
+same recording key, unit, stack and constant context at every suffix. -/
+def scanCx (c : Cx) := { caller c with self := none }
+
+private theorem scanBindState (c : Cx) (f : SFn) :
+    scanCx (c.bindState f) = scanCx c := by
+  unfold Cx.bindState
+  split <;> rfl
+
+theorem StmtPath.scanned (selected : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.scan st = .ok ())
+    (path : StmtPath rs tail step d b xs n Γ c) :
+    BodyLimits.BlockScan (scanCx c) step n xs tail := by
+  induction path with
+  | @root r b c xs sp Γ entry body =>
+    have req := entry.requested
+    cases step with
+    | true =>
+      rcases req with ⟨init,_,rfl⟩ | ⟨next,_,rfl⟩
+      · exact BodyLimits.scanBlock (step := true) selected scan (.inl init) body
+      · rw [scanBindState]
+        exact BodyLimits.scanBlock (step := true) selected scan (.inr next) body
+    | false =>
+      obtain ⟨⟨_,q,hit,same⟩,rfl⟩ := req
+      rw [scanBindState]
+      exact BodyLimits.scanBlock (step := false) selected scan ⟨q,List.mem_of_getElem? hit,same⟩ body
+  | suffix _ _ move ih =>
+    rw [← move.cost] at ih
+    unfold scanCx
+    rw [moveCaller move]
+    exact ih.suffix
+
+theorem StmtReached.scannedTail (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs step d b [] tail n Γ c) :
+    BodyLimits.Scanned 1000 (scanCx c) n (if step then .action tail else .value tail) :=
+  (here.path.scanned selected here.scan).tail
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 124 named
+The `experimental-whole-batch` recipe builds it and checks all 139 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -134,7 +134,11 @@ checker depth constant and quantify over independent translation fuel.
   dispatch a block or another step. `actionBlock` and `valueBlock` lift block
   results. `actionIf` preserves both guards in order. `valueIf` uses the
   recorded join type. The checker flattens else-if chains and rejects a
-  missing else in both modes. Extracting the children from that loop remains open.
+  missing else in both modes. [BodyStmtChain](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChain.lean)
+  extracts each checked condition and block in order for actions.
+  [BodyStmtAction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAction.lean)
+  combines their child translations. The value loop still has to account
+  for the checker’s sibling type inference.
 * There is no assignment or early-return statement. Each branch returns
   its tail. A field update uses `ExprKind.struct` with a base. For init
   and next, `returnStruct` passes the result to the continuation and
@@ -280,7 +284,17 @@ can enqueue more work. Each pop preserves the flag in the next job's input.
 input. It applies to every `At` without a selection or layout assumption.
 [`withLayouts`](../../formal/Pipeline/scripts/WholeBodySoundTest.lean)
 now needs only the child proofs. The shared `BodyLimits.scanRoom` supplies
-the initial statement-count bound.
+the initial statement-count bound. `StmtPath.scanned` carries the successful
+scan through every move at the exact wrapper cost. At the empty suffix,
+`ActionReached.translateTail` supplies that scan, the actual step check
+and the top continuation. A final else block uses `stepBlockAt` directly.
+A final record passes through `stepAt` before its value check. The
+translation uses the same fuel in either case. The `missingElse` and
+`tightElse` controls exclude a missing arm and an arm with no fuel left.
+
+The remaining `TailChildren` hypotheses are the expression and block
+translations for each checked branch, the state term for a record, and
+the other leaf steps. They never require the translation of an if chain.
 
 ## Reusing statement visits in expressions
 
