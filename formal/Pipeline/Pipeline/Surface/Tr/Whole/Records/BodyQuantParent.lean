@@ -694,4 +694,236 @@ theorem scannedTupleMap {keys : List SExpr}
   exact ⟨restore,tupleRead record run visit shape stored,union.children here.finalState inputs,
     ih k rfl pos project paid⟩
 
+variable {x : _root_.Surface.Ident} {path binder bsp : Span} {ss : List SStmt} {tail : SExpr}
+
+private theorem namedSeparate (sep : Separate cx) (x : String) :
+    Separate ((cx.quantVar x).bind x) := by
+  apply BodyStmt.Separate.bind
+  unfold Cx.quantVar
+  split
+  · exact tupleSeparate (ps := []) (sp := default) cx
+  · exact sep
+
+private theorem namedBinding {mode : BodyLimits.Mode} {u : St}
+    (other : (mode == .sequence) = false)
+    (scan : NamedScan mode cx k l [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] block)
+    (run : (checkDomain d dom).run s = .ok (t,b))
+    (note : (Check.notePat pos t).run b = .ok ((),m))
+    (write : (Check.bind x.text t).run m = .ok ((),u))
+    (inputs : BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u
+      (.mk (.path ⟨[x],path⟩) pos) dom) :
+    ∃ σ, DomainChild k Φ Γ cx pos dom t σ ∧ Front.lay cx.st Front.layDepth t = some σ ∧
+      Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) := by
+  obtain ⟨post,hist,domain,_⟩ := inputs t b m run note (.name write)
+  have frame := afterNote post note
+  obtain ⟨a,visit,same,entries,child⟩ := scan.entry
+  have site := scanAtPrefix (left := []) (n := k+1) other entries rfl
+  obtain ⟨σ,value,layout,_⟩ := site.domain (congrArg Cx.st same.symm)
+    (congrArg Cx.unit same.symm) (congrArg Cx.key same.symm) child run note frame hist domain
+  obtain ⟨_,_,_,hit,_,scope,_⟩ :=
+    quantNameBinding (Φ := Φ) (k := k) (pos := path) (sp := pos) frame write layout
+  cases hit
+  exact ⟨_,value,layout,scope⟩
+
+private theorem chooseRun :
+    Check.exprBodyAt (d+1) (.mk (.quant .choose whole block) sp) w =
+      Check.scope (do
+        let (ts,_) ← Check.bindersAt d whole false
+        let _ ← Check.blockAt d block (some .bool)
+        return { ty := ts.head! }) := by
+  rw [Check.exprBodyAt.eq_def]
+  rfl
+
+/-- A choice returns the sole binder type. The checked predicate runs
+at the fresh target selected by quantVar, including under shadowing. -/
+theorem scannedChoose
+    (here : BodyExpr.ExprReached rs (d+2) before
+      (.mk (.quant .choose [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)
+      w raw after v z (k+2) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
+      (.quant .choose [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)))
+    (domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
+      (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
+        .ok (([t],[]),u) →
+      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom)
+    (body : ∀ s t u a y, Check.enter.run before = .ok ((),s) →
+      (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
+        .ok (([t],[]),u) →
+      (Check.blockAt (d+1) (.mk ss tail bsp) (some .bool)).run u = .ok (a,y) →
+      Check.leave.run y = .ok ((),after) → Front.lay cx.st Front.layDepth t = some τ →
+      Frame u (Γ.extend ((cx.quantVar x.text).name x.text) τ) ((cx.quantVar x.text).bind x.text) →
+      Separate ((cx.quantVar x.text).bind x.text) →
+      BodyLimits.Scanned l cx k (.block false (.mk ss tail bsp)) →
+      ∃ r, trBlockAt (k+1) Φ (Γ.extend ((cx.quantVar x.text).name x.text) τ)
+        ((cx.quantVar x.text).bind x.text) .bool ss tail = .ok r) :
+    BodyExpr.Ready (k+2) Φ Γ cx
+      (.mk (.quant .choose [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp) τ := by
+  have visits := namedScan false plain scan
+  have check := here.body
+  rw [chooseRun] at check
+  obtain ⟨s,y,entry,inside,leave⟩ := BodyHistory.scopeRun check
+  obtain ⟨⟨ts,parts⟩,u,binders,rest⟩ := bindRun inside
+  obtain ⟨a,q,block,ret⟩ := bindRun rest
+  obtain ⟨t,b,m,run,note,write,eq⟩ := nameRun (bindersRun ▸ binders)
+  cases eq
+  obtain ⟨σ,value,layout,scope⟩ := namedBinding (by rfl) visits run note write
+    (domain s t u entry binders)
+  have result : ({ty := t} : V) = raw ∧ q = y := by
+    cases ret
+    exact ⟨rfl,rfl⟩
+  obtain ⟨rfl,rfl⟩ := result
+  have same := here.toTrace.intrinsicLayout.trans here.layout
+  rw [here.finalState] at layout
+  cases Option.some.inj (layout.symm.trans same)
+  rw [← here.finalState] at layout
+  exact choose plain value (body s t u a q entry binders block leave layout scope
+    (namedSeparate (visitScope Γ here.path).2.2.1 x.text) visits.body)
+
+private theorem sumRun
+    (run : (Check.exprBodyAt (d+1) (.mk (.quant .sum whole block) sp) w).run before =
+      .ok (raw,after)) :
+    ∃ s r u a y, Check.enter.run before = .ok ((),s) ∧
+      (Check.bindersAt d whole true).run s = .ok (r,u) ∧
+      (Check.blockAt d block none).run u = .ok (a,y) ∧
+      Check.isInt a.ty = true ∧ raw.ty = (if a.ty == .nat then .nat else .int) ∧
+      Check.leave.run y = .ok ((),after) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  obtain ⟨s,y,entry,inside,leave⟩ := BodyHistory.scopeRun run
+  obtain ⟨r,u,binders,more⟩ := bindRun inside
+  obtain ⟨a,q,body,ret⟩ := bindRun more
+  cases num : Check.isInt a.ty <;>
+    simp only [num,Bool.false_eq_true,↓reduceIte] at ret
+  · obtain ⟨_,_,_,bad⟩ := bindRun ret
+    obtain ⟨_,_,absurd,_⟩ := bindRun bad
+    contradiction
+  · cases ret
+    exact ⟨_,_,_,_,_,entry,binders,body,num,rfl,leave⟩
+
+/-- With a non-sequence operand the successful sum run also checks
+as an ordinary set binder. Both runs start with the very same exprAt. -/
+private theorem sumAsSet {u : St}
+    (run : (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
+      .ok (result,u))
+    (exclude : ∀ e i a b t, dom = .in_ e → d = i+1 →
+      (Check.exprAt i e none).run s = .ok (a,b) → a.ty ≠ .seq t) :
+    (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
+      .ok (result,u) := by
+  rw [bindersRun] at run ⊢
+  cases dom with
+  | type => exact run
+  | in_ e =>
+    simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc] at run ⊢
+    obtain ⟨t,b,check,rest⟩ := bindRun run
+    have ordinary : (Check.valueDomainAt d e none false).run s = .ok (t,b) := by
+      cases d with
+      | zero => rw [Check.valueDomainAt.eq_def] at check; contradiction
+      | succ i =>
+        rw [Check.valueDomainAt.eq_def] at check ⊢
+        obtain ⟨a,q,expr,tail⟩ := bindRun check
+        have same : (Check.exprAt i e none).run s = .ok (a,q) := expr
+        rw [StateT.run_bind]
+        simp only [Bool.false_eq_true,↓reduceIte,Option.map_none,same,Bind.bind,Except.bind]
+        cases ty : a.ty <;> simp only [ty] at tail ⊢
+        case seq => exact False.elim (exclude e i a q _ rfl rfl same ty)
+        all_goals exact tail
+    rw [StateT.run_bind,ordinary]
+    exact rest
+
+private theorem sumFrame {σ : Ty} {u : St}
+    (free : cx.temp "sa" ∉ cx.live)
+    (frame : Frame m Γ cx)
+    (write : (Check.bind x.text t).run m = .ok ((),u))
+    (layout : Front.lay cx.st Front.layDepth t = some σ) :
+    Frame u ((Γ.extend (cx.temp "sa") (.pair .int (.set σ))).extend
+      ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).deeper.bind x.text) := by
+  have keep : BodyStmt.Preserves cx Γ (Γ.extend (cx.temp "sa") (.pair .int (.set σ))) := by
+    intro y h
+    have ne : y ≠ cx.temp "sa" := by rintro rfl; contradiction
+    simp [TyEnv.extend,ne]
+  obtain ⟨_,_,_,hit,_,post,_⟩ := quantNameBinding (Φ := .empty) (k := 0)
+    (sp := default) (pos := default) (frame.preserve keep) write layout
+  cases hit
+  exact ⟨post.unit,post.owner,post.active,post.recording,post.scope.receiver,post.scope.visible⟩
+
+/-- The sum body has distinct ordinary and recursive target environments.
+The second domain runs at the same allowance under the recursive function
+binding, with no accumulator in its variable environment. -/
+def SumInputs (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (s b : St)
+    (x : String) (dom : _root_.Surface.Domain) (t : Check.Ty) (σ : Ty)
+    (ss : List SStmt) (tail : SExpr) : Prop :=
+  let scope := cx.quantVar x
+  let v := scope.name x
+  let arg := Ty.pair .int (.set σ)
+  let recFns := Φ.extend (cx.temp "sum") arg .int
+  (∃ u, trBlockAt (k+1) Φ (Γ.extend v σ) (scope.bind x) .int ss tail = .ok u) ∧
+  (∃ u, trBlockAt (k+1) recFns ((Γ.extend (cx.temp "sa") arg).extend v σ)
+    (scope.deeper.bind x) .int ss tail = .ok u) ∧
+  DomainIH l d k recFns Γ cx cx.deeper s b dom t
+
+/-- Recover the actual sum check before applying the two translations.
+The surviving operand recording excludes a sequence on this visit. -/
+theorem scannedSum
+    (here : BodyExpr.ExprReached rs (d+2) before
+      (.mk (.quant .sum [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)
+      w raw after v z (k+2) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
+      (.quant .sum [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)))
+    (keep : ∀ s e i a b, Check.enter.run before = .ok ((),s) → dom = .in_ e → d = i+1 →
+      (Check.exprAt i e none).run s = .ok (a,b) → BodyStmt.TypeWrite.Survives cx b e.sp)
+    (free : cx.temp "sa" ∉ cx.live)
+    (domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
+      (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
+        .ok (([t],[]),u) →
+      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom)
+    (body : ∀ s t b m u a y σ, Check.enter.run before = .ok ((),s) →
+      (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
+        .ok (([t],[]),u) →
+      (checkDomain d dom).run s = .ok (t,b) →
+      (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
+      (Check.blockAt (d+1) (.mk ss tail bsp) none).run u = .ok (a,y) →
+      Check.isInt a.ty = true → Check.leave.run y = .ok ((),after) →
+      Front.lay cx.st Front.layDepth t = some σ →
+      Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) →
+      Frame u ((Γ.extend (cx.temp "sa") (.pair .int (.set σ))).extend
+        ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).deeper.bind x.text) →
+      Separate ((cx.quantVar x.text).bind x.text) →
+      BodyLimits.Scanned l cx k (.block false (.mk ss tail bsp)) →
+      SumInputs l d k Φ Γ cx s b x.text dom t σ ss tail) :
+    BodyExpr.Ready (k+2) Φ Γ cx
+      (.mk (.quant .sum [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp) τ := by
+  have visits := namedScan true plain scan
+  obtain ⟨s,r,u,a,y,entry,binders,block,num,result,leave⟩ := sumRun here.body
+  have same := here.toTrace.intrinsicLayout.trans here.layout
+  rw [result] at same
+  have ty : Ty.int = τ := Option.some.inj (by split at same <;> exact same)
+  subst τ
+  have ordinary := sumAsSet binders (by
+    intro e i v b t eq depth expr seq
+    have record : s.record = true := by cases entry; exact here.recording
+    obtain ⟨_,hit,_,typed⟩ := BodyStmt.TypeWrite.agreement expr record
+      (keep s e i v b entry eq depth expr)
+    rw [typed rfl,seq] at hit
+    subst dom
+    exact sumNotSequence visits hit)
+  obtain ⟨t,b,m,run,note,write,rfl⟩ := nameRun (bindersRun ▸ ordinary)
+  have inputs := domain s t u entry binders
+  obtain ⟨σ,value,layout,scope⟩ := namedBinding (by rfl) visits run note write inputs
+  obtain ⟨post,_,_,_⟩ := inputs t b m run note (.name write)
+  have recScope := sumFrame free (afterNote post note) write layout
+  obtain ⟨simple,step,second⟩ := body s t b m u a y σ entry binders run note write block num
+    leave layout scope recScope (namedSeparate (visitScope Γ here.path).2.2.1 x.text) visits.body
+  apply sum plain value
+  refine ⟨simple,step,value.1,?_⟩
+  obtain ⟨ctx,visit,base,entries,child⟩ := visits.entry
+  have site := scanAtPrefix (mode := .sum) (left := []) (n := k+1) rfl entries rfl
+  specialize second σ layout
+  cases dom with
+  | in_ e =>
+    obtain ⟨i,p,depth,expr,set⟩ := domainValue run
+    exact second i p depth expr set (child k e (site.2.2.2.1 e rfl))
+  | type te =>
+    exact typedChild (c := cx.deeper) layout (site.2.2.2.2 te rfl) second
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

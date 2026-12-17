@@ -527,4 +527,67 @@ theorem mapShape {e : Expr}
     exact checkedShape ok
   · contradiction
 
+/-- A sum or choose must consume exactly one name. The body starts
+at the same allowance as the checked expression inside binderDom. -/
+structure NamedScan (mode : BodyLimits.Mode) (c : Cx) (n d : Nat) (bs : List Binder) (b : Block) : Prop where
+  form : ∃ x path sp dom pos, bs = [.mk (.mk (.path ⟨[x],path⟩) sp) dom pos]
+  body : Scanned d c n (.block false b)
+  entry : ∃ (a : ScanCx) (v : ValueVisit), a.toCx = c ∧
+    domains v a (n+2) mode bs = .ok true ∧
+    ∀ j e, v a j e = .ok () → Scanned d c j (.value e)
+
+private theorem namedResult {done : Bool}
+    (plain : c.wantAtRec c.unit sp = none) (other : (mode == .sequence) = false)
+    (one : (bs.length == 1 && bs.all fun (.mk p _ _) => (simple p).isSome) = true)
+    (run : domains visit a ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1+1)
+      mode bs = .ok done)
+    (same : a.toCx = c)
+    (child : ∀ j e, visit a j e = .ok () → Scanned d c j (.value e))
+    (tail : Scanned d c ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1-1)
+      (.block false b)) : NamedScan mode c n d bs b := by
+  simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at run tail
+  obtain ⟨len,names⟩ := Bool.and_eq_true_iff.mp one
+  obtain ⟨⟨p,dom,pos⟩,rfl⟩ := List.length_eq_one_iff.mp (eq_of_beq len)
+  refine ⟨?_,tail,a,visit,same,?_,child⟩
+  · simp only [List.all_cons,Bool.and_eq_true,List.all_nil,and_true] at names
+    unfold simple at names
+    split at names
+    · exact ⟨_,_,_,_,_,rfl⟩
+    · contradiction
+  · rw [← (scanLoop other run).1]; exact run
+
+theorem namedScan (sum : Bool) (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c (n+2) (.value (.mk
+      (.quant (if sum then .sum else .choose) bs b) sp))) :
+    NamedScan (if sum then .sum else .choose) c n d bs b := by
+  cases sum <;> unfold Scanned at scan
+  all_goals
+    obtain ⟨_,_,more⟩ := bindSuccess scan
+    obtain ⟨_,_,more⟩ := bindSuccess more
+    dsimp only [Expr.k,Expr.sp] at more
+    split at more
+    · rename_i one
+      obtain ⟨_,run,tail⟩ := bindSuccess more
+      exact namedResult plain (by rfl) one run rfl (fun _ _ h => h) tail
+    · contradiction
+
+/-- The checker also admits sequences for sum. A surviving sequence
+recording makes this particular scan fail at the domain visit. -/
+theorem sumNotSequence {x : Ident} {path pos : Span} {e : Expr} {u : Check.Ty}
+    (scan : NamedScan .sum c n d [.mk (.mk (.path ⟨[x],path⟩) sp) (.in_ e) pos] b) :
+    c.tyAtRec c.unit e.sp ≠ some (.seq u) := by
+  intro seq
+  obtain ⟨ctx,v,rfl,run,_⟩ := scan.entry
+  unfold domains at run
+  simp only [List.zipIdx_cons,List.zipIdx_nil,List.forIn_cons,List.forIn_nil,
+    simple,typed,seq] at run
+  obtain ⟨_,loop,_⟩ := bindSuccess run
+  obtain ⟨_,head,_⟩ := bindSuccess loop
+  obtain ⟨_,_,more⟩ := bindSuccess head
+  obtain ⟨_,_,more⟩ := bindSuccess more
+  split at more
+  · obtain ⟨_,_,bad⟩ := bindSuccess more
+    contradiction
+  · contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

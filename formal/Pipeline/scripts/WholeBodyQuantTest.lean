@@ -82,6 +82,30 @@ private def fits (n : Nat) (kind : _root_.Surface.ExprKind) : Bool :=
     throw <| IO.userError "unexpected tuple-map value allowance"
   IO.println "Verified set filter and map key fuel boundaries"
 
+private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
+  let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
+  let c : BodyLimits.ScanCx := { ctx with st, source := Thunk.mk fun _ => some st }
+  BodyLimits.domains (fun _ _ _ => .ok ()) c 4 .sum
+    [.mk (.mk (.path ⟨[x],x.span⟩) x.span) (.in_ key) x.span]
+
+#eval show IO Unit from do
+  let predicate : _root_.Surface.Block := .mk [] test ⟨18,22⟩
+  let number : _root_.Surface.Block := .mk [] (.mk (.int 1) ⟨20,21⟩) ⟨18,22⟩
+  unless !fits 5 (.quant .choose [first] predicate) && fits 6 (.quant .choose [first] predicate) &&
+      !fits 3 (.quant .sum [first] number) && fits 4 (.quant .sum [first] number) do
+    throw <| IO.userError "unexpected choose or sum block allowance"
+  let .mk _ dom pos := first
+  let tuple : SBinder := .mk (.mk (.tuple []) pos) dom pos
+  if fits 10 (.quant .choose [] predicate) || fits 10 (.quant .choose [tuple] predicate) ||
+      fits 10 (.quant .sum [first,second] number) then
+    throw <| IO.userError "expected a single name in choose or sum"
+  -- Hold the visit and binder fixed. Only the recorded operand type changes.
+  let .ok true := sumDomain (.set .bool)
+    | throw <| IO.userError "set sum did not reach its body"
+  let .error { kind := .limit .sequenceSum, .. } := sumDomain (.seq .bool)
+    | throw <| IO.userError "expected the sequenceSum limit"
+  IO.println "Verified choose and sum binder, fuel and sequence controls"
+
 end ScanExample
 
 /-- The old child premise could demand this impossible post-frame.
@@ -446,6 +470,7 @@ theorem tupleValueContexts :
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
     ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
+    ``namedScan, ``sumNotSequence, ``scannedChoose, ``scannedSum,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,

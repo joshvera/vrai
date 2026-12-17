@@ -1,5 +1,48 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 5, choice and sum parents
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+recovers the single simple name required by `choose` and `sum`.
+At parent fuel `k + 2`, `namedScan` gives the domain loop `k + 2`
+and its operand and the block scan `k`. The translator uses `k + 1`
+for `trBlockAt`. The extra unit pays for the result type check.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+derives `BodyExpr.Ready` for each uncoerced parent. Both proofs follow
+the checked name write and construct a frame at the target chosen by
+`quantVar`. For `scannedChoose` the result layout comes from the
+only binder and the predicate is checked against Bool.
+
+The sum checker accepts sets and sequences. For an expression domain
+the checker uses no expected type. Given survival of that expression's
+type slot, `TypeWrite.agreement` recovers the exact type. A sequence
+would contradict `sumNotSequence`. The remaining run checks as a set
+binder with the same starting state, returned types and final state.
+A type domain uses the same checker call in either mode.
+
+`scannedSum` recovers the numeric result and both body frames. Only
+the recursive body has the accumulator. The second domain visit keeps
+the original variable environment and uses the recursive function
+environment. `SumInputs` retains both block translations and the second
+domain hypothesis. The caller must still supply freshness of the
+accumulator, the domain post-frame, pattern history and recursive
+child proofs. Neither visit supplies the other one's fuel.
+
+[WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the five-to-six fuel boundary for a negated choice predicate
+and three-to-four for a sum with an integer literal. Empty, tuple and
+multiple binders fail the scan. Holding the name and domain visitor
+fixed, a recorded set reaches the body and a recorded sequence fails
+specifically with `sequenceSum`.
+
+The combined-source check through `lane_lean.py` passed all 149
+axiom reports, 22 scanner controls and both tuple-map regressions.
+It used the ten current quantifier modules and `Tr.Expr`. The checker
+cache and the support sources for `CheckerIndexVisits`, `BodyStmtOrdered`
+and `BodyStmtCommitted` predate the bound changes through `212b8192`.
+The hosted build must still check that dependency graph.
+
 ## Checkpoint 4, comprehension parents
 
 [BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
