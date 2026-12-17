@@ -159,7 +159,12 @@ and remainder. Use the sibling join for mixed union and concatenation.
 checker resolution branch, including its precedence over other meanings
 of the same text. A declared function, action or constructor has the
 ordered parameters of its declaration. A nullary constructor can also be a
-path. These are the only intrinsic alternatives in ordinary bodies.
+path. The [active stack](whole-cache-coherence.md) contains the resolved
+keys of enclosing declarations. A recursive call uses the same key as an
+active declaration. A shared method name alone cannot trigger
+`NatRecursion`.
+
+These are the only intrinsic alternatives in ordinary bodies.
 
 | Spelling and inputs | Result or limit |
 | --- | --- |

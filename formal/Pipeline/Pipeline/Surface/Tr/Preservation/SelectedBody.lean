@@ -12,8 +12,7 @@ def inputs (src : Source) (result : Except String Check.St) : Option (Nat × Str
   let [(field,.int)] := src.layout.fields | none
   let some (.def_ i) := st.names.get? src.layout.state | none
   let f := src.next.decl
-  let cx : Cx := { st, unit := 0, key := "::".intercalate src.next.path,
-                   fn := f.name.text, stack := [f.name.text] }
+  let cx : Cx := Cx.forCall st 0 ("::".intercalate src.next.path) f.name.text
   return (i,field,cx.bindState f)
 
 def statementsOf : SBlock → List SStmt

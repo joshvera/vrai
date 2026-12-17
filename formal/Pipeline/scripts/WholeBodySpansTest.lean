@@ -13,7 +13,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
   let proofs := [``checkSpans_iff, ``roots_spanInjective, ``Declaration.check_iff,
     ``roots_distinctDeclarations, ``literal_endpoint, ``boundAt_id, ``recordBound_preserves,
     ``recordBound_lower, ``fresh_preserves, ``append_preserves, ``Cache.coherence,
-    ``Cache.independent, ``roots_coherence]
+    ``Cache.independent, ``roots_coherence, ``roots_callable]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

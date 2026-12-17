@@ -206,7 +206,7 @@ theorem exact_target {f : FileSites} {src} (v : Valid (inputAt f) f.exterior.sel
     let header := (across.header ⟨73,250⟩ [near.binding (-1)]
       (anyAt ⟨140,249⟩ (beyond.arms near 1 2))).2
     have checkedStep : Cx.checkedState
-        {st := other, unit := 0, key := "S::step", fn := "step", stack := ["step"]} header =
+        (Cx.forCall other 0 "S::step" "step") header =
         .ok (stepCx other) := by
       rw [Cx.checkedState]
       erw [layout.plain.effects]
@@ -214,7 +214,7 @@ theorem exact_target {f : FileSites} {src} (v : Valid (inputAt f) f.exterior.sel
     unfold stepActOf stepIn Binding.resolved
     change (do
       let cx ← Cx.checkedState
-        {st := other, unit := 0, key := "S::step", fn := "step", stack := ["step"]} header
+        (Cx.forCall other 0 "S::step" "step") header
       blockTr Γ cx 1000 [near.binding (-1)] (anyAt ⟨140,249⟩ (beyond.arms near 1 2))) = _
     rw [checkedStep]
     exact translate (s := src.layout) reads names

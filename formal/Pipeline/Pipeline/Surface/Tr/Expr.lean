@@ -1140,9 +1140,9 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
       let ⟨a', arg⟩ ← packed Φ self
       if a' != a then throw s!"translator: the call of {fname} at another type"
       return ⟨r, ← Tm.call rid arg r⟩
-    let callee : Cx := { st := cx.st, unit := u, key, fn := cx.freshScope rid, stack := rid :: stack, recs,
-                         tempDepth := cx.tempDepth, consts := cx.consts }
-    -- Inlined, unless `fname` is being inlined around this call (`Elab.calleeCx`); then a
+    let callee := { Cx.forCall cx.st u key (cx.freshScope rid) stack with
+      recs, tempDepth := cx.tempDepth, consts := cx.consts }
+    -- Inlined, unless `rid` is being inlined around this call (`Elab.calleeCx`); then a
     -- `letRec` here, which the outer inlining holds once.
     let once : E (STm Φ Γ) := do
       if stack.contains rid then throw (recErr rid)
@@ -1454,9 +1454,7 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     let rid := key
     if (cx.st.fxOps.lookup key).isSome then
       throw s!"translator: the operation {key} where its result is not bound by a let"
-    -- Actions, like functions, are told apart by key: `Net::init` inside `State::init` is not
-    -- a recursion. The name goes on the stack too, for a function of that name the action
-    -- calls (`Elab.inlineA`).
+    -- State::init, Net::init and a free init are three distinct declarations.
     if cx.stack.contains rid then throw (recErr rid)
     let ptys ← params.mapM cx.lay
     let ret ← cx.lay retC
@@ -1464,9 +1462,8 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
     -- Nested actions wrap the caller's continuation in their own lets.
     -- Reserve the whole chain even when this callee has no parameters.
-    let callee : Cx := { st := cx.st, unit := u, key, fn := cx.freshScope rid, stack := rid :: fname :: cx.stack,
-                         recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts,
-                         reserved := cx.live }
+    let callee := { Cx.forCall cx.st u key (cx.freshScope rid) cx.stack with
+      recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts, reserved := cx.live }
     let .mk stmts tail _ := f.body
     match f.selfParam, recv, ptys with
     | some _, some recv, _ :: pts =>

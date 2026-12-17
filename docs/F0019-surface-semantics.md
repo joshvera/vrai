@@ -161,6 +161,10 @@ within each namespace, including specialized methods.
 for every semantic index. Ordinary aliases and constants resolve in their
 own unit with an empty substitution. Generic declarations bind their own
 parameters. A disagreement with fresh resolution prevents selection.
+`roots_callable` specializes this guarantee to each callable's definition
+and signature. The translator and body scan track active calls by that
+resolved key. A call from `State::init` to a free function `init` enters
+the helper even when it returns `Nat`.
 An alias or a conflict at a request path prevents selection. Each body
 lookup uses the relevant unit, instance and span. Resolution uses a
 path's span and typing uses the

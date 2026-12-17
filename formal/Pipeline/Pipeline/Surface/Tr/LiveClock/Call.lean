@@ -20,7 +20,7 @@ def stepCx (st : Check.St) :=
 
 def helperCx (st : Check.St) : Cx :=
   { st, unit := 0, key := "State::hc_nxt", fn := "State::hc_nxt",
-    stack := ["State::hc_nxt","always_tick"], self := some "self" }
+    stack := ["State::hc_nxt",RangeState.key bounds alwaysTick], self := some "self" }
 
 variable {st : Check.St}
 

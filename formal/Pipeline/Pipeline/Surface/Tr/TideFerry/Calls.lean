@@ -8,7 +8,7 @@ open _root_.Surface TypedTLA
 open RangeState (ident path)
 
 def nextCx (st : Check.St) : Cx :=
-  { st, unit := 0, key := "State::next", fn := "next", stack := ["next"], self := some "self" }
+  Cx.forCall st 0 "State::next" "next" (self := some "self")
 def fairCx (st : Check.St) : Cx := { st, unit := 0, fn := "fair", self := some "self" }
 
 def Implements (st : Check.St) (key : String) (a : ActionAt Env) : Prop :=

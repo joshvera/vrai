@@ -11,6 +11,16 @@ erased and names interpreted in declaration scope. It never compares
 recording keys. An ordinary alias or constant has no type arguments or
 caller `Self`. Generic declarations receive just their formal arguments.
 
+Active calls use the resolved declaration key shared by `fnDefs` and
+`callables`, including the declaring unit, owner and specialization when
+present. `roots_callable` specializes `roots_coherence` to both indexes.
+Translation and the scan use `Cx.forCall` to enter a root with its key
+and push only the callee key at each nested call. The source name still
+supplies local variable names and diagnostics. For example, `State::init`
+can call a free `init` without a recursive edge. A call from the free
+function to itself is recursive. The controls also cover a same-named predicate
+and helper, a nested action and a limit inside the helper.
+
 [`Cache.fresh`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CacheCoherence.lean)
 starts `Check.run` with only the resolved units, model and trait bindings,
 with recording enabled. This rebuilds the declaration indexes, nominal

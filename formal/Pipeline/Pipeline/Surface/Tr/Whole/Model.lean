@@ -10,8 +10,7 @@ open _root_.Surface TypedTLA Preservation
 
 def initCx (p : Input) : Cx :=
   let f := p.src.init
-  { st := p.st, unit := 0, key := "::".intercalate f.path,
-    fn := f.decl.name.text, stack := [f.decl.name.text] }
+  Cx.forCall p.st 0 ("::".intercalate f.path) f.decl.name.text
 
 def context (p : Input) (b : Binding) :=
   Composition.caller p.st b.decl 0 ("::".intercalate b.path)
@@ -80,7 +79,7 @@ theorem initial (v : Valid g m p) (h : Initial p) :
   rfl
 
 private theorem bindReceiver (v : Valid g m p) (h : Moved b e) :
-    Cx.checkedState { st := p.st, unit := 0, key := "::".intercalate b.path, fn := b.decl.name.text, stack := [b.decl.name.text] } b.decl = .ok (context p b) := by
+    Cx.checkedState (Cx.forCall p.st 0 ("::".intercalate b.path) b.decl.name.text) b.decl = .ok (context p b) := by
   obtain ⟨_,_,recv,params,_⟩ := h
   simp only [Cx.checkedState,v.plain.effects,Cx.bindState,recv,params]
   rfl
