@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 427 named
+The `experimental-whole-batch` recipe builds it and checks all 428 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -39,8 +39,11 @@ fallback determines the type by spelling alone. The gate keeps local
 `T` and imported `lib::T` distinct, rejects a missing selection and
 checks both a selected alias and a scalar implementation.
 
-Generic instantiations, builtin `Result` and paths that resolve back
-to the current unit through imports still need replay proofs.
+`Annotation.localPathRun` reduces paths back to the caller's own unit
+to the unqualified check. The control for `lib::back::T` returns a
+substituted `Nat` at one fuel despite competing aliases in both units.
+
+Generic instantiations and builtin `Result` still need replay proofs.
 `LetLookups.valueCall` remains open for inherited dispatch.
 
 ## Checkpoint 7, lookup-dependent annotations

@@ -1067,6 +1067,12 @@ theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importe
   let importedNames := b.names.insert "leaf::T" (.alias (simpleAnn "Bool") 1)
   let external := { b with names := importedNames.insert "T" (.alias (simpleAnn "Int") 0) }
   let imported : TypeExpr := .mk (.path libPath []) default
+  let loopHome := { home with uses := [("back",0)] }
+  let loopState := { external with units := #[root,loopHome], tySubst := [("T",.nat)] }
+  let roundTrip : TypeExpr := .mk (.path
+    ⟨[⟨"lib",default⟩,⟨"back",default⟩,⟨"T",default⟩],default⟩ []) default
+  let .ok (.nat,_) := (Check.tyAt 1 roundTrip).run loopState
+    | throw (IO.userError "path back to the caller lost the local substitution")
   let .ok (.bool,foreign) := (Check.tyAt 16 imported).run external
     | throw (IO.userError "lib::T did not select the imported alias")
   let .ok (.bool,warm) := (Check.tyAt 2 imported).run foreign
@@ -1285,7 +1291,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
     ``Annotation.contextEq, ``Annotation.boundIdentity, ``Annotation.boundAfter, ``Annotation.boundAgree, ``Annotation.rangeAgree, ``importedScope,
     ``Annotation.unaryRun, ``Annotation.mapRun, ``Annotation.namedReplay,
-    ``Annotation.missingName, ``Annotation.namedAgree, ``Annotation.importedRun, ``Annotation.importedAgree,
+    ``Annotation.missingName, ``Annotation.namedAgree, ``Annotation.localPathRun, ``Annotation.importedRun, ``Annotation.importedAgree,
     ``Annotation.traitRun, ``Annotation.traitAgree, ``libScope, ``traitScope,
     ``Annotation.declaredRun, ``Annotation.declaredAgree, ``StmtReached.annotationTables, ``aliasPairScope, ``mapScope,
     ``substitutedName, ``genericShadowsScalar,

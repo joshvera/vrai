@@ -162,6 +162,10 @@ inductive Scoped (env : Context) : TypeExpr → Prop where
   | localName {x : Ident} {sp pos a} (hit : env.subst.lookup x.text = some a) :
       Scoped env (.mk (.path ⟨[x],pos⟩ []) sp)
   | trait {p args sp} : Scoped env (.mk (.anyTrait p args) sp)
+  | localPath {a b rest pos sp x args}
+      (path : env.resolve (a :: b :: rest) = (env.cur,[x]))
+      (child : Scoped env (.mk (.path ⟨[x],pos⟩ args) sp)) :
+      Scoped env (.mk (.path ⟨a :: b :: rest,pos⟩ args) sp)
   | imported {a b rest pos sp home x}
       (known : Imported env ⟨a :: b :: rest,pos⟩ home x) :
       Scoped env (.mk (.path ⟨a :: b :: rest,pos⟩ []) sp)
@@ -332,6 +336,26 @@ theorem declaredAgree {s t u v : St} {x : Ident} {pos sp d f a b}
   rw [← cur,← units] at r
   exact namedAgree (congrArg Context.names scope) l r later
 
+/-- A chain of imports can resolve back to the caller's unit. After
+resolution this is precisely the unqualified check, including substitution. -/
+theorem localPathRun {s : St} {p : _root_.Surface.Path} {args sp d x}
+    (resolved : (context s).resolve p.segments = ((context s).cur,[x])) :
+    (Check.tyAt d (.mk (.path p args) sp)).run s =
+      (Check.tyAt d (.mk (.path ⟨[x],p.span⟩ args) sp)).run s := by
+  have path : (Check.scopedPath p).run s = .ok ((s.cur,[x]),s) := by
+    change Except.ok (Check.scopedPath.go s s.cur p.segments,s) = _
+    rw [show Check.scopedPath.go s s.cur p.segments = (s.cur,[x]) from resolved]
+  cases d with
+  | zero => rfl
+  | succ d =>
+    rw [Check.tyAt.eq_def,Check.tyAt.eq_def (d+1)]
+    cases h : args.isEmpty <;> cases lookup : s.tySubst.lookup x.text <;>
+      cases off : (s.genericStructs.contains (s.units[s.cur]!.pre ++ x.text) ||
+        s.genericTypes.contains (s.units[s.cur]!.pre ++ x.text)) <;>
+      simp only [StateT.run_bind,path,single,okBind,StateT.run_get,pure_bind,List.length_cons,
+        List.length_nil,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,beq_self_eq_true,
+        Bool.true_and,h,lookup,off,head]
+
 theorem importedRun {s u : St} {p : _root_.Surface.Path} {sp d a home x}
     (known : Imported (context s) p home x)
     (run : (Check.tyAt d (.mk (.path p []) sp)).run s = .ok (a,u)) :
@@ -456,6 +480,10 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
     exact (Annotation.localName (by rw [show s.tySubst = _ from congrArg Context.subst ls]; exact hit) left).trans
       (Annotation.localName (by rw [show t.tySubst = _ from congrArg Context.subst rs]; exact hit) right).symm
   | trait => exact traitAgree (ls.trans rs.symm) left right later
+  | @localPath a b rest pos sp x args path _ ih =>
+    rw [localPathRun (x := x) (by rw [ls]; exact path)] at left
+    rw [localPathRun (x := x) (by rw [rs]; exact path)] at right
+    exact ih ls rs left right later
   | @imported a b rest pos sp home x known =>
     exact importedAgree (home := home) (x := x) (by rw [ls]; exact known)
       (ls.trans rs.symm) left right later
