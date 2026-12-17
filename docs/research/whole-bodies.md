@@ -253,6 +253,17 @@ can instead store its predecessor at the original span. The audit
 rejects an orphaned payload and checks a block endpoint. The executable
 control checks that folding a fresh upper bound clears the adjustment.
 
+[siteRefused](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySiteFailure.lean)
+characterizes the check at one expression site in both directions. The
+witness uses effective recording owners, a source layout diagnosis or
+a path through unequal types at conversion depth 64. Tuple descent uses
+the same index on both sides. The recording proof covers both ordinary
+and specialized expression types, so a dangling nominal is impossible.
+`Diagnosis.missing` rules out layout success even for cycles by proving
+failure at smaller budgets before descending into the nominal's fields.
+`siteFailure` retains the exact diagnostic location and tag. The witness
+at one site alone says nothing about whether the scan reaches it.
+
 Two obligations remain here for `checkedCases`. Failed endpoint visits
 and the first failed root scan still need named-limit evidence in their
 respective expression and body contexts.
