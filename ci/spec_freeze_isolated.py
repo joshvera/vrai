@@ -1,15 +1,40 @@
 """Linux CI boundary for F0024. Build and verify in separate containers."""
 
+from functools import cache
 import json
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+from time import sleep
 import tomllib
 
 import spec_freeze
+
+
+# The runner supplies the base-pinned toolchain at /tool. Neither phase uses
+# the image's bundled Lean or inherits the host's registry credentials.
+IMAGE = "ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf"
+
+
+@cache
+def pull_image() -> None:
+    """Fetch once per checker process, before any candidate code runs."""
+    for attempt in range(1, 4):
+        try:
+            subprocess.run(["docker", "pull", "--quiet", IMAGE], check=True, timeout=300,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            message = f"spec-freeze infrastructure: Docker pull of {IMAGE} failed"
+            if attempt == 3:
+                raise OSError(f"{message} after 3 attempts: {exc}") from exc
+            delay = 5 * attempt
+            print(f"{message} on attempt {attempt}, retrying in {delay}s", file=sys.stderr)
+            sleep(delay)
 
 
 def stage(trusted: Path, head: Path, src: Path, root: str) -> list[str]:
@@ -91,7 +116,8 @@ def container(toolchain: Path, cwd: str, mounts: list[str], command: list[str]) 
     # Never forward candidate stdout as Actions workflow commands.
     if os.getuid() == 0:
         raise ValueError("run the freeze as an unprivileged Linux user")
-    args = ["docker", "run", "--rm", "--network=none", "--read-only",
+    pull_image()
+    args = ["docker", "run", "--pull=never", "--rm", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=512",
             "--user", f"{os.getuid()}:{os.getgid()}", "--tmpfs", "/tmp:mode=1777",
             "--workdir", cwd, "-e", "HOME=/tmp", "-e", "PATH=/tool/bin:/usr/bin:/bin",
@@ -100,7 +126,7 @@ def container(toolchain: Path, cwd: str, mounts: list[str], command: list[str]) 
         args.extend(["-v", mount])
     if cwd == "/check":
         args.extend(["-e", "LEAN_PATH=/tool/lib/lean:/objects"])
-    subprocess.run([*args, "ubuntu:24.04", *command], check=True,
+    subprocess.run([*args, IMAGE, *command], check=True,
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

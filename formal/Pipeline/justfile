@@ -123,10 +123,15 @@ experimental-whole-model:
     lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census Pipeline.Surface.Tr.Whole.Records.InlineExample Surface.Json
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
-    lake build Pipeline.Surface.Tr.Whole.Records.AtomExample
+    lake build Pipeline.Surface.Tr.Whole.Records.AtomExample Pipeline.Surface.Tr.Whole.Records.BindingChecks
     lake env lean -j1 scripts/WholeAtomsTest.lean | tee "$log"
     grep -Fxq 'Verified 26 atom axiom reports' "$log"
     grep -Fq 'Checked atom choices and rejected' "$log"
+    lake build Pipeline.Surface.Tr.Whole.Records.ConstantExample
+    lake env lean -j1 scripts/WholeConstantsTest.lean | tee "$log"
+    grep -Fxq 'Verified 35 constant axiom reports' "$log"
+    grep -Fxq 'Checked both constant siblings, 3 reads each, shadow, callee, active key and fuel 4/5' "$log"
+    grep -Fxq 'Rejected missing, duplicate, crossed, provenance, value, type, resolution, label, omission and request mutations' "$log"
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
     grep -Fxq 'Verified 17 whole-model axiom reports' "$log"
     grep -Fxq 'Checked sibling selection and rejected mismatched identities' "$log"
@@ -232,12 +237,19 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq '264 models, 1 sums_even instance: [specs/sums_even.spock mc]' "$tmp/sums"
     grep -Fxq '264 models, 1 car_talk_puzzle instance: [specs/car_talk_puzzle.spock model_1]' "$tmp/sums"
     lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
-    lake build Pipeline.Surface.Tr.Whole.Records.AtomExample
+    lake build Pipeline.Surface.Tr.Whole.Records.AtomExample Pipeline.Surface.Tr.Whole.Records.BindingChecks
     "$dump" scripts/whole_atoms.spock > "$tmp/atom-example"
     lake env lean -j1 --run scripts/WholeAtomsTest.lean "$tmp/graphs" "$tmp/atom-example" | tee "$tmp/atoms"
     grep -Fxq 'Verified 26 atom axiom reports' "$tmp/atoms"
     grep -Fq 'Checked atom choices and rejected' "$tmp/atoms"
     grep -Fxq '61/264 reached record checks (47 named + 6 inline + 8 atoms), 0/8 match the atom choice layout' "$tmp/atoms"
+    lake build Pipeline.Surface.Tr.Whole.Records.ConstantExample
+    "$dump" scripts/whole_constants.spock > "$tmp/constant-example"
+    lake env lean -j1 --run scripts/WholeConstantsTest.lean "$tmp/graphs" "$tmp/constant-example" | tee "$tmp/constants"
+    grep -Fxq 'Verified 35 constant axiom reports' "$tmp/constants"
+    grep -Fxq 'Checked both constant siblings, 3 reads each, shadow, callee, active key and fuel 4/5' "$tmp/constants"
+    grep -Fxq 'Rejected missing, duplicate, crossed, provenance, value, type, resolution, label, omission and request mutations' "$tmp/constants"
+    grep -Fxq 'Constants 119/264 (64 first + 55 after atoms), 1 reached shape, 0 layout, 0 body, 0 new admissions' "$tmp/constants"
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
     lake build Pipeline.Surface.Tr.Families.RecordMatchModel Pipeline.Surface.Tr.Families.Flat Pipeline.Surface.Tr.Whole.Example
