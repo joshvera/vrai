@@ -52,27 +52,30 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
       ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
--- Spend the production budget one guard at a time after binding x.
+-- Spend the production budget one guard at a time.
+private def guardStmts (count : Nat) : List Stmt :=
+  (List.range count).map fun i =>
+    let n := 600 + 16*i
+    Stmt.require (.mk (.bool true) ⟨n+8,n+12⟩) ⟨n,n+13⟩
+
 private def guardedNext (guards : Nat) (ann : TypeExpr) (last : List Stmt)
     (tail : Expr := .mk .selfValue ⟨17120,17124⟩) (decls : List Item := [])
     (initial := ref "None" 555) : Graph :=
   let bind := Stmt.let_ (.mk (.path (path "x" 510)) ⟨510,511⟩) (some ann)
     initial ⟨506,559⟩
-  let checks := (List.range guards).map fun i =>
-    let n := 600 + 16*i
-    Stmt.require (.mk (.bool true) ⟨n+8,n+12⟩) ⟨n,n+13⟩
   graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) decls
-    (nextBody := some (.mk (bind :: checks ++ last) tail ⟨500,17126⟩))
+    (nextBody := some (.mk (bind :: guardStmts guards ++ last) tail ⟨500,17126⟩))
 
 private def optionBool : TypeExpr :=
   .mk (.path (path "Option" 530) [ty "Bool" 537]) ⟨530,542⟩
 
-private def checkPatternFuel (label : String) (g : Graph) (expected : Option Span) : IO Unit := do
+private def checkNextFuel (label : String) (g : Graph) (expected : Option Span)
+    (recorded : Check.St → Bool) : IO Unit := do
   let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
   let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
   let r := rs.next
-  unless r.key == "State::next" && r.unit == 0 && st.resAt.get? (0,17050,17051) == some (.local_ "x") do
-    throw <| IO.userError s!"{label} missing next or its local x"
+  unless r.key == "State::next" && r.unit == 0 && recorded st do
+    throw <| IO.userError s!"{label} missing next or its recording"
   let report := scan st
   let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
   let step := Pipeline.Surface.Tr.stepActOf st layout (r.fn, r.unit, r.key)
@@ -84,6 +87,19 @@ private def checkPatternFuel (label : String) (g : Graph) (expected : Option Spa
     | .error issue => throw <| IO.userError s!"{label} unexpected problem {repr issue}"
   unless site == expected && err == expected.map (fun _ => Pipeline.Surface.Tr.exhausted) do
     throw <| IO.userError s!"{label} expected fuel site {repr expected}, scan {repr site}, translation {repr err}"
+
+private def checkPatternFuel (label : String) (g : Graph) (expected : Option Span) : IO Unit :=
+  checkNextFuel label g expected fun st => st.resAt.get? (0,17050,17051) == some (.local_ "x")
+
+#eval show IO Unit from do
+  let tail := Expr.mk (.any [] (.arms [])) ⟨17120,17124⟩
+  for count in [997,998] do
+    let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+      (nextBody := some (.mk (guardStmts count) tail ⟨500,17126⟩))
+    let last := 600 + 16*(count-1)
+    checkNextFuel s!"empty any after {count} guards" g (if count == 998 then some tail.sp else none)
+      fun st => st.tyAt.get? (0,last+8,last+12) == some .bool
+  IO.println "Checked empty any at one and two fuel"
 
 #eval show IO Unit from do
   let ann := TypeExpr.mk (.path (path "Option" 520) [optionBool]) ⟨520,543⟩

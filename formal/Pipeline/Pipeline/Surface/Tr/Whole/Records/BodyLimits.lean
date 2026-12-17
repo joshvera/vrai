@@ -372,6 +372,8 @@ private def action (go : Visit) (c : ScanCx) (n : Nat) (e : Expr) : Result := do
       let _ ← domains (value go) c (n-i) .set [b]
     let left := n-bs.length-1
     match body with
+    -- With no child to scan, only the final trAny call spends fuel.
+    | .arms [] => budget c e.sp (n-bs.length) "any"
     | .arms xs => for x in xs do go c left (.action x)
     | .block b => go c left (.block true b)
   | .method recv m args =>

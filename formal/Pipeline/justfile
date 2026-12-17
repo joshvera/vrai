@@ -223,6 +223,7 @@ experimental-whole-batch:
     grep -Fxq 'Rejected an unresolved qualified pattern path' "$log"
     grep -Fxq 'Checked sequential matching stops at a zero segment binder' "$log"
     grep -Fxq 'Checked nested or-pattern fuel for value and action matches' "$log"
+    grep -Fxq 'Checked empty any at one and two fuel' "$log"
     grep -Fxq 'Checked constructor tests and payload bindings in State::test' "$log"
     grep -Fxq 'Checked constructor tests and payload bindings in State::next' "$log"
     grep -Fxq 'Checked both spellings of the imported positional guard' "$log"
