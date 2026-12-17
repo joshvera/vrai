@@ -245,12 +245,94 @@ theorem visitBlock {v : Visit} (h : Completed v) :
     change (enter _ _ _ _).toOption = _
     rw [entered]; rfl
 
+/-- Parameter order is observable. A named parameter is a source write
+even if its spelling is also a checker slot. -/
+def paramEntry : Param × Check.Ty → String × Check.Ty × Check.Opaque
+  | (.mk n pt _,t) => (n.text,t,Check.Opaque.ofType pt)
+
+private def addParams (b : Check.Body) (ps : List (Param × Check.Ty)) : M Check.Body := do
+  let mut b := b
+  for (.mk n pt _,t) in ps do
+    if (b.scopes.head!.lookup n.text).isSome then
+      Check.err n.span s!"parameter {n.text} is declared twice"
+    b := { b with scopes := [(n.text,t,Check.Opaque.ofType pt) :: b.scopes.head!] }
+  return b
+
+private theorem addParamsRun {b body : Check.Body} {ps sc}
+    (base : b.scopes = [sc]) (ok : (addParams b ps).run s = .ok (body,t)) :
+    body = { b with scopes := [ps.reverse.map paramEntry ++ sc] } := by
+  induction ps generalizing b sc with
+  | nil =>
+    simp only [addParams,List.forIn_nil,pure_bind] at ok
+    cases ok
+    simp [← base]
+  | cons pair ps ih =>
+    obtain ⟨⟨n,pt,sp⟩,ty⟩ := pair
+    unfold addParams at ok
+    simp only [List.forIn_cons] at ok
+    split at ok
+    · contradiction
+    · simp only [pure_bind] at ok
+      let b' := { b with scopes := [(n.text,ty,Check.Opaque.ofType pt) :: b.scopes.head!] }
+      have rest := ih (b := b') rfl ok
+      rw [rest]
+      simp [b',base,List.reverse_cons,paramEntry]; rfl
+
+def parameterScope (f : FnItem) (sig : Signature) :=
+  let types := if f.selfParam.isSome then sig.params.tail else sig.params
+  let self := if f.selfParam.isSome then [("self",sig.params.head!,Check.Opaque.none)] else []
+  (f.params.zip types).reverse.map paramEntry ++ self
+
+structure Installed (f : FnItem) (sig : Signature) (body : Check.Body) : Prop where
+  self : body.hasSelf = f.selfParam.isSome
+  receiver : body.hasSelf = true → body.selfTy = sig.params.head!
+  locals : body.scopes = [parameterScope f sig]
+
+theorem parametersRun {f sig o body} (ok : (parameters f sig o).run s = .ok (body,t)) :
+    Installed f sig body := by
+  unfold parameters at ok
+  cases has : f.selfParam.isSome <;> simp only [has,Bool.false_eq_true,↓reduceIte] at ok
+  · let b : Check.Body := { ctx := if sig.action then .action else .fn, owner := o }
+    have eq := addParamsRun (b := b) (ps := f.params.zip sig.params) rfl ok
+    rw [eq]
+    exact ⟨has.symm,by intro h; contradiction,by simp [parameterScope,has]⟩
+  · let b : Check.Body := { ctx := if sig.action then .action else .fn, owner := o,
+                             hasSelf := true, selfTy := sig.params.head!,
+                             scopes := [[("self",sig.params.head!, .none)]] }
+    have eq := addParamsRun (b := b) (ps := f.params.zip sig.params.tail) rfl ok
+    rw [eq]
+    exact ⟨has.symm,fun _ => rfl,by simp [parameterScope,has]⟩
+
 /-- No entry from a failed probe or an independently replayed block.
 The index is a position in the ordered schedule, not a source span. -/
 structure At {g m st} (w : History g m st) (i : Nat) (p : Block) : Prop where
   position : (w.visits[i]?.bind blockAt) = some p
   owner : p.start.within = some p.key
   checked : CheckedBlock p
+
+theorem At.installed {g m st} {w : History g m st} {i p}
+    (pos : At w i p) : Installed p.item p.sig p.start.body := by
+  obtain ⟨v,_,hit⟩ := Option.bind_eq_some_iff.mp pos.position
+  unfold blockAt at hit
+  cases h : lookup v with
+  | error _ => rw [h] at hit; contradiction
+  | ok data =>
+    obtain ⟨key,sig,a⟩ := data
+    rw [h] at hit
+    cases sig with
+    | none => contradiction
+    | some sig =>
+      change (enter v.job key sig a).toOption = some p at hit
+      cases result : enter v.job key sig a with
+      | error _ => rw [result] at hit; contradiction
+      | ok b =>
+        rw [result] at hit
+        cases hit
+        unfold enter at result
+        obtain ⟨⟨o,u⟩,_,rest⟩ := bindResult result
+        obtain ⟨⟨body,t⟩,params,last⟩ := bindResult rest
+        cases last
+        exact parametersRun params
 
 theorem checkedAt {g m st} (w : History g m st) {i : Nat} {v : Visit}
     (pos : w.visits[i]? = some v) :
