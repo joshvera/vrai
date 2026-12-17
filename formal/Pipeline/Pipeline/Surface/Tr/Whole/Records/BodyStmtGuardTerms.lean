@@ -45,6 +45,7 @@ theorem protectedTemp {role} (h : role = "l" ∨ role = "p") :
 
 structure Effect (b z : St) (c : Cx) (r : PRes Φ) : Prop where
   state : r.cx.st = c.st
+  unit : r.cx.unit = c.unit
   keep : ∀ y, Protected c y → Protected r.cx y ∧ ∀ Δ, letEnv r.lets Δ y = Δ y
   post : ∀ {Δ}, Frame b Δ c → Separate c → Spare c →
     Frame z (letEnv r.lets Δ) r.cx ∧ Separate r.cx ∧ Spare r.cx
@@ -57,7 +58,7 @@ structure Valid (x : Var) (ξ : Ty) (b z : St) (c : Cx) (r : PRes Φ) : Prop ext
 theorem unchanged {test : Open Φ .bool} {yes : Bool} (ok : Reads x ξ test)
     (triv : yes = true → test = trueO) :
     Valid x ξ b b c ⟨test,yes,[],c⟩ :=
-  ⟨⟨rfl,fun _ h => ⟨h,fun _ => rfl⟩,fun frame sep spare => ⟨frame,sep,spare⟩⟩,
+  ⟨⟨rfl,rfl,fun _ h => ⟨h,fun _ => rfl⟩,fun frame sep spare => ⟨frame,sep,spare⟩⟩,
     triv,ok,fun _ => True.intro⟩
 
 theorem empty : Valid x ξ b b c (Φ := Φ) ⟨trueO,true,[],c⟩ :=
@@ -66,7 +67,7 @@ theorem empty : Valid x ξ b b c (Φ := Φ) ⟨trueO,true,[],c⟩ :=
 theorem named {t y} (layout : Front.lay c.st Front.layDepth t = some τ) (read : Reads x ξ v) :
     Valid x ξ b (BodyBindings.push b ⟨.source y,t,.none⟩) c
       ⟨trueO,true,[⟨c.name y,τ,v⟩],c.bind y⟩ := by
-  refine ⟨⟨rfl,?_,?_⟩,fun _ => rfl,fun _ => ⟨_,rfl⟩,fun get => ⟨read get,True.intro⟩⟩
+  refine ⟨⟨rfl,rfl,?_,?_⟩,fun _ => rfl,fun _ => ⟨_,rfl⟩,fun get => ⟨read get,True.intro⟩⟩
   · intro w safe
     exact ⟨safe,fun Δ => by simp [letEnv,TyEnv.extend,safe.1 y]⟩
   · intro Δ frame sep spare
@@ -95,7 +96,7 @@ def join (a r : PRes Φ) : PRes Φ :=
 
 theorem Valid.joined (first : Valid x ξ b u c a) (next : Valid x ξ u z a.cx r)
     (safe : Protected c x) : Valid x ξ b z c (join a r) := by
-  refine ⟨⟨next.state.trans first.state,?_,?_⟩,?_,together first.test next.test,?_⟩
+  refine ⟨⟨next.state.trans first.state,next.unit.trans first.unit,?_,?_⟩,?_,together first.test next.test,?_⟩
   · intro y h
     obtain ⟨h₁,keep₁⟩ := first.keep y h
     obtain ⟨h₂,keep₂⟩ := next.keep y h₁
@@ -196,7 +197,7 @@ theorem Valid.wrapped (sub : Valid (c.temp "p") τ b z c.deeper r)
     obtain ⟨val,h⟩ := bind get
     obtain ⟨t,k⟩ := sub.test (Γ := Δ.extend (c.temp "p") τ) (by simp [TyEnv.extend])
     simp [h,k,Bind.bind,Except.bind,pure,Except.pure]
-  refine ⟨⟨sub.state,?_,?_⟩,?_,?_,?_⟩
+  refine ⟨⟨sub.state,sub.unit,?_,?_⟩,?_,?_,?_⟩
   · intro y hy
     obtain ⟨safe,keep⟩ := sub.keep y ⟨hy.1,fun j le => hy.2 j
       (Nat.le_trans (Nat.le_succ _) le)⟩

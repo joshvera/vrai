@@ -123,7 +123,7 @@ private theorem matchWp {scrut : SExpr} {c : Check.Ty} {names : List String}
     {t : Tm .empty Δ (Front.sumTy pts)} {bs : List (ArmStep (inner Δ cx pts))}
     (check : cx.checkTy scrut.sp = .ok c)
     (term : tr (k+1) .empty Δ cx scrut = .ok ⟨_,t⟩)
-    (known : flatNames names arms = true)
+    (known : flatNames cx c arms = true)
     (cs : cx.ctorInfo c = .ok (constructors names)) (types : cx.payloadTys c = .ok pts)
     (built : ∀ f, Iteration Δ cx k arms pts f → ((constructors names).zipIdx).mapM f = .ok bs)
     (Q : PostCond (ArmStep Δ) (.except String .pure)) :
@@ -131,9 +131,7 @@ private theorem matchWp {scrut : SExpr} {c : Check.Ty} {names : List String}
       (Q.1 (Ta.letAct cx.matchVar t (Ta.any bs))) Q := by
   apply spec
   rw [trMatchA]
-  have labels : (constructors names).map Prod.fst = names := by
-    simp [constructors,List.map_map,Function.comp_def]
-  simp only [check,bindOk,term,cs,labels,known,Bool.not_true,Bool.false_eq_true,↓reduceIte,types]
+  simp only [check,bindOk,term,cs,known,Bool.not_true,Bool.false_eq_true,↓reduceIte,types]
   apply finish (x := bs) (fun ys => Ta.letAct cx.matchVar t (Ta.any ys))
   apply built
   intro name i e a g selected body test
@@ -152,7 +150,7 @@ theorem dispatch {scrut : SExpr} {c : Check.Ty} {names : List String}
     {t : Tm .empty Δ (Front.sumTy pts)}
     (check : cx.checkTy scrut.sp = .ok c)
     (term : tr (k+1) .empty Δ cx scrut = .ok ⟨_,t⟩)
-    (known : flatNames names arms = true)
+    (known : flatNames cx c arms = true)
     (cs : cx.ctorInfo c = .ok (constructors names)) (types : cx.payloadTys c = .ok pts)
     (ne : pts ≠ []) (hs : Arms s owner (BodyAt (inner Δ cx pts) cx (k+1) P) names arms) :
     ∃ a, trMatchA (k+2) .empty Δ cx _ (Alg.act .empty .int) (Out.top .int) scrut arms = .ok a ∧

@@ -87,7 +87,7 @@ private theorem tupleCase {cs : List CTy} (ih : Induction a d)
   obtain ⟨sub,m,checks,done⟩ := bindRun h
   cases done
   rw [Lookups] at sites
-  intro Φ c x ξ τ v n same layout safe input scan
+  intro Φ c x ξ τ v n same unit layout safe input scan
   obtain ⟨ts,rfl,mapped,items⟩ := tupleLayout layout
   have fields := ordered (i := 0) ih (pats := sub) checks (sites cs rfl) (zipLayouts items ps)
   cases n with
@@ -95,7 +95,7 @@ private theorem tupleCase {cs : List CTy} (ih : Induction a d)
   | succ n =>
     rw [BodyLimits.pattern.eq_def] at scan
     have budget := fieldBudget (s := s) (n := n) (cost := 1) (a := a) (qs := ps.zip cs) scan
-    obtain ⟨r,run,post⟩ := fields.run (cx := c) budget same safe (input.cast "a tuple") empty
+    obtain ⟨r,run,post⟩ := fields.run (cx := c) budget same unit safe (input.cast "a tuple") empty
     refine ⟨r,?_,post⟩
     have eq : ps.length = cs.length := by symm; simpa only [bne_iff_ne,Decidable.not_not] using len
     rw [matchPat.eq_def]
@@ -132,7 +132,7 @@ private theorem positionalCase (ih : Induction a d)
   cases last
   rw [Lookups] at sites
   obtain ⟨lex,table,children⟩ := sites resolve ctors
-  intro Φ c x ξ τ v n same layout safe input scan
+  intro Φ c x ξ τ v n same unit layout safe input scan
   obtain ⟨pts,ts,ctor,rfl,index,mapped,items⟩ := table.2 τ layout
   rw [positionalChecks] at checks
   have orderedFields := ordered ih checks children (zipLayouts items ps)
@@ -146,10 +146,10 @@ private theorem positionalCase (ih : Induction a d)
       (qs := ps.zip (k.fields.map (fun f : Check.Field => f.ty))) scan
     cases n
     · exact False.elim (Nat.not_lt_zero _ budget.1)
-    obtain ⟨r,run,post⟩ := orderedFields.payload budget same input index mapped
+    obtain ⟨r,run,post⟩ := orderedFields.payload budget same unit input index mapped
     refine ⟨r,?_,post.before lex⟩
     rw [matchPat.eq_def]
-    have hit := (sameCtor same).trans ctor
+    have hit := (sameCtor same unit).trans ctor
     change ctorOf c t path = .ok (some (i,k.fields,pts)) at hit
     simp only [hit,Bind.bind,Except.bind,length,bne_self_eq_false,Bool.false_eq_true,↓reduceIte]
     exact run
@@ -180,7 +180,7 @@ private theorem namedCase {xs : Named} {other : Bool} (ih : Induction a d)
   subst w
   rw [Lookups] at sites
   obtain ⟨lex,table,children⟩ := sites resolve ctors
-  intro Φ c x ξ τ v n same layout safe input scan
+  intro Φ c x ξ τ v n same unit layout safe input scan
   obtain ⟨pts,ts,ctor,rfl,index,mapped,items⟩ := table.2 τ layout
   obtain ⟨subs,args,orderedFields⟩ := namedOrder (k := k) (last := after) (xs := xs)
     (acc := k.fields.toArray.map fun _ => none) ih checks children items
@@ -193,10 +193,10 @@ private theorem namedCase {xs : Named} {other : Bool} (ih : Induction a d)
       (qs := namedSites k.fields xs) scan
     cases n
     · exact False.elim (Nat.not_lt_zero _ budget.1)
-    obtain ⟨r,run,post⟩ := orderedFields.payload budget same input index mapped
+    obtain ⟨r,run,post⟩ := orderedFields.payload budget same unit input index mapped
     refine ⟨r,?_,post.before lex⟩
     rw [matchPat.eq_def]
-    simp only [(sameCtor same).trans ctor,Bind.bind,Except.bind]
+    simp only [(sameCtor same unit).trans ctor,Bind.bind,Except.bind]
     change (namedArgs k.fields xs >>= fun subs =>
       Tr.payload _ c (generated "m") pts i k.fields subs (Front.sumTy pts) v) = .ok r
     rw [args]
@@ -238,12 +238,12 @@ private theorem pathCase
       have gt : path.segments.length > 1 := by omega
       simp [gt] at short
     cases rest
-    intro Φ c x ξ τ v n same layout safe input scan
+    intro Φ c x ξ τ v n same unit layout safe input scan
     cases n with
     | zero => rw [BodyLimits.pattern.eq_def] at scan; contradiction
     | succ n =>
       rw [← same] at layout
-      exact ⟨_,guardName ((sameCtor same).trans miss) one,
+      exact ⟨_,guardName ((sameCtor same unit).trans miss) one,
         (named (y := Check.pathText path) layout input).before lex⟩
   | some pair =>
     obtain ⟨vt,i⟩ := pair
@@ -260,18 +260,18 @@ private theorem pathCase
     split at after
     · rename_i nil
       cases after
-      intro Φ c x ξ τ v n same layout safe input scan
+      intro Φ c x ξ τ v n same unit layout safe input scan
       obtain ⟨pts,ts,ctor,rfl,index,mapped,_⟩ := look.2 τ layout
-      have hit := (sameCtor same).trans ctor
+      have hit := (sameCtor same unit).trans ctor
       rw [List.isEmpty_iff.mp nil] at hit
-      have enough := bareConstructorRoom same.symm hit scan
+      have enough := bareConstructorRoom same.symm unit.symm hit scan
       obtain ⟨k,rfl⟩ := Nat.exists_eq_add_of_le enough
       rw [Nat.add_comm,matchPat.eq_def]
       simp only [hit,Bind.bind,Except.bind]
       rw [List.isEmpty_iff.mp nil] at mapped
       cases mapped
       obtain ⟨r,run,post⟩ := Fields.payload (n := k+1) (b := z) (fs := []) (subs := [])
-        (a := a) (ts := []) .nil ⟨Nat.succ_pos _,by simp⟩ same input index rfl
+        (a := a) (ts := []) .nil ⟨Nat.succ_pos _,by simp⟩ same unit input index rfl
       exact ⟨r,run,post.before lex⟩
     · contradiction
 
@@ -306,20 +306,20 @@ theorem checked (a : Cx) (d : Nat) : Induction a d := by
     | wild =>
       rw [Check.patternAt.eq_def] at run
       cases run
-      intro Φ c x ξ τ v n same layout safe input scan
+      intro Φ c x ξ τ v n same unit layout safe input scan
       cases n
       · rw [BodyLimits.pattern.eq_def] at scan; contradiction
       · rw [matchPat.eq_def]; exact ⟨_,rfl,empty⟩
     | bool value =>
       obtain ⟨rfl,rfl⟩ := boolRun run
-      intro Φ c x ξ τ v n same layout safe input scan
+      intro Φ c x ξ τ v n same unit layout safe input scan
       cases layout
       cases n
       · rw [BodyLimits.pattern.eq_def] at scan; contradiction
       · rw [matchPat.eq_def]
         exact ⟨_,rfl,literal input (fun _ => Tm.boolLit value) "a boolean"⟩
     | int value =>
-      intro Φ c x ξ τ v n same layout safe input scan
+      intro Φ c x ξ τ v n same unit layout safe input scan
       obtain ⟨rfl,ty⟩ := intRun run layout
       cases n
       · rw [BodyLimits.pattern.eq_def] at scan; contradiction
@@ -328,12 +328,12 @@ theorem checked (a : Cx) (d : Nat) : Induction a d := by
         · exact ⟨_,rfl,literal input (fun _ => Tm.intLit value) "an integer"⟩
         · exact ⟨_,rfl,literal input (fun _ => Tm.bvLit sg w value) "a fixed-width integer"⟩
     | bitVec | or =>
-      intro Φ c x ξ τ v n same layout safe input scan
+      intro Φ c x ξ τ v n same unit layout safe input scan
       cases n <;> rw [BodyLimits.pattern.eq_def] at scan <;> contradiction
 
 theorem matching {missing σ} {Γ : TyEnv}
     (frame : Frame b Γ c) (sep : Separate c) (spare : Spare c)
-    (same : c.st = a.st) (look : Lookups a d b p t)
+    (same : c.st = a.st) (unit : c.unit = a.unit) (look : Lookups a d b p t)
     (run : (Check.patternAt d p t none).run b = .ok (pat,u))
     (miss : (Check.missing t [pat]).run u = .ok (some missing,z))
     (layout : lay a.st layDepth t = some σ) (scan : BodyLimits.pattern a false n t p = .ok ()) :
@@ -343,7 +343,7 @@ theorem matching {missing σ} {Γ : TyEnv}
       BodyEntry.Scope z (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx := by
   have state := missingState miss
   subst z
-  obtain ⟨r,result,ok⟩ := checked a d run look (Φ := Φ) (c := c.deeper) same layout
+  obtain ⟨r,result,ok⟩ := checked a d run look (Φ := Φ) (c := c.deeper) same unit layout
     (protectedTemp (c := c) (.inl rfl)) variableRead scan
   have bound : Γ.extend (c.temp "l") σ (c.temp "l") = some σ := by simp [TyEnv.extend]
   obtain ⟨post,_,_⟩ := ok.post (frame.temp (σ := σ) spare (.inl rfl)) sep spare.deeper

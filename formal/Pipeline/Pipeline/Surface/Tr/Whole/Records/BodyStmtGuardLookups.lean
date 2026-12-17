@@ -77,7 +77,7 @@ theorem Lexical.frame {Δ} (h : Lexical b u) (f : Frame b Δ c) : Frame u Δ c :
 
 theorem Valid.before {r : PRes Φ} (h : Valid x ξ u z c r) (same : Lexical b u) :
     Valid x ξ b z c r :=
-  ⟨⟨h.state,h.keep,fun f => h.post (same.frame f)⟩,h.trivial,h.test,h.ready⟩
+  ⟨⟨h.state,h.unit,h.keep,fun f => h.post (same.frame f)⟩,h.trivial,h.test,h.ready⟩
 
 def Induction (a : Cx) (d : Nat) : Prop :=
   ∀ {b p t pat z}, (Check.patternAt d p t none).run b = .ok (pat,z) →

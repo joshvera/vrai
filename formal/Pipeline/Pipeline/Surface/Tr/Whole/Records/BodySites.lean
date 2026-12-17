@@ -272,11 +272,14 @@ def ctors (c : Cx) : Check.Ty → List Check.Ctor
     | _ => []
   | _ => []
 
-def fields (c : Cx) (t : Check.Ty) (p : Path) : List Check.Field := Id.run do
+/-- A missing declaration is distinct from a nullary constructor. -/
+def constructorFields (c : Cx) (t : Check.Ty) (p : Path) : Option (List Check.Field) :=
+  (c.lookupCtor t p).map (·.2.2)
+
+def fields (c : Cx) (t : Check.Ty) (p : Path) : Option (List Check.Field) := do
   if let .def_ i := t then
     if let some { kind := .struct fs, .. } := c.st.types[i]? then return fs
-  let name := (p.segments.getLast?.map (·.text)).getD ""
-  return ((ctors c t).find? (·.name == name) |>.map (·.fields)).getD []
+  constructorFields c t p
 
 /-- Diagnose a failed source layout separately from the 400-level
 generated range check. Include the type declaration path in cycles. -/
