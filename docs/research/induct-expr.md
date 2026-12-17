@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 5
+# F0019 expression induction, #440 checkpoint 6
 
 ## From a successful recording to an expression
 
@@ -105,6 +105,22 @@ of the lexical frame and the applicable recording observations.
   `compatibleLayout` proves that compatible types have the same layout
   at every depth. `Trace.expectedLayout` applies this through coercion
   to the actual key check, which starts in the base's output state.
+* [BodyExprCollection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCollection.lean)
+  derives the map rows from the checker loop. Each key check starts
+  in the state left by the preceding row. The value starts in the
+  state left by its key. `siblingLayout` and `joinLayout` relate
+  the two inferred expectations to the final key and value layouts
+  at every depth. `Descent.entries` translates both cells with the
+  same row budget and threads the resulting map into the next row.
+* [BodyExprElements](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprElements.lean)
+  recovers the order of `sameTypeAt` checks for nonempty sequences
+  and sets. A supplied element type skips the probe. Otherwise
+  `seedIndexRun` proves the probe preserves state and any selected
+  index is in range. `sameRun` follows the initial check at that
+  index, then the source-order loop, including its reuse of the
+  earlier result. It also handles a probe with no match.
+  `Descent.steps` obtains a translation for each original index
+  with its own fuel. `listAtOfIndices` assembles these in source order.
 
 The ten scalar and arithmetic operators use the shared scan and frame
 obligations plus `numericRecording`. That open lookup law covers scalar operands as
@@ -114,20 +130,27 @@ and integer ranges share one layout. `siteLayout` recovers layout success
 from the scan at a recorded site. The proofs use no draft checker lemma.
 The overloaded `le` remains open because it also handles subsets.
 
-The local induction example has 38 named `sorry` sites, down from 39.
-`Descent.componentTerm` and `Descent.indexTerm` replace `componentLayout`
-and `indexDomain`. Both use one open law, `baseRecording`. A tuple,
-map or sequence checked without an expectation must retain its type
-in the effective table. The site check then supplies layout success.
-The projection cases use the same scan and lexical frame obligations
-as the other direct rules.
+The local induction example has 36 named `sorry` sites, down from 38.
+`Descent.mapTerm`, `Descent.seqTerm` and `Descent.setTerm` replace
+`mapEntries`, `sequenceElements` and `setElements`. The three use
+a single open lookup law, `literalRecording`. On a direct visit the
+effective type table must still contain the intrinsic literal type.
+The separate `baseRecording` law for projections concerns bases
+checked without an expectation, including bases that are calls or reads.
+
+`scanPathBudget` now also asks for the list fuel checks and the
+`EmptyLiteralType` check in the selected scan. The empty sequence
+needs a sequence layout. Empty braces admit both set and map layouts.
+`operandFrame` includes collection slots. Each slot carries a checker
+prefix from the parent visit. A fixed-width integer or negated integer
+can use `BVLiteral.argument` without a recursive value visit, while
+its check must still preserve the lexical frame for the next slot.
 
 The local induction asks for both parts of `Ready` together. A parent
-can call `tr` or use one additional unit of fuel for `trAt`. The latter
-translates a nonempty set of bit vectors from its elements. That part
-of the induction remains in `setElements`. For a fixed-width integer
-key, `BVLiteral.argument` handles the positive and negated literal forms
-without requiring a recursive value visit.
+can call `tr` or use one additional unit of fuel for `trAt`. For a
+nonempty set of bit vectors the second path calls `trListAt` directly.
+`Descent.setTerm` proves success at both list budgets using the same
+checker schedule. It needs no general fuel monotonicity assumption.
 
 [BodyExprWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprWrites.lean)
 isolates the remaining `flatArithmeticRecording` argument.
@@ -157,7 +180,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 93 named results for dependencies outside `propext`,
+It checks 114 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The same script runs integer comparisons and checks both operand orders
 for a u8 literal paired with an unsuffixed integer. It checks the recorded
@@ -170,6 +193,15 @@ at a skipped add and the u8 width of the translated chain. Projection
 controls exercise middle and final tuple slots, a sequence offset,
 a u8 map key and a set of u8 values as a map key. The checker rejects a past-the-end
 component and Boolean indices into both numeric domains.
+
+The collection controls check exact translation fuel and one unit less.
+They cover typed empty collections, independent u8 keys and i16 values,
+a nested sequence whose second element supplies the first element's type,
+and both translation paths for a set of u8 values. Missing context and
+incompatible siblings exercise checker rejection. For `[[], true]` the
+checker instead records Bool for the inner sequence. Translation fails
+at that site. The existing [limit controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+exercise `EmptyLiteralType` on empty sequences and sets at Int.
 
 ## Receiver lookup sweep
 

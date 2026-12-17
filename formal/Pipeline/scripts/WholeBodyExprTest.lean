@@ -34,7 +34,9 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``indexValue, ``Descent.indexTerm, ``Trace.otherSite, ``ArithSpine.otherSite,
     ``VisitPath.skippedArithmetic, ``flatAt, ``siblingLayout, ``joinLayout,
     ``inferredLayout, ``mapRun, ``mapLayout, ``collectionRead, ``Descent.argument,
-    ``Descent.entries, ``Descent.mapTerm]
+    ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
+    ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
+    ``Descent.seqTerm, ``setReady, ``Descent.setTerm]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -187,5 +189,43 @@ private def checkLiteral (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
     if let .ok _ := (Check.expr (table xs) none).run start then
       throw <| IO.userError "accepted an untyped empty map or a mismatched row"
   IO.println "Checked typed empty maps and independent key and value expectations"
+
+#eval show IO Unit from do
+  let empty := Expr.mk (.seq []) ⟨1,3⟩
+  let nonempty := Expr.mk (.seq [.mk (.int 1) ⟨6,7⟩]) ⟨5,8⟩
+  let nested := Expr.mk (.seq [empty,nonempty]) ⟨0,9⟩
+  checkLiteral nested none (.seq (.seq .int)) (.seq (.seq .int)) 8
+  checkLiteral empty (some (.seq .bool)) (.seq .bool) (.seq .bool) 2
+  let braces := Expr.mk (.set []) ⟨1,3⟩
+  checkLiteral braces (some (.set .int)) (.set .int) (.set .int) 2
+  checkLiteral braces (some (.map .int .bool)) (.map .int .bool) (.map .int .bool) 1
+  let byte := Expr.mk (.bitVec "3u8") ⟨1,4⟩
+  let lit := Expr.mk (.int 1) ⟨6,7⟩
+  let bits := Expr.mk (.set [byte,lit]) ⟨0,8⟩
+  let target := TypedTLA.Ty.set (.bv .unsigned .w8)
+  checkLiteral bits none (.set (.bv false 8)) target 4
+  let (_,st) ← IO.ofExcept (((Check.expr bits none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "bits" }
+  let _ ← IO.ofExcept (trAt 4 .empty (fun _ => none) cx target bits)
+  let .error msg := trAt 3 .empty (fun _ => none) cx target bits
+    | throw <| IO.userError "typed bit-vector set translated below its fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected set failure {msg}"
+  let flag := Expr.mk (.bool true) ⟨6,10⟩
+  -- The checker gives an empty list the chosen sibling type. The
+  -- EmptyLiteralType scan must exclude the Boolean layout here.
+  let wrong := Expr.mk (.seq [empty,flag]) ⟨0,11⟩
+  let (_,st) ← IO.ofExcept (((Check.expr wrong none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "wrong" }
+  unless cx.tyAtRec 0 empty.sp == some .bool do
+    throw <| IO.userError "empty list did not inherit the later sibling type"
+  let .error msg := tr 8 .empty (fun _ => none) cx wrong
+    | throw <| IO.userError "translated an empty sequence as a Boolean"
+  unless msg == "translator: a sequence literal not of a sequence type" do
+    throw <| IO.userError s!"unexpected empty sequence failure {msg}"
+  for e in [empty,braces,Expr.mk (.seq [byte,flag]) ⟨0,11⟩,
+      Expr.mk (.set [byte,flag]) ⟨0,11⟩] do
+    if let .ok _ := (Check.expr e none).run start then
+      throw <| IO.userError "accepted missing context or incompatible siblings"
+  IO.println "Checked sibling inference, empty collections and fixed-width sets"
 
 end ScalarPairs

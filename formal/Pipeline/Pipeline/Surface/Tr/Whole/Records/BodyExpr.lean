@@ -209,9 +209,13 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   change false = true at ok
   contradiction
 
-def ListBudget (n : Nat) : ExprKind → Prop
-  | .tuple xs | .set xs | .seq xs => xs.length + 1 < n
+def ListBudget (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
+  | .tuple xs => xs.length + 1 < n
   | .map xs => xs.length + 1 < n
+  | .seq xs => xs.length + 1 < n ∧
+      (xs = [] → ∀ τ, c.tyAt sp = .ok τ → ∃ t, τ = .seq t)
+  | .set xs => xs.length + 1 < n ∧
+      (xs = [] → ∀ τ, c.tyAt sp = .ok τ → (∃ t, τ = .set t) ∨ ∃ k v, τ = .map k v)
   | _ => True
 
 /-- The shared scan projection still needed for visited subexpressions.
@@ -221,7 +225,7 @@ def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {actual i b x w n}, VisitPath rs c actual i b x w n →
     BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
     (∀ p, x.k = .path p → 1 < n) ∧
-    ListBudget n x.k
+    ListBudget c x.sp n x.k
 
 /-- Only the lexical fields of a preceding operand must be preserved.
 The typed, resolution and instance recordings are free to change. -/
@@ -916,6 +920,162 @@ theorem Descent.mapTerm {xs} (go : Descent rs d Φ Γ cx)
   simp only [read,Bind.bind,Except.bind,Pure.pure,Except.pure,entries]
   exact ⟨_,rfl⟩
 
+/-- Collect translations by their source indices, even when a cached
+element was checked before the first element of the list. -/
+theorem Descent.steps {xs pre ty indices} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (steps : Steps i xs pre ty before indices want after)
+    (frame : Frame st before Γ cx) (fuel : ∀ j ∈ indices, 0 < n-1-j)
+    (sites : ∀ {j s w}, StepPosition i xs pre before indices want j s w →
+      SlotPath rs cx i s xs[j]! w (n-1-j))
+    (cached : ∀ j y, pre = some (j,y) → ∃ a, trAt (n-1-j) Φ Γ cx τ xs[j]! = .ok a)
+    (layout : Front.lay st Front.layDepth ty = some τ) :
+    ∀ j ∈ indices, ∃ a, trAt (n-1-j) Φ Γ cx τ xs[j]! = .ok a := by
+  induction steps with
+  | nil => simp
+  | check fresh checked shape _ ih =>
+    obtain ⟨next,term⟩ := go.argument le (sites (.here fresh)) frame checked
+      ((shape _ _).trans layout) (fuel _ List.mem_cons_self)
+    intro j mem
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact term
+    · exact ih next (fun _ h => fuel _ (List.mem_cons_of_mem _ h))
+        (fun pos => sites (.next fresh checked pos)) j later
+  | reuse hit _ ih =>
+    intro j mem
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact cached _ _ hit
+    · exact ih frame (fun _ h => fuel _ (List.mem_cons_of_mem _ h))
+        (fun pos => sites (.skip hit pos)) j later
+
+theorem listAtOfIndices {xs : List SExpr} (enough : xs.length < n)
+    (terms : ∀ j ∈ List.range xs.length, ∃ a, trAt (n-1-j) Φ Γ cx τ xs[j]! = .ok a) :
+    ∃ ts, trListAt n Φ Γ cx τ xs = .ok ts := by
+  induction xs generalizing n with
+  | nil =>
+    cases n with
+    | zero => contradiction
+    | succ => exact ⟨[],by rw [trListAt]; rfl⟩
+  | cons x xs ih =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      rw [List.length_cons] at enough terms
+      obtain ⟨_,head⟩ := terms 0 (List.mem_range.mpr (by omega))
+      simp only [Nat.add_sub_cancel,Nat.sub_zero,List.getElem!_cons_zero] at head
+      obtain ⟨_,tail⟩ := ih (n := n) (by omega) (fun j mem => by
+        have later := terms (j+1) (List.mem_range.mpr (Nat.succ_lt_succ (List.mem_range.mp mem)))
+        rwa [List.getElem!_cons_succ,show n+1-1-(j+1) = n-1-j by omega] at later)
+      rw [trListAt,head,tail]
+      exact ⟨_,rfl⟩
+
+theorem Descent.elements {xs ty} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (schedule : Schedule i xs before ty after want)
+    (frame : Frame st before Γ cx) (enough : xs.length < n)
+    (sites : ∀ {j s w}, ListPosition i xs before want j s w →
+      SlotPath rs cx i s xs[j]! w (n-1-j))
+    (layout : Front.lay st Front.layDepth ty = some τ) :
+    ∃ ts, trListAt n Φ Γ cx τ xs = .ok ts := by
+  have fuel : ∀ j ∈ List.range xs.length, 0 < n-1-j := by
+    intro j mem
+    have := List.mem_range.mp mem
+    omega
+  apply listAtOfIndices enough
+  cases schedule with
+  | direct order steps =>
+    exact go.steps le steps frame fuel (fun pos => sites (.direct order pos))
+      (fun _ _ eq => by contradiction) layout
+  | seed pick checked shape steps =>
+    obtain ⟨next,term⟩ := go.argument le (sites (.first pick)) frame checked
+      ((shape _ _).trans layout) (fuel _ ((seedIndexRun pick).2 _ rfl))
+    exact go.steps le steps next fuel (fun pos => sites (.later pick checked pos))
+      (fun _ _ eq => by cases eq; exact term) layout
+
+theorem Descent.seqTerm {xs} (go : Descent rs d Φ Γ cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.seq xs) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.seq xs) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) (read : cx.tyAt sp = .ok τ) :
+    ∃ a, tr (n+1) Φ Γ cx (.mk (.seq xs) sp) = .ok ⟨τ,a⟩ := by
+  obtain ⟨room,empty⟩ := (go.budget path).2.2.2
+  have enough : xs.length < n := Nat.lt_of_succ_lt_succ room
+  cases xs with
+  | nil =>
+    obtain ⟨_,rfl⟩ := empty rfl τ read
+    cases n with
+    | zero => contradiction
+    | succ =>
+      rw [tr,plain]
+      simp only [read,Bind.bind,Except.bind,Pure.pure,Except.pure,trListAt]
+      exact ⟨_,rfl⟩
+  | cons x xs =>
+    obtain ⟨i,t,rfl,ty,schedule⟩ := seqRun run
+    rw [ty] at layout
+    obtain ⟨σ,rfl,elem⟩ := seqLayout layout
+    obtain ⟨_,terms⟩ := go.elements (Nat.le_succ _) schedule frame enough
+      (fun pos => ⟨_,_,_,_,_,_,path,plain,.seq pos⟩) elem
+    rw [tr,plain]
+    simp only [read,Bind.bind,Except.bind,Pure.pure,Except.pure,terms]
+    exact ⟨_,rfl⟩
+
+/-- trAt uses the list directly for a nonempty set of bit vectors.
+The ordinary value path and the empty set both go through tr. -/
+theorem setReady {xs : List SExpr}
+    (value : ∃ a, tr n Φ Γ cx (.mk (.set xs) sp) = .ok ⟨τ,a⟩)
+    (special : ∀ s w, τ = .set (.bv s w) → xs ≠ [] →
+      ∃ ts, trListAt n Φ Γ cx (.bv s w) xs = .ok ts) :
+    Ready n Φ Γ cx (.mk (.set xs) sp) τ := by
+  refine ⟨value,?_⟩
+  obtain ⟨a,run⟩ := value
+  simp only [trAt.eq_def]
+  split
+  · rename_i eq
+    cases eq
+  · rename_i eq
+    cases eq
+  · rename_i eq
+    cases eq
+    by_cases empty : xs = []
+    · subst xs
+      simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+    · obtain ⟨ts,terms⟩ := special _ _ rfl empty
+      simp [empty,terms,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+theorem Descent.setTerm {xs} (go : Descent rs d Φ Γ cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.set xs) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.set xs) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) (read : cx.tyAt sp = .ok τ) :
+    Ready (n+1) Φ Γ cx (.mk (.set xs) sp) τ := by
+  obtain ⟨room,empty⟩ := (go.budget path).2.2.2
+  have enough : xs.length < n := Nat.lt_of_succ_lt_succ room
+  cases xs with
+  | nil =>
+    refine setReady ?_ (fun _ _ _ ne => False.elim (ne rfl))
+    cases n with
+    | zero => contradiction
+    | succ =>
+      rw [tr,plain]
+      rcases empty rfl τ read with ⟨_,rfl⟩ | ⟨_,_,rfl⟩
+      · simp only [read,Bind.bind,Except.bind,Pure.pure,Except.pure,trListAt]
+        exact ⟨_,rfl⟩
+      · simp only [read,Bind.bind,Except.bind,Pure.pure,Except.pure]
+        exact ⟨_,rfl⟩
+  | cons x xs =>
+    obtain ⟨i,t,rfl,ty,schedule⟩ := setRun run
+    rw [ty] at layout
+    obtain ⟨σ,rfl,elem⟩ := setLayout layout
+    apply setReady
+    · obtain ⟨_,terms⟩ := go.elements (Nat.le_succ _) schedule frame enough
+        (fun pos => ⟨_,_,_,_,_,_,path,plain,.set pos (.inl rfl)⟩) elem
+      rw [tr,plain]
+      simp only [read,Bind.bind,Except.bind,Pure.pure,Except.pure,terms]
+      exact ⟨_,rfl⟩
+    · intro s w eq _
+      cases eq
+      exact go.elements (Nat.le_succ _) schedule frame (Nat.lt_succ_of_lt enough)
+        (fun pos => ⟨_,_,_,_,_,_,path,plain,.set pos (.inr rfl)⟩) elem
+
 theorem Descent.items {xs ws vs ts} (go : Descent rs d Φ Γ cx)
     (items : Items d before xs ws after vs)
     (frame : Frame st before Γ cx) (enough : xs.length < n)
@@ -974,7 +1134,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
   have budget : PathBudget rs c := by
-    sorry -- [scanPathBudget] project site and positive fuel from the selected body scan
+    sorry -- [scanPathBudget] project site, fuel, list room and EmptyLiteralType from the scan
   have stable : PathStable rs c ∧ SlotStable rs c := by
     sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
   have clean : LogicPlain rs c := by
@@ -1012,7 +1172,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
-    sorry -- [setElements] sibling join, EmptyLiteralType and trAt on nonempty bit-vector sets
+    exact go.setTerm plain reached.toFrame reached.path checked rawLayout (literal trivial)
   apply readyOfValue (e := .mk kind s) setForm
   suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
       ∃ t, tr (n+1) Φ Γ c (.mk kind s) = .ok ⟨σ,t⟩ by
@@ -1124,7 +1284,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | map =>
     exact ⟨target,rawLayout,go.mapTerm plain reached.toFrame reached.path checked rawLayout
       (literal trivial)⟩
-  | seq => sorry -- [sequenceElements] sibling join and EmptyLiteralType
+  | seq =>
+    exact ⟨target,rawLayout,go.seqTerm plain reached.toFrame reached.path checked rawLayout
+      (literal trivial)⟩
   | setOf => sorry -- [setBinder] set binder induction
   | mapOf => sorry -- [mapBinder] map binder induction
   | seqOf => sorry -- [sequenceBinder] sequence binder induction

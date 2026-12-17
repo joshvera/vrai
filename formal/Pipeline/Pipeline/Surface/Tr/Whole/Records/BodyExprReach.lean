@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExprCollection
+import Pipeline.Surface.Tr.Whole.Records.BodyExprElements
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
 
@@ -9,6 +9,22 @@ open _root_.Surface.Check (St V)
 open BodyEntry (Entry Requested Scope)
 open BodyHistory (bindRun scopeRun)
 open BodyStmt (RootLookup)
+
+/-- A checked child passed through trAt. Its final index is the
+budget for trAt, before any shortcut for a fixed-width literal. -/
+inductive Slot :
+    Nat → St → ExprKind → Option Check.Ty → Nat →
+    Nat → St → SExpr → Option Check.Ty → Nat → Prop where
+  | entry {d b xs w n j s e t}
+      (pos : RowPosition d b xs (mapWants w).1 (mapWants w).2 j s e t) :
+      Slot (d+3) b (.map xs) w n d s e t (n-1-j)
+  | seq {d b xs w n j s t}
+      (pos : ListPosition d xs b (seqWant w) j s t) :
+      Slot (d+4) b (.seq xs) w n d s xs[j]! t (n-1-j)
+  | set {d b xs w n m j s t}
+      (pos : ListPosition d xs b (setWant w) j s t)
+      (budget : m = n ∨ m = n+1) :
+      Slot (d+4) b (.set xs) w n d s xs[j]! t (m-1-j)
 
 variable {st b u : St} {rs : BodyLimits.RequestRoots st} {g : Graph} {model : String}
   {r : BodyLimits.Root} {step : Bool} {c : Cx} {Γ : TyEnv} {d fuel : Nat}

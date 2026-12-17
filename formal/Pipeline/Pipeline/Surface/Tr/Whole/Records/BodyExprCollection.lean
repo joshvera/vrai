@@ -188,13 +188,4 @@ inductive RowPosition (d : Nat) :
       (pos : RowPosition d u xs (some (inferred kw kv)) (some (inferred vw xv)) j s e w) :
       RowPosition d b ((k,x)::xs) kw vw (j+1) s e w
 
-/-- A checked child passed through trAt. Its final index is the
-budget for trAt, before any shortcut for a fixed-width literal. -/
-inductive Slot :
-    Nat → St → ExprKind → Option Check.Ty → Nat →
-    Nat → St → SExpr → Option Check.Ty → Nat → Prop where
-  | entry {d b xs w n j s e t}
-      (pos : RowPosition d b xs (mapWants w).1 (mapWants w).2 j s e t) :
-      Slot (d+3) b (.map xs) w n d s e t (n-1-j)
-
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
