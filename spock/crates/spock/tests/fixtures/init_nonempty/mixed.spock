@@ -1,0 +1,17 @@
+struct State { x: Int }
+impl State {
+    action init() -> State { any x in 0..=1 { State { x } } }
+    action broken() -> State { State { x: 1 / 0 } }
+    action next(self) -> State { self }
+    fn never(self) -> Bool { false }
+    fn valid(self) -> Bool { self.x >= 0 }
+    fn invalid(self) -> Bool { 1 / self.x > 0 }
+}
+model excluded {
+    init = State::init; next = State::next; deadlock = false;
+    constraints = [State::never]; invariants = [State::valid];
+    expect = empty_init;
+}
+model mixed { ..excluded; init = State::broken; }
+model bad_constraint { ..excluded; constraints = [State::invalid, State::never]; }
+model short_circuit { ..excluded; constraints = [State::never, State::invalid]; }

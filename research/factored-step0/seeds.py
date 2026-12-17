@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from completion import completed
+from completion import completed, same_json
 
 SEEDS = [
     # name, unique source anchor, replacement, expected rejection
@@ -77,30 +77,55 @@ RAW = {
 }
 
 
-def verify_seed(name: str, out: Path, failure: list) -> None:
-    if name in RAW:
-        label, *expected = RAW[name]
-        raw = json.loads((out / f"{label}.json").read_text())
-        if not completed(raw, expected[0]):
-            raise ValueError((name, raw))
-        report = json.loads(raw["out"])
-        actual = [raw["code"], report["outcome"]["kind"], report["distinct"], report["generated"]]
-        if actual != expected or report["unchecked"] != []:
-            raise ValueError((name, actual, expected))
-    if name == "trace" and failure[1][1]["args"] != ["b"]:
-        raise ValueError(failure)
-    if name == "early" and failure[1][:3] != [6, 6, 3]:
-        raise ValueError(failure)
-    if name == "commit" and failure[1][:3] != [1, 1, 1]:
-        raise ValueError(failure)
-    if name not in RAW:
+def verify_report(name: str, report: dict) -> None:
+    actual = [report["outcome"]["kind"], report["distinct"], report["generated"]]
+    if not same_json(actual, RAW[name][2:]) or report["unchecked"] != []:
+        raise ValueError((name, actual, RAW[name]))
+
+
+def verify_raw(name: str, raw: dict) -> None:
+    if not isinstance(raw, dict) or not completed(raw, RAW[name][1]):
+        raise ValueError((name, raw))
+    verify_report(name, json.loads(raw["out"]))
+
+
+def verify_failure(name: str, failure: list | tuple) -> None:
+    # The live recipe stores JSON. Archived tracebacks contain the original
+    # Python tuples. Compare their contents with the same JSON type checks.
+    detail = failure[1]
+    if name in {"drop", "keep", "gap", "once"}:
+        verify_raw(name, detail)
+    elif name in {"ring", "loops", "three"}:
+        verify_report(name, detail)
+    elif name == "trace":
+        if detail[1]["args"] != ["b"]:
+            raise ValueError(failure)
+    elif name in {"early", "commit"}:
+        depth = 3 if name == "early" else 1
+        if not isinstance(detail, list) or not same_json(detail[:3], [*RAW[name][3:], depth]):
+            raise ValueError(failure)
+    elif name in {"dual", "phase"}:
+        # The panel reports successors without the initial state.
+        distinct, generated = RAW[name][3:]
+        if not same_json(failure[1:3], [distinct, generated - 1]):
+            raise ValueError(failure)
+    else:
         expected_detail = {
+            "cycle": [1, 16, 2, 32],
+            "prefix": RAW["prefix"][4],
             "pairs": [1, 2, 4, 8, 16, 32],
             "empty": [["dual", 8, "1"], ["dual", 20, "1"], ["phase", 3, "1"], ["phase", 4, "1"]],
             "substitute": ["dual", 21, "1"],
         }[name]
-        if failure[1] != expected_detail:
+        if not same_json(detail, expected_detail):
             raise ValueError(failure)
+
+
+def verify_seed(name: str, out: Path, failure: list) -> None:
+    if name in RAW:
+        label = RAW[name][0]
+        verify_raw(name, json.loads((out / f"{label}.json").read_text()))
+    verify_failure(name, failure)
 
 
 def check() -> None:

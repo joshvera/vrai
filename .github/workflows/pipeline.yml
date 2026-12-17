@@ -1,6 +1,6 @@
 name: pipeline
 on:
-  # Not a gate: about 75 minutes. Once a day on main (06:00 UTC), and by hand on any branch.
+  # Independent of Gate / required. Once a day on main (06:00 UTC), and by hand on any branch.
   # A failed nightly run shows on the Actions tab, and GitHub notifies whoever last changed the schedule.
   schedule:
     - cron: "0 6 * * *"
@@ -16,6 +16,7 @@ jobs:
   # formal/Interop, which Pipeline's lakefile does not require and no step reads.
   memo:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -108,7 +109,7 @@ jobs:
     # 16 GB: Proofs.ElabWider OOMs at 8 GB;
     # Its Lake cache, saved on main, is the one lean-full.yml restores.
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - *mask-cache
       - uses: actions/checkout@v5
@@ -133,6 +134,123 @@ jobs:
           ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
           cd ..
           python3 ci/elabdiff.py graphs graphs.jsonl src
+      - name: build the release CLI and walk_dump
+        run: |
+          (cd spock && cargo +1.97 build -q --release -p spock-cli)
+          (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
+      # Preserve the two input sets. In particular, the diff must never see
+      # the extra examples, while props checks for stray graphs among them.
+      - name: save the corpus before adding the non-corpus examples
+        run: tar -cf corpus.tar ast ir src
+      - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects, ci/errs, ci/range)
+        working-directory: spock
+        run: |
+          cmp ../ci/effects/ring_spec.spock examples/effects/ring_spec.spock
+          extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock ../ci/overflow/overflow.spock ../ci/live/token_ring_bump.spock"
+          extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
+          extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock ../ci/range/range_len.spock"
+          ./target/release/examples/ast_dump ../ast $extra >> ../ast.log
+          ./target/release/examples/ir_dump ../ir $extra >> ../ir.log
+          ./target/release/examples/surface_ast_dump $extra > ../extra-graphs.jsonl
+          cd .. && python3 ci/elabdiff.py graphs extra-graphs.jsonl src
+      - name: package both exports and the executables with their original modes
+        shell: bash
+        run: |
+          bins=(formal/Pipeline/.lake/build/bin/pipeline spock/target/release/spock
+                spock/target/release/examples/{ast_dump,ir_dump,surface_ast_dump,walk_dump})
+          for bin in "${bins[@]}"; do
+            test -s "$bin" && test -x "$bin" || { echo "Missing or empty executable: $bin"; exit 1; }
+          done
+          test -s graphs.jsonl
+          test -s specs.txt
+          tar -cf extended.tar ast ir src
+          tar -cf pipeline.tar "${bins[@]}" specs.txt graphs.jsonl corpus.tar extended.tar
+          test -s pipeline.tar
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: pipeline-inputs
+          path: pipeline.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: require a completed upload
+        run: test -n "${{ steps.upload.outputs.artifact-id }}"
+
+  pointwise:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - &download
+        uses: actions/download-artifact@v4
+        with:
+          name: pipeline-inputs
+      - &corpus
+        run: tar -xf pipeline.tar && tar -xf corpus.tar
+      # One `pipeline` process per model, 4 at once, the long ones of ci/elab_slow.txt first:
+      # game_of_life four_by_four enumerates 65,536 initial grids (about 8 minutes on 4 vCPUs).
+      # Every corpus model the diff does not compare (the translator refuses it, the diff rejects
+      # it, or spock has no IR) is listed in ci/elab_refused.txt: a new refusal fails, and so
+      # does a listed model that is compared now, until its line is taken out.
+      - name: pointwise diff of every accepted model against spock's IR, refusals against ci/elab_refused.txt
+        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline src ir work-elab --max-states 300 --samples 200 --timeout 900 --refused ci/elab_refused.txt --jobs 4 --slow ci/elab_slow.txt
+
+  fairness:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - *download
+      - *corpus
+      - name: Compare projected fairness labels, closure and trigger evidence (#255, #163)
+        run: |
+          SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/obligations_test.py
+
+  mutants:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - *download
+      - *corpus
+      - name: source mutants of six specs (three with sequences) the diff kills
+        run: >
+          python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
+          spock/target/release/examples/surface_ast_dump spock/target/release/examples/ir_dump
+          spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt --jobs 4
+
+  lowering:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - *download
+      - *corpus
+      # F0020: spock's IR lifted to Typed TLA against the typed translator's model. The spike (unproved)
+      # must match after normalisation for every model but those ci/lowercheck_expected.txt
+      # lists; the proved check (checkLowering_sound) must pass for exactly the models
+      # ci/lowercheck_proved.txt lists.
+      - name: lowering check, spock's IR lifted against the typed translator (F0020)
+        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
+
+  translator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - *download
+      - *corpus
       - name: census of the models the typed translator accepts, none that spock refuses
         run: |
           formal/Pipeline/.lake/build/bin/pipeline trcensus graphs.jsonl > /dev/null
@@ -150,12 +268,6 @@ jobs:
           spock/target/release/examples/surface_ast_dump tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock ci/sum/open.spock > cases.jsonl
           spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock ci/sum/open.spock > ir-cases.log
           python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --max-wider 29 --refused ci/tr_refused_cases.txt
-      # F0020: spock's IR lifted to Typed TLA against the typed translator's model. The spike (unproved)
-      # must match after normalisation for every model but those ci/lowercheck_expected.txt
-      # lists; the proved check (checkLowering_sound) must pass for exactly the models
-      # ci/lowercheck_proved.txt lists.
-      - name: lowering check, spock's IR lifted against the typed translator (F0020)
-        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
       # Every u8/i8 operation at the type's bounds (ci/bitvec/ops.spock): 58,146 states, ~1 s.
       - name: the typed translator's fixed-width operations against spock's IR, errors included
         shell: bash
@@ -165,29 +277,17 @@ jobs:
           spock/target/release/examples/ir_dump ir-bitvec ci/bitvec/ops.spock > ir-bitvec.log
           formal/Pipeline/.lake/build/bin/pipeline trirdiff bitvec.jsonl ci/bitvec/ops.spock ops ir-bitvec/*ops.json 100000 0 1 | tail -1 > bitvec.json
           python3 -c 'import json,sys; r=json.load(open("bitvec.json")); print(r["agree"], "agree,", r["mismatched"], "mismatched,", r["states"], "states"); sys.exit(0 if r["mismatched"]==0 and r["inconclusive"]==0 and not r["truncated"] and r["agree"]>100000 else 1)'
-      # One `pipeline` process per model, 4 at once, the long ones of ci/elab_slow.txt first:
-      # game_of_life four_by_four enumerates 65,536 initial grids (about 8 minutes on 4 vCPUs).
-      # Every corpus model the diff does not compare (the translator refuses it, the diff rejects
-      # it, or spock has no IR) is listed in ci/elab_refused.txt: a new refusal fails, and so
-      # does a listed model that is compared now, until its line is taken out.
-      - name: pointwise diff of every accepted model against spock's IR, refusals against ci/elab_refused.txt
-        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline src ir work-elab --max-states 300 --samples 200 --timeout 900 --refused ci/elab_refused.txt --jobs 4 --slow ci/elab_slow.txt
-      - name: source mutants of six specs (three with sequences) the diff kills
-        run: >
-          python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
-          spock/target/release/examples/surface_ast_dump spock/target/release/examples/ir_dump
-          spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt --jobs 4
-      - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects, ci/errs, ci/range)
-        working-directory: spock
-        run: |
-          cmp ../ci/effects/ring_spec.spock examples/effects/ring_spec.spock
-          extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock ../ci/overflow/overflow.spock ../ci/live/token_ring_bump.spock"
-          extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
-          extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock ../ci/range/range_len.spock"
-          ./target/release/examples/ast_dump ../ast $extra >> ../ast.log
-          ./target/release/examples/ir_dump ../ir $extra >> ../ir.log
-          ./target/release/examples/surface_ast_dump $extra > ../extra-graphs.jsonl
-          cd .. && python3 ci/elabdiff.py graphs extra-graphs.jsonl src
+
+  export:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - *download
+      - &extended
+        run: tar -xf pipeline.tar && tar -xf extended.tar
       # Determinism (the Diffo audit): what the Lean side reads must not depend on the run.
       # ir_dump runs spock's own lowering, so this also covers lower.rs's output order.
       - name: the exporters and spock's lowering give the same bytes on a second run
@@ -220,11 +320,36 @@ jobs:
         run: python3 ci/elabdiff.py effects formal/Pipeline/.lake/build/bin/pipeline src ir spock ci/effects_expected.txt --max-states 300 --samples 200
       - name: the handle discipline of the effect form against spock's effect test cases
         run: python3 ci/elabdiff.py discipline formal/Pipeline/.lake/build/bin/pipeline spock/target/release/examples/surface_ast_dump spock ci/discipline_expected.txt
+
+  props:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - *download
+      - *extended
       - name: reconcile headline coverage with the corpus and both temporal checkers
         run: |
-          (cd spock && cargo +1.97 build -q --release -p spock-cli)
           python3 ci/props_test.py
           python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump
+
+  # Gate's branch protection check is named "required". This workflow is
+  # independent. A memo hit skips the whole suite, including its writer.
+  pipeline-required:
+    needs: [memo, build, pointwise, fairness, mutants, lowering, translator, export, props]
+    if: ${{ (!cancelled() || contains(needs.*.result, 'cancelled')) && needs.memo.outputs.hit != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *mask-cache
+      - name: require every job to have run successfully
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e '.memo.outputs.hit == "false" and all(.[]; .result == "success")' <<< "$NEEDS"
       - name: remember that these inputs passed (ci/memo.py)
         run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - uses: actions/upload-artifact@v4
@@ -232,10 +357,11 @@ jobs:
           name: ${{ needs.memo.outputs.artifact }}
           path: memo.txt
           retention-days: 90
+          if-no-files-found: error
 
   scan-logs:
-    if: always()
-    needs: [memo, build]
+    if: ${{ !cancelled() || contains(needs.*.result, 'cancelled') }}
+    needs: [memo, build, pointwise, fairness, mutants, lowering, translator, export, props, pipeline-required]
     permissions:
       actions: read
       contents: read

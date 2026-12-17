@@ -80,6 +80,8 @@ if (!grammar) throw new Error('Spock grammar did not load');
 
 describe('Spock editor support', () => {
   test('generated editor syntax agrees with the lexer and model setting tables', () => {
+    expect(settings).toContain('covers');
+    expect(settings).not.toContain('experimental-upstream');
     expect(keywords.length).toBeGreaterThan(20);
     expect(punctuation.length).toBeGreaterThan(30);
     for (const [file, content] of Object.entries(generatedFiles())) expect(readFileSync(resolve(root, file), 'utf8')).toBe(content);

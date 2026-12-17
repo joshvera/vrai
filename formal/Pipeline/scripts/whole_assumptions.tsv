@@ -1,0 +1,78 @@
+atoms	specs/braf.spock	braf	buff_sz_is_positive,symbols_is_non_empty,max_offset_is_nat	set step_properties
+atoms	specs/btree.spock	mc	max_occupancy_permits_splitting,node_pool_is_non_empty,key_domain_is_non_empty	range bounds / record shape
+atoms	specs/cigarette_smokers.spock	three_ingredients	offers_assumption	value
+atoms	specs/die_harder.spock	three_and_five	capacities_are_positive,goal_is_natural	value
+atoms	specs/die_hardest.spock	five_three_three	configurations_differ,both_have_solutions	value
+atoms	specs/disruptor_mpmc.spock	mpmc	at_least_one_writer,at_least_one_reader,size_is_positive,max_published_is_positive	set fairness
+atoms	specs/disruptor_mpmc.spock	mpmc_liveliness	at_least_one_writer,at_least_one_reader,size_is_positive,max_published_is_positive	set properties
+atoms	specs/disruptor_spmc.spock	spmc	exactly_one_writer,at_least_one_reader,size_is_positive,max_published_is_positive	set properties
+atoms	specs/echo.spock	three_nodes	irreflexive,symmetric,connected	value
+atoms	specs/elevator.spock	liveness_large	floor_count_is_positive	set properties
+atoms	specs/elevator.spock	liveness_medium	floor_count_is_positive	set properties
+atoms	specs/elevator.spock	safety_large	floor_count_is_positive	set fairness
+atoms	specs/elevator.spock	safety_medium	floor_count_is_positive	set fairness
+atoms	specs/elevator.spock	safety_small	floor_count_is_positive	set fairness
+atoms	specs/ewd687a.spock	mc	edge_facts	set properties
+atoms	specs/fast_paxos.spock	four_replicas	paxos_assume,fast_assume	set step_properties
+atoms	specs/majority.spock	three_values	bound_is_natural	set fairness
+atoms	specs/multi_paxos.spock	mc	replicas_assumption,writes_assumption,max_ballot_assumption	set symmetry
+atoms	specs/multi_paxos.spock	small	replicas_assumption,writes_assumption,max_ballot_assumption	set symmetry
+atoms	specs/par_reach.spock	mc	procs_assump	set fairness
+atoms	specs/paxos.spock	one_acceptor	quorum_assumption	refines
+atoms	specs/paxos.spock	three_acceptors	quorum_assumption	refines
+atoms	specs/paxos.spock	three_ballots	quorum_assumption	refines
+atoms	specs/paxos_commit.spock	two_rms	paxos_commit_assumptions	range bounds / value
+atoms	specs/pcon_proof.spock	mc	qa	range bounds / value
+atoms	specs/prisoners.spock	four	more_than_one_prisoner	set properties
+atoms	specs/sailfish.spock	three_nodes	rounds_start_at_one,leaders_are_nodes,gst_is_a_round_number,correct_nodes_form_quorum,quorums_are_monotone,quorum_minus_byzantine_is_blocking,blocking_sets_intersect_quorums	order
+atoms	specs/simplified_paxos.spock	four_replicas	paxos_assume	set step_properties
+atoms	specs/single_lane_bridge.spock	two_each_way	one_way_each,some_car,bridge_inside	set properties
+atoms	specs/slush.spock	medium	processes_and_parameters,host_mapping_type	range bounds / value
+atoms	specs/slush.spock	small	processes_and_parameters,host_mapping_type	range bounds / value
+atoms	specs/span_tree.spock	five_nodes	edges_join_two_nodes,max_cardinality_bounds_nodes	set properties
+atoms	specs/span_tree_test.spock	four_nodes	max_cardinality_bounds_nodes	set properties
+atoms	specs/vote_proof.spock	three_acceptors	qa,acceptor_nonempty,value_nonempty	refines
+atoms	specs/write_through_cache.spock	live	q_len_is_positive	set fairness
+atoms	specs/write_through_cache.spock	two_procs	q_len_is_positive	refines
+first	examples/stock_ledger.spock	conserved	has_stock	set inductive
+first	specs/aba_asyn_byz.spock	four	ntf	set properties
+first	specs/bakery.spock	two_procs	n_is_natural,max_nat_is_natural	range bounds / record shape
+first	specs/barriers.spock	six	n_assumption	refines
+first	specs/bcast_byz.spock	four	ntf	set properties
+first	specs/bcast_byz.spock	no_bcast	ntf	set properties
+first	specs/bcast_folklore.spock	four	constants_are_natural,resilience	set properties
+first	specs/binary_search.spock	five_values	max_seq_len_is_natural	set properties
+first	specs/bosco.spock	four	constants_are_natural,resilience,thresholds	range bounds / record shape
+first	specs/cat.spock	even_boxes	two_boxes	set properties
+first	specs/cat.spock	odd_boxes	two_boxes	set properties
+first	specs/cf1s_folklore.spock	four_procs	ntf	set fairness
+first	specs/chameneos.spock	four	n_and_m_are_positive	range bounds / record shape
+first	specs/chang_roberts.spock	three	n_is_natural	set properties
+first	specs/coffee_can.spock	hundred_beans	max_bean_fact	set step_properties
+first	specs/coffee_can.spock	thousand_beans	max_bean_fact	set step_properties
+first	specs/coffee_can.spock	three_thousand_beans	max_bean_fact	set step_properties
+first	specs/dining_philosophers.spock	anim	n_is_pos_nat,forks_distinct,forks_covered	range bounds / record shape
+first	specs/dining_philosophers.spock	five	n_is_pos_nat,forks_distinct,forks_covered	set properties
+first	specs/dining_philosophers_pcal.spock	five	np_is_positive	set properties
+first	specs/ewd840.spock	json	n_assumption	range bounds / record shape
+first	specs/ewd840.spock	ring_of_3	n_assumption	set properties
+first	specs/ewd998_chan.spock	three	n_assumption	set fairness
+first	specs/ewd998_pcal.spock	three	n_assumption	set fairness
+first	specs/find_highest.spock	mc	max_length_is_natural,max_nat_is_natural	order
+first	specs/game_of_life.spock	four_by_four	n_is_natural	range bounds / record shape
+first	specs/lamport_mutex.spock	three_procs	n_type,max_clock_type	order
+first	specs/nbacc_ray97.spock	two	n_is_natural	range bounds / record shape
+first	specs/queens.spock	four	n_is_positive	range bounds / record shape
+first	specs/queens_pluscal.spock	four	n_is_positive	set properties
+first	specs/quicksort.spock	three_values	max_seq_len_is_natural	set properties
+first	specs/real_time_hour_clock.spock	mc	rho_is_positive	set properties
+first	specs/simple.spock	five	n_assump	range bounds / record shape
+first	specs/simple_regular.spock	eight	n_assump	range bounds / record shape
+first	specs/stale_shrink.spock	patient	some_node,bounds_are_natural	range bounds / value
+first	specs/stale_shrink.spock	patient_too_short	some_node,bounds_are_natural	range bounds / value
+first	specs/stale_shrink.spock	patient_waits_twice	some_node,bounds_are_natural	range bounds / value
+first	specs/stale_shrink.spock	tie_break_cascade	some_node,bounds_are_natural	range bounds / value
+first	specs/token_ring.spock	six	n_assumption,m_assumption,nm_assumption	set fairness
+without	specs/consensus.spock	inductive	value_nonempty	record shape
+without	specs/consensus.spock	live	value_nonempty	set properties
+without	specs/tcp.spock	two_peers	peers_assumption	set properties

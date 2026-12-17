@@ -24,3 +24,50 @@ build:
 
 keep-reference: registration-digest
     python3 -B schedules.py ../../spock/target/release/spock results
+
+# Run only on a hosted runner with a separate checkout of the pinned D3 base.
+d3-build: registration-digest
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir results
+    {
+        echo "revision=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+        echo "runner=ubuntu-24.04 memory=12g cache=none"
+        git -C ../../before rev-parse HEAD
+        rustc +1.97 -Vv
+        cargo +1.97 -V
+        python3 --version
+        z3 --version
+    } | tee results/environment.txt
+    (cd ../../before/spock && cargo +1.97 build --release --locked -p spock-cli)
+    (cd ../../spock && cargo +1.97 build --release --locked -p spock-cli)
+    (cd ../../spock && cargo +1.97 build --release --locked -p spock_oracle)
+    cp ../../before/spock/target/release/spock results/base
+    cp ../../spock/target/release/spock results/head
+    (cd results && sha256sum base head > binaries.sha256)
+
+d3-compare backend shard:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir results
+    out="$PWD/results"
+    cd binaries
+    sha256sum -c binaries.sha256
+    chmod +x base head
+    cp environment.txt binaries.sha256 "$out"
+    python3 --version >> "$out/environment.txt"
+    z3 --version >> "$out/environment.txt"
+    binaries="$PWD"
+    cd ../../../spock
+    python3 -B ../ci/initial_discovery.py "$binaries/base" "$binaries/head" "$out" {{backend}} {{shard}} | tee "$out/comparison.log"
+
+d3-baseline:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$PWD/results"
+    cd ../../spock
+    target/release/spock_oracle --baseline "$PWD/../before/spock/target/release/spock" --workers 1 | tee "$out/baseline.log"
+
+d3-tests:
+    cd ../../spock && cargo +1.97 test --release --locked -p spock_engine --test symmetry
+    cd ../../spock && cargo +1.97 clippy --locked -p spock_engine --all-targets -- -D warnings

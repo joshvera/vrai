@@ -460,7 +460,7 @@ violation, 14 when none matches, 16 for a matching trace that fails coverage gat
 150 for a source/trace/checker error. Trace never grades `expect`.
 
 `spock check [PATHS...]` checks every selected model in parallel, comparing each outcome
-against its `expect` setting (`ok` by default, or `deadlock`, `assumption`, `invariant`,
+against its `expect` setting (`ok` by default, or `deadlock`, `empty_init`, `assumption`, `invariant`,
 `step_property` or `property`, the last four optionally naming one of the model's items, as
 `expect = invariant(State::safe);`), and `spock prove` grades the same way. Bare `spock` is
 `spock check` with the same arguments; main removed `spock test` and its 0/1 exits.

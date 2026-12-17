@@ -24,14 +24,16 @@ apt-get() {
 
 class AptRetry(unittest.TestCase):
     def test_setup_refreshes_lists_and_stops_after_three_attempts(self):
-        for name in ("fragment", "spock", "upstream-parity-018"):
+        dockerfile = Path("ci/fragment-image/Dockerfile").read_text()
+        # Only run the apt loop, never the image cleanup or toolchain installers.
+        setups = {"fragment": dockerfile.split("RUN <<'SETUP'\n", 1)[1].split("\nrm -rf", 1)[0]}
+        for name, end in (("spock", "rustup "), ("upstream-parity-018", "rustc ")):
             workflow = Path(f".github/workflows/{name}.yml").read_text()
             script, = [textwrap.dedent(block) for block in
                        re.findall(r"        run: \|\n((?:          .*\n)+)", workflow)
                        if "apt-get install" in block]
-            # Cut off the toolchain setup following the apt block.
-            end = {"fragment": "curl ", "spock": "rustup ", "upstream-parity-018": "rustc "}[name]
-            setup = script[:script.index("\n" + end)]
+            setups[name] = script[:script.index("\n" + end)]
+        for name, setup in setups.items():
             for fail, count, expected in (
                 ("none", 0, "update install"),
                 ("update", 1, "update sleep5 update install"),
