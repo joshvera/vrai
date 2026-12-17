@@ -1589,7 +1589,9 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
             | ExprKind::Index(_, _)
             | ExprKind::Choose { .. }
             | ExprKind::Enabled(..)
-            | ExprKind::Map(_) => {
+            | ExprKind::Map(_)
+            // The fold adds with a checked operation, so any `sum` can overflow.
+            | ExprKind::SumOf { .. } => {
                 fails = true;
             }
             ExprKind::Update { updates, .. }
@@ -1662,9 +1664,9 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
 
 fn expr_is_small_int(p: &Program, e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(v) => v.abs() <= 1_000_000,
+        ExprKind::Int(v) => v.unsigned_abs() <= 1_000_000,
         _ => {
-            matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.abs() <= 1_000_000 && hi.abs() <= 1_000_000)
+            matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.unsigned_abs() <= 1_000_000 && hi.unsigned_abs() <= 1_000_000)
         }
     }
 }

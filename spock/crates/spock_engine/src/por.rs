@@ -672,11 +672,11 @@ fn const_int(p: &Program, id: spock_ir::ConstId) -> Option<i64> {
 
 fn is_small_int(p: &Program, e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(v) => v.abs() <= 1_000_000,
-        ExprKind::Const(id) => const_int(p, *id).is_some_and(|v| v.abs() <= 1_000_000),
+        ExprKind::Int(v) => v.unsigned_abs() <= 1_000_000,
+        ExprKind::Const(id) => const_int(p, *id).is_some_and(|v| v.unsigned_abs() <= 1_000_000),
         _ => match p.ty(e.ty) {
             Type::Range { lo, hi } => {
-                matches!((const_int(p, *lo), const_int(p, *hi)), (Some(a), Some(b)) if a.abs() <= 1_000_000 && b.abs() <= 1_000_000)
+                matches!((const_int(p, *lo), const_int(p, *hi)), (Some(a), Some(b)) if a.unsigned_abs() <= 1_000_000 && b.unsigned_abs() <= 1_000_000)
             }
             _ => false,
         },
