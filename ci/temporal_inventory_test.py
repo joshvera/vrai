@@ -51,6 +51,14 @@ class TemporalInventory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ddmin_dual_minimal: stale model bindings"):
             self.render()
 
+    def test_effect_handler_survives_ledger_erasure(self):
+        path = self.root / RING
+        before = self.render()
+        self.assertIn(" pins=Net=Lossy |", before)
+        path.write_text(path.read_text().replace("..lossy;", "..fifo;"))
+        with self.assertRaisesRegex(ValueError, "missing .*pins=Net=Fifo"):
+            check_snapshot(before, self.render())
+
     def test_same_name_changed_bound_changes_snapshot(self):
         path = self.root / LEASE
         before = self.render()
