@@ -252,7 +252,7 @@ private theorem zero : Step 0 := by
   · intros; rw [Check.pureMethodAt.eq_1]; lexical_effect
   · intros; rw [Check.selfCallAt.eq_1]; lexical_effect
 
-private theorem step (n : Nat) : Step n := by
+theorem step (n : Nat) : Step n := by
   induction n with
   | zero => exact zero
   | succ n ih =>
@@ -296,6 +296,26 @@ private theorem step (n : Nat) : Step n := by
     · intros; rw [Check.ensureMonoAt.eq_def]; dsimp -zeta only; lexical_effect
     · intros; rw [Check.pureMethodAt.eq_def]; dsimp -zeta only; lexical_effect
     · intros; rw [Check.selfCallAt.eq_def]; dsimp -zeta only; lexical_effect
+
+/-- Step statements, including action lets and pattern guards, may
+bind names but cannot turn a callable into a model constant. -/
+private theorem stepStmt (n : Nat) (stmt : _root_.Surface.Stmt) (r : St) :
+    From true r (Check.stepStmtAt n stmt) := by
+  cases n with
+  | zero => rw [Check.stepStmtAt.eq_1]; lexical_effect
+  | succ n =>
+    have ih := step n
+    rw [Check.stepStmtAt.eq_def]
+    dsimp -zeta only
+    lexical_effect
+
+private theorem valueLet (n : Nat) (p : Pattern) (ann : Option TypeExpr) (v : Expr) (r : St) :
+    From true r (do
+      let w ← ann.mapM (Check.tyAt n)
+      let vv ← Check.exprAt n v w
+      Check.letPatternAt n p vv.ty vv.plain) := by
+  have ih := step n
+  lexical_effect
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Lexical
 
@@ -347,5 +367,26 @@ theorem armPreserves {d p ty e w s a pat u v m t}
   change { m.body with scopes := m.body.scopes.tail } = s.body
   rw [lex]
   exact outer
+
+/-- Project the context even when the innermost scope changes. -/
+private theorem sameContext {s t} (same : Lexical.Same true s t) : t.body.ctx = s.body.ctx :=
+  show (Lexical.view true t.body).ctx = (Lexical.view true s.body).ctx from
+    congrArg Check.Body.ctx same.1
+
+theorem stepContext {n stmt s t} (run : (Check.stepStmtAt n stmt).run s = .ok ((),t)) :
+    t.body.ctx = s.body.ctx :=
+  sameContext (Lexical.stepStmt n stmt s ⟨rfl,rfl⟩ run)
+
+theorem letContext {n p v s t} {ann : Option TypeExpr}
+    (run : (do
+      let w ← ann.mapM (Check.tyAt n)
+      let vv ← Check.exprAt n v w
+      Check.letPatternAt n p vv.ty vv.plain : Check.M Unit).run s = .ok ((),t)) :
+    t.body.ctx = s.body.ctx :=
+  sameContext (Lexical.valueLet n p ann v s ⟨rfl,rfl⟩ run)
+
+theorem patternContext {n p ty s v t} (run : (Check.patternAt n p ty none).run s = .ok (v,t)) :
+    t.body.ctx = s.body.ctx :=
+  sameContext ((Lexical.step n).patternAt p ty none s ⟨rfl,rfl⟩ run)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

@@ -1,12 +1,13 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
+import Pipeline.Surface.Tr.Whole.Records.BodyExprContext
 
 /-! F0019, #440. Check lexical restoration independently of translation. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
 #eval show Lean.CoreM Unit from do
-  let proofs := [``exprPreserves, ``innerPreserves, ``probePreserves, ``armPreserves]
+  let proofs := [``exprPreserves, ``innerPreserves, ``probePreserves, ``armPreserves,
+    ``Lexical.step, ``entryContext, ``stepContext, ``letContext, ``patternContext, ``Preserves.ctx]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -59,5 +60,29 @@ private def checkCaller (s : Check.St) : IO Unit := do
     | throw <| IO.userError "expected a negative action probe"
   checkCaller s
   IO.println "Checked shadowing and retained writes across tuple lets, match arms and an action probe"
+
+-- An atom is visible in a model constant. Neither an ordinary let nor
+-- an action let makes it visible by introducing an unrelated local.
+#eval show IO Unit from do
+  let blue := path "blue" ⟨31,35⟩
+  let e := Expr.mk (.path blue) ⟨31,35⟩
+  let atoms := { start with
+    types := #[⟨"Color",.atoms ["blue"]⟩]
+    atoms := start.atoms.insert "blue" [(0,0)] }
+  let model := { atoms with body := { ctx := .const true } }
+  let .ok (v,_) := (Check.exprAt 32 e none).run model
+    | throw <| IO.userError "failed to resolve an atom in a model constant"
+  unless v.ty == .def_ 0 do throw <| IO.userError "wrong atom type"
+  let localName := Pattern.mk (.path (path "y" ⟨5,6⟩)) ⟨5,6⟩
+  let rhs := Expr.mk (.bool true) ⟨12,16⟩
+  let stmt := Stmt.let_ localName none rhs ⟨0,20⟩
+  let fn := Expr.mk (.block (.mk [stmt] e ⟨0,36⟩)) ⟨0,36⟩
+  let action := { atoms with body := { ctx := .action } }
+  let (_,z) ← IO.ofExcept (((Check.stepStmtAt 32 stmt).run action).mapError (·.msg))
+  for (x,s) in [(fn,atoms),(e,z)] do
+    let .error diag := (Check.exprAt 32 x none).run s
+      | throw <| IO.userError "accepted a model atom after a callable let"
+    unless diag.msg.contains "is an atom" do throw <| IO.userError diag.msg
+  IO.println "Checked model atom visibility after function and action lets"
 
 end ExprFrames

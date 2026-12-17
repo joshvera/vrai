@@ -205,9 +205,10 @@ experimental-whole-batch:
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
     lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyExprLexical Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExprLexical Pipeline.Surface.Tr.Whole.Records.BodyExprRestores Pipeline.Surface.Tr.Whole.Records.BodyExprContext
     lake env lean -j1 scripts/WholeBodyExprFramesTest.lean | tee "$log"
-    grep -Fxq 'Verified 4 expression frame axiom reports' "$log"
+    grep -Fxq 'Verified 10 expression frame axiom reports' "$log"
+    grep -Fxq 'Checked model atom visibility after function and action lets' "$log"
     grep -Fxq 'Checked shadowing and retained writes across tuple lets, match arms and an action probe' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprTyped Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
