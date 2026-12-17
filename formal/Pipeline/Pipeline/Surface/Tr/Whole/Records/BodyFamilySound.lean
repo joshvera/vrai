@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
+import Pipeline.Surface.Tr.Whole.Records.BodySlot
 import Pipeline.Surface.Tr.Whole.Records.BodySound
 
 /-! F0019, #440. Connect the expression induction to the two statement
