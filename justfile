@@ -11,6 +11,10 @@ approximation-ledger:
 review-check testbed=(home_directory() / "github/conformance-testbed"):
     python3 tools/review/review.py check --testbed "{{testbed}}"
 
+# Uses pipeline's release Spock, surface_ast_dump, ir_dump and Lean executables.
+match-guards-test:
+    python3 -B ci/match_guards_test.py
+
 # Experimental. List translation-rule mutants without building either implementation.
 experimental-rule-list:
     python3 -B ci/rule_mutation.py --experimental

@@ -161,6 +161,8 @@ jobs:
       # ci/lowercheck_proved.txt lists.
       - name: lowering check, spock's IR lifted against the typed translator (F0020)
         run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
+      - name: Check guarded matches against Spock lowering, IR and the VM (#158)
+        run: python3 -B ci/match_guards_test.py
       # Every u8/i8 operation at the type's bounds (ci/bitvec/ops.spock): 58,146 states, ~1 s.
       - name: the typed translator's fixed-width operations against spock's IR, errors included
         shell: bash
