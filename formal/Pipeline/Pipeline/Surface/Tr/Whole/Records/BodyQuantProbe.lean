@@ -51,12 +51,20 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
     .ok (raw,after)) : raw.ty = .bool ∧ ProbeRun d before l r after := by
   rw [Check.binaryAt.eq_def] at run
   by_cases lit : Check.literalSet r = true
-  · simp only [lit,↓reduceIte,bind_assoc,pure_bind] at run
+  · simp only [lit,↓reduceIte,pure_bind] at run
     obtain ⟨v,m,left,more⟩ := BodyHistory.bindRun run
-    obtain ⟨t,u,ty,more⟩ := BodyHistory.bindRun more
-    obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun more
-    cases done
-    exact ⟨rfl,.literal lit left ty right⟩
+    split at more
+    · rename_i bv
+      obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun more
+      cases done
+      refine ⟨rfl,.literal lit left ?_ right⟩
+      rw [literalType,if_pos bv] <;> rfl
+    · rename_i int
+      obtain ⟨_,u,expect,rest⟩ := BodyHistory.bindRun more
+      obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun rest
+      cases done
+      refine ⟨rfl,.literal lit left ?_ right⟩
+      rw [literalType,if_neg int,StateT.run_bind,expect] <;> rfl
   · simp only [lit,↓reduceIte,bind_assoc,pure_bind] at run
     obtain ⟨test,s,probe,more⟩ := BodyHistory.bindRun run
     cases test with
