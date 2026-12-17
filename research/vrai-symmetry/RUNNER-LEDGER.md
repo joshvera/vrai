@@ -4,6 +4,15 @@ Count aggregate hosted Linux job time for pilot workflows, including setup,
 log scans, failed attempts and cancellations. Independent checks triggered by
 repository pushes are outside this ledger. Times below are seconds.
 
+## V2 budget before dispatch
+
+Josh approved 30 additional hosted Linux runner-minutes for V2 on
+2026-12-17 at 07:13Z. The aggregate cap is now **37,800 seconds (10h30m)**.
+With 33,581 seconds spent, V2 has **4,219 seconds (70m19s)** available
+(40m19s plus 30m). Count failed attempts, setup, artifacts and log scans.
+Check the sum of all eligible job ceilings against the remaining balance
+before each dispatch. Stop on a clean failure or insufficient budget.
+
 ## M1, independent V1 acceptance
 
 The [#458 follow-up ledger](https://github.com/vrai-lang/vrai/blob/ea378830b4478ea17ecba1b851fca04e777a5dff/research/vrai-symmetry/RUNNER-LEDGER.md)
