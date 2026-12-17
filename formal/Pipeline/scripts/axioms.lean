@@ -13,6 +13,7 @@ listed in `native`, the one axiom `native_decide` adds for that theorem (and, fo
 def std : List Lean.Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound,
+  ``Pipeline.Surface.Tr.FairViews.checkedAt_sound,
   ``Pipeline.Obligations.counts_iff, ``Pipeline.Obligations.enabled_iff,
   ``Pipeline.Obligations.closure_iff, ``Pipeline.Obligations.ordinary_iff,
   ``Pipeline.Obligations.hit_iff, ``Pipeline.Obligations.validates_sound,
