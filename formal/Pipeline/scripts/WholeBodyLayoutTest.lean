@@ -1,7 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
-import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
 
 /-! F0019, #440. Exercise the layout construction with no expression
@@ -248,6 +247,88 @@ theorem cycleRejects {st : _root_.Surface.Check.St} {i d}
     .inl (.field visible (by simp) row (.head _) (.option (.cycle visible (.head _))))
   exact why.missing
 
+open _root_.Surface in
+/-- A later predicate occurrence still supplies a real refusal at its
+own tail, without requiring successful scans of earlier occurrences. -/
+theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {j : Nat} {q} {ys : List _root_.Surface.Stmt} {x : _root_.Surface.Expr} {s sp : Span}
+    (hit : rs.tests[j]? = some q) (body : q.val.fn.body = .mk ys (.mk (.try_ x) s) sp)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
+  RequestLimit.rejects (.tail (.predicate hit) body (.predicate (.terminal .result))) selected
+
+open _root_.Surface in
+/-- After 998 guards the next action can enter the return but has
+no fuel for its receiver operand. -/
+theorem guardBoundary {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {ys : List _root_.Surface.Stmt} {s sp : Span} (size : ys.length = 998)
+    (guards : ∀ y ∈ ys, ∃ x site, y = .require x site)
+    (body : rs.next.fn.body = .mk ys (.mk .selfValue s) sp)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () := by
+  have cost : ys.map (BodyLimits.stmtCost true) = List.replicate 998 1 := by
+    rw [← size,← List.map_const']
+    apply List.map_congr_left
+    intro y mem
+    obtain ⟨_,_,rfl⟩ := guards y mem
+    rfl
+  refine RequestLimit.rejects (tag := .bodyFuel) (.tail .next body ?_) selected
+  rw [afterPrefix,cost,List.sum_replicate_nat,Nat.mul_one]
+  exact .returned (k := 0) rfl (.spent (Nat.zero_le _))
+
+open _root_.Surface in
+/-- A computed endpoint inherits its writer's owner below the state
+layout, also when the key was shared. -/
+theorem endpointTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {k u adj} {x : _root_.Surface.Expr} {s : Span}
+    (source : BoundAt rs k (.mk (.try_ x) s) u adj)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
+  RequestLimit.rejects (.bound source (.terminal .result)) selected
+
+open _root_.Surface in
+/-- The second tuple child spends an extra unit. Child zero still has
+one unit at this budget, while child one fails at its own span. -/
+theorem tupleChildBudget {a : Cx} {s first second : Span} :
+    PatternIssue a false 3 (.tuple [.bool,.bool])
+      (.mk (.tuple [.mk (.bool true) first,.mk .wild second]) s) second (.limit .bodyFuel) :=
+  .child .tuple (i := 1) (pat := .mk .wild second) (u := .bool)
+    (.tail _ (.head _)) .spent
+
+open _root_.Surface in
+/-- A failed constructor lookup cannot be counted as a named limit. -/
+theorem unresolvedPattern {a : Cx} {ty : Check.Ty} {path : _root_.Surface.Path} {s : Span}
+    (absent : BodyLimits.constructorFields a ty path = none)
+    (bad : BodyLimits.pattern a false 4 ty (.mk (.positional path []) s) = .error p) :
+    p.kind = .missingRecord := by
+  rw [BodyLimits.pattern] at bad
+  simp only [absent] at bad
+  cases bad
+  rfl
+
+open _root_.Surface in
+theorem nestedGuard {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {before after : List _root_.Surface.Stmt} {x tail : _root_.Surface.Expr}
+    {s first second guardSpan blockSpan : Span}
+    (body : rs.next.fn.body = .mk (before ++ .requireLet
+      (.mk (.tuple [.mk (.bool true) first,.mk .wild second]) s) x guardSpan :: after) tail blockSpan)
+    (read : BodyLimits.typed (BodyLimits.Failure.rootCx st rs.next) x.sp = some (.tuple [.bool,.bool]))
+    (cost : afterPrefix true before = 4)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () := by
+  refine RequestLimit.rejects (s := second) (tag := .bodyFuel) (.guard .next body (.pattern read ?_)) selected
+  rw [cost]
+  exact tupleChildBudget
+
+open _root_.Surface in
+/-- One unit suffices for an immediate operand at a clean site. Sending
+it through the general value path would reject it at zero fuel. -/
+theorem immediateBoundary {c : BodyLimits.ScanCx} {d : Nat} {s : Span} {i : Int}
+    (typed : BodyLimits.typed c s = some (.bv false 8)) (clean : BodyLimits.site c s = .ok ()) :
+    BodyLimits.Failure.expected (d+1) c 1 (.mk (.int i) s) = .ok () ∧
+    BodyLimits.Failure.visit (d+1) c 0 (.value (.mk (.int i) s)) ≠ .ok () := by
+  constructor
+  · rw [BodyLimits.Failure.expectedSucc]
+    simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.sp,_root_.Surface.Expr.k,
+      typed,↓reduceIte,clean]
+  exact ValueLimit.rejects (.spent (Nat.zero_le _))
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -274,6 +355,19 @@ theorem cycleRejects {st : _root_.Surface.Check.St} {i d}
     ``recordedType, ``conversionFailure, ``Comparison.rejects, ``Diagnosis.missing,
     ``siteFailure, ``SiteLimit.rejects, ``siteRefused,
     ``pairedConversion, ``danglingRead, ``cycleRejects,
+    ``BodyLimits.Failure.rootRun, ``BodyLimits.Failure.empty, ``BodyLimits.Failure.head,
+    ``BodyLimits.Failure.valueSite, ``BodyLimits.Failure.valueStart, ``BodyLimits.Failure.leafRun,
+    ``BodyLimits.Failure.direct, ``BodyLimits.Failure.actionZero, ``BodyLimits.Failure.boundRun,
+    ``ValueLimit.rejects, ``valueFailure, ``TailLimit.rejects, ``tailFailure,
+    ``splitSuffix, ``suffixTail, ``RootFailure.first, ``RootAt.scanned, ``RootAt.tail,
+    ``Stops.notCleared, ``ValueRest.nonliteral, ``RequestLimit.rejects, ``visitFailure,
+    ``requestCases, ``predicateTry, ``guardBoundary, ``endpointTry,
+    ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
+    ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
+    ``PatternFields.run, ``PatternIssue.rejects, ``patternFailure, ``PatternIssue.kinds,
+    ``suffixAfter, ``ExpectedLimit.rejects, ``expectedFailure, ``Stops.guard, ``Stops.matchGuard,
+    ``GuardLimit.rejects, ``guardFailure, ``tupleChildBudget, ``unresolvedPattern,
+    ``nestedGuard, ``immediateBoundary,
     ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
   for name in names do
     for ax in ← Lean.collectAxioms name do

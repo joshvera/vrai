@@ -264,9 +264,34 @@ failure at smaller budgets before descending into the nominal's fields.
 `siteFailure` retains the exact diagnostic location and tag. The witness
 at one site alone says nothing about whether the scan reaches it.
 
-Two obligations remain here for `checkedCases`. Failed endpoint visits
-and the first failed root scan still need named-limit evidence in their
-respective expression and body contexts.
+[visitFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyVisitFailure.lean)
+connects site evidence to the request. A bound must have a path through
+the selected state and a payload at that key. A root has a position in
+the ordered request, counting duplicate predicates separately. Each
+earlier root succeeded. Inside the first failing root, removing a
+successful statement prefix leaves the exact budget for the suffix.
+A failed statement fails for every continuation. A Boolean tail at a
+fresh span distinguishes that case even when the tail has no fuel.
+
+[requestCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+keeps the covered input on success. On failure, `Named` pairs the reported
+owner, unit, span and tag with a source witness. `RequestLimit.rejects`
+rules out a successful scan using that witness alone after selection.
+This covers state limits, the initial site and value budget of a range
+endpoint or direct tail, terminal syntax, and an empty action budget.
+
+For `require`, the witness accounts for the expected-type budget and
+the direct bitvector literal path. For `requireLet`, the scrutinee and
+[pattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyPatternFailure.lean)
+are separate visits. A pattern witness follows constructor fields and
+tuple children by position, charging for earlier children and the
+final empty list. A failed lookup of a positional constructor stays a
+missing record. Only a named limit can justify a refusal.
+
+`OpenVisit` still carries failed bindings, recursive expressions,
+nontrivial actions and missing type or constructor evidence in guards.
+Proving named limits or checker impossibility for these cases remains
+necessary for `checkedCases`.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
