@@ -10,19 +10,35 @@ fn model(value: &str) -> spock_ir::Program {
 }
 
 fn model_with(items: &str, invariant: &str, value: &str) -> spock_ir::Program {
+    let next = format!("any {{ self, State {{ live: self.live, spare: {value} }} }}");
+    model_of("live: Bool, spare: Int", "live: true, spare: 0", items, invariant, &next)
+}
+
+/// A model whose `State` has `fields`, starts at `start`, and steps by `next`.
+fn model_of(
+    fields: &str,
+    start: &str,
+    items: &str,
+    invariant: &str,
+    next: &str,
+) -> spock_ir::Program {
     let source = format!(
-        "struct State {{ live: Bool, spare: Int }}
+        "struct State {{ {fields} }}
          {items}
          impl State {{
-             action init() -> State {{ State {{ live: true, spare: 0 }} }}
-             action next(self) -> State {{
-                 any {{ self, State {{ live: self.live, spare: {value} }} }}
-             }}
+             action init() -> State {{ State {{ {start} }} }}
+             action next(self) -> State {{ {next} }}
              fn holds(self) -> Bool {{ {invariant} }}
          }}
          model m {{ init = State::init; next = State::next; invariants = [State::holds]; }}"
     );
     common::load(&source, "m")
+}
+
+/// A model whose `n` is checked and whose `spare` takes `value` in one arm.
+fn ranged(items: &str, value: &str) -> spock_ir::Program {
+    let next = format!("any {{ self, State {{ n: self.n, spare: {value} }} }}");
+    model_of("n: 0..=1, spare: Int", "n: 0, spare: 0", items, "self.n == 0", &next)
 }
 
 fn exact() -> Options {
@@ -125,4 +141,94 @@ const PROBE: &str = "fn probe() -> Bool {
 fn coi_keeps_overflow_in_a_helper_that_builds_state() {
     let program = model_with(PROBE, "self.live && probe()", "0");
     keeps_overflow_in(&program, "probe()", coi(), Backend::Vm);
+}
+
+// Only a state the search reached was checked against its types. A temporary was not, so a
+// field of it proves nothing about its range.
+const TEMPORARY: &str = "(State { n: 9223372036854775807, spare: 0 }).n + 1";
+
+#[test]
+fn coi_does_not_trust_a_temporary_state() {
+    keeps_overflow_in(&ranged("", TEMPORARY), TEMPORARY, coi(), Backend::Vm);
+}
+
+#[test]
+fn por_does_not_trust_a_temporary_state() {
+    keeps_overflow_in(&ranged("", TEMPORARY), TEMPORARY, por(), Backend::Vm);
+}
+
+// An update builds a new value too, so its fields are unchecked.
+const UPDATED: &str = "(State { ..self, n: 9223372036854775807 }).n + 1";
+
+#[test]
+fn coi_does_not_trust_an_updated_state() {
+    keeps_overflow_in(&ranged("", UPDATED), UPDATED, coi(), Backend::Vm);
+}
+
+// A helper's state parameter holds whatever its caller passed.
+const PEEK: &str = "fn peek(s: State) -> Int { s.n + 1 }";
+const PEEKED: &str = "peek(State { n: 9223372036854775807, spare: 0 })";
+
+#[test]
+fn coi_does_not_trust_a_state_parameter() {
+    keeps_overflow_in(&ranged(PEEK, PEEKED), PEEKED, coi(), Backend::Vm);
+}
+
+#[test]
+fn por_does_not_trust_a_state_parameter() {
+    keeps_overflow_in(&ranged(PEEK, PEEKED), PEEKED, por(), Backend::Vm);
+}
+
+// An action can build a state it never yields. Dropping its dead field drops the sum.
+#[test]
+fn coi_keeps_overflow_in_a_state_an_action_builds() {
+    let next = format!("require [State {{ live: true, spare: {SUM} }}].len() == 1; self");
+    let program =
+        model_of("live: Bool, spare: Int", "live: true, spare: 0", "", "self.live", &next);
+    keeps_overflow_in(&program, &next, coi(), Backend::Vm);
+}
+
+// A helper's out-of-range value in a dead range field still breaks the field's type.
+#[test]
+fn coi_keeps_a_type_violation_from_a_helper() {
+    let next = "any { self, State { live: self.live, spare: seven() } }";
+    let items = "fn seven() -> Int { 7 }";
+    let program =
+        model_of("live: Bool, spare: 0..=1", "live: true, spare: 0", items, "self.live", next);
+    let full = check_on(&program, &exact(), Backend::Vm).outcome;
+    let projected = check_on(&program, &coi(), Backend::Vm).outcome;
+    assert!(
+        matches!(&full, Outcome::InvariantViolated { name, .. } if name.contains("spare")),
+        "exact search gave {full:?}"
+    );
+    assert!(
+        matches!((&full, &projected), (
+            Outcome::InvariantViolated { name: a, .. },
+            Outcome::InvariantViolated { name: b, .. },
+        ) if a == b),
+        "COI gave {projected:?}, exact search {full:?}"
+    );
+}
+
+// `enabled` runs an action on whatever state it is given, so the action's own `self` is not
+// always a state the search reached.
+#[test]
+fn coi_does_not_trust_self_under_enabled() {
+    let items =
+        "fn probe() -> Bool { enabled((State { n: 9223372036854775807, spare: 0 }).next()) }";
+    let next = "let x = self.n + 1; State { n: self.n, spare: 1 }";
+    let program =
+        model_of("n: 0..=1, spare: Int", "n: 0, spare: 0", items, "self.n == 0 && probe()", next);
+    keeps_overflow_in(&program, "enabled", coi(), Backend::Vm);
+}
+
+// A field of the state the search reached was checked, so its arithmetic is still projected.
+#[test]
+fn coi_trusts_a_field_of_a_reached_state() {
+    let program = ranged("", "self.n + 1");
+    let full = check_on(&program, &exact(), Backend::Vm);
+    let projected = check_on(&program, &coi(), Backend::Vm);
+    assert_eq!(full.outcome, Outcome::Ok);
+    assert_eq!(projected.outcome, Outcome::Ok);
+    assert_eq!((full.distinct, projected.distinct), (2, 1));
 }

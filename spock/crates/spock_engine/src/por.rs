@@ -24,8 +24,9 @@
 use std::collections::HashSet;
 
 use spock_ir::{
-    ActionId, BinOp, Builtin, Expr, ExprKind, FnId, LocalId, PathStep, Program, Step, Ty, Type,
-    TypeDefKind, TypeId, UnOp,
+    ActionId, BinOp, Expr, ExprKind, FnId, LocalId, PathStep, Program, Step, Ty, Type, TypeDefKind,
+    TypeId, UnOp,
+    coi::{builtin_can_fail, is_small_int},
 };
 
 /// Maximum number of ample candidates compiled for a model.
@@ -85,13 +86,7 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
         return Vec::new();
     }
 
-    let analyzer = MaskAnalyzer {
-        p: program,
-        state_ty,
-        state_ty_id,
-        nfields,
-        trust: spock_ir::coi::checked_types(program, state_ty),
-    };
+    let analyzer = MaskAnalyzer { p: program, state_ty, state_ty_id, nfields };
 
     // Observable reads: all fields read by invariants, inductive invariants, constraints, terminal.
     let mut obs_reads = 0u64;
@@ -262,7 +257,6 @@ struct MaskAnalyzer<'p> {
     state_ty: Ty,
     state_ty_id: TypeId,
     nfields: usize,
-    trust: Option<HashSet<Ty>>,
 }
 
 impl<'p> MaskAnalyzer<'p> {
@@ -289,7 +283,7 @@ impl<'p> MaskAnalyzer<'p> {
         state_locals: &HashSet<LocalId>,
         reads: &mut u64,
         can_err: &mut bool,
-        seen_fns: &mut HashSet<FnId>,
+        seen_fns: &mut HashSet<(FnId, Vec<LocalId>)>,
     ) {
         match &expr.kind {
             ExprKind::Field(base, idx) if base.ty == self.state_ty => {
@@ -319,7 +313,11 @@ impl<'p> MaskAnalyzer<'p> {
                         self.expr_reads(a, state_locals, reads, can_err, seen_fns);
                     }
                 }
-                if seen_fns.insert(*fid) {
+                // The callee's parameters hold reached states only where this call passes one,
+                // so each such set of parameters is its own visit.
+                let mut key: Vec<LocalId> = csl.iter().copied().collect();
+                key.sort_unstable();
+                if seen_fns.insert((*fid, key)) {
                     self.expr_reads(&callee.body, &csl, reads, can_err, seen_fns);
                 }
             }
@@ -356,7 +354,7 @@ impl<'p> MaskAnalyzer<'p> {
             | ExprKind::Char(_)
             | ExprKind::Str(_) => {}
             ExprKind::Unary(op, e) => {
-                if matches!(op, UnOp::Neg) && !is_small_int(self.p, e, self.trust.as_ref()) {
+                if matches!(op, UnOp::Neg) && !is_small_int(self.p, e, state_locals) {
                     *can_err = true;
                 }
                 self.expr_reads(e, state_locals, reads, can_err, seen_fns);
@@ -368,8 +366,8 @@ impl<'p> MaskAnalyzer<'p> {
                 match op {
                     BinOp::Div | BinOp::Rem => *can_err = true,
                     BinOp::Add | BinOp::Sub | BinOp::Mul
-                        if !is_small_int(self.p, a, self.trust.as_ref())
-                            || !is_small_int(self.p, b, self.trust.as_ref()) =>
+                        if !is_small_int(self.p, a, state_locals)
+                            || !is_small_int(self.p, b, state_locals) =>
                     {
                         *can_err = true;
                     }
@@ -384,22 +382,7 @@ impl<'p> MaskAnalyzer<'p> {
                 self.expr_reads(b, state_locals, reads, can_err, seen_fns);
             }
             ExprKind::Builtin(b, es) => {
-                if matches!(
-                    b,
-                    Builtin::Head
-                        | Builtin::Tail
-                        | Builtin::Slice
-                        | Builtin::Min
-                        | Builtin::Max
-                        | Builtin::ToNat
-                        | Builtin::RangeSet
-                        | Builtin::RangeSetExcl
-                        | Builtin::Subsets
-                        | Builtin::Maps
-                        | Builtin::BitVec(_)
-                        | Builtin::Float(spock_ir::float::FloatOp::ToInt)
-                        | Builtin::Text(spock_ir::TextOp::StrIndex | spock_ir::TextOp::StrSlice)
-                ) {
+                if builtin_can_fail(*b) {
                     *can_err = true;
                 }
                 for e in es {
@@ -592,7 +575,7 @@ impl<'p> MaskAnalyzer<'p> {
         reads: &mut u64,
         writes: &mut u64,
         can_err: &mut bool,
-        seen_fns: &mut HashSet<FnId>,
+        seen_fns: &mut HashSet<(FnId, Vec<LocalId>)>,
     ) {
         if expr.ty != self.state_ty {
             self.expr_reads(expr, state_locals, reads, can_err, seen_fns);
@@ -663,36 +646,5 @@ impl<'p> MaskAnalyzer<'p> {
                 *can_err = true;
             }
         }
-    }
-}
-
-fn const_int(p: &Program, id: spock_ir::ConstId) -> Option<i64> {
-    let val = p.consts[id.index()].value.as_ref()?;
-    match &val.kind {
-        ExprKind::Int(v) => Some(*v),
-        ExprKind::Unary(UnOp::Neg, inner) => match inner.kind {
-            ExprKind::Int(v) => v.checked_neg(),
-            _ => None,
-        },
-        ExprKind::Const(other) => const_int(p, *other),
-        _ => None,
-    }
-}
-
-/// Literals, constants and range-typed fields of a checked `State` are small. Any other
-/// range-typed expression is not: RFD0001 lets a call pass an out-of-range argument.
-fn is_small_int(p: &Program, e: &Expr, trust: Option<&HashSet<Ty>>) -> bool {
-    let small = |v: i64| v.unsigned_abs() <= 1_000_000;
-    match &e.kind {
-        ExprKind::Int(v) => small(*v),
-        ExprKind::Const(id) => const_int(p, *id).is_some_and(small),
-        ExprKind::Field(base, _) if trust.is_some_and(|t| t.contains(&base.ty)) => match p.ty(e.ty)
-        {
-            Type::Range { lo, hi } => {
-                matches!((const_int(p, *lo), const_int(p, *hi)), (Some(a), Some(b)) if small(a) && small(b))
-            }
-            _ => false,
-        },
-        _ => false,
     }
 }

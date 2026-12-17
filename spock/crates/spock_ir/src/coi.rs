@@ -82,7 +82,7 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
         safe_locals: HashSet::new(),
         live: vec![false; nfields],
         changed: false,
-        trust: checked_types(program, state_ty),
+        inputs: action_inputs(program, state_ty),
     };
 
     if ghost_only {
@@ -201,7 +201,7 @@ struct CoiAnalyzer<'p> {
     safe_locals: HashSet<LocalId>,
     live: Vec<bool>,
     changed: bool,
-    trust: Option<HashSet<Ty>>,
+    inputs: ActionInputs,
 }
 
 impl<'p> CoiAnalyzer<'p> {
@@ -211,6 +211,15 @@ impl<'p> CoiAnalyzer<'p> {
         {
             *slot = true;
             self.changed = true;
+        }
+    }
+
+    /// Whether evaluating `e`, in an action body whose `self` and its aliases are
+    /// `state_locals`, can fail.
+    fn can_fail(&self, e: &Expr, state_locals: &HashSet<LocalId>) -> bool {
+        match self.inputs {
+            ActionInputs::Reached => expr_can_fail(self.p, e, state_locals),
+            ActionInputs::Unchecked => expr_can_fail(self.p, e, &HashSet::new()),
         }
     }
 
@@ -424,7 +433,7 @@ impl<'p> CoiAnalyzer<'p> {
             Step::Stop => true,
             Step::Yield(e) => self.check_yield_expr_hazards(e, state_locals, local_defs),
             Step::Let { local, value, then } => {
-                let val_fails = expr_can_fail(self.p, value, self.trust.as_ref());
+                let val_fails = self.can_fail(value, state_locals);
                 if val_fails {
                     let mut sf = HashSet::new();
                     self.mark_expr_reads(value, state_locals, &mut sf);
@@ -487,7 +496,7 @@ impl<'p> CoiAnalyzer<'p> {
                     self.seed_step_hazards(act, then, state_locals, local_defs, seen_actions);
                 let o_haz =
                     self.seed_step_hazards(act, otherwise, state_locals, local_defs, seen_actions);
-                let haz = expr_can_fail(self.p, cond, self.trust.as_ref())
+                let haz = self.can_fail(cond, state_locals)
                     || t_haz
                     || o_haz
                     || step_has_stop_or_nondet(self.p, then)
@@ -499,8 +508,7 @@ impl<'p> CoiAnalyzer<'p> {
                 haz
             }
             Step::Match { scrutinee, arms } => {
-                let mut haz =
-                    expr_can_fail(self.p, scrutinee, self.trust.as_ref()) || arms.is_empty();
+                let mut haz = self.can_fail(scrutinee, state_locals) || arms.is_empty();
                 for (_, b) in arms {
                     haz |= self.seed_step_hazards(act, b, state_locals, local_defs, seen_actions)
                         || step_has_stop_or_nondet(self.p, b);
@@ -528,7 +536,7 @@ impl<'p> CoiAnalyzer<'p> {
             Step::Bind { action, args, local, then } => {
                 let mut haz = false;
                 for a in args {
-                    if a.ty != self.state_ty && expr_can_fail(self.p, a, self.trust.as_ref()) {
+                    if a.ty != self.state_ty && self.can_fail(a, state_locals) {
                         haz = true;
                         let mut sf = HashSet::new();
                         self.mark_expr_reads(a, state_locals, &mut sf);
@@ -574,14 +582,14 @@ impl<'p> CoiAnalyzer<'p> {
         if expr.ty != self.state_ty {
             let mut sf = HashSet::new();
             self.mark_expr_reads(expr, state_locals, &mut sf);
-            return expr_can_fail(self.p, expr, self.trust.as_ref());
+            return self.can_fail(expr, state_locals);
         }
         match &expr.kind {
             ExprKind::Local(l) if state_locals.contains(l) => false,
             ExprKind::Struct(id, fields) if *id == self.state_ty_id => {
                 let mut haz = false;
                 for (i, val) in fields.iter().enumerate() {
-                    if expr_can_fail(self.p, val, self.trust.as_ref())
+                    if self.can_fail(val, state_locals)
                         || !self.write_is_type_safe(i, val, state_locals, local_defs)
                     {
                         haz = true;
@@ -603,7 +611,7 @@ impl<'p> CoiAnalyzer<'p> {
                     match path.as_slice() {
                         [PathStep::Field(idx)] => {
                             let i = *idx as usize;
-                            if expr_can_fail(self.p, val, self.trust.as_ref())
+                            if self.can_fail(val, state_locals)
                                 || !self.write_is_type_safe(i, val, state_locals, local_defs)
                             {
                                 haz = true;
@@ -636,7 +644,7 @@ impl<'p> CoiAnalyzer<'p> {
             ExprKind::If { cond, then, otherwise } => {
                 let t_haz = self.check_yield_expr_hazards(then, state_locals, local_defs);
                 let o_haz = self.check_yield_expr_hazards(otherwise, state_locals, local_defs);
-                let haz = expr_can_fail(self.p, cond, self.trust.as_ref()) || t_haz || o_haz;
+                let haz = self.can_fail(cond, state_locals) || t_haz || o_haz;
                 if haz {
                     let mut sf = HashSet::new();
                     self.mark_expr_reads(cond, state_locals, &mut sf);
@@ -644,7 +652,7 @@ impl<'p> CoiAnalyzer<'p> {
                 haz
             }
             ExprKind::Let { local, value, body } => {
-                let v_haz = expr_can_fail(self.p, value, self.trust.as_ref());
+                let v_haz = self.can_fail(value, state_locals);
                 if v_haz {
                     let mut sf = HashSet::new();
                     self.mark_expr_reads(value, state_locals, &mut sf);
@@ -1575,20 +1583,118 @@ fn step_has_stop_or_nondet(p: &Program, step: &Step) -> bool {
     false
 }
 
+/// Where the `State` parameters of actions come from.
+///
+/// A range field holds a value within its range only in a state the search reached: the
+/// engine checks every such state against its types (RFD0001's `TypeOK`) and
+/// never expands one that fails. The engine runs `init`, `next` and the fairness actions on
+/// reached states. A model can also run an action itself, with `enabled(..)` or a step of it,
+/// on any state it builds, and then the action's `self` proves nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionInputs {
+    /// Every action runs only on reached states, or on its caller's own reached `self`.
+    Reached,
+    /// Some action may run on a state the model built, which nothing checked.
+    Unchecked,
+}
+
+/// Whether every action's `State` parameters hold reached states. An `enabled(..)` anywhere
+/// may run its action on a built state. A step of another action keeps the guarantee only
+/// when it passes the caller's own `self`, or a `let` that names it.
+fn action_inputs(p: &Program, state_ty: Ty) -> ActionInputs {
+    let mut enabled = false;
+    let mut find = |e: &Expr| {
+        e.visit(&mut |n| enabled |= matches!(n.kind, ExprKind::Enabled(..)));
+    };
+    for f in &p.fns {
+        find(&f.body);
+    }
+    for c in &p.consts {
+        if let Some(v) = &c.value {
+            find(v);
+        }
+    }
+    for a in &p.actions {
+        a.body.visit(&mut |e| find(e), &mut |_| {});
+    }
+    for prop in &p.model.properties {
+        temporal_exprs(&prop.formula, &mut find);
+    }
+    for fair in &p.model.fairness {
+        fair.args.iter().for_each(&mut find);
+    }
+    let steps_reached = p
+        .actions
+        .iter()
+        .all(|a| step_passes_reached(&a.body, &state_action_locals(a, state_ty), state_ty));
+    if enabled || !steps_reached { ActionInputs::Unchecked } else { ActionInputs::Reached }
+}
+
+/// Whether every step `step` takes of another action passes it only `reached` states.
+fn step_passes_reached(step: &Step, reached: &HashSet<LocalId>, state_ty: Ty) -> bool {
+    let is_reached = |e: &Expr| matches!(e.kind, ExprKind::Local(l) if reached.contains(&l));
+    match step {
+        Step::Stop | Step::Yield(_) | Step::Random { .. } => true,
+        Step::Let { local, value, then } => {
+            if value.ty == state_ty && is_reached(value) {
+                let mut more = reached.clone();
+                more.insert(*local);
+                step_passes_reached(then, &more, state_ty)
+            } else {
+                step_passes_reached(then, reached, state_ty)
+            }
+        }
+        Step::OneOf { then, .. } => step_passes_reached(then, reached, state_ty),
+        Step::Any(bs) => bs.iter().all(|b| step_passes_reached(b, reached, state_ty)),
+        Step::If { then, otherwise, .. } => {
+            step_passes_reached(then, reached, state_ty)
+                && step_passes_reached(otherwise, reached, state_ty)
+        }
+        Step::Match { arms, .. } => {
+            arms.iter().all(|(_, b)| step_passes_reached(b, reached, state_ty))
+        }
+        Step::Bind { args, then, .. } => {
+            args.iter().all(|a| a.ty != state_ty || is_reached(a))
+                && step_passes_reached(then, reached, state_ty)
+        }
+    }
+}
+
+/// Calls `f` on each expression a temporal formula evaluates.
+fn temporal_exprs(t: &crate::Temporal, f: &mut dyn FnMut(&Expr)) {
+    use crate::Temporal as T;
+    match t {
+        T::State(_, args) | T::Step(_, args) => args.iter().for_each(&mut *f),
+        T::Not(a) | T::Always(a) | T::Eventually(a) => temporal_exprs(a, f),
+        T::All(_, dom, a) | T::Any(_, dom, a) => {
+            if let Some(e) = dom.expr() {
+                f(e);
+            }
+            temporal_exprs(a, f);
+        }
+        T::And(xs) | T::Or(xs) => xs.iter().for_each(|x| temporal_exprs(x, f)),
+        T::Implies(a, b) | T::LeadsTo(a, b) => {
+            temporal_exprs(a, f);
+            temporal_exprs(b, f);
+        }
+        T::Branch(..) | T::Past(..) | T::Probability(..) => {}
+    }
+}
+
 /// Conservative check whether evaluating `expr` can raise any runtime error.
 ///
-/// `trust` holds the types whose values the engine checks, so a range-typed field of one is in
-/// range.
-fn expr_can_fail(p: &Program, expr: &Expr, trust: Option<&HashSet<Ty>>) -> bool {
-    let mut seen_fns = HashSet::new();
-    expr_can_fail_inner(p, expr, trust, &mut seen_fns)
+/// `reached` holds the locals of `expr`'s body that hold a reached state: a field path from one
+/// of them is within its type's range (see [`is_small_int`]).
+fn expr_can_fail(p: &Program, expr: &Expr, reached: &HashSet<LocalId>) -> bool {
+    let mut seen_calls = HashSet::new();
+    expr_can_fail_inner(p, expr, reached, &mut seen_calls)
 }
 
 fn expr_can_fail_inner(
     p: &Program,
     expr: &Expr,
-    trust: Option<&HashSet<Ty>>,
-    seen_fns: &mut HashSet<FnId>,
+    reached: &HashSet<LocalId>,
+    seen_calls: &mut HashSet<(FnId, Vec<LocalId>)>,
 ) -> bool {
     let mut fails = false;
     expr.visit(&mut |e| {
@@ -1612,60 +1718,39 @@ fn expr_can_fail_inner(
             {
                 fails = true;
             }
-            ExprKind::Builtin(b, _) => {
-                if matches!(
-                    b,
-                    Builtin::Head
-                        | Builtin::Tail
-                        | Builtin::Slice
-                        | Builtin::Min
-                        | Builtin::Max
-                        | Builtin::ToNat
-                        | Builtin::RangeSet
-                        | Builtin::RangeSetExcl
-                        | Builtin::Subsets
-                        | Builtin::Maps
-                        | Builtin::BitVec(_)
-                        | Builtin::Float(crate::float::FloatOp::ToInt)
-                        | Builtin::Text(crate::TextOp::StrIndex | crate::TextOp::StrSlice)
-                        | Builtin::Rational(
-                            crate::RationalOp::New
-                                | crate::RationalOp::Add
-                                | crate::RationalOp::Sub
-                                | crate::RationalOp::Mul
-                                | crate::RationalOp::Div
-                                | crate::RationalOp::Neg
-                                | crate::RationalOp::Abs
-                                | crate::RationalOp::Ceil
-                                | crate::RationalOp::Round,
-                        )
-                ) {
-                    fails = true;
-                }
-            }
+            ExprKind::Builtin(b, _) if builtin_can_fail(*b) => fails = true,
             ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, a, b) => {
-                if !expr_is_small_int(p, a, trust) || !expr_is_small_int(p, b, trust) {
+                if !is_small_int(p, a, reached) || !is_small_int(p, b, reached) {
                     fails = true;
                 }
             }
             ExprKind::Unary(UnOp::Neg, a) => {
-                if !expr_is_small_int(p, a, trust) {
+                if !is_small_int(p, a, reached) {
                     fails = true;
                 }
             }
             ExprKind::Const(cid) => {
                 if let Some(val) = &p.consts[cid.index()].value
-                    && expr_can_fail_inner(p, val, trust, seen_fns)
+                    && expr_can_fail_inner(p, val, &HashSet::new(), seen_calls)
                 {
                     fails = true;
                 }
             }
-            ExprKind::Call(fid, _)
-                if p.fns[fid.index()].recursive
-                    || (seen_fns.insert(*fid)
-                        && expr_can_fail_inner(p, &p.fns[fid.index()].body, trust, seen_fns)) =>
-            {
-                fails = true;
+            ExprKind::Call(fid, args) => {
+                // A parameter holds a reached state only where the caller passes one.
+                let callee_reached: Vec<LocalId> = args
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| matches!(a.kind, ExprKind::Local(l) if reached.contains(&l)))
+                    .map(|(i, _)| LocalId(i as u32))
+                    .collect();
+                let f = &p.fns[fid.index()];
+                if f.recursive {
+                    fails = true;
+                } else if seen_calls.insert((*fid, callee_reached.clone())) {
+                    let callee_reached = callee_reached.into_iter().collect();
+                    fails = expr_can_fail_inner(p, &f.body, &callee_reached, seen_calls);
+                }
             }
             _ => {}
         }
@@ -1673,56 +1758,67 @@ fn expr_can_fail_inner(
     fails
 }
 
-/// A literal is small. So is a range-typed field of a checked `State`. Any other range-typed
-/// expression is not: RFD0001 lets a call pass an out-of-range argument.
-fn expr_is_small_int(p: &Program, e: &Expr, trust: Option<&HashSet<Ty>>) -> bool {
+/// Whether a built-in can raise a runtime error on some arguments of its type.
+pub fn builtin_can_fail(b: Builtin) -> bool {
+    use crate::RationalOp as R;
+    match b {
+        Builtin::Head
+        | Builtin::Tail
+        | Builtin::Slice
+        | Builtin::Min
+        | Builtin::Max
+        | Builtin::ToNat
+        | Builtin::RangeSet
+        | Builtin::RangeSetExcl
+        | Builtin::Subsets
+        | Builtin::Maps
+        | Builtin::BitVec(_)
+        | Builtin::Float(crate::float::FloatOp::ToInt)
+        | Builtin::Text(crate::TextOp::StrIndex | crate::TextOp::StrSlice)
+        | Builtin::Rational(
+            R::New | R::Add | R::Sub | R::Mul | R::Div | R::Neg | R::Abs | R::Ceil | R::Round,
+        ) => true,
+        Builtin::Len
+        | Builtin::Keys
+        | Builtin::HasKey
+        | Builtin::Remove
+        | Builtin::UnionAll
+        | Builtin::Push
+        | Builtin::Elements
+        | Builtin::Defined
+        | Builtin::Float(_)
+        | Builtin::Text(_)
+        | Builtin::Rational(_) => false,
+    }
+}
+
+/// Whether `e` is an integer whose magnitude is at most 1,000,000, so that adding,
+/// subtracting, multiplying or negating two such never overflows.
+///
+/// A literal or a literal constant is, by its value. So is a field path (`.f`, `.0`, nested)
+/// rooted at a local in `reached`, a state the search reached, when the path's type is a small
+/// range: the engine checked that state against its types. No other range-typed value was
+/// checked. RFD0001 lets a call pass an out-of-range argument, and a state the model builds,
+/// updates or passes to a helper holds whatever it was given until the search reaches it.
+pub fn is_small_int(p: &Program, e: &Expr, reached: &HashSet<LocalId>) -> bool {
+    let small = |v: i64| v.unsigned_abs() <= 1_000_000;
     match &e.kind {
-        ExprKind::Int(v) => v.unsigned_abs() <= 1_000_000,
-        ExprKind::Field(base, _) if trust.is_some_and(|t| t.contains(&base.ty)) => {
-            matches!(range_bounds(p, e.ty), Some((lo, hi))
-                if lo.unsigned_abs() <= 1_000_000 && hi.unsigned_abs() <= 1_000_000)
+        ExprKind::Int(v) => small(*v),
+        ExprKind::Const(id) => const_int(p, *id).is_some_and(small),
+        ExprKind::Field(..) | ExprKind::Component(..) if is_reached_path(e, reached) => {
+            range_bounds(p, e.ty).is_some_and(|(lo, hi)| small(lo) && small(hi))
         }
         _ => false,
     }
 }
 
-/// The types of every value the engine checks when it commits a `State`: the state type and
-/// everything inside it. `None` when a function builds one of them, because that value is
-/// unchecked until it becomes part of a committed state.
-pub fn checked_types(p: &Program, state_ty: Ty) -> Option<HashSet<Ty>> {
-    let mut types = HashSet::new();
-    let mut ids = HashSet::new();
-    let mut todo = vec![state_ty];
-    while let Some(ty) = todo.pop() {
-        if !types.insert(ty) {
-            continue;
-        }
-        match p.ty(ty) {
-            Type::Set(e) | Type::Seq(e) => todo.push(*e),
-            Type::Map(k, v) => todo.extend([*k, *v]),
-            Type::Tuple(es) => todo.extend(es.iter().copied()),
-            Type::Def(tid) => {
-                ids.insert(*tid);
-                match &p.types[tid.index()].kind {
-                    TypeDefKind::Struct(fs) => todo.extend(fs.iter().map(|f| f.ty)),
-                    TypeDefKind::Variant(cs) => {
-                        todo.extend(cs.iter().flat_map(|c| c.fields.iter().map(|f| f.ty)));
-                    }
-                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {}
-                }
-            }
-            _ => {}
-        }
+/// Whether `e` is a local in `reached` followed by field and component projections.
+fn is_reached_path(e: &Expr, reached: &HashSet<LocalId>) -> bool {
+    match &e.kind {
+        ExprKind::Local(l) => reached.contains(l),
+        ExprKind::Field(base, _) | ExprKind::Component(base, _) => is_reached_path(base, reached),
+        _ => false,
     }
-    let mut builds = false;
-    for f in &p.fns {
-        f.body.visit(&mut |e| match &e.kind {
-            ExprKind::Struct(id, _) if ids.contains(id) => builds = true,
-            ExprKind::Update { base, .. } if types.contains(&base.ty) => builds = true,
-            _ => {}
-        });
-    }
-    (!builds).then_some(types)
 }
 
 /// Returns `true` iff `ty` contains no `Type::Range` (including `Nat`) anywhere inside it,
@@ -1997,10 +2093,26 @@ fn same_expr_ignoring_spans(a: &Expr, b: &Expr) -> bool {
     }
 }
 
-/// What the rewrite needs to decide whether a dropped value can still fail.
+/// What the rewrite needs to decide whether an expression it drops can fail.
+///
+/// Projection removes evaluation in exactly three places: the value of a dead field in a
+/// `State` literal, the value (and index paths) of a dead field's update, and a `let` whose
+/// local nothing uses any more. Each site checks [`expr_can_fail`] itself and refuses
+/// (`ok = false`) or keeps the expression when it can, wherever the `State` is built: in a
+/// yield, a temporary, a helper or a predicate. The analysis marks the fields of yielded
+/// failing writes live first, so the refusal only fires for failing values elsewhere.
 struct RewriteCx<'a> {
     program: &'a Program,
-    trust: Option<&'a HashSet<Ty>>,
+    /// The locals of the body being rewritten that hold a reached state: the action's `State`
+    /// parameters and `let`s that name them, when [`ActionInputs::Reached`]; none in a
+    /// function, whose parameters hold whatever its caller passed.
+    reached: HashSet<LocalId>,
+}
+
+impl RewriteCx<'_> {
+    fn can_fail(&self, e: &Expr) -> bool {
+        expr_can_fail(self.program, e, &self.reached)
+    }
 }
 
 fn rewrite_program(
@@ -2026,14 +2138,11 @@ fn rewrite_program(
         })
         .collect();
 
-    let trust = checked_types(program, state_ty);
-    let cx = RewriteCx { program, trust: trust.as_ref() };
+    let inputs = action_inputs(program, state_ty);
     let mut ok = true;
-    if fns_build_failing_state(program, state_ty, state_ty_id, old_to_new, &reach_fns) {
-        ok = false;
-    }
     for (i, f) in out.fns.iter_mut().enumerate() {
         let mut f_ok = true;
+        let cx = RewriteCx { program, reached: HashSet::new() };
         rewrite_expr(&cx, &mut f.body, state_ty, state_ty_id, live_fields, old_to_new, &mut f_ok);
         if !f_ok {
             if reach_fns.contains(&FnId(i as u32)) {
@@ -2047,6 +2156,11 @@ fn rewrite_program(
     }
     for (i, a) in out.actions.iter_mut().enumerate() {
         let mut a_ok = true;
+        let reached = match inputs {
+            ActionInputs::Reached => state_action_locals(a, state_ty),
+            ActionInputs::Unchecked => HashSet::new(),
+        };
+        let cx = RewriteCx { program, reached };
         rewrite_step(&cx, &mut a.body, state_ty, state_ty_id, live_fields, old_to_new, &mut a_ok);
         if !a_ok {
             if reach_actions.contains(&ActionId(i as u32)) {
@@ -2061,41 +2175,6 @@ fn rewrite_program(
     }
     out.total_actions = out.compute_total_actions();
     Some(out)
-}
-
-/// A helper without a state parameter can still build a `State`. Dropping a dead field there
-/// would erase an error that exact search reports, and no action hazard analysis saw it.
-fn fns_build_failing_state(
-    p: &Program,
-    state_ty: Ty,
-    state_ty_id: TypeId,
-    old_to_new: &[Option<usize>],
-    reach_fns: &HashSet<FnId>,
-) -> bool {
-    let dead = |i: usize| old_to_new.get(i).copied().flatten().is_none();
-    let mut fails = false;
-    for (i, f) in p.fns.iter().enumerate() {
-        if !reach_fns.contains(&FnId(i as u32)) {
-            continue;
-        }
-        f.body.visit(&mut |e| match &e.kind {
-            ExprKind::Struct(id, fields) if *id == state_ty_id => {
-                fails |=
-                    fields.iter().enumerate().any(|(i, v)| dead(i) && expr_can_fail(p, v, None));
-            }
-            ExprKind::Update { base, updates } if base.ty == state_ty => {
-                fails |= updates.iter().any(|(path, v)| {
-                    matches!(path.first(), Some(PathStep::Field(i)) if dead(*i as usize))
-                        && (expr_can_fail(p, v, None)
-                            || path.iter().any(|ps| {
-                                matches!(ps, PathStep::Index(ix) if expr_can_fail(p, ix, None))
-                            }))
-                });
-            }
-            _ => {}
-        });
-    }
-    fails
 }
 
 fn reachable_items(p: &Program) -> (HashSet<FnId>, HashSet<ActionId>) {
@@ -2280,8 +2359,17 @@ fn rewrite_step(
         Step::Stop => {}
         Step::Yield(e) => rewrite_expr(p, e, state_ty, state_ty_id, live_fields, old_to_new, ok),
         Step::Let { local, value, then } => {
-            rewrite_step(p, then, state_ty, state_ty_id, live_fields, old_to_new, ok);
-            if !step_uses_local(then, *local) && !expr_can_fail(p.program, value, p.trust) {
+            if value.ty == state_ty
+                && matches!(value.kind, ExprKind::Local(l) if p.reached.contains(&l))
+            {
+                let mut reached = p.reached.clone();
+                reached.insert(*local);
+                let alias = RewriteCx { program: p.program, reached };
+                rewrite_step(&alias, then, state_ty, state_ty_id, live_fields, old_to_new, ok);
+            } else {
+                rewrite_step(p, then, state_ty, state_ty_id, live_fields, old_to_new, ok);
+            }
+            if !step_uses_local(then, *local) && !p.can_fail(value) {
                 let next = (**then).clone();
                 *step = next;
             } else {
@@ -2419,6 +2507,11 @@ fn rewrite_expr(
             }
         }
         ExprKind::Struct(id, fields) if *id == state_ty_id => {
+            let dead = |i: usize| old_to_new.get(i).copied().flatten().is_none();
+            if fields.iter().enumerate().any(|(i, v)| dead(i) && p.can_fail(v)) {
+                *ok = false;
+                return;
+            }
             let mut kept = Vec::with_capacity(live_fields.len());
             for &old_idx in live_fields {
                 let mut e = fields[old_idx].clone();
@@ -2458,6 +2551,12 @@ fn rewrite_expr(
                                 ok,
                             );
                             kept.push((path, val));
+                        } else if p.can_fail(&val)
+                            || path
+                                .iter()
+                                .any(|ps| matches!(ps, PathStep::Index(ix) if p.can_fail(ix)))
+                        {
+                            *ok = false;
                         }
                     }
                     _ => *ok = false,
@@ -2513,7 +2612,7 @@ fn rewrite_expr(
         }
         ExprKind::Let { local, value, body } => {
             rewrite_expr(p, body, state_ty, state_ty_id, live_fields, old_to_new, ok);
-            if !expr_uses_local(body, *local) && !expr_can_fail(p.program, value, p.trust) {
+            if !expr_uses_local(body, *local) && !p.can_fail(value) {
                 let next = (**body).clone();
                 *expr = next;
             } else {
