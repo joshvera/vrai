@@ -241,7 +241,7 @@ private theorem allNames {α : Type} {xs : List α} {f : α → Option String}
     obtain ⟨ys,rest,done⟩ := Option.bind_eq_some_iff.mp tail
     cases done
     obtain ⟨same,len⟩ := ih rest
-    simp [List.filterMap_cons,head,same,len]
+    simp [head,same,len]
 
 def mapBinderName : SBinder → Option String := fun
   | .mk (.mk (.path ⟨[x],_⟩) _) _ _ => some x.text
@@ -262,9 +262,6 @@ theorem tupleNames {keys : List SExpr} {bs : List SBinder}
   let getKey : SExpr → Option String := fun e => match e.k with
     | .path ⟨[x],_⟩ => some x.text
     | _ => none
-  change (match bs.mapM getBinder with
-    | some ns => decide (ns.length ≥ 2) && (keys.mapM getKey == some ns)
-    | none => false) = true at check
   have binderEq : getBinder = mapBinderName := by
     funext b
     obtain ⟨⟨kind,pos⟩,dom,span⟩ := b
@@ -285,12 +282,14 @@ theorem tupleNames {keys : List SExpr} {bs : List SBinder}
       | nil => rfl
       | cons _ ys => cases ys <;> rfl
     | _ => rfl
-  rw [binderEq,keyEq] at check
-  cases hit : bs.mapM mapBinderName with
-  | none => rw [hit] at check; contradiction
+  unfold BodyLimits.keyMatches at check
+  cases hit : bs.mapM getBinder with
+  | none => erw [hit] at check; contradiction
   | some ns =>
-    rw [hit] at check
-    simp only [Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at check
+    erw [hit] at check
+    change (decide (ns.length ≥ 2) && (keys.mapM getKey == some ns)) = true at check
+    rw [binderEq] at hit
+    simp only [keyEq,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at check
     obtain ⟨many,keyRead⟩ := check
     obtain ⟨left,len⟩ := allNames hit
     obtain ⟨right,arity⟩ := allNames keyRead
@@ -323,9 +322,9 @@ theorem tupleMap {bs : List SBinder} {keys : List SExpr} {m : St}
   apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
   rw [tr,plain]
   have large : ¬ bs.length < 2 := by omega
-  unfold mapKeyName mapBinderName at same
-  unfold mapBinderName at len body
-  simp [read,_root_.Surface.Expr.sp,same,len,large,keyRead,fields,term,body,
-    Bind.bind,Except.bind,pure,Except.pure,Tm.at?,Tm.cast] <;> exact ⟨_,rfl⟩
+  simp only [read,_root_.Surface.Expr.sp,keyRead,fields,term,Bind.bind,Except.bind,
+    pure,Except.pure,Tm.at?,↓reduceDIte,Tm.cast]
+  erw [same,len,body]
+  simp [large,Bind.bind,Except.bind,pure,Except.pure] <;> exact ⟨_,rfl⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
