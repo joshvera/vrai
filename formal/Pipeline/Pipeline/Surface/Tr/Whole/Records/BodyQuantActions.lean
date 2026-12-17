@@ -100,6 +100,7 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
           have h := (List.mem_zipIdx pos).2.1
           exact seen i (by omega) (by simp))
         obtain ⟨a,done⟩ := resume Δ preserve
+        simp only [Bind.bind,Except.bind,pure,Except.pure] at write
         rw [trPicks.eq_def]
         simp only [enumerate,write,done,Bind.bind,Except.bind,pure,Except.pure]
         exact ⟨_,rfl⟩
@@ -116,7 +117,7 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
               intro eq
               subst y
               exact input.fresh i (subset i (.head _)) live
-            rw [TyEnv.extend,if_neg ne,preserve y live]) (by
+            rw [TyEnv.extend,ite_eq_right ne,preserve y live]) (by
             intro j lt absent
             rw [TyEnv.extend]
             split
@@ -253,7 +254,7 @@ theorem anyBinders
       obtain ⟨σ,maps,post⟩ := child
       obtain ⟨v,term⟩ := maps (fun Ω c' => trAny (n+1) Φ Ω c' F alg out rest b)
         (fun Ω ext => ih _ _ (post Ω ext) rfl rfl rfl)
-      simp only [term,Bind.bind,Except.bind,pure,Except.pure]
+      simp only [hit,term,Bind.bind,Except.bind,pure,Except.pure]
       exact ⟨v,rfl⟩
     | none =>
       rw [hit] at child
@@ -262,7 +263,7 @@ theorem anyBinders
       obtain ⟨_,term⟩ := BodyStmt.wrapAction (alg := alg)
         (body := fun Ω => trAny (n+1) Φ Ω next F alg out rest b)
         ready (ih _ _ frame same key recs)
-      simp only [read,Bind.bind,Except.bind,setElem,pure,Except.pure,STm.at,Tm.at?,
+      simp only [hit,read,Bind.bind,Except.bind,setElem,pure,Except.pure,STm.at,Tm.at?,
         ↓reduceDIte,Tm.cast,bind,term]
       exact ⟨_,rfl⟩
 
@@ -294,7 +295,9 @@ theorem anyStep
   obtain ⟨σ,layout,handles⟩ := here.continuation
   have initial := LocalBinders.enter (d := d) selected here.site.scan here.site.frame
     here.site.finalState recursive enough enter
-  rw [trBlockA.eq_def,trA.eq_def]
+  rw [trBlockA.eq_def]
+  change ∃ a, trA (budget+2) Φ Γ cx F alg out (.mk (.any whole b) sp) = .ok a
+  rw [trA.eq_def]
   exact anyBinders (b := b) (state := state) (z := z) run initial (children s enter)
     checked (body s a m z enter run leave σ layout handles)
 

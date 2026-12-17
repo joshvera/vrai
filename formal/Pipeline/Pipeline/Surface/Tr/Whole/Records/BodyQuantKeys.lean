@@ -61,7 +61,7 @@ theorem keyFields {i : Nat}
       obtain ⟨field,project⟩ := BodyExpr.fieldAt (i := i) item pv
       have post := frame.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write lay
       have kept : Γ.extend (cx.name x) σ (base.temp "mapKey") = some (Front.tupTy ts) := by
-        rw [TyEnv.extend,if_neg (Cx.temp_ne_name ..),read]
+        rw [TyEnv.extend,ite_eq_right (Cx.temp_ne_name base cx "mapKey" x),read]
       obtain ⟨u,tail⟩ := ih (i := i+1) post (sep.bind x) kept (Nat.succ.inj arity)
         (by
           intro j a pos

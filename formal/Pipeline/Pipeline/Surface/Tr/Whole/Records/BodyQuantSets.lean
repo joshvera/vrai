@@ -93,7 +93,7 @@ theorem finalBinder {t : Check.Ty} {σ : Ty}
   cases filter with
   | none =>
     obtain ⟨_,test⟩ := BodyStmt.wrapValue
-      (body := fun _ => pure (Tm.boolLit true)) ready ⟨_,rfl⟩
+      (body := fun _ => .ok (Tm.boolLit true)) ready ⟨_,rfl⟩
     simp only [test,body,Bind.bind,Except.bind,STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure]
     exact ⟨_,rfl⟩
   | some f =>
