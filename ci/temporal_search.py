@@ -1,6 +1,7 @@
 """Experimental F0023 searches on intact models excluded from the default differential."""
 import argparse
 from collections import Counter, defaultdict
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -9,7 +10,8 @@ from props import decode, exact, expectations, require
 from temporal_inventory import SNAPSHOT, check_snapshot, export, inventory
 
 ROOT = Path("spock")
-LIMIT = 3_000_000
+# three_thousand_beans alone admits 4,504,500 initial (black, white) pairs.
+LIMIT = 5_000_000
 SECONDS = 120
 OPTIONS = ["--json", "--ignore-expect", "--no-cache", "--workers", "2",
            "--max-memory", "5G", "--max-distinct", str(LIMIT)]
@@ -78,14 +80,14 @@ def outcomes(record: dict, names: list[str], available: set[str]) -> dict[str, s
                 and message.strip() and record["exit"] == (20 if cause == "budget" else 150),
                 f"unexpected engine failure: {outcome}")
         if cause == "budget":
-            require(count >= LIMIT, "premature state budget")
+            require(count > LIMIT, "premature state budget")
             message = f"{LIMIT} distinct states"
         return dict.fromkeys(names, f"unsupported: {cause} ({message})")
     require(count > 0 and report.get("seen_set") in {"plain", "packed", "keyed"},
             "no search evidence")
     if kind == "ok":
         require(record["exit"] == 0 and not unchecked and not report["trace"]
-                and "name" not in outcome and count < LIMIT, "incomplete success")
+                and "name" not in outcome and count <= LIMIT, "incomplete success")
         return dict.fromkeys(names, "holds")
     require(kind == "property" and record["exit"] == 13, f"unexpected stop: {outcome}")
     name = outcome["name"]
@@ -124,6 +126,13 @@ def main() -> None:
     args = parser.parse_args()
     groups, available = requests()
     args.output.mkdir(parents=True, exist_ok=False)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD:spock"], text=True)
+    head, tree = revision.splitlines()
+    binary = ROOT / "target/release/spock"
+    provenance = [f"commit {head}", f"spock tree {tree}",
+                  f"spock sha256 {sha256(binary.read_bytes()).hexdigest()}",
+                  f"inventory sha256 {sha256(SNAPSHOT.read_bytes()).hexdigest()}"]
+    (args.output / "provenance.txt").write_text("\n".join(provenance) + "\n")
     failures = []
     for index, ((instance, policy), names) in enumerate(groups.items(), 1):
         print(f"{index}/{len(groups)} {instance} {names}", flush=True)
