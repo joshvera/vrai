@@ -33,6 +33,7 @@ class Expected(NamedTuple):
     comparisons: list[JsonObject]
     extracts: dict[tuple[str, str], list[JsonObject]]
     fixtures: list[JsonObject]
+    pairs_digest: str
 
 
 def digest(path: Path) -> str:
@@ -135,7 +136,7 @@ def validate_rows(rows: list[JsonObject], wanted: list[JsonObject], label: str) 
     match_observation(rows, wanted, label)
 
 
-def load_expected() -> Expected:
+def load_expected(pairs: bytes | None = None) -> Expected:
     inventory = load_json((HERE / "expected.json").read_bytes(), "expected.json")
     comparisons = inventory["comparisons"]
     for row in comparisons:
@@ -143,10 +144,12 @@ def load_expected() -> Expected:
             expect(row["verdict"][field], "@elapsed-ms", f"expected.json timing rule {field}")
             row["verdict"][field] = ELAPSED_MS
     extracts: dict[tuple[str, str], list[JsonObject]] = {}
-    for row in decode((HERE / "pairs.jsonl").read_bytes(), "pairs.jsonl"):
+    if pairs is None:
+        pairs = (HERE / "pairs.jsonl").read_bytes()
+    for row in decode(pairs, "pairs.jsonl"):
         extracts.setdefault((row["spec"], row["model"]), []).append(
             {key: value for key, value in row.items() if key not in ("id", "spec", "model")})
-    return Expected(comparisons, extracts, inventory["fixtures"])
+    return Expected(comparisons, extracts, inventory["fixtures"], hashlib.sha256(pairs).hexdigest())
 
 
 PINS = load_json((HERE / "inputs.json").read_bytes(), "inputs.json")
@@ -441,7 +444,7 @@ def check_fixtures(directory: Path, pipeline: Path, lean: Path, env: dict[str, s
     expect(len(expected_ids), 8, "nonempty extracted comparison gaps")
     pair_bytes = serialize_rows(originals)
     pair_digest = hashlib.sha256(pair_bytes).hexdigest()
-    expect(pair_digest, digest(HERE / "pairs.jsonl"), "extracted pairs SHA-256")
+    expect(pair_digest, expected.pairs_digest, "extracted pairs SHA-256")
 
     fixture_seed = ["fixture"] if seed == "fixture" else []
     raw = checked(run([*driver, "--experimental-fixtures", *fixture_seed], env=env))

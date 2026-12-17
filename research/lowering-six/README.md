@@ -118,7 +118,7 @@ semantic preservation goal in [#249](https://github.com/vrai-lang/vrai/issues/24
 Run [Experimental lowering fixtures](../../.github/workflows/lowering-fixtures.yml)
 on GitHub. It also runs on lane and main pushes touching the fixture code or
 data, corrected inventory, shared build actions, Pipeline toolchain, CLI entry
-point or lowering modules. Each job starts without Lake products and runs the
+point, translator context and expressions, or lowering modules. Each job starts without Lake products and runs the
 full Pipeline build, including `Pipeline.Proofs.Big`, the axiom audit, generated
 proof checks and executable. The `experimental-fresh` recipe uses that build's
 Lake environment. Both jobs rebuild the Rust exporters and 153 source graphs
@@ -130,8 +130,12 @@ of the manifest of both exporter streams and all 264 IR files.
   fields to vary, and `pairs.jsonl` byte for byte.
 - `current` runs the branch's Pipeline on the same bytes. Since `23ea2065`,
   the proved whole-model comparison must accept exactly the six additional
-  alias models (194 passes). The raw `aeqA` probe, actions, reduced fixtures
-  and controls must stay identical. The artifact calls this inventory
+  alias models (194 passes). The [rerun](https://github.com/vrai-lang/vrai/actions/runs/49933894901)
+  caught changed translator names. [fresh.py](fresh.py) updates only the
+  expected right-hand terms for lexical temporary slots (#361) and resolved
+  trait names. The observations still have to match byte for byte, including
+  the original lifts, raw `aeqA` probes, and every use of each binder.
+  Reduced fixtures and controls must stay identical. The artifact calls this inventory
   `current.json` to keep it separate from the historical baseline.
 
 Both sweeps check model identities, exits and both routes against the

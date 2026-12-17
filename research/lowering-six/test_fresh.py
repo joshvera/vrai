@@ -12,6 +12,21 @@ class FreshSweep(unittest.TestCase):
         data = (r.HERE.parent / "translation-gaps/inventory.jsonl").read_bytes()
         cls.rows = {row["model"]: row for row in r.inventory(data)[1]}
 
+    def test_translator_binder_changes_are_exact_and_one_sided(self):
+        old = r.load_expected()
+        current = r.load_expected(fresh.current_pairs())
+        self.assertEqual(current.pairs_digest,
+                         "4c79026a725dfdcd7b02b66e7a86e4c441916f24c1bdcdf6b7f0739411df4979")
+        for key, rows in current.extracts.items():
+            for now, before in zip(rows, old.extracts[key], strict=True):
+                self.assertNotEqual(now["right"], before["right"])
+                self.assertEqual(dict(now, right=before["right"]), before)
+        first = current.extracts[r.INIT_ORDER]
+        for stale in (old.extracts[r.INIT_ORDER], [dict(first[0], right=first[0]["right"].replace(
+                "init.$l1", "init.$l0"))]):
+            with self.assertRaisesRegex(ValueError, "right"):
+                r.validate_rows(stale, first, "init_order")
+
     def test_compared_models_and_alias_transition(self):
         for record in r.load_expected().comparisons:
             name = f"{record['entry']} {record['model']}"

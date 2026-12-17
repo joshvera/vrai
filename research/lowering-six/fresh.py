@@ -106,6 +106,7 @@ def sweep(pipeline: Path, out: Path, rows: list[r.JsonObject], improved: set[str
     r.expect(sorted(p.name for p in (out / "ir").iterdir()),
              sorted(r.ir_name(*name.split()) for name in names), "IR files")
     exits = Counter()
+    stale = []
     with (out / "sweep.jsonl").open("xb") as log:
         for row in rows:
             spec, model = row["model"].split()
@@ -114,8 +115,13 @@ def sweep(pipeline: Path, out: Path, rows: list[r.JsonObject], improved: set[str
             verdict = r.load_json(result.stdout, row["model"])
             log.write(r.serialize_rows([dict(model=row["model"], exit=result.returncode,
                                              irSha256=r.digest(ir), verdict=verdict)]))
-            check_result(row, verdict, result.returncode, row["model"] in improved)
+            try:
+                check_result(row, verdict, result.returncode, row["model"] in improved)
+            except ValueError as error:
+                stale.append(error)
             exits[result.returncode] += 1
+    if stale:
+        raise ExceptionGroup("stale lowering inventory", stale)
     print(f"confirmed {len(rows)} models, exits={dict(exits)}, proved={188 + len(improved)}, "
           f"refused=68, differences={8 - len(improved)}", flush=True)
 
@@ -136,6 +142,28 @@ def regenerate(out: Path, current: bool) -> None:
     r.publish(out / dest, (json.dumps(observed, sort_keys=True, indent=2) + "\n").encode())
 
 
+def current_pairs() -> bytes:
+    """Apply the known translator name changes to the baseline only, never to observations."""
+    # Cx.temp uses lexical depth since #361. Inline calls use the resolved trait key.
+    names = {
+        "init.__l998": "init.$l0", "init.__l996": "init.$l1",
+        "init.__l994": "init.$l2", "init.__l992": "init.$l3",
+        "init_no_bcast.__l998": "init_no_bcast.$l0",
+        "State::write.__l989": "State::write.$l0",
+        "State::read.__l990": "State::read.$l0",
+        "State::bump.__l989": "State::bump.$l0",
+        "State::bump.__l987": "State::bump.$l1",
+        "State::step.__l989": "State::step.$l0",
+        "Cell::add.": "<Cell as Counter>::add.",
+        "Mem::": "<Mem as Log>::", "Tail::": "<Tail as Log>::",
+    }
+    rows = r.decode((r.HERE / "pairs.jsonl").read_bytes(), "pairs.jsonl")
+    for row in rows:
+        for old, new in names.items():
+            row["right"] = row["right"].replace(old, new)
+    return r.serialize_rows(rows)
+
+
 def main(current: bool, out: Path) -> None:
     base = r.REPO / "pinned"
     subject = r.REPO if current else base
@@ -151,7 +179,7 @@ def main(current: bool, out: Path) -> None:
     r.record_tool(pipeline)
     data = (r.HERE.parent / "translation-gaps/inventory.jsonl").read_bytes()
     models = r.cases(data)
-    expected = r.load_expected()
+    expected = r.load_expected(current_pairs() if current else None)
     improved = set()
     # 23ea2065 changed only the whole-model comparison on these six entries.
     # Fixtures.lean still probes raw aeqA on the same eight action pairs.
@@ -168,9 +196,12 @@ def main(current: bool, out: Path) -> None:
     # The driver runs outside the Lake package. Resolve relative search paths here.
     env = os.environ.copy()
     env["LEAN_PATH"] = os.pathsep.join(str(Path(p).resolve()) for p in env["LEAN_PATH"].split(os.pathsep))
-    r.check_fixtures(out, pipeline, lean, env, models, expected)
-    regenerate(out, current)
-    sweep(pipeline, out, r.inventory(data)[1], improved)
+    try:
+        r.check_fixtures(out, pipeline, lean, env, models, expected)
+        regenerate(out, current)
+    finally:
+        # Retain the full sweep even when one of the focused expectations is stale.
+        sweep(pipeline, out, r.inventory(data)[1], improved)
 
 
 if __name__ == "__main__":
