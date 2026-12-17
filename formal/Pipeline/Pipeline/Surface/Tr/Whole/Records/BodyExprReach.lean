@@ -214,6 +214,15 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (layout : Front.lay st Front.layDepth y.ty = some τ)
       (visit : ¬ BVLiteral τ x) :
       VisitPath rs c true d a x t (m-1)
+  /-- The guarded #493 branch checks the same row value at the same
+  fuel under a fresh binding for the map prefix and the new key. -/
+  | guarded {c : Cx} {d b xs w n sp j a e t}
+      (parent : VisitPath rs c true (d+3) b (.mk (.map xs) sp) w (n+1))
+      (plain : c.wantAtRec c.unit sp = none)
+      (pos : RowPosition d b xs (mapWants w).1 (mapWants w).2 j a e t)
+      (value : xs[j]?.map Prod.snd = some e)
+      (direct : VisitPath rs c true d a e t (n-1-j-1)) :
+      VisitPath rs c.deeper true d a e t (n-1-j-1)
   | component {c : Cx} {i b w n x j js s}
       (parent : VisitPath rs c true (i+3) b (.mk (.component x j js) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) :
@@ -439,6 +448,25 @@ structure MatchScope (c : Cx) : Prop where
   locals : ∀ x, (x,c.temp "ms") ∉ c.locals
   flat : ∀ role ∈ ["m","ignore","p"], generated role ∉ c.live
 
+def EntrySpace (c : Cx) : Prop := c.temp "entry" ∉ c.live
+
+theorem Frame.entry {σ : Ty} (frame : Frame st b Γ c) (space : EntrySpace c) :
+    Frame st b (Γ.extend (c.temp "entry") σ) c.deeper := by
+  have keep {y} (live : y ∈ c.live) : (Γ.extend (c.temp "entry") σ) y = Γ y := by
+    have ne : y ≠ c.temp "entry" := fun h => space (h ▸ live)
+    simp [TyEnv.extend,ne]
+  refine ⟨⟨?_,?_⟩,frame.finalState,frame.unit,frame.owner,frame.recording,frame.ordinary⟩
+  · intro has
+    obtain ⟨x,t,self,lay,get⟩ := frame.scope.receiver has
+    exact ⟨x,t,self,lay,(keep (by simp [Cx.live,self])).trans get⟩
+  · intro name ty o seen
+    obtain ⟨x,t,hit,lay,get⟩ := frame.scope.visible name ty o seen
+    refine ⟨x,t,hit,lay,(keep ?_).trans get⟩
+    rcases hit with localHit | ⟨_,_,self⟩
+    · obtain ⟨a,u,eq,_⟩ := List.lookup_eq_some_iff.mp localHit
+      simp [Cx.live,eq]
+    · simp [Cx.live,self]
+
 theorem msProtected (c : Cx) : BodyStmt.Guard.Protected c.deeper (c.temp "ms") := by
   refine ⟨fun x => Cx.temp_ne_name _ _ _ x,?_⟩
   intro i _ eq
@@ -499,7 +527,6 @@ actual run. Only an expanded alternative needs a separate check with
 the same incoming scope and the first alternative's visible exports. -/
 structure ArmHistory (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
     (b : St) (w : Option Check.Ty) : Prop where
-  fresh : MatchScope c
   restore : ∀ {pre i post s hint}, armOrder arms b w (pre ++ i :: post) →
     Prefix d arms input b pre w s hint → Preserves b s
   modes : ∀ {p e a u hint}, RowAt d arms input target b w p e a u hint →
@@ -525,7 +552,7 @@ variable {arms : List Arm} {input target t : Check.Ty} {p q : Pattern} {a : St}
   {hint : Option Check.Ty} {Φ : FnTyEnv} {σ : Ty}
 
 theorem ArmHistory.prepare (h : ArmHistory c d arms input target b w)
-    (frame : Frame st b Γ c) (row : RowAt d arms input target b w p x a u hint)
+    (fresh : MatchScope c) (frame : Frame st b Γ c) (row : RowAt d arms input target b w p x a u hint)
     (choice : Alternative p q) (single : ∀ ps sp, q ≠ Pattern.mk (.or ps) sp)
     (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
     (layout : Front.lay c.st Front.layDepth input = some σ)
@@ -549,8 +576,8 @@ theorem ArmHistory.prepare (h : ArmHistory c d arms input target b w)
   obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c j test look (c := c.deeper) (v := v)
     rfl rfl layout (msProtected c) BodyStmt.Guard.variableRead scan
   have read : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
-  obtain ⟨post,_⟩ := ok.post ((start.transport same).matchScope (σ := σ) h.fresh)
-    h.fresh.separate h.fresh.spare.deeper
+  obtain ⟨post,_⟩ := ok.post ((start.transport same).matchScope (σ := σ) fresh)
+    fresh.separate fresh.spare.deeper
   have out := exported.frame post
   refine ⟨r,?_,ok.test read,ok.ready read,out.scope,ok.state.trans frame.finalState,
     out.unit,out.owner,out.recording,(h.modes row).trans start.ordinary⟩

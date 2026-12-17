@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
-import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
+import Pipeline.Surface.Tr.Whole.Records.BodyExprScope
 import Pipeline.Surface.Tr.Families.Boolean
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 
@@ -1257,7 +1257,7 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     intro q e fuel j fromArms single pat scanned
     obtain ⟨p,asp,mem,choice⟩ := fromArms
     obtain ⟨u,m,hint,row⟩ := schedule.atArm mem
-    obtain ⟨r,test,cond,lets,here⟩ := rows.prepare (Φ := Φ) start row choice single origin scrutinee pat
+    obtain ⟨r,test,cond,lets,here⟩ := rows.prepare (Φ := Φ) path.matchScope start row choice single origin scrutinee pat
     exact ⟨r,test,cond,boundLets lets (body row (.ordered choice test) scanned here)⟩
   · intro cs names known Δ ctor ts binds e j env inTable fields pick scanned
     obtain ⟨p,u,m,hint,z,row,writes,exports⟩ := flat names known inTable pick
@@ -1265,10 +1265,10 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     have opened := (start.transport (rows.restore order pre)).entered entered
     let role := if binds.isEmpty then "ignore" else "p"
     have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
-    have held := opened.held rows.fresh (env.keep rows.fresh role kind (Front.tupTy ts))
+    have held := opened.held path.matchScope (env.keep path.matchScope role kind (Front.tupTy ts))
     have read : Δ.extend (generated role) (Front.tupTy ts) (generated role) =
         some (Front.tupTy ts) := by simp [TyEnv.extend]
-    obtain ⟨ready,installed,same⟩ := writes.install (Φ := Φ) fields held rows.fresh.separate read
+    obtain ⟨ready,installed,same⟩ := writes.install (Φ := Φ) fields held path.matchScope.separate read
     have post := exports.frame installed
     have scopedBody := body row (.flat names inTable pick) scanned
       ⟨post.scope,same.trans frame.finalState,post.unit,post.owner,post.recording,
@@ -1391,7 +1391,7 @@ theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
 
 /-- Open evaluation obligation for #493. If two different rows produce
 the same key, evaluating the literal must fail. This includes computed
-keys. The current translation violates this condition on {1 -> 10, 1 -> 20}.
+keys. The runtime guard introduced in #500 is exercised by the controls.
 It is separate from the translation success required by #440. -/
 def DuplicateKeyFailure (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
     (κ υ : Ty) (xs : List (SExpr × SExpr)) (δ : FnEnv) (ρ : ValEnv) : Prop :=
@@ -1404,13 +1404,23 @@ def DuplicateKeyFailure (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       evalM elabCfg δ ρ right.e = .ok key →
       evalM elabCfg δ ρ m.e = .err
 
+/-- The value of a guarded map entry needs the same induction
+hypothesis under one additional temporary. -/
+structure EntryDescent (rs : BodyLimits.RequestRoots st) (d : Nat) (Φ : FnTyEnv) (c : Cx) : Prop where
+  space : EntrySpace c
+  under : ∀ {b e t n}, ValuePath rs c.deeper d b e t n → ∀ Δ, Descent rs d Φ Δ c.deeper
+
 /-- Translation succeeds at the indicated map type. The induction
 tracks checker states, layouts and fuel only. -/
 theorem Descent.entries {xs kw vw kt vt κ υ} (go : Descent rs d Φ Γ cx)
+    (buffer : EntryDescent rs d Φ cx)
     (rows : Rows d kt vt before xs kw vw after)
     (frame : Frame st before Γ cx) (enough : xs.length < n)
     (sites : ∀ {j s e w}, RowPosition d before xs kw vw j s e w →
       SlotPath rs cx d s e w (n-1-j))
+    (guarded : ∀ {j s e w}, RowPosition d before xs kw vw j s e w →
+      xs[j]?.map Prod.snd = some e → ValuePath rs cx d s e w (n-1-j-1) →
+      ValuePath rs cx.deeper d s e w (n-1-j-1))
     (keys : Front.lay st Front.layDepth kt = some κ)
     (values : Front.lay st Front.layDepth vt = some υ) (acc : Tm Φ Γ (.map κ υ)) :
     ∃ a, trEntries n Φ Γ cx κ υ xs acc = .ok a := by
@@ -1419,7 +1429,7 @@ theorem Descent.entries {xs kw vw kt vt κ υ} (go : Descent rs d Φ Γ cx)
     cases n with
     | zero => contradiction
     | succ => exact ⟨_,by rw [trEntries]; rfl⟩
-  | cons key value keyTy valueTy _ ih =>
+  | @cons b a u z k x xs kw vw kv xv key value keyTy valueTy _ ih =>
     cases n with
     | zero => contradiction
     | succ n =>
@@ -1428,16 +1438,38 @@ theorem Descent.entries {xs kw vw kt vt κ υ} (go : Descent rs d Φ Γ cx)
         ((keyTy _ _).trans keys) (by omega)
       obtain ⟨next,_,rhs⟩ := go.argument (Nat.le_refl _) (sites (.value key)) mid value
         ((valueTy _ _).trans values) (by omega)
-      rw [trEntries]
-      simp only [Nat.add_sub_cancel,Nat.sub_zero] at lhs rhs
-      rw [lhs,rhs]
-      exact ih next (by omega) (fun {j s e w} pos => by
+      have rest := ih (n := n) next (by omega) (fun {j s e w} pos => by
         have later := sites (.later key value pos)
-        rwa [show n+1-1-(j+1) = n-1-j by omega] at later) _
+        rwa [show n+1-1-(j+1) = n-1-j by omega] at later) (fun {j s e w} pos hit => by
+        have later := guarded (.later key value pos) hit
+        rwa [show n+1-1-(j+1) = n-1-j by omega] at later)
+      simp only [Nat.add_sub_cancel,Nat.sub_zero] at lhs rhs
+      have lifted : ∃ a, trAt n Φ (Γ.extend (cx.temp "entry") (.pair (.map κ υ) κ))
+          cx.deeper υ x = .ok a := by
+        cases n with
+        | zero => omega
+        | succ n =>
+          by_cases lit : BVLiteral υ x
+          · exact lit.argument
+          obtain ⟨_,_,_,_,_,_,parent,plain,slot⟩ := sites (.value key)
+          have direct := VisitPath.argument parent plain slot value ((valueTy _ _).trans values) lit
+          have path := guarded (.value key) rfl direct
+          exact ((buffer.under path _).ready (Nat.le_refl _) path (mid.entry buffer.space) value
+            (fun _ _ _ _ => (valueTy _ _).trans values)).2
+      obtain ⟨_,run⟩ := lifted
+      have read : (Γ.extend (cx.temp "entry") (.pair (.map κ υ) κ)) (cx.temp "entry") =
+          some (.pair (.map κ υ) κ) := by simp [TyEnv.extend]
+      obtain ⟨_,pair⟩ := BodyStmt.Guard.variableRead (Φ := Φ) read
+      rw [trEntries]
+      simp only [lhs,Bind.bind,Except.bind]
+      split
+      · simp only [rhs,Pure.pure,Except.pure]; exact rest _
+      · simp only [pair,run,Pure.pure,Except.pure]; exact rest _
 
 /-- A direct map literal translates to a typed term under the descent,
 layout and lookup premises. DuplicateKeyFailure (#493) remains open. -/
 theorem Descent.mapTerm {xs} (go : Descent rs d Φ Γ cx)
+    (buffer : EntryDescent rs d Φ cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.map xs) sp) want (n+1))
     (run : (Check.exprBodyAt (d+1) (.mk (.map xs) sp) want).run before = .ok (v,after))
@@ -1447,8 +1479,9 @@ theorem Descent.mapTerm {xs} (go : Descent rs d Φ Γ cx)
   rw [ty] at layout
   obtain ⟨κ,υ,rfl,keys,values⟩ := mapLayout layout
   have enough : xs.length + 1 < n+1 := (go.budget path).2.2.2
-  obtain ⟨_,entries⟩ := go.entries rows frame (Nat.lt_of_succ_lt_succ enough)
-    (fun pos => ⟨_,_,_,_,_,_,path,plain,.entry pos⟩) keys values (Tm.mapEmpty κ υ)
+  obtain ⟨_,entries⟩ := go.entries buffer rows frame (Nat.lt_of_succ_lt_succ enough)
+    (fun pos => ⟨_,_,_,_,_,_,path,plain,.entry pos⟩)
+    (fun pos hit direct => .guarded path plain pos hit direct) keys values (Tm.mapEmpty κ υ)
   rw [tr,plain]
   simp only [read,Bind.bind,Except.bind,Pure.pure,Except.pure,entries]
   exact ⟨_,rfl⟩
@@ -1830,7 +1863,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     exact ⟨target,rawLayout,go.tupleTerm plain reached.toFrame reached.path checked rawLayout⟩
   | set es => exact False.elim (setForm ⟨es,rfl⟩)
   | map =>
-    exact ⟨target,rawLayout,go.mapTerm plain reached.toFrame reached.path checked rawLayout
+    have buffer : EntryDescent rs depth Φ c := ⟨reached.path.entrySpace,fun _ => atScope _⟩
+    exact ⟨target,rawLayout,go.mapTerm buffer plain reached.toFrame reached.path checked rawLayout
       (collectionRead read)⟩
   | seq =>
     exact ⟨target,rawLayout,go.seqTerm plain reached.toFrame reached.path checked rawLayout

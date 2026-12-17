@@ -189,17 +189,21 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     ∃ k id name fs ts, n = k+1 ∧ τ = Front.tupTy ts ∧
       Families.Records.Layout c s id name fs ts ∧ RowChildren Φ Γ c k fs ts gs base
 
-/-- Only pattern scopes reached beneath this particular starting
-context need additional rules, including recursively nested matches. -/
-inductive ArmScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
-  | here : ArmScopes rs root root
+/-- The induction extends its starting context only at visited pattern
+bodies and values under the map literal's duplicate-key guard. -/
+inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
+  | here : NestedScopes rs root root
+  | guarded {parent d b xs sp w n a e t k}
+      (prev : NestedScopes rs root parent)
+      (map : ValuePath rs parent (d+3) b (.mk (.map xs) sp) w n)
+      (visit : ValuePath rs parent.deeper d a e t k) : NestedScopes rs root parent.deeper
   | enter {parent t σ arms p e k cx i b w}
-      (prev : ArmScopes rs root parent)
+      (prev : NestedScopes rs root parent)
       (scope : ArmContext parent t σ arms p e (k+1) cx)
-      (visit : ValuePath rs cx i b e w k) : ArmScopes rs root cx
+      (visit : ValuePath rs cx i b e w k) : NestedScopes rs root cx
 
 structure Cases (rs : RequestRoots st) (c : Cx) : Prop extends Rules rs c where
-  nested : ∀ {cx}, ArmScopes rs c cx → cx ≠ c → Rules rs cx
+  nested : ∀ {cx}, NestedScopes rs c cx → cx ≠ c → Rules rs cx
 
 theorem pathTerm {p : _root_.Surface.Path}
     (frame : Frame st b Γ c) (plain : c.wantAtRec c.unit s = none)
@@ -243,17 +247,17 @@ theorem Cases.translate (casesAt : Cases rs c)
     Ready (n+1) Φ Γ c e τ := by
   let root := c
   refine bodyInduction visit.selected visit.body (fun i b x w r m => ∀ y q n Δ cx t,
-    ArmScopes rs root cx → BodyUse rs i b x w r m y q (n+1) Φ Δ cx t →
+    NestedScopes rs root cx → BodyUse rs i b x w r m y q (n+1) Φ Δ cx t →
     Ready (n+1) Φ Δ cx x t)
     ?_ v z n Γ root τ .here visit.useBody
   intro d b kind sp w raw mid checked _ ih value last k Γ c target under here
-  have atScope : ∀ {cx}, ArmScopes rs root cx → Rules rs cx := by
+  have atScope : ∀ {cx}, NestedScopes rs root cx → Rules rs cx := by
     intro cx nested
     by_cases same : cx = root
     · rw [same]; exact casesAt.toRules
     · exact casesAt.nested nested same
   have laws := atScope under
-  have step : ∀ {cx}, ArmScopes rs root cx → ∀ Δ, Descent rs d Φ Δ cx := by
+  have step : ∀ {cx}, NestedScopes rs root cx → ∀ Δ, Descent rs d Φ Δ cx := by
     intro cx inScope Δ
     have rules := atScope inScope
     exact ⟨here.selected,here.scan,here.functions,rules.budget,rules.stable,rules.slots,
@@ -351,7 +355,10 @@ theorem Cases.translate (casesAt : Cases rs c)
       exact term
     | in_ | union | intersect | sub | concat => exact False.elim (pending trivial)
   | set xs => exact False.elim (setForm ⟨xs,rfl⟩)
-  | map => exact go.mapTerm plain here.toFrame here.path checked layout (collectionRead read)
+  | map =>
+    have buffer : EntryDescent rs d Φ c :=
+      ⟨here.path.entrySpace,fun path => step (.guarded under here.path path)⟩
+    exact go.mapTerm buffer plain here.toFrame here.path checked layout (collectionRead read)
   | seq => exact go.seqTerm plain here.toFrame here.path checked layout (collectionRead read)
   | match_ =>
     have descend : ScopedDescent rs d Φ Γ c :=

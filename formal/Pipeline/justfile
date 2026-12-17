@@ -205,15 +205,15 @@ experimental-whole-batch:
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
     lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprMatch SpockIR.Eval
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprScope SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 186 expression axiom reports' "$log"
+    grep -Fxq 'Verified 189 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
     grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
     grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"
     grep -Fxq 'Checked skipped arithmetic spans in instance and synthetic recordings' "$log"
     grep -Fxq 'Checked typed empty maps and independent key and value expectations' "$log"
-    grep -Fxq 'Observed #493 duplicate map key overwrite and SpockIR rejection' "$log"
+    grep -Fxq 'Checked #493 duplicate map key rejection in TypedTLA and SpockIR' "$log"
     grep -Fxq 'Checked sibling inference, empty collections and fixed-width sets' "$log"
     grep -Fxq 'Checked equality and inequality across operand orders and fuel boundaries' "$log"
     grep -Fxq 'Checked single-field record comparisons at the bit-vector and Boolean fuel boundaries' "$log"

@@ -37,6 +37,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``indexValue, ``Descent.indexTerm, ``Trace.otherSite, ``ArithSpine.otherSite,
     ``VisitPath.skippedArithmetic, ``flatAt, ``siblingLayout, ``joinLayout,
     ``inferredLayout, ``mapRun, ``mapLayout, ``collectionRead, ``Descent.argument,
+    ``VisitPath.entrySpace, ``VisitPath.matchScope, ``Frame.entry,
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
     ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
@@ -245,14 +246,13 @@ private def translatedMap (second : Int) : IO TypedTLA.EvalRes := do
   unless term.ty == .map .int .int do throw <| IO.userError "wrong map layout"
   return TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
 
--- This is a witness to the open DuplicateKeyFailure obligation. When
--- #493 lands, replace the overwrite observation with the corrected outcome.
+-- The guarded translation rejects the duplicate at evaluation time.
 #eval show IO Unit from do
   unless (← translatedMap 2) == .ok (.map [(.int 1,.int 10),(.int 2,.int 20)]) do
     throw <| IO.userError "distinct map keys did not preserve both entries"
-  unless (← translatedMap 1) == .ok (.map [(.int 1,.int 20)]) do
-    throw <| IO.userError "recheck #493, duplicate keys no longer give the observed overwrite"
-  IO.println "Observed #493 duplicate map key overwrite and SpockIR rejection"
+  unless (← translatedMap 1) == .err do
+    throw <| IO.userError "duplicate map key unexpectedly evaluated"
+  IO.println "Checked #493 duplicate map key rejection in TypedTLA and SpockIR"
 
 #eval show IO Unit from do
   let empty := Expr.mk (.seq []) ⟨1,3⟩

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 13
+# F0019 expression induction, #440 checkpoint 14
 
 ## From a successful recording to an expression
 
@@ -167,6 +167,12 @@ of the lexical frame and the applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
+Checkpoint 14 derives `VisitPath.matchScope` and `VisitPath.entrySpace`
+from the request root, statement prefix and expression edges. The proof
+tracks source names, the receiver and the tuple and let slots through
+pattern writes. Neither a nested match nor a guarded map value can
+overwrite a live binding with its temporaries.
+
 Checkpoint 13 proves `ScopedDescent.matchBranches` for uncoerced value
 matches. The local example still has 28 named `sorry` sites. The new
 `patternHistory` obligation replaces `matchBranches`. It asks for checker
@@ -198,7 +204,7 @@ Direct bit-vector literals use the existing `trAt` shortcut.
   retry after a flat attempt.
 
 Two dependencies remain for this step. `patternHistory` needs visibility
-of the variant, freshness of generated names, scope restoration after
+of the variant, scope restoration after
 the prefix, recording modes, and constructor lookup agreement between
 the checker run and the final context. Expanded alternatives must
 export the names and types used by the shared body. Flat selections
@@ -249,8 +255,8 @@ The composition uses the same `TypeHistory`, scan and collection frame
 premises as the local proof. It derives the tuple and negation reads and
 calls the checked rules for `eq`, `ne`, `le`, sequences, sets, maps and
 value matches. `Cases.translate` generalizes the environment and context
-as it descends. `Cases.nested` supplies the rules only under pattern
-scopes reached from this starting context. `Rules.branches` supplies
+as it descends. `Cases.nested` supplies the rules only under reached pattern
+scopes and guarded map entries. `Rules.branches` supplies
 `MatchHistory` and `Rules.subset` supplies only the scoped left operand
 of a subset test.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
@@ -387,7 +393,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and `BodyExprMatch` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 186 named results for dependencies outside `propext`,
+It checks 189 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate
@@ -475,22 +481,14 @@ fuel and the required layout and lookup facts, the translator returns
 a term of the indicated map type. These results make no claim about
 agreement with Spock on the value or evaluation errors of map literals.
 
-[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1315)
-names a separate, unproved evaluation obligation. If keys at two
-different row positions evaluate to the same value, evaluating the
-translated literal must fail. This concerns computed keys too. The
-translation proof neither assumes this property nor requires distinct
-keys.
-
-The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L211)
-uses `{1 -> 10, 1 -> 20}` with a separate span for each occurrence.
-The surface checker accepts both rows. [Translation](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L487)
-builds successive updates, so the [typed evaluator](../../formal/TypedTLA/TypedTLA/Mode.lean#L293)
-returns `{1 -> 20}`. [SpockIR](../../formal/SpockIR/SpockIR/Eval.lean#L582)
-reports `undefined` for the repeated key. The [engine](../../spock/crates/spock_engine/src/rt.rs#L897)
-also rejects it. With the second key changed to `2`, both Lean evaluators
-return both entries. The control records the current discrepancy until
-#493 changes the expected outcome.
+After #500 the value may be translated under a temporary containing
+the map prefix and key. `Frame.entry` preserves the visible bindings
+and `VisitPath.guarded` retains the checked row and the original fuel.
+The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean)
+checks that both TypedTLA and SpockIR reject `{1 -> 10, 1 -> 20}`
+at evaluation and return both entries when the second key is `2`.
+`DuplicateKeyFailure` remains a separate, unproved evaluation property
+for arbitrary computed keys. The translation proof does not assume it.
 
 ## Receiver lookup sweep
 
