@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 31
+# F0019 expression induction, #440 checkpoint 32
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,18 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 32 removes value conditionals from `Pending`.
+`ScanTrace.valueBranches` recovers the mandatory else expression.
+For an uncoerced conditional it also recovers the two expected-type
+scans and the then-block scan one fuel level lower. `IfChildren.term`
+uses the result layout and these child translations to assemble the
+conditional. `branchJoin` still needs the flattened else-if chain,
+the checker's choice of a sibling to check first, the joined layouts
+and the child translations. There are 22 named obligations.
+
+The controls evaluate both outcomes at fuel four, require exhaustion
+at three and reject a missing else with the checker's diagnostic.
 
 Checkpoint 31 limits the Boolean recording obligation to skipped
 `and` and `or` prefixes. `Descent.logic` now uses the dispatch test for
@@ -635,8 +647,8 @@ premises as the local proof. It derives the tuple and negation reads and
 calls the checked rules for all binary operators, sequences, sets, maps
 and value matches. `Cases.translate` generalizes the environment and context
 as it descends. `Cases.nested` supplies the rules only under reached pattern
-scopes, named let prefixes, guarded map entries and the left operand of
-a subset test.
+scopes, named let prefixes, guarded map entries, sequence accumulators
+and the left operand of a subset test.
 `Rules.branches` supplies `MatchHistory`. Checkpoint 15 removes
 `Rules.subset`.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
@@ -790,7 +802,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 263 named results for dependencies outside `propext`,
+It checks 265 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.

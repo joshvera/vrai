@@ -147,7 +147,7 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .setOf _ bs _ => bs ≠ []
   | .seqOf _ (b :: _) _ => SeqHead c b
   | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
-  | .call .. | .method .. | .quant .. | .if_ .. => True
+  | .call .. | .method .. | .quant .. => True
   | .block (.mk ss _ _) => ¬ NamedLets c ss
   | _ => False
 
@@ -191,6 +191,10 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
     Ready (n+1) Φ Γ c e τ
+  conditional : ∀ {i b test yes other s w r u v z n Φ Γ τ walk},
+    BodyUse rs (i+1) b (.mk (.if_ test yes (some other)) s) w r u v z (n+1) Φ Γ c τ →
+    Descent rs i Φ Γ c → c.wantAtRec c.unit s = none →
+    IfScan walk c n test yes other → IfChildren n Φ Γ c τ test yes other
   branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
     c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
@@ -425,7 +429,11 @@ theorem Cases.translate (casesAt : Cases rs c)
       have first : SeqHead c b := node.2.1
       exact False.elim (pending first)
   | setOf | mapOf => exact False.elim (pending (go.budget here.path).2.2.2)
-  | call | method | quant | if_ =>
+  | if_ test yes tail =>
+    obtain ⟨other,rfl,visits⟩ := (go.budget here.path).2.2.2
+    obtain ⟨walk,seen⟩ := visits plain
+    exact (laws.conditional here go plain seen).term seen plain (collectionRead read)
+  | call | method | quant =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>
     rw [Check.exprBodyAt.eq_def] at checked

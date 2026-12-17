@@ -59,10 +59,20 @@ theorem SeqPrefix.literal {visit n pat es p s bs d b t z u}
   rw [getElem!_pos (x::xs) j lt]
   exact List.getElem_mem lt
 
+/-- A value conditional scans the guard and else expression at their
+expected types. The then block consumes one more unit for trBlockAt. -/
+structure IfScan (d : Nat) (c : Cx) (n : Nat) (test : SExpr) (yes : Block) (other : SExpr) : Prop where
+  room : 0 < n
+  guard : BodyLimits.AtTypeScan d c n test
+  branch : BodyLimits.Scanned d c (n-1) (.block false yes)
+  tail : BodyLimits.AtTypeScan d c n other
+
 /-- The constructor-specific tests in the selected expression scan.
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
+  | .if_ test yes tail => ∃ other, tail = some other ∧
+      (c.wantAtRec c.unit sp = none → ∃ d, IfScan d c (n-1) test yes other)
   | .guardedMatch .. => False
   | .setOf _ bs _ => bs ≠ []
   | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
@@ -147,6 +157,34 @@ private theorem enough {what} (h : budget c s n what = .ok ()) : 0 < n := by
   cases n with
   | zero => contradiction
   | succ n => exact Nat.succ_pos _
+
+theorem valueBranches {test yes tail}
+    (ok : Scanned (d+1) c n (.value (.mk (.if_ test yes tail) s))) :
+    ∃ other, tail = some other ∧
+      (c.wantAtRec c.unit s = none → IfScan d c (n-1) test yes other) := by
+  cases tail with
+  | none =>
+    change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at ok
+    obtain ⟨_,_,flow⟩ := splitOK ok
+    obtain ⟨_,_,bad⟩ := splitOK flow
+    contradiction
+  | some other =>
+    change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+      (_ : Result) >>= fun _ => (_ : Result) >>= _) = .ok () at ok
+    obtain ⟨_,_,flow⟩ := splitOK ok
+    obtain ⟨_,_,tail⟩ := splitOK flow
+    obtain ⟨_,guard,tail⟩ := splitOK tail
+    obtain ⟨_,branch,rest⟩ := splitOK tail
+    have guardScan : AtTypeScan d c (left c s n - 1) test := guard
+    have yesScan : Scanned d c (left c s n - 1 - 1) (.block false yes) := branch
+    have noScan : AtTypeScan d c (left c s n - 1) other := rest
+    refine ⟨other,rfl,fun plain => ?_⟩
+    simp only [left,plain,Option.isSome_none,Bool.false_eq_true,ite_false,Nat.sub_zero]
+      at guardScan yesScan noScan
+    refine ⟨?_,guardScan,yesScan,noScan⟩
+    change (budget c test.sp (n-1) "expected type" >>= _) = .ok () at guardScan
+    obtain ⟨_,cost,_⟩ := splitOK guardScan
+    exact enough cost
 
 private theorem room (h : Scanned d c n (.value e)) : site c e.sp = .ok () ∧ 0 < n := by
   cases d with
@@ -577,6 +615,9 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     cases xs
     · exact True.intro
     · exact memberRoom ok
+  case if_ =>
+    obtain ⟨other,found,visits⟩ := valueBranches ok
+    exact ⟨other,found,fun plain => ⟨d,visits plain⟩⟩
   case guardedMatch => exact ok.notGuarded.elim
   case setOf => exact setBinders ok
   case mapOf => exact mapBinders ok

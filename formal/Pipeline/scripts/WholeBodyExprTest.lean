@@ -68,6 +68,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
+    ``ScanTrace.valueBranches, ``IfChildren.term,
     ``Trace.boolVacant, ``Spine.vacant,
     ``changedWant, ``MeetInputs.ofWrite,
     ``NoMeetLayout.reject, ``VisitPath.unmet, ``ScanTrace.recordedConversion, ``MeetInputs.value, ``MeetInputs.ready,
@@ -406,6 +407,19 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
     | throw <| IO.userError "translated below the expected fuel boundary"
   unless msg == exhausted do throw <| IO.userError s!"unexpected failure below the fuel boundary {msg}"
+
+#eval show IO Unit from do
+  let yes := Block.mk [] (.mk (.bool true) ⟨9,13⟩) ⟨8,14⟩
+  let other := Expr.mk (.bool false) ⟨20,25⟩
+  let cond (flag : Bool) (tail : Option Expr) :=
+    Expr.mk (.if_ (.mk (.bool flag) ⟨3,7⟩) yes tail) ⟨1,25⟩
+  for flag in [true,false] do
+    checkFuelBoundary (cond flag (some other)) none .bool .bool 4 (some flag)
+  let .error err := (Check.expr (cond true none) none).run start
+    | throw <| IO.userError "accepted a value conditional without an else"
+  unless err.msg == "an `if` that has a value needs an `else`" do
+    throw <| IO.userError s!"wrong missing else error {err.msg}"
+  IO.println "Checked both conditional outcomes, the block fuel boundary and a missing else"
 
 #eval show IO Unit from do
   let name := Pattern.mk (.path ⟨[⟨"x",⟨8,9⟩⟩],⟨8,9⟩⟩) ⟨8,9⟩

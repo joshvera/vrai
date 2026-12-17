@@ -225,7 +225,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨_,rawLayout,inputs.translate plain (collectionRead read)⟩
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
   | struct => sorry -- [recordFields] row induction, including shorthand and spread
-  | if_ => sorry -- [branchJoin] branch induction and sibling join
+  | if_ test yes tail =>
+    obtain ⟨other,rfl,visits⟩ := (budget reached.path).2.2.2
+    obtain ⟨walk,seen⟩ := visits plain
+    have children : IfChildren n Φ Γ c target test yes other := by
+      sorry -- [branchJoin] recover the checker chain, seed order, joined layouts and children
+    exact ⟨target,rawLayout,children.term seen plain (collectionRead read)⟩
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
     by_cases names : NamedLets c ss
