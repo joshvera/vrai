@@ -7,6 +7,17 @@ on:
     secrets:
       JOG_TOKEN:
         required: false
+
+concurrency:
+  group: >-
+    review-${{ github.workflow }}-${{ github.ref }}-${{
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'lane' || github.run_id }}
+  cancel-in-progress: >-
+    ${{ (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
 jobs:
   # Require complete excerpts and current human sign-offs for every filled row.
   check:

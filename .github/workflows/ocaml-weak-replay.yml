@@ -15,6 +15,16 @@ on:
       - research/ocaml-weak-replay/**
       - .github/workflows/ocaml-weak-replay.yml
 
+concurrency:
+  group: >-
+    ocaml-weak-replay-${{ github.workflow }}-${{ github.ref }}-${{
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'lane' || github.run_id }}
+  cancel-in-progress: >-
+    ${{ (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
 jobs:
   replay:
     runs-on: ubuntu-24.04

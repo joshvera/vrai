@@ -9,6 +9,16 @@ on:
       - spock/crates/spock_engine/bench/choice_probe.rs
       - .github/workflows/any-agreement.yml
 
+concurrency:
+  group: >-
+    any-agreement-${{ github.workflow }}-${{ github.ref }}-${{
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'lane' || github.run_id }}
+  cancel-in-progress: >-
+    ${{ (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
 permissions:
   contents: read
 

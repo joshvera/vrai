@@ -4,6 +4,16 @@ on:
     branches: [codex/upstream-parity-018-r2]
     paths: [.github/workflows/upstream-parity-018.yml, research/upstream-parity/hosted.just]
 
+concurrency:
+  group: >-
+    upstream-parity-018-${{ github.workflow }}-${{ github.ref }}-${{
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'lane' || github.run_id }}
+  cancel-in-progress: >-
+    ${{ (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
 permissions:
   contents: read
 
