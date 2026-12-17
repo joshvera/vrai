@@ -1,4 +1,4 @@
-"""Keep credentials out of workflow and composite-action logs."""
+"""Check workflow concurrency and keep credentials out of Actions logs."""
 
 import base64
 import json
@@ -45,6 +45,33 @@ class WorkflowEnvironment(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.files = workflows()
+
+    def test_supersede_only_lane_pushes_and_pull_requests(self):
+        # A PR's ref is refs/pull/N/merge. Only its head identifies the lane.
+        # An old rerun must never replace the current head, even while pending.
+        lane = ("github.run_attempt == '1' && "
+                "(github.event_name == 'push' && github.ref_type == 'branch' || "
+                "github.event_name == 'pull_request') && "
+                "(startsWith(github.head_ref || github.ref_name, 'codex/') || "
+                "startsWith(github.head_ref || github.ref_name, 'claude/'))")
+        for path, doc in self.files.items():
+            events = doc.get("on", doc.get("true", {}))
+            if isinstance(events, str):
+                events = [events]
+            if not {"push", "pull_request"}.intersection(events) and "concurrency" not in doc:
+                continue
+            with self.subTest(path=path):
+                self.assertIn("concurrency", doc, "missing workflow concurrency group")
+                # Reusable workflows inherit the caller's github.workflow. Include
+                # the file stem so Gate and its callees cannot cancel each other.
+                # Even with cancellation off, GitHub replaces pending runs in a
+                # shared group. Give each protected run its own group.
+                group = (Path(path).stem + "-${{ github.workflow }}-${{ github.ref }}-${{ "
+                         + lane + " && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}")
+                self.assertEqual(doc["concurrency"], {
+                    "group": group,
+                    "cancel-in-progress": "${{ " + lane + " }}",
+                })
 
     def test_dump_examples(self):
         for script in ("env", "env | sort", "true && printenv", "export -p", "set",

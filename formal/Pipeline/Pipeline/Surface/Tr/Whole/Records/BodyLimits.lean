@@ -501,8 +501,10 @@ private def expression (go : Visit) (c : ScanCx) (left : Nat) (e : Expr) : Resul
       let _ ← domains (value go) c (n+1) (if q == .sum then .sum else .choose) bs
       go c (n-1) (.block false b)
   | .floatLit _ | .charLit _ | .strLit _ => stop c s .staticScalar "static literal"
-  | .if_ _ _ none | .any .. | .random .. | .try_ _ | .within .. | .lambda ..
-  | .guardedMatch .. | .closure .. | .hole => missing c s "not a checked value"
+  | .guardedMatch .. => stop c s .guardedMatch "guarded match"
+  | .try_ _ => stop c s .resultTry "Result propagation"
+  | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda ..
+  | .closure .. | .hole => missing c s "not a checked value"
 
 /-- The structural index bounds recursive edges independently of the
 per-rule cost. Even an edge to a fresh callee spends at least one unit. -/
@@ -941,6 +943,31 @@ theorem BlockScan.tail {step : Bool} {c : Cx} {n : Nat} {e : Expr}
   simp only [BlockScan,block] at h
   rw [List.forIn_nil, pure_bind] at h
   exact h
+
+/-- These forms have checker derivations. Neither belongs to the
+ordinary value fragment. Refuse the enclosing site even when the checker
+records only the operand of a propagating let. -/
+theorem Scanned.notGuarded {d n : Nat} {c : Cx} {x arms s}
+    (h : Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Scanned,walk] at h
+    simp only [expression,Expr.k] at h
+    obtain ⟨_,_,h⟩ := splitRun h
+    obtain ⟨_,_,bad⟩ := splitRun h
+    contradiction
+
+theorem Scanned.notTry {d n : Nat} {c : Cx} {x s}
+    (h : Scanned d c n (.value (.mk (.try_ x) s))) : False := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Scanned,walk] at h
+    simp only [expression,Expr.k] at h
+    obtain ⟨_,_,h⟩ := splitRun h
+    obtain ⟨_,_,bad⟩ := splitRun h
+    contradiction
 
 theorem Scanned.actionRoom {d n : Nat} {c : Cx} {e : Expr}
     (h : Scanned d c n (.action e)) : 0 < n := by

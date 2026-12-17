@@ -1,0 +1,9 @@
+struct S { n: Int }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action next(self) -> S {
+        let k = match self.n { x if x == 0 => 1, _ => 0 };
+        S { n: k }
+    }
+}
+model action_guard { init = S::init; next = S::next; }

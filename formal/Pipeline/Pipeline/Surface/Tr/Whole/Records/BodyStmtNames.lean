@@ -26,8 +26,8 @@ theorem Separate.bind (h : Separate c) (name : String) : Separate (c.bind name) 
 private theorem matchInvariant (P : Cx → Prop)
     (deeper : ∀ c, P c → P c.deeper) (bind : ∀ c x, P c → P (c.bind x))
     (Φ : FnTyEnv) (n : Nat) :
-    (∀ c p t σ v (r : PRes Φ), matchPat n c p t σ v = .ok r → P c → P r.cx) ∧
-    (∀ c ts v ps (a r : PRes Φ), subPats n c ts v ps a = .ok r →
+    (∀ c p t σ v (r : PRes Φ), matchPat .testing n c p t σ v = .ok r → P c → P r.cx) ∧
+    (∀ c ts v ps (a r : PRes Φ), subPats .testing n c ts v ps a = .ok r →
       P a.cx → P r.cx) ∧
     (∀ c x ts i fs ps σ v (r : PRes Φ), payload n c x ts i fs ps σ v = .ok r →
       P c → P r.cx) := by
@@ -96,6 +96,24 @@ private theorem writesGood {P : String → Var → Prop} {root : Option Var} {p 
   | succ n ih =>
     obtain ⟨kind,sp⟩ := p
     cases kind <;> rw [bindingWrites.eq_def] at ok <;> dsimp only at ok <;> try contradiction
+    case named =>
+      split at ok <;> try contradiction
+      split at ok <;> try contradiction
+      rename_i fs _
+      cases lay : fs.mapM (c.lay ·.ty) with
+      | error _ => rw [lay] at ok; contradiction
+      | ok ts =>
+        rw [lay] at ok
+        simp only [Bind.bind,Except.bind] at ok
+        split at ok
+        · contradiction
+        · rename_i ys sub
+          cases ok
+          refine partsGood ?_ sub
+          rintro ⟨x,q⟩ ys h
+          dsimp only at h
+          split at h <;> try contradiction
+          exact ih (by simp) h
     case tuple ps =>
       split at ok
       · rename_i cs
@@ -394,8 +412,9 @@ theorem Frame.afterName {x : Ident} {path pat t o σ}
   | zero => rw [Check.letPatternAt.eq_1] at run; contradiction
   | succ n =>
     apply h.installName (o := o) sep (fun _ _ => rfl) _ layout
-    have eq := BodyBindings.patternRun run
-    simpa [BodyBindings.writes,Check.pathText] using eq
+    rw [Check.letPatternAt] at run
+    cases run
+    rfl
 
 theorem Frame.afterChoice {name : String} {t σ}
     (h : Frame b Γ c) (sep : Separate c) (ext : Preserves c Γ Δ)

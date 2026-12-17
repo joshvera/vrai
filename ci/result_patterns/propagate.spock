@@ -1,0 +1,36 @@
+// Two distinct errors and a change of Ok type. At zero, evaluating the
+// continuation instead of returning the original error would divide by zero.
+type Reject = Zero | Negative;
+struct Input { n: Int, limit: Int }
+
+fn classify(p: Input) -> Result<Bool, Reject> {
+    match p {
+        Input { n: 0, .. } => Err(Zero),
+        Input { n, .. } if n < 0 => Err(Negative),
+        Input { limit: hi, n } => Ok(n <= hi),
+    }
+}
+
+fn quotient(p: Input) -> Result<Int, Reject> {
+    let (a, b) = (1, 2);
+    let small = classify(p)?;
+    Ok(if small { (a + b + 3) / p.n } else { 10 })
+}
+
+struct State { n: Int }
+impl State {
+    action init() -> State { any k in -1..=2 { State { n: k } } }
+    action next(self) -> State { self }
+    fn exact(self) -> Bool {
+        match quotient(Input { n: self.n, limit: 1 }) {
+            Err(Zero) => self.n == 0,
+            Err(Negative) => self.n == -1,
+            Ok(v) => (self.n == 1 && v == 6) || (self.n == 2 && v == 10),
+        }
+    }
+}
+model propagate {
+    init = State::init;
+    next = State::next;
+    invariants = [State::exact];
+}

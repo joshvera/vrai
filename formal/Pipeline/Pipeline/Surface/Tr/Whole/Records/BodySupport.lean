@@ -85,6 +85,7 @@ def kindSupport (k : Focus) : ExprKind → Prop
   | .index l r | .binary _ l r | .range l r _ => Good k l ∧ Good k r
   | .if_ c yes no => Good k c ∧ Good k yes ∧ Good k no
   | .match_ s arms => Good k s ∧ Good k arms
+  | .guardedMatch s arms => Good k s ∧ Good k arms
   | .block b => Good k b
   | .quant _ bs b => Good k bs ∧ Good k b
   | .any bs b => Good k bs ∧ Good k b
@@ -242,6 +243,17 @@ theorem Inside.kind {e : Expr} {n} (h : Inside k e n) : Good k e.k := by
     dsimp only at hs
     have y := hs.split (by site_growth) growsPure
     exact mapItems (d := n) y.1
+  case guardedMatch =>
+    dsimp only at hs
+    have pair := hs.split (by site_growth) (by site_growth)
+    refine ⟨pair.1.expr,?_⟩
+    have rest := (pair.2.split (by site_growth) growsPure).1
+    rw [loop (g := fun p : Arm × Option Expr => do
+      visit n (.arm p.1); p.2.forM fun e => visit n (.expr e))
+      (by rintro ⟨_,_⟩; simp only [bind_assoc])] at rest
+    rintro ⟨a,g⟩ i
+    have one := (rest.each (by site_growth) _ i).split growsVisit (by site_growth)
+    exact ⟨one.1.arm,maybe one.2⟩
   case any bs t =>
     cases t <;> dsimp only at hs
     · have pair := hs.split (by site_growth) (by site_growth)

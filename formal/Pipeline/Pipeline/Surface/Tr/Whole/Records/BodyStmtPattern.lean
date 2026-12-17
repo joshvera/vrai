@@ -10,7 +10,7 @@ variable {c : Cx} {ty : Check.Ty} {p : _root_.Surface.Path} {s : Span}
   {i n : Nat} {pts : List Ty} {Φ : FnTyEnv} {τ : Ty} {v : Open Φ τ}
 
 theorem bareConstructorShort (ctor : ctorOf c ty p = .ok (some (i, [], pts))) (short : n < 3) :
-    matchPat n c (.mk (.path p) s) ty τ v = .error exhausted := by
+    matchPat .testing n c (.mk (.path p) s) ty τ v = .error exhausted := by
   match n with
   | 0 => rfl
   | 1 | 2 =>
@@ -82,7 +82,7 @@ private theorem ctorChain (tmp : Var) (i k : Nat) (nonempty : pts ≠ [])
 sum layout gives an executable test, no lets and the deeper context. -/
 theorem bareConstructorReady (ctor : ctorOf c ty p = .ok (some (i, [], pts))) (room : 3 ≤ n)
     {input : Open Φ (Front.sumTy pts)} (read : ∃ x, input Γ = .ok x) :
-    ∃ r, matchPat n c (.mk (.path p) s) ty (Front.sumTy pts) input = .ok r ∧
+    ∃ r, matchPat .testing n c (.mk (.path p) s) ty (Front.sumTy pts) input = .ok r ∧
       r.lets = [] ∧ r.cx = c.deeper ∧ ∃ test, r.cond Γ = .ok test := by
   obtain ⟨k,rfl⟩ := Nat.exists_eq_add_of_le room
   rw [Nat.add_comm, matchPat.eq_def]
@@ -118,7 +118,7 @@ theorem bareConstructorRoom {fs} (same : a.st = c.st) (unit : a.unit = c.unit)
   | 0 => rw [BodyLimits.pattern.eq_def] at scan; contradiction
   | 1 | 2 =>
     rw [BodyLimits.pattern.eq_def] at scan
-    simp only [hit, ↓reduceIte] at scan
+    simp only [hit] at scan
     contradiction
   | _+3 => omega
 
@@ -126,7 +126,7 @@ theorem bareConstructorScanned (same : a.st = c.st) (unit : a.unit = c.unit)
     (ctor : ctorOf c ty p = .ok (some (i,[],pts)))
     (scan : BodyLimits.pattern a false n ty (.mk (.path p) s) = .ok ())
     {v : Open Φ (Front.sumTy pts)} (read : ∃ x, v Γ = .ok x) :
-    ∃ r, matchPat n c (.mk (.path p) s) ty (Front.sumTy pts) v = .ok r ∧
+    ∃ r, matchPat .testing n c (.mk (.path p) s) ty (Front.sumTy pts) v = .ok r ∧
       r.lets = [] ∧ r.cx = c.deeper ∧ ∃ test, r.cond Γ = .ok test :=
   bareConstructorReady ctor (bareConstructorRoom same unit ctor scan) read
 

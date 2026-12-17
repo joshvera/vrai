@@ -19,6 +19,7 @@ inductive Tag where
   | constantShorthand | atomShorthand | nestedNatShorthand
   | bitPattern | nestedAlternative | refutableBinding
   | bitDigits | bitNot | inferredQualifiedSome
+  | guardedMatch | resultTry | structPattern
   | receiverForm | foreignMethod | unclassifiedIntrinsic | choiceName | annotationScope
   | constantCycle | actionCycle | recursiveSignature
   | natChoice | natActionResult | natRecursion

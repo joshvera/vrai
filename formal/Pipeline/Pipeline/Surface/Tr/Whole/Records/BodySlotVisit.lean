@@ -129,7 +129,7 @@ theorem preserve {a : Target} (addr : Tracks a st r) (row : Line st v)
     unfold checkBlock
     split
     · exact Safe.stepBlock _ _ good
-    · exact seq (Safe.block _ _ good) (fun _ _ => ret trivial)
+    · exact seq (Safe.fnBlock _ _ good) (fun _ _ => ret trivial)
   exact ⟨(clean before done).1,trivial⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

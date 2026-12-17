@@ -470,7 +470,7 @@ private def unresolved : Path := ⟨[ident "Missing" 17024, ident "y" 17033], �
 
 open Pipeline.Surface.Tr in
 example (cx : Cx) (v : Open .empty .bool) :
-    matchPat 4 cx (.mk (.path unresolved) unresolved.span) .bool .bool v =
+    matchPat .testing 4 cx (.mk (.path unresolved) unresolved.span) .bool .bool v =
       .error "translator: pattern: unknown constructor" := by
   rw [matchPat.eq_def]
   rfl
@@ -498,6 +498,126 @@ example (cx : Cx) (v : Open .empty .bool) :
 private def testPredicate (body : Block) : FnItem :=
   ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
     body, ⟨347,425⟩, []⟩
+
+-- The new and old locals have identical types and opposite tags. Reading
+-- the stale local or binding the arm name both change the observed result.
+private def checkWrap (action : Bool) : IO Unit := do
+  let variant := Item.type ⟨ident "V" 5, [], .variant [
+    ⟨ident "Wrap" 9,.none,⟨9,13⟩⟩,⟨ident "Empty" 16,.none,⟨16,21⟩⟩],⟨0,22⟩⟩
+  let name (x : String) (i : Nat) := Pattern.mk (.path (path x i)) (ident x i).span
+  let pat := Pattern.mk (.tuple [.mk (.tuple [name "Wrap" 522,.mk .wild ⟨528,529⟩]) ⟨521,530⟩,
+    .mk .wild ⟨532,533⟩]) ⟨520,534⟩
+  let rhs := Expr.mk (.tuple [.mk (.tuple [ref "actual" 539,.mk (.bool false) ⟨547,552⟩])
+    ⟨538,553⟩,.mk (.bool true) ⟨555,559⟩]) ⟨537,560⟩
+  let result (i : Nat) (value : Bool) :=
+    let x := Expr.mk (.bool value) ⟨i+10,i+15⟩
+    if action then Expr.mk (.struct (path "State" i) [] [(ident "x" (i+7),some x)] none)
+      ⟨i,i+17⟩ else x
+  let tail := Expr.mk (.match_ (ref "Wrap" 568)
+    [.mk (name "Wrap" 575) (result 583 true) ⟨575,600⟩,
+     .mk (.mk .wild ⟨602,603⟩) (result 607 false) ⟨602,624⟩]) ⟨562,626⟩
+  for (actual,previous) in [("Wrap","Empty"),("Empty","Wrap")] do
+    let body := Block.mk [
+      .let_ (name "actual" 481) none (ref actual 490) ⟨477,496⟩,
+      .let_ (name "Wrap" 501) none (ref previous 508) ⟨497,514⟩,
+      .let_ pat none rhs ⟨516,561⟩] tail ⟨475,628⟩
+    let g := graph (ty "Bool" 45) (some (.mk (.bool false) ⟨115,120⟩)) [variant]
+      (predicate := if action then none else some (testPredicate body))
+      (nextBody := if action then some body else none)
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok _ := roots st | throw <| IO.userError "Wrap failed selection"
+    if let .error issue := scan st then throw <| IO.userError s!"Wrap scan {repr issue}"
+    let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+    let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.bool false)
+    let yes := actual == "Wrap"
+    if action then
+      unless model.M.evA env model.M.next == ([.bool yes],false) do
+        throw <| IO.userError s!"wrong action arm after binding {actual} over {previous}"
+    else
+      let [inv] := model.M.invs | throw <| IO.userError "missing Wrap predicate"
+      unless TypedTLA.evalM model.M.cfg .empty env inv == .ok (.bool yes) do
+        throw <| IO.userError s!"wrong predicate arm after binding {actual} over {previous}"
+
+#eval show IO Unit from do
+  checkWrap false
+  checkWrap true
+  IO.println "Checked constructor shadowing and arm tests in predicates and actions"
+
+private def resultType (lo : Nat) (failure := "Int") : TypeExpr :=
+  .mk (.path (path "Result" lo) [ty "Bool" (lo+7),ty failure (lo+12)]) ⟨lo,lo+17⟩
+
+-- Only the operand receives an expression write. The success binding
+-- flows through a destructuring let before the tail reads its wildcard.
+private def tryGraph (failure := "Int") (ok := true) : Graph :=
+  let propagate := Stmt.let_ (.mk (.path (path "x" 560)) ⟨560,561⟩) none
+    (.mk (.try_ (ref "r" 564)) ⟨564,566⟩) ⟨556,567⟩
+  let pair := Stmt.let_ (.mk (.tuple [.mk .wild ⟨573,574⟩,
+    .mk (.path (path "y" 576)) ⟨576,577⟩]) ⟨572,578⟩) none
+    (.mk (.tuple [ref "x" 582,.mk (.bool false) ⟨585,590⟩]) ⟨581,591⟩) ⟨568,592⟩
+  let pass : FnItem := ⟨false,.fn,ident "pass" 500,none,
+    [.mk (ident "r" 506) (resultType 510 failure) ⟨506,527⟩],resultType 535,
+    .mk [propagate,pair] (.mk (.call (ref "Ok" 593) [.mk none (ref "_" 596)]) ⟨593,598⟩)
+      ⟨554,600⟩,⟨497,600⟩,[]⟩
+  let arg := if ok then Expr.mk (.call (ref "Ok" 387) [.mk none (.mk (.bool true) ⟨390,394⟩)]) ⟨387,395⟩
+    else Expr.mk (.call (ref "Err" 387) [.mk none (.mk (.int 1) ⟨391,392⟩)]) ⟨387,393⟩
+  let call := Expr.mk (.call (ref "pass" 382) [.mk none arg]) ⟨382,396⟩
+  let first := Arm.mk (.mk (.positional (path "Ok" 398)
+    [.mk (.path (path "q" 401)) ⟨401,402⟩]) ⟨398,403⟩) (ref "q" 407) ⟨398,408⟩
+  let last := Arm.mk (.mk .wild ⟨410,411⟩) (.mk (.bool false) ⟨415,420⟩) ⟨410,420⟩
+  let pred := testPredicate (.mk [] (.mk (.match_ call [first,last]) ⟨380,422⟩) ⟨378,424⟩)
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [.fn pass] (predicate := some pred)
+
+private def structMatchGraph : Graph :=
+  let pat := Pattern.mk (.named (path "State" 390) [(ident "x" 398,none)] false) ⟨390,401⟩
+  let e := Expr.mk (.match_ (.mk .selfValue ⟨383,387⟩)
+    [.mk pat (ref "x" 406) ⟨390,407⟩]) ⟨380,409⟩
+  graph (ty "Bool" 45) (some (.mk (.bool true) ⟨115,119⟩))
+    (predicate := some (testPredicate (.mk [] e ⟨378,424⟩)))
+
+private def guardedGraph : Graph :=
+  let pat := Pattern.mk (.path (path "p" 390)) ⟨390,391⟩
+  let first := Arm.mk pat (ref "p" 400) ⟨390,401⟩
+  let last := Arm.mk (.mk .wild ⟨403,404⟩) (.mk (.bool false) ⟨408,413⟩) ⟨403,413⟩
+  let e := Expr.mk (.guardedMatch (.mk (.bool true) ⟨383,387⟩)
+    [(first,some (ref "p" 395)),(last,none)]) ⟨380,415⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
+    (predicate := some (testPredicate (.mk [] e ⟨378,424⟩)))
+
+#eval show IO Unit from do
+  let .error diag := Check.checkModel (tryGraph "Bool") "demo" true
+    | throw <| IO.userError "accepted an incompatible error type"
+  unless diag.msg == "`?` cannot convert error type `Bool` to `Int`" do
+    throw <| IO.userError diag.msg
+  for (g,owner,loc,tag,yes) in [(guardedGraph,"State::test",(⟨380,415⟩ : Span),Tag.guardedMatch,true),
+      (structMatchGraph,"State::test",⟨390,401⟩,.structPattern,true),
+      (tryGraph,"pass",⟨564,566⟩,.resultTry,true),
+      (tryGraph "Int" false,"pass",⟨564,566⟩,.resultTry,false)] do
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok _ := roots st | throw <| IO.userError s!"{owner} failed selection"
+    let .error ⟨.limit reason,0,key,s,_⟩ := scan st
+      | throw <| IO.userError s!"{owner} did not stop at a named limit"
+    unless key == owner && s == loc && reason == tag do
+      throw <| IO.userError s!"{owner} wrong limit {repr (key,s,reason)}"
+    if tag == .resultTry then
+      unless st.resAt.get? (0,564,565) == some (.local_ "r") &&
+          st.tyAt.get? (0,564,566) == none && typeAt 582 583 .bool st &&
+          st.resAt.get? (0,582,583) == some (.local_ "x") && typeAt 596 597 .bool st &&
+          st.resAt.get? (0,596,597) == some (.local_ "_") do
+        throw <| IO.userError "lost the propagated Bool or recorded the wrapper"
+    else if tag == .structPattern then
+      unless st.resAt.get? (0,406,407) == some (.local_ "x") do
+        throw <| IO.userError "struct shorthand lost the arm binder"
+    else
+      unless st.resAt.get? (0,395,396) == some (.local_ "p") &&
+          st.resAt.get? (0,400,401) == some (.local_ "p") do
+        throw <| IO.userError "guard and arm did not share the checked binder"
+    let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+    let [inv] := model.M.invs | throw <| IO.userError "missing test predicate"
+    let state := if tag == .structPattern then TypedTLA.Val.bool true else .int 1
+    let env := TypedTLA.ValEnv.extend (fun _ => none) "self" state
+    unless TypedTLA.evalM model.M.cfg .empty env inv == .ok (.bool yes) do
+      throw <| IO.userError s!"wrong predicate result at {owner} for {repr tag}"
+  IO.println "Checked struct and guarded matches, Result continuation and incompatible error type"
 
 private def wrapperDecl (field : String) : Item :=
   .struct ⟨ident "Wrapper" 1, [], [⟨ident "self" 10, ty field 16, ⟨10,21⟩⟩], [], ⟨0,24⟩⟩

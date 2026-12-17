@@ -26,14 +26,6 @@ theorem rhsEffect (start : BeforeRhs (p := p) step d b ann e w z)
     (expr : (Check.exprAt d e w).run z = .ok (v,u)) : Pass.Effect true b u := by
   exact start.effect.trans (((Pass.step d).exprAt e w).run expr)
 
-theorem bindingEffect {stmt} (head : (binding d stmt).run b = .ok ((),u)) :
-    Pass.Effect true b u := by
-  cases valueHead head with
-  | value read expr pat _ _ =>
-    have safe := Pass.step d
-    exact ((annotationEffect read).trans ((safe.exprAt _ _).run expr)).trans
-      ((safe.letPatternAt _ _ _).run pat)
-
 theorem Frame.afterCheck (frame : Frame b Γ c) (effect : Pass.Effect true b u)
     (owner : u.within = b.within) (scope : BodyEntry.Scope u Γ c) : Frame u Γ c :=
   ⟨effect.cur.trans frame.unit,owner.trans frame.owner,frame.active,
@@ -106,7 +98,7 @@ theorem Frame.boundWildcard {t σ} (frame : Frame u Γ c) (sep : Separate c) (sp
 
 /-- Invert the actual checker run. Only tuples can require multiple
 writes after the special case for a single identifier. -/
-theorem complexBinding {t o}
+theorem complexBinding {t o} (off : u.structLets = false)
     (pat : (Check.letPatternAt d p t o).run u = .ok ((),m)) (complex : ¬ Simple p) :
     (∃ sp, p = .mk .wild sp ∧ m = BodyBindings.push u ⟨.source "_",t,.none⟩) ∨
       ∃ ps sp, p = .mk (.tuple ps) sp := by
@@ -114,7 +106,11 @@ theorem complexBinding {t o}
   | zero => rw [Check.letPatternAt] at pat; contradiction
   | succ d =>
     obtain ⟨k,sp⟩ := p
-    cases k <;> rw [Check.letPatternAt] at pat <;> try contradiction
+    cases k <;> rw [Check.letPatternAt.eq_def] at pat <;> dsimp only at pat <;> try contradiction
+    case named =>
+      rw [StateT.run_bind,StateT.run_get,pure_bind] at pat
+      simp only [off,Bool.false_eq_true,↓reduceIte] at pat
+      contradiction
     case wild => cases pat; exact .inl ⟨sp,rfl,rfl⟩
     case tuple ps => exact .inr ⟨ps,sp,rfl⟩
     case path q =>
@@ -161,7 +157,7 @@ theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
     subst t
     have compat := here.rawCompatible selected start expr found
     have lay := (BodyExpr.compatibleLayout compat).trans layout
-    rcases complexBinding pat complex with ⟨sp,rfl,rfl⟩ | tuple
+    rcases complexBinding ((rhsEffect start expr).structLets.trans (here.plain selected)) pat complex with ⟨sp,rfl,rfl⟩ | tuple
     · obtain ⟨r,ok,resume⟩ := frame.singleBinding (Φ := Φ) (j := j) (raw := raw)
         (o := .none) (p := .mk .wild sp) (bound := false) (name := "_")
         here.path.separate here.path.spare (.inl ⟨rfl,sp,rfl,rfl⟩) layout
@@ -294,6 +290,7 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
         ∀ Δ, Preserves c Γ Δ → Ready r.lets (Δ.extend (c.temp "l") σ) ∧
           (ws.foldl BodyBindings.push u).within = b.within ∧
           BodyEntry.Scope (ws.foldl BodyBindings.push u) (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx := by
+      have before := (probeEffect source).structLets.trans (here.plain selected)
       obtain ⟨_,check,found⟩ := source
       rw [read] at check
       cases check
@@ -305,7 +302,8 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
         have complex : ¬ Simple p := by
           rintro ⟨x,pos,sp,eq⟩
           exact miss _ _ eq
-        rcases complexBinding run complex with ⟨sp,eq,post⟩ | tuple
+        have off := ((Pass.Safe.addStep _).run (b := true) edge).structLets.trans before
+        rcases complexBinding (u := BodyBindings.push u ⟨.step,call.state,.none⟩) off run complex with ⟨sp,eq,post⟩ | tuple
         · subst p
           rw [post]
           rw [← here.finalState] at lay
@@ -454,7 +452,7 @@ theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
     exact read
   matchIH := by
     intro b m p e s rest n Δ c here head
-    cases actionHead head with
+    cases actionHead (here.site.plain selected) head with
     | matching expr pat miss =>
       obtain ⟨scan,raw,read,seen⟩ := here.site.matchRead selected
       rw [GuardStorage.read (guardStorage selected) here.site expr read] at seen

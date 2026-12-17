@@ -92,6 +92,15 @@ theorem Safe.declareDerived : Safe (Check.declareDerived) := by
   unfold Check.declareDerived
   checker_effect
 
+theorem Safe.resultParts a : Safe (Check.resultParts a) := by
+  unfold Check.resultParts
+  checker_effect
+
+theorem Safe.fnBlock a b : Safe (Check.fnBlock a b) := by
+  have step := Pass.step checkDepth
+  unfold Check.fnBlock Check.resultBlock Check.resultStmt
+  checker_effect
+
 theorem Safe.defineCallable a b c : Safe (Check.defineCallable a b c) := by
   unfold Check.defineCallable
   checker_effect

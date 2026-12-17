@@ -18,19 +18,34 @@ runs:
       run: |
         curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
         echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+    # A proof edit may reuse compatible traces. A different compiler, package
+    # definition or dependency graph must miss even on a prefix restore.
+    - id: scope
+      if: inputs.save != 'off'
+      shell: bash
+      env:
+        PACKAGE: ${{ inputs.key }}
+      run: |
+        prefix="lake-$PACKAGE-"
+        if [[ "$PACKAGE" == pipeline ]]; then
+          config=$(git ls-files --stage -z -- 'formal/**/lean-toolchain' \
+            'formal/**/lakefile.*' 'formal/**/lake-manifest.json' | sha256sum | cut -d' ' -f1)
+          prefix="lake-v2-pipeline-$config-"
+        fi
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
     - if: inputs.save == 'true'
       uses: actions/cache@v4
       with:
         path: |
           formal/*/.lake
           formal/Interop/*/.lake
-        key: lake-${{ inputs.key }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
-        restore-keys: lake-${{ inputs.key }}-
+        key: ${{ steps.scope.outputs.prefix }}${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
+        restore-keys: ${{ steps.scope.outputs.prefix }}
     - if: inputs.save != 'true' && inputs.save != 'off'
       uses: actions/cache/restore@v4
       with:
         path: |
           formal/*/.lake
           formal/Interop/*/.lake
-        key: lake-${{ inputs.key }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
-        restore-keys: lake-${{ inputs.key }}-
+        key: ${{ steps.scope.outputs.prefix }}${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
+        restore-keys: ${{ steps.scope.outputs.prefix }}

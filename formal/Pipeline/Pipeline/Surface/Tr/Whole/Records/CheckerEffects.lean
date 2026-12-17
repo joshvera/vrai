@@ -8,9 +8,9 @@ open _root_.Surface
 open _root_.Surface.Check (St M Diag Ty)
 namespace Pass
 
-/-- The checker chooses both modes at entry. A subcomputation may
-change the current unit or receiver while retaining these two bits. -/
-def modeBits (s : St) : Bool × Bool := (s.record, s.staticOnly)
+/-- The checker chooses all modes at entry. A subcomputation may
+change the current unit or receiver while retaining all three bits. -/
+def modeBits (s : St) : Bool × Bool × Bool := (s.record, s.staticOnly, s.structLets)
 
 structure Effect (locked : Bool) (s t : St) : Prop where
   input : Stable s t
@@ -28,7 +28,10 @@ theorem Effect.record (h : Effect b s t) : t.record = s.record :=
   congrArg Prod.fst h.flags
 
 theorem Effect.staticOnly (h : Effect b s t) : t.staticOnly = s.staticOnly :=
-  congrArg Prod.snd h.flags
+  congrArg (fun f => f.2.1) h.flags
+
+theorem Effect.structLets (h : Effect b s t) : t.structLets = s.structLets :=
+  congrArg (fun f => f.2.2) h.flags
 
 theorem Effect.same (input : Stable s t) (cur : t.cur = s.cur) (flags : modeBits t = modeBits s)
     (names : b = true → t.names = s.names ∧ t.genericStructs = s.genericStructs)
