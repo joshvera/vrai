@@ -14,10 +14,10 @@ structure Fixture where
   candidates : List Val
   controlCandidates : List Val
 
-def singleton (e : Expr) : Expr := .setInsert e .setEmpty
+def singleton (e : TypedTLA.Expr) : TypedTLA.Expr := .setInsert e .setEmpty
 
 /-- Project one returned field, preserving the map binder for keyed initializers. -/
-def constructorAlias (id : String) (keyed : Bool) (value changed : Expr) (v w : Val) : Fixture :=
+def constructorAlias (id : String) (keyed : Bool) (value changed : TypedTLA.Expr) (v w : Val) : Fixture :=
   let finish (x : Var) : Action :=
     .ret (if keyed then .mapOf "k" (singleton (.intLit 0)) (.var x)
       else .pair (.var x) (.boolLit false))
@@ -73,7 +73,7 @@ def renamed (a : Action) : Action := ((Spike.renA [] a).run 0).1
 -- data names of the input. Recursive function names have a separate scope.
 def probePrefix : String := "loweringSix."
 
-partial def probeExpr (env : Spike.Ren) (depth : Nat) (e : Expr) : Expr :=
+partial def probeExpr (env : Spike.Ren) (depth : Nat) (e : TypedTLA.Expr) : TypedTLA.Expr :=
   let x := s!"{probePrefix}{depth}"
   let sub := probeExpr env depth
   let bound := fun y => probeExpr ((y, .var x) :: env) (depth + 1)

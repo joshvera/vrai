@@ -11,3 +11,17 @@ experimental-replay dir cache seed="none":
 
 experimental-mutations:
     python3 -B mutations.py --experimental
+    python3 -B -m unittest test_fresh.py
+
+# Run after the full build. Use the audited package's Lake environment.
+experimental-fresh profile out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    driver="$PWD/fresh.py"
+    out={{quote(absolute_path(out))}}
+    case {{quote(profile)}} in
+        pinned) cd ../../pinned/formal/Pipeline ;;
+        current) cd ../../formal/Pipeline ;;
+        *) exit 2 ;;
+    esac
+    lake env python3 -B "$driver" --experimental {{quote(profile)}} "$out"
