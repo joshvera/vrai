@@ -43,6 +43,9 @@ unchanged.
 **Selection precedes the theorem.** The `selected` premise now entails
 `BodyLimits.SpanInjective st` and `BodyLimits.Declaration.Distinct st` by
 [`roots_spanInjective` and `roots_distinctDeclarations`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean).
+`roots_coherence` additionally gives [fresh resolution](whole-cache-coherence.md)
+for every semantic lookup. A failed comparison prevents selection with
+`SiteConflict`. No proof of translation is needed for the comparison.
 Before looking up a root, `roots` checks all source occurrences in the
 checker's units. A repeated key fails selection with `SiteConflict` even
 when the two observations agree or one writes nothing. A walk that exceeds
@@ -289,7 +292,7 @@ graph with an identifier spelled `1`. The first display name is retained.
 | --- | --- |
 | Integer literal | Same effective value. Fold a safe exclusive predecessor before storing the expression. At the minimum integer keep the adjustment for `exclBounds`. |
 | Constant path, possibly in empty blocks | Same resolved declaration unit, qualified name and adjustment, including through import aliases. |
-| Other expression | Same checker unit, start, end and adjustment. The occurrence check includes both endpoints of each range. |
+| Other expression | Same [span-free syntax](../../formal/Surface/Surface/Check/BoundSyntax.lean), scoped names, referenced type arguments and adjustment. Exhausting the syntax walk refuses interning. |
 
 [`BodyKeys`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyKeys.lean)
 proves the literal equation, characterizes the three identities and proves
@@ -299,7 +302,12 @@ invariant and binder domain. The graph controls evaluate both outputs and
 compare them with `boundValue` in eleven cases. They cover both orders of
 `0..2` and `1..=1`, equal literal and indexed bounds, indexed bounds with
 one start and different ends, a computed exclusive upper bound and matching
-offsets in different units.
+offsets in different units. `boundNames` also records the retained
+expression's original owner and type bindings. `trBound`, `bounds` and
+`boundValue` read its recordings in that owner and unit, including when a
+different specialization refers to the same constant. A separate control
+checks that repeated computed ranges share one nominal instance while a
+changed operand makes the two instances incompatible.
 
 ### Checker write coverage
 
@@ -307,13 +315,15 @@ Use the differential control for this milestone. A new write can bypass a
 recording helper. [CheckerWritesTest](../../formal/Pipeline/scripts/CheckerWritesTest.lean)
 parses every `Surface/Check/*.lean` file in `experimental-whole-batch`. It
 checks the key type of every map and set in `Check.St`. New fields require
-classification. The 30 tables have four policies.
+classification. Eleven tables contain only occurrence records. The other
+19 must appear in the inventory used by `Cache.coherence`. The four groups
+also have the following checks.
 
 | Tables | Check |
 | --- | --- |
 | 11 span maps and conflict sets | `SpanInjective` and the effective ordinary or specialized lookup. |
 | 2 bound maps | Typed identity and the bound laws above. |
-| 12 declaration indexes and caches | `Declaration.check_iff` establishes uniqueness from unit declarations, constant order, specialized method history and instance allocations. Keys include the owner for fields. `fresh_preserves` covers fresh insertion. Alias and constant type caches share the declaration key. |
+| 12 declaration indexes and caches | `Declaration.check_iff` establishes uniqueness from unit declarations, constant order, specialized method history and instance allocations. Keys include the owner for fields. Resolve each cached alias and constant signature again in its own declaration scope. |
 | 5 ordered multimaps | `append_preserves` retains all entries in order. The gate checks the read and insert use the same map and key for atoms, constructors, generic implementations, references and steps. |
 
 The gate inventories 17 declaration updates including the list indexes
