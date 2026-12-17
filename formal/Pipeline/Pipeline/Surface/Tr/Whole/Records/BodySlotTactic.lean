@@ -320,6 +320,7 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
           let goals ← matchState g ``State.keep d e
           for m in goals.take 8 do m.refl
           goals[9]!.refl
+          goals[11]!.refl
           let rest ← observed goals[10]! d e
           pure (goals[8]! :: rest)
         then

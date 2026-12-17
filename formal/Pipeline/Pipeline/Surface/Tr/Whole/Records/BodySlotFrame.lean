@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerBook
 import Pipeline.Surface.Tr.Whole.Records.BodySupport
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
@@ -18,8 +19,9 @@ instance : Support TypeDef := ⟨fun k t => match t with
   | .variant cs => Good k cs
   | .atoms => True⟩
 instance : Support TypeItem := ⟨fun k t => Good k t.def_⟩
-instance : Support StructItem := ⟨fun k t => Good k t.fields⟩
-instance : Support FnItem := ⟨fun k f => Good k f.params ∧ Good k f.ret⟩
+instance : Support FnItem := ⟨fun k f => Good k f.params ∧ Good k f.ret ∧
+  (Pass.formulaClass f ≠ none → Good k f.body)⟩
+instance : Support StructItem := ⟨fun k t => Good k t.fields ∧ Good k t.derived⟩
 instance : Support ImplItem := ⟨fun k i => Good k i.tyArgs ∧ Good k i.items⟩
 instance : Support ModelEntry := ⟨fun k e => match e with
   | .set _ v _ | .const _ v _ => Good k v
@@ -32,11 +34,36 @@ instance : Support Check.Callable := ⟨fun k c => match c with
 instance : Support Check.TypeName := ⟨fun k t => match t with
   | .alias term u => Good (k.home u) term
   | _ => True⟩
-instance : Support Check.ConstDef := ⟨fun k c => Good (k.home c.unit) c.item.ty⟩
+instance : Support Check.ConstDef := ⟨fun k c => Good (k.home c.unit) c.item.ty ∧
+  Good (k.home c.valueUnit) c.value⟩
 instance : Support (StructItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
 instance : Support (TypeItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
 instance : Support (Nat × ImplItem) := ⟨fun k i => Good (k.home i.1) i.2⟩
 instance : Support (SpecItem × Nat) := ⟨fun k i => Good (k.home i.2) i.1⟩
+
+instance : Support ConstItem := ⟨fun k c => Good k c.ty ∧ Good k c.value⟩
+instance : Support Given := ⟨fun k g => match g with
+  | .type _ t _ => Good k t
+  | .const _ e _ => Good k e⟩
+instance : Support UseItem := ⟨fun k u => Good k u.givens⟩
+instance : Support (UseItem × Nat) := ⟨fun k p => Good (k.home p.2) p.1⟩
+instance : Support ModelItem := ⟨fun k m => Good k m.entries⟩
+instance : Support Item := ⟨fun k i => match i with
+  | .use u => Good k u
+  | .const c => Good k c
+  | .type t => Good k t
+  | .struct s => Good k s
+  | .impl i => Good k i
+  | .fn f => Good k f
+  | .spec s => Good k s
+  | .model m => Good k m
+  | _ => True⟩
+instance : Support File := ⟨fun k f => Good k f.items⟩
+instance : Support Check.SrcUnit := ⟨fun k u =>
+  Good (k.home k.mode.cur) u.file ∧ Good k u.used⟩
+
+def Files (k : Focus) (units : Array Check.SrcUnit) : Prop :=
+  ∀ u : Nat, Good (k.home u) units[u]!
 
 structure Tables (k : Focus) (s : St) : Prop where
   names : Good k s.names
@@ -48,6 +75,7 @@ structure Tables (k : Focus) (s : St) : Prop where
   model : Good k s.model
   specs : Good k s.specs
   calls : Good k s.callables
+  files : Files k s.units
 
 def Address.stored (a : Address) (s : St) : Prop :=
   match a.owner with
@@ -65,7 +93,7 @@ instance : Support St := ⟨State⟩
 variable {k : Focus} {s t : St} {m : Mode}
 
 theorem Tables.change (h : Tables k s) : Tables ⟨k.key,m⟩ s :=
-  ⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls⟩
+  ⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩
 
 theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names = s.names)
     (consts : t.consts = s.consts) (structs : t.genericStructs = s.genericStructs)
@@ -73,7 +101,7 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
     (builtin : t.builtinImpls = s.builtinImpls) (model : t.model = s.model)
     (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (ordinary : t.tyAt = s.tyAt) (mono : t.monoTy = s.monoTy)
-    (clash : t.monoClash = s.monoClash) :
+    (clash : t.monoClash = s.monoClash) (units : t.units = s.units) :
     State ⟨k.key,m⟩ t := by
   have ht := h.toTables.change (m := m)
   refine ⟨?_,eq,?_⟩
@@ -87,6 +115,7 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
       | rw [model]; exact ht.model
       | rw [specs]; exact ht.specs
       | rw [calls]; exact ht.calls
+      | rw [units]; exact ht.files
   · change k.key.stored t
     unfold Address.stored
     rw [ordinary,mono,clash]; exact h.stored
@@ -96,10 +125,9 @@ theorem State.plain (h : State k s) (names : t.names = s.names) (consts : t.cons
     (impls : t.genericImpls = s.genericImpls) (builtin : t.builtinImpls = s.builtinImpls)
     (model : t.model = s.model) (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (mode : Mode.ofState t = Mode.ofState s) (ordinary : t.tyAt = s.tyAt)
-    (mono : t.monoTy = s.monoTy) (clash : t.monoClash = s.monoClash) :
+    (mono : t.monoTy = s.monoTy) (clash : t.monoClash = s.monoClash) (units : t.units = s.units) :
     State k t :=
   h.restore (mode.trans h.mode) names consts structs types impls builtin model specs calls
-    ordinary mono clash
+    ordinary mono clash units
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
-

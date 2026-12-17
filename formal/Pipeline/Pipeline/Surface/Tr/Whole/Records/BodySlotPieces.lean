@@ -104,25 +104,25 @@ theorem formula {f b u} (h : Good n (Check.Callable.formula f b u)) :
     Good (n.home u) f.body := h
 
 theorem constType {c : Check.ConstDef} (h : Good n c) :
-    Good (n.home c.unit) c.item.ty := h
+    Good (n.home c.unit) c.item.ty := h.1
 theorem forImpl {u i} (h : Good n ((u,i) : Nat × ImplItem)) : Good (n.home u) i := h
 theorem forType {t u} (h : Good n ((t,u) : TypeItem × Nat)) : Good (n.home u) t := h
 theorem forStruct {t u} (h : Good n ((t,u) : StructItem × Nat)) : Good (n.home u) t := h
 theorem forSpec {t u} (h : Good n ((t,u) : SpecItem × Nat)) : Good (n.home u) t := h
 
 theorem defType {t : TypeItem} (h : Good n t) : Good n t.def_ := h
-theorem defFields {t : StructItem} (h : Good n t) : Good n t.fields := h
+theorem defFields {t : StructItem} (h : Good n t) : Good n t.fields := h.1
 theorem payload {c : CtorDecl} (h : Good n c) : Good n c.payload := h
 theorem fieldTy {d : FieldDecl} (h : Good n d) : Good n d.ty := h
 theorem argsImpl {i : ImplItem} (h : Good n i) : Good n i.tyArgs := h.1
 theorem methods {i : ImplItem} (h : Good n i) : Good n i.items := h.2
 theorem fnParams {f : FnItem} (h : Good n f) : Good n f.params := h.1
-theorem fnRet {f : FnItem} (h : Good n f) : Good n f.ret := h.2
+theorem fnRet {f : FnItem} (h : Good n f) : Good n f.ret := h.2.1
 theorem specEntries {s : SpecItem} (h : Good n s) : Good n s.entries := h
 theorem settings {m : Check.ResolvedModel} (h : Good n m) : Good (n.home 0) m.entries := h
 
 theorem argValue {a : Arg} (h : Good n a) : Good n a.value := by cases a; exact h
-theorem blockTail {b : Block} (h : Good n b) : Good n (Check.blockTail b) := by
+theorem blockTail {b : _root_.Surface.Block} (h : Good n b) : Good n (Check.blockTail b) := by
   cases b
   exact h.unwrapBlock.2
 theorem listOf {e : Expr} (h : Good n e) : Good n (Check.listOf e) := by
@@ -135,7 +135,7 @@ theorem makeFn {ps r} : Good n (Check.Callable.fn ps r) := trivial
 theorem makeAction {ps r} : Good n (Check.Callable.action ps r) := trivial
 
 theorem hole : Good n (default : Expr) := .inl rfl
-theorem blockDefault : Good n (default : Block) := .inr rfl
+theorem blockDefault : Good n (default : _root_.Surface.Block) := .inr rfl
 theorem emptyTy : Good n (default : TypeExpr) :=
   .source (fun _ => ⟨0,[],[],rfl,rfl⟩)
 theorem headTy {p ts s} (h : Good n ts) : Good n (TypeExpr.mk (.path p ts) s) := AllowedType.head h

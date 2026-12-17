@@ -8,8 +8,12 @@ variable {k : Focus}
 set_option maxHeartbeats 1500000
 
 theorem Safe.unit : Safe k (Check.unit) := by
-  unfold Check.unit
-  checker_slots
+  intro s hs a t r
+  cases r
+  refine ⟨hs,?_⟩
+  have h := hs.files s.cur
+  rw [hs.cur] at h ⊢
+  exact h
 
 theorem Safe.noteRes a b : Safe k (Check.noteRes a b) := by
   unfold Check.noteRes
