@@ -135,7 +135,25 @@ jobs:
         working-directory: spock
         run: |
           cargo +1.97 test --locked -p spock_smt --test init_nonempty
-          cargo +1.97 test --locked -p spock_smt --test progress empty_init_progress
+      - name: Require each empty-init progress control to pass
+        working-directory: spock
+        shell: bash
+        run: |
+          # libtest succeeds with zero matching tests or with an ignored test.
+          controls=(
+            empty_init_progress_counts_the_only_failure_after_short_circuiting
+            empty_init_progress_counts_nv0_alongside_an_evaluation_error
+            prove::tests::empty_init_progress_survives_worker_pool_failure
+          )
+          log="$RUNNER_TEMP/empty-init-progress.log"
+          cargo +1.97 test --locked -p spock_smt --lib --test progress -- \
+            --exact --format pretty --color never "${controls[@]}" | tee "$log"
+          for control in "${controls[@]}"; do
+            if ! grep -Fxq "test $control ... ok" "$log"; then
+              echo "::error::Missing passing result for $control"
+              exit 1
+            fi
+          done
   # F0017 M1c: `spock prove` proves ewd998's `small`, `four`, `five` and `six` as constrained
   # models under checked 64-bit integers, each in under 5 s; `four` without `qb`, `four`
   # without its constraint and two more seeded mutants must fail.
