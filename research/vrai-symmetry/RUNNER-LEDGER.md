@@ -36,6 +36,18 @@ registration and log scan, in job start order. Balance starts at 39,570s.
 | [50066526700](https://github.com/vrai-lang/vrai/actions/runs/50066526700) | history | 2160 | 8 + 166 + 9 | 183 | 191 | 37095 | pr55 enabled still exhaustive, no credit |
 | [50068026319](https://github.com/vrai-lang/vrai/actions/runs/50068026319) | history | 2160 | 7 + 194 + 7 | 208 | 217 | 36887 | 4/4 history groups detected and replayed, 16 tests listed |
 | [50069120730](https://github.com/vrai-lang/vrai/actions/runs/50069120730) | freeze | 420 | 12 + 67 + 8 | 87 | 96 | 36800 | Freeze emitted, pending manifest review |
+| [50069793903](https://github.com/vrai-lang/vrai/actions/runs/50069793903) | warm_control | 420 | 12 + 117 + 6 | 135 | 145 | 36665 | Passed, prebuilt binaries |
+| [50070636904](https://github.com/vrai-lang/vrai/actions/runs/50070636904) | warm_contract | 960 | 7 + 165 + 192 + 5 | 369 | 385 | 36296 | Matched V2 digest |
+| [50072593796](https://github.com/vrai-lang/vrai/actions/runs/50072593796) | warm_control | 420 | 11 + 131 + 6 | 148 | 162 | 36148 | Passed, prebuilt binaries |
+| [50073483886](https://github.com/vrai-lang/vrai/actions/runs/50073483886) | warm_contract | 960 | 7 + 121 + 183 + 7 | 318 | 329 | 35830 | Matched V2 digest |
+| [50075367818](https://github.com/vrai-lang/vrai/actions/runs/50075367818) | warm_control | 420 | 9 + 159 + 5 | 173 | 187 | 35657 | Passed, prebuilt binaries |
+| [50076186500](https://github.com/vrai-lang/vrai/actions/runs/50076186500) | warm_contract | 960 | 12 + 128 + 188 + 11 | 339 | 350 | 35318 | Matched V2 digest |
+| [50078026530](https://github.com/vrai-lang/vrai/actions/runs/50078026530) | warm_control | 420 | 10 + 168 + 6 | 184 | 194 | 35134 | Passed, prebuilt binaries |
+| [50078857575](https://github.com/vrai-lang/vrai/actions/runs/50078857575) | warm_contract | 960 | 8 + 138 + 178 + 6 | 330 | 342 | 34804 | Matched V2 digest |
+| [50080648251](https://github.com/vrai-lang/vrai/actions/runs/50080648251) | warm_control | 420 | 13 + 174 + 6 | 193 | 204 | 34611 | Passed, prebuilt binaries |
+| [50081453028](https://github.com/vrai-lang/vrai/actions/runs/50081453028) | warm_contract | 960 | 6 + 140 + 237 + 11 | 394 | 418 | 34217 | Matched V2 digest |
+| [50083265086](https://github.com/vrai-lang/vrai/actions/runs/50083265086) | cold_control | 420 | 6 + 69 + 7 | 82 | 91 | 34135 | Empty Cargo home and targets |
+| [50083878267](https://github.com/vrai-lang/vrai/actions/runs/50083878267) | cold_contract | 1620 | 9 + 327 + 6 | 342 | 352 | 33793 | Matched V2 digest, empty Cargo home and targets |
 
 The pre-review run on the pinned V2 branch started at 12:20:02Z.
 Cancellation was requested at 12:27:23Z on the review hold. The final
@@ -43,6 +55,58 @@ scan completed and the workflow closed at 12:28:19Z. Charge **363s
 (6m03s)**, leaving **39,207s (653m27s)** under the cumulative limit.
 No clean repetition, timing or detection credit. No subsequent dispatch
 before independent review.
+
+### V3 public checkpoint, 2026-12-17
+
+After the hold, 21 dispatches used **5,414s (90m14s)** of 39,207s.
+Including the cancelled run, V3 used 5,777s (96m17s). The pilot stands
+at 41,207s of 75,000s, leaving **33,793s (563m13s)**. No private cases
+have been opened or charged by this lane. The next gate is review of
+[the freeze at b2916393](https://github.com/vrai-lang/vrai/blob/b29163935e2ce68040f367f539d8e7177439250e/research/vrai-symmetry/FROZEN.sha256),
+SHA-256 `0eca2ce0bc405ee5471ebee1fa472c1790ff2283fafeaa60d34cf06790ef811d`.
+
+All three clean repetitions on `f0207aa4` matched the frozen normalized
+digest `b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac`.
+Each passed 84 schedules, 12 obligations, 64 seeds and 100 matrix cells,
+with 312 deliveries, 134 insertions, 134 published rows, 70 changed
+winners, 64 concrete changes and 54 witness schedules.
+
+The first development attempt compared elapsed seconds in the rendered
+M2 and M3 rejection messages. The rerun at `84e42825` retained counts,
+traces, steps and raw reports, excluding only this time from comparison.
+Both batches passed, with 6/6 public detections and independent replays.
+BothBad 3,9 stayed clean for M2 and M6. The first history attempt retained
+a second exhaustive guard in the optimized enabled path. At `f1a720a6`
+the historical copy restored early exit there too. All four clean groups
+and all four historical reintroductions passed, including 16 pr55 and
+12 choose-tie symmetric discrepancies. Both failed attempts receive zero
+credit. The freeze binds the default-feature comparator and lists all
+16 tests. Listing is not a baseline pass on a fault.
+
+### Binding wall time
+
+The linked control and contract durations are creation to completion
+including queues, in seconds. The final column sums active job seconds.
+The V2 preliminary pair is excluded.
+
+| Pair | Control | Contract | Delta | Limit | Charged |
+|---|---:|---:|---:|---:|---:|
+| Warm 1 | [145](https://github.com/vrai-lang/vrai/actions/runs/50069793903) | [385](https://github.com/vrai-lang/vrai/actions/runs/50070636904) | +240 | 300 | 504 |
+| Warm 2 | [162](https://github.com/vrai-lang/vrai/actions/runs/50072593796) | [329](https://github.com/vrai-lang/vrai/actions/runs/50073483886) | +167 | 300 | 466 |
+| Warm 3 | [187](https://github.com/vrai-lang/vrai/actions/runs/50075367818) | [350](https://github.com/vrai-lang/vrai/actions/runs/50076186500) | +163 | 300 | 512 |
+| Warm 4 | [194](https://github.com/vrai-lang/vrai/actions/runs/50078026530) | [342](https://github.com/vrai-lang/vrai/actions/runs/50078857575) | +148 | 300 | 514 |
+| Warm 5 | [204](https://github.com/vrai-lang/vrai/actions/runs/50080648251) | [418](https://github.com/vrai-lang/vrai/actions/runs/50081453028) | +214 | 300 | 587 |
+| Cold | [91](https://github.com/vrai-lang/vrai/actions/runs/50083265086) | [352](https://github.com/vrai-lang/vrai/actions/runs/50083878267) | +261 | 1200 | 424 |
+
+All five warm pairs and the cold pair met their respective limits.
+[Pair records](V3-TIMING.json) preserve UTC endpoints and run IDs.
+Warm control and contract builds matched the frozen clean and driver
+digests in each pair. Both cold arms ran on `b2916393` against the same
+candidate with empty Cargo homes, absent target trees and no restored
+cache. The cold build had distinct binary hashes and the same normalized
+result. Timing was calculated from the completed hosted metadata and
+artifact records outside the Mac test runner. The standalone local
+`cold-pair` recipe was not run because critical-lane status was unavailable.
 
 ## V2 clean checkpoint
 

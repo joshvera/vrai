@@ -1,0 +1,212 @@
+[
+  {
+    "pair_id": "warm-50069793903",
+    "control": {
+      "run": 50069793903,
+      "arm": "warm_control",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T13:58:29Z",
+      "end": "2026-12-17T14:00:54Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50069793903",
+      "wall_seconds": 145
+    },
+    "contract": {
+      "run": 50070636904,
+      "arm": "warm_contract",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:02:39Z",
+      "end": "2026-12-17T14:09:04Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50070636904",
+      "wall_seconds": 385
+    },
+    "delta_seconds": 240,
+    "threshold_seconds": 300,
+    "passed": true
+  },
+  {
+    "pair_id": "warm-50072593796",
+    "control": {
+      "run": 50072593796,
+      "arm": "warm_control",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:12:11Z",
+      "end": "2026-12-17T14:14:53Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50072593796",
+      "wall_seconds": 162
+    },
+    "contract": {
+      "run": 50073483886,
+      "arm": "warm_contract",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:16:33Z",
+      "end": "2026-12-17T14:22:02Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50073483886",
+      "wall_seconds": 329
+    },
+    "delta_seconds": 167,
+    "threshold_seconds": 300,
+    "passed": true
+  },
+  {
+    "pair_id": "warm-50075367818",
+    "control": {
+      "run": 50075367818,
+      "arm": "warm_control",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:25:37Z",
+      "end": "2026-12-17T14:28:44Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50075367818",
+      "wall_seconds": 187
+    },
+    "contract": {
+      "run": 50076186500,
+      "arm": "warm_contract",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:29:38Z",
+      "end": "2026-12-17T14:35:28Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50076186500",
+      "wall_seconds": 350
+    },
+    "delta_seconds": 163,
+    "threshold_seconds": 300,
+    "passed": true
+  },
+  {
+    "pair_id": "warm-50078026530",
+    "control": {
+      "run": 50078026530,
+      "arm": "warm_control",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:38:17Z",
+      "end": "2026-12-17T14:41:31Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50078026530",
+      "wall_seconds": 194
+    },
+    "contract": {
+      "run": 50078857575,
+      "arm": "warm_contract",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:42:16Z",
+      "end": "2026-12-17T14:47:58Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50078857575",
+      "wall_seconds": 342
+    },
+    "delta_seconds": 148,
+    "threshold_seconds": 300,
+    "passed": true
+  },
+  {
+    "pair_id": "warm-50080648251",
+    "control": {
+      "run": 50080648251,
+      "arm": "warm_control",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:50:53Z",
+      "end": "2026-12-17T14:54:17Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50080648251",
+      "wall_seconds": 204
+    },
+    "contract": {
+      "run": 50081453028,
+      "arm": "warm_contract",
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "runner": "ubuntu-24.04",
+      "cache": "prebuilt within each run",
+      "clean_sha256": "36f15bf5959d9668ecccde9cdbe1771a99d7c4719cbe78a798c6004913ad797f",
+      "driver_sha256": "fd3fa7dae4c527ccfe5f492b1fce803fbf5010ace4d06ab21f49679fb3217633",
+      "start": "2026-12-17T14:54:47Z",
+      "end": "2026-12-17T15:01:45Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50081453028",
+      "wall_seconds": 418
+    },
+    "delta_seconds": 214,
+    "threshold_seconds": 300,
+    "passed": true
+  },
+  {
+    "pair_id": "cold-50083265086",
+    "control": {
+      "arm": "cold_control",
+      "cache": {
+        "candidate_target": false,
+        "cargo_home_entries": 0,
+        "cross_run_cache": false,
+        "reference_target": false,
+        "rustc_wrapper": "",
+        "target_override": "",
+        "workspace_wrapper": ""
+      },
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "controller": "b29163935e2ce68040f367f539d8e7177439250e",
+      "memory": "12g",
+      "pair_id": "cold-50083265086",
+      "run": 50083265086,
+      "runner": "ubuntu-24.04",
+      "start": "2026-12-17T15:03:20Z",
+      "end": "2026-12-17T15:04:51Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50083265086",
+      "wall_seconds": 91
+    },
+    "contract": {
+      "arm": "cold_contract",
+      "cache": {
+        "candidate_target": false,
+        "cargo_home_entries": 0,
+        "cross_run_cache": false,
+        "reference_target": false,
+        "rustc_wrapper": "",
+        "target_override": "",
+        "workspace_wrapper": ""
+      },
+      "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+      "controller": "b29163935e2ce68040f367f539d8e7177439250e",
+      "memory": "12g",
+      "pair_id": "cold-50083265086",
+      "run": 50083878267,
+      "runner": "ubuntu-24.04",
+      "start": "2026-12-17T15:06:05Z",
+      "end": "2026-12-17T15:11:57Z",
+      "url": "https://github.com/vrai-lang/vrai/actions/runs/50083878267",
+      "wall_seconds": 352
+    },
+    "delta_seconds": 261,
+    "threshold_seconds": 1200,
+    "passed": true
+  }
+]
