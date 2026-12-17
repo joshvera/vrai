@@ -416,6 +416,18 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (parent : ValuePath rs c (i+3) b (.mk (.component e j pos) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none) :
       ValuePath rs c i b e none n
+  | firstField {i b e f fs s w n owner id name decls field}
+      (parent : ValuePath rs c (i+4) b
+        (.mk (.struct owner [] ((f,some e)::fs) none) s) w (n+4))
+      (plain : c.wantAtRec c.unit s = none)
+      (record : b.types[id]? = some ⟨name,.struct decls⟩)
+      (resolved :
+        (∃ x, owner.segments = [x] ∧ x.text = "Self" ∧ b.body.owner = some (.def_ id)) ∨
+        (∃ u x, (Check.scopedPath owner).run b = .ok ((u,[x]),b) ∧
+          x.text ≠ "Self" ∧ b.genericStructs.contains (b.units[u]!.pre ++ x.text) = false ∧
+          b.names.get? (b.units[u]!.pre ++ x.text) = some (.def_ id)))
+      (slot : decls.find? (·.name == f.text) = some field) :
+      ValuePath rs c i b e (some field.ty) n
   | element {i b xs s w n e a z vs} {pre rest : List (SExpr × Option CTy)}
       (parent : ValuePath rs c (i+3) b (.mk (.tuple xs) s) w (n+2+pre.length))
       (plain : c.wantAtRec c.unit s = none)
@@ -764,5 +776,26 @@ example {root : BodyLimits.Root} {bs : Span}
   by_cases flat : ∃ t cs, cx.checkTy e.sp = .ok t ∧ cx.ctorInfo t = .ok cs
   · sorry -- constructor dispatch, including retry if a branch fails
   · sorry -- ordered actionCons, actionEnd and expandAt
+
+/- The generated invariant starts at 400. A direct field has 399 left,
+and each bound restarts at 1000 in its own recording owner. -/
+example {id : Nat} {name lo hi : String} {fs : List Check.Field} {f : Check.Field}
+    {x : SOpen Φ} {a : Tm Φ Γ .int}
+    (checked : ∃ g m, Check.checkModel g m true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (clear : BodyLimits.scan st = .ok ())
+    (state : rs.state = .def_ id) (decl : st.types[id]? = some ⟨name,.struct fs⟩)
+    (home : st.typeUnits[id]? = some rs.initial.unit)
+    (visible : st.opaqueTys.contains id = false)
+    (member : f ∈ fs) (range : f.ty = .range lo hi)
+    (context : cx = { st, unit := rs.initial.unit, fn := "type_ok" })
+    (field : x Γ = .ok ⟨.int,a⟩) :
+    ∃ p, tyOk cx rs.initial.unit 399 f.ty x = .ok (some p) ∧ ∃ q, p Γ = .ok q := by
+  have bounds : ∃ l h adjust, trBound 1000 Φ Γ cx lo = .ok (l,false) ∧
+      trBound 1000 Φ Γ cx hi = .ok (h,adjust) := by
+    sorry -- invert both boundConstAt visits and apply boundChild in each owner
+  obtain ⟨l,h,adjust,lower,upper⟩ := bounds
+  obtain ⟨p,build,run⟩ := rangeField (main := rs.initial.unit) (k := 398) lower upper field
+  rw [range]
+  exact ⟨p,build,_,run⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
