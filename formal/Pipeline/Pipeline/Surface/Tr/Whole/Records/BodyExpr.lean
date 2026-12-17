@@ -2155,7 +2155,7 @@ structure IfBranches (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
     (τ : Ty) (yes : _root_.Surface.Block) (other : SExpr) : Prop where
   pattern : ∀ ss tail p, yes = .mk ss tail p → ¬ NamedLets c ss →
     ∃ t, trBlock (n-1) Φ Γ c ss tail = .ok ⟨τ,t⟩
-  tail : ∃ t, trAt n Φ Γ c τ other = .ok t
+  tail : ¬ DirectElse other → ∃ t, trAt n Φ Γ c τ other = .ok t
 
 theorem Descent.ifTerm {test yes other walk u hint y}
     (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
@@ -2165,12 +2165,22 @@ theorem Descent.ifTerm {test yes other walk u hint y}
     (scan : IfScan walk cx n test yes other)
     (read : cx.tyAt sp = .ok τ)
     (joined : Front.lay st Front.layDepth y.ty = some τ)
+    (last : ElseRun i before want yes other u hint y)
     (branches : IfBranches n Φ Γ cx τ yes other)
     (step : ∀ {j ss tail p a c z e t k}, yes = .mk ss tail p → i = j+1 →
       Check.enter.run u = .ok ((),a) → NameVisit j tail hint cx a ss (n-1) c z e t k →
       ValuePath rs c j z e t k → LayoutRecording rs c ∧ ∀ Δ, Descent rs d Φ Δ c) :
     ∃ t, tr (n+1) Φ Γ cx (.mk (.if_ test yes (some other)) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨_,cond⟩ := go.ifGuard plain frame path depth first scan
+  have otherTerm : ∃ t, trAt n Φ Γ cx τ other = .ok t := by
+    by_cases direct : DirectElse other
+    case neg => exact branches.tail direct
+    obtain ⟨a,t,result,pos⟩ := last direct.1
+    obtain ⟨_,run,layout⟩ := pos.checked first
+    rw [direct.2] at run
+    subst d
+    exact (go.argument (Nat.le_succ _) ⟨_,_,_,_,_,_,path,plain,.fallback first direct pos⟩
+      (frame.transport (pos.preserves first)) run ((layout _ _).trans joined) scan.room).2
   obtain ⟨ss,tail,p⟩ := yes
   have body : ∃ t, trBlock (n-1) Φ Γ cx ss tail = .ok ⟨τ,t⟩ := by
     by_cases names : NamedLets cx ss
@@ -2193,7 +2203,7 @@ theorem Descent.ifTerm {test yes other walk u hint y}
       exact ⟨visit,step rfl rfl enter pos visit⟩
   obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by have := scan.room; omega⟩
   obtain ⟨a,body⟩ := body
-  obtain ⟨_,fallback⟩ := branches.tail
+  obtain ⟨_,fallback⟩ := otherTerm
   rw [Nat.add_sub_cancel] at body
   have yesTerm : trBlockAt (k+1) Φ Γ cx τ ss tail = .ok a := by
     rw [trBlockAt,body]

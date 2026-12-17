@@ -283,11 +283,10 @@ private theorem joinedFirst {ts : Array (Option V)} {f : Check.Ty}
   have shape := (same st n).trans (joinLayout (ts := types)).symm
   exact shape.trans (coerceLayout shape).symm
 
-/-- The first block was checked against the sibling type of the
-earlier seed. Nonempty blocks forget literal metadata but not the type. -/
-private theorem seedBlockLayout {t}
-    (block : (Check.blockAt d yes (some (Check.siblingTy t))).run b = .ok (v,z)) :
-    LayoutEq v.ty t := by
+/-- Nonempty blocks forget literal metadata but preserve the inferred type. -/
+private theorem blockInferred
+    (block : (Check.blockAt d yes w).run b = .ok (v,z)) :
+    LayoutEq v.ty (inferred w v) := by
   obtain ⟨ss,tail,p⟩ := yes
   cases d with
   | zero => rw [Check.blockAt.eq_def] at block; contradiction
@@ -298,17 +297,83 @@ private theorem seedBlockLayout {t}
     cases ret
     unfold BodyStmt.values at values
     obtain ⟨_,_,_,run⟩ := bindRun values
-    intro st n
-    have shape : lay st n y.ty = lay st n t :=
-      (inferredLayout run st n).trans (siblingLayout (t := t))
+    have shape := inferredLayout run
     cases ss <;> exact shape
 
-set_option maxHeartbeats 800000 in
+private theorem seedBlockLayout {t}
+    (block : (Check.blockAt d yes (some (Check.siblingTy t))).run b = .ok (v,z)) :
+    LayoutEq v.ty t :=
+  fun st n => (blockInferred block st n).trans (siblingLayout (t := t))
+
+def FinalElse (other : Expr) : Prop := ∀ c t o, other.k ≠ .if_ c t o
+
+/-- No additional rows, and no empty block stripped by the checker. -/
+def DirectElse (other : Expr) : Prop := FinalElse other ∧ ifElse other = other
+
+theorem IfChain.final {rows spans last} (chain : IfChain other rows spans last)
+    (stop : FinalElse other) : rows = #[] ∧ last = other := by
+  cases chain with
+  | last => exact ⟨rfl,rfl⟩
+  | more => exact False.elim (stop _ _ _ rfl)
+
+/-- A terminal else either provides the sibling type before the test
+or consumes it after checking the then block. -/
+inductive ElsePosition (d : Nat) (b : St) (w : Option Check.Ty) (yes : Block)
+    (other : Expr) (u : St) (hint : Option Check.Ty) (y : V) :
+    St → Option Check.Ty → V → Prop where
+  | early {result out} (infer : w = none) (seed : hint = some (Check.siblingTy result.ty))
+      (run : (Check.exprAt d (ifElse other) none).run b = .ok (result,out)) :
+      ElsePosition d b w yes other u hint y b none result
+  | later {a result out} (order : hint = w)
+      (block : (Check.blockAt d yes hint).run u = .ok (y,a))
+      (run : (Check.exprAt d (ifElse other) (some (inferred hint y))).run a = .ok (result,out)) :
+      ElsePosition d b w yes other u hint y a (some (inferred hint y)) result
+
+theorem ElsePosition.preserves {u hint y a t result}
+    (pos : ElsePosition d b w yes other u hint y a t result)
+    (first : IfFirst d b w test yes other u hint y) : Preserves b a := by
+  cases pos with
+  | early => exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+  | later _ block _ =>
+    obtain ⟨body,unit,owner,record,mode⟩ := first.preserves
+    obtain ⟨body',unit',owner',record',mode'⟩ := blockPreserves block
+    exact ⟨body'.trans body,unit'.trans unit,owner'.trans owner,record'.trans record,mode'.trans mode⟩
+
+theorem ElsePosition.checked {u hint y a t result}
+    (pos : ElsePosition d b w yes other u hint y a t result)
+    (first : IfFirst d b w test yes other u hint y) :
+    ∃ z, (Check.exprAt d (ifElse other) t).run a = .ok (result,z) ∧ LayoutEq result.ty y.ty := by
+  cases pos with
+  | early _ seed term =>
+    subst hint
+    obtain ⟨_,_,_,_,_,run⟩ := first
+    exact ⟨_,term,fun st n => (seedBlockLayout run st n).symm⟩
+  | later _ block term =>
+    exact ⟨_,term,fun st n => (inferredLayout term st n).trans (blockInferred block st n).symm⟩
+
+def ElseRun (d : Nat) (b : St) (w : Option Check.Ty) (yes : Block)
+    (other : Expr) (u : St) (hint : Option Check.Ty) (y : V) : Prop :=
+  FinalElse other → ∃ a t v, ElsePosition d b w yes other u hint y a t v
+
+private theorem noMoreRows {rows tail : IfRows} {w : Option Check.Ty} {f u g us} {m : St} {ts : Array (Option V)}
+    {y : V} {o : ForInStep IfLoop}
+    (step : ((if w.isNone then pure (.yield (some (Check.siblingTy y.ty),some y.ty,ts.set! 0 (some y)))
+         else pure (.yield (w,f,ts.set! 0 (some y)))) : Check.M (ForInStep IfLoop)).run b = .ok (o,m))
+    (run : (match o with
+      | .done a => (pure a : Check.M IfLoop)
+      | .yield a => ifLoop d rows ((List.range tail.size).map Nat.succ) a).run m = .ok ((u,g,us),z))
+    (done : tail = #[]) : z = b ∧ u = some (inferred w y) := by
+  subst tail
+  cases w <;> cases step <;> change (pure _ : Check.M IfLoop).run _ = _ at run <;>
+    cases run <;> exact ⟨rfl,rfl⟩
+
+set_option maxHeartbeats 1200000 in
 /-- The first then block runs immediately after its guard. Its layout
-survives sibling coercion, integer widening and nested-span writes. -/
+survives sibling coercion, integer widening and nested-span writes.
+When there is one row, recover the precise check of the final else. -/
 theorem valueChainRun
     (run : (Check.exprBodyAt (i+1) (.mk (.if_ test yes (some other)) sp) w).run b = .ok (v,z)) :
-    ∃ d u hint y, i = d+1 ∧ IfFirst d b w test yes other u hint y ∧ LayoutEq y.ty v.ty := by
+    ∃ d u hint y, i = d+1 ∧ IfFirst d b w test yes other u hint y ∧ (LayoutEq y.ty v.ty ∧ ElseRun d b w yes other u hint y) := by
   rw [Check.exprBodyAt.eq_def] at run
   change (Check.ifExprAt i _ w).run b = .ok (v,z) at run
   cases i with
@@ -379,6 +444,22 @@ theorem valueChainRun
         obtain ⟨y,n,block,ret⟩ := bindRun thenStep
         rw [zero] at checked block
         refine ⟨d,m,_,y,rfl,⟨_,x,n,seed,checked,block⟩,?_⟩
+        constructor
+        case right =>
+          intro stop
+          obtain ⟨lastRow,rfl⟩ := chain.final stop
+          obtain ⟨same,target⟩ := noMoreRows (d := d) (rows := #[(test,yes)] ++ rows)
+            (y := y) (u := want) (g := first) (us := ts) (z := post) ret
+            (by cases o <;> exact loop) lastRow
+          subst post want
+          obtain ⟨v',out,checkedElse,_⟩ := bindRun finish
+          first
+          | exact ⟨_,_,_,.later rfl block checkedElse⟩
+          | exact ⟨_,_,_,.early rfl rfl fallback⟩
+          | subst rows
+            have lt := List.mem_range.mp (index j rfl)
+            simp at lt
+            omega
         have head := afterGuard (d := d) (rows := #[(test,yes)] ++ rows) (tail := rows)
           (y := y) (u := want) (g := first) (us := ts) (z := post) ret
           (by cases o <;> exact loop) (by simpa using size)

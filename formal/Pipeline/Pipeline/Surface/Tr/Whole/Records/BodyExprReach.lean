@@ -19,6 +19,11 @@ budget for trAt, before any shortcut for a fixed-width literal. -/
 inductive Slot (c : Cx) :
     Nat → St → ExprKind → Option Check.Ty → Nat →
     Nat → St → SExpr → Option Check.Ty → Nat → Prop where
+  | fallback {i b test yes other w n u hint y a t v}
+      (first : IfFirst i b w test yes other u hint y)
+      (last : DirectElse other)
+      (pos : ElsePosition i b w yes other u hint y a t v) :
+      Slot c (i+4) b (.if_ test yes (some other)) w n i a other t n
   | entry {d b xs w n j s e t}
       (pos : RowPosition d b xs (mapWants w).1 (mapWants w).2 j s e t) :
       Slot c (d+3) b (.map xs) w n d s e t (n-1-j)

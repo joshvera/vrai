@@ -84,6 +84,7 @@ private theorem MemberOrder.contexts {l r j t u w} (order : MemberOrder d b l r 
 private theorem Slot.ctx {i kind w e t m} (pos : Slot c i b kind w n d a e t m) :
     a.body.ctx = b.body.ctx := by
   cases pos with
+  | fallback first _ pos => exact (pos.preserves first).ctx
   | entry seen => exact seen.ctx
   | seq seen | set seen _ => exact seen.ctx
   | member order _ seen => exact seen.ctx.trans order.contexts.2

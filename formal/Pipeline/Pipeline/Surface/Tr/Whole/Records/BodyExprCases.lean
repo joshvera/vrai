@@ -440,10 +440,10 @@ theorem Cases.translate (casesAt : Cases rs c)
   | if_ test yes tail =>
     obtain ⟨other,rfl,visits⟩ := (go.budget here.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain
-    obtain ⟨j,a,hint,y,depth,first,shape⟩ := valueChainRun checked
+    obtain ⟨j,a,hint,y,depth,first,shape,last⟩ := valueChainRun checked
     have branches := laws.conditional here go plain seen depth first
     apply go.ifTerm plain here.toFrame here.path depth first seen (collectionRead read)
-      ((shape _ _).trans layout) branches
+      ((shape _ _).trans layout) last branches
     intro i ss tail p m cx z e t n shape inner enter pos visit
     have nested := NestedScopes.thenBody under here.path depth first shape inner enter pos visit
     exact ⟨TypeHistory.layouts (atScope nested).history (step nested Γ).budget,step nested⟩

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 35
+# F0019 expression induction, #440 checkpoint 36
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,21 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 36 derives the translation of a direct final else.
+`IfChain.final` excludes a later row when the else is not another
+conditional. In that case `ElsePosition` recovers either the early
+check that seeded the first block or the check after leaving that
+block. Both give the joined layout and restore the enclosing lexical
+context. `Slot.fallback` then uses the same induction as a collection
+argument, including the fixed-width literal shortcut.
+
+The new control selects the direct else after an annotated then
+block, and the checker rejects a reference to the then-local from
+that else. The existing empty-sequence control exercises the early
+seed. `branchJoin` retains destructuring, nested conditionals and
+the empty block wrappers stripped by the checker. The sketch still
+has 22 named obligations.
+
 Checkpoint 35 removes the first branch layout from `IfBranches`.
 `valueChainRun` now proves equality of the first then block's layout
 and the result layout at every layout depth. Later iterations can
@@ -251,9 +266,7 @@ the joined type and the final loop's widening of integers to `Int`.
 
 The control joins a `Nat` local from the first block with an `Int`
 literal, checks the separate recordings and the selected value at fuel
-seven, and checks exhaustion at six. `branchJoin` still needs a then
-block outside `NamedLets` and the else translation. There are 22 named
-obligations.
+seven, and checks exhaustion at six.
 
 Checkpoint 34 recovers the first then block's actual expectation and
 check. The checker starts searching for a sibling only if the first

@@ -70,6 +70,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
     ``ScanTrace.valueBranches, ``Descent.ifTerm, ``IfFirst.preserves, ``ScanTrace.valueBlockReads, ``contextProbe, ``valueChainRun,
     ``blockPreserves, ``IfPrefix.preserves, ``Descent.ifGuard,
+    ``IfChain.final, ``ElsePosition.checked, ``ElsePosition.preserves,
     ``Trace.boolVacant, ``Spine.vacant,
     ``changedWant, ``MeetInputs.ofWrite,
     ``NoMeetLayout.reject, ``VisitPath.unmet, ``ScanTrace.recordedConversion, ``MeetInputs.value, ``MeetInputs.ready,
@@ -557,6 +558,16 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.int 1) do
     throw <| IO.userError "widening the result changed the selected Nat value"
   IO.println "Checked a Nat then block joined with an Int else at the fuel boundary"
+  let otherwise (e : Expr) := Expr.mk (.if_ (.mk (.bool false) ⟨2,7⟩) yes (some e)) ⟨0,43⟩
+  let direct := otherwise (.mk (.int 2) ⟨42,43⟩)
+  let (_,st) ← IO.ofExcept (((Check.expr direct none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "direct" }
+  let term ← IO.ofExcept (tr 7 .empty (fun _ => none) cx direct)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.int 2) do
+    throw <| IO.userError "expected the direct else after the annotated then block"
+  if let .ok _ := (Check.expr (otherwise (ref "y" ⟨42,43⟩)) none).run start then
+    throw <| IO.userError "then-local y leaked to the direct else"
+  IO.println "Checked a direct else after leaving the then scope and rejected a leaked local"
   checkFuelBoundary (block [] seq (.mk (.seq [lit]) ⟨28,31⟩)) none (.seq .nat) (.seq .int) 9
   for negative in [false,true] do
     let one := Expr.mk (.int 1) ⟨7,8⟩
