@@ -96,7 +96,7 @@ theorem Reads.retry (h : Reads p st) :
   have kind : (p.fn.kind == _root_.Surface.FnKind.action) = false := rfl
   have free : p.fn.selfParam = none := rfl
   have recs : (outer st).recs.lookup "pow" = none := rfl
-  have onStack : (outer st).stack.contains "pow" = true := rfl
+  have onStack : (outer st).active.contains "pow" = true := rfl
   simp only [kind,free,Bool.false_eq_true,↓reduceIte,Option.isSome_none,Bool.false_and,
     List.mapM_cons,List.mapM_nil,lay,natDest,bindOk,pure,Except.pure,recs,onStack,
     tryTranslation,List.zip_cons_cons,List.zip_nil_left]

@@ -27,7 +27,7 @@ def Slot.target : Slot → Ty
   | .map => .map .int .int
 
 def enter (cx : Cx) (key : String) (u : Nat) : Cx :=
-  { Cx.forCall cx.st u key (cx.freshScope key) cx.stack with
+  { Cx.forCall cx.st u key (cx.freshScope key) cx.active with
     recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts }
 
 structure Resolved (cx : Cx) (p : _root_.Surface.Path) (sp : Span) (key : String)
@@ -38,7 +38,7 @@ structure Resolved (cx : Cx) (p : _root_.Surface.Path) (sp : Span) (key : String
   pureFn : f.kind = .fn
   free : f.selfParam = none
   signature : cx.st.callables.get? key = some (.fn (slots.map Slot.source) ret.source)
-  fresh : cx.stack.contains key = false
+  fresh : cx.active.contains key = false
   unbound : cx.recs.lookup key = none
 
 variable {cx own : Cx} {Δ : TyEnv} {k u : Nat} {e : SExpr} {a : Slot}

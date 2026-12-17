@@ -14,12 +14,15 @@ caller `Self`. Generic declarations receive just their formal arguments.
 Active calls use the resolved declaration key shared by `fnDefs` and
 `callables`, including the declaring unit, owner and specialization when
 present. `roots_callable` specializes `roots_coherence` to both indexes.
-Translation and the scan use `Cx.forCall` to enter a root with its key
-and push only the callee key at each nested call. The source name still
-supplies local variable names and diagnostics. For example, `State::init`
-can call a free `init` without a recursive edge. A call from the free
-function to itself is recursive. The controls also cover a same-named predicate
-and helper, a nested action and a limit inside the helper.
+`Cx.forCall` pushes the callee key at each call. `Cx.active_entry`
+shows that even a root labelled with a display name, as in `trRefine`,
+uses its declaration key for recursion. `Cx.active_recording` shows that
+a change of recording owner preserves the active declarations. Source
+names still supply local variable names and diagnostics. For example,
+`State::init` can call a free `init` without a recursive edge. A call
+from the free function to itself is recursive. The controls also cover a
+same-named predicate and helper, a nested action and a limit inside the
+helper.
 
 [`Cache.fresh`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CacheCoherence.lean)
 starts `Check.run` with only the resolved units, model and trait bindings,
@@ -78,7 +81,7 @@ result and after state. Factor each successful bind at its intermediate
 state. Keep every fold remainder, including the empty suffix. Identify
 a visit by child positions in the trace, including the attempt number
 for a probe. A `Point` carries that position, request index, focus,
-active declarations and source return context `ret`. The following
+active declaration keys and source return context `ret`. The following
 rules define `Picked` and `Direct`. Neither is a family parameter.
 
 * **Pick** the committed `defineCallable` or `defineMono` body for init,
@@ -136,9 +139,9 @@ steps  (r : Reached w p) (site : p.focus = .steps d b state ss tail z)
 and transport it along the applicable edges. It cannot be chosen as
 an unrestricted `Live`.
 
-* No named limit applies. `c.st = st`, unit, recording owner, active
-  keys, recursive signatures in `Φ` and effective reads including absence
-  agree with this path. `Front.lay st Front.layDepth T = some τ` for
+* No named limit applies and `c.st = st`. Unit, recording owner,
+  `c.active`, recursive signatures in `Φ` and effective reads including
+  absence agree with this path. `Front.lay st Front.layDepth T = some τ` for
   `T = v.ty` or `T = state` respectively. Raw re-entry uses its intrinsic
   type before conversion.
 * Each innermost visible binding in `b.body.scopes` has its target name

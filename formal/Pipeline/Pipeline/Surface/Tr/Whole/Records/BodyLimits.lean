@@ -131,7 +131,7 @@ private def invoke (go : Visit) (c : Cx) (n : Nat) (s : Span) (key : String)
   if step then
     if let some a := recv then value go c (n-1) a
   let params := ps.drop f.selfParam.toList.length
-  let stack := if foreign then [] else c.stack
+  let stack := if foreign then [] else c.active
   if stack.contains key then
     if step then stop c s .actionCycle key
     if r == .nat || ps.contains .nat then stop c s .natRecursion key

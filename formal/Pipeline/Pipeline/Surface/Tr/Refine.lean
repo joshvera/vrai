@@ -72,7 +72,7 @@ def trRefine (st : _root_.Surface.Check.St) (k : Nat) : E TRefined := do
   let (f, u, key) ← fnByKey st r.map
   if f.selfParam.isNone || !f.params.isEmpty then
     throw s!"translator: {f.name.text}: not a function of the state"
-  let cx := Cx.forCall st u key f.name.text (self := some "self")
+  let cx : Cx := { st, unit := u, key, fn := f.name.text, self := some "self", stack := [f.name.text] }
   let .mk stmts tail _ := f.body
   let map ← trBlockAt 1000 .empty (Pipeline.Model.selfTy full.model.S) cx S' stmts tail
   return { model := full.model, S', spec, specOk, map }

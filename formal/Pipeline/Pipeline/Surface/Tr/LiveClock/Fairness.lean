@@ -63,7 +63,7 @@ theorem fairCall (h : Reads st) :
   simp only [get,Bind.bind,Except.bind,ops,List.mapM_cons,List.mapM_nil,lay]
   have body : plan.nextFn.body = .mk [] (plan.next.expr bounds) plan.move.body := rfl
   have shape : plan.nextFn.selfParam = some ⟨.move,plan.recv⟩ := rfl
-  have fresh : cx.stack.contains "State::next" = false := rfl
+  have fresh : cx.active.contains "State::next" = false := rfl
   have dest : natDest (.def_ 0) = .ok false := rfl
   simp only [fresh,body,shape,dest,recv,List.lookup_nil,Option.isSome_none,
     Bool.false_eq_true,↓reduceIte,pure,Except.pure]

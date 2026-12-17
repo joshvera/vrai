@@ -663,6 +663,15 @@ private def helperAtInit (name result : String) (body : Expr)
   let g := graph (ty "Int" 45) (some (rangeLit 1 115)) [.fn helper] (predicate := some pred)
   observe "predicate and free helper" g fun st =>
     st.refs.getD "State::test" [] == ["test"] && st.resAt.get? (0,380,384) == some (.fn "test")
+  -- A root may carry a display name, as in trRefine. Only the resolved
+  -- declaration key identifies that frame when translating a nested call.
+  let .ok st := Check.checkModel g "demo" true | throw <| IO.userError "predicate lost"
+  let .ok (_, S) := Pipeline.Surface.Tr.stateOf st | throw <| IO.userError "no state layout"
+  let cx : Pipeline.Surface.Tr.Cx :=
+    { st, unit := 0, key := "State::test", fn := "test", self := some "self", stack := ["test"] }
+  if let .error msg := Pipeline.Surface.Tr.trBlockAt 1000 .empty (Pipeline.Model.selfTy S)
+      cx .bool [] cond then
+    throw <| IO.userError s!"a display name triggered recursion in a mapping body, {msg}"
 
 #eval show IO Unit from do
   let x := Expr.mk (.call (ref "make" 452) []) ⟨452,458⟩
