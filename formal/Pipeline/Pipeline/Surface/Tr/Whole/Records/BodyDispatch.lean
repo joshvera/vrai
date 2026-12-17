@@ -43,7 +43,7 @@ theorem dispatch {i p} (pos : At w i p) :
       exact ⟨⟨v,List.mem_of_getElem? seen,by simp [BodyHistory.dispatched,read]⟩,
         j,q,⟨by rw [lists]; exact found.position,found.owner,found.checked⟩,eq,entry,trace⟩
 
-private theorem requestedArity (req : Requested rs step r c) :
+theorem requestedArity (req : Requested rs step r c) :
     ∃ a, signature (st.callables.get? r.key) = some a ∧ a.params.length ≤ 1 := by
   cases step with
   | true =>

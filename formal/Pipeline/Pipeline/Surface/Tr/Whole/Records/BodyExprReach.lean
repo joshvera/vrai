@@ -153,6 +153,23 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (entry : Entry rs step r b c (.graph g m))
       (pos : RootSite rs r b step d u x w fuel) :
       VisitPath rs c true d u x w fuel
+  /-- Statement induction also visits these positions after a prefix.
+  The suffix fixes both the checker input and the remaining fuel. -/
+  | predicate {i b x n Γ} (site : BodyStmt.StmtReached rs false i b [] x n Γ c) :
+      VisitPath rs c true i b x (some .bool) n
+  | returned {i b z x n Γ} (site : BodyStmt.StmtReached rs true (i+1) b [] x (n+1) Γ c)
+      (ordinary : Ordinary x) (probe : (Check.actionCallAt i x).run b = .ok (none,z)) :
+      VisitPath rs c true i z x (some rs.state) n
+  | guard {i b x s ss tail n Γ}
+      (site : BodyStmt.StmtReached rs true (i+1) b (.require x s :: ss) tail (n+1) Γ c) :
+      VisitPath rs c true i b x (some .bool) n
+  | guardLet {i b p x s ss tail n Γ}
+      (site : BodyStmt.StmtReached rs true (i+1) b (.requireLet p x s :: ss) tail n Γ c) :
+      VisitPath rs c true i b x none n
+  | stored {i b w n x f s}
+      (parent : VisitPath rs c true (i+3) b (.mk (.field x f) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none) (field : c.resAtRec c.unit f.span = none) :
+      VisitPath rs c true i b x none (n-1)
   | item {i b w n xs s u e t m}
       (parent : VisitPath rs c true (i+3) b (.mk (.tuple xs) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)

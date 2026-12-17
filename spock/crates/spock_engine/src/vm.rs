@@ -303,6 +303,9 @@ pub(crate) struct Vm<'c, 's> {
     /// The images, by refinement, whose spec this machine has checked (`ImageCheck`): words of
     /// interned values, equal for equal values. A new machine starts with none.
     pub(crate) images: HashSet<(u32, Word)>,
+    /// Opt-in record of completed predicate calls on this machine.
+    #[cfg(test)]
+    pub(crate) predicate_log: Option<Vec<(String, Vec<Word>, bool)>>,
 }
 
 /// A `Try` region the code is in: where an undefined error in it goes on, and how deep the
@@ -365,6 +368,8 @@ impl<'c, 's> Vm<'c, 's> {
             tries: Vec::new(),
             try_base: 0,
             images: HashSet::new(),
+            #[cfg(test)]
+            predicate_log: None,
         }
     }
 
@@ -416,6 +421,8 @@ impl<'c, 's> Vm<'c, 's> {
             try_base: 0,
             emitted: 0,
             images: HashSet::new(),
+            #[cfg(test)]
+            predicate_log: None,
         }
     }
 
