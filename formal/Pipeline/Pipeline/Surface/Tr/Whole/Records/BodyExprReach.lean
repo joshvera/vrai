@@ -133,6 +133,9 @@ theorem Frame.transport (frame : Frame st b Γ c) (keep : Preserves b u) : Frame
   · rw [body]; exact frame.scope.receiver
   · rw [body]; exact frame.scope.visible
 
+def minusCost (x : SExpr) : Nat :=
+  match x.k with | .bitVec _ => 1 | _ => 2
+
 /-- A path starts in an actual recording, with the very graph that
 supplies the selected entry. Child edges retain the parent occurrence. -/
 inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
@@ -152,15 +155,21 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (parent : ValuePath rs c (i+3) b (.mk (.unary .not e) s) w n)
       (plain : c.wantAtRec c.unit s = none) :
       ValuePath rs c i b e none (n-2)
+  | minus {i b w n e s a u}
+      (parent : ValuePath rs c (i+3) b (.mk (.unary .neg e) s) w n)
+      (plain : c.wantAtRec c.unit s = none)
+      (evaluated : (Check.exprAt i e none).run b = .ok (a,u))
+      (nonliteral : ∀ k, e.k ≠ .int k) :
+      ValuePath rs c i b e none (n - minusCost e)
   | logicLeft {i j b w n l r s op a}
       (parent : ValuePath rs c (i+4) b (.mk (.binary op l r) s) w n)
       (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
-      (left : Spine op i j b l a) :
+      (ordinary : op = .implies → j = i) (left : Spine op i j b l a) :
       ValuePath rs c j b l (some .bool) (n-3)
   | logicRight {i j b w n l r s op a}
       (parent : ValuePath rs c (i+4) b (.mk (.binary op l r) s) w n)
       (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
-      (left : Spine op i j b l a) :
+      (ordinary : op = .implies → j = i) (left : Spine op i j b l a) :
       ValuePath rs c i a r (some .bool) (n-3)
 
 /-- The local projection of #440 Reached and At. Trace is recovered

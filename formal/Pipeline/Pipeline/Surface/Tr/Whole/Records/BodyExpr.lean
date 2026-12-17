@@ -283,15 +283,15 @@ theorem Descent.logic {op j} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (atLeaf : j = i → want = some .bool) :
     Frame st after Γ cx ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨.bool,a⟩ := by
   induction tree generalizing want n with
-  | leaf run =>
+  | leaf _ run =>
     have same := atLeaf rfl
     subst want
     exact ⟨frame.transport (go.stable path run),
       go.child le path frame run (fun _ _ _ trace => trace.boolLayout)⟩
-  | @branch j b l a r v z s left right ih =>
+  | @branch j b l a r v z s ordinary left right ih =>
     have plain := direct path logical
-    have lp := ValuePath.logicLeft path logical plain left
-    have rp := ValuePath.logicRight path logical plain left
+    have lp := ValuePath.logicLeft path logical plain ordinary left
+    have rp := ValuePath.logicRight path logical plain ordinary left
     obtain ⟨mid,_,lt⟩ := ih lp frame (fun _ => rfl)
     obtain ⟨_,rt⟩ := go.child le rp mid right (τ := .bool) (fun _ _ _ trace => trace.boolLayout)
     refine ⟨mid.transport (go.stable rp right),?_⟩
@@ -363,6 +363,117 @@ theorem lexicalRead {p : _root_.Surface.Path} {name : String} {t : Check.Ty} {in
       Cx.receiverFor,beq_self_eq_true,↓reduceIte,self]
     exact variableRead bound
 
+def NumericSite : ExprKind → Prop
+  | .int _ | .bitVec _ | .unary .neg _ => True
+  | _ => False
+
+/-- At a direct numeric occurrence only the target layout is observed.
+An Int to Nat write may change the recorded type without changing it. -/
+def NumericRead (c : Cx) (sp : Span) (τ : Ty) : Prop :=
+  (c.tyAtRec c.unit sp >>= Front.lay c.st Front.layDepth) = some τ
+
+def Digits (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b raw sp w n}, ValuePath rs c i b (.mk (.bitVec raw) sp) w n →
+    ∃ value, bvLitValue raw = some value
+
+theorem integerTerm {m : Int}
+    (run : (Check.exprBodyAt (d+1) (.mk (.int m) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (read : NumericRead cx sp τ) (plain : cx.wantAtRec cx.unit sp = none) :
+    ∃ t, tr (k+1) Φ Γ cx (.mk (.int m) sp) = .ok ⟨τ,t⟩ := by
+  unfold NumericRead at read
+  rcases intRun run with ty | ⟨_,_,ty,_⟩
+  · rw [ty] at layout
+    have eq := Option.some.inj (show some Ty.int = some τ from layout)
+    subst τ
+    exact ⟨_,intValue m plain (by rw [bvAt,read])⟩
+  · obtain ⟨_,_,rfl⟩ := bitsLayout layout ty
+    exact ⟨_,narrowedValue m plain (by rw [bvAt,read])⟩
+
+theorem suffixTerm {raw : String}
+    (run : (Check.exprBodyAt (d+1) (.mk (.bitVec raw) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (read : NumericRead cx sp τ) (plain : cx.wantAtRec cx.unit sp = none)
+    (digits : ∃ m, bvLitValue raw = some m) :
+    ∃ t, tr (k+1) Φ Γ cx (.mk (.bitVec raw) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨_,_,ty⟩ := bitRun run
+  obtain ⟨_,_,rfl⟩ := bitsLayout layout ty
+  obtain ⟨m,ok⟩ := digits
+  unfold NumericRead at read
+  exact ⟨_,suffixedValue plain (by rw [bvAt,read]) ok⟩
+
+theorem bvArgument {sign width} {a : Tm Φ Γ (.bv sign width)}
+    (run : tr n Φ Γ cx e = .ok ⟨.bv sign width,a⟩) :
+    ∃ b, trAt (n+1) Φ Γ cx (.bv sign width) e = .ok b := by
+  simp only [trAt.eq_def]
+  split <;> simp_all [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+theorem Descent.negativeTerm {x : SExpr}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.unary .neg x) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.unary .neg x) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (read : NumericRead cx sp τ) (digits : Digits rs cx) :
+    ∃ t, tr (n+1) Φ Γ cx (.mk (.unary .neg x) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨shape,arg⟩ := negativeLayout (negativeRun run) layout
+  unfold NumericRead at read
+  rw [tr.eq_def]
+  rcases shape with rfl | ⟨sign,width,rfl⟩ <;> simp only [plain,bvAt,read]
+  · split
+    · exact ⟨_,rfl⟩
+    · rename_i other
+      have notInt : ∀ k, x.k ≠ .int k := by
+        cases x with
+        | mk kind s => intro k eq; cases eq; exact other _ _ rfl
+      obtain ⟨a,u,child,lay⟩ := arg notInt
+      have p := ValuePath.minus path plain child notInt
+      have noSuffix : ∀ t, x.k ≠ .bitVec t := by
+        intro text eq
+        obtain ⟨_,_,_,_,trace⟩ := traceExpr child
+        cases x with
+        | mk kind s =>
+          cases eq
+          obtain ⟨_,_,bad⟩ := trace.bitLayout lay
+          cases bad
+      have cost : minusCost x = 2 := by
+        unfold minusCost
+        split
+        · rename_i eq; exact False.elim (noSuffix _ eq)
+        · rfl
+      rw [cost] at p
+      have pos := (go.budget p).2.1
+      obtain ⟨_,lt⟩ := go.child (Nat.le_refl _) p frame child (fun _ _ _ _ => lay)
+      have term := intAt lt
+      rw [show n+1-2+1 = n by omega] at term
+      simp only [term]; exact ⟨_,rfl⟩
+  · split
+    · exact ⟨_,rfl⟩
+    · obtain ⟨_,_,child,_⟩ := arg (by simp [_root_.Surface.Expr.k])
+      have p := ValuePath.minus path plain child (by simp [_root_.Surface.Expr.k])
+      obtain ⟨_,valid⟩ := digits p
+      rw [valid]; exact ⟨_,rfl⟩
+    · rename_i otherInt other
+      have notInt : ∀ k, x.k ≠ .int k := by
+        cases x with
+        | mk kind s => intro k eq; cases eq; exact otherInt _ _ rfl
+      obtain ⟨_,_,child,lay⟩ := arg notInt
+      have p := ValuePath.minus path plain child notInt
+      have cost : minusCost x = 2 := by
+        unfold minusCost
+        cases x with
+        | mk kind s =>
+          simp only [_root_.Surface.Expr.k]
+          split
+          · exact False.elim (other _ _ rfl)
+          · rfl
+      rw [cost] at p
+      have pos := (go.budget p).2.1
+      obtain ⟨_,lt⟩ := go.child (Nat.le_refl _) p frame child (fun _ _ _ _ => lay)
+      obtain ⟨_,term⟩ := bvArgument lt
+      rw [show n+1-2+1 = n by omega] at term
+      simp only [term]; exact ⟨_,rfl⟩
+
 set_option maxHeartbeats 1000000 in
 example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
     ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
@@ -374,6 +485,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- scanPathBudget: project site and positive fuel from the selected body scan
   have stable : PathStable rs c := by
     sorry -- operandFrame: restore scope, owner and recording mode after a successful operand
+  have clean : LogicPlain rs c := by
+    sorry -- booleanMeet: no effective coercion on Bool or unrecorded chain intermediates
   have go : Descent rs depth Φ Γ c :=
     ⟨reached.selected,reached.scan,reached.functions,budget,stable,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.body y z n Φ Γ c τ h⟩
@@ -382,6 +495,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   case neg =>
     sorry -- effective coercion write or absence, met re-entry, conversion and NatDepth
   obtain ⟨plain,rawLayout⟩ := direct
+  have numeric : NumericSite kind → NumericRead c s target := by
+    sorry -- numericRecording: effective type has the direct numeric layout after later writes
+  have digits : Digits rs c := by
+    sorry -- bitDigits: recover a parseable magnitude from the successful literal scan
   suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
       ∃ t, tr (n+1) Φ Γ c (.mk kind s) = .ok ⟨σ,t⟩ by
     obtain ⟨σ,layout,translated⟩ := this
@@ -392,27 +509,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | bool value =>
     obtain ⟨_,ty,h⟩ := checkedBool (Φ := Φ) (Γ := Γ) (k := n) checked plain
     exact ⟨.bool,by rw [ty] <;> rfl,_,h⟩
-  | int i =>
-    cases w with
-    | none =>
-      have ordinary : bvAt c s = none := by
-        sorry -- effective literal type survives later writes, including Nat narrowing
-      obtain ⟨_,ty,_,h⟩ := checkedInt (Φ := Φ) (Γ := Γ) (k := n) checked plain ordinary
-      exact ⟨.int,by rw [ty] <;> rfl,_,h⟩
-    | some t =>
-      have shape : (Front.lay st Front.layDepth r.ty = some .int ∧ bvAt c s = none) ∨
-          ∃ sign width, Front.lay st Front.layDepth r.ty = some (.bv sign width) ∧
-            bvAt c s = some (sign,width) := by
-        sorry -- bvWant and effective specialized or ordinary type after expectedV
-      rcases shape with ⟨layout,ordinary⟩ | ⟨sign,width,layout,bits⟩
-      · exact ⟨_,layout,_,intValue i plain ordinary⟩
-      · exact ⟨_,layout,_,narrowedValue i plain bits⟩
-  | bitVec raw =>
-    have bits : ∃ sign width i, Front.lay st Front.layDepth r.ty = some (.bv sign width) ∧
-        bvAt c s = some (sign,width) ∧ bvLitValue raw = some i := by
-      sorry -- suffix and effective type agree, excluding BitWidth and BitDigits
-    obtain ⟨sign,width,i,layout,recorded,digits⟩ := bits
-    exact ⟨_,layout,_,suffixedValue plain recorded digits⟩
+  | int _ =>
+    exact ⟨target,rawLayout,integerTerm checked rawLayout (numeric trivial) plain⟩
+  | bitVec _ =>
+    exact ⟨target,rawLayout,suffixTerm checked rawLayout (numeric trivial) plain (digits reached.path)⟩
   | selfValue =>
     obtain ⟨x,τ,name,layout,bound⟩ :=
       reached.selfPresent (Δ := Γ) (fun _ _ bound => bound)
@@ -447,12 +547,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         sorry -- bitNotRecording: a bit-vector operand makes the selected scan stop at BitNot
       obtain ⟨ty,term⟩ := go.notTerm plain reached.toFrame reached.path checked noBits
       exact ⟨.bool,by rw [ty]; rfl,term⟩
-    | neg => sorry -- contextual negative literal or signed operand layout
+    | neg =>
+      exact ⟨target,rawLayout,go.negativeTerm plain reached.toFrame reached.path checked
+        rawLayout (numeric trivial) digits⟩
   | binary op l h =>
     cases op with
     | implies | or | and =>
-      have clean : LogicPlain rs c := by
-        sorry -- booleanMeet: no effective coercion on Bool or unrecorded chain intermediates
       obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean reached.toFrame reached.path checked
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | eq => sorry -- paired layout after range type equality under substitution
