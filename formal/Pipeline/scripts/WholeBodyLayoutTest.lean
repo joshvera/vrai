@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
-import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
 
 /-! F0019, #440. Exercise the layout construction with no expression
@@ -218,6 +218,36 @@ theorem checkedBlockEndpoint {st : Check.St} {g m key b sp u adj}
       st.boundNames.get? key = some (z.boundInfo name) :=
   (endpointSource hc hit).computed (by intro i span eq; cases eq)
 
+/-- Only the second zipped tuple component consumes the final two
+levels. The comparison reaches the leaf with zero fuel. -/
+theorem pairedConversion {c : Cx} {s : _root_.Surface.Span} :
+    BodyLimits.conversion c s 3
+      (.tuple [.bool,.option (.map .bool .nat)])
+      (.tuple [.bool,.option (.map .bool .int)]) ≠ .ok () := by
+  apply Comparison.rejects
+  exact .descend rfl (.tuple (.tail _ (.head _)))
+    (.descend rfl .option (.descend rfl .map .exhausted))
+
+/-- Both effective lookup paths must exclude a dangling nominal,
+including under an Option. -/
+theorem danglingRead {c : Cx} {g m s i}
+    (hit : c.tyAtRec c.unit s = some (.option (.def_ i)))
+    (dangling : c.st.types[i]? = none) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok c.st := by
+  intro hc
+  have lt := BodyHistory.Index.Good.allocated
+    (BodyHistory.Index.Good.optTy (recordedType hc hit))
+  rw [Array.getElem?_eq_getElem lt] at dangling
+  contradiction
+
+theorem cycleRejects {st : _root_.Surface.Check.St} {i d}
+    (visible : st.opaqueTys.contains i = false)
+    (row : st.types[i]? = some ⟨"Node",.struct [⟨"child",.option (.def_ i)⟩]⟩) :
+    Front.lay st (d+3) (.def_ i) = none := by
+  have why : Diagnosis st (.def_ i) (.limit .recursiveLayout) { depth := d+3 } :=
+    .inl (.field visible (by simp) row (.head _) (.option (.cycle visible (.head _))))
+  exact why.missing
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -241,6 +271,9 @@ theorem checkedBlockEndpoint {st : Check.St} {g m key b sp u adj}
     ``BodyHistory.Pass.BoundFrame.same, ``BodyHistory.Pass.BoundFrame.trans,
     ``FieldOf.good, ``Path.origin, ``Path.recorded, ``missingPayloadBound, ``adjustedMapKey,
     ``endpointSource, ``EndpointSource.computed, ``orphanedEndpoint, ``checkedBlockEndpoint,
+    ``recordedType, ``conversionFailure, ``Comparison.rejects, ``Diagnosis.missing,
+    ``siteFailure, ``SiteLimit.rejects, ``siteRefused,
+    ``pairedConversion, ``danglingRead, ``cycleRejects,
     ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
   for name in names do
     for ax in ← Lean.collectAxioms name do
