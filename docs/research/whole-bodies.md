@@ -311,8 +311,23 @@ bound action rejects a matching annotation that mentions `Nat`.
 any budget. The [visit controls](../../formal/Pipeline/scripts/WholeBodyVisitTest.lean)
 check the refusal order and a successful integer draw.
 
-`OpenVisit` still carries failures in binding operands and patterns,
-recursive expressions and nontrivial actions.
+`operandsRun` separates the binding from its continuation once the
+annotation agrees. `operandFailure` distinguishes a plain value, a
+destination conversion, a draw domain and an action result. A plain
+binding checks its pattern against the recorded type after visiting
+the value. A bound action uses the callable result and checks the
+pattern first. Both preserve the budget and span of the failing child.
+The controls distinguish a failure in the operand at three units
+from a failure in the action tail at four and success at five.
+
+For a draw over `maps`, `picksFailure` checks both sets, then separates
+an unknown enumeration from a supported fallback. A closed domain
+charges once per key. A nonempty one revisits the value set with the
+remaining budget. Ten keys at eleven units fail at the key set. At
+twelve units the failure moves to the value set.
+
+`OpenVisit` still carries recursive expressions and actions, and missing
+recordings on destructured bindings.
 Proving named limits or checker impossibility for these cases remains
 necessary for `checkedCases`.
 

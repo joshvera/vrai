@@ -63,12 +63,81 @@ private def natName : TypeExpr := .mk (.path ⟨[⟨"Nat",7,10⟩],⟨7,10⟩⟩
     | throw <| IO.userError "a named Int draw should reach the tail"
   IO.println "Checked choice name, scope and Nat refusal order"
 
+/-- The draw visits its domain. An ordinary predicate visits the
+entire call instead. A bound action checks its pattern even earlier. -/
+theorem drawOperand {c : BodyLimits.ScanCx} {dom : Expr} (plain : ¬ ∃ k v, Maps dom k v) :
+    OperandLimit c 1 true drawName none (drawLet dom) dom.sp .bodyFuel :=
+  .draw rfl rfl plain (.spent (Nat.zero_le _))
+
+theorem boundPattern {c : BodyLimits.ScanCx} {e : Expr} {key args t sp}
+    (plain : draw? e = none) (hit : boundKey c e = some key)
+    (sig : c.st.callables.get? key = some (.action args t)) :
+    OperandLimit c 2 true (.mk .wild sp) none e sp .bodyFuel :=
+  .bound rfl plain hit sig (.spent (pat := .mk .wild sp))
+
+theorem predicateBinding {c : BodyLimits.ScanCx} {q : Pattern} {e : Expr} :
+    OperandLimit c 2 false q none e e.sp .bodyFuel :=
+  .rhs (by intro bad; contradiction) (.value rfl (.spent (Nat.zero_le _)))
+
+theorem natBinding {c : BodyLimits.ScanCx} {q : Pattern} {e : Expr} :
+    OperandLimit c 3 false q (some .nat) e e.sp .bodyFuel :=
+  .rhs (by intro bad; contradiction) (.expected rfl .spent)
+
+#eval show IO Unit from do
+  let x := Expr.mk (.int 1) ⟨19,20⟩
+  let tail := Expr.mk (.bool true) ⟨27,31⟩
+  for (step,ann,low) in [(false,none,2),(true,none,3),(false,some natName,4),(true,some natName,5)] do
+    let run := fun n => suffix 1000 emptyContext n step [.let_ drawName ann x ⟨1,21⟩] tail
+    let .error ⟨.limit .bodyFuel,0,_,⟨19,20⟩,_⟩ := run low
+      | throw <| IO.userError s!"expected operand exhaustion at {low}, step={step}"
+    if step && ann.isNone then
+      -- At four the operand fits, but the action tail still needs two.
+      let .error ⟨.limit .bodyFuel,0,_,⟨27,31⟩,_⟩ := run (low+1)
+        | throw <| IO.userError "expected the first failure to move to the action tail"
+    let enough := if step && ann.isNone then low+2 else low+1
+    let .ok () := run enough
+      | throw <| IO.userError s!"operand and tail should fit at {enough}, step={step}"
+  IO.println "Checked value and Nat operand boundaries in predicates and actions"
+
+theorem lastPick {c : BodyLimits.ScanCx} {keys vals : Expr}
+    (closed : BodyLimits.enumeration c keys = .ok (.closed 10)) :
+    PickLimit c 11 keys vals keys.sp .bodyFuel ∧
+    (immediate c vals = false → PickLimit c 12 keys vals vals.sp .bodyFuel) :=
+  ⟨.spent closed (by decide),fun slow =>
+    .last closed (by decide) (.value slow (.spent (Nat.zero_le _)))⟩
+
+#eval show IO Unit from do
+  let range := fun (hi : Int) => Expr.mk (.range (.mk (.int 1) ⟨11,12⟩)
+    (.mk (.int hi) ⟨15,17⟩) true) ⟨11,17⟩
+  let vals := Expr.mk (.set [.mk (.bool true) ⟨22,26⟩]) ⟨21,27⟩
+  let run := fun n keys => mapPicks 1000 emptyContext n keys vals
+  let .error ⟨.limit .bodyFuel,0,_,⟨11,17⟩,_⟩ := run 11 (range 10)
+    | throw <| IO.userError "ten picks exhausted before the last value set"
+  let .error ⟨.limit .bodyFuel,0,_,⟨21,27⟩,_⟩ := run 12 (range 10)
+    | throw <| IO.userError "the last pick should visit the value set at zero fuel"
+  for (n,keys) in [(20,range 10),(11,range 0),(11,Expr.mk .selfValue ⟨11,17⟩)] do
+    let .ok () := run n keys
+      | throw <| IO.userError "map draw refused a covered, empty or fallback domain"
+  let key := Expr.mk (.int 0) ⟨2,3⟩
+  let dynamic := Expr.mk (.index (.mk (.map [(key,range 10)]) ⟨1,18⟩)
+    (.mk (.int 0) ⟨19,20⟩)) ⟨1,21⟩
+  let .error ⟨.limit .openEnumeration,0,_,⟨1,21⟩,_⟩ := run 100 dynamic
+    | throw <| IO.userError "unknown map cardinality must stop at the domain"
+  IO.println "Checked closed, empty, fallback and unknown map draws"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
   let names := [
     ``BodyLimits.Failure.BindingIssue.excludes, ``BodyLimits.Failure.bindingCases,
     ``BodyLimits.Failure.BindingIssue.rejects, ``drawBinder, ``drawScope, ``drawNat, ``inheritedMethod,
+    ``BodyLimits.Failure.AnnotationIssue.excludes, ``BodyLimits.Failure.Accepted.unique,
+    ``BodyLimits.Failure.operandsRun, ``BodyLimits.Failure.destinationRun, ``BodyLimits.Failure.drawRun,
+    ``RhsLimit.rejects, ``rhsFailure, ``Ordinary.run, ``boundSignature, ``boundRun, ``drawValue,
+    ``OperandLimit.rejects, ``operandFailure, ``OperandLimit.stops,
+    ``drawOperand, ``boundPattern, ``predicateBinding, ``natBinding,
+    ``BodyLimits.Failure.Maps.run, ``BodyLimits.Failure.picksRun,
+    ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
