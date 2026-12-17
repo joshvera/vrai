@@ -3,6 +3,7 @@ import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRows
@@ -52,7 +53,8 @@ example (s : Span) (body : SExpr) (name : String) (fields : List PatternField) :
     ``LiteralTree.lookups, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
-    ``Short.slot, ``suppliedRow, ``flatStep, ``flatFailure, ``retryStep]
+    ``Short.slot, ``suppliedRow, ``flatStep, ``flatFailure, ``retryStep,
+    ``checkedAlternatives, ``AlternativeRuns.present]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
