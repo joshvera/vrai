@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 245 named
+The `experimental-whole-batch` recipe builds it and checks all 247 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -437,14 +437,16 @@ flag. A successful pattern retains the caller's final checker state.
   call resolution and signature tables, the absence of an effect
   operation on a bound call, and layout agreement for destructuring.
   A non-call expression needs no action lookup law.
-* `RhsChildren` covers the expression and any binding pattern after it.
-  The statement proof supplies the scan for each, including the exact
-  pattern budget and the raw read. It installs a simple name itself.
+* `RhsChildren` covers the expression and tuple destructuring.
+  `complexBinding` inverts the checked pattern. Outside tuples, the
+  statement proof installs the single name or the wildcard write itself.
 * `ValueChildren` covers the predicate tail term and the recorded layout
   used by a destructuring wrapper.
-* `ActionLetChildren` covers inline calls, bound patterns and set or map
-  expressions. `boundWrites` recovers the actual step edge and ordered
-  checker writes. The statement proof handles the caller's continuation.
+* `ActionLetChildren` covers inline calls, non-path destructuring and
+  set or map expressions. `boundWrites` recovers the actual step edge
+  and ordered checker writes. For a path, `Frame.singleBinding` installs
+  the result under the full path text after any extension preserving
+  live targets. The statement proof handles the caller's continuation.
 * `ActionChildren` covers guard expressions, scrutinee lookup, constructor
   reads and the children of the action tail. `guardBoolean` derives
   the checked guard type. None of the children supplies a translated
