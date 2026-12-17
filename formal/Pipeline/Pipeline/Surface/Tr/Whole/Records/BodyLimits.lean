@@ -548,11 +548,33 @@ private theorem splitRun {α β : Type} {x : Except Problem α} {f : α → Exce
   | error _ => contradiction
   | ok _ => exact ⟨_,rfl,h⟩
 
-private theorem suffixRoom {xs : List Stmt} {fuel left : Nat}
+/-- Number of block wrappers spent before the suffix. The early draw
+branch skips trLet. A destructured predicate needs trBlockAt as well. -/
+def stmtCost (step : Bool) : Stmt → Nat
+  | .let_ p _ e _ =>
+    if step then
+      match e.k with
+      | .call (.mk (.path path) _) [.mk _ _] =>
+        if Check.pathText path == "one_of" then (if (simple p).isNone then 2 else 1) else 2
+      | _ => 2
+    else if (simple p).isNone then 2 else 1
+  | .require .. | .requireLet .. => 1
+
+theorem length_le_cost (step : Bool) (xs : List Stmt) :
+    xs.length ≤ (xs.map (stmtCost step)).sum := by
+  induction xs with
+  | nil => exact Nat.le_refl _
+  | cons s xs ih =>
+    have one : 1 ≤ stmtCost step s := by
+      cases s <;> simp only [stmtCost] <;> repeat' first | decide | split
+    rw [List.length_cons,List.map_cons,List.sum_cons]
+    omega
+
+private theorem suffixRoom (step : Bool) {xs : List Stmt} {fuel left : Nat}
     {f : Stmt → Nat → Except Problem (ForInStep Nat)}
     (loop : forIn xs fuel f = .ok left) (last : 0 < left - 1)
-    (cost : ∀ x n a, f x n = .ok a → ∃ j, a = .yield j ∧ j ≤ n - 1) :
-    xs.length < fuel - 1 := by
+    (cost : ∀ x n a, f x n = .ok a → ∃ j, a = .yield j ∧ j ≤ n - stmtCost step x) :
+    (xs.map (stmtCost step)).sum < fuel - 1 := by
   induction xs generalizing fuel with
   | nil =>
     rw [List.forIn_nil] at loop
@@ -563,7 +585,7 @@ private theorem suffixRoom {xs : List Stmt} {fuel left : Nat}
     obtain ⟨a,run,rest⟩ := splitRun loop
     obtain ⟨j,rfl,bound⟩ := cost x fuel a run
     have lt := ih (fuel := j) rest
-    rw [List.length_cons]
+    rw [List.map_cons,List.sum_cons]
     omega
 
 private theorem tailRoom {d n : Nat} {c : ScanCx} {step : Bool} {e : Expr}
@@ -584,20 +606,394 @@ private theorem tailRoom {d n : Nat} {c : ScanCx} {step : Bool} {e : Expr}
 
 private theorem blockRoom {d fuel : Nat} {c : ScanCx} {step : Bool} {xs : List Stmt} {e : Expr} {sp}
     (h : block (walk (d+1)) c fuel step (.mk xs e sp) = .ok ()) :
-    xs.length < fuel - 1 := by
+    (xs.map (stmtCost step)).sum < fuel - 1 := by
   unfold block at h
   obtain ⟨z,loop,last⟩ := splitRun h
-  refine suffixRoom loop (tailRoom (d := d) (step := step) (e := e) last) ?_
+  refine suffixRoom step loop (tailRoom (d := d) (step := step) (e := e) last) ?_
   intro x n a hx
-  cases x <;> dsimp only at hx
-  -- Follow the statement's successful branches. Even the early
-  -- continuations for a draw or bound action spend at least one unit.
+  cases x <;> cases step <;> simp only [stmtCost,Bool.false_eq_true,↓reduceIte] at hx ⊢
   all_goals
     repeat' first
       | contradiction
       | obtain ⟨_,_,hx⟩ := splitRun hx
       | split at hx
-      | (cases hx; exact ⟨_,rfl,by omega⟩)
+      | (cases hx; refine ⟨_,rfl,?_⟩; repeat' first | omega | contradiction | split)
+
+/-- The scan of the statements remaining at translator fuel n. The
+extra unit belongs to the block wrapper, already crossed at entry. -/
+def BlockScan (c : Cx) (step : Bool) (n : Nat) (xs : List Stmt) (e : Expr) : Prop :=
+  block (walk 1000) (callable c) (n+1) step (.mk xs e default) = .ok ()
+
+private theorem peel {step : Bool} {x : Stmt} {xs : List Stmt} {n left : Nat}
+    {f : Stmt → Nat → Except Problem (ForInStep Nat)}
+    (loop : forIn (x :: xs) (n + stmtCost step x + 1) f = .ok left)
+    (cost : ∀ s j a, f s j = .ok a → a = .yield (j - stmtCost step s)) :
+    forIn xs (n+1) f = .ok left := by
+  rw [List.forIn_cons] at loop
+  obtain ⟨a,first,rest⟩ := splitRun loop
+  rw [cost _ _ _ first, show n + stmtCost step x + 1 - stmtCost step x = n+1 by omega] at rest
+  exact rest
+
+theorem BlockScan.suffix {step : Bool} {c : Cx} {n : Nat} {x : Stmt} {xs : List Stmt} {e : Expr}
+    (h : BlockScan c step (n + stmtCost step x) (x :: xs) e) :
+    BlockScan c step n xs e := by
+  unfold BlockScan block at h ⊢
+  obtain ⟨z,loop,last⟩ := splitRun h
+  have rest := peel (step := step) (n := n) (x := x) (xs := xs) loop (by
+    clear last loop
+    intro s j a hx
+    generalize walk 1000 = go at hx
+    cases s <;> cases step <;> simp only [stmtCost,Bool.false_eq_true,↓reduceIte] at hx ⊢
+    all_goals
+      repeat' first
+        | contradiction
+        | obtain ⟨_,_,hx⟩ := splitRun hx
+        | split at hx
+        | (cases hx; apply congrArg ForInStep.yield; repeat' first | omega | contradiction | split))
+  dsimp only
+  rw [rest]
+  exact last
+
+/-- The original depth index tracks syntax recursion separately from
+the translator fuel. A successful tail still has both. -/
+def Scanned (d : Nat) (c : Cx) (n : Nat) (j : Job) : Prop := walk d (callable c) n j = .ok ()
+
+def AtTypeScan (d : Nat) (c : Cx) (n : Nat) (e : Expr) : Prop :=
+  atType (walk d) (callable c) n e = .ok ()
+
+private theorem choiceAnnotation {c : Cx} {ann : Option TypeExpr} {v t}
+    (read : annotation (callable c) true ann v = .ok t) :
+    c.annNoNat ann = .ok () := by
+  cases ann with
+  | none => rfl
+  | some te =>
+    simp only [annotation] at read
+    split at read <;> try contradiction
+    split at read <;> try contradiction
+    rename_i ty z checked
+    split at read
+    · split at read
+      · obtain ⟨_,bad,_⟩ := splitRun read
+        contradiction
+      · rename_i same good
+        simp at good
+        change (replay c true te v == some ty) = true at same
+        have eq := eq_of_beq same
+        simp only [replay,Bool.not_true,Bool.false_eq_true,↓reduceIte] at eq
+        simp only [Cx.annNoNat,Cx.annTy]
+        cases h : (Check.ty te).run { c.st with cur := c.unit } with
+        | error _ => rw [h] at eq; contradiction
+        | ok p =>
+          obtain ⟨t',st⟩ := p
+          rw [h] at eq
+          cases eq
+          simp [Bind.bind,Except.bind,pure,Except.pure,good]
+    · obtain ⟨_,bad,_⟩ := splitRun read
+      contradiction
+
+/-- The exact source reconstruction tested by round 11. This property
+retains the declaration check as well as the translator's replay. -/
+def AtDeclaration (c : Cx) (te : TypeExpr) (t : CTy) : Prop :=
+  ∃ source z, (callable c).source.get = some source ∧
+    (Check.ty te).run { source with cur := c.unit } = .ok (t,z)
+
+def PlainReplay (c : Cx) (te : TypeExpr) (e : Expr) (t : CTy) : Prop :=
+  replay c false te e = some t
+
+private theorem plainAnnotation {c : Cx} {te v t}
+    (read : annotation (callable c) false (some te) v = .ok t) :
+    ∃ ty, t = some ty ∧ AtDeclaration c te ty ∧ PlainReplay c te v ty := by
+  simp only [annotation] at read
+  split at read <;> try contradiction
+  split at read <;> try contradiction
+  rename_i source found _ ty z checked
+  split at read
+  · rename_i same
+    cases read
+    exact ⟨ty,rfl,⟨source,z,found,checked⟩,eq_of_beq same⟩
+  · obtain ⟨_,bad,_⟩ := splitRun read
+    contradiction
+
+theorem BlockScan.predicateAnnotation {n : Nat} {c : Cx} {p te e s xs tail}
+    (h : BlockScan c false n (.let_ p (some te) e s :: xs) tail) :
+    ∃ t, AtDeclaration c te t ∧ PlainReplay c te e t := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  simp only [Bool.false_eq_true,↓reduceIte] at head
+  obtain ⟨_,read,_⟩ := splitRun head
+  obtain ⟨ty,_,result⟩ := plainAnnotation read
+  exact ⟨ty,result⟩
+
+def ActionKeyAt (c : Cx) (e : Expr) (key : Option String) : Prop :=
+  actionKey c e = .ok key
+
+/-- Keep the positive and negative scan probes separate. The call
+proof can use the recorded signature to pick the appropriate side. -/
+theorem BlockScan.actionAnnotation {n : Nat} {c : Cx} {p te e s xs tail}
+    (h : BlockScan c true n (.let_ p (some te) e s :: xs) tail)
+    (plain : ∀ path fn a arg, e.k = .call (.mk (.path path) fn) [.mk a arg] →
+      Check.pathText path ≠ "one_of") :
+    (ActionKeyAt c e none ∧ ∃ t, AtDeclaration c te t ∧ PlainReplay c te e t) ∨
+    (∃ key, ActionKeyAt c e (some key) ∧ c.annNoNat (some te) = .ok ()) := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  simp only [↓reduceIte] at head
+  split at head
+  all_goals try
+    rename_i path fn a arg eq
+    rw [ite_eq_right (fun key => plain path fn a arg eq (eq_of_beq key))] at head
+  all_goals
+    obtain ⟨key,probe,next⟩ := splitRun head
+    cases key with
+    | none =>
+      obtain ⟨_,read,_⟩ := splitRun next
+      obtain ⟨ty,_,result⟩ := plainAnnotation read
+      exact .inl ⟨probe,ty,result⟩
+    | some key =>
+      obtain ⟨_,read,_⟩ := splitRun next
+      exact .inr ⟨key,probe,choiceAnnotation read⟩
+
+/-- The expected type determines the translator used at the RHS.
+The pattern reads the original, possibly uncoerced, type. -/
+def RhsScan (c : Cx) (j : Nat) (e : Expr) (w : Option CTy) : Prop :=
+  (match w with
+    | some t => if mentionsNat t then dest (walk 1000) (callable c) j t e
+                else value (walk 1000) (callable c) j e
+    | none => value (walk 1000) (callable c) j e) = .ok ()
+
+def BindingScan (c : Cx) (n : Nat) (e : Expr) (p : Pattern) : Prop :=
+  simple p = none → ∃ raw, typed c e.sp = some raw ∧ pattern c true n raw p = .ok ()
+
+theorem BlockScan.ordinary {step : Bool} {j : Nat} {c : Cx} {p ann e s xs tail}
+    (h : BlockScan c step (if step then j+2 else j+1) (.let_ p ann e s :: xs) tail)
+    (plain : step = true → ∀ path fn a arg, e.k = .call (.mk (.path path) fn) [.mk a arg] →
+      Check.pathText path ≠ "one_of")
+    (probe : step = true → ActionKeyAt c e none) :
+    ∃ w, Option.Rel (fun te t => AtDeclaration c te t ∧ PlainReplay c te e t) ann w ∧
+      RhsScan c j e w ∧
+      BindingScan c (j+1) e p := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  cases step <;> simp only [Bool.false_eq_true,↓reduceIte] at head
+  case' true =>
+    have key : actionKey (callable c) e = .ok none := probe rfl
+    split at head
+    all_goals try
+      rename_i path fn a arg eq
+      rw [ite_eq_right (fun k => plain rfl path fn a arg eq (eq_of_beq k))] at head
+    all_goals
+      obtain ⟨a,run,rest⟩ := splitRun head
+      rw [key] at run
+      cases run
+      simp only at rest
+      clear head
+      have head := rest
+  all_goals
+    obtain ⟨w,read,rest⟩ := splitRun head
+    refine ⟨w,?_,?_⟩
+    · cases ann with
+      | none => cases read; exact .none
+      | some te =>
+        obtain ⟨ty,rfl,result⟩ := plainAnnotation read
+        exact .some result
+    unfold RhsScan
+    cases w <;> simp only at rest ⊢
+    all_goals try split at rest <;> rename_i hty <;> simp only [hty,↓reduceIte]
+    all_goals
+      obtain ⟨_,rhs,rest⟩ := splitRun rest
+      refine ⟨rhs,?_⟩
+      intro no
+      simp only [no,Option.isNone_none,↓reduceIte] at rest
+      split at rest
+      · obtain ⟨_,pat,_⟩ := splitRun rest
+        exact ⟨_,by assumption,pat⟩
+      · contradiction
+
+theorem BlockScan.bound {j : Nat} {c : Cx} {p ann e s xs tail key ps t}
+    (h : BlockScan c true (j+2) (.let_ p ann e s :: xs) tail)
+    (plain : ∀ path fn a arg, e.k = .call (.mk (.path path) fn) [.mk a arg] →
+      Check.pathText path ≠ "one_of")
+    (probe : ActionKeyAt c e (some key))
+    (sig : c.st.callables.get? key = some (.action ps t)) :
+    c.annNoNat ann = .ok () ∧ pattern c true (j+1) t p = .ok () ∧
+      Scanned 1000 c (j+2) (.action e) := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  simp only [↓reduceIte] at head
+  split at head
+  all_goals try
+    rename_i path fn a arg eq
+    rw [ite_eq_right (fun k => plain path fn a arg eq (eq_of_beq k))] at head
+  all_goals
+    obtain ⟨a,run,next⟩ := splitRun head
+    have hit : actionKey (callable c) e = .ok (some key) := probe
+    rw [hit] at run
+    cases run
+    simp only at next
+    obtain ⟨_,read,rest⟩ := splitRun next
+    have table : (callable c).st.callables.get? key = some (.action ps t) := sig
+    simp only [table] at rest
+    obtain ⟨_,pat,rest⟩ := splitRun rest
+    obtain ⟨_,child,_⟩ := splitRun rest
+    exact ⟨choiceAnnotation read,pat,child⟩
+
+def PicksScan (c : Cx) (n : Nat) (d r : Expr) : Prop :=
+  picks (walk 1000) (callable c) n d r = .ok ()
+
+private theorem mapsSource {e d r} :
+    mapsArgs e = some (d,r) ↔ ∃ pos path fn a b sp,
+      e = .mk (.call (.mk (.path ⟨[⟨"maps",pos⟩],path⟩) fn) [.mk a d,.mk b r]) sp := by
+  constructor
+  · intro ok
+    unfold mapsArgs at ok
+    split at ok
+    · rename_i id path fn a keys b vals eq
+      obtain ⟨text,pos⟩ := id
+      by_cases name : text = "maps"
+      · subst text
+        cases ok
+        cases e
+        cases eq
+        exact ⟨_,_,_,_,_,_,rfl⟩
+      · simp [name,guard] at ok; contradiction
+    · contradiction
+  · rintro ⟨_,_,_,_,_,_,rfl⟩; rfl
+
+theorem BlockScan.draw {n : Nat} {c : Cx} {p ann path fn a e sp s xs tail}
+    (h : BlockScan c true n
+      (.let_ p ann (.mk (.call (.mk (.path path) fn) [.mk a e]) sp) s :: xs) tail)
+    (one : Check.pathText path = "one_of") :
+    let maps := fun d r => ∃ pos path fn a b sp,
+      e = .mk (.call (.mk (.path ⟨[⟨"maps",pos⟩],path⟩) fn) [.mk a d,.mk b r]) sp
+    ((¬ ∃ d r, maps d r) ∧ Scanned 1000 c n (.value e)) ∨
+      ∃ d r, maps d r ∧ PicksScan c n d r := by
+  dsimp only
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  simp only [Expr.k,one,beq_self_eq_true,↓reduceIte] at head
+  split at head
+  · obtain ⟨_,bad,_⟩ := splitRun head
+    contradiction
+  · obtain ⟨_,_,rest⟩ := splitRun head
+    split at rest
+    · obtain ⟨_,child,_⟩ := splitRun rest
+      exact .inr ⟨_,_,mapsSource.mp (by assumption),child⟩
+    · rename_i no
+      obtain ⟨_,child,_⟩ := splitRun rest
+      refine .inl ⟨?_,child⟩
+      rintro ⟨d,r,yes⟩
+      have found := (mapsSource (e := e) (d := d) (r := r)).mpr yes
+      rw [no] at found
+      contradiction
+
+/-- A successful scan of a one_of head has already excluded a
+destructured binder and a Nat annotation. -/
+theorem BlockScan.oneOf {n : Nat} {c : Cx} {p ann path fn a e sp s xs tail}
+    (h : BlockScan c true n
+      (.let_ p ann (.mk (.call (.mk (.path path) fn) [.mk a e]) sp) s :: xs) tail)
+    (one : Check.pathText path = "one_of") :
+    (simple p).isNone = false ∧ c.annNoNat ann = .ok () := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  simp only [Expr.k,one,beq_self_eq_true,↓reduceIte] at head
+  split at head
+  · obtain ⟨_,bad,_⟩ := splitRun head
+    contradiction
+  · rename_i named
+    obtain ⟨_,read,_⟩ := splitRun head
+    exact ⟨Bool.eq_false_iff.mpr named,choiceAnnotation read⟩
+
+theorem BlockScan.guard {n : Nat} {c : Cx} {e s xs tail}
+    (h : BlockScan c true n (.require e s :: xs) tail) :
+    AtTypeScan 1000 c n e := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  obtain ⟨_,read,_⟩ := splitRun head
+  exact read
+
+theorem BlockScan.matchGuard {n : Nat} {c : Cx} {p e s xs tail}
+    (h : BlockScan c true n (.requireLet p e s :: xs) tail) :
+    Scanned 1000 c n (.value e) ∧
+      ∃ t, typed c e.sp = some t ∧ pattern c false n t p = .ok () := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  obtain ⟨_,read,h⟩ := splitRun head
+  split at h
+  · rename_i t found
+    obtain ⟨_,pat,_⟩ := splitRun h
+    exact ⟨read,t,found,pat⟩
+  · obtain ⟨_,bad,_⟩ := splitRun h
+    contradiction
+
+theorem BlockScan.tail {step : Bool} {c : Cx} {n : Nat} {e : Expr}
+    (h : BlockScan c step n [] e) :
+    Scanned 1000 c n (if step then .action e else .value e) := by
+  simp only [BlockScan,block] at h
+  rw [List.forIn_nil, pure_bind] at h
+  exact h
+
+theorem Scanned.actionRoom {d n : Nat} {c : Cx} {e : Expr}
+    (h : Scanned d c n (.action e)) : 0 < n := by
+  cases d with
+  | zero => contradiction
+  | succ d => exact tailRoom (d := d) (step := true) (e := e) h
+
+theorem Scanned.branches {d n : Nat} {c : Cx} {test no : Expr} {yes : Block} {sp : Span}
+    (h : Scanned d c (n+1) (.action (.mk (.if_ test yes (some no)) sp))) :
+    ∃ k, d = k+1 ∧ AtTypeScan k c n test ∧ Scanned k c n (.block true yes) ∧
+      Scanned k c n (.action no) := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Scanned,walk] at h
+    obtain ⟨_,_,h⟩ := splitRun h
+    simp only [action,Expr.k,Nat.add_sub_cancel] at h
+    obtain ⟨_,guard,h⟩ := splitRun h
+    obtain ⟨_,block,h⟩ := splitRun h
+    exact ⟨d,rfl,guard,block,h⟩
+
+theorem Scanned.actionBlock {d n : Nat} {c : Cx} {b : Block} {sp : Span}
+    (h : Scanned d c (n+1) (.action (.mk (.block b) sp))) :
+    ∃ k, d = k+1 ∧ Scanned k c n (.block true b) := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Scanned,walk] at h
+    obtain ⟨_,_,h⟩ := splitRun h
+    exact ⟨d,rfl,h⟩
+
+/-- Steps that go through the ordinary value checker and return
+directly. Calls and methods have their own action probe. -/
+def directValue : ExprKind → Bool
+  | .block .. | .if_ .. | .any .. | .match_ .. | .random .. | .call .. | .method .. => false
+  | _ => true
+
+theorem Scanned.stateValue {d n : Nat} {c : Cx} {e}
+    (h : Scanned d c (n+1) (.action e)) (plain : directValue e.k = true) :
+    ∃ k, d = k+1 ∧ Scanned k c n (.value e) := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Scanned,walk] at h
+    obtain ⟨_,_,h⟩ := splitRun h
+    refine ⟨d,rfl,?_⟩
+    unfold action at h
+    split at h <;> first
+      | exact h
+      | (rename_i eq; rw [eq] at plain; contradiction)
+
+theorem Scanned.stateRecord {d n : Nat} {c : Cx} {p args fs base sp}
+    (h : Scanned d c (n+1) (.action (.mk (.struct p args fs base) sp))) :
+    ∃ k, d = k+1 ∧ Scanned k c n (.value (.mk (.struct p args fs base) sp)) :=
+  h.stateValue rfl
 
 private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUnit}
     (h : forIn xs PUnit.unit (fun x _ => do f x; pure (.yield PUnit.unit)) = .ok u) :
@@ -611,15 +1007,15 @@ private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUn
     cases done
     exact List.forall_mem_cons.mpr ⟨result,ih rest⟩
 
-/-- Every statement spends at least one unit. The scanner must also be
-able to enter the tail after the block wrapper. This is the strict bound
-used at the start of both statement inductions. -/
-theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
+/-- Keep enough room for every suffix and the final tail, including
+after any number of two-unit bindings. -/
+theorem scanBlock {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
     {xs : List Stmt} {e : Expr} {sp}
     (selected : roots st = .ok rs) (ok : scan st = .ok ())
     (member : if step then r = rs.initial ∨ r = rs.next else ∃ p ∈ rs.tests, r = p.val)
     (body : r.fn.body = .mk xs e sp) :
-    xs.length < (if step then 999 else 998) := by
+    BlockScan (Cx.forCall st r.unit r.key r.fn.name.text) step
+      (if step then 999 else 998) xs e := by
   unfold scan at ok
   obtain ⟨_,sel,h⟩ := splitRun ok
   obtain rfl := Except.ok.inj (sel.symm.trans selected)
@@ -637,7 +1033,23 @@ theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
       · exact next
   rw [scanRoot,body,walk] at root
   obtain ⟨_,_,blockOk⟩ := splitRun root
-  have room := blockRoom (d := 999) (step := step) (xs := xs) (e := e) (sp := sp) blockOk
-  cases step <;> exact room
+  cases step <;> exact blockOk
+
+theorem scanCost {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
+    {xs : List Stmt} {e : Expr} {sp}
+    (selected : roots st = .ok rs) (ok : scan st = .ok ())
+    (member : if step then r = rs.initial ∨ r = rs.next else ∃ p ∈ rs.tests, r = p.val)
+    (body : r.fn.body = .mk xs e sp) :
+    (xs.map (stmtCost step)).sum < (if step then 999 else 998) := by
+  have root := scanBlock selected ok member body
+  exact blockRoom (d := 999) (step := step) (xs := xs) (e := e) (sp := default) root
+
+theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
+    {xs : List Stmt} {e : Expr} {sp}
+    (selected : roots st = .ok rs) (ok : scan st = .ok ())
+    (member : if step then r = rs.initial ∨ r = rs.next else ∃ p ∈ rs.tests, r = p.val)
+    (body : r.fn.body = .mk xs e sp) :
+    xs.length < (if step then 999 else 998) :=
+  Nat.lt_of_le_of_lt (length_le_cost step xs) (scanCost selected ok member body)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
