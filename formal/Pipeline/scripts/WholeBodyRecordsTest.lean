@@ -123,6 +123,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueBranch.checked, ``QueueAt.branches, ``orderedValues,
     ``InferenceOrder.bounds, ``ValuePath.room, ``valueArmLookups,
     ``valueArmPlan,
+    ``ArmScan.failure,
     ``stepArmLookups, ``stepArmPlan,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,

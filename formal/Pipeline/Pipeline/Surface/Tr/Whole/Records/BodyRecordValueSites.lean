@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 
 /-! F0019, #440. Locate the constructor table for a value pattern
@@ -142,15 +143,14 @@ theorem valueArmLookups {raw result : V} {after : St} {τ : Ty}
     (valid : Index.State (extent b) b) (expected : Good (extent b) want)
     (post : Pass.Tables z c.st)
     (pos : xs[i]? = some (.mk p body sp))
-    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
-    (fuel : k ≤ n) (scan : BodyLimits.pattern c false k t p = .ok ()) :
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t) :
     ∃ v u start order q a pat m w r y,
       (Check.exprAt d e none).run b = .ok (v,u) ∧ v.ty = t ∧
       InferenceOrder xs want u start order ∧
       BeforeRow d xs t i q w start want order ∧ Check.enter.run q = .ok ((),a) ∧
       (Check.patternAt d p t none).run a = .ok (pat,m) ∧
       (Check.exprAt d body w).run m = .ok (r,y) ∧ Front.lay st Front.layDepth r.ty = some τ ∧
-      BodyStmt.Guard.Lookups c d a p t := by
+      ArmScan c d a p t n := by
   obtain ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,cover,row,
     prior,enter,pattern,child,lay⟩ := valueArmLayout visit pos
   have same := recorded expr
@@ -171,9 +171,10 @@ theorem valueArmLookups {raw result : V} {after : St} {τ : Ty}
     (unit.trans (cur.trans base))
   have last := (afterPattern prior runs pos enter pattern).trans
     (((Pass.Safe.exhaustive _ _ _).tables cover).trans post)
-  have facts := BodyStmt.Guard.orderedPrefixes reg atA (Bound.more le arg) pattern caller last
+  have facts := BodyStmt.Guard.orderedFacts reg atA (Bound.more le arg) pattern caller last
   exact ⟨v,u,start,order,q,a,pat,m,w,r,y,expr,rfl,picked,prior,enter,pattern,child,lay,
-    BodyStmt.Guard.Prefixes.lookups home clear (by omega) scan facts⟩
+    facts.2 ⟨home,clear⟩,fun le ok =>
+      BodyStmt.Guard.Prefixes.lookups home clear (by omega) ok facts.1⟩
 
 private theorem nameFacts (path : ValuePath rs Γ c d b e want n) :
     BodyStmt.Separate c ∧ BodyStmt.Spare c := by
@@ -221,8 +222,8 @@ theorem valueArmPlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
         BodyStmt.Post st m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx ∧
         BodyStmt.Separate r.cx ∧ BodyStmt.Spare r.cx) := by
   obtain ⟨v,u,start,order,q,a,pat,m,w,val,y,expr,same,picked,prior,enter,pattern,child,ty,sites⟩ :=
-    valueArmLookups selected visit valid expected post pos recorded fuel scan
-  obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c d pattern sites (Φ := Φ) (c := c.deeper)
+    valueArmLookups selected visit valid expected post pos recorded
+  obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c d pattern (sites.lookups fuel scan) (Φ := Φ) (c := c.deeper)
     rfl rfl layout (protectedScrutinee c) BodyStmt.Guard.variableRead scan
   have bound : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
   refine ⟨v,u,start,order,q,a,pat,m,w,val,y,r,expr,same,picked,prior,enter,pattern,child,ty,
