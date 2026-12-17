@@ -259,6 +259,14 @@ theorem allArray {xs : Array α} (h : ∀ a : α, Good n a) : Good n xs :=
 theorem allTable [BEq κ] [Hashable κ] {xs : Std.HashMap κ α} (h : ∀ a : α, Good n a) :
     Good n xs := fun _ => allOpt h
 
+theorem Good.insertIfNew [BEq κ] [Hashable κ] [LawfulBEq κ] {xs : Std.HashMap κ α} {k x}
+    (h : Good n xs) (a : Good n x) : Good n (xs.insertIfNew k x) := by
+  intro j
+  rw [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew]
+  split
+  · exact Good.some a
+  · rw [← Std.HashMap.get?_eq_getElem?]; exact h _
+
 theorem Good.readBang [BEq κ] [Hashable κ] [LawfulBEq κ] [Inhabited α] {xs : Std.HashMap κ α} {x}
     (h : Good n xs) (d : Good n (default : α)) : Good n (xs.get! x) := by
   rw [Std.HashMap.get!_eq_getElem!,Std.HashMap.getElem!_eq_get!_getElem?]
@@ -295,7 +303,8 @@ theorem push {d : Check.TypeDef} {k : Nat → M β}
   have start : State (extent s).push
       {s with types := s.types.push d, typeUnits := s.typeUnits.push s.cur} :=
     ⟨Good.arrayPush old.types (Bound.more le val),old.names,old.ctors,old.atoms,old.aliases,old.consts,
-      old.callables,old.derived,old.body,old.self,old.subst,old.monoTypes,old.origin,old.pending,old.homes.push,old.entries⟩
+      old.callables,old.derived,old.body,old.self,old.subst,old.monoTypes,old.origin,old.pending,old.homes.push,old.entries,
+      old.tyAt,old.monoTy⟩
   obtain ⟨large,post⟩ := rest _ _ le (Nominal.single (Nat.lt_succ_self _))
     (by simp only [extent,Array.size_push]; exact Extent.refl _)
     (by simp only [extent,Array.size_push]; exact start) last

@@ -1,8 +1,8 @@
 import Pipeline.Surface.Tr.Whole.Records.CheckerRegistry
 
 /-! Nominal IDs in checker values refer to rows already allocated.
-Only data returned to the checker need a bound. Observational side
-tables, diagnostics, the syntax and the call graph never supply a type. -/
+Include expression types observed by the scanner as well as types
+returned to the checker itself. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St M)
@@ -151,6 +151,8 @@ structure State (n : Extent) (s : St) : Prop where
   pending : Good n s.pending
   homes : Homes s.types s.typeUnits
   entries : Entries s
+  tyAt : Good n s.tyAt
+  monoTy : Good n s.monoTy
 
 instance : Bound St := ⟨State, by
   intro n m a h p

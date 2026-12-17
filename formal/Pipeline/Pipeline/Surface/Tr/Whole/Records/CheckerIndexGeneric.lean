@@ -50,7 +50,8 @@ private theorem allocate {α : Type} [Bound α] {n : Extent} {key : String} {tys
     refine ⟨Good.arrayPush old.types (Good.row (Bound.more (Extent.trans small le) ok)),
       old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
       old.self,old.subst,Good.cons (Good.makePair (Good.makePair trivial args') fresh) old.monoTypes,
-      Good.insert old.origin (Good.makePair trivial args'),old.pending,old.homes.push,old.entries⟩
+      Good.insert old.origin (Good.makePair trivial args'),old.pending,old.homes.push,old.entries,
+      old.tyAt,old.monoTy⟩
   have lower := Extent.trans small le
   obtain ⟨large,post,payload⟩ := safe _ lower (by simp only [extent,Array.size_push]; exact Extent.refl _)
     (by simp only [extent,Array.size_push]; exact start) body
@@ -58,7 +59,8 @@ private theorem allocate {α : Type} [Bound α] {n : Extent} {key : String} {tys
   refine ⟨Extent.trans lower large,?_,Bound.more large fresh⟩
   exact ⟨Good.modifyArray post.types (fun _ _ => Good.row (value payload)),post.names,post.ctors,
     post.atoms,post.aliases,post.consts,post.callables,post.derived,post.body,post.self,post.subst,
-    post.monoTypes,post.origin,post.pending,post.homes.modify,post.entries⟩
+    post.monoTypes,post.origin,post.pending,post.homes.modify,post.entries,
+      post.tyAt,post.monoTy⟩
 
 theorem advance_instTysAt {n k} (_ih : Step n) a b c (_b : Good k b) :
     Safe k (Check.instTysAt (n+1) a b c) := by
