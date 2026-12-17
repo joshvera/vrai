@@ -177,7 +177,7 @@ theorem stepsInduction {st : St} {rs : BodyLimits.RequestRoots st}
     (bindCase : ∀ b m p t e s rest,
       (Check.stepStmtAt d (.let_ p t e s)).run b = .ok ((),m) →
       (steps d state rest tail).run m = .ok ((),after) →
-      BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
+      BodyLimits.SpanInjective st →
       P m rest → P b (.let_ p t e s :: rest))
     (guardCase : ∀ b m e s rest,
       (Check.stepStmtAt d (.require e s)).run b = .ok ((),m) →
@@ -197,8 +197,7 @@ theorem stepsInduction {st : St} {rs : BodyLimits.RequestRoots st}
     obtain ⟨mid,head,next⟩ := stepsCons run
     cases s with
     | let_ p t e s =>
-      exact bindCase _ _ _ _ _ _ _ head next (BodyLimits.roots_spanInjective selected)
-        (BodyLimits.roots_distinctDeclarations selected) (ih next)
+      exact bindCase _ _ _ _ _ _ _ head next (BodyLimits.roots_spanInjective selected) (ih next)
     | require e s => exact guardCase _ _ _ _ _ head next (ih next)
     | requireLet p e s =>
       exact matchCase _ _ _ _ _ _ head next (BodyLimits.roots_spanInjective selected) (ih next)
@@ -211,7 +210,7 @@ theorem valuesInduction {st : St} {rs : BodyLimits.RequestRoots st}
     (bindCase : ∀ b m p t e s rest,
       (binding d (.let_ p t e s)).run b = .ok ((),m) →
       (values d want rest tail).run m = .ok (v,after) →
-      BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
+      BodyLimits.SpanInjective st →
       P m rest → P b (.let_ p t e s :: rest)) :
     P before ss := by
   induction ss generalizing before with
@@ -222,11 +221,26 @@ theorem valuesInduction {st : St} {rs : BodyLimits.RequestRoots st}
     obtain ⟨mid,head,next⟩ := valuesCons run
     cases s with
     | let_ p t e s =>
-      exact bindCase _ _ _ _ _ _ _ head next (BodyLimits.roots_spanInjective selected)
-        (BodyLimits.roots_distinctDeclarations selected) (ih next)
+      exact bindCase _ _ _ _ _ _ _ head next (BodyLimits.roots_spanInjective selected) (ih next)
     | require e s => contradiction
     | requireLet p e s => contradiction
 
+
+/-- Unannotated value lets do no type lookup before checking the RHS.
+The pattern receives exactly its type and opaque-field information. -/
+theorem unannotatedRun {p : Pattern} {e : SExpr}
+    (run : (binding d (.let_ p none e sp)).run before = .ok ((),after)) :
+    ∃ w mid, (Check.exprAt d e none).run before = .ok (w,mid) ∧
+      (Check.letPatternAt d p w.ty w.plain).run mid = .ok ((),after) := by
+  change (do let w ← Check.exprAt d e none
+             Check.letPatternAt d p w.ty w.plain : Check.M Unit).run before = _ at run
+  rw [StateT.run_bind] at run
+  cases h : (Check.exprAt d e none).run before with
+  | error err => rw [h] at run; contradiction
+  | ok pair =>
+    obtain ⟨w,mid⟩ := pair
+    rw [h,bindOk] at run
+    exact ⟨w,mid,rfl,run⟩
 
 /-- A name consumes the value before extending either environment. -/
 theorem valueName {x : Ident} {t e} {u : STm Φ Γ}
@@ -284,7 +298,13 @@ budget invariant and the mutual child hypotheses are available from #440.
 Live indexes a reached suffix by its checker state, remaining translation
 fuel and target context. A guard preserves that context. A binding must
 supply the suffix invariant in the extended context, not at block entry.
-The fuel index k denotes k+1 available units at the block. -/
+The fuel index k denotes k+1 available units at the block.
+
+Open laws for round 8 (see docs/research/induct-stmt.md). Annotation
+replay needs aliasTys and constTys hits to agree with fresh checks under
+the active substitution, including range equality and the declaration
+owner of each constant endpoint. Neither occurrence uniqueness nor a
+matching cache key establishes these laws. -/
 variable {st : St} {rs : BodyLimits.RequestRoots st}
   (Live : St → List SStmt → Nat → TyEnv → Cx → Prop)
 
@@ -304,29 +324,29 @@ example (selected : BodyLimits.roots st = .ok rs)
   · intro b checked n Δ c live eq
     obtain ⟨a,h⟩ := tailIH b n Δ c live eq checked
     exact ⟨a,actionNil h⟩
-  · intro b m p ann e s rest head next spans decls ih n Δ c live eq
+  · intro b m p ann e s rest head next spans ih n Δ c live eq
     by_cases choice : ∃ path sp args, e.k = .call (.mk (.path path) sp) args ∧
         Check.pathText path = "one_of"
     · by_cases maps : ∃ f a i u v r t z, e.k = .call f [.mk a
           (.mk (.call (.mk (.path ⟨[i],u⟩) v) [r,t]) z)] ∧ i.text = "maps"
-      · sorry -- one_of(maps): closed picks or symbolic fallback
-      · sorry -- one_of: ordinary set
+      · sorry -- maps: bound owner and range equality for closed keys, annotation replay
+      · sorry -- one_of: set type lookup and annotation replay for annNoNat
     · by_cases action : ∃ w u call z,
           (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧
           (Check.actionCallAt d e).run u = .ok (some call,z)
       · by_cases name : ∃ q pos, p = .mk (.path q) pos
-        · sorry -- bound action, name
-        · sorry -- bound action, tuple
+        · sorry -- bound name: action resolution and signature lookup, annotation replay
+        · sorry -- bound tuple: action resolution, signature and pattern lookup, annotation replay
       · by_cases name : ∃ x path pos, p = .mk (.path ⟨[x],path⟩) pos
-        · sorry -- ordinary action-local name
-        · sorry -- ordinary action-local pattern
+        · sorry -- value name: negative action lookup and annotation replay
+        · sorry -- value pattern: negative action lookup, pattern lookup and annotation replay
   · intro b m e s rest head next ih n Δ c live eq
     obtain ⟨w,read⟩ := guardRun head
     obtain ⟨j,t,rfl,test,more⟩ := guardIH b m e s rest n Δ c w live eq read
     obtain ⟨a,h⟩ := ih j Δ c more eq
     exact ⟨_,guardCons s test h⟩
   · intro b m p e s rest head next spans ih n Δ c live eq
-    sorry -- require let: extend the matching suffix only
+    sorry -- require let: scrutinee and pattern lookup in the effective instance
 
 example (selected : BodyLimits.roots st = .ok rs)
     (run : (values d want ss tail).run before = .ok (v,after))
@@ -334,10 +354,11 @@ example (selected : BodyLimits.roots st = .ok rs)
     (tailIH : ∀ b n Δ c, Live b [] n Δ c → c.st = st →
       (Check.exprAt d tail want).run b = .ok (v,after) →
       ∃ t, tr n Φ Δ c tail = .ok ⟨τ,t⟩)
-    (nameIH : ∀ b m (x : Ident) path pat ann e s rest n Δ c,
-      Live b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e s :: rest) n Δ c → c.st = st →
-      (binding d (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e s)).run b = .ok ((),m) →
-      ∃ j u, n = j+1 ∧ trLetValue n Φ Δ c ann e = .ok u ∧
+    (nameIH : ∀ b m (x : Ident) path pat e s rest n Δ c (w : V) mid,
+      Live b (.let_ (.mk (.path ⟨[x],path⟩) pat) none e s :: rest) n Δ c → c.st = st →
+      (Check.exprAt d e none).run b = .ok (w,mid) →
+      (Check.letPatternAt d (.mk (.path ⟨[x],path⟩) pat) w.ty w.plain).run mid = .ok ((),m) →
+      ∃ j u, n = j+1 ∧ tr j Φ Δ c e = .ok u ∧
         Live m rest j (Δ.extend (c.name x.text) u.ty) (c.bind x.text)) :
     ∀ n Δ c, Live before ss n Δ c → c.st = st →
       ∃ t, trBlock (n+1) Φ Δ c ss tail = .ok ⟨τ,t⟩ := by
@@ -346,12 +367,20 @@ example (selected : BodyLimits.roots st = .ok rs)
   · intro b checked n Δ c live eq
     obtain ⟨t,h⟩ := tailIH b n Δ c live eq checked
     exact ⟨t,valueNil h⟩
-  · intro b m p ann e s rest head next spans decls ih n Δ c live eq
+  · intro b m p ann e s rest head next spans ih n Δ c live eq
     by_cases simple : ∃ x path pat, p = .mk (.path ⟨[x],path⟩) pat
     · obtain ⟨x,path,pat,rfl⟩ := simple
-      obtain ⟨j,u,rfl,rhs,more⟩ := nameIH b m x path pat ann e s rest n Δ c live eq head
-      obtain ⟨r,h⟩ := ih j _ _ more eq
-      exact ⟨_,valueName path pat s rhs h⟩
-    · sorry -- wildcard or tuple, including nested destructuring
+      cases ann with
+      | some te =>
+        sorry -- annotation replay, including Self owner and substitution cache agreement
+      | none =>
+        obtain ⟨w,mid,checked,pattern⟩ := unannotatedRun head
+        obtain ⟨j,u,rfl,rhs,more⟩ := nameIH b m x path pat e s rest n Δ c w mid live eq checked pattern
+        obtain ⟨r,h⟩ := ih j _ _ more eq
+        have read : trLetValue (j+1) Φ Δ c none e = .ok u := by
+          rw [trLetValue.eq_def]
+          exact rhs
+        exact ⟨_,valueName path pat s read h⟩
+    · sorry -- pattern and tail type lookup, annotation replay if present
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

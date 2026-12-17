@@ -16,7 +16,8 @@ Each open row has one explicit `sorry` in the examples.
 | Checker branch | Translation step or rejection |
 | --- | --- |
 | `blockAt`, empty list | `valueNil` passes the checked tail term through unchanged. |
-| `blockAt`, `let_`, single name | `valueName` consumes the RHS before extending the environment. The child handles an absent or present annotation. |
+| `blockAt`, `let_`, single name without annotation | `valueName` consumes the expression child before extending the environment. |
+| `blockAt`, `let_`, annotated name | Open. Replay the annotation in the final unit, including the bare `Self` exception. |
 | `blockAt`, `let_`, wildcard or tuple | Open. Bind `_` as a name, descend through nested tuples and use `trBlockAt` for the suffix. |
 | `blockAt`, `require` | Impossible by `valuesInduction`. |
 | `blockAt`, `requireLet` | Impossible by `valuesInduction`. |
@@ -54,10 +55,39 @@ checker depth constant and quantify over independent translation fuel.
   `exists_` are rejected as steps. These are dependencies of the tail
   hypothesis. No statement case claims a proof for those families.
 
+## Open lookup laws, round 8
+
+These are obligations on reached sites. The names below describe the
+needed equations and make no claim that a corresponding lemma exists.
+
+* **Annotation replay.** Compare `Check.tyAt` at the original site with
+  `Cx.letAnnotation` for ordinary lets and `Cx.annTy` for bound actions
+  and choices. A bare `Self` in an ordinary let needs the recorded RHS
+  struct owner. Otherwise establish agreement or `AnnotationScope`.
+  A cache hit in `aliasTys` or `constTys` must agree with fresh resolution
+  under the applicable substitution in the declaration unit. Reusing a
+  name alone does not establish this.
+* **Constant bound owner and range equality.** For each constant endpoint
+  recover its defining unit and declaration through imports. Equality of
+  range types must preserve both effective bounds, including the exclusive
+  upper adjustment. This matters for annotation replay, state layouts
+  and the closed-key strategy of `one_of(maps(...))`.
+* **Action resolution and signature.** Relate the checker probe after the
+  annotation to `calledAction` and `actionOf` in the effective instance.
+  Preserve negative results for ordinary values and the return layout for
+  bound names and tuples.
+* **Expression and pattern lookup.** Recover effective type, resolution,
+  pattern and coercion writes independently, including fallback reads.
+  The set element, scrutinee, pattern bindings, tail type and branch join
+  each need their own site. The `plain` premises on `returnSelf`,
+  `valueBlock` and `valueIf` still need local absence of a coercion or
+  the separate conversion case. Record children need field owner and
+  layout agreement for explicit and inherited fields.
+
 ## Proof boundary
 
 The inductions use `BodyLimits.roots st = .ok rs` to recover occurrence
-and declaration uniqueness. Selection alone cannot relate an arbitrary
+uniqueness. Selection alone cannot relate an arbitrary
 intermediate checker run to a selected declaration. The examples leave
 that relation, environment alignment and the remaining budget abstract
 as `Live`. Its binding and pattern extension laws must come from the
