@@ -77,7 +77,7 @@ private theorem source {g model step xs}
     (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs)
     (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) (action : step = true) :
-    d = checkDepth-1 ∧ ∃ (w : History g model st) i q ss s start, At w i q ∧
+    d = checkDepth-1 ∧ ∃ w : History g model st, ∃ i q ss s start, At w i q ∧
       q.sig.action = true ∧ q.sig.result = rs.state ∧ q.item.body = .mk ss tail s ∧
       Check.enter.run q.start = .ok ((),start) ∧ Before (checkDepth-1) start ss b xs := by
   revert action
