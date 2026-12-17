@@ -12,20 +12,21 @@ def pcTerm : Tm .empty Step Pc :=
     ⟨.var "State::step.p",.var rfl⟩
 
 def active (i : Nat) : Tm .empty Branch .bool :=
-  let m := "State::step.$m"
-  Tm.matchSum (⟨.var "State::step.$s",.var rfl⟩ : Tm .empty Branch Pc)
-    "_" (Tm.boolLit (decide (0 = i))) m
+  let m := Pipeline.Surface.Tr.generated "m"
+  let ignored := Pipeline.Surface.Tr.generated "ignore"
+  Tm.matchSum (⟨.var scrutinee,.var rfl⟩ : Tm .empty Branch Pc)
+    ignored (Tm.boolLit (decide (0 = i))) m
     (Tm.matchSum (a := .bool) (b := .sum .bool .bool) ⟨.var m,.var rfl⟩
-      "_" (Tm.boolLit (decide (1 = i))) m
+      ignored (Tm.boolLit (decide (1 = i))) m
       (Tm.matchSum (a := .bool) (b := .bool) ⟨.var m,.var rfl⟩
-        "_" (Tm.boolLit (decide (2 = i))) m
-        (Tm.letIn (a := .bool) "_" ⟨.var m,.var rfl⟩ (Tm.boolLit (decide (3 = i))))))
+        ignored (Tm.boolLit (decide (2 = i))) m
+        (Tm.letIn (a := .bool) ignored ⟨.var m,.var rfl⟩ (Tm.boolLit (decide (3 = i))))))
 
 def takeLock := Ta.req unlocked (Ta.ret (value 2 (some 0)))
 def branches : List (Ta .empty Branch State) :=
   [Ta.req (active 0) (Ta.ret (value 1 none)),Ta.req (active 1) takeLock,
    Ta.req (active 2) (Ta.ret (value 3 none)),Ta.req (active 3) (Ta.ret (value 0 (some 1)))]
-def stepAct := Ta.letAct "State::step.$s" pcTerm (Ta.any branches)
+def stepAct := Ta.letAct scrutinee pcTerm (Ta.any branches)
 
 theorem Sites.acquire (h : Sites st) :
     trA (k+13) .empty Branch (own st) _ (Alg.act .empty State) (Out.top State)
