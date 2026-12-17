@@ -144,16 +144,18 @@ def regenerate(out: Path, current: bool) -> None:
 
 def current_pairs() -> bytes:
     """Apply the known translator name changes to the baseline only, never to observations."""
-    # Cx.temp uses lexical depth since #361. Inline calls use the resolved trait key.
+    # Cx.temp encodes role, lexical depth (#361) and scope in the hygienic name (#440).
     names = {
-        "init.__l998": "init.$l0", "init.__l996": "init.$l1",
-        "init.__l994": "init.$l2", "init.__l992": "init.$l3",
-        "init_no_bcast.__l998": "init_no_bcast.$l0",
-        "State::write.__l989": "State::write.$l0",
-        "State::read.__l990": "State::read.$l0",
-        "State::bump.__l989": "State::bump.$l0",
-        "State::bump.__l987": "State::bump.$l1",
-        "State::step.__l989": "State::step.$l0",
+        "init.__l998": "$l:0:init", "init.__l996": "$l:1:init",
+        "init.__l994": "$l:2:init", "init.__l992": "$l:3:init",
+        "init_no_bcast.__l998": "$l:0:init_no_bcast",
+        "State::write.__l989": "$l:0:State::write",
+        "State::read.__l990": "$l:0:State::read",
+        "State::bump.__l989": "$l:0:State::bump",
+        "State::bump.__l987": "$l:1:State::bump",
+        "State::step.__l989": "$l:0:State::step",
+        "State::receive.__s": "$subsetS:0:State::receive",
+        "State::receive.__x": "$subsetX:0:State::receive",
         "Cell::add.": "<Cell as Counter>::add.",
         "Mem::": "<Mem as Log>::", "Tail::": "<Tail as Log>::",
     }
