@@ -8,7 +8,8 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
 open BodyLimits (Problem ScanCx site RequestRoots Root roots scan scanRoot stmtCost directValue
   stateScope boundVisit)
-open BodyLimits.Failure (visit suffix rootCx charge rootRun expected immediate tested)
+open BodyLimits.Failure (visit suffix rootCx charge rootRun expected immediate tested
+  BindingIssue BindingReady bindingCases)
 
 variable {g : Graph} {m : String} {p : Problem} {c : ScanCx} {n d : Nat}
   {e : Expr} {tag : BodyLimits.Tag} {step : Bool} {st : Check.St} {rs : RequestRoots st}
@@ -347,14 +348,14 @@ theorem GuardLimit.rejects (why : GuardLimit c n x s tag) :
 
 /-- After recovering the checked pattern, only recursive values and
 ordinary bindings need further analysis. -/
-inductive GuardRest (d : Nat) (c : ScanCx) (fuel : Nat) (p : Problem) : Stmt → Prop where
+inductive GuardRest (d : Nat) (c : ScanCx) (step : Bool) (fuel : Nat) (p : Problem) : Stmt → Prop where
   | expected {y : Expr} (room : fuel-1 = j+1) (slow : immediate c y = false)
       (more : ValueRest c j y) (bad : visit d c j (.value y) = .error p) :
-      GuardRest d c fuel p (.require y sp)
+      GuardRest d c step fuel p (.require y sp)
   | scrutinee {y : Expr} (more : ValueRest c (fuel-1) y)
       (bad : visit d c (fuel-1) (.value y) = .error p) :
-      GuardRest d c fuel p (.requireLet q y sp)
-  | binding : GuardRest d c fuel p (.let_ q ann y sp)
+      GuardRest d c step fuel p (.requireLet q y sp)
+  | binding (ready : BindingReady c step q ann y) : GuardRest d c step fuel p (.let_ q ann y sp)
 
 /-- This is a premise of the local inversion only. At selected roots
 the actual committed slot supplies the scrutinee type before scanning. -/
@@ -366,22 +367,32 @@ def GuardReads (rs : RequestRoots st) : Prop :=
   ∀ {j b r before x after y sp}, RootAt rs j b r →
     r.fn.body = .mk (before ++ x :: after) y sp → GuardRead (rootCx st r) x
 
+inductive StatementLimit (c : ScanCx) (step : Bool) (n : Nat) : Stmt → Span → BodyLimits.Tag → Prop where
+  | guard (why : GuardLimit c n stmt loc t) : StatementLimit c step n stmt loc t
+  | binding (why : BindingIssue c step q ann y loc t) :
+      StatementLimit c step n (.let_ q ann y sp) loc t
+
 theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
     (stop : Stops (d+2) c n step x p) (present : GuardRead c x) :
-    (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ GuardLimit c n x loc t) ∨
-      GuardRest (d+2) c n p x := by
+    (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ StatementLimit c step n x loc t) ∨
+      GuardRest (d+2) c step n p x := by
   cases x with
-  | let_ => exact .inr .binding
+  | let_ q ann y sp =>
+    rcases bindingCases c step q ann y with ready | ⟨loc,t,msg,why,fail⟩
+    · exact .inr (.binding ready)
+    have eq := (stop [] y).symm.trans (fail (d+2) n sp [] y)
+    cases eq
+    exact .inl ⟨loc,t,⟨rfl,rfl,rfl⟩,rfl,.binding why⟩
   | require y sp =>
     rcases expectedFailure hc (stop.guard hc) with ⟨loc,t,eq,why⟩ | ⟨_,room,slow,more,bad⟩
-    · exact .inl ⟨_,t,loc,eq,.expected why⟩
+    · exact .inl ⟨_,t,loc,eq,.guard (.expected why)⟩
     exact .inr (.expected room slow more bad)
   | requireLet q y sp =>
     have bad := stop.matchGuard hc
     unfold tested at bad
     rcases failedBind bad with fail | ⟨_,_,rest⟩
     · rcases valueFailure hc fail with ⟨loc,t,eq,why⟩ | more
-      · exact .inl ⟨_,t,loc,eq,.scrutinee why⟩
+      · exact .inl ⟨_,t,loc,eq,.guard (.scrutinee why)⟩
       exact .inr (.scrutinee more fail)
     obtain ⟨ty,read,known⟩ := present
     simp only [read] at rest
@@ -389,7 +400,7 @@ theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
     rcases why.kinds with miss | ⟨t,eq⟩
     · exact False.elim (known why miss)
     rw [eq] at why
-    exact .inl ⟨loc,t,whereAt,eq,.pattern read why⟩
+    exact .inl ⟨loc,t,whereAt,eq,.guard (.pattern read why)⟩
 
 end Guards
 
@@ -410,6 +421,10 @@ inductive RequestLimit (rs : RequestRoots st) : Cx → Span → BodyLimits.Tag �
   | guard {r : Root} {x : Stmt} (member : RootAt rs j b r)
       (body : r.fn.body = .mk (before ++ x :: after) y sp)
       (why : GuardLimit (rootCx st r) (afterPrefix b before) x loc t) :
+      RequestLimit rs (rootCx st r) loc t
+  | binding {r : Root} (member : RootAt rs j b r)
+      (body : r.fn.body = .mk (before ++ .let_ q ann v s :: after) y sp)
+      (why : BindingIssue (rootCx st r) b q ann v loc t) :
       RequestLimit rs (rootCx st r) loc t
   | tail {r : Root} {x : Expr} (member : RootAt rs j b r) (body : r.fn.body = .mk ys x sp)
       (why : TailLimit (rootCx st r) x b (afterPrefix b ys - 1) t) :
@@ -434,6 +449,10 @@ theorem RequestLimit.rejects {a s} (why : RequestLimit rs a s tag)
     have pass := member.scanned selected ok
     rw [rootRun body] at pass
     exact why.rejects (d := 999) (suffixAfter pass)
+  | binding member body why =>
+    have pass := member.scanned selected ok
+    rw [rootRun body] at pass
+    exact why.rejects (suffixAfter pass)
   | tail member body why => exact why.rejects (d := 998) (member.tail selected ok body)
 
 def Named (rs : RequestRoots st) (p : Problem) : Prop :=
@@ -450,7 +469,7 @@ inductive OpenVisit (rs : RequestRoots st) (p : Problem) : Prop where
       (body : r.fn.body = .mk (before ++ x :: after) y sp)
       (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b before)
       (bad : Stops 1000 (rootCx st r) (afterPrefix b before) b x p)
-      (more : GuardRest 1000 (rootCx st r) (afterPrefix b before) p x)
+      (more : GuardRest 1000 (rootCx st r) b (afterPrefix b before) p x)
   | tail {r : Root} (first : FirstRoot rs j b r p) (body : r.fn.body = .mk ys y sp)
       (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b ys)
       (more : TailRest (rootCx st r) y b (afterPrefix b ys - 1))
@@ -478,7 +497,9 @@ theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
     rw [rootRun body] at fail
     rcases splitSuffix fail with ⟨before,x,after,rfl,prior,stop⟩ | ⟨prior,last⟩
     · rcases guardFailure (d := 998) hc stop (reads first.member body) with ⟨loc,t,whereAt,eq,why⟩ | more
-      · exact .inl ⟨_,loc,t,whereAt,eq,.guard first.member body why⟩
+      · cases why with
+        | guard why => exact .inl ⟨_,loc,t,whereAt,eq,.guard first.member body why⟩
+        | binding why => exact .inl ⟨_,loc,t,whereAt,eq,.binding first.member body why⟩
       exact .inr (.statement first body prior stop more)
     rcases tailFailure (d := 998) (step := b) (e := y) hc last with ⟨loc,t,eq,why⟩ | more
     · exact .inl ⟨_,_,t,loc,eq,.tail first.member body why⟩
