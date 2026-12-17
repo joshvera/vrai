@@ -5,6 +5,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -72,6 +73,18 @@ example :
   refine sourceRowAt ?_ (by decide)
   exact inferFirst (n := 3) (i := 2) (by decide)
 
+-- Expanding twice costs two steps and preserves the original suffix.
+-- No body or pattern check for the suffix is needed to reach the wildcard.
+example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} (input : Open Φ σ)
+    (c : Cx) (t : Check.Ty) (body : SExpr) (s : Span) (rest : Arms) (k : Nat) :
+    QueueAt c t input (k+2)
+      (.mk (.mk (.or [.mk (.or [.mk .wild s]) s]) s) body s :: rest) k
+      (.mk (.mk .wild s) body s :: rest) := by
+  have first := QueueAt.expand (QueueAt.start (c := c) (t := t) (input := input)
+    (n := k+2) (xs := .mk (.mk (.or [.mk (.or [.mk .wild s]) s]) s) body s :: rest))
+  change QueueAt c t input (k+2) _ (k+1) (.mk (.mk (.or [.mk .wild s]) s) body s :: rest) at first
+  exact QueueAt.expand first
+
 -- Permuted bindings must preserve shadowed and inherited reads on exit.
 example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String) :
     let scopes := [("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)] ::
@@ -106,6 +119,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``inferFirst, ``sourceRowAt,
     ``InferenceOrder.perm, ``ValueRuns.indices, ``valueMatch, ``ValueRuns.source,
     ``ValueRuns.layout, ``valueArmLayout,
+    ``ValueBranch.checked, ``QueueAt.branches, ``orderedValues,
     ``stepArmLookups, ``stepArmPlan,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,

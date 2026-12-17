@@ -193,9 +193,25 @@ theorem valueMatch {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
     loopRun (fun _ mem => List.mem_range.mp (chosen.perm.mem_iff.mp mem)) run
   exact ⟨v,u,a,order,rs,finish,expr,chosen,trace,check,ty,plain⟩
 
+/-- The state and expectation immediately before entering source arm i.
+The prefix follows inference order, even when its first index is nonzero. -/
+inductive BeforeRow (d : Nat) (xs : Arms) (t : CTy) (i : Nat) (q : St) (target : Option CTy) :
+    St → Option CTy → List Nat → Prop where
+  | here {rest} : BeforeRow d xs t i q target q target (i :: rest)
+  | next {b w j p body sp a pat m v y nextState rest}
+      (source : xs[j]? = some (.mk p body sp))
+      (enter : Check.enter.run b = .ok ((),a))
+      (pattern : (Check.patternAt d p t none).run a = .ok (pat,m))
+      (child : (Check.exprAt d body w).run m = .ok (v,y))
+      (leave : Check.leave.run y = .ok ((),nextState))
+      (later : BeforeRow d xs t i q target nextState
+        (w.orElse fun _ => some (Check.siblingTy v.ty)) rest) :
+      BeforeRow d xs t i q target b w (j :: rest)
+
 private theorem rowRun {pat : IPat} {v : V}
     (runs : ValueRuns d xs t b want order rows z) (mem : (i,pat,v) ∈ rows) :
     ∃ p body sp q a m w y, xs[i]? = some (.mk p body sp) ∧
+      BeforeRow d xs t i q w b want order ∧
       Check.enter.run q = .ok ((),a) ∧
       (Check.patternAt d p t none).run a = .ok (pat,m) ∧
       (Check.exprAt d body w).run m = .ok (v,y) := by
@@ -204,8 +220,9 @@ private theorem rowRun {pat : IPat} {v : V}
   | cons hit enter pattern child leave later ih =>
     rcases List.mem_cons.mp mem with eq | mem
     · cases eq
-      exact ⟨_,_,_,_,_,_,_,_,hit,enter,pattern,child⟩
-    exact ih mem
+      exact ⟨_,_,_,_,_,_,_,_,hit,.here,enter,pattern,child⟩
+    obtain ⟨p,body,sp,q,a,m,w,y,index,prior,entry,check,expr⟩ := ih mem
+    exact ⟨p,body,sp,q,a,m,w,y,index,.next hit enter pattern child leave prior,entry,check,expr⟩
 
 /-- Find the exact pattern and body which supply the restored row.
 The child's expectation is the one in force at its checker visit. -/
@@ -214,15 +231,15 @@ theorem ValueRuns.source {a : St} {p : Pattern} {body : SExpr} {sp : Span}
     (runs : ValueRuns d xs t a want order rows z)
     (pos : xs[i]? = some (.mk p body sp)) :
     ∃ pat v q entry m w y, (sourceRows xs.length rows)[i]? = some (i,pat,v) ∧
-      Check.enter.run q = .ok ((),entry) ∧
+      BeforeRow d xs t i q w a want order ∧ Check.enter.run q = .ok ((),entry) ∧
       (Check.patternAt d p t none).run entry = .ok (pat,m) ∧
       (Check.exprAt d body w).run m = .ok (v,y) := by
   have perm : (rows.map Prod.fst).Perm (List.range xs.length) := by
     rw [runs.indices]; exact picked.perm
   obtain ⟨⟨pat,v⟩,hit,mem⟩ := sourceRowAt perm (List.getElem?_eq_some_iff.mp pos).choose
-  obtain ⟨_,_,_,q,entry,m,w,y,same,enter,pattern,child⟩ := rowRun runs mem
+  obtain ⟨_,_,_,q,entry,m,w,y,same,prior,enter,pattern,child⟩ := rowRun runs mem
   rw [pos] at same; cases same
-  exact ⟨pat,v,q,entry,m,w,y,hit,enter,pattern,child⟩
+  exact ⟨pat,v,q,entry,m,w,y,hit,prior,enter,pattern,child⟩
 
 open Front (lay layAll layDepth)
 
@@ -291,11 +308,12 @@ theorem valueArmLayout {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
     ∃ v u start order rows finish q a pat m w r y, (Check.exprAt d e none).run b = .ok (v,u) ∧
       InferenceOrder xs want u start order ∧ ValueRuns d xs v.ty start want order rows finish ∧
       (sourceRows xs.length rows)[i]? = some (i,pat,r) ∧
+      BeforeRow d xs v.ty i q w start want order ∧
       Check.enter.run q = .ok ((),a) ∧
       (Check.patternAt d p v.ty none).run a = .ok (pat,m) ∧
       (Check.exprAt d body w).run m = .ok (r,y) ∧ lay st layDepth r.ty = some τ := by
   obtain ⟨v,u,start,order,rows,finish,expr,picked,runs,_,join,_⟩ := valueMatch visit
-  obtain ⟨pat,r,q,a,m,w,y,found,enter,pattern,child⟩ := runs.source picked pos
+  obtain ⟨pat,r,q,a,m,w,y,found,prior,enter,pattern,child⟩ := runs.source picked pos
   obtain ⟨_,_,read⟩ := List.mem_filterMap.mp (List.mem_of_getElem? found)
   have row := List.mem_of_find?_eq_some read
   have intrinsic : lay st layDepth raw.ty = some τ := by
@@ -306,7 +324,7 @@ theorem valueArmLayout {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
     rw [visit.body] at same
     cases same
     exact trace.intrinsicLayout.trans visit.layout
-  exact ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,found,enter,pattern,child,
+  exact ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,found,prior,enter,pattern,child,
     (runs.layout join _ row).trans intrinsic⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
