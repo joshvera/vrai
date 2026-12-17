@@ -29,14 +29,13 @@ fn both_good_rechecks_only_on_replacement() {
     probe(&program, [0, 1]);
 }
 
-fn probe(program: &Program, order: [usize; 2]) {
+pub(super) fn with_search(program: &Program, run: impl FnOnce(&mut Search<'_, '_>)) {
     let store = Store::new(FIRST_LOG2, 3);
     let mut heap = Heap::new(store.writer(0));
     let mut compiled =
         compile(program, &[], &[], &mut heap, Backend::Vm, CompileOptions::default()).unwrap();
     compiled.symmetry =
         Symmetry::new(program, &compiled.code.layout, &mut heap, &compiled.consts).unwrap();
-    assert!(compiled.symmetry.is_some() && compiled.view.is_none());
     let seen = seen_set(program, &compiled, &store, 2, None);
     let shared = Shared {
         workers: 2,
@@ -76,6 +75,17 @@ fn probe(program: &Program, order: [usize; 2]) {
         #[cfg(feature = "experimental-history-goals")]
         seed_writer: None,
     };
+    run(&mut search);
+}
+
+fn probe(program: &Program, order: [usize; 2]) {
+    with_search(program, |search| check_order(search, order));
+}
+
+fn check_order(search: &mut Search<'_, '_>, order: [usize; 2]) {
+    let shared = search.shared;
+    let (compiled, seen) = (shared.compiled, shared.seen);
+    assert!(compiled.symmetry.is_some() && compiled.view.is_none());
     assert_eq!(search.initial(Mode::Check), None);
     let frontier = search.frontiers[0].clone();
     let state = |kind, tag| vec![Value::Int(kind), Value::Atom(spock_ir::TypeId(0), tag)];
@@ -83,7 +93,7 @@ fn probe(program: &Program, order: [usize; 2]) {
     assert_eq!(search.values(frontier[0]).fields, state(0, 0));
     assert_eq!(search.values(frontier[1]).fields, state(1, 0));
 
-    let mut workers = [search.crew.take().unwrap(), Worker::new(&shared, 1)];
+    let mut workers = [search.crew.take().unwrap(), Worker::new(shared, 1)];
     let watermarks: Vec<_> = (0..3).map(|w| seen.arena_len(w)).collect();
     let mut found = [Found::default(), Found::default()];
     for p in order {
@@ -97,7 +107,7 @@ fn probe(program: &Program, order: [usize; 2]) {
             counts: (0..=p).map(|_| AtomicU64::new(0)).collect(),
         };
         workers[p].checks.predicate_log = Some(Vec::new());
-        found[p] = workers[p].perform(&shared, &Task::Level(Arc::new(level)));
+        found[p] = workers[p].perform(shared, &Task::Level(Arc::new(level)));
         assert!(found[p].event.is_none() && found[p].violations.is_empty());
         assert_eq!(found[p].generated, 1);
         let checks = workers[p].checks.predicate_log.take().unwrap();

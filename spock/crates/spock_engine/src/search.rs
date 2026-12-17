@@ -32,6 +32,8 @@ mod probability_check;
 
 #[cfg(test)]
 mod keep_probe;
+#[cfg(all(test, feature = "keep-bridge"))]
+mod keep_bridge;
 
 use crate::{
     Backend, branch,
