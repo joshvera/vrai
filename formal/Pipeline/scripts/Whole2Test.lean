@@ -142,17 +142,17 @@ private def mutations (g : Graph) : IO Unit := do
   let x := moveTo 1
   let y := moveTo 2
   let z := moveTo 3
-  reject "first guard" (dispatch 4 2 one two three fallback) (changed 4 2 x y z stay)
-  reject "second guard" (dispatch 0 4 one two three fallback) (changed 0 4 x y z stay)
+  reject "first guard" (dispatch 4 2 Plant.one Plant.two Plant.three fallback) (changed 4 2 x y z stay)
+  reject "second guard" (dispatch 0 4 Plant.one Plant.two Plant.three fallback) (changed 0 4 x y z stay)
   -- The old recording check accepts this input. Even the set of
   -- destinations agrees. Only ordered term retention distinguishes it.
-  let swapped := dispatch 0 2 two one three fallback
+  let swapped := dispatch 0 2 Plant.two Plant.one Plant.three fallback
   IO.ofExcept (recording swapped)
   reject "choice order" swapped (changed 0 2 y x z stay)
   let four := call (Witness.ident "move_to" 448) ⟨443,447⟩ ⟨456,457⟩ ⟨443,458⟩ 4
-  reject "last destination" (dispatch 0 2 one two four fallback) (changed 0 2 x y (moveTo 4) stay)
+  reject "last destination" (dispatch 0 2 Plant.one Plant.two four fallback) (changed 0 2 x y (moveTo 4) stay)
   let park := setPhase 477 481 (.mk (.int 4) ⟨478,479⟩)
-  reject "wildcard" (dispatch 0 2 one two three park) (changed 0 2 x y z (.ret (.intLit 4)))
+  reject "wildcard" (dispatch 0 2 Plant.one Plant.two Plant.three park) (changed 0 2 x y z (.ret (.intLit 4)))
 
   let .model ordinary :: .model fair :: _ := siblings | throw <| IO.userError "plant siblings"
   let requests := fair.entries.filter fun
