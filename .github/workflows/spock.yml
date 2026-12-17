@@ -81,6 +81,11 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock-cli -p spock_trace
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
+      - name: Compare experimental multi-log search with the interleaving oracle
+        working-directory: spock
+        run: |
+          cargo +1.97 test --locked -p spock_engine --test trace_logs -- --nocapture
+          cargo +1.97 test --locked -p spock_engine --example multilog_stats -- --nocapture
       - name: Check guarded map reads and checked integer arithmetic
         working-directory: spock
         run: |
