@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
 /-! Graph-level controls for #440. Limit fixtures require a successful recording
@@ -24,7 +25,7 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item := [])
     (initBody : Option Block := none) (predicate : Option FnItem := none)
     (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := [])
-    (namedNext := false) : Graph :=
+    (namedNext := false) (initial : ModelEntry := entry "init" 232) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
@@ -43,7 +44,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .struct ⟨ident "State" 33, [], [⟨ident "x" 41, field, ⟨41, 60⟩⟩], [], ⟨26, 62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
             tyArgs := [], span := ⟨63, 218⟩, items := [init, next] ++ predicate.toList ++ extra },
-    .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
+    .model ⟨ident "demo" 225, none, ([initial, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
 -- Only the last pattern of (true, y) | (false, y) => y changes.
@@ -141,16 +142,61 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
   IO.println "Checked four whole-body translation limits"
 
 -- G::<Int>::make() is an action, including when the caller is not generic.
-private def specialized (value : Expr) (extra : List Item := []) : Graph :=
+private def specialized (value : Expr) (extra : List Item := []) (late := false) : Graph :=
   let make : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
     .mk [] (.mk (.struct (path "State" 440) [] [(ident "x" 449, some value)]
       none) ⟨440, 455⟩) ⟨438, 457⟩, ⟨413, 457⟩, []⟩
   let call := Expr.mk (.genericPath (path "G" 113) [ty "Int" 117] (some (ident "make" 123))) ⟨113, 127⟩
-  graph (ty "Int" 45) none (extra ++ [
+  let setting := ModelEntry.set (ident "init" 232)
+    (.mk (.genericPath (path "G" 240) [ty "Int" 244] (some (ident "make" 250))) ⟨240,254⟩) ⟨232,255⟩
+  graph (ty "Int" 45) (if late then some (.mk (.int 1) ⟨115,116⟩) else none) (extra ++ [
     .struct ⟨ident "G" 350, [ident "T" 352], [⟨ident "a" 357, ty "T" 360, ⟨357, 361⟩⟩], [], ⟨343, 363⟩⟩,
     .impl { ty := ident "G" 400, typeParams := [ident "T" 397], traitPath := none, traitArgs := [],
             tyArgs := [ty "T" 402], span := ⟨392, 460⟩, items := [make] }])
-    (some (.mk [] (.mk (.call call []) ⟨113, 129⟩) ⟨99, 174⟩))
+    (if late then none else some (.mk [] (.mk (.call call []) ⟨113, 129⟩) ⟨99, 174⟩))
+    (initial := if late then setting else entry "init" 232)
+
+-- Selecting a generic initializer can create the first job of the second drain.
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory in
+#eval show IO Unit from do
+  let g := specialized (.mk (.int 1) ⟨452,453⟩) (late := true)
+  let final ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots final | throw <| IO.userError "generic initializer refused"
+  let k := rs.initial.key
+  let src ← IO.ofExcept ((resolve g "demo").mapError (·.msg))
+  let ([],a) ← IO.ofExcept ((declarations.run src).mapError (·.msg))
+    | throw <| IO.userError "unexpected declaration error"
+  let (direct,b) ← IO.ofExcept (((ordinary (List.range a.units.size)).run a).mapError (·.msg))
+  let (early,c) ← IO.ofExcept (((queue checkDepth).run b).mapError (·.msg))
+  let (_,d) ← IO.ofExcept (((Check.inUnit 0 (Check.lowerModel false)).run c).mapError (·.msg))
+  let (late,e) ← IO.ofExcept (((queue checkDepth).run d).mapError (·.msg))
+  let .ok mid := roots d | throw <| IO.userError "expected selection before the second drain"
+  unless k == "G<Int>::make" && !c.callables.contains k && !c.fnDefs.contains k &&
+      !(direct ++ early).any (dispatched k) && d.pending.map (·.key) == [k] &&
+      !d.monoTy.contains (k,0,452,453) && mid.initial.key == k &&
+      (Cache.Same.eq (d.fnDefs.get? k) (final.fnDefs.get? k)).isSome &&
+      (Cache.Same.eq (d.callables.get? k) (final.callables.get? k)).isSome do
+    throw <| IO.userError "expected a selected but pending initializer"
+  let [v] := late | throw <| IO.userError "expected one late visit"
+  let some p := blockAt v | throw <| IO.userError "missing late block"
+  unless e.pending.isEmpty && dispatched k v && p.key == k && p.start.cur == rs.initial.unit &&
+      (Cache.Same.eq p.item rs.initial.fn).isSome && p.sig.action && p.sig.params.isEmpty &&
+      p.sig.result == rs.state && p.start.tySubst.lookup "T" == some .int &&
+      final.monoTy.get? (k,0,452,453) == some .int do
+    throw <| IO.userError "late dispatch disagrees with the selected declaration"
+  for input in [BodyEntry.Recording.graph g "demo", .fromState] do
+    let start ← IO.ofExcept ((BodyEntry.entryAt final k input).mapError (·.msg))
+    unless start.within == some k && start.cur == p.start.cur && start.record &&
+        start.inMono && start.tySubst == p.start.tySubst && !start.monoTy.contains (k,0,452,453) do
+      throw <| IO.userError "replay selected the wrong generic entry"
+  let bad := specialized (.mk (.bool true) ⟨452,453⟩) (late := true)
+  let .error err := Check.checkModel bad "demo" true
+    | throw <| IO.userError "bad late initializer accepted"
+  let .error replay := history bad "demo" | throw <| IO.userError "failed late visit was committed"
+  unless err.span == ⟨452,453⟩ && replay.span == err.span && replay.msg == err.msg do
+    throw <| IO.userError s!"wrong late initializer failure {err.msg} at {repr err.span}"
+  IO.println "Checked selected generic initializer across the second drain"
 
 #eval observe "specialized action" (specialized (.mk (.int 1) ⟨452, 453⟩)) (fun st =>
   match st.resAt.get? (0, 113, 114) with

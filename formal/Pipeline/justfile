@@ -188,6 +188,7 @@ whole-model-census exporter: experimental-whole-model
 experimental-whole-batch:
     #!/usr/bin/env bash
     set -euo pipefail
+    lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
     lake build Pipeline.Surface.Tr.Whole.Records.BodyProvenance
     lake build Pipeline.Surface.Tr.Whole.Records.BodyQuant
@@ -199,8 +200,11 @@ experimental-whole-batch:
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
+    lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
+    grep -Fxq 'Verified 15 checker schedule axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
     grep -Fxq 'Checked committed entries, named parameters and queued instances' "$log"
+    grep -Fxq 'Checked selected generic initializer across the second drain' "$log"
     grep -Fxq 'Checked four whole-body translation limits' "$log"
     grep -Fxq 'Checked recording, subset hygiene, Option syntax and predicate signatures' "$log"
     grep -Fxq 'Checked declaration key conflicts before root selection' "$log"
