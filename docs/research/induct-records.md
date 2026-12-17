@@ -59,7 +59,9 @@ part of the match cases.
 ## Checkpoint 1
 
 [`BodyRecords`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecords.lean)
-is built by `experimental-whole-batch`. The two strong inductions use the
+is built by `experimental-whole-batch`, which
+[audits all 29 named theorems](../../formal/Pipeline/scripts/WholeBodyRecordsTest.lean).
+The two strong inductions use the
 successful checker equation at decreasing depth. Round 9 uses the
 [statement interface](induct-stmt.md) directly. `ValuePath` and
 `PatternPath` start at `StmtReached` suffixes, including their actual
@@ -80,8 +82,9 @@ The named lemmas cover the empty product and row, nullary injection,
 component and field translation, bound lookup and range membership,
 pattern leaves, empty suffixes, alternative expansion and composition.
 Composition uses the actual pattern result, including its ordered lets and
-context. The examples isolate unfinished checker inversion, layout, budget,
-child and branch obligations. They do not establish `checkedSound`.
+context. The five [unfinished examples](../../formal/Pipeline/scripts/WholeBodyRecordsOpen.lean)
+remain outside every gate. Their 29 open obligations cover checker inversion,
+layout, budget, children and branches. They do not establish `checkedSound`.
 
 ## Enumeration from the checker
 
@@ -106,7 +109,7 @@ enter `patternAt`. Use each actual result's context and ordered lets.
 
 | Pattern | Cases |
 | --- | --- |
-| `.wild`, `.path` | Unchanged scope or nullary constructor. After constructor lookup fails, bind the path text for zero or one segment. Reject unresolved qualified paths. Distinguish a first binding from a repeated alternative lookup. |
+| `.wild`, `.path` | Unchanged scope or nullary constructor. If lookup fails, reject qualified paths and uppercase names registered as constructors. Otherwise bind the path text for zero or one segment. Distinguish a first binding from a repeated alternative lookup. |
 | `.int`, `.bool`, `.bitVec` | Integer or contextual fixed-width test, Boolean test, explicit `BitPattern`. |
 | `.positional`, `.named`, `.tuple` | Empty and nonempty projection lists, recursive subpatterns, explicit fields, shorthand and omitted rest fields. A repeated field in a named pattern is a checker rejection. |
 | `.or` | Ordered expansion at arm heads, including the binding obligation above. `NestedAlternative` outside expansion. |
