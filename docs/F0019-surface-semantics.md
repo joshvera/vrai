@@ -233,6 +233,40 @@ and fail there. This raises the combined count reaching record checks from
 62 to 63 of 264. No new model reaches layout or body review or gains admission.
 [Issue #440](https://github.com/vrai-lang/vrai/issues/440) tracks family body rules.
 
+**Closed assumptions (#248, #249, experimental).**
+[Records.assumptionsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionModel.lean)
+takes a checked inline frame, body coverage and uniform grammar proofs.
+It retains every nullary Boolean declaration and path in source order,
+including repeats. Each constraint and invariant also needs
+[BooleanAt](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean)
+for its checked state parameter, whether a receiver or a named argument.
+The old assembly theorem specializes the assumption list to empty.
+An [independent source traversal](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionReads.lean)
+fixes the ordered read sites before the block grammar verifies them.
+Conflicting resolutions reject the affected request or assumption read.
+The [omission control](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionControls.lean)
+shows that a grammar erasing all reads cannot cover the comparison in `one()`.
+
+[Records.assumptionsPreserved](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionSemantics.lean)
+equates the ordered source results with evaluation of the translated
+assumptions. Safety, the global cover check and clean replay each require
+all results to be true. False and runtime error remain distinct. The
+[first closed grammar](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionBlocks.lean)
+covers Boolean literals and checked integer equality with an optional
+quotient on the left. Its source evaluator selects integer literals and
+literal model bindings independently. Unsupported blocks yield no source
+observation. These results concern assumptions only and give no action
+preservation or Rust execution claim.
+
+`experimental-whole-model` audits the proofs. `whole-model-refusals` checks
+[the sibling controls](../formal/Pipeline/scripts/whole_assumptions.spock)
+and [pins the ordered names and next refusals](../formal/Pipeline/scripts/whole_assumptions.tsv).
+Of the 119 constant candidates, 75 pass assumption selection. Only 23 clear
+request shape, then 19 stop at range bounds and four at constant values.
+Three more atom models pass assumption selection. Two stop at properties
+and one at record shape. The [recount](research/whole-assumptions-frame.md#recount)
+adds no complete admission.
+
 **Lexical binding (#387).** Helper arguments read the caller's locals even
 after translation has introduced earlier formals. The inliner reserves a
 prefix disjoint from live target names, including aliases, the receiver and
@@ -744,6 +778,13 @@ result. A stateful `safe` verdict requires a positive distinct state count. Viol
 the run even if every engine times out. A backend timeout prevents agreement. Any
 disagreement observed on another backend still fails the comparison unless explicitly
 allowed, and the report records which backends timed out.
+
+The Rust and Lean checkers accept the bare expectation `expect = empty_init;` on stateful
+models. The explicit search reports the typed cause `empty_init` for either empty case.
+The differential reads this cause independently of the diagnostic wording. The Lean
+expectation grader matches that outcome only for this expectation with no unchecked
+requests. The raw `pipeline verdict` still exits 150. The focused cases run in
+`just init-constrained-diff`.
 
 ## The differential
 

@@ -125,6 +125,38 @@ jobs:
       - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
         run: |
           SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
+      - &proof-z3
+        name: Install the pinned proof solver
+        working-directory: spock
+        run: |
+          # Ubuntu Z3 4.13.3 returns unknown for the quantified array witnesses in NV0.
+          python3 -m pip download -q --no-deps -d /tmp/z3w z3-solver==5.5.0.0
+          python3 -c "import zipfile,glob; zipfile.ZipFile(glob.glob('/tmp/z3w/*.whl')[0]).extract('z3_solver-5.5.0.0.data/data/bin/z3', '/tmp/z3w')"
+          sudo install -m 755 /tmp/z3w/z3_solver-5.5.0.0.data/data/bin/z3 /usr/local/bin/z3
+          z3 --version
+      - name: Check initial witnesses and initialization failures
+        working-directory: spock
+        run: |
+          cargo +1.97 test --locked -p spock_smt --test init_nonempty
+      - name: Require each empty-init progress control to pass
+        working-directory: spock
+        shell: bash
+        run: |
+          # libtest succeeds with zero matching tests or with an ignored test.
+          controls=(
+            empty_init_progress_counts_the_only_failure_after_short_circuiting
+            empty_init_progress_counts_nv0_alongside_an_evaluation_error
+            prove::tests::empty_init_progress_survives_worker_pool_failure
+          )
+          log="$RUNNER_TEMP/empty-init-progress.log"
+          cargo +1.97 test --locked -p spock_smt --lib --test progress -- \
+            --exact --format pretty --color never "${controls[@]}" | tee "$log"
+          for control in "${controls[@]}"; do
+            if ! grep -Fxq "test $control ... ok" "$log"; then
+              echo "::error::Missing passing result for $control"
+              exit 1
+            fi
+          done
       - name: Check proof verdicts and timing boundaries
         if: github.event_name == 'workflow_dispatch'
         run: just proof-timing-test
@@ -148,14 +180,7 @@ jobs:
       - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
-      - name: z3
-        working-directory: spock
-        run: |
-          # Pinned z3: the apt package (4.8.12) leaves two obligations unknown.
-          python3 -m pip download -q --no-deps -d /tmp/z3w z3-solver==5.5.0.0
-          python3 -c "import zipfile,glob; zipfile.ZipFile(glob.glob('/tmp/z3w/*.whl')[0]).extract('z3_solver-5.5.0.0.data/data/bin/z3', '/tmp/z3w')"
-          sudo install -m 755 /tmp/z3w/z3_solver-5.5.0.0.data/data/bin/z3 /usr/local/bin/z3
-          z3 --version
+      - *proof-z3
       - name: prove ewd998 and kill the mutants
         run: ci/proof_certs.sh
   # Determinism (the Diffo audit): every corpus file whose check takes under 2 s (134 of 151

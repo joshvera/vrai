@@ -51,3 +51,31 @@ fn empty_initialization_is_a_hard_error_even_on_a_cache_hit() {
         assert_eq!(report["expectation_matched"], false, "{report}");
     }
 }
+
+#[test]
+fn expected_empty_init_keeps_the_raw_error_on_a_cache_hit() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("expected.spock");
+    fs::write(&spec, format!("{SPEC}\nmodel expected {{ ..excluded; expect = empty_init; }}"))
+        .unwrap();
+    for raw in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spock"));
+        cmd.env("SPOCK_CACHE_DIR", dir.path().join("cache"))
+            .args(["check", "--model", "expected", "--json"])
+            .arg(&spec);
+        if raw {
+            cmd.arg("--ignore-expect");
+        }
+        let output = cmd.output().unwrap();
+        assert_eq!(output.status.code(), Some(if raw { 150 } else { 0 }), "{output:?}");
+        if raw {
+            assert!(String::from_utf8(output.stderr).unwrap().contains("answered from the cache"));
+        }
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["expected"], "empty_init");
+        assert_eq!(report["outcome"]["kind"], "error");
+        assert_eq!(report["outcome"]["cause"], "empty_init");
+        assert_eq!(report["expectation_matched"], true);
+        assert_eq!(report["passed"], !raw);
+    }
+}

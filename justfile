@@ -581,6 +581,37 @@ experimental-spec-controls:
 negated-guards-test:
     cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture
 
+# Hosted engine-perf checks out both revisions independently of the measurement code.
+paired-engine-perf:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PYTHONPATH=spock/bench/effects:spock/bench/perf python3 -B -m unittest discover -s ci -p paired_perf_test.py
+    mkdir paired-results
+    [[ "$(git -C before rev-parse HEAD)" == "$BASE" ]]
+    [[ "$(git -C after rev-parse HEAD)" == "$HEAD_SHA" ]]
+    {
+        echo "driver=$GITHUB_SHA base=$BASE head=$HEAD_SHA backend=$BACKEND repeats=$REPEATS"
+        echo "runner=ubuntu-24.04 memory=12g cache=none"
+        rustc +1.97 -Vv
+        python3 --version
+        grep -m1 'model name' /proc/cpuinfo
+    } | tee paired-results/environment.txt
+    for side in before after; do
+        (cd "$side/spock" && cargo +1.97 build --release --locked -p spock-cli)
+        sha256sum "$side/spock/target/release/spock" | tee -a paired-results/environment.txt
+    done
+    out="$PWD/paired-results"
+    base="$PWD/before/spock/target/release/spock"
+    head="$PWD/after/spock/target/release/spock"
+    cd spock
+    vm=""
+    if [[ $BACKEND == vm ]]; then vm=",SPOCK_VM=1"; fi
+    python3 -B bench/perf/perf.py --models bench/perf/models.txt --workers 1 --repeats "$REPEATS" \
+        --engine "base=$base$vm" --engine "new=$head$vm" --out "$out/perf.json" --table | tee "$out/perf.md"
+    PYTHONPATH=bench/effects python3 -B ../ci/paired_perf.py "$base" "$head" "$out"
+    python3 -B bench/perf/perf.py --models bench/perf/models.txt --workers 1 \
+        --engine "base=$base$vm" --engine "new=$head$vm" --load "$out/perf.json" --check
+
 # F0027 reachable goal and fixed-budget flat cover baseline
 history-flat:
     cd spock && cargo +1.97 test --locked -p spock_engine --test history -- --nocapture
@@ -602,3 +633,14 @@ history-goals-test:
     cd spock && cargo +1.97 test --locked -p spock_ir
     cd spock && cargo +1.97 test --locked -p spock_check --test cache
     cd spock && cargo +1.97 test --locked -p spock_engine --lib past::
+
+# F0027 M3. Check the ladder and legacy cover families on the same engine.
+history-ladder:
+    cd spock && cargo +1.97 test --locked -p spock_engine --doc cover::Family
+    cd spock && SPOCK_FLAT=1 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history -- --nocapture
+    cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
+    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --lib history::tests
+    cd spock && cargo +1.97 test --locked -p spock_engine --test cover
+
+history-cases:
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --bin spock cases::tests
