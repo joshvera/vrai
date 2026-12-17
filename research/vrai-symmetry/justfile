@@ -25,6 +25,16 @@ build:
 keep-reference: registration-digest
     python3 -B schedules.py ../../spock/target/release/spock results
 
+keep-probe:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../../spock
+    test_name=search::keep_probe::both_good_rechecks_only_on_replacement
+    mkdir -p target
+    CARGO_PROFILE_TEST_DEBUG=0 cargo +1.97 test --locked -p spock_engine --lib \
+        --config 'profile.dev.package."*".opt-level=0' "$test_name" -- --exact --nocapture | tee target/keep-probe.log
+    grep -F 'test result: ok. 1 passed;' target/keep-probe.log
+
 # Run only on a hosted runner with a separate checkout of the pinned D3 base.
 d3-build: registration-digest
     #!/usr/bin/env bash

@@ -2,6 +2,10 @@ name: Experimental symmetry reference
 on:
   workflow_dispatch:
     inputs:
+      probe:
+        description: Run only the BothGood predicate observation probe
+        type: boolean
+        default: false
       d3:
         description: Compare the D3 extraction with its pinned parent
         type: boolean
@@ -21,8 +25,28 @@ jobs:
       - uses: extractions/setup-just@v3
       - run: just --justfile research/vrai-symmetry/justfile registration-digest
 
+  keep-probe:
+    if: inputs.probe
+    needs: registration-digest
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container:
+      image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --memory=12g --memory-swap=12g
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: just --justfile research/vrai-symmetry/justfile keep-probe
+
   keep-reference:
-    if: ${{ !inputs.d3 }}
+    if: ${{ !inputs.d3 && !inputs.probe }}
     needs: registration-digest
     permissions:
       contents: read
@@ -56,7 +80,7 @@ jobs:
           if-no-files-found: error
 
   d3-build:
-    if: inputs.d3
+    if: ${{ inputs.d3 && !inputs.probe }}
     needs: registration-digest
     runs-on: ubuntu-24.04
     # Eight minutes for setup, 22 for compilation and two for archiving.
@@ -142,7 +166,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [registration-digest, keep-reference, d3-build, d3-corpus]
+    needs: [registration-digest, keep-reference, keep-probe, d3-build, d3-corpus]
     permissions:
       actions: read
       contents: read

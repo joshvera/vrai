@@ -30,6 +30,9 @@ use spock_ir::{ActionId, Program};
 
 mod probability_check;
 
+#[cfg(test)]
+mod keep_probe;
+
 use crate::{
     Backend, branch,
     clock::Instant,
@@ -521,6 +524,10 @@ fn failing_among<'s>(
     for check in checks.iter().filter(|check| changed == Fields::ALL || check.reads.meets(changed))
     {
         let held = vm.holds(heap, &check.entry, cur, next).map_err(|e| e.context(&check.name))?;
+        #[cfg(test)]
+        if let Some(log) = &mut vm.predicate_log {
+            log.push((check.name.clone(), cur.to_vec(), held));
+        }
         if !held {
             return Ok(Some(check.name.clone()));
         }
