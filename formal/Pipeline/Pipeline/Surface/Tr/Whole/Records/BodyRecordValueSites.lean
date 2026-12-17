@@ -1,0 +1,178 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
+
+/-! F0019, #440. Locate the constructor table for a value pattern
+between the preceding rows in inference order and the final model. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V IPat)
+open BodyHistory
+open BodyHistory.Index (extent Extent Good Bound)
+open Front (CTy)
+
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 4096
+
+variable {st b q a m z : St} {rs : BodyLimits.RequestRoots st}
+  {Γ : TyEnv} {c : Cx} {d n k i : Nat} {xs : Arms} {order : List Nat}
+  {rows : ArmRows} {t : CTy} {want w : Option CTy}
+  {e body : SExpr} {p : Pattern} {s sp : Span} {pat : IPat}
+
+/-- The first inferred row sets the sibling expectation. Each later
+row inherits it at the larger allocation and recording extent. -/
+private theorem beforeIndex (before : BeforeRow d xs t i q w b want order)
+    (valid : Index.State (extent b) b) (arg : Good (extent b) t)
+    (expected : Good (extent b) want) :
+    Index.State (extent q) q ∧ Good (extent q) t ∧ Good (extent q) w ∧ q.cur = b.cur := by
+  induction before with
+  | here => exact ⟨valid,arg,expected,rfl⟩
+  | @next b target j p body sp a pat m v y u rest source enter pattern child leave later ih =>
+    obtain ⟨l₁,start,_⟩ := Index.Safe.enter (Extent.refl _) valid enter
+    obtain ⟨l₂,mid,_⟩ := (Index.step d).patternAt _ _ _ (Bound.more l₁ arg)
+      Good.none (Extent.refl _) start pattern
+    obtain ⟨l₃,finish,val⟩ := (Index.step d).exprAt _ _
+      (Bound.more (Extent.trans l₁ l₂) expected) (Extent.refl _) mid child
+    obtain ⟨l₄,ok,_⟩ := Index.Safe.leave (Extent.refl _) finish leave
+    have le := Extent.trans (Extent.trans l₁ l₂) (Extent.trans l₃ l₄)
+    have nextTy : Good (extent u) (target.orElse fun _ => some (Check.siblingTy v.ty)) := by
+      cases target with
+      | none => exact Good.some (Good.siblingTy (Good.val (Bound.more l₄ val)))
+      | some x => exact Bound.more le expected
+    have progress := (Pass.Safe.enter.progress (b := true) enter).trans
+      ((((Pass.step d).patternAt _ _ _).progress pattern).trans
+        ((((Pass.step d).exprAt _ _).progress child).trans (Pass.Safe.leave.progress leave)))
+    obtain ⟨state,ty,goal,unit⟩ := ih ok (Bound.more le arg) nextTy
+    exact ⟨state,ty,goal,unit.trans progress.cur⟩
+
+private theorem rowTables (runs : ValueRuns d xs t b want order rows z) : Pass.Tables b z := by
+  induction runs with
+  | done => exact .refl _
+  | cons _ enter pattern child leave later ih =>
+    exact (Pass.Safe.enter.tables enter).trans ((((Pass.step d).patternAt _ _ _).tables pattern).trans
+      ((((Pass.step d).exprAt _ _).tables child).trans ((Pass.Safe.leave.tables leave).trans ih)))
+
+/-- Both traces follow the same indices. Match the actual checked
+head at each step before discarding the prefix. -/
+private theorem afterPattern (before : BeforeRow d xs t i q w b want order)
+    (runs : ValueRuns d xs t b want order rows z)
+    (pos : xs[i]? = some (.mk p body sp))
+    (entry : Check.enter.run q = .ok ((),a))
+    (check : (Check.patternAt d p t none).run a = .ok (pat,m)) : Pass.Tables m z := by
+  induction before generalizing rows with
+  | here =>
+    cases runs with
+    | cons hit enter pattern child leave later =>
+      rw [pos] at hit
+      cases hit
+      rw [entry] at enter
+      cases enter
+      rw [check] at pattern
+      cases pattern
+      exact ((Pass.step d).exprAt _ _).tables child |>.trans
+        ((Pass.Safe.leave.tables leave).trans (rowTables later))
+  | next source enter pattern child leave later ih =>
+    cases runs with
+    | cons index entry' check' expr exit tail =>
+      rw [source] at index
+      cases index
+      rw [enter] at entry'
+      cases entry'
+      rw [pattern] at check'
+      cases check'
+      rw [child] at expr
+      cases expr
+      rw [leave] at exit
+      cases exit
+      exact ih tail
+
+private theorem statementRoom {step tail ss} {g : Graph} {model : String}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail step d b ss n Γ c) :
+    c.unit < st.units.size ∧ 3*n+8 < d := by
+  induction path with
+  | @root step r b c xs sp Γ entry _ =>
+    obtain ⟨sig,hit,_⟩ := BodySound.requestedArity entry.requested
+    obtain ⟨_,_,_,atQ,_,_,cur,_⟩ := committedVisit hc selected entry hit
+    have unit := Pass.unitAt atQ
+    rw [cur] at unit
+    have req := entry.requested
+    constructor
+    · unfold BodyEntry.Requested at req
+      split at req
+      · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
+        · exact unit
+        · unfold Cx.bindState; split <;> exact unit
+      rw [req.2]
+      unfold Cx.bindState; split <;> exact unit
+    · cases step <;> decide
+  | suffix _ _ move ih =>
+    have unit := congrArg Cx.unit (BodyStmt.moveCaller move)
+    exact ⟨Nat.lt_of_le_of_lt (Nat.le_of_eq unit) ih.1,by omega⟩
+
+/-- The recording wrappers spend two extra checker calls. Even a
+scrutinee edge that spends one translator call leaves room to resolve
+a bare name at every visited arm. -/
+theorem ValuePath.room {g : Graph} {model : String}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c d b e want n) :
+    c.unit < st.units.size ∧ 3*n+5 < d := by
+  induction path with
+  | predicate site =>
+    obtain ⟨unit,depth⟩ := statementRoom hc selected site.path
+    exact ⟨unit,by omega⟩
+  | returned site _ _ =>
+    obtain ⟨unit,depth⟩ := statementRoom hc selected site.path
+    exact ⟨unit,by omega⟩
+  | rhs site _ =>
+    obtain ⟨unit,depth⟩ := statementRoom hc selected site.path
+    exact ⟨unit,by omega⟩
+  | guard site =>
+    obtain ⟨unit,depth⟩ := statementRoom hc selected site.path
+    exact ⟨unit,by omega⟩
+  | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih | firstField _ _ _ _ _ ih
+  | element _ _ _ _ ih => exact ⟨ih.1,by omega⟩
+
+/-- Constructor agreement for the original source pattern. The
+allocation and final-table bounds refer to the enclosing expression.
+Both cuts through the arm loop are derived here. -/
+theorem valueArmLookups {raw result : V} {after : St} {τ : Ty}
+    (selected : BodyLimits.roots st = .ok rs)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after n Γ c τ)
+    (valid : Index.State (extent b) b) (expected : Good (extent b) want)
+    (post : Pass.Tables z c.st)
+    (pos : xs[i]? = some (.mk p body sp))
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
+    (fuel : k ≤ n) (scan : BodyLimits.pattern c false k t p = .ok ()) :
+    ∃ v u start order q a pat m w r y,
+      (Check.exprAt d e none).run b = .ok (v,u) ∧ v.ty = t ∧
+      InferenceOrder xs want u start order ∧
+      BeforeRow d xs t i q w start want order ∧ Check.enter.run q = .ok ((),a) ∧
+      (Check.patternAt d p t none).run a = .ok (pat,m) ∧
+      (Check.exprAt d body w).run m = .ok (r,y) ∧ Front.lay st Front.layDepth r.ty = some τ ∧
+      BodyStmt.Guard.Lookups c d a p t := by
+  obtain ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,cover,row,
+    prior,enter,pattern,child,lay⟩ := valueArmLayout visit pos
+  have same := recorded expr
+  subst t
+  obtain ⟨g,model,hc⟩ := visit.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  obtain ⟨home,depth⟩ := visit.path.room hc selected
+  have reg := BodyStmt.Guard.registered history selected
+  have clear := Pass.noOpaque history
+  rw [← visit.finalState] at home reg clear
+  obtain ⟨l₁,ok,val⟩ := (Index.step d).exprAt _ none Good.none (Extent.refl _) valid expr
+  obtain ⟨l₂,first,cur⟩ := picked.bounds ok
+  obtain ⟨atQ,arg,_,unit⟩ := beforeIndex prior first (Bound.more l₂ (Good.val val))
+    (Bound.more (Extent.trans l₁ l₂) expected)
+  obtain ⟨le,atA,_⟩ := Index.Safe.enter (Extent.refl _) atQ enter
+  have base := (((Pass.step d).exprAt _ _).progress (b := true) expr).cur.trans visit.frame.unit
+  have caller := (Pass.Safe.enter.progress (b := true) enter).cur.trans
+    (unit.trans (cur.trans base))
+  have last := (afterPattern prior runs pos enter pattern).trans
+    (((Pass.Safe.exhaustive _ _ _).tables cover).trans post)
+  have facts := BodyStmt.Guard.orderedPrefixes reg atA (Bound.more le arg) pattern caller last
+  exact ⟨v,u,start,order,q,a,pat,m,w,r,y,expr,rfl,picked,prior,enter,pattern,child,lay,
+    BodyStmt.Guard.Prefixes.lookups home clear (by omega) scan facts⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

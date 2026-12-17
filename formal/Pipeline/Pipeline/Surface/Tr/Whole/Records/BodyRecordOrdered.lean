@@ -52,7 +52,7 @@ private theorem sourceBranches
   intro arm mem
   obtain ⟨p,body,pos⟩ := arm
   obtain ⟨i,index⟩ := List.mem_iff_getElem?.mp mem
-  obtain ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,row,prior,enter,pattern,child,lay⟩ :=
+  obtain ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,_,row,prior,enter,pattern,child,lay⟩ :=
     valueArmLayout visit index
   have same := recorded expr
   subst t

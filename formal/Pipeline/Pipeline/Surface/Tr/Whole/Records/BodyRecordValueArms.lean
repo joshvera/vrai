@@ -54,6 +54,41 @@ theorem InferenceOrder.perm (h : InferenceOrder xs want u b order) :
   | none => exact .refl _
   | some _ => exact inferFirst (chosen run)
 
+open BodyHistory.Index (extent Extent)
+
+private theorem probeAdvance {indices : List Nat} {picked : Option Nat}
+    (valid : BodyHistory.Index.State (extent u) u)
+    (run : (indices.findM? (candidate xs)).run u = .ok (picked,b)) :
+    extent u ≤ extent b ∧ BodyHistory.Index.State (extent b) b ∧ b.cur = u.cur := by
+  induction indices generalizing u with
+  | nil =>
+    rw [List.findM?] at run
+    cases run
+    exact ⟨Extent.refl _,valid,rfl⟩
+  | cons i rest ih =>
+    rw [List.findM?] at run
+    obtain ⟨yes,m,probe,later⟩ := bindRun run
+    unfold candidate at probe
+    generalize (inputs xs)[i]!.1 = arm at probe
+    obtain ⟨p,body,sp⟩ := arm
+    obtain ⟨flag,_,checked,done⟩ := bindRun probe
+    cases done
+    obtain ⟨growth,state,_⟩ :=
+      (BodyHistory.Index.Safe.needsContext body) (Extent.refl _) valid checked
+    have unit := ((BodyHistory.Pass.Safe.needsContext body).progress (b := true) checked).cur
+    cases flag
+    · cases later
+      exact ⟨growth,state,unit⟩
+    obtain ⟨le,ok,same⟩ := ih state later
+    exact ⟨Extent.trans growth le,ok,same.trans unit⟩
+
+theorem InferenceOrder.bounds (h : InferenceOrder xs want u b order)
+    (valid : BodyHistory.Index.State (extent u) u) :
+    extent u ≤ extent b ∧ BodyHistory.Index.State (extent b) b ∧ b.cur = u.cur := by
+  rcases h with ⟨_,rfl,_⟩ | ⟨_,_,run,_⟩
+  · exact ⟨Extent.refl _,valid,rfl⟩
+  exact probeAdvance valid run
+
 private def loopValues (d : Nat) (xs : Arms) (s : Span) (t : CTy)
     (want seed : Option CTy) (order : List Nat) (seen : ArmRows) : M V := do
   let arms := inputs xs
@@ -307,12 +342,13 @@ theorem valueArmLayout {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
     (pos : xs[i]? = some (.mk p body sp)) :
     ∃ v u start order rows finish q a pat m w r y, (Check.exprAt d e none).run b = .ok (v,u) ∧
       InferenceOrder xs want u start order ∧ ValueRuns d xs v.ty start want order rows finish ∧
+      (Check.exhaustive v.ty (covered xs rows) s).run finish = .ok ((),z) ∧
       (sourceRows xs.length rows)[i]? = some (i,pat,r) ∧
       BeforeRow d xs v.ty i q w start want order ∧
       Check.enter.run q = .ok ((),a) ∧
       (Check.patternAt d p v.ty none).run a = .ok (pat,m) ∧
       (Check.exprAt d body w).run m = .ok (r,y) ∧ lay st layDepth r.ty = some τ := by
-  obtain ⟨v,u,start,order,rows,finish,expr,picked,runs,_,join,_⟩ := valueMatch visit
+  obtain ⟨v,u,start,order,rows,finish,expr,picked,runs,cover,join,_⟩ := valueMatch visit
   obtain ⟨pat,r,q,a,m,w,y,found,prior,enter,pattern,child⟩ := runs.source picked pos
   obtain ⟨_,_,read⟩ := List.mem_filterMap.mp (List.mem_of_getElem? found)
   have row := List.mem_of_find?_eq_some read
@@ -324,7 +360,7 @@ theorem valueArmLayout {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
     rw [visit.body] at same
     cases same
     exact trace.intrinsicLayout.trans visit.layout
-  exact ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,found,prior,enter,pattern,child,
+  exact ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,cover,found,prior,enter,pattern,child,
     (runs.layout join _ row).trans intrinsic⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
