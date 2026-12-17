@@ -1,7 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
-import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
 
 /-! F0019, #440. Exercise the layout construction with no expression
@@ -248,6 +247,43 @@ theorem cycleRejects {st : _root_.Surface.Check.St} {i d}
     .inl (.field visible (by simp) row (.head _) (.option (.cycle visible (.head _))))
   exact why.missing
 
+open _root_.Surface in
+/-- A later predicate occurrence still supplies a real refusal at its
+own tail, without requiring successful scans of earlier occurrences. -/
+theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {j : Nat} {q} {ys : List _root_.Surface.Stmt} {x : _root_.Surface.Expr} {s sp : Span}
+    (hit : rs.tests[j]? = some q) (body : q.val.fn.body = .mk ys (.mk (.try_ x) s) sp)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
+  RequestLimit.rejects (.tail (.predicate hit) body (.predicate (.terminal .result))) selected
+
+open _root_.Surface in
+/-- Each guard spends one unit. With 998 guards a predicate cannot
+even check its Boolean tail. -/
+theorem guardBoundary {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {j : Nat} {q} {ys : List _root_.Surface.Stmt} {s sp : Span}
+    (hit : rs.tests[j]? = some q) (size : ys.length = 998)
+    (guards : ∀ y ∈ ys, ∃ x site, y = .require x site)
+    (body : q.val.fn.body = .mk ys (.mk (.bool true) s) sp)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () := by
+  refine RequestLimit.rejects (.tail (.predicate hit) body (.predicate (.spent ?_))) selected
+  have cost : ys.map (BodyLimits.stmtCost false) = List.replicate 998 1 := by
+    rw [← size,← List.map_const']
+    apply List.map_congr_left
+    intro y mem
+    obtain ⟨_,_,rfl⟩ := guards y mem
+    rfl
+  rw [afterPrefix,cost,List.sum_replicate_nat,Nat.mul_one]
+  exact Nat.zero_le _
+
+open _root_.Surface in
+/-- A computed endpoint inherits its writer's owner below the state
+layout, also when the key was shared. -/
+theorem endpointTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {k u adj} {x : _root_.Surface.Expr} {s : Span}
+    (source : BoundAt rs k (.mk (.try_ x) s) u adj)
+    (selected : BodyLimits.roots st = .ok rs) : BodyLimits.scan st ≠ .ok () :=
+  RequestLimit.rejects (.bound source (.terminal .result)) selected
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -274,6 +310,13 @@ theorem cycleRejects {st : _root_.Surface.Check.St} {i d}
     ``recordedType, ``conversionFailure, ``Comparison.rejects, ``Diagnosis.missing,
     ``siteFailure, ``SiteLimit.rejects, ``siteRefused,
     ``pairedConversion, ``danglingRead, ``cycleRejects,
+    ``BodyLimits.Failure.rootRun, ``BodyLimits.Failure.empty, ``BodyLimits.Failure.head,
+    ``BodyLimits.Failure.valueSite, ``BodyLimits.Failure.valueStart, ``BodyLimits.Failure.leafRun,
+    ``BodyLimits.Failure.direct, ``BodyLimits.Failure.actionZero, ``BodyLimits.Failure.boundRun,
+    ``ValueLimit.rejects, ``valueFailure, ``TailLimit.rejects, ``tailFailure,
+    ``splitSuffix, ``suffixTail, ``RootFailure.first, ``RootAt.scanned, ``RootAt.tail,
+    ``Stops.notCleared, ``ValueRest.nonliteral, ``RequestLimit.rejects, ``visitFailure,
+    ``requestCases, ``predicateTry, ``guardBoundary, ``endpointTry,
     ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
   for name in names do
     for ax in ← Lean.collectAxioms name do

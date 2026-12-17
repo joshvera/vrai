@@ -1107,4 +1107,146 @@ theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
     xs.length < (if step then 999 else 998) :=
   Nat.lt_of_le_of_lt (length_le_cost step xs) (scanCost selected ok member body)
 
+/-! Error inversion uses the same traversal and statement costs as
+BlockScan. Separate the statement loop from the surrounding block budget.
+An error in the current statement is independent of every continuation. -/
+namespace Failure
+
+def visit (d : Nat) : Visit := walk d
+
+def suffix (d : Nat) (c : ScanCx) (n : Nat) (step : Bool) (xs : List Stmt) (e : Expr) :=
+  block (walk d) c n step (.mk xs e default)
+
+def rootCx (st : Check.St) (r : Root) : ScanCx :=
+  callable (Cx.forCall st r.unit r.key r.fn.name.text)
+
+variable {d n : Nat} {c : ScanCx} {step : Bool} {e : Expr} {p : Problem}
+
+theorem rootRun {r : Root} {st : Check.St} {xs sp}
+    (body : r.fn.body = .mk xs e sp) :
+    scanRoot st step r = suffix 1000 (rootCx st r) (if step then 1000 else 999) step xs e := by
+  rw [scanRoot,body,walk]
+  cases step <;> rfl
+
+theorem empty :
+    suffix d c n step [] e = visit d c (n-1) (if step then .action e else .value e) := by
+  simp only [suffix,block,List.forIn_nil,pure_bind,visit]
+
+private theorem first {x : Stmt} {f : Stmt → Nat → Except Problem (ForInStep Nat)}
+    {finish : Expr → Nat → Result} (cost : Nat)
+    (costed : ∀ a, f x n = .ok a → a = .yield (n - cost)) :
+    (∀ ys e, (forIn (x :: ys) n f >>= finish e) =
+      (forIn ys (n-cost) f >>= finish e)) ∨
+    (∃ p, ∀ ys e, (forIn (x :: ys) n f >>= finish e) = .error p) := by
+  cases h : f x n with
+  | error p =>
+    refine .inr ⟨p,?_⟩
+    intro ys e
+    rw [List.forIn_cons,h]
+    rfl
+  | ok a =>
+    left
+    intro ys e
+    rw [List.forIn_cons,h,costed a h]
+    rfl
+
+theorem head (x : Stmt) :
+    (∀ ys e, suffix d c n step (x :: ys) e =
+      suffix d c (n - stmtCost step x) step ys e) ∨
+    (∃ p, ∀ ys e, suffix d c n step (x :: ys) e = .error p) := by
+  unfold suffix block
+  apply first (stmtCost step x)
+  intro a hx
+  generalize walk d = go at hx
+  cases x <;> cases step <;> simp only [stmtCost,Bool.false_eq_true,↓reduceIte] at hx ⊢
+  all_goals
+    repeat' first
+      | contradiction
+      | obtain ⟨_,_,hx⟩ := splitRun hx
+      | split at hx
+      | (cases hx; apply congrArg ForInStep.yield; repeat' first | omega | contradiction | split)
+
+def charge (a : Cx) (s : Span) : Nat :=
+  if (a.wantAtRec a.unit s).isSome then 1 else 0
+
+/-- Terminal syntax has no remaining recursive call after the expression
+budget. An ordinary literal includes a folded exclusive endpoint. -/
+inductive Leaf : ExprKind → Option Tag → Prop where
+  | integer : Leaf (.int i) none
+  | boolean : Leaf (.bool b) none
+  | receiver : Leaf .selfValue none
+  | negative : Leaf (.unary .neg (.mk (.int i) sp)) none
+  | floating : Leaf (.floatLit raw) (some .staticScalar)
+  | char : Leaf (.charLit ch) (some .staticScalar)
+  | string : Leaf (.strLit raw) (some .staticScalar)
+  | guarded : Leaf (.guardedMatch x arms) (some .guardedMatch)
+  | result : Leaf (.try_ x) (some .resultTry)
+
+theorem valueSite (ok : visit (d+1) c n (.value e) = .ok ()) :
+    site c e.sp = .ok () ∧ charge c e.sp < n := by
+  rw [visit,walk] at ok
+  unfold expression at ok
+  obtain ⟨_,clean,rest⟩ := splitRun ok
+  obtain ⟨_,room,_⟩ := splitRun rest
+  refine ⟨clean,?_⟩
+  change budget c e.sp (n - charge c e.sp) _ = _ at room
+  apply Nat.lt_of_not_ge
+  intro h
+  rw [Nat.sub_eq_zero_of_le h] at room
+  contradiction
+
+theorem valueStart (bad : visit (d+1) c n (.value e) = .error p) :
+    site c e.sp = .error p ∨
+    site c e.sp = .ok () ∧
+      ((n ≤ charge c e.sp ∧ ∃ detail, p = ⟨.limit .bodyFuel,c.unit,c.key,e.sp,detail⟩) ∨
+        charge c e.sp < n) := by
+  rw [visit,walk] at bad
+  simp only [expression] at bad
+  cases h : site c e.sp with
+  | error problem =>
+    rw [h] at bad
+    cases bad
+    exact .inl rfl
+  | ok u =>
+    refine .inr ⟨rfl,?_⟩
+    rw [h] at bad
+    cases u
+    by_cases le : n ≤ charge c e.sp
+    · unfold charge at le
+      simp only [Bind.bind,Except.bind,Nat.sub_eq_zero_of_le le] at bad
+      cases bad
+      exact .inl ⟨le,_,rfl⟩
+    exact .inr (Nat.lt_of_not_ge le)
+
+theorem leafRun {tag} (leaf : Leaf e.k tag) (clean : site c e.sp = .ok ())
+    (room : charge c e.sp < n) :
+    match tag with
+    | none => visit (d+1) c n (.value e) = .ok ()
+    | some t => ∃ detail, visit (d+1) c n (.value e) =
+        .error ⟨.limit t,c.unit,c.key,e.sp,detail⟩ := by
+  have paid : budget c e.sp (n - charge c e.sp) "expression" = .ok () := by
+    simp [budget,Nat.ne_of_gt (Nat.sub_pos_of_lt room),pure,Except.pure]
+  obtain ⟨k,sp⟩ := e
+  change Leaf k tag at leaf
+  unfold charge at paid
+  cases leaf <;> simp only [visit,walk,expression,clean,paid,Bind.bind,Except.bind,Expr.k]
+  all_goals first | rfl | exact ⟨_,rfl⟩
+
+theorem direct (plain : directValue e.k = true) :
+    visit (d+1) c (n+1) (.action e) = visit d c n (.value e) := by
+  rw [visit,walk]
+  change action (walk d) c n e = _
+  unfold action
+  split <;> first | rfl | (rename_i eq; rw [eq] at plain; contradiction)
+
+theorem actionZero :
+    ∃ detail, visit (d+1) c 0 (.action e) =
+      .error ⟨.limit .bodyFuel,c.unit,c.key,e.sp,detail⟩ := by
+  rw [visit,walk]
+  exact ⟨_,rfl⟩
+
+theorem boundRun : boundVisit c n e = visit 1001 c n (.value e) := rfl
+
+end Failure
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
