@@ -1,5 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
 
 /-! F0019, #440. Derive the two premises of the statement entry proof
 from the same completed run. No target layout is needed for lookup or

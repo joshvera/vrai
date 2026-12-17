@@ -603,6 +603,63 @@ def Scanned (d : Nat) (c : Cx) (n : Nat) (j : Job) : Prop := walk d c n j = .ok 
 def AtTypeScan (d : Nat) (c : Cx) (n : Nat) (e : Expr) : Prop :=
   atType (walk d) c n e = .ok ()
 
+/-- A successful scan of a one_of head has already excluded a
+destructured binder and a Nat annotation. -/
+theorem BlockScan.oneOf {n : Nat} {c : Cx} {p ann path fn a e sp s xs tail}
+    (h : BlockScan c true n
+      (.let_ p ann (.mk (.call (.mk (.path path) fn) [.mk a e]) sp) s :: xs) tail)
+    (one : Check.pathText path = "one_of") :
+    (simple p).isNone = false ∧ c.annNoNat ann = .ok () := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  simp only [Expr.k,one,beq_self_eq_true,↓reduceIte] at head
+  split at head
+  · obtain ⟨_,bad,_⟩ := splitRun head
+    contradiction
+  · rename_i named
+    obtain ⟨_,read,_⟩ := splitRun head
+    refine ⟨Bool.eq_false_iff.mpr named,?_⟩
+    cases ann with
+    | none => rfl
+    | some te =>
+      simp only [annotation,Bool.not_true,Bool.false_eq_true,↓reduceIte] at read
+      simp only [Cx.annNoNat,Cx.annTy]
+      split at read
+      · rename_i t st ok
+        rw [ok]
+        split at read
+        · obtain ⟨_,bad,_⟩ := splitRun read
+          contradiction
+        · rename_i good
+          simp at good
+          simp [Bind.bind,Except.bind,pure,Except.pure,good]
+      · contradiction
+
+theorem BlockScan.guard {n : Nat} {c : Cx} {e s xs tail}
+    (h : BlockScan c true n (.require e s :: xs) tail) :
+    AtTypeScan 1000 c n e := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  obtain ⟨_,read,_⟩ := splitRun head
+  exact read
+
+theorem BlockScan.matchGuard {n : Nat} {c : Cx} {p e s xs tail}
+    (h : BlockScan c true n (.requireLet p e s :: xs) tail) :
+    Scanned 1000 c n (.value e) ∧
+      ∃ t, typed c e.sp = some t ∧ pattern c false n t p = .ok () := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  obtain ⟨_,read,h⟩ := splitRun head
+  split at h
+  · rename_i t found
+    obtain ⟨_,pat,_⟩ := splitRun h
+    exact ⟨read,t,found,pat⟩
+  · obtain ⟨_,bad,_⟩ := splitRun h
+    contradiction
+
 theorem BlockScan.tail {step : Bool} {c : Cx} {n : Nat} {e : Expr}
     (h : BlockScan c step n [] e) :
     Scanned 1000 c n (if step then .action e else .value e) := by

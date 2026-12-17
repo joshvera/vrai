@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 139 named
+The `experimental-whole-batch` recipe builds it and checks all 159 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -361,6 +361,21 @@ projection and a non-path action binding also aliases the result as
 `(step)`. A tuple map key is available as `(key)`. A later source binding
 of the same spelling shadows a slot. Guards and match arms use `matchPat`
 and introduce no tuple slot.
+
+[BodyStmtHead](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtHead.lean)
+derives `StmtReached.letCases` from the checked statement and suffix scan.
+The value case starts the RHS in the post-state of a negative probe. The
+bound case retains its action. The choice case checks the actual set and
+installs the element type after it. `StmtReached.drawReads` proves the
+choice annotation read. `Rhs.nameReads` and `NonCall.nameReads` discharge
+the reads for unannotated names in values and non-call action lets.
+
+[BodyStmtNames](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtNames.lean)
+proves `StmtPath.separate` for every reachable suffix. A source target
+may only replace its own name. The receiver, named state parameter and
+temporary aliases are disjoint from every such target. `Frame.afterName`
+and `Frame.afterChoice` therefore need the frame after the child check,
+the binding and layout, and preservation of live targets for a choice.
 
 `Move.name` and `Move.choice` check the scope after the head statement.
 `sourceBool` rules out an integer frame for a Boolean at any name.
