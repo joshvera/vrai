@@ -361,7 +361,8 @@ structure Visit (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (e : SExpr)
   effective : (Check.exprAt (d+2) e w).run b = .ok (result,z)
   layout : Front.lay st Front.layDepth result.ty = some τ
 
-private def stepPrefix (d : Nat) (t state : CTy) (xs : Arms) : Check.M Unit := do
+/-- Scoped checker calls preceding the selected step arm. -/
+def stepPrefix (d : Nat) (t state : CTy) (xs : Arms) : Check.M Unit := do
   for .mk p x _ in xs do
     Check.scope do
       let _ ← Check.patternAt d p t none
