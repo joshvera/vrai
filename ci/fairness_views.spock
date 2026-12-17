@@ -1,0 +1,69 @@
+// Fair flips force both phases to recur. Advancing n stays intermittent,
+// so a flip-only cycle can starve the counter under WF but not under SF.
+struct State { n: Int, b: Bool }
+
+impl State {
+    action init() -> State { State { n: 0, b: false } }
+    action flip(self) -> State { State { ..self, b: !self.b } }
+    action advance_any(self) -> State { State { ..self, n: 1 - self.n } }
+    action tick(self) -> State { require !self.b; self.advance_any() }
+    action next(self) -> State { any { self.flip(), self.tick() } }
+    action mixed(self) -> State { any { self.tick(), State { ..self, n: 1 / self.n } } }
+    fn one(self) -> Bool { self.n == 1 }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn broken(self) -> Bool { 1 / self.n == 0 }
+    fn broken_step(self, next: State) -> Bool { 1 / self.n == next.n }
+    fn bad_edges() -> Temporal { always(State::broken_step) }
+    fn missing_trigger() -> Temporal { leads_to(State::broken, State::one) }
+    fn missing_target() -> Temporal { leads_to(State::one, State::broken) }
+    fn triggered() -> Temporal { leads_to(State::zero, State::one) }
+    fn satisfied() -> Temporal { leads_to(State::zero, State::zero) }
+    fn progress() -> Temporal { eventually(State::one) }
+    fn advance() -> Fairness { strongly_fair(State::next, changes: fn(s: State) { s.n }) }
+}
+
+model sometimes_weak {
+    init = State::init; next = State::next;
+    fairness = [weakly_fair(State::flip), weakly_fair(State::next, changes: fn(s: State) { s.n })];
+    properties = [State::progress];
+}
+model sometimes_strong {
+    ..sometimes_weak;
+    fairness = [weakly_fair(State::flip), State::advance];
+}
+model constant {
+    init = State::init; next = State::flip;
+    fairness = [weakly_fair(State::advance_any, changes: fn(s: State) { 0 })];
+}
+model outside_next {
+    ..constant;
+    fairness = [weakly_fair(State::advance_any, changes: fn(s: State) { s.n })];
+}
+model bad_source {
+    ..constant;
+    fairness = [strongly_fair(State::flip, changes: fn(s: State) { 1 / s.n })];
+}
+model bad_branch {
+    ..constant;
+    fairness = [weakly_fair(State::mixed, changes: fn(s: State) { s.n })];
+}
+
+// The flip changes the view, but n remains zero at both reachable states.
+model bad_trigger {
+    init = State::init; next = State::flip;
+    fairness = [weakly_fair(State::flip, changes: fn(s: State) { s.b })];
+    properties = [State::missing_trigger];
+}
+model defined_trigger {
+    ..bad_trigger;
+    properties = [State::triggered];
+}
+model defined_success {
+    ..bad_trigger;
+    properties = [State::satisfied];
+}
+model partial_predicates {
+    init = State::init; next = State::flip;
+    properties = [State::satisfied, State::missing_trigger, State::missing_target,
+                  State::bad_edges];
+}
