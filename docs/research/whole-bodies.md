@@ -104,13 +104,16 @@ request take either a receiver or one named state parameter.
 applies both statement inductions. The action suffix starts with 999 units
 and a top continuation at the state layout. A predicate starts with 998
 after the Boolean wrapper. Both reach their production entry points at
-1000. `Children` groups the three value cases and six action cases still
+1000. [BodyLimits.scanRoom](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean)
+derives the strict statement-count bound for each selected root. Every
+statement spends at least one unit, and the scan must still enter the tail.
+`Children` groups the three value cases and six action cases still
 owed by the families. These cases range over reached suffixes, including
 their checker equations and local environments.
 
 [BodySound.checkedSoundOf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySound.lean)
-proves `Sound (checkedBodies layout)` given the shared laws, a proved layout
-rule and the child proofs. The grammar itself reads only the source frame,
+proves `Sound (checkedBodies layout)` given recording at entry, a proved
+layout rule and the child proofs. The grammar itself reads only the source frame,
 the checked state, selection and scan. `InputFor` matches the entire list of
 predicate occurrences by position, including each path span. The
 `experimental-whole-batch` recipe translates a constraint and an invariant
@@ -121,10 +124,11 @@ and audits the proofs.
 the existing mixed and counter layouts. It starts at a valid, selected
 `Input` with the matching action signatures. It concludes either typed
 translation with retained requests or an actual scanner diagnostic.
-This is conditional. `Laws.schedule` takes the three checker results from
-the statement lane as parameters. `Laws.recording` still needs preservation
-of the recording flag at body entry, and `Laws.budget` needs the strict
-statement-count bound from a successful scan. The child cases, construction
+
+The [checker proofs](checker-lemmas.md) discharge callable coverage,
+declaration preservation and resolved-input stability directly. The result
+remains conditional. `RecordingAtEntry` still needs preservation of the
+recording flag at body entry. The child cases, construction
 of a general layout from the checker, and the independent classification of
 scanner errors in `checkedCases` remain open. No new model admission follows
 from this composition alone.
