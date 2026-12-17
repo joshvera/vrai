@@ -909,6 +909,59 @@ private def shadow (constant first : Bool) (x : String) : Graph :=
       throw <| IO.userError s!"unexpected constant failure at {repr d.span}: {d.msg}"
   IO.println "Checked declaration scope for constant cache in both orders"
 
+-- The two aliases are reversed in the caller's substitution. The unused
+-- ordinary function forces H<Int> before G<Int, Bool>::make is checked.
+private def pickImpl (ordinaryFirst : Bool) : Graph × FnItem :=
+  let pick (o : Nat) (n : Int) : FnItem :=
+    ⟨false,.fn,ident "pick" (o+14),none,[],ty "Int" (o+24),
+      .mk [] (rangeLit n (o+30)) ⟨o+28,o+33⟩,⟨o+11,o+33⟩,[]⟩
+  let candidate (x : String) (o : Nat) (f : FnItem) := Item.impl {
+    ty := ident "H" (o+5), typeParams := [], traitPath := none, traitArgs := [],
+    tyArgs := [ty x (o+7)], items := [f], span := ⟨o,o+35⟩ }
+  let expected := pick 460 1
+  let call (o : Nat) := Expr.mk (.call (.mk (.genericPath (path "H" o) [ty "Int" (o+4)]
+    (some (ident "pick" (o+10)))) ⟨o,o+14⟩) []) ⟨o,o+16⟩
+  let make : FnItem := ⟨false,.action,ident "make" 580,none,[],ty "State" 590,
+    .mk [] (.mk (.struct (path "State" 600) [] [(ident "x" 608,some (call 611))]
+      none) ⟨600,629⟩) ⟨598,631⟩,⟨573,631⟩,[]⟩
+  let decls : List Item := [
+    .type ⟨ident "X" 345,[],.alias (ty "Bool" 349),⟨340,354⟩⟩,
+    .type ⟨ident "Y" 360,[],.alias (ty "Int" 364),⟨355,368⟩⟩,
+    .struct ⟨ident "H" 380,[ident "T" 382],[⟨ident "v" 387,ty "T" 390,⟨387,391⟩⟩],[],⟨373,393⟩⟩,
+    candidate "X" 410 (pick 410 0), candidate "Y" 460 expected,
+    .struct ⟨ident "G" 510,[ident "X" 512,ident "Y" 515],
+      [⟨ident "a" 520,ty "X" 523,⟨520,524⟩⟩,⟨ident "b" 526,ty "Y" 529,⟨526,530⟩⟩],[],⟨503,532⟩⟩,
+    .impl {
+      ty := ident "G" 551, typeParams := [ident "X" 545,ident "Y" 548],
+      traitPath := none, traitArgs := [], tyArgs := [ty "X" 553,ty "Y" 556],
+      items := [make], span := ⟨540,633⟩ }]
+  let warm := Item.fn ⟨false,.fn,ident "warm" 650,none,[],ty "Int" 660,
+    .mk [] (call 666) ⟨664,684⟩,⟨647,684⟩,[]⟩
+  let initial := ModelEntry.set (ident "init" 232)
+    (.mk (.genericPath (path "G" 239) [ty "Int" 243,ty "Bool" 248]
+      (some (ident "make" 255))) ⟨239,259⟩) ⟨232,260⟩
+  (graph (ty "Int" 45) (some (rangeLit 7 115))
+    (if ordinaryFirst then warm :: decls else decls) (initial := initial), expected)
+
+#eval show IO Unit from do
+  for ordinaryFirst in [true,false] do
+    let (g, expected) := pickImpl ordinaryFirst
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "impl selection refused"
+    let key := "H<Int>::pick"
+    unless rs.initial.key == "G<Int, Bool>::make" &&
+        st.monoRes.get? (rs.initial.key,0,611,612) == some (.fn key) &&
+        (st.resAt.get? (0,666,667) == some (.fn key)) == ordinaryFirst do
+      throw <| IO.userError "expected the specialized caller and the optional ordinary call"
+    if let .error issue := scan st then throw <| IO.userError s!"impl scan failed {repr issue}"
+    let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+    let ([.int n],false) := TypedTLA.evalActionM model.M.cfg (fun _ => none) model.M.init
+      | throw <| IO.userError "expected a single initial integer without errors"
+    let some (chosen,u) := st.fnDefs.get? key | throw <| IO.userError "missing H<Int>::pick"
+    unless u == 0 && (Cache.Same.eq chosen expected).isSome && n == 1 do
+      throw <| IO.userError s!"ordinary first = {ordinaryFirst}, {key} at {chosen.span.lo} gave {n}, expected H<Y> at {expected.span.lo} giving 1"
+  IO.println "Checked concrete impl identity and initializer result in both first-use orders"
+
 -- Declaration uniqueness cannot catch a different observation at the same key.
 private def acceptsRoots (label : String) (g : Graph) : IO Check.St := do
   let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
