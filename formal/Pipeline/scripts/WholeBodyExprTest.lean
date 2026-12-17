@@ -8,11 +8,12 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
 #eval show Lean.CoreM Unit from do
   let proofs := [
-    ``innerRun, ``expectedResult, ``traceExpr, ``stepValue, ``traceHead,
-    ``traceSuffixes, ``traceBlock, ``checkedExpressions, ``expectedRun,
-    ``boolValue, ``intValue, ``narrowedValue, ``suffixedValue, ``receiver,
-    ``localRead, ``negation, ``intAt, ``interval, ``intervalRun, ``bodyInduction,
-    ``checkedBool, ``checkedInt, ``selfRun, ``ExprReached.selfPresent]
+    ``innerRun, ``expectedResult, ``traceExpr, ``stepValue, ``traceHead, ``traceSuffixes,
+    ``traceBlock, ``checkedExpressions, ``expectedRun, ``boolValue, ``intValue,
+    ``narrowedValue, ``suffixedValue, ``receiver, ``localRead, ``negation, ``intAt,
+    ``interval, ``intervalRun, ``bodyInduction, ``checkedBool, ``checkedInt, ``selfRun,
+    ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
+    ``checkedReached]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

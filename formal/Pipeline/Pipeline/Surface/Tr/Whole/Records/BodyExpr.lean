@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExprRuns
+import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
 import Pipeline.Surface.Tr.Families.Boolean
 
 /-! F0019, #440. The expression body returns its intrinsic type. The
@@ -8,7 +8,7 @@ checker depth, before/after states and translation fuel independent. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
-open BodyEntry (Entry Extends Scope scopeExtend)
+open BodyEntry (Extends scopeExtend)
 
 variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k d : Nat} {sp : Span}
   {before after : St} {want : Option Check.Ty} {v : V} {e : SExpr}
@@ -181,61 +181,6 @@ theorem selfRun
 
 variable {st : St} {rs : BodyLimits.RequestRoots st}
 
-/-- Concrete source paths used by this checkpoint. Indices are the depth of
-exprAt and the fuel of tr (including their outer wrappers). A path starts
-in a requested block. Additional statement and callee edges belong to
-the mutual derivation, not to an arbitrary predicate supplied by a caller. -/
-inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
-    Nat → St → SExpr → Option Check.Ty → Nat → Prop where
-  | predicate {r b x s} (entry : Entry rs false r b c)
-      (body : r.fn.body = .mk [] x s) :
-      ValuePath rs c (checkDepth-1) b x (some .bool) 998
-  | returned {r b u s} {x : SExpr} (entry : Entry rs true r b c)
-      (body : r.fn.body = .mk [] x s)
-      (valueForm : match x.k with
-        | .any .. | .block .. | .if_ .. | .match_ .. | .random .. => False
-        | _ => True)
-      (ordinary : (Check.actionCallAt (checkDepth-2) x).run b = .ok (none,u)) :
-      ValuePath rs c (checkDepth-2) u x (some rs.state) 998
-  | guard {r b x s rest tail t} (entry : Entry rs true r b c)
-      (body : r.fn.body = .mk (.require x s :: rest) tail t) :
-      ValuePath rs c (checkDepth-2) b x (some .bool) 998
-  | firstLet {r b x p s rest tail t} (entry : Entry rs false r b c)
-      (body : r.fn.body = .mk (.let_ p none x s :: rest) tail t) :
-      ValuePath rs c (checkDepth-1) b x none 997
-  | endpoint {i b w n lo hi incl s u x}
-      (parent : ValuePath rs c (i+3) b (.mk (.range lo hi incl) s) w (n+2))
-      (plain : c.wantAtRec c.unit s = none)
-      (child : (x = lo ∧ u = b) ∨
-        (x = hi ∧ ∃ a, (Check.exprAt i lo (some .int)).run b = .ok (a,u))) :
-      ValuePath rs c i u x (some .int) n
-
-/-- Temporary expression projection of Reached and At (#440). Keep both
-sides of the recording boundary. The continuation expectedV may change
-the intrinsic type. Its result fixes the layout requested of tr. -/
-structure ExprReached (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (x : SExpr)
-    (w : Option Check.Ty) (raw : V) (mid : St) (result : V) (out : St)
-    (fuel : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty) : Prop where
-  checked : ∃ g m, Check.checkModel g m true = .ok st
-  scan : BodyLimits.scan st = .ok ()
-  path : ValuePath rs c (d+2) b x w fuel
-  functions : Φ = FnTyEnv.empty
-  scope : Scope b Γ c
-  finalState : c.st = st
-  unit : b.cur = c.unit
-  owner : b.within = some c.key
-  recording : b.record = true
-  ordinary : b.staticOnly = false
-  site : BodyLimits.site c x.sp = .ok ()
-  body : (Check.exprBodyAt d x w).run b = .ok (raw,mid)
-  accepts : ∀ t, w = some t → Check.compatible raw.ty t = true
-  continuation : ∃ recorded,
-    (Check.exprInnerAt (d+1) x w).run b = .ok (raw,recorded) ∧
-    (Check.expectedV x raw w).run recorded = .ok (result,out) ∧
-    (Check.exprAt (d+2) x w).run b = .ok (result,out)
-  resultType : result.ty = (match w with | none => raw | some t => Check.coerce raw t).ty
-  layout : Front.lay st Front.layDepth result.ty = some τ
-
 variable {result : V} {out : St} {τ : Ty}
 
 /-- The review counterexample cannot lose self even under a fresh extension. -/
@@ -265,10 +210,9 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   contradiction
 
 set_option maxHeartbeats 1000000 in
-example (selected : BodyLimits.roots st = .ok rs)
-    (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
+example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
     ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
-  refine bodyInduction selected visit.body (fun i b x w r z => ∀ y q n f g c t,
+  refine bodyInduction visit.selected visit.body (fun i b x w r z => ∀ y q n f g c t,
     ExprReached rs i b x w r z y q (n+1) f g c t →
     ∃ a, tr (n+1) f g c x = .ok ⟨t,a⟩) ?_ result out k Φ Γ cx τ visit
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
@@ -395,7 +339,10 @@ example (selected : BodyLimits.roots st = .ok rs)
   | block => sorry -- scoped statement induction
   | match_ => sorry -- ordered arm and pattern induction
   | floatLit _ | charLit _ | strLit _ =>
-    sorry -- ordinary checker preserves staticOnly = false
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,
+      reached.ordinary] at checked
+    contradiction
   | hole | guardedMatch | try_ | within | random | closure | lambda =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k] at checked
