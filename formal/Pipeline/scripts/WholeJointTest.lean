@@ -366,6 +366,7 @@ private structure ReadAt where
   item : Nat
   unit : Nat
   span : Span
+  caller : String
   key : String
   slot : Option Nat
   fuel : Nat
@@ -379,7 +380,7 @@ private def expected (g : Graph) (st : Check.St) : Except String (List ReadAt) :
     let cx : Cx := { st, unit := 0, fn := "", consts := [b.key] }
     let some (_,sites) := Assumptions.bindingSites cs cx 1000 b.value | throw "binding sites"
     for s in sites do
-      out := out ++ [ReadAt.mk "binding" b.pos 0 s.cx.unit s.sp s.binding.key
+      out := out ++ [ReadAt.mk "binding" b.pos 0 s.cx.unit s.sp s.cx.key s.binding.key
         (some s.binding.pos) (s.fuel + 2)]
   let es := st.model.entries.zipIdx
   let actions := ["init","next"]
@@ -391,13 +392,13 @@ private def expected (g : Graph) (st : Check.St) : Except String (List ReadAt) :
       let some sites := localSites cs st k.text e |
         throw s!"{st.model.name.text}: no local rule for {k.text}[{j}]"
       for s in sites do
-        out := out ++ [ReadAt.mk k.text i j s.cx.unit s.sp s.binding.key
+        out := out ++ [ReadAt.mk k.text i j s.cx.unit s.sp s.cx.key s.binding.key
           (some s.binding.pos) (s.fuel + 2)]
   return out
 
 private def actual (xs : List Use) : List ReadAt := xs.filterMap fun u =>
   match u.payload with
-  | .constant k slot _ => some ⟨u.pos.group,u.pos.entry,u.pos.item,u.unit,u.span,k,slot,u.fuel⟩
+  | .constant k slot _ => some ⟨u.pos.group,u.pos.entry,u.pos.item,u.unit,u.span,u.caller,k,slot,u.fuel⟩
   | _ => none
 
 /-- The checker accepts contains_key but does not expose Set.contains.
@@ -426,7 +427,7 @@ private def setContains (g : Graph) (st : Check.St) : Except String Unit := do
   unless read.fuel == 996 do throw "contains argument budget"
   let some q := read.lookupKey | throw "missing argument key"
   -- A different request must not borrow this observation.
-  if (Budget.measure probe { read.pos with item := 1 } q).isSome then
+  if (Budget.measure probe { read.pos with item := 1 } read.caller q).isSome then
     throw "accepted a read from a different item"
   -- Reuse one recorded site as both operands of equality. trBinary
   -- charges different budgets on the two sides. Replaying the first

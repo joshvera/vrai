@@ -87,24 +87,33 @@ private def run (st : Check.St) (p : Position) : E Unit := do
 
 /-- Only the selected resolution reads the probe. Keep the caller's
 real declared type and layout. The tuple never returns a value. -/
-def replay (st : Check.St) (p : Position) (q : Key) (n : Nat) : E Unit := do
+private def withProbe (st : Check.St) (q : Key) (n : Nat) (f : Check.St → E Unit) : E Unit := do
   if st.consts.contains marker then throw "reserved observation key"
   let some (.const k) := recorded st q | throw "missing constant resolution"
   let some d := st.consts.get? k | throw "missing constant declaration"
   let probe := { d with
     valueUnit := st.units.size
     value := some (.mk (.tuple (padding n)) default) }
-  run { (redirect st q) with consts := st.consts.insert marker probe } p
+  f { (redirect st q) with consts := st.consts.insert marker probe }
 
-private def findCut (attempt : Nat → E Unit) : Nat → Nat → Nat → Nat
+def replay (st : Check.St) (p : Position) (q : Key) (n : Nat) : E Unit :=
+  withProbe st q n (fun changed => run changed p)
+
+/-- Re-run just the path with the same recording and instance. Ordinary
+resolution can still have instance-specific type or coercion information. -/
+def isolated (st : Check.St) (caller : String) (q : Key) (k n : Nat) : E Unit :=
+  withProbe st q n fun changed => do
+    let (_,u,lo,hi) := q
+    let sp : Span := ⟨lo,hi⟩
+    let cx : Cx := { st := changed, unit := u, key := caller, fn := "" }
+    discard (tr k .empty (fun _ => none) cx (.mk (.path ⟨[],sp⟩) sp))
+
+private def findCut (before : Nat → Bool) : Nat → Nat → Nat → Nat
   | 0,lo,_ => lo
   | n+1,lo,hi =>
     if hi ≤ lo+1 then lo else
     let mid := (lo+hi)/2
-    match attempt mid with
-    | .error msg =>
-      if msg == stop then findCut attempt n mid hi else findCut attempt n lo mid
-    | .ok _ => lo
+    if before mid then findCut before n mid hi else findCut before n lo mid
 
 private def reply : E Unit → Option String
   | .ok _ => none
@@ -114,25 +123,33 @@ private theorem replied {x : E Unit} {s : String} (h : reply x = some s) :
     x = .error s := by
   cases x <;> simp_all [reply]
 
-/-- tr → trPath → trDest → trAt → tr (tuple) → trList accounts for
-five steps before the list. The last element needs another two.
-The search is only an optimization. Both observations are mandatory. -/
-def measure (st : Check.St) (p : Position) (q : Key) : Option Nat :=
+/-- First vary the size of the value inside the request, then vary the
+fuel of tr on the isolated path to reproduce that boundary. No fixed
+wrapper cost enters the result. Both searches only propose candidates.
+All five translator outcomes must agree before emitting a budget. -/
+def measure (st : Check.St) (p : Position) (caller : String) (q : Key) : Option Nat :=
   let attempt := replay st p q
-  let n := findCut attempt 10 0 1000
-  if reply (attempt n) = some stop ∧ reply (attempt (n+1)) = some exhausted then some (n+7)
+  let path := isolated st caller q
+  let n := findCut (fun i => reply (attempt i) == some stop) 10 0 1000
+  let k := findCut (fun j => reply (path j n) == some exhausted) 10 0 1000 + 1
+  if reply (attempt n) = some stop ∧ reply (attempt (n+1)) = some exhausted ∧
+      reply (path k n) = some stop ∧ reply (path k (n+1)) = some exhausted ∧
+      reply (path (k-1) n) = some exhausted then some k
   else none
 
-def Witness (st : Check.St) (p : Position) (q : Key) (k : Nat) : Prop :=
-  ∃ n, k = n+7 ∧ replay st p q n = .error stop ∧
-    replay st p q (n+1) = .error exhausted
+def Witness (st : Check.St) (p : Position) (caller : String) (q : Key) (k : Nat) : Prop :=
+  ∃ n, replay st p q n = .error stop ∧ replay st p q (n+1) = .error exhausted ∧
+    isolated st caller q k n = .error stop ∧ isolated st caller q k (n+1) = .error exhausted ∧
+    isolated st caller q (k-1) n = .error exhausted
 
-theorem measured {st p q k} (hit : measure st p q = some k) : Witness st p q k := by
-  unfold measure at hit
-  dsimp only at hit
+theorem measured {st p caller q k} (hit : measure st p caller q = some k) :
+    Witness st p caller q k := by
+  simp only [measure] at hit
   split at hit
   · rename_i ok
-    exact ⟨_,(Option.some.inj hit).symm,replied ok.1,replied ok.2⟩
+    rw [← Option.some.inj hit]
+    exact ⟨_,replied ok.1,replied ok.2.1,replied ok.2.2.1,
+      replied ok.2.2.2.1,replied ok.2.2.2.2⟩
   · contradiction
 
 end Budget

@@ -22,6 +22,7 @@ structure Use where
   pos : Position
   unit : Nat
   span : Span
+  caller : String
   lookupKey : Option Key
   declaration : Option (Nat × Span)
   scope : List Span
@@ -61,12 +62,12 @@ private def event (st : Check.St) (w : Work) : Option (Span × Payload) := do
 to reach the lookup makes the walk inconclusive. -/
 def budget (st : Check.St) (w : Work) : Option Nat :=
   match event st w with
-  | some (_,.constant ..) => (query st w).bind (Budget.measure st w.pos)
+  | some (_,.constant ..) => (query st w).bind (Budget.measure st w.pos (w.inst.getD ""))
   | _ => some w.fuel
 
 def emit (st : Check.St) (w : Work) : List Use :=
   (event st w).toList.map fun (s,payload) =>
-    ⟨st.model.name.text,w.pos,w.unit,s,query st w,
+    ⟨st.model.name.text,w.pos,w.unit,s,w.inst.getD "",query st w,
      (target st w).map (fun t => (t.work.unit,t.decl)),w.scope,w.active,
      (budget st w).getD 0,payload,w.restart⟩
 
@@ -198,12 +199,12 @@ theorem visits_of_success (ok : walk st n ws = .ok xs) :
           exact ⟨k+1,.step h v⟩
 
 /-- Every emitted constant on a completed walk is tied to an actual
-pair of adjacent translator outcomes in the indexed request. This also
-applies outside the fixtures and before a signature error. -/
+cutoff in the indexed request and the same cutoff at the reported
+fuel of tr on that path. This also applies outside the fixtures. -/
 theorem Visits.measured (h : Visits st ws n xs) {x : Use} (mem : x ∈ xs)
     {key slot number} (read : x.payload = .constant key slot number) :
     ∃ q, x.lookupKey = some q ∧
-      Budget.Witness st x.pos q x.fuel := by
+      Budget.Witness st x.pos x.caller q x.fuel := by
   induction h with
   | done => cases mem
   | @step w tail _ _ ok _ ih =>
@@ -220,10 +221,10 @@ theorem Visits.measured (h : Visits st ws n xs) {x : Use} (mem : x ∈ xs)
         cases q : query st w with
         | none => simp [budget,e,q] at b
         | some site =>
-          have hit : Budget.measure st w.pos site = some k := by
+          have hit : Budget.measure st w.pos (w.inst.getD "") site = some k := by
             simpa only [budget,e,q,Option.bind_some] using b
           refine ⟨site,q,?_⟩
-          change Budget.Witness st w.pos site ((budget st w).getD 0)
+          change Budget.Witness st w.pos (w.inst.getD "") site ((budget st w).getD 0)
           rw [b]
           exact Budget.measured hit
     · exact ih later

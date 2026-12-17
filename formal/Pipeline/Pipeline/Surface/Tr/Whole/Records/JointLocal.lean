@@ -22,6 +22,7 @@ inductive Corresponds : List Use → List Constants.Site → Prop where
   | cons {x : Use} {s : Constants.Site} {xs ss n}
       (binding : x.payload = .constant s.binding.key (some s.binding.pos) n)
       (loc : x.span = s.sp) (unit : x.unit = s.cx.unit)
+      (caller : x.caller = s.cx.key)
       (key : x.lookupKey = some (effective s.cx.st (some s.cx.key) s.cx.unit s.sp))
       (fuel : x.fuel = s.fuel + 2)
       (rest : Corresponds xs ss) : Corresponds (x::xs) (s::ss)
@@ -29,7 +30,7 @@ inductive Corresponds : List Use → List Constants.Site → Prop where
 theorem Corresponds.length {xs ss} (h : Corresponds xs ss) : xs.length = ss.length := by
   induction h with
   | nil => rfl
-  | cons _ _ _ _ _ _ ih => simp only [List.length_cons,ih]
+  | cons _ _ _ _ _ _ _ ih => simp only [List.length_cons,ih]
 
 structure LocalRoots (g : Graph) (m : String) (p : Input) (j : Inventory)
     (uses : List Use) : Prop where
