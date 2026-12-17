@@ -188,8 +188,17 @@ satisfy this count. The trace says each requested name occurs once.
 For a bare path that misses the constructor lookup without changing
 the state, `checkedBoundName` recovers the type comparison and the
 actual write. `AlternativeRuns.boundName` uses the fresh scope and
-`exportLookup` to prove agreement for all local type reads. Extending
-this result through projected fields still needs the child proofs.
+`exportLookup` to prove agreement for all local type reads.
+
+`AlternativeRuns.product` replays the checked alternative without the
+export constraint, retaining the exact pattern result and final state.
+The induction carries typed local writes through nested tuples with
+wildcards, Boolean and integer tests, and binding paths. `ProductSites`
+requires a checker and translator constructor miss for each such path,
+at the prefix produced by the preceding children. With the layout and
+scan, `AlternativeRuns.productArm` applies the ordinary arm proof.
+Constructor tests and their payload fields still need the corresponding
+replay and lookup facts.
 
 `ArmRuns.selected` follows a successful `ctorArm` through nested
 alternatives to a single pattern with the same bindings and body.

@@ -37,6 +37,15 @@ example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
   · exact .int
   · exact .bool
 
+-- The nested name is checked after the Boolean, in the same fresh scope.
+example (c : Cx) (s : Span) (a : Check.St) (x : Ident) :
+    ProductSites c 3 a
+      (.mk (.tuple [.mk (.bool false) s, .mk (.tuple [.mk (.path ⟨[x],s⟩) s]) s]) s)
+      (.tuple [.bool,.tuple [.int]]) := by
+  refine ⟨_,rfl,True.intro,?_⟩
+  intro pat b run
+  exact ⟨⟨_,rfl,⟨rfl,rfl⟩,fun _ _ _ => True.intro⟩,fun _ _ _ => True.intro⟩
+
 -- The alternative costs one extra probe. At one unit the wildcard
 -- has no fuel, at two the very same branch supplies its body.
 example (s : Span) (body : SExpr) (name : String) (fields : List PatternField) :
@@ -82,7 +91,8 @@ example (key : String) :
     ``Short.slot, ``suppliedRow, ``flatLayouts, ``flatStep, ``flatFailure, ``retryStep,
     ``checkedAlternatives, ``AlternativeRuns.present,
     ``ProbeAt.mem, ``probeCases, ``selectedProbe, ``exportLookup,
-    ``checkedBoundName, ``AlternativeRuns.boundName,
+    ``checkedBoundName, ``AlternativeRuns.boundName, ``AlternativeRuns.product,
+    ``AlternativeRuns.productArm,
     ``CheckedHead.expand, ``Origin.checked, ``ArmRuns.selected, ``flatDispatch]
   for name in names do
     for ax in ← Lean.collectAxioms name do

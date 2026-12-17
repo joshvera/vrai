@@ -153,7 +153,8 @@ theorem checkedBoundName {path : _root_.Surface.Path}
     (run : (Check.patternAt (d+1) (.mk (.path path) s) t (some names)).run b = .ok (pat,z))
     (miss : (bare d path t).run b = .ok (none,b)) :
     pat = .bind ∧ names.lookup (Check.pathText path) = some t ∧
-      top z = (Check.pathText path,t,.none) :: top b := by
+      top z = (Check.pathText path,t,.none) :: top b ∧
+      (Check.patternAt (d+1) (.mk (.path path) s) t none).run b = .ok (pat,z) := by
   rw [Check.patternAt.eq_def] at run
   obtain ⟨cs,u,read,flow⟩ := bindRun run
   clear run
@@ -171,6 +172,7 @@ theorem checkedBoundName {path : _root_.Surface.Path}
   split at rest
   · obtain ⟨_,_,_,bad⟩ := bindRun rest
     contradiction
+  rename_i short
   cases found : names.lookup (Check.pathText path) with
   | none => rw [found] at rest; contradiction
   | some ty =>
@@ -180,10 +182,16 @@ theorem checkedBoundName {path : _root_.Surface.Path}
       have same : ty = t := eq_of_beq equal
       subst ty
       cases rest
-      refine ⟨rfl,rfl,?_⟩
-      change top (BodyBindings.push b ⟨.source (Check.pathText path),t,.none⟩) = _
-      unfold top BodyBindings.push
-      cases b.body.scopes <;> rfl
+      refine ⟨rfl,rfl,?_,?_⟩
+      · change top (BodyBindings.push b ⟨.source (Check.pathText path),t,.none⟩) = _
+        unfold top BodyBindings.push
+        cases b.body.scopes <;> rfl
+      · rw [Check.patternAt.eq_def,StateT.run_bind,read,BodyHistory.okBind]
+        dsimp only
+        rw [probeThen,StateT.run_bind,probe,BodyHistory.okBind]
+        dsimp only
+        rw [StateT.run_bind,StateT.run_get,pure_bind]
+        simp only [short,↓reduceIte] <;> rfl
     · contradiction
 
 /-- A later bare binder and the first alternative agree on all local
@@ -197,7 +205,7 @@ theorem AlternativeRuns.boundName {path : _root_.Surface.Path} {rest : List Patt
       ∀ key, ((top u).lookup key).map Prod.fst = names.lookup key := by
   cases runs with
   | cons enter check once leave later =>
-    obtain ⟨_,bound,write⟩ := checkedBoundName check (miss _ enter)
+    obtain ⟨_,bound,write,_⟩ := checkedBoundName check (miss _ enter)
     refine ⟨_,_,enter,check,exportLookup once ?_⟩
     cases enter
     rw [write]
@@ -205,6 +213,162 @@ theorem AlternativeRuns.boundName {path : _root_.Surface.Path} {rest : List Patt
     change y ∈ [(Check.pathText path,t,Check.Opaque.none)] at mem
     obtain rfl := List.mem_singleton.mp mem
     exact bound
+
+open BodyStmt.Guard (Each Lookups)
+open TypedTLA (FnTyEnv TyEnv)
+
+/-- The two lookups for a binder path must miss at this projection.
+The next lookup starts after the preceding replayed checker result. -/
+def ProductSites (c : Cx) : Nat → St → Pattern → Check.Ty → Prop
+  | 0, _, _, _ => False
+  | d+1, b, .mk k _, t =>
+    match k with
+    | .wild | .bool _ | .int _ => True
+    | .path p => (bare d p t).run b = .ok (none,b) ∧ ctorOf c t p = .ok none
+    | .tuple ps => ∃ ts, t = .tuple ts ∧ Each d (ProductSites c d) b (ps.zip ts)
+    | _ => False
+
+def TypedLocals (names : Exports) (b : St) : Prop :=
+  ∀ y ∈ top b, names.lookup y.1 = some y.2.1
+
+variable {c : Cx} {p : Pattern}
+
+private def ReplayAt (c : Cx) (d : Nat) (names : Exports) : Prop :=
+  ∀ {b p t pat z}, (Check.patternAt d p t (some names)).run b = .ok (pat,z) →
+    ProductSites c d b p t → TypedLocals names b →
+    (Check.patternAt d p t none).run b = .ok (pat,z) ∧
+      Lookups c d b p t ∧ TypedLocals names z
+
+private theorem replayFields {pairs : List (Pattern × Check.Ty)} {pats : List IPat}
+    (ih : ReplayAt c d names)
+    (run : (pairs.mapM fun (q,t) => Check.patternAt d q t (some names)).run b = .ok (pats,z))
+    (sites : Each d (ProductSites c d) b pairs) (typed : TypedLocals names b) :
+    (pairs.mapM fun (q,t) => Check.patternAt d q t none).run b = .ok (pats,z) ∧
+      Each d (Lookups c d) b pairs ∧ TypedLocals names z := by
+  induction pairs generalizing b pats with
+  | nil => cases run; exact ⟨rfl,True.intro,typed⟩
+  | cons pair pairs more =>
+    obtain ⟨q,t⟩ := pair
+    rw [List.mapM_cons] at run ⊢
+    rw [Each] at sites ⊢
+    obtain ⟨r,m,one,rest⟩ := bindRun run
+    obtain ⟨rs,u,tail,last⟩ := bindRun rest
+    cases last
+    obtain ⟨head,lookup,after⟩ := ih one sites.1 typed
+    obtain ⟨later,lookups,final⟩ := more tail (sites.2 r m head) after
+    refine ⟨?_,⟨lookup,?_⟩,final⟩
+    · rw [StateT.run_bind,head,BodyHistory.okBind,StateT.run_bind,later,BodyHistory.okBind] <;> rfl
+    · intro other next check
+      rw [head] at check
+      cases check
+      exact lookups
+
+set_option maxHeartbeats 1500000 in
+private theorem replayProduct (c : Cx) (names : Exports) (d : Nat) : ReplayAt c d names := by
+  induction d with
+  | zero => intro b p t pat z run sites; exact False.elim sites
+  | succ d ih =>
+    intro b p t pat z run sites typed
+    obtain ⟨kind,s⟩ := p
+    cases kind with
+    | wild =>
+      rw [Check.patternAt.eq_def] at run ⊢
+      cases run
+      exact ⟨rfl,True.intro,typed⟩
+    | bool value =>
+      rw [Check.patternAt.eq_def] at run ⊢
+      refine ⟨run,True.intro,?_⟩
+      obtain ⟨_,_,check,last⟩ := bindRun run
+      cases last
+      unfold Check.expectTy at check
+      split at check
+      · cases check; exact typed
+      obtain ⟨_,_,_,rest⟩ := bindRun check
+      obtain ⟨_,_,_,bad⟩ := bindRun rest
+      contradiction
+    | int value =>
+      rw [Check.patternAt.eq_def] at run ⊢
+      refine ⟨run,True.intro,?_⟩
+      obtain ⟨_,_,probe,rest⟩ := bindRun run
+      unfold Check.bvWant at probe
+      split at probe
+      · split at probe
+        · cases probe; cases rest; exact typed
+        obtain ⟨_,_,_,bad⟩ := bindRun probe
+        contradiction
+      cases probe
+      simp only [Option.isSome_none,Bool.false_eq_true,↓reduceIte] at rest
+      split at rest
+      · cases rest; exact typed
+      obtain ⟨_,_,_,bad⟩ := bindRun rest
+      contradiction
+    | path path =>
+      obtain ⟨miss,target⟩ := sites
+      obtain ⟨_,found,write,replay⟩ := checkedBoundName run miss
+      refine ⟨replay,?_,?_⟩
+      · rw [Lookups]
+        constructor
+        · intro m _ hit
+          rw [miss] at hit
+          cases hit
+          exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,target⟩
+        intro i m cs u hit
+        rw [miss] at hit
+        contradiction
+      · unfold TypedLocals
+        rw [write]
+        exact List.forall_mem_cons.mpr ⟨found,typed⟩
+    | tuple ps =>
+      obtain ⟨ts,rfl,children⟩ := sites
+      rw [Check.patternAt.eq_def] at run ⊢
+      simp only [Check.tupleTys?] at run ⊢
+      split at run
+      · contradiction
+      rename_i len
+      obtain ⟨sub,m,checks,last⟩ := bindRun run
+      cases last
+      obtain ⟨replay,lookups,final⟩ := replayFields ih checks children typed
+      refine ⟨?_,?_,final⟩
+      · rw [if_neg len,StateT.run_bind,replay,BodyHistory.okBind] <;> rfl
+      · rw [Lookups]
+        rintro cs rfl
+        exact lookups
+    | bitVec | positional | named | or => exact False.elim sites
+
+/-- Use the ordinary pattern induction at exactly the state returned by
+the later alternative, retaining its agreement with the arm's exports. -/
+theorem AlternativeRuns.product {rest : List Pattern} {results : List IPat}
+    (runs : AlternativeRuns d t names b (p::rest) (pat::results) z)
+    (sites : ∀ a, Check.enter.run b = .ok ((),a) → ProductSites c d a p t) :
+    ∃ a u, Check.enter.run b = .ok ((),a) ∧
+      (Check.patternAt d p t (some names)).run a = .ok (pat,u) ∧
+      (Check.patternAt d p t none).run a = .ok (pat,u) ∧ Lookups c d a p t ∧
+      ∀ key, ((top u).lookup key).map Prod.fst = names.lookup key := by
+  cases runs with
+  | cons enter check once leave later =>
+    have fresh : ∀ a, Check.enter.run b = .ok ((),a) → TypedLocals names a := by
+      intro a hit
+      cases hit
+      intro y mem
+      change y ∈ ([] : List (String × Check.Ty × Check.Opaque)) at mem
+      cases mem
+    obtain ⟨replay,lookup,typed⟩ := replayProduct c names d check (sites _ enter) (fresh _ enter)
+    exact ⟨_,_,enter,check,replay,lookup,exportLookup once typed⟩
+
+/-- The ordinary arm proof now applies to this later alternative. The
+lookup equality still concerns the fresh scope of that same visit. -/
+theorem AlternativeRuns.productArm {rest : List Pattern} {results : List IPat}
+    {Φ : FnTyEnv} {Γ : TyEnv} {σ : Ty} {n : Nat}
+    (runs : AlternativeRuns d t names b (p::rest) (pat::results) z)
+    (sites : ∀ a, Check.enter.run b = .ok ((),a) → ProductSites c d a p t)
+    (lay : Front.lay c.st Front.layDepth t = some σ)
+    (scan : BodyLimits.pattern c false n t p = .ok ()) :
+    Matched (Γ.extend c.matchVar σ) c n p t (fun _ => varAt (Φ := Φ) c.matchVar σ) ∧
+    ∃ a u, Check.enter.run b = .ok ((),a) ∧
+      (Check.patternAt d p t (some names)).run a = .ok (pat,u) ∧
+      ∀ key, ((top u).lookup key).map Prod.fst = names.lookup key := by
+  obtain ⟨a,u,enter,check,replay,lookup,agree⟩ := runs.product sites
+  exact ⟨armPattern replay lookup lay scan,a,u,enter,check,agree⟩
 
 private theorem memberRun {p : Pattern} {results : List IPat}
     (runs : AlternativeRuns d t names b ps results z) (mem : p ∈ ps) :
