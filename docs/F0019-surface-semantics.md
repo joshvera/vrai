@@ -181,8 +181,12 @@ Match wildcards leave scope unchanged. The `experimental-whole-batch` recipe
 and requires clean and conflicting fixtures for span and bound writes.
 `whole-model-refusals` checks occurrences on parser exports and checker
 units, then declaration keys and cache coherence on the recording result.
-General checker-to-translation soundness remains
-a proposed statement.
+
+The [shared reachability interface](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
+for #440 is frozen at round 9. `checkedReached` derives the visits and
+statement suffixes from a successful recording check. Connecting these
+visits to selected declarations still depends on three open checker proofs.
+General checker-to-translation soundness remains a proposed statement.
 
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The

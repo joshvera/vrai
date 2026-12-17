@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
+import Pipeline.Surface.Tr.Whole.Records.BodyReached
 
 /-! Check the statement induction and its regressions on the built module. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -382,7 +382,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyBindings.targetOrigins, ``BodyBindings.introducedOrigins, ``BodyBindings.planRun,
     ``BodyBindings.planReads, ``BodyBindings.valueReads, ``BodyBindings.actionReads,
     ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
-    ``checkedStatements, ``writeScope, ``nameScope, ``predicateResult,
+    ``checkedStatements, ``checkedReached, ``writeScope, ``nameScope, ``predicateResult,
     ``selectedKeyUnique, ``stateEntry, ``checkedRoot]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
