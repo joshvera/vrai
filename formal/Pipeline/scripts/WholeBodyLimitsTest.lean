@@ -29,7 +29,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     (initBody : Option Block := none) (predicate : Option FnItem := none)
     (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := [])
     (settings : List ModelEntry := []) (namedNext := false)
-    (initial : ModelEntry := entry "init" 232) : Graph :=
+    (initial : ModelEntry := entry "init" 232) (nextBody : Option Block := none) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
@@ -38,7 +38,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
   let next := if namedNext then
     { next with selfParam := none, params := [.mk (ident "s" 191) (ty "State" 193) ⟨191,198⟩],
                 body := .mk [] (ref "s" 210) ⟨208,216⟩ }
-    else next
+    else { next with body := nextBody.getD next.body }
   let init := { init with body := initBody.getD init.body }
   let requests := predicate.toList.map fun _ =>
     let p : Path := ⟨[ident "State" 315, ident "test" 322], ⟨315, 326⟩⟩
@@ -51,6 +51,74 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .model ⟨ident "demo" 225, none, ([initial, entry "next" 260] ++ requests ++ settings),
       ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
+
+-- Spend the production budget one guard at a time after binding x.
+private def guardedNext (guards : Nat) (ann : TypeExpr) (last : List Stmt)
+    (tail : Expr := .mk .selfValue ⟨17120,17124⟩) (decls : List Item := []) : Graph :=
+  let bind := Stmt.let_ (.mk (.path (path "x" 510)) ⟨510,511⟩) (some ann)
+    (ref "None" 555) ⟨506,559⟩
+  let checks := (List.range guards).map fun i =>
+    let n := 600 + 16*i
+    Stmt.require (.mk (.bool true) ⟨n+8,n+12⟩) ⟨n,n+13⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) decls
+    (nextBody := some (.mk (bind :: checks ++ last) tail ⟨500,17126⟩))
+
+private def optionBool : TypeExpr :=
+  .mk (.path (path "Option" 530) [ty "Bool" 537]) ⟨530,542⟩
+
+private def checkPatternFuel (label : String) (g : Graph) (expected : Option Span) : IO Unit := do
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
+  let r := rs.next
+  unless r.key == "State::next" && r.unit == 0 && st.resAt.get? (0,17050,17051) == some (.local_ "x") do
+    throw <| IO.userError s!"{label} missing next or its local x"
+  let report := scan st
+  let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+  let step := Pipeline.Surface.Tr.stepActOf st layout (r.fn, r.unit, r.key)
+    (Pipeline.Model.selfTy layout) true
+  let err := match step with | .ok _ => none | .error msg => some msg
+  let site ← match report with
+    | .ok () => pure none
+    | .error ⟨.limit .bodyFuel, 0, "State::next", sp, _⟩ => pure (some sp)
+    | .error issue => throw <| IO.userError s!"{label} unexpected problem {repr issue}"
+  unless site == expected && err == expected.map (fun _ => Pipeline.Surface.Tr.exhausted) do
+    throw <| IO.userError s!"{label} expected fuel site {repr expected}, scan {repr site}, translation {repr err}"
+
+#eval show IO Unit from do
+  let ann := TypeExpr.mk (.path (path "Option" 520) [optionBool]) ⟨520,543⟩
+  let aliasTy := TypeExpr.mk (.path (path "Option" 410) [ty "Bool" 417]) ⟨410,422⟩
+  let aliasItem := Item.type ⟨ident "Maybe" 401, [], .alias aliasTy, ⟨396,423⟩⟩
+  let qualified : Path := ⟨[ident "Maybe" 17024, ident "None" 17031], ⟨17024,17035⟩⟩
+  let run (p : Path) (n : Nat) :=
+    let pat := Pattern.mk (.positional (path "Some" 17019) [.mk (.path p) p.span]) ⟨17019,p.span.hi+1⟩
+    let last := Stmt.requireLet pat (ref "x" 17050) ⟨17002,17052⟩
+    guardedNext n ann [last] (decls := [aliasItem])
+  checkPatternFuel "Some(y), five fuel" (run (path "y" 17024) 992) none
+  for p in [path "None" 17024, qualified] do
+    checkPatternFuel s!"Some({Check.pathText p}), six fuel" (run p 991) none
+    checkPatternFuel s!"Some({Check.pathText p}), five fuel" (run p 992) (some p.span)
+  IO.println "Checked bare and qualified constructor fuel in require let"
+
+-- A retry would stop at y and hide the exhaustion of the flat probe.
+private def nestedOr (guards : Nat) (action : Bool) : Graph :=
+  let nonePat := Pattern.mk (.path (path "None" 17080)) ⟨17080,17084⟩
+  let somePat := Pattern.mk (.positional (path "Some" 17090) [.mk .wild ⟨17095,17096⟩]) ⟨17090,17097⟩
+  let inner := Pattern.mk (.or [nonePat,somePat]) ⟨17079,17098⟩
+  let outer := Pattern.mk (.or [inner,.mk .wild ⟨17101,17102⟩]) ⟨17078,17103⟩
+  let body (n : Nat) := Expr.mk (if action then .selfValue else .bool true) ⟨n,n+4⟩
+  let first := Arm.mk (.mk (.path (path "y" 17061)) ⟨17061,17062⟩) (body 17066) ⟨17061,17070⟩
+  let last := Arm.mk outer (body 17107) ⟨17078,17111⟩
+  let e := Expr.mk (.match_ (ref "x" 17050) [first,last]) ⟨17044,17113⟩
+  if action then guardedNext guards optionBool [] e
+  else guardedNext guards optionBool [.require e ⟨17036,17114⟩]
+
+#eval show IO Unit from do
+  let site := some (Span.mk 17080 17084)
+  checkPatternFuel "value, three probe steps" (nestedOr 991 false) none
+  checkPatternFuel "value, two probe steps" (nestedOr 992 false) site
+  checkPatternFuel "action, three probe steps" (nestedOr 992 true) none
+  checkPatternFuel "action, two probe steps" (nestedOr 993 true) site
+  IO.println "Checked nested or-pattern fuel for value and action matches"
 
 -- Only the last pattern of (true, y) | (false, y) => y changes.
 private def tupleAlternatives (both : Bool) : Graph :=
@@ -119,6 +187,53 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
     | .error reason, wanted =>
       unless some reason == wanted do
         throw <| IO.userError s!"{label} got {reason}, expected {wanted}"
+
+-- The graph can spell the empty name with zero segments or one empty
+-- segment. The suffix always reads a singleton identifier.
+private def pathGuard (p : Path) (name : String) : Graph :=
+  let pat := Pattern.mk (.positional (path "Some" 17019) [.mk (.path p) p.span]) ⟨17019,p.span.hi+1⟩
+  let read : Path := ⟨[⟨name,⟨17068,17069⟩⟩],⟨17068,17069⟩⟩
+  guardedNext 0 optionBool [.requireLet pat (ref "x" 17050) ⟨17002,17052⟩,
+    .require (.mk (.path read) read.span) ⟨17060,17070⟩]
+
+#eval show IO Unit from do
+  let sp := Span.mk 17024 17025
+  for (p,name) in [(path "y" 17024, "y"), (Path.mk [⟨"",sp⟩] sp, ""), (Path.mk [] sp, "")] do
+    observe s!"Some({repr (p.segments.map (·.text))})" (pathGuard p name) fun st =>
+      typeAt 17050 17051 (.option .bool) st && typeAt 17068 17069 .bool st &&
+      st.resAt.get? (0,17068,17069) == some (.local_ name)
+  IO.println "Checked zero and one segment pattern bindings in guard suffixes"
+
+-- A qualified path cannot introduce a binding, even when its last
+-- segment alone would be a legal name.
+private def unresolved : Path := ⟨[ident "Missing" 17024, ident "y" 17033], ⟨17024,17034⟩⟩
+
+open Pipeline.Surface.Tr in
+example (cx : Cx) (v : Open .empty .bool) :
+    matchPat 4 cx (.mk (.path unresolved) unresolved.span) .bool .bool v =
+      .error "translator: pattern: unknown constructor" := by
+  rw [matchPat.eq_def]
+  rfl
+
+#eval show IO Unit from do
+  let .error d := Check.checkModel (pathGuard unresolved "y") "demo" true
+    | throw <| IO.userError "unresolved qualified path introduced a binding"
+  unless d.span == unresolved.span && d.msg.contains "isn't a constructor" do
+    throw <| IO.userError s!"unexpected qualified path rejection {d.msg}"
+  IO.println "Rejected an unresolved qualified pattern path"
+
+-- A sequential match stops at the empty binder. Make the second arm
+-- fail both the scan and translation when a literal leaves it reachable.
+#eval show IO Unit from do
+  let run (p : PatternKind) :=
+    let first := Arm.mk (.mk p ⟨130,131⟩) (.mk (.int 1) ⟨135,136⟩) ⟨130,136⟩
+    let last := Arm.mk (.mk .wild ⟨140,141⟩) (.mk (.set []) ⟨145,147⟩) ⟨140,147⟩
+    let m := Expr.mk (.match_ (.mk (.int 7) ⟨122,123⟩) [first,last]) ⟨115,149⟩
+    graph (ty "Int" 45) (some m)
+  observe "refutable first arm" (run (.int 0)) (typeAt 145 147 .int)
+    (some (.emptyLiteralType, "translator: a set literal not of a set type"))
+  observe "empty path catch-all" (run (.path ⟨[],⟨130,131⟩⟩)) (typeAt 145 147 .int)
+  IO.println "Checked sequential matching stops at a zero segment binder"
 
 private def testPredicate (body : Block) : FnItem :=
   ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
@@ -1365,5 +1480,105 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
   let .ok () := scan st | throw <| IO.userError "lost bare struct Self recovery"
   let _ ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
   IO.println "Checked annotation scope at generic roots and bound calls"
+
+-- The final comparison gets 994 - count units in the first unannotated
+-- let of a predicate. Check the nominal types before inspecting the layout.
+private def recordComparison (op : BinaryOp) (field : String) (count : Nat)
+    (lhs rhs : Expr) (expected : Option Span) : IO Unit := do
+  let label := s!"State({field}), {repr op}, {994-count} fuel"
+  let heads := (List.range count).map fun i =>
+    let p := 410 + 6*i
+    Expr.mk (.bool true) ⟨p,p+4⟩
+  let eq := Expr.mk (.binary op lhs rhs) ⟨6400,6422⟩
+  let seq := Expr.mk (.seq (heads ++ [eq])) ⟨409,6423⟩
+  let bind := Stmt.let_ (.mk (.path (path "xs" 400)) ⟨400,402⟩) none seq ⟨396,6424⟩
+  let pred := testPredicate (.mk [bind] (.mk (.bool true) ⟨6426,6430⟩) ⟨378,6432⟩)
+  let init := if field == "u8" then Expr.mk (.bitVec "1u8") ⟨115,118⟩ else .mk (.int 1) ⟨115,116⟩
+  let g := graph (ty field 45) (some init) (predicate := some { pred with span := ⟨347,6432⟩ })
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
+  let [r] := rs.tests | throw <| IO.userError s!"{label} missing predicate"
+  let right := if op == .in_ then Check.Ty.set rs.state else rs.state
+  unless r.val.key == "State::test" && !Check.isBv rs.state &&
+      typeAt lhs.sp.lo lhs.sp.hi rs.state st && typeAt rhs.sp.lo rhs.sp.hi right st do
+    throw <| IO.userError s!"{label} lost the recorded State operands"
+  let report := scan st
+  let translated := Pipeline.Surface.Tr.trModel st
+  let err := match translated with | .ok _ => none | .error msg => some msg
+  unless err == expected.map (fun _ => Pipeline.Surface.Tr.exhausted) do
+    throw <| IO.userError s!"{label} unexpected translation result {repr err}"
+  match report, expected with
+  | .ok (), none => pure ()
+  | .error ⟨.limit .bodyFuel, 0, "State::test", sp, _⟩, some target =>
+    unless sp == target do throw <| IO.userError s!"{label} wrong fuel site {repr sp}"
+  | .ok (), some _ => throw <| IO.userError s!"{label} scan accepted, translation exhausted"
+  | .error issue, _ => throw <| IO.userError s!"{label} unexpected limit {repr issue}"
+
+private def recordEquality (op : BinaryOp) (field : String) (count : Nat) : IO Unit :=
+  let last := Expr.mk (.bool true) ⟨6407,6411⟩
+  let pair := Expr.mk (.tuple [.mk .selfValue ⟨6401,6405⟩, last]) ⟨6400,6412⟩
+  let lhs := Expr.mk (.component pair 0 ⟨6413,6414⟩) ⟨6400,6414⟩
+  let rhs := Expr.mk .selfValue ⟨6418,6422⟩
+  recordComparison op field count lhs rhs (if field == "u8" && count == 986 then some last.sp else none)
+
+#eval show IO Unit from do
+  recordEquality .eq "Int" 986
+  recordEquality .eq "u8" 985
+  recordEquality .eq "u8" 986
+  IO.println "Checked record equality at eight and nine fuel"
+
+#eval show IO Unit from do
+  recordEquality .ne "Int" 986
+  recordEquality .ne "u8" 985
+  recordEquality .ne "u8" 986
+  IO.println "Checked record inequality at eight and nine fuel"
+
+#eval show IO Unit from do
+  let lhs := Expr.mk .selfValue ⟨6400,6404⟩
+  let item := Expr.mk .selfValue ⟨6409,6413⟩
+  let rhs := Expr.mk (.set [item]) ⟨6408,6414⟩
+  recordComparison .in_ "u8" 988 lhs rhs none
+  recordComparison .in_ "u8" 989 lhs rhs (some item.sp)
+  IO.println "Checked record membership at five and six fuel"
+
+#eval show IO Unit from do
+  let lhs := Expr.mk .selfValue ⟨6400,6404⟩
+  let rhs := Expr.mk (.set []) ⟨6408,6410⟩
+  recordComparison .in_ "u8" 989 lhs rhs none
+  recordComparison .in_ "u8" 990 lhs rhs (some rhs.sp)
+  IO.println "Checked empty record set membership at four and five fuel"
+
+-- Reach the record update after both kinds of guard. Changing just the
+-- Boolean pattern switches which source state can take the step.
+#eval show IO Unit from do
+  let field (i : Nat) := Expr.mk (.field (.mk .selfValue ⟨i,i+4⟩) (ident "x" (i+5))) ⟨i,i+6⟩
+  let below (i : Nat) (n : Int) := Expr.mk (.binary .lt (field i) (rangeLit n (i+9))) ⟨i,i+10⟩
+  let pred := testPredicate (.mk [] (below 385 3) ⟨378,397⟩)
+  let plus := Expr.mk (.binary .add (field 562) (rangeLit 1 571)) ⟨562,572⟩
+  let update := Expr.mk (.struct (path "State" 551) [] [(ident "x" 559,some plus)]
+    (some (.mk .selfValue ⟨576,580⟩))) ⟨551,582⟩
+  for pat in [true,false] do
+    let next := Block.mk [.require (below 509 3) ⟨501,520⟩,
+      .requireLet (.mk (.bool pat) ⟨533,538⟩) (below 540 2) ⟨521,551⟩] update ⟨500,583⟩
+    let g := graph (ty "Int" 45) (some (rangeLit 1 115)) (predicate := some pred) (nextBody := some next)
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "guarded update failed selection"
+    unless rs.tests.map (·.val.key) == ["State::test"] && typeAt 562 568 .int st &&
+        typeAt 551 582 rs.state st do
+      throw <| IO.userError "missing predicate or record update observations"
+    if let .error problem := scan st then throw <| IO.userError s!"guarded update {repr problem}"
+    let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+    let [inv] := model.M.invs | throw <| IO.userError "expected the checked predicate"
+    let ([.int 1],false) := TypedTLA.evalActionM model.M.cfg (fun _ => none) model.M.init
+      | throw <| IO.userError "wrong initial field"
+    for i in [1,2,3] do
+      let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int i)
+      let .ok (.bool holds) := TypedTLA.evalM model.M.cfg .empty env inv
+        | throw <| IO.userError "predicate evaluation failed"
+      let step := TypedTLA.evalActionM model.M.cfg env model.M.next
+      let enabled := i < 3 && (pat == (i < 2))
+      unless holds == (i < 3) && step == (if enabled then [.int (i+1)] else [], false) do
+        throw <| IO.userError s!"pattern {pat}, x = {i}, predicate {holds}, step {repr step}"
+  IO.println "Checked both guard outcomes before a record update"
 
 end WholeBodyLimits

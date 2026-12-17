@@ -37,6 +37,16 @@ private def atType (go : Visit) (c : ScanCx) (fuel : Nat) (e : Expr) : Result :=
   | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => site c e.sp
   | _, _ => value go c (fuel-1) e
 
+-- At a known set-of-bitvectors layout, trAt sends a nonempty literal
+-- straight to trListAt. Empty literals still need the ordinary type lookup.
+private def atBitSet (go : Visit) (c : ScanCx) (fuel : Nat) (e : Expr) : Result := do
+  let .set xs := e.k | return ← atType go c fuel e
+  if xs.isEmpty then return ← atType go c fuel e
+  budget c e.sp fuel "expected type"
+  site c e.sp
+  for (x,i) in xs.zipIdx do atType go c (fuel-2-i) x
+  budget c e.sp (fuel-1-xs.length) "literal list"
+
 private def dest (go : Visit) (c : ScanCx) (fuel : Nat) (t : CTy) (e : Expr) : Result := do
   if natNested t && (c.wantAtRec c.unit e.sp).isNone then
     if let some src := typed c e.sp then conversion c e.sp 64 src t
@@ -194,19 +204,26 @@ private def flatChild (p : Pattern) : Bool :=
   | .mk .wild _ => true
   | _ => (simple p).isSome
 
-/-- none skips an unrelated constructor. Some false selects sequential
-matching. The selected branch must not be confused with a failed probe. -/
-private def flatPattern (name : String) : Nat → Pattern → Option Bool
-  | 0, _ => some false
+private inductive FlatProbe where
+  | selected
+  | retry
+  | exhausted (site : Span)
+
+/-- None skips an unrelated constructor. Only a refused flat strategy
+can retry sequentially. Running out of fuel ends the whole match. -/
+private def flatPattern (name : String) : Nat → Pattern → Option FlatProbe
+  | 0, p => some (.exhausted p.sp)
   | n+1, .mk k _ =>
     let hit (p : Path) := p.segments.getLast?.any (·.text == name)
     match k with
-    | .wild => some true
-    | .path p => if hit p then some true else none
-    | .positional p ps => if hit p then some (ps.all flatChild) else none
-    | .named p fs _ => if hit p then some (fs.all fun (_,p) => p.all flatChild) else none
+    | .wild => some .selected
+    | .path p => if hit p then some .selected else none
+    | .positional p ps =>
+      if hit p then some (if ps.all flatChild then .selected else .retry) else none
+    | .named p fs _ =>
+      if hit p then some (if fs.all (fun (_,p) => p.all flatChild) then .selected else .retry) else none
     | .or alts => alts.findSome? (flatPattern name n)
-    | _ => some false
+    | _ => some .retry
 
 private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : CTy) :
     Nat → List Arm → Result
@@ -218,9 +235,9 @@ private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : C
     pattern c false n t p
     if step then go c n (.action e) else atType go c n e
     match p with
-    | .mk .wild _ => return
-    | .mk (.path path) _ =>
-      if !(ctors c t).any (·.name == Check.pathText path) && path.segments.length == 1 then return
+    | .mk .wild _ | .mk (.path ⟨[],_⟩) _ => return
+    | .mk (.path ⟨[x],_⟩) _ =>
+      if !(ctors c t).any (·.name == x.text) then return
     | _ => pure ()
     sequential go c s step t n rest
 
@@ -229,15 +246,18 @@ private def matching (go : Visit) (c : ScanCx) (n : Nat) (step : Bool) (x : Expr
   value go c n x
   let some t := typed c x.sp | missing c x.sp "scrutinee"
   let cs := ctors c t
-  let selected := cs.mapM fun k => do
-    let (true,e) ← arms.findSome? fun (.mk p e _) => (flatPattern k.name n p).map (·,e) | none
-    return e
-  if let some es := selected then
-    if !es.isEmpty then
-      for e in es do
-        if step then go c n (.action e) else atType go c (n-1) e
-      return
-  sequential go c x.sp step t n arms
+  let retry := fun () => sequential go c x.sp step t n arms
+  if cs.isEmpty then return ← retry ()
+  -- trArms spends one step before ctorArm. trMatchA has already spent it.
+  let fuel := if step then n else n-1
+  for k in cs do
+    let probe : Option (FlatProbe × Expr) :=
+      arms.findSome? fun (.mk p e _) => (flatPattern k.name fuel p).map (·,e)
+    match probe with
+    | none | some (.retry, _) => return ← retry ()
+    | some (.exhausted sp, _) => stop c sp .bodyFuel "flat pattern"
+    | some (.selected, e) =>
+      if step then go c fuel (.action e) else atType go c fuel e
 
 /-- Only a plain value let can recover bare Self from a recorded struct.
 Choices and bound actions use unit-only replay even for that spelling. -/
@@ -357,14 +377,17 @@ private def emptyLiteral (c : Cx) (s : Span) (seq : Bool) : Result := do
   | _, _ => stop c s .emptyLiteralType (if seq then "[]" else "{}")
 
 private def binary (go : Visit) (c : ScanCx) (n : Nat) (op : BinaryOp) (a b : Expr) : Result := do
-  let bits := [a,b].any fun v => (typed c v.sp).any Check.isBv
+  -- bvAt sees the layout of either operand. A one-field record can
+  -- therefore require trAt even on the left of an equality.
+  let bits := [a,b].any fun v =>
+    (typed c v.sp >>= Front.lay c.st Front.layDepth) matches some (.bv ..)
   match op with
   | .in_ =>
     atType go c n a
     if let .range l h _ := b.k then
       atType go c n l
       atType go c n h
-    else if bits then atType go c n b else value go c n b
+    else if bits then atBitSet go c n b else value go c n b
   | .eq | .ne | .sub | .union | .intersect | .concat =>
     if bits then atType go c n a else value go c n a
     atType go c n b

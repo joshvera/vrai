@@ -39,8 +39,12 @@ def pattern (c : Cx) (binding : Bool) : Nat → CTy → Pattern → Result
     | .bitVec raw => stop c s .bitPattern raw
     | .or _ => stop c s .nestedAlternative "alternative outside arm expansion"
     | .path p =>
-      if binding && (ctors c t).any (·.name == Check.pathText p) then
-        stop c s .refutableBinding (Check.pathText p)
+      if binding then
+        if (ctors c t).any (·.name == Check.pathText p) then
+          stop c s .refutableBinding (Check.pathText p)
+      else if p.segments.getLast?.any (fun x => (ctors c t).any (·.name == x.text)) then
+        -- Even a nullary constructor enters payload and then subPats [].
+        children [] 2
     | .tuple ps =>
       if let .tuple ts := t then children (ps.zip ts) 1
     | .positional p ps => children (ps.zip ((fields c t p).map (·.ty))) 2
