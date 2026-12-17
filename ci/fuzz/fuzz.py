@@ -91,6 +91,42 @@ def verdict_class(rep):
     return c if c in ("safe", "unsafe") else None
 
 
+def census_outcome(stdout, stderr, rust_ok, rust_err):
+    """Read `pipeline trcensus` for one model. Returns (kind, detail): tr-wider (the translator
+    accepts a model spock refuses: reported as an `accepted, and spock refuses it` line and in
+    the summary's accepted_spock_refuses, with no per-model row), rust-reject, tr-refused,
+    tool-error, or ok."""
+    lines = stdout.splitlines()
+    summary = next((json.loads(l) for l in reversed(lines)
+                    if l.startswith('{"models"')), None)
+    wider = any(l.startswith("accepted, and spock refuses it:") for l in lines) or \
+        bool(summary and summary.get("accepted_spock_refuses"))
+    if not rust_ok:
+        if wider:
+            return "tr-wider", f"spock: {rust_err}"
+        if summary is None:
+            return "tool-error", "trcensus: " + (stdout + stderr)[-200:]
+        return "rust-reject", str(rust_err)[:120]
+    rows = [json.loads(l) for l in lines if l.startswith('{"') and '"spec"' in l]
+    if not rows:
+        return "tool-error", "trcensus: " + (stdout + stderr)[-200:]
+    if not rows[0]["ok"]:
+        return "tr-refused", str(rows[0].get("error", ""))[:200]
+    return "ok", ""
+
+
+def ir_outcome(rep):
+    """Read `pipeline trirdiff`'s report. A rejected model (`{"rejected": ..}`, exit 2) is a
+    disagreement, as the translator accepted it; a report without counts is a tool error."""
+    if "rejected" in rep:
+        return "tr-ir", "rejected by the diff: " + str(rep["rejected"])[:150]
+    if "mismatched" not in rep or "agree" not in rep:
+        return "tool-error", json.dumps(rep)[:200]
+    if rep["mismatched"]:
+        return "tr-ir", (rep.get("mismatches") or [""])[0]
+    return "ok", ""
+
+
 PRIORITY = ("tr-ir", "verdict", "tr-wider", "check-rejects", "check-wider")
 
 
@@ -141,19 +177,17 @@ def classify(src, t, work):
     tr = sh([t.pipeline, "trcensus", graph], t.timeout)
     if tr is None:
         return done("tool-error", "trcensus timeout")
-    rows = [json.loads(l) for l in tr.stdout.splitlines() if l.startswith('{"') and '"spec"' in l]
-    if not rows and not rust_ok:
+    verdict_, why = census_outcome(tr.stdout, tr.stderr, rust_ok, rust_err)
+    if verdict_ == "tr-wider":
+        found.append(("tr-wider", shape_of(str(rust_err)), why))
         return done("rust-reject", str(rust_err)[:120])
-    if not rows:
-        return done("tool-error", "trcensus: " + (tr.stdout + tr.stderr)[-200:])
-    row = rows[0]
-    if not rust_ok:
-        if row["ok"]:
-            found.append(("tr-wider", shape_of(str(rust_err)), f"spock: {rust_err}"))
-        return done("rust-reject", str(rust_err)[:120])
-    if not row["ok"]:
-        res["refusal"] = str(row.get("error", ""))[:200]
-        return done("tr-refused", res["refusal"])
+    if verdict_ == "rust-reject":
+        return done("rust-reject", why)
+    if verdict_ == "tool-error":
+        return done("tool-error", why)
+    if verdict_ == "tr-refused":
+        res["refusal"] = why
+        return done("tr-refused", why)
 
     res["stage"] = "translated"
     irdir = os.path.join(work, "ir")
@@ -166,8 +200,10 @@ def classify(src, t, work):
     rep = last_json(d.stdout) if d else None
     if rep is None:
         return done("tool-error", "trirdiff: " + ((d.stdout + d.stderr)[-200:] if d else "timeout"))
-    if rep.get("mismatched"):
-        first = (rep.get("mismatches") or [""])[0]
+    kind, first = ir_outcome(rep)
+    if kind == "tool-error":
+        return done("tool-error", "trirdiff: " + first)
+    if kind == "tr-ir":
         found.append(("tr-ir", shape_of(first), first[:200]))
 
     res["stage"] = "compared-to-ir"
@@ -178,8 +214,11 @@ def classify(src, t, work):
     lc = lj.get("verdict") if lj else None
     if sc and lc in ("safe", "unsafe") and sc != lc:
         found.append(("verdict", f"{sc}/{lc}", f"spock {sc}, Lean translator {lc}"))
-    res["stage"] = "compared-verdicts" if sc and lc in ("safe", "unsafe") else "compared-to-ir"
-    return done("agree", verdicts=f"{sc}/{lc}")
+    if sc and lc in ("safe", "unsafe"):
+        res["stage"] = "compared-verdicts"
+        return done("agree", verdicts=f"{sc}/{lc}")
+    # One side gave no safe/unsafe verdict (a limit, an error): not an agreement.
+    return done("no-verdict", f"spock {sc}, Lean translator {lc}")
 
 
 def classify_text(text, t, name="p.spock"):

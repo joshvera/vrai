@@ -52,6 +52,93 @@ class Generator(unittest.TestCase):
             self.assertNotRegex(p, r"\bif [^{}]*=>")
 
 
+class Readers(unittest.TestCase):
+    """Synthetic output in the formats of Census.lean and trirdiff."""
+
+    SUMMARY = '{"models":0,"accepted":0,"spock_refuses":1,"accepted_spock_refuses":%d}'
+
+    def test_translator_accepting_a_model_spock_refuses_is_found(self):
+        # Census prints this line and no per-model row for a model spock refuses.
+        out = "accepted, and spock refuses it: p.spock m: bad\n" + self.SUMMARY % 1 + "\n"
+        self.assertEqual(fuzz.census_outcome(out, "", False, "bad")[0], "tr-wider")
+        # the count alone is enough
+        self.assertEqual(fuzz.census_outcome(self.SUMMARY % 1 + "\n", "", False, "bad")[0], "tr-wider")
+
+    def test_translator_refusing_what_spock_refuses_is_not(self):
+        self.assertEqual(fuzz.census_outcome(self.SUMMARY % 0 + "\n", "", False, "bad")[0], "rust-reject")
+        self.assertEqual(fuzz.census_outcome("", "crash", False, "bad")[0], "tool-error")
+
+    def test_rows_of_models_spock_accepts(self):
+        ok = '{"model":"m","ok":true,"spec":"p","ignored":[]}\n'
+        no = '{"model":"m","ok":false,"spec":"p","error":"translator: x"}\n'
+        self.assertEqual(fuzz.census_outcome(ok, "", True, None)[0], "ok")
+        self.assertEqual(fuzz.census_outcome(no, "", True, None), ("tr-refused", "translator: x"))
+        self.assertEqual(fuzz.census_outcome("", "", True, None)[0], "tool-error")
+
+    def test_a_rejected_ir_comparison_is_a_disagreement_not_agreement(self):
+        self.assertEqual(fuzz.ir_outcome({"rejected": "no such model"})[0], "tr-ir")
+        self.assertEqual(fuzz.ir_outcome({"foo": 1})[0], "tool-error")
+        self.assertEqual(fuzz.ir_outcome({"agree": 3, "mismatched": 0})[0], "ok")
+        self.assertEqual(fuzz.ir_outcome({"agree": 3, "mismatched": 1, "mismatches": ["m"]}), ("tr-ir", "m"))
+
+
+class FakeTools:
+    """The tool layer of `classify` with canned output; every other behaviour is the real code."""
+
+    timeout = 5
+    surface = "surface"
+    pipeline = "pipeline"
+
+    def exe(self, name):
+        return name
+
+
+def run_classify(responses, lowered):
+    import json
+    import subprocess
+    import tempfile
+
+    def fake_sh(cmd, timeout, cwd=None):
+        key = cmd[1] if cmd[0] in ("pipeline", "surface") else os.path.basename(cmd[0])
+        out, rc = responses.get(key, ("", 1))
+        if key == "ir_dump":
+            os.makedirs(cmd[1], exist_ok=True)
+            open(os.path.join(cmd[1], "p__m.json"), "w").write("{}")
+        return subprocess.CompletedProcess(cmd, rc, out, "")
+
+    graph = json.dumps({"lowered": lowered})
+    responses = {"surface_ast_dump": (graph + "\n", 0), "d0": ("models: 1\n", 0), **responses}
+    saved = fuzz.sh, fuzz.elabdiff.spock_report
+    fuzz.sh = fake_sh
+    fuzz.elabdiff.spock_report = lambda *a, **k: None
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            src = os.path.join(work, "p.spock")
+            open(src, "w").write("x")
+            return fuzz.classify(src, FakeTools(), work)
+    finally:
+        fuzz.sh, fuzz.elabdiff.spock_report = saved
+
+
+class Differential(unittest.TestCase):
+    def test_translator_accepting_a_model_spock_refuses_is_a_disagreement(self):
+        census = ("accepted, and spock refuses it: p.spock m: bad\n"
+                  '{"models":0,"accepted":0,"spock_refuses":1,"accepted_spock_refuses":1}\n')
+        res = run_classify({"trcensus": (census, 0)}, {"m": "bad"})
+        self.assertEqual(res["class"], "tr-wider")
+
+    def test_translator_refusing_too_is_not_a_disagreement(self):
+        census = '{"models":0,"accepted":0,"spock_refuses":1,"accepted_spock_refuses":0}\n'
+        res = run_classify({"trcensus": (census, 0)}, {"m": "bad"})
+        self.assertEqual(res["class"], "rust-reject")
+
+    def test_rejected_ir_comparison_is_not_agreement(self):
+        row = '{"model":"m","ok":true,"spec":"p"}\n'
+        res = run_classify({"trcensus": (row, 0), "trirdiff": ('{"rejected":"unsupported"}\n', 2),
+                            "verdict": ('{"verdict":"safe"}\n', 0)}, {"m": None})
+        self.assertNotEqual(res["class"], "agree")
+
+
 class Shrinker(unittest.TestCase):
     def test_candidates_are_strictly_smaller_or_simpler(self):
         line = "    let (a, Wrap) = (Wrap(2), match (1, 2) { (x, y) => x, _ => 0 });"
