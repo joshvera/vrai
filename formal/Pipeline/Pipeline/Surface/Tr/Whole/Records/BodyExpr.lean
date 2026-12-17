@@ -636,7 +636,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | call =>
     sorry -- [callableIdentity] #440 must distinguish State::init from free init and preserve the signature
   | method =>
-    sorry -- [methodDispatch] receiver dispatch, builtin signatures and substitution-indexed method lookup
+    -- Receiver dispatch also needs builtin signatures and substitution-indexed lookup.
+    sorry -- [methodDispatch] #440 recursive body fuel, see E1 and E200 in WholeBodyLimitsTest
   | tuple =>
     exact ⟨target,rawLayout,go.tupleTerm plain reached.toFrame reached.path checked rawLayout⟩
   | set => sorry -- [setElements] sibling join and EmptyLiteralType

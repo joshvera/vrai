@@ -349,6 +349,42 @@ private def chain (count : Nat) (suffix : List Stmt := []) : Graph :=
     (some (.bodyFuel, "translator: out of fuel"))
   IO.println "Checked reached bodies and the production budget"
 
+-- E₀ = self.test(), Eₙ₊₁ = false && Eₙ. The right nesting and distinct
+-- spans force the translator to traverse the chain again inside letRec.
+private def recursivePredicate (depth : Nat) : Graph :=
+  let pos := 380 + 9 * depth
+  let call := Expr.mk (.method (.mk .selfValue ⟨pos,pos+4⟩) (ident "test" (pos+5)) [])
+    ⟨pos,pos+11⟩
+  let tail := (List.range depth).foldr (fun i rhs =>
+    let lo := 380 + 9 * i
+    Expr.mk (.binary .and (.mk (.bool false) ⟨lo,lo+5⟩) rhs) ⟨lo,pos+11⟩) call
+  let pred := testPredicate (.mk [] tail ⟨378,pos+13⟩)
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) (predicate := some pred)
+
+-- #440: the scan stops at the active signature even when retranslation
+-- of its body would exhaust the remaining fuel.
+#eval show IO Unit from do
+  for depth in [1,200] do
+    let g := recursivePredicate depth
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError s!"E{depth} selection failed"
+    let [test] := rs.tests | throw <| IO.userError s!"E{depth} missing invariant"
+    let pos := 380 + 9 * depth
+    unless test.val.key == "State::test" &&
+        st.resAt.get? (0,pos+5,pos+9) == some (.fn test.val.key) &&
+        typeAt pos (pos+11) .bool st do
+      throw <| IO.userError s!"E{depth} missing checked recursive method"
+    if let .error issue := scan st then
+      throw <| IO.userError s!"E{depth} scan failed: {repr issue}"
+    match Pipeline.Surface.Tr.trModel st with
+    | .ok model =>
+      unless depth == 1 && !model.M.invs.isEmpty do
+        throw <| IO.userError s!"E{depth} unexpected invariant translation"
+    | .error msg =>
+      unless depth == 200 && msg == Pipeline.Surface.Tr.exhausted do
+        throw <| IO.userError s!"E{depth} translation failed: {msg}"
+  IO.println "Checked recursive predicate fuel at E1 and E200"
+
 -- The closed maps strategy spends one level per key. With 12 units left
 -- at the choice, the last value set still has to fit at the deepest pick.
 private def mapsChoice (hi : Int) : Graph :=

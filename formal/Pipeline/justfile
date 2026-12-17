@@ -210,6 +210,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked recording, subset hygiene, Option syntax and predicate signatures' "$log"
     grep -Fxq 'Checked declaration key conflicts before root selection' "$log"
     grep -Fxq 'Checked reached bodies and the production budget' "$log"
+    grep -Fxq 'Checked recursive predicate fuel at E1 and E200' "$log"
     grep -Fxq 'Checked mandatory enumeration and map choices' "$log"
     grep -Fxq 'Checked closed domain evaluation' "$log"
     grep -Fxq 'Checked computed spreads, wildcards, mandatory domains and resolution writes' "$log"
