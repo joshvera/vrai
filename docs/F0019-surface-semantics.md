@@ -191,6 +191,12 @@ entering `trArms` before probing alternatives. An action match has already
 paid that cost in `trMatchA`. Exhausting a probe stops the match even when
 sequential matching could succeed.
 
+Equality and inequality use the recorded operands' layouts to select the
+bitvector path. For `State { x: u8 }`, that path checks both operands at
+the expected width. The scan therefore charges an extra unit on the left
+of `(self, true).0 == self`. Nine units suffice and eight exhaust the
+tuple traversal. The same comparison on `State { x: Int }` fits in eight.
+
 An alias or a conflict at a request path prevents selection. Each body
 lookup uses the relevant unit, instance and span. Resolution uses a
 path's span and typing uses the

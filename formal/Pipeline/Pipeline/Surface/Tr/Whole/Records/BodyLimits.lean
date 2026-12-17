@@ -367,7 +367,10 @@ private def emptyLiteral (c : Cx) (s : Span) (seq : Bool) : Result := do
   | _, _ => stop c s .emptyLiteralType (if seq then "[]" else "{}")
 
 private def binary (go : Visit) (c : ScanCx) (n : Nat) (op : BinaryOp) (a b : Expr) : Result := do
-  let bits := [a,b].any fun v => (typed c v.sp).any Check.isBv
+  -- bvAt sees the layout of either operand. A one-field record can
+  -- therefore require trAt even on the left of an equality.
+  let bits := [a,b].any fun v =>
+    (typed c v.sp >>= Front.lay c.st Front.layDepth) matches some (.bv ..)
   match op with
   | .in_ =>
     atType go c n a
