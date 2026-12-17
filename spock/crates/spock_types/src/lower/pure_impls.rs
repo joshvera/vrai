@@ -176,8 +176,7 @@ impl<'a> Lowerer<'a> {
                 return Ok(true);
             }
         }
-        let lowered = self.in_unit(unit, |this| this.ty(pat))?;
-        Ok(lowered == ty)
+        Ok(self.impl_pattern_ty(unit, subst, pat)? == ty)
     }
 
     /// Why `imp` doesn't apply under `subst`: the first bound `T: P` with no impl of `P` for

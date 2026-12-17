@@ -697,7 +697,7 @@ fn impl_substitution(
             }
             bound.insert(name.to_owned(), *actual);
         } else {
-            let pat_label = names.intern(units, imp_unit, pat, &HashMap::new());
+            let pat_label = names.intern(units, imp_unit, pat, &bound);
             if names.resolve(units, pat_label) != *actual {
                 return None;
             }

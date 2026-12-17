@@ -1487,6 +1487,12 @@ ranges over `UNION {[D -> V] : D \in SUBSET K}`. Over 609 files the translator r
 models `check` accepts; the one left is case0072's recursive variant. `trdiff` agrees on every
 model `elab` also reads, and `trir` on the 59 case models beyond `elab` (121,570 comparisons).
 
+**Impl selection (#487).** Resolve the call's type arguments in the caller. Resolve a
+concrete pattern in the declaring module with only the impl parameters bound by earlier
+arguments. The caller's type parameters and `Self` cannot change which method gets cached.
+For example, given `type X = Bool`, `impl H<X>` still matches `H<Bool>` when the first
+call comes from `G<X>` specialized at `Int`.
+
 **Ledgers.** `elabdiff.py trir --refused LEDGER` holds the translator's refusals against a
 ledger (`ci/refusals.py`): `ci/tr_refused.txt` for the corpus (empty) and
 `ci/tr_refused_cases.txt` for `tools/surface/cases` (case0072). CI fails on a refusal not

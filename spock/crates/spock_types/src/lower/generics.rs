@@ -439,9 +439,23 @@ impl<'a> Lowerer<'a> {
             subst.insert(name, concrete);
             return Ok(true);
         }
-        // Concrete pattern arg: lower in `unit` with current bindings and compare.
-        let lowered = self.in_unit(unit, |this| this.ty(pat))?;
-        Ok(lowered == concrete)
+        Ok(self.impl_pattern_ty(unit, subst, pat)? == concrete)
+    }
+
+    // A cache miss can happen inside an unrelated specialization. Only parameters
+    // bound so far in this impl are in scope. Its receiver is not known yet.
+    pub(super) fn impl_pattern_ty(
+        &mut self,
+        unit: usize,
+        subst: &HashMap<String, Ty>,
+        pat: &TypeExpr,
+    ) -> R<Ty> {
+        self.in_unit(unit, |this| {
+            let caller_self = this.self_ty.take();
+            let result = this.with_subst(subst.clone(), |this| this.ty(pat));
+            this.self_ty = caller_self;
+            result
+        })
     }
 
     // A short name may refer to several monomorphizations. Use exactly the
