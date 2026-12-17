@@ -42,14 +42,16 @@ def pattern (c : Cx) (binding : Bool) : Nat → CTy → Pattern → Result
       if binding then
         if (ctors c t).any (·.name == Check.pathText p) then
           stop c s .refutableBinding (Check.pathText p)
-      else if p.segments.getLast?.any (fun x => (ctors c t).any (·.name == x.text)) then
+      else if (c.lookupCtor t p).isSome then
         -- Even a nullary constructor enters payload and then subPats [].
         children [] 2
     | .tuple ps =>
       if let .tuple ts := t then children (ps.zip ts) 1
-    | .positional p ps => children (ps.zip ((fields c t p).map (·.ty))) 2
+    | .positional p ps =>
+      let some fs := constructorFields c t p | missing c s "positional constructor"
+      children (ps.zip (fs.map (·.ty))) 2
     | .named p ps _ =>
-      let fs := fields c t p
+      let some fs := constructorFields c t p | missing c s "named constructor"
       let xs := ps.filterMap fun (x,v) => do
         let f ← fs.find? (·.name == x.text)
         return (v.getD (.mk (.path ⟨[x], x.span⟩) x.span), f.ty)

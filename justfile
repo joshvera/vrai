@@ -29,6 +29,12 @@ experimental-rule-mutation shard report:
     python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
 # F0023. Use the release ast_dump and ir_dump built by the spock-bins action.
+experimental-temporal-search-controls:
+    python3 -B ci/temporal_search_test.py -v
+
+experimental-temporal-search output:
+    python3 -B ci/temporal_search.py --experimental {{quote(output)}}
+
 temporal-inventory-controls:
     python3 -B ci/temporal_inventory_test.py -v
 
@@ -56,6 +62,10 @@ experimental-obligations-recheck graph model saved:
 # Uses the release Spock CLI, source ast_dump, walk_dump and pipeline.
 experimental-obligations-test:
     python3 -B ci/obligations_test.py
+
+# Uses the release binaries and exporters built by the pipeline workflow.
+variant-binder-test:
+    python3 -B -OO ci/variant_binder_test.py
 
 # Experimental model fairness on ordinary, unconstrained property checks.
 experimental-fairness-views graph model:

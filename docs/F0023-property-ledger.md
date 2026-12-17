@@ -254,6 +254,28 @@ A read-only `pipeline trcensus` against exported `5a7939af` graphs found 264 acc
 
 CI success means complete accounting and agreement with reviewed expectations across both tiers. Reviewed partial results may pass this regression check. Print unresolved counts and both outcomes separately. A subset cannot certify full accounting.
 
+### Pinned redb and raft-rs requests ([#191](https://github.com/vrai-lang/vrai/issues/191))
+
+The pinned property inventory workflow reads the C8 and C9 models and revisions
+from `docs/review/items.toml`. It expands known historical abbreviations
+to full SHAs. Use full SHAs for new pins. The workflow builds the locked
+Spock CLI at `57e2bbf3`, which accepts the legacy effect syntax, and exports
+each bound model with `--ir-json`. Each inherited invariant counts once per
+model. A refinement counts once under its target file, after matching its
+generated initial and step properties. Unmatched properties or fairness fail
+the check. The current five models yield eleven requests. The three redb
+models each inherit one refinement. Each of the two raft-rs models contributes
+three invariants and one refinement. Export alone leaves both Lean and Rust
+omitted.
+
+With the workflow's `legacy`, `C8` and `C9` checkouts, use the `write` recipe
+in `ci/experimental/pinned-requests/justfile` to regenerate the testbed section
+of `ci/props_expected.txt` and the headline snapshot in `ci/props_inventory.txt`.
+Review both diffs. The `control` recipe checks both files, deletes an inherited
+invariant in scratch, updates the counts, and requires the check to reject
+that exact omission. Regeneration must then restore both files byte for byte.
+The existing base comparison still requires explanations for losses.
+
 ### Temporal inventory on pull requests ([#175](https://github.com/vrai-lang/vrai/issues/175))
 
 The property inventory workflow runs `just temporal-inventory` with the release
@@ -273,9 +295,89 @@ comparison. Only the exact generated names and multiplicities qualify.
 
 The snapshot records the operator tree and branch bounds, omitting predicate
 bodies and domains. Both result columns come from the reviewed ledger. This
-check performs no search and establishes no new verdicts. The 25 in
-[#176](https://github.com/vrai-lang/vrai/issues/176) refer to an earlier corpus.
-For the current C2 totals by evidence tier, see `ci/props_inventory.txt`.
+check performs no search and establishes no new verdicts.
+
+### Experimental search for [#176](https://github.com/vrai-lang/vrai/issues/176)
+
+The issue counts 25 explicit requests with policy `slow` (12 models). The 22
+constrained models mentioned in the issue add 24 requests with policy
+`blocked`. Both sets were already present in the original ledger at
+`7c84579e`. The four Rust omissions in the `run` group are outside this cohort.
+
+Dispatch the property inventory workflow with `temporal_search` enabled.
+It runs `just experimental-temporal-search-controls` and
+`just experimental-temporal-search temporal-search`. The artifact includes
+one raw report per model, the source tree and binary identities, and
+`results.txt` with one row per request. Each run checks the inventory first.
+The runner preserves constraints, bindings and fairness. It ignores `expect`
+and disables the cache. It uses two workers, a 5G memory limit and a five
+million distinct state limit checked at frontier boundaries. Each invocation
+has 120 seconds. An incomplete search cannot establish a property.
+
+The results describe this experiment. They leave the default differential
+and its reviewed expectations unchanged. In the report, `holds` and
+`violated` refer to the evidence listed in that row. An `unsupported` reason
+describes the limit of the procedure. A budget stop alone remains unknown
+under §2. None of these results is a Lean theorem.
+
+* A completed explicit search needs a positive state count and no unchecked
+  requests. For the three large EWD998 models, `spock prove` instead checks
+  the supplied F0017 rankings. Require all obligations proved, a certificate
+  naming `State::liveness`, the original constraint as the only assumption,
+  and agreement on enabledness.
+* For `replicated_log`, replay every edge of each reported lasso including
+  its closing edge. Check the initial state, log length and node offsets,
+  each possible write or execution with optional prefix reduction, and the
+  absence of a fully executed state throughout the loop. For each weakly
+  fair action the loop must disable it somewhere or take a changing step
+  of that action. Enabledness is evaluated before the state constraint.
+* Two large searches also get the following source arguments. These rely
+  on a human reading of the pinned model semantics. The controls in
+  `ci/temporal_cases.py` check the finite cases and the counterexample
+  schedule. They do not prove that the reductions preserve the source.
+  A changed source digest requires renewed review.
+
+#### Asynchronous Byzantine agreement, four processes
+
+A process can only advance from an initial value to Byzantine or through
+echo, ready and accept. Each changing step advances a location or increases
+a bounded message count. Thus every infinite behavior has a constant suffix.
+Weak fairness of `correct_step` implies that no changing correct step is
+enabled there. In particular each process has received at least as many
+echoes and readies as honest processes have sent.
+
+With all zeros, before the first honest send each process can receive at
+most one Byzantine echo and one Byzantine ready. Neither reaches the guard
+of three echoes or two readies, so the first send and acceptance are
+impossible (`unforg_ltl`). With all ones, at least three non-Byzantine
+processes must echo by the constant suffix. That forces three readies and
+then acceptance (`corr_ltl`). From any initial distribution, acceptance
+requires at least two honest readies among the three received. Those two
+enable every remaining correct process to echo and send ready by the
+suffix, forcing every correct process to accept (`agreement_ltl`).
+`aba_terminals` checks the progress implications over an overapproximation
+of terminal location multisets. It counts sent messages from the locations
+that have passed the corresponding send.
+
+#### Reachability, graph 7
+
+The only initial vertex is 1. Until `done`, each vertex enters the frontier
+at most once. An exploration removes one vertex and creates a finite batch
+of successors outside `explored`. Each processing step removes one member
+of that batch before another exploration can start. No removed vertex can
+be rediscovered. Thus only finitely many changing steps precede completion.
+While work remains and `done` is false, initial checking, exploration or
+successor processing enables a changing step. Weak fairness of `next` rules
+out waiting forever there. This proves `termination` for every order.
+
+For `live`, check 1 and explore in order
+`1, 35, 3, 34, 9, 49, 22, 4, 18, 21`, processing every new successor
+between explorations. No batch discovers 50. Vertex 21 has no successors,
+so `done` becomes true. The predecessor steps build a path from 1 ending
+at 21. Only the terminal self-loop remains, which satisfies weak fairness.
+The path never ends at the required vertex 50, so the eventual permanent
+counterexample predicate fails. An attempted jump straight from 1 to 21
+fails the frontier check.
 
 ## 7. Split of work
 
@@ -326,5 +428,4 @@ Accepted by Josh on 2026-12-13.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it.
 
-- [#191](https://github.com/vrai-lang/vrai/issues/191) tracks eleven manually inventoried requests, three for C8 and eight for C9. Both tiers omit them because the pinned sources use legacy effect syntax. The differential does not derive inherited requests from those files.
 - [#259](https://github.com/vrai-lang/vrai/issues/259) awaits human review of C8. At testbed `890601b`, `cert_noevict`, `cert5` and `cert_strict` each inherit one refinement from `cert`. The full protocol excerpt supplies the inheritance chain. Only the three entry declarations count as models. The recorded certificate runs are separate evidence.

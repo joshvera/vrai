@@ -371,7 +371,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
         if ctors.length != pts.length then throw "translator: a variant's constructors"
         let cs := ctors.zip pts
         let s ← s.at (Front.sumTy (cs.map (·.2))) "a match's scrutinee"
-        trArms fuel Φ Γ cx τ (generated "m") (generated "p") arms cs s
+        trArms fuel Φ Γ cx c τ (generated "m") (generated "p") arms cs s
       tryTranslation flat (fun r => pure ⟨τ, r⟩) fun _ => do
         let sv := cx.temp "ms"
         let b ← trArmsSeq fuel Φ (Γ.extend sv s.ty) cx.deeper τ c s.ty (fun _ => varAt sv s.ty) arms
@@ -394,14 +394,13 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
             let bv ← varAt (Φ := Φ) (Γ := Γ') tmp (Front.tupTy ts)
             let r ← tupOf ts (← trFields fuel Φ Γ' cx.deeper fs ts fields (some bv))
             return ⟨τ, ← (Tm.letIn tmp b r).at? τ "a struct"⟩
-        | some { kind := .variant cs, .. } =>
+        | some { kind := .variant _, .. } =>
           if base.isSome then throw "translator: a variant with a base"
-          let name := (p.segments.getLast?.map (·.text)).getD ""
-          let some (k, i) := cs.zipIdx.find? (·.1.name == name)
-            | throw s!"translator: no constructor {name}"
-          let ts ← k.fields.mapM (cx.lay ·.ty)
+          let some (i,fs) := cx.literalCtor c (cx.resAtRec cx.unit p.span)
+            | throw s!"translator: no recorded constructor for {_root_.Surface.Check.pathText p}"
+          let ts ← fs.mapM (cx.lay ·.ty)
           let pts ← cx.payloadTys c
-          let vs ← trFields fuel Φ Γ cx k.fields ts fields none
+          let vs ← trFields fuel Φ Γ cx fs ts fields none
           return ⟨τ, ← (← Tm.inject pts i (← payloadOf ts vs)).at? τ "a variant"⟩
         | _ => throw "translator: a struct literal of this type"
       | _ => throw "translator: a struct literal of this type"
@@ -791,15 +790,16 @@ def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Su
 
 /-- A match on a variant (`Elab.elabCtorMatch`): for each constructor, in order, its first
 arm, as `matchChain`: the constructors after the first are matched on `tmp`. -/
-def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (tmp pv : Var) →
+def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → (τ : Ty) → (tmp pv : Var) →
     List _root_.Surface.Arm → (ctors : List ((String × List _root_.Surface.Check.Field) × Ty)) →
     Tm Φ Γ (Front.sumTy (ctors.map (·.2))) → E (Tm Φ Γ τ)
-  | 0, _, _, _, _, _, _, _, _, _ => fuelErr
-  | fuel + 1, Φ, Γ, cx, τ, tmp, pv, arms, ctors, s => do
+  | 0, _, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, c, τ, tmp, pv, arms, ctors, s => do
+    if !flatNames cx c arms then throw "translator: pattern requires ordered matching"
     -- The arm of constructor `k` with payload type `p`, under `Γ'` with its variable bound.
     let branch (Γ' : TyEnv) (k : String × List _root_.Surface.Check.Field) (p : Ty) :
         E ((x : Var) × Tm Φ (Γ'.extend x p) τ) := do
-      let names := k.2.map (·.name)
+      let names := k.2.map cx.patternField
       let (binds, body) ← ctorArm k.1 names fuel arms
       let ts ← k.2.mapM (cx.lay ·.ty)
       let x := if binds.isEmpty then generated "ignore" else pv
@@ -1413,11 +1413,12 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
     -- A match whose arms are constructors with variables; otherwise arm by arm.
     let flat : E (F Γ) := do
       let ctors ← cx.ctorInfo c
+      if !flatNames cx c arms then throw "translator: pattern requires ordered matching"
       let pts ← cx.payloadTys c
       let sty := Front.sumTy pts
       let svO : Open Φ sty := fun Γ' => varAt sv sty
       let branches ← ctors.zipIdx.mapM fun ((name, fs), i) => do
-        let (binds, body) ← ctorArm name (fs.map (·.name)) fuel arms
+        let (binds, body) ← ctorArm name (fs.map cx.patternField) fuel arms
         let ts ← fs.mapM (cx.lay ·.ty)
         let P := pts.getD i .bool
         let b ← if binds.isEmpty then trA fuel Φ Γs cx F alg out body else do

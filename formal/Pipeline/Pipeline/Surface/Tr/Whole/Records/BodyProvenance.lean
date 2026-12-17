@@ -228,6 +228,16 @@ private theorem expectedBoolean {e v r}
     repeat' first | solve | cases rest; exact ty
                   | split at rest
 
+/-- A guard uses the same expected-value check as a predicate tail. -/
+theorem guardBoolean {e v}
+    (h : (Check.exprAt d e (some .bool)).run s = .ok (v,z)) : v.ty = .bool := by
+  cases d with
+  | zero => rw [Check.exprAt] at h; contradiction
+  | succ d =>
+    rw [Check.exprAt] at h
+    obtain ⟨_,_,_,finish⟩ := bindRun h
+    exact expectedBoolean finish
+
 /-- A successful check with a Boolean expectation returns Bool, including
 after the literal flag is discarded on a nonempty block. -/
 theorem predicateResult {body result}
@@ -245,12 +255,7 @@ theorem predicateResult {body result}
       exact ih rest
     | nil =>
       simp only [values,List.forIn_nil,pure_bind] at h
-      cases d with
-      | zero => rw [Check.exprAt] at h; contradiction
-      | succ d =>
-        rw [Check.exprAt] at h
-        obtain ⟨_,_,_,finish⟩ := bindRun h
-        exact expectedBoolean finish
+      exact guardBoolean h
   have ty := ending loop
   cases last
   split <;> exact ty

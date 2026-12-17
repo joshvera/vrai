@@ -52,26 +52,30 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
       ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
--- Spend the production budget one guard at a time after binding x.
-private def guardedNext (guards : Nat) (ann : TypeExpr) (last : List Stmt)
-    (tail : Expr := .mk .selfValue ⟨17120,17124⟩) (decls : List Item := []) : Graph :=
-  let bind := Stmt.let_ (.mk (.path (path "x" 510)) ⟨510,511⟩) (some ann)
-    (ref "None" 555) ⟨506,559⟩
-  let checks := (List.range guards).map fun i =>
+-- Spend the production budget one guard at a time.
+private def guardStmts (count : Nat) : List Stmt :=
+  (List.range count).map fun i =>
     let n := 600 + 16*i
     Stmt.require (.mk (.bool true) ⟨n+8,n+12⟩) ⟨n,n+13⟩
+
+private def guardedNext (guards : Nat) (ann : TypeExpr) (last : List Stmt)
+    (tail : Expr := .mk .selfValue ⟨17120,17124⟩) (decls : List Item := [])
+    (initial := ref "None" 555) : Graph :=
+  let bind := Stmt.let_ (.mk (.path (path "x" 510)) ⟨510,511⟩) (some ann)
+    initial ⟨506,559⟩
   graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) decls
-    (nextBody := some (.mk (bind :: checks ++ last) tail ⟨500,17126⟩))
+    (nextBody := some (.mk (bind :: guardStmts guards ++ last) tail ⟨500,17126⟩))
 
 private def optionBool : TypeExpr :=
   .mk (.path (path "Option" 530) [ty "Bool" 537]) ⟨530,542⟩
 
-private def checkPatternFuel (label : String) (g : Graph) (expected : Option Span) : IO Unit := do
+private def checkNextFuel (label : String) (g : Graph) (expected : Option Span)
+    (recorded : Check.St → Bool) : IO Unit := do
   let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
   let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
   let r := rs.next
-  unless r.key == "State::next" && r.unit == 0 && st.resAt.get? (0,17050,17051) == some (.local_ "x") do
-    throw <| IO.userError s!"{label} missing next or its local x"
+  unless r.key == "State::next" && r.unit == 0 && recorded st do
+    throw <| IO.userError s!"{label} missing next or its recording"
   let report := scan st
   let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
   let step := Pipeline.Surface.Tr.stepActOf st layout (r.fn, r.unit, r.key)
@@ -83,6 +87,19 @@ private def checkPatternFuel (label : String) (g : Graph) (expected : Option Spa
     | .error issue => throw <| IO.userError s!"{label} unexpected problem {repr issue}"
   unless site == expected && err == expected.map (fun _ => Pipeline.Surface.Tr.exhausted) do
     throw <| IO.userError s!"{label} expected fuel site {repr expected}, scan {repr site}, translation {repr err}"
+
+private def checkPatternFuel (label : String) (g : Graph) (expected : Option Span) : IO Unit :=
+  checkNextFuel label g expected fun st => st.resAt.get? (0,17050,17051) == some (.local_ "x")
+
+#eval show IO Unit from do
+  let tail := Expr.mk (.any [] (.arms [])) ⟨17120,17124⟩
+  for count in [997,998] do
+    let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+      (nextBody := some (.mk (guardStmts count) tail ⟨500,17126⟩))
+    let last := 600 + 16*(count-1)
+    checkNextFuel s!"empty any after {count} guards" g (if count == 998 then some tail.sp else none)
+      fun st => st.tyAt.get? (0,last+8,last+12) == some .bool
+  IO.println "Checked empty any at one and two fuel"
 
 #eval show IO Unit from do
   let ann := TypeExpr.mk (.path (path "Option" 520) [optionBool]) ⟨520,543⟩
@@ -99,14 +116,15 @@ private def checkPatternFuel (label : String) (g : Graph) (expected : Option Spa
     checkPatternFuel s!"Some({Check.pathText p}), five fuel" (run p 992) (some p.span)
   IO.println "Checked bare and qualified constructor fuel in require let"
 
--- A retry would stop at y and hide the exhaustion of the flat probe.
-private def nestedOr (guards : Nat) (action : Bool) : Graph :=
+-- None leaves the nested alternative for the Some probe. A whole-value
+-- binder here would now select ordered matching before the probe.
+private def nestedOr (guards : Nat) (action : Bool) (p := path "None" 17061) : Graph :=
   let nonePat := Pattern.mk (.path (path "None" 17080)) ⟨17080,17084⟩
   let somePat := Pattern.mk (.positional (path "Some" 17090) [.mk .wild ⟨17095,17096⟩]) ⟨17090,17097⟩
   let inner := Pattern.mk (.or [nonePat,somePat]) ⟨17079,17098⟩
   let outer := Pattern.mk (.or [inner,.mk .wild ⟨17101,17102⟩]) ⟨17078,17103⟩
   let body (n : Nat) := Expr.mk (if action then .selfValue else .bool true) ⟨n,n+4⟩
-  let first := Arm.mk (.mk (.path (path "y" 17061)) ⟨17061,17062⟩) (body 17066) ⟨17061,17070⟩
+  let first := Arm.mk (.mk (.path p) p.span) (body 17066) ⟨17061,17070⟩
   let last := Arm.mk outer (body 17107) ⟨17078,17111⟩
   let e := Expr.mk (.match_ (ref "x" 17050) [first,last]) ⟨17044,17113⟩
   if action then guardedNext guards optionBool [] e
@@ -118,6 +136,13 @@ private def nestedOr (guards : Nat) (action : Bool) : Graph :=
   checkPatternFuel "value, two probe steps" (nestedOr 992 false) site
   checkPatternFuel "action, three probe steps" (nestedOr 992 true) none
   checkPatternFuel "action, two probe steps" (nestedOr 993 true) site
+  -- The ordered path needs three units for the first arm and its body.
+  -- At two, exhaustion belongs to that body, never the later alternative.
+  let body := some (Span.mk 17066 17070)
+  for binder in [path "y" 17061, ⟨[],⟨17061,17062⟩⟩] do
+    for action in [false,true] do
+      checkPatternFuel "whole binder, three steps" (nestedOr 992 action binder) none
+      checkPatternFuel "whole binder, two steps" (nestedOr 993 action binder) body
   IO.println "Checked nested or-pattern fuel for value and action matches"
 
 -- Only the last pattern of (true, y) | (false, y) => y changes.
@@ -1580,5 +1605,316 @@ private def recordEquality (op : BinaryOp) (field : String) (count : Nat) : IO U
       unless holds == (i < 3) && step == (if enabled then [.int (i+1)] else [], false) do
         throw <| IO.userError s!"pattern {pat}, x = {i}, predicate {holds}, step {repr step}"
   IO.println "Checked both guard outcomes before a record update"
+
+-- Ident.text can itself contain "::". Re-parsing a string would erase the
+-- distinction between the two checked graphs in ICR #4.
+private def leafPath (x : String) (o : Nat) : Path :=
+  ⟨[ident "leaf" o, ident x (o+6)],⟨o,o+7⟩⟩
+
+private def useLeaf : Item :=
+  let leaf := ident "leaf" 401
+  .use ⟨⟨[],leaf,leaf.span⟩,none,.path,[],⟨397,406⟩⟩
+
+private def withLeaf (g : Graph) (extra : List Item := [])
+    (second : CtorDecl := ⟨ident "B" 13,.none,⟨13,14⟩⟩) : Graph :=
+  let variant := Item.type ⟨ident "V" 5, [], .variant [
+    ⟨ident "A" 9,.none,⟨9,10⟩⟩,second],⟨0,second.span.hi⟩⟩
+  { g with files := g.files ++ [⟨"leaf.spock",some "leaf",⟨variant :: extra⟩⟩] }
+
+private def qualifiedGuard (p : Path) (bare := false) (tag := "A") (literal := false) : Graph :=
+  let scrutinee := Expr.mk (if literal then .struct (path "leaf::A" 540) [] [] none
+    else .path (leafPath tag 540)) ⟨540,547⟩
+  let pat := Pattern.mk (if bare then .path p else .positional p []) ⟨518,527⟩
+  let body := Block.mk [.requireLet pat scrutinee ⟨506,548⟩] (.mk .selfValue ⟨550,554⟩) ⟨500,556⟩
+  withLeaf (graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [useLeaf] (nextBody := some body))
+
+open Pipeline.Surface.Tr in
+private def checkGuard (p : Path) (bare := false) (tag := "A") (literal := false) : IO Unit := do
+  let g := qualifiedGuard p bare tag literal
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "missing selected roots"
+  let r := rs.next
+  let _ ← IO.ofExcept ((entryAt st r.key (.graph g "demo")).mapError (·.msg))
+  unless r.key == "State::next" && r.unit == 0 && typeAt 540 547 (.def_ 1) st &&
+      st.ctors.get? "leaf::A" == some [(1,0)] &&
+      st.resAt.get? (0,540,547) == some (.ctor (.def_ 1) (if tag == "A" then 0 else 1)) do
+    throw <| IO.userError "wrong selected guard or scrutinee recording"
+  if let .error issue := scan st then throw <| IO.userError s!"guard scan {repr issue}"
+  let (_,layout) ← IO.ofExcept (stateOf st)
+  let act ← IO.ofExcept (stepActOf st layout (r.fn,r.unit,r.key) (Pipeline.Model.selfTy layout) true)
+  let model ← IO.ofExcept (trModel st)
+  let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int 1)
+  let step := TypedTLA.evalActionM model.M.cfg env act.a
+  unless step == (if tag == "A" then [.int 1] else [],false) do
+    throw <| IO.userError s!"guard leaf::A on {tag} returned {repr step}"
+  let cx : Cx := { st, unit := r.unit, fn := r.key }
+  let some (0,[],_) ← IO.ofExcept (ctorOf cx (.def_ 1) p)
+    | throw <| IO.userError "expected nullary constructor zero"
+
+#eval show IO Unit from do
+  for p in [leafPath "A" 518, path "leaf::A" 518] do checkGuard p
+  IO.println "Checked both spellings of the imported positional guard"
+
+#eval show IO Unit from do
+  for p in [leafPath "A" 518, path "leaf::A" 518] do
+    for tag in ["B","A"] do checkGuard p true tag
+  IO.println "Checked imported bare guards enable only A"
+
+#eval show IO Unit from do
+  checkGuard (leafPath "A" 518) false "A" true
+  IO.println "Checked the singleton imported variant literal"
+
+-- Global leaf::A denotes V's A. With an expected V, the same singleton
+-- identifier denotes the second constructor, whose declared name is "leaf::A".
+open Pipeline.Surface.Tr in
+private def literalGuard (payload annotated : Bool) : IO Unit := do
+  let second : CtorDecl := ⟨ident "leaf::A" 13,
+    if payload then .named [⟨ident "y" 23,ty "Bool" 26,⟨23,30⟩⟩] else .none,⟨13,32⟩⟩
+  let p := path "leaf::A" 540
+  let args := if annotated then [(ident "y" 550, some (Expr.mk (.bool true) ⟨553,557⟩))] else []
+  let lit := Expr.mk (.struct p [] args none) ⟨540,559⟩
+  let ss : List Stmt := if annotated then
+    [.let_ (.mk (.path (path "v" 506)) ⟨506,507⟩)
+        (some (.mk (.path (leafPath "V" 510) []) ⟨510,517⟩)) lit ⟨502,560⟩,
+     .requireLet (.mk (.named (path "leaf::A" 573)
+       [(ident "y" 583,some (.mk .wild ⟨586,587⟩))] false) ⟨573,589⟩) (ref "v" 592) ⟨561,594⟩]
+    else [.requireLet (.mk (.positional (leafPath "A" 518) []) ⟨518,527⟩) lit ⟨506,560⟩]
+  let body := Block.mk ss (.mk .selfValue ⟨596,600⟩) ⟨500,602⟩
+  let g := withLeaf (graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [useLeaf]
+    (nextBody := some body)) (second := second)
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "literal guard selection failed"
+  let r := rs.next
+  let _ ← IO.ofExcept ((entryAt st r.key (.graph g "demo")).mapError (·.msg))
+  unless r.key == "State::next" && r.unit == 0 && typeAt 540 559 (.def_ 1) st &&
+      st.ctors.get? "leaf::A" == some [(1,0)] do
+    throw <| IO.userError "wrong literal owner or global constructor"
+  if let .error issue := scan st then throw <| IO.userError s!"literal scan {repr issue}"
+  let model ← IO.ofExcept (trModel st)
+  let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int 1)
+  let step := TypedTLA.evalActionM model.M.cfg env model.M.next
+  unless step == ([.int 1],false) do
+    throw <| IO.userError s!"literal guard disabled (annotated={annotated}): {repr step}"
+  let idx := if annotated then 1 else 0
+  let site := (r.unit,p.span.lo,p.span.hi)
+  unless st.resAt.get? site == some (.ctor (.def_ 1) idx) do
+    throw <| IO.userError s!"missing checked leaf::V constructor {idx} at literal path"
+  -- Neither consumer may reconstruct a missing or invalid recording by name.
+  for table in [st.resAt.erase site, st.resAt.insert site (.ctor (.def_ 0) idx),
+                st.resAt.insert site (.ctor (.def_ 1) 2)] do
+    let bad := {st with resAt := table}
+    let .error ⟨.missingRecord,0,"State::next",⟨540,547⟩,_⟩ := scan bad
+      | throw <| IO.userError "scan missed an invalid literal constructor"
+    let .error "translator: no recorded constructor for leaf::A" := trModel bad
+      | throw <| IO.userError "translation missed an invalid literal constructor"
+  let clash := {st with resClash := st.resClash.insert (none,site)}
+  let .error ⟨.limit .siteConflict,0,"State::next",⟨540,547⟩,_⟩ := scan clash
+    | throw <| IO.userError "scan ignored conflicting literal resolutions"
+  if annotated then
+    let wrong := {st with resAt := st.resAt.insert site (.ctor (.def_ 1) 0)}
+    let .error ⟨.missingRecord,0,"State::next",⟨550,551⟩,"y"⟩ := scan wrong
+      | throw <| IO.userError "scan took y from the spelling instead of the recorded payload"
+
+#eval show IO Unit from do
+  literalGuard true false
+  IO.println "Checked inferred global literal beside a named payload"
+
+#eval show IO Unit from do
+  literalGuard false false
+  IO.println "Checked inferred global literal with two nullary constructors"
+
+#eval show IO Unit from do
+  literalGuard true true
+  IO.println "Checked annotated literal selects the exact declared constructor"
+
+#eval show IO Unit from do
+  let p := path "leaf::A" 540
+  let guardAt (n : Nat) := Stmt.requireLet (.mk (.positional (leafPath "A" n) []) ⟨n,n+9⟩)
+    (.mk (.struct p [] [] none) ⟨n+12,n+23⟩) ⟨n-12,n+24⟩
+  let body := Block.mk [guardAt 528,guardAt 568] (.mk .selfValue ⟨600,604⟩) ⟨500,606⟩
+  let g := withLeaf (graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [useLeaf]
+    (nextBody := some body))
+  conflicting "two literals sharing only a constructor path span" g p.span
+  IO.println "Rejected aliased literal constructor paths"
+
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  let g := qualifiedGuard (leafPath "A" 518)
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let p := path "leaf::A" 518
+  let check (s : Check.St) (u : Nat) (expected : Option Nat) : IO Unit := do
+    let cx : Cx := { st := s, unit := u, fn := "next" }
+    let hit := (Check.resolveCtor p (some (.def_ 1))).run { s with cur := u }
+    let index := match hit with
+      | .ok (some (.def_ 1,i),_) => some i
+      | _ => none
+    let actual := (← IO.ofExcept (ctorOf cx (.def_ 1) p)).map Prod.fst
+    unless index == expected && actual == expected do
+      throw <| IO.userError s!"unit {u}, expected {expected}, checker {index}, translator {actual}"
+  -- The same bytes resolve differently under the prefix of unit 1.
+  let localKey := "leaf::leaf::A"
+  let table := st.ctors.insert localKey [(1,1)]
+  check { st with ctors := table.insert localKey [(1,1),(1,0)] } 1 none
+  check { st with ctors := table.insert localKey [(0,0)] } 1 none
+  let names := Check.DefKind.variant [⟨"A",[]⟩,⟨"leaf::A",[]⟩]
+  check { st with types := st.types.set! 1 ⟨"leaf::V",names⟩ } 0 (some 1)
+  check { st with ctors := table } 1 (some 1)
+  check { st with ctors := table } 0 (some 0)
+  IO.println "Checked scoped fallback, ambiguity, declaration precedence and type identity"
+
+#eval show IO Unit from do
+  let ann := TypeExpr.mk (.path (path "Option" 520) [.mk (.path (leafPath "V" 530) []) ⟨530,537⟩]) ⟨520,538⟩
+  let run (p : Path) (n : Nat) :=
+    let pat := Pattern.mk (.positional (path "Some" 17019) [.mk (.path p) p.span]) ⟨17019,p.span.hi+1⟩
+    let last := Stmt.requireLet pat (ref "x" 17050) ⟨17002,17052⟩
+    withLeaf (guardedNext n ann [last] (decls := [useLeaf]))
+  checkPatternFuel "Some(y), imported field" (run (path "y" 17024) 992) none
+  for p in [leafPath "A" 17024, path "leaf::A" 17024] do
+    checkPatternFuel "Some(leaf::A), six fuel" (run p 991) none
+    checkPatternFuel "Some(leaf::A), five fuel" (run p 992) (some p.span)
+  IO.println "Checked imported constructor and binder at five and six fuel"
+
+-- Both levels of resolution matter. The outer singleton is a global
+-- constructor with a field, and the inner singleton tests that field.
+#eval show IO Unit from do
+  for generic in [false,true] do
+    let box := Item.type ⟨ident "Box" 25, if generic then [ident "T" 29] else [], .variant [
+      ⟨ident "Empty" 34,.none,⟨34,39⟩⟩,
+      ⟨ident "Wrap" 42,.named [⟨ident "leaf::A" 49,ty (if generic then "T" else "V") 58,
+        ⟨49,59⟩⟩],⟨42,61⟩⟩],⟨20,62⟩⟩
+    let args := if generic then [TypeExpr.mk (.path (leafPath "V" 532) []) ⟨532,539⟩] else []
+    let ann := TypeExpr.mk (.path ⟨[ident "leaf" 521,ident "Box" 527],⟨521,530⟩⟩ args) ⟨521,540⟩
+    let wrap := if generic then Path.mk [ident "leaf" 17008, ident "Box" 17014, ident "Wrap" 17019]
+      ⟨17008,17023⟩ else path "leaf::Wrap" 17013
+    let x := ident "leaf::A" 17025
+    let nested := Pattern.mk (.path ⟨[x],x.span⟩) x.span
+    let run (kind : PatternKind) (n : Nat) :=
+      let last := Stmt.requireLet (.mk kind ⟨17008,17033⟩) (ref "x" 17050) ⟨17002,17052⟩
+      withLeaf (guardedNext n ann [last] (decls := [useLeaf]) (initial := ref "Empty" 550)) [box]
+    for kind in [PatternKind.positional wrap [nested], .named wrap [(x,some nested)] false,
+        .named wrap [(x,none)] false] do
+      checkPatternFuel "Wrap at six fuel" (run kind 991) none
+      checkPatternFuel "Wrap at five fuel" (run kind 992) (some x.span)
+  IO.println "Checked imported and generic payload fields in all three pattern forms"
+
+-- A miss must not look like a constructor with an empty payload.
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  let g := qualifiedGuard (leafPath "A" 518)
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "next" }
+  let p := path "leaf::Missing" 518
+  for kind in [PatternKind.positional p [], .named p [] false] do
+    let .error ⟨.missingRecord,0,_,sp,_⟩ := pattern cx false 6 (.def_ 1) (.mk kind p.span)
+      | throw <| IO.userError "missing constructor scanned as a nullary hit"
+    unless sp == p.span do throw <| IO.userError "wrong missing constructor span"
+  IO.println "Checked missing constructors are distinct from nullary hits"
+
+-- The fallback must participate in first-arm selection even when a later
+-- wildcard could make an incorrect flat dispatch appear exhaustive.
+private def qualifiedDispatch (action : Bool) : IO Unit := do
+  let p := path "leaf::A" 510
+  for kind in [PatternKind.positional p [], .named p [] false, .path p] do
+    for tag in ["A","B"] do
+      let scrutinee := Expr.mk (.path (leafPath tag 490)) ⟨490,497⟩
+      let result (i : Nat) (v : Bool) :=
+        let e := Expr.mk (.bool v) ⟨i+9,i+14⟩
+        if action then Expr.mk (.struct (path "State" i) [] [(ident "x" (i+7),some e)] none)
+          ⟨i,i+15⟩ else e
+      let arms := [Arm.mk (.mk kind p.span) (result 520 true) ⟨510,535⟩,
+        .mk (.mk .wild ⟨540,541⟩) (result 545 false) ⟨540,560⟩]
+      let body := Block.mk [] (.mk (.match_ scrutinee arms) ⟨484,561⟩) ⟨480,562⟩
+      let g := withLeaf (graph (ty "Bool" 45) (some (.mk (.bool false) ⟨115,120⟩)) [useLeaf]
+        (predicate := if action then none else some (testPredicate body))
+        (nextBody := if action then some body else none))
+      let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+      let .ok _ := roots st | throw <| IO.userError "dispatch failed selection"
+      if let .error issue := scan st then throw <| IO.userError s!"dispatch scan {repr issue}"
+      let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+      let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.bool false)
+      let yes := tag == "A"
+      if action then
+        unless model.M.evA env model.M.next == ([.bool yes],false) do
+          throw <| IO.userError s!"imported action arm skipped or captured on {tag}"
+      else
+        let [inv] := model.M.invs | throw <| IO.userError "missing imported predicate"
+        let .ok (.bool actual) := TypedTLA.evalM model.M.cfg .empty env inv
+          | throw <| IO.userError "imported match evaluation failed"
+        unless actual == yes do throw <| IO.userError s!"wrong imported value arm on {tag}"
+  IO.println s!"Checked imported constructor dispatch with action={action}"
+
+#eval qualifiedDispatch false
+#eval qualifiedDispatch true
+
+private inductive PayloadForm where
+  | positional | named | shorthand
+  deriving BEq, Repr
+
+-- With an Option payload, None is a test and the body reads the outer
+-- Boolean. With a Bool payload it binds the field and covers the last arm.
+private def payloadMatch (form : PayloadForm) (action nested bad : Bool) (imported := false) : Graph :=
+  let name := if imported then "leaf::A" else "None"
+  let named := form != .positional
+  let i := if named then 480 else 530
+  let field := if nested && imported then TypeExpr.mk (.path (leafPath "V" i) []) ⟨i,i+7⟩
+    else if nested then TypeExpr.mk (.path (path "Option" i) [ty "Bool" (i+7)]) ⟨i,i+12⟩
+    else ty "Bool" i
+  let box := Item.type ⟨ident "Box" 440, [], .variant [
+    ⟨ident "Empty" 450, .none, ⟨450,455⟩⟩,
+    ⟨ident "Wrap" 460, .named [⟨ident name 470,field,⟨470,493⟩⟩], ⟨460,494⟩⟩], ⟨435,495⟩⟩
+  let ann := if named then ty "Box" 520 else TypeExpr.mk (.path (path "Option" 520) [field]) ⟨520,543⟩
+  let empty := if named then "Empty" else "None"
+  let opt := Stmt.let_ (.mk (.path (path "opt" 510)) ⟨510,513⟩) (some ann) (ref empty 550) ⟨506,556⟩
+  let localNone := Stmt.let_ (.mk (.path (path name 561)) (ident name 561).span) none
+    (.mk (.bool true) ⟨568,572⟩) ⟨557,573⟩
+  let result (i : Nat) (e : Expr) := if action then
+    Expr.mk (.struct (path "State" i) [] [(ident "x" (i+7),some e)] none) ⟨i,e.sp.hi+1⟩ else e
+  let child := Pattern.mk (.path (path name 622)) (ident name 622).span
+  let wrap (i : Nat) (p : Pattern) := Pattern.mk (match form,p with
+    | .positional,_ => .positional (path "Some" i) [p]
+    | .shorthand,.mk (.path _) _ => .named (path "Wrap" i) [(ident name (i+5),none)] false
+    | _,_ => .named (path "Wrap" i) [(ident name (i+5),some p)] false) ⟨i,p.sp.hi+1⟩
+  let last := Expr.mk (if bad then .set [] else .bool false) ⟨680,685⟩
+  let arms := [Arm.mk (.mk (.path (path empty 586)) (ident empty 586).span)
+      (result 594 (.mk (.bool true) ⟨604,608⟩)) ⟨586,610⟩,
+    .mk (wrap 611 child) (result 631 (ref name 641)) ⟨611,649⟩,
+    .mk (wrap 650 (.mk .wild ⟨661,662⟩)) (result 670 last) ⟨650,687⟩]
+  let body := Block.mk [opt,localNone] (.mk (.match_ (ref "opt" 580) arms) ⟨574,688⟩) ⟨505,689⟩
+  let decls := if named then [box] else []
+  let g := graph (ty "Bool" 45) (some (.mk (.bool true) ⟨115,119⟩)) (if imported then useLeaf :: decls else decls)
+    (predicate := if action then none else some (testPredicate body))
+    (nextBody := if action then some body else none)
+  if imported then withLeaf g else g
+
+private def checkPayload (action : Bool) (imported := false) : IO Unit := do
+  let key := if action then "State::next" else "State::test"
+  let name := if imported then "leaf::A" else "None"
+  let hi := (ident name 641).span.hi
+  for form in [PayloadForm.positional,.named,.shorthand] do
+    for (nested,bad) in [(false,true),(true,false),(true,true)] do
+      let label := s!"{key}, {repr form}, nested={nested}, empty={bad}"
+      let g := payloadMatch form action nested bad imported
+      let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError fun d => s!"{label}: {d.msg}")
+      let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
+      unless (if action then rs.next.key == key else rs.tests.map (·.val.key) == [key]) &&
+          st.resAt.get? (0,641,hi) == some (.local_ name) &&
+          typeAt 641 hi .bool st && typeAt 680 685 .bool st do
+        throw <| IO.userError s!"{label} missing selected root or arm recordings"
+      let report := scan st
+      let result := Pipeline.Surface.Tr.trModel st
+      match nested && bad, report, result with
+      | true, .error ⟨.limit .emptyLiteralType,0,owner,⟨680,685⟩,_⟩,
+          .error "translator: a set literal not of a set type" => if owner == key then continue
+      | false, .ok (), .ok _ => continue
+      | _, _, _ => pure ()
+      let reason := match result with | .ok _ => none | .error msg => some msg
+      throw <| IO.userError s!"{label}, scan {repr report}, translation {repr reason}"
+  if imported then IO.println s!"Checked leaf::V payload tests and bindings in {key}"
+  else IO.println s!"Checked constructor tests and payload bindings in {key}"
+
+#eval checkPayload false
+#eval checkPayload true
+#eval checkPayload false true
+#eval checkPayload true true
 
 end WholeBodyLimits
