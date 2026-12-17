@@ -129,15 +129,19 @@ def export(root, tools):
 
 def inventory(exports, ledger):
     models = unique(((key, fields) for key, *fields in exports), "Rust models")
-    corpus = {(m, k): row for (m, k), row in ledger.items() if not m.startswith("testbed@")}
-    exact("corpus models", models, [m for m, k in corpus if k == "model"])
+    corpus = {}
+    for (model, claim), row in ledger.items():
+        if not model.startswith("testbed@"):
+            corpus.setdefault(model, {})[claim] = row
+    exact("corpus models", models, corpus)
     rows = []
     counts = Counter()
     for key, (error, ir, bindings) in sorted(models.items()):
-        settings, _, rust = corpus[key, "model"]
+        claims = corpus[key]
+        require("model" in claims, f"{key}: missing model row")
+        settings, _, rust = claims["model"]
         policy = settings.split()[0]
         instance = model_instance(key, settings)
-        claims = {k: row for (m, k), row in corpus.items() if m == key}
         temporal = {k: row for k, row in claims.items() if k.startswith("temporal ")}
         refs = unique(((k.split(".spock::", 1)[-1].removeprefix("refinement "), k)
                        for k in claims if k.startswith("refinement ")), key)
@@ -180,6 +184,12 @@ def inventory(exports, ledger):
             + "".join(" | ".join(row) + "\n" for row in sorted(rows)))
 
 
+def check_snapshot(saved: str, current: str) -> None:
+    if saved != current:
+        exact(str(SNAPSHOT), current.splitlines(), saved.splitlines())
+        raise ValueError(f"stale {SNAPSHOT}, regenerate with just temporal-inventory-write")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
@@ -190,10 +200,7 @@ def main():
     if args.write:
         SNAPSHOT.write_text(text)
     else:
-        saved = SNAPSHOT.read_text()
-        if saved != text:
-            exact(str(SNAPSHOT), text.splitlines(), saved.splitlines())
-            raise ValueError(f"stale {SNAPSHOT}, regenerate with just temporal-inventory-write")
+        check_snapshot(SNAPSHOT.read_text(), text)
 
 
 if __name__ == "__main__":

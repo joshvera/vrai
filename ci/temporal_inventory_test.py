@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from props import expectations
-from temporal_inventory import export, inventory
+from temporal_inventory import check_snapshot, export, inventory
 
 TOOLS = Path("spock/target/release/examples").resolve()
 LEASE = "examples/lease_deadline.spock"
@@ -55,7 +55,22 @@ class TemporalInventory(unittest.TestCase):
         path = self.root / LEASE
         before = self.render()
         path.write_text(path.read_text().replace("within(2)", "within(3)"))
-        self.assertNotEqual(before, self.render())
+        with self.assertRaisesRegex(ValueError, "respond_in_time"):
+            check_snapshot(before, self.render())
+
+    def test_snapshot_requires_exactly_one_copy_of_generated_fairness(self):
+        current = self.render()
+        line, = [row for row in current.splitlines(keepends=True) if ": fairness |" in row]
+        with self.assertRaisesRegex(ValueError, "missing .*: fairness"):
+            check_snapshot(current.replace(line, ""), current)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            check_snapshot(current + line, current)
+
+    def test_orphaned_request_is_not_ignored(self):
+        self.ledger[LEASE + " removed", "temporal State::respond_in_time"] = (
+            "slow", "unchecked:slow", "unchecked:slow")
+        with self.assertRaisesRegex(ValueError, "unexpected .* removed"):
+            self.render()
 
     def test_unlowered_model_cannot_hide_a_request(self):
         path = self.root / DDMIN
