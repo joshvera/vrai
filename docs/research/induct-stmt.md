@@ -450,6 +450,21 @@ flag. A successful pattern retains the caller's final checker state.
   the checked guard type. None of the children supplies a translated
   guard pattern or a translated suffix.
 
+### Using the expression induction
+
+[BodyStmtFamily](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
+builds `BodySound.Remainder` at the selected roots. `valueBindings` and
+`actionLets` supply the let rules without requiring a tail translation.
+`guardCases` uses the expression family's frame preservation at the
+scrutinee, followed by the statement proof of the pattern and suffix.
+The expression induction supplies the predicate tail, ordinary action
+returns, Boolean guards and scrutinee terms. Only a `PendingStep` needs
+action children, including the separate branches of a conditional.
+
+The gate applies `familySound` to this composition in `withFamilyLayouts`.
+Modes, expression cases, the let children, lookup laws and pending step
+children are still hypotheses. No whole model is assumed.
+
 ### Refutable guards
 
 [`Guard.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtGuardCheck.lean)

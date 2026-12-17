@@ -114,24 +114,27 @@ theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
     exact ⟨r,ok,ready,patternPost here.finalState (bindingCaller ok.matched) frame
       (((Pass.step d).letPatternAt _ _ _).run pat) owner' scope'⟩
 
-/-- For a complex predicate let the wrapper reads the layout at the
-eventual tail. This lookup is independent of the current RHS. -/
-structure ValueChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
-  result : ∀ {d want b p ann e s xs tail v z n Γ c τ},
+/-- The wrapper's read is needed only for the particular predicate
+being translated. Its empty suffix belongs to the expression induction. -/
+def ResultRead (rs : RequestRoots st) (d : Nat) (want : Option Check.Ty)
+    (tail : SExpr) (v : V) (z : St) (τ : Ty) : Prop :=
+  ∀ {b p ann e s xs n Γ c},
     ValueReached rs d want b (.let_ p ann e s :: xs) tail v z n Γ c τ →
     ¬ Simple p → ∃ raw, c.tyAtRec c.unit tail.sp = some raw ∧
       Front.lay st Front.layDepth raw = Front.lay st Front.layDepth v.ty
+
+structure ValueChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
+  result : ∀ {d want tail v z τ}, ResultRead rs d want tail v z τ
   term : ∀ {d want b e v z n Γ c τ},
     ValueReached rs d want b [] e v z n Γ c τ →
     (Check.exprAt d e want).run b = .ok (v,z) → Scanned 1000 (scanCx c) n (.value e) →
     ∃ t, tr n Φ Γ c e = .ok ⟨τ,t⟩
 
-theorem valueCases {want τ} (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (value : ValueChildren rs Φ) :
-    ValueCases rs d want tail v z Φ τ where
-  tailIH _ _ _ _ here run := value.term here run (here.site.scannedTail selected)
+theorem valueBindings {want τ} (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (result : ResultRead rs d want tail v z τ) :
+    BodySound.ValueBindings rs d want tail v z Φ τ where
   reads _ _ _ _ _ _ _ _ _ _ _ _ here source :=
-    laws.valueReads selected here source (value.result here)
+    laws.valueReads selected here source (result here)
   rhsIH := by
     rintro b m p ann e s rest n Δ c w t here source
     obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero
@@ -144,6 +147,12 @@ theorem valueCases {want τ} (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨i,eq,room⟩ := here.site.letRoom selected complex
     obtain ⟨r,matched,ready,post⟩ := pattern complex raw read
     exact ⟨i,r,eq,room,matched,ready,post⟩
+
+theorem valueCases {want τ} (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (value : ValueChildren rs Φ) :
+    ValueCases rs d want tail v z Φ τ where
+  toValueBindings := valueBindings selected laws rhs (fun here => value.result here)
+  tailIH _ _ _ _ here run := value.term here run (here.site.scannedTail selected)
 
 /-- Recover the step edge and ordered writes for the very call seen
 by the probe. A draw cannot enter this branch. -/
@@ -267,6 +276,18 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     · intro Δ ext
       exact frame.afterChoice here.path.separate ext write (by rw [here.finalState]; exact lay)
 
+def GuardTypeAt (rs : RequestRoots st) : Prop :=
+  ∀ {d b p e s xs tail n Γ c v u raw},
+    StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
+    (Check.exprAt d e none).run b = .ok (v,u) → c.checkTy e.sp = .ok raw → raw = v.ty
+
+def ConstructorsAt (rs : RequestRoots st) : Prop :=
+  ∀ {d b p e s xs tail n Γ c v u pat a},
+    StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
+    (Check.exprAt d e none).run b = .ok (v,u) →
+    (Check.patternAt d p v.ty none).run u = .ok (pat,a) →
+    Guard.Lookups (scanCx c) d u p v.ty
+
 /-- Two expression sites, constructor lookups and the children of
 the checked action tail. In a matching guard the scrutinee has no
 expected type, so the lookup law uses its exact type. -/
@@ -276,9 +297,7 @@ structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F
     (Check.exprAt d e (some .bool)).run b = .ok (v,m) → v.ty = .bool →
     AtTypeScan 1000 (scanCx c) n e →
     m.within = b.within ∧ BodyEntry.Scope m Γ c ∧ ∃ t, trAt n Φ Γ c .bool e = .ok t
-  lookup : ∀ {d b p e s xs tail n Γ c v u raw},
-    StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
-    (Check.exprAt d e none).run b = .ok (v,u) → c.checkTy e.sp = .ok raw → raw = v.ty
+  lookup : GuardTypeAt rs
   scrutinee : ∀ {d b p e s xs tail n Γ c v u},
     StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
     (Check.exprAt d e none).run b = .ok (v,u) → Scanned 1000 (scanCx c) n (.value e) →
@@ -286,22 +305,23 @@ structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F
       u.within = b.within ∧ BodyEntry.Scope u Γ c
   /-- Only the table reads at the successfully checked pattern prefixes.
   The pattern translation, test, ordered lets and suffix frame are derived. -/
-  constructors : ∀ {d b p e s xs tail n Γ c v u pat a},
-    StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
-    (Check.exprAt d e none).run b = .ok (v,u) →
-    (Check.patternAt d p v.ty none).run u = .ok (pat,a) →
-    Guard.Lookups (scanCx c) d u p v.ty
+  constructors : ConstructorsAt rs
   tail : ∀ {d state b e z n Γ c σ},
     ActionReached rs (d+1) state b [] e z n Γ c alg out →
     Front.lay st Front.layDepth state = some σ → TailChildren Γ c alg out state σ d n b z e
+
+theorem actionLets {state} (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs) (rhs : RhsChildren rs Φ)
+    (binding : ActionLetChildren rs alg) : BodySound.ActionLets rs d state tail z alg out where
+  reads _ _ _ _ _ _ _ _ _ _ here _ := laws.stepReads selected here.site
+  letIH _ _ _ _ _ _ _ _ _ _ here head := actionLet selected laws rhs binding here.site head
 
 theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
     (laws : LetLookups rs) (rhs : RhsChildren rs Φ)
     (binding : ActionLetChildren rs alg) (ih : ActionChildren rs alg out) :
     ActionCases rs d state tail z alg out where
   tailIH _ _ _ _ here _ := here.translateTail selected (fun _ layout => ih.tail here layout)
-  reads _ _ _ _ _ _ _ _ _ _ here _ := laws.stepReads selected here.site
-  letIH _ _ _ _ _ _ _ _ _ _ here head := actionLet selected laws rhs binding here.site head
+  toActionLets := actionLets selected laws rhs binding
   guardIH := by
     intro b m e s rest n Δ c w here expr
     have ty := guardBoolean expr
