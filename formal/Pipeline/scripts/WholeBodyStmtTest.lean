@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmt
 
 /-! Check the statement induction and its regressions on the built module. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyEntry
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 open _root_.Surface TypedTLA
