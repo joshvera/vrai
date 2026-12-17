@@ -14,7 +14,8 @@ name: lean-full
 
 on:
   # Lanes dispatch this once per checkpoint, when they hand it to a reviewer.
-  # The merge queue and the nightly run the full build on their own.
+  # Pull requests and the merge queue run only the fragment build through Gate.
+  # The nightly pipeline runs the full build on main.
   workflow_dispatch:
 
 concurrency:
