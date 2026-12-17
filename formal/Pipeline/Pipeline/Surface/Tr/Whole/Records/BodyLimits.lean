@@ -109,8 +109,8 @@ private def actionKey (c : Cx) (e : Expr) : Except Problem (Option String) := do
   let some (.action ..) := c.st.callables.get? k | return none
   return some k
 
-/-- Calls are visited in caller scope up to the declaration edge. Pure
-recursion cuts the edge at the active signature. Actions cannot do so. -/
+/-- An active pure declaration still needs its first letRec body. Only
+a signature installed around that body cuts a subsequent call. -/
 private def invoke (go : Visit) (c : Cx) (n : Nat) (s : Span) (key : String)
     (recv : Option Expr) (args : List Arg) : Result := do
   budget c s n "inline call"
@@ -131,15 +131,29 @@ private def invoke (go : Visit) (c : Cx) (n : Nat) (s : Span) (key : String)
   if step then
     if let some a := recv then value go c (n-1) a
   let params := ps.drop f.selfParam.toList.length
-  let stack := if foreign then [] else c.active
-  if stack.contains key then
+  let (stack,recs) := if foreign then ([],[]) else (c.active,c.recs)
+  let own := { Cx.forCall c.st u key f.name.text stack with recs, consts := c.consts }
+  let installed := recs.lookup key
+  if installed.isSome || stack.contains key then
     if step then stop c s .actionCycle key
     if r == .nat || ps.contains .nat then stop c s .natRecursion key
-    if args.length != params.length then stop c s .recursiveSignature key
+    if args.length != params.length || ps.length != f.params.length + f.selfParam.toList.length then
+      stop c s .recursiveSignature key
+    let some (ret :: ts) := (r :: ps).mapM (Front.lay c.st Front.layDepth)
+      | stop c s .recursiveSignature key
+    let packed := Front.tupTy ts
+    -- The retry checks the receiver again at the smaller allowance.
+    -- Both paths pack arguments in caller scope, outside the new signature.
+    if installed.isNone then
+      if let some a := recv then value go c (n-1) a
     for .mk _ a in args do atType go c (n-1) a
-    return
+    if let some sig := installed then
+      if sig != (packed,ret) then stop c s .recursiveSignature key
+      return
+    -- inlineFn, one unpack per formal (including self), unpack [] and trBlockAt.
+    let body := { own with recs := (key,packed,ret) :: recs }
+    return ← go body (n-3-ps.length) (.block false f.body)
   for ((.mk _ a,t),i) in (args.zip params).zipIdx do dest go c (n-2-i) t a
-  let own := { Cx.forCall c.st u key f.name.text stack with consts := c.consts }
   go own (n-2-args.length) (.block step f.body)
 
 private def call (go : Visit) (c : Cx) (n : Nat) (e : Expr) (callee : Expr)
