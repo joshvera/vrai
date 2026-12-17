@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.CheckerLower
+import Pipeline.Surface.Tr.Whole.Records.CheckerDistinct
 
 /-! F0019, #440, checker checkpoint 1. Drafts only. The three local pass
 proofs below remain open. Import CheckerSchedule for proved results. -/
