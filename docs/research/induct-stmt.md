@@ -28,6 +28,12 @@ syntax. Only its mode equality is used. Both action probe outcomes,
 ordinary RHS checks, draws and guards now carry the original caller
 without an owner premise from a child or lookup law.
 
+The ICR #7 controls check that a nested tuple let shadows a Boolean
+named `Wrap` with a variant. The suffix reads the new variant, and a
+guard on the same path tests constructor zero without rebinding it.
+Both ordinary and action-result translations also check empty tuple
+aliases, including the action-only `(step)` slot.
+
 The graph control checks a negative method probe that records the
 receiver before the RHS. A second let calls a pure function and binds
 its result for a guard. The control checks the signature immediately

@@ -246,6 +246,55 @@ private def checkSlotOverSource : IO Unit := do
   checkTail [.let_ source none (.mk (.bool false) ⟨2,3⟩) ⟨0,3⟩,
              .let_ pairPat none pairExpr ⟨3,27⟩] (project "(tuple)")
 
+/-- A tuple let shadows an older local even when the new name is a
+constructor. The identical path in a guard must test the tag instead. -/
+private def checkConstructorShadow : IO Unit := do
+  let st : St := { start with
+    types := #[⟨"V",.variant [⟨"Wrap",[]⟩,⟨"Other",[]⟩]⟩]
+    ctors := start.ctors.insert "Wrap" [(0,0)]
+    body := { ctx := .fn, scopes := [[("Wrap",.bool,.none)]] } }
+  let c := (ctx st).bindVar "Wrap" "old"
+  let name := userPat "Wrap"
+  let pat : Pattern := .mk (.tuple [.mk (.tuple [name,wild]) default,wild]) default
+  let ty : Check.Ty := .tuple [.tuple [.def_ 0,.bool],.bool]
+  let .ok layout := c.lay ty | throw (IO.userError "missing nested tuple layout")
+  let .ok tag := c.lay (.def_ 0) | throw (IO.userError "missing variant layout")
+  let .ok (_,post) := (Check.letPatternAt 8 pat ty .none).run st
+    | throw (IO.userError "checker rejected the nested Wrap binding")
+  let .ok (some (.def_ 0,_),_) := (Check.lookup "Wrap").run post
+    | throw (IO.userError "the suffix still reads the old Bool")
+  let .ok (.ctor 0 [],_) := (Check.patternAt 8 name (.def_ 0) none).run post
+    | throw (IO.userError "checker rebound Wrap in a guard")
+  let root := c.temp "l"
+  let env := (emptyΓ.extend "old" .bool).extend root layout
+  for bound in [false,true] do
+    let .ok r := matchBinding (Φ := noFns) 8 c.deeper bound root pat ty layout
+      | throw (IO.userError "translator rejected the nested Wrap binding")
+    let some x := r.cx.locals.lookup "Wrap" | throw (IO.userError "lost Wrap")
+    let .ok _ := wrapLets r.lets env (fun _ => varAt x tag)
+      | throw (IO.userError "suffix cannot read the new Wrap at the variant type")
+    let .ok guard := matchPat (Φ := noFns) 8 r.cx name (.def_ 0) tag (fun _ => varAt x tag)
+      | throw (IO.userError "guard failed to recognize Wrap")
+    let .ok _ := wrapLets r.lets env guard.cond
+      | throw (IO.userError "the guard cannot read the newly bound variant")
+    unless !guard.isTrue && guard.lets.isEmpty && guard.cx.locals == r.cx.locals do
+      throw (IO.userError "guard rebound Wrap instead of testing its tag")
+
+private def checkEmptyTuple : IO Unit := do
+  let p : Pattern := .mk (.tuple []) default
+  let .ok (_,post) := (Check.letPatternAt 4 p (.tuple []) .none).run start
+    | throw (IO.userError "checker rejected the empty tuple binding")
+  let .ok (some (.tuple [],_),_) := (Check.lookup "(tuple)").run post
+    | throw (IO.userError "empty tuple lost its checker slot")
+  let c := ctx post
+  let root := c.temp "l"
+  for bound in [false,true] do
+    let .ok r := matchBinding (Φ := noFns) 4 c.deeper bound root p (.tuple []) (Front.tupTy [])
+      | throw (IO.userError "translator rejected the empty tuple binding")
+    unless r.lets.isEmpty && r.cx.locals.lookup "(tuple)" == some root &&
+        r.cx.locals.lookup "(step)" == (if bound then some root else none) do
+      throw (IO.userError "wrong suffix aliases for the empty tuple")
+
 private def checkMapKey : IO Unit := do
   let binder (x : String) (i : Nat) : Binder :=
     let sp : Span := ⟨i,i+1⟩
@@ -339,6 +388,8 @@ theorem repeatedEntry {g m} {st : St} {rs : BodyLimits.RequestRoots st} {r r' c 
   checkBound (project "(step)")
   checkShadowing
   checkSlotOverSource
+  checkConstructorShadow
+  checkEmptyTuple
   checkMapKey
   for step in [false,true] do
     let .ok (_,m) := checkPair step | throw (IO.userError "tuple head rejected")
