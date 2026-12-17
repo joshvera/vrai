@@ -264,7 +264,8 @@ whole-model-refusals exporter output: experimental-whole-batch
     lake build Pipeline.Surface.Tr.Whole.Records.TemporalAssembly
     lake build Pipeline.Surface.Tr.Whole.Records.JointLocal
     "$dump" scripts/whole_joint.spock > "$tmp/joint.graph"
-    lake env lean -j1 --run scripts/WholeJointTest.lean "$tmp/joint.graph" | tee "$tmp/joint"
+    "$dump" scripts/whole_joint_visits.spock > "$tmp/visits.graph"
+    lake env lean -j1 --run scripts/WholeJointTest.lean "$tmp/joint.graph" "$tmp/visits.graph" | tee "$tmp/joint"
     grep -Fxq 'Verified 28 joint axiom reports' "$tmp/joint"
     grep -Fxq 'Matched 60 constant read budgets against local rules across 10 models' "$tmp/joint"
     grep -Fxq 'Checked joint split, clash priority, occurrence traces and retention controls on 10 models' "$tmp/joint"

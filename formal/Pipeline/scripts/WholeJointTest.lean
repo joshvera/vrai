@@ -490,6 +490,29 @@ def differential (g : Graph) : Except String Unit := do
 
 end Budgets
 
+/-- Both requests must translate before the trace can be tested.
+Report both results, so the first mismatch cannot mask the other. -/
+private def visits (g : Graph) (name group : String) : Except String (List Nat) := do
+  let st ← Front.run g name
+  discard (trFull st)
+  match trace g st 20000 with
+  | .ok xs => return (modelReads group xs).map Use.fuel
+  | .error (.unobserved p) =>
+    unless p.group == group do throw s!"{name}: wrong refusal group"
+    return []
+  | .error why => throw s!"{name}: {repr why}"
+
+def inconclusive (g : Graph) : Except String Unit := do
+  let flat ← visits g "constructors" "invariants"
+  let maps ← visits g "choices" "next"
+  unless flat.isEmpty && maps.isEmpty do
+    throw s!"unexpected budgets for constructors {repr flat} and map choices {repr maps}"
+
+def characterize (g : Graph) : Except String String := do
+  let wrong := "unexpected budgets for constructors [994] and map choices [995]"
+  requireError (inconclusive g) wrong
+  return wrong
+
 def exercise (g : Graph) : Except String Unit := do
   Budgets.differential g
   let xs ← checkMixed g "joint" 1 0
@@ -510,9 +533,11 @@ def exercise (g : Graph) : Except String Unit := do
 end Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls
 
 def main : List String → IO Unit
-  | [path] => do
+  | [path,extra] => do
     let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile path) >>= Surface.decodeGraph)
     IO.ofExcept (Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls.exercise g)
+    let v ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile extra) >>= Surface.decodeGraph)
+    IO.println (← IO.ofExcept (Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls.characterize v))
     IO.println "Matched 60 constant read budgets against local rules across 10 models"
     IO.println "Checked joint split, clash priority, occurrence traces and retention controls on 10 models"
-  | _ => throw <| IO.userError "expected the exported joint fixture"
+  | _ => throw <| IO.userError "expected both exported joint fixtures"
