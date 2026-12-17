@@ -310,6 +310,77 @@ theorem pureMethod (n t name) : Quiet (Check.pureMethodAt n t name) := by
     dsimp only
     setup_quiet matching stamp
 
+private theorem rangeLoop {xs : Std.Legacy.Range} {init : β} {f : Nat → β → M (ForInStep β)}
+    (h : ∀ a c, Quiet (f a c)) : Quiet (forIn xs init f) := by
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  exact loop h
+
+private theorem failure {e : Check.Diag} : Quiet (throw e : M α) := by
+  intro s t a h; contradiction
+
+private theorem showAll (tys : List Check.Ty) : Quiet (tys.mapM Check.showTy) := by
+  intro s t a run i
+  cases Query.map (xs := tys) (fun t _ => display t) run
+  rfl
+
+theorem scopePath (p) : Quiet (Check.scopedPath p) := by
+  unfold Check.scopedPath
+  setup_quiet ret ret
+
+theorem qualify (p) : Quiet (Check.qualify p) := by
+  unfold Check.qualify
+  setup_quiet scopePath ret
+
+private theorem scalar (name) : Quiet (Check.scalarType? name) := by
+  unfold Check.scalarType? Check.q Check.unit
+  setup_quiet ret ret
+
+theorem result (x y) : Quiet (Check.resultTy x y) := by
+  unfold Check.resultTy
+  setup_quiet displayQuiet ret
+
+local macro "types_quiet" : tactic => `(tactic|
+  repeat' first
+    | with_reducible exact ret
+    | with_reducible exact getState
+    | with_reducible exact showAll _
+    | with_reducible exact scalar _
+    | (with_reducible apply declaration); check_log
+    | with_reducible apply branch
+    | with_reducible apply rangeLoop
+    | with_reducible apply seq
+    | with_reducible apply change; intro; rfl
+    | exact failure
+    | split | intro x)
+
+theorem instantiate (d key tys sp) : Quiet (Check.instTysAt d key tys sp) := by
+  cases d with
+  | zero => intro s t a h; rw [Check.instTysAt.eq_def] at h; contradiction
+  | succ n =>
+    have ih := Log.step n
+    rw [Check.instTysAt.eq_def]
+    dsimp only
+    types_quiet
+
+theorem alias (d key name) : Quiet (Check.typeNamedAt d key name) := by
+  cases d with
+  | zero => intro s t a h; rw [Check.typeNamedAt.eq_def] at h; contradiction
+  | succ n =>
+    have ih := Log.step n
+    rw [Check.typeNamedAt.eq_def]
+    dsimp only
+    unfold Check.q Check.unit
+    types_quiet
+
+theorem named (d name) : Quiet (Check.namedTypeAt d name) := by
+  cases d with
+  | zero => intro s t a h; rw [Check.namedTypeAt.eq_def] at h; contradiction
+  | succ n =>
+    rw [Check.namedTypeAt.eq_def]
+    dsimp only
+    unfold Check.q Check.unit
+    setup_quiet alias ret
+
 end Setup
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Calls

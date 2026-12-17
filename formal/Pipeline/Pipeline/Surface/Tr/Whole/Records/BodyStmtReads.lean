@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtApart
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
@@ -662,9 +663,6 @@ inductive Outside (sp : Span) : St → St → Prop where
   | value {s t x w v d n}
       (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.expr x)) 0)
       (run : (Check.exprAt d x w).run s = .ok (v,t)) : Outside sp s t
-  | annotation {s t x v d n}
-      (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.ty x)) 0)
-      (run : (Check.tyAt d x).run s = .ok (v,t)) : Outside sp s t
   | statement {s t x d n}
       (apart : AtMost (resolution sp) (Slots.statements n x) 0)
       (run : (Check.stepStmtAt d x).run s = .ok ((),t)) : Outside sp s t
@@ -747,7 +745,14 @@ theorem headChange {k}
       rw [Option.mapM_some,← bind_pure_comp] at read
       obtain ⟨_,_,h,ret⟩ := bindRun read
       cases ret
-      exact ⟨_,_,.annotation (sep.annotation _ rfl) h,before,mid⟩
+      apply Classical.byContradiction
+      intro no
+      have values : Apart.Values ⟨c.key,c.unit,sp,k⟩ := by
+        rintro depth x want ⟨fuel,room⟩ u v a run late
+        apply Classical.byContradiction
+        intro early
+        exact no ⟨u,v,.value room run,early,late⟩
+      exact before (Apart.ty values (sep.annotation _ rfl) h mid)
   · exact children sep path mid after
 
 def Inherited (c : Cx) (sp : Span) (k : String) : Prop :=

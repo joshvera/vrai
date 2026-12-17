@@ -1214,6 +1214,17 @@ theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importe
   unless stamped.pending.length == 1 && stamped.inMono && stamped.within == some "test" &&
       (stamped.monoRes.get? ("test",0,91,97)).isNone do
     throw (IO.userError "instance setup wrote the caller slot or lost its owner")
+  let read : SExpr := .mk (.path ⟨[⟨"read",⟨111,115⟩⟩],⟨111,115⟩⟩) ⟨110,116⟩
+  let lower : SExpr := .mk (.call read []) ⟨110,118⟩
+  let interval : TypeExpr := .mk (.range lower (.mk (.int 4) ⟨120,121⟩) true) ⟨110,121⟩
+  let caller := { active with callables := active.callables.insert "read" (.fn [] .int) }
+  let .ok (_,checked) := (Check.tyAt 22 (appliedAnn "Option" [interval])).run caller
+    | throw (IO.userError "range endpoint call in a specialized annotation failed")
+  let some (.fn "read") := checked.monoRes.get? ("test",0,111,115)
+    | throw (IO.userError "range endpoint missed the caller's specialized resolution")
+  unless (checked.resAt.get? (0,111,115)).isNone &&
+      (checked.monoRes.get? ("test",0,110,116)).isNone do
+    throw (IO.userError "endpoint resolution leaked to the ordinary table or expression span")
   let .ok (a,mid) := (Check.tyAt 18 importedRange).run b
     | throw (IO.userError "imported constant bound failed")
   let .ok (t,_) := (Check.tyAt 22 importedRange).run mid
@@ -1526,6 +1537,10 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
     ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.ordinaryScalar, ``Calls.directWrite,
     ``Calls.Setup.matching, ``Calls.Setup.stamp, ``Calls.Setup.ensure, ``Calls.Setup.pureMethod,
+    ``Calls.Setup.scopePath, ``Calls.Setup.qualify, ``Calls.Setup.result,
+    ``Calls.Setup.instantiate, ``Calls.Setup.alias, ``Calls.Setup.named,
+    ``Apart.quiet, ``Apart.seq, ``Apart.ret, ``Apart.getState, ``Apart.failure,
+    ``Apart.branch, ``Apart.listMap, ``Apart.body, ``Apart.endpoint, ``Apart.ty,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
