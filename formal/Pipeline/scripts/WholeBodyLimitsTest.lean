@@ -245,6 +245,35 @@ private def withPredicate (setting : String) (boolean : Bool) : Graph :=
     result, .mk [] tail ⟨378, 384⟩, ⟨347, 384⟩, []⟩
   graph (ty "Int" 45) (some (.mk (.int 1) ⟨115, 116⟩)) (predicate := some test) (setting := setting)
 
+-- Two request occurrences, one checker visit. Keep both paths in order
+-- even when their declaration, unit and translated predicate coincide.
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  let src := withPredicate "constraints" true
+  let path : Surface.Path := ⟨[ident "State" 435, ident "test" 442], ⟨435,446⟩⟩
+  let inv := ModelEntry.set (ident "invariants" 420)
+    (.mk (.seq [.mk (.path path) path.span]) ⟨434,447⟩) ⟨420,448⟩
+  let g := { src with files := src.files.map fun f =>
+    { f with ast := ⟨f.ast.items.map fun
+      | .model m => .model { m with entries := m.entries ++ [inv], span := ⟨219,449⟩ }
+      | x => x⟩ } }
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "repeated predicate failed selection"
+  let [a,b] := rs.tests | throw <| IO.userError "lost a repeated predicate occurrence"
+  unless a.val.key == "State::test" && a.val.key == b.val.key &&
+      a.val.site == ⟨315,326⟩ && b.val.site == path.span do
+    throw <| IO.userError "ordered predicate sites changed"
+  let (visits,_) ← IO.ofExcept ((BodyHistory.history g "demo").mapError (·.msg))
+  unless (visits.filter (BodyHistory.dispatched a.val.key)).length == 1 do
+    throw <| IO.userError "expected one dispatch for both requests"
+  let .ok () := scan st | throw <| IO.userError "repeated predicate failed the body scan"
+  let (_,S) ← IO.ofExcept (stateOf st)
+  for p in rs.tests do
+    let r := p.val
+    let _ ← IO.ofExcept (statePredFn st S (fun _ => none) (r.fn,r.unit,r.key))
+  IO.println "Checked two ordered predicate sites against one committed dispatch"
+
 #eval show IO Unit from do
   for setting in ["invariants", "constraints"] do
     observe setting (withPredicate setting true) (typeAt 380 381 .bool)
