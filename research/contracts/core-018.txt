@@ -7,8 +7,8 @@ examples/fp_drift_vs_rational.spock f16_overflow_nan | ok | there's no type Rati
 examples/fp_drift_vs_rational.spock f32_accumulation_drift | ok | there's no type Rational
 examples/generic_pipeline.spock calibrated_batch | unsupported generic functions | unsupported generic function
 examples/generic_pipeline.spock unclipped_gain | unsupported generic functions | unsupported generic function
-examples/order_pipeline.spock unchecked_discount | unsupported struct patterns in let bindings | Result takes 0 type arguments
-examples/order_pipeline.spock validated_orders | unsupported struct patterns in let bindings | Result takes 0 type arguments
+examples/order_pipeline.spock unchecked_discount | unsupported struct patterns in let bindings | unsupported struct patterns in let bindings
+examples/order_pipeline.spock validated_orders | unsupported struct patterns in let bindings | unsupported struct patterns in let bindings
 examples/protocol_frames.spock bounded_telemetry | ok | there's no type String
 examples/protocol_frames.spock unchecked_drift | ok | there's no type String
 examples/quorum_rational.spock half_quorum_splits | ok | `Int` has no method to_rational

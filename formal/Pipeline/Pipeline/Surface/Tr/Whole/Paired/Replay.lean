@@ -24,7 +24,7 @@ private def siteReads : List (Lean.Name × Lean.Name) :=
 
 private def recursiveReads : List Lean.Name :=
   [``tr, ``trAt, ``trDest, ``trList, ``trListAt, ``trEntries, ``trPath, ``trBinary,
-   ``trBlock, ``trLetValue, ``trBlockAt, ``trBound, ``tyDom, ``tyVals,
+   ``trResultBlock, ``trBlock, ``trLetValue, ``trBlockAt, ``trBound, ``tyDom, ``tyVals,
    ``variantVals, ``typeDom, ``trFields, ``trArms, ``trArmsSeq, ``trGuarded, ``trAlternatives, ``trBinds,
    ``trSeqOf, ``binderDom, ``trUnion, ``trQuant, ``trMethod, ``trCall, ``trArgs,
    ``inlineFn, ``unpack, ``bindParams, ``trA, ``trBlockA, ``trLet, ``trOneOfMaps,

@@ -53,9 +53,9 @@ examples/natural_stock.spock lost_unit | invariant State::within_stock | invento
 examples/natural_stock.spock two_units | model | no-temporal fair=0/0/0 bindings=8833bbe9812583d2d1afd2eaa7238cebd34bdd924d0944aeec8c377bb07a6f28 | unchecked:no-temporal | unchecked:no-temporal
 examples/natural_stock.spock two_units | invariant State::conservation | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 examples/natural_stock.spock two_units | invariant State::within_stock | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
-examples/order_pipeline.spock unchecked_discount | model | unlowered | unsupported:Result takes 0 type arguments | unsupported:unsupported struct patterns in let bindings
+examples/order_pipeline.spock unchecked_discount | model | unlowered | unsupported:unsupported struct patterns in let bindings | unsupported:unsupported struct patterns in let bindings
 examples/order_pipeline.spock unchecked_discount | invariant State::non_negative_charge | inventory | unchecked:no concrete IR | unchecked:no concrete IR
-examples/order_pipeline.spock validated_orders | model | unlowered | unsupported:Result takes 0 type arguments | unsupported:unsupported struct patterns in let bindings
+examples/order_pipeline.spock validated_orders | model | unlowered | unsupported:unsupported struct patterns in let bindings | unsupported:unsupported struct patterns in let bindings
 examples/order_pipeline.spock validated_orders | invariant State::non_negative_charge | inventory | unchecked:no concrete IR | unchecked:no concrete IR
 examples/protocol_frames.spock bounded_telemetry | model | no-temporal fair=0/-/0 constrained | unsupported:translation: there's no type String | unchecked:no-temporal
 examples/protocol_frames.spock bounded_telemetry | invariant State::tag_matches_temp | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison

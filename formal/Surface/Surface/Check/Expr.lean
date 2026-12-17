@@ -176,6 +176,7 @@ def needsContextAt (depth : Nat) (e : Expr) : M Bool :=
       | .struct p _ _ _ => usedCtorPath p
       | .set xs | .seq xs => xs.allM needsContext
       | .call (.mk (.path p) _) args =>
+        if ["Ok", "Err", "Result::Ok", "Result::Err"].contains (pathText p) then return true
         if pathText p == "Some" then
           match args with
           | [.mk _ v] => needsContext v
@@ -276,6 +277,21 @@ def structPattern (id : Nat) (fs : List Field) (path : Path)
       err span s!"this pattern doesn't say field {fs[j]!.name}; add it or `..`"
   return out.toList
 
+/-- Like lower.rs result(), intern each pair once. The reserved key
+distinguishes the builtin from user variants with the same constructor names. -/
+def resultTy (ok failure : Ty) : M Ty := do
+  let key := ("$Result", [ok, failure])
+  if let some t := (← get).monoTypes.lookup key then return t
+  let name := s!"Result<{← showTy ok}, {← showTy failure}>"
+  let id := (← get).types.size
+  let cs : List Ctor := [⟨"Ok", [⟨"0", ok⟩]⟩, ⟨"Err", [⟨"0", failure⟩]⟩]
+  modify fun s => { s with
+    types := s.types.push ⟨name, .variant cs⟩
+    typeUnits := s.typeUnits.push s.cur
+    monoTypes := (key, .def_ id) :: s.monoTypes
+    monoOrigin := s.monoOrigin.insert id key }
+  return .def_ id
+
 mutual
 
 -- ### Types
@@ -353,6 +369,9 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
           | none => err name.span "`Self` is the type of a `trait` or `impl`, and this isn't in one"
         if let some b := bvType? name.text then
           arity 0; return b
+        if name.text == "Result" && !(← get).names.contains qkey then
+          arity 2
+          return ← resultTy (← ty args[0]!) (← ty args[1]!)
         match name.text with
         | "Bool" => arity 0; return .bool
         | "Int" => arity 0; return .int
@@ -1186,7 +1205,10 @@ def resolveCtorAt (depth : Nat) (p : Path) (want : Option Ty) : M (Option (Ty ×
         match (← get).ctors.get? (pre ++ name.text) with
         | some [(id, i)] => return some (.def_ id, i)
         | some (_ :: _ :: _) => err p.span s!"{name.text} is a constructor of several types"
-        | _ => return none
+        | _ =>
+          if p.segments.length == 1 && (name.text == "Ok" || name.text == "Err") then
+            err p.span s!"{name.text} needs a `Result<T, E>` type here, such as a return type or `let` annotation"
+          return none
       | [tn, name] =>
         let key := pre ++ tn.text
         if (← get).genericTypes.contains key then

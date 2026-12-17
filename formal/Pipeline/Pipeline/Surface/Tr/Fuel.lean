@@ -197,6 +197,7 @@ private class Step (f : Side → Nat) : Prop where
   trEntries : ∀ Φ Γ cx kt vt es m, monotone (fun j => Tr.trEntries (f j) Φ Γ cx kt vt es m)
   trPath : ∀ Φ Γ cx sp, monotone (fun j => Tr.trPath (f j) Φ Γ cx sp)
   trBinary : ∀ Φ Γ cx op l r, monotone (fun j => Tr.trBinary (f j) Φ Γ cx op l r)
+  trResultBlock : ∀ Φ Γ cx stmts tail, monotone (fun j => Tr.trResultBlock (f j) Φ Γ cx stmts tail)
   trBlock : ∀ Φ Γ cx stmts tail, monotone (fun j => Tr.trBlock (f j) Φ Γ cx stmts tail)
   trLetValue : ∀ Φ Γ cx ann v, monotone (fun j => Tr.trLetValue (f j) Φ Γ cx ann v)
   trBlockAt : ∀ Φ Γ cx τ stmts tail, monotone (fun j => Tr.trBlockAt (f j) Φ Γ cx τ stmts tail)
@@ -251,7 +252,7 @@ private class Step (f : Side → Nat) : Prop where
 
 attribute [local partial_fixpoint_monotone]
   Step.matchPat Step.subPats Step.payload Step.tr Step.trAt Step.trDest Step.trList Step.trListAt
-  Step.trEntries Step.trPath Step.trBinary Step.trBlock Step.trLetValue Step.trBlockAt
+  Step.trEntries Step.trPath Step.trBinary Step.trResultBlock Step.trBlock Step.trLetValue Step.trBlockAt
   Step.trBound Step.tyDom Step.tyVals Step.variantVals Step.typeDom Step.trFields Step.trArms
   Step.trArmsSeq Step.trGuarded Step.trAlternatives
   Step.trBinds Step.trSeqOf Step.binderDom Step.trUnion Step.trQuant Step.trMethod
@@ -270,7 +271,7 @@ private theorem base : Step (level 0) := by
   constructor <;> intros <;> apply zero
   all_goals simp only [show level 0 (FlatOrder.mk false false) = 0 from rfl,
     matchPat.eq_1, subPats.eq_1, payload.eq_1, tr.eq_1, trAt.eq_1, trDest.eq_1, trList.eq_1,
-    trListAt.eq_1, trEntries.eq_1, trPath.eq_1, trBinary.eq_1, trBlock.eq_1, trLetValue.eq_1,
+    trListAt.eq_1, trEntries.eq_1, trPath.eq_1, trBinary.eq_1, trResultBlock.eq_1, trBlock.eq_1, trLetValue.eq_1,
     trBlockAt.eq_1, trBound.eq_1, tyDom.eq_1, tyVals.eq_1, variantVals.eq_1, typeDom.eq_1,
     trFields.eq_1, trArms.eq_1, trArmsSeq.eq_1, trGuarded.eq_1, trAlternatives.eq_1,
     trBinds.eq_1, trSeqOf.eq_1, binderDom.eq_1,
@@ -311,6 +312,7 @@ private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
     lift_fuel trEntries.eq_def
   · intros; lift_fuel trPath.eq_def
   · intros; lift_fuel trBinary.eq_def
+  · intros; lift_fuel trResultBlock.eq_def
   · intros; lift_fuel trBlock.eq_def
   · intros; lift_fuel trLetValue.eq_def
   · intros; lift_fuel trBlockAt.eq_def

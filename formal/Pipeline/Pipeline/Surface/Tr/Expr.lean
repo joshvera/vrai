@@ -611,6 +611,28 @@ def trBinary : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → _root_.Surface
       | _ => throw "translator: ++ on a non-sequence"
     | .xor | .shl | .shr => throw "translator: a bit-vector operator"
 
+/-- A Result function's try-lets. The continuation runs only for Ok. For Err,
+reinject the very same error at the return type, whose Ok type may differ. -/
+def trResultBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStmt → SExpr → E (STm Φ Γ)
+  | 0, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, stmts, tail => do
+    match stmts with
+    | .let_ (.mk (.path ⟨[x], _⟩) _) none (.mk (.try_ inner) _) _ :: rest =>
+      let v ← tr fuel Φ Γ cx inner
+      let .sum ok failure := v.ty | throw "translator: expected Result before `?`"
+      let name := cx.name x.text
+      let b ← trResultBlock fuel Φ (Γ.extend name ok) (cx.bind x.text) rest tail
+      let .sum out _ := b.ty | throw "translator: expected Result after `?`"
+      let y := cx.temp "err"
+      let e ← varAt (Φ := Φ) (Γ := Γ.extend y failure) y failure
+      return ⟨.sum out failure, Tm.matchSum (← v.at (.sum ok failure) "a Result") name
+        (← b.at (.sum out failure) "a Result continuation") y (Tm.inr out e)⟩
+    | .let_ (.mk (.path ⟨[x], _⟩) _) ann v _ :: rest =>
+      let v ← trLetValue fuel Φ Γ cx ann v
+      let b ← trResultBlock fuel Φ (Γ.extend (cx.name x.text) v.ty) (cx.bind x.text) rest tail
+      return ⟨b.ty, Tm.letIn (cx.name x.text) v.tm b.tm⟩
+    | _ => trBlock fuel Φ Γ cx stmts tail
+
 /-- A block of an expression: `let`s, then the tail. -/
 def trBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStmt → SExpr → E (STm Φ Γ)
   | 0, _, _, _, _, _ => fuelErr
@@ -1225,6 +1247,8 @@ def unpack : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (ts : List Ty) �
     match names with
     | [] =>
       let .mk stmts tail _ := body
+      if _root_.Surface.Check.hasTryLet stmts then
+        return ← (← trResultBlock fuel Φ Γ cx stmts tail).at ret "a Result function"
       trBlockAt fuel Φ Γ cx ret stmts tail
     | (y, src) :: rest =>
       let f ← Tm.field ts i (← varAt (Φ := Φ) (Γ := Γ) xa (Front.tupTy ts))
@@ -1242,7 +1266,8 @@ def bindParams : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Cx → List 
     match params, pcs, ptys, args with
     | [], [], [], [] =>
       let .mk stmts tail _ := body
-      trBlock fuel Φ Γ callee stmts tail
+      if _root_.Surface.Check.hasTryLet stmts then trResultBlock fuel Φ Γ callee stmts tail
+      else trBlock fuel Φ Γ callee stmts tail
     | .mk p _ _ :: ps, c :: cs, t :: ts, .mk _ a :: as =>
       let v ← trDest fuel Φ Γ cx c t a
       let x := callee.name p.text

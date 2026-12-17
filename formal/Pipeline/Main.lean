@@ -52,12 +52,12 @@ def report (r : Except String Tally) : IO UInt32 := do
     IO.println (Lean.Json.mkObj [("rejected", e)]).compress
     return 2
 
-/-- The commands of the effect form (`fx`-prefixed) run the same code with `fx := true`. -/
 private def runVerdict (fe : Frontend) (model : String) : IO UInt32 := do
   let line := verdictLine fe model
   IO.println line.compress
   return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 150 else 0
 
+/-- The commands of the effect form (`fx`-prefixed) run the same code with `fx := true`. -/
 def main (args : List String) : IO UInt32 := do
   match args with
   | "ledger" :: rest => Pipeline.Ledger.run rest
