@@ -201,7 +201,7 @@ fn resolved_name(units: &[Unit<'_>], start: usize, path: &ast::Path) -> (usize, 
     (unit, format!("{}{}", units[unit].prefix, rest.join("::")))
 }
 
-fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> String {
+pub(super) fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> String {
     resolved_name(units, start, path).1
 }
 
@@ -678,39 +678,24 @@ fn impl_substitution(
     imp: &ast::ImplItem,
     arg_labels: &[LabelId],
 ) -> Option<HashMap<String, LabelId>> {
-    if imp.trait_args.len() != arg_labels.len() {
-        return None;
-    }
-    let params: HashSet<&str> = imp.type_params.iter().map(|p| p.text.as_str()).collect();
-    let mut bound: HashMap<String, LabelId> = HashMap::new();
-    // Discovery runs before lowering, so decompose resolved labels in the same
-    // left-to-right order as match_pattern decomposes the receiver's types.
-    let mut pending: Vec<_> = imp.trait_args.iter().zip(arg_labels.iter().copied()).rev().collect();
-    while let Some((pat, actual)) = pending.pop() {
-        let Some((head, args)) = crate::lower::pure_impls::parameterized_path(pat, &params) else {
-            let pat_label = names.intern(units, imp_unit, pat, &bound);
-            if names.resolve(units, pat_label) != actual {
-                return None;
-            }
-            continue;
-        };
-        if args.is_empty() {
-            if *bound.entry(head.to_owned()).or_insert(actual) != actual {
-                return None;
-            }
-            continue;
-        }
-        let Label::Named(base, parts) = &names.nodes[actual.0] else { return None };
-        let same_head = match head {
-            "Set" | "Seq" | "Map" | "Option" => base == head,
-            _ => *base == format!("{}{head}", units[imp_unit].prefix),
-        };
-        if !same_head || args.len() != parts.len() {
-            return None;
-        }
-        pending.extend(args.iter().zip(parts.iter().copied()).rev());
-    }
-    (bound.len() == imp.type_params.len()).then_some(bound)
+    use crate::lower::impl_patterns::{Constructor, match_args};
+    let Ok(result) = match_args(
+        names,
+        &imp.type_params,
+        &imp.trait_args,
+        arg_labels,
+        |_, path| qualify_in_units(units, imp_unit, path),
+        |names, pat, bound| {
+            let written = names.intern(units, imp_unit, pat, bound);
+            Ok::<_, std::convert::Infallible>(names.resolve(units, written))
+        },
+        |names, actual| match &names.nodes[actual.0] {
+            Label::Tuple(parts) => Some((Constructor::Tuple, parts.clone())),
+            Label::Named(base, parts) => Some((Constructor::Named(base.clone()), parts.clone())),
+            _ => None,
+        },
+    );
+    result
 }
 
 fn resolve_model_traits<'a>(

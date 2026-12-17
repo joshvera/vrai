@@ -51,6 +51,7 @@ mod generics;
 mod ghost;
 mod history;
 mod hofs;
+mod impl_patterns;
 mod make;
 mod nat;
 mod probability;

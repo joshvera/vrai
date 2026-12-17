@@ -396,32 +396,41 @@ impl<'a> Lowerer<'a> {
 
     /// Matches a generic `impl`'s pattern type args (e.g. `<Node, Msg>` or `<Int, M>`) against
     /// concrete `arg_tys`, returning the binding map for `type_params` if every slot matches.
-    fn match_type_args(
+    pub(super) fn match_type_args(
         &mut self,
         type_params: &[ast::Ident],
         pat_args: &[TypeExpr],
         concrete_args: &[Ty],
         unit: usize,
     ) -> R<Option<HashMap<String, Ty>>> {
-        if pat_args.len() != concrete_args.len() {
-            return Ok(None);
-        }
-        let params: HashSet<_> = type_params.iter().map(|p| p.text.as_str()).collect();
-        let mut subst: HashMap<String, Ty> = HashMap::new();
-        for (pat, &concrete) in pat_args.iter().zip(concrete_args.iter()) {
-            if !self.match_pattern(unit, &params, pat, concrete, &mut subst)? {
-                return Ok(None);
-            }
-        }
-        if subst.len() != type_params.len() {
-            return Ok(None);
-        }
-        Ok(Some(subst))
+        use crate::lower::impl_patterns::{Constructor, match_args};
+        match_args(
+            self,
+            type_params,
+            pat_args,
+            concrete_args,
+            |this, path| crate::lower::traits::qualify_in_units(&this.units, unit, path),
+            |this, pat, bound| this.impl_pattern_ty(unit, bound, pat),
+            |this, ty| {
+                let (name, parts) = match this.program.ty(ty) {
+                    Type::Tuple(parts) => return Some((Constructor::Tuple, parts.clone())),
+                    Type::Set(t) => ("Set".to_owned(), vec![*t]),
+                    Type::Seq(t) => ("Seq".to_owned(), vec![*t]),
+                    Type::Map(k, v) => ("Map".to_owned(), vec![*k, *v]),
+                    Type::Def(id) => match this.option_inner.get(id) {
+                        Some(t) => ("Option".to_owned(), vec![*t]),
+                        None => this.mono_origin.get(id)?.clone(),
+                    },
+                    _ => return None,
+                };
+                Some((Constructor::Named(name), parts))
+            },
+        )
     }
 
     // A cache miss can happen inside an unrelated specialization. Only parameters
     // bound so far in this impl are in scope. Its receiver is not known yet.
-    pub(super) fn impl_pattern_ty(
+    fn impl_pattern_ty(
         &mut self,
         unit: usize,
         subst: &HashMap<String, Ty>,
