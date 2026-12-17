@@ -98,3 +98,54 @@ model m { init = S::init; next = S::next; }
     assert_eq!(program.model.name, names[0]);
     assert!(matches!(check_both(&program).outcome, Outcome::Ok));
 }
+
+fn nested_model(element: &str) -> String {
+    let mut source = MODEL.to_owned();
+    let head = source.find("struct H").unwrap()..source.find("struct G").unwrap();
+    source.replace_range(
+        head,
+        r#"struct H<A, B> { a: A, b: B }
+impl<X> H<Seq<X>, X> { fn pick() -> Int { 1 } }
+
+"#,
+    );
+    source.replace("H::<Int>", &format!("H::<Seq<{element}>, Int>"))
+}
+
+#[test]
+fn nested_binding_rejects_a_conflicting_second_argument() {
+    let source = nested_model("Bool");
+    let error = spock_types::load("test.spock", &source, Some("demo"))
+        .expect_err("selected impl<X> H<Seq<X>, X> for H<Seq<Bool>, Int>");
+    assert_eq!(error.message, "there's no function H::<..>::pick");
+    assert_eq!(error.span.lo as usize, source.find("H::<Seq<Bool>, Int>::pick").unwrap());
+}
+
+#[test]
+fn nested_binding_shadows_the_alias_and_matches_the_second_argument() {
+    initial_violation(&nested_model("Int"));
+}
+
+#[test]
+fn trait_discovery_and_lowering_agree_on_nested_bindings() {
+    let source = r#"
+type X = Bool;
+trait Cell<A, B> { action new() -> Self; }
+struct Bit { v: Bool }
+impl<X> Cell<Seq<X>, X> for Bit { action new() -> Self { Bit { v: false } } }
+struct S { a: any Cell<Seq<Int>, Int> }
+impl S {
+    action init() -> S { let a = Cell::<Seq<Int>, Int>::new(); S { a } }
+    action next(self) -> S { self }
+}
+model m { init = S::init; next = S::next; }
+"#;
+    let names = spock_types::models(&spock_syntax::parse(source).unwrap());
+    assert_eq!(names, ["m[Cell<Seq<Int>, Int>=Bit]"]);
+    let program = load(source, &names[0]);
+    assert!(matches!(check_both(&program).outcome, Outcome::Ok));
+
+    let conflict = source.replace("Seq<Int>", "Seq<Bool>");
+    assert_eq!(spock_types::models(&spock_syntax::parse(&conflict).unwrap()), ["m"]);
+    assert!(spock_types::load("test.spock", &conflict, Some("m")).is_err());
+}
