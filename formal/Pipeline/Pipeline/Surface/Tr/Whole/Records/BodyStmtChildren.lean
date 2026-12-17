@@ -82,11 +82,38 @@ theorem Frame.singleBinding {bound : Bool} {name : String} {t raw : Check.Ty} {o
     · rfl
     · cases bound <;> rfl
   · intro Δ ext
-    have keep : Preserves c.deeper (Γ.extend (c.temp "l") σ) (Δ.extend (c.temp "l") σ) := by
-      intro y live
-      simp only [TyEnv.extend,ext y live]
     exact ⟨⟨Guard.variableRead (by simp [TyEnv.extend]),True.intro⟩,
-      (frame.temp spare (.inl rfl)).installName sep keep rfl layout⟩
+      ((frame.preserve ext).temp spare (.inl rfl)).installName sep (fun _ _ => rfl) rfl layout⟩
+
+/-- Non-path action results introduce the step alias before checking
+the pattern. No extra let is needed to read that slot in the suffix. -/
+theorem Frame.aliasResult {t σ} {origin : BindingOrigin}
+    (frame : Frame u Γ c) (sep : Separate c) (spare : Spare c)
+    (layout : Front.lay c.st Front.layDepth t = some σ) :
+    Frame (BodyBindings.push u ⟨origin,t,.none⟩) (Γ.extend (c.temp "l") σ)
+      (c.deeper.bindVar origin.name (c.temp "l")) ∧
+    Separate (c.deeper.bindVar origin.name (c.temp "l")) := by
+  have tmp := frame.temp (σ := σ) spare (.inl rfl)
+  refine ⟨⟨tmp.unit,tmp.owner,tmp.active,tmp.recording,?_⟩,sep.1,?_⟩
+  · exact writeScope tmp.scope rfl layout (by simp [TyEnv.extend])
+      (fun _ _ => rfl) (fun _ _ _ _ => rfl)
+  · intro y x hit
+    rcases List.mem_cons.mp hit with eq | old
+    · exact False.elim (c.temp_ne_name c _ x (congrArg Prod.snd eq).symm)
+    · exact sep.2 y x old
+
+theorem Frame.boundWildcard {t σ} (frame : Frame u Γ c) (sep : Separate c) (spare : Spare c)
+    (layout : Front.lay c.st Front.layDepth t = some σ) :
+    ∃ r, PatternChild Φ c (j+1) (.mk .wild s) t σ r true ∧
+      ∀ Δ, Preserves c Γ Δ → Ready r.lets (Δ.extend (c.temp "l") σ) ∧
+        Frame (BodyBindings.push (BodyBindings.push u ⟨.step,t,.none⟩) ⟨.source "_",t,.none⟩)
+          (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx := by
+  refine ⟨⟨trueO,true,[⟨c.name "_",σ,fun _ => varAt (c.temp "l") σ⟩],
+    (c.deeper.bindVar "(step)" (c.temp "l")).bind "_"⟩,⟨rfl,rfl⟩,?_⟩
+  intro Δ ext
+  obtain ⟨alias,sep'⟩ := (frame.preserve ext).aliasResult (origin := .step) sep spare layout
+  exact ⟨⟨Guard.variableRead (by simp [TyEnv.extend]),True.intro⟩,
+    alias.installName sep' (fun _ _ => rfl) rfl layout⟩
 
 /-- Invert the actual checker run. Only tuples can require multiple
 writes after the special case for a single identifier. -/
@@ -251,18 +278,19 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
     ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ z.within = b.within ∧
       BodyEntry.Scope z Γ c ∧
       InlineChild Φ Γ c (j+1) alg call.key recv args σ
-  destruct : ∀ {d b p ann e s xs tail j Γ c w call z a u ws σ},
+  tuple : ∀ {d b p ann e s xs tail j Γ c w call z a u m σ},
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
     ¬ Draw p e → Probe d b ann e w (some call) z →
     (ann.mapM (Check.tyAt d)).run b = .ok (w,a) →
     (Check.addStep call.key).run z = .ok ((),u) → Frame u Γ c →
-    BodyBindings.Introduced d p e w a true u ws → (∀ q pos, p ≠ .mk (.path q) pos) →
+    (Check.letPatternAt d p call.state (u.plainReturns.getD call.key .none)).run
+      (BodyBindings.push u ⟨.step,call.state,.none⟩) = .ok ((),m) →
+    (∃ ps pos, p = .mk (.tuple ps) pos) →
     Front.lay st Front.layDepth call.state = some σ →
     BodyLimits.pattern (scanCx c) true (j+1) call.state p = .ok () →
     ∃ r, PatternChild Φ c (j+1) p call.state σ r true ∧
       ∀ Δ, Preserves c Γ Δ → Ready r.lets (Δ.extend (c.temp "l") σ) ∧
-        (ws.foldl BodyBindings.push u).within = b.within ∧
-        BodyEntry.Scope (ws.foldl BodyBindings.push u) (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx
+        m.within = b.within ∧ BodyEntry.Scope m (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx
   draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
     StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
       (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) s :: xs) tail n Γ c →
@@ -298,14 +326,29 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
         ∀ Δ, Preserves c Γ Δ → Ready r.lets (Δ.extend (c.temp "l") σ) ∧
           (ws.foldl BodyBindings.push u).within = b.within ∧
           BodyEntry.Scope (ws.foldl BodyBindings.push u) (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx := by
+      obtain ⟨_,check,found⟩ := source
+      rw [read] at check
+      cases check
       cases writes with
-      | destruct probe add miss tuple order =>
-        exact ih.destruct here plain source read edge after
-          (.destruct probe add miss tuple order) miss lay seen
+      | destruct probe _ miss _ _ =>
+        rw [found] at probe
+        cases probe
+        have run := destructRun (here.path.scanned selected here.scan) head plain miss read found edge
+        have complex : ¬ Simple p := by
+          rintro ⟨x,pos,sp,eq⟩
+          exact miss _ _ eq
+        rcases complexBinding run complex with ⟨sp,eq,post⟩ | tuple
+        · subst p
+          rw [post]
+          rw [← here.finalState] at lay
+          obtain ⟨r,ok,resume⟩ := after.boundWildcard (Φ := Φ) (j := j) (s := sp)
+            here.path.separate here.path.spare lay
+          refine ⟨r,ok,?_⟩
+          intro Δ ext
+          obtain ⟨ready,done⟩ := resume Δ ext
+          exact ⟨ready,after.owner.trans here.frame.owner.symm,done.scope⟩
+        · exact ih.tuple here plain ⟨a,read,found⟩ read edge after run tuple lay seen
       | @action other a' _ q pos probe _ eq =>
-        obtain ⟨_,check,found⟩ := source
-        rw [read] at check
-        cases check
         rw [found] at probe
         cases probe
         subst p

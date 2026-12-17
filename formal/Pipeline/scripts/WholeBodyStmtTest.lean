@@ -626,6 +626,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.checked, ``Guard.matching,
     ``someEmptyBinding, ``someBareConstructor,
     ``Frame.singleBinding, ``complexBinding,
+    ``destructRun, ``Frame.retarget, ``Frame.preserve, ``Frame.aliasResult, ``Frame.boundWildcard,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

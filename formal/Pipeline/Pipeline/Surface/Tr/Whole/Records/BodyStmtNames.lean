@@ -262,6 +262,29 @@ theorem StmtPath.spare {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
       exact stateSpare
   | suffix _ _ move ih => exact ih.move move
 
+theorem Frame.retarget (frame : Frame b Γ c)
+    (keep : ∀ {y : Var}, c.self = some y ∨ (∃ x, (x,y) ∈ c.locals) → Δ y = Γ y) :
+    Frame b Δ c := by
+  refine ⟨frame.unit,frame.owner,frame.active,frame.recording,?_,?_⟩
+  · intro has
+    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.receiver has
+    exact ⟨y,ty,get,layout,(keep (.inl get)).trans bound⟩
+  · intro x t o hit
+    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.visible x t o hit
+    refine ⟨y,ty,get,layout,(keep ?_).trans bound⟩
+    rcases get with read | ⟨_,_,recv⟩
+    · obtain ⟨a,b,h,_⟩ := List.lookup_eq_some_iff.mp read
+      exact .inr ⟨x,by simp [h]⟩
+    · exact .inl recv
+
+theorem Frame.preserve (frame : Frame b Γ c) (ext : Preserves c Γ Δ) : Frame b Δ c := by
+  apply frame.retarget
+  intro y live
+  apply ext
+  rcases live with self | ⟨x,hit⟩
+  · simp [Cx.live,self]
+  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_,hit,rfl⟩))
+
 theorem Frame.temp {role : String} {σ : Ty} (frame : Frame b Γ c) (space : Spare c)
     (kind : role = "l" ∨ role = "p") :
     Frame b (Γ.extend (c.temp role) σ) c.deeper := by
@@ -275,17 +298,8 @@ theorem Frame.temp {role : String} {σ : Ty} (frame : Frame b Γ c) (space : Spa
       · exact self he
       · exact locals x mem
     simp [TyEnv.extend,ne]
-  refine ⟨frame.unit,frame.owner,frame.active,frame.recording,?_,?_⟩
-  · intro has
-    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.receiver has
-    exact ⟨y,ty,get,layout,(keep (.inl get)).trans bound⟩
-  · intro x t o hit
-    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.visible x t o hit
-    refine ⟨y,ty,get,layout,(keep ?_).trans bound⟩
-    rcases get with read | ⟨_,_,recv⟩
-    · obtain ⟨a,b,h,_⟩ := List.lookup_eq_some_iff.mp read
-      exact .inr ⟨x,by simp [h]⟩
-    · exact .inl recv
+  have h := frame.retarget keep
+  exact ⟨h.unit,h.owner,h.active,h.recording,⟨h.scope.receiver,h.scope.visible⟩⟩
 
 /-- A write at a source name can shadow only that name. The
 continuation may have reused targets that are no longer live. -/
