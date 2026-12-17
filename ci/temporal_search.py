@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 from props import decode, exact, expectations, require
+from temporal_cases import aba_terminals, graph_seven, replay_log
 from temporal_inventory import SNAPSHOT, check_snapshot, export, inventory
 
 ROOT = Path("spock")
@@ -120,6 +121,9 @@ def outcomes(record: dict, names: list[str], available: set[str]) -> dict[str, s
     trace, loop = report["trace"], report.get("back_to")
     require(isinstance(trace, list) and trace and all("state" in step for step in trace)
             and type(loop) is int and 0 <= loop < len(trace), "missing temporal lasso")
+    if spec == "specs/replicated_log.spock":
+        require(name == "State::convergence", "unexpected log claim")
+        replay_log(report)
     return {n: "violated" if n == name else f"unsupported: search stopped at {name}"
             for n in names}
 
@@ -127,7 +131,7 @@ def outcomes(record: dict, names: list[str], available: set[str]) -> dict[str, s
 def summarize(groups: dict, available: dict, directory: Path) -> str:
     files = [f"{i:02}.json" for i in range(1, len(groups) + 1)]
     exact("model reports", files, [p.name for p in directory.glob("*.json")])
-    rows = ["# Rust engine observations only. Violations require independent replay.",
+    rows = ["# Experimental observations and source arguments (F0023 section 6).",
             "# report | policy | model instance | property | result | evidence"]
     counts = Counter()
     for filename, ((instance, policy), names) in zip(files, groups.items(), strict=True):
@@ -139,6 +143,24 @@ def summarize(groups: dict, available: dict, directory: Path) -> str:
         report = record.get("report", {})
         evidence = (f"ranking {report['proved']}/{report['obligations']} under {report['assumed'][0]}"
                     if "obligations" in report else f"distinct {report.get('distinct', '-')}")
+        case = {("specs/aba_asyn_byz.spock", "four"): aba_terminals,
+                ("specs/mc_reachability.spock", "graph_7"): graph_seven}.get(
+                    tuple(instance.split()[:2]))
+        if case:
+            checked = case()
+            exact(instance, names, checked)
+            for name, result in results.items():
+                require(result.startswith("unsupported:") or checked[name] == result,
+                        f"{instance}: conflicting result for {name}")
+            bfs = report.get("outcome", {"kind": "timeout"})
+            reason = bfs.get("cause", bfs["kind"])
+            require(reason in {"budget", "limit", "timeout", "ok", "property"},
+                    f"{instance}: unexpected search error {bfs}")
+            evidence = f"source argument {case.__name__}, BFS {reason}, {evidence}"
+            results = checked
+        elif "violated" in results.values():
+            require(report["spec"] == "specs/replicated_log.spock", "unreplayed violation")
+            evidence += ", fair cycle replayed"
         for name, result in results.items():
             counts[policy, result.partition(":")[0]] += 1
             rows.append(f"{filename} | {policy} | {instance} | {name} | {result} | {evidence}")

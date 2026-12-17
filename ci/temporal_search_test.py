@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from temporal_cases import aba_terminals, graph_seven, replay_log
 from temporal_search import capture, invocation, outcomes, summarize
 
 HOLDS = "examples/tide_ferry.spock recurring_windows"
@@ -57,6 +58,22 @@ class TemporalSearch(unittest.TestCase):
             broken["report"].update(patch)
             with self.subTest(fields=list(patch)), self.assertRaises(ValueError):
                 outcomes(broken, names, set(names))
+
+    def test_source_checks_and_invalid_exploration_order(self):
+        self.assertEqual(len(aba_terminals()), 3)
+        self.assertEqual(graph_seven()["State::live"], "violated")
+        with self.assertRaisesRegex(ValueError, "illegal explore"):
+            graph_seven((1, 21))
+
+    def test_stuttering_counterexample_requires_the_right_fairness(self):
+        name = "State::convergence"
+        record = capture("specs/replicated_log.spock stuttering", "blocked", [name])
+        self.assertEqual(outcomes(record, [name], {name}), {name: "violated"})
+        report = record["report"]
+        with self.assertRaisesRegex(ValueError, "unfair log cycle"):
+            replay_log(dict(report, model="insufficiently_fair_a"))
+        with self.assertRaisesRegex(ValueError, "convergence on loop"):
+            replay_log(dict(report, trace=report["trace"][:1], back_to=0))
 
     def test_timeout_accounts_for_every_request(self):
         names = [NAME, "State::other"]
