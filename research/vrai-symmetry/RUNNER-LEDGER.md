@@ -48,6 +48,7 @@ registration and log scan, in job start order. Balance starts at 39,570s.
 | [50081453028](https://github.com/vrai-lang/vrai/actions/runs/50081453028) | warm_contract | 960 | 6 + 140 + 237 + 11 | 394 | 418 | 34217 | Matched V2 digest |
 | [50083265086](https://github.com/vrai-lang/vrai/actions/runs/50083265086) | cold_control | 420 | 6 + 69 + 7 | 82 | 91 | 34135 | Empty Cargo home and targets |
 | [50083878267](https://github.com/vrai-lang/vrai/actions/runs/50083878267) | cold_contract | 1620 | 9 + 327 + 6 | 342 | 352 | 33793 | Matched V2 digest, empty Cargo home and targets |
+| [50089572814](https://github.com/vrai-lang/vrai/actions/runs/50089572814) | preflight | 420 | 7 + 80 + 11 | 98 | 107 | 33695 | Public evaluator regression passed, 5/5 |
 
 The pre-review run on the pinned V2 branch started at 12:20:02Z.
 Cancellation was requested at 12:27:23Z on the review hold. The final
@@ -107,6 +108,19 @@ cache. The cold build had distinct binary hashes and the same normalized
 result. Timing was calculated from the completed hosted metadata and
 artifact records outside the Mac test runner. The standalone local
 `cold-pair` recipe was not run because critical-lane status was unavailable.
+
+### V3 evaluator preflight, 2026-12-17
+
+[Public regression 50089572814](https://github.com/vrai-lang/vrai/actions/runs/50089572814)
+at `be29937d` used 98s of the 420s ceiling. All five tests passed.
+The original entry admitted both drivers. The [verified launcher](EVALUATION.md)
+accepted the clean bundle and rejected the history driver before any seed.
+It also rejected changes to the archived adapter, model, engine and fixture.
+The manifest at `b2916393` remains byte-identical. No private evaluation ran.
+
+V3 has now used **5,875s (97m55s)** including failures and cancellation.
+The cumulative pilot charge is **41,305s of 75,000s**, leaving
+**33,695s (561m35s)** pending review.
 
 ## V2 clean checkpoint
 
