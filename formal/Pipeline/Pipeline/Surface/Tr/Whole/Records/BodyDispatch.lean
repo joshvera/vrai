@@ -92,13 +92,11 @@ theorem rootLookup (w : History g m st) (selected : roots st = .ok rs)
   obtain rfl := Option.some.inj (call.symm.trans observed)
   exact ⟨item,unit,decl.kind,rfl,rfl,arguments short decl.arity⟩
 
-/-- The checker and scanner lemmas still needed by the statement family.
-Each ranges over runs, before any layout or target term is chosen. -/
-structure Laws : Prop where
-  recording : ∀ {g m st} {w : History g m st} {i p}, At w i p → p.start.record = true
-  budget : ∀ {st} {rs : RequestRoots st} {step r c xs e sp},
-    roots st = .ok rs → BodyLimits.scan st = .ok () → Requested rs step r c →
-    r.fn.body = .mk xs e sp → xs.length < (if step then 999 else 998)
+/-- The remaining checker obligation ranges over visits before any
+layout or target term is chosen. It concerns the recording flag at block
+entry, a separate fact from stability of the resolved inputs. -/
+def RecordingAtEntry : Prop :=
+  ∀ {g m st} {w : History g m st} {i p}, At w i p → p.start.record = true
 
 private theorem context (req : Requested rs step r c) :
     c.st = st ∧ c.unit = r.unit ∧ c.key = r.key ∧ c.active = [c.key] := by
@@ -117,7 +115,7 @@ private theorem context (req : Requested rs step r c) :
 
 /-- Replay the canonical entry and recover the exact initial lexical scope.
 In particular, a later visit cannot supply the recording flag of an earlier one. -/
-theorem start (laws : Laws) (hc : Check.checkModel g m true = .ok st)
+theorem start (recording : RecordingAtEntry) (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs) (tables : Tables rs)
     (req : Requested rs step r c) (Γ : TyEnv) (state : BodyStmt.StateBinding rs r c Γ) :
     ∃ b, BodyEntry.Entry rs step r b c ∧ BodyStmt.Frame b Γ c := by
@@ -132,23 +130,28 @@ theorem start (laws : Laws) (hc : Check.checkModel g m true = .ok st)
   rw [key] at committed
   have recFlag : s.record = true := by
     rw [BodyEntry.entryUnique entry committed]
-    exact laws.recording found
+    exact recording found
   obtain ⟨_,home,owner,active⟩ := context req
   cases entered
   exact ⟨unit.trans home.symm,by rw [owner]; exact within,active,recFlag,scope Γ state⟩
 
 /-- The first suffix uses the real checker depth and the wrapper cost
 of the corresponding translator. -/
-theorem site (laws : Laws) (hc : Check.checkModel g m true = .ok st)
+theorem site (recording : RecordingAtEntry) (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
     (tables : Tables rs) (req : Requested rs step r c)
     (Γ : TyEnv) (state : BodyStmt.StateBinding rs r c Γ)
     {xs e sp} (body : r.fn.body = .mk xs e sp) :
     ∃ b, BodyEntry.Entry rs step r b c ∧
       BodyStmt.StmtReached rs step (checkDepth-1) b xs e (if step then 999 else 998) Γ c := by
-  obtain ⟨b,entry,frame⟩ := start laws hc selected tables req Γ state
-  exact ⟨b,entry,⟨g,m,hc⟩,scan,.root entry body,(context req).1,frame,
-    laws.budget selected scan req body⟩
+  obtain ⟨b,entry,frame⟩ := start recording hc selected tables req Γ state
+  refine ⟨b,entry,⟨g,m,hc⟩,scan,.root entry body,(context req).1,frame,
+    BodyLimits.scanRoom selected scan (step := step) (r := r) ?_ body⟩
+  cases step with
+  | true => exact req.imp And.left And.left
+  | false =>
+    obtain ⟨⟨_,q,hit,same⟩,_⟩ := req
+    exact ⟨q,List.mem_of_getElem? hit,same⟩
 
 open BodyStmt (ActionReached ValueReached)
 open BodyHistory (scopeRun bindRun)
@@ -157,7 +160,7 @@ variable {xs : List SStmt} {e : SExpr} {sp : Span} {S : Ty}
 
 /-- Init and next install the same top continuation at the checked state
 type. Only next needs a state variable in the target environment. -/
-theorem actionStart (laws : Laws) (hc : Check.checkModel g m true = .ok st)
+theorem actionStart (recording : RecordingAtEntry) (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
     (tables : Tables rs) (req : Requested rs true r c)
     (Γ : TyEnv) (state : BodyStmt.StateBinding rs r c Γ)
@@ -165,7 +168,7 @@ theorem actionStart (laws : Laws) (hc : Check.checkModel g m true = .ok st)
     (body : r.fn.body = .mk xs e sp) :
     ∃ b z, ActionReached rs (checkDepth-1) rs.state b xs e z 999 Γ c
       (Alg.act .empty S) (Out.top S) := by
-  obtain ⟨b,entry,here⟩ := site laws hc selected scan tables req Γ state body
+  obtain ⟨b,entry,here⟩ := site recording hc selected scan tables req Γ state body
   obtain ⟨s,z,_,_,_,_,_,entered,run⟩ := entry.block
   change (Check.stepBlock r.fn.body rs.state).run s = .ok ((),z) at run
   rw [body,Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,
@@ -176,13 +179,13 @@ theorem actionStart (laws : Laws) (hc : Check.checkModel g m true = .ok st)
 
 /-- A predicate preserves the result type of the last expression whether
 or not the block clears its literal information. -/
-theorem valueStart (laws : Laws) (hc : Check.checkModel g m true = .ok st)
+theorem valueStart (recording : RecordingAtEntry) (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
     (tables : Tables rs) (req : Requested rs false r c)
     (Γ : TyEnv) (state : BodyStmt.StateBinding rs r c Γ)
     (body : r.fn.body = .mk xs e sp) :
     ∃ b v z, ValueReached rs (checkDepth-1) (some .bool) b xs e v z 998 Γ c .bool := by
-  obtain ⟨b,entry,here⟩ := site laws hc selected scan tables req Γ state body
+  obtain ⟨b,entry,here⟩ := site recording hc selected scan tables req Γ state body
   obtain ⟨s,z,_,_,_,_,_,entered,done⟩ := entry.block
   obtain ⟨result,run,ty⟩ : ∃ v, (Check.block r.fn.body (some .bool)).run s = .ok (v,z) ∧
       v.ty = .bool := done
