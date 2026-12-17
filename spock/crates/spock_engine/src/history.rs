@@ -16,9 +16,25 @@ use spock_ir::{
     LocalId, Program, Step, Ty, Type, TypeDefKind,
 };
 
+/// How to choose up to K roots for the next history search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeedSelection {
+    /// Keep the first K distinct hits in breadth-first order (the default).
+    First(NonZeroUsize),
+    /// Prefer one hit per distinct segment depth, filling spare slots in BFS order.
+    ByDepth(NonZeroUsize),
+}
+
+impl From<NonZeroUsize> for SeedSelection {
+    fn from(limit: NonZeroUsize) -> Self {
+        Self::First(limit)
+    }
+}
+
 pub(crate) struct Seeds<'a> {
     pub probe: Option<ActionId>,
     pub limit: usize,
+    pub by_depth: bool,
     pub roots: Option<&'a [State]>,
 }
 
@@ -368,7 +384,7 @@ fn finish(
 pub(crate) fn ladder(
     program: &Program,
     options: &Options,
-    limit: NonZeroUsize,
+    selection: SeedSelection,
     covered: &mut Covered,
 ) {
     if !program.model.symmetry.is_empty() {
@@ -391,7 +407,13 @@ pub(crate) fn ladder(
     m.properties.clear();
     m.fairness.clear();
     m.refinements.clear();
+    let (limit, by_depth) = match selection {
+        SeedSelection::First(k) => (k, false),
+        SeedSelection::ByDepth(k) => (k, true),
+    };
     for i in 0..stages.len() {
+        // The last stage produces no seeds. Keep its first K witnesses.
+        let selecting_roots = i + 1 < stages.len();
         let (earlier, rest) = stages.split_at_mut(i);
         let stage = &mut rest[0];
         let previous = earlier.last().map_or(&[][..], |s| s.witnesses.as_slice());
@@ -401,6 +423,7 @@ pub(crate) fn ladder(
             roots: (i > 0).then_some(&stage.seeds),
             probe: Some(probe),
             limit: limit.get(),
+            by_depth: selecting_roots && by_depth,
         };
         let (mut report, found) = crate::search::cover_from(&p, options, &seeds);
         p.actions.truncate(program.actions.len());
@@ -452,7 +475,7 @@ mod tests {
             let (report, _) = crate::search::cover_from(
                 &p,
                 &options,
-                &Seeds { roots: Some(&roots), probe: None, limit: 1 },
+                &Seeds { roots: Some(&roots), probe: None, limit: 1, by_depth: false },
             );
             assert_eq!(report.outcome, Outcome::Ok);
             assert_eq!(report.distinct, 2);

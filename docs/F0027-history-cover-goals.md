@@ -27,6 +27,15 @@ must not change seed selection. Join each segment to its own seed's prefix,
 dropping observation stutters. Only the first stage promises a globally
 shortest witness.
 
+By default, take the first K hits. With the experimental engine option
+`SeedSelection::ByDepth`, take the first hit at each of the first K satisfying
+depths of the current stage. Fill any spare slots with the earliest remaining
+hits. Return the selection in breadth-first order, including the original
+shortest hit. This can keep a delayed reply in flight when the earliest
+hits all lack one. It can also discard a useful sibling. Budgets, projection
+counts and the terminal stage's first-K rule stay the same. A seeded miss
+under either policy says nothing about global reachability.
+
 A final witness starts at init, follows real transitions of the bound model
 and ends where the final predicate holds. Erasing ghost state and operations
 must yield a behavior of the uninstrumented model, with every case input

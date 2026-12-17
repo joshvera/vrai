@@ -28,6 +28,7 @@ use std::{
 
 use spock_ir::{ActionId, Program};
 
+pub mod nonvacuity;
 mod probability_check;
 
 use crate::{
@@ -675,6 +676,7 @@ pub(crate) fn walk_arms(
 enum Mode<'r> {
     /// Explore every reachable state.
     Check,
+    Nonvacuity(&'r std::sync::OnceLock<nonvacuity::Analysis>),
     /// [`Mode::Check`], then a shortest behavior to a step of each action.
     Cover,
     /// History stage, optionally rooted at a previous stage's witnesses.
@@ -1091,7 +1093,10 @@ fn checked_inner(
         let lowered = match program
             .probability_model()
             .map_err(|message| Error::new(message).at(program.model.span))
-            .and_then(|_| {
+            .and_then(|random| {
+                if matches!(mode, Mode::Nonvacuity(_)) {
+                    return properties::nonvacuity(program, random);
+                }
                 let cert = match mode {
                     Mode::Certify { request, .. } => Some(request.refinement),
                     _ => None,
@@ -1792,6 +1797,7 @@ fn run(
             gates,
             ops: false,
             por: options.por && options.max_distinct.is_none(),
+            exhaustive_from: live.exhaustive_from,
         },
         tiered,
     ) {
@@ -1877,7 +1883,8 @@ fn run(
         done: AtomicBool::new(false),
         budget: crate::memory::Budget::from_max(options.max_memory_bytes),
         oom: AtomicBool::new(false),
-        record: !live.properties.is_empty()
+        record: matches!(mode, Mode::Nonvacuity(_))
+            || !live.properties.is_empty()
             || !branch.formulas.is_empty()
             || past.plan.is_some()
             || lowered.cert.is_some(),
@@ -2017,6 +2024,16 @@ fn run(
                 if !probability.is_empty() {
                     let (outcome, unchecked) = search.probability(probability);
                     return (outcome, depth, true, unchecked);
+                }
+                if let Mode::Nonvacuity(result) = mode {
+                    let outcome = match search.nonvacuity(live) {
+                        Ok(analysis) => {
+                            let _ = result.set(analysis);
+                            Outcome::Ok
+                        }
+                        Err(err) => temporal_error(err),
+                    };
+                    return (outcome, depth, true, Vec::new());
                 }
                 if shared.record {
                     let cert = lowered.cert.as_ref().map(|plan| (plan, &mut *pending));
@@ -2240,7 +2257,8 @@ impl<'a> Search<'a, '_> {
         // Only a check needs a root. Walks and replays handle their own empty starts.
         // Keep the initial problems above first, even on states the constraints excluded.
         if new.is_empty()
-            && (mode.is_cover() || matches!(mode, Mode::Check | Mode::Certify { .. }))
+            && (mode.is_cover()
+                || matches!(mode, Mode::Check | Mode::Certify { .. } | Mode::Nonvacuity(_)))
             && !shared.program.model.assumptions_only
         {
             let message = if self.generated == 0 {
@@ -3074,16 +3092,19 @@ impl<'a> Search<'a, '_> {
         closure.unfair_state(graph, &mut holds)
     }
 
-    /// The error for a fairness that isn't machine closed: no fair behavior goes through
-    /// graph state `s`, shown by a shortest behavior to it.
-    fn not_machine_closed(&mut self, s: u32) -> Outcome {
+    /// A shortest behavior to graph state `s`.
+    fn graph_prefix(&mut self, s: u32) -> Vec<State> {
         let (mut level, mut at) = (0, s as usize);
         while at >= self.frontiers[level].len() {
             at -= self.frontiers[level].len();
             level += 1;
         }
         let id = self.frontiers[level][at];
-        let trace = self.trace(level, id);
+        self.trace(level, id)
+    }
+
+    fn not_machine_closed(&mut self, s: u32) -> Outcome {
+        let trace = self.graph_prefix(s);
         let span = self.shared.program.model.fairness.first().map(|f| f.span);
         Outcome::Error {
             message: "the fairness is not machine closed: no fair behavior goes through the last \
@@ -3127,7 +3148,7 @@ impl<'a> Search<'a, '_> {
     /// frontier at a budget stop. Each state is distinct and contributes at
     /// most one hit, even when several map keys satisfy the read.
     #[cfg(feature = "experimental-history-goals")]
-    fn history_cover(&mut self, limit: usize) -> Result<Coverage, String> {
+    fn history_cover(&mut self, seeds: &crate::history::Seeds<'_>) -> Result<Coverage, String> {
         let shared = self.shared;
         let compiled = shared.compiled;
         let probe = compiled.history.as_ref().ok_or("missing history probe")?;
@@ -3135,7 +3156,11 @@ impl<'a> Search<'a, '_> {
         let projection = crate::history::Projection::new(shared.program);
         let mut projected = rustc_hash::FxHashSet::default();
         let mut coverage = Coverage::default();
+        // First hits at new depths displace the latest fallback, never an
+        // earlier depth's representative. Keep at most K prefixes in all.
+        let mut fallback = Vec::new();
         for level in 0..self.frontiers.len() {
+            let mut first_at_depth = true;
             let frontier = self.frontiers[level].clone();
             for (index, &id) in frontier.iter().enumerate() {
                 if index.is_multiple_of(4096) && !shared.check_memory(0) {
@@ -3145,7 +3170,10 @@ impl<'a> Search<'a, '_> {
                 let got = unsafe { shared.seen.state(id) };
                 let cur = &as_words(&got)[..compiled.vars];
                 projected.insert(projection.key(shared.program, layout, &mut self.heap, cur)?);
-                if coverage.witnesses.len() == limit {
+                let preferred = !seeds.by_depth || first_at_depth;
+                if coverage.witnesses.len() == seeds.limit
+                    || (!preferred && coverage.witnesses.len() + fallback.len() == seeds.limit)
+                {
                     continue;
                 }
                 let mut hit = None;
@@ -3173,9 +3201,22 @@ impl<'a> Search<'a, '_> {
                 if let Some((action, args)) = hit {
                     let mut trace = self.trace(level, id);
                     trace.push(State { action: Some(action), args, fields: self.fields(cur) });
-                    coverage.witnesses.push((action, trace));
+                    if preferred {
+                        if coverage.witnesses.len() + fallback.len() == seeds.limit {
+                            fallback.pop();
+                        }
+                        coverage.witnesses.push((action, trace));
+                        first_at_depth = false;
+                    } else {
+                        fallback.push((action, trace));
+                    }
                 }
             }
+        }
+        if !fallback.is_empty() {
+            // Stable sort puts each representative before its same-level siblings.
+            coverage.witnesses.extend(fallback);
+            coverage.witnesses.sort_by_key(|(_, trace)| trace.len());
         }
         coverage.projected_distinct = Some(projected.len() as u64);
         Ok(coverage)
@@ -3190,7 +3231,7 @@ impl<'a> Search<'a, '_> {
         if let Mode::CoverFrom(seeds) = _mode
             && seeds.probe.is_some()
         {
-            return self.history_cover(seeds.limit);
+            return self.history_cover(seeds);
         }
         let shared = self.shared;
         let (program, compiled) = (shared.program, shared.compiled);

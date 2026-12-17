@@ -165,6 +165,9 @@ jobs:
       - name: Check proof verdicts and timing boundaries
         if: github.event_name == 'workflow_dispatch'
         run: just proof-timing-test
+      - name: Compare experimental abstract sends with the acknowledgement oracle
+        if: github.event_name == 'workflow_dispatch'
+        run: just spock-abstract-sends
       - name: Strict CLI lint
         if: github.event_name == 'workflow_dispatch'
         run: |
