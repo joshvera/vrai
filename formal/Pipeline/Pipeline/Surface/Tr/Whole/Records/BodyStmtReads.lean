@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtMode
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtOccurrence
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtCalls
@@ -98,8 +99,8 @@ def BeforeRhs {p : Pattern} (step : Bool) (d : Nat) (b : St) (ann : Ann) (e : SE
 open BodyHistory
 
 /-- Carry the unit and recording flag through each RHS, including
-the post-state of a negative action probe. Only the lexical context
-(owner and variable scope) comes from the child. -/
+the post-state of a negative action probe. Only the variable scope
+comes from the child. -/
 theorem annotationEffect {a}
     (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Pass.Effect true b a := by
   cases ann with
@@ -113,6 +114,16 @@ theorem annotationEffect {a}
 theorem probeEffect {call} (probe : Probe d b ann e w call z) : Pass.Effect true b z := by
   obtain ⟨_,read,hit⟩ := probe
   exact (annotationEffect read).trans (((Pass.step d).actionCallAt e).run hit)
+
+theorem probeOwner {call} (probe : Probe d b ann e w call z) : z.within = b.within := by
+  obtain ⟨_,read,hit⟩ := probe
+  exact (actionCallOwner hit).trans (annotationOwner read)
+
+theorem BeforeRhs.owner (start : BeforeRhs (p := p) step d b ann e w z) :
+    z.within = b.within := by
+  cases step
+  · exact annotationOwner (ann := ann) (d := d) (w := w) start
+  · exact probeOwner start.2
 
 theorem BeforeRhs.effect (start : BeforeRhs (p := p) step d b ann e w z) :
     Pass.Effect true b z := by
@@ -313,7 +324,6 @@ structure LetLookups (rs : RequestRoots st) : Prop where
   boundCall : ∀ {d b p ann e s xs tail n Γ c w call z sp recv args},
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
     ¬ Draw p e → Probe d b ann e w (some call) z → Calls.CallSite e sp recv args →
-    ((z.inMono || z.synthetic) = true → z.within = some c.key) ∧
     (Calls.Written z c.key c.unit sp call.key → Calls.Clear c sp →
       c.resAtRec c.unit sp = some (.fn call.key)) ∧
     c.st.fxOps.lookup call.key = none
@@ -378,14 +388,14 @@ theorem LetLookups.positive {call} (selected : BodyLimits.roots st = .ok rs)
       c.st.fnDefs.get? call.key = some (f,home) := by
   have ⟨_,_,run⟩ := probe
   obtain ⟨sp,recv,args,_,_,site,_,_,_,note⟩ := Calls.probeWrite run
-  obtain ⟨owner,keep,fx⟩ := laws.boundCall here plain probe site
+  obtain ⟨keep,fx⟩ := laws.boundCall here plain probe site
   have sig := here.boundSignature selected plain probe
   obtain ⟨k,hit⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
     (here.notChoice selected plain)
   obtain ⟨key,clear⟩ := Calls.keyRead site hit
   have eff := probeEffect probe
   have localWrite := Calls.written note (eff.record.trans here.frame.recording)
-    (eff.cur.trans here.frame.unit) owner
+    (eff.cur.trans here.frame.unit) (fun _ => (probeOwner probe).trans here.frame.owner)
   obtain ⟨action,item⟩ := site.bound here.checked selected here.finalState
     (keep localWrite clear) sig
   rw [key.trans action] at hit

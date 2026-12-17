@@ -133,7 +133,7 @@ structure RhsChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
     BeforeRhs (p := p) step d b ann e w z →
     (Check.exprAt d e w).run z = .ok (v,u) → RhsScan (scanCx c) j e w →
     ∃ σ, Front.lay st Front.layDepth v.ty = some σ ∧ RhsTerm Φ Γ c j e σ w ∧
-      u.within = b.within ∧ BodyEntry.Scope u Γ c
+      BodyEntry.Scope u Γ c
 
 theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
     (laws : LetLookups rs) (ih : RhsChildren rs Φ)
@@ -149,8 +149,8 @@ theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
         ∃ r, PatternChild Φ c (j+1) p raw σ r ∧ Ready r.lets (Γ.extend (c.temp "l") σ) ∧
           Post st m (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx) := by
   obtain ⟨_,scan,pattern⟩ := laws.ordinary selected here start
-  obtain ⟨σ,layout,term,owner,scope⟩ := ih.term here start expr scan
-  have frame := here.frame.afterCheck (rhsEffect start expr) owner scope
+  obtain ⟨σ,layout,term,scope⟩ := ih.term here start expr scan
+  have frame := here.frame.afterCheck (rhsEffect start expr) ((exprOwner expr).trans start.owner) scope
   rw [← here.finalState] at layout
   refine ⟨σ,⟨layout,j,rfl,term⟩,?_,?_⟩
   · rintro x path pos rfl
@@ -256,16 +256,14 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
     ¬ Draw p e → Probe d b ann e w (some call) z →
     calledAction c e = some (call.key,recv,args) →
     Scanned 1000 (scanCx c) (j+2) (.action e) →
-    ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ z.within = b.within ∧
-      BodyEntry.Scope z Γ c ∧
+    ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ BodyEntry.Scope z Γ c ∧
       InlineChild Φ Γ c (j+1) alg call.key recv args σ
   draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
     StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
       (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) s :: xs) tail n Γ c →
     one.text = "one_of" → (ann.mapM (Check.tyAt d)).run b = .ok (w,z) →
     (Check.exprAt d arg (w.map Check.Ty.set)).run z = .ok (v,u) → v.ty = .set t →
-    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ u.within = b.within ∧
-      BodyEntry.Scope u Γ c ∧
+    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ BodyEntry.Scope u Γ c ∧
       ((¬ ∃ keys vals, Maps arg keys vals) → Scanned 1000 (scanCx c) n (.value arg) →
         ∃ t, tr n Φ Γ c arg = .ok ⟨.set σ,t⟩) ∧
       (∀ keys vals, Maps arg keys vals → PicksScan (scanCx c) n keys vals →
@@ -286,8 +284,8 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := laws.positive selected here plain source
     obtain ⟨_,seen,scan⟩ := (here.path.scanned selected here.scan).bound
       (here.notChoice selected plain) key sig
-    obtain ⟨σ,lay,owner,scope,invoke⟩ := ih.invoke here plain source called scan
-    have frame := here.frame.afterCheck (probeEffect source) owner scope
+    obtain ⟨σ,lay,scope,invoke⟩ := ih.invoke here plain source called scan
+    have frame := here.frame.afterCheck (probeEffect source) (probeOwner source) scope
     obtain ⟨a,u,ws,read,edge,writes,rfl⟩ := here.boundWrites selected head plain source
     have after := frame.afterStep edge
     have plan : ∃ r, PatternChild Φ c (j+1) p call.state σ r true ∧
@@ -351,9 +349,9 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
       exact ⟨ready,patternPost here.finalState (bindingCaller pat.matched) here.frame
         (((Pass.step (d+1)).stepStmtAt _).run head) owner' scope'⟩
   · rintro j x one path pat pos fn arg sp w z v u t rfl _ name rfl rfl read expr set write
-    obtain ⟨σ,lay,owner,scope,term,maps⟩ := ih.draw here name read expr set
+    obtain ⟨σ,lay,scope,term,maps⟩ := ih.draw here name read expr set
     have frame := here.frame.afterCheck ((annotationEffect read).trans
-      (((Pass.step d).exprAt _ _).run expr)) owner scope
+      (((Pass.step d).exprAt _ _).run expr)) ((exprOwner expr).trans (annotationOwner read)) scope
     have key : Check.pathText ⟨[one],pos⟩ = "one_of" := by simp [Check.pathText,name]
     have seen := (here.path.scanned selected here.scan).draw key
     refine .draw name ⟨w,z,v,u,read,expr,set,write⟩ lay ?_ ?_ ?_
@@ -419,12 +417,12 @@ structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F
     StmtReached rs true (d+1) b (.require e s :: xs) tail n Γ c →
     (Check.exprAt d e (some .bool)).run b = .ok (v,m) → v.ty = .bool →
     AtTypeScan 1000 (scanCx c) n e →
-    m.within = b.within ∧ BodyEntry.Scope m Γ c ∧ ∃ t, trAt n Φ Γ c .bool e = .ok t
+    BodyEntry.Scope m Γ c ∧ ∃ t, trAt n Φ Γ c .bool e = .ok t
   scrutinee : ∀ {d b p e s xs tail n Γ c v u},
     StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
     (Check.exprAt d e none).run b = .ok (v,u) → Scanned 1000 (scanCx c) n (.value e) →
     ∃ σ t, Front.lay st Front.layDepth v.ty = some σ ∧ tr n Φ Γ c e = .ok ⟨σ,t⟩ ∧
-      u.within = b.within ∧ BodyEntry.Scope u Γ c
+      BodyEntry.Scope u Γ c
   tail : ∀ {d state b e z n Γ c σ},
     ActionReached rs (d+1) state b [] e z n Γ c alg out →
     Front.lay st Front.layDepth state = some σ → TailChildren Γ c alg out state σ d n b z e
@@ -445,8 +443,8 @@ theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
     intro b m e s rest n Δ c w here expr
     have ty := guardBoolean expr
     have scan := (here.site.path.scanned selected here.site.scan).guard
-    obtain ⟨owner,scope,term⟩ := ih.guard here.site expr ty scan
-    exact ⟨ty,here.site.frame.afterCheck (((Pass.step d).exprAt _ _).run expr) owner scope,term⟩
+    obtain ⟨scope,term⟩ := ih.guard here.site expr ty scan
+    exact ⟨ty,here.site.frame.afterCheck (((Pass.step d).exprAt _ _).run expr) (exprOwner expr) scope,term⟩
   matchRead := by
     intro b p e s rest n Δ c w u here expr
     obtain ⟨_,raw,read,_⟩ := here.site.matchRead selected
@@ -458,7 +456,8 @@ theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
     | matching expr pat miss =>
       obtain ⟨scan,raw,read,seen⟩ := here.site.matchRead selected
       rw [GuardStorage.read (guardStorage selected) here.site expr read] at seen
-      obtain ⟨σ,t,lay,term,owner,scope⟩ := ih.scrutinee here.site expr scan
+      obtain ⟨σ,t,lay,term,scope⟩ := ih.scrutinee here.site expr scan
+      have owner := exprOwner expr
       have frame := here.site.frame.afterCheck (((Pass.step d).exprAt _ _).run expr) owner scope
       have layout := lay
       rw [← here.site.finalState] at layout

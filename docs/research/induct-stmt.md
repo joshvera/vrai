@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 359 named
+The `experimental-whole-batch` recipe builds it and checks all 364 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -18,6 +18,15 @@ then preserves a function signature from the state after the RHS
 through those writes, the suffix and later visits. `LetLookups.noCall`
 only needs `valueCall` when the final resolution names a key without
 a function signature at that point.
+
+[BodyStmtMode](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMode.lean)
+derives preservation of the caller key from the checker slot induction.
+It chooses a fresh unit beyond all recorded clashes and a monomorphic
+address. The current unit differs, and each declaration home has no
+monomorphic owner. This makes the slot proof applicable to arbitrary
+syntax. Only its mode equality is used. Both action probe outcomes,
+ordinary RHS checks, draws and guards now carry the original caller
+without an owner premise from a child or lookup law.
 
 The graph control checks a negative method probe that records the
 receiver before the RHS. A second let calls a pure function and binds

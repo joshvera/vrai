@@ -975,6 +975,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
     ``LetLookups.valueReads, ``pairNoAction,
+    ``annotationOwner, ``actionCallOwner, ``exprOwner, ``probeOwner, ``BeforeRhs.owner,
     ``guardBoolean, ``annotationEffect, ``probeEffect, ``rhsEffect, ``Frame.afterCheck,
     ``patternPost, ``RhsChildren.translate, ``valueCases, ``StmtReached.boundWrites,
     ``Frame.afterStep, ``actionLet, ``actionCases, ``children, ``committedRecording,
