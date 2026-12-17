@@ -56,7 +56,7 @@ private theorem requestedArity (req : Requested rs step r c) :
     unfold BodyLimits.BooleanAt at hit
     rw [hit]; exact ⟨_,rfl,by simp⟩
 
-private theorem arguments {f : FnItem} {ps : List Check.Ty}
+private theorem arguments {f : SFn} {ps : List Check.Ty}
     (short : ps.length ≤ 1)
     (arity : ps.length = f.params.length + f.selfParam.toList.length) :
     BodyStmt.rootArguments f ps ps = true := by
