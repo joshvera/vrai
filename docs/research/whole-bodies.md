@@ -333,8 +333,14 @@ a named field pattern reaches the struct limit before any lookup.
 This rules out missing constructor records for ordinary and bound-action
 lets even if the recorded type precedes a coercion.
 
+`RootAt.typedOrProbe` locates the post-coercion slot of a value
+binding in the committed run. In an action, a failed action probe
+can change the state before the RHS is checked. A successful probe
+bypasses that RHS check, so the proof keeps the actual call and prefix.
+
 `OpenVisit` still carries recursive expressions and actions, and a
-missing RHS type on a destructured value binding.
+possible dispatch mismatch when a successful action probe reaches
+the ordinary value path with no recorded RHS type.
 Proving named limits or checker impossibility for these cases remains
 necessary for `checkedCases`.
 
