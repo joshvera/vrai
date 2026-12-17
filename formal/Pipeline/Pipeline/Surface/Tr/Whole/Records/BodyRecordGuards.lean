@@ -46,7 +46,7 @@ theorem guardPlan {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b u a m : St}
     {d n : Nat} {p : _root_.Surface.Pattern} {e tail : SExpr} {s : Span} {xs : List SStmt}
     {v : Check.V} {pat : Check.IPat} {missing} {σ : Ty}
     (selected : BodyLimits.roots st = .ok rs)
-    (expr : BodySound.Expressions rs) (read : BodyStmt.GuardTypeAt rs)
+    (expr : BodySound.Expressions rs)
     (here : StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail (n+1) Γ c)
     (run : (Check.exprAt d e none).run b = .ok (v,u))
     (checked : (Check.patternAt d p v.ty none).run u = .ok (pat,a))
@@ -59,7 +59,7 @@ theorem guardPlan {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b u a m : St}
   have same := BodyStmt.missingState miss
   subst m
   obtain ⟨_,raw,hit,scan⟩ := here.matchRead selected
-  rw [read here run hit] at scan
+  rw [BodyStmt.GuardStorage.read (BodyStmt.guardStorage selected) here run hit] at scan
   have keep := (expr.cases here).stable (.guardLet here) run
   have after := (BodySound.checkedModes.expressionFrame selected here).transport keep
   have frame : BodyStmt.Frame u Γ c :=
@@ -67,7 +67,7 @@ theorem guardPlan {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b u a m : St}
   rw [← here.finalState] at layout
   obtain ⟨r,matched,test,ready,owner,scope⟩ :=
     BodyStmt.Guard.matching (Φ := Φ) (a := scanCx c) frame here.path.separate
-      here.path.spare rfl rfl (BodyStmt.constructorReads selected read here run checked)
+      here.path.spare rfl rfl (BodyStmt.constructorReads selected here run checked)
       checked miss layout scan
   exact ⟨r,matched,test,ready,BodyStmt.patternPost here.finalState
     ((BodyStmt.patternCaller Φ (n+1)).1 _ _ _ _ _ _ matched) frame (((Pass.step d).patternAt _ _ _).run checked) owner scope⟩

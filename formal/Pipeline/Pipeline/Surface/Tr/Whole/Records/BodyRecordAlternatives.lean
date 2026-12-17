@@ -106,8 +106,8 @@ private theorem alternativesRun {seen : List IPat}
     obtain ⟨same,once⟩ := requireRun (s := p.sp) (actual := top u) (names := names) counts
     subst w
     cases last
-    obtain ⟨rs,eq,more⟩ := ih (b := next) (seen := seen ++ [result]) tail
-    exact ⟨result::rs,by rw [eq,List.append_assoc] <;> rfl,.cons enter check once leave more⟩
+    obtain ⟨rs,eq,more⟩ := ih (b := next) (seen := seen ++ [r]) tail
+    exact ⟨r::rs,by rw [eq,List.append_assoc] <;> rfl,.cons enter check once leave more⟩
 
 set_option maxHeartbeats 1500000 in
 theorem checkedAlternatives
@@ -239,9 +239,11 @@ theorem CheckedHead.expand {p : Pattern} (parent : CheckedHead d t (.mk (.or ps)
 
 variable {state : Check.Ty} {src : Arms} {body : SExpr} {pos : Span}
 
+def headPattern : _root_.Surface.Arm → Pattern
+  | .mk p _ _ => p
+
 theorem Origin.checked {arm : _root_.Surface.Arm} (origin : Origin d t state b src arm) :
-    match arm with
-    | .mk p _ _ => CheckedHead d t p := by
+    CheckedHead d t (headPattern arm) := by
   induction origin with
   | head enter pattern child => exact ⟨d,_,_,_,none,Nat.le_refl _,by cases enter; rfl,pattern⟩
   | tail enter pattern child leave later ih => exact ih
@@ -255,7 +257,10 @@ private theorem probeOrigin {p : Pattern} (origin : Origin d t state b src (.mk 
     ∃ q k, k ≤ fuel ∧ Origin d t state b src (.mk q body pos) ∧
       (∀ xs sp, q ≠ Pattern.mk (.or xs) sp) ∧ patBinds name fields k q = some (.ok binds) := by
   induction fuel generalizing p with
-  | zero => rw [patBinds] at hit; contradiction
+  | zero =>
+    rw [patBinds] at hit
+    have impossible := Option.some.inj hit
+    contradiction
   | succ k ih =>
     by_cases alt : ∃ xs sp, p = Pattern.mk (.or xs) sp
     · obtain ⟨xs,sp,rfl⟩ := alt
@@ -272,10 +277,10 @@ theorem ArmRuns.selected {seen : List IPat} (runs : ArmRuns d t state s b seen s
     (hit : ctorArm name fields fuel src = .ok (binds,body)) :
     ∃ p pos k, k ≤ fuel ∧ Origin d t state b src (.mk p body pos) ∧ CheckedHead d t p ∧
       (∀ xs sp, p ≠ Pattern.mk (.or xs) sp) ∧ patBinds name fields k p = some (.ok binds) := by
-  let probe : _root_.Surface.Arm → Option (E (List (Nat × String)) × SExpr) :=
-    fun (.mk p e _) => (patBinds name fields fuel p).map (·,e)
-  obtain ⟨pre,⟨p,e,pos⟩,rest,split,eq,_⟩ := selectedProbe (xs := src) (v := binds)
-    (body := body) probe s!"translator: a match without an arm for {name}" hit
+  unfold ctorArm at hit
+  split at hit <;> try contradiction
+  rename_i result picked found
+  obtain ⟨pre,⟨p,e,pos⟩,rest,split,eq,_⟩ := selectedProbe found hit
   change (patBinds name fields fuel p).map (·,e) = some (.ok binds,body) at eq
   obtain ⟨result,test,same⟩ := Option.map_eq_some_iff.mp eq
   have mem : _root_.Surface.Arm.mk p e pos ∈ src := by rw [split]; simp

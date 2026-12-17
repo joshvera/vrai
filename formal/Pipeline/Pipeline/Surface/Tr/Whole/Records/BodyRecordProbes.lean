@@ -36,21 +36,15 @@ theorem probeCases (probe : α → Except ε β) (P : α → Prop)
       exact .inr ⟨x::pre,z,rest,msg,rfl,List.forall_mem_cons.mpr ⟨first,earlier⟩,stop⟩
 
 /-- An error in the selected arm cannot skip to a later body. -/
-theorem selectedProbe (probe : α → Option (Except ε β × γ)) (missing : ε)
-    {v : β} {body : γ}
-    (hit : (do
-      let some (result,e) := xs.findSome? probe | throw missing
-      return (← result,e) : Except ε (β × γ)) = .ok (v,body)) :
+theorem selectedProbe {probe : α → Option (Except ε β × γ)}
+    {v : β} {body picked : γ} {result : Except ε β}
+    (found : xs.findSome? probe = some (result,picked))
+    (hit : (do return (← result,picked) : Except ε (β × γ)) = .ok (v,body)) :
     ∃ pre x rest, xs = pre ++ x :: rest ∧ probe x = some (.ok v,body) ∧
       ∀ z ∈ pre, probe z = none := by
-  cases found : xs.findSome? probe with
-  | none => rw [found] at hit; contradiction
-  | some pair =>
-    obtain ⟨result,e⟩ := pair
-    rw [found] at hit
-    cases result with
-    | error => contradiction
-    | ok => cases hit; exact List.findSome?_eq_some_iff.mp found
+  cases result with
+  | error => contradiction
+  | ok => cases hit; exact List.findSome?_eq_some_iff.mp found
 
 /-- An alternative can bind its variables in a different order.
 The local count loop supplies presence. The individual binding checks
