@@ -66,7 +66,8 @@ class Gen:
         """A binder name. In a match arm a constructor name is the constructor, so it
         is avoided there except on purpose (the checkers must agree on the rejection)."""
         for _ in range(20):
-            n = self.pick(WEIGHTED)
+            # Often rebind a name already in scope: shadowing is where binders go wrong.
+            n = self.pick(sorted(self.env)) if self.env and self.chance(0.4) else self.pick(WEIGHTED)
             if n in avoid:
                 continue
             if in_match and n in CTORS and not self.chance(0.03):
@@ -395,7 +396,7 @@ class Gen:
             return "_"
         tag = "W::Tag" if self.on["qualified"] and self.chance(0.4) else "Tag"
         parts = [self.field_pat(binds, "a", "Int", d, in_match)]
-        second = "a" if self.chance(0.05) else "b"       # now and then a repeated field
+        second = "a" if self.chance(0.2) else "b"       # now and then a repeated field
         parts.append(self.field_pat(binds, second, "Int", d, in_match) if self.chance(0.7) else "..")
         return f"{tag} {{ " + ", ".join(parts) + " }"
 
@@ -426,12 +427,24 @@ class Gen:
             self.env[n] = t
         return f"    let {pat} = {e};"
 
+    def collision_prologue(self, d):
+        """A binder named like a constructor, bound by a let and bound again by a let
+        pattern: the shape of #509. Later statements may read the name."""
+        c = self.pick(CTORS)
+        lines = [f"    let {c} = {self.e_v(d - 1)};"]
+        self.env[c] = "V"
+        other = self.name(avoid=(c,))
+        lines.append(f"    let ({c}, {other}) = ({self.e_v(d - 1)}, {self.e_int(d - 1)});")
+        self.env[c], self.env[other] = "V", "Int"
+        return lines
+
     # -- program -------------------------------------------------------------------------
     def fn_body(self, d, params):
         """Return (lines, tail) of a function over `params` ((name, type) pairs)."""
         self.env = dict(params)
         self.guards_ok = True
-        lines = [self.stmt(d) for _ in range(self.pick((1, 2, 3, 4)))]
+        lines = self.collision_prologue(d) if self.chance(0.3) else []
+        lines += [self.stmt(d) for _ in range(self.pick((1, 2, 3, 4)))]
         return lines, f"clamp({self.e_int(d)})"
 
     def try_fn(self, i, d):
@@ -477,6 +490,8 @@ class Gen:
         self.env = {"x": "Int", "y": "Int"}
         self.guards_ok = False          # spock has no guards in action matches
         body = ["        let x = self.s0;", "        let y = self.s1;"]
+        if self.chance(0.3):
+            body += ["    " + l for l in self.collision_prologue(2)]
         for _ in range(self.pick((1, 2, 3))):
             body.append("    " + self.stmt(2))
         if self.on["require"] and self.chance(0.5):

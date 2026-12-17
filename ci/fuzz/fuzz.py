@@ -102,7 +102,7 @@ def classify(src, t, work):
     `class` (the most serious DISAGREEMENTS member found, else rust-reject, parse-reject,
     tr-refused, tool-error or agree), `all` (every (class, shape, detail) found) and details."""
     found = []
-    res = {"all": found}
+    res = {"all": found, "stage": "start"}
 
     def done(cls, detail="", shape=None, **extra):
         if found:
@@ -121,6 +121,7 @@ def classify(src, t, work):
     rust_err = g["lowered"].get(MODEL)
     rust_ok = MODEL in g["lowered"] and rust_err is None
     res["rust"] = "accepts" if rust_ok else f"rejects: {rust_err}"
+    res["stage"] = "checked-by-spock"
 
     d0 = sh([t.surface, "d0", graph, "0"], t.timeout)
     if d0 is None or "models:" not in d0.stdout:
@@ -133,6 +134,7 @@ def classify(src, t, work):
             msg = line.split("rejects: ", 1)[-1][:200]
             found.append(("check-wider", shape_of(msg), msg))
 
+    res["stage"] = "checked-by-lean"
     tr = sh([t.pipeline, "trcensus", graph], t.timeout)
     if tr is None:
         return done("tool-error", "trcensus timeout")
@@ -149,6 +151,7 @@ def classify(src, t, work):
     if not row["ok"]:
         return done("tr-refused", str(row.get("error", ""))[:200])
 
+    res["stage"] = "translated"
     irdir = os.path.join(work, "ir")
     os.makedirs(irdir, exist_ok=True)
     sh([t.exe("ir_dump"), irdir, src], t.timeout)
@@ -163,6 +166,7 @@ def classify(src, t, work):
         first = (rep.get("mismatches") or [""])[0]
         found.append(("tr-ir", shape_of(first), first[:200]))
 
+    res["stage"] = "compared-to-ir"
     lean = sh([t.pipeline, "verdict", graph, MODEL], t.timeout)
     lj = last_json(lean.stdout) if lean else None
     spock = elabdiff.spock_report(t.exe("spock"), os.path.dirname(src), src, MODEL, [], t.timeout)
@@ -170,6 +174,7 @@ def classify(src, t, work):
     lc = lj.get("verdict") if lj else None
     if sc and lc in ("safe", "unsafe") and sc != lc:
         found.append(("verdict", f"{sc}/{lc}", f"spock {sc}, Lean translator {lc}"))
+    res["stage"] = "compared-verdicts" if sc and lc in ("safe", "unsafe") else "compared-to-ir"
     return done("agree", verdicts=f"{sc}/{lc}")
 
 
@@ -314,7 +319,7 @@ def run(a):
     t = Tools(a)
     lo, hi = map(int, a.seeds.split(":"))
     os.makedirs(a.out, exist_ok=True)
-    counts, found, features = collections.Counter(), {}, collections.Counter()
+    counts, found, stages = collections.Counter(), {}, collections.Counter()
 
     def one(seed):
         text = gen.generate(seed, a.without)
@@ -325,6 +330,7 @@ def run(a):
     known = load_known(a.known)
     for seed, text, res in results:
         counts[res["class"]] += 1
+        stages[res["stage"]] += 1
         for cls, shape, detail in res["all"]:
             if is_known(known, cls, shape):
                 counts[f"known {cls}"] += 1
@@ -338,6 +344,8 @@ def run(a):
         print(f"  {k:28} {v}")
     accepted = n - counts["rust-reject"] - counts["parse-reject"] - counts["tool-error"]
     print(f"spock accepted {accepted}; translator refused {counts['tr-refused']}")
+    print("furthest stage reached: " + ", ".join(f"{k} {v}" for k, v in sorted(stages.items())))
+    print("(compared-to-ir: translated model matched spock's IR; compared-verdicts: and both verdicts decided)")
     if counts["tool-error"] * 2 > n:
         print("FAIL: most programs hit a tool error, the run says nothing")
         return 2
