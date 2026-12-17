@@ -216,6 +216,8 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested or-pattern fuel for value and action matches' "$log"
     grep -Fxq 'Checked record equality at eight and nine fuel' "$log"
     grep -Fxq 'Checked record inequality at eight and nine fuel' "$log"
+    grep -Fxq 'Checked record membership at five and six fuel' "$log"
+    grep -Fxq 'Checked empty record set membership at four and five fuel' "$log"
     grep -Fxq 'Rejected the missing or-pattern binding and translated the selected tuple initializer' "$log"
     grep -Fxq 'Checked annotation scope at generic roots and bound calls' "$log"
     grep -Fxq 'Checked explicit, shadowed and shorthand receiver fields' "$log"

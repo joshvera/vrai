@@ -196,6 +196,9 @@ bitvector path. For `State { x: u8 }`, that path checks both operands at
 the expected width. The scan therefore charges an extra unit on the left
 of `(self, true).0 == self`. Nine units suffice and eight exhaust the
 tuple traversal. The same comparison on `State { x: Int }` fits in eight.
+For the bitvector layout, `self in {self}` enters the element list
+directly and needs six units. An empty set still goes through expression
+translation to recover its type. `self in {}` needs five units.
 
 An alias or a conflict at a request path prevents selection. Each body
 lookup uses the relevant unit, instance and span. Resolution uses a
