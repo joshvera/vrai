@@ -85,44 +85,62 @@ theorem genericWrite
 
 /-- In ordinary mode a direct call can succeed without writing only on these intrinsic
 branches. The expected option controls which Some branch is taken. -/
-def BuiltinPath (p : Path) (w : Option Check.Ty) : Prop :=
+def BuiltinPath (d : Nat) (s : St) (p : Path) (loc : Span) (args : List Arg)
+    (w : Option Check.Ty) (site : Span) : Prop :=
   let name := Check.pathText p
   name = "maps" ∨ name = "enabled" ∨ name = "steps_to" ∨
   ((name == "Some" || name == "Option::Some") &&
-    !(match w with | some (.option _) => true | _ => false)) = true
+    !(match w with | some (.option _) => true | _ => false)) = true ∧
+  ∃ arg a u, args = [.mk none arg] ∧
+    (Check.exprAt d arg none).run s = .ok (a,u) ∧
+    (Check.callExprAt (d+1) (.mk (.path p) loc) args w site).run s =
+      .ok ({ ty := .option a.ty },u)
 
 theorem ordinaryScalar {o u} (mode : s.staticOnly = false)
-    (run : (Check.scalarType? "Rational").run s = .ok (o,u)) : o = none := by
+    (run : (Check.scalarType? "Rational").run s = .ok (o,u)) : o = none ∧ u = s := by
   simp only [Check.scalarType?,StateT.run_bind,StateT.run_get,Check.q,Check.unit,
     pure_bind,StateT.run_pure,mode,Bool.not_false,Bool.true_or,↓reduceIte] at run
-  cases run; rfl
+  cases run; exact ⟨rfl,rfl⟩
 
 set_option maxHeartbeats 1500000 in
-theorem directWrite (mode : s.staticOnly = false) (regular : ¬ BuiltinPath p w)
+theorem directWrite (mode : s.staticOnly = false) (regular : ¬ BuiltinPath (d-1) s p sp args w site)
     (run : (Check.callExprAt d (.mk (.path p) sp) args w site).run s = .ok (v,t)) :
     ValueWrite s t p.span := by
   cases d with
   | zero => rw [Check.callExprAt.eq_def] at run; contradiction
   | succ d =>
+    have call := run
     rw [Check.callExprAt.eq_def] at run
     dsimp -zeta only [Expr.k,Expr.sp] at run
     obtain ⟨_,_,unit,run⟩ := bindRun run
     obtain ⟨_,_,scalar,run⟩ := bindRun run
     split at run
     · rename_i rational
-      rw [ordinaryScalar ((Safe.unit.run (b := true) unit).staticOnly.trans mode) scalar] at rational
+      rw [(ordinaryScalar ((Safe.unit.run (b := true) unit).staticOnly.trans mode) scalar).1] at rational
       cases (Bool.and_eq_true_iff.mp rational).2
     dsimp only at run
     split at run <;> try contradiction
     · exact (regular (.inl (by assumption))).elim
     · exact (regular (.inr (.inl (by assumption)))).elim
     · exact (regular (.inr (.inr (.inl (by assumption))))).elim
-    unfold BuiltinPath at regular
-    have noSome := (not_or.mp (not_or.mp (not_or.mp regular).2).2).2
-    have skip {q : Prop} [Decidable q] {l r : Check.M V} {b}
-        (h : (if q then l else r).run b = .ok (v,t)) (no : ¬ q) :
-        r.run b = .ok (v,t) := by rw [ite_eq_right no] at h; exact h
-    replace run := skip run noSome
+    have either {q : Prop} [Decidable q] {l r : Check.M V} {b}
+        (h : (if q then l else r).run b = .ok (v,t)) :
+        (q ∧ l.run b = .ok (v,t)) ∨ r.run b = .ok (v,t) := by
+      split at h
+      · exact .inl ⟨by assumption,h⟩
+      · exact .inr h
+    rcases either run with ⟨inferred,run⟩ | run
+    · obtain ⟨_,_,pos,run⟩ := bindRun run
+      rcases args with _ | ⟨⟨label,arg⟩,_|_⟩ <;> try contradiction
+      cases label with
+      | some label => contradiction
+      | none =>
+        cases unit
+        obtain ⟨rfl,rfl⟩ := ordinaryScalar mode scalar
+        cases pos
+        obtain ⟨_,_,child,ret⟩ := bindRun run
+        cases ret
+        exact False.elim (regular (.inr (.inr (.inr ⟨inferred,_,_,_,rfl,child,call⟩))))
     obtain ⟨_,_,qual,run⟩ := bindRun run
     obtain ⟨_,_,read,run⟩ := bindRun run
     cases read
@@ -179,24 +197,86 @@ private theorem selfWrite {r key} {a : St} (pre : Effect true s a)
     exact ⟨_,_,_,pre,(((step d).callArgsAt _ _ _ _).run actuals).trans
       (((Safe.addRef _).run ref).trans ((Safe.noteRes _ _).run note)),item⟩
 
-def NoOwner (d : Nat) (s : St) (recv : Expr) : Prop :=
-  ∃ r a b, (Check.exprAt d recv none).run s = .ok (r,a) ∧
-    (Check.defKey?At d r.ty).run a = .ok (none,b)
+private theorem fallbackWrite {a : St} {r : V} (pre : Effect true s a)
+    (run : (do
+      if let some k ← Check.pureMethodAt d r.ty y.text then
+        if let some v ← Check.selfCallAt d r y k args site then return v
+      Check.err y.span s!"{← Check.showQ r.ty} has no method {y.text}" : Check.M V).run a =
+        .ok (v,t)) : ValueWrite s t y.span := by
+  obtain ⟨k,_,pureKey,run⟩ := bindRun run
+  cases k with
+  | none => obtain ⟨_,_,_,bad⟩ := bindRun run; contradiction
+  | some k =>
+    obtain ⟨value,_,invoke,run⟩ := bindRun run
+    cases value with
+    | none => obtain ⟨_,_,_,bad⟩ := bindRun run; contradiction
+    | some value =>
+      cases run
+      exact selfWrite (pre.trans (((step d).pureMethodAt _ _).run pureKey)) invoke
+
+/-- The receiver has no definition key and the builtin returns directly
+after checking its arguments. A user implementation on a builtin type
+also lacks a definition key, but ends with a recorded self call. -/
+def BuiltinMethod (d : Nat) (s : St) (recv : Expr) (y : Ident) (args : List Arg)
+    (site : Span) : Prop :=
+  ∃ r a b ps vs v t, (Check.exprAt d recv none).run s = .ok (r,a) ∧
+    (Check.defKey?At d r.ty).run a = .ok (none,b) ∧
+    (Check.callArgsAt d args ps y.text site).run b = .ok (vs,t) ∧
+    (Check.methodExprAt (d+1) recv y args site).run s = .ok (v,t) ∧
+    ¬ ValueWrite s t y.span
 
 set_option maxHeartbeats 1800000 in
-theorem methodWrite (named : ¬ NoOwner (d-1) s recv)
+theorem methodWrite (mode : s.staticOnly = false)
+    (regular : ¬ BuiltinMethod (d-1) s recv y args site)
     (run : (Check.methodExprAt d recv y args site).run s = .ok (v,t)) :
     ValueWrite s t y.span := by
   cases d with
   | zero => rw [Check.methodExprAt.eq_def] at run; contradiction
   | succ d =>
+    have method := run
     rw [Check.methodExprAt.eq_def] at run
     obtain ⟨r,_,receiver,run⟩ := bindRun run
     obtain ⟨dn,_,owner,run⟩ := bindRun run
     have pre : Effect true s _ := (((step d).exprAt _ _).run receiver).trans
       (((step d).defKey?At _).run owner)
     cases dn with
-    | none => exact (named ⟨_,_,_,receiver,owner⟩).elim
+    | none =>
+      by_cases written : ValueWrite s t y.span
+      · exact written
+      have ordinary := pre.staticOnly.trans mode
+      dsimp only at run
+      rename_i a b
+      have builtin (ps : List Check.Ty) (ty : Check.Ty)
+          (hit : (do
+            let _ ← Check.callArgsAt d args ps y.text site
+            pure ({ ty := ty } : V) : Check.M V).run b = .ok (v,t)) : ValueWrite s t y.span := by
+        obtain ⟨_,_,actuals,ret⟩ := bindRun hit
+        cases ret
+        exact False.elim (regular ⟨_,_,_,_,_,_,_,receiver,owner,actuals,method,written⟩)
+      -- Share the continuation after integer and bit-vector conversions.
+      generalize body : (get : Check.M St) >>= _ = tail at run
+      split at run
+      case' isTrue =>
+        split at run
+        · exact builtin _ _ run
+        split at run
+        · exact builtin _ _ run
+        split at run
+        · exact builtin _ _ run
+        split at run
+        · obtain ⟨_,_,_,bad⟩ := bindRun run
+          obtain ⟨_,_,failure,_⟩ := bindRun bad; contradiction
+      all_goals
+        rw [← body,StateT.run_bind,StateT.run_get,pure_bind,ordinary] at run
+        dsimp only [Bool.false_eq_true,↓reduceIte] at run
+        split at run <;> try exact builtin _ _ run
+        all_goals try split at run <;> try exact builtin _ _ run
+        all_goals try solve
+          | split at run <;> first
+            | contradiction
+            | exact builtin _ _ run
+            | obtain ⟨_,_,_,bad⟩ := bindRun run; contradiction
+        exact fallbackWrite pre run
     | some dn =>
       dsimp only at run
       split at run
@@ -225,23 +305,14 @@ theorem methodWrite (named : ¬ NoOwner (d-1) s recv)
             exact ⟨_,_,_,pre,(((step d).callArgsAt _ _ _ _).run actuals).trans
               (((Safe.addRef _).run ref).trans ((Safe.noteRes _ _).run note)),item⟩
           · obtain ⟨_,_,_,bad⟩ := bindRun run; contradiction
-        · obtain ⟨k,_,pureKey,run⟩ := bindRun run
-          cases k with
-          | none => obtain ⟨_,_,_,bad⟩ := bindRun run; contradiction
-          | some k =>
-            obtain ⟨value,_,invoke,run⟩ := bindRun run
-            cases value with
-            | none => obtain ⟨_,_,_,bad⟩ := bindRun run; contradiction
-            | some value =>
-              cases run
-              exact selfWrite (pre.trans (((step d).pureMethodAt _ _).run pureKey)) invoke
+        · exact fallbackWrite pre run
 
 /-- Branches on which there need not be a write at the callee span.
-For a method, identify the receiver check at the actual sub-budget. -/
+Keep the positional argument or receiver and argument checks at their actual fuel. -/
 inductive MaySkip (d : Nat) (s : St) (w : Option Check.Ty) : Expr → Prop where
-  | direct {pa loc as outer} (builtin : BuiltinPath pa w) :
+  | direct {pa loc as outer} (builtin : BuiltinPath (d-4) s pa loc as w outer) :
       MaySkip d s w (.mk (.call (.mk (.path pa) loc) as) outer)
-  | method {x m as outer} (unnamed : NoOwner (d-4) s x) :
+  | method {x m as outer} (builtin : BuiltinMethod (d-4) s x m as outer) :
       MaySkip d s w (.mk (.method x m as) outer)
 
 theorem callWrite {x} (mode : s.staticOnly = false)
@@ -263,6 +334,6 @@ theorem callWrite {x} (mode : s.staticOnly = false)
       exact directWrite (d := n) (w := w) mode (fun implicitCall => regular (.direct implicitCall)) body
     | method =>
       rw [Check.exprBodyAt.eq_def] at body
-      exact methodWrite (d := n) (fun h => regular (.method h)) body
+      exact methodWrite (d := n) mode (fun h => regular (.method h)) body
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Calls

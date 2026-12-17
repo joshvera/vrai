@@ -8,6 +8,25 @@ Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
+## Calls that return without a dispatch write
+
+[Calls.methodWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtValue.lean)
+follows the pure implementation fallback even for a receiver with no
+definition key. A successful self call supplies the same signature
+and resolution evidence as a named method. The remaining method case
+carries the receiver check, the missing definition key, the argument
+checks and the method return at the same post-state as the arguments.
+
+For inferred `Some` and `Option::Some`, `Calls.directWrite` recovers a
+single positional argument checked without an expected type at four
+less fuel than the RHS. The callee returns the option of the argument
+type in exactly the argument's post-state. The controls contrast a
+user implementation on Int with a builtin on Int and test the same
+qualified option call both with and without an expected option.
+
+`LetLookups.valueCall` still needs to exclude an inherited target
+from another write at the callee's resolution span.
+
 ## Value calls in ordinary mode
 
 `StmtPath.indexes` carries the committed visit's ordinary mode through
@@ -162,8 +181,8 @@ resolution cannot become a function target at a clean site.
 `steps_to`. The remaining `valueCall` obligation requires a final
 function target without a local function signature at a site that
 may omit its write. The remaining sites are inferred `Some` or
-`Option::Some` and methods where the receiver check yields no
-definition key. The gate checks an ordinary function write
+`Option::Some` and methods that return directly after
+checking builtin arguments. The gate checks an ordinary function write
 and an inferred `Some` with no write.
 
 [BodyStmtMode](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMode.lean)

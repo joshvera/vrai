@@ -959,6 +959,43 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
   .mk (.range (.mk (.int 0) ⟨80,81⟩) (.mk (.int 3) ⟨84,85⟩) incl) ⟨80,85⟩
 
 #eval show IO Unit from do
+  let sp : Span := ⟨2,14⟩
+  let p : _root_.Surface.Path := ⟨[⟨"Option",⟨2,8⟩⟩,⟨"Some",⟨10,14⟩⟩],sp⟩
+  let arg : SExpr := .mk (.bool true) ⟨15,19⟩
+  let call (name : Option Ident) : SExpr := .mk (.call (.mk (.path p) sp) [.mk name arg]) ⟨2,20⟩
+  let base := { start with callables := start.callables.insert "Option::Some" (.fn [.bool] (.option .bool)) }
+  let .ok (a,quiet) := (Check.exprAt 16 (call none) none).run base
+    | throw (IO.userError "inferred Option::Some failed")
+  let .error _ := (Check.exprAt 16 (call (some ⟨"x",default⟩)) none).run base
+    | throw (IO.userError "inferred Option::Some accepted a named argument")
+  let .ok (b,post) := (Check.exprAt 16 (call none) (some (.option .bool))).run base
+    | throw (IO.userError "Option::Some with an expected option failed")
+  let some (.fn "Option::Some") := post.resAt.get? (0,sp.lo,sp.hi)
+    | throw (IO.userError "expected option lost the function resolution")
+  unless a.ty == .option .bool && b.ty == a.ty && (quiet.resAt.get? (0,sp.lo,sp.hi)).isNone do
+    throw (IO.userError "inferred Option::Some did not keep the argument type and omit the write")
+  IO.println "Checked inferred and expected Option::Some"
+
+#eval show IO Unit from do
+  let member : Span := ⟨16,22⟩
+  let call (name : String) : SExpr :=
+    .mk (.method (.mk (.int 3) ⟨13,14⟩) ⟨name,member⟩ []) ⟨13,24⟩
+  let defs := (start.callables.insert "Int::is_odd" (.fn [.int] .bool)).insert
+    "Int::to_nat" (.fn [.int] .bool)
+  let base := { start with callables := defs }
+  let .ok (none,probe) := (Check.actionCallAt 16 (call "is_odd")).run base
+    | throw (IO.userError "method without a definition key passed the action probe")
+  let .ok (v,post) := (Check.exprAt 16 (call "is_odd") none).run probe
+    | throw (IO.userError "user implementation on Int failed")
+  let some (.fn "Int::is_odd") := post.resAt.get? (0,member.lo,member.hi)
+    | throw (IO.userError "user implementation on Int lost its method resolution")
+  let .ok (w,quiet) := (Check.exprAt 16 (call "to_nat") none).run base
+    | throw (IO.userError "builtin Int.to_nat failed")
+  unless v.ty == .bool && w.ty == .nat && (quiet.resAt.get? (0,member.lo,member.hi)).isNone do
+    throw (IO.userError "builtin Int.to_nat dispatched to a user implementation")
+  IO.println "Checked user and builtin methods on Int"
+
+#eval show IO Unit from do
   let sp : Span := ⟨13,31⟩
   let p : _root_.Surface.Path := ⟨[⟨"Rational",⟨13,21⟩⟩,⟨"from_int",⟨23,31⟩⟩],sp⟩
   let arg : SExpr := .mk (.int 1) ⟨32,33⟩
