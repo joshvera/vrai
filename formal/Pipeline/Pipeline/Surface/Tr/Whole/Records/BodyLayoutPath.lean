@@ -31,7 +31,7 @@ inductive Path (c : ScanCx) (depth : Nat) (root : CTy) : Nat → CTy → Prop wh
 
 variable {c : ScanCx} {visit : ValueVisit} {s : Span} {depth n : Nat} {root t u : CTy}
 
-private theorem members {α : Type} {xs : List α} {f : α → BodyLimits.Result}
+theorem members {α : Type} {xs : List α} {f : α → BodyLimits.Result}
     (ok : xs.forM f = .ok ()) : ∀ x ∈ xs, f x = .ok () := by
   induction xs with
   | nil => simp
