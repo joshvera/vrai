@@ -1434,4 +1434,52 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
   let _ ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
   IO.println "Checked annotation scope at generic roots and bound calls"
 
+-- The final comparison gets 994 - count units in the first unannotated
+-- let of a predicate. The two operands both have the nominal type State.
+private def recordEquality (op : BinaryOp) (field : String) (count : Nat) : IO Unit := do
+  let label := s!"State({field}), {repr op}, {994-count} fuel"
+  let heads := (List.range count).map fun i =>
+    let p := 410 + 6*i
+    Expr.mk (.bool true) ⟨p,p+4⟩
+  let last := Expr.mk (.bool true) ⟨6407,6411⟩
+  let pair := Expr.mk (.tuple [.mk .selfValue ⟨6401,6405⟩, last]) ⟨6400,6412⟩
+  let lhs := Expr.mk (.component pair 0 ⟨6413,6414⟩) ⟨6400,6414⟩
+  let rhs := Expr.mk .selfValue ⟨6418,6422⟩
+  let eq := Expr.mk (.binary op lhs rhs) ⟨6400,6422⟩
+  let seq := Expr.mk (.seq (heads ++ [eq])) ⟨409,6423⟩
+  let bind := Stmt.let_ (.mk (.path (path "xs" 400)) ⟨400,402⟩) none seq ⟨396,6424⟩
+  let pred := testPredicate (.mk [bind] (.mk (.bool true) ⟨6426,6430⟩) ⟨378,6432⟩)
+  let init := if field == "u8" then Expr.mk (.bitVec "1u8") ⟨115,118⟩ else .mk (.int 1) ⟨115,116⟩
+  let g := graph (ty field 45) (some init) (predicate := some { pred with span := ⟨347,6432⟩ })
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
+  let [r] := rs.tests | throw <| IO.userError s!"{label} missing predicate"
+  unless r.val.key == "State::test" && !Check.isBv rs.state &&
+      typeAt 6400 6414 rs.state st && typeAt 6418 6422 rs.state st do
+    throw <| IO.userError s!"{label} lost the recorded State operands"
+  let report := scan st
+  let translated := Pipeline.Surface.Tr.trModel st
+  let exhausts := field == "u8" && count == 986
+  let err := match translated with | .ok _ => none | .error msg => some msg
+  unless err == (if exhausts then some Pipeline.Surface.Tr.exhausted else none) do
+    throw <| IO.userError s!"{label} unexpected translation result {repr err}"
+  match report, exhausts with
+  | .ok (), false => pure ()
+  | .error ⟨.limit .bodyFuel, 0, "State::test", sp, _⟩, true =>
+    unless sp == last.sp do throw <| IO.userError s!"{label} wrong fuel site {repr sp}"
+  | .ok (), true => throw <| IO.userError s!"{label} scan accepted, translation exhausted"
+  | .error issue, _ => throw <| IO.userError s!"{label} unexpected limit {repr issue}"
+
+#eval show IO Unit from do
+  recordEquality .eq "Int" 986
+  recordEquality .eq "u8" 985
+  recordEquality .eq "u8" 986
+  IO.println "Checked record equality at eight and nine fuel"
+
+#eval show IO Unit from do
+  recordEquality .ne "Int" 986
+  recordEquality .ne "u8" 985
+  recordEquality .ne "u8" 986
+  IO.println "Checked record inequality at eight and nine fuel"
+
 end WholeBodyLimits
