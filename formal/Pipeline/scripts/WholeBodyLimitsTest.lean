@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.JointReach
 
 /-! Graph-level controls for #440. Demand a successful recording check even
 for the negative cases. The messages pin current behavior, not the definition
@@ -705,6 +706,7 @@ private def twoMethods (first : Bool) : Graph :=
       else .impl i
     | item => item⟩ } }
 
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
 #eval show IO Unit from do
   for first in [false,true] do
     let g := twoMethods first
@@ -713,6 +715,14 @@ private def twoMethods (first : Bool) : Graph :=
         st.monoRes.get? ("G<Int>::make",0,612,613) == some (.const "N") &&
         !st.resAt.contains (0,562,563) && !st.resAt.contains (0,612,613) do
       throw <| IO.userError "expected two different specialized recordings of N"
+    let some bound := (Joint.layout g st).find? (·.pos.group == "bound:N")
+      | throw <| IO.userError "missing N in the joint layout walk"
+    let key : Joint.Key := if first then (some "G<Int>::first",0,562,563)
+                          else (some "G<Int>::make",0,612,613)
+    let clash := {st with resClash := st.resClash.insert key}
+    unless Joint.query st bound == some key && Joint.resolve st bound == some (.const "N") &&
+        !Joint.clashing st bound && Joint.clashing clash bound do
+      throw <| IO.userError s!"first = {first}: joint bound lookup {repr (Joint.query st bound)}"
     let scanned := scan st
     let translated := Pipeline.Surface.Tr.trModel st
     unless scanned.isOk && translated.isOk do

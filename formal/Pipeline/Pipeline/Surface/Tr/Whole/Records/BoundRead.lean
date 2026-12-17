@@ -1,7 +1,8 @@
 import Pipeline.Surface.Tr.Cx
 
-/-! Experimental F0019 / #248. A bound sees the caller's instance and the
-defining unit. Follow the actual syntax, even inside a helper in another unit.
+/-! Experimental F0019 / #248. A bound sees its retained recording owner and unit.
+The conservative read check ranges over all owners, including that one.
+Follow the actual syntax, even inside a helper in another unit.
 A read is a dependency, whether or not the value is supplied by the model. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Constants
 open _root_.Surface
