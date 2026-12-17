@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitContext
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 import Pipeline.Surface.Tr.Whole.Records.BodyExprScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
@@ -2257,14 +2258,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         exact lexicalRead reached.toFrame plain (resolved.read write) visible
       | const home name declared write look =>
         sorry -- [constReplay] constTy preserves the write, value unit, bound owner and substitution-indexed const cache
-      | atom single found entry ty ctx write =>
-        rename_i id j _ _
-        have visible : st.opaqueTys.contains id = false := by rw [reached.path.noOpaque]; rfl
-        obtain ⟨name,names,decl⟩ : ∃ name names, st.types[id]? = some ⟨name,.atoms names⟩ := by
-          sorry -- [atomLayout] the model atom table entry retains its atoms declaration
-        obtain ⟨layout,term⟩ := atomTerm (Φ := Φ) (Γ := Γ) (k := m) (p := p)
-          plain (resolved.read write) visible decl
-        exact ⟨.atom,ty.symm ▸ layout,_,term⟩
+      | atom _ _ _ _ ctx _ =>
+        rw [reached.path.noModelConst] at ctx
+        contradiction
       | ctor pick decl empty write =>
         exact ⟨target,rawLayout,ctorTerm .simple budget writes ctors reached.finalState plain reached.path checked
           (reached.finalState.symm ▸ rawLayout) decl (.inl rfl) empty write⟩

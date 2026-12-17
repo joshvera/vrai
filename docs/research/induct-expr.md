@@ -166,7 +166,18 @@ applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
-Checkpoint 18 discharges `operandBindings`, leaving 23 named obligations.
+Checkpoint 19 removes `atomLayout` from the case split, leaving 22 named
+obligations. The checker requires `ctxIsModelConst` for a bare model atom.
+[BodyExprContext](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprContext.lean)
+derives its negation from the actual parameter installation selected by
+`CommittedEntry`. This works for both graph and state recordings.
+[BodyExprVisitContext](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprVisitContext.lean)
+follows that fact through successful statement prefixes and child visits.
+A tuple, an out-of-order collection seed, a right-first comparison and a
+match arm can all change the checker state before the selected child.
+The proof uses the context of the resulting state at each edge.
+
+Checkpoint 18 discharged `operandBindings`, leaving 23 named obligations.
 The same proof removes the negative probe premise from `checkedReached`
 and the local effects premise from `PatternFacts`.
 
@@ -247,7 +258,7 @@ the extended target environment.
 
 `VisitPath.noOpaque` follows each path back to a successful model check.
 The shared `BodyHistory.Pass.noOpaque` theorem then gives an empty list
-of opaque types at the final state. This supplies visibility for atoms,
+of opaque types at the final state. This supplies visibility for
 constructors, stored fields and match scrutinees. `RetainsType` asks
 only for stability of the relevant nominal row, which follows from
 `Pass.Tables.rows` once the checker interval to the final state is
@@ -371,9 +382,11 @@ the owner and conflict check for instance writes, and agreement of that
 slot with the final effective read. `constReplay` still needs the write
 to survive `constTyAt`, as well as the value unit, bound owner and
 substitution-indexed cache for translating the constant.
-For atoms, `atomTerm` constructs the literal at the translated base plus
-the recorded index. `atomLayout` still needs correspondence between
-the atom table entry and an atoms declaration.
+
+`VisitPath.noModelConst` rules out a direct atom resolution in a selected
+callable. The separate `atomTerm` lemma constructs a literal at its base
+plus index given an atoms declaration. A model constant can still use
+that branch. This does not resolve `constReplay`.
 
 `ctorTerm` covers ordinary and generic paths. Both pay the extra step
 for `trPath` in the local `PathBudget` premise. `variantAfter` shows the
@@ -500,10 +513,12 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 217 named results for dependencies outside `propext`,
+It checks 218 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 [WholeBodyExprFramesTest](../../formal/Pipeline/scripts/WholeBodyExprFramesTest.lean)
-checks the four frame results separately. A tuple let, a match arm and
+checks ten frame and context results separately. It verifies that a bare
+atom resolves in a model constant and is rejected after a let in a function
+or action. A tuple let, a match arm and
 a negative action probe exercise a Bool shadow of an outer Int. The
 outer Int must return, the inner Bool recording must survive and neither
 the second tuple name nor the internal tuple slot may escape.
