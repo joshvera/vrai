@@ -1,13 +1,16 @@
-# F0019 expression induction, #440 checkpoint 2
+# F0019 expression induction, #440 checkpoint 3
 
 ## From a successful recording to an expression
 
 [BodyExprRuns](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRuns.lean)
 proves `checkedExpressions` from `Check.checkModel g model true = .ok st`
-alone. It uses `BodyStmt.checkedStatements` to recover both the block at
-each scheduled visit with a signature and the first committed block for
-its key. The two can differ. For each block, `Visits` follows the states
-through all statement suffixes and the tail. It distinguishes ordinary
+alone. It projects the frozen
+[round 9 judgment](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
+through `Records.checkedReached`, derived from `BodyStmt.checkedStatements`.
+For a visit with a signature, `Reached` supplies both the block at
+that position and the first committed block for its key. The two can
+differ. For each block, `Visits` follows the states through all statement
+suffixes and the tail. It distinguishes ordinary
 value checks, `one_of` domains, guards, pattern scrutinees and successful
 action dispatches. A negative action probe passes its actual output state
 to the value check.
@@ -76,8 +79,24 @@ of the lexical frame and the applicable recording observations.
   recovers sequential tuple checks and their expected types. `layoutMore`
   lifts each element layout to the depth used by the recursive hypothesis.
   `Descent.items` proves the translated list has the checked layouts.
+* [BodyExprPairs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprPairs.lean)
+  inverts `lt`, `gt`, `ge`, `xor`, `shl` and `shr`. The context probes
+  preserve the checker state. When the checker starts on the right, its
+  result determines the left expectation. When it starts on the left,
+  `pairRhsAt` uses `exprInnerAt`. For scalar siblings, `scalarRhs` proves
+  that the omitted `expectedV` step would preserve both value and state.
+  `Descent.scalarPair` passes the first operand's final frame to the second
+  in checker order. `Descent.scalarTerm` translates in source order.
 
-The local induction example has 48 named `sorry` sites, down from 54.
+The six scalar cases use the shared scan and frame obligations plus
+`numericRecording`. That open lookup law now covers scalar operands as
+well as literals and unary minus. It requires the effective recorded type
+to preserve the scalar class, including signedness and width. Int, Nat
+and integer ranges share one layout. `siteLayout` recovers layout success
+from the scan at a recorded site. The proofs use no draft checker lemma.
+The overloaded `le` remains open because it also handles subsets.
+
+The local induction example has 42 named `sorry` sites, down from 48.
 These include shared facts such as `scanPathBudget`, `operandFrame`,
 `booleanMeet`, `effectiveMeet`, `numericRecording`, `bitDigits`,
 `localResolution` and `bitNotRecording`. The remaining constructor cases
@@ -88,8 +107,12 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 57 named results for dependencies outside `propext`,
+It checks 69 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+The same script runs integer comparisons and checks both operand orders
+for a u8 literal paired with an unsuffixed integer. It checks the recorded
+operand and result types, the translated type and rejection of mismatched
+signedness or width.
 
 ## Receiver lookup sweep
 
@@ -133,7 +156,7 @@ The other context uses collect live variables (`Cx.lean:124`,
 `Pattern.lean:241`) or require an empty lexical list
 (`Preservation/ActionForest.lean:126`).
 
-## Open lookup laws in round 8
+## Open lookup laws
 
 * Effective type, resolution and coercion observations must survive later
   writes independently for each table. Literal narrowing may replace Int

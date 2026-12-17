@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
+import Pipeline.Surface.Tr.Whole.Records.BodyReached
 
 /-! F0019, #440. Recover expression occurrences from the actual recording
 run, before choosing a target environment or a translation budget. -/
@@ -203,10 +203,10 @@ theorem checkedExpressions (hc : Check.checkModel g model true = .ok st) :
             p.sig = sig ∧ BlockVisits p) ∧
           (∃ j q, BodyHistory.At w j q ∧ q.key = k ∧
             BodyEntry.CommittedEntry st k q.start (.graph g model) ∧ BlockVisits q) := by
-  obtain ⟨w,visits⟩ := BodyStmt.checkedStatements hc
+  obtain ⟨w,visits⟩ := Records.checkedReached hc
   refine ⟨w,?_⟩
   intro i v pos
-  obtain ⟨k,sig,a,read,h⟩ := visits i v pos
+  obtain ⟨_,k,sig,a,read,h⟩ := (visits i v).mp pos
   refine ⟨k,sig,a,read,?_⟩
   cases sig with
   | none => exact h
