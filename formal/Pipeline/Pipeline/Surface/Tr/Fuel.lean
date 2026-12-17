@@ -209,6 +209,9 @@ private class Step (f : Side → Nat) : Prop where
   trArms : ∀ Φ Γ cx τ tmp pv arms ctors s,
     monotone (fun j => Tr.trArms (f j) Φ Γ cx τ tmp pv arms ctors s)
   trArmsSeq : ∀ Φ Γ cx τ c sty v arms, monotone (fun j => Tr.trArmsSeq (f j) Φ Γ cx τ c sty v arms)
+  trGuarded : ∀ Φ Γ cx τ c sty v arms, monotone (fun j => Tr.trGuarded (f j) Φ Γ cx τ c sty v arms)
+  trAlternatives : ∀ Φ Γ cx τ c sty v pats test body,
+    monotone (fun j => Tr.trAlternatives (f j) Φ Γ cx τ c sty v pats test body)
   trBinds : ∀ Φ Γ cx τ ts pv binds body, monotone (fun j => Tr.trBinds (f j) Φ Γ cx τ ts pv binds body)
   trSeqOf : ∀ Φ Γ cx te value binders filter acc,
     monotone (fun j => Tr.trSeqOf (f j) Φ Γ cx te value binders filter acc)
@@ -250,7 +253,8 @@ attribute [local partial_fixpoint_monotone]
   Step.matchPat Step.subPats Step.payload Step.tr Step.trAt Step.trDest Step.trList Step.trListAt
   Step.trEntries Step.trPath Step.trBinary Step.trBlock Step.trLetValue Step.trBlockAt
   Step.trBound Step.tyDom Step.tyVals Step.variantVals Step.typeDom Step.trFields Step.trArms
-  Step.trArmsSeq Step.trBinds Step.trSeqOf Step.binderDom Step.trUnion Step.trQuant Step.trMethod
+  Step.trArmsSeq Step.trGuarded Step.trAlternatives
+  Step.trBinds Step.trSeqOf Step.binderDom Step.trUnion Step.trQuant Step.trMethod
   Step.trCall Step.trArgs Step.inlineFn Step.unpack Step.bindParams Step.trA Step.trBlockA
   Step.trLet Step.trOneOfMaps Step.trPicks Step.trAny Step.trMatchA Step.trArmsSeqA
   Step.inlineA Step.bindParamsA
@@ -268,7 +272,8 @@ private theorem base : Step (level 0) := by
     matchPat.eq_1, subPats.eq_1, payload.eq_1, tr.eq_1, trAt.eq_1, trDest.eq_1, trList.eq_1,
     trListAt.eq_1, trEntries.eq_1, trPath.eq_1, trBinary.eq_1, trBlock.eq_1, trLetValue.eq_1,
     trBlockAt.eq_1, trBound.eq_1, tyDom.eq_1, tyVals.eq_1, variantVals.eq_1, typeDom.eq_1,
-    trFields.eq_1, trArms.eq_1, trArmsSeq.eq_1, trBinds.eq_1, trSeqOf.eq_1, binderDom.eq_1,
+    trFields.eq_1, trArms.eq_1, trArmsSeq.eq_1, trGuarded.eq_1, trAlternatives.eq_1,
+    trBinds.eq_1, trSeqOf.eq_1, binderDom.eq_1,
     trUnion.eq_1, trQuant.eq_1, trMethod.eq_1, trCall.eq_1, trArgs.eq_1, inlineFn.eq_1,
     unpack.eq_1, bindParams.eq_1, trA.eq_1, trBlockA.eq_1, trLet.eq_1, trOneOfMaps.eq_1,
     trPicks.eq_1, trAny.eq_1, trMatchA.eq_1, trArmsSeqA.eq_1, inlineA.eq_1,
@@ -317,6 +322,8 @@ private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
   · intros; lift_fuel trFields.eq_def
   · intros; lift_fuel trArms.eq_def
   · intros; lift_fuel trArmsSeq.eq_def
+  · intros; lift_fuel trGuarded.eq_def
+  · intros; lift_fuel trAlternatives.eq_def
   · intros; lift_fuel trBinds.eq_def
   · intros; lift_fuel trSeqOf.eq_def
   · intros; lift_fuel binderDom.eq_def

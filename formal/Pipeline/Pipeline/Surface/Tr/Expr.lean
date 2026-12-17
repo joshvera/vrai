@@ -355,6 +355,13 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
         let (d', _, _) ← binderDom fuel Φ' Γ cx.deeper psp dom
         let start ← Tm.call f (Tm.pair (Tm.intLit 0) (← d'.at (.set τ) "a sum's domain")) .int
         return ⟨.int, Tm.letRec f a step start⟩
+    | .guardedMatch scrut arms =>
+      let τ ← cx.tyAt sp
+      let c ← cx.checkTy scrut.sp
+      let s ← tr fuel Φ Γ cx scrut
+      let sv := cx.temp "ms"
+      let b ← trGuarded fuel Φ (Γ.extend sv s.ty) cx.deeper τ c s.ty (fun _ => varAt sv s.ty) arms
+      return ⟨τ, Tm.letIn sv s.tm b⟩
     | .match_ scrut arms =>
       let τ ← cx.tyAt sp
       let c ← cx.checkTy scrut.sp
@@ -809,6 +816,40 @@ def trArmsSeq : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) →
       let b ← wrapLets r.lets Γ fun Γ' => trAt fuel Φ Γ' r.cx τ body
       if r.isTrue then return b
       return Tm.ite (← r.cond Γ) b (← trArmsSeq fuel Φ Γ cx τ c sty v rest)
+
+/-- Select an arm in source order. Keep the suffix outside the arm's bindings:
+a false guard resumes in the enclosing scope, an undefined guard fails. -/
+def trGuarded : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → CTy → (sty : Ty) →
+    Open Φ sty → List (_root_.Surface.Arm × Option SExpr) → E (Tm Φ Γ τ)
+  | 0, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, τ, c, sty, v, arms => do
+    match arms with
+    | [] => return Tm.unreachable τ
+    | (.mk pat body _, test) :: rest =>
+      let branch ← trAlternatives fuel Φ Γ cx τ c sty v [pat] test body
+      return Tm.ite branch.1 branch.2 (← trGuarded fuel Φ Γ cx τ c sty v rest)
+
+/-- The guard and result of the first matching alternative. A guard runs only
+after its pattern matches. In particular, a false guard on an or-pattern
+skips the entire arm, even if another alternative would bind different values. -/
+def trAlternatives : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → CTy → (sty : Ty) →
+    Open Φ sty → List _root_.Surface.Pattern → Option SExpr → SExpr → E (Tm Φ Γ .bool × Tm Φ Γ τ)
+  | 0, _, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, τ, c, sty, v, pats, test, body => do
+    match pats with
+    | [] => return (Tm.boolLit false, Tm.unreachable τ)
+    | .mk (.or alts) _ :: rest =>
+      trAlternatives fuel Φ Γ cx τ c sty v (alts ++ rest) test body
+    | pat :: rest =>
+      let r ← matchPat fuel cx pat c sty v
+      let g ← match test with
+        | none => pure (Tm.boolLit true)
+        | some e => wrapLets r.lets Γ fun Δ => trAt fuel Φ Δ r.cx .bool e
+      let b ← wrapLets r.lets Γ fun Δ => trAt fuel Φ Δ r.cx τ body
+      if r.isTrue then return (g, b)
+      let cond ← r.cond Γ
+      let next ← trAlternatives fuel Φ Γ cx τ c sty v rest test body
+      return (Tm.ite cond g next.1, Tm.ite cond b next.2)
 
 /-- A tuple-keyed map comprehension under its bound fields: `let v = fld i n pv` for each, in order. -/
 def trBinds : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (ts : List Ty) → Var →
