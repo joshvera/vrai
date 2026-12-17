@@ -418,6 +418,24 @@ theorem noLostRecording {g m st} {rs : BodyLimits.RequestRoots st} {e step d b x
   rw [here.recording ok] at off
   contradiction
 
+/-- A call expression at the end of an action may return an ordinary
+value. The negative lookup takes that branch even at the top handler. -/
+theorem tailValueCall {n Φ Γ c τ fn args sp} {t : Tm Φ Γ τ}
+    (ordinary : calledAction c (.mk (.call fn args) sp) = none)
+    (term : tr n Φ Γ c (.mk (.call fn args) sp) = .ok ⟨τ,t⟩) :
+    ∃ a, trA (n+1) Φ Γ c _ (Alg.act Φ τ) (Out.top τ) (.mk (.call fn args) sp) = .ok a := by
+  apply stepReturn (τ := τ) .top
+  simp only [StepTerms,CallTerms,ordinary]
+  exact ⟨t,term⟩
+
+/-- Boolean quantifiers are rejected as steps, even though they
+would reach the translator's ordinary return branch. -/
+theorem noQuantifiedGuardStep {d b z bs body sp state q}
+    (kind : q = Quant.all ∨ q = Quant.exists_)
+    (run : (Check.stepAt (d+1) (.mk (.quant q bs body) sp) state).run b = .ok ((),z)) :
+    False := by
+  rcases kind with rfl | rfl <;> rw [Check.stepAt.eq_def] at run <;> contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -472,6 +490,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``patternPost, ``RhsChildren.translate, ``valueCases, ``StmtReached.boundWrites,
     ``Frame.afterStep, ``actionLet, ``actionCases, ``children, ``committedRecording,
     ``StmtPath.recording, ``noLostRecording,
+    ``BodyLimits.Scanned.stateValue, ``directRun, ``directReturn, ``callReturn, ``stepReturn,
+    ``tailValueCall, ``noQuantifiedGuardStep,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

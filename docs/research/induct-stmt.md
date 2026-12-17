@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 191 named
+The `experimental-whole-batch` recipe builds it and checks all 198 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -156,11 +156,13 @@ checker depth constant and quantify over independent translation fuel.
   `stateResult` discharges the top return. The record child must still
   derive the row for construction, variable spread or computed spread.
   `returnSelf` proves the receiver leaf directly.
-* The step child also covers `random` with a value block, `any` with
-  binders and either arms or a block, exhaustive `match_`, tail action
-  calls and the fallback value at the state type. Boolean `all` and
-  `exists_` are rejected as steps. These are dependencies of the tail
-  hypothesis. No statement case claims a proof for those families.
+* `directRun` and `directReturn` cover ordinary state returns, including
+  `self`, records and spread. `stepReturn` takes a set and a value block
+  for `random`, a `trAny` child for `any` or a `trMatchA` child for a
+  match. A tail call uses `InlineChild` on a positive action lookup
+  and a state term on a negative lookup. No leaf assumes `trA` for
+  its own step. `tailValueCall` checks the negative case and
+  `noQuantifiedGuardStep` excludes Boolean `all` and `exists_`.
 
 ## Open lookup laws, round 8
 

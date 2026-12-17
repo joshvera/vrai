@@ -935,15 +935,30 @@ theorem Scanned.actionBlock {d n : Nat} {c : Cx} {b : Block} {sp : Span}
     obtain ⟨_,_,h⟩ := splitRun h
     exact ⟨d,rfl,h⟩
 
-theorem Scanned.stateRecord {d n : Nat} {c : Cx} {p args fs base sp}
-    (h : Scanned d c (n+1) (.action (.mk (.struct p args fs base) sp))) :
-    ∃ k, d = k+1 ∧ Scanned k c n (.value (.mk (.struct p args fs base) sp)) := by
+/-- Steps that go through the ordinary value checker and return
+directly. Calls and methods have their own action probe. -/
+def directValue : ExprKind → Bool
+  | .block .. | .if_ .. | .any .. | .match_ .. | .random .. | .call .. | .method .. => false
+  | _ => true
+
+theorem Scanned.stateValue {d n : Nat} {c : Cx} {e}
+    (h : Scanned d c (n+1) (.action e)) (plain : directValue e.k = true) :
+    ∃ k, d = k+1 ∧ Scanned k c n (.value e) := by
   cases d with
   | zero => contradiction
   | succ d =>
     rw [Scanned,walk] at h
     obtain ⟨_,_,h⟩ := splitRun h
-    exact ⟨d,rfl,h⟩
+    refine ⟨d,rfl,?_⟩
+    unfold action at h
+    split at h <;> first
+      | exact h
+      | (rename_i eq; rw [eq] at plain; contradiction)
+
+theorem Scanned.stateRecord {d n : Nat} {c : Cx} {p args fs base sp}
+    (h : Scanned d c (n+1) (.action (.mk (.struct p args fs base) sp))) :
+    ∃ k, d = k+1 ∧ Scanned k c n (.value (.mk (.struct p args fs base) sp)) :=
+  h.stateValue rfl
 
 private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUnit}
     (h : forIn xs PUnit.unit (fun x _ => do f x; pure (.yield PUnit.unit)) = .ok u) :

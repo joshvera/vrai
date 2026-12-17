@@ -14,7 +14,58 @@ variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx}
   {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   {state : Check.Ty} {d l n : Nat} {b z : St} {τ : Ty}
 
-/-- Block and record leaves take one step in either dispatch mode.
+/-- Tail calls use the same continuation lemma as bound calls.
+A failed action lookup leaves a value to be returned. -/
+def CallTerms (Γ : TyEnv) (cx : Cx) (alg : Alg Φ F) (τ : Ty)
+    (n : Nat) (recv : Option SExpr) (e : SExpr) : Prop :=
+  match calledAction cx e with
+  | some (key,_,args) => InlineChild Φ Γ cx n alg key recv args τ
+  | none => ∃ t, tr n Φ Γ cx e = .ok ⟨τ,t⟩
+
+theorem callReturn {e : SExpr} {recv : Option SExpr} (accept : Handles Φ τ F alg out)
+    (child : CallTerms Γ cx alg τ n recv e) :
+    ∃ a, (match calledAction cx e with
+      | some (key,_,args) => inlineA n Φ Γ cx F alg key recv args out
+      | none => do out.k Γ (← tr n Φ Γ cx e)) = .ok a := by
+  unfold CallTerms at child
+  split at child
+  · exact child out (fun _ _ t => handlesTerm accept t)
+  · obtain ⟨t,term⟩ := child
+    simp only [term,Bind.bind,Except.bind]
+    exact handlesTerm accept t
+
+/-- The other action families supply the domain, block, call or
+matching terms. None is asked to translate the enclosing step. -/
+def StepTerms (Γ : TyEnv) (cx : Cx) (alg : Alg Φ F) (out : Out Φ F)
+    (τ : Ty) (n : Nat) (e : SExpr) : Prop :=
+  match e with
+  | .mk (.any bs body) _ => ∃ a, trAny n Φ Γ cx F alg out bs body = .ok a
+  | .mk (.match_ scrut arms) _ => ∃ a, trMatchA n Φ Γ cx F alg out scrut arms = .ok a
+  | .mk (.random x dom (.mk xs tail _)) _ =>
+    ∃ σ t u, tr n Φ Γ cx dom = .ok ⟨.set σ,t⟩ ∧
+      trBlock n Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) xs tail = .ok ⟨τ,u⟩
+  | .mk (.method recv _ _) _ => CallTerms Γ cx alg τ n (some recv) e
+  | .mk (.call ..) _ => CallTerms Γ cx alg τ n none e
+  | _ => False
+
+theorem stepReturn {e : SExpr} (accept : Handles Φ τ F alg out)
+    (child : StepTerms Γ cx alg out τ n e) :
+    ∃ a, trA (n+1) Φ Γ cx F alg out e = .ok a := by
+  unfold StepTerms at child
+  split at child
+  · rw [trA.eq_def]; exact child
+  · rw [trA.eq_def]; exact child
+  · obtain ⟨σ,t,u,dom,body⟩ := child
+    obtain ⟨a,resume⟩ := handlesTerm accept u
+    rw [trA.eq_def]
+    simp only [dom,Bind.bind,Except.bind,setElem,pure,Except.pure,
+      STm.at,Tm.at?,↓reduceDIte,Tm.cast,body,resume]
+    exact ⟨_,rfl⟩
+  · rw [trA.eq_def]; exact callReturn accept child
+  · rw [trA.eq_def]; exact callReturn accept child
+  · exact False.elim child
+
+/-- Block and direct value leaves take one step in either dispatch mode.
 A final else passes through stepBranchAt, which spends an additional
 checker level on a non-block. It spends no extra translation fuel. -/
 def LeafChildren (Γ : TyEnv) (cx : Cx) (alg : Alg Φ F) (out : Out Φ F)
@@ -24,29 +75,46 @@ def LeafChildren (Γ : TyEnv) (cx : Cx) (alg : Alg Φ F) (out : Out Φ F)
     (Check.stepBlockAt (d-1) (.mk xs tail s) state).run b = .ok ((),z) →
     Scanned (l-1) (scanCx cx) (n-1) (.block true (.mk xs tail s)) →
     ∃ a, trBlockA (n-1) Φ Γ cx F alg out xs tail = .ok a
-  | .mk (.struct ..) _ =>
-    ∀ v, (Check.exprAt (d-1) e (some state)).run b = .ok (v,z) →
-    Scanned (l-1) (scanCx cx) (n-1) (.value e) →
-    ∃ t, tr (n-1) Φ Γ cx e = .ok ⟨τ,t⟩
-  | _ => (Check.stepAt d e state).run b = .ok ((),z) →
-    Scanned l (scanCx cx) n (.action e) → ∃ a, trA n Φ Γ cx F alg out e = .ok a
+  | _ =>
+    if BodyLimits.directValue e.k then
+      ∀ v, (Check.exprAt (d-1) e (some state)).run b = .ok (v,z) →
+      Scanned (l-1) (scanCx cx) (n-1) (.value e) →
+      ∃ t, tr (n-1) Φ Γ cx e = .ok ⟨τ,t⟩
+    else (Check.stepAt d e state).run b = .ok ((),z) →
+      Scanned l (scanCx cx) n (.action e) → StepTerms Γ cx alg out τ (n-1) e
 
-private theorem recordRun {p args fields base sp}
-    (h : (Check.stepAt (d+1) (.mk (.struct p args fields base) sp) state).run b = .ok ((),z)) :
-    ∃ v, (Check.exprAt d (.mk (.struct p args fields base) sp) (some state)).run b =
-      .ok (v,z) := by
+/-- On a direct return the probe neither calls a step nor checks
+a receiver. The value starts in the original checker state. -/
+theorem directRun {e : SExpr} (plain : BodyLimits.directValue e.k = true)
+    (h : (Check.stepAt (d+1) e state).run b = .ok ((),z)) :
+    ∃ v, (Check.exprAt d e (some state)).run b = .ok (v,z) := by
   rw [Check.stepAt.eq_def] at h
-  dsimp only [_root_.Surface.Expr.k] at h
+  dsimp only at h
+  split at h <;> try contradiction
+  all_goals try (rename_i eq; rw [eq] at plain; contradiction)
   obtain ⟨call,m,probe,h⟩ := bindRun h
   cases d with
   | zero => rw [Check.actionCallAt.eq_1] at probe; contradiction
   | succ d =>
     rw [Check.actionCallAt.eq_def] at probe
-    dsimp only [_root_.Surface.Expr.k] at probe
+    dsimp only at probe
+    split at probe <;> try (rename_i eq; rw [eq] at plain; contradiction)
     cases probe
     obtain ⟨v,u,read,last⟩ := bindRun h
     cases last
     exact ⟨_,read⟩
+
+theorem directReturn {e : SExpr} {t : Tm Φ Γ τ}
+    (plain : BodyLimits.directValue e.k = true)
+    (value : tr n Φ Γ cx e = .ok ⟨τ,t⟩) (accept : Handles Φ τ F alg out) :
+    ∃ a, trA (n+1) Φ Γ cx F alg out e = .ok a := by
+  obtain ⟨a,resume⟩ := handlesTerm accept t
+  refine ⟨a,?_⟩
+  rw [trA.eq_def]
+  dsimp only
+  split <;> try contradiction
+  simp only [value,Bind.bind,Except.bind]
+  exact resume
 
 theorem actionLeaf {e : SExpr}
     (run : (Check.stepAt d e state).run b = .ok ((),z))
@@ -64,12 +132,13 @@ theorem actionLeaf {e : SExpr}
       obtain ⟨j,rfl,h⟩ := scan.actionBlock
       obtain ⟨a,ok⟩ := child run h
       exact ⟨a,actionBlock _ _ ok⟩
-    · obtain ⟨v,read⟩ := recordRun run
-      obtain ⟨j,rfl,h⟩ := scan.stateRecord
-      obtain ⟨t,ok⟩ := child v read h
-      obtain ⟨a,resume⟩ := handlesTerm accept t
-      exact ⟨a,returnStruct ok resume⟩
-    · exact child run scan
+    · split at child
+      · rename_i plain
+        obtain ⟨v,read⟩ := directRun plain run
+        obtain ⟨j,rfl,h⟩ := scan.stateValue plain
+        obtain ⟨t,ok⟩ := child v read h
+        exact directReturn plain ok accept
+      · exact stepReturn accept (child run scan)
 
 def branchDepth (d : Nat) (e : SExpr) : Nat := match e.k with
   | .block _ => d
