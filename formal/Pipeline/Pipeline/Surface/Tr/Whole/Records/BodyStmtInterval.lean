@@ -26,7 +26,7 @@ theorem Before.progress (h : Before d start ss b xs) : Progress true start b := 
   | here => exact .refl _
   | next _ head ih => exact ih.trans (((step d).stepStmtAt _).progress head)
 
-private theorem Before.rest {state} (h : Before d start ss b xs)
+theorem Before.rest {state} (h : Before d start ss b xs)
     (run : (steps d state ss tail).run start = .ok ((),z)) :
     (steps d state xs tail).run b = .ok ((),z) := by
   induction h with

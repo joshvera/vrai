@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyProbeRecorded
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtInterval
 import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
 import Pipeline.Surface.Tr.Whole.Records.BodyBindingKnown
@@ -537,26 +538,16 @@ theorem OperandLimit.rejects (why : OperandLimit c n step q w e loc tag) :
     obtain ⟨_,_,run⟩ := BodyLimits.splitRun pass
     exact why.rejects (d := d) run
 
-/-- The action probe checks a call without checking its enclosing
-expression as a value. Keep the actual committed prefix for dispatch. -/
-def ActionProbeAt (c : Cx) (e : Expr) : Prop :=
-  ∃ g m, ∃ w : BodyHistory.History g m c.st, ∃ j q b a u want call last ss xs y sp p ann s,
-    BodyHistory.At w j q ∧ q.key = c.key ∧ q.start.cur = c.unit ∧ q.sig.action = true ∧
-    q.item.body = .mk ss y sp ∧ Check.enter.run q.start = .ok ((),b) ∧
-    BodyHistory.Before (checkDepth-1) b ss a (.let_ p ann e s :: xs) ∧
-    (ann.mapM (Check.tyAt (checkDepth-2))).run a = .ok (want,u) ∧
-    (Check.actionCallAt (checkDepth-2) e).run u = .ok (some call,last)
-
 def RhsRecorded (a : Cx) (mode : Bool) (x : Expr) : Prop :=
   (mode = true → draw? x = none) → (∃ t, typed a x.sp = some t) ∨
-    (mode = true ∧ ActionProbeAt a x)
+    (mode = true ∧ ∃ call last, ProbeAt a x call last)
 
 inductive OperandRest (depth : Nat) (a : ScanCx) (fuel : Nat) (mode : Bool)
     (pat : Pattern) (want : Option Check.Ty) (x : Expr) (err : Problem) : Prop where
   | rhs (plain : Ordinary a mode x)
       (cost : k = bindFuel mode fuel - 1 ∨ bindFuel mode fuel - 1 - 1 = k+1)
       (more : PendingValue depth a k x err)
-  | probe (act : mode = true) (checked : ActionProbeAt a x)
+  | probe (act : mode = true) (gap : DispatchGap a x)
       (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
       (miss : typed a x.sp = none) (whereAt : Located a x.sp err) (kind : err.kind = .missingRecord)
   | draw (act : mode = true) (hit : draw? x = some y) (plain : ¬ ∃ k v, Maps y k v)
@@ -566,7 +557,8 @@ inductive OperandRest (depth : Nat) (a : ScanCx) (fuel : Nat) (mode : Bool)
   | action (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
       (more : TailRest a x true (fuel-1)) (bad : visit depth a (fuel-1) (.action x) = .error err)
 
-theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
+theorem operandFailure {selectedRoots} (hc : Check.checkModel g m true = .ok c.st)
+    (selected : roots c.st = .ok selectedRoots) (ok : Eligible c step q e)
     (known : BindingKnown q) (recorded : RhsRecorded c step e)
     (bad : operands (d+2) c n step q w e = .error p) :
     (∃ s t, Located c s p ∧ p.kind = .limit t ∧ OperandLimit c n step q w e s t) ∨
@@ -590,9 +582,10 @@ theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
       exact .inl ⟨_,_,whereAt,kind,.pattern plain unpack read why⟩
     · rename_i miss
       cases rest
-      rcases recorded (fun h => (plain h).1) with ⟨t,read⟩ | ⟨act,checked⟩
+      rcases recorded (fun h => (plain h).1) with ⟨t,read⟩ | ⟨act,_,_,checked⟩
       · exact False.elim (miss t read)
-      exact .inr (.probe act checked plain unpack (by cases eq : typed c e.sp with
+      have gap := checked.gap selected act ok (plain act).1 (plain act).2
+      exact .inr (.probe act gap plain unpack (by cases eq : typed c e.sp with
         | none => rfl
         | some t => exact False.elim (miss t eq)) ⟨rfl,rfl,rfl⟩ rfl)
   cases step
@@ -728,7 +721,8 @@ inductive StatementLimit (c : ScanCx) (step : Bool) (n : Nat) : Stmt → Span �
   | operand (ok : Eligible c step q y) (fit : Accepted c y (restricted c step y) ann w)
       (why : OperandLimit c n step q w y loc t) : StatementLimit c step n (.let_ q ann y sp) loc t
 
-theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
+theorem guardFailure {selectedRoots} (hc : Check.checkModel g m true = .ok c.st)
+    (selected : roots c.st = .ok selectedRoots)
     (stop : Stops (d+2) c n step x p) (present : GuardRead c step x) :
     (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ StatementLimit c step n x loc t) ∨
       GuardRest (d+2) c step n p x := by
@@ -737,7 +731,7 @@ theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
     rcases bindingCases c step q ann y with ready | ⟨loc,t,msg,why,fail⟩
     · obtain ⟨ok,w,fit⟩ := ready
       have fail := stop.failed hc fun _ _ => operandsRun ok fit
-      rcases operandFailure hc present.1 present.2 fail with ⟨loc,t,whereAt,eq,why⟩ | more
+      rcases operandFailure hc selected ok present.1 present.2 fail with ⟨loc,t,whereAt,eq,why⟩ | more
       · exact .inl ⟨_,_,whereAt,eq,.operand ok fit why⟩
       exact .inr (.binding ok fit more)
     have eq := (stop [] y).symm.trans (fail (d+2) n sp [] y)
@@ -866,7 +860,7 @@ theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
   | mk ys y sp =>
     rw [rootRun body] at fail
     rcases splitSuffix fail with ⟨before,x,after,rfl,prior,stop⟩ | ⟨prior,last⟩
-    · rcases guardFailure (d := 998) hc stop (reads first.member body) with ⟨loc,t,whereAt,eq,why⟩ | more
+    · rcases guardFailure (d := 998) hc selected stop (reads first.member body) with ⟨loc,t,whereAt,eq,why⟩ | more
       · cases why with
         | guard why => exact .inl ⟨_,loc,t,whereAt,eq,.guard first.member body why⟩
         | binding why => exact .inl ⟨_,loc,t,whereAt,eq,.binding first.member body why⟩
