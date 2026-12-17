@@ -1494,6 +1494,11 @@ The flat matcher checks the payload type before binding a name. For example,
 `Err(Zero)` tests the constructor `Zero` with the nested matcher. Treating it
 as a variable would also catch `Err(Negative)`.
 
+In a `let` or domain binder, a bare name always introduces a local, even
+inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
+first component even if `Wrap` is also a constructor. Match arms and
+`require let` still test constructors.
+
 Spock gates struct `let` patterns on `experimental-upstream`. Both default
 checkers refuse the whole `order_pipeline` file because one action uses
 that feature. The experimental `pipeline verdict --experimental-struct-lets`

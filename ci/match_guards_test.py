@@ -30,12 +30,15 @@ def compare(work: Path) -> None:
         graph = work / (Path(entry["entry"]).stem + ".json")
         graph.write_bytes(line)
         for name, error in entry["lowered"].items():
-            assert name not in seen, name
+            if name in seen:
+                raise SystemExit(f"{name}: duplicate model")
             seen.add(name)
             verdict = json.loads(subprocess.check_output([PIPELINE, "verdict", graph, name]))
-            assert error == REFUSALS.get(name), (name, error)
+            if error != REFUSALS.get(name):
+                raise SystemExit(f"{name}: unexpected Spock lowering result: {error}")
             if error is not None:
-                assert verdict.get("rejected") == error, (name, verdict)
+                if verdict.get("rejected") != error:
+                    raise SystemExit(f"{name}: expected {error!r}, got {verdict}")
                 continue
 
             # Six initial states, one reached division by zero, five successors.
@@ -43,17 +46,22 @@ def compare(work: Path) -> None:
             ir = work / f"ci_match_guards_functions__{name}.json"
             report = json.loads(subprocess.check_output(
                 [PIPELINE, "trirdiff", graph, spec, name, ir, "32", "0", "1"]))
-            assert report["states"] == {"guards": 11, "positive": 10}[name], report
-            assert not report["truncated"] and not report["skipped"], report
-            assert report["mismatched"] == report["inconclusive"] == 0, report
-            assert set(report["predicates"]) == {"masked", "correct"}, report
+            if report["states"] != {"guards": 11, "positive": 10}[name] or report["truncated"]:
+                raise SystemExit(f"{name}: incomplete state comparison: {report}")
+            if report["skipped"] or set(report["predicates"]) != {"masked", "correct"}:
+                raise SystemExit(f"{name}: incomplete predicate comparison: {report}")
+            if report["mismatched"] or report["inconclusive"]:
+                raise SystemExit(f"{name}: Spock IR comparison failed: {report}")
             print(name, report)
             if name == "positive":
                 rust = spock_report(BIN / "spock", ".", str(spec), name, [], 30, {"SPOCK_VM": "1"})
-                assert rust and rust["outcome"]["kind"] == "ok", rust
-                assert verdict["verdict"] == "safe", verdict
-                assert rust["distinct"] == verdict["distinct"] == 10, (rust, verdict)
-    assert seen == set(REFUSALS) | {"guards", "positive"}, seen
+                if not rust or rust["outcome"]["kind"] != "ok" or verdict.get("verdict") != "safe":
+                    raise SystemExit(f"{name}: expected safe in both engines, got {rust}, {verdict}")
+                if rust["distinct"] != 10 or verdict["distinct"] != 10:
+                    raise SystemExit(f"{name}: expected ten states, got {rust}, {verdict}")
+    expected = set(REFUSALS) | {"guards", "positive"}
+    if seen != expected:
+        raise SystemExit(f"Guard fixture mismatch: {seen ^ expected}")
 
 
 if __name__ == "__main__":

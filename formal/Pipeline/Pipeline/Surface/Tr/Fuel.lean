@@ -185,8 +185,8 @@ private theorem fold {α Φ t te} (a xv : Var) (xs : List α) (acc : Side → Op
 -- level function abstract lets the monotonicity tactic recognize recursive
 -- calls, including those whose output continuation depends on the budget.
 private class Step (f : Side → Nat) : Prop where
-  matchPat : ∀ (Φ : FnTyEnv) cx p c τ v, monotone (fun j => Tr.matchPat (Φ := Φ) (f j) cx p c τ v)
-  subPats : ∀ (Φ : FnTyEnv) cx ts v ps acc, monotone (fun j => Tr.subPats (Φ := Φ) (f j) cx ts v ps acc)
+  matchPat : ∀ (Φ : FnTyEnv) use cx p c τ v, monotone (fun j => Tr.matchPat (Φ := Φ) use (f j) cx p c τ v)
+  subPats : ∀ (Φ : FnTyEnv) use cx ts v ps acc, monotone (fun j => Tr.subPats (Φ := Φ) use (f j) cx ts v ps acc)
   payload : ∀ (Φ : FnTyEnv) cx tmp pts i fs subs τ v,
     monotone (fun j => Tr.payload (Φ := Φ) (f j) cx tmp pts i fs subs τ v)
   tr : ∀ Φ Γ cx e, monotone (fun j => Tr.tr (f j) Φ Γ cx e)
@@ -289,10 +289,10 @@ local macro "lift_fuel " eqn:ident : tactic =>
 set_option maxHeartbeats 2000000 in
 private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
   constructor
-  · intro Φ cx p c τ v
+  · intro Φ use cx p c τ v
     cases p
     lift_fuel matchPat.eq_def
-  · intro Φ cx ts v ps acc
+  · intro Φ use cx ts v ps acc
     cases ps
     lift_fuel subPats.eq_def
   · intros; lift_fuel payload.eq_def

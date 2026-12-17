@@ -635,7 +635,7 @@ def trResultBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStm
       let tmp := cx.temp "l"
       let c ← cx.checkTy v.sp
       let v ← trLetValue fuel Φ Γ cx ann v
-      let r ← matchPat fuel cx.deeper pat c v.ty (fun _ => varAt tmp v.ty)
+      let r ← matchPat .binding fuel cx.deeper pat c v.ty (fun _ => varAt tmp v.ty)
       if !r.isTrue then throw "translator: a let with a pattern that may not match"
       let τ ← cx.tyAt tail.sp
       let b ← wrapLets r.lets (Γ.extend tmp v.ty) fun Γ' => do
@@ -658,7 +658,7 @@ def trBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStmt → 
       let tmp := cx.temp "l"
       let c ← cx.checkTy v.sp
       let v ← trLetValue fuel Φ Γ cx ann v
-      let r ← matchPat fuel cx.deeper pat c v.ty (fun _ => varAt tmp v.ty)
+      let r ← matchPat .binding fuel cx.deeper pat c v.ty (fun _ => varAt tmp v.ty)
       if !r.isTrue then throw "translator: a let with a pattern that may not match"
       let τ ← cx.tyAt tail.sp
       let b ← wrapLets r.lets (Γ.extend tmp v.ty) fun Γ' => trBlockAt fuel Φ Γ' r.cx τ rest tail
@@ -845,7 +845,7 @@ def trArmsSeq : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) →
     | .mk (.mk (.or alts) _) body asp :: rest =>
       trArmsSeq fuel Φ Γ cx τ c sty v (alts.map (_root_.Surface.Arm.mk · body asp) ++ rest)
     | .mk pat body _ :: rest =>
-      let r ← matchPat fuel cx pat c sty v
+      let r ← matchPat .testing fuel cx pat c sty v
       let b ← wrapLets r.lets Γ fun Γ' => trAt fuel Φ Γ' r.cx τ body
       if r.isTrue then return b
       return Tm.ite (← r.cond Γ) b (← trArmsSeq fuel Φ Γ cx τ c sty v rest)
@@ -874,7 +874,7 @@ def trAlternatives : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty
     | .mk (.or alts) _ :: rest =>
       trAlternatives fuel Φ Γ cx τ c sty v (alts ++ rest) test body
     | pat :: rest =>
-      let r ← matchPat fuel cx pat c sty v
+      let r ← matchPat .testing fuel cx pat c sty v
       let g ← match test with
         | none => pure (Tm.boolLit true)
         | some e => wrapLets r.lets Γ fun Δ => trAt fuel Φ Δ r.cx .bool e
@@ -1351,7 +1351,7 @@ def trBlockA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
       let c ← cx.checkTy v.sp
       let e ← tr fuel Φ Γ cx v
       let tmp := cx.temp "l"
-      let r ← matchPat fuel cx.deeper pat c e.ty (fun _ => varAt tmp e.ty)
+      let r ← matchPat .testing fuel cx.deeper pat c e.ty (fun _ => varAt tmp e.ty)
       let Γt := Γ.extend tmp e.ty
       return alg.letAct tmp e.tm (alg.req (← r.cond Γt)
         (← wrapLetsA alg r.lets Γt fun Γ' => trBlockA fuel Φ Γ' r.cx F alg out rest tail))
@@ -1369,7 +1369,7 @@ def trLet : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Ty
       -- Each step of the action, its value bound to the pattern, then the rest of the block.
       let (_, _, _, retC) ← actionOf cx key
       let ret ← cx.lay retC
-      let r ← matchPat fuel cx.deeper pat retC ret (fun _ => varAt tmp ret)
+      let r ← matchPat .binding fuel cx.deeper pat retC ret (fun _ => varAt tmp ret)
       if !r.isTrue then throw "translator: a let with a pattern that may not match"
       let k : (Γ' : TyEnv) → STm Φ Γ' → E (F Γ') := fun Γ' w => do
         return alg.letAct tmp (← w.at ret "an action's value") (← wrapLetsA alg r.lets (Γ'.extend tmp ret) fun Γ'' =>
@@ -1404,7 +1404,7 @@ def trLet : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Ty
         return alg.letAct xv e.tm (← trBlockA fuel Φ (Γ.extend xv e.ty) (cx.bind x.text) F alg out rest tail)
       | pat =>
         let c ← cx.checkTy v.sp
-        let r ← matchPat fuel cx.deeper pat c e.ty (fun _ => varAt tmp e.ty)
+        let r ← matchPat .binding fuel cx.deeper pat c e.ty (fun _ => varAt tmp e.ty)
         if !r.isTrue then throw "translator: a let with a pattern that may not match"
         return alg.letAct tmp e.tm (← wrapLetsA alg r.lets (Γ.extend tmp e.ty) fun Γ' =>
           trBlockA fuel Φ Γ' r.cx F alg out rest tail)
@@ -1507,7 +1507,7 @@ def trArmsSeqA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv �
     | .mk (.mk (.or alts) _) body asp :: rest =>
       trArmsSeqA fuel Φ Γ cx F alg out c sty v (alts.map (_root_.Surface.Arm.mk · body asp) ++ rest)
     | .mk pat body _ :: rest =>
-      let r ← matchPat fuel cx pat c sty v
+      let r ← matchPat .testing fuel cx pat c sty v
       let b ← wrapLetsA alg r.lets Γ fun Γ' => trA fuel Φ Γ' r.cx F alg out body
       if r.isTrue then return b
       let cond ← r.cond Γ
