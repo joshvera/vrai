@@ -71,6 +71,10 @@ private def fits (n : Nat) (kind : _root_.Surface.ExprKind) : Bool :=
   unless !fits 3 (.mapOf key truth [first]) && fits 4 (.mapOf key truth [first]) &&
       !fits 4 (.setOf truth [first] none) && fits 5 (.setOf truth [first] none) do
     throw <| IO.userError "unexpected name-key domain allowance"
+  let empty : SExpr := .mk (.tuple []) ⟨13,18⟩
+  if fits 10 (.mapOf key truth [second]) || fits 10 (.mapOf key truth bs) ||
+      fits 10 (.mapOf empty truth []) then
+    throw <| IO.userError "unexpected map key shape"
   -- The key fits at nine. The value loses one unit to the empty projection suffix.
   let deep : SExpr := .mk (.unary .not test) ⟨18,21⟩
   unless fits 9 (.mapOf keys test bs) && !fits 9 (.mapOf keys deep bs) &&
@@ -439,7 +443,9 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
-    ``setScan, ``nameMapScan, ``tupleMapScan,
+    ``mapDomainValue, ``reachedLayout, ``tupleRead, ``UnionScan.children,
+    ``scannedSet, ``scannedMapName, ``scannedTupleMap,
+    ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,

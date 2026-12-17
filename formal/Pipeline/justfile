@@ -195,7 +195,7 @@ experimental-whole-batch:
     lake env lean -j1 scripts/WholeBodyQuantTest.lean | tee "$log"
     grep -Fxq 'Verified tuple-map constant and receiver controls' "$log"
     grep -Fxq 'Verified set filter and map key fuel boundaries' "$log"
-    grep -Fxq 'Verified 136 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 144 quantifier axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
     lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily

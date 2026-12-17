@@ -462,5 +462,69 @@ theorem nameMapScan {x y : Ident} {path kp key pos binder : Span} {dom : Domain}
       singleResult plain run rfl (fun _ _ h => h) tail⟩
   · contradiction
 
+/-- The two parent rules cover every map comprehension that passes
+the scan. Empty, qualified and multi-name non-tuple keys cannot pass. -/
+inductive MapShape : Expr → List Binder → Prop where
+  | name {x y : Ident} {kp path key pos binder : Span} {dom : Domain}
+      (same : y.text = x.text) :
+      MapShape (.mk (.path ⟨[y],kp⟩) key) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]
+  | tuple {keys key bs} (ok : keyMatches (.mk (.tuple keys) key) bs = true) :
+      MapShape (.mk (.tuple keys) key) bs
+
+private theorem oneName {xs : List Binder} {y : Ident} {kp key : Span}
+    (hit : xs.mapM (fun (.mk p _ _) => simple p) = some [y.text]) :
+    MapShape (.mk (.path ⟨[y],kp⟩) key) xs := by
+  cases xs with
+  | nil => cases hit
+  | cons item rest =>
+    obtain ⟨p,dom,binder⟩ := item
+    rw [List.mapM_cons] at hit
+    obtain ⟨s,head,tail⟩ := Option.bind_eq_some_iff.mp hit
+    obtain ⟨ss,more,endList⟩ := Option.bind_eq_some_iff.mp tail
+    cases endList
+    cases rest with
+    | cons =>
+      rw [List.mapM_cons] at more
+      obtain ⟨_,_,tail⟩ := Option.bind_eq_some_iff.mp more
+      obtain ⟨_,_,bad⟩ := Option.bind_eq_some_iff.mp tail
+      cases bad
+    | nil =>
+      change simple p = some y.text at head
+      unfold simple at head
+      split at head
+      · rename_i x path pos
+        exact .name (Option.some.inj head).symm
+      · contradiction
+
+private theorem checkedShape {e : Expr} (ok : keyMatches e bs = true) : MapShape e bs := by
+  obtain ⟨kind,key⟩ := e
+  have h := ok
+  unfold keyMatches at h
+  cases hit : bs.mapM (fun (.mk p _ _) => simple p) with
+  | none => erw [hit] at h; contradiction
+  | some names =>
+    erw [hit] at h
+    cases kind <;> try contradiction
+    case path p =>
+      obtain ⟨xs,kp⟩ := p
+      match xs with
+      | [y] =>
+        change (names == [y.text]) = true at h
+        rw [eq_of_beq h] at hit
+        exact oneName hit
+      | [] | _ :: _ :: _ => contradiction
+    case tuple => exact .tuple ok
+
+theorem mapShape {e : Expr}
+    (scan : Scanned (d+1) c n (.value (.mk (.mapOf e value bs) sp))) :
+    MapShape e bs := by
+  unfold Scanned at scan
+  obtain ⟨_,_,more⟩ := bindSuccess scan
+  obtain ⟨_,_,more⟩ := bindSuccess more
+  dsimp only [Expr.k,Expr.sp] at more
+  split at more
+  · rename_i ok
+    exact checkedShape ok
+  · contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
