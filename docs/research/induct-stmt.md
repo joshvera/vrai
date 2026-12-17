@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 241 named
+The `experimental-whole-batch` recipe builds it and checks all 243 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -105,8 +105,8 @@ leave a selected action uncovered.
 
 ## Checkpoint 4, limits change request #2 (accepted)
 
-`ActionChildren.matching` remains an explicit obligation. In a selected
-`next(self)`, use `let x: Option<Option<Bool>> = None;`, 992 separate
+The original counterexample to `ActionChildren.matching` used a selected
+`next(self)` with `let x: Option<Option<Bool>> = None;`, 992 separate
 `require true;` guards, then `require let Some(None) = x;` and `self`.
 Checking, selection and the round 11 scan all succeed. Five units remain.
 Translation reaches `matchPat 2` on `None`, then `payload 1` and
@@ -445,14 +445,32 @@ flag. A successful pattern retains the caller's final checker state.
 * `ActionLetChildren` covers inline calls, bound patterns and set or map
   expressions. `boundWrites` recovers the actual step edge and ordered
   checker writes. The statement proof handles the caller's continuation.
-* `ActionChildren` covers guard expressions, scrutinee lookup, refutable
-  patterns and the children of the action tail. `guardBoolean` derives
-  the checked guard type. A matching guard retains the pattern result
-  and the successful refutability check.
+* `ActionChildren` covers guard expressions, scrutinee lookup, constructor
+  reads and the children of the action tail. `guardBoolean` derives
+  the checked guard type. None of the children supplies a translated
+  guard pattern or a translated suffix.
 
-These are mutual proof obligations. None asks for the caller's suffix
-translation. The limit definitions, selection and checked judgments come
-from round 11 unchanged.
+### Refutable guards
+
+[`Guard.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtGuardCheck.lean)
+inducts on the depth of `Check.patternAt`. It covers wildcard, Boolean,
+integer (including fixed width), path, positional, named and tuple
+patterns. The scanner excludes bit-vector syntax and nested alternatives.
+`Fields.run` uses the scan at each field's remaining fuel. Named fields
+use the declaration index in the order written, including shorthand.
+
+`Guard.matching` gives `actionCases` the actual test, ordered lets and
+suffix scope. `StmtPath.spare` protects earlier tuple and step aliases
+by depth. `Valid.wrapped` evaluates a constructor's test under the payload
+variable and keeps that variable in the suffix only when the payload
+contributes lets. `missingState` preserves the whole checker state.
+
+The remaining `ActionChildren.constructors` law is
+[`Guard.Lookups`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtGuardLookups.lean).
+At each constructor probe it relates the recorded prefix to the final
+table, including a miss, and preserves owner, unit, recording and
+lexical lookups. `Each` advances only through successful child checks.
+The statement proof uses the reviewed scanner and selection unchanged.
 
 ## Reusing statement visits in expressions
 

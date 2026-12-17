@@ -2,7 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyCases
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardLookups
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
 
 /-! F0019, #440. Supply the two statement inductions with children of
 the actual checker calls. Each child gets the scan at its own fuel.
@@ -267,7 +267,7 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     · intro Δ ext
       exact frame.afterChoice here.path.separate ext write (by rw [here.finalState]; exact lay)
 
-/-- Two expression sites, one refutable pattern and the children of
+/-- Two expression sites, constructor lookups and the children of
 the checked action tail. In a matching guard the scrutinee has no
 expected type, so the lookup law uses its exact type. -/
 structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F) : Prop where
@@ -284,18 +284,13 @@ structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F
     (Check.exprAt d e none).run b = .ok (v,u) → Scanned 1000 (scanCx c) n (.value e) →
     ∃ σ t, Front.lay st Front.layDepth v.ty = some σ ∧ tr n Φ Γ c e = .ok ⟨σ,t⟩ ∧
       u.within = b.within ∧ BodyEntry.Scope u Γ c
-  /-- The checked guard must supply its condition, ordered lets and suffix scope. -/
-  matching : ∀ {d b p e s xs tail n Γ c v u pat a missing m σ},
+  /-- Only the table reads at the successfully checked pattern prefixes.
+  The pattern translation, test, ordered lets and suffix frame are derived. -/
+  constructors : ∀ {d b p e s xs tail n Γ c v u pat a},
     StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
-    (Check.exprAt d e none).run b = .ok (v,u) → Frame u Γ c →
+    (Check.exprAt d e none).run b = .ok (v,u) →
     (Check.patternAt d p v.ty none).run u = .ok (pat,a) →
-    (Check.missing v.ty [pat]).run a = .ok (some missing,m) →
-    Front.lay st Front.layDepth v.ty = some σ →
-    BodyLimits.pattern (scanCx c) false n v.ty p = .ok () →
-    ∃ r : PRes Φ, matchPat n c.deeper p v.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
-      (∃ test, r.cond (Γ.extend (c.temp "l") σ) = .ok test) ∧
-      Ready r.lets (Γ.extend (c.temp "l") σ) ∧ m.within = b.within ∧
-      BodyEntry.Scope m (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx
+    Guard.Lookups (scanCx c) d u p v.ty
   tail : ∀ {d state b e z n Γ c σ},
     ActionReached rs (d+1) state b [] e z n Γ c alg out →
     Front.lay st Front.layDepth state = some σ → TailChildren Γ c alg out state σ d n b z e
@@ -326,10 +321,14 @@ theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
       rw [ih.lookup here.site expr read] at seen
       obtain ⟨σ,t,lay,term,owner,scope⟩ := ih.scrutinee here.site expr scan
       have frame := here.site.frame.afterCheck (((Pass.step d).exprAt _ _).run expr) owner scope
-      obtain ⟨r,run,test,ready,owner',scope'⟩ := ih.matching here.site expr frame pat miss lay seen
+      have layout := lay
+      rw [← here.site.finalState] at layout
+      obtain ⟨r,run,test,ready,owner',scope'⟩ := Guard.matching (Φ := Φ) (a := scanCx c)
+        frame here.site.path.separate here.site.path.spare rfl
+        (ih.constructors here.site expr pat) pat miss layout seen
       exact ⟨_,_,σ,t,r,expr,lay,term,run,test,ready,patternPost here.site.finalState
         ((patternCaller Φ n).1 _ _ _ _ _ _ run) here.site.frame
-        (((Pass.step (d+1)).stepStmtAt _).run head) owner' scope'⟩
+        (((Pass.step (d+1)).stepStmtAt _).run head) (owner'.trans owner) scope'⟩
 
 /-- The request-level statement obligations, conditional only on
 lookup laws and the mutual children at actual checker occurrences. -/
