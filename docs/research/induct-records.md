@@ -60,7 +60,7 @@ part of the match cases.
 
 [`BodyRecords`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecords.lean)
 is built by `experimental-whole-batch`, which
-[audits all 29 named theorems](../../formal/Pipeline/scripts/WholeBodyRecordsTest.lean).
+[audits the original 29 theorems](../../formal/Pipeline/scripts/WholeBodyRecordsTest.lean).
 The two strong inductions use the
 successful checker equation at decreasing depth. Round 9 uses the
 [statement interface](induct-stmt.md) directly. `ValuePath` and
@@ -82,9 +82,36 @@ The named lemmas cover the empty product and row, nullary injection,
 component and field translation, bound lookup and range membership,
 pattern leaves, empty suffixes, alternative expansion and composition.
 Composition uses the actual pattern result, including its ordered lets and
-context. The five [unfinished examples](../../formal/Pipeline/scripts/WholeBodyRecordsOpen.lean)
-remain outside every gate. Their 29 open obligations cover checker inversion,
-layout, budget, children and branches. They do not establish `checkedSound`.
+context.
+
+## Checkpoint 2
+
+This checkpoint proves how to compose the checked children. The parent
+induction must still provide the occurrence reads, budgets and children
+listed below. The results do not yet imply `checkedSound`. No case
+adds a premise to #440 or changes the scan.
+
+The five [checkpoint 1 drafts](https://github.com/vrai-lang/vrai/blob/b38b1c40cf578e541a6d41cfe3c3b57626ba8352/formal/Pipeline/scripts/WholeBodyRecordsOpen.lean)
+had 29 holes. The table accounts for them by case. A conditional lemma
+leaves its hypotheses to prove at the selected visit. Retiring the
+drafts closes none of those hypotheses.
+
+| Draft cases | Composition proved | Remaining work at the selected checker run |
+| --- | --- | --- |
+| Patterns (8) | [Guards](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordGuards.lean) uses the shared checker induction for Boolean and integer tests, paths, positional and named fields, and nested tuples. `LiteralTree.lookups` needs no constructor table. `guardPlan` returns the scope and lets of the same result as its test. | Supply the recording modes, expression laws and `GuardTypeAt`. Outside guards, derive constructor lookup agreement for each arm. `BitPattern` and `NestedAlternative` remain scanner refusals. |
+| Conversion, empty and nonempty tuples, component, stored and derived fields (6) | [BodyExpr.Cases.translate](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean) uses the smaller checker runs for tuple elements, selection by index and stored projections. It also excludes a successful guarded match. | Prove the observation and fuel laws, `meet` at conversions, and the selected call on a derived receiver. |
+| Construction and update (4) | [Rows](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordRows.lean) builds declaration-order slots for explicit children, ordinary visible locals, nullary constructors and inherited fields. `rowTerm` in the shared expression induction and the record family distinguish an absent, variable or computed base. `namedVariant` injects a named row. | Recover declaration arity and field reads. Supply explicit children under the base binder when required. Handle receiver and Nat shorthands separately and prove the applicable shorthand and option limits. |
+| Constructor paths and calls (4) | [Constructors](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordConstructors.lean) derives the slot from the payload table and injects at any index. `Arguments` pairs each destination with one positional argument. `genericNullary`, `positional` and `inferredSome` keep recorded resolution separate from inference. | Recover the correct instance owner, final resolution, layouts and argument children. Show that a declared callee takes precedence over the spelling `Some`. |
+| Value matches (2) | The [ordered](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Match.lean) and [flat](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Flat.lean) value rules compose the selected body terms. `expandAt` preserves source order. | Restore the original positions after first-arm inference and sibling joins. Build the coverage and ordered derivations, including completed flat refusal before retry. |
+| Predicate lets (2) | [predicatePlan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordLets.lean) uses the actual annotation, right-hand side and pattern runs. `RhsChildren.translate` supplies the name or recursive destructuring plan. `valueReads` identifies the ordered writes including the internal tuple name. | Instantiate `LetLookups` and the right-hand side induction at the reached suffix. |
+| Step matches (2) | [Actions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordActions.lean) recovers every enter, pattern, step branch, leave and final exhaustiveness check from `ActionReached`. Each expansion retains that arm's origin. `sequentialStep` covers direct ordered dispatch. [flatStep](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordFlat.lean) composes indexed tests and payload bindings. | Derive `OrderedSteps` and `FlatChild` from the scan and branch induction. Relate later alternatives' temporary scopes to the exported bindings using the checker run. Prove retry after a refused constructor probe, excluding exhaustion. |
+| Range field (1) | [Bounds](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordBounds.lean) inverts both bound writes. `scannedRange` uses the retained expression at fuel 998, in its own unit and owner. Only the upper adjustment can be pending. | Recover the type visits and cache preservation through the final state, follow the field through the generated invariant scan and supply each bound expression child. |
+
+`experimental-whole-batch` builds the seven modules and runs
+[WholeBodyRecordsTest](../../formal/Pipeline/scripts/WholeBodyRecordsTest.lean).
+It checks a nested literal pattern and audits 51 named results for
+dependencies outside `propext`, `Classical.choice` and `Quot.sound`.
+The three whole models remain regression checks.
 
 ## Enumeration from the checker
 
