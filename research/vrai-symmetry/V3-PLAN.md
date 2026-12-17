@@ -18,7 +18,7 @@ The sealer confirmed every row applies and compiles at the candidate in the defa
 
 ## Approved budget
 
-The V2 balance of 40m40s plus 620 approved minutes gives 660m40s available. V3 is capped at **660 aggregate hosted Linux runner-minutes**. The final 40s are outside the V3 allocation.
+The V2 balance of 40m40s plus 620 approved minutes gives 660m40s available. V3 is capped at **660 aggregate hosted Linux runner-minutes**. The later #458 bounded rerun charged 70s. Enforce the smaller remaining cumulative balance of **659m30s**. The final private attempt is conditional on both eligibility and remaining funds.
 
 | Work | Full dispatch ceilings | Minutes |
 |---|---:|---:|
@@ -38,3 +38,37 @@ These are hard planning caps including setup, artifacts, scans and failures. War
 4. Only the evaluator unseals and runs privately outside the public repo. Qualify compilation, activation and an independent observable difference. Run each patch alone against the contract and full comparator separately. Use seeds 10000–10255, ≤32 inputs each through inspection. Count only independently replayed semantic rejections. Valid survivors stay in the denominator. Use ordered reserves only for proven invalidity.
 
 Require eight valid cases, ≥7/8 detected, every critical case and ≥2 incremental detections with completed passing comparator runs on those faults. Archive failures and exclusions. Apply [V0’s decision rules](https://github.com/vrai-lang/vrai/blob/216573898c5fdde55ba9002f6775ba6c4f77f207/research/vrai-symmetry/PREREGISTRATION.md#L315-L321) unchanged. Stop for review before any V4 work.
+
+## Public evidence and review boundary
+
+The V3 controller runs in its own checkout. The public development arm
+copies only the entry point and rejection-aware driver into the disposable
+candidate. The candidate adapter supplies the fixture and panel to the
+bridge. Record the loaded module path and check its pinned digest. Keep
+the unmodified V2 driver for clean and timing runs. The control driver
+checks conformance failures at their actual input, including step six
+on four-slot schedules. Freeze both binaries.
+
+After history restores the engine, it builds and inventories the full
+default-feature comparator. The freeze arm takes the first accepted clean
+run ID in `v3_run` and the history run ID in `history_run`. It verifies
+the two named public artifacts, writes and checks `FROZEN.sha256` and
+records the two public commitments in its header and hashed provenance.
+The controller root, nested `candidate/reference`, `clean-evidence` and
+`history-evidence` reproduce its paths. Commit the emitted manifest,
+provenance and baseline settings and review them before any private run.
+
+The cold control run ID is the pair ID. Supply it to the contract in
+`v3_run`. Each arm records empty Cargo home and target state before
+work. Keep the completed workflow metadata as `run.json` beside each
+artifact, including databaseId, attempt, status, conclusion, headSha,
+createdAt, updatedAt and url. The `cold-pair` recipe binds both IDs,
+checks environment and revision equality and writes the wall-time delta
+only after both workflows finish. Retain over-limit measurements.
+
+The independent evaluator alone runs `evaluation` on private runners,
+with the workflow's repository visibility supplied as
+`KEEP_REPOSITORY_VISIBILITY`. The recipe drives the reserved seed range
+against the frozen clean inventory. The evaluator separately runs the
+deterministic inventory, fixed regressions and comparator, and adjudicates
+any unresolved observation by independent replay. No exception earns credit.

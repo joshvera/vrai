@@ -4,9 +4,13 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
+# This entry point is copied into the disposable candidate checkout.
+# Reject any module shadowing before running a single control.
+import adapter
 from adapter import drive
 from fixtures import FIXTURES, FOUR
 from four import verify_four
@@ -224,6 +228,15 @@ def control(name: str, clean: Path) -> Json:
 
 
 if __name__ == "__main__":
+    equal(ROOT.resolve(), OUT.parents[2], "only use the pinned candidate modules")
+    expected = (Path.cwd() / "adapter.py").resolve(strict=True)
+    loaded = Path(adapter.__file__).resolve(strict=True)
+    equal(loaded, expected, "loaded adapter must belong to the candidate")
+    equal(digest(loaded), "6c033f2580221f8df483bab4bca4f980b206455cb12bec58deb2d34fc92ca645",
+          "f0207aa4 adapter SHA-256")
+    binding = {"path": str(loaded), "sha256": digest(loaded), "candidate": os.environ["GITHUB_SHA"]}
+    save(OUT / "adapter.json", binding)
+    print("loaded adapter", binding, flush=True)
     arm = sys.argv[1]
     for panel, text in {**FIXTURES, **FOUR}.items():
         (OUT / f"{panel}.spock").write_text(text)

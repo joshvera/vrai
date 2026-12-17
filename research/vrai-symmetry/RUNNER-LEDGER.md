@@ -7,9 +7,10 @@ repository pushes are outside this ledger. Times below are seconds.
 ## V3 authorization, 2026-12-17
 
 Josh approved 620 additional hosted runner-minutes (37,200s). This raises
-the cumulative cap from 37,800s to 75,000s. After 35,360s through V2,
-**39,640s (660m40s)** remain. The [V3 plan](V3-PLAN.md) reserves 39,600s.
-V3 starts with a hard cap of **39,600s**. Leave the other 40s unallocated.
+the cumulative cap from 37,800s to 75,000s. The final #458 bounded rerun
+below charged 70s after V2's 35,360s, so 35,430s have been used.
+The [V3 plan](V3-PLAN.md) caps this phase at 39,600s. Use the smaller
+cumulative balance of **39,570s (659m30s)** for admission.
 Check the full ceiling of each arm before starting it.
 
 Josh approved the sealer's [recorded port](https://github.com/vrai-lang/vrai/issues/431#issuecomment-7805687806)
@@ -17,6 +18,22 @@ to `f0207aa42deab92288467ddf76d595a1f44676e1`, published at 12:18:40Z.
 It links `1d359b6d6a0e8da54186bf2570a23c8df0635789622ac2cb67ca2ade3a458324`
 to the original `06414217baf8801a062ef88c47fbabb4ea87b4a7ed8137c5a13bde07d6b66e3d`.
 The evaluator confirmed both builds compile for every row.
+
+### V3 dispatches
+
+Wall seconds include queues. Charges sum the active job seconds, including
+registration and log scan, in job start order. Balance starts at 39,570s.
+
+| Run | Arm | Ceiling | Jobs | Charge | Wall | Balance | Result |
+|---|---|---:|---|---:|---:|---:|---|
+| [50051365314](https://github.com/vrai-lang/vrai/actions/runs/50051365314) | clean | 960 | 14 + 164 + 179 + 6 | 363 | 497 | 39207 | Cancelled on review hold, no credit |
+
+The pre-review run on the pinned V2 branch started at 12:20:02Z.
+Cancellation was requested at 12:27:23Z on the review hold. The final
+scan completed and the workflow closed at 12:28:19Z. Charge **363s
+(6m03s)**, leaving **39,207s (653m27s)** under the cumulative limit.
+No clean repetition, timing or detection credit. No subsequent dispatch
+before independent review.
 
 ## V2 clean checkpoint
 

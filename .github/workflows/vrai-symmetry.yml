@@ -7,6 +7,14 @@ on:
         type: choice
         options: [off_v3, dev1, dev2, history, freeze, cold_control, cold_contract]
         default: off_v3
+      v3_run:
+        description: Accepted clean run ID for freeze, or the cold control run ID for cold_contract
+        type: string
+        default: ''
+      history_run:
+        description: Successful history run ID for freeze
+        type: string
+        default: ''
       v2:
         description: Clean V2 or one arm of the preliminary warm comparison
         type: choice
@@ -132,6 +140,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
     container:
       image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
       credentials:
@@ -152,10 +161,26 @@ jobs:
           ref: b18fba7a1bb736e42f23f5a0e7fe0fd8beeb8b01
           path: candidate/reference
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.v3 == 'freeze'
+        with:
+          name: keep-v2-${{ inputs.v3_run }}-1
+          run-id: ${{ inputs.v3_run }}
+          github-token: ${{ github.token }}
+          path: clean-evidence
+      - uses: actions/download-artifact@v4
+        if: inputs.v3 == 'freeze'
+        with:
+          name: keep-v3-${{ inputs.history_run }}-1
+          run-id: ${{ inputs.history_run }}
+          github-token: ${{ github.token }}
+          path: history-evidence
       - name: Execute public arm
         timeout-minutes: ${{ inputs.v3 == 'history' && 30 || inputs.v3 == 'cold_contract' && 21 || (inputs.v3 == 'dev1' || inputs.v3 == 'dev2') && 24 || 2 }}
         env:
           ARM: ${{ inputs.v3 }}
+          SOURCE_RUN: ${{ inputs.v3_run }}
+          HISTORY_RUN: ${{ inputs.history_run }}
         run: just --justfile research/vrai-symmetry/justfile v3 "$ARM"
       - uses: actions/upload-artifact@v4
         if: always()

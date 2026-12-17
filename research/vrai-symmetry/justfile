@@ -177,7 +177,8 @@ v3 arm:
     test "$GITHUB_ACTIONS" = true
     arm={{quote(arm)}}
     public="$PWD"
-    controller="$GITHUB_SHA"
+    python3 -B -m unittest -v test_v3
+    export CONTROLLER="$GITHUB_SHA"
     cd ../../candidate/research/vrai-symmetry
     candidate=f0207aa42deab92288467ddf76d595a1f44676e1
     test "$(git -c safe.directory='*' rev-parse HEAD)" = "$candidate"
@@ -187,29 +188,48 @@ v3 arm:
     test ! -e ../../spock/target
     test ! -e ../../reference/spock/target
     export GITHUB_SHA="$candidate" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-    echo "controller=$controller candidate=$candidate arm=$arm run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT runner=ubuntu-24.04 memory=12g cache=none" | tee /tmp/v3-arm
+    echo "controller=$CONTROLLER candidate=$candidate arm=$arm run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT runner=ubuntu-24.04 memory=12g cache=none" | tee /tmp/v3-arm
     case "$arm" in
-      cold_control) mkdir results; just registration-digest ;;
-      cold_contract)
-        just v2-build
-        V2_ARM=repeat V2_BASELINE="$candidate:b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac" just v2 ;;
+      cold_control|cold_contract)
+        export CARGO_HOME="$(mktemp -d)"
+        python3 -B "$public/timing.py" record "$arm" /tmp/cold.json
+        if [[ "$arm" = cold_control ]]; then
+          mkdir results
+          just registration-digest
+        else
+          just v2-build
+          V2_ARM=repeat V2_BASELINE="$candidate:b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac" just v2
+        fi
+        cp /tmp/cold.json results/cold.json ;;
       freeze)
         mkdir results
-        (cd ../../spock && cargo +1.97 test --locked -p spock_engine --test symmetry --config 'profile.dev.package."*".opt-level=0' -- --list) | tee results/inventory.txt
-        grep -Fx '16 tests, 0 benchmarks' results/inventory.txt
-        test "$(grep -c ': test$' results/inventory.txt)" -eq 16
-        rustc +1.97 -Vv > results/toolchain.txt
-        cargo +1.97 -V >> results/toolchain.txt
-        python3 --version >> results/toolchain.txt ;;
+        python3 -B "$public/freeze.py" freeze
+        test -s results/FROZEN.sha256 ;;
       dev1|dev2|history)
         # Only rejection replay differs from the V2 driver. The reference
         # engine stays at M0. The pinned adapter loads before controller code.
         cp "$public/drive.rs" drive.rs
         just v2-build
-        export PYTHONPATH="$PWD"
-        python3 -BP "$public/faults.py" "$arm" 2>&1 | tee results/controls.log
-        test -s "results/$arm.json" ;;
+        cp "$public/faults.py" faults.py
+        sha256sum faults.py drive.rs > results/control-sources.sha256
+        python3 -B faults.py "$arm" 2>&1 | tee results/controls.log
+        test -s "results/$arm.json"
+        if [[ "$arm" = history ]]; then
+          git -c safe.directory='*' diff --exit-code HEAD -- ../../spock/crates/spock_engine/src
+          python3 -B "$public/freeze.py" inventory
+        fi ;;
       *) exit 2 ;;
     esac
     cp /tmp/v3-arm results/arm.txt
     (cd results && find . -type f ! -name V3SUMS -print0 | sort -z | xargs -0 sha256sum > V3SUMS)
+
+# Evaluator only, outside public CI. The frozen V2 scorer, fixtures and
+# reference driver remain outside the patched source tree.
+evaluation reference: registration-digest
+    test "$GITHUB_ACTIONS" = true && test "$GITHUB_REPOSITORY" != vrai-lang/vrai && test "$KEEP_REPOSITORY_VISIBILITY" = private
+    python3 -B evaluation.py {{quote(reference)}}
+
+# Run after both workflows complete. Each directory contains cold.json
+# from its artifact and run.json from the final status poll.
+cold-pair control contract output:
+    python3 -B timing.py pair {{quote(control)}} {{quote(contract)}} {{quote(output)}}
