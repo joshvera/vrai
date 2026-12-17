@@ -615,4 +615,24 @@ example (selected : BodyLimits.roots st = .ok rs)
         exact ⟨_,valueName path pat s read done⟩
     · sorry -- pattern and tail type lookup, annotation replay if present
 
+private def drawProbe (sp : Span) (d r : SExpr) : SStmt :=
+  .let_ (.mk (.path ⟨[⟨"x",sp⟩],sp⟩) sp) none
+    (.mk (.call (.mk (.path ⟨[⟨"one_of",sp⟩],sp⟩) sp)
+      [.mk none (.mk (.call (.mk (.path ⟨[⟨"choices",sp⟩],sp⟩) sp)
+        [.mk none d,.mk none r]) sp)]) sp) sp
+
+/-- A binary set-valued call is still a draw when its name is not maps. -/
+theorem binaryDraw (sp : Span) (d r : SExpr) :
+    let choices : SExpr := .mk (.call (.mk (.path ⟨[⟨"choices",sp⟩],sp⟩) sp)
+      [.mk none d,.mk none r]) sp
+    trBlockA (k+1) Φ Γ cx F alg out (drawProbe sp d r :: ss) tail = (do
+      cx.annNoNat none
+      let set ← tr k Φ Γ cx choices
+      let t ← setElem "one_of" set.ty
+      return alg.oneOf (cx.name "x") (← set.at (.set t) "one_of's set")
+        (← trBlockA k Φ (Γ.extend (cx.name "x") t) (cx.bind "x") F alg out ss tail)) := by
+  dsimp only
+  rw [trBlockA.eq_def]
+  rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

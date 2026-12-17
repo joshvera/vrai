@@ -1257,9 +1257,9 @@ def trBlockA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
     match stmts with
     | [] => trA fuel Φ Γ cx F alg out tail
     | .let_ (.mk (.path ⟨[x], _⟩) _) ann
-        (.mk (.call (.mk (.path ⟨[oneOf], _⟩) _) [.mk _ (.mk (.call (.mk (.path ⟨[maps], _⟩) _)
+        (.mk (.call (.mk (.path ⟨[oneOf], _⟩) _) [.mk _ (.mk (.call (.mk (.path ⟨[⟨"maps", _⟩], _⟩) _)
           [.mk _ d, .mk _ r]) _)]) _) _ :: rest =>
-      if oneOf.text == "one_of" && maps.text == "maps" then
+      if oneOf.text == "one_of" then
         cx.annNoNat ann
         trOneOfMaps fuel Φ Γ cx F alg x.text d r fun Γ' cx' => trBlockA fuel Φ Γ' cx' F alg out rest tail
       else trLet fuel Φ Γ cx F alg out stmts tail
