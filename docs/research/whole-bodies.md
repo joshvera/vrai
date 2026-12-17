@@ -218,6 +218,15 @@ the initializer, successor and first failing predicate. For a predicate,
 every earlier occurrence. The executable control repeats a successful
 predicate, swaps two failing predicates, then repairs one and finally both.
 
+[BodyLayout.endpointWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutBounds.lean)
+recovers the check in a fresh constant body and its write. Rendering
+the name preserves the checker state. Every successful write retains
+earlier payloads, even for equal keys. At the return of `tyAt` for a
+range, the upper key exists. If either key were absent there,
+`intervalMissing` locates the loss of the distinct lower key within
+the upper expression check. Persistence through arbitrary expression
+checks and from type construction to the final recording remains open.
+
 Three obligations remain here for `checkedCases`. A missing range key
 needs a recording proof. Failed endpoint visits and failed root scans
 need classification in their respective expression and body contexts.
