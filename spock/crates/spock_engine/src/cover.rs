@@ -283,6 +283,20 @@ pub fn with_history(
     refusals: bool,
     selection: impl Into<crate::history::SeedSelection>,
 ) -> (Report, Option<Covered>) {
+    with_history_budget(program, options, families, refusals, selection, options.max_distinct)
+}
+
+/// Keep the model check and ordinary families on their original budget.
+/// Each history stage has its own level-boundary stop.
+#[cfg(feature = "experimental-history-goals")]
+pub fn with_history_budget(
+    program: &Program,
+    options: &Options,
+    families: &[Family],
+    refusals: bool,
+    selection: impl Into<crate::history::SeedSelection>,
+    stage_max_distinct: Option<u64>,
+) -> (Report, Option<Covered>) {
     if !families.contains(&Family::History) {
         return shared_cover(program, options, families, refusals);
     }
@@ -291,7 +305,8 @@ pub fn with_history(
     if let Some(c) = &mut covered
         && c.failure.is_none()
     {
-        crate::history::ladder(program, options, selection.into(), c);
+        let stage_options = Options { max_distinct: stage_max_distinct, ..*options };
+        crate::history::ladder(program, &stage_options, selection.into(), c);
     }
     (report, covered)
 }

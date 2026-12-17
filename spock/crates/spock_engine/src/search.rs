@@ -689,7 +689,7 @@ enum Mode<'r> {
     Reach(&'r crate::walk::Reach<'r>),
     /// Explore nothing: replay a case's inputs from the initial states, checking whether the
     /// model takes each one as the case expects ([`crate::walk::Replay`]).
-    Replay(&'r crate::walk::Replay<'r>),
+    Replay(&'r crate::walk::Replay<'r>, Option<(ActionId, &'r [usize])>),
     /// [`Mode::Check`], then a certificate for one of the model's refinements (F0014),
     /// left in the request.
     Certify {
@@ -732,7 +732,26 @@ pub(crate) fn replay(
     backend: Backend,
     replay: &crate::walk::Replay<'_>,
 ) -> Report {
-    checked(program, options, backend, Mode::Replay(replay), None, false).0
+    checked(program, options, backend, Mode::Replay(replay, None), None, false).0
+}
+
+#[cfg(feature = "experimental-history-goals")]
+pub(crate) fn history_replay(
+    program: &Program,
+    options: &Options,
+    replay: &crate::walk::Replay<'_>,
+    entry: ActionId,
+    positions: &[usize],
+) -> Report {
+    checked(
+        program,
+        options,
+        Backend::default(),
+        Mode::Replay(replay, Some((entry, positions))),
+        None,
+        false,
+    )
+    .0
 }
 
 /// The shortest behaviors to the states a replay of `reach`'s inputs goes through.
@@ -1766,6 +1785,7 @@ fn run(
             #[cfg(feature = "experimental-history-goals")]
             history: match mode {
                 Mode::CoverFrom(seeds) => seeds.probe,
+                Mode::Replay(_, Some((entry, _))) => Some(entry),
                 _ => None,
             },
             arms: arms.is_some(),
@@ -1925,18 +1945,20 @@ fn run(
                         0,
                     ),
                 },
-                (None, Mode::Replay(replay)) => match search.replayed(replay) {
-                    Ok(()) => (Outcome::Ok, 1),
-                    Err(message) => (
-                        Outcome::Error {
-                            message,
-                            span: None,
-                            trace: Vec::new(),
-                            kind: ErrorKind::Internal,
-                        },
-                        0,
-                    ),
-                },
+                (None, Mode::Replay(replay, probes)) => {
+                    match search.replayed(replay, probes.map(|(_, positions)| positions)) {
+                        Ok(()) => (Outcome::Ok, 1),
+                        Err(message) => (
+                            Outcome::Error {
+                                message,
+                                span: None,
+                                trace: Vec::new(),
+                                kind: ErrorKind::Internal,
+                            },
+                            0,
+                        ),
+                    }
+                }
                 (None, _) => search.levels(),
             };
             if let Mode::Reach(reach) = mode
@@ -1945,7 +1967,7 @@ fn run(
                 // The budget may stop the search at the initial states, before the replay.
                 reach.found.lock().expect("the reach").budget_spent = true;
             }
-            if let Mode::Walk(_) | Mode::Walks(_) | Mode::Reach(_) | Mode::Replay(_) = mode {
+            if let Mode::Walk(_) | Mode::Walks(_) | Mode::Reach(_) | Mode::Replay(..) = mode {
                 // A walk explores one behavior, so no graph check has a graph to check.
                 return (outcome, depth, false, Vec::new());
             }
@@ -3363,13 +3385,17 @@ impl<'a> Search<'a, '_> {
     /// The successors of the state whose slots are `cur`, each with every name its step goes
     /// by (the innermost action, then each action that tail-called it, as `spock trace` takes
     /// any of them), with that action's arguments, and its slots.
-    fn named_successors(&mut self, cur: &[Word]) -> Result<Vec<Named>, String> {
+    fn named_successors(
+        &mut self,
+        cur: &[Word],
+        entry: &crate::code::Entry,
+    ) -> Result<Vec<Named>, String> {
         let shared = self.shared;
         let (program, compiled, store) = (shared.program, shared.compiled, shared.store);
         let vars = compiled.vars;
         let layout = &compiled.code.layout;
         let mut out = Vec::new();
-        let ran = self.walk.run(&mut self.heap, &compiled.next, cur, &mut |_, succ, emitted| {
+        let ran = self.walk.run(&mut self.heap, entry, cur, &mut |_, succ, emitted| {
             let site = &compiled.code.sites[emitted.site as usize];
             let names = site
                 .names()
@@ -3497,7 +3523,11 @@ impl<'a> Search<'a, '_> {
     /// [`Mode::Replay`]: replays the case from every initial state at once, keeping each
     /// state a behavior that agrees with the case so far can be in. A refused input leaves a
     /// state as it was; an input the case takes either way steps where the model takes it.
-    fn replayed(&mut self, replay: &'a crate::walk::Replay<'a>) -> Result<(), String> {
+    fn replayed(
+        &mut self,
+        replay: &'a crate::walk::Replay<'a>,
+        probes: Option<&[usize]>,
+    ) -> Result<(), String> {
         use crate::walk::{Disagreement, Expect};
         let shared = self.shared;
         let vars = shared.compiled.vars;
@@ -3510,13 +3540,31 @@ impl<'a> Search<'a, '_> {
             cur.push(as_words(&got)[..vars].to_vec());
         }
         let mut found = None;
+        let compiled = shared.compiled;
+        let mut checks = probes.map(|_| Vm::new(&compiled.code, compiled.vars));
         for (i, expect) in replay.expect.iter().enumerate() {
+            let observation = probes.is_some_and(|indexes| indexes.binary_search(&i).is_ok());
+            let entry = &compiled.next;
+            #[cfg(feature = "experimental-history-goals")]
+            let entry = if observation {
+                compiled.history.as_ref().ok_or("missing replay observation")?
+            } else {
+                entry
+            };
             let (mut took, mut refused) = (Vec::new(), Vec::new());
             for state in &cur {
                 let mut to: Vec<Vec<Word>> = Vec::new();
-                for (names, slots) in self.named_successors(state)? {
+                for (names, slots) in self.named_successors(state, entry)? {
                     let named =
                         names.iter().any(|(action, args)| (replay.matches)(i, *action, args));
+                    if named
+                        && !observation
+                        && let Some(vm) = &mut checks
+                        && !constrained_in(vm, &mut self.heap, compiled, state, &slots)
+                            .map_err(|e| e.message)?
+                    {
+                        continue;
+                    }
                     if named && !to.contains(&slots) {
                         to.push(slots);
                     }
