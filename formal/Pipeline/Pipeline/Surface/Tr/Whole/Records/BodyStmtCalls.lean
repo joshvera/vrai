@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Expr
-import Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProbe
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 
 /-! F0019, #440. Identify the exact dispatch site of an action let.
@@ -34,13 +34,6 @@ theorem scannedKey {n p ann s xs tail} (h : BodyLimits.BlockScan c true n (.let_
   all_goals
     obtain ⟨k,run,_⟩ := bindE head
     exact ⟨k,run⟩
-
-/-- The checker probes exactly these three call shapes. -/
-inductive CallSite : _root_.Surface.Expr → Span → Option _root_.Surface.Expr → List Arg → Prop where
-  | method {x m args s} : CallSite (.mk (.method x m args) s) m.span (some x) args
-  | direct {p f args s} : CallSite (.mk (.call (.mk (.path p) f) args) s) p.span none args
-  | generic {p f ts y args s} :
-      CallSite (.mk (.call (.mk (.genericPath p ts (some y)) f) args) s) p.span none args
 
 def classify (st : St) : Option Check.Res → Option String
   | some (.fn k) => match st.callables.get? k with
@@ -112,55 +105,6 @@ theorem declarationAt {k sig} (ok : ∃ g m, Check.checkModel g m true = .ok st)
   have same := Option.some.inj (decl.callable.symm.trans table)
   subst sig
   exact ⟨_,_,decl.item,decl.kind⟩
-
-/-- Follow the checker through receiver and generic setup to the
-signature test, argument check and final write. -/
-theorem probeWrite {b z : St} {call : Check.ActionCall} {d : Nat}
-    (run : (Check.actionCallAt d e).run b = .ok (some call,z)) :
-    ∃ sp recv args, ∃ a m : St, CallSite e sp recv args ∧
-      a.callables.get? call.key = some (.action call.params call.state) ∧
-      (Check.noteRes sp (.fn call.key)).run m = .ok ((),z) := by
-  cases d with
-  | zero => rw [Check.actionCallAt.eq_def] at run; contradiction
-  | succ d =>
-    rw [Check.actionCallAt.eq_def] at run
-    dsimp only at run
-    split at run
-    case' h_4 => cases run
-    all_goals
-      rename_i shape
-      obtain ⟨k,s⟩ := e
-      cases shape
-    case' h_1 =>
-      obtain ⟨v,_,_,run⟩ := bindRun run
-      obtain ⟨dn,_,_,run⟩ := bindRun run
-      split at run <;> try solve | cases run
-      split at run
-      case' h_1 => obtain ⟨_,_,_,run⟩ := bindRun run
-    all_goals obtain ⟨key,_,_,run⟩ := bindRun run
-    case' h_3 =>
-      obtain ⟨_,_,_,run⟩ := bindRun run
-      split at run <;> try solve | cases run
-      obtain ⟨_,_,_,run⟩ := bindRun run
-      split at run <;> try solve | cases run
-      obtain ⟨_,_,_,run⟩ := bindRun run
-      obtain ⟨f,_,_,run⟩ := bindRun run
-    all_goals
-      obtain ⟨a,_,read,run⟩ := bindRun run
-      cases read
-      split at run <;> try solve | cases run
-      rename_i item
-      try
-        split at run
-        · obtain ⟨_,_,bad,_⟩ := bindRun run
-          cases bad
-      obtain ⟨_,m,_,run⟩ := bindRun run
-      obtain ⟨_,_,note,ret⟩ := bindRun run
-      cases ret
-      first
-        | exact ⟨_,_,_,_,_,.method,item,note⟩
-        | exact ⟨_,_,_,_,_,.direct,item,note⟩
-        | exact ⟨_,_,_,_,_,.generic,item,note⟩
 
 /-- Ordinary writes replace the slot. An instance keeps its first
 resolution and records a conflicting write in the history. -/

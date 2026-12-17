@@ -184,7 +184,7 @@ theorem LetLookups.positive {call} (selected : BodyLimits.roots st = .ok rs)
     ∃ recv args f home, calledAction c e = some (call.key,recv,args) ∧
       c.st.fnDefs.get? call.key = some (f,home) := by
   have ⟨_,_,run⟩ := probe
-  obtain ⟨sp,recv,args,_,_,site,_,note⟩ := Calls.probeWrite run
+  obtain ⟨sp,recv,args,_,_,site,_,_,_,note⟩ := Calls.probeWrite run
   obtain ⟨owner,keep,sig,fx⟩ := laws.boundCall here plain probe site
   obtain ⟨k,hit⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
     (here.notChoice selected plain)

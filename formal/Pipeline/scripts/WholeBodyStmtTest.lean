@@ -841,6 +841,26 @@ theorem clashBlocksRead {z : St} {c : Cx} {sp : Span}
     | throw (IO.userError "accepted conflicting instance type")
   IO.println "Checked tuple coercions, literal narrowing and instance type conflicts"
 
+/-- A change in the result type is visible even when the key, item,
+arity and action kind stay the same. -/
+theorem pairSignature {z : St} (kept : Calls.Link actionStart z)
+    (unique : z.callableOrder.Nodup) :
+    BodyHistory.signature (z.callables.get? "take") = some ⟨[],true,pair⟩ := by
+  have decl : BodyHistory.Declaration actionStart "take" takeFn 0 ⟨[],true,pair⟩ := by
+    refine ⟨?_,?_,rfl,rfl⟩
+    · simp [actionStart]
+    · simp [actionStart,BodyHistory.signature]
+  exact (kept.keep unique decl).callable
+
+theorem changedResult :
+    Calls.Link actionStart (pairRecord true) ∧
+    ¬ Calls.Link actionStart { (pairRecord true) with
+      callables := actionStart.callables.insert "take" (.action [] .bool) } := by
+  refine ⟨.same rfl rfl rfl,?_⟩
+  intro substituted
+  have hit := pairSignature substituted (by simp [pairRecord,actionStart,start])
+  simp [BodyHistory.signature,pair] at hit
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -935,6 +955,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,
     ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``LetLookups.rawCompatible,
     ``bindingEffect, ``tailRecording, ``ResultStorage.read, ``GuardStorage.read, ``clashBlocksRead,
+    ``Calls.pairedSetup, ``Calls.Link.same, ``Calls.Link.trans, ``Calls.Link.ofEffect,
+    ``Calls.visitLinks, ``Calls.blockLinks, ``Calls.blockSignature,
+    ``pairSignature, ``changedResult,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
