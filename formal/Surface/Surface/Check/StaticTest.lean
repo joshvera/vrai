@@ -56,4 +56,27 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
   for (e, want) in invalid do
     unless accepts e want none true do throw (IO.userError "ill-typed expression accepted")
 
+-- The guard and body share this scope. An outer y must never satisfy
+-- the requirement that every alternative introduces its own y.
+#eval show IO Unit from do
+  let y := Pattern.mk (.path ⟨[⟨"y", default⟩], default⟩) default
+  let wild := Pattern.mk .wild default
+  let pair := fun a b => Pattern.mk (.tuple [a, b]) default
+  let either := fun a b => Pattern.mk (.or [a, b]) default
+  let first := pair (.mk (.bool true) default) y
+  let second := pair (.mk (.bool false) default)
+  let check := fun (outer : Bool) alt => (do
+    if outer then bind "y" .int
+    let _ ← pattern (either first alt) (.tuple [.bool, .int]) none
+    lookup "y" : M _).run { model := default, units := #[default] }
+  for (outer, alt) in [(false, second wild), (true, second wild),
+      (false, pair y wild), (false, second (either y wild))] do
+    match check outer alt with
+    | .error d => unless d.msg == "every alternative must bind y, with one type" do
+        throw (IO.userError d.msg)
+    | .ok _ => throw (IO.userError "accepted inconsistent or-pattern bindings")
+  for alt in [second y, second (either y y)] do
+    let .ok (some (.int, _), _) := check false alt |
+      throw (IO.userError "lost a consistent or-pattern binding")
+
 end Surface.Check.StaticTest

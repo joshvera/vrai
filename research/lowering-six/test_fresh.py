@@ -16,7 +16,7 @@ class FreshSweep(unittest.TestCase):
         old = r.load_expected()
         current = r.load_expected(fresh.current_pairs())
         self.assertEqual(current.pairs_digest,
-                         "315dba573644f0d699c9bb03394c6f7a21970a9e4b804d4907f64f7278c78a64")
+                         "58117bfe4306fcb0a1cd00876205d151976ca8f2d813ac0d34b66e3b05f00e18")
         for key, rows in current.extracts.items():
             for now, before in zip(rows, old.extracts[key], strict=True):
                 self.assertNotEqual(now["right"], before["right"])
@@ -36,6 +36,26 @@ class FreshSweep(unittest.TestCase):
                 stale = dict(rows[0], right=rows[0]["right"].replace(name, wrong, 1))
                 with self.assertRaisesRegex(ValueError, "right"):
                     r.validate_rows([stale], rows, "bcast_folklore")
+
+    def test_receivers_and_map_picks_keep_their_callee_and_index(self):
+        extracts = r.load_expected(fresh.current_pairs()).extracts
+        for model, owner, counts in (("mem", "Mem", (2, 14)), ("tail", "Tail", (1, 6))):
+            rows = extracts["examples/effects/keyed_log.spock", model]
+            for method, count in zip(("append", "last"), counts, strict=True):
+                name = f"$receiver:0:<{owner} as Log>::{method}"
+                with self.subTest(name=name):
+                    self.assertEqual(rows[1]["right"].count(name), count)
+                    wrong = rows[1]["right"].replace(name, f"{owner}::{method}.self", 1)
+                    with self.assertRaisesRegex(ValueError, "right"):
+                        r.validate_rows([rows[0], dict(rows[1], right=wrong)], rows, model)
+        rows = extracts["specs/bcast_byz.spock", "no_bcast"]
+        for i in range(10):
+            name = f"$pick{i}:0:State::init"
+            with self.subTest(name=name):
+                self.assertEqual(rows[0]["right"].count(name), 2)
+                wrong = rows[0]["right"].replace(name, f"$pick{(i + 1) % 10}:0:State::init", 1)
+                with self.assertRaisesRegex(ValueError, "right"):
+                    r.validate_rows([dict(rows[0], right=wrong)], rows, "no_bcast")
 
     def test_compared_models_and_alias_transition(self):
         for record in r.load_expected().comparisons:

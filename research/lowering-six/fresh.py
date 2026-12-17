@@ -159,6 +159,12 @@ def current_pairs() -> bytes:
         "Cell::add.": "<Cell as Counter>::add.",
         "Mem::": "<Mem as Log>::", "Tail::": "<Tail as Log>::",
     }
+    for owner in ("Mem", "Tail"):
+        for method in ("append", "last"):
+            key = f"<{owner} as Log>::{method}"
+            names[f"{key}.self"] = f"$receiver:0:{key}"
+    for index in range(10):
+        names[f"State::init.pc#{index}"] = f"$pick{index}:0:State::init"
     rows = r.decode((r.HERE / "pairs.jsonl").read_bytes(), "pairs.jsonl")
     for row in rows:
         for old, new in names.items():

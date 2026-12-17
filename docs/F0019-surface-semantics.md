@@ -1556,7 +1556,9 @@ trunk. Code: `formal/Surface` (Lean, about 3,600 lines), `ast_dump` in
   ordering, expected-type propagation, `compatible`/`needs_coerce` and the structural `Nat`
   coercions, constructor resolution, method typing (bit vectors included), patterns and
   exhaustiveness (Maranget's usefulness algorithm), actions and step blocks, temporal shape
-  checks, fairness, refinement, and model settings. Error selection copies `lower.rs`: one error
+  checks, fairness, refinement, and model settings. Each alternative of an or-pattern must
+  bind the same names once each, with the same types. An outer local cannot supply a missing
+  binding, even when the guard or body could read it. Error selection copies `lower.rs`: one error
   per constant, function and action, the first by (file, span). `Surface/Effects.lean` ports the
   handler substitution (interfaces resolved to handler types, operation paths renamed).
 
