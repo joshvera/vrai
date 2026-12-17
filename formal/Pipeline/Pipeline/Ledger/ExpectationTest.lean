@@ -126,8 +126,16 @@ private def differential : E Unit := do
     throw "unknown target accepted"
   if let .ok _ := read (graph (some (ref "bogus" 70))) "demo" then
     throw "unknown expectation accepted"
+  if let .ok _ := read (graph (some (ref "empty_init" 70))) "demo" then
+    throw "assumptions alone cannot have an empty initializer"
   -- Exercise the stateful ignored-key reader with simultaneous gaps.
   let st ← Pipeline.Surface.Front.run (graph (some (ref "ok" 70))) "demo"
+  let init := ModelEntry.set (idAt "init" 90) (ref "start" 97) ⟨90,102⟩
+  let stateful := { st with model := { st.model with entries := init :: st.model.entries } }
+  unless (← decode stateful {} (some (ref "empty_init" 70))) == .emptyInit do
+    throw "lost empty initialization expectation"
+  if let .ok _ := decode stateful {} (some (named "empty_init" "bad")) then
+    throw "empty initialization cannot name a target"
   let extra := ["properties", "fairness", "symmetry"].map fun k =>
     ModelEntry.set (idAt k 90) (ref "item" 104) ⟨90,108⟩
   let mixed := { st with model := { st.model with entries := st.model.entries ++ extra } }
@@ -144,8 +152,16 @@ theorem priorities (w : Want) :
     check w (.violation .assumption "bad") ["pending"] = .incomplete := by
   exact ⟨rfl, rfl⟩
 
+theorem emptyInitGrade (w : Want) (missing : List String) :
+    check w .emptyInit missing = .matched ↔ w = .emptyInit ∧ missing = [] := by
+  cases w <;> cases missing <;> simp [check, grade]
+
 theorem boundaries :
     check .ok .ok = .matched ∧ check .deadlock .deadlock = .matched ∧
+    check .ok .emptyInit = .error ∧ check .emptyInit .ok = .mismatch ∧
+    check .emptyInit (.violation .assumption "bad") = .mismatch ∧
+    check (.violation .assumption none) .emptyInit = .error ∧
+    check .emptyInit (.error "no initial state was generated") = .error ∧
     check .ok .deadlock = .mismatch ∧ check .ok .ok ["pending"] = .incomplete ∧
     check (.violation .invariant (some "a")) (.violation .invariant "b") = .mismatch ∧
     check (.violation .stepProperty none) (.violation .property "p") = .mismatch ∧
@@ -158,9 +174,9 @@ theorem boundaries :
   | .error msg => throwError "expectation differential: {msg}"
   | .ok _ => IO.println "Expectation differential: same model, mismatch to match, violation retained"
   let audited := [``ignoredOf_expect, ``full_expect, ``classification, ``projection, ``retained,
-            ``violation, ``sameStateless, ``badTerm, ``same, ``flip, ``priorities, ``boundaries]
-  unless audited.length == 12 && audited.eraseDups.length == 12 do
-    throwError "expected 12 distinct expectation declarations"
+            ``violation, ``sameStateless, ``badTerm, ``same, ``flip, ``priorities, ``emptyInitGrade, ``boundaries]
+  unless audited.length == 13 && audited.eraseDups.length == 13 do
+    throwError "expected 13 distinct expectation declarations"
   for n in audited do
     let axs ← Lean.collectAxioms n
     for a in axs do

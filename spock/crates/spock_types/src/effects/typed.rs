@@ -121,6 +121,7 @@ impl DeclReach {
         .into_iter()
         .flatten()
         .copied()
+        .chain(m.covers.iter().map(|g| g.pred))
         .chain(m.view)
         .chain(m.terminal)
         .chain(m.refinements.iter().flat_map(|r| [Some(r.map), r.images]).flatten())

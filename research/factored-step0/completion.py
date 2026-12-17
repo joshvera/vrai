@@ -1,4 +1,11 @@
-"""Completion contract for the two possible results of perf.run."""
+"""Completion and typed value checks for recorded results."""
+
+import json
+
+
+def same_json(actual: object, expected: object) -> bool:
+    # Python equates False, 0 and 0.0, including inside lists and dictionaries.
+    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
 
 
 def completed(record: dict, expected: int) -> bool:

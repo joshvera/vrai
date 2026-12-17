@@ -1034,14 +1034,14 @@ structure ModelInfo where
   stepProperties : List String := []
   properties : List String := []
 
-def expectSetting (value : Expr) (m : ModelInfo) : M String := do
-  let help := "expect is `ok`, `deadlock`, `assumption`, `invariant`, `step_property` or `property`"
+def expectSetting (value : Expr) (m : ModelInfo) (assumptionsOnly : Bool) : M String := do
+  let help := "expect is `ok`, `empty_init`, `deadlock`, `assumption`, `invariant`, `step_property` or `property`"
   let (kind, arg) ← match value.k with
     | .path p => if p.segments.length == 1 then pure (pathText p, none) else err value.sp help
     | .call (.mk (.path p) _) args =>
       if p.segments.length != 1 then err value.sp help
       let kind := pathText p
-      if kind == "ok" || kind == "deadlock" then err value.sp s!"`{kind}` takes no name"
+      if kind == "ok" || kind == "empty_init" || kind == "deadlock" then err value.sp s!"`{kind}` takes no name"
       if !["assumption", "invariant", "step_property", "property"].contains kind then err value.sp help
       let [.mk none a] := args | err value.sp s!"`{kind}(name)` names one item of the model"
       let .path target := a.k | err a.sp s!"`{kind}(..)` takes a name, such as `State::safe`"
@@ -1050,6 +1050,9 @@ def expectSetting (value : Expr) (m : ModelInfo) : M String := do
   let has (xs : List String) (t : Path) : M Bool := do return xs.contains (← qualify t)
   match kind, arg with
   | "ok", none => return "ok"
+  | "empty_init", none =>
+    if assumptionsOnly then err value.sp "`empty_init` requires a stateful model"
+    return "empty_init"
   | "deadlock", none =>
     if !m.deadlock then err value.sp "the model has `deadlock = false`, so it can't deadlock"
     return "deadlock"
@@ -1256,7 +1259,7 @@ def lowerModel (experimental : Bool) : M ModelInfo := do
     let (props, steps) ← refinement r ret
     info := { info with properties := info.properties ++ props, stepProperties := info.stepProperties ++ [steps] }
   if let some v := settings.lookup "expect" then
-    let x ← expectSetting v info
+    let x ← expectSetting v info noSt
     modify fun s => { s with expect := x }
   return info
 

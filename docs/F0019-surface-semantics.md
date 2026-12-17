@@ -192,6 +192,115 @@ The last group contains twelve multi-field records and one record whose only
 field is `pc`. No model reached body analysis. The census stops for
 individual analysis if a model passes all these preliminary checks.
 
+**Atom declarations (#248, experimental).**
+[Records.atomsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomFrame.lean)
+covers inline models with one or more bindings for local abstract types.
+It checks the full ordered model entries. Only atom bindings are separated
+when reading the requests. Each binding keeps its position, identifiers,
+spans and ordered labels. The checker fixes the type ID, owner and every
+label's list of type and index pairs. Distinct types can share a spelling.
+
+[AtomDomains](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Atoms.lean)
+gives each type the atom layout and a domain numbered from zero. The theorem
+requires the ordinary numbering and excludes symmetry, constants and bases.
+It still requires independent record and body coverage. The
+[fixture proof](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomExample.lean)
+uses recording facts to pin the initial choice and its returned field in
+two siblings. A label permutation leaves the numeric domain unchanged,
+so the controls check the original label order independently.
+
+The hosted `whole-model-refusals` gate checks the 75 models whose first
+extra entry is an atom binding. Of those, 55 encounter constants next and
+eight reach record checks. That raises the combined count from 53 to 61
+of 264. None of the eight has the fixture grammar's single atom field.
+[The design](research/whole-atoms-frame.md) describes the proof boundary.
+
+**Model-bound constants (#248, experimental).**
+[Records.constantsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantFrame.lean)
+combines checked constant and optional atom bindings with independent layout,
+initializer, step and predicate proofs. The [frame](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Constants.lean)
+matches each root declaration lacking a value exactly once. It retains original
+positions, source values, declaration units, binding provenance and the full
+entry list. `Constants.collect` needs only the plain context, atom tables,
+constant slots and value coverage, so another request frame can use it.
+
+[BoundRead](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BoundRead.lean)
+excludes recorded type bounds with a constant dependency. These reads go
+through `trBound` outside the ordinary expression walk. Look up paths in the
+bound's defining unit under the caller's instance key and follow calls in
+the callee's unit and instance. This includes initialized constants and
+reads in helper arguments and bodies. Each recorded endpoint is a root,
+even if unused. The test concerns syntactic dependencies under any caller,
+regardless of which branches execute. `Bounds.scan_iff` relates a completed
+scan of a root to the inductive read relation. Exhaustion stops the census.
+
+`literalBound` derives the exact integer term and preserves the exclusive
+flag. [FIFO](../spock/specs/fifo.spock#L14-L15) passes with endpoints 0
+and 1. Both [Hanoi models](../spock/specs/hanoi.spock#L10-L12) read `D` and
+`N`. The [helper fixture](../formal/Pipeline/scripts/whole_bounds.spock)
+reads an initialized constant through two calls and shadows it in a
+separate bound. It also checks the recordings for `Box { END: END }` and
+`Box { END }`. Both read the constant unless a local shadows it. Shorthand
+uses the field name's span in the helper's unit and instance.
+
+[ValueCoverage](research/whole-constants-frame.md) checks all bindings in a
+closed context, then visits every selected body and supported callee. The
+value rules cover Boolean and integer literals, typed atom labels, finite
+sets of labels and references. Body traversal also handles a single explicit
+field, receivers, locals, equality, nullary pure calls and a single predicate
+`let`. Unsupported forms have no rule. Each [read](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantValues.lean)
+fixes the recorded function key, unit, span, active stack and remaining fuel.
+Induction gives the exact typed destination and path terms.
+
+The [sibling proofs](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantExample.lean)
+use recording facts to derive initial fields 1 and 2 and three reads each.
+The two set reads use Color indices 1 and 0, including one inside a helper.
+A local named `LIMIT` contributes no constant read. `experimental-whole-model`
+checks the recording and translations on both fixtures and audits the proofs.
+
+`whole-model-refusals` checks 119 of the same 264 identities. Of 64 that
+first encounter constants, 58 stop at other requests, one at ordering and
+five at `BoundRead`. Of 55 after atoms, 50 stop at other entries and three
+at unsupported values. Both `fifo.three_messages` and
+`missionaries_and_cannibals.three_each` reach the one-integer-field check
+and fail there. This raises the combined count reaching record checks from
+62 to 63 of 264. No new model reaches layout or body review or gains admission.
+[Issue #440](https://github.com/vrai-lang/vrai/issues/440) tracks family body rules.
+
+**Closed assumptions (#248, #249, experimental).**
+[Records.assumptionsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionModel.lean)
+takes a checked inline frame, body coverage and uniform grammar proofs.
+It retains every nullary Boolean declaration and path in source order,
+including repeats. Each constraint and invariant also needs
+[BooleanAt](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean)
+for its checked state parameter, whether a receiver or a named argument.
+The old assembly theorem specializes the assumption list to empty.
+An [independent source traversal](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionReads.lean)
+fixes the ordered read sites before the block grammar verifies them.
+Conflicting resolutions reject the affected request or assumption read.
+The [omission control](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionControls.lean)
+shows that a grammar erasing all reads cannot cover the comparison in `one()`.
+
+[Records.assumptionsPreserved](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionSemantics.lean)
+equates the ordered source results with evaluation of the translated
+assumptions. Safety, the global cover check and clean replay each require
+all results to be true. False and runtime error remain distinct. The
+[first closed grammar](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionBlocks.lean)
+covers Boolean literals and checked integer equality with an optional
+quotient on the left. Its source evaluator selects integer literals and
+literal model bindings independently. Unsupported blocks yield no source
+observation. These results concern assumptions only and give no action
+preservation or Rust execution claim.
+
+`experimental-whole-model` audits the proofs. `whole-model-refusals` checks
+[the sibling controls](../formal/Pipeline/scripts/whole_assumptions.spock)
+and [pins the ordered names and next refusals](../formal/Pipeline/scripts/whole_assumptions.tsv).
+Of the 119 constant candidates, 75 pass assumption selection. Only 23 clear
+request shape, then 19 stop at range bounds and four at constant values.
+Three more atom models pass assumption selection. Two stop at properties
+and one at record shape. The [recount](research/whole-assumptions-frame.md#recount)
+adds no complete admission.
+
 **Lexical binding (#387).** Helper arguments read the caller's locals even
 after translation has introduced earlier formals. The inliner reserves a
 prefix disjoint from live target names, including aliases, the receiver and
@@ -273,6 +382,23 @@ and the complete plant graph against the parser and removes a helper
 resolution to check that translation fails. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
+
+**Experimental imported refinements (#248).**
+Changing a receiver mapping can leave the accepted concrete model unchanged.
+[Racy.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Racy.lean)
+and [Peterson.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Peterson.lean)
+pair that model with the exact result of `trRefine st 0`. Given the
+[source selection and recording facts](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Frame.lean),
+each theorem derives both translations. The concrete result still lists
+`["refines"]` as ignored. The second translation supplies the same model,
+the imported spec with its own generated checks, and the typed mapping.
+This proves translation even for the racy increment, which can lose an update.
+
+The [census](../formal/Pipeline/scripts/WholeRefinementTest.lean) in
+`whole-model-refusals` counts these two witnesses separately from the
+two `Whole.Records` witnesses with an empty ignored list. It checks the
+input tables and exact outputs on the original graphs, removes action
+and mapping resolutions, changes the mapping, and drops the request.
 
 **Experimental stateless model (#248).**
 [SumsEven.complete](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Model.lean)
@@ -362,6 +488,48 @@ result and rejects expansion on error. Serial Spock search stops at the first
 error, as described in the [scope ledger](research/scope-ledger.md). This
 theorem makes no claim about serial search order.
 
+### Experimental temporal obligations
+
+Use `just experimental-obligations GRAPH MODEL` on the source export of one
+bound model. Save stdout and use `just experimental-obligations-recheck GRAPH MODEL SAVED`
+to recompute it. Replay compares the graph SHA-256 and the entire ordered
+report, including positions, binder values, empty families and duplicates.
+Each valuation needs its own check. Both commands require the Pipeline executable.
+
+The [report](../formal/Pipeline/Pipeline/ObligationReport.lean) answers three questions.
+
+* Which full-state steps count? Each weak or strong clause evaluates its
+  action independently of next. Both enabledness and occurrence require
+  a change of view. Occurrence additionally requires the actual target.
+  `constrained` checks enabledness inside the model, while `engine` also
+  counts alternatives pruned by constraints. Both follow the same legal
+  edges, with implicit stuttering. `activationCore` checks whether the clause
+  can be continuously enabled (weak) or infinitely often enabled (strong)
+  on a fair run. A reachable enabled state alone does not establish this.
+* Does every reachable prefix extend? `good` lists states admitting fair
+  suffixes. `unextendedPrefix` ends outside that set. Exit zero requires an
+  admitted initial state and closure in both readings. Failure, including
+  a fault in any fairness alternative or view, reports `inconclusive` and
+  exits nonzero. The search limit is 4,096 states.
+* Does the trigger occur on a fair run? For a root state implication test
+  only the initial position. For an always implication or leads-to, test
+  every reachable position. The second leads-to row asks whether a later
+  answer is ever owed. A prefix of state indices ends at the witness or
+  trapped trigger. The report distinguishes an unreachable trigger, absence
+  at initialization and having no fair run at all.
+
+Exit zero concerns closure alone. Inspect safety and each property separately.
+The property search is a graph diagnostic, including counterexample seeds
+even when another prefix is trapped. Unsupported contexts have no success
+verdict. The [proofs](../formal/Pipeline/Pipeline/Obligations.lean) cover
+the evaluated labels, closure and state hits on the validated graph.
+They do not certify the exporter, source correspondence, or the diagnostic
+search. Ordinary `props`, independent safety and both refinement guards
+remain unchanged. Projected fairness is experimental for ordinary
+unconstrained models only. The engine comparison in
+`just experimental-obligations-test` uses the release Spock CLI, source
+`ast_dump`, `walk_dump` and Pipeline on the [distinguishing models](../formal/Pipeline/scripts/obligations.spock).
+
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
@@ -379,6 +547,8 @@ In `refuted`, the bit really does stay off, which also violates the invariant th
 In `mixed`, one property holds and another is unsupported. Neither individual success
 justifies aggregate success. Closure under constraints and checking whether an implication's
 trigger can ever occur remain open in [#163](https://github.com/vrai-lang/vrai/issues/163).
+The [temporal obligations design](research/temporal-obligations.md) gives separate
+evidence requirements for counting steps, extending prefixes and witnessing triggers.
 
 **Guards and arm order.** A false `require` disables the branch. An evaluation error
 remains an error. A `match` selects the first matching pattern. If that arm executes
@@ -647,9 +817,19 @@ stops translation, even if the entry file defines actions with the same names.
 A stateful check reports `empty_init` if no candidate is generated or none passes
 the constraints. Assumption failures, initialization errors, undefined constraints and broken
 invariants on excluded candidates take precedence. The differential counts matching hard
-errors separately from safety agreements. A backend timeout prevents agreement. Any
+errors separately from safety agreements. Before comparison, it checks that only models
+marked `assumptions_only` by `pipeline census` return `no_states` with a Boolean assumption
+result. A stateful `safe` verdict requires a positive distinct state count. Violations fail
+the run even if every engine times out. A backend timeout prevents agreement. Any
 disagreement observed on another backend still fails the comparison unless explicitly
 allowed, and the report records which backends timed out.
+
+The Rust and Lean checkers accept the bare expectation `expect = empty_init;` on stateful
+models. The explicit search reports the typed cause `empty_init` for either empty case.
+The differential reads this cause independently of the diagnostic wording. The Lean
+expectation grader matches that outcome only for this expectation with no unchecked
+requests. The raw `pipeline verdict` still exits 150. The focused cases run in
+`just init-constrained-diff`.
 
 ## The differential
 

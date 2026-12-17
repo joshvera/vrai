@@ -56,6 +56,8 @@ pub(crate) fn grow_stack<R>(f: impl FnOnce() -> R) -> R {
 pub enum Expect {
     #[default]
     Ok,
+    /// A stateful check or proof found no admitted initial state.
+    EmptyInit,
     Deadlock,
     /// Any false assumption, or the one named.
     Assumption(Option<String>),
@@ -71,6 +73,7 @@ impl fmt::Display for Expect {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Expect::Ok => f.write_str("ok"),
+            Expect::EmptyInit => f.write_str("empty_init"),
             Expect::Deadlock => f.write_str("deadlock"),
             Expect::Assumption(None) => f.write_str("assumption"),
             Expect::Assumption(Some(n)) => write!(f, "assumption({n})"),

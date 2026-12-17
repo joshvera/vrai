@@ -1,0 +1,94 @@
+# Keep protocol pilot runner ledger
+
+Count aggregate hosted Linux job time for pilot workflows, including setup,
+log scans, failed attempts and cancellations. Independent checks triggered by
+repository pushes are outside this ledger. Times below are seconds.
+
+| Run | Seconds | Outcome |
+|---|---:|---|
+| [49849060909](https://github.com/vrai-lang/vrai/actions/runs/49849060909) | 549 | M0 passed |
+| [49889791159](https://github.com/vrai-lang/vrai/actions/runs/49889791159) | 322 | Performance setup failed, retry cancelled |
+| [49890965837](https://github.com/vrai-lang/vrai/actions/runs/49890965837) | 218 | Cancelled for harness corrections |
+| [49891497324](https://github.com/vrai-lang/vrai/actions/runs/49891497324) | 465 | Setup failed, retry cancelled |
+| [49893062250](https://github.com/vrai-lang/vrai/actions/runs/49893062250) | 5,781 | Paired performance passed |
+| [49890231614](https://github.com/vrai-lang/vrai/actions/runs/49890231614) | 6,633 | Corpus timed out |
+| [49891503934](https://github.com/vrai-lang/vrai/actions/runs/49891503934) | 6,680 | Setup failed, retry timed out |
+| [49913262625](https://github.com/vrai-lang/vrai/actions/runs/49913262625) | 5,802 | Partial corpus retained |
+| **Before final D3 dispatch** | **26,450** | **7h20m50s** |
+
+## Final D3 plan recorded before dispatch
+
+Josh authorized two additional runner-hours for one final full-corpus D3
+comparison. The aggregate cap is now **10 hours (36,000 seconds)**, leaving
+9,550 seconds (159m10s). See [the deviation log](DEVIATIONS.md).
+No retry, even for a partial comparison.
+
+Build the pinned base 2877d8fb and the branch head once. Verify both binary
+digests in every shard. Run four independent jobs with fail-fast disabled.
+For each engine, sort distinct (file, model) keys separately within the
+oracle and additional sets. Assign zero-based even positions to shard 0
+and odd positions to shard 1. Check the model-free ring_spec library
+separately in shard 0 of each engine, outside all model denominators.
+
+| Engine | Shard | Oracle | Additional | Total models |
+|---|---:|---:|---:|---:|
+| JIT, four workers | 0 | 90 | 57 | 147 |
+| JIT, four workers | 1 | 89 | 57 | 146 |
+| VM, one worker | 0 | 90 | 57 | 147 |
+| VM, one worker | 1 | 89 | 57 | 146 |
+
+Keep 120 seconds per binary invocation and compare exits and complete JSON
+except top-level seconds. Retain both sides even on failure. Timeouts,
+unsupported diagnostics and missing results cannot establish equivalence.
+The earlier standalone baseline, lint and performance results remain separate.
+
+Job ceilings are 3 minutes for registration, 32 for the shared build,
+4 × 27 for comparison and 15 for the log scan. The maximum is 158 aggregate
+minutes (9,480 seconds), leaving 70 seconds under the revised cap.
+
+## Final D3 result, blocked
+
+[Run 49936302366](https://github.com/vrai-lang/vrai/actions/runs/49936302366)
+compared 2877d8fb with 3123c518. The single attempt consumed 6,036 seconds
+(1h40m36s). Registration took 8 seconds, the shared build 967, JIT shards
+1,113 and 1,231, VM shards 1,376 and 1,323, and log scanning 18.
+Total spend was **32,486 seconds (9h01m26s)**. The remaining 3,514 seconds
+(58m34s) do not authorize a retry.
+
+All four shards uploaded their reports. Both binaries ran on every assigned
+model. No job hit its cap. Counts are model pairs, with the oracle subset
+included in the total. Each unresolved pair had the same failure on both sides.
+
+| Engine and population | Matched | Mismatched | Timed out | Unsupported | SIGKILL | Missing |
+|---|---:|---:|---:|---:|---:|---:|
+| JIT, all 293 | 280 | 0 | 5 | 6 | 2 | 0 |
+| JIT, 179 oracle | 179 | 0 | 0 | 0 | 0 | 0 |
+| VM, all 293 | 276 | 0 | 10 | 6 | 1 | 0 |
+| VM, 179 oracle | 175 | 0 | 4 | 0 | 0 | 0 |
+
+- Both engines timed out on `spock_cache_dst`, `spock_check_dst` and
+  `ewd998` models `four`, `five` and `six`.
+- The VM also timed out on four oracle models, `elevator.safety_large`,
+  `elevator.safety_medium`, `key_value_store.medium` and `multi_paxos.mc`.
+- `ewd998_chan.trace` timed out on VM and returned −9 on JIT.
+  `mc_reachability.graph_7` returned −9 on both engines. These SIGKILLs
+  left empty stdout and stderr. The cause is unknown.
+- Six models returned exit 150 on both engines. Ghost fields blocked
+  `escrow_ghost` models `conserved_escrow` and `leaked_fee`. Generic functions
+  blocked `generic_pipeline` models `calibrated_batch` and `unclipped_gain`.
+  Struct patterns blocked `order_pipeline` models `unchecked_discount` and
+  `validated_orders`.
+
+Excluding the separate matching library diagnostic, each JIT side returned
+207 exits of 0, 40 of 12 and 33 of 13 among matched reports. Each VM side
+returned 203 of 0, 40 of 12 and 33 of 13. Both engines matched 72 nonempty
+traces with 493 steps and one failed proof report (`ddmin_unbounded`, 144
+of 149 obligations proved). The explicit checks agreed on 213,672,761
+distinct and 1,745,014,360 generated states for JIT, 82,369,624 distinct
+and 611,952,913 generated for VM.
+
+All shards verified the same [build](https://github.com/vrai-lang/vrai/actions/runs/49936302366/artifacts/17063368348).
+The base SHA-256 was `2b0a00eaa1becb789d6aec25685b2f5d09ff0a4933dc4fea409e3ccc0723dee8`
+and the candidate was `9752cc56dd2a4d422f4e514ba634bc0a69152276ac9c4eae9eaae12125ab741a`.
+Both match the prior corpus run. The performance candidate digest differs
+despite identical crate sources. The cause remains unresolved.

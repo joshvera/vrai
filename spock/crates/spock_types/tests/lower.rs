@@ -939,6 +939,17 @@ model m {
     assert_eq!(parse_expect("").unwrap(), Expect::Ok);
     assert_eq!(parse_expect("expect = ok;").unwrap(), Expect::Ok);
     assert_eq!(parse_expect("expect = deadlock;").unwrap(), Expect::Deadlock);
+    assert_eq!(parse_expect("expect = empty_init;").unwrap().to_string(), "empty_init");
+    assert_eq!(
+        parse_expect("expect = empty_init(enough);").unwrap_err()[0].message,
+        "`empty_init` takes no name"
+    );
+    let stateless =
+        "fn yes() -> Bool { true } model m { assumptions = [yes]; expect = empty_init; }";
+    assert_eq!(
+        spock_types::load_with_expect("m.spock", stateless, None).unwrap_err()[0].message,
+        "`empty_init` requires a stateful model"
+    );
     assert_eq!(parse_expect("expect = assumption;").unwrap(), Expect::Assumption(None));
     assert_eq!(
         parse_expect("expect = assumption(enough);").unwrap(),

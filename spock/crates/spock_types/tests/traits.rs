@@ -653,3 +653,40 @@ model m {{ type Db = Mem; init = App::init; next = App::next; }}"
     assert!(prog.is_total_action(spock_ir::ActionId(put_id)));
     assert!(!prog.is_total_action(spock_ir::ActionId(take_id)));
 }
+
+#[cfg(feature = "experimental-upstream")]
+#[test]
+fn history_goal_uses_the_bound_imported_implementation() {
+    let files = MemFiles(HashMap::from([(
+        "mem/db.spock",
+        "
+        effect Db { action init() -> Self; spec fn pending(&self) -> Bool; }
+        struct Mem { count: Int }
+        impl Db for Mem {
+            action init() -> Mem { Mem { count: 0 } }
+            spec fn pending(&self) -> Bool { self.count > 0 }
+        }
+    ",
+    )]));
+    let source = "
+        use db;
+        struct App { #db: any db::Db }
+        impl App {
+            action init() -> App { let h = db::Db::init(); App { #db: h } }
+            action next(self) -> App { self }
+        }
+        model m {
+            type db::Db = db::Mem;
+            init = App::init; next = App::next;
+            covers = [db::Db::pending];
+        }
+    ";
+    let path = "mem/app.spock";
+    let root = spock_types::SourceRoot::infer(path);
+    let entry = spock_types::Entry { path, source, root: &root, files: &files };
+    let p =
+        spock_types::load_entry(entry, Some("m"), spock_types::Constants::Bound).unwrap().program;
+    let goal = &p.model.covers[0];
+    assert_eq!(goal.name, "db::Db::pending");
+    assert_eq!(p.fns[goal.pred.index()].name, "<db::Mem as db::Db>::pending");
+}
