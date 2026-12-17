@@ -30,15 +30,14 @@ open BodyHistory
 
 variable {st : St} {rs : RequestRoots st} {S : Ty}
 
-/-- The scanner supplies the raw read. Only its identity with the
-uncoerced scrutinee type is a recording obligation. -/
+/-- The scanner supplies the read. The committed check at the
+uncoerced scrutinee slot gives its exact type before the pattern. -/
 theorem guardCases (selected : BodyLimits.roots st = .ok rs)
-    (expr : Expressions rs)
-    (read : GuardTypeAt rs) : GuardCases rs where
+    (expr : Expressions rs) : GuardCases rs where
   recorded := by
     intro d b p e s xs tail n Γ c v u here run
     obtain ⟨_,raw,hit,_⟩ := here.matchRead selected
-    have eq := read here run hit
+    have eq := GuardStorage.read (guardStorage selected) here run hit
     unfold Cx.checkTy at hit
     cases h : c.tyAtRec c.unit e.sp with
     | none => rw [h] at hit; contradiction
@@ -48,7 +47,7 @@ theorem guardCases (selected : BodyLimits.roots st = .ok rs)
     have same := missingState miss
     subst m
     obtain ⟨_,raw,hit,scan⟩ := here.matchRead selected
-    rw [read here run hit] at scan
+    rw [GuardStorage.read (guardStorage selected) here run hit] at scan
     have keep := (expr.cases here).stable (.guardLet here) run
     have after := (checkedModes.expressionFrame selected here).transport keep
     have frame : Frame u Γ c :=
@@ -56,7 +55,7 @@ theorem guardCases (selected : BodyLimits.roots st = .ok rs)
     rw [← here.finalState] at layout
     obtain ⟨r,matched,test,ready,owner,scope⟩ :=
       Guard.matching (Φ := .empty) (a := scanCx c) frame here.path.separate
-        here.path.spare rfl rfl (constructorReads selected read here run checked) checked miss layout scan
+        here.path.spare rfl rfl (constructorReads selected here run checked) checked miss layout scan
     refine ⟨fun _ => ⟨r,matched,ready,test⟩,?_⟩
     intro other translated
     have eq := Except.ok.inj (translated.symm.trans matched)
@@ -74,13 +73,12 @@ def PendingChildren (rs : RequestRoots st) (S : Ty) : Prop :=
 
 theorem remainder (selected : BodyLimits.roots st = .ok rs)
     (expr : Expressions rs) (laws : LetLookups rs) (rhs : RhsChildren rs .empty)
-    (result : ∀ e v z, ResultRead rs (checkDepth-1) (some .bool) e v z .bool)
     (binding : ActionLetChildren rs (Alg.act .empty S))
-    (read : GuardTypeAt rs) (step : PendingChildren rs S) :
+    (step : PendingChildren rs S) :
     Remainder rs S where
-  values e v z := valueBindings selected laws rhs (result e v z)
+  values _ _ _ := valueBindings selected laws rhs
   actions _ _ := actionLets selected laws rhs binding
-  guards := guardCases selected expr read
+  guards := guardCases selected expr
   step := by
     intro b e z n Γ c here pending
     exact here.translateTail (d := checkDepth-2) selected (fun _ layout => step here pending layout)
