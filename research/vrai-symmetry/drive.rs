@@ -78,6 +78,9 @@ fn replay(fixture: &str) {
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
+    if args[1] == "expect" {
+        return expectation(&args[2], &args[3]);
+    }
     if args[1] == "edge" {
         return replay(&args[2]);
     }
@@ -139,4 +142,36 @@ fn main() {
         }
     };
     println!("{}", json!({"drive":evidence}));
+}
+
+// Reproduce the entire one-worker result on the pinned reference engine.
+// Independently validate invariant traces with exact actions, arguments and states.
+fn expectation(fixture: &str, model: &str) {
+    use spock_engine::{Backend, Options, Outcome};
+    use spock_ir::{Event, Seen, Trace};
+    let source = std::fs::read_to_string(fixture).unwrap();
+    let program = spock_types::load(fixture, &source, Some(model)).unwrap();
+    let one = Options { workers: 1, ..Options::exact() };
+    let report = spock_engine::check_on(&program, &one, Backend::Vm);
+    let mut replay = Value::Null;
+    if let Outcome::InvariantViolated { name, trace: states } = &report.outcome {
+        let events = states.iter().enumerate().map(|(i, state)| Event {
+            action: state.action.map(|a| (a, state.args.iter().cloned().map(Seen::Is).collect())),
+            state: Seen::Fields(state.fields.iter().cloned().map(Seen::Is).collect()),
+            derived: Seen::Unknown, line: i as u32 + 1, stutter: false, ops: None,
+        }).collect();
+        let input = Trace { events, ..Trace::default() };
+        let result = spock_engine::validate(&program, &input, &trace::Options::default());
+        let trace::Outcome::InvariantViolated { name: failed, at, behavior } = result.outcome
+            else { panic!("invariant did not replay") };
+        assert_eq!(&failed, name);
+        assert_eq!(at + 1, states.len());
+        assert_eq!(behavior.len(), states.len());
+        for (i, step) in behavior.iter().enumerate() {
+            assert_eq!(step.event, Some(i));
+            assert_eq!(&step.state, &states[i]);
+        }
+        replay = json!({"input":input, "behavior":behavior, "name":failed});
+    }
+    println!("{}", json!({"report":report, "replay":replay}));
 }

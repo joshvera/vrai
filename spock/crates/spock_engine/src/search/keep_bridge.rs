@@ -250,3 +250,19 @@ fn session(search: &mut Search<'_, '_>) {
         publish(snapshot(search));
     }
 }
+
+/// Run the ordinary search without automatic tiering, including on small models.
+#[test]
+#[ignore = "one report per V2 matrix cell"]
+fn end_to_end() {
+    let path = std::env::var("KEEP_FIXTURE").unwrap();
+    let model = std::env::var("KEEP_MODEL").unwrap();
+    let source = std::fs::read_to_string(&path).unwrap();
+    let program = spock_types::load(&path, &source, Some(&model)).unwrap();
+    program.validate().unwrap();
+    let workers = std::env::var("KEEP_WORKERS").unwrap().parse().unwrap();
+    let backend = Backend::default();
+    let report = crate::check_on(&program, &Options { workers, ..Options::exact() }, backend);
+    publish(json!({"backend": format!("{backend:?}"), "workers": workers,
+                   "model": program.model.name, "report": report}));
+}
