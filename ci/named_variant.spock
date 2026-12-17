@@ -1,0 +1,24 @@
+// On must reach the later binder. After the step, Off must take the first arm.
+type Flag = | Off | On
+type Reply = | Success(Int) | Named { flag: Flag }
+struct State { value: Reply, n: Int }
+impl State {
+    action named() -> State { State { value: Named { flag: On }, n: 0 } }
+    action next(self) -> State {
+        match self.value {
+            Success(_) => self,
+            Named { flag: Off } => self,
+            Named { flag: other } => State { value: Named { flag: Off }, n: self.n + 1 },
+        }
+    }
+    fn stays_zero(self) -> Bool { self.n == 0 }
+    fn accepts(self) -> Bool {
+        match self.value {
+            Success(_) => true,
+            Named { flag: Off } => true,
+            Named { flag: other } => false,
+        }
+    }
+}
+model named_expr { init = State::named; next = State::next; invariants = [State::accepts]; }
+model named_action { init = State::named; next = State::next; invariants = [State::stays_zero]; }

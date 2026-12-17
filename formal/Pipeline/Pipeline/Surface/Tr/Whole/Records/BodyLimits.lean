@@ -199,10 +199,12 @@ private def call (go : Visit) (c : ScanCx) (n : Nat) (e : Expr) (callee : Expr)
     | "maps", [.mk _ d,.mk _ r] => value go c (n-1) d; value go c (n-1) r
     | _, _ => stop c p.span .unclassifiedIntrinsic (Check.pathText p)
 
-private def flatChild (p : Pattern) : Bool :=
-  match p with
+-- Only a wildcard or a binder covers the whole payload slot. A nullary
+-- constructor is a test, even when an outer local has the same name.
+private def flatChild (tags : List String) : Pattern → Bool
   | .mk .wild _ => true
-  | _ => (simple p).isSome
+  | .mk (.path ⟨[x],_⟩) _ => !tags.contains x.text
+  | _ => false
 
 private inductive FlatProbe where
   | selected
@@ -211,7 +213,8 @@ private inductive FlatProbe where
 
 /-- None skips an unrelated constructor. Only a refused flat strategy
 can retry sequentially. Running out of fuel ends the whole match. -/
-private def flatPattern (name : String) : Nat → Pattern → Option FlatProbe
+private def probePattern (name : String) (fields : List (String × List String)) :
+    Nat → Pattern → Option FlatProbe
   | 0, p => some (.exhausted p.sp)
   | n+1, .mk k _ =>
     let hit (p : Path) := p.segments.getLast?.any (·.text == name)
@@ -219,10 +222,16 @@ private def flatPattern (name : String) : Nat → Pattern → Option FlatProbe
     | .wild => some .selected
     | .path p => if hit p then some .selected else none
     | .positional p ps =>
-      if hit p then some (if ps.all flatChild then .selected else .retry) else none
+      if !hit p then none else
+      let flat := ps.length == fields.length &&
+        (ps.zip fields).all fun (q,field) => flatChild field.2 q
+      some (if flat then .selected else .retry)
     | .named p fs _ =>
-      if hit p then some (if fs.all (fun (_,p) => p.all flatChild) then .selected else .retry) else none
-    | .or alts => alts.findSome? (flatPattern name n)
+      if !hit p then none else
+      let flat := fs.all fun (x,q) => (fields.lookup x.text).any fun tags =>
+        flatChild tags (q.getD (.mk (.path ⟨[x],x.span⟩) x.span))
+      some (if flat then .selected else .retry)
+    | .or alts => alts.findSome? (probePattern name fields n)
     | _ => some .retry
 
 private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : CTy) :
@@ -247,12 +256,15 @@ private def matching (go : Visit) (c : ScanCx) (n : Nat) (step : Bool) (x : Expr
   let some t := typed c x.sp | missing c x.sp "scrutinee"
   let cs := ctors c t
   let retry := fun () => sequential go c x.sp step t n arms
-  if cs.isEmpty then return ← retry ()
+  -- The same source names and checked field types drive both matchers.
+  -- A whole-value binder selects ordered matching before any flat probe.
+  if cs.isEmpty || !flatNames (cs.map (·.name)) arms then return ← retry ()
   -- trArms spends one step before ctorArm. trMatchA has already spent it.
   let fuel := if step then n else n-1
   for k in cs do
+    let fields := k.fields.map c.toCx.patternField
     let probe : Option (FlatProbe × Expr) :=
-      arms.findSome? fun (.mk p e _) => (flatPattern k.name fuel p).map (·,e)
+      arms.findSome? fun (.mk p e _) => (probePattern k.name fields fuel p).map (·,e)
     match probe with
     | none | some (.retry, _) => return ← retry ()
     | some (.exhausted sp, _) => stop c sp .bodyFuel "flat pattern"
