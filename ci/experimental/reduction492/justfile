@@ -29,3 +29,17 @@ compare mode backend:
 [working-directory: '../../..']
 summary:
     python3 ci/experimental/reduction492/summary.py
+
+[working-directory: '../../..']
+inspect:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    chmod +x bin/main bin/fix
+    mkdir dump
+    cd spock
+    for label in main fix; do
+      cat "../bin/$label.sha"
+      ../bin/"$label" examples/fp_drift_vs_rational.spock f16_overflow_nan coi vm 2>"../dump/$label"
+      grep '^IR ' "../dump/$label" | sed 's/, /,\n/g' > "../dump/$label.lines"
+    done
+    diff -u ../dump/{main,fix}.lines || test $? = 1

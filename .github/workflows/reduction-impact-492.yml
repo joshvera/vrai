@@ -6,40 +6,11 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v5
-        with:
-          ref: fb638564d0c7d8eb401512a5c859f1d03d7f4a1e
-          path: main
-          persist-credentials: false
-      - uses: actions/checkout@v5
-        with:
-          ref: 42d8655af53bd61ff4a2e0b652b89a0151e1ff05
-          path: fix
-          persist-credentials: false
-      - uses: extractions/setup-just@v3
-      - run: rustup toolchain install 1.97 --profile minimal
-      - run: just --justfile ci/experimental/reduction492/justfile build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engines
-          path: bin/
-          if-no-files-found: error
-  compare:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [coi, por, both]
-        backend: [vm, jit]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -48,30 +19,17 @@ jobs:
         with:
           name: engines
           path: bin
+          github-token: ${{ github.token }}
+          run-id: 50037539886
       - uses: extractions/setup-just@v3
-      - run: just --justfile ci/experimental/reduction492/justfile compare ${{ matrix.mode }} ${{ matrix.backend }}
+      - run: just --justfile ci/experimental/reduction492/justfile inspect
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: impact-${{ matrix.mode }}-${{ matrix.backend }}
-          path: impact.jsonl
+          name: projected-ir
+          path: dump/
           if-no-files-found: error
-  summary:
-    needs: [compare]
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: impact-*
-          path: raw
-      - uses: extractions/setup-just@v3
-      - run: just --justfile ci/experimental/reduction492/justfile summary
   scan-logs:
-    needs: [build, compare, summary]
+    needs: [inspect]
     if: always()
     permissions:
       actions: read
