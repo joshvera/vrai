@@ -206,7 +206,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 114 expression axiom reports' "$log"
+    grep -Fxq 'Verified 127 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
     grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
     grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"
@@ -214,6 +214,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked typed empty maps and independent key and value expectations' "$log"
     grep -Fxq 'Observed #493 duplicate map key overwrite and SpockIR rejection' "$log"
     grep -Fxq 'Checked sibling inference, empty collections and fixed-width sets' "$log"
+    grep -Fxq 'Checked equality and inequality across operand orders and fuel boundaries' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
     grep -Fxq 'Rejected the missing or-pattern binding and translated the selected tuple initializer' "$log"
     grep -Fxq 'Checked annotation scope at generic roots and bound calls' "$log"

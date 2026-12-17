@@ -37,7 +37,10 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``inferredLayout, ``mapRun, ``mapLayout, ``collectionRead, ``Descent.argument,
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
-    ``Descent.seqTerm, ``setReady, ``Descent.setTerm]
+    ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
+    ``Finish.inner, ``Finish.layout, ``joinedLayout, ``equalityRun, ``Frame.selfPresent,
+    ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.equalityPair,
+    ``equalityBinary, ``Descent.equalityTerm]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -164,17 +167,17 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
   checkSkipped false true
   IO.println "Checked skipped arithmetic spans in instance and synthetic recordings"
 
-private def checkLiteral (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
+private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
     (target : TypedTLA.Ty) (fuel : Nat) : IO Unit := do
   let (v,st) ← IO.ofExcept (((Check.expr e want).run start).mapError (·.msg))
   let cx : Cx := { st, unit := 0, fn := "literal" }
   unless v.ty == source && cx.tyAtRec 0 e.sp == some source do
-    throw <| IO.userError "wrong collection result or recording"
+    throw <| IO.userError "wrong result or recording at the fuel boundary"
   let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
-  unless term.ty == target do throw <| IO.userError "wrong collection layout"
+  unless term.ty == target do throw <| IO.userError "wrong layout at the fuel boundary"
   let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
-    | throw <| IO.userError "collection translated below its fuel boundary"
-  unless msg == exhausted do throw <| IO.userError s!"unexpected collection failure {msg}"
+    | throw <| IO.userError "translated below the expected fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected failure below the fuel boundary {msg}"
 
 #eval show IO Unit from do
   let first := (Expr.mk (.bitVec "1u8") ⟨1,4⟩, Expr.mk (.bitVec "3i16") ⟨6,10⟩)
@@ -183,8 +186,8 @@ private def checkLiteral (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
   let table := fun xs => Expr.mk (.map xs) ⟨0,18⟩
   let source := Check.Ty.map (.bv false 8) (.bv true 16)
   let target := TypedTLA.Ty.map (.bv .unsigned .w8) (.bv .signed .w16)
-  checkLiteral (table [first,(k,v)]) none source target 4
-  checkLiteral (table []) (some source) source target 2
+  checkFuelBoundary (table [first,(k,v)]) none source target 4
+  checkFuelBoundary (table []) (some source) source target 2
   let flag := Expr.mk (.bool true) ⟨12,14⟩
   for xs in [[],[first,(flag,v)],[first,(k,.mk (.bool false) ⟨15,17⟩)]] do
     if let .ok _ := (Check.expr (table xs) none).run start then
@@ -236,16 +239,16 @@ private def translatedMap (second : Int) : IO TypedTLA.EvalRes := do
   let empty := Expr.mk (.seq []) ⟨1,3⟩
   let nonempty := Expr.mk (.seq [.mk (.int 1) ⟨6,7⟩]) ⟨5,8⟩
   let nested := Expr.mk (.seq [empty,nonempty]) ⟨0,9⟩
-  checkLiteral nested none (.seq (.seq .int)) (.seq (.seq .int)) 8
-  checkLiteral empty (some (.seq .bool)) (.seq .bool) (.seq .bool) 2
+  checkFuelBoundary nested none (.seq (.seq .int)) (.seq (.seq .int)) 8
+  checkFuelBoundary empty (some (.seq .bool)) (.seq .bool) (.seq .bool) 2
   let braces := Expr.mk (.set []) ⟨1,3⟩
-  checkLiteral braces (some (.set .int)) (.set .int) (.set .int) 2
-  checkLiteral braces (some (.map .int .bool)) (.map .int .bool) (.map .int .bool) 1
+  checkFuelBoundary braces (some (.set .int)) (.set .int) (.set .int) 2
+  checkFuelBoundary braces (some (.map .int .bool)) (.map .int .bool) (.map .int .bool) 1
   let byte := Expr.mk (.bitVec "3u8") ⟨1,4⟩
   let lit := Expr.mk (.int 1) ⟨6,7⟩
   let bits := Expr.mk (.set [byte,lit]) ⟨0,8⟩
   let target := TypedTLA.Ty.set (.bv .unsigned .w8)
-  checkLiteral bits none (.set (.bv false 8)) target 4
+  checkFuelBoundary bits none (.set (.bv false 8)) target 4
   let (_,st) ← IO.ofExcept (((Check.expr bits none).run start).mapError (·.msg))
   let cx : Cx := { st, unit := 0, fn := "bits" }
   let _ ← IO.ofExcept (trAt 4 .empty (fun _ => none) cx target bits)
@@ -269,5 +272,47 @@ private def translatedMap (second : Int) : IO TypedTLA.EvalRes := do
     if let .ok _ := (Check.expr e none).run start then
       throw <| IO.userError "accepted missing context or incompatible siblings"
   IO.println "Checked sibling inference, empty collections and fixed-width sets"
+
+-- The right path has type Option Nat and the sibling context is
+-- Option Int. Replaying expectedV here would introduce a coercion.
+private def checkOptionPair (op : BinaryOp) : IO Unit := do
+  let initial := { start with body :=
+    { ctx := .fn, scopes := [[("a",.option .int,.none),("b",.option .nat,.none)]] } }
+  let lhs := Expr.mk (.path ⟨[⟨"a",⟨1,2⟩⟩],⟨1,2⟩⟩) ⟨1,2⟩
+  let rhs := Expr.mk (.path ⟨[⟨"b",⟨6,7⟩⟩],⟨6,7⟩⟩) ⟨6,7⟩
+  let (_,single) ← IO.ofExcept (((Check.expr rhs (some (.option .int))).run initial).mapError (·.msg))
+  unless single.wantAt.get? (0,6,7) == some (.option .int) do
+    throw <| IO.userError "missing coercion on the standalone option"
+  let e := Expr.mk (.binary op lhs rhs) ⟨1,7⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let cx := ((Cx.forCall st 0 "options" "options").bind "a").bind "b"
+  unless v.ty == .bool && cx.tyAtRec 0 rhs.sp == some (.option .nat) &&
+      (cx.wantAtRec 0 rhs.sp).isNone do
+    throw <| IO.userError s!"unexpected sibling recording for {repr op}"
+  let layout ← IO.ofExcept (cx.lay (.option .int))
+  let env : TypedTLA.TyEnv := fun _ => none
+  let env := (env.extend (cx.name "a") layout).extend (cx.name "b") layout
+  let term ← IO.ofExcept (tr 5 .empty env cx e)
+  unless term.ty == .bool do throw <| IO.userError "option comparison lost its Boolean result"
+
+#eval show IO Unit from do
+  let byte := Check.Ty.bv false 8
+  let empty := fun sp => Expr.mk (.seq []) sp
+  let values := fun sp item => Expr.mk (.seq [.mk (.int 1) item]) sp
+  let sum := Expr.mk (.binary .add (.mk (.int 1) ⟨6,7⟩) (.mk (.int 2) ⟨10,11⟩)) ⟨6,11⟩
+  for op in [BinaryOp.eq, .ne] do
+    checkOptionPair op
+    checkPair op (.int 0) (.bitVec "1u8") byte .bool .bool
+    checkPair op (.bitVec "1u8") (.int 0) byte .bool .bool
+    -- Check the right side first without obtaining a fixed width.
+    checkFuelBoundary (.mk (.binary op (.mk (.int 0) ⟨1,2⟩) sum) ⟨1,11⟩) none .bool .bool 7
+    -- The nonempty sequence needs four units of value fuel. Only the
+    -- right side pays for trAt when neither operand is a bit vector.
+    checkFuelBoundary (.mk (.binary op (values ⟨1,4⟩ ⟨2,3⟩) (empty ⟨8,10⟩)) ⟨1,10⟩) none .bool .bool 6
+    checkFuelBoundary (.mk (.binary op (empty ⟨1,3⟩) (values ⟨7,10⟩ ⟨8,9⟩)) ⟨1,10⟩) none .bool .bool 7
+    for bad in [pair op (.bool true) (.int 1), pair op (.bitVec "1i8") (.bitVec "1u8")] do
+      if let .ok _ := (Check.expr bad none).run start then
+        throw <| IO.userError s!"accepted incompatible operands for {repr op}"
+  IO.println "Checked equality and inequality across operand orders and fuel boundaries"
 
 end ScalarPairs

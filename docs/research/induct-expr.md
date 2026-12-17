@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 6
+# F0019 expression induction, #440 checkpoint 7
 
 ## From a successful recording to an expression
 
@@ -90,6 +90,22 @@ of the lexical frame and the applicable recording observations.
   that the omitted `expectedV` step would preserve both value and state.
   `Descent.scalarPair` passes the first operand's final frame to the second
   in checker order. `Descent.scalarTerm` translates in source order.
+* For `eq` and `ne`, `pairOrder` keeps the three paths through
+  `pairAt`. If the checker starts with the right operand, it can infer
+  the left type or check an unsuffixed integer without a width and
+  then join the pair. Starting with the left operand gives the right
+  operand a sibling type. That branch calls `exprInnerAt` followed
+  by `pairCheckedV`. The option control below shows why adding an
+  `expectedV` call here would change the recording.
+* `ExprReached.useBody` enters the local induction with the original
+  `Trace`. For a left-first comparison, `Finish.sibling` ties the
+  right operand to the selected parent, the context probes and the
+  successful left check. Its result and state come from the inner
+  check. It also retains the subsequent join. `joinedLayout` uses
+  checker compatibility and sibling erasure to prove that the two
+  layouts agree. `Descent.equalityTerm` then proves translation to
+  Bool. Ordinary equality calls `tr` on the left and `trAt` on the
+  right. Fixed-width equality calls `trAt` on both sides.
 * [BodyExprArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprArithmetic.lean)
   separates single operations from left chains of `add`, `mul`, `div`
   and `rem`. A single operation reuses `Descent.scalarPair`. In a chain
@@ -122,15 +138,20 @@ of the lexical frame and the applicable recording observations.
   `Descent.steps` obtains a translation for each original index
   with its own fuel. `listAtOfIndices` assembles these in source order.
 
-The ten scalar and arithmetic operators use the shared scan and frame
-obligations plus `numericRecording`. That open lookup law covers scalar operands as
-well as literals and unary minus. It requires the effective recorded type
-to preserve the scalar class, including signedness and width. Int, Nat
-and integer ranges share one layout. `siteLayout` recovers layout success
-from the scan at a recorded site. The proofs use no draft checker lemma.
-The overloaded `le` remains open because it also handles subsets.
+The local induction example has 34 named `sorry` sites, down from 36.
+The two conditional translation proofs replace `equalPair` and
+`unequalPair`. They share the scan and frame obligations with the
+ten scalar and arithmetic operators. The overloaded `le` remains
+open because its subset branch extends the target environment.
 
-The local induction example has 36 named `sorry` sites, down from 38.
+`layoutRecording` generalizes the open `numericRecording` law to
+include non-scalar operands. At a visited inner check the effective
+recorded type must exist and have the same layout as the intrinsic
+type in the final checker state. This permits an Int to Nat write.
+It still requires lookup stability under substitution, including for
+ranges. `finishRead` combines this law with `siteLayout` from the
+selected scan. The proofs use no draft checker lemma.
+
 `Descent.mapTerm`, `Descent.seqTerm` and `Descent.setTerm` replace
 `mapEntries`, `sequenceElements` and `setElements`. The three use
 a single open lookup law, `literalRecording`. On a direct visit the
@@ -171,7 +192,7 @@ the run to its source occurrence remains open, including writes made
 while checking other declarations and instances.
 
 Other shared obligations include `scanPathBudget`, `operandFrame`,
-`booleanMeet`, `effectiveMeet`, `numericRecording`, `bitDigits`,
+`booleanMeet`, `effectiveMeet`, `layoutRecording`, `bitDigits`,
 `localResolution` and `bitNotRecording`. The remaining constructor cases
 name their own obligations. The selected paths still need extension through
 later suffixes, nested bodies and calls with active signatures. The example
@@ -180,7 +201,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 114 named results for dependencies outside `propext`,
+It checks 127 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The same script runs integer comparisons and checks both operand orders
 for a u8 literal paired with an unsuffixed integer. It checks the recorded
@@ -193,6 +214,16 @@ at a skipped add and the u8 width of the translated chain. Projection
 controls exercise middle and final tuple slots, a sequence offset,
 a u8 map key and a set of u8 values as a map key. The checker rejects a past-the-end
 component and Boolean indices into both numeric domains.
+
+For both equality operators the controls check u8 literals on either
+side, an unsuffixed integer against an Int sum, and two sequences.
+With a singleton on the left and an empty sequence on the right,
+translation takes six units of fuel. Reversing them takes seven.
+Both fail one unit below the boundary. In the option control the
+standalone check of an `Option Nat` path against `Option Int` records
+a coercion. The same path as the right sibling retains its intrinsic
+type with no coercion write. Both comparisons translate to Bool.
+The checker rejects Bool against Int and i8 against u8.
 
 The collection controls check exact translation fuel and one unit less.
 They cover typed empty collections, independent u8 keys and i16 values,
@@ -211,14 +242,14 @@ fuel and the required layout and lookup facts, the translator returns
 a term of the indicated map type. These results make no claim about
 agreement with Spock on the value or evaluation errors of map literals.
 
-[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L878)
+[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1025)
 names a separate, unproved evaluation obligation. If keys at two
 different row positions evaluate to the same value, evaluating the
 translated literal must fail. This concerns computed keys too. The
 translation proof neither assumes this property nor requires distinct
 keys.
 
-The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L194)
+The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L198)
 uses `{1 -> 10, 1 -> 20}` with a separate span for each occurrence.
 The surface checker accepts both rows. [Translation](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L487)
 builds successive updates, so the [typed evaluator](../../formal/TypedTLA/TypedTLA/Mode.lean#L293)

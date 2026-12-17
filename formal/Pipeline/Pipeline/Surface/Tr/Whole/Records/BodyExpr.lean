@@ -183,15 +183,21 @@ variable {st : St} {rs : BodyLimits.RequestRoots st}
 
 variable {result : V} {out : St} {τ : Ty}
 
+theorem Frame.selfPresent {Δ : TyEnv} (h : Frame st before Γ cx)
+    (body : (Check.exprBodyAt (d+1) (.mk .selfValue sp) want).run before = .ok (v,after))
+    (ext : Extends Γ Δ) :
+    ∃ x τ, cx.self = some x ∧ Front.lay st Front.layDepth v.ty = some τ ∧ Δ x = some τ := by
+  obtain ⟨present,ty⟩ := selfRun body
+  obtain ⟨x,τ,name,layout,bound⟩ := (scopeExtend h.scope ext).receiver present
+  rw [h.finalState] at layout
+  exact ⟨x,τ,name,by rw [ty]; exact layout,bound⟩
+
 /-- The review counterexample cannot lose self even under a fresh extension. -/
 theorem ExprReached.selfPresent {Δ : TyEnv}
     (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v after result out k Φ Γ cx τ)
     (ext : Extends Γ Δ) :
-    ∃ x τ, cx.self = some x ∧ Front.lay st Front.layDepth v.ty = some τ ∧ Δ x = some τ := by
-  obtain ⟨present,ty⟩ := selfRun h.body
-  obtain ⟨x,τ,name,layout,bound⟩ := (scopeExtend h.scope ext).receiver present
-  rw [h.finalState] at layout
-  exact ⟨x,τ,name,by rw [ty]; exact layout,bound⟩
+    ∃ x τ, cx.self = some x ∧ Front.lay st Front.layDepth v.ty = some τ ∧ Δ x = some τ :=
+  h.toFrame.selfPresent h.body ext
 
 example (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v after result out k Φ Γ cx τ) :
     cx.self ≠ none := by
@@ -258,6 +264,25 @@ theorem BVLiteral.argument {n} (lit : BVLiteral τ e) :
     ∃ a, trAt (n+1) Φ Γ cx τ e = .ok a := by
   cases lit <;> simp [trAt.eq_def,bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
+/-- The induction also visits the RHS of a left-first pair. This is
+the same selected occurrence evidence with its actual finishing rule. -/
+structure BodyUse (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (x : SExpr)
+    (w : Option Check.Ty) (raw : V) (mid : St) (result : V) (out : St)
+    (fuel : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty) : Prop
+    extends Frame st b Γ c where
+  finish : Finish rs c fuel d b x w raw mid result out
+  selected : BodyLimits.roots st = .ok rs
+  scan : BodyLimits.scan st = .ok ()
+  path : ValuePath rs c (d+2) b x w fuel
+  functions : Φ = FnTyEnv.empty
+  site : BodyLimits.site c x.sp = .ok ()
+  layout : Front.lay st Front.layDepth result.ty = some τ
+
+theorem ExprReached.useBody
+    (h : ExprReached rs d before e want v after result out k Φ Γ cx τ) :
+    BodyUse rs d before e want v after result out k Φ Γ cx τ :=
+  ⟨h.toFrame,.full h.toTrace,h.selected,h.scan,h.path,h.functions,h.site,h.layout⟩
+
 /-- The recursive call is indexed by the smaller intrinsic body check.
 Its caller supplies the actual continuation, never a translated child. -/
 structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
@@ -269,7 +294,7 @@ structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
   stable : PathStable rs c
   slotStable : SlotStable rs c
   recur : ∀ i, i ≤ depth → ∀ b x w v m y z n τ,
-    ExprReached rs i b x w v m y z (n+1) Φ Γ c τ →
+    BodyUse rs i b x w v m y z (n+1) Φ Γ c τ →
     Ready (n+1) Φ Γ c x τ
 
 variable {i n : Nat}
@@ -286,7 +311,7 @@ theorem Descent.ready (go : Descent rs d Φ Γ cx) (le : i ≤ d)
   | zero => contradiction
   | succ m =>
     exact go.recur j (by omega) _ _ _ _ _ _ _ m τ
-      ⟨trace,frame,go.selected,go.scan,path,go.functions,site,layout _ _ _ trace⟩
+      ⟨frame,.full trace,go.selected,go.scan,path,go.functions,site,layout _ _ _ trace⟩
 
 theorem Descent.child (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (path : ValuePath rs cx i before e want n) (frame : Frame st before Γ cx)
@@ -406,9 +431,9 @@ def NumericSite : ExprKind → Prop
   | .int _ | .bitVec _ | .unary .neg _ => True
   | _ => False
 
-/-- At a direct numeric occurrence only the target layout is observed.
+/-- The translator observes the effective type through its layout.
 An Int to Nat write may change the recorded type without changing it. -/
-def NumericRead (c : Cx) (sp : Span) (τ : Ty) : Prop :=
+def RecordedLayout (c : Cx) (sp : Span) (τ : Ty) : Prop :=
   (c.tyAtRec c.unit sp >>= Front.lay c.st Front.layDepth) = some τ
 
 def Digits (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
@@ -418,9 +443,9 @@ def Digits (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
 theorem integerTerm {m : Int}
     (run : (Check.exprBodyAt (d+1) (.mk (.int m) sp) want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ)
-    (read : NumericRead cx sp τ) (plain : cx.wantAtRec cx.unit sp = none) :
+    (read : RecordedLayout cx sp τ) (plain : cx.wantAtRec cx.unit sp = none) :
     ∃ t, tr (k+1) Φ Γ cx (.mk (.int m) sp) = .ok ⟨τ,t⟩ := by
-  unfold NumericRead at read
+  unfold RecordedLayout at read
   rcases intRun run with ty | ⟨_,_,ty,_⟩
   · rw [ty] at layout
     have eq := Option.some.inj (show some Ty.int = some τ from layout)
@@ -432,13 +457,13 @@ theorem integerTerm {m : Int}
 theorem suffixTerm {raw : String}
     (run : (Check.exprBodyAt (d+1) (.mk (.bitVec raw) sp) want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ)
-    (read : NumericRead cx sp τ) (plain : cx.wantAtRec cx.unit sp = none)
+    (read : RecordedLayout cx sp τ) (plain : cx.wantAtRec cx.unit sp = none)
     (digits : ∃ m, bvLitValue raw = some m) :
     ∃ t, tr (k+1) Φ Γ cx (.mk (.bitVec raw) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨_,_,ty⟩ := bitRun run
   obtain ⟨_,_,rfl⟩ := bitsLayout layout ty
   obtain ⟨m,ok⟩ := digits
-  unfold NumericRead at read
+  unfold RecordedLayout at read
   exact ⟨_,suffixedValue plain (by rw [bvAt,read]) ok⟩
 
 theorem bvArgument {sign width} {a : Tm Φ Γ (.bv sign width)}
@@ -449,26 +474,38 @@ theorem bvArgument {sign width} {a : Tm Φ Γ (.bv sign width)}
 
 section
 
-/-- At a scalar occurrence, the effective type after ordinary and instance
-writes must agree up to integer erasure. Layout success follows from site. -/
-def ScalarRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b e w n raw mid y z t}, ValuePath rs c (i+2) b e w n →
-    Trace i b e w raw mid y z → scalar raw.ty = some t →
-    ∃ u, c.tyAtRec c.unit e.sp = some u ∧ scalar u = some t
+/-- The lookup obligation concerns the actual inner write. A later
+narrowing from Int to Nat can change the type but preserves its layout.
+For equality the same observation is needed for non-scalar operands. -/
+def LayoutRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b e w n raw u}, ValuePath rs c (i+2) b e w n →
+    (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) →
+    ∃ t, c.tyAtRec c.unit e.sp = some t ∧
+      Front.lay st Front.layDepth t = Front.lay st Front.layDepth raw.ty
 
-theorem scalarRead {t : Check.Ty} (recording : ScalarRecording rs cx)
+theorem finishRead (recording : LayoutRecording rs cx)
     (path : ValuePath rs cx (i+2) before e want n)
-    (trace : Trace i before e want v after result out)
-    (state : cx.st = st) (site : BodyLimits.site cx e.sp = .ok ())
-    (ty : scalar v.ty = some t) :
-    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ NumericRead cx e.sp σ := by
-  obtain ⟨u,read,typed⟩ := recording path trace ty
+    (finish : Finish rs cx n i before e want v after result out)
+    (state : cx.st = st) (site : BodyLimits.site cx e.sp = .ok ()) :
+    ∃ σ, Front.lay st Front.layDepth v.ty = some σ ∧ RecordedLayout cx e.sp σ := by
+  obtain ⟨_,inner⟩ := finish.inner
+  obtain ⟨u,read,same⟩ := recording path inner
   obtain ⟨σ,lay⟩ := siteLayout site read
   refine ⟨σ,?_,?_⟩
-  · rwa [state,scalarLayout typed] at lay
-  · unfold NumericRead
+  · rwa [state,same] at lay
+  · unfold RecordedLayout
     rw [read]
     exact lay
+
+theorem scalarRead {t : Check.Ty} (recording : LayoutRecording rs cx)
+    (path : ValuePath rs cx (i+2) before e want n)
+    (finish : Finish rs cx n i before e want v after result out)
+    (state : cx.st = st) (site : BodyLimits.site cx e.sp = .ok ())
+    (ty : scalar v.ty = some t) :
+    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ RecordedLayout cx e.sp σ := by
+  obtain ⟨σ,lay,read⟩ := finishRead recording path finish state site
+  rw [scalarLayout ty] at lay
+  exact ⟨σ,lay,read⟩
 
 theorem numericScalar {kind : ExprKind} (num : NumericSite kind)
     (run : (Check.exprBodyAt (d+1) (.mk kind sp) want).run before = .ok (v,after)) :
@@ -491,17 +528,17 @@ theorem numericScalar {kind : ExprKind} (num : NumericSite kind)
 
 def ScalarTerm (st : St) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (e : SExpr)
     (t : Check.Ty) (n : Nat) : Prop :=
-  ∃ σ, Front.lay st Front.layDepth t = some σ ∧ NumericRead cx e.sp σ ∧
+  ∃ σ, Front.lay st Front.layDepth t = some σ ∧ RecordedLayout cx e.sp σ ∧
     ∃ a, tr n Φ Γ cx e = .ok ⟨σ,a⟩
 
 theorem Descent.scalarChild {t : Check.Ty} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (recording : ScalarRecording rs cx) (path : ValuePath rs cx i before e want n)
+    (recording : LayoutRecording rs cx) (path : ValuePath rs cx i before e want n)
     (frame : Frame st before Γ cx)
     (run : (Check.exprAt i e want).run before = .ok (result,out))
     (ty : scalar result.ty = some t) :
     Frame st out Γ cx ∧ ScalarTerm st Φ Γ cx e t n := by
   obtain ⟨j,raw,mid,rfl,trace⟩ := traceExpr run
-  obtain ⟨σ,layout,read⟩ := scalarRead recording path trace frame.finalState
+  obtain ⟨σ,layout,read⟩ := scalarRead recording path (.full trace) frame.finalState
     (go.budget path).1 (trace.scalarEq.symm.trans ty)
   refine ⟨frame.transport (go.stable path run),σ,layout,read,go.child le path frame run ?_⟩
   intro _ _ _ _
@@ -510,7 +547,7 @@ theorem Descent.scalarChild {t : Check.Ty} (go : Descent rs d Φ Γ cx) (le : i 
 variable {op : BinaryOp} {cmp : Bool} {l r : SExpr} {t : Check.Ty}
 
 theorem Descent.scalarPair (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (kind : Paired op l) (recording : ScalarRecording rs cx)
+    (kind : Paired op l) (recording : LayoutRecording rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (i+6) before (.mk (.binary op l r) sp) want n)
     (pair : CheckedPair i before l r t) :
@@ -545,7 +582,7 @@ theorem scalarBinary {σ : Ty} {a b : Tm Φ Γ σ} (kind : ScalarOp op cmp)
     (output : ScalarOutput cmp t v.ty)
     (layout : Front.lay st Front.layDepth t = some σ)
     (target : Front.lay st Front.layDepth v.ty = some τ)
-    (rl : NumericRead cx l.sp σ) (rr : NumericRead cx r.sp σ)
+    (rl : RecordedLayout cx l.sp σ) (rr : RecordedLayout cx r.sp σ)
     (lhs : tr k Φ Γ cx l = .ok ⟨σ,a⟩) (rhs : tr k Φ Γ cx r = .ok ⟨σ,b⟩) :
     ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
   have result : τ = if cmp then .bool else σ := by
@@ -559,7 +596,7 @@ theorem scalarBinary {σ : Ty} {a b : Tm Φ Γ σ} (kind : ScalarOp op cmp)
       rw [output.2] at target
       exact Option.some.inj (target.symm.trans layout)
   subst τ
-  unfold NumericRead at rl rr
+  unfold RecordedLayout at rl rr
   rcases scalarShape source layout with ⟨rfl,rfl⟩ | ⟨s,w,rfl⟩
   · have cmpTrue : cmp = true := by
       cases cmp
@@ -577,7 +614,7 @@ theorem scalarBinary {σ : Ty} {a b : Tm Φ Γ σ} (kind : ScalarOp op cmp)
       simp only [bits,la,ra] <;> exact ⟨_,rfl⟩
 
 theorem Descent.scalarTerm (go : Descent rs d Φ Γ cx)
-    (kind : ScalarOp op cmp) (recording : ScalarRecording rs cx)
+    (kind : ScalarOp op cmp) (recording : LayoutRecording rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after))
@@ -590,6 +627,112 @@ theorem Descent.scalarTerm (go : Descent rs d Φ Γ cx)
   cases lay'
   have term := scalarBinary kind plain source output lay target rl rr lhs rhs
   rwa [show n-3+3 = n by omega] at term
+
+/-- A comparison consumes the layout of each operand, and may use
+either of the two translations provided by the smaller body check. -/
+def Compared (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (x : SExpr) (σ : Ty) : Prop :=
+  RecordedLayout c x.sp σ ∧ Ready n Φ Γ c x σ
+
+theorem Descent.compared (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (recording : LayoutRecording rs cx) (path : ValuePath rs cx (i+2) before e want n)
+    (frame : Frame st before Γ cx) (finish : Finish rs cx n i before e want v after result out) :
+    ∃ σ, Front.lay st Front.layDepth result.ty = some σ ∧ Compared n Φ Γ cx e σ := by
+  obtain ⟨site,pos,_⟩ := go.budget path
+  obtain ⟨σ,lay,read⟩ := finishRead recording path finish frame.finalState site
+  have layout := (finish.layout st Front.layDepth).trans lay
+  refine ⟨σ,layout,read,?_⟩
+  cases n with
+  | zero => contradiction
+  | succ k =>
+    exact go.recur i le _ _ _ _ _ _ _ k σ
+      ⟨frame,finish,go.selected,go.scan,path,go.functions,site,layout⟩
+
+theorem Descent.equalityPair {p q a} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (kind : EqualityOp op) (recording : LayoutRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (i+6) before (.mk (.binary op l r) sp) want n)
+    (checked : PairOrder i before l r p q a) :
+    0 < n-3 ∧ ∃ σ, Compared (equalityFuel cx l r n true) Φ Γ cx l σ ∧
+      Compared (n-3) Φ Γ cx r σ := by
+  have edge {left u x w} (pos : PairPosition i before l r left u x w) :
+      ValuePath rs cx i u x w (equalityFuel cx l r n left) :=
+    .compared path kind plain checked pos
+  have rightFirst {y b w x z} (order : RightFirst before l r y w)
+      (rhs : (Check.exprAt i r none).run before = .ok (y,b))
+      (lhs : (Check.exprAt i l w).run b = .ok (x,z))
+      (same : LayoutEq x.ty y.ty) :
+      0 < n-3 ∧ ∃ σ, Compared (equalityFuel cx l r n true) Φ Γ cx l σ ∧
+        Compared (n-3) Φ Γ cx r σ := by
+    have rp := edge (.rhs order rhs)
+    have lp := edge (.inferred order rhs)
+    have mid := frame.transport (go.stable rp rhs)
+    obtain ⟨j,_,_,rfl,right⟩ := traceExpr rhs
+    obtain ⟨_,_,_,eq,left⟩ := traceExpr lhs
+    cases Nat.add_right_cancel eq
+    obtain ⟨σ,lay,rt⟩ := go.compared (by omega) recording rp frame (.full right)
+    obtain ⟨τ,lay',lt⟩ := go.compared (by omega) recording lp mid (.full left)
+    rw [same,lay] at lay'
+    cases lay'
+    exact ⟨(go.budget rp).2.1,σ,lt,rt⟩
+  cases checked with
+  | inferred order rhs lhs =>
+    apply rightFirst order rhs lhs
+    obtain ⟨_,_,_,_,trace⟩ := traceExpr lhs
+    exact fun _ _ => trace.expectedLayout
+  | literal order rhs lhs join =>
+    exact rightFirst order rhs lhs (fun st n => (joinedLayout join st n).symm)
+  | left order lhs rhs =>
+    have lp := edge (.lhs order)
+    have rp := edge (.sibling order lhs)
+    have mid := frame.transport (go.stable lp lhs)
+    obtain ⟨j,_,_,rfl,left⟩ := traceExpr lhs
+    rw [Check.pairRhsAt.eq_def] at rhs
+    obtain ⟨_,_,inner,join⟩ := BodyHistory.bindRun rhs
+    obtain ⟨_,body⟩ := innerRun inner
+    obtain ⟨σ,lay,lt⟩ := go.compared (by omega) recording lp frame (.full left)
+    obtain ⟨τ,lay',rt⟩ := go.compared (by omega) recording rp mid
+      (.sibling path kind plain order lhs rfl body inner join)
+    rw [joinedLayout join,lay] at lay'
+    cases lay'
+    exact ⟨(go.budget rp).2.1,σ,lt,rt⟩
+
+set_option maxHeartbeats 800000 in
+theorem equalityBinary {σ : Ty} (kind : EqualityOp op) (plain : cx.wantAtRec cx.unit sp = none)
+    (lhs : Compared (equalityFuel cx l r (k+3) true) Φ Γ cx l σ)
+    (rhs : Compared k Φ Γ cx r σ) :
+    ∃ t, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,t⟩ := by
+  obtain ⟨rl,lv,la⟩ := lhs
+  obtain ⟨rr,_,b,ra⟩ := rhs
+  cases bits : (bvAt cx l.sp <|> bvAt cx r.sp) with
+  | none =>
+    simp only [equalityFuel,bits] at lv
+    obtain ⟨a,left⟩ := lv
+    change tr (k+1) Φ Γ cx l = .ok ⟨σ,a⟩ at left
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [bits,left,ra,Bind.bind,Except.bind,Pure.pure,Except.pure] <;> exact ⟨_,rfl⟩
+  | some sw =>
+    obtain ⟨s,w⟩ := sw
+    have ty : σ = .bv s w := by
+      unfold RecordedLayout at rl rr
+      rw [bvAt,bvAt,rl,rr] at bits
+      cases σ <;> cases bits <;> rfl
+    subst σ
+    simp only [equalityFuel,bits] at la
+    obtain ⟨a,left⟩ := la
+    change trAt (k+1) Φ Γ cx (.bv s w) l = .ok a at left
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [bits,left,ra,Bind.bind,Except.bind,Pure.pure,Except.pure] <;> exact ⟨_,rfl⟩
+
+theorem Descent.equalityTerm (go : Descent rs d Φ Γ cx)
+    (kind : EqualityOp op) (recording : LayoutRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after)) :
+    v.ty = .bool ∧ ∃ t, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,t⟩ := by
+  obtain ⟨ty,i,_,_,_,rfl,order⟩ := equalityRun kind run
+  obtain ⟨enough,σ,left,right⟩ := go.equalityPair (by omega) kind recording plain frame path order
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+3 := ⟨n-3,by omega⟩
+  exact ⟨ty,equalityBinary kind plain left right⟩
 
 /-- Only the left intermediate nodes skipped by the checker need this
 lookup fact. The right operand still supplies the fixed width to trBinary. -/
@@ -615,10 +758,10 @@ set_option maxHeartbeats 1200000 in
 theorem arithmeticBinary {a b : Tm Φ Γ τ} (kind : Arithmetic op)
     (plain : cx.wantAtRec cx.unit sp = none) (source : ∃ u, scalar u = some t)
     (layout : Front.lay st Front.layDepth t = some τ)
-    (left : NumericRead cx l.sp τ ∨ bvAt cx l.sp = none) (right : NumericRead cx r.sp τ)
+    (left : RecordedLayout cx l.sp τ ∨ bvAt cx l.sp = none) (right : RecordedLayout cx r.sp τ)
     (lhs : tr k Φ Γ cx l = .ok ⟨τ,a⟩) (rhs : tr k Φ Γ cx r = .ok ⟨τ,b⟩) :
     ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
-  unfold NumericRead at left right
+  unfold RecordedLayout at left right
   rcases scalarShape source layout with ⟨_,rfl⟩ | ⟨s,w,rfl⟩
   · have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by
       rcases left with read | skip
@@ -638,7 +781,7 @@ theorem arithmeticBinary {a b : Tm Φ Γ τ} (kind : Arithmetic op)
 /-- Translate the flattened part by induction on the checker accumulator.
 Only a real expression visit can use the smaller-depth hypothesis. -/
 theorem Descent.arithmeticSpine {j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (kind : Arithmetic op) (recording : ScalarRecording rs cx) (flat : FlatArithmetic rs cx)
+    (kind : Arithmetic op) (recording : LayoutRecording rs cx) (flat : FlatArithmetic rs cx)
     (tree : ArithSpine op i t j before e v after)
     (path : VisitPath rs cx actual j before e want n) (frame : Frame st before Γ cx)
     (layout : Front.lay st Front.layDepth t = some τ)
@@ -646,7 +789,7 @@ theorem Descent.arithmeticSpine {j actual} (go : Descent rs d Φ Γ cx) (le : i 
     (root : j ≠ i → actual = true → ∀ l r s, e = .mk (.binary op l r) s →
       sameLeft op l = true ∧ cx.wantAtRec cx.unit s = none) :
     Frame st after Γ cx ∧ (actual = false → bvAt cx e.sp = none) ∧
-      (j = i → NumericRead cx e.sp τ) ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ := by
+      (j = i → RecordedLayout cx e.sp τ) ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ := by
   induction tree generalizing want n actual with
   | leaf _ run ty =>
     obtain ⟨rfl,rfl⟩ := atLeaf rfl
@@ -667,7 +810,7 @@ theorem Descent.arithmeticSpine {j actual} (go : Descent rs d Φ Γ cx) (le : i 
     obtain ⟨last,_,lay,rr,_,rhs⟩ := go.scalarChild le recording rp mid right ty
     rw [layout] at lay
     cases lay
-    have rl : NumericRead cx l.sp τ ∨ bvAt cx l.sp = none := by
+    have rl : RecordedLayout cx l.sp τ ∨ bvAt cx l.sp = none := by
       by_cases eq : j = i
       · exact .inl (read eq)
       · exact .inr (skip (beq_eq_false_iff_ne.mpr eq))
@@ -678,7 +821,7 @@ theorem Descent.arithmeticSpine {j actual} (go : Descent rs d Φ Γ cx) (le : i 
       rwa [show n-3+3 = n by omega] at term
 
 theorem Descent.arithmeticTerm (go : Descent rs d Φ Γ cx)
-    (kind : Arithmetic op) (recording : ScalarRecording rs cx) (flat : FlatArithmetic rs cx)
+    (kind : Arithmetic op) (recording : LayoutRecording rs cx) (flat : FlatArithmetic rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after))
@@ -708,10 +851,10 @@ theorem Descent.negativeTerm {x : SExpr}
     (path : ValuePath rs cx (d+3) before (.mk (.unary .neg x) sp) want (n+1))
     (run : (Check.exprBodyAt (d+1) (.mk (.unary .neg x) sp) want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ)
-    (read : NumericRead cx sp τ) (digits : Digits rs cx) :
+    (read : RecordedLayout cx sp τ) (digits : Digits rs cx) :
     ∃ t, tr (n+1) Φ Γ cx (.mk (.unary .neg x) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨shape,arg⟩ := negativeLayout (negativeRun run) layout
-  unfold NumericRead at read
+  unfold RecordedLayout at read
   rw [tr.eq_def]
   rcases shape with rfl | ⟨sign,width,rfl⟩ <;> simp only [plain,bvAt,read]
   · split
@@ -1149,8 +1292,8 @@ set_option maxHeartbeats 1000000 in
 example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
     ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
   refine (bodyInduction visit.selected visit.body (fun i b x w r z => ∀ y q n f g c t,
-    ExprReached rs i b x w r z y q (n+1) f g c t →
-    Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit).1
+    BodyUse rs i b x w r z y q (n+1) f g c t →
+    Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit.useBody).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
   have budget : PathBudget rs c := by
     sorry -- [scanPathBudget] project site, fuel, list room and EmptyLiteralType from the scan
@@ -1160,14 +1303,14 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
   have go : Descent rs depth Φ Γ c :=
     ⟨reached.selected,reached.scan,reached.functions,budget,stable.1,stable.2,
-      fun i le b x w v m y z n τ h => ih i le b x w v m h.body y z n Φ Γ c τ h⟩
+      fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Γ c τ h⟩
   by_cases direct : c.wantAtRec c.unit s = none ∧
       Front.lay st Front.layDepth r.ty = some target
   case neg =>
     sorry -- [effectiveMeet] effective coercion write or absence, met re-entry, conversion and NatDepth
   obtain ⟨plain,rawLayout⟩ := direct
-  have recording : ScalarRecording rs c := by
-    sorry -- [numericRecording] effective scalar class and width survive ordinary and instance writes
+  have recording : LayoutRecording rs c := by
+    sorry -- [layoutRecording] effective operand layout survives ordinary and instance writes, including range substitution
   have flat : FlatArithmetic rs c := by
     intro i b op l r sp w n path kind
     obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
@@ -1179,10 +1322,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     intro form
     refine collectionRead reached.finalState ?_ rawLayout
     sorry -- [literalRecording] intrinsic type of a collection literal survives effective lookup
-  have numeric : NumericSite kind → NumericRead c s target := by
+  have numeric : NumericSite kind → RecordedLayout c s target := by
     intro num
     obtain ⟨t,ty⟩ := numericScalar num checked
-    obtain ⟨σ,lay,read⟩ := scalarRead recording reached.path reached.toTrace reached.finalState
+    obtain ⟨σ,lay,read⟩ := scalarRead recording reached.path reached.finish reached.finalState
       reached.site ty
     rw [scalarLayout ty,lay] at rawLayout
     cases rawLayout
@@ -1209,7 +1352,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     exact ⟨target,rawLayout,suffixTerm checked rawLayout (numeric trivial) plain (digits reached.path)⟩
   | selfValue =>
     obtain ⟨x,τ,name,layout,bound⟩ :=
-      reached.selfPresent (Δ := Γ) (fun _ _ bound => bound)
+      reached.toFrame.selfPresent (Δ := Γ) checked (fun _ _ bound => bound)
     exact ⟨τ,layout,_,receiver plain name bound⟩
   | path p =>
     cases resolution : c.resAtRec c.unit p.span with
@@ -1257,8 +1400,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | implies | or | and =>
       obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean reached.toFrame reached.path checked
       exact ⟨.bool,by rw [ty]; rfl,term⟩
-    | eq => sorry -- [equalPair] paired layout after range type equality under substitution
-    | ne => sorry -- [unequalPair] paired layout after range type equality under substitution
+    | eq =>
+      obtain ⟨ty,term⟩ := go.equalityTerm .eq recording plain reached.toFrame reached.path checked
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
+    | ne =>
+      obtain ⟨ty,term⟩ := go.equalityTerm .ne recording plain reached.toFrame reached.path checked
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
     | lt =>
       exact ⟨target,rawLayout,go.scalarTerm .lt recording plain reached.toFrame reached.path checked rawLayout⟩
     | le => sorry -- [lessOrSubset] effective left layout selects subset or numeric comparison
