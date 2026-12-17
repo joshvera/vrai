@@ -183,6 +183,15 @@ These are hypotheses of the composition theorem. The source grammar and
 the scan do not ask for child translations. The independent classification
 of scanner errors in `checkedCases` remains open.
 
+[BodyLayout.scanFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutFailure.lean)
+separates a failed state layout, a generated-check failure and a later
+body error. For generated checks, `Path.failure` recovers a source path
+to zero remaining depth, an absent bound key, or a failed visit to a
+recorded endpoint. The visitor can itself return an error. To infer a
+zero-depth path from the tag alone, `BoundFailure.depthPath` requires
+the endpoint case to rule out that tag. The audit checks that an absent
+lower bound with one unit left reports a missing record.
+
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
 Boolean pattern switches the enabled input from 1 to 2. The outer guard

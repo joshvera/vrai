@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutFailure
 
 /-! F0019, #440. Exercise the layout construction with no expression
 translation hypothesis for literal bounds. -/
@@ -17,6 +18,26 @@ theorem literalResult {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ∃ gen, LayoutResult p gen :=
   result request shape (literals endpoints)
 
+/-- One unit reaches the range. A missing lower endpoint must stop
+before visiting the upper endpoint or consuming another depth unit. -/
+theorem missingLower {c : BodyLimits.ScanCx} {s : _root_.Surface.Span} {lo hi : String}
+    (visit : BodyLimits.ValueVisit) (missing : c.st.boundExprs.get? lo = none) :
+    ∃ p, BodyLimits.bounds visit c s 1 (.range lo hi) = .error p ∧
+      p.kind = .missingRecord ∧ BoundFailure visit c s 1 (.range lo hi) p := by
+  let p : BodyLimits.Problem := ⟨.missingRecord,c.unit,c.key,s,s!"range bound {lo}"⟩
+  have failed : BodyLimits.bounds visit c s 1 (.range lo hi) = .error p := by
+    rw [BodyLimits.bounds]
+    let probe (k : String) : Except BodyLimits.Problem (ForInStep PUnit) := do
+      let some (e,u,_) := c.st.boundExprs.get? k | BodyLimits.missing c s s!"range bound {k}"
+      visit (endpoint c k u) (1000-2) e
+      pure (.yield PUnit.unit)
+    change (forIn [lo,hi] PUnit.unit (fun k _ => probe k) >>= fun _ => pure ()) = .error p
+    rw [List.forIn_cons]
+    have absent : probe lo = .error p := by unfold probe; rw [missing]; rfl
+    rw [absent]
+    rfl
+  exact ⟨p,failed,rfl,Path.failure .here failed⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -29,7 +50,8 @@ theorem literalResult {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``Path.positive, ``Path.bound, ``Path.builds, ``Stable.state,
     ``generatedCheck, ``IntLiteral.value, ``Remaining.values, ``literals,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
-    ``result, ``families, ``nestedRange, ``literalResult]
+    ``result, ``families, ``nestedRange, ``literalResult,
+    ``Path.failure, ``BoundFailure.depthPath, ``scanFailure, ``missingLower]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
