@@ -1,11 +1,11 @@
 import Pipeline.Surface.Tr.Model
+import Pipeline.Surface.Tr.Whole.Records.BodyVisits
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.BodyEntry
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
-/-! Graph-level controls for #440. Demand a successful recording check even
-for the negative cases. The messages pin current behavior, not the definition
-of a source limit. -/
+/-! Graph-level controls for #440. Limit fixtures require a successful recording
+check. The ill-typed or-pattern must fail before selection. -/
 namespace WholeBodyLimits
 open Surface
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
@@ -44,6 +44,35 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests ++ settings),
       ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
+
+-- Only the last pattern of (true, y) | (false, y) => y changes.
+private def tupleAlternatives (both : Bool) : Graph :=
+  let s := Expr.mk (.tuple [.mk (.bool false) ⟨121,126⟩, .mk (.int 7) ⟨128,129⟩]) ⟨120,130⟩
+  let a := Pattern.mk (.tuple [.mk (.bool true) ⟨134,138⟩,
+    .mk (.path (path "y" 140)) ⟨140,141⟩]) ⟨133,142⟩
+  let last := if both then PatternKind.path (path "y" 153) else .wild
+  let b := Pattern.mk (.tuple [.mk (.bool false) ⟨146,151⟩,
+    .mk last ⟨153,154⟩]) ⟨145,155⟩
+  let arm := Arm.mk (.mk (.or [a,b]) ⟨133,155⟩) (ref "y" 159) ⟨133,160⟩
+  graph (ty "Int" 45) (some (.mk (.match_ s [arm]) ⟨114,162⟩))
+
+#eval show IO Unit from do
+  match Check.checkModel (tupleAlternatives false) "demo" true with
+  | .error d =>
+    unless d.msg == "every alternative must bind y, with one type" do
+      throw <| IO.userError s!"unexpected or-pattern rejection {d.msg}"
+  | .ok _ => throw <| IO.userError "checker accepted an alternative missing y"
+  let st ← IO.ofExcept ((Check.checkModel (tupleAlternatives true) "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "tuple alternatives failed selection"
+  unless rs.initial.key == "State::init" && rs.next.key == "State::next" && rs.tests.isEmpty do
+    throw <| IO.userError "unexpected tuple match roots"
+  let some (.local_ "y") := st.resAt.get? (0,159,160)
+    | throw <| IO.userError "missing match body resolution"
+  let .ok () := scan st | throw <| IO.userError "tuple alternatives failed the limit scan"
+  let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+  let init := (rs.initial.fn, rs.initial.unit, rs.initial.key)
+  let _ ← IO.ofExcept (Pipeline.Surface.Tr.stepActOf st layout init (fun _ => none) false)
+  IO.println "Rejected the missing or-pattern binding and translated the selected tuple initializer"
 
 private def binder (seq : Bool) : Binder :=
   let xs : List Expr := [.mk (.int 1) ⟨132, 133⟩]
@@ -985,5 +1014,56 @@ private def corrupt (label : String) (st : Check.St) : IO Unit := do
       throw <| IO.userError "generic aliases depended on insertion order"
     corrupt "monoTypes" {st with monoTypes := [(p,v),(q,u)]}
   IO.println "Checked generic alias substitutions in both orders"
+
+-- Inspect the real recording inputs, including the writes made by
+-- preceding bodies. No independently initialised checker state is used.
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let g := withPredicate "invariants" true
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "expected selected roots"
+  let [test] := rs.tests | throw <| IO.userError "missing predicate"
+  let (visits,_) ← IO.ofExcept ((BodyHistory.history g "demo").mapError (·.msg))
+  let keys := visits.filterMap fun v => (BodyHistory.blockAt v).map (·.key)
+  unless keys == [rs.initial.key,rs.next.key,test.val.key] do
+    throw <| IO.userError s!"wrong committed visit order {keys}"
+  for key in keys do
+    for input in [BodyEntry.Recording.graph g "demo", .fromState] do
+      let b ← IO.ofExcept ((BodyEntry.entryAt st key input).mapError (·.msg))
+      let recv := key != rs.initial.key
+      unless b.record && b.within == some key && b.cur == 0 && b.body.hasSelf == recv &&
+          (!recv || (b.body.selfTy == rs.state && typeAt 115 116 .int b)) &&
+          (key != test.val.key || typeAt 210 214 rs.state b) &&
+          !b.tyAt.contains (0,380,381) do
+        throw <| IO.userError s!"wrong recording prefix at {key}"
+  let arg := ident "(tuple)" 355
+  let named : FnItem := ⟨false,.fn,ident "test" 350,none,
+    [.mk arg (ty "State" 363) ⟨355,368⟩],ty "Bool" 373,
+    .mk [] (.mk (.bool true) ⟨380,384⟩) ⟨378,386⟩,⟨347,386⟩,[]⟩
+  let fixture := fun f => graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
+    (predicate := some f)
+  let n := fixture named
+  let ns ← IO.ofExcept ((Check.checkModel n "demo" true).mapError (·.msg))
+  let nb ← IO.ofExcept ((BodyEntry.entryAt ns test.val.key (.graph n "demo")).mapError (·.msg))
+  let [[("(tuple)",actual,_)]] := nb.body.scopes
+    | throw <| IO.userError "lost a source parameter named like a tuple slot"
+  unless !nb.body.hasSelf && some actual == ns.stateTy do
+    throw <| IO.userError "named parameter became a receiver"
+  let mono := specialized (.mk (.int 1) ⟨452,453⟩)
+  let ms ← IO.ofExcept ((Check.checkModel mono "demo" true).mapError (·.msg))
+  let mb ← IO.ofExcept ((BodyEntry.entryAt ms "G<Int>::make" (.graph mono "demo")).mapError (·.msg))
+  unless mb.inMono && mb.within == some "G<Int>::make" && mb.tySubst.lookup "T" == some .int &&
+      !mb.monoTy.contains ("G<Int>::make",0,452,453) &&
+      ms.monoTy.get? ("G<Int>::make",0,452,453) == some .int do
+    throw <| IO.userError "wrong instance recording state"
+  let bad := fixture { named with body := .mk [] (ref "missing" 380) ⟨378,390⟩ }
+  let .error err := Check.checkModel bad "demo" true
+    | throw <| IO.userError "unresolved name in later callable accepted"
+  let source ← IO.ofExcept ((BodyHistory.resolve bad "demo").mapError (·.msg))
+  let .error replay := BodyEntry.entryAt source rs.initial.key
+    | throw <| IO.userError "accepted an early entry before a failed body"
+  unless replay.span == err.span && replay.msg == err.msg do
+    throw <| IO.userError s!"wrong failure from replay {replay.msg}"
+  IO.println "Checked committed entries, named parameters and queued instances"
 
 end WholeBodyLimits

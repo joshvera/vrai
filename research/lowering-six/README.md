@@ -133,7 +133,8 @@ of the manifest of both exporter streams and all 264 IR files.
   alias models (194 passes). The [rerun](https://github.com/vrai-lang/vrai/actions/runs/49933894901)
   caught changed translator names. [fresh.py](fresh.py) updates only the
   expected right-hand terms for lexical temporary slots (#361), hygienic
-  let and subset binders (#440) and resolved trait names.
+  lets, subset variables, call receivers and map choices (#440), and
+  resolved trait names.
   The observations still have to match byte for byte, including
   the original lifts, raw `aeqA` probes, and every use of each binder.
   Reduced fixtures and controls must stay identical. The artifact calls this inventory

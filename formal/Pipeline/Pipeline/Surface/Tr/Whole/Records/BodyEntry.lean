@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyVisits
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Model
 
@@ -34,101 +35,98 @@ theorem scopeExtend {Δ : TyEnv} (h : Scope before Γ cx) (ext : Extends Γ Δ) 
     obtain ⟨x,τ,read,ty,bound⟩ := h.visible name t info seen
     exact ⟨x,τ,read,ty,ext x τ bound⟩
 
-/- Until the shared trace lands, project the pre-block state from the
-same resolved input as Check.run. On a successful run there are no
-collected errors. Stop at the requested key, retaining all prior writes. -/
-private def recordingStart (st : St) : St :=
-  { units := st.units, model := st.model, plain := st.plain, record := true }
+variable {g : Graph} {m : String} {w : BodyHistory.History g m st}
+  {i : Nat} {p : BodyHistory.Block}
 
-/-- The common part of defineCallable and defineMono before block entry. -/
-private def install (key : String) (f : SFn) (owner : Option Check.Ty)
-    (mono synthetic : Bool) : Check.M St := do
-  let (params,ctx) ← match (← get).callables.get? key with
-    | some (.fn ps _) => pure (ps,Check.Ctx.fn)
-    | some (.action ps _) => pure (ps,Check.Ctx.action)
-    | _ => Check.err f.span "missing callable"
-  let mut b : Check.Body := { ctx, owner }
-  let mut types := params
-  if f.selfParam.isSome then
-    let t :: rest := types | Check.err f.span "missing receiver"
-    b := { b with hasSelf := true, selfTy := t, scopes := [[("self",t,.none)]] }
-    types := rest
-  for (.mk n pt _,t) in f.params.zip types do
-    b := { b with scopes := [(n.text,t,Check.Opaque.ofType pt) :: b.scopes.head!] }
-  let s ← get
-  return { s with within := some key, synthetic, inMono := mono, selfTy? := owner, body := b }
+/-- An initial action checks in its own empty scope. No caller bindings
+leak into it, even if the checker had just visited another body. -/
+theorem initScope (visit : BodyHistory.At w i p) (args : p.sig.params = [])
+    (noSelf : p.item.selfParam = none)
+    (entered : Check.enter.run p.start = .ok ((),before)) (unit : Nat) :
+    Scope before Γ (Cx.forCall st unit p.key p.item.name.text) := by
+  have installed := visit.installed
+  have self := installed.self
+  have locals := installed.locals
+  simp [BodyHistory.parameterScope,noSelf,args] at self locals
+  cases entered
+  constructor
+  · intro h; change p.start.body.hasSelf = true at h; simp [self] at h
+  · intro name t info h
+    change (([] :: p.start.body.scopes).findSome? fun sc => sc.lookup name) = _ at h
+    rw [locals] at h; contradiction
 
-private def pendingEntry (key : String) : Check.M (Option St) := do
-  for _ in [0:checkDepth] do
-    let mb :: rest := (← get).pending | return none
-    modify fun s => { s with pending := rest }
-    if mb.key == key then
-      return some (← Check.inUnit mb.unit (Check.withSubst mb.subst
-        (install key mb.item (some mb.owner) true (Check.lawCopy none mb.item))))
-    Check.inUnit mb.unit (Check.withSubst mb.subst (Check.defineMono mb))
-  Check.err default "pending entry beyond checkDepth"
+private theorem oneLocal {name x : String} {t u : Check.Ty} {info o : Check.Opaque}
+    (h : ([[],[(x,u,o)]].findSome? fun sc => sc.lookup name) = some (t,info)) :
+    name = x ∧ t = u := by
+  by_cases eq : name = x
+  · subst name
+    simp only [List.findSome?_cons,List.lookup_cons,beq_self_eq_true] at h
+    cases h; exact ⟨rfl,rfl⟩
+  · simp only [List.findSome?_cons,List.lookup_cons,beq_eq_false_iff_ne.mpr eq] at h
+    contradiction
 
-private def recordedEntry (key : String) : Check.M St := do
-  Check.declareTypes
-  Check.declareConsts false
-  Check.checkGivens
-  Check.defineTypes
-  Check.declareCallables
-  Check.declareDerived
-  Check.declareSpecs
-  let _ ← Check.defineConsts
-  for u in List.range (← get).units.size do
-    for (owner,iface,f) in ← Check.inUnit u Check.fnItems do
-      if (← Check.inUnit u (Check.callableKey owner f iface)) == key then
-        return ← Check.inUnit u do
-          install key f (← owner.mapM Check.namedType) false (Check.lawCopy owner f)
-      Check.inUnit u (Check.defineCallable owner iface f)
-  if let some b ← pendingEntry key then return b
-  let _ ← Check.inUnit 0 (Check.lowerModel false)
-  let some b ← pendingEntry key | Check.err default "missing recorded entry"
-  return b
+/-- Next and predicate roots use the same target state variable. The
+checker introduces either the receiver or the named argument. -/
+theorem stateScope {state τ} (visit : BodyHistory.At w i p) (args : p.sig.params = [state])
+    (shape : p.item.selfParam = none → p.item.params.length = 1)
+    (entered : Check.enter.run p.start = .ok ((),before))
+    (layout : Front.lay st Front.layDepth state = some τ) (bound : Γ "self" = some τ)
+    (unit : Nat) :
+    Scope before Γ ((Cx.forCall st unit p.key p.item.name.text).bindState p.item) := by
+  have installed := visit.installed
+  have self := installed.self
+  have locals := installed.locals
+  cases entered
+  cases recv : p.item.selfParam with
+  | some x =>
+    have has : p.start.body.hasSelf = true := by rw [self,recv]; rfl
+    have ty : p.start.body.selfTy = state := by rw [installed.receiver has,args]; rfl
+    simp [BodyHistory.parameterScope,recv,args] at locals
+    constructor
+    · intro _
+      refine ⟨"self",τ,by simp [Cx.bindState,recv],?_,bound⟩
+      simp only [Cx.bindState,recv]
+      change Front.lay st Front.layDepth p.start.body.selfTy = _
+      rw [ty]; exact layout
+    · intro name t info h
+      change (([] :: p.start.body.scopes).findSome? fun sc => sc.lookup name) = _ at h
+      rw [locals] at h
+      obtain ⟨eq,ty⟩ := oneLocal h
+      subst name t
+      simp only [Cx.bindState,recv]
+      exact ⟨"self",τ,.inr (by simp),layout,bound⟩
+  | none =>
+    obtain ⟨⟨x,pt,sp⟩,params⟩ := List.length_eq_one_iff.mp (shape recv)
+    simp [BodyHistory.parameterScope,BodyHistory.paramEntry,recv,args,params] at locals self
+    constructor
+    · intro h; change p.start.body.hasSelf = true at h; simp [self] at h
+    · intro name t info h
+      change (([] :: p.start.body.scopes).findSome? fun sc => sc.lookup name) = _ at h
+      rw [locals] at h
+      obtain ⟨eq,ty⟩ := oneLocal h
+      subst name t
+      simp only [Cx.bindState,recv,params]
+      exact ⟨"self",τ,.inl (by simp [Cx.bindVar]),layout,bound⟩
 
-/-- Replay the recording prefix up to the selected callable's block. -/
-def entryAt (st : St) (key : String) : Except Check.Diag St :=
-  ((recordedEntry key).run (recordingStart st)).map Prod.fst
-
-/-- The equality covers the entire St, including scopes, substitutions,
-receiver and recording history. Deriving this projection by inversion of
-the committed run is the shared trace obligation. -/
-structure CommittedEntry (st : St) (key : String) (start : St) : Prop where
-  recorded : ∃ info final, (Check.run false).run (recordingStart st) = .ok (info,final) ∧
-    st = { final with effects := st.effects }
-  atEntry : entryAt st key = .ok start
-
-theorem entryUnique {key : String} (x : CommittedEntry st key before)
-    (y : CommittedEntry st key after) : before = after :=
-  Except.ok.inj (x.atEntry.symm.trans y.atEntry)
-
-/-- The Cell and Other structures may both have an enabled field.
-Distinct receiver types already contradict equality of the entries. -/
-theorem noOtherReplay {key : String} {cell other : Nat}
-    (actual : CommittedEntry st key before) (cellTy : before.body.selfTy = .def_ cell)
-    (replayTy : after.body.selfTy = .def_ other) (different : cell ≠ other) :
-    ¬ CommittedEntry st key after := by
-  intro replay
-  rw [← entryUnique actual replay,cellTy] at replayTy
-  cases replayTy
-  exact different rfl
+/-- The request occurrence and its target calling convention. -/
+abbrev Requested (rs : BodyLimits.RequestRoots st) (step : Bool) (r : BodyLimits.Root)
+    (c : Cx) : Prop :=
+  if step then
+    (r = rs.initial ∧ st.callables.get? r.key = some (.action [] rs.state) ∧
+      c = Cx.forCall st r.unit r.key r.fn.name.text) ∨
+    (r = rs.next ∧ st.callables.get? r.key = some (.action [rs.state] rs.state) ∧
+      c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn)
+  else (∃ i : Nat, ∃ p, rs.tests[i]? = some p ∧ r = p.val) ∧
+    c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
 
 /-- At a request root the checker enters a scope before the first statement.
 Keep the actual predicate occurrence, including its BooleanAt witness. -/
 structure Entry (rs : BodyLimits.RequestRoots st) (step : Bool) (r : BodyLimits.Root)
-    (b : St) (c : Cx) : Prop where
-  requested : if step then
-      (r = rs.initial ∧ st.callables.get? r.key = some (.action [] rs.state) ∧
-        c = Cx.forCall st r.unit r.key r.fn.name.text) ∨
-      (r = rs.next ∧ st.callables.get? r.key = some (.action [rs.state] rs.state) ∧
-        c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn)
-    else (∃ i : Nat, ∃ p, rs.tests[i]? = some p ∧ r = p.val) ∧
-      c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+    (b : St) (c : Cx) (source : Recording := .fromState) : Prop where
+  requested : Requested rs step r c
   installed : st.fnDefs.get? r.key = some (r.fn,r.unit)
   block : ∃ start finish : St,
-    CommittedEntry st r.key start ∧
+    CommittedEntry st r.key start source ∧
     start.cur = r.unit ∧ start.within = some r.key ∧
     start.body.hasSelf = r.fn.selfParam.isSome ∧
     (start.body.hasSelf = true → start.body.selfTy = rs.state) ∧
