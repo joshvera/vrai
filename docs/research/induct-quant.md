@@ -69,7 +69,7 @@ occurrence still needs its own conversion proof.
 ## Budgets and open laws
 
 For an allowance of `n+1` at the named
-[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L873),
+[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L874),
 the following are the child arguments. Each child must pass its own
 positive-fuel check. Sibling budgets are independent.
 
@@ -78,7 +78,7 @@ positive-fuel check. Sibling budgets are independent.
 | `trQuant` or ordinary `trAny`, cons | `n` for the domain, pattern and suffix. A value domain enters `tr` one step below `binderDom`. A type domain enters `typeDom` there. |
 | `trQuant` or `trAny`, nil | `n` for `trBlockAt`, `trBlockA` or every `trA` arm. An empty arm list needs no child. |
 | `trUnion` | `n` for the domain, binding and inner union or final filter and value. An enumeration probe can fall back to the symbolic union. |
-| `tr` on an uncoerced range, choice or sum | `n` for both endpoint checks, or for the domain and body independently. A type range descends through `typeDom`, `tyDom`, `trBound`, then `trAt` in the defining unit with locals and receiver cleared. |
+| `tr` on an uncoerced range, choice or sum | `n` for both endpoint checks, or for the domain and body independently. A type range descends through `typeDom`, `tyDom`, `trBound`, then `trAt` with the stored unit and recording owner, locals and receiver cleared. |
 | `trOneOfMaps` | `n` for keys, values and the first `trPicks`. With `j` closed keys, the final empty pick needs `n > j`. For positive `j` the tightest value-set check receives `n-j`. The continuation retains the enclosing caller's allowance. |
 
 [JointTrace](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/JointTrace.lean)
@@ -89,7 +89,10 @@ cannot supply a single-visit certificate. Inconclusive is not a body limit.
 The source proof still has to account for each applicable route, including
 `BodyFuel`, `UnenumerableType`, `ProductSize` and `OpenEnumeration`.
 
-Round 8 leaves the following laws open.
+The [cache comparison](whole-cache-coherence.md) merged at `60ab6b09`
+checks selected semantic indexes against fresh resolution. The following
+applications to intermediate checker states and translations stay open
+pending review.
 
 * Effective expression, pattern, coercion and resolution observations
   survive subsequent writes with independent ordinary and instance fallback.
@@ -98,8 +101,8 @@ Round 8 leaves the following laws open.
   imported aliases. Range type equality preserves both effective endpoints
   and the exclusive adjustment.
 * Alias and constant cache hits under substitution agree with fresh
-  resolution in the original context. This includes binder types and
-  choice annotations.
+  resolution in declaration scope, independently of caller bindings.
+  This includes binder types and choice annotations.
 * Closed values and cardinalities agree with the applicable enumeration
   strategy, including symbolic fallback and fresh environments.
 

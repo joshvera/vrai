@@ -70,7 +70,7 @@ theorem noUnion (τ : Ty) (x : SExpr) (f : Option SExpr) :
 theorem noQuantFuel (all : Bool) :
     trQuant 0 Φ Γ cx all bs ss tail = fuelErr := by rw [trQuant.eq_def]
 
-theorem noAnyFuel (body : AnyBody) :
+theorem noAnyFuel (body : _root_.Surface.AnyBody) :
     trAny 0 Φ Γ cx F alg out bs body = fuelErr := by rw [trAny.eq_def]
 
 theorem noPickFuel (x : String) (dom : TypedTLA.Expr) (kt vt : Ty)
@@ -216,11 +216,20 @@ theorem bindersRun :
   rw [Check.bindersAt]
   rfl
 
+/-- Distribute the loop continuation across the two binder checks. -/
+private theorem bindIf {α β : Type} (p : Prop) [Decidable p] (x y : Check.M α)
+    (f : α → Check.M β) :
+    ((if p then x else y) >>= f) = (if p then x >>= f else y >>= f) := by
+  split <;> rfl
+
 private theorem splitLoop (b : SBinder) :
     bindersFrom d seq acc (b :: bs) =
       (bindersFrom d seq acc [b] >>= fun mid => bindersFrom d seq mid bs) := by
-  cases b
-  simp only [bindersFrom, List.forIn_cons, List.forIn_nil, bind_assoc, pure_bind]
+  -- Every branch yields the next accumulator. A generic forIn step
+  -- could also stop early, in which case this equation would be false.
+  obtain ⟨⟨kind,sp⟩,dom,pos⟩ := b
+  cases dom <;> cases kind <;>
+    simp only [bindersFrom, List.forIn_cons, List.forIn_nil, bind_assoc, pure_bind, bindIf] <;> rfl
 
 theorem bindersCons {b : SBinder}
     (run : (bindersFrom d seq acc (b :: bs)).run before = .ok (result,after)) :
@@ -278,11 +287,11 @@ theorem booleanRun (all : Bool) (b : SBlock) (want : Option Check.Ty) :
         let (_,_) ← Check.bindersAt d bs false
         let _ ← Check.blockAt d b (some .bool)
         return { ty := .bool }) := by
-  cases all <;> rw [Check.exprBodyAt] <;> rfl
+  cases all <;> rw [Check.exprBodyAt.eq_def] <;> rfl
 
-theorem anyNotValue (body : AnyBody) (want : Option Check.Ty) (v : V) :
+theorem anyNotValue (body : _root_.Surface.AnyBody) (want : Option Check.Ty) (v : V) :
     (Check.exprBodyAt (d+1) (.mk (.any bs body) sp) want).run before ≠ .ok (v,after) := by
-  cases bs <;> rw [Check.exprBodyAt] <;> intro bad <;> contradiction
+  cases bs <;> rw [Check.exprBodyAt.eq_def] <;> intro bad <;> contradiction
 
 theorem booleanNotStep (all : Bool) (b : SBlock) :
     (Check.stepAt (d+1) (.mk (.quant (if all then .all else .exists_) bs b) sp) state).run
@@ -312,13 +321,19 @@ example (all : Bool) (selected : BodyLimits.roots st = .ok rs)
   · intro s m a r p t pos rest head next spans decls ih n Δ c live eq
     sorry -- type domain: same pattern law and substitution-stable type lookup
 
-example (b : AnyBody) (selected : BodyLimits.roots st = .ok rs)
+example (b : _root_.Surface.AnyBody) (selected : BodyLimits.roots st = .ok rs)
     (run : (Check.bindersAt (d+1) bs false).run before = .ok (result,after))
+    (checked : match b with
+      | .block z => ∃ last, (Check.stepBlockAt (d+1) z state).run after = .ok ((),last)
+      | .arms es => ∃ last, (branches (d+1) state es).run after = .ok ((),last))
     (block : ∀ stmts last pos n Δ c, b = .block (.mk stmts last pos) →
       Live after result [] n Δ c → c.st = st →
+      ∀ z, (Check.stepBlockAt (d+1) (.mk stmts last pos) state).run after = .ok ((),z) →
       ∃ a, trBlockA n Φ Δ c F alg out stmts last = .ok a)
-    (arms : ∀ es n Δ c, b = .arms es → Live after result [] n Δ c → c.st = st →
-      ∃ as, es.mapM (trA n Φ Δ c F alg out) = .ok as) :
+    (branch : ∀ es n Δ c, b = .arms es → Live after result [] n Δ c → c.st = st →
+      ∀ s m e, e ∈ es → (Check.stepBranchAt (d+1) e state).run s = .ok ((),m) →
+        BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
+        ∃ a, trA n Φ Δ c F alg out e = .ok a) :
     ∀ n Δ c, Live before ([],[]) bs n Δ c → c.st = st →
       ∃ a, trAny (n+1) Φ Δ c F alg out bs b = .ok a := by
   refine bindersInduction selected run (fun s a xs => ∀ n Δ c,
@@ -327,14 +342,15 @@ example (b : AnyBody) (selected : BodyLimits.roots st = .ok rs)
     cases b with
     | block z =>
       obtain ⟨stmts,last,pos⟩ := z
-      obtain ⟨v,h⟩ := block stmts last pos n Δ c rfl live eq
+      obtain ⟨endState,hcheck⟩ := checked
+      obtain ⟨v,h⟩ := block stmts last pos n Δ c rfl live eq endState hcheck
       exact ⟨v,anyBlock pos h⟩
     | arms es =>
-      obtain ⟨as,h⟩ := arms es n Δ c rfl live eq
-      refine ⟨alg.any as,?_⟩
-      rw [trAny.eq_def]
-      simp only [h]
-      rfl
+      obtain ⟨endState,hcheck⟩ := checked
+      subst st
+      obtain ⟨as,_,h⟩ := anyArms (cx := c) (alg := alg) (out := out) (Γ := Δ) (k := n)
+        selected hcheck (branch es n Δ c rfl live rfl)
+      exact ⟨alg.any as,h⟩
   · intro s m a r p e pos rest head next spans ih n Δ c live eq
     cases mapsBinder (.mk p (.in_ e) pos) with
     | none => sorry -- effective pattern type and binding projections for oneOf
@@ -366,12 +382,12 @@ example (selected : BodyLimits.roots st = .ok rs)
 end
 
 /- For the remaining leaves, InScope indexes the source occurrence,
-checker states and local budget once the named limits are excluded.
+checker states, environments and local budget once the named limits are excluded.
 It is a placeholder for the surrounding induction, not a new check.
 The value conclusion asks for the layout of the checked result. -/
 section
 variable {want : Option Check.Ty} {v : V}
-  (InScope : St → St → Cx → Nat → SExpr → Prop)
+  (InScope : St → St → FnTyEnv → TyEnv → Cx → Nat → SExpr → Prop)
 
 private def ValueResult (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (n : Nat) (e : SExpr) (v : V) :=
   ∃ τ, Front.lay c.st Front.layDepth v.ty = some τ ∧ ∃ t, tr n Φ Γ c e = .ok ⟨τ,t⟩
@@ -382,7 +398,7 @@ variable {roots : BodyLimits.RequestRoots cx.st}
 include selected in
 example (items : List SExpr)
     (run : (Check.exprBodyAt (d+1) (.mk (.set items) sp) want).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.set items) sp)) :
+    (live : InScope before after Φ Γ cx k (.mk (.set items) sp)) :
     ValueResult Φ Γ cx k (.mk (.set items) sp) v := by
   cases items with
   | nil => sorry -- EmptyLiteralType excluded, effective set or map layout
@@ -391,7 +407,7 @@ example (items : List SExpr)
 include selected in
 example (items : List (SExpr × SExpr))
     (run : (Check.exprBodyAt (d+1) (.mk (.map items) sp) want).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.map items) sp)) :
+    (live : InScope before after Φ Γ cx k (.mk (.map items) sp)) :
     ValueResult Φ Γ cx k (.mk (.map items) sp) v := by
   cases items with
   | nil => sorry -- effective contextual map layout
@@ -401,16 +417,16 @@ include selected in
 example (keys vals : SExpr) (id path call : Span)
     (run : (Check.callExprAt (d+1) (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call)
       [.mk none keys,.mk none vals] want sp).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call)
+    (live : InScope before after Φ Γ cx k (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call)
       [.mk none keys,.mk none vals]) sp)) :
     ValueResult Φ Γ cx k (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call)
       [.mk none keys,.mk none vals]) sp) v := by
   sorry -- intrinsic absence of a declaration write, key and value set layouts
 
 include selected in
-example (q : Quant) (b : SBlock)
+example (q : _root_.Surface.Quant) (b : SBlock)
     (run : (Check.exprBodyAt (d+1) (.mk (.quant q bs b) sp) want).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.quant q bs b) sp)) :
+    (live : InScope before after Φ Γ cx k (.mk (.quant q bs b) sp)) :
     ValueResult Φ Γ cx k (.mk (.quant q bs b) sp) v := by
   cases q with
   | all => sorry -- effective coercion at the Boolean wrapper and the scoped block IH
@@ -421,14 +437,14 @@ example (q : Quant) (b : SBlock)
 include selected in
 example (value : SExpr) (filter : Option SExpr)
     (run : (Check.exprBodyAt (d+1) (.mk (.setOf value bs filter) sp) want).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.setOf value bs filter) sp)) :
+    (live : InScope before after Φ Γ cx k (.mk (.setOf value bs filter) sp)) :
     ValueResult Φ Γ cx k (.mk (.setOf value bs filter) sp) v := by
   sorry -- effective result layout and coercion for trUnion, EmptySetOf excluded
 
 include selected in
 example (key value : SExpr)
     (run : (Check.mapOfAt (d+1) key value bs want sp).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.mapOf key value bs) sp)) :
+    (live : InScope before after Φ Γ cx k (.mk (.mapOf key value bs) sp)) :
     BodyLimits.keyMatches key bs = false ∨ ValueResult Φ Γ cx k (.mk (.mapOf key value bs) sp) v := by
   cases h : BodyLimits.keyMatches key bs with
   | false => exact .inl rfl -- MapKey
@@ -441,7 +457,7 @@ example (key value : SExpr)
 include selected in
 example (l r : SExpr)
     (run : (Check.binaryAt (d+1) .in_ l r want sp).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.binary .in_ l r) sp)) :
+    (live : InScope before after Φ Γ cx k (.mk (.binary .in_ l r) sp)) :
     ValueResult Φ Γ cx k (.mk (.binary .in_ l r) sp) v := by
   by_cases literal : Check.literalSet r = true
   · sorry -- effective fixed width or Int after the expectedV probe
@@ -452,10 +468,10 @@ example (l r : SExpr)
       · sorry -- right-driven element type, including the Nat probe
 
 include selected in
-example (recv : SExpr) (m : Ident) (args : List SArg)
+example (recv : SExpr) (m : _root_.Surface.Ident) (args : List SArg)
     (name : m.text = "contains" ∨ m.text = "contains_key")
     (run : (Check.methodExprAt (d+1) recv m args sp).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.method recv m args) sp)) :
+    (live : InScope before after Φ Γ cx k (.mk (.method recv m args) sp)) :
     ValueResult Φ Γ cx k (.mk (.method recv m args) sp) v := by
   cases name with
   | inl h => sorry -- contains requires declared or pure method resolution in the checker
@@ -464,21 +480,21 @@ example (recv : SExpr) (m : Ident) (args : List SArg)
 include selected in
 example (lo hi : SExpr) (inc : Bool)
     (run : (Check.exprBodyAt (d+1) (.mk (.range lo hi inc) sp) want).run before = .ok (v,after))
-    (live : InScope before after cx k (.mk (.range lo hi inc) sp)) :
+    (live : InScope before after Φ Γ cx k (.mk (.range lo hi inc) sp)) :
     ValueResult Φ Γ cx k (.mk (.range lo hi inc) sp) v := by
   sorry -- effective endpoint and outer coercions for rangeValue
 
 include selected in
 example (lo hi : SExpr) (inc : Bool) (l h : String)
     (run : (Check.tyAt (d+1) (.mk (.range lo hi inc) sp)).run before = .ok (.range l h,after))
-    (low : InScope before after cx k lo) (high : InScope before after cx k hi) :
+    (low : InScope before after Φ Γ cx k lo) (high : InScope before after Φ Γ cx k hi) :
     ∃ t, typeDom k Φ Γ cx (.range l h) = .ok ⟨.set .int,t⟩ := by
   sorry -- constant owner, normalized range equality and alias/const cache substitution
 
 include selected in
-example (x : Ident) (set : SExpr) (b : SBlock)
+example (x : _root_.Surface.Ident) (set : SExpr) (b : SBlock)
     (run : (Check.stepAt (d+1) (.mk (.random x set b) sp) state).run before = .ok ((),after))
-    (live : InScope before after cx k (.mk (.random x set b) sp))
+    (live : InScope before after Φ Γ cx k (.mk (.random x set b) sp))
     (resume : ∀ Δ (u : STm Φ Δ), cx.lay state = .ok u.ty → ∃ a, out.k Δ u = .ok a) :
     ∃ a, trA k Φ Γ cx F alg out (.mk (.random x set b) sp) = .ok a := by
   sorry -- effective element type and block layout under the draw
@@ -488,7 +504,7 @@ example (pos : Span) (p : _root_.Surface.Pattern) (ann : Option _root_.Surface.T
     (path : _root_.Surface.Path) (callSite : Span) (arg : SExpr) (name : Check.pathText path = "one_of")
     (run : (Check.stepStmtAt (d+1) (.let_ p ann
       (.mk (.call (.mk (.path path) callSite) [.mk none arg]) sp) pos)).run before = .ok ((),after))
-    (live : InScope before after cx k (.mk (.call (.mk (.path path) callSite) [.mk none arg]) sp))
+    (live : InScope before after Φ Γ cx k (.mk (.call (.mk (.path path) callSite) [.mk none arg]) sp))
     (Ready : St → List SStmt → SExpr → Nat → TyEnv → Cx → Prop)
     (suffix : ∀ Δ c n, Ready after ss tail n Δ c → c.st = cx.st →
       ∃ a, trBlockA n Φ Δ c F alg out ss tail = .ok a) :
