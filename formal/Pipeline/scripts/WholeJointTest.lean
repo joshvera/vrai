@@ -220,9 +220,9 @@ private def mutations (g : Graph) (xs : List Use) : Except String Unit := do
   let empty := rewriteList st "fairness" (fun _ => [])
   let broken := rewriteList st "fairness" (fun _ => [.mk .hole default])
   let a ← trFull empty
-  let b ← trFull broken
-  unless a.model.M.fairness.isEmpty && b.model.M.fairness.isEmpty &&
-      a.ignored.isEmpty && b.ignored.contains "fairness" &&
+  let .error why := trFull broken | throw "accepted broken fairness"
+  unless why == "translator: the model's fairness is not modelled (translator: fairness: not a list of fairness conditions)" &&
+      a.model.M.fairness.isEmpty && a.ignored.isEmpty &&
       (inspect g empty).isOk && !(inspect g broken).isOk do
     throw "masked fairness failure"
 
