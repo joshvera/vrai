@@ -23,6 +23,15 @@ theorem explicitRow {id name fs} {gs : Families.Records.Entries}
     cases wrong
   · exact fields x absent
 
+/-- No field witnesses are needed to inherit an entire declaration,
+whether the base is a computed term or a variable. -/
+theorem inheritAll {Φ : FnTyEnv} {sp id name fs ts n x a}
+    (layout : Families.Records.Layout c sp id name fs ts)
+    (child : trAt (n+1) Φ Γ c (Front.tupTy ts) x = .ok a) (p : _root_.Surface.Path) (args) :
+    ∃ t, tr (n+2) Φ Γ c (.mk (.struct p args [] (some x)) sp) = .ok ⟨Front.tupTy ts,t⟩ := by
+  refine BodyExpr.rowTerm layout ?_ p args
+  exact ⟨a,child,fun _ _ _ _ _ => rfl,fun _ _ _ _ _ => rfl⟩
+
 /-- A Boolean guard needs no remaining pattern case. -/
 theorem booleanGuard (x : Var) (p : Bool) (sp : Span) (n : Nat) :
     BodyRecords.Matched (Γ.extend x .bool) c (n+1) (.mk (.bool p) sp) .bool
@@ -41,21 +50,18 @@ theorem returnStruct {b z : St} {d n : Nat} {S : Ty} {p args fields base sp}
   apply actionTail modes expr selected here run
   rintro (other | ⟨call,u,probe⟩)
   · exact False.elim (other trivial)
-  · cases d with
-    | zero => rw [Check.actionCallAt] at probe; contradiction
-    | succ =>
-      rw [Check.actionCallAt] at probe
-      change Except.ok (ε := Check.Diag) (none,b) = .ok (some call,u) at probe
-      cases probe
+  · have impossible := (plainProbe (c := c) (e := .mk (.struct p args fields base) sp)
+      (fun bad => False.elim bad) probe).1
+    contradiction
 
 #eval show Lean.CoreM Unit from do
   let names := [
     ``requestedArity, ``BodyRecords.committedVisit, ``BodyExpr.Trace.intrinsicLayout,
-    ``BodyExpr.Descent.storedTerm, ``BodyExpr.rowTerm, ``BodyExpr.flatOfWrites,
+    ``BodyExpr.Descent.storedTerm, ``BodyExpr.orderedFields, ``BodyExpr.rowTerm, ``BodyExpr.flatOfWrites,
     ``BodyExpr.pathTerm, ``BodyExpr.Cases.translate, ``BodyExpr.Cases.atVisit,
-    ``Modes.onPath, ``Modes.expressionFrame, ``predicateTail, ``guardType, ``guardTerm,
+    ``Modes.onPath, ``Modes.expressionFrame, ``plainProbe, ``predicateTail, ``guardType, ``guardTerm,
     ``resumeValue, ``actionTail, ``guardPattern, ``actionBindings, ``familyChildren, ``familySound,
-    ``explicitRow, ``booleanGuard, ``returnStruct]
+    ``explicitRow, ``inheritAll, ``booleanGuard, ``returnStruct]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

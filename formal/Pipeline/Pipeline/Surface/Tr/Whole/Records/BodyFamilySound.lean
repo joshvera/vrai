@@ -40,12 +40,32 @@ theorem Modes.expressionFrame (modes : Modes) (selected : BodyLimits.roots st = 
   ⟨site.frame.scope,site.finalState,site.frame.unit,site.frame.owner,site.frame.recording,
     modes.onPath site.checked selected site.path⟩
 
+/-- Only calls and methods can change the state during the action probe. -/
+def CallForm (e : SExpr) : Prop :=
+  match e.k with
+  | .call .. | .method .. => True
+  | _ => False
+
+theorem plainProbe {result : Option Check.ActionCall}
+    (direct : ¬ CallForm e) (probe : (Check.actionCallAt d e).run b = .ok (result,m)) :
+    result = none ∧ m = b ∧ calledAction c e = none := by
+  cases d with
+  | zero => rw [Check.actionCallAt] at probe; contradiction
+  | succ =>
+    rw [Check.actionCallAt] at probe
+    obtain ⟨kind,sp⟩ := e
+    cases kind <;> first
+      | exact False.elim (direct trivial)
+      | change Except.ok (ε := Check.Diag) (none,b) = .ok (result,m) at probe
+        cases probe
+        exact ⟨rfl,rfl,rfl⟩
+
 /-- The probe can update the recording. Subsequent checks start in its
 output state and must see the same lexical bindings and dispatch owner. -/
 structure Expressions (rs : RequestRoots st) : Prop where
   cases : ∀ {step d b ss tail n Γ c}, StmtReached rs step d b ss tail n Γ c → BodyExpr.Cases rs c
   probe : ∀ {d b e n Γ c u},
-    StmtReached rs true (d+1) b [] e (n+1) Γ c → BodyExpr.Ordinary e →
+    StmtReached rs true (d+1) b [] e (n+1) Γ c → CallForm e →
     (Check.actionCallAt d e).run b = .ok (none,u) →
     BodyExpr.Preserves b u ∧ calledAction c e = none
 
@@ -116,7 +136,12 @@ theorem actionTail (modes : Modes) (expr : Expressions rs) (selected : BodyLimit
   cases n with
   | zero => have := here.site.budget; contradiction
   | succ n =>
-    obtain ⟨stable,negative⟩ := expr.probe here.site form probe
+    have pair : BodyExpr.Preserves b u ∧ calledAction c e = none := by
+      by_cases call : CallForm e
+      · exact expr.probe here.site call probe
+      · obtain ⟨_,rfl,negative⟩ := plainProbe (c := c) call probe
+        exact ⟨⟨rfl,rfl,rfl,rfl,rfl⟩,negative⟩
+    obtain ⟨stable,negative⟩ := pair
     have frame := (modes.expressionFrame selected here.site).transport stable
     have path := BodyExpr.VisitPath.returned here.site form probe
     obtain ⟨σ,lay,handler⟩ := here.continuation

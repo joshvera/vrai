@@ -59,18 +59,71 @@ theorem Descent.storedTerm {x : SExpr} {f : Ident}
   obtain ⟨_,hit⟩ := fieldAt item term
   exact ⟨_,BodyRecords.storedField plain read ordinary decl mapped index base hit⟩
 
-/-- The destination and inherited-field proofs supply a declaration-order
-row. A computed spread has its own binder and target environment. -/
+/-- Check the expression supplied for each field. An omission is legal
+only with a spread. Shorthand belongs to a different case. -/
+def FieldChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
+    (fs : List Check.Field) (gs : Families.Records.Entries) (spread : Bool) : Prop :=
+  ∀ f ∈ fs, ∀ t, c.lay f.ty = .ok t →
+    match gs.find? (·.1.text == f.name) with
+    | some (_,some e) => ∃ a, trDest k Φ Γ c f.ty t e = .ok a
+    | some (_,none) => False
+    | none => spread = true
+
+/-- The declaration determines the order and the layout of every
+inherited slot. Even a computed spread needs no field-read hypothesis. -/
+theorem orderedFields {ts us : List Ty} {fs : List Check.Field} {gs : Families.Records.Entries}
+    {base : Option (Tm Φ Γ (Front.tupTy ts))} {j : Nat}
+    (decl : fs.mapM (c.lay ·.ty) = .ok us) (offset : ts.drop j = us)
+    (kids : FieldChildren Φ Γ c n fs gs base.isSome) :
+    ∃ xs, Families.Records.Row n c gs base j fs us xs := by
+  induction fs generalizing j us with
+  | nil => cases decl; exact ⟨[],.nil⟩
+  | cons f fs ih =>
+    rw [List.mapM_cons] at decl
+    cases lay : c.lay f.ty with
+    | error => rw [lay] at decl; contradiction
+    | ok t =>
+      rw [lay] at decl
+      cases rest : fs.mapM (c.lay ·.ty) with
+      | error => rw [rest] at decl; contradiction
+      | ok tail =>
+        rw [rest] at decl
+        change Except.ok (ε := String) (t::tail) = .ok us at decl
+        cases decl
+        have slot : ts[j]? = some t := by
+          have h := congrArg (fun xs => xs[0]?) offset
+          change (ts.drop j)[0]? = some t at h
+          rw [List.getElem?_drop] at h
+          exact h
+        have after : ts.drop (j+1) = tail := by
+          rw [← List.drop_drop,offset]; rfl
+        obtain ⟨xs,row⟩ := ih rest after (fun g hg => kids g (List.mem_cons_of_mem _ hg))
+        have term := kids f (by simp) _ lay
+        cases found : gs.find? (·.1.text == f.name) with
+        | some pair =>
+          rw [found] at term
+          obtain ⟨x,_ | e⟩ := pair
+          · contradiction
+          · obtain ⟨a,child⟩ := term
+            exact ⟨_,.cons (.explicit found child) row⟩
+        | none =>
+          rw [found] at term
+          cases base with
+          | none => contradiction
+          | some b =>
+            obtain ⟨_,read⟩ := fieldAt slot b
+            exact ⟨_,.cons (.inherited found rfl read) row⟩
+
+/-- A computed spread puts the explicit field expressions under its
+own binder. A variable base leaves the environment unchanged. -/
 def RowChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
     (fs : List Check.Field) (ts : List Ty) (gs : Families.Records.Entries) :
     Option SExpr → Prop
-  | none => ∃ xs, Families.Records.Row (Φ := Φ) (Δ := Γ) (ts := ts) k c gs none 0 fs ts xs
+  | none => FieldChildren Φ Γ c k fs gs false
   | some x => ∃ a, trAt (k+1) Φ Γ c (Front.tupTy ts) x = .ok a ∧
-    ((∃ name, a.e = .var name) → ∃ xs, Families.Records.Row k c gs (some a) 0 fs ts xs) ∧
+    ((∃ name, a.e = .var name) → FieldChildren Φ Γ c k fs gs true) ∧
     ((∀ name, a.e ≠ .var name) →
-      ∀ b : Tm Φ (Γ.extend (c.temp "base") (Front.tupTy ts)) (Front.tupTy ts),
-        varAt (c.temp "base") (Front.tupTy ts) = .ok b →
-        ∃ xs, Families.Records.Row k c.deeper gs (some b) 0 fs ts xs)
+      FieldChildren Φ (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper k fs gs true)
 
 theorem rowTerm {id name fs ts gs base}
     (layout : Families.Records.Layout c s id name fs ts)
@@ -78,17 +131,19 @@ theorem rowTerm {id name fs ts gs base}
     ∃ a, tr (n+2) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨Front.tupTy ts,a⟩ := by
   cases base with
   | none =>
-    obtain ⟨_,written⟩ := row
+    obtain ⟨_,written⟩ := orderedFields (base := (none : Option (Tm Φ Γ (Front.tupTy ts))))
+      (j := 0) layout.types rfl row
     exact ⟨_,Families.Records.construct layout written p args⟩
   | some x =>
     obtain ⟨a,child,simple,computed⟩ := row
     by_cases h : ∃ name, a.e = .var name
-    · obtain ⟨_,written⟩ := simple h
+    · obtain ⟨_,written⟩ := orderedFields (base := some a) (j := 0) layout.types rfl (simple h)
       obtain ⟨_,name⟩ := h
       exact ⟨_,Families.Records.update layout child name written p args⟩
     · have nonvar : ∀ name, a.e ≠ .var name := fun name eq => h ⟨name,eq⟩
       obtain ⟨b,bound⟩ := BodyRecords.freshRead (Φ := Φ) (Γ := Γ) (τ := Front.tupTy ts) (c.temp "base")
-      obtain ⟨_,written⟩ := computed nonvar b bound
+      obtain ⟨_,written⟩ := orderedFields (base := some b) (c := c.deeper) (j := 0)
+        layout.types rfl (computed nonvar)
       exact ⟨_,Families.Records.computed layout child nonvar bound written p args⟩
 
 /-- Remaining direct expression cases. A changed expectation is handled

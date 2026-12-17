@@ -213,7 +213,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked skipped arithmetic spans in instance and synthetic recordings' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
     lake env lean -j1 scripts/WholeBodyFamiliesTest.lean | tee "$log"
-    grep -Fxq 'Verified 23 expression and record composition axiom reports' "$log"
+    grep -Fxq 'Verified 26 expression and record composition axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     # A panic can return a default value and leave the evaluation successful.
     if grep -q '^PANIC ' "$log"; then exit 1; fi
