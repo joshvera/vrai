@@ -1446,13 +1446,20 @@ scoped local, even for identifiers supplied directly in a graph.
 Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
 named `__m` or `__p` remain visible in arm bodies.
 
-For both expressions and steps the translator and the body scanner use
-`Cx.lookupCtor` at the checked type and the source unit. An exact name on
+For patterns in expressions and steps the translator and the body scanner
+use `Cx.lookupCtor` at the checked type and the source unit. An exact name on
 that type takes precedence. Otherwise the checker resolves the original path,
 including imported, aliased and generic constructors. An identifier containing
 `::` is a single name. A unique global hit must belong to the checked type,
 and its declaration index determines the fields. A failed lookup for a
 positional or named pattern cannot stand for an empty payload.
+
+For a variant literal the checker records the constructor owner and index
+at the path span. Both consumers use `Cx.literalCtor` to check the owner
+against the literal type and retrieve the indexed payload. Inferring a
+literal can select the global constructor `leaf::A` even when its type
+declares a different constructor whose single identifier is `"leaf::A"`.
+An explicit type can select that second constructor.
 
 Flat dispatch checks that each constructor path ends in the resolved
 declaration's name. Other spellings and whole-value bindings, including
@@ -1474,6 +1481,10 @@ projections without spending the arm body's fuel. At the 1,000 units used by `st
 a wildcard match still fits after 496 ordinary lets and a `Some(y) => 1 + 1` arm fits
 after 495. The `experimental-preservation` recipe also checks generated matches against
 the budgets accepted at `1943249e` before the fuel changes.
+
+An empty `any` action spends one unit entering `trA` and one entering
+`trAny`, even with no binders or arms. At the production budget it fits
+after 997 guards. After 998 the scanner reports `BodyFuel` at the action.
 
 `Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
 for every success and every refusal except exhaustion. This includes the `blockTr` action

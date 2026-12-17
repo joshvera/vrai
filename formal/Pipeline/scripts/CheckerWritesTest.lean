@@ -202,6 +202,7 @@ private def names : List (String × Check.Res × Check.M Unit) :=
    ("Expr.pathExprAt.noteRes.2", .const "C", discard <| Check.pathExpr (path "C") none),
    ("Expr.pathExprAt.noteRes.3", .atom 2 0, discard <| Check.pathExpr (path "a") none),
    ("Expr.pathExprAt.noteRes.4", ctor, discard <| Check.pathExpr (path "Nil") none),
+   ("Expr.structExprAt.noteRes.1", ctor, discard <| Check.structExpr (path "Nil") [] [] none none key),
    ("Expr.callExprAt.noteRes.1", ctor, discard <| Check.callExpr (generic "V" "Nil") [] none key),
    ("Expr.callExprAt.noteRes.2", .fn "G<Int>::make",
      discard <| Check.callExpr (generic "G" "make") [] none key),

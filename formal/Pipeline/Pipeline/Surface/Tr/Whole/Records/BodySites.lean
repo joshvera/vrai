@@ -276,10 +276,12 @@ def ctors (c : Cx) : Check.Ty → List Check.Ctor
 def constructorFields (c : Cx) (t : Check.Ty) (p : Path) : Option (List Check.Field) :=
   (c.lookupCtor t p).map (·.2.2)
 
-def fields (c : Cx) (t : Check.Ty) (p : Path) : Option (List Check.Field) := do
+def fields (c : Cx) (t : Check.Ty) (p : Path) : Except Problem (List Check.Field) := do
   if let .def_ i := t then
     if let some { kind := .struct fs, .. } := c.st.types[i]? then return fs
-  constructorFields c t p
+  let some (_,fs) := c.literalCtor t (← resolution c p.span)
+    | missing c p.span "variant constructor"
+  return fs
 
 /-- Diagnose a failed source layout separately from the 400-level
 generated range check. Include the type declaration path in cycles. -/
