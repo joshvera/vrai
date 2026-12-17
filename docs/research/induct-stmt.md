@@ -2,11 +2,29 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 266 named
+The `experimental-whole-batch` recipe builds it and checks all 282 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 5, tuple children and constructor lookup
+
+[TupleLet.binding](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTuple.lean)
+derives the two tuple children from `Check.letPatternAt`. The bound
+case keeps the step alias across an arbitrary extension preserving
+live names. For ordinary lets the recorded type must be compatible
+with the coerced result. Layout equality alone loses tuple structure,
+since `Front.tupTy [t] = t`.
+
+[Guard.lookupAgreement](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTable.lean)
+equates `Cx.lookupCtor` with the checker query in the caller's unit
+for every path, including misses and ambiguous names. The direct
+singleton lookup agrees with the checker's expected-type precedence.
+`Guard.tableOfResolution` then recovers the scanner fields and the
+translator's payload at the checked index for options and variants.
+This theorem compares reads in the same state. Transport from a
+committed checker prefix to the final state is separate.
 
 ## Checkpoint 4, interface change request #4 for #440 (accepted)
 

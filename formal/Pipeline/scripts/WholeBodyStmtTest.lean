@@ -498,17 +498,9 @@ private theorem leafResolution (d : Nat) (p : _root_.Surface.Path) (shape : p = 
 
 theorem leafTable (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
     Guard.Table (ctx leafState) (.def_ 1) p 0 [] := by
-  have hit : (ctx leafState).lookupCtor (.def_ 1) p = some (0,"A",[]) := by
-    have checked : (Check.resolveCtor p (some (.def_ 1))).run
-        { (ctx leafState).st with cur := (ctx leafState).unit } =
-        .ok (some (.def_ 1,0),leafState) := leafResolution (checkDepth-1) p shape
-    unfold Cx.lookupCtor
-    rw [checked]
-    rcases shape with rfl | rfl <;> rfl
-  refine ⟨by rw [BodyLimits.constructorFields,hit]; rfl,?_⟩
-  intro τ layout
-  cases layout
-  exact ⟨[.bool,.bool],[],by rw [ctorOf,hit]; rfl,rfl,rfl,rfl,by intro i t h; cases h⟩
+  exact Guard.tableOfResolution (a := ctx leafState) (k := ⟨"A",[]⟩)
+    (cs := [⟨"A",[]⟩,⟨"B",[]⟩]) (u := leafState) rfl (by decide) rfl
+    (leafResolution (checkDepth-1) p shape) rfl
 
 theorem leafGuard (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
     Guard.Translates (ctx leafState) leafState (.mk (.positional p []) ⟨518,527⟩)
@@ -527,16 +519,7 @@ theorem leafGuard (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA
   rw [Check.patternAt.eq_def,StateT.run_bind,resolve]
   rfl
 
-private theorem singleGuardLayout {t : Check.Ty} {σ : Ty}
-    (layout : Front.lay start Front.layDepth t = some σ) :
-    Guard.Layouts (ctx start) [t] [σ] := by
-  intro i u hit
-  cases i with
-  | zero => cases hit; exact ⟨σ,rfl,layout⟩
-  | succ i => change ([] : List Check.Ty)[i]? = _ at hit; contradiction
-
 private theorem someLookups {p : _root_.Surface.Path} {t : Check.Ty}
-    (payload : t = .bool ∨ t = .option .bool)
     (sub : Guard.Lookups (ctx start) 9 start (.mk (.path p) p.span) t) :
     Guard.Lookups (ctx start) 10 start (someGuard p) (.option t) := by
   rw [Guard.Lookups.eq_def]
@@ -545,39 +528,44 @@ private theorem someLookups {p : _root_.Surface.Path} {t : Check.Ty}
   simp only [singleGuardPath] at resolve
   cases resolve
   cases ctors
-  refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,⟨rfl,?_⟩,sub,fun _ _ _ => trivial⟩
-  intro τ layout
-  rcases payload with rfl | rfl <;> cases layout
-  · exact ⟨[.bool,.bool],[.bool],rfl,rfl,rfl,rfl,singleGuardLayout (t := .bool) rfl⟩
-  · exact ⟨[.bool,.sum .bool .bool],[.sum .bool .bool],rfl,rfl,rfl,rfl,
-      singleGuardLayout (t := .option .bool) rfl⟩
+  refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,?_,sub,fun _ _ _ => trivial⟩
+  exact Guard.preferredTable (a := ctx start) (t := .option t) (k := ⟨"Some",[⟨"0",t⟩]⟩)
+    (cs := [⟨"None",[]⟩,⟨"Some",[⟨"0",t⟩]⟩]) (i := 1) rfl (by decide) rfl rfl rfl
 
 private theorem emptyLookups :
     Guard.Lookups (ctx start) 10 start (someGuard emptyPath) (.option .bool) := by
-  apply someLookups (.inl rfl)
-  rw [Guard.Lookups.eq_def]
-  constructor
-  · intro m h; cases h; exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl⟩
-  · intro _ _ _ _ h; cases h
+  apply someLookups
+  refine Guard.ShortTables.lookups (d := 7) (pat := .bind)
+    (z := BodyBindings.push start ⟨.source "",.bool,.none⟩)
+    ⟨rfl,rfl,rfl,rfl⟩ (by decide) rfl (by decide) ?_
+  rw [Check.patternAt.eq_def]
+  rfl
 
 private theorem noneLookups :
     Guard.Lookups (ctx start) 10 start (someGuard nonePath) (.option (.option .bool)) := by
-  apply someLookups (.inr rfl)
-  rw [Guard.Lookups.eq_def]
-  have hit : (Guard.bare 8 nonePath (.option .bool)).run start =
-      .ok (some (.option .bool,0),start) := by
-    unfold Guard.bare nonePath
-    rw [Check.resolveCtorAt.eq_def]
-    simp only [singleGuardPath]
-    rfl
-  constructor
-  · intro _ h; rw [hit] at h; cases h
-  · intro i m cs u h ctors
-    rw [hit] at h; cases h; cases ctors
-    refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl,?_⟩
-    intro τ layout
-    cases layout
-    exact ⟨[.bool,.bool],[],rfl,rfl,rfl,rfl,by intro i t h; cases h⟩
+  apply someLookups
+  refine Guard.ShortTables.lookups (d := 7) (pat := .ctor 0 []) (z := start)
+    ⟨rfl,rfl,rfl,rfl⟩ (by decide) rfl (by decide) ?_
+  unfold nonePath
+  rw [Check.patternAt.eq_def]
+  simp only [Check.resolveCtorAt.eq_def (depth := 8), singleGuardPath]
+  rfl
+
+-- The final state may allocate unrelated types after the actual prefix.
+private def laterState : St :=
+  { leafState with types := leafState.types.push ⟨"later",.struct []⟩ }
+
+theorem laterAllocation :
+    Guard.Lookups (ctx laterState) 10 leafState (.mk (.path joinedA) joinedA.span) (.def_ 1) := by
+  refine Guard.ShortTables.lookups (d := 8) (pat := .ctor 0 []) (z := leafState)
+    ⟨rfl,rfl,rfl,rfl⟩ (by decide) rfl (by decide) ?_
+  rw [Check.patternAt.eq_def,StateT.run_bind,Guard.variantRun,BodyHistory.okBind]
+  dsimp only
+  rw [Guard.probeThen, StateT.run_bind]
+  change (tryCatch ((Check.resolveCtorAt 9 joinedA (some (.def_ 1))).run leafState)
+    (fun _ => Except.ok (none,leafState)) >>= _) = _
+  rw [leafResolution 8 joinedA (.inl rfl)]
+  rfl
 
 theorem someEmptyBinding :
     Guard.Translates (ctx start) start (someGuard emptyPath) (.option .bool)
@@ -733,6 +721,11 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``TupleTargets.bind, ``TupleTargets.binding, ``StmtPath.tupleTargets, ``Guard.loopSeen,
     ``TupleLet.Valid.append, ``TupleLet.named, ``TupleLet.aliasSlot, ``TupleLet.nestedSlot,
     ``TupleLet.reflexive, ``TupleLet.checked, ``TupleLet.binding, ``coercedPair,
+    ``Guard.lookupIndex, ``Guard.payloads, ``Guard.tableOfLookup, ``Guard.variantRun,
+    ``Guard.ctorInfo, ``Guard.preferred, ``Guard.replayVariants, ``Guard.lookupAgreement,
+    ``Guard.tableOfResolution, ``Guard.preferredTable,
+    ``Guard.bareHit, ``Guard.bareMiss, ``Guard.ShortTables.transfer, ``Guard.probeThen,
+    ``Guard.ShortTables.lookups, ``laterAllocation,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
