@@ -2,11 +2,28 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 428 named
+The `experimental-whole-batch` recipe builds it and checks all 438 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 9, instance retention and Result
+
+`Log.instanceRun` and `Log.resultRun` recover the returned type at
+the exact instance key. For a struct or variant the checker reserves
+the id before checking the fields. For a generic alias the checker
+writes the key after elaborating the target. `Log.Progress.insert`
+uses the initial miss to preserve every lookup from before this call,
+even when elaboration allocates more types.
+
+`Annotation.Caches` carries both the alias and instance lookups through
+the checked suffix and into replay. The `Result` case of `Scoped.agree`
+compares both type arguments, then reuses the original allocation.
+The gate instantiates an alias to a struct and then a variant with
+different arguments. Their fields allocate two distinct `Result` types.
+The check recovers five cache entries and four nominal ids, then
+replays the alias at one fuel.
 
 ## Checkpoint 8, declared types and alias cache preservation
 
@@ -43,7 +60,7 @@ checks both a selected alias and a scalar implementation.
 to the unqualified check. The control for `lib::back::T` returns a
 substituted `Nat` at one fuel despite competing aliases in both units.
 
-Generic instantiations and builtin `Result` still need replay proofs.
+Generic argument replay and coverage of all successful checks remain open.
 `LetLookups.valueCall` remains open for inherited dispatch.
 
 ## Checkpoint 7, lookup-dependent annotations

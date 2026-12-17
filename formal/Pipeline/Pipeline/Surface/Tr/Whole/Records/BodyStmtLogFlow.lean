@@ -131,7 +131,7 @@ theorem Safe.inUnit {i} (h : ∀ r, From locked r f) : From locked r (Check.inUn
   intro s pre a t run
   obtain ⟨z,inner,rfl⟩ := Pass.inUnitEffect run
   have p := h _ (.refl _) inner
-  exact pre.trans ⟨⟨p.tables,p.ops,p.clean,p.mono,p.ordinary⟩,p.mode,p.subst,p.self,p.other⟩
+  exact pre.trans ⟨⟨p.tables,p.ops,p.clean,p.mono,p.instances,p.ordinary⟩,p.mode,p.subst,p.self,p.other⟩
 
 theorem Safe.withSelfTy {x} (h : ∀ r, From locked r f) : From locked r (Check.withSelfTy x f) := by
   intro s pre a t run
@@ -140,7 +140,7 @@ theorem Safe.withSelfTy {x} (h : ∀ r, From locked r f) : From locked r (Check.
   obtain ⟨⟨_,z⟩,good,last⟩ := bindResult run
   cases last
   have p := h _ (.refl _) (Pass.uncatch good (fun _ => ⟨_,rfl⟩))
-  exact pre.trans ⟨⟨p.tables,p.ops,p.clean,p.mono,p.ordinary⟩,p.mode,p.subst,rfl,p.other⟩
+  exact pre.trans ⟨⟨p.tables,p.ops,p.clean,p.mono,p.instances,p.ordinary⟩,p.mode,p.subst,rfl,p.other⟩
 
 theorem Safe.withSubst {x} (h : ∀ r, From locked r f) : From locked r (Check.withSubst x f) := by
   intro s pre a t run
@@ -149,7 +149,7 @@ theorem Safe.withSubst {x} (h : ∀ r, From locked r f) : From locked r (Check.w
   obtain ⟨⟨_,z⟩,good,last⟩ := bindResult run
   cases last
   have p := h _ (.refl _) (Pass.uncatch good (fun _ => ⟨_,rfl⟩))
-  exact pre.trans ⟨⟨p.tables,p.ops,p.clean,p.mono,p.ordinary⟩,p.mode,rfl,p.self,p.other⟩
+  exact pre.trans ⟨⟨p.tables,p.ops,p.clean,p.mono,p.instances,p.ordinary⟩,p.mode,rfl,p.self,p.other⟩
 
 theorem Safe.withBody {x} (h : From locked r f) : From locked r (Check.withBody x f) := by
   intro s pre a t run
@@ -171,6 +171,6 @@ theorem Safe.inDeclaration {i sub} (h : ∀ r, From locked r f) : From locked r 
       (Check.withBody (Check.freshBody .fn) f)))) :=
     fun _ => Safe.inUnit fun _ => Safe.withSubst fun _ => Safe.withSelfTy fun _ => Safe.withBody (h _)
   have p := inside _ (.refl _) (Pass.uncatch good (fun _ => ⟨_,rfl⟩))
-  exact pre.trans ⟨⟨p.tables,p.ops,p.clean,p.mono,p.ordinary⟩,rfl,p.subst,p.self,fun k _ => p.other k (by simp [owner])⟩
+  exact pre.trans ⟨⟨p.tables,p.ops,p.clean,p.mono,p.instances,p.ordinary⟩,rfl,p.subst,p.self,fun k _ => p.other k (by simp [owner])⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Log

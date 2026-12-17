@@ -54,13 +54,13 @@ private theorem localEnd (h : Completed v) :
     obtain ⟨⟨_,y⟩,good,last⟩ := bindResult run
     cases last
     exact ⟨y,Pass.uncatch good (fun _ => ⟨_,rfl⟩),
-      ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩,fun _ _ => rfl,
+      ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩,fun _ _ => rfl,
       .same rfl rfl rfl rfl rfl rfl rfl⟩
 
 private theorem clear {j : Job} {o b} (h : j.clear.run {s with selfTy? := o,body := b} = .ok ((),t)) :
     History true s t ∧ owner t = none ∧ (∀ k, Unchanged k s t) ∧ Pass.Tables s t := by
   cases j <;> cases h <;>
-    exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
+    exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
       by simp [owner],fun _ _ => rfl,.same rfl rfl rfl rfl rfl rfl rfl⟩
 
 theorem visitLog (h : Completed v) : VisitLog v := by
@@ -72,7 +72,7 @@ theorem visitLog (h : Completed v) : VisitLog v := by
   have read : lookup v = .ok (k,signature (b.callables.get? k),b) := by
     rw [lookup,key,okBind]; rfl
   have first : Between v.before (v.job.localState v.before) := by
-    cases v.job <;> exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩
+    cases v.job <;> exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩
   have one := (show Safe v.job.key by cases v.job <;> unfold Job.key <;> check_log).run key
   have home : b.cur = Slots.home v.job := by
     have e : Pass.Effect true (v.job.localState v.before) b :=
@@ -100,7 +100,7 @@ theorem visitLog (h : Completed v) : VisitLog v := by
       simp only [enter,own,okBind,pars]; rfl
     have mark : History true y q.start ∧ ∀ k, Unchanged k y q.start := by
       unfold q
-      cases v.job <;> exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,fun _ _ => rfl⟩
+      cases v.job <;> exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,fun _ _ => rfl⟩
     rw [StateT.run_bind,StateT.run_modify,pure_bind] at h₂
     obtain ⟨⟨⟩,a,inside,reset⟩ := bindRun h₂
     simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,

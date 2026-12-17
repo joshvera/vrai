@@ -28,12 +28,14 @@ structure History (locked : Bool) (s t : St) : Prop where
   ops : t.fxOps = s.fxOps
   clean : ∀ i, t.resClash.contains i = false → s.resClash.contains i = false
   mono : ∀ i r, s.monoRes.get? i = some r → t.monoRes.get? i = some r
+  instances : ∀ k v, s.monoTypes.lookup k = some v → t.monoTypes.lookup k = some v
   ordinary : ∀ i r, s.resAt.get? i = some r → t.resClash.contains (none,i) = false →
     ∃ v, t.resAt.get? i = some v ∧ target v = target r
 
 theorem History.trans (a : History locked s t) (b : History locked t u) : History locked s u := by
   refine ⟨b.tables.trans a.tables,b.ops.trans a.ops,fun i h => a.clean i (b.clean i h),
-    fun i r h => b.mono i r (a.mono i r h),?_⟩
+    fun i r h => b.mono i r (a.mono i r h),
+    fun k v h => b.instances k v (a.instances k v h),?_⟩
   intro i r h clear
   obtain ⟨v,hit,eq⟩ := a.ordinary i r h (b.clean _ clear)
   obtain ⟨y,found,last⟩ := b.ordinary i v hit clear
@@ -56,11 +58,28 @@ theorem Progress.trans (a : Progress locked s t) (b : Progress locked t u) : Pro
 
 theorem sameFields (tables : indexes locked t = indexes locked s) (ops : t.fxOps = s.fxOps) (clash : t.resClash = s.resClash)
     (mono : t.monoRes = s.monoRes) (plain : t.resAt = s.resAt) (mode : owner t = owner s)
-    (subst : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?) : Progress locked s t :=
+    (subst : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?)
+    (instances : t.monoTypes = s.monoTypes) : Progress locked s t :=
   ⟨⟨tables,ops,by rw [clash]; exact fun _ => id,by rw [mono]; exact fun _ _ => id,
+    by rw [instances]; exact fun _ _ => id,
     fun _ _ h _ => ⟨_,by rw [plain,h],rfl⟩⟩,mode,subst,self,by rw [mono]; intros; rfl⟩
 
-theorem Progress.refl (s) : Progress locked s s := sameFields rfl rfl rfl rfl rfl rfl rfl rfl
+theorem Progress.refl (s) : Progress locked s s := sameFields rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- A nested check can fill further slots before the outer insertion.
+The initial miss protects all lookups that existed at entry. -/
+theorem Progress.insert {r : St} {k v} (p : Progress locked r s)
+    (miss : r.monoTypes.lookup k = none)
+    (put : t.monoTypes = (k,v) :: s.monoTypes)
+    (rest : Progress locked s { t with monoTypes := s.monoTypes }) :
+    Progress locked r t ∧ t.monoTypes.lookup k = some v := by
+  have e := p.trans rest
+  refine ⟨⟨⟨e.tables,e.ops,e.clean,e.mono,?_,e.ordinary⟩,e.mode,e.subst,e.self,e.other⟩,?_⟩
+  · intro i a hit
+    have ne : i ≠ k := by rintro rfl; rw [miss] at hit; contradiction
+    rw [put,List.lookup_cons]
+    simpa [beq_eq_false_iff_ne.mpr ne] using (show s.monoTypes.lookup i = some a from e.instances _ _ hit)
+  · simp [put]
 
 private theorem cleanBefore {o a b c r i}
     (h : (s.afterRes o a b c r).contains i = false) : s.resClash.contains i = false := by
@@ -86,7 +105,7 @@ theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress 
     split at run
     · rename_i k found
       cases run
-      refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_⟩
+      refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h => h,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_⟩
       · intro i v h
         simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at h ⊢
         split
@@ -99,7 +118,7 @@ theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress 
         simp [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew,ne]
     · cases run; exact .refl _
   · cases run
-    refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,?_⟩,rfl,rfl,rfl,fun _ _ _ => rfl⟩
+    refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,fun _ _ h => h,?_⟩,rfl,rfl,rfl,fun _ _ _ => rfl⟩
     intro i v hit clear
     by_cases e : (s.cur,sp.lo,sp.hi) = i
     · subst i

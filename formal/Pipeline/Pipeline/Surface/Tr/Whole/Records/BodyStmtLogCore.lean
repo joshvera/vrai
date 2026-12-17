@@ -57,6 +57,77 @@ structure Step (n : Nat) : Prop where
   pureMethodAt : ∀ a b, Safe (Check.pureMethodAt n a b)
   selfCallAt : ∀ a b c d e, Safe (Check.selfCallAt n a b c d e)
 
+/-- Structs and variants publish the reserved id before checking fields.
+The fields can recursively allocate further instances. -/
+private theorem allocate {α : Type} {locked r s t v} {key : String} {tys : List Check.Ty}
+    {name unit initial} {f : M α} (kind : α → Check.DefKind) (safe : Safe f)
+    (pre : Progress locked r s) (miss : r.monoTypes.lookup (key,tys) = none)
+    (run : (show M Check.Ty from do
+      let reserve : M Nat := do
+        let id := (← get).types.size
+        modify fun s => {s with
+          types := s.types.push ⟨name,initial⟩
+          typeUnits := s.typeUnits.push unit
+          monoTypes := ((key,tys),.def_ id) :: s.monoTypes
+          monoOrigin := s.monoOrigin.insert id (key,tys) }
+        pure id
+      let id ← reserve
+      let fields ← f
+      modify fun s => {s with types := s.types.modify id fun d => {d with kind := kind fields}}
+      return Check.Ty.def_ id).run s = .ok (v,t)) :
+    Progress locked r t ∧ t.monoTypes.lookup (key,tys) = some v := by
+  obtain ⟨id,m,first,rest⟩ := bindRun run
+  obtain ⟨fields,z,body,last⟩ := bindRun rest
+  have put : Progress locked r m ∧ m.monoTypes.lookup (key,tys) = some (.def_ id) := by
+    cases first
+    exact pre.insert miss rfl (by apply sameFields <;> rfl)
+  have checked := safe locked m (.refl _) body
+  cases last
+  exact ⟨(put.1.trans checked).trans (by apply sameFields <;> rfl),
+    checked.instances _ _ put.2⟩
+
+/-- Aliases publish the target after elaboration. Compare the final
+insertion to the miss before elaboration, even for nested allocations. -/
+theorem instanceRun {n locked s t key tys sp v} (ih : Step n)
+    (run : (Check.instTysAt (n+1) key tys sp).run s = .ok (v,t)) :
+    Progress locked s t ∧ t.monoTypes.lookup (key,tys) = some v := by
+  rw [Check.instTysAt.eq_def,StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · cases run; exact ⟨.refl _,by assumption⟩
+  rename_i absent
+  have miss : s.monoTypes.lookup (key,tys) = none := by
+    cases h : s.monoTypes.lookup (key,tys) with
+    | none => rfl
+    | some x => exact (absent x h).elim
+  obtain ⟨shown,m,showRun,rest⟩ := bindRun run
+  have pre : Progress locked s m :=
+    listMap (fun a _ => Safe.showTy a locked s) (.refl _) showRun
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+  split at rest
+  · exact allocate Check.DefKind.struct (by check_log) pre miss rest
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+  split at rest
+  · split at rest
+    · rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+      split at rest
+      · obtain ⟨_,_,bad,_⟩ := bindRun rest; contradiction
+      obtain ⟨_,a,push,more⟩ := bindRun rest
+      obtain ⟨_,b,target,last⟩ := bindRun more
+      have start : Progress locked s a := by
+        cases push; exact pre.trans (by apply sameFields <;> rfl)
+      have checked : Progress locked s b :=
+        Safe.inDeclaration (fun r => ih.tyAt _ locked r) start target
+      cases last
+      exact checked.insert miss rfl (by apply sameFields <;> rfl)
+    · exact allocate Check.DefKind.variant (by check_log) pre miss rest
+    · contradiction
+  · contradiction
+
+theorem advance_instTysAt {n} (ih : Step n) a b c :
+    Safe (Check.instTysAt (n+1) a b c) := by
+  intro locked r s pre v t run
+  exact pre.trans (instanceRun ih run).1
+
 private theorem boundWrite {locked s y k z p name}
     (hit : (liftM (Check.recordBound s p name) : M _).run s = .ok ((k,z),y)) :
     Progress locked s z := by

@@ -992,6 +992,45 @@ private def importedRange : TypeExpr :=
 private def appliedAnn (name : String) (args : List TypeExpr) : TypeExpr :=
   .mk (.path ⟨[⟨name,default⟩],default⟩ args) default
 
+private def outcome := appliedAnn "Result" [pathAnn,simpleAnn "Bool"]
+
+theorem resultScope {env : Annotation.Context} (hit : env.subst.lookup "T" = some .int)
+    (off : env.generic "Result" = false) (scalar : env.generic "Bool" = false)
+    (builtin : env.names.contains (env.units[env.cur]!.pre ++ "Result") = false) :
+    Annotation.Scoped env outcome :=
+  .result off builtin (.localName hit) (.scalar .bool scalar)
+
+#eval show IO Unit from do
+  let param : Ident := ⟨"T",default⟩
+  let box : StructItem := ⟨⟨"Box",default⟩,[param],[⟨⟨"value",default⟩,outcome,default⟩],[],default⟩
+  let alias : TypeItem := ⟨⟨"Wrapped",default⟩,[param],.alias (appliedAnn "Box" [pathAnn]),default⟩
+  let variant : TypeItem := ⟨⟨"Choice",default⟩,[param],
+    .variant [⟨⟨"Take",default⟩,.positional [outcome],default⟩],default⟩
+  let generics := (start.genericTypes.insert "Wrapped" (alias,0)).insert "Choice" (variant,0)
+  let input := { start with
+    genericStructs := start.genericStructs.insert "Box" (box,0)
+    genericTypes := generics, tySubst := [("T",.int)] }
+  let .error _ := (Check.instTysAt 1 "Wrapped" [.int] default).run input
+    | throw (IO.userError "cold generic alias succeeded without fuel for its target")
+  let .ok (wrapped,filled) := (Check.instTysAt 20 "Wrapped" [.int] default).run input
+    | throw (IO.userError "generic alias with nested Result failed")
+  let .ok (choice,after) := (Check.instTysAt 20 "Choice" [.nat] default).run filled
+    | throw (IO.userError "generic variant with a second Result failed")
+  let .ok (again,warm) := (Check.instTysAt 1 "Wrapped" [.int] default).run after
+    | throw (IO.userError "generic alias was lost after a variant allocation")
+  let .ok (r,final) := (Check.tyAt 2 outcome).run warm
+    | throw (IO.userError "Result from the struct field did not replay")
+  let some other := final.monoTypes.lookup ("$Result",[.nat,.bool])
+    | throw (IO.userError "missing Result from the variant")
+  unless wrapped == again && wrapped != choice &&
+      final.monoTypes.lookup ("Box",[.int]) == some wrapped &&
+      final.monoTypes.lookup ("Choice",[.nat]) == some choice &&
+      final.monoTypes.lookup ("$Result",[.int,.bool]) == some r &&
+      other != r &&
+      final.monoTypes.length == 5 && final.types.size == 4 do
+    throw (IO.userError "nested instance allocation changed a key, id or type argument")
+  IO.println "Checked alias, struct, variant and Result cache retention"
+
 private def mapAnn :=
   appliedAnn "Map" [importedRange,appliedAnn "Seq" [appliedAnn "Option" [
     appliedAnn "Set" [simpleAnn "u16"]]]]
@@ -1288,6 +1327,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``StmtReached.matchRead,
     ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
     ``Annotation.contextAfter, ``Annotation.localName, ``Annotation.scalarName,
+    ``Annotation.Caches.trans, ``Annotation.Caches.checked, ``Annotation.Caches.typeRun,
+    ``Annotation.Caches.listRun, ``Annotation.resultCheck, ``Annotation.resultCached, ``resultScope,
     ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
     ``Annotation.contextEq, ``Annotation.boundIdentity, ``Annotation.boundAfter, ``Annotation.boundAgree, ``Annotation.rangeAgree, ``importedScope,
     ``Annotation.unaryRun, ``Annotation.mapRun, ``Annotation.namedReplay,
@@ -1339,6 +1380,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``StmtPath.actionOccurrence, ``constructorFacts,
     ``Calls.scannedKey, ``Calls.keyRead, ``Calls.declarationAt, ``Calls.probeWrite,
     ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
+    ``Log.Progress.insert, ``Log.resultRun, ``Log.instanceRun,
     ``Log.write, ``Log.step, ``Log.visitLog, ``Log.sequence, ``Log.noOperations,
     ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
     ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.directWrite,

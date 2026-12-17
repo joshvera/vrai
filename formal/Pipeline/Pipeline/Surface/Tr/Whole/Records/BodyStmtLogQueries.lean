@@ -101,7 +101,28 @@ theorem Safe.expectedV a b c : Safe (Check.expectedV a b c) := by unfold Check.e
 theorem Safe.pairCheckedV a b c : Safe (Check.pairCheckedV a b c) := by unfold Check.pairCheckedV; check_log
 
 
-theorem Safe.resultTy a b : Safe (Check.resultTy a b) := by unfold Check.resultTy; check_log
+theorem resultRun {locked s t a b v}
+    (run : (Check.resultTy a b).run s = .ok (v,t)) :
+    Progress locked s t ∧ t.monoTypes.lookup ("$Result",[a,b]) = some v := by
+  unfold Check.resultTy at run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · cases run; exact ⟨.refl _,by assumption⟩
+  · rename_i miss
+    obtain ⟨_,m,left,run⟩ := bindRun run
+    obtain ⟨_,z,right,run⟩ := bindRun run
+    have kept := ((Safe.showTy a) locked s (.refl s) left).trans
+      ((Safe.showTy b) locked m (.refl m) right)
+    cases run
+    exact kept.insert (k := ("$Result",[a,b])) (by
+      cases h : s.monoTypes.lookup ("$Result",[a,b]) with
+      | none => rfl
+      | some x => exact (miss x h).elim)
+      rfl (by apply sameFields <;> rfl)
+
+theorem Safe.resultTy a b : Safe (Check.resultTy a b) := by
+  intro locked r s pre v t run
+  exact pre.trans (resultRun run).1
 
 theorem Safe.discard {α : Type} {f : M α} {locked r} (h : From locked r f) :
     From locked r (discard f) := seq h (fun _ => ret)

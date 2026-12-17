@@ -177,6 +177,10 @@ inductive Scoped (env : Context) : TypeExpr → Prop where
   | unary {name loc pos sp wrap x} (kind : Wrapper name wrap)
       (off : env.generic name = false) (child : Scoped env x) :
       Scoped env (.mk (.path ⟨[⟨name,loc⟩],pos⟩ [x]) sp)
+  | result {loc pos sp x y} (off : env.generic "Result" = false)
+      (builtin : env.names.contains (env.units[env.cur]!.pre ++ "Result") = false)
+      (ok : Scoped env x) (failure : Scoped env y) :
+      Scoped env (.mk (.path ⟨[⟨"Result",loc⟩],pos⟩ [x,y]) sp)
   | map {loc pos sp x y} (off : env.generic "Map" = false)
       (key : Scoped env x) (value : Scoped env y) :
       Scoped env (.mk (.path ⟨[⟨"Map",loc⟩],pos⟩ [x,y]) sp)
@@ -469,26 +473,75 @@ theorem mapRun {s u : St} {loc pos sp x y d a}
     cases last
     exact ⟨k,v,m,key,value,rfl⟩
 
+/-- The ordinary alias cache and instance cache grow together across
+committed suffixes and the earlier components of a replay. -/
+structure Caches (s t : St) : Prop where
+  tables : Pass.Tables s t
+  instances : ∀ k v, s.monoTypes.lookup k = some v → t.monoTypes.lookup k = some v
+
+theorem Caches.trans {s t u : St} (a : Caches s t) (b : Caches t u) : Caches s u :=
+  ⟨a.tables.trans b.tables, fun k v h => b.instances k v (a.instances k v h)⟩
+
+theorem Caches.checked {α : Type} {f : Check.M α} {s t a}
+    (tables : Pass.Safe f) (log : Log.Safe f) (run : f.run s = .ok (a,t)) : Caches s t :=
+  ⟨tables.tables run,(log.run run).instances⟩
+
+theorem Caches.typeRun {d te s t a} (run : (Check.tyAt d te).run s = .ok (a,t)) :
+    Caches s t :=
+  .checked ((Pass.step d).tyAt _) ((Log.step d).tyAt _) run
+
+theorem Caches.listRun {d s t a} {xs : List TypeExpr}
+    (run : (xs.mapM (Check.tyAt d)).run s = .ok (a,t)) : Caches s t :=
+  ⟨(Pass.listMap (fun x _ => (Pass.step d).tyAt x true s) (.refl _) run).tables rfl,
+   (Log.listMap (fun x _ => (Log.step d).tyAt x true s) (.refl _) run).instances⟩
+
+theorem resultCheck {s u : St} {loc pos sp x y d a}
+    (off : generic s "Result" = false)
+    (builtin : s.names.contains (s.units[s.cur]!.pre ++ "Result") = false)
+    (run : (Check.tyAt d (.mk (.path ⟨[⟨"Result",loc⟩],pos⟩ [x,y]) sp)).run s = .ok (a,u)) :
+    ∃ k v m z, (Check.tyAt (d-1) x).run s = .ok (k,m) ∧
+      (Check.tyAt (d-1) y).run m = .ok (v,z) ∧ (Check.resultTy k v).run z = .ok (a,u) := by
+  cases d with
+  | zero => rw [Check.tyAt.eq_def] at run; contradiction
+  | succ d =>
+    rw [Check.tyAt.eq_def] at run
+    unfold generic at off
+    dsimp only at off
+    simp only [StateT.run_bind,single,okBind,StateT.run_get,
+      pure_bind,List.length_cons,List.length_nil,beq_self_eq_true,bne_self_eq_false,
+      Bool.false_eq_true,↓reduceIte,List.isEmpty_cons,Bool.and_false,head,off] at run
+    simp at builtin
+    simp [Check.bvType?,builtin,StateT.run_bind,-bind_pure_comp] at run
+    obtain ⟨⟨k,m⟩,key,next⟩ := bindResult run
+    obtain ⟨⟨v,z⟩,value,last⟩ := bindResult next
+    exact ⟨k,v,m,z,key,value,last⟩
+
+theorem resultCached {s : St} {k v a} (hit : s.monoTypes.lookup ("$Result",[k,v]) = some a) :
+    (Check.resultTy k v).run s = .ok (a,s) := by
+  unfold Check.resultTy
+  rw [StateT.run_bind,StateT.run_get,pure_bind,hit]
+  rfl
+
 theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {u v a b}
     (ls : context s = env) (rs : context t = env)
     (left : (Check.tyAt d te).run s = .ok (a,u))
     (right : (Check.tyAt f te).run t = .ok (b,v))
-    (later : Pass.Tables u t) : a = b := by
+    (later : Caches u t) : a = b := by
   induction h generalizing d f s t u v a b with
   | closed no => exact same no left right
   | localName hit =>
     exact (Annotation.localName (by rw [show s.tySubst = _ from congrArg Context.subst ls]; exact hit) left).trans
       (Annotation.localName (by rw [show t.tySubst = _ from congrArg Context.subst rs]; exact hit) right).symm
-  | trait => exact traitAgree (ls.trans rs.symm) left right later
+  | trait => exact traitAgree (ls.trans rs.symm) left right later.tables
   | @localPath a b rest pos sp x args path _ ih =>
     rw [localPathRun (x := x) (by rw [ls]; exact path)] at left
     rw [localPathRun (x := x) (by rw [rs]; exact path)] at right
     exact ih ls rs left right later
   | @imported a b rest pos sp home x known =>
     exact importedAgree (home := home) (x := x) (by rw [ls]; exact known)
-      (ls.trans rs.symm) left right later
+      (ls.trans rs.symm) left right later.tables
   | declared known =>
-    exact declaredAgree (by rw [ls]; exact known) (ls.trans rs.symm) left right later
+    exact declaredAgree (by rw [ls]; exact known) (ls.trans rs.symm) left right later.tables
   | range => exact rangeAgree (ls.trans rs.symm) left right
   | scalar name off =>
     have l := scalarName name (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
@@ -502,11 +555,30 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
     obtain ⟨_,l,rfl⟩ := unaryRun kind (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
     obtain ⟨_,r,rfl⟩ := unaryRun kind (by rw [show generic t = _ from congrArg Context.generic rs]; exact off) right
     rw [ih ls rs l r later]
+  | result off builtin _ _ keys values =>
+    have known {s : St} (h : context s = env) :
+        s.names.contains (s.units[s.cur]!.pre ++ "Result") = false := by
+      rw [show s.names = _ from congrArg Context.names h,
+        show s.units = _ from congrArg Context.units h,show s.cur = _ from congrArg Context.cur h]
+      exact builtin
+    obtain ⟨_,_,_,_,kl,vl,rl⟩ := resultCheck
+      (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) (known ls) left
+    obtain ⟨_,_,_,_,kr,vr,rr⟩ := resultCheck
+      (by rw [show generic t = _ from congrArg Context.generic rs]; exact off) (known rs) right
+    have post := Caches.checked (Pass.Safe.resultTy _ _) (Log.Safe.resultTy _ _) rl
+    have key := keys ls rs kl kr ((Caches.typeRun vl).trans (post.trans later))
+    have val := values ((contextAfter kl).trans ls) ((contextAfter kr).trans rs) vl vr
+      (post.trans (later.trans (Caches.typeRun kr)))
+    have replay := later.trans ((Caches.typeRun kr).trans (Caches.typeRun vr))
+    have hit := replay.instances _ _ (Log.resultRun (locked := true) rl).2
+    rw [key,val] at hit
+    rw [resultCached hit] at rr
+    exact (Prod.mk.inj (Except.ok.inj rr)).1
   | map off _ _ keys values =>
     obtain ⟨_,_,_,kl,vl,rfl⟩ := mapRun (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
     obtain ⟨_,_,_,kr,vr,rfl⟩ := mapRun (by rw [show generic t = _ from congrArg Context.generic rs]; exact off) right
-    have keyPost := ((Pass.step (d-1)).tyAt _).tables vl
-    have valuePre := ((Pass.step (f-1)).tyAt _).tables kr
+    have keyPost := Caches.typeRun vl
+    have valuePre := Caches.typeRun kr
     rw [keys ls rs kl kr (keyPost.trans later),values ((contextAfter kl).trans ls)
       ((contextAfter kr).trans rs) vl vr (later.trans valuePre)]
   | @tuple xs sp children ih =>
@@ -531,8 +603,8 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
           obtain ⟨_,_,more,lt⟩ := bindRun l
           obtain ⟨_,_,other,rt⟩ := bindRun r
           cases lt; cases rt
-          have post := (Pass.listMap (fun x _ => (Pass.step d).tyAt x true _) (.refl _) more).tables rfl
-          have pre := ((Pass.step f).tyAt _).tables b
+          have post := Caches.listRun more
+          have pre := Caches.typeRun b
           have one := ih x (.head _) ls rs a b (post.trans later)
           have next := rest (fun y m => ih y (.tail _ m))
             ((contextAfter a).trans ls)

@@ -95,7 +95,7 @@ theorem step (n : Nat) : Step n := by
     · intros; rw [Check.stepBranchAt.eq_def]; dsimp -zeta only; check_log
     · intros; rw [Check.stepAt.eq_def]; dsimp -zeta only; check_log
     · intros; rw [Check.instGenericAt.eq_def]; dsimp -zeta only; check_log
-    · intros; rw [Check.instTysAt.eq_def]; dsimp -zeta only; check_log
+    · exact advance_instTysAt ih
     · intros; rw [Check.matchPatAt.eq_def]; dsimp -zeta only; check_log
     · intros; rw [Check.declareMonoAt.eq_def]; dsimp -zeta only; check_log
     · intros; rw [Check.stampImplAt.eq_def]; dsimp -zeta only; check_log
