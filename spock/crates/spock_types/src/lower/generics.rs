@@ -406,10 +406,10 @@ impl<'a> Lowerer<'a> {
         if pat_args.len() != concrete_args.len() {
             return Ok(None);
         }
-        let param_set: HashSet<&str> = type_params.iter().map(|p| p.text.as_str()).collect();
+        let params: HashSet<_> = type_params.iter().map(|p| p.text.as_str()).collect();
         let mut subst: HashMap<String, Ty> = HashMap::new();
         for (pat, &concrete) in pat_args.iter().zip(concrete_args.iter()) {
-            if !self.match_one_type_arg(&param_set, pat, concrete, unit, &mut subst)? {
+            if !self.match_pattern(unit, &params, pat, concrete, &mut subst)? {
                 return Ok(None);
             }
         }
@@ -417,29 +417,6 @@ impl<'a> Lowerer<'a> {
             return Ok(None);
         }
         Ok(Some(subst))
-    }
-
-    fn match_one_type_arg(
-        &mut self,
-        param_set: &HashSet<&str>,
-        pat: &TypeExpr,
-        concrete: Ty,
-        unit: usize,
-        subst: &mut HashMap<String, Ty>,
-    ) -> R<bool> {
-        if let TypeExprKind::Path(path, args) = &pat.kind
-            && path.segments.len() == 1
-            && args.is_empty()
-            && param_set.contains(path.last().text.as_str())
-        {
-            let name = path.last().text.clone();
-            if let Some(&prev) = subst.get(&name) {
-                return Ok(prev == concrete);
-            }
-            subst.insert(name, concrete);
-            return Ok(true);
-        }
-        Ok(self.impl_pattern_ty(unit, subst, pat)? == concrete)
     }
 
     // A cache miss can happen inside an unrelated specialization. Only parameters

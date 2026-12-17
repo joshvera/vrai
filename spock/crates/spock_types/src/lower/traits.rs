@@ -683,25 +683,32 @@ fn impl_substitution(
     }
     let params: HashSet<&str> = imp.type_params.iter().map(|p| p.text.as_str()).collect();
     let mut bound: HashMap<String, LabelId> = HashMap::new();
-    for (pat, actual) in imp.trait_args.iter().zip(arg_labels.iter()) {
-        if let TypeExprKind::Path(p, pargs) = &pat.kind
-            && p.segments.len() == 1
-            && pargs.is_empty()
-            && params.contains(p.last().text.as_str())
-        {
-            let name = p.last().text.as_str();
-            if let Some(&prev) = bound.get(name)
-                && prev != *actual
-            {
-                return None;
-            }
-            bound.insert(name.to_owned(), *actual);
-        } else {
+    // Discovery runs before lowering, so decompose resolved labels in the same
+    // left-to-right order as match_pattern decomposes the receiver's types.
+    let mut pending: Vec<_> = imp.trait_args.iter().zip(arg_labels.iter().copied()).rev().collect();
+    while let Some((pat, actual)) = pending.pop() {
+        let Some((head, args)) = crate::lower::pure_impls::parameterized_path(pat, &params) else {
             let pat_label = names.intern(units, imp_unit, pat, &bound);
-            if names.resolve(units, pat_label) != *actual {
+            if names.resolve(units, pat_label) != actual {
                 return None;
             }
+            continue;
+        };
+        if args.is_empty() {
+            if *bound.entry(head.to_owned()).or_insert(actual) != actual {
+                return None;
+            }
+            continue;
         }
+        let Label::Named(base, parts) = &names.nodes[actual.0] else { return None };
+        let same_head = match head {
+            "Set" | "Seq" | "Map" | "Option" => base == head,
+            _ => *base == format!("{}{head}", units[imp_unit].prefix),
+        };
+        if !same_head || args.len() != parts.len() {
+            return None;
+        }
+        pending.extend(args.iter().zip(parts.iter().copied()).rev());
     }
     (bound.len() == imp.type_params.len()).then_some(bound)
 }

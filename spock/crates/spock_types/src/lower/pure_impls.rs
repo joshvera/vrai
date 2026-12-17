@@ -111,7 +111,7 @@ impl<'a> Lowerer<'a> {
         imp: &ast::ImplItem,
         ty: Ty,
     ) -> R<Option<HashMap<String, Ty>>> {
-        let params: HashSet<String> = imp.type_params.iter().map(|p| p.text.clone()).collect();
+        let params: HashSet<_> = imp.type_params.iter().map(|p| p.text.as_str()).collect();
         let head = TypeExpr {
             kind: TypeExprKind::Path(
                 ast::Path { segments: vec![imp.ty.clone()], span: imp.ty.span },
@@ -128,19 +128,16 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn match_pattern(
+    pub(super) fn match_pattern(
         &mut self,
         unit: usize,
-        params: &HashSet<String>,
+        params: &HashSet<&str>,
         pat: &TypeExpr,
         ty: Ty,
         subst: &mut HashMap<String, Ty>,
     ) -> R<bool> {
-        if let TypeExprKind::Path(p, args) = &pat.kind
-            && p.segments.len() == 1
-        {
-            let head = p.last().text.as_str();
-            if args.is_empty() && params.contains(head) {
+        if let Some((head, args)) = parameterized_path(pat, params) {
+            if args.is_empty() {
                 return Ok(match subst.get(head) {
                     Some(&prev) => prev == ty,
                     None => {
@@ -149,32 +146,28 @@ impl<'a> Lowerer<'a> {
                     }
                 });
             }
-            if mentions(pat, params) {
-                let parts: Option<Vec<Ty>> = match (head, self.program.ty(ty).clone()) {
-                    ("Set", Type::Set(t)) | ("Seq", Type::Seq(t)) => Some(vec![t]),
-                    ("Map", Type::Map(k, v)) => Some(vec![k, v]),
-                    ("Option", Type::Def(id)) => self.option_inner.get(&id).map(|&t| vec![t]),
-                    (_, Type::Def(id)) => match self.mono_origin.get(&id).cloned() {
-                        Some((base, tys))
-                            if base == self.in_unit(unit, |this| Ok(this.q(head)))? =>
-                        {
-                            Some(tys)
-                        }
-                        _ => None,
-                    },
+            let parts: Option<Vec<Ty>> = match (head, self.program.ty(ty).clone()) {
+                ("Set", Type::Set(t)) | ("Seq", Type::Seq(t)) => Some(vec![t]),
+                ("Map", Type::Map(k, v)) => Some(vec![k, v]),
+                ("Option", Type::Def(id)) => self.option_inner.get(&id).map(|&t| vec![t]),
+                (_, Type::Def(id)) => match self.mono_origin.get(&id).cloned() {
+                    Some((base, tys)) if base == self.in_unit(unit, |this| Ok(this.q(head)))? => {
+                        Some(tys)
+                    }
                     _ => None,
-                };
-                let Some(parts) = parts else { return Ok(false) };
-                if parts.len() != args.len() {
+                },
+                _ => None,
+            };
+            let Some(parts) = parts else { return Ok(false) };
+            if parts.len() != args.len() {
+                return Ok(false);
+            }
+            for (a, t) in args.iter().zip(parts) {
+                if !self.match_pattern(unit, params, a, t, subst)? {
                     return Ok(false);
                 }
-                for (a, t) in args.iter().zip(parts) {
-                    if !self.match_pattern(unit, params, a, t, subst)? {
-                        return Ok(false);
-                    }
-                }
-                return Ok(true);
             }
+            return Ok(true);
         }
         Ok(self.impl_pattern_ty(unit, subst, pat)? == ty)
     }
@@ -239,11 +232,26 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+/// An impl parameter (no arguments) or a constructor whose arguments must be
+/// matched structurally. Discovery and lowering must agree before resolving aliases.
+pub(super) fn parameterized_path<'a>(
+    pat: &'a TypeExpr,
+    params: &HashSet<&str>,
+) -> Option<(&'a str, &'a [TypeExpr])> {
+    if let TypeExprKind::Path(path, args) = &pat.kind
+        && path.segments.len() == 1
+        && mentions(pat, params)
+    {
+        return Some((&path.last().text, args));
+    }
+    None
+}
+
 /// Whether `t` names one of `params`.
-fn mentions(t: &TypeExpr, params: &HashSet<String>) -> bool {
+fn mentions(t: &TypeExpr, params: &HashSet<&str>) -> bool {
     match &t.kind {
         TypeExprKind::Path(p, args) => {
-            (args.is_empty() && p.segments.len() == 1 && params.contains(&p.last().text))
+            (args.is_empty() && p.segments.len() == 1 && params.contains(p.last().text.as_str()))
                 || args.iter().any(|a| mentions(a, params))
         }
         TypeExprKind::AnyTrait(_, args) | TypeExprKind::Tuple(args) => {

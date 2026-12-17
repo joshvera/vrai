@@ -1491,7 +1491,9 @@ model `elab` also reads, and `trir` on the 59 case models beyond `elab` (121,570
 concrete pattern in the declaring module with only the impl parameters bound by earlier
 arguments. The caller's type parameters and `Self` cannot change which method gets cached.
 For example, given `type X = Bool`, `impl H<X>` still matches `H<Bool>` when the first
-call comes from `G<X>` specialized at `Int`.
+call comes from `G<X>` specialized at `Int`. Match nested parameters structurally.
+In `impl<X> H<Seq<X>, X>`, the element type binds `X` and the second argument must
+equal it, even when the declaring module has an alias named `X`.
 
 **Ledgers.** `elabdiff.py trir --refused LEDGER` holds the translator's refusals against a
 ledger (`ci/refusals.py`): `ci/tr_refused.txt` for the corpus (empty) and
