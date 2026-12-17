@@ -10,64 +10,6 @@ open BodyHistory (bindRun)
 variable {b a u z : St} {c : Cx} {d k : Nat} {arms : List Arm} {w : Option Check.Ty}
   {input target t : Check.Ty} {v : V} {sp : Span}
 
-/-- A pattern may write the newly opened scope. A successful expression
-checks under those names and restores them when it finishes. Only ask
-for the two effects on actual prefixes of the match's checker order. -/
-def ArmEffects (d : Nat) (arms : List Arm) (input : Check.Ty) (b : St) (w : Option Check.Ty) : Prop :=
-  ∀ {pre i post s hint a pat u}, armOrder arms b w (pre ++ i :: post) →
-    Prefix d arms input b pre w s hint → Check.enter.run s = .ok ((),a) →
-    (Check.patternAt d (armPattern arms[i]!) input none).run a = .ok (pat,u) →
-    (∃ names, Preserves { s with body := { s.body with scopes := names :: s.body.scopes } } u) ∧
-    ∀ {y m}, (Check.exprAt d (armBody arms[i]!) hint).run u = .ok (y,m) → Preserves u m
-
-private theorem Prefix.append {xs ys h f}
-    (first : Prefix d arms input b xs w a h) (next : Prefix d arms input a ys h u f) :
-    Prefix d arms input b (xs ++ ys) w u f := by
-  induction first with
-  | nil => exact next
-  | cons enter pattern body leave _ ih => exact .cons enter pattern body leave (ih next)
-
-private theorem closedScope {m n : St} {names}
-    (localScope : Preserves { b with body := { b.body with scopes := names :: b.body.scopes } } u)
-    (body : Preserves u m) (leave : Check.leave.run m = .ok ((),n)) : Preserves b n := by
-  cases leave
-  obtain ⟨lex,unit,owner,record,mode⟩ := localScope
-  obtain ⟨same,unit',owner',record',mode'⟩ := body
-  refine ⟨?_,unit'.trans unit,owner'.trans owner,record'.trans record,mode'.trans mode⟩
-  change { m.body with scopes := m.body.scopes.tail } = b.body
-  rw [same,lex]
-  rfl
-
-theorem ArmEffects.restore (effects : ArmEffects d arms input b w)
-    {pre i post s hint} (order : armOrder arms b w (pre ++ i :: post))
-    (seen : Prefix d arms input b pre w s hint) : Preserves b s := by
-  suffices ∀ {start xs q front}, Prefix d arms input start xs q s hint →
-      Prefix d arms input b front w start q →
-      armOrder arms b w (front ++ xs ++ i :: post) → Preserves start s from
-    this seen .nil order
-  clear seen order
-  intro start xs q front tail
-  induction tail generalizing front with
-  | nil => exact fun _ _ => ⟨rfl,rfl,rfl,rfl,rfl⟩
-  | @cons start entered u m n j js q p y endState last enter pattern body leave _ ih =>
-    intro earlier perm
-    rw [List.append_assoc] at perm
-    obtain ⟨⟨names,localScope⟩,stable⟩ := effects perm earlier enter pattern
-    obtain ⟨lex,unit,owner,record,mode⟩ := closedScope localScope (stable body) leave
-    have step : Prefix d arms input start [j] q n (some (inferred q y)) :=
-      .cons enter pattern body leave .nil
-    obtain ⟨same,unit',owner',record',mode'⟩ :=
-      ih (earlier.append step) (by simpa [List.append_assoc] using perm)
-    exact ⟨same.trans lex,unit'.trans unit,owner'.trans owner,record'.trans record,mode'.trans mode⟩
-
-theorem ArmEffects.mode (effects : ArmEffects d arms input b w) {p e hint}
-    (row : RowAt d arms input target b w p e a u hint) : u.staticOnly = a.staticOnly := by
-  obtain ⟨_,_,_,_,_,order,pre,hit,entered⟩ := row.start
-  obtain ⟨pat,run⟩ := row.pattern
-  obtain ⟨names,lex⟩ := (effects order pre entered (pat := pat) (u := u) (by rw [hit]; exact run)).1
-  cases entered
-  exact lex.2.2.2.2
-
 /-- A successful flat search identifies an actual source arm, even
 when several arms have identical bodies. Keep the pattern hit too. -/
 theorem pickedArm {name fields k arms binds body}
@@ -247,20 +189,17 @@ theorem ArmHistory.flat (rows : ArmHistory c d arms input v.ty b w)
     exact ⟨a,.nil,compatible same (flatPath run sites flat) out⟩
   all_goals rw [patBinds.eq_def] at hit; cases hit
 
-/-- The three checker premises left after exposing the checker order,
+/-- The two checker premises left after exposing the checker order,
 the selected source rows and the zero-write flat patterns. -/
 structure PatternFacts (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
     (b : St) (w : Option Check.Ty) (k : Nat) : Prop where
-  effects : ArmEffects d arms input b w
-  reads : PatternReads c d arms input target b w
+  reads : ArmHistory c d arms input target b w
   fields : PayloadHistory c d arms input target b w k
 
 theorem PatternFacts.history (facts : PatternFacts c d arms input v.ty b w k)
     (schedule : ArmSchedule d arms input sp b w v z)
     (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat)) :
     ArmHistory c d arms input v.ty b w ∧ FlatHistory c d arms input v.ty b w t k := by
-  have rows : ArmHistory c d arms input v.ty b w :=
-    ⟨facts.reads,ArmEffects.restore facts.effects,ArmEffects.mode facts.effects⟩
-  exact ⟨rows,rows.flat schedule origin facts.fields⟩
+  exact ⟨facts.reads,facts.reads.flat schedule origin facts.fields⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

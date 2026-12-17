@@ -221,27 +221,6 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   change false = true at ok
   contradiction
 
-/-- Only the lexical fields of a preceding operand must be preserved.
-The typed, resolution and instance recordings are free to change. -/
-def PathStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b x w n y z}, ValuePath rs c i b x w n →
-    (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
-
-/-- A direct bit-vector literal in a collection may skip the value
-walk, as can a membership container. Both checks can precede a
-later operand in the same lexical frame. -/
-def OperandBindings (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b x w n y z}, ValuePath rs c i b x w n ∨ SlotPath rs c i b x w n ∨ FirstContainer rs c i b x w n →
-    (Check.exprAt i x w).run b = .ok (y,z) → Restores b z
-
-theorem OperandBindings.frames (lex : OperandBindings rs cx) :
-    PathStable rs cx ∧ SlotStable rs cx := by
-  constructor
-  · intro i b x w n y z path run
-    exact (lex (.inl path) run).preserves (((BodyHistory.Pass.step i).exprAt x w).run run)
-  · intro i b x w n y z slot run
-    exact (lex (.inr slot) run).preserves (((BodyHistory.Pass.step i).exprAt x w).run run)
-
 def LogicPlain (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {actual i b op l r sp w n}, VisitPath rs c actual i b (.mk (.binary op l r) sp) w n →
     Logical op → c.wantAtRec c.unit sp = none
@@ -294,8 +273,6 @@ structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
   scan : BodyLimits.scan st = .ok ()
   functions : Φ = FnTyEnv.empty
   budget : PathBudget rs c
-  stable : PathStable rs c
-  slotStable : SlotStable rs c
   recur : ∀ i, i ≤ depth → ∀ b x w v m y z n τ,
     BodyUse rs i b x w v m y z (n+1) Φ Γ c τ →
     Ready (n+1) Φ Γ c x τ
@@ -353,7 +330,7 @@ theorem Descent.logic {op j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
   induction tree generalizing want n actual with
   | leaf _ run =>
     obtain ⟨rfl,rfl⟩ := atLeaf rfl
-    exact ⟨frame.transport (go.stable path run),
+    exact ⟨frame.transport (exprPreserves run),
       go.child le path frame run (fun _ _ _ trace => trace.boolLayout)⟩
   | @branch j b l a r v z s ordinary left right ih =>
     have plain := direct path logical
@@ -361,7 +338,7 @@ theorem Descent.logic {op j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     have rp := VisitPath.logicRight path logical plain ordinary left
     obtain ⟨mid,_,lt⟩ := ih lp frame (fun eq => ⟨rfl,beq_iff_eq.mpr eq⟩)
     obtain ⟨_,rt⟩ := go.child le rp mid right (τ := .bool) (fun _ _ _ trace => trace.boolLayout)
-    refine ⟨mid.transport (go.stable rp right),?_⟩
+    refine ⟨mid.transport (exprPreserves right),?_⟩
     have pos := (go.budget lp).2.1
     have term := logicTerm logical plain (boolAt lt) (boolAt rt)
     rwa [show n-3+1+2 = n by omega] at term
@@ -378,7 +355,7 @@ theorem Descent.intervalTerm {lo hi : SExpr} {inclusive : Bool}
   have lp := VisitPath.endpoint (u := before) (x := lo) path plain (.inl ⟨rfl,rfl⟩)
   have rp := VisitPath.endpoint (u := mid) (x := hi) path plain (.inr ⟨rfl,_,left⟩)
   obtain ⟨_,lt⟩ := go.child (τ := .int) (Nat.le_refl _) lp frame left (fun _ _ _ trace => trace.intLayout)
-  have next := frame.transport (go.stable lp left)
+  have next := frame.transport (exprPreserves left)
   obtain ⟨_,rt⟩ := go.child (τ := .int) (Nat.le_refl _) rp next right (fun _ _ _ trace => trace.intLayout)
   have pos := (go.budget lp).2.1
   have l := intAt lt
@@ -668,7 +645,7 @@ theorem Descent.scalarChild {t : Check.Ty} (go : Descent rs d Φ Γ cx) (le : i 
   obtain ⟨j,raw,mid,rfl,trace⟩ := traceExpr run
   obtain ⟨σ,layout,read⟩ := scalarRead recording path (.full trace) frame.finalState
     (go.budget path).1 (trace.scalarEq.symm.trans ty)
-  refine ⟨frame.transport (go.stable path run),σ,layout,read,go.child le path frame run ?_⟩
+  refine ⟨frame.transport (exprPreserves run),σ,layout,read,go.child le path frame run ?_⟩
   intro _ _ _ _
   rwa [scalarLayout ty]
 
@@ -796,7 +773,7 @@ theorem Descent.comparisonPair {p q a} (go : Descent rs d Φ Γ cx) (le : i ≤ 
         Compared (n-3) Φ Γ cx r σ := by
     have rp := edge (.rhs order rhs)
     have lp := edge (.inferred order rhs)
-    have mid := frame.transport (go.stable rp rhs)
+    have mid := frame.transport (exprPreserves rhs)
     obtain ⟨j,_,_,rfl,right⟩ := traceExpr rhs
     obtain ⟨_,_,_,eq,left⟩ := traceExpr lhs
     cases Nat.add_right_cancel eq
@@ -816,7 +793,7 @@ theorem Descent.comparisonPair {p q a} (go : Descent rs d Φ Γ cx) (le : i ≤ 
   | left order lhs rhs =>
     have lp := edge (.lhs order)
     have rp := edge (.sibling order lhs)
-    have mid := frame.transport (go.stable lp lhs)
+    have mid := frame.transport (exprPreserves lhs)
     obtain ⟨j,_,_,rfl,left⟩ := traceExpr lhs
     rw [Check.pairRhsAt.eq_def] at rhs
     obtain ⟨_,_,inner,join⟩ := BodyHistory.bindRun rhs
@@ -1023,7 +1000,7 @@ theorem Descent.typedFull (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (frame : Frame st before Γ cx) (run : (Check.exprAt i e want).run before = .ok (v,after)) :
     Frame st after Γ cx ∧ ∀ τ, Front.lay st Front.layDepth v.ty = some τ →
       Compared n Φ Γ cx e τ := by
-  refine ⟨frame.transport (go.stable path run),?_⟩
+  refine ⟨frame.transport (exprPreserves run),?_⟩
   obtain ⟨_,_,_,rfl,trace⟩ := traceExpr run
   obtain ⟨_,layout,value⟩ := go.compared (by omega) recording path frame (.full trace)
   intro τ lay
@@ -1052,12 +1029,8 @@ theorem Descent.typedSibling {actual j a p q}
       obtain ⟨b,body⟩ := innerRun inner
       have finish : Finish rs cx (n-3) j a r _ y b y u :=
         .typed parent kind plain prev rfl body inner join
-      obtain ⟨_,full,scope,owner⟩ := siblingExpr inner join
-      obtain ⟨bindings,_,within,_,_⟩ := go.stable path full
-      have lexical : Restores a u := ⟨scope.symm.trans bindings,owner.symm.trans within⟩
-      have stable := lexical.preserves
-        (((BodyHistory.Pass.step (j+1)).exprInnerAt r _).run inner)
       obtain ⟨_,layout,value⟩ := go.compared (by omega) recording path frame finish
+      have stable := innerPreserves inner
       have last := joinedState join
       subst after
       refine ⟨frame.transport stable,joinedLeftLayout join,(go.budget path).2.1,?_⟩
@@ -1399,7 +1372,7 @@ theorem Descent.indexTerm {x key : SExpr}
       by_cases lit : BVLiteral κ key
       · exact lit.argument
       have q := VisitPath.indexKey path plain child dom keyType lit
-      have next := frame.transport (go.stable p child)
+      have next := frame.transport (exprPreserves child)
       exact (go.ready (Nat.le_refl _) q next check
         (fun _ _ _ trace => trace.expectedLayout.trans keyType)).2
     obtain ⟨_,argTerm⟩ := argument
@@ -1493,7 +1466,7 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     rfl
   obtain ⟨rows,flat⟩ := facts.history schedule origin
   have scan : ArmScan cx t k arms := (go.budget path).2.2.2 plain k t rfl recorded
-  have start := frame.transport (go.stable (.scrutinee path plain) child)
+  have start := frame.transport (exprPreserves child)
   have scrutinee : Front.lay cx.st Front.layDepth y.ty = some σ := by
     rcases origin with rfl | ⟨narrow,rfl⟩
     · exact layout
@@ -1522,8 +1495,8 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     exact ⟨r,test,cond,boundLets lets (body row (.ordered choice test) scanned here)⟩
   · intro cs names known Δ ctor ts binds e j env inTable fields pick scanned
     obtain ⟨p,u,m,hint,z,row,writes,exports⟩ := flat names known inTable pick
-    obtain ⟨_,_,_,_,_,order,pre,_,entered⟩ := row.start
-    have opened := (start.transport (rows.restore order pre)).entered entered
+    obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+    have opened := (start.transport pre.restore).entered entered
     let role := if binds.isEmpty then "ignore" else "p"
     have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
     have held := opened.held path.matchScope (env.keep path.matchScope role kind (Front.tupTy ts))
@@ -1533,7 +1506,7 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     have post := exports.frame installed
     have scopedBody := body row (.flat names inTable pick) scanned
       ⟨post.scope,same.trans frame.finalState,post.unit,post.owner,post.recording,
-        (rows.modes row).trans opened.ordinary⟩
+        row.mode.trans opened.ordinary⟩
     refine ⟨binds,e,ts,pick,fields,?_⟩
     dsimp only
     rw [show (if binds.isEmpty then generated "ignore" else generated "p") = generated role by
@@ -1641,14 +1614,11 @@ theorem Descent.subsetLeft {p q a σ} (go : Descent rs d Φ Γ cx) (le : i ≤ d
   cases eq
   have source : ∃ b w v z, PairPosition i before l r true b l w ∧ Frame st b Γ cx ∧
       (Check.exprAt i l w).run b = .ok (v,z) ∧ LayoutEq p.ty v.ty := by
-    have right {y b w} (first : RightFirst before l r y w)
-        (rhs : (Check.exprAt i r none).run before = .ok (y,b)) : Frame st b Γ cx :=
-      frame.transport (go.stable (.compared path (.inr rfl) plain order (.rhs first rhs)) rhs)
     cases order with
     | inferred first rhs lhs =>
-      exact ⟨_,_,_,_,.inferred first rhs,right first rhs,lhs,fun _ _ => rfl⟩
+      exact ⟨_,_,_,_,.inferred first rhs,frame.transport (exprPreserves rhs),lhs,fun _ _ => rfl⟩
     | literal first rhs lhs join =>
-      exact ⟨_,_,_,_,.inferred first rhs,right first rhs,lhs,joinedLeftLayout join⟩
+      exact ⟨_,_,_,_,.inferred first rhs,frame.transport (exprPreserves rhs),lhs,joinedLeftLayout join⟩
     | left first lhs rhs =>
       obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
       rw [Check.pairRhsAt.eq_def] at rhs
@@ -1679,7 +1649,7 @@ theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (run : (Check.exprAt i e want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ) (fuel : 0 < n) :
     Frame st after Γ cx ∧ ∃ a, trAt n Φ Γ cx τ e = .ok a := by
-  refine ⟨frame.transport (go.slotStable (.inl pos) run),?_⟩
+  refine ⟨frame.transport (exprPreserves run),?_⟩
   cases n with
   | zero => contradiction
   | succ m =>
@@ -2033,7 +2003,7 @@ private theorem Descent.memberRight {j b a t u y z elem}
       have lp := VisitPath.memberBound (x := lo) (z := b) path plain order (.inl ⟨rfl,rfl⟩)
       have rp := VisitPath.memberBound (x := hi) (z := mid) path plain order (.inr ⟨rfl,_,low⟩)
       obtain ⟨_,lt⟩ := go.child (τ := .int) (by omega) lp frame low (fun _ _ _ tr => tr.intLayout)
-      obtain ⟨_,ht⟩ := go.child (τ := .int) (by omega) rp (frame.transport (go.stable lp low))
+      obtain ⟨_,ht⟩ := go.child (τ := .int) (by omega) rp (frame.transport (exprPreserves low))
         high (fun _ _ _ tr => tr.intLayout)
       exact memberRange plain (ranges path plain order) left ⟨_,intAt lt⟩ ⟨_,intAt ht⟩
     have interval : ∀ lo hi incl, r.k ≠ .range lo hi incl := fun lo hi incl eq => interval ⟨lo,hi,incl,eq⟩
@@ -2103,7 +2073,7 @@ theorem Descent.memberTerm (go : Descent rs d Φ Γ cx)
           exact memberLiterals (by omega) (by simpa [List.all_eq_true] using literal)
       · contradiction
   | ints literal lhs rhs =>
-    have next := frame.transport (go.stable lp lhs)
+    have next := frame.transport (exprPreserves lhs)
     obtain ⟨m,_,_,eq,trace⟩ := traceExpr lhs
     have eq' : i = m+1 := by omega
     subst i
@@ -2112,16 +2082,14 @@ theorem Descent.memberTerm (go : Descent rs d Φ Γ cx)
     exact go.memberRight (by omega) recording ranges plain path schedule next left
       (trace.expectedLayout.symm.trans lay) rhs (fun _ _ => rt.expectedLayout)
   | context other probe lhs rhs =>
-    have next := frame.transport (go.stable lp lhs)
+    have next := frame.transport (exprPreserves lhs)
     obtain ⟨m,_,_,rfl,trace⟩ := traceExpr lhs
     obtain ⟨τ,lay,left⟩ := go.compared (by omega) recording lp frame (.full trace)
     obtain ⟨_,_,_,_,rt⟩ := traceExpr rhs
     exact go.memberRight (by omega) recording ranges plain path schedule next left lay rhs
       (fun _ _ => rt.expectedLayout)
   | @container v y a z t other probe rhs ty lhs =>
-    have first : FirstContainer rs cx i before r none (k+3) :=
-      ⟨_,_,_,_,_,path,plain,rfl,schedule⟩
-    have next := frame.transport (go.slotStable (.inr first) rhs)
+    have next := frame.transport (exprPreserves rhs)
     obtain ⟨m,_,_,rfl,trace⟩ := traceExpr lhs
     obtain ⟨τ,lay,left⟩ := go.compared (by omega) recording lp next (.full trace)
     have elem : Front.lay st Front.layDepth t = some τ :=
@@ -2192,7 +2160,7 @@ theorem Descent.items {xs ws vs ts} (go : Descent rs d Φ Γ cx)
         have p := sites .here
         have full := layoutMore (Nat.le_of_succ_le le) head
         obtain ⟨t,term⟩ := go.child (Nat.le_refl _) p frame run (fun _ _ _ _ => full)
-        have next := frame.transport (go.stable p run)
+        have next := frame.transport (exprPreserves run)
         obtain ⟨ts,more,types⟩ := ih next (Nat.lt_of_succ_lt_succ enough)
           (fun pos => sites (.later run pos)) (Nat.le_of_succ_le le) lay
         refine ⟨⟨σ,t⟩ :: ts,?_,by simp only [List.map_cons,types]⟩
@@ -2227,13 +2195,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [scanVisits] project the selected walk to each visit (including #440 round 13) and align flat probes and ordered retries
   have budgets : ∀ scope, PathBudget rs scope := fun scope => (scans scope).budgetAt
   have budget : PathBudget rs c := budgets c
-  have bindings : ∀ scope, OperandBindings rs scope := by
-    sorry -- [operandBindings] restore the lexical body and owner after a successful operand
-  have frames := fun scope => OperandBindings.frames (bindings scope)
   have clean : LogicPlain rs c := by
     sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
   have atScope : ∀ cx Δ, Descent rs depth Φ Δ cx := fun cx Δ =>
-    ⟨reached.selected,reached.scan,reached.functions,budgets cx,(frames cx).1,(frames cx).2,
+    ⟨reached.selected,reached.scan,reached.functions,budgets cx,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
   have go := atScope c Γ
   by_cases plain : c.wantAtRec c.unit s = none
@@ -2408,7 +2373,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
     apply descend.matchBranches plain reached.toFrame reached.path rawLayout
-    sorry -- [patternFacts] local checker effects, ICR#4 reads, alternative exports and named or positional payload writes
+    sorry -- [patternFacts] ICR#4 reads, alternative exports and named or positional payload writes
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,

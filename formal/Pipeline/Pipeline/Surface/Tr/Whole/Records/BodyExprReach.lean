@@ -141,14 +141,6 @@ theorem entryFrame (h : BodyHistory.History g model st)
   exact ⟨scope,identity.1,unit.trans identity.2.1.symm,
     owner.trans (congrArg some identity.2.2.symm),congrArg Prod.fst flags,congrArg Prod.snd flags⟩
 
-/-- Only the local bindings and owner remain to be restored. The
-shared checker effect supplies the current unit and both mode bits. -/
-def Restores (a z : St) : Prop := z.body = a.body ∧ z.within = a.within
-
-theorem Restores.preserves (lex : Restores b u) (eff : BodyHistory.Pass.Effect true b u) :
-    Preserves b u :=
-  ⟨lex.1,eff.cur,lex.2,eff.record,eff.staticOnly⟩
-
 theorem Frame.transport (frame : Frame st b Γ c) (keep : Preserves b u) : Frame st u Γ c := by
   obtain ⟨body,unit,owner,recFlag,stat⟩ := keep
   refine ⟨?_,frame.finalState,unit.trans frame.unit,owner.trans frame.owner,
@@ -444,19 +436,6 @@ def SlotPath (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
   ∃ i b kind sp w n, ValuePath rs c i b (.mk kind sp) w (n+1) ∧
     c.wantAtRec c.unit sp = none ∧ Slot c i b kind w n d a x t m
 
-/-- The first check in a membership may be a container whose
-translation skips the outer value visit (range or bit-vector set).
-Its output still supplies the lexical frame for the element. -/
-def FirstContainer (rs : BodyLimits.RequestRoots st) (c : Cx) (i : Nat) (b : St)
-    (r : SExpr) (hint : Option Check.Ty) (n : Nat) : Prop :=
-  ∃ l sp w a t, ValuePath rs c (i+4) b (.mk (.binary .in_ l r) sp) w n ∧
-    c.wantAtRec c.unit sp = none ∧ hint = none ∧
-    MemberOrder i b l r i a (some (Check.probeTy t)) b none
-
-def SlotStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b x w n y z}, SlotPath rs c i b x w n ∨ FirstContainer rs c i b x w n →
-    (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
-
 /-- For a flattened left branch the path carries the remaining fuel
 but does not provide a ValuePath for a recursive call. -/
 theorem flattenedLeft {actual i n op l r s a}
@@ -516,8 +495,6 @@ theorem checkedReached (hc : Check.checkModel g model true = .ok st)
         ∃ i raw mid v a, d = i+2 ∧ Trace i u x w raw mid v a ∧
           (∀ τ, BodyLimits.site c x.sp = .ok () →
             Front.lay st Front.layDepth v.ty = some τ →
-            (step = true → Ordinary x →
-              (Check.actionCallAt (checkDepth-2) x).run b = .ok (none,u) → Restores b u) →
             ExprReached rs i u x w raw mid v a fuel FnTyEnv.empty Γ c τ) := by
   obtain ⟨h⟩ := BodyHistory.checkedHistory hc
   intro step r c Γ request binding
@@ -527,13 +504,11 @@ theorem checkedReached (hc : Check.checkModel g model true = .ok st)
   intro d u x w fuel pos
   obtain ⟨v,a,i,raw,mid,rfl,trace⟩ := rootTrace entry pos
   refine ⟨i,raw,mid,v,a,rfl,trace,?_⟩
-  intro τ site result probe
+  intro τ site result
   refine ⟨trace,?_,selected,scan,.root hc entry pos,rfl,site,result⟩
   generalize i + 2 = n at pos
   cases pos with
-  | returned _ form miss =>
-    have effect := ((BodyHistory.Pass.step (checkDepth-2)).actionCallAt x).run (b := true) miss
-    exact frame.transport ((probe rfl form miss).preserves effect)
+  | returned _ _ miss => exact frame.transport (probePreserves miss)
   | predicate | guard | firstLet => exact frame
 
 /-- The ordered matcher allocates ms, distinct from the l and p slots
@@ -624,7 +599,7 @@ theorem Exports.frame (h : Exports b u) (frame : BodyStmt.Frame b Γ c) :
 /-- Checker history still needed at a match. Direct patterns use their
 actual run. Only an expanded alternative needs a separate check with
 the same incoming scope and the first alternative's visible exports. -/
-structure PatternReads (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
+structure ArmHistory (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
     (b : St) (w : Option Check.Ty) : Prop where
   lookups : ∀ {p e a u hint}, RowAt d arms input target b w p e a u hint →
     BodyStmt.Guard.Lookups c d a p input
@@ -633,14 +608,6 @@ structure PatternReads (c : Cx) (d : Nat) (arms : List Arm) (input target : Chec
     Alternative (.mk (.or ps) sp) q → (∀ xs s, q ≠ Pattern.mk (.or xs) s) →
     ∃ j s pat m, Preserves a s ∧ (Check.patternAt j q input none).run s = .ok (pat,m) ∧
       BodyStmt.Guard.Lookups c j s q input ∧ Exports m u
-
-structure ArmHistory (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
-    (b : St) (w : Option Check.Ty) : Prop extends
-    PatternReads c d arms input target b w where
-  restore : ∀ {pre i post s hint}, armOrder arms b w (pre ++ i :: post) →
-    Prefix d arms input b pre w s hint → Preserves b s
-  modes : ∀ {p e a u hint}, RowAt d arms input target b w p e a u hint →
-    u.staticOnly = a.staticOnly
 
 theorem Alternative.root {p q} (h : Alternative p q) :
     p = q ∨ ∃ ps sp, p = Pattern.mk (.or ps) sp := by
@@ -653,6 +620,21 @@ theorem Alternative.root {p q} (h : Alternative p q) :
 
 variable {arms : List Arm} {input target t : Check.Ty} {p q : Pattern} {a : St}
   {hint : Option Check.Ty} {Φ : FnTyEnv} {σ : Ty}
+
+/-- Earlier rows can change recordings, but each completed arm closes its scope. -/
+theorem Prefix.restore {pre s} (seen : Prefix d arms input b pre w s hint) :
+    Preserves b s := by
+  induction seen with
+  | nil => exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+  | cons enter pattern body leave _ ih =>
+    obtain ⟨lex,unit,owner,record,mode⟩ := armPreserves enter pattern body leave
+    obtain ⟨same,unit',owner',record',mode'⟩ := ih
+    exact ⟨same.trans lex,unit'.trans unit,owner'.trans owner,record'.trans record,mode'.trans mode⟩
+
+theorem RowAt.mode {e} (row : RowAt d arms input target b w p e a u hint) :
+    u.staticOnly = a.staticOnly := by
+  obtain ⟨_,run⟩ := row.pattern
+  exact (((BodyHistory.Pass.step d).patternAt p input none).run (b := true) run).staticOnly
 
 theorem ArmHistory.replay {p e hint q} (h : ArmHistory c d arms input target b w)
     (row : RowAt d arms input target b w p e a u hint)
@@ -675,8 +657,8 @@ theorem ArmHistory.prepare (h : ArmHistory c d arms input target b w)
       (∃ test, r.cond (Γ.extend (c.temp "ms") σ) = .ok test) ∧
       BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) ∧
       Frame st u (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx := by
-  obtain ⟨_,_,_,_,_,order,pre,_,entered⟩ := row.start
-  have start := (frame.transport (h.restore order pre)).entered entered
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have start := (frame.transport pre.restore).entered entered
   obtain ⟨j,s,pat,m,same,test,look,exported⟩ := h.replay row choice single
   let v : Open Φ σ := fun _ => varAt (c.temp "ms") σ
   rw [(narrowPattern (σ := σ) (v := v) (c := c) (p := q) (n := fuel) origin).2] at scan
@@ -687,7 +669,7 @@ theorem ArmHistory.prepare (h : ArmHistory c d arms input target b w)
     fresh.separate fresh.spare.deeper
   have out := exported.frame post
   refine ⟨r,?_,ok.test read,ok.ready read,out.scope,ok.state.trans frame.finalState,
-    out.unit,out.owner,out.recording,(h.modes row).trans start.ordinary⟩
+    out.unit,out.owner,out.recording,row.mode.trans start.ordinary⟩
   exact (narrowPattern (v := v) (c := c.deeper) (p := q) (n := fuel) origin).1.trans hit
 
 /-- The positions selected by a flat pattern are checked field indices.

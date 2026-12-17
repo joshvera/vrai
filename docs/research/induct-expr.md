@@ -42,9 +42,8 @@ and keeps the following premises visible.
 * `Requested` fixes the root and context. `BodyStmt.StateBinding` supplies
   the target state binding when the call binds a receiver.
 * The site check and layout apply to the actual occurrence and result.
-  A negative action probe must restore the lexical body and owner.
-  The checker effect supplies the current unit and both mode bits.
-  The probe may update caches.
+  `probePreserves` restores the lexical body, owner, current unit and
+  both mode bits after a negative action probe. Caches may change.
 
 `ExprReached` combines this evidence with `ValuePath` and the empty
 function environment. `ExprReached.selfPresent` and the two controls in
@@ -63,8 +62,8 @@ The statement controls exercise shadowing in both directions.
 
 `bodyInduction` recurses on the checked body depth. `Descent.child` uses
 the smaller body run and its continuation to apply the induction hypothesis.
-The structural proofs take explicit premises for scan coverage, preservation
-of the lexical frame and the applicable recording observations.
+The structural proofs take explicit premises for scan coverage and the
+applicable recording observations.
 
 * [BodyExprOperands](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprOperands.lean)
   recovers the Boolean operands in order. For flattened `and` and `or`,
@@ -167,9 +166,26 @@ of the lexical frame and the applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
-Checkpoint 17 covers the last binary operator, membership. The local
-example still has 24 named obligations. `rangeRecording` replaces the
-whole `membership` case.
+Checkpoint 18 discharges `operandBindings`, leaving 23 named obligations.
+The same proof removes the negative probe premise from `checkedReached`
+and the local effects premise from `PatternFacts`.
+
+* [BodyExprLexical](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprLexical.lean)
+  tracks the owner's identity and the checker body. A binding operation may
+  extend the innermost scope. Its projection after leaving that scope must
+  still agree with the caller's. Ordinary expressions preserve the entire
+  body. The proof keeps the reference state across reads and writes,
+  including writes based on an earlier snapshot.
+* [BodyExprRestores](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRestores.lean)
+  proves this property by induction on checker depth. It handles
+  `letPatternAt` separately from `matchPatAt`. The shared `Pass.step`
+  supplies the current unit, recording flag and static mode.
+  `exprPreserves`, `innerPreserves` and `probePreserves` apply to actual
+  successful runs. `armPreserves` composes entry, pattern, body and exit.
+  These results leave cache and recording table changes unconstrained.
+
+Checkpoint 17 covered membership, the last binary operator.
+`rangeRecording` replaced the whole `membership` case.
 
 * `memberRun` recovers the four successful checker paths. A nonempty
   set of untyped literals first probes the element with Int. A
@@ -178,9 +194,9 @@ whole `membership` case.
   A container that needs context takes its type from the element.
   A self-typed container runs first and supplies the element type.
 * `Descent.memberTerm` uses these checks in their original order.
-  `Finish.probe` retains the inner-only check. `FirstContainer` lets
-  `operandBindings` restore the element's lexical frame even when
-  translation bypasses the container. Ordinary sets use the translated
+  `Finish.probe` retains the inner-only check. `exprPreserves` supplies
+  the frame for the element when the checker runs the container first,
+  even if translation bypasses that container. Ordinary sets use the translated
   value. A nonempty bit-vector set goes straight to `trListAt`.
   `ScanTrace.budgetAt` derives the list budget from either scan path.
 * For a range, `trBinary` reads both operand spans for a bit-vector
@@ -190,11 +206,9 @@ whole `membership` case.
   container to be empty. The existing `TypeHistory` applies to value
   visits. It does not provide this lookup.
 
-Checkpoint 16 removes `RootLookup` and `RecordingModes` from
-`checkedReached`. `OperandBindings.frames` uses the same effect law
-for both ordinary operands and direct collection slots. `operandBindings`
-still needs restoration of the lexical body and owner. The local example
-has 24 named `sorry` sites, down from 27.
+Checkpoint 16 removed `RootLookup` and `RecordingModes` from
+`checkedReached`. It left lexical restoration as a single obligation
+for operands and direct collection slots.
 
 [BodyExprTyped](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprTyped.lean)
 recovers the first pair and each subsequent accumulator from the checker
@@ -215,13 +229,9 @@ The four operators now use `Descent.typedTerm` and are excluded from
 `Pending`. The proof establishes translation success under the visit,
 scan and recording premises.
 
-For a joined sibling, `siblingExpr` reconstructs a successful `exprAt`
-from the actual inner check. The join supplies compatibility and
-`siblingTy` rules out a top-level Nat expectation. The extra `expectedV`
-step can write a coercion, but preserves the lexical body and owner.
-`Descent.typedSibling` uses `go.stable` on the reconstructed check to
-recover these fields for the inner state. Translation still follows
-the original inner check and join.
+For a joined sibling, `Descent.typedSibling` applies `innerPreserves`
+directly to the inner check. It uses `joinedState` to recover the frame
+after the join without introducing another `expectedV` step.
 
 `typedPrefixRecording` remains open. It excludes an effective coercion
 or bit-vector read at a skipped prefix. ICR #6 preserves slots after
@@ -252,12 +262,10 @@ Checkpoint 14 narrowed two obligations. `patternFacts` and `scanVisits` replace
   request root, statement prefix and expression edges. The proof tracks
   source names, the receiver and the tuple and let slots through pattern
   writes. Match and map temporaries cannot overwrite these bindings.
-* [BodyExprPattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprPattern.lean)
-  proves `ArmEffects.restore` by induction on the actual checker prefix.
-  Each pattern can extend the fresh scope, and its body must preserve
-  the resulting lexical state. Closing the scope restores the incoming
-  frame. `ArmEffects.mode` recovers the recording mode from the same
-  local pattern effect.
+* [BodyExprReach](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprReach.lean)
+  proves `Prefix.restore` by induction on the actual checker prefix.
+  Each completed arm restores the incoming frame. `RowAt.mode` recovers
+  the static mode directly from the pattern run.
 * `pickedArm` recovers the source pattern and body together from a
   successful `ctorArm` search. `flatLeaf` follows nested alternatives.
   `ArmHistory.flat` recovers a checked row and proves agreement without
@@ -425,10 +433,10 @@ fixed-width literal shortcut in `AtTypeScan`. The shortcut checks a
 site without entering the value walker, so any path that also needs
 the value must justify positive remaining fuel separately.
 
-Each collection slot in `operandFrame` carries a checker
-prefix from the parent visit. A fixed-width integer or negated integer
-can use `BVLiteral.argument` without a recursive value visit, while
-its check must still preserve the lexical frame for the next slot.
+Each `SlotPath` carries a checker prefix from the parent visit. A
+fixed-width integer or negated integer can use `BVLiteral.argument`
+without a recursive value visit. `exprPreserves` transports the lexical
+frame for the next slot in either case.
 
 ### Equality fuel and #440 round 13
 
@@ -481,7 +489,7 @@ and bit width from three facts still needed about the recording history.
 the run to its source occurrence remains open, including writes made
 while checking other declarations and instances.
 
-Other shared obligations include `scanVisits`, `operandBindings`,
+Other shared obligations include `scanVisits`,
 `booleanMeet`, `effectiveMeet`, `typeHistory` and `pathRecorded`.
 The remaining constructor cases name their own obligations.
 The merged visit paths include predicate tails, ordinary action returns,
@@ -492,8 +500,14 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 220 named results for dependencies outside `propext`,
+It checks 217 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+[WholeBodyExprFramesTest](../../formal/Pipeline/scripts/WholeBodyExprFramesTest.lean)
+checks the four frame results separately. A tuple let, a match arm and
+a negative action probe exercise a Bool shadow of an outer Int. The
+outer Int must return, the inner Bool recording must survive and neither
+the second tuple name nor the internal tuple slot may escape.
+
 The typed-chain controls exercise inferred and expected empty operands,
 reject pairs of untyped empty operands and check skipped bit-vector
 prefixes at the translation fuel boundary. The membership controls check

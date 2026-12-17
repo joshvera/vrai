@@ -152,9 +152,7 @@ right operand through the inner check and sibling join. BodyUse keeps
 that continuation as well as the full traces supplied by ExprReached. -/
 structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   scans : ScanTrace rs c
-  stable : PathStable rs c
   logic : LogicPlain rs c
-  slots : SlotStable rs c
   history : TypeHistory rs c
   skipped : SkippedWrites rs c
   typedPrefix : FlatTyped rs c
@@ -261,7 +259,7 @@ theorem Cases.translate (casesAt : Cases rs c)
   have step : ∀ {cx}, NestedScopes rs root cx → ∀ Δ, Descent rs d Φ Δ cx := by
     intro cx inScope Δ
     have rules := atScope inScope
-    exact ⟨here.selected,here.scan,here.functions,rules.scans.budgetAt,rules.stable,rules.slots,
+    exact ⟨here.selected,here.scan,here.functions,rules.scans.budgetAt,
       fun j le b x w a m y z n t h => ih j le b x w a m h.finish.body y z n Δ cx t inScope h⟩
   have go := step under Γ
   by_cases plain : c.wantAtRec c.unit sp = none
