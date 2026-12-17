@@ -141,5 +141,6 @@ v2: registration-digest
     (cd results && sha256sum -c binaries.sha256 && chmod +x driver clean)
     test "$(cat results/revision)" = "$GITHUB_SHA"
     PYTHONUNBUFFERED=1 python3 -B v2.py
+    python3 -B -m unittest -v test_matrix
     (cd results && sha256sum -c binaries.sha256 && test -s v2.json && test -s normalized.json)
     (cd results && find . -type f ! -name run.log ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)

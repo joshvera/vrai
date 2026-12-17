@@ -266,3 +266,47 @@ fn end_to_end() {
     publish(json!({"backend": format!("{backend:?}"), "workers": workers,
                    "model": program.model.name, "report": report}));
 }
+
+/// After keep, before initial_problem/problem cuts the counts at the first
+/// problem. The matrix runs one check per process with a private output file.
+pub(super) fn record_barrier(search: &Search, found: &[Found], level: Option<&Level>) {
+    let Some(path) = std::env::var_os("KEEP_BARRIER_FILE") else { return };
+    let seen = search.shared.seen;
+    let mut rows = Vec::new();
+    let mut errors = Vec::new();
+    let mut issues = std::collections::HashMap::new();
+    for f in found {
+        for (id, result) in &f.violations {
+            let issue = match result {
+                Ok(v) => json!(v.outcome(Vec::new())),
+                Err(err) => json!({"error": err.kind, "message": err.message, "span": err.span}),
+            };
+            assert!(issues.insert(*id, issue).is_none());
+        }
+        if let Some((pos, problem)) = &f.event {
+            let Problem::Error(err) = problem else { panic!("unexpected matrix event") };
+            errors.push(json!({"pos": position(*pos), "kind": err.kind,
+                               "message": err.message, "span": err.span}));
+        }
+    }
+    let mut ids: Vec<_> = found.iter().flat_map(|f| f.new.iter().copied()).collect();
+    ids.sort_by_key(|id| seen.mark(*id));
+    for id in ids {
+        let pos = position(seen.mark(id));
+        let parent = level.map(|l| search.values(l.frontier[pos[0] as usize]).fields);
+        rows.push(json!({"pos": pos, "parent": parent, "state": search.values(id).fields,
+                         "issue": issues.remove(&id)}));
+    }
+    assert!(issues.is_empty());
+    let counts: Vec<(u64, u64)> = if let Some(l) = level {
+        l.counts.iter().enumerate().map(|(i, n)| (i as u64, n.load(Ordering::Relaxed))).collect()
+    } else {
+        let mut units: Vec<_> = found.iter().flat_map(|f| f.units.iter().copied()).collect();
+        units.sort_unstable();
+        units
+    };
+    let barrier = json!({"level": level.map_or(0, |l| l.index + 1),
+                         "counts": counts, "rows": rows, "errors": errors});
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+    writeln!(out, "{barrier}").unwrap();
+}

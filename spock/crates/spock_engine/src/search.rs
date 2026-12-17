@@ -2213,6 +2213,8 @@ impl<'a> Search<'a, '_> {
             return Some((temporal_error(Error::limit(crate::memory::OUT_OF_MEMORY)), 0));
         }
         self.keep(&mut found, None);
+        #[cfg(all(test, feature = "keep-bridge"))]
+        keep_bridge::record_barrier(self, &found, None);
         let seen = shared.seen;
         let mut new: Vec<(u64, StateId)> =
             found.iter().flat_map(|f| f.new.iter().map(|id| (seen.mark(*id), *id))).collect();
@@ -2468,6 +2470,8 @@ impl<'a> Search<'a, '_> {
                 return (temporal_error(Error::limit(crate::memory::OUT_OF_MEMORY)), depth);
             }
             self.keep(&mut found, Some(&level.frontier));
+            #[cfg(all(test, feature = "keep-bridge"))]
+            keep_bridge::record_barrier(self, &found, Some(&level));
             if let Some((outcome, deeper)) = self.problem(&level, &found) {
                 return (outcome, depth + u32::from(deeper));
             }
