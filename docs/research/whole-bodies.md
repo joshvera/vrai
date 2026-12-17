@@ -336,11 +336,17 @@ lets even if the recorded type precedes a coercion.
 `RootAt.typedOrProbe` locates the post-coercion slot of a value
 binding in the committed run. In an action, a failed action probe
 can change the state before the RHS is checked. A successful probe
-bypasses that RHS check, so the proof keeps the actual call and prefix.
+bypasses that RHS check. `ProbeAt.signature` follows the signature read
+between receiver setup and argument checking through the remaining
+writes and the rest of the committed visit. It recovers the final
+action signature even if scanning this statement fails. The tuple
+action control checks ordinary and specialized dispatch at the path
+span, with a different owner and a pure signature as negative controls.
 
 `OpenVisit` still carries recursive expressions and actions, and a
-possible dispatch mismatch when a successful action probe reaches
-the ordinary value path with no recorded RHS type.
+possible `DispatchGap` at the recorded path or method span. This case
+requires a conflict-free final lookup that disagrees with the checker's
+resolution write despite the surviving action signature.
 Proving named limits or checker impossibility for these cases remains
 necessary for `checkedCases`.
 

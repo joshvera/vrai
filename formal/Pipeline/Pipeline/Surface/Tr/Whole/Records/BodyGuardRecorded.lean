@@ -168,7 +168,7 @@ theorem RootAt.typedOrProbe
     (body : r.fn.body = .mk (before ++ .let_ pat ann e s :: after) tail sp)
     (plain : step = true → draw? e = none) :
     (∃ t, BodyLimits.typed (rootCx st r) e.sp = some t) ∨
-      (step = true ∧ ActionProbeAt (rootCx st r) e) := by
+      (step = true ∧ ∃ call last, ProbeAt (rootCx st r) e call last) := by
   obtain ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩ :=
     member.checkedSuffix init next hc selected body
   have eq := (congrArg (·.body) item).trans body
@@ -181,7 +181,7 @@ theorem RootAt.typedOrProbe
     obtain ⟨_,_,_,_,record,expr⟩ := keep.typed
     obtain ⟨_,read,_⟩ := BodyStmt.TypeWrite.agreement expr record stable
     exact .inl ⟨_,read⟩
-  exact .inr ⟨act.symm.trans action,g,m,w,j,q,b,_,_,_,_,_,_,_,_,_,_,_,_,
+  exact .inr ⟨act.symm.trans action,_,_,g,m,w,j,q,b,_,_,_,_,_,_,_,_,_,_,
     visit,key,unit,action,eq,enter,prev,annRun,probe⟩
 
 include init next in
