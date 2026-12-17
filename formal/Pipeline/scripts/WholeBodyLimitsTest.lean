@@ -40,6 +40,37 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
+-- #440 review witness. Only the second tuple's last pattern changes.
+-- Once the checker enforces equal bindings, expect rejection of the wildcard.
+private def tupleAlternatives (both : Bool) : Graph :=
+  let s := Expr.mk (.tuple [.mk (.bool false) ⟨121,126⟩, .mk (.int 7) ⟨128,129⟩]) ⟨120,130⟩
+  let a := Pattern.mk (.tuple [.mk (.bool true) ⟨134,138⟩,
+    .mk (.path (path "y" 140)) ⟨140,141⟩]) ⟨133,142⟩
+  let last := if both then PatternKind.path (path "y" 153) else .wild
+  let b := Pattern.mk (.tuple [.mk (.bool false) ⟨146,151⟩,
+    .mk last ⟨153,154⟩]) ⟨145,155⟩
+  let arm := Arm.mk (.mk (.or [a,b]) ⟨133,155⟩) (ref "y" 159) ⟨133,160⟩
+  graph (ty "Int" 45) (some (.mk (.match_ s [arm]) ⟨114,162⟩))
+
+#eval show IO Unit from do
+  for both in [true, false] do
+    let g := tupleAlternatives both
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "tuple alternatives failed selection"
+    unless rs.initial.key == "State::init" && rs.next.key == "State::next" && rs.tests.isEmpty do
+      throw <| IO.userError "unexpected tuple match roots"
+    let some (.local_ "y") := st.resAt.get? (0,159,160)
+      | throw <| IO.userError "missing match body resolution"
+    let .ok () := scan st | throw <| IO.userError "tuple alternatives failed the limit scan"
+    let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+    let init := (rs.initial.fn, rs.initial.unit, rs.initial.key)
+    match both, Pipeline.Surface.Tr.stepActOf st layout init (fun _ => none) false with
+    | true, .ok _ => pure ()
+    | false, .error "translator: no local y" => pure ()
+    | _, .error msg => throw <| IO.userError s!"unexpected initializer failure: {msg}"
+    | false, .ok _ => throw <| IO.userError "missing binder translated"
+  IO.println "Reproduced selected match with missing alternative binding and checked its control"
+
 private def binder (seq : Bool) : Binder :=
   let xs : List Expr := [.mk (.int 1) ⟨132, 133⟩]
   let dom := Expr.mk (if seq then .seq xs else .set xs) ⟨130, 140⟩
