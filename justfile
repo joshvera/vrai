@@ -499,3 +499,79 @@ history-carriers:
     cd spock && cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost --test ghost_carriers
     cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost_carriers
     cd spock && cargo +1.97 test --locked -p spock_engine --test effects --test traits
+
+# Dispatch the checked-in workflow on a pushed branch. All builds run on GitHub.
+pipeline-run branch:
+    gh workflow run pipeline.yml --ref {{quote(branch)}}
+
+# Report elapsed seconds. Wall time includes queueing between jobs.
+pipeline-times run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    gh run view {{quote(run)}} --json url,headSha,createdAt,updatedAt,status,conclusion,jobs --jq '
+      def row($name; $start; $end):
+        [$name, .conclusion, (if .status == "completed" then
+          (($end | fromdateiso8601) - ($start | fromdateiso8601)) else .status end)] | @tsv;
+      .url, .headSha, (.jobs[] | row(.name; .startedAt; .completedAt)),
+      row("wall"; .createdAt; .updatedAt)'
+
+# Diff each original step in its original shell and working directory, ignoring job order.
+[positional-arguments]
+pipeline-diff base:
+    #!/usr/bin/env python3
+    import difflib, json, subprocess, sys
+    from collections import Counter
+    from pathlib import Path
+
+    path = ".github/workflows/pipeline.yml"
+    def steps(text):
+        parser = 'puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true)["jobs"])'
+        jobs = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", parser], input=text))
+        return [s for j in jobs.values() for s in j.get("steps", []) if "run" in s]
+
+    original = subprocess.check_output(["git", "show", sys.argv[1] + ":" + path])
+    current = Path(path).read_bytes()
+    before, after = steps(original), steps(current)
+    # A release build used to be the first line of props. Match it once in its new step.
+    cli = "(cd spock && cargo +1.97 build -q --release -p spock-cli)\n"
+    for step in before:
+        if step["run"].startswith(cli):
+            step["run"] = step["run"][len(cli):]
+            before.append({"name": "build the release CLI for props", "run": cli})
+            break
+    def lines(items):
+        return json.dumps(items, sort_keys=True, indent=2).splitlines(True)
+
+    failed = False
+    for step in before:
+        if step in after:
+            after.remove(step)
+            continue
+        key = step.get("name", step.get("id"))
+        matches = [s for s in after if s.get("name", s.get("id")) == key]
+        print("".join(difflib.unified_diff(lines([step]), lines(matches), sys.argv[1], path)))
+        failed = True
+    if failed:
+        sys.exit(1)
+    print(f"{len(before)} matching shell steps, including the relocated CLI build")
+    subprocess.run(["git", "diff", "--no-ext-diff", "--exit-code", sys.argv[1], "--",
+                    ".github/actions/pipeline-build", ".github/actions/lean"], check=True)
+
+    # Compare full ShellCheck diagnostics without the workflow line offsets.
+    def lint(text):
+        result = subprocess.run(["actionlint", "-oneline", "-"], input=text, stdout=subprocess.PIPE)
+        if result.returncode and not result.stdout:
+            result.check_returncode()
+        return Counter(line.split(":", 3)[-1] for line in result.stdout.decode().splitlines())
+
+    added = lint(current) - lint(original)
+    if added:
+        sys.exit("\n".join(added.elements()))
+    print("No new actionlint or ShellCheck diagnostics")
+
+pipeline-check:
+    actionlint -shellcheck='' .github/workflows/pipeline.yml
+    python3 -B -m unittest discover -s ci -p 'test_pipeline.py'
+    python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
+    python3 -B -m unittest discover -s ci -p 'test_memo.py'
+    python3 -B -m unittest discover -s ci -p 'test_release_evidence.py'
