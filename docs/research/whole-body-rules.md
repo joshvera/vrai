@@ -164,6 +164,22 @@ keys of enclosing declarations. A recursive call uses the same key as an
 active declaration. A shared method name alone cannot trigger
 `NatRecursion`.
 
+An active pure function without an installed signature needs a second
+body traversal. At `inlineFn` budget `n`, recheck the receiver at `n-1`
+and the arguments at that same expected-type budget in caller scope.
+Install the checked argument tuple and result layouts for the body.
+With `p` formals including the receiver, enter `trBlock` at `n-3-p`.
+This pays for the call, the `p` projections, the empty `unpack` and
+`trBlockAt`. A call with the signature already in scope checks the packed
+arguments only. Foreign method dispatch resets both stacks.
+
+The `experimental-whole-batch` control selects a predicate whose tail is
+`self.test()` under `d` right-nested conjunctions. Its first call has
+`998 - 3*d` expression fuel. Reaching the same call inside the rebuilt
+body costs another `7 + 3*d`. The scanner and translator accept depths 1 and 164
+and exhaust at 165 and 200. A mutual call through a free function checks
+that the inner definition retains the outer signature.
+
 These are the only intrinsic alternatives in ordinary bodies.
 
 | Spelling and inputs | Result or limit |

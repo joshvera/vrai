@@ -397,42 +397,6 @@ private def chain (count : Nat) (suffix : List Stmt := []) : Graph :=
     (some (.bodyFuel, "translator: out of fuel"))
   IO.println "Checked reached bodies and the production budget"
 
--- E₀ = self.test(), Eₙ₊₁ = false && Eₙ. The right nesting and distinct
--- spans force the translator to traverse the chain again inside letRec.
-private def recursivePredicate (depth : Nat) : Graph :=
-  let pos := 380 + 9 * depth
-  let call := Expr.mk (.method (.mk .selfValue ⟨pos,pos+4⟩) (ident "test" (pos+5)) [])
-    ⟨pos,pos+11⟩
-  let tail := (List.range depth).foldr (fun i rhs =>
-    let lo := 380 + 9 * i
-    Expr.mk (.binary .and (.mk (.bool false) ⟨lo,lo+5⟩) rhs) ⟨lo,pos+11⟩) call
-  let pred := testPredicate (.mk [] tail ⟨378,pos+13⟩)
-  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) (predicate := some pred)
-
--- #440: the scan stops at the active signature even when retranslation
--- of its body would exhaust the remaining fuel.
-#eval show IO Unit from do
-  for depth in [1,200] do
-    let g := recursivePredicate depth
-    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
-    let .ok rs := roots st | throw <| IO.userError s!"E{depth} selection failed"
-    let [test] := rs.tests | throw <| IO.userError s!"E{depth} missing invariant"
-    let pos := 380 + 9 * depth
-    unless test.val.key == "State::test" &&
-        st.resAt.get? (0,pos+5,pos+9) == some (.fn test.val.key) &&
-        typeAt pos (pos+11) .bool st do
-      throw <| IO.userError s!"E{depth} missing checked recursive method"
-    if let .error issue := scan st then
-      throw <| IO.userError s!"E{depth} scan failed: {repr issue}"
-    match Pipeline.Surface.Tr.trModel st with
-    | .ok model =>
-      unless depth == 1 && !model.M.invs.isEmpty do
-        throw <| IO.userError s!"E{depth} unexpected invariant translation"
-    | .error msg =>
-      unless depth == 200 && msg == Pipeline.Surface.Tr.exhausted do
-        throw <| IO.userError s!"E{depth} translation failed: {msg}"
-  IO.println "Checked recursive predicate fuel at E1 and E200"
-
 -- The action probe misses this quantifier. The checker then checks
 -- choose s in {self} { true } as a value of the model's state type.
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr in
@@ -946,6 +910,45 @@ private def helperAtInit (name result : String) (body : Expr)
     st.refs.getD "State::init" [] == ["State::make"] && st.refs.getD "State::make" [] == ["make"] &&
       st.resAt.get? (0,452,456) == some (.fn "make")
   IO.println "Checked active declaration keys at roots, nested actions and recursive calls"
+
+-- E₀ is self.test(). Each false && Eᵢ costs three units, including
+-- the expected-type wrapper on the right. All occurrence spans are fresh.
+private def recursivePredicate (depth : Nat) (exhausts : Bool) : IO Unit := do
+  let start := 380 + 9 * depth
+  let hi := start + 11
+  let key := "State::test"
+  let m := ident "test" (start+5)
+  let recv := Expr.mk .selfValue ⟨start,start+4⟩
+  let call := Expr.mk (.method recv m []) ⟨start,hi⟩
+  let tail := (List.range depth).foldr (fun i rhs =>
+    let lo := 380 + 9 * i
+    Expr.mk (.binary .and (.mk (.bool false) ⟨lo,lo+5⟩) rhs) ⟨lo,hi⟩) call
+  let f : FnItem := ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
+    .mk [] tail ⟨378,hi+2⟩, ⟨347,hi+2⟩, []⟩
+  let g := graph (ty "Int" 45) (some (rangeLit 1 115)) (predicate := some f)
+  let recorded := fun (st : Check.St) => st.refs.getD key [] == [key] &&
+    st.resAt.get? (0,m.span.lo,m.span.hi) == some (.fn key)
+  let expected := if exhausts then some (Tag.bodyFuel, "translator: out of fuel") else none
+  observe s!"recursive invariant at depth {depth}" g recorded expected key
+
+#eval recursivePredicate 200 true
+#eval recursivePredicate 1 false
+#eval recursivePredicate 164 false
+#eval recursivePredicate 165 true
+
+-- A second letRec inside the first must retain the first signature.
+#eval show IO Unit from do
+  let call := Expr.mk (.call (ref "via" 380) [.mk none (.mk .selfValue ⟨384,388⟩)]) ⟨380,389⟩
+  let pred : FnItem := ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
+    .mk [] call ⟨378,391⟩, ⟨347,391⟩, []⟩
+  let back := Expr.mk (.method (ref "s" 540) (ident "test" 542) []) ⟨540,548⟩
+  let via : FnItem := ⟨false, .fn, ident "via" 510, none,
+    [.mk (ident "s" 514) (ty "State" 517) ⟨514,522⟩], ty "Bool" 528,
+    .mk [] back ⟨538,550⟩, ⟨506,550⟩, []⟩
+  let g := graph (ty "Int" 45) (some (rangeLit 1 115)) [.fn via] (predicate := some pred)
+  observe "mutual predicate recursion" g fun st =>
+    st.refs.getD "State::test" [] == ["via"] && st.refs.getD "via" [] == ["State::test"]
+  IO.println "Checked recursive predicate fuel at depths 1, 164, 165 and 200 and mutual calls"
 
 -- A bound can be interned by a specialization the model never calls.
 private def scopedSum (o : Nat) : Expr :=

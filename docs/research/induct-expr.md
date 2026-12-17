@@ -167,12 +167,11 @@ The `recursivePredicate` controls in
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
 select `State::test(self)` as an invariant. Its body starts with
 `E₀ = self.test()` and adds `Eₙ₊₁ = false && Eₙ` with fresh spans.
-Both E1 and E200 pass the recording check and scan. E1 translates.
-E200 fails with `translator: out of fuel`. The scan accepts the active
-signature with 398 of the original 998 expression fuel remaining, but
-constructing `letRec` translates the body again. Its 200 conjunctions
-alone cost another 600. The `methodDispatch` obligation remains open
-for #440 to account for that second traversal.
+The #440 scanner at `9c41e3bc` charges the second traversal needed
+to build `letRec`. E1 and E164 translate. E165 and E200 now hit
+`BodyFuel` and exhaust translation fuel. The shared controls also cover
+a mutual call. The `methodDispatch` obligation still needs the proof
+relating the two traversals and their active signatures.
 
 ## Constructor enumeration
 
