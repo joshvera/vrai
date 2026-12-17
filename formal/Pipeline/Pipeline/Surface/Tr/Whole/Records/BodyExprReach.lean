@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
+import Pipeline.Surface.Tr.Whole.Records.BodyExprTyped
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprElements
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands

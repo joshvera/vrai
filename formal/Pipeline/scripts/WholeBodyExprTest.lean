@@ -33,6 +33,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``scalarRead, ``numericScalar, ``Descent.scalarChild, ``Descent.scalarPair,
     ``scalarBinary, ``Descent.scalarTerm, ``Trace.scalarExpected, ``arithmeticValues,
     ``arithmeticRun, ``arithmeticBinary, ``Descent.arithmeticSpine,
+    ``TypedOp.recover, ``TypedOp.values, ``TypedOp.operandLayout, ``joinedState,
     ``Descent.arithmeticTerm, ``componentRun, ``indexRun, ``compatibleLayout,
     ``Trace.expectedLayout, ``projectionLayout, ``fieldAt, ``Domain.layout, ``readyOfValue,
     ``BVLiteral.argument, ``Descent.ready, ``componentValue, ``Descent.componentTerm,

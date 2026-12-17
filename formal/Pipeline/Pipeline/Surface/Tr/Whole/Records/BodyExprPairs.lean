@@ -419,6 +419,12 @@ theorem joinedLayout {u} (h : (Check.pairCheckedV v y sp).run s = .ok ((p,q),u))
   obtain ⟨ok,_⟩ := checkedPair h
   exact fun _ _ => (compatibleLayout ok).trans siblingLayout
 
+theorem joinedState {u} (h : (Check.pairCheckedV v y sp).run s = .ok ((p,q),u)) : u = s := by
+  unfold Check.pairCheckedV at h
+  obtain ⟨_,_,ok,done⟩ := bindRun h
+  obtain ⟨_,rfl⟩ := compatibleRun ok
+  split at done <;> cases done <;> rfl
+
 /-- The result pair may use an erased common type. It still has
 the layout of the first value supplied to pairCheckedV. -/
 theorem joinedLeftLayout {u} (h : (Check.pairCheckedV v y sp).run s = .ok ((p,q),u)) :
