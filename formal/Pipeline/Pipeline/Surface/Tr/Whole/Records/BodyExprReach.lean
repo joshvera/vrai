@@ -281,6 +281,35 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (left : (Check.exprAt i l hint).run u = .ok (v,z))
       (read : c.tyAt l.sp = .ok (.set t)) :
       VisitPath rs c.deeper true i u l hint (n-3)
+  | typedPrefix {c : Cx} {actual i b w n op l r s v a}
+      (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) s) w n)
+      (kind : TypedOp op) (plain : c.wantAtRec c.unit s = none)
+      (prev : TypedOp.Spine op i w b l v a) :
+      VisitPath rs c false (i+5) b l w (equalityFuel c l r n true)
+  | typedLeft {c : Cx} {actual i b w n op l r s}
+      (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) s) w n)
+      (kind : TypedOp op) (plain : c.wantAtRec c.unit s = none)
+      (keep : (w.map Check.isSetOrSeq).getD false = true) (atomic : sameLeft op l ≠ true) :
+      VisitPath rs c true i b l (w.map (Check.operandTy op)) (equalityFuel c l r n true)
+  | typedRight {c : Cx} {actual i b w n op l r s v a}
+      (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) s) w n)
+      (kind : TypedOp op) (plain : c.wantAtRec c.unit s = none)
+      (keep : (w.map Check.isSetOrSeq).getD false = true)
+      (prev : (sameLeft op l ≠ true ∧
+        (Check.exprAt i l (w.map (Check.operandTy op))).run b = .ok (v,a)) ∨
+        TypedOp.Spine op i w b l v a) :
+      VisitPath rs c true i a r (some (Check.operandTy op v.ty)) (n-3)
+  | typedOrder {c : Cx} {actual i b w n op l r s p q a u e t left}
+      (parent : VisitPath rs c actual (i+6) b (.mk (.binary op l r) s) w n)
+      (kind : TypedOp op) (plain : c.wantAtRec c.unit s = none)
+      (infer : (w.map Check.isSetOrSeq).getD false ≠ true) (atomic : sameLeft op l ≠ true)
+      (checked : PairOrder i b l r p q a) (pos : PairPosition i b l r left u e t) :
+      VisitPath rs c true i u e t (equalityFuel c l r n left)
+  | typedSibling {c : Cx} {actual i j b w n op l r s v a}
+      (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) s) w n)
+      (kind : TypedOp op) (plain : c.wantAtRec c.unit s = none)
+      (prev : TypedOp.Sibling op w b l r i j v a) :
+      VisitPath rs c true j a r (some (Check.siblingTy v.ty)) (n-3)
   | arithLeft {c : Cx} {actual i j b w n l r s op t p a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
@@ -325,7 +354,7 @@ variable {s a : St} {v y : V}
 /-- The checker uses the ordinary wrapper for an inferred operand. A
 left-first sibling instead goes straight from recording to pairCheckedV.
 The sibling indices are its value and state immediately after recording.
-The enclosing comparison fixes both the left input to the join and the
+The enclosing comparison or typed chain fixes both the left input to the join and the
 actual pairCheckedV call, including its output state. -/
 inductive Finish (rs : BodyLimits.RequestRoots st) (c : Cx) (fuel d : Nat) (s : St) (x : SExpr) :
     Option Check.Ty → V → St → V → St → Prop where
@@ -340,12 +369,20 @@ inductive Finish (rs : BodyLimits.RequestRoots st) (c : Cx) (fuel d : Nat) (s : 
       (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy l.ty))).run s = .ok (v,u))
       (join : (Check.pairCheckedV l v x.sp).run u = .ok ((p,q),z)) :
       Finish rs c fuel d s x (some (Check.siblingTy l.ty)) v a v u
+  | typed {l v p q : V} {a u z start : St} {actual i n op e sp want}
+      (parent : VisitPath rs c actual (i+5) start (.mk (.binary op e x) sp) want n)
+      (kind : TypedOp op) (plain : c.wantAtRec c.unit sp = none)
+      (prev : TypedOp.Sibling op want start e x i (d+2) l s) (paid : fuel = n-3)
+      (body : (Check.exprBodyAt d x (some (Check.siblingTy l.ty))).run s = .ok (v,a))
+      (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy l.ty))).run s = .ok (v,u))
+      (join : (Check.pairCheckedV l v x.sp).run u = .ok ((p,q),z)) :
+      Finish rs c fuel d s x (some (Check.siblingTy l.ty)) v a v u
 
 theorem Finish.body {u} (h : Finish rs c fuel d s x w v a y u) :
     (Check.exprBodyAt d x w).run s = .ok (v,a) := by
   cases h with
   | full trace => exact trace.body
-  | sibling _ _ _ _ _ _ body _ _ => exact body
+  | sibling _ _ _ _ _ _ body _ _ | typed _ _ _ _ _ body _ _ => exact body
 
 theorem Finish.inner {u} (h : Finish rs c fuel d s x w v a y u) :
     ∃ b, (Check.exprInnerAt (d+1) x w).run s = .ok (v,b) := by
@@ -353,12 +390,12 @@ theorem Finish.inner {u} (h : Finish rs c fuel d s x w v a y u) :
   | full trace =>
     obtain ⟨b,inner,_⟩ := trace.continuation
     exact ⟨b,inner⟩
-  | sibling _ _ _ _ _ _ _ inner _ => exact ⟨_,inner⟩
+  | sibling _ _ _ _ _ _ _ inner _ | typed _ _ _ _ _ _ inner _ => exact ⟨_,inner⟩
 
 theorem Finish.layout {u} (h : Finish rs c fuel d s x w v a y u) : LayoutEq y.ty v.ty := by
   intro st n
   cases h with
-  | sibling => rfl
+  | sibling | typed => rfl
   | full trace =>
     cases w with
     | none => rw [trace.resultEq]
@@ -396,6 +433,11 @@ theorem VisitPath.skippedArithmetic {cx : Cx} {op i l r sp want n}
     ∃ d t v z, ArithSpine op d t i b (.mk (.binary op l r) sp) v z := by
   generalize eq : false = actual at path
   cases path <;> try contradiction
+  case typedPrefix =>
+    have disjoint {o} (t : TypedOp o) (a : Arithmetic o) : False := by
+      cases t <;> cases a
+    rename_i prev _
+    cases prev <;> exact (disjoint (by assumption) kind).elim
   case arithLeft =>
     rename_i left
     cases left with

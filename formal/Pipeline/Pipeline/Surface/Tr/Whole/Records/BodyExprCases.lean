@@ -128,7 +128,7 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .field _ f => c.resAtRec c.unit f.span ≠ none
   | .binary op .. =>
     match op with
-    | .in_ | .union | .intersect | .sub | .concat => True
+    | .in_ => True
     | _ => False
   | .struct _ _ gs _ =>
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
@@ -161,6 +161,8 @@ structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   slots : SlotStable rs c
   history : TypeHistory rs c
   skipped : SkippedWrites rs c
+  typedPrefix : FlatTyped rs c
+  siblings : SiblingBindings rs c
   names : ∀ {i b p s w r u v z n Φ Γ τ},
     BodyUse rs i b (.mk (.path p) s) w r u v z n Φ Γ c τ →
     c.wantAtRec c.unit s = none → PathInfo b c p r.ty τ
@@ -356,7 +358,10 @@ theorem Cases.translate (casesAt : Cases rs c)
       rw [ty] at layout
       cases layout
       exact term
-    | in_ | union | intersect | sub | concat => exact False.elim (pending trivial)
+    | union | intersect | sub | concat =>
+      exact go.typedTerm (by constructor) recording laws.siblings laws.typedPrefix plain
+        here.toFrame here.path checked layout
+    | in_ => exact False.elim (pending trivial)
   | set xs => exact False.elim (setForm ⟨xs,rfl⟩)
   | map =>
     have buffer : EntryDescent rs d Φ c :=

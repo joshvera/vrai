@@ -33,7 +33,9 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``scalarRead, ``numericScalar, ``Descent.scalarChild, ``Descent.scalarPair,
     ``scalarBinary, ``Descent.scalarTerm, ``Trace.scalarExpected, ``arithmeticValues,
     ``arithmeticRun, ``arithmeticBinary, ``Descent.arithmeticSpine,
-    ``TypedOp.recover, ``TypedOp.values, ``TypedOp.operandLayout, ``joinedState,
+    ``TypedOp.recover, ``TypedOp.values, ``TypedOp.operandLayout, ``joinedState, ``typedBinary,
+    ``Descent.typedFull, ``Descent.typedSibling, ``Descent.typedFirst, ``Descent.typedNext,
+    ``Descent.typedSpine, ``Descent.typedTerm,
     ``Descent.arithmeticTerm, ``componentRun, ``indexRun, ``compatibleLayout,
     ``Trace.expectedLayout, ``projectionLayout, ``fieldAt, ``Domain.layout, ``readyOfValue,
     ``BVLiteral.argument, ``Descent.ready, ``componentValue, ``Descent.componentTerm,
@@ -133,6 +135,39 @@ private def checkChain (op : BinaryOp) (first : ExprKind) (operand : Check.Ty)
     checkChain op (.int 16) .int .int
     checkChain op (.bitVec "16i16") (.bv true 16) (.bv .signed .w16)
   IO.println "Checked arithmetic pairs and flattened chains at the fuel boundary"
+
+/-- These four cases cannot appeal to the remaining-case premise. -/
+example (c : Cx) (t : Check.Ty) (l r : Expr) (op : BinaryOp) (kind : TypedOp op) :
+    ¬ Pending c t (.binary op l r) := by
+  cases kind <;> simp [Pending]
+
+private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
+    (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do
+  let left := pair op empty singleton
+  let e := Expr.mk (.binary op left (.mk empty ⟨13,15⟩)) ⟨1,15⟩
+  for want in [none, some ty] do
+    let (v,st) ← IO.ofExcept (((Check.expr e want).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "containers" }
+    unless v.ty == ty && (cx.tyAtRec 0 left.sp).isNone && (cx.wantAtRec 0 left.sp).isNone do
+      throw <| IO.userError s!"wrong accumulator or recorded prefix for {repr op}"
+    for span in [(1,4),(7,10),(13,15),(1,15)] do
+      unless st.tyAt.get? (0,span.1,span.2) == some ty do
+        throw <| IO.userError s!"lost {repr op} container at {repr span}"
+    let result ← IO.ofExcept (tr 16 .empty (fun _ => none) cx e)
+    unless result.ty == target do throw <| IO.userError s!"wrong layout for {repr op}"
+  let bad := pair op empty empty
+  if let .ok _ := (Check.expr bad none).run start then
+    throw <| IO.userError s!"accepted two empty operands of {repr op} without an expectation"
+
+#eval show IO Unit from do
+  let flag := Expr.mk (.bool true) ⟨8,9⟩
+  checkContainers .concat (.seq []) (.seq [flag]) (.seq .bool) (.seq .bool)
+  checkPair .sub (.int 9) (.int 1) .int .int .int
+  for op in [BinaryOp.sub, .union, .intersect] do
+    checkContainers op (.set []) (.set [flag]) (.set .bool) (.set .bool)
+    checkPair op (.int 3) (.bitVec "2u8") (.bv false 8) (.bv false 8) (.bv .unsigned .w8)
+    checkChain op (.bitVec "9u8") (.bv false 8) (.bv .unsigned .w8)
+  IO.println "Checked typed chains with inferred and expected containers and skipped bit-vector prefixes"
 
 private def checkProjection (e : Expr) (base : Span) (source result : Check.Ty)
     (target : TypedTLA.Ty) : IO Unit := do

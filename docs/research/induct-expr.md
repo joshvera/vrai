@@ -171,7 +171,32 @@ Checkpoint 16 removes `RootLookup` and `RecordingModes` from
 `checkedReached`. `OperandBindings.frames` uses the same effect law
 for both ordinary operands and direct collection slots. `operandBindings`
 still needs restoration of the lexical body and owner. The local example
-has 27 named `sorry` sites.
+has 25 named `sorry` sites, down from 27.
+
+[BodyExprTyped](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprTyped.lean)
+recovers the first pair and each subsequent accumulator from the checker
+for subtraction, union, intersection and concatenation. `TypedOp.recover`
+accounts for both the ordinary binary case and the flattened chain.
+The first pair can use a supplied set or sequence expectation, infer from
+the right, or check the left first and join a sibling. `TypedOp.values`
+classifies the supported target layouts, including bit-vector subtraction,
+bitwise OR and bitwise AND. It also proves that combining the operands
+preserves the checker state. `joinedState` handles the separate sibling
+join.
+
+`Descent.typedSpine` passes the checked frame forward and the required
+layout back through the chain. Only actual operand checks can use the
+smaller-depth hypothesis. `typedBinary` pays the extra level for a
+bit-vector left operand even when only the right span has a recording.
+The four operators now use `Descent.typedTerm` and are excluded from
+`Pending`. The proof establishes translation success under the visit,
+scan and recording premises. Two new obligations remain.
+
+* `typedPrefixRecording` excludes an effective coercion or bit-vector read
+  at the span of a skipped prefix.
+* `siblingBindings` restores the lexical body and owner after the inner
+  check of a joined sibling. The checker effect supplies the remaining
+  frame fields.
 
 Checkpoint 15 discharged `subsetLeft`. `Descent.subsetLeft` recovers the left operand's checker
 input in all three cases of `PairOrder`. When the right operand runs
@@ -438,8 +463,12 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 206 named results for dependencies outside `propext`,
+It checks 217 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+The typed-chain controls exercise inferred and expected empty operands,
+reject pairs of untyped empty operands and check skipped bit-vector
+prefixes at the translation fuel boundary. A separate proof excludes
+all four operators from `Pending`.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate
 control puts interface metadata only on the later arm and checks that
