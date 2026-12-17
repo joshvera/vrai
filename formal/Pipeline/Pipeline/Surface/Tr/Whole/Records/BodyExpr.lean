@@ -228,6 +228,27 @@ def LogicPlain (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {actual i b op l r sp w n}, VisitPath rs c actual i b (.mk (.binary op l r) sp) w n →
     Logical op → c.wantAtRec c.unit sp = none
 
+/-- A parent may translate its child as a value or at a known layout.
+In particular, trAt translates the elements of a nonempty bit-vector
+set itself, without first translating the set as a value. -/
+def Ready (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (e : SExpr) (τ : Ty) : Prop :=
+  (∃ a, tr n Φ Γ c e = .ok ⟨τ,a⟩) ∧ ∃ a, trAt (n+1) Φ Γ c τ e = .ok a
+
+theorem readyOfValue {n} (other : ¬ ∃ es, e.k = .set es)
+    (value : ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩) : Ready n Φ Γ cx e τ := by
+  refine ⟨value,?_⟩
+  obtain ⟨a,run⟩ := value
+  simp only [trAt.eq_def]
+  split
+  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · exact False.elim (other ⟨_,rfl⟩)
+  · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+theorem BVLiteral.argument {n} (lit : BVLiteral τ e) :
+    ∃ a, trAt (n+1) Φ Γ cx τ e = .ok a := by
+  cases lit <;> simp [trAt.eq_def,bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
 /-- The recursive call is indexed by the smaller intrinsic body check.
 Its caller supplies the actual continuation, never a translated child. -/
 structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
@@ -239,16 +260,16 @@ structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
   stable : PathStable rs c
   recur : ∀ i, i ≤ depth → ∀ b x w v m y z n τ,
     ExprReached rs i b x w v m y z (n+1) Φ Γ c τ →
-    ∃ a, tr (n+1) Φ Γ c x = .ok ⟨τ,a⟩
+    Ready (n+1) Φ Γ c x τ
 
 variable {i n : Nat}
 
-theorem Descent.child (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+theorem Descent.ready (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (path : ValuePath rs cx i before e want n) (frame : Frame st before Γ cx)
     (run : (Check.exprAt i e want).run before = .ok (result,out))
     (layout : ∀ j raw mid, Trace j before e want raw mid result out →
       Front.lay st Front.layDepth result.ty = some τ) :
-    ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ := by
+    Ready n Φ Γ cx e τ := by
   obtain ⟨j,raw,mid,rfl,trace⟩ := traceExpr run
   obtain ⟨site,pos,_⟩ := go.budget path
   cases n with
@@ -256,6 +277,14 @@ theorem Descent.child (go : Descent rs d Φ Γ cx) (le : i ≤ d)
   | succ m =>
     exact go.recur j (by omega) _ _ _ _ _ _ _ m τ
       ⟨trace,frame,go.selected,go.scan,path,go.functions,site,layout _ _ _ trace⟩
+
+theorem Descent.child (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (path : ValuePath rs cx i before e want n) (frame : Frame st before Γ cx)
+    (run : (Check.exprAt i e want).run before = .ok (result,out))
+    (layout : ∀ j raw mid, Trace j before e want raw mid result out →
+      Front.lay st Front.layDepth result.ty = some τ) :
+    ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ :=
+  (go.ready le path frame run layout).1
 
 theorem boolAt {a : Tm Φ Γ .bool} (h : tr n Φ Γ cx e = .ok ⟨.bool,a⟩) :
     trAt (n+1) Φ Γ cx .bool e = .ok a := by
@@ -715,6 +744,81 @@ theorem Descent.negativeTerm {x : SExpr}
       rw [show n+1-2+1 = n by omega] at term
       simp only [term]; exact ⟨_,rfl⟩
 
+/-- Only projection bases need this observation. Both are checked with
+no expectation. The selected site then supplies layout success. -/
+def BaseRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b x n y z}, ValuePath rs c i b x none n →
+    (Check.exprAt i x none).run b = .ok (y,z) →
+    ((∃ cs, y.ty = .tuple cs) ∨ ∃ t k, Domain t y.ty k) →
+    c.tyAtRec c.unit x.sp = some y.ty
+
+theorem componentValue {x : SExpr} {j : Nat} {js cs ts} {base : Tm Φ Γ (Front.tupTy ts)}
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (recorded : cx.tyAtRec cx.unit x.sp = some (.tuple cs))
+    (mapped : cs.mapM cx.lay = .ok ts) (item : ts[j]? = some τ)
+    (translated : trAt n Φ Γ cx (Front.tupTy ts) x = .ok base) :
+    ∃ a, tr (n+1) Φ Γ cx (.mk (.component x j js) sp) = .ok ⟨τ,a⟩ := by
+  rw [tr,plain]
+  simp only [Cx.checkTy,recorded,Bind.bind,Except.bind,Pure.pure,Except.pure,mapped,translated]
+  exact fieldAt item base
+
+theorem Descent.componentTerm {x : SExpr} {j : Nat} {js}
+    (go : Descent rs d Φ Γ cx) (recording : BaseRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.component x j js) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.component x j js) sp) want).run before =
+      .ok (v,after)) :
+    ∃ σ, Front.lay st Front.layDepth v.ty = some σ ∧
+      ∃ a, tr (n+1) Φ Γ cx (.mk (.component x j js) sp) = .ok ⟨σ,a⟩ := by
+  obtain ⟨base,cs,child,ty,item⟩ := componentRun run
+  have p := VisitPath.component path plain
+  have read := recording p child (.inl ⟨cs,ty⟩)
+  obtain ⟨site,pos,_⟩ := go.budget p
+  obtain ⟨ρ,layout⟩ := siteLayout site read
+  rw [ty] at read layout
+  obtain ⟨ts,σ,rfl,mapped,atIndex,field⟩ := projectionLayout layout item
+  rw [frame.finalState] at layout field
+  have ready := go.ready (Nat.le_refl _) p frame child (τ := Front.tupTy ts)
+    (fun _ _ _ _ => ty.symm ▸ layout)
+  obtain ⟨_,term⟩ := ready.2
+  rw [show n-1+1 = n by omega] at term
+  exact ⟨σ,field,componentValue plain read mapped atIndex term⟩
+
+theorem indexValue {x key : SExpr} {σ κ} {a : Tm Φ Γ σ} {b : Tm Φ Γ κ}
+    (plain : cx.wantAtRec cx.unit sp = none) (dom : Target τ σ κ)
+    (base : tr n Φ Γ cx x = .ok ⟨σ,a⟩) (arg : trAt n Φ Γ cx κ key = .ok b) :
+    ∃ z, tr (n+1) Φ Γ cx (.mk (.index x key) sp) = .ok ⟨τ,z⟩ := by
+  rw [tr,plain]
+  cases dom <;> simp [base,arg,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+theorem Descent.indexTerm {x key : SExpr}
+    (go : Descent rs d Φ Γ cx) (recording : BaseRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.index x key) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.index x key) sp) want).run before = .ok (v,after))
+    (target : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ z, tr (n+1) Φ Γ cx (.mk (.index x key) sp) = .ok ⟨τ,z⟩ := by
+  obtain ⟨base,a,k,arg,child,dom,check⟩ := indexRun run
+  have p := VisitPath.indexed path plain
+  have read := recording p child (.inr ⟨_,_,dom⟩)
+  obtain ⟨site,pos,_⟩ := go.budget p
+  obtain ⟨σ,layout⟩ := siteLayout site read
+  rw [frame.finalState] at layout
+  obtain ⟨κ,keyType,kind⟩ := dom.layout layout target
+  obtain ⟨_,term⟩ := go.child (Nat.le_refl _) p frame child (fun _ _ _ _ => layout)
+  cases n with
+  | zero => contradiction
+  | succ n =>
+    have argument : ∃ b, trAt (n+1) Φ Γ cx κ key = .ok b := by
+      by_cases lit : BVLiteral κ key
+      · exact lit.argument
+      have q := VisitPath.indexKey path plain child dom keyType lit
+      have next := frame.transport (go.stable p child)
+      exact (go.ready (Nat.le_refl _) q next check
+        (fun _ _ _ trace => trace.expectedLayout.trans keyType)).2
+    obtain ⟨_,argTerm⟩ := argument
+    exact indexValue plain kind term argTerm
+
 theorem Descent.items {xs ws vs ts} (go : Descent rs d Φ Γ cx)
     (items : Items d before xs ws after vs)
     (frame : Frame st before Γ cx) (enough : xs.length < n)
@@ -768,9 +872,9 @@ theorem Descent.tupleTerm {xs : List SExpr} (go : Descent rs d Φ Γ cx)
 set_option maxHeartbeats 1000000 in
 example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
     ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
-  refine bodyInduction visit.selected visit.body (fun i b x w r z => ∀ y q n f g c t,
+  refine (bodyInduction visit.selected visit.body (fun i b x w r z => ∀ y q n f g c t,
     ExprReached rs i b x w r z y q (n+1) f g c t →
-    ∃ a, tr (n+1) f g c x = .ok ⟨t,a⟩) ?_ result out k Φ Γ cx τ visit
+    Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
   have budget : PathBudget rs c := by
     sorry -- [scanPathBudget] project site and positive fuel from the selected body scan
@@ -790,6 +894,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [numericRecording] effective scalar class and width survive ordinary and instance writes
   have flat : FlatArithmetic rs c := by
     sorry -- [flatArithmeticRecording] no effective coercion or bit width at skipped arithmetic nodes
+  have bases : BaseRecording rs c := by
+    sorry -- [baseRecording] effective tuple, map or sequence type at a base checked without expectation
   have numeric : NumericSite kind → NumericRead c s target := by
     intro num
     obtain ⟨t,ty⟩ := numericScalar num checked
@@ -800,6 +906,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     exact read
   have digits : Digits rs c := by
     sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
+  by_cases setForm : ∃ es, kind = .set es
+  · obtain ⟨es,rfl⟩ := setForm
+    sorry -- [setElements] sibling join, EmptyLiteralType and trAt on nonempty bit-vector sets
+  apply readyOfValue (e := .mk kind s) setForm
   suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
       ∃ t, tr (n+1) Φ Γ c (.mk kind s) = .ok ⟨σ,t⟩ by
     obtain ⟨σ,layout,translated⟩ := this
@@ -845,8 +955,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       contradiction
     | some _ => sorry -- [genericInstance] selected instance and specialized constructor resolution
   | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
-  | component => sorry -- [componentLayout] checked projection index and tuple layout
-  | index => sorry -- [indexDomain] map key or sequence offset, compatible layouts
+  | component => exact go.componentTerm bases plain reached.toFrame reached.path checked
+  | index =>
+    exact ⟨target,rawLayout,go.indexTerm bases plain reached.toFrame reached.path checked rawLayout⟩
   | unary op x =>
     cases op with
     | not =>
@@ -905,7 +1016,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [methodDispatch] #440 recursive body fuel, see E1 and E200 in WholeBodyLimitsTest
   | tuple =>
     exact ⟨target,rawLayout,go.tupleTerm plain reached.toFrame reached.path checked rawLayout⟩
-  | set => sorry -- [setElements] sibling join and EmptyLiteralType
+  | set es => exact False.elim (setForm ⟨es,rfl⟩)
   | map => sorry -- [mapEntries] key and value induction
   | seq => sorry -- [sequenceElements] sibling join and EmptyLiteralType
   | setOf => sorry -- [setBinder] set binder induction

@@ -28,7 +28,10 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``scalarRead, ``numericScalar, ``Descent.scalarChild, ``Descent.scalarPair,
     ``scalarBinary, ``Descent.scalarTerm, ``Trace.scalarExpected, ``arithmeticValues,
     ``arithmeticRun, ``arithmeticBinary, ``Descent.arithmeticSpine,
-    ``Descent.arithmeticTerm]
+    ``Descent.arithmeticTerm, ``componentRun, ``indexRun, ``compatibleLayout,
+    ``Trace.expectedLayout, ``projectionLayout, ``fieldAt, ``Domain.layout, ``readyOfValue,
+    ``BVLiteral.argument, ``Descent.ready, ``componentValue, ``Descent.componentTerm,
+    ``indexValue, ``Descent.indexTerm]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -98,5 +101,41 @@ private def checkChain (op : BinaryOp) (first : ExprKind) (operand : Check.Ty)
     checkChain op (.int 16) .int .int
     checkChain op (.bitVec "16i16") (.bv true 16) (.bv .signed .w16)
   IO.println "Checked arithmetic pairs and flattened chains at the fuel boundary"
+
+private def checkProjection (e : Expr) (base : Span) (source result : Check.Ty)
+    (target : TypedTLA.Ty) : IO Unit := do
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "project" }
+  unless v.ty == result && cx.tyAtRec 0 base == some source do
+    throw <| IO.userError "unexpected checked projection or recorded base type"
+  let term ← IO.ofExcept (tr 20 .empty (fun _ => none) cx e)
+  unless term.ty == target do throw <| IO.userError "unexpected projected layout"
+
+#eval show IO Unit from do
+  let flag := Expr.mk (.bool true) ⟨2,6⟩
+  let count := Expr.mk (.int 7) ⟨7,8⟩
+  let byte := Expr.mk (.bitVec "3u8") ⟨9,12⟩
+  let base := Expr.mk (.tuple [flag,count,byte]) ⟨1,13⟩
+  let atIndex := fun i => Expr.mk (.component base i ⟨14,15⟩) ⟨1,15⟩
+  let tupleTy := Check.Ty.tuple [.bool,.int,.bv false 8]
+  checkProjection (atIndex 1) base.sp tupleTy .int .int
+  checkProjection (atIndex 2) base.sp tupleTy (.bv false 8) (.bv .unsigned .w8)
+  if let .ok _ := (Check.expr (atIndex 3) none).run start then
+    throw <| IO.userError "component past the last tuple slot was accepted"
+  let seq := Expr.mk (.seq [flag]) ⟨1,7⟩
+  let index := fun x k => Expr.mk (.index x k) ⟨1,24⟩
+  let offset := Expr.mk (.int 0) ⟨18,19⟩
+  checkProjection (index seq offset) seq.sp (.seq .bool) .bool .bool
+  let table := Expr.mk (.map [(byte,flag)]) ⟨1,14⟩
+  checkProjection (index table offset) table.sp (.map (.bv false 8) .bool) .bool .bool
+  let set := Expr.mk (.set [byte]) ⟨8,13⟩
+  let groups := Expr.mk (.map [(set,flag)]) ⟨1,14⟩
+  let probe := Expr.mk (.set [offset]) ⟨17,20⟩
+  checkProjection (index groups probe) groups.sp (.map (.set (.bv false 8)) .bool) .bool .bool
+  for x in [seq,table] do
+    let bad := index x (.mk (.bool false) ⟨18,23⟩)
+    if let .ok _ := (Check.expr bad none).run start then
+      throw <| IO.userError "Boolean key accepted for a numeric domain"
+  IO.println "Checked tuple projections, sequence offsets and typed map keys"
 
 end ScalarPairs

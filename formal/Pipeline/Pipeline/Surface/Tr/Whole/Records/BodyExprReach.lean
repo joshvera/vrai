@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
-import Pipeline.Surface.Tr.Whole.Records.BodyExprTuple
+import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -138,6 +138,12 @@ theorem Frame.transport (frame : Frame st b Γ c) (keep : Preserves b u) : Frame
 def minusCost (x : SExpr) : Nat :=
   match x.k with | .bitVec _ => 1 | _ => 2
 
+/-- At an expected bit width trAt can construct a literal directly.
+Such a key need not have fuel for an additional value visit. -/
+inductive BVLiteral : Ty → SExpr → Prop where
+  | pos {s w i sp} : BVLiteral (.bv s w) (.mk (.int i) sp)
+  | neg {s w i sp p} : BVLiteral (.bv s w) (.mk (.unary .neg (.mk (.int i) p)) sp)
+
 /-- A path starts in an actual recording, with the very graph that
 supplies the selected entry. Child edges retain the parent occurrence. -/
 inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
@@ -152,6 +158,21 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (plain : c.wantAtRec c.unit s = none)
       (pos : Element i b xs (tupleWants xs w) n u e t m) :
       VisitPath rs c true i u e t m
+  | component {i b w n x j js s}
+      (parent : VisitPath rs c true (i+3) b (.mk (.component x j js) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none) :
+      VisitPath rs c true i b x none (n-1)
+  | indexed {i b w n x key s}
+      (parent : VisitPath rs c true (i+3) b (.mk (.index x key) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none) :
+      VisitPath rs c true i b x none n
+  | indexKey {i b w n x key s base a t k κ}
+      (parent : VisitPath rs c true (i+3) b (.mk (.index x key) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none)
+      (checked : (Check.exprAt i x none).run b = .ok (base,a))
+      (domain : Domain t base.ty k) (layout : Front.lay st Front.layDepth k = some κ)
+      (visit : ¬ BVLiteral κ key) :
+      VisitPath rs c true i a key (some k) (n-1)
   | endpoint {i b w n lo hi incl s u x}
       (parent : VisitPath rs c true (i+3) b (.mk (.range lo hi incl) s) w n)
       (plain : c.wantAtRec c.unit s = none)

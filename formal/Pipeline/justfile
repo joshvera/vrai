@@ -205,9 +205,10 @@ experimental-whole-batch:
     grep -Fxq 'Verified 15 checker schedule axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 75 expression axiom reports' "$log"
+    grep -Fxq 'Verified 89 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
     grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
+    grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
     grep -Fxq 'Checked explicit, shadowed and shorthand receiver fields' "$log"
     grep -Fxq 'Checked weak fairness with receiver shorthand' "$log"
