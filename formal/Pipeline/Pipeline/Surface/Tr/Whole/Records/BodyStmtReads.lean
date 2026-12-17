@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartStmt
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartTail
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
@@ -657,17 +657,11 @@ theorem StmtReached.callSites {sp recv args}
 namespace Sites
 open BodyLimits.Occurrence
 
-/-- A checker operation whose own syntax does not contain the callee
-resolution. -/
-inductive Outside (sp : Span) : St → St → Prop where
-  | value {s t x w v d n}
-      (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.expr x)) 0)
-      (run : (Check.exprAt d x w).run s = .ok (v,t)) : Outside sp s t
-  | result {s t x state d n}
-      (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.expr x)) 0)
-      (run : (Check.stepAt d x state).run s = .ok ((),t)) : Outside sp s t
-
-def Change (sp : Span) (P : St → Prop) := ∃ a b, Outside sp a b ∧ ¬ P a ∧ P b
+/-- A successful value check changed the selected slot despite its
+resolution key being absent from the checked expression. -/
+def Change (sp : Span) (P : St → Prop) :=
+  ∃ x d w a v b, Apart.Clear sp (.expr x) ∧
+    (Check.exprAt d x w).run a = .ok (v,b) ∧ ¬ P a ∧ P b
 
 variable {sp : Span} {recv : Option SExpr} {args : List Arg} {pre : List SStmt}
 
@@ -679,8 +673,8 @@ theorem children {k} (sep : Separate sp n pre ann recv args xs tail)
     (before : ¬ Hit c sp k b) (after : Hit c sp k m) : Change sp (Hit c sp k) := by
   induction path with
   | refl => contradiction
-  | receiver loc run => exact ⟨_,_,.value (sep.receiver _ loc) run,before,after⟩
-  | argument arg run => exact ⟨_,_,.value (sep.arguments _ arg) run,before,after⟩
+  | receiver loc run => exact ⟨_,_,_,_,_,_,⟨_,sep.receiver _ loc⟩,run,before,after⟩
+  | argument arg run => exact ⟨_,_,_,_,_,_,⟨_,sep.arguments _ arg⟩,run,before,after⟩
   | ensure run =>
     unfold Hit at after
     rw [Calls.Setup.ensure _ _ run] at after
@@ -695,7 +689,7 @@ private theorem valuesOfNoChange {k} (no : ¬ Change sp (Hit c sp k)) :
   rintro depth x want ⟨fuel,room⟩ u v a run late
   apply Classical.byContradiction
   intro early
-  exact no ⟨u,v,.value room run,early,late⟩
+  exact no ⟨x,depth,want,u,a,v,⟨fuel,room⟩,run,early,late⟩
 
 theorem statementChange {k x}
     (room : AtMost (resolution sp) (Slots.statements n x) 0)
@@ -724,7 +718,9 @@ theorem later {state k} (room : AtMost (resolution sp) (suffix n xs tail) 0)
   induction xs generalizing b with
   | nil =>
     simp only [steps,List.forIn_nil,pure_bind] at run
-    exact ⟨_,_,.result room run,before,after⟩
+    apply Classical.byContradiction
+    intro no
+    exact before ((Apart.tail (valuesOfNoChange no) d).1 tail state ⟨n,room⟩ run after)
   | cons x xs ih =>
     obtain ⟨a,head,rest⟩ := stepsCons run
     obtain ⟨first,last⟩ := room.suffixCons

@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 531 named
+The `experimental-whole-batch` recipe builds it and checks all 547 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -24,6 +24,13 @@ separates a probe's own write from checks of its receiver, type arguments
 and actual arguments. The gate follows a refutable guard, a draw and a
 bound action in one specialized state. It checks all four function
 writes and excludes resolutions at the pattern and `one_of` spans.
+
+[`Apart.tail`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartTail.lean)
+follows the checker fuel for steps, blocks and branches. The loop for
+`else if` retains the occurrence bound on its current expression.
+The control checks both conditions, both then blocks, the domain of
+an `any` binder and both alternatives. `Sites.Change` now requires an
+actual value expression run with a missing resolution site.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

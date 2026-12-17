@@ -1017,6 +1017,22 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "guard, draw argument or bound action lost a specialized write")
   unless (atPath key.lo).isNone && (atPath 41).isNone do
     throw (IO.userError "pattern or one_of fabricated a dispatch target")
+  let branch (i : Nat) := probe "read" i []
+  let yes : Block := .mk [] (branch 101) ⟨100,108⟩
+  let choose : SExpr := .mk (.any [.mk (binder "b" ⟨121,122⟩) (.in_ (probe "pool" 124 []))
+    ⟨121,130⟩] (.arms [branch 132,branch 140])) ⟨119,147⟩
+  let nested : SExpr := .mk (.if_ (branch 111) (.mk [] (branch 151) ⟨150,158⟩)
+    (some choose)) ⟨109,159⟩
+  let tail : SExpr := .mk (.if_ (branch 91) yes (some nested)) ⟨90,160⟩
+  let .ok ((),finish) := (Check.stepAt 28 tail .bool).run bound
+    | throw (IO.userError "specialized else-if with an any tail failed")
+  for i in [91,101,111,132,140,151] do
+    let some (.fn "read") := finish.monoRes.get? ("test",0,i,i+4)
+      | throw (IO.userError s!"missing branch resolution at {i}")
+  let some (.fn "pool") := finish.monoRes.get? ("test",0,124,128)
+    | throw (IO.userError "the binder domain lost its specialized call")
+  unless (finish.monoRes.get? ("test",0,key.lo,key.hi)).isNone do
+    throw (IO.userError "a tail branch wrote to an absent path")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1574,6 +1590,10 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.Safe.leave, ``Apart.Safe.scope, ``Apart.Safe.missing, ``Apart.Safe.resolveCtorAt,
     ``Apart.Safe.letPatternAt, ``Apart.Safe.patternAt, ``Apart.Safe.positional,
     ``Apart.annotation, ``Apart.statement, ``Sites.statementChange,
+    ``Apart.eachStep, ``Apart.blockParts, ``Apart.valueBlock, ``Apart.stepBlock,
+    ``Apart.Safe.allM, ``Apart.Safe.go, ``Apart.Safe.finite, ``Apart.Safe.notePat,
+    ``Apart.Safe.exhaustive, ``Apart.valueDomain, ``Apart.typeDomain, ``Apart.binders,
+    ``Apart.clearBlock, ``Apart.stepBranch, ``Apart.ifParts, ``Apart.tail,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
