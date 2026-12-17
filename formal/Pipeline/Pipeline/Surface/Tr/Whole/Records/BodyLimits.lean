@@ -37,6 +37,16 @@ private def atType (go : Visit) (c : ScanCx) (fuel : Nat) (e : Expr) : Result :=
   | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => site c e.sp
   | _, _ => value go c (fuel-1) e
 
+-- At a known set-of-bitvectors layout, trAt sends a nonempty literal
+-- straight to trListAt. Empty literals still need the ordinary type lookup.
+private def atBitSet (go : Visit) (c : ScanCx) (fuel : Nat) (e : Expr) : Result := do
+  let .set xs := e.k | return ← atType go c fuel e
+  if xs.isEmpty then return ← atType go c fuel e
+  budget c e.sp fuel "expected type"
+  site c e.sp
+  for (x,i) in xs.zipIdx do atType go c (fuel-2-i) x
+  budget c e.sp (fuel-1-xs.length) "literal list"
+
 private def dest (go : Visit) (c : ScanCx) (fuel : Nat) (t : CTy) (e : Expr) : Result := do
   if natNested t && (c.wantAtRec c.unit e.sp).isNone then
     if let some src := typed c e.sp then conversion c e.sp 64 src t
@@ -225,9 +235,9 @@ private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : C
     pattern c false n t p
     if step then go c n (.action e) else atType go c n e
     match p with
-    | .mk .wild _ => return
-    | .mk (.path path) _ =>
-      if !(ctors c t).any (·.name == Check.pathText path) && path.segments.length == 1 then return
+    | .mk .wild _ | .mk (.path ⟨[],_⟩) _ => return
+    | .mk (.path ⟨[x],_⟩) _ =>
+      if !(ctors c t).any (·.name == x.text) then return
     | _ => pure ()
     sequential go c s step t n rest
 
@@ -377,7 +387,7 @@ private def binary (go : Visit) (c : ScanCx) (n : Nat) (op : BinaryOp) (a b : Ex
     if let .range l h _ := b.k then
       atType go c n l
       atType go c n h
-    else if bits then atType go c n b else value go c n b
+    else if bits then atBitSet go c n b else value go c n b
   | .eq | .ne | .sub | .union | .intersect | .concat =>
     if bits then atType go c n a else value go c n a
     atType go c n b
