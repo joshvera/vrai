@@ -95,7 +95,7 @@ PRIORITY = ("tr-ir", "verdict", "tr-wider", "check-rejects", "check-wider")
 
 def shape_of(msg):
     """A message with its numbers and the names it mentions blanked, so one cause is one shape."""
-    msg = re.sub(r"\b(bind|constructor|Wrap|Pair|Leaf|R|O|Result) \w+", r"\1 NAME", msg)
+    msg = re.sub(r"\b(bind|constructor|Wrap|Pair|Leaf|R|O) \w+", r"\1 NAME", msg)
     return re.sub(r"\d+", "N", msg)[:60]
 
 

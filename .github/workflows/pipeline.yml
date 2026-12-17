@@ -413,19 +413,23 @@ jobs:
             seeds="$base:$((base + 500))"
           fi
           first=${seeds%%:*}; last=${seeds##*:}; quarter=$((first + (last - first) / 4))
-          # The Lean checker rejects Result and struct patterns, and the translator then refuses
-          # the whole program: the main pass leaves them out, two smaller passes put them in.
+          # The Lean checker rejects guarded matches, `?`/Result and struct patterns whole, and the
+          # translator then refuses the program (ci/fuzz/known.txt). The main pass leaves them out;
+          # three smaller passes put one back each, so the day the checker accepts them the
+          # fuzzer is already looking.
           run() { # name, seeds, features to leave out...
             local name=$1 range=$2; shift 2
             python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release run --seeds "$range" \
               --out "fuzz-out/$name" --jobs 4 --shrink --max-shrink 6 --without "$@" | tee -a fuzz.log
           }
-          echo "== pass main: without try, structpat" | tee fuzz.log
-          run main "$seeds" try structpat
-          echo "== pass structpat: without try" | tee -a fuzz.log
-          run structpat "$first:$quarter" try
-          echo "== pass try: without structpat" | tee -a fuzz.log
-          run try "$first:$quarter" structpat
+          echo "== pass main: without try, structpat, guards" | tee fuzz.log
+          run main "$seeds" try structpat guards
+          echo "== pass structpat" | tee -a fuzz.log
+          run structpat "$first:$quarter" try guards
+          echo "== pass guards" | tee -a fuzz.log
+          run guards "$first:$quarter" try structpat
+          echo "== pass try" | tee -a fuzz.log
+          run try "$first:$quarter" structpat guards
           { echo '### fuzz'; echo "seeds $seeds; lean_ref '${FUZZ_LEAN_REF}'; revert '${FUZZ_REVERT}'"
             echo '```'; cat fuzz.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
