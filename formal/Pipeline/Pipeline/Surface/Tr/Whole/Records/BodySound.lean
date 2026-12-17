@@ -121,7 +121,7 @@ private theorem stateLayout (h : InputFor p rs) {gen} (result : LayoutResult p g
 
 /-- Reduce the predicate wrapper without unfolding a single layer of
 the translator. In particular the receiver check precedes the body. -/
-private theorem predicateWith {α : Type} {xs e sp} {f : FnItem} {cx bound : Cx}
+private theorem predicateWith {α : Type} {xs e sp} {f : SFn} {cx bound : Cx}
     (run : Cx → List SStmt → SExpr → E α)
     (count : f.selfParam.toList.length + f.params.length = 1)
     (body : f.body = .mk xs e sp) (ok : cx.checkedState f = .ok bound) :
