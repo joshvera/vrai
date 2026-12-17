@@ -214,6 +214,7 @@ model unbounded {
     invariants = [State::consistent];
     inductive = [State::consistent, State::committed_implies_can_commit];
 }
+model two_rms { ..unbounded; type RM = { r1, r2 }; }
 "#;
 
 #[test]
@@ -439,11 +440,17 @@ fn expected_verdict(result: &Option<CtiReachability>) -> TriageVerdict {
 
 #[test]
 fn triage_reports_each_failure_and_every_depth_it_searches() {
-    // A real bug: aborting after a commit. Its CTI pre-state is reachable.
-    let buggy = load_inline_abstract(&TCOMMIT.replace("ABORT_GUARD", "true"), "unbounded");
+    // Two managers suffice for abort after commit. The finite map domain avoids
+    // Z3 timing out on the abstract induction queries before triage starts (#165).
+    // Prepare both, then commit one: both violated predicates have a depth-3 pre-state.
+    let buggy = load_inline(&TCOMMIT.replace("ABORT_GUARD", "true"), "two_rms");
     let report = prove(&buggy, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+    assert_eq!(report.unknown, 0, "triage needs decided obligations: {report:#?}");
     let (results, _) = triage_recorded(&buggy, &report);
-    assert!(matches!(results[0], Some(CtiReachability::Reachable { .. })), "{results:#?}");
+    assert_eq!(
+        results.iter().map(expected_verdict).collect::<Vec<_>>(),
+        [TriageVerdict::Reachable { depth: 3 }; 2],
+    );
 
     // A true but non-inductive invariant: its CTI pre-state is unreachable at every depth.
     let weak = r#"
@@ -458,11 +465,23 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     let weak = load_inline(weak, "m");
     let report = prove(&weak, &ProveOptions { no_cache: true, ..ProveOptions::default() });
     let (results, events) = triage_recorded(&weak, &report);
-    assert_eq!(results[0], Some(CtiReachability::Unreachable { depth: 6 }));
+    // Checked additions can report overflow obligations before the invariant.
+    let invariant = events
+        .iter()
+        .find_map(|event| match event {
+            TriageEvent::CtiStarted { failure, kind: ObligationKind::StepInductive, .. } => {
+                Some(*failure)
+            }
+            _ => None,
+        })
+        .expect("nonneg_y must fail induction");
+    assert_eq!(results[invariant], Some(CtiReachability::Unreachable { depth: 6 }));
     let depths = events
         .iter()
         .filter_map(|e| match e {
-            TriageEvent::DepthStarted { failure: 0, depth, .. } => Some(*depth),
+            TriageEvent::DepthStarted { failure, depth, .. } if *failure == invariant => {
+                Some(*depth)
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
