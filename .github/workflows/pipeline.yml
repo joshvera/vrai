@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: pipeline-missing-upload-${{ github.ref }}
+  group: pipeline-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -165,6 +165,14 @@ jobs:
           tar -cf extended.tar ast ir src
           tar -cf pipeline.tar "${bins[@]}" specs.txt graphs.jsonl corpus.tar extended.tar
           test -s pipeline.tar
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: pipeline-inputs
+          path: pipeline.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       - name: require a completed upload
         run: test -n "${{ steps.upload.outputs.artifact-id }}"
 
