@@ -36,6 +36,38 @@ after the clean repetitions. A later warm pair needs at least 1,380s
 remaining for control (420s) followed by contract (960s). Recheck the
 balance before each dispatch. No retries are planned.
 
+### Actual V2 runner charges
+
+Tested revision `f0207aa42deab92288467ddf76d595a1f44676e1` on
+`codex/vrai-in-vrai-v2`. Times are completed job durations, excluding queue
+waits and skipped jobs. The baseline normalized SHA-256 is
+`b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac`.
+
+| Run | Registration | Build | Contract | Log scan | Total | Balance | Result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| [Clean 1](https://github.com/vrai-lang/vrai/actions/runs/50002676229) | 8 | 151 | 188 | 5 | 352 | 3,867 | Passed, baseline |
+| [Clean 2](https://github.com/vrai-lang/vrai/actions/runs/50004423756) | 12 | 152 | 292 | 5 | 461 | 3,406 | Passed, matched baseline |
+| [Clean 3](https://github.com/vrai-lang/vrai/actions/runs/50006736826) | 11 | 160 | 174 | 14 | 359 | 3,047 | Passed, matched baseline |
+
+The three runs used **1,172 seconds (19m32s)**. Aggregate usage is now
+**34,753 of 37,800 seconds**, leaving **3,047 seconds (50m47s)**. Both
+warm arms remain unrun at this checkpoint. Their combined 1,380s ceiling
+fits the balance. Use a ref at the tested revision above for both arms
+so the contract can verify the original baseline.
+
+Each run passed all 84 schedules and 12 obligations, with 312 deliveries,
+134 insertions, 134 published rows, 70 changed winners, 64 concrete changes
+and 54 witness schedules. All 64 development seeds and 100 matrix cells
+matched. The matrix covered 25 cases on VM and JIT with one and four workers.
+All three negative checks passed in each run. The archives include 100
+barrier logs per run, separate from the problem-prefix counts.
+
+The four clean history groups (pr55 and c2 through c4) and both MEET
+races passed. The c2 constraint, c3 step property and c4 enabled branch
+refused at byte ranges 683–705, 675–697 and 380–402 respectively.
+MEET reached 1,002 distinct states at depth three. These clean controls
+earn no historical detection credit.
+
 ## M1, independent V1 acceptance
 
 The [#458 follow-up ledger](https://github.com/vrai-lang/vrai/blob/ea378830b4478ea17ecba1b851fca04e777a5dff/research/vrai-symmetry/RUNNER-LEDGER.md)
