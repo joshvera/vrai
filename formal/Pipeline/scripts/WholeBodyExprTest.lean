@@ -35,7 +35,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``arithmeticRun, ``arithmeticBinary, ``Descent.arithmeticSpine,
     ``TypedOp.recover, ``TypedOp.values, ``TypedOp.operandLayout, ``joinedState, ``typedBinary,
     ``Descent.typedFull, ``Descent.typedSibling, ``Descent.typedFirst, ``Descent.typedNext,
-    ``Descent.typedSpine, ``Descent.typedTerm, ``memberRun,
+    ``Descent.typedSpine, ``Descent.typedTerm, ``memberRun, ``Descent.memberTerm,
     ``Descent.arithmeticTerm, ``componentRun, ``indexRun, ``compatibleLayout,
     ``Trace.expectedLayout, ``projectionLayout, ``fieldAt, ``Domain.layout, ``readyOfValue,
     ``BVLiteral.argument, ``Descent.ready, ``componentValue, ``Descent.componentTerm,
@@ -136,10 +136,10 @@ private def checkChain (op : BinaryOp) (first : ExprKind) (operand : Check.Ty)
     checkChain op (.bitVec "16i16") (.bv true 16) (.bv .signed .w16)
   IO.println "Checked arithmetic pairs and flattened chains at the fuel boundary"
 
-/-- These four cases cannot appeal to the remaining-case premise. -/
-example (c : Cx) (t : Check.Ty) (l r : Expr) (op : BinaryOp) (kind : TypedOp op) :
+/-- No binary operator can appeal to the remaining-case premise. -/
+example (c : Cx) (t : Check.Ty) (l r : Expr) (op : BinaryOp) :
     ¬ Pending c t (.binary op l r) := by
-  cases kind <;> simp [Pending]
+  simp [Pending]
 
 private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
     (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do

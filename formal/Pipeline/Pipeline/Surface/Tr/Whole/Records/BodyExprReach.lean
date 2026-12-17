@@ -14,19 +14,25 @@ open BodyHistory (bindRun scopeRun)
 
 /-- A checked child passed through trAt. Its final index is the
 budget for trAt, before any shortcut for a fixed-width literal. -/
-inductive Slot :
+inductive Slot (c : Cx) :
     Nat → St → ExprKind → Option Check.Ty → Nat →
     Nat → St → SExpr → Option Check.Ty → Nat → Prop where
   | entry {d b xs w n j s e t}
       (pos : RowPosition d b xs (mapWants w).1 (mapWants w).2 j s e t) :
-      Slot (d+3) b (.map xs) w n d s e t (n-1-j)
+      Slot c (d+3) b (.map xs) w n d s e t (n-1-j)
   | seq {d b xs w n j s t}
       (pos : ListPosition d xs b (seqWant w) j s t) :
-      Slot (d+4) b (.seq xs) w n d s xs[j]! t (n-1-j)
+      Slot c (d+4) b (.seq xs) w n d s xs[j]! t (n-1-j)
   | set {d b xs w n m j s t}
       (pos : ListPosition d xs b (setWant w) j s t)
       (budget : m = n ∨ m = n+1) :
-      Slot (d+4) b (.set xs) w n d s xs[j]! t (m-1-j)
+      Slot c (d+4) b (.set xs) w n d s xs[j]! t (m-1-j)
+  | member {i b w n l x xs sp k a t u hint j s h}
+      (order : MemberOrder (i+4) b l (.mk (.set (x::xs)) sp) k a t u hint)
+      (bits : bvAt c l.sp ≠ none)
+      (pos : ListPosition i (x::xs) u (setWant hint) j s h) :
+      Slot c (i+4+4) b (.binary .in_ l (.mk (.set (x::xs)) sp)) w n
+        i s (x::xs)[j]! h (n-1-1-1-j)
 
 variable {st b u : St} {rs : BodyLimits.RequestRoots st} {g : Graph} {model : String}
   {r : BodyLimits.Root} {step : Bool} {c : Cx} {Γ : TyEnv} {d fuel : Nat}
@@ -213,7 +219,7 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
   | argument {c : Cx} {i b kind sp w n d a x t m y z τ}
       (parent : VisitPath rs c true i b (.mk kind sp) w (n+1))
       (plain : c.wantAtRec c.unit sp = none)
-      (pos : Slot i b kind w n d a x t m)
+      (pos : Slot c i b kind w n d a x t m)
       (checked : (Check.exprAt d x t).run a = .ok (y,z))
       (layout : Front.lay st Front.layDepth y.ty = some τ)
       (visit : ¬ BVLiteral τ x) :
@@ -281,6 +287,26 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (left : (Check.exprAt i l hint).run u = .ok (v,z))
       (read : c.tyAt l.sp = .ok (.set t)) :
       VisitPath rs c.deeper true i u l hint (n-3)
+  | probe {c : Cx} {i b l r s w n j a t u hint}
+      (parent : VisitPath rs c true (i+4) b (.mk (.binary .in_ l r) s) w n)
+      (plain : c.wantAtRec c.unit s = none)
+      (order : MemberOrder i b l r j a t u hint) :
+      VisitPath rs c true j a l t (n-3)
+  | container {c : Cx} {i b l r s w n j a t u hint}
+      (parent : VisitPath rs c true (i+4) b (.mk (.binary .in_ l r) s) w n)
+      (plain : c.wantAtRec c.unit s = none)
+      (order : MemberOrder i b l r j a t u hint)
+      (interval : ∀ lo hi incl, r.k ≠ .range lo hi incl)
+      (list : bvAt c l.sp ≠ none → ∀ x xs, r.k ≠ .set (x::xs)) :
+      VisitPath rs c true i u r hint (if (bvAt c l.sp).isSome then n-3 else n-2)
+  | memberBound {c : Cx} {i b l lo hi incl sp s w n j a t u hint x z}
+      (parent : VisitPath rs c true (i+3+4) b
+        (.mk (.binary .in_ l (.mk (.range lo hi incl) sp)) s) w n)
+      (plain : c.wantAtRec c.unit s = none)
+      (order : MemberOrder (i+3) b l (.mk (.range lo hi incl) sp) j a t u hint)
+      (pos : (x = lo ∧ z = u) ∨
+        (x = hi ∧ ∃ v, (Check.exprAt i lo (some .int)).run u = .ok (v,z))) :
+      VisitPath rs c true i z x (some .int) (n-3)
   | typedPrefix {c : Cx} {actual i b w n op l r s v a}
       (parent : VisitPath rs c actual (i+5) b (.mk (.binary op l r) s) w n)
       (kind : TypedOp op) (plain : c.wantAtRec c.unit s = none)
@@ -377,16 +403,29 @@ inductive Finish (rs : BodyLimits.RequestRoots st) (c : Cx) (fuel d : Nat) (s : 
       (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy l.ty))).run s = .ok (v,u))
       (join : (Check.pairCheckedV l v x.sp).run u = .ok ((p,q),z)) :
       Finish rs c fuel d s x (some (Check.siblingTy l.ty)) v a v u
+  /-- A fixed-width element is probed with Int but skips expectedV.
+  It determines the width for the untyped literals on the right. -/
+  | probe {v y : V} {a u z : St} {n r sp want}
+      (parent : ValuePath rs c (d+1+4) s (.mk (.binary .in_ x r) sp) want n)
+      (plain : c.wantAtRec c.unit sp = none) (paid : fuel = n-3)
+      (literal : Check.literalSet r = true)
+      (body : (Check.exprBodyAt d x (some .int)).run s = .ok (v,a))
+      (inner : (Check.exprInnerAt (d+1) x (some .int)).run s = .ok (v,u))
+      (width : Check.isBv v.ty = true)
+      (rhs : (Check.exprAt (d+1) r (some (.set v.ty))).run u = .ok (y,z)) :
+      Finish rs c fuel d s x (some .int) v a v u
 
 theorem Finish.body {u} (h : Finish rs c fuel d s x w v a y u) :
     (Check.exprBodyAt d x w).run s = .ok (v,a) := by
   cases h with
+  | probe _ _ _ _ body _ _ _ => exact body
   | full trace => exact trace.body
   | sibling _ _ _ _ _ _ body _ _ | typed _ _ _ _ _ body _ _ => exact body
 
 theorem Finish.inner {u} (h : Finish rs c fuel d s x w v a y u) :
     ∃ b, (Check.exprInnerAt (d+1) x w).run s = .ok (v,b) := by
   cases h with
+  | probe _ _ _ _ _ inner _ _ => exact ⟨_,inner⟩
   | full trace =>
     obtain ⟨b,inner,_⟩ := trace.continuation
     exact ⟨b,inner⟩
@@ -395,7 +434,7 @@ theorem Finish.inner {u} (h : Finish rs c fuel d s x w v a y u) :
 theorem Finish.layout {u} (h : Finish rs c fuel d s x w v a y u) : LayoutEq y.ty v.ty := by
   intro st n
   cases h with
-  | sibling | typed => rfl
+  | sibling | typed | probe => rfl
   | full trace =>
     cases w with
     | none => rw [trace.resultEq]
@@ -408,10 +447,19 @@ slots that need a value translation become recursive value paths. -/
 def SlotPath (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
     (a : St) (x : SExpr) (t : Option Check.Ty) (m : Nat) : Prop :=
   ∃ i b kind sp w n, ValuePath rs c i b (.mk kind sp) w (n+1) ∧
-    c.wantAtRec c.unit sp = none ∧ Slot i b kind w n d a x t m
+    c.wantAtRec c.unit sp = none ∧ Slot c i b kind w n d a x t m
+
+/-- The first check in a membership may be a container whose
+translation skips the outer value visit (range or bit-vector set).
+Its output still supplies the lexical frame for the element. -/
+def FirstContainer (rs : BodyLimits.RequestRoots st) (c : Cx) (i : Nat) (b : St)
+    (r : SExpr) (hint : Option Check.Ty) (n : Nat) : Prop :=
+  ∃ l sp w a t, ValuePath rs c (i+4) b (.mk (.binary .in_ l r) sp) w n ∧
+    c.wantAtRec c.unit sp = none ∧ hint = none ∧
+    MemberOrder i b l r i a (some (Check.probeTy t)) b none
 
 def SlotStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b x w n y z}, SlotPath rs c i b x w n →
+  ∀ {i b x w n y z}, SlotPath rs c i b x w n ∨ FirstContainer rs c i b x w n →
     (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
 
 /-- For a flattened left branch the path carries the remaining fuel

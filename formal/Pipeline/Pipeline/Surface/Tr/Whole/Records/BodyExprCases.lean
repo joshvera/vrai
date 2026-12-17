@@ -126,10 +126,6 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .path p => ∃ key, c.resAtRec c.unit p.span = some (.const key)
   | .genericPath _ _ (some _) => True
   | .field _ f => c.resAtRec c.unit f.span ≠ none
-  | .binary op .. =>
-    match op with
-    | .in_ => True
-    | _ => False
   | .struct _ _ gs _ =>
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
     ∃ f, (f,none) ∈ gs
@@ -162,6 +158,7 @@ structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   history : TypeHistory rs c
   skipped : SkippedWrites rs c
   typedPrefix : FlatTyped rs c
+  ranges : RangeRecording rs c
   names : ∀ {i b p s w r u v z n Φ Γ τ},
     BodyUse rs i b (.mk (.path p) s) w r u v z n Φ Γ c τ →
     c.wantAtRec c.unit s = none → PathInfo b c p r.ty τ
@@ -360,7 +357,11 @@ theorem Cases.translate (casesAt : Cases rs c)
     | union | intersect | sub | concat =>
       exact go.typedTerm (by constructor) recording laws.typedPrefix plain
         here.toFrame here.path checked layout
-    | in_ => exact False.elim (pending trivial)
+    | in_ =>
+      obtain ⟨ty,term⟩ := go.memberTerm recording laws.ranges plain here.toFrame here.path checked
+      rw [ty] at layout
+      cases layout
+      exact term
   | set xs => exact False.elim (setForm ⟨xs,rfl⟩)
   | map =>
     have buffer : EntryDescent rs d Φ c :=

@@ -167,6 +167,29 @@ of the lexical frame and the applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
+Checkpoint 17 covers the last binary operator, membership. The local
+example still has 24 named obligations. `rangeRecording` replaces the
+whole `membership` case.
+
+* `memberRun` recovers the four successful checker paths. A nonempty
+  set of untyped literals first probes the element with Int. A
+  bit-vector result ends the probe at `exprInnerAt` and fixes the
+  width of the literals. Otherwise the checker finishes `expectedV`.
+  A container that needs context takes its type from the element.
+  A self-typed container runs first and supplies the element type.
+* `Descent.memberTerm` uses these checks in their original order.
+  `Finish.probe` retains the inner-only check. `FirstContainer` lets
+  `operandBindings` restore the element's lexical frame even when
+  translation bypasses the container. Ordinary sets use the translated
+  value. A nonempty bit-vector set goes straight to `trListAt`.
+  `ScanTrace.budgetAt` derives the list budget from either scan path.
+* For a range, `trBinary` reads both operand spans for a bit-vector
+  width before translating the bounds directly. The checker types the
+  range as a set of integers, but the scan visits only its endpoints.
+  `RangeRecording` requires the final width lookup at that skipped
+  container to be empty. The existing `TypeHistory` applies to value
+  visits. It does not provide this lookup.
+
 Checkpoint 16 removes `RootLookup` and `RecordingModes` from
 `checkedReached`. `OperandBindings.frames` uses the same effect law
 for both ordinary operands and direct collection slots. `operandBindings`
@@ -314,14 +337,14 @@ translation only needs to split on the effective coercion lookup.
 
 The composition uses the same `TypeHistory`, scan and collection frame
 premises as the local proof. It derives the tuple and negation reads and
-calls the checked rules for `eq`, `ne`, `le`, sequences, sets, maps and
-value matches. `Cases.translate` generalizes the environment and context
+calls the checked rules for all binary operators, sequences, sets, maps
+and value matches. `Cases.translate` generalizes the environment and context
 as it descends. `Cases.nested` supplies the rules only under reached pattern
 scopes, guarded map entries and the left operand of a subset test.
 `Rules.branches` supplies `MatchHistory`. Checkpoint 15 removes
 `Rules.subset`.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
-checks that none of those seven direct cases can invoke `Rules.remaining`.
+excludes `eq`, `ne`, `le`, sequence, set, map and match cases from `Rules.remaining`.
 It also proves `SubsetLeft` for any non-set read and checks that a
 leading Boolean wildcard can ignore an arbitrary suffix.
 The map result concerns translation success only, as discussed under
@@ -469,12 +492,14 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 218 named results for dependencies outside `propext`,
+It checks 220 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The typed-chain controls exercise inferred and expected empty operands,
 reject pairs of untyped empty operands and check skipped bit-vector
-prefixes at the translation fuel boundary. A separate proof excludes
-all four operators from `Pending`.
+prefixes at the translation fuel boundary. The membership controls check
+both literal probes, empty braces, a typed bit-vector set, both range
+endpoints and rejection of a mistyped element. A separate proof excludes
+all 21 binary operators from `Pending`.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate
 control puts interface metadata only on the later arm and checks that

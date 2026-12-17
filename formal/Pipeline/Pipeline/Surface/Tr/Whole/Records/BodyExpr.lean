@@ -228,9 +228,10 @@ def PathStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
 
 /-- A direct bit-vector literal in a collection may skip the value
-walk. Its checker effects still matter to the next entry. -/
+walk, as can a membership container. Both checks can precede a
+later operand in the same lexical frame. -/
 def OperandBindings (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b x w n y z}, ValuePath rs c i b x w n ∨ SlotPath rs c i b x w n →
+  ∀ {i b x w n y z}, ValuePath rs c i b x w n ∨ SlotPath rs c i b x w n ∨ FirstContainer rs c i b x w n →
     (Check.exprAt i x w).run b = .ok (y,z) → Restores b z
 
 theorem OperandBindings.frames (lex : OperandBindings rs cx) :
@@ -1678,7 +1679,7 @@ theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (run : (Check.exprAt i e want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ) (fuel : 0 < n) :
     Frame st after Γ cx ∧ ∃ a, trAt n Φ Γ cx τ e = .ok a := by
-  refine ⟨frame.transport (go.slotStable pos run),?_⟩
+  refine ⟨frame.transport (go.slotStable (.inl pos) run),?_⟩
   cases n with
   | zero => contradiction
   | succ m =>
@@ -1906,6 +1907,230 @@ theorem setReady {xs : List SExpr}
       simp [empty,terms,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
   · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
+section Membership
+variable {l r : SExpr} {s : Signedness} {w : IntWidth}
+
+private theorem memberBits (plain : cx.wantAtRec cx.unit sp = none)
+    (left : Compared k Φ Γ cx l (.bv s w))
+    (right : ∃ b, trAt (k+1) Φ Γ cx (.set (.bv s w)) r = .ok b) :
+    ∃ a, tr (k+3) Φ Γ cx (.mk (.binary .in_ l r) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨read,_,_,la⟩ := left
+  obtain ⟨_,ra⟩ := right
+  have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by
+    unfold RecordedLayout at read
+    rw [bvAt,read]; rfl
+  rw [tr,plain,trBinary.eq_def]
+  simp only [bits,la,ra,Bind.bind,Except.bind,Pure.pure,Except.pure]
+  exact ⟨_,rfl⟩
+
+private theorem memberValue (plain : cx.wantAtRec cx.unit sp = none)
+    (interval : ∀ lo hi incl, r.k ≠ .range lo hi incl)
+    (skip : bvAt cx l.sp = none) (left : Compared k Φ Γ cx l τ)
+    (right : Compared (k+1) Φ Γ cx r (.set τ)) :
+    ∃ a, tr (k+3) Φ Γ cx (.mk (.binary .in_ l r) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨_,_,_,la⟩ := left
+  obtain ⟨read,⟨_,ra⟩,_⟩ := right
+  have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by
+    unfold RecordedLayout at read
+    rw [skip,bvAt,read]; rfl
+  rw [tr,plain,trBinary]
+  · simp [bits,ra,la,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · rintro lo hi incl p rfl
+    exact interval _ _ _ rfl
+
+private theorem memberRange {lo hi p incl} (plain : cx.wantAtRec cx.unit sp = none)
+    (skip : bvAt cx p = none) (left : Compared k Φ Γ cx l .int)
+    (low : ∃ a, trAt (k+1) Φ Γ cx .int lo = .ok a)
+    (high : ∃ b, trAt (k+1) Φ Γ cx .int hi = .ok b) :
+    ∃ a, tr (k+3) Φ Γ cx
+      (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨read,_,_,la⟩ := left
+  obtain ⟨_,lt⟩ := low
+  obtain ⟨_,ht⟩ := high
+  have bits : (bvAt cx l.sp <|> bvAt cx p) = none := by
+    unfold RecordedLayout at read
+    rw [skip,bvAt,read]; rfl
+  obtain ⟨_,fresh⟩ := BodyRecords.freshRead (Φ := Φ) (Γ := Γ)
+    (τ := Ty.pair .int (.pair .int .int)) (generated "range")
+  rw [tr,plain,trBinary]
+  simp only [show (_root_.Surface.Expr.mk (.range lo hi incl) p).sp = p from rfl,
+    bits,la,lt,ht,rangeMem,fresh,Bind.bind,Except.bind,Pure.pure,Except.pure]
+  exact ⟨_,rfl⟩
+
+private theorem memberList {x xs p}
+    (terms : ∃ ts, trListAt k Φ Γ cx (.bv s w) (x::xs) = .ok ts) :
+    ∃ a, trAt (k+1) Φ Γ cx (.set (.bv s w)) (.mk (.set (x::xs)) p) = .ok a := by
+  obtain ⟨_,ts⟩ := terms
+  simp [trAt.eq_def,ts,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+private theorem listElement {t u : Check.Ty} (same : LayoutEq (.set u) (.set t))
+    (layout : Front.lay st Front.layDepth t = some τ) : Front.lay st Front.layDepth u = some τ := by
+  have eq := same st (Front.layDepth+1)
+  rw [Front.lay,Front.lay,layout] at eq
+  cases h : Front.lay st Front.layDepth u <;> rw [h] at eq <;> cases eq
+  rfl
+
+private theorem memberLiterals {x : SExpr} {xs : List SExpr} {p}
+    (room : (x::xs).length < k) (all : ∀ y ∈ x::xs, Check.untypedLiteral y = true) :
+    ∃ a, trAt (k+1) Φ Γ cx (.set (.bv s w)) (.mk (.set (x::xs)) p) = .ok a := by
+  apply memberList
+  apply listAtOfIndices room
+  intro j mem
+  have lt := List.mem_range.mp mem
+  have lit := all (x::xs)[j]! (by rw [getElem!_pos (x::xs) j lt]; exact List.getElem_mem lt)
+  have arg : BVLiteral (.bv s w) (x::xs)[j]! := by
+    generalize (x::xs)[j]! = e at lit ⊢
+    rw [Check.untypedLiteral.eq_def] at lit
+    split at lit <;> first | constructor | contradiction
+  obtain ⟨m,eq⟩ : ∃ m, k-1-j = m+1 := ⟨k-1-j-1,by omega⟩
+  rw [eq]
+  exact arg.argument
+
+/-- A range container is checked and recorded but trBinary skips its
+value and visits the bounds directly. Its span still participates in
+the width lookup before the range branch. -/
+def RangeRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b l lo hi incl p sp w n j a t u hint},
+    ValuePath rs c (i+4) b (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) w n →
+    c.wantAtRec c.unit sp = none →
+    MemberOrder i b l (.mk (.range lo hi incl) p) j a t u hint →
+    bvAt c p = none
+
+private theorem Compared.width (left : Compared k Φ Γ cx l τ)
+    (bits : bvAt cx l.sp ≠ none) : ∃ s w, τ = .bv s w := by
+  have read := left.1
+  unfold RecordedLayout at read
+  rw [bvAt,read] at bits
+  cases τ <;> first | exact ⟨_,_,rfl⟩ | exact False.elim (bits rfl)
+
+private theorem Descent.memberRight {j b a t u y z elem}
+    (go : Descent rs d Φ Γ cx) (le : i ≤ d) (recording : LayoutRecording rs cx)
+    (ranges : RangeRecording rs cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (path : ValuePath rs cx (i+4) before (.mk (.binary .in_ l r) sp) want (k+3))
+    (order : MemberOrder i before l r j a t b u)
+    (frame : Frame st b Γ cx) (left : Compared k Φ Γ cx l τ)
+    (layout : Front.lay st Front.layDepth elem = some τ)
+    (rhs : (Check.exprAt i r u).run b = .ok (y,z)) (same : LayoutEq y.ty (.set elem)) :
+    ∃ a, tr (k+3) Φ Γ cx (.mk (.binary .in_ l r) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨m,raw,mid,rfl,trace⟩ := traceExpr rhs
+  have rawSame : LayoutEq raw.ty (.set elem) := by
+    have finish : Finish rs cx k m b r u raw mid y z := .full trace
+    exact fun st n => (finish.layout st n).symm.trans (same st n)
+  have body := trace.body
+  cases m with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ m =>
+    by_cases interval : ∃ lo hi incl, r.k = .range lo hi incl
+    · obtain ⟨lo,hi,incl,eq⟩ := interval
+      obtain ⟨kind,p⟩ := r
+      change kind = _ at eq
+      subst kind
+      obtain ⟨ty,_,mid,_,low,high⟩ := intervalRun body
+      rw [ty] at rawSame
+      have int := listElement rawSame layout
+      change some Ty.int = some τ at int
+      cases int
+      have lp := VisitPath.memberBound (x := lo) (z := b) path plain order (.inl ⟨rfl,rfl⟩)
+      have rp := VisitPath.memberBound (x := hi) (z := mid) path plain order (.inr ⟨rfl,_,low⟩)
+      obtain ⟨_,lt⟩ := go.child (τ := .int) (by omega) lp frame low (fun _ _ _ tr => tr.intLayout)
+      obtain ⟨_,ht⟩ := go.child (τ := .int) (by omega) rp (frame.transport (go.stable lp low))
+        high (fun _ _ _ tr => tr.intLayout)
+      exact memberRange plain (ranges path plain order) left ⟨_,intAt lt⟩ ⟨_,intAt ht⟩
+    have interval : ∀ lo hi incl, r.k ≠ .range lo hi incl := fun lo hi incl eq => interval ⟨lo,hi,incl,eq⟩
+    by_cases direct : bvAt cx l.sp ≠ none ∧ ∃ x xs, r.k = .set (x::xs)
+    · obtain ⟨bits,x,xs,eq⟩ := direct
+      obtain ⟨kind,p⟩ := r
+      change kind = _ at eq
+      subst kind
+      obtain ⟨s,w,rfl⟩ := left.width bits
+      obtain ⟨h,t,rfl,ty,schedule⟩ := setRun body
+      rw [ty] at rawSame
+      have room : (x::xs).length + 1 < k+3-2 := (go.budget path).2.2.2
+      apply memberBits plain left
+      apply memberList
+      exact go.elements (by omega) schedule frame (by omega)
+        (fun pos => ⟨_,_,_,_,_,_,path,plain,.member order bits pos⟩) (listElement rawSame layout)
+    have rp := VisitPath.container path plain order interval
+      (fun bits x xs eq => direct ⟨bits,x,xs,eq⟩)
+    obtain ⟨σ,lay,right⟩ := go.compared (by omega) recording rp frame (.full trace)
+    rw [same] at lay
+    obtain ⟨ρ,rfl,elemLayout⟩ := setLayout lay
+    rw [layout] at elemLayout
+    cases elemLayout
+    cases bits : bvAt cx l.sp with
+    | none =>
+      simp only [bits,Option.isSome_none,Bool.false_eq_true,↓reduceIte] at right
+      exact memberValue plain interval bits left right
+    | some pair =>
+      obtain ⟨s,w,rfl⟩ := left.width (by simp [bits])
+      simp only [bits,Option.isSome_some,↓reduceIte] at right
+      exact memberBits plain left right.2.2
+
+/-- The checker determines both operand order and the probe type.
+Only a nonempty literal set can stop the element probe at exprInnerAt. -/
+theorem Descent.memberTerm (go : Descent rs d Φ Γ cx)
+    (recording : LayoutRecording rs cx) (ranges : RangeRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary .in_ l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) sp) want).run before = .ok (v,after)) :
+    v.ty = .bool ∧ ∃ a, tr n Φ Γ cx (.mk (.binary .in_ l r) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨ty,i,j,a,t,b,u,rfl,order⟩ := memberRun run
+  refine ⟨ty,?_⟩
+  have lp := VisitPath.probe path plain order
+  have pos := (go.budget lp).2.1
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+3 := ⟨n-3,by omega⟩
+  have schedule := order
+  cases order with
+  | @bits v y a z literal inner width rhs =>
+    cases i with
+    | zero => rw [Check.exprInnerAt] at inner; contradiction
+    | succ i =>
+      obtain ⟨_,body⟩ := innerRun inner
+      obtain ⟨τ,lay,left⟩ := go.compared (by omega) recording lp frame
+        (.probe path plain rfl literal body inner width rhs)
+      have bv : ∃ sign size, v.ty = .bv sign size := by
+        cases eq : v.ty <;> rw [eq] at width <;> first | contradiction | exact ⟨_,_,rfl⟩
+      obtain ⟨_,_,eq⟩ := bv
+      obtain ⟨s,w,rfl⟩ := bitsLayout lay eq
+      rw [Check.literalSet.eq_def] at literal
+      split at literal
+      · rename_i xs p
+        cases xs with
+        | nil => contradiction
+        | cons x xs =>
+          have room : (x::xs).length + 1 < k+3-2 := (go.budget path).2.2.2
+          apply memberBits plain left
+          exact memberLiterals (by omega) (by simpa [List.all_eq_true] using literal)
+      · contradiction
+  | ints literal lhs rhs =>
+    have next := frame.transport (go.stable lp lhs)
+    obtain ⟨m,_,_,eq,trace⟩ := traceExpr lhs
+    have eq' : i = m+1 := by omega
+    subst i
+    obtain ⟨τ,lay,left⟩ := go.compared (by omega) recording lp frame (.full trace)
+    obtain ⟨_,_,_,_,rt⟩ := traceExpr rhs
+    exact go.memberRight (by omega) recording ranges plain path schedule next left
+      (trace.expectedLayout.symm.trans lay) rhs (fun _ _ => rt.expectedLayout)
+  | context other probe lhs rhs =>
+    have next := frame.transport (go.stable lp lhs)
+    obtain ⟨m,_,_,rfl,trace⟩ := traceExpr lhs
+    obtain ⟨τ,lay,left⟩ := go.compared (by omega) recording lp frame (.full trace)
+    obtain ⟨_,_,_,_,rt⟩ := traceExpr rhs
+    exact go.memberRight (by omega) recording ranges plain path schedule next left lay rhs
+      (fun _ _ => rt.expectedLayout)
+  | @container v y a z t other probe rhs ty lhs =>
+    have first : FirstContainer rs cx i before r none (k+3) :=
+      ⟨_,_,_,_,_,path,plain,rfl,schedule⟩
+    have next := frame.transport (go.slotStable (.inr first) rhs)
+    obtain ⟨m,_,_,rfl,trace⟩ := traceExpr lhs
+    obtain ⟨τ,lay,left⟩ := go.compared (by omega) recording lp next (.full trace)
+    have elem : Front.lay st Front.layDepth t = some τ :=
+      (TypedOp.operandLayout .sub t st _).symm.trans (trace.expectedLayout.symm.trans lay)
+    exact go.memberRight (by omega) recording ranges plain path schedule frame left elem rhs
+      (by rw [ty]; intro _ _; rfl)
+
+end Membership
+
 theorem Descent.setTerm {xs} (go : Descent rs d Φ Γ cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.set xs) sp) want (n+1))
@@ -2128,7 +2353,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨target,rawLayout,go.scalarTerm .gt recording plain reached.toFrame reached.path checked rawLayout⟩
     | ge =>
       exact ⟨target,rawLayout,go.scalarTerm .ge recording plain reached.toFrame reached.path checked rawLayout⟩
-    | in_ => sorry -- [membership] probe type, literal set or range bound owner
+    | in_ =>
+      have ranges : RangeRecording rs c := by
+        sorry -- [rangeRecording] skipped range container has no bit-vector layout at the final read
+      obtain ⟨ty,term⟩ := go.memberTerm recording ranges plain reached.toFrame reached.path checked
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
     | union | intersect | sub | concat =>
       exact ⟨target,rawLayout,go.typedTerm (by constructor) recording flatTyped plain
         reached.toFrame reached.path checked rawLayout⟩
