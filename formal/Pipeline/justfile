@@ -196,7 +196,7 @@ experimental-whole-batch:
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyQuantTest.lean | tee "$log"
-    grep -Fxq 'Verified 66 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 68 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Checked Some(None) translation at five and six fuel' "$log"

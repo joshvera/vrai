@@ -177,7 +177,7 @@ theorem oneOf {name one : _root_.Surface.Ident} {path pat pos fn s : Span}
     (((BodyHistory.Pass.step d).exprAt _ _).run expr)) owner scope
   have key : Check.pathText ⟨[one],pos⟩ = "one_of" := by simp [Check.pathText,id]
   have seen := (here.path.scanned selected here.scan).draw key
-  refine BodyStmt.stepDraw id (here.choiceRead selected draw) ?_ ?_ ?_
+  refine BodyStmt.stepDraw (σ := σ) id (here.choiceRead selected draw) ?_ ?_ ?_
   · intro other
     rcases seen with ⟨_,scan⟩ | ⟨l,r,eq,_⟩
     · exact term other scan
@@ -264,5 +264,37 @@ theorem anyBinders
       simp only [read,Bind.bind,Except.bind,setElem,pure,Except.pure,STm.at,Tm.at?,
         ↓reduceDIte,Tm.cast,bind,term]
       exact ⟨_,rfl⟩
+
+/-- Both alternatives use the action continuation at the reached tail.
+The successful step fixes the body entry and the exact scope exit. -/
+theorem anyStep
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : ActionReached rs (d+2) state before [] (.mk (.any whole b) sp) after
+      (budget+2) Γ cx alg out)
+    (enough : whole.length ≤ budget)
+    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
+    (children : ∀ s, Check.enter.run before = .ok ((),s) →
+      AnyChildren rs d s whole budget cx alg)
+    (body : ∀ s a m z, Check.enter.run before = .ok ((),s) →
+      (Check.bindersAt (d+1) whole false).run s = .ok (a,m) →
+      Check.leave.run z = .ok ((),after) →
+      ∀ σ, Front.lay st Front.layDepth state = some σ → BodyStmt.Handles Φ σ F alg out →
+      ∀ n Δ c, LocalBinders rs d s whole budget Δ cx m a [] n Φ Δ c →
+      match b with
+      | .block (.mk xs e pos) =>
+        (Check.stepBlockAt (d+1) (.mk xs e pos) state).run m = .ok ((),z) →
+        ∃ a, trBlockA n Φ Δ c F alg out xs e = .ok a
+      | .arms es => ∀ u v e, e ∈ es →
+        (Check.stepBranchAt (d+1) e state).run u = .ok ((),v) →
+        BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
+        ∃ a, trA n Φ Δ c F alg out e = .ok a) :
+    ∃ a, trBlockA (budget+3) Φ Γ cx F alg out [] (.mk (.any whole b) sp) = .ok a := by
+  obtain ⟨s,a,m,z,enter,run,checked,leave⟩ := anyVisit here
+  obtain ⟨σ,layout,handles⟩ := here.continuation
+  have initial := LocalBinders.enter (d := d) selected here.site.scan here.site.frame
+    here.site.finalState recursive enough enter
+  rw [trBlockA.eq_def,trA.eq_def]
+  exact anyBinders (b := b) (state := state) (z := z) run initial (children s enter)
+    checked (body s a m z enter run leave σ layout handles)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

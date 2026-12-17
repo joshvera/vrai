@@ -60,6 +60,19 @@ theorem rangeDomain {l h : String} {adjust : Bool}
   rw [tyDom.eq_def]
   cases adjust <;> simp only [left,right,Bind.bind,Except.bind] <;> exact ⟨_,rfl⟩
 
+/-- Opening a checker scope changes no visible lookup. The environment
+starts at the caller and changes at the first actual binder write. -/
+theorem LocalBinders.enter
+    (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (frame : Frame before Γ cx) (same : cx.st = st)
+    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
+    (enough : whole.length ≤ budget) (entry : Check.enter.run before = .ok ((),start)) :
+    LocalBinders rs d start whole budget Γ cx start ([],[]) whole budget Φ Γ cx := by
+  cases entry
+  exact ⟨selected,scan,⟨frame.unit,frame.owner,frame.active,frame.recording,
+    frame.scope.receiver,frame.scope.visible⟩,same,recursive,⟨[],rfl,rfl,rfl⟩,
+    rfl,rfl,fun _ _ eq => eq,enough⟩
+
 /-- Each case receives the singleton checker run at the actual prefix.
 The recursion principle supplies the remaining fuel and transports
 selection, the updated frame, the owner and the checked prefix. -/
@@ -125,7 +138,7 @@ theorem quantNameBinding {x : _root_.Surface.Ident} {t : Check.Ty}
   cases write
   refine ⟨c.name x.text,[],c.bind x.text,rfl,True.intro,
     ⟨scope.unit,scope.owner,scope.active,scope.recording,?_⟩,rfl,rfl,rfl⟩
-  apply BodyStmt.nameScope (info := .none) scope.scope rfl layout
+  refine BodyStmt.nameScope (info := .none) (Δ := Γ) (name := x.text) scope.scope rfl layout ?_ ?_
   · intro y recv
     have ne : y ≠ c.name x.text := by
       intro eq
@@ -185,8 +198,8 @@ theorem boolean {w : Option Check.Ty} {raw v : V} {z : St} (all : Bool)
       (.mk (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp)
       w raw after v z (budget+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
-    (enter : ∀ s, Check.enter.run before = .ok ((),s) →
-      LocalBinders rs d s whole budget Γ cx s ([],[]) whole budget Φ Γ cx)
+    (active : cx.active = [cx.key]) (enough : whole.length ≤ budget)
+    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
     (children : ∀ s, Check.enter.run before = .ok ((),s) →
       BinderChildren rs d s whole budget cx Φ Cx.quantScope)
     (body : ∀ s result m a u, Check.enter.run before = .ok ((),s) →
@@ -206,7 +219,10 @@ theorem boolean {w : Option Check.Ty} {raw v : V} {z : St} (all : Bool)
   rw [← eq] at layout
   change some Ty.bool = some τ at layout
   cases layout
-  obtain ⟨t,term⟩ := quantify all binders (enter s entry) (children s entry)
+  have frame : Frame before Γ cx := ⟨here.unit,here.owner,active,here.recording,here.scope⟩
+  have initial := LocalBinders.enter (d := d) here.selected here.scan frame here.finalState
+    recursive enough entry
+  obtain ⟨t,term⟩ := quantify all binders initial (children s entry)
     (body s _ m a y entry binders block)
   apply readyOfValue (by rintro ⟨_,h⟩; cases h)
   refine ⟨t,?_⟩

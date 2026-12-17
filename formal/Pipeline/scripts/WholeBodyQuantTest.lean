@@ -40,10 +40,10 @@ theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
     ``emptyBracesMap, ``entries, ``mapLiteral, ``interval,
     ``bitMembership, ``setMembership, ``rangeMembership, ``containsKey,
     ``mapsValue, ``DomainChild.term, ``recordedBound, ``rangeDomain,
-    ``walkBinders, ``nameBinding, ``quantNameBinding, ``quantify,
-    ``boolean, ``choose, ``mapOfName, ``sum,
-    ``emptyLeaf, ``random, ``picks, ``mapsChild,
-    ``oneOf, ``anyBinders]
+    ``LocalBinders.enter, ``walkBinders, ``nameBinding, ``quantNameBinding,
+    ``quantify, ``boolean, ``choose, ``mapOfName,
+    ``sum, ``emptyLeaf, ``random, ``picks,
+    ``mapsChild, ``oneOf, ``anyBinders, ``anyStep]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
