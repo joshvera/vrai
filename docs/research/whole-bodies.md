@@ -154,14 +154,60 @@ value binding. The gate tests a character literal after an annotated let.
 Only the static checker accepts it. The integer control passes selection
 and scanning under the ordinary checker.
 
+[BodyLayout.casesOfScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+recovers the state type from the selected recording on a successful scan.
+It replaces only the target type in the input. The error branch retains
+the exact scanner diagnostic and derives `StateCases` for it.
+The [layout induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutBuild.lean)
+follows the scanned fields, map keys and values, and variant payloads.
+Its generated-check depth is a parameter until the production call at 400.
+It preserves the state variable through nested binders and retains the
+positions of constructors without payload checks.
+
+[BodyLayout.construct](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutRange.lean)
+derives `stateOf` and `typeOkOf`. For a range, recover each bound in its
+recording unit, specialization and annotation scope. The proof handles
+integer literals recorded as Int without coercion. Other endpoints still
+need an expression proof at the scanned occurrence in each enclosing
+target environment. `BodyLayout.families` uses this construction and
+`checkedModes` to supply the first two arguments of `familySound`.
+The [layout audit](../../formal/Pipeline/scripts/WholeBodyLayoutTest.lean)
+specializes the result to literal endpoints. The executable test checks
+both keys of a nested map and the exclusive upper bound of a variant
+payload, including a one-unit change in the generated-check budget.
+
 The result remains conditional. `Expressions` still needs lookup and fuel
 facts, frame stability, call probes, coercions, field children and the
 cases listed in `Pending`.
 `Remainder` needs the let rules, pattern bindings and remaining step forms.
 These are hypotheses of the composition theorem. The source grammar and
-the scan do not ask for child translations. General layout construction
-and the independent classification of scanner errors in `checkedCases`
-also remain open.
+the scan do not ask for child translations. The independent classification
+of scanner errors in `checkedCases` remains open.
+
+[BodyLayout.scanFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutFailure.lean)
+separates a failed state layout, a generated-check failure and a later
+body error. For generated checks, `Path.failure` recovers a source path
+to zero remaining depth, an absent bound key, or a failed visit to a
+recorded endpoint. The visitor can itself return an error. To infer a
+zero-depth path from the tag alone, `BoundFailure.depthPath` requires
+the endpoint case to rule out that tag. The audit checks that an absent
+lower bound with one unit left reports a missing record.
+
+[BodyLayout.classify](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutDiagnosis.lean)
+recovers the unit, specialization and span for a state limit. Its witness
+uses only the source recording. A cycle requires a nominal ancestor, so
+siblings may share a type. The diagnostic walk can succeed even when
+layout fails because layout spends fuel on each list cell and on the
+empty tail. In that case [exhaustedOfWalk](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutDepth.lean)
+recovers a path to zero fuel. Conversely, `Exhausted.missing` proves
+that any such path forces layout failure. The witnesses take layout depth,
+generated-check depth and supported widths as parameters. The scanner
+uses its existing production values.
+
+`Outstanding` keeps four cases open for `checkedCases`. Missing declarations
+and missing range keys need recording proofs. Failed endpoint visits and
+later body errors need classification in their respective expression and
+body contexts. None of these cases by itself establishes a source limit.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the

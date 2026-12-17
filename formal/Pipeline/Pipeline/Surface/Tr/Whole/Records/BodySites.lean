@@ -300,7 +300,7 @@ def fields (c : Cx) (t : Check.Ty) (p : Path) : Except Problem (List Check.Field
 
 /-- Diagnose a failed source layout separately from the 400-level
 generated range check. Include the type declaration path in cycles. -/
-private def explainLayout (c : Cx) (s : Span) : Nat → List Nat → Check.Ty → Result
+def explainLayout (c : Cx) (s : Span) : Nat → List Nat → Check.Ty → Result
   | 0, _, _ => stop c s .layoutDepth "layout depth 1000"
   | n+1, seen, t => do
     let go := explainLayout c s n seen

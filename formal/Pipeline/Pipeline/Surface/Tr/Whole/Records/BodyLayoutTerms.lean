@@ -129,21 +129,25 @@ theorem fields {α : Type} {xs : List α} {typeOf : α → CTy}
   obtain ⟨i,slot⟩ := List.mem_iff_getElem?.mp hq
   exact each i q slot p eq Γ read
 
-theorem product {cs : List CTy}
+/-- Local structs and tuples finish their field traversal with the same
+conjunction, even when no field contributed a check. -/
+theorem product {cs : List CTy} {finish : List (Option Test) → E (Option Test)}
     (layout : lay c.st layDepth (.tuple cs) = some τ)
-    (children : ∀ a ∈ cs, Builds c n a) (v : Subject) :
+    (children : ∀ a ∈ cs, Builds c n a) (v : Subject)
+    (done : ∀ ps, finish ps = match ps.filterMap id with
+      | [] => pure none
+      | ps => pure (some (andsO ps))) :
     Checks (n+1) v τ (do
       let ts ← cs.mapM c.lay
-      let ps ← cs.zipIdx.mapM fun (a,i) => tyOk c c.unit n a (fieldS ts i v)
-      match ps.filterMap id with
-      | [] => pure none
-      | ps => pure (some (andsO ps))) := by
+      let ps ← cs.zipIdx.mapM fun x => tyOk c c.unit n x.1 (fieldS ts x.2 v)
+      finish ps) := by
   obtain ⟨ts,rfl,all,slots⟩ := Guard.tupleLayout (a := c) layout
   obtain ⟨qs,run,ok⟩ := fields (xs := cs) (typeOf := id) (by simpa using slots) children v
   rw [all]
   simp only [Bind.bind,Except.bind,id_eq] at run ⊢
   rw [run]
   dsimp only
+  rw [done]
   cases eq : qs.filterMap id with
   | nil => exact nothing
   | cons a as =>
