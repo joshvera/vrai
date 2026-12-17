@@ -91,7 +91,7 @@ private theorem statementRoom {step tail ss} {g : Graph} {model : String}
     (path : BodyStmt.StmtPath rs tail step d b ss n Γ c) :
     c.unit < st.units.size ∧ 3*n+8 < d := by
   induction path with
-  | @root step r b c xs sp Γ entry _ =>
+  | root entry _ =>
     obtain ⟨sig,hit,_⟩ := BodySound.requestedArity entry.requested
     obtain ⟨_,_,_,atQ,_,_,cur,_⟩ := committedVisit hc selected entry hit
     have unit := Pass.unitAt atQ
