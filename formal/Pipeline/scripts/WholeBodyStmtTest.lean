@@ -37,27 +37,28 @@ private def checkPair (step : Bool) :=
   else (binding 8 (pairStmt false)).run start
 
 private def ctx (st : St) := Cx.forCall st 0 "test" "test"
-private def plan (c : Cx) : PRes noFns :=
+private def plan (c : Cx) (step : Bool) : PRes noFns :=
   let v : Open noFns pairTy := fun _ => do
     (← varAt (c.temp "l") pairTy).at? pairTy "a tuple"
+  let slots := { c.deeper with
+    locals := if step then ("(step)", c.temp "l") :: c.locals else c.locals }
   ⟨trueO,true,[
     ⟨c.name "a",.bool,fieldO [.bool,.bool] 0 v .bool⟩,
     ⟨c.name "b",.bool,fieldO [.bool,.bool] 1 v .bool⟩],
-    (c.deeper.bind "a").bind "b"⟩
-private def env (c : Cx) := letEnv (plan c).lets (emptyΓ.extend (c.temp "l") pairTy)
+    ((slots.bindVar "(tuple)" (c.temp "l")).bind "a").bind "b"⟩
+private def env (c : Cx) := letEnv (plan c false).lets (emptyΓ.extend (c.temp "l") pairTy)
 private def afterPair (step : Bool) : St :=
   { start with body := { ctx := if step then .action else .fn
                          scopes := [[("b",.bool,.none),("a",.bool,.none),("(tuple)",pair,.none)] ++
                            (if step then [("(step)",pair,.none)] else [])] } }
 
 theorem tuplePlan (st : St) (step : Bool) :
-    PatternChild noFns (ctx st) 8 pairPat pair pairTy (plan (ctx st)) ∧
-    Ready (plan (ctx st)).lets (emptyΓ.extend ((ctx st).temp "l") pairTy) ∧
-    Post st (afterPair step) (env (ctx st)) (plan (ctx st)).cx := by
+    PatternChild noFns (ctx st) 8 pairPat pair pairTy (plan (ctx st) step) step ∧
+    Ready (plan (ctx st) step).lets (emptyΓ.extend ((ctx st).temp "l") pairTy) ∧
+    Post st (afterPair step) (env (ctx st)) (plan (ctx st) step).cx := by
   refine ⟨⟨?_,rfl⟩,?_,rfl,rfl,rfl,rfl,rfl,?_,?_⟩
-  · simp [pairPat,bindingPattern,matchPat,subPats,pair,pairTy,
-      Bind.bind,Except.bind,pure,Except.pure,Cx.lay,ctorOf,Front.lay,Front.layDepth]
-    rfl
+  · cases step <;> simp [pairPat,matchBinding,bindingWrites,pair,pairTy,
+      Bind.bind,Except.bind,pure,Except.pure,Cx.lay,Front.lay,Front.layDepth] <;> rfl
   · have get (Δ : TyEnv) (hit : Δ ((ctx st).temp "l") = some pairTy) :
         ∃ t : Tm noFns Δ pairTy, varAt ((ctx st).temp "l") pairTy = .ok t := by
       unfold varAt Tm.var
@@ -69,7 +70,9 @@ theorem tuplePlan (st : St) (step : Bool) :
     simp [Ready,plan,fieldO,Tm.field,left,right,Tm.at?,STm.at,Tm.cast,
       Bind.bind,Except.bind,pure,Except.pure]
   · intro h; contradiction
-  · intro name t info visible hit
+  · have slot : env (ctx st) ((ctx st).temp "l") = some pairTy := by
+      simp [env,plan,letEnv,TyEnv.extend,Cx.temp_ne_name]
+    intro name t info hit
     by_cases a : name = "a"
     · subst name
       change some (Check.Ty.bool,Check.Opaque.none) = some (t,info) at hit
@@ -80,16 +83,27 @@ theorem tuplePlan (st : St) (step : Bool) :
       change some (Check.Ty.bool,Check.Opaque.none) = some (t,info) at hit
       cases hit
       exact ⟨(ctx st).name "b",.bool,.inl rfl,rfl,rfl⟩
-    simp [SourceName] at visible
-    cases step <;> simp [afterPair,List.lookup,beq_eq_false_iff_ne.mpr a,
-      beq_eq_false_iff_ne.mpr b,beq_eq_false_iff_ne.mpr visible.1,
-      beq_eq_false_iff_ne.mpr visible.2.1] at hit
+    by_cases tuple : name = "(tuple)"
+    · subst name
+      change some (pair,Check.Opaque.none) = some (t,info) at hit
+      cases hit
+      exact ⟨(ctx st).temp "l",pairTy,.inl rfl,rfl,slot⟩
+    cases step
+    · simp [afterPair,List.lookup,beq_eq_false_iff_ne.mpr a,
+        beq_eq_false_iff_ne.mpr b,beq_eq_false_iff_ne.mpr tuple] at hit
+    · by_cases action : name = "(step)"
+      · subst name
+        change some (pair,Check.Opaque.none) = some (t,info) at hit
+        cases hit
+        exact ⟨(ctx st).temp "l",pairTy,.inl rfl,rfl,slot⟩
+      simp [afterPair,List.lookup,beq_eq_false_iff_ne.mpr a,beq_eq_false_iff_ne.mpr b,
+        beq_eq_false_iff_ne.mpr tuple,beq_eq_false_iff_ne.mpr action] at hit
 
 theorem tupleMissing (step : Bool) (st : St) :
-    ¬ Post st (afterPair step) emptyΓ (plan (ctx st)).cx := by
+    ¬ Post st (afterPair step) emptyΓ (plan (ctx st) step).cx := by
   intro post
   obtain ⟨x,τ,_,_,bad⟩ := post.frame.scope.visible "a" .bool .none
-    (by simp [SourceName]) (by cases step <;> rfl)
+    (by cases step <;> rfl)
   contradiction
 
 theorem tupleCheck (step : Bool) :
@@ -104,18 +118,18 @@ private def pairRecord (step : Bool) : St :=
   else { start with tyAt := start.tyAt.insert (0,13,26) pair }
 
 theorem tupleMove (step : Bool) :
-    Move emptyΓ (ctx (pairRecord step)) (if step then 7 else 6) step (pairStmt step) 2
-      (env (ctx (pairRecord step))) (plan (ctx (pairRecord step))).cx := by
+    Move emptyΓ (ctx (pairRecord step)) (if step then 7 else 6) (afterPair step) step (pairStmt step) 2
+      (env (ctx (pairRecord step))) (plan (ctx (pairRecord step)) step).cx := by
   have pat := (tuplePlan (pairRecord step) step).1
   cases step
-  · refine .pattern (t := pair) (σ := pairTy) (r := plan (ctx (pairRecord false)))
+  · refine .pattern (t := pair) (σ := pairTy) (r := plan (ctx (pairRecord false)) false)
       (by simp [pairPat,Simple]) (by intro h; contradiction) ?_ ?_ pat.matched pat.total
     · simp [Cx.checkTy,Cx.tyAtRec,ctx,Cx.forCall,pairRecord,start,pairExpr,
         Expr.sp,pure,Except.pure]
     · simp [pair,pairTy,Front.lay,Front.layAll,Front.layDepth]
   · refine .bound (key := "take") (recv := none) (args := []) (f := takeFn)
       (home := 0) (params := []) (t := pair) (σ := pairTy) (Δ := emptyΓ)
-      (r := plan (ctx (pairRecord true))) (by simp [Draw,Simple,pairPat]) ?_ ?_ ?_
+      (r := plan (ctx (pairRecord true)) true) (by simp [Draw,Simple,pairPat]) ?_ ?_ ?_
       pat.matched pat.total (fun _ _ => rfl)
     · simp [calledAction,callExpr,Cx.resAtRec,ctx,Cx.forCall,pairRecord,actionStart,start,takeFn]
       rfl
@@ -138,16 +152,16 @@ private def recorded : St :=
     consts := start.consts.insert "K" ⟨default,0,some (.mk (.bool true) ⟨30,34⟩),0,false⟩ }
 
 theorem wildPost (st : St) (read : (ctx st).checkTy literal.sp = .ok .bool) :
-    Move emptyΓ (ctx st) 6 false wildStmt 2 (wildEnv (ctx st)) ((ctx st).deeper.bind "_") ∧
+    Move emptyΓ (ctx st) 6 afterWild false wildStmt 2 (wildEnv (ctx st)) ((ctx st).deeper.bind "_") ∧
     Post st afterWild (wildEnv (ctx st)) ((ctx st).deeper.bind "_") := by
   constructor
   · refine .pattern (r := wildPlan (ctx st)) (σ := .bool) (by simp [Simple,wild])
       (by intro bad; contradiction) read ?_ ?_ rfl
     · simp [Front.lay,Front.layDepth]
-    · simp [wild,bindingPattern,matchPat,ctorOf,Bind.bind,Except.bind,pure,Except.pure]
+    · simp [wild,matchBinding,bindingWrites,Bind.bind,Except.bind,pure,Except.pure]
       rfl
   · refine ⟨rfl,rfl,rfl,rfl,rfl,fun h => by contradiction,?_⟩
-    intro name t info _ hit
+    intro name t info hit
     by_cases h : name = "_"
     · subst name
       change some (Check.Ty.bool,Check.Opaque.none) = some (t,info) at hit
@@ -155,9 +169,9 @@ theorem wildPost (st : St) (read : (ctx st).checkTy literal.sp = .ok .bool) :
       exact ⟨(ctx st).name "_",.bool,.inl rfl,rfl,rfl⟩
     simp [afterWild,List.lookup,beq_eq_false_iff_ne.mpr h] at hit
 
-theorem noCycle (st : St) (j : Nat) (step : Bool) (stmt : SStmt) (cost : Nat) (Δ : TyEnv)
+theorem noCycle (st m : St) (j : Nat) (step : Bool) (stmt : SStmt) (cost : Nat) (Δ : TyEnv)
     (next : Cx) :
-    ¬ Move emptyΓ (ctx st) j step stmt cost Δ {next with consts := ["K"]} := by
+    ¬ Move emptyΓ (ctx st) j m step stmt cost Δ {next with consts := ["K"]} := by
   intro move
   have bad := congrArg Cx.consts (moveCaller move)
   change ["K"] = [] at bad
@@ -167,7 +181,7 @@ theorem wildRead : (ctx recorded).checkTy literal.sp = .ok .bool := by
   simp [Cx.checkTy,Cx.tyAtRec,ctx,Cx.forCall,recorded,start,literal,Expr.sp,pure,Except.pure]
 
 theorem matchMove :
-    Move emptyΓ (ctx recorded) 7 true (.requireLet wild literal default) 1
+    Move emptyΓ (ctx recorded) 7 start true (.requireLet wild literal default) 1
       (emptyΓ.extend ((ctx recorded).temp "l") .bool) (ctx recorded).deeper := by
   refine .matching (r := (⟨trueO,true,[],(ctx recorded).deeper⟩ : PRes noFns))
     (σ := .bool) wildRead ?_ ?_
@@ -177,8 +191,120 @@ theorem matchMove :
 private def useName (name : String) (sp : Span) : SExpr :=
   .mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
 
+private def userPat (name : String) : Pattern :=
+  .mk (.path ⟨[⟨name,⟨4,11⟩⟩],⟨4,11⟩⟩) ⟨4,11⟩
+private def userStmt (name : String) : SStmt :=
+  .let_ (userPat name) (some (.mk (.path ⟨[⟨"Bool",⟨12,16⟩⟩],⟨12,16⟩⟩ []) ⟨12,16⟩))
+    (.mk (.bool true) ⟨19,23⟩) ⟨0,24⟩
+private def project (name : String) : SExpr :=
+  .mk (.component (useName name ⟨28,35⟩) 0 ⟨36,37⟩) ⟨28,37⟩
+
+private def checkTail (head : SStmt) (tail : SExpr) : IO Unit := do
+  let .ok (_,st) := (values 16 (some .bool) [head] tail).run start
+    | throw (IO.userError "value block rejected by checker")
+  match trBlock 16 noFns emptyΓ (ctx st) [head] tail with
+  | .ok ⟨.bool,_⟩ => pure ()
+  | .error msg => throw (IO.userError msg)
+  | _ => throw (IO.userError "expected a Boolean block")
+
+private def checkBound (tail : SExpr) : IO Unit := do
+  let rhs : SExpr := .mk (.tuple [.mk (.bool true) ⟨41,45⟩,.mk (.bool false) ⟨47,52⟩]) ⟨40,53⟩
+  let f := { takeFn with body := .mk [] rhs ⟨39,54⟩ }
+  let .ok (_,callee) := (Check.exprAt 16 rhs (some pair)).run
+      { actionStart with within := some "take", fnDefs := start.fnDefs.insert "take" (f,0) }
+    | throw (IO.userError "tuple result rejected by checker")
+  let .ok (_,st) := (steps 16 .bool [pairStmt true] tail).run
+      { callee with within := some "test" }
+    | throw (IO.userError "action block rejected by checker")
+  let .error msg := trBlockA 24 noFns emptyΓ (ctx st) _ (Alg.act noFns .bool) (.top .bool)
+      [pairStmt true] tail | pure ()
+  throw (IO.userError msg)
+
+private def checkShadowing : IO Unit := do
+  -- A component can shadow the checker's preceding slot.
+  let shadow : Pattern := .mk (.tuple [userPat "(tuple)",.mk .wild ⟨12,13⟩]) ⟨3,14⟩
+  checkTail (.let_ shadow none pairExpr ⟨0,27⟩) (useName "(tuple)" ⟨28,35⟩)
+  -- The latest subtuple is (Bool, Bool). Its parent has a tuple in position zero.
+  let nested : Pattern := .mk (.tuple [pairPat,.mk .wild ⟨11,12⟩]) ⟨3,13⟩
+  let rhs : SExpr := .mk (.tuple [pairExpr,.mk (.bool false) ⟨40,45⟩]) ⟨12,46⟩
+  checkTail (.let_ nested none rhs ⟨0,47⟩) (project "(tuple)")
+
+private def checkMapKey : IO Unit := do
+  let binder (x : String) (i : Nat) : Binder :=
+    let sp : Span := ⟨i,i+1⟩
+    .mk (.mk (.path ⟨[⟨x,sp⟩],sp⟩) sp)
+      (.in_ (.mk (.set [.mk (.bool true) ⟨i+3,i+7⟩]) ⟨i+2,i+8⟩)) ⟨i,i+8⟩
+  let key : SExpr := .mk (.tuple [useName "a" ⟨2,3⟩,useName "b" ⟨4,5⟩]) ⟨1,6⟩
+  let e : SExpr := .mk (.mapOf key (project "(key)") [binder "a" 40,binder "b" 50]) ⟨0,60⟩
+  let .ok (_,st) := (Check.exprAt 32 e none).run start
+    | throw (IO.userError "tuple map key rejected by checker")
+  match tr 32 noFns emptyΓ (ctx st) e with
+  | .ok ⟨.map _ .bool,_⟩ => pure ()
+  | .error msg => throw (IO.userError msg)
+  | _ => throw (IO.userError "expected a Boolean map value")
+
+private def sourceMid (x : String) : St :=
+  { start with body := { ctx := .fn, scopes := [[(x,.bool,.none)]] } }
+
+/-- The same obligations hold for every graph identifier, including
+a source name that shadows a slot. -/
+theorem sourceBool (x : String) :
+    Frame (sourceMid x) (emptyΓ.extend ((ctx start).name x) .bool) ((ctx start).bind x) ∧
+    ¬ Frame (sourceMid x) (emptyΓ.extend ((ctx start).name x) .int) ((ctx start).bind x) := by
+  constructor
+  · refine ⟨rfl,rfl,rfl,rfl,fun h => by contradiction,?_⟩
+    intro name t info hit
+    by_cases same : name = x
+    · subst name
+      simp [sourceMid,List.lookup] at hit
+      obtain ⟨rfl,rfl⟩ := hit
+      exact ⟨(ctx start).name x,.bool,.inl (by simp [Cx.bind,Cx.bindVar]),
+        rfl,by simp [TyEnv.extend]⟩
+    simp [sourceMid,List.lookup,beq_eq_false_iff_ne.mpr same] at hit
+  · intro frame
+    obtain ⟨v,τ,localName,lay,lookup⟩ := frame.scope.visible x .bool .none
+      (by simp [sourceMid,List.lookup])
+    simp [Cx.bind,Cx.bindVar] at localName
+    change some Ty.bool = some τ at lay
+    cases lay
+    simp [TyEnv.extend,← localName] at lookup
+
+theorem namedSlotMove :
+    Move emptyΓ (ctx start) 6 (sourceMid "(tuple)") false (userStmt "(tuple)") 1
+      (emptyΓ.extend ((ctx start).name "(tuple)") .bool) ((ctx start).bind "(tuple)") :=
+  .name (by intro bad; contradiction) (by intro bad; contradiction) (sourceBool "(tuple)").1.scope
+
+/-- No ordinary annotated edge can silently choose an integer for this
+Boolean, even when the caller supplies a different target environment. -/
+theorem namedSlotLayout {Δ c}
+    (move : Move emptyΓ (ctx start) 6 (sourceMid "(tuple)") false (userStmt "(tuple)") 1 Δ c) :
+    Δ ((ctx start).name "(tuple)") = some .bool := by
+  cases move with
+  | name _ _ scope =>
+    obtain ⟨v,τ,localName,lay,lookup⟩ := scope.visible "(tuple)" .bool .none rfl
+    simp [Cx.bind,Cx.bindVar] at localName
+    change some Ty.bool = some τ at lay
+    cases lay
+    rw [← localName] at lookup
+    exact lookup
+
+/-- Keeping the components alone loses a checker-visible tuple read. -/
+theorem missingSlot (st : St) (step : Bool) :
+    ¬ Scope (afterPair step) (env (ctx st)) (((ctx st).deeper.bind "a").bind "b") := by
+  intro scope
+  obtain ⟨v,τ,bound,_⟩ := scope.visible "(tuple)" pair .none rfl
+  have miss : (((ctx st).deeper.bind "a").bind "b").locals.lookup "(tuple)" = none := rfl
+  simp [miss] at bound
+
 /- Exercise actual recorded checks as well as the local proof fixtures. -/
 #eval show IO Unit from do
+  for x in ["(tuple)","(step)","(key)"] do
+    checkTail (userStmt x) (useName x ⟨28,35⟩)
+  checkTail (pairStmt false) (project "(tuple)")
+  checkBound (project "(tuple)")
+  checkBound (project "(step)")
+  checkShadowing
+  checkMapKey
   for step in [false,true] do
     let .ok (_,m) := checkPair step | throw (IO.userError "tuple head rejected")
     let names := m.body.scopes.map (·.map Prod.fst)
@@ -222,7 +348,8 @@ end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
     ``valueInduction, ``ordinary, ``stepName, ``stepPattern, ``stepMatch, ``stepBound,
     ``binaryDraw, ``stepDraw, ``actionInduction,
     ``patternCaller, ``moveCaller, ``tuplePlan, ``tupleMissing, ``tupleCheck,
-    ``tupleMove, ``wildPost, ``noCycle, ``wildRead, ``matchMove]
+    ``tupleMove, ``wildPost, ``noCycle, ``wildRead, ``matchMove,
+    ``bindingCaller, ``sourceBool, ``namedSlotMove, ``namedSlotLayout, ``missingSlot]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

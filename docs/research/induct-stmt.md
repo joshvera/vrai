@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 53 named
+The `experimental-whole-batch` recipe builds it and checks all 58 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -115,18 +115,28 @@ each pattern binding in the environment left by the preceding ones.
 `InlineChild` and `MapsChild` quantify over continuations. Their callers
 prove the suffix under extensions that preserve live caller variables.
 
-`Scope.visible` relates source names, including the let wildcard `_`.
-The checker also stores `(tuple)` for destructuring, `(step)` for a bound
-action tuple and `(key)` for a map key. These internal slots have no
-source lookup. The gate checks the bindings for `let (a, b) = (true, false); a`
-and a tuple returned by an action. `tupleCheck`, `tuplePlan` and `tupleMove`
-cover the checker bindings, ordered target fields, postcondition and
-moves. `tupleMissing` rules out losing a component.
+`Scope.visible` requires a target at the checked layout for every
+successful local lookup. Graph identifiers can have any spelling.
+The [binding translator](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean)
+records the origin of each write before installing the locals in checker
+order. A tuple slot aliases the scrutinee, a nested tuple slot holds a
+projection and a non-path action binding also aliases the result as
+`(step)`. A tuple map key is available as `(key)`. A later source binding
+of the same spelling shadows a slot. Guards and match arms use `matchPat`
+and introduce no tuple slot.
 
-`Move.pattern`, `Move.bound` and `Move.matching` take the context and
-ordered lets from the same successful `matchPat` at the required fuel.
-`patternCaller` follows recursive fields and payloads. `moveCaller`
-preserves every context field except locals and temporary depth.
+`Move.name` and `Move.choice` check the scope after the head statement.
+`sourceBool` rules out an integer frame for a Boolean at any name.
+`namedSlotMove` and `namedSlotLayout` check the annotated `(tuple)` edge.
+The gate checks the value and bound action tuple paths through their
+tails, including projection zero of `(tuple)` and `(step)`, a shadowing
+component, nested destructuring and a tuple map key. `tupleMissing` and
+`missingSlot` rule out dropping either a component or the tuple slot.
+
+`Move.pattern` and `Move.bound` use the actual `matchBinding` result.
+`Move.matching` uses the guard's `matchPat` result. `bindingCaller` and
+`patternCaller` establish that `moveCaller` preserves every context field
+except locals and temporary depth.
 For `let _ = true; K` with `const K: Bool = true`, the gate translates the
 recorded block and reproduces the cycle error on the fabricated stack.
 `wildRead` supplies the concrete read for `wildPost`. `matchMove` checks
