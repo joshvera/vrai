@@ -230,6 +230,41 @@ to the scan and its fuel, establish typed binding agreement at each
 pattern result, and apply the branch induction under those lets.
 The value-match join and the other checkpoint 2 obligations remain open.
 
+## Checkpoint 4
+
+[Step-arm sites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordArmSites.lean)
+recover the selected action's result bound at dispatch. They follow the
+committed statement prefix, scrutinee and scoped branches up to a given
+source position. A second cut runs from the pattern result through the
+branch, remaining arms, exhaustiveness and enclosing block to the final
+tables. This accounts for allocations on both sides of the pattern.
+`stepArmLookups` gives constructor agreement at that occurrence and
+retains the actual checker state passed to the body. `stepArmPlan` turns
+the pattern scan, fuel bound and scrutinee layout into a successful test
+with ready lets. This covers ordinary source patterns. The expanded
+alternatives still need their own visits.
+
+[Value arms](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordValueArms.lean)
+start at a recorded `Visit`. `valueMatch` recovers the scrutinee, any
+context probes, the scoped checks in inference order, the sibling join
+and the exhaustiveness check. Both the trace and `armStart` use
+`Check.needsContext` at full checker depth. The pattern and body
+use the remaining depth. `InferenceOrder.perm` and `ValueRuns.indices`
+show that each source index occurs once. `ValueRuns.source` recovers
+the checked pattern and body at a given position in the restored list.
+The `plain` field comes from the first source position. The
+regression promotes the third arm ahead of two earlier arms, with
+equal values at two positions.
+
+The next obligations include extracting the arm scans and budgets,
+proving the branch frame after the pattern lets, and using the value
+join to type each translated branch. The shared layout proof now covers
+literal range endpoints. Computed endpoints and the other open cases in
+checkpoint 2 remain.
+
+`experimental-whole-batch` builds twelve records modules and audits 80
+public results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
