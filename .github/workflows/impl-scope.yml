@@ -1,0 +1,23 @@
+name: Impl scope comparison
+on:
+  push:
+    branches: [codex/impl-scope-487]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just --justfile ci/experimental/impl-scope/justfile regressions

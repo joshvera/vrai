@@ -1,0 +1,3 @@
+[working-directory: '../../../spock']
+regressions:
+    cargo +1.97 test --locked -p spock_engine --test impl_scope
