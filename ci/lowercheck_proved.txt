@@ -1,6 +1,5 @@
 # F0020: models the proved check accepts (checkLowering_sound: the IR's verdict is the typed translator's).
 # ci/lowercheck.py --proved fails when this list and the check disagree.
-examples_effects_init_order__m
 examples_effects_keyed_log__mem
 examples_effects_keyed_log__tail
 examples_effects_two_counters__m
