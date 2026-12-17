@@ -187,9 +187,27 @@ combines checked constant and optional atom bindings with independent layout,
 initializer, step and predicate proofs. The [frame](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Constants.lean)
 matches each root declaration lacking a value exactly once. It retains original
 positions, source values, declaration units, binding provenance and the full
-entry list. It rejects any recorded range bound, even a literal. Otherwise
-`trBound` could read a constant outside the expression walk, as it does for
-`D` and `N` in both [Hanoi models](../spock/specs/hanoi.spock).
+entry list. `Constants.collect` needs only the plain context, atom tables,
+constant slots and value coverage, so another request frame can use it.
+
+[BoundRead](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BoundRead.lean)
+excludes recorded type bounds with a constant dependency. These reads go
+through `trBound` outside the ordinary expression walk. Look up paths in the
+bound's defining unit under the caller's instance key and follow calls in
+the callee's unit and instance. This includes initialized constants and
+reads in helper arguments and bodies. Each recorded endpoint is a root,
+even if unused. The test concerns syntactic dependencies under any caller,
+regardless of which branches execute. `Bounds.scan_iff` relates a completed
+scan of a root to the inductive read relation. Exhaustion stops the census.
+
+`literalBound` derives the exact integer term and preserves the exclusive
+flag. [FIFO](../spock/specs/fifo.spock#L14-L15) passes with endpoints 0
+and 1. Both [Hanoi models](../spock/specs/hanoi.spock#L10-L12) read `D` and
+`N`. The [helper fixture](../formal/Pipeline/scripts/whole_bounds.spock)
+reads an initialized constant through two calls and shadows it in a
+separate bound. It also checks the recordings for `Box { END: END }` and
+`Box { END }`. Both read the constant unless a local shadows it. Shorthand
+uses the field name's span in the helper's unit and instance.
 
 [ValueCoverage](research/whole-constants-frame.md) checks all bindings in a
 closed context, then visits every selected body and supported callee. The
@@ -208,11 +226,11 @@ checks the recording and translations on both fixtures and audits the proofs.
 
 `whole-model-refusals` checks 119 of the same 264 identities. Of 64 that
 first encounter constants, 58 stop at other requests, one at ordering and
-five at range bounds. Of 55 after atoms, 50 stop at other entries, one at
-range bounds and three at unsupported values. Only
-`missionaries_and_cannibals.three_each` reaches the one-integer-field check.
-It fails there. That brings the combined count reaching record checks to
-62 of 264. No new model reaches layout or body review or gains admission.
+five at `BoundRead`. Of 55 after atoms, 50 stop at other entries and three
+at unsupported values. Both `fifo.three_messages` and
+`missionaries_and_cannibals.three_each` reach the one-integer-field check
+and fail there. This raises the combined count reaching record checks from
+62 to 63 of 264. No new model reaches layout or body review or gains admission.
 [Issue #440](https://github.com/vrai-lang/vrai/issues/440) tracks family body rules.
 
 **Closed assumptions (#248, #249, experimental).**
