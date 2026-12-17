@@ -121,6 +121,16 @@ theorem fnRet {f : FnItem} (h : Good n f) : Good n f.ret := h.2
 theorem specEntries {s : SpecItem} (h : Good n s) : Good n s.entries := h
 theorem settings {m : Check.ResolvedModel} (h : Good n m) : Good (n.home 0) m.entries := h
 
+theorem argValue {a : Arg} (h : Good n a) : Good n a.value := by cases a; exact h
+theorem blockTail {b : Block} (h : Good n b) : Good n (Check.blockTail b) := by
+  cases b
+  exact h.unwrapBlock.2
+theorem listOf {e : Expr} (h : Good n e) : Good n (Check.listOf e) := by
+  unfold Check.listOf
+  split
+  · rename_i eq
+    exact takeExprKind_seq (eq ▸ h.ofExpr)
+  · exact cons h nil
 theorem makeFn {ps r} : Good n (Check.Callable.fn ps r) := trivial
 theorem makeAction {ps r} : Good n (Check.Callable.action ps r) := trivial
 

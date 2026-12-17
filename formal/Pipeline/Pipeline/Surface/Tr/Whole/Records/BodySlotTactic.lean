@@ -83,6 +83,9 @@ private def splitValue : Name → Name
 
 private def valueRule : Name → Name
   | ``List.findSome? => ``Good.findSome
+  | ``_root_.Surface.Arg.value => ``Good.argValue
+  | ``Check.blockTail => ``Good.blockTail
+  | ``Check.listOf => ``Good.listOf
   | ``Check.chain => ``Good.chain
   | ``Option.map => ``Good.optionMap
   | ``Option.orElse => ``Good.alternative
@@ -159,8 +162,9 @@ private partial def component (want p : Lean.Expr) : MetaM (Option Lean.Expr) :=
   if a == want then return some p
   let mut rule := splitValue (a.getAppFn.constName?.getD .anonymous)
   if a.isAppOf ``Prod.mk then
-    for split in [``Good.forType,``Good.forImpl,``Good.forStruct,``Good.forSpec] do
-      if let some q ← observing? (mkAppM split #[p]) then return ← component want q
+    for split in [``Good ++ `unpack,``Good.forType,``Good.forImpl,``Good.forStruct,``Good.forSpec] do
+      if (← getEnv).contains split then
+        if let some q ← observing? (mkAppM split #[p]) then return ← component want q
   if a.isAppOf ``_root_.Surface.TypeExpr.mk then
     for split in [``Good.tpath,``Good.ttuple,``Good.trange] do
       if let some q ← observing? (mkAppM split #[p]) then return ← component want q
@@ -337,6 +341,10 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
     if let some gs ← observing? (g.applyConst ``pushSpan) then
       for m in gs do proveSlots m
       return
+    if head == ``Prod.mk && (← getEnv).contains (``Good ++ `pack) then
+      if let some gs ← observing? (g.applyConst (``Good ++ `pack)) then
+        for m in gs do proveSlots m
+        return
     if head == ``Prod.snd || e.isProj then
       for d in ← getLCtx do
         if d.type.isAppOf ``Good then
@@ -405,7 +413,8 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
     | ``Bind.bind => do
       let first := e.appFn!.appArg!
       let ty ← inferType first
-      pure <| if first.isAppOf ``MonadState.get then ``read
+      pure <| if first.isAppOf ``Check.specSettings then (``Safe).getPrefix ++ `seqSpec
+        else if first.isAppOf ``MonadState.get then ``read
         else if ty.isApp && ty.appArg!.isConstOf ``Unit then ``seqUnit else ``seq
     | ``Pure.pure => pure <| ``ret
     | ``MonadState.get => pure <| ``query
