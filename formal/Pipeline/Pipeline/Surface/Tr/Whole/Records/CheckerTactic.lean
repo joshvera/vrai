@@ -10,7 +10,7 @@ open _root_.Surface.Check (St M Diag Ty)
 namespace Pass
 
 theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
-    (record : t.record = s.record)
+    (flags : modeBits t = modeBits s)
     (names : t.names = s.names) (generic : t.genericStructs = s.genericStructs)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
     (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending)
@@ -18,7 +18,7 @@ theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.c
     (clear : t.opaqueTys = s.opaqueTys) (kinds : t.genericTypes = s.genericTypes)
     (globals : t.ctors = s.ctors) (types : t.types = s.types)
     (origin : t.monoOrigin = s.monoOrigin) (cache : t.aliasTys = s.aliasTys) : Progress b s t :=
-  ⟨.same input cur record (fun _ => ⟨names,generic⟩) order calls defs queue,clear,
+  ⟨.same input cur flags (fun _ => ⟨names,generic⟩) order calls defs queue,clear,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,
     fun _ => .same (congrArg BodyLimits.Cache.Source.units input) names kinds globals types origin cache⟩
 
@@ -28,12 +28,12 @@ theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
   exact seq (listMap fun a _ => h a) fun _ => ret
 
 theorem beforeHeaders {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
-    (record : t.record = s.record)
+    (flags : modeBits t = modeBits s)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
     (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending)
     (impls : t.genericImpls = s.genericImpls) (builtin : t.builtinImpls = s.builtinImpls)
     (clear : t.opaqueTys = s.opaqueTys) : Progress false s t :=
-  ⟨.same input cur record (by simp) order calls defs queue,clear,
+  ⟨.same input cur flags (by simp) order calls defs queue,clear,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,by simp⟩
 
 theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
