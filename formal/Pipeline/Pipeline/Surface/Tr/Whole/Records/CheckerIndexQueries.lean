@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.CheckerIndexTactic
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St M)
-variable {k : Nat}
+variable {k : Extent}
 
 set_option maxHeartbeats 1500000
 
@@ -167,22 +167,22 @@ theorem Safe.resultTy a b (va : Good k a) (vb : Good k b) : Safe k (Check.result
   intro _ j hj _
   intro z hz valid v t run
   cases run
-  simp only [Array.size_push]
-  have le := Nat.le_succ z.types.size
-  have more := Nat.le_trans small (Nat.le_trans hi (Nat.le_trans hj (Nat.le_trans hz le)))
+  simp only [extent,Array.size_push]
+  have le := Extent.grow (extent z)
+  have more := Extent.trans small (Extent.trans hi (Extent.trans hj (Extent.trans hz le)))
   have ok := Bound.more more va
   have err := Bound.more more vb
   have args := Good.makePair (a := "$Result") trivial (Good.cons ok (Good.cons err Good.nil))
-  have fresh : Good (z.types.size+1) (Check.Ty.def_ z.types.size) :=
+  have fresh : Good (extent z).push (Check.Ty.def_ z.types.size) :=
     Nominal.single (Nat.lt_succ_self _)
   have old := newer le valid
-  refine ⟨Nat.le_trans hz le,?_,fresh⟩
+  refine ⟨Extent.trans hz le,?_,fresh⟩
   exact ⟨Good.arrayPush old.types (Good.row (Good.makeVariants (Good.cons
     (Good.makeCtor (Good.cons (Good.makeField ok) Good.nil))
     (Good.cons (Good.makeCtor (Good.cons (Good.makeField err) Good.nil)) Good.nil)))),
     old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
     old.self,old.subst,Good.cons (Good.makePair args fresh) old.monoTypes,
-    Good.insert old.origin args,old.pending,old.homes.push⟩
+    Good.insert old.origin args,old.pending,old.homes.push,old.entries⟩
 
 theorem Safe.heads a : Safe k (Check.heads a) := by
   intro s h hs v t run

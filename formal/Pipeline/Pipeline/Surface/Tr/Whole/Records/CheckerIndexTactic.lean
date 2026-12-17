@@ -128,15 +128,15 @@ private def stateField : Name → Name
   | _ => .anonymous
 
 private partial def less (u v : Lean.Expr) : MetaM Lean.Expr := do
-  if u == v || (← isDefEq u v) then return ← mkAppM ``Nat.le_refl #[u]
+  if u == v || (← isDefEq u v) then return ← mkAppM ``Extent.refl #[u]
   for l in (← getLCtx).decls.toList.reverse do
     if let some l := l then
       let t := (← instantiateMVars l.type).consumeMData
-      if (t.isAppOf ``LE.le || t.isAppOf ``Nat.le) && t.appArg! == v &&
+      if (t.isAppOf ``LE.le) && t.appArg! == v &&
           t.appFn!.appArg! != v then
         let p ← less u t.appFn!.appArg!
-        return ← mkAppM ``Nat.le_trans #[p,l.toExpr]
-  if ← isDefEq u v then return ← mkAppM ``Nat.le_refl #[u]
+        return ← mkAppM ``Extent.trans #[p,l.toExpr]
+  if ← isDefEq u v then return ← mkAppM ``Extent.refl #[u]
   throwError "not an earlier bound {u} ≤ {v}"
 
 private partial def component (want p : Lean.Expr) : MetaM (Option Lean.Expr) := do
@@ -230,6 +230,14 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
     for m in ← g.applyConst ``And.intro do proveIndex m
     return
   if t.isAppOf ``LE.le then return ← g.assign (← less t.appFn!.appArg! t.appArg!)
+  if t.isAppOf ``Entries then
+    let values ← project (mkApp (mkConst ``Check.St.boundExprs) (← reduce t.appArg!))
+    for d in (← getLCtx).decls.toList.reverse do
+      let some d := d | continue
+      if d.type.isAppOf ``State && values.isAppOf ``Check.St.boundExprs &&
+          d.type.appArg! == values.appArg! then
+        return ← g.assign (← mkAppM ``State.entries #[d.toExpr])
+    throwError "missing sources for range table {values}"
   if t.isAppOf ``Homes then
     let rows ← project (← reduce t.appFn!.appArg!)
     if rows.isAppOf ``Array.modify then return ← proveIndex (← g.applyConst ``Homes.modify).head!
@@ -252,7 +260,7 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
     if e.letValue!.find? (·.isConstOf ``MonadStateOf.set) |>.isSome then
       return ← proveIndex (← g.change (mkApp t.appFn! (e.letBody!.instantiate1 e.letValue!)))
     let jpType : Lean.Expr → TacticM Lean.Expr := fun (fn : Lean.Expr) =>
-      withLocalDeclD `atSize (mkConst ``Nat) fun m => do
+      withLocalDeclD `atExtent (mkConst ``Extent) fun m => do
         let ty ← forallTelescope e.letType! fun args _ => do
           let mut post ← mkAppM ``Safe #[m,mkAppN fn args]
           for x in args.reverse do post ← mkArrow (← mkAppM ``Good #[m,x]) post
@@ -297,7 +305,7 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
     if head == ``default then
       let v ← whnf e
       if v != e then return ← proveIndex (← g.change (mkApp t.appFn! v))
-    if !head.isAnonymous && head.getPrefix == ``Check.Ty && head != ``Check.Ty.def_ then
+    if !head.isAnonymous && head.getPrefix == ``Check.Ty && head != ``Check.Ty.def_ && head != ``Check.Ty.range then
       for m in ← g.applyConst ``Good.scalar do m.assign (mkConst ``True.intro)
       return
     for d in (← getLCtx).decls.toList.reverse do

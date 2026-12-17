@@ -4,7 +4,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St M)
 open BodyHistory (bindRun)
-variable {α β κ : Type} [Bound α] [Bound β] {n m : Nat}
+variable {α β κ : Type} [Bound α] [Bound β] {n m : Extent}
 
 namespace Good
 variable {a : α} {b : β} {xs : List α} {t u : Check.Ty} {i : Nat}
@@ -24,7 +24,7 @@ theorem mapTy (h : Good n (Check.Ty.map t u)) : Good n t ∧ Good n u := by
   cases (show Nominal _ _ from h) with | map p q => exact ⟨p,q⟩ | scalar x => contradiction
 theorem named (h : Good n (Check.TypeName.def_ i)) : Good n (Check.Ty.def_ i) :=
   Nominal.single h
-theorem allocated (h : Good n (Check.Ty.def_ i)) : i < n := by
+theorem allocated (h : Good n (Check.Ty.def_ i)) : i < n.rows := by
   cases (show Nominal _ _ from h) with | single p => exact p | scalar x => contradiction
 theorem fn {ps} (h : Good n (Check.Callable.fn ps t)) : Good n ps ∧ Good n t := h
 theorem action {ps} (h : Good n (Check.Callable.action ps t)) : Good n ps ∧ Good n t := h
@@ -50,7 +50,7 @@ theorem makeOption (x : Good n t) : Good n (Check.Ty.option t) := Nominal.option
 theorem makeTuple {ts} (x : Good n ts) : Good n (Check.Ty.tuple ts) := Nominal.list x
 theorem makeMap (x : Good n t) (y : Good n u) : Good n (Check.Ty.map t u) := Nominal.map x y
 theorem scalar (h : match t with
-    | .def_ _ | .tuple _ | .option _ | .set _ | .seq _ | .map .. => False
+    | .def_ _ | .tuple _ | .option _ | .set _ | .seq _ | .map .. | .range .. => False
     | _ => True) : Good n t := Nominal.scalar h
 theorem makeV {o l f} (h : Good n t) : Good n (Check.V.mk t o l f) := h
 theorem makeField {s} (h : Good n t) : Good n (Check.Field.mk s t) := h
@@ -85,6 +85,6 @@ theorem sameState {s : St} (h : Good n s) : State n s := h
 theorem newer {s : St} (h : n ≤ m) (valid : State n s) : State m s :=
   sameState (Bound.more h (goodState valid))
 theorem idsLater {x} (h : n ≤ m) (valid : Ids n x) : Ids m x :=
-  fun k v e p i => Nat.lt_of_lt_of_le (valid k v e p i) h
+  fun k v e p i => Nat.lt_of_lt_of_le (valid k v e p i) h.1
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

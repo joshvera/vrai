@@ -4,7 +4,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St M)
 open BodyHistory (bindRun)
-variable {α β κ : Type} [Bound α] [Bound β] {n m : Nat}
+variable {α β κ : Type} [Bound α] [Bound β] {n m : Extent}
 
 namespace Good
 

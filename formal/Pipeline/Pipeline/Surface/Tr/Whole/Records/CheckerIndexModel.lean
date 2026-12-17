@@ -7,7 +7,7 @@ open BodyHistory (bindRun)
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 4096
 
-variable {k : Nat}
+variable {k : Extent}
 
 theorem Safe.stateFormulaAt n t sp : Safe k (Check.stateFormulaAt n t sp) := by
   induction n generalizing t k <;> rw [Check.stateFormulaAt.eq_def] <;> dsimp only <;> checker_index

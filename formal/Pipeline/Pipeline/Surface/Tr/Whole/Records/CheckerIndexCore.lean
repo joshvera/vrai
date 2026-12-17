@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 import Pipeline.Surface.Tr.Whole.Records.CheckerIndexQueries
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
@@ -57,11 +58,28 @@ structure Step (n : Nat) : Prop where
   pureMethodAt : ∀ {k} a b, Good k a → Safe k (Check.pureMethodAt n a b)
   selfCallAt : ∀ {k} a b c d e, Good k a → Safe k (Check.selfCallAt n a b c d e)
 
+/-- The checker constructs a range only after both endpoint checks.
+Keep that execution, even if a later type reaches the range through a
+cache, a generic substitution or a field of a recursive declaration. -/
+private theorem checkedRange {n k} (ih : Step n) lo hi inclusive sp :
+    Safe k (Check.tyAt (n+1) (.mk (.range lo hi inclusive) sp)) := by
+  intro s small ok ty t run
+  have checked := run
+  rw [Check.tyAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨l,mid,left,rest⟩ := bindRun run
+  obtain ⟨h,z,right,last⟩ := bindRun rest
+  cases last
+  obtain ⟨le,valid,_⟩ := ih.boundConstAt _ _ small ok left
+  obtain ⟨more,post,_⟩ := ih.boundConstAt _ _ le valid right
+  exact ⟨more,post,Nominal.range ⟨n+1,lo,hi,inclusive,sp,s,t,checked,Pass.BoundFrame.same rfl rfl⟩⟩
+
 theorem advance_tyAt {n k} (_ih : Step n) a :
     Safe k (Check.tyAt (n+1) a) := by
-  rw [Check.tyAt.eq_def]
-  dsimp -zeta only
-  checker_index
+  obtain ⟨kind,sp⟩ := a
+  cases kind
+  case range => exact checkedRange _ih _ _ _ _
+  all_goals rw [Check.tyAt.eq_def]; dsimp -zeta only; checker_index
 
 theorem advance_namedTypeAt {n k} (_ih : Step n) a :
     Safe k (Check.namedTypeAt (n+1) a) := by
@@ -81,31 +99,63 @@ theorem advance_typeNamedAt {n k} (_ih : Step n) a b :
   dsimp -zeta only
   checker_index
 
-theorem advance_boundConstAt {n k} (_ih : Step n) a b :
+private theorem firstPayload {s t k b name}
+    (write : Check.recordBound s b name = .ok (k,t))
+    (fresh : s.boundExprs.get? k = none) : t.boundExprs.get? k = some b := by
+  unfold Check.recordBound at write
+  dsimp only at write
+  split at write
+  · contradiction
+  split at write
+  · rename_i old found
+    split at write
+    · cases write; rw [found] at fresh; contradiction
+    contradiction
+  cases write
+  simp
+
+theorem advance_boundConstAt {n k} (ih : Step n) a b :
     Safe k (Check.boundConstAt (n+1) a b) := by
-  rw [Check.boundConstAt.eq_def]
-  dsimp only
-  apply seq
-  · checker_index
-  intro value m h v
-  split <;> apply seq
-  all_goals try checker_index
-  all_goals
-    intro name j le _ s small ok key t run
-    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
-    obtain ⟨⟨r,z⟩,w,write,last⟩ := bindRun run
-    cases last
-    generalize payload : Check.boundPayload a s.cur _ = pay at write
-    cases e : Check.recordBound s pay name with
-    | error => rw [e] at write; contradiction
-    | ok pair =>
-      obtain ⟨l,post⟩ := pair
-      rw [e] at write
-      cases write
-      unfold Check.recordBound at e
-      dsimp only at e
-      repeat' first | split at e | contradiction |
-        (cases e; exact ⟨small,by cases ok; constructor <;> assumption,trivial⟩)
+  intro s small ok key t run
+  obtain ⟨v,post,name,checked,write⟩ := BodyLayout.endpointWrite run
+  have child : Safe k (Check.withBody (Check.freshBody (.const false))
+      (Check.exprAt n a (some .int))) :=
+    Safe.withBody Good.fresh fun _ _ => ih.exprAt _ _ (Good.some (Nominal.scalar True.intro))
+  obtain ⟨le,valid,_⟩ := child small ok checked
+  have frame : Pass.Progress true post t := by
+    apply Pass.boundWrite (p := Check.boundPayload a post.cur b) (name := name) (k := key) (y := post)
+    rw [write]; rfl
+  have grew : extent post ≤ extent t :=
+    ⟨(frame.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev frame.bounds⟩
+  have start := ((Pass.step (n+1)).boundConstAt a b).progress (b := true) run
+  have entries : Entries t := by
+    intro j payload hit
+    cases old : post.boundExprs.get? j with
+    | some earlier =>
+      obtain ⟨later,scope⟩ := frame.bounds _ _ old
+      cases Option.some.inj (hit.symm.trans later)
+      rw [scope]
+      have earlierWrite := valid.entries _ _ old
+      unfold FirstWrite Stable at earlierWrite ⊢
+      rw [show BodyLimits.Cache.source t = BodyLimits.Cache.source post from frame.input,
+        frame.flags]
+      exact earlierWrite
+    | none =>
+      have eq : j = key := by
+        by_cases ne : j = key
+        · exact ne
+        rw [((BodyLimits.recordBound_preserves write).2.1 j ne).1,old] at hit
+        contradiction
+      subst j
+      cases Option.some.inj (hit.symm.trans (firstPayload write old))
+      exact ⟨n,a,b,s,v,post,name,t,start.input,start.flags,run,checked,old,rfl,write,
+        (BodyLimits.recordBound_preserves write).2.2 old⟩
+  have prior := newer grew valid
+  refine ⟨Extent.trans le grew,?_,trivial⟩
+  unfold Check.recordBound at write
+  dsimp only at write
+  repeat' first | split at write | contradiction |
+    (cases write; cases prior; constructor <;> assumption)
 
 theorem advance_constTyAt {n k} (_ih : Step n) a b :
     Safe k (Check.constTyAt (n+1) a b) := by

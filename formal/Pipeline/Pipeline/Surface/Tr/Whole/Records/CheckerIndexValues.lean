@@ -4,7 +4,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St M)
 open BodyHistory (bindRun)
-variable {α β κ : Type} [Bound α] [Bound β] {n m : Nat}
+variable {α β κ : Type} [Bound α] [Bound β] {n m : Extent}
 
 omit [Bound α] in
 theorem mapMembers {xs : List α} {step : α → M β}
@@ -13,9 +13,9 @@ theorem mapMembers {xs : List α} {step : α → M β}
   | nil => rw [List.mapM_nil]; exact ret Good.nil
   | cons x xs ih =>
     rw [List.mapM_cons]
-    apply seq (body _ (.head _) _ (Nat.le_refl _))
+    apply seq (body _ (.head _) _ (Extent.refl _))
     intro a m le ha
-    apply seq (ih fun i h j l => body i (.tail _ h) j (Nat.le_trans le l))
+    apply seq (ih fun i h j l => body i (.tail _ h) j (Extent.trans le l))
     intro bs j h hb
     exact ret (Good.cons (Bound.more h ha) hb)
 
@@ -26,9 +26,9 @@ theorem allFor {xs : List α} {step : α → M Bool}
   | nil => apply ret; trivial
   | cons a xs ih =>
     rw [List.allM_cons]
-    apply seq (body a _ (Nat.le_refl _))
+    apply seq (body a _ (Extent.refl _))
     intro b m h _
-    exact either (ih fun a l hl => body a l (Nat.le_trans h hl)) (ret trivial)
+    exact either (ih fun a l hl => body a l (Extent.trans h hl)) (ret trivial)
 
 namespace Good
 
@@ -117,15 +117,15 @@ theorem seqRow {i : Nat} {k : Check.TypeDef → M β}
   intro s h hs v t run
   obtain ⟨a,u,e,r⟩ := bindRun run
   cases e
-  have valid : Good s.types.size s.types[i]! := Good.arrayBang hs.types (Good.row Good.atoms)
-  have owner : ∀ {fs}, s.types[i]!.kind = .struct fs → Good s.types.size (Check.Ty.def_ i) := by
+  have valid : Good (extent s) s.types[i]! := Good.arrayBang hs.types (Good.row Good.atoms)
+  have owner : ∀ {fs}, s.types[i]!.kind = .struct fs → Good (extent s) (Check.Ty.def_ i) := by
     intro fs eq
     by_cases lt : i < s.types.size
     · exact Nominal.single lt
     rw [getElem!_def,Array.getElem?_eq_none (Nat.le_of_not_gt lt)] at eq
     contradiction
-  obtain ⟨large,post⟩ := body _ _ h valid owner (Nat.le_refl _) hs r
-  exact ⟨Nat.le_trans h large,post⟩
+  obtain ⟨large,post⟩ := body _ _ h valid owner (Extent.refl _) hs r
+  exact ⟨Extent.trans h large,post⟩
 
 namespace Good
 theorem bv {s} : Good n (Check.bvType? s) := by
@@ -290,16 +290,16 @@ theorem push {d : Check.TypeDef} {k : Nat → M β}
   intro s h hs v t run
   obtain ⟨i,u,first,last⟩ := bindRun run
   cases first
-  have le := Nat.le_trans h (Nat.le_succ _)
-  have old := newer (Nat.le_succ _) hs
-  have start : State (s.types.size+1)
+  have le := Extent.trans h (Extent.grow (extent s))
+  have old := newer (Extent.grow (extent s)) hs
+  have start : State (extent s).push
       {s with types := s.types.push d, typeUnits := s.typeUnits.push s.cur} :=
     ⟨Good.arrayPush old.types (Bound.more le val),old.names,old.ctors,old.atoms,old.aliases,old.consts,
-      old.callables,old.derived,old.body,old.self,old.subst,old.monoTypes,old.origin,old.pending,old.homes.push⟩
+      old.callables,old.derived,old.body,old.self,old.subst,old.monoTypes,old.origin,old.pending,old.homes.push,old.entries⟩
   obtain ⟨large,post⟩ := rest _ _ le (Nominal.single (Nat.lt_succ_self _))
-    (by simp only [Array.size_push]; exact Nat.le_refl _)
-    (by simp only [Array.size_push]; exact start) last
-  exact ⟨Nat.le_trans le large,post⟩
+    (by simp only [extent,Array.size_push]; exact Extent.refl _)
+    (by simp only [extent,Array.size_push]; exact start) last
+  exact ⟨Extent.trans le large,post⟩
 
 theorem Good.reverse {xs : List α} (h : Good n xs) : Good n xs.reverse :=
   fun _ i => h _ (List.mem_reverse.mp i)

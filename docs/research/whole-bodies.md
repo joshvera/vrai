@@ -206,11 +206,14 @@ uses its existing production values.
 
 `Outstanding` separates four cases before we use the recording proof.
 [BodyLayout.checkedFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutRecorded.lean)
-rules out a missing declaration. The final checker state bounds every
-nominal reference in the initializer signature and in each declaration
-field, including variant payloads. The proof follows those references
-from the recorded action result. The audit exercises a dangling reference
-under a tuple, a variant and an option.
+rules out both a missing declaration and a missing range key. The
+[checker induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerIndices.lean)
+tracks the allocated row count and the earlier endpoint recordings
+that survive in the current state. A nominal ID must be below the count.
+A range carries a successful `tyAt` run whose post-state still has its
+endpoint payloads and scopes preserved. These facts travel with the type
+through aliases, generic substitutions, callable signatures and fields.
+The final table includes fields filled after reserving a recursive row.
 
 After a successful layout and generated check, `RootFailure` distinguishes
 the initializer, successor and first failing predicate. For a predicate,
@@ -233,12 +236,26 @@ does the same from any completed visit. The executable control checks
 a range annotation inside the upper expression, then reuses its keys
 in another unit with a different substitution and receiver type.
 
-Three obligations remain here for `checkedCases`. For a range reached
-through a layout path, we still need to trace its keys to their
-construction. Given that trace, `intervalRecorded` rules out a missing
-key. Failed endpoint visits and failed root scans need classification
-in their respective expression and body contexts. None of these cases
-by itself establishes a source limit.
+`Path.origin` follows the initializer result through the final rows to
+recover the range check. `Path.recorded` applies `intervalRecorded` to
+either key, including equal keys. The audit excludes a dangling nominal
+reference, either missing endpoint under a variant payload, and a
+flipped lower adjustment on a map key. All three contradict a successful
+recording check.
+
+The scanner reads the first writer of a shared endpoint key. That
+writer can be in a different unit or specialization from the range
+that caused the lookup. `endpointSource` recovers the expression check
+in a fresh constant body, the previously empty slot and the scope
+saved at insertion. `EndpointSource.computed` gives the check of the
+exact stored expression for nonliterals. An exclusive integer literal
+can instead store its predecessor at the original span. The audit
+rejects an orphaned payload and checks a block endpoint. The executable
+control checks that folding a fresh upper bound clears the adjustment.
+
+Two obligations remain here for `checkedCases`. Failed endpoint visits
+and the first failed root scan still need named-limit evidence in their
+respective expression and body contexts.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the

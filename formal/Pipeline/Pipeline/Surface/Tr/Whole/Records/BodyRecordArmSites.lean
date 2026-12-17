@@ -7,7 +7,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V IPat)
 open BodyHistory
-open BodyHistory.Index (Good Bound)
+open BodyHistory.Index (Good Bound Extent extent)
 open Front (CTy)
 
 set_option maxHeartbeats 2000000
@@ -18,7 +18,10 @@ variable {st b u z : St} {rs : BodyLimits.RequestRoots st}
   {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   {d n : Nat} {state t : CTy} {tail e : SExpr} {sp : Span}
 
-private theorem resultBound {k : Nat} {v : Option Check.Callable} {sig : Signature}
+private theorem growth (h : Pass.Progress true b u) : extent b ≤ extent u :=
+  ⟨(h.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev h.bounds⟩
+
+private theorem resultBound {k : Extent} {v : Option Check.Callable} {sig : Signature}
     (valid : Good k v) (h : signature v = some sig) : Good k sig.result := by
   unfold signature at h
   split at h <;> try contradiction
@@ -28,29 +31,29 @@ private theorem resultBound {k : Nat} {v : Option Check.Callable} {sig : Signatu
 /-- Read the result at dispatch, before the owner and parameters run.
 The final model's bound would be too late for a sibling branch. -/
 private theorem resultAt {g model} {w : History g model st} {i q}
-    (atBlock : At w i q) : Good q.start.types.size q.sig.result := by
+    (atBlock : At w i q) : Good (extent q.start) q.sig.result := by
   obtain ⟨v,hit,pos⟩ := Option.bind_eq_some_iff.mp atBlock.position
   obtain ⟨start,job⟩ := Index.snapshots w v (List.mem_of_getElem? hit)
-  have localOk : Index.State v.before.types.size (v.job.localState v.before) := by
+  have localOk : Index.State (extent v.before) (v.job.localState v.before) := by
     cases eq : v.job with
     | ordinary =>
       simp only [Job.localState]
       checker_index
     | instanceOf mb =>
       rw [eq] at job
-      change Good v.before.types.size mb at job
+      change Good (extent v.before) mb at job
       simp only [Job.localState]
       checker_index
-  have size : v.before.types.size = (v.job.localState v.before).types.size := by
+  have same : extent v.before = extent (v.job.localState v.before) := by
     cases v.job <;> rfl
-  have keyOk : Index.Safe v.before.types.size v.job.key := by
+  have keyOk : Index.Safe (extent v.before) v.job.key := by
     cases v.job <;> simp only [Job.key] <;> checker_index
   unfold blockAt lookup at pos
   cases key : v.job.key.run (v.job.localState v.before) with
   | error => rw [key] at pos; contradiction
   | ok pair =>
     obtain ⟨name,a⟩ := pair
-    obtain ⟨_,hs,_⟩ := keyOk (Nat.le_of_eq size) (size ▸ localOk) key
+    obtain ⟨_,hs,_⟩ := keyOk (by rw [← same]; exact Extent.refl _) (same ▸ localOk) key
     simp only [key,okBind] at pos
     cases sig : signature (a.callables.get? name) with
     | none => rw [sig] at pos; contradiction
@@ -65,10 +68,10 @@ private theorem resultAt {g model} {w : History g model st} {i q}
         obtain ⟨⟨o,y⟩,owner,rest⟩ := bindResult run
         obtain ⟨⟨body,m⟩,args,last⟩ := bindResult rest
         have one := (show Pass.Safe v.job.owner by
-          cases v.job <;> unfold Job.owner <;> checker_effect).tables owner
+          cases v.job <;> unfold Job.owner <;> checker_effect).progress (b := true) owner
         have two := (show Pass.Safe (parameters v.job.item s o) by
-          unfold parameters; checker_effect).tables args
-        have valid := Bound.more (one.trans two).size (resultBound (hs.callables name) sig)
+          unfold parameters; checker_effect).progress (b := true) args
+        have valid := Bound.more (growth (one.trans two)) (resultBound (hs.callables name) sig)
         cases last
         cases v.job <;> exact valid
 
@@ -100,20 +103,20 @@ private theorem source {g model step xs}
     exact ⟨depth,w,i,q,ss,s,start,visit,act,result,body,entered,.next before head⟩
 
 private theorem suffix {start ss xs}
-    (prev : Before d start ss b xs) (valid : Index.State start.types.size start)
+    (prev : Before d start ss b xs) (valid : Index.State (extent start) start)
     (run : (BodyStmt.steps d state ss tail).run start = .ok ((),z)) :
-    Index.State b.types.size b ∧ (BodyStmt.steps d state xs tail).run b = .ok ((),z) := by
+    Index.State (extent b) b ∧ (BodyStmt.steps d state xs tail).run b = .ok ((),z) := by
   induction prev with
   | here => exact ⟨valid,run⟩
   | next _ head ih =>
     obtain ⟨_,hit,rest⟩ := BodyStmt.stepsCons ih.2
     rw [head] at hit; cases hit
-    exact ⟨((Index.step d).stepStmtAt _ (Nat.le_refl _) ih.1 head).2.1,rest⟩
+    exact ⟨((Index.step d).stepStmtAt _ (Extent.refl _) ih.1 head).2.1,rest⟩
 
 private theorem interval (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b [] tail z n Γ c alg out) :
     BodyStmt.Guard.Registry c.st ∧ c.unit < c.st.units.size ∧ c.st.opaqueTys = [] ∧
-    Index.State b.types.size b ∧ Good b.types.size rs.state ∧ Pass.Tables z c.st := by
+    Index.State (extent b) b ∧ Good (extent b) rs.state ∧ Pass.Tables z c.st := by
   have here := reached.site
   obtain ⟨g,model,hc⟩ := here.checked
   obtain ⟨depth,w,i,q,ss,s,start,atQ,act,result,body,entered,prev⟩ :=
@@ -129,7 +132,7 @@ private theorem interval (selected : BodyLimits.roots st = .ok rs)
     BodyStmt.stepBlockRun] at block
   obtain ⟨_,endState,entry,run,exit⟩ := scopeRun block
   rw [entered] at entry; cases entry
-  obtain ⟨le,ok,_⟩ := Index.Safe.enter (Nat.le_refl _) (Index.stateAt atQ) entered
+  obtain ⟨le,ok,_⟩ := Index.Safe.enter (Extent.refl _) (Index.stateAt atQ) entered
   obtain ⟨valid,rest⟩ := suffix prev ok run
   have post : Pass.Tables z finish := by
     have same : (BodyStmt.steps (checkDepth-1) rs.state [] tail).run b = .ok ((),z) := reached.run
@@ -144,7 +147,7 @@ private theorem interval (selected : BodyLimits.roots st = .ok rs)
     exact here.frame.unit.symm.trans unit
   rw [here.finalState]
   exact ⟨BodyStmt.Guard.registered w selected,caller.symm ▸ Pass.unitAt atQ,Pass.noOpaque w,
-    valid,Bound.more (Nat.le_trans le (prev.progress.tables rfl).size) good,
+    valid,Bound.more (Extent.trans le (growth prev.progress)) good,
     post.trans (last.trans after)⟩
 
 variable {arms pre rest : Arms} {p : Pattern} {body : SExpr} {s : Span} {seen : List IPat}
@@ -186,8 +189,8 @@ private theorem prepend {a m y next : St} {pat : IPat}
 Keep both the checked prefix and the state delivered to the branch. -/
 private theorem atArm (reg : BodyStmt.Guard.Registry c.st)
     (runs : ArmRuns d t state sp b seen (pre ++ .mk p body s :: rest) z)
-    (valid : Index.State b.types.size b) (arg : Good b.types.size t)
-    (result : Good b.types.size state) (unit : b.cur = c.unit) (after : Pass.Tables z c.st) :
+    (valid : Index.State (extent b) b) (arg : Good (extent b) t)
+    (result : Good (extent b) state) (unit : b.cur = c.unit) (after : Pass.Tables z c.st) :
     ∃ q a pat m y, (stepPrefix d t state pre).run b = .ok ((),q) ∧
       Check.enter.run q = .ok ((),a) ∧ (Check.patternAt d p t none).run a = .ok (pat,m) ∧
       (Check.stepBranchAt d body state).run m = .ok ((),y) ∧
@@ -198,7 +201,7 @@ private theorem atArm (reg : BodyStmt.Guard.Registry c.st)
     | cons enter pattern child leave later =>
       have post := (((Pass.step d).stepBranchAt _ _).tables child).trans
         ((Pass.Safe.leave.tables leave).trans ((armTables later).trans after))
-      obtain ⟨le,ok,_⟩ := Index.Safe.enter (Nat.le_refl _) valid enter
+      obtain ⟨le,ok,_⟩ := Index.Safe.enter (Extent.refl _) valid enter
       have cur := (Pass.Safe.enter.progress (b := true) enter).cur.trans unit
       exact ⟨_,_,_,_,_,rfl,enter,pattern,child,
         BodyStmt.Guard.orderedPrefixes reg ok (Bound.more le arg) pattern cur post⟩
@@ -206,13 +209,13 @@ private theorem atArm (reg : BodyStmt.Guard.Registry c.st)
     obtain ⟨p',body',s'⟩ := arm
     cases runs with
     | cons enter pattern child leave later =>
-      obtain ⟨l₁,start,_⟩ := Index.Safe.enter (Nat.le_refl _) valid enter
+      obtain ⟨l₁,start,_⟩ := Index.Safe.enter (Extent.refl _) valid enter
       obtain ⟨l₂,mid,_⟩ := (Index.step d).patternAt _ _ _ (Bound.more l₁ arg)
-        Good.none (Nat.le_refl _) start pattern
+        Good.none (Extent.refl _) start pattern
       obtain ⟨l₃,finish,_⟩ := (Index.step d).stepBranchAt _ _
-        (Bound.more (Nat.le_trans l₁ l₂) result) (Nat.le_refl _) mid child
-      obtain ⟨l₄,ok,_⟩ := Index.Safe.leave (Nat.le_refl _) finish leave
-      have le := Nat.le_trans (Nat.le_trans l₁ l₂) (Nat.le_trans l₃ l₄)
+        (Bound.more (Extent.trans l₁ l₂) result) (Extent.refl _) mid child
+      obtain ⟨l₄,ok,_⟩ := Index.Safe.leave (Extent.refl _) finish leave
+      have le := Extent.trans (Extent.trans l₁ l₂) (Extent.trans l₃ l₄)
       have progress := (Pass.Safe.enter.progress (b := true) enter).trans
         ((((Pass.step d).patternAt _ _ _).progress pattern).trans
           ((((Pass.step d).stepBranchAt _ _).progress child).trans (Pass.Safe.leave.progress leave)))
@@ -235,7 +238,7 @@ theorem stepArmLookups {v : V} {k : Nat}
   obtain ⟨_,_,check,runs⟩ := stepMatch selected reached
   rw [expr] at check; cases check
   obtain ⟨reg,home,clear,valid,result,after⟩ := interval selected reached
-  obtain ⟨le,start,val⟩ := (Index.step d).exprAt _ none Good.none (Nat.le_refl _) valid expr
+  obtain ⟨le,start,val⟩ := (Index.step d).exprAt _ none Good.none (Extent.refl _) valid expr
   have cur := (((Pass.step d).exprAt _ _).progress (b := true) expr).cur.trans reached.site.frame.unit
   obtain ⟨q,a,pat,m,y,prior,entry,pattern,child,facts⟩ :=
     atArm reg runs start (Good.val val) (Bound.more le result) cur after

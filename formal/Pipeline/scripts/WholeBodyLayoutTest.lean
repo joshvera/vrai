@@ -123,6 +123,10 @@ open _root_.Surface in
     else
       unless t.boundExprs.size == 1 do
         throw <| IO.userError "an equal upper endpoint failed to share the key"
+  let (.range _ "3",folded) ← IO.ofExcept (((Check.tyAt checkDepth (interval 4 false)).run st).mapError (·.msg))
+    | throw <| IO.userError "exclusive upper did not fold to 3"
+  let some (.mk (.int 3) ⟨15,16⟩,0,false) := folded.boundExprs.get? "3"
+    | throw <| IO.userError "folded upper lost its span or decremented twice"
   IO.println "Checked distinct, shared and exclusive endpoint recordings"
 
 open _root_.Surface in
@@ -156,6 +160,64 @@ open _root_.Surface in
       | throw <| IO.userError s!"lost the original endpoint scope at {k}"
   IO.println "Checked nested endpoint writes and retained specialization scopes"
 
+/-- Neither endpoint can be missing under a variant and a map. The
+empty first row is skipped by the generated state predicate. -/
+theorem missingPayloadBound {st : _root_.Surface.Check.St} {g m key i j lo hi k}
+    (initial : st.callables.get? key = some (.action [] (.def_ i)))
+    (visible : st.opaqueTys.contains i = false)
+    (state : st.types[i]? = some ⟨"State",.struct [⟨"bucket",.def_ j⟩]⟩)
+    (home : st.typeUnits[i]? = some 0)
+    (payload : st.opaqueTys.contains j = false)
+    (row : st.types[j]? = some ⟨"Bucket",.variant [⟨"Empty",[]⟩,
+      ⟨"Slot",[⟨"entries",.map .bool (.option (.range lo hi))⟩]⟩]⟩)
+    (side : k ∈ [lo,hi]) (missing : st.boundExprs.get? k = none) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok st := by
+  intro hc
+  have path : Path (BodyLimits.stateScope st 0) 5 (.def_ i) 1 (.range lo hi) :=
+    .child (.child (.child (.child .here rfl (.field visible state home (.head _)))
+      rfl (.payload payload row (.tail _ (.head _)) (.head _)))
+      rfl .value) rfl .option
+  exact path.recorded hc initial side missing
+
+/-- The translator ignores the lower adjustment. Even a present entry
+with that bit flipped cannot be the result of the recording check. -/
+theorem adjustedMapKey {st : _root_.Surface.Check.St} {g m key i lo hi e u}
+    (initial : st.callables.get? key = some (.action [] (.def_ i)))
+    (visible : st.opaqueTys.contains i = false)
+    (state : st.types[i]? = some ⟨"State",.struct [⟨"m",.map (.range lo hi) .bool⟩]⟩)
+    (home : st.typeUnits[i]? = some 0)
+    (wrong : st.boundExprs.get? lo = some (e,u,true)) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok st := by
+  intro hc
+  have path : Path (BodyLimits.stateScope st 0) 3 (.def_ i) 1 (.range lo hi) :=
+    .child (.child .here rfl (.field visible state home (.head _))) rfl .key
+  obtain ⟨_,_,_,_,_,_,_,run,frame⟩ := path.origin hc initial
+  obtain ⟨⟨x,v,hit⟩,_⟩ := intervalPresent run
+  have saved := (show BodyHistory.Pass.BoundFrame _ st from frame) lo _ hit
+  exact nomatch (wrong.symm.trans saved.1)
+
+/-- Keeping the recorded payload but deleting its scope cannot be the
+result of checking, including for keys shared across units. -/
+theorem orphanedEndpoint {st : _root_.Surface.Check.St} {g m key e u adj}
+    (hit : st.boundExprs.get? key = some (e,u,adj))
+    (lost : st.boundNames.get? key = none) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok st := by
+  intro hc
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,scope⟩ := endpointSource hc hit
+  rw [lost] at scope
+  contradiction
+
+open _root_.Surface in
+theorem checkedBlockEndpoint {st : Check.St} {g m key b sp u adj}
+    (hc : Check.checkModel g m true = .ok st)
+    (hit : st.boundExprs.get? key = some (.mk (.block b) sp,u,adj)) :
+    ∃ d s v z name, BodyHistory.Stable s st ∧ s.cur = u ∧
+      BodyHistory.Pass.modeBits st = BodyHistory.Pass.modeBits s ∧
+      (Check.exprAt d (.mk (.block b) sp) (some .int)).run
+        {s with body := Check.freshBody (.const false)} = .ok (v,z) ∧
+      st.boundNames.get? key = some (z.boundInfo name) :=
+  (endpointSource hc hit).computed (by intro i span eq; cases eq)
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -177,6 +239,8 @@ open _root_.Surface in
     ``FirstFailure.position, ``rootFailure, ``checkedFailure, ``danglingPayload,
     ``endpointWrite, ``endpointPresent, ``retainedByWrite, ``intervalWrites, ``intervalMissing,
     ``BodyHistory.Pass.BoundFrame.same, ``BodyHistory.Pass.BoundFrame.trans,
+    ``FieldOf.good, ``Path.origin, ``Path.recorded, ``missingPayloadBound, ``adjustedMapKey,
+    ``endpointSource, ``EndpointSource.computed, ``orphanedEndpoint, ``checkedBlockEndpoint,
     ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
   for name in names do
     for ax in ← Lean.collectAxioms name do
