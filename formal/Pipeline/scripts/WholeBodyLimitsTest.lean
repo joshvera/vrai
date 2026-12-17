@@ -2,9 +2,8 @@ import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
-/-! Graph-level controls for #440. Demand a successful recording check even
-for the negative cases. The messages pin current behavior, not the definition
-of a source limit. -/
+/-! Graph-level controls for #440. Limit fixtures require a successful recording
+check. The ill-typed or-pattern must fail before selection. -/
 namespace WholeBodyLimits
 open Surface
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
@@ -40,6 +39,35 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
             tyArgs := [], span := ⟨63, 218⟩, items := [init, next] ++ predicate.toList ++ extra },
     .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
+
+-- Only the last pattern of (true, y) | (false, y) => y changes.
+private def tupleAlternatives (both : Bool) : Graph :=
+  let s := Expr.mk (.tuple [.mk (.bool false) ⟨121,126⟩, .mk (.int 7) ⟨128,129⟩]) ⟨120,130⟩
+  let a := Pattern.mk (.tuple [.mk (.bool true) ⟨134,138⟩,
+    .mk (.path (path "y" 140)) ⟨140,141⟩]) ⟨133,142⟩
+  let last := if both then PatternKind.path (path "y" 153) else .wild
+  let b := Pattern.mk (.tuple [.mk (.bool false) ⟨146,151⟩,
+    .mk last ⟨153,154⟩]) ⟨145,155⟩
+  let arm := Arm.mk (.mk (.or [a,b]) ⟨133,155⟩) (ref "y" 159) ⟨133,160⟩
+  graph (ty "Int" 45) (some (.mk (.match_ s [arm]) ⟨114,162⟩))
+
+#eval show IO Unit from do
+  match Check.checkModel (tupleAlternatives false) "demo" true with
+  | .error d =>
+    unless d.msg == "every alternative must bind y, with one type" do
+      throw <| IO.userError s!"unexpected or-pattern rejection {d.msg}"
+  | .ok _ => throw <| IO.userError "checker accepted an alternative missing y"
+  let st ← IO.ofExcept ((Check.checkModel (tupleAlternatives true) "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "tuple alternatives failed selection"
+  unless rs.initial.key == "State::init" && rs.next.key == "State::next" && rs.tests.isEmpty do
+    throw <| IO.userError "unexpected tuple match roots"
+  let some (.local_ "y") := st.resAt.get? (0,159,160)
+    | throw <| IO.userError "missing match body resolution"
+  let .ok () := scan st | throw <| IO.userError "tuple alternatives failed the limit scan"
+  let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+  let init := (rs.initial.fn, rs.initial.unit, rs.initial.key)
+  let _ ← IO.ofExcept (Pipeline.Surface.Tr.stepActOf st layout init (fun _ => none) false)
+  IO.println "Rejected the missing or-pattern binding and translated the selected tuple initializer"
 
 private def binder (seq : Bool) : Binder :=
   let xs : List Expr := [.mk (.int 1) ⟨132, 133⟩]
