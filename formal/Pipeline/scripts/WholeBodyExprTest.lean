@@ -545,6 +545,18 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
     Expr.mk (.block (.mk (earlier ++ [bind]) (ref "y" ⟨33,34⟩) ⟨0,35⟩)) ⟨0,35⟩
   let lit := Expr.mk (.int 1) ⟨29,30⟩
   checkFuelBoundary (block [] nat lit) none .nat .int 6
+  let .block yes := (block [] nat lit).k
+    | throw <| IO.userError "expected the annotated Nat block"
+  let cond := Expr.mk (.if_ (.mk (.bool true) ⟨2,6⟩) yes (some (.mk (.int 2) ⟨42,43⟩))) ⟨0,43⟩
+  checkFuelBoundary cond none .int .int 7
+  let (_,st) ← IO.ofExcept (((Check.expr cond none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "join" }
+  unless cx.tyAtRec 0 ⟨33,34⟩ == some .nat && cx.tyAtRec 0 ⟨42,43⟩ == some .int do
+    throw <| IO.userError "lost the distinct branch types at the integer join"
+  let term ← IO.ofExcept (tr 7 .empty (fun _ => none) cx cond)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.int 1) do
+    throw <| IO.userError "widening the result changed the selected Nat value"
+  IO.println "Checked a Nat then block joined with an Int else at the fuel boundary"
   checkFuelBoundary (block [] seq (.mk (.seq [lit]) ⟨28,31⟩)) none (.seq .nat) (.seq .int) 9
   for negative in [false,true] do
     let one := Expr.mk (.int 1) ⟨7,8⟩

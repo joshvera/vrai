@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
+import Pipeline.Surface.Tr.Whole.Records.BodyStmt
 
 /-! F0019, #440. A value conditional collects the entire else-if chain
 before checking a branch. Recover the state before the first guard,
@@ -163,12 +164,151 @@ private theorem freshAfterSeed {rows : IfRows} {j} {y : V}
   rw [Array.set!_eq_setIfInBounds,getElem!_pos _ _ (by simpa using size),
     Array.getElem_setIfInBounds_ne (by simpa using size) (Nat.ne_of_gt later),Array.getElem_map]
 
+open Front (lay)
+
+/-- On disagreement the final loop can only widen an integer to Int. -/
+private def widen (xs : List V) (t : Check.Ty) : Check.M Check.Ty :=
+  forIn xs t fun v a =>
+    if v.ty != a && Check.isInt a && Check.isInt v.ty then pure (.yield .int)
+    else pure (.yield a)
+
+private theorem widenLayout {xs t out}
+    (run : (widen xs t).run b = .ok (out,z)) : LayoutEq t out := by
+  induction xs generalizing t with
+  | nil =>
+    rw [widen,List.forIn_nil] at run
+    cases run
+    exact fun _ _ => rfl
+  | cons x xs ih =>
+    rw [widen,List.forIn_cons] at run
+    obtain ⟨_,_,step,tail⟩ := bindRun run
+    split at step
+    · rename_i ints
+      cases step
+      intro st n
+      refine Eq.trans ?_ (ih (t := .int) tail st n)
+      have int := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ints).1).2
+      cases t <;> first | contradiction | cases n <;> rfl
+    · cases step
+      exact ih tail
+
+private abbrev IfLoop := Option Check.Ty × Option Check.Ty × Array (Option V)
+
+private def ifLoop (d : Nat) (rows : IfRows) (is : List Nat) (state : IfLoop) : Check.M IfLoop :=
+  forIn is state fun i s => do
+    let _ ← Check.exprAt d rows[i]!.1 (some .bool)
+    if s.2.2[i]!.isNone then
+      let v ← Check.blockAt d rows[i]!.2 s.1
+      if s.1.isNone then
+        pure (.yield (some (Check.siblingTy v.ty),some v.ty,s.2.2.set! i (some v)))
+      else pure (.yield (s.1,s.2.1,s.2.2.set! i (some v)))
+    else pure (.yield (s.1,s.2.1,s.2.2))
+
+/-- Later entries may be reused or checked. Neither case changes the
+first written result or the seed used by joinSiblings. -/
+private theorem ifLoopHead {rows is t f ts u g us}
+    (run : (ifLoop d rows is (some t,f,ts)).run b = .ok ((u,g,us),z))
+    (later : ∀ i ∈ is, 0 < i) (h : ts[0]? = some (some v)) :
+    u = some t ∧ g = f ∧ us[0]? = some (some v) := by
+  induction is generalizing b ts with
+  | nil =>
+    rw [ifLoop,List.forIn_nil] at run
+    cases run
+    exact ⟨rfl,rfl,h⟩
+  | cons j js ih =>
+    rw [ifLoop,List.forIn_cons] at run
+    obtain ⟨_,_,step,tail⟩ := bindRun run
+    obtain ⟨_,_,_,rest⟩ := bindRun step
+    have more := fun i m => later i (List.mem_cons_of_mem j m)
+    split at rest
+    · obtain ⟨y,a,_,ret⟩ := bindRun rest
+      simp only [Option.isNone_some,Bool.false_eq_true,↓reduceIte] at ret
+      cases ret
+      apply ih tail more
+      rw [Array.set!_eq_setIfInBounds,Array.getElem?_setIfInBounds_ne (Nat.ne_of_gt (later j List.mem_cons_self))]
+      exact h
+    · cases rest
+      exact ih tail more h
+
+private theorem afterFirst {rows : IfRows} {tail : IfRows} {t f u g us} {ts : Array (Option V)}
+    {y : V}
+    (run : (ifLoop d rows ((List.range tail.size).map Nat.succ)
+      (some t,f,ts.set! 0 (some y))).run b = .ok ((u,g,us),z)) (size : 0 < ts.size) :
+    g = f ∧ us[0]? = some (some y) := by
+  refine (ifLoopHead run ?_ ?_).2
+  · intro i mem
+    obtain ⟨j,_,rfl⟩ := List.mem_map.mp mem
+    exact Nat.succ_pos _
+  · simp [Array.set!_eq_setIfInBounds,size]
+
+private theorem afterGuard {rows tail : IfRows} {w : Option Check.Ty} {f u g us} {m : St} {ts : Array (Option V)}
+    {y : V} {o : ForInStep IfLoop}
+    (step : ((if w.isNone then pure (.yield (some (Check.siblingTy y.ty),some y.ty,ts.set! 0 (some y)))
+         else pure (.yield (w,f,ts.set! 0 (some y)))) : Check.M (ForInStep IfLoop)).run b = .ok (o,m))
+    (run : (match o with
+      | .done a => (pure a : Check.M IfLoop)
+      | .yield a => ifLoop d rows ((List.range tail.size).map Nat.succ) a).run m = .ok ((u,g,us),z))
+    (size : 0 < ts.size) (layout : ∀ t, f = some t → LayoutEq y.ty t) :
+    us[0]? = some (some y) ∧ (∀ t, g = some t → LayoutEq y.ty t) := by
+  cases w with
+  | none =>
+    cases step
+    obtain ⟨rfl,head⟩ := afterFirst (d := d) (rows := rows) (tail := tail)
+      (t := Check.siblingTy y.ty) (f := some y.ty) (y := y) run size
+    exact ⟨head,by intro t hit; cases hit; exact fun _ _ => rfl⟩
+  | some t =>
+    cases step
+    obtain ⟨rfl,head⟩ := afterFirst (d := d) (rows := rows) (tail := tail)
+      (t := t) (f := f) (y := y) run size
+    exact ⟨head,layout⟩
+
+private theorem firstOutput {ts : Array (Option V)}
+    (h : ts[0]? = some (some v)) : ∃ rest, ts.toList.filterMap id = v::rest := by
+  rw [← Array.getElem?_toList] at h
+  generalize ts.toList = xs at *
+  cases xs with
+  | nil => cases h
+  | cons a as =>
+    simp at h
+    subst a
+    exact ⟨as.filterMap id,rfl⟩
+
+private theorem joinedFirst {ts : Array (Option V)} {f : Check.Ty}
+    (h : ts[0]? = some (some v)) (same : LayoutEq v.ty f) (types : List Check.Ty) :
+    LayoutEq v.ty (((ts.toList.filterMap id).map
+      (Check.coerce · (Check.joinSiblings f types))).head!.ty) := by
+  obtain ⟨_,eq⟩ := firstOutput h
+  rw [eq,List.map_cons]
+  intro st n
+  have shape := (same st n).trans (joinLayout (ts := types)).symm
+  exact shape.trans (coerceLayout shape).symm
+
+/-- The first block was checked against the sibling type of the
+earlier seed. Nonempty blocks forget literal metadata but not the type. -/
+private theorem seedBlockLayout {t}
+    (block : (Check.blockAt d yes (some (Check.siblingTy t))).run b = .ok (v,z)) :
+    LayoutEq v.ty t := by
+  obtain ⟨ss,tail,p⟩ := yes
+  cases d with
+  | zero => rw [Check.blockAt.eq_def] at block; contradiction
+  | succ d =>
+    rw [BodyStmt.blockRun] at block
+    obtain ⟨_,_,_,scope,_⟩ := BodyHistory.scopeRun block
+    obtain ⟨y,_,values,ret⟩ := bindRun scope
+    cases ret
+    unfold BodyStmt.values at values
+    obtain ⟨_,_,_,run⟩ := bindRun values
+    intro st n
+    have shape : lay st n y.ty = lay st n t :=
+      (inferredLayout run st n).trans (siblingLayout (t := t))
+    cases ss <;> exact shape
+
 set_option maxHeartbeats 800000 in
-/-- Every successful value conditional checks its first then block
-immediately after its guard, with the expectation left by inference. -/
+/-- The first then block runs immediately after its guard. Its layout
+survives sibling coercion, integer widening and nested-span writes. -/
 theorem valueChainRun
     (run : (Check.exprBodyAt (i+1) (.mk (.if_ test yes (some other)) sp) w).run b = .ok (v,z)) :
-    ∃ d u hint y, i = d+1 ∧ IfFirst d b w test yes other u hint y := by
+    ∃ d u hint y, i = d+1 ∧ IfFirst d b w test yes other u hint y ∧ LayoutEq y.ty v.ty := by
   rw [Check.exprBodyAt.eq_def] at run
   change (Check.ifExprAt i _ w).run b = .ok (v,z) at run
   cases i with
@@ -201,7 +341,7 @@ theorem valueChainRun
       split at select
       case' isFalse skip =>
         have seed : IfPrefix d b w test yes other b w := ⟨_,_,_,chain,.direct probe skip⟩
-        obtain ⟨_,_,checks,_⟩ := bindRun select
+        obtain ⟨⟨want,first,ts⟩,post,checks,finish⟩ := bindRun select
       case' isTrue choose =>
         simp only [Bool.and_eq_true,Option.isNone_iff_eq_none] at choose
         obtain ⟨rfl,rfl⟩ := choose
@@ -214,7 +354,7 @@ theorem valueChainRun
           obtain ⟨y,a,block,rest⟩ := bindRun body
           have seed : IfPrefix d b none test yes other a (some (Check.siblingTy y.ty)) :=
             ⟨_,_,_,chain,.search probe rfl choice ⟨List.mem_range.mp (index j rfl),y,block,rfl⟩⟩
-          obtain ⟨_,_,checks,_⟩ := bindRun rest
+          obtain ⟨⟨want,first,ts⟩,post,checks,finish⟩ := bindRun rest
         case' none =>
           obtain ⟨flag,m,probeElse,rest⟩ := bindRun body
           cases contextProbe probeElse
@@ -223,21 +363,47 @@ theorem valueChainRun
             obtain ⟨y,a,fallback,rest⟩ := bindRun rest
             have seed : IfPrefix d b none test yes other a (some (Check.siblingTy y.ty)) :=
               ⟨_,_,_,chain,.search probe rfl choice ⟨false,probeElse,y,fallback,rfl⟩⟩
-            obtain ⟨_,_,checks,_⟩ := bindRun rest
+            obtain ⟨⟨want,first,ts⟩,post,checks,finish⟩ := bindRun rest
           case' true =>
             have seed : IfPrefix d b none test yes other b none :=
               ⟨_,_,_,chain,.search probe rfl choice ⟨true,probeElse,rfl,rfl⟩⟩
-            obtain ⟨_,_,checks,_⟩ := bindRun rest
+            obtain ⟨⟨want,first,ts⟩,post,checks,finish⟩ := bindRun rest
       all_goals
         rw [Array.size_append,show #[(test,yes)].size = 1 from rfl,Nat.add_comm,
           List.range_succ_eq_map,List.forIn_cons] at checks
-        obtain ⟨_,_,one,_⟩ := bindRun checks
+        obtain ⟨o,r,one,loop⟩ := bindRun checks
         obtain ⟨x,m,checked,thenStep⟩ := bindRun one
         first | rw [freshHead size] at thenStep
               | rw [freshAfterSeed size later] at thenStep
         rw [Option.isNone_none,ite_eq_left rfl] at thenStep
-        obtain ⟨y,n,block,_⟩ := bindRun thenStep
+        obtain ⟨y,n,block,ret⟩ := bindRun thenStep
         rw [zero] at checked block
-        exact ⟨d,m,_,y,rfl,_,x,n,seed,checked,block⟩
+        refine ⟨d,m,_,y,rfl,⟨_,x,n,seed,checked,block⟩,?_⟩
+        have head := afterGuard (d := d) (rows := #[(test,yes)] ++ rows) (tail := rows)
+          (y := y) (u := want) (g := first) (us := ts) (z := post) ret
+          (by cases o <;> exact loop) (by simpa using size)
+        have keep : ts[0]? = some (some y) ∧ (∀ f, first = some f → LayoutEq y.ty f) := by
+          apply head
+          intro t eq
+          cases eq <;> exact seedBlockLayout block
+        obtain ⟨acc,_,_,rest⟩ := bindRun finish
+        cases first
+        all_goals
+          obtain ⟨ty,_,wide,write⟩ := bindRun rest
+          have widened := widenLayout wide
+          obtain ⟨_,_,_,record⟩ := bindRun write
+          have final : v.ty = ty := by
+            split at record
+            · obtain ⟨_,_,_,ret⟩ := bindRun record
+              cases ret; rfl
+            · cases record; rfl
+          rw [final]
+          intro st n
+          refine Eq.trans ?_ (widened st n)
+          first
+          | exact joinedFirst keep.1 (keep.2 _ rfl) _ st n
+          | obtain ⟨_,eq⟩ := firstOutput keep.1
+            rw [eq]
+            rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

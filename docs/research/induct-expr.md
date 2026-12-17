@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 34
+# F0019 expression induction, #440 checkpoint 35
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,20 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 35 removes the first branch layout from `IfBranches`.
+`valueChainRun` now proves equality of the first then block's layout
+and the result layout at every layout depth. Later iterations can
+check a block or reuse a seed. Neither changes index zero or the type
+used for the sibling join. Filtering the completed array therefore
+leaves the first result at the head. Its layout survives coercion to
+the joined type and the final loop's widening of integers to `Int`.
+
+The control joins a `Nat` local from the first block with an `Int`
+literal, checks the separate recordings and the selected value at fuel
+seven, and checks exhaustion at six. `branchJoin` still needs a then
+block outside `NamedLets` and the else translation. There are 22 named
+obligations.
+
 Checkpoint 34 recovers the first then block's actual expectation and
 check. The checker starts searching for a sibling only if the first
 tail needs context. The first search probe sees that same tail and
@@ -252,9 +266,7 @@ state and the expectation supplied by the selected sibling or caller.
 including an empty statement list. `ScanTrace.valueBlockReads` supplies
 annotation replay at the block's own fuel. The new control evaluates
 a conditional with two annotated, shadowing bindings at fuel nine and
-checks exhaustion at eight. `branchJoin` still needs the result layout,
-a then block outside `NamedLets` and the else translation. The sketch
-has 22 named obligations.
+checks exhaustion at eight.
 
 Checkpoint 33 proves the guard translation for every value conditional.
 [`valueChainRun`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprIf.lean)

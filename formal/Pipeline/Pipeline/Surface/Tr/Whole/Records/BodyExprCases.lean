@@ -195,7 +195,7 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     BodyUse rs (i+1) b (.mk (.if_ test yes (some other)) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none →
     IfScan walk c n test yes other → i = j+1 → IfFirst j b w test yes other a hint y →
-    IfBranches st n Φ Γ c τ yes other y
+    IfBranches n Φ Γ c τ yes other
   branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
     c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
@@ -440,9 +440,10 @@ theorem Cases.translate (casesAt : Cases rs c)
   | if_ test yes tail =>
     obtain ⟨other,rfl,visits⟩ := (go.budget here.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain
-    obtain ⟨j,a,hint,y,depth,first⟩ := valueChainRun checked
+    obtain ⟨j,a,hint,y,depth,first,shape⟩ := valueChainRun checked
     have branches := laws.conditional here go plain seen depth first
-    apply go.ifTerm plain here.toFrame here.path depth first seen (collectionRead read) branches
+    apply go.ifTerm plain here.toFrame here.path depth first seen (collectionRead read)
+      ((shape _ _).trans layout) branches
     intro i ss tail p m cx z e t n shape inner enter pos visit
     have nested := NestedScopes.thenBody under here.path depth first shape inner enter pos visit
     exact ⟨TypeHistory.layouts (atScope nested).history (step nested Γ).budget,step nested⟩

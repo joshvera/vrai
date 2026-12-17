@@ -2149,11 +2149,10 @@ theorem Descent.ifGuard {test yes other walk u hint y}
     guard (fun _ _ _ trace => trace.boolLayout)
   exact ⟨t,boolAt ok⟩
 
-/-- The layout after the sibling join remains to be established. Only
-patterns outside NamedLets still require a then-block translation. -/
-structure IfBranches (st : St) (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
-    (τ : Ty) (yes : _root_.Surface.Block) (other : SExpr) (y : V) : Prop where
-  layout : Front.lay st Front.layDepth y.ty = some τ
+/-- Only patterns outside NamedLets still require a then-block translation.
+The checker run supplies the joined layout for the first branch. -/
+structure IfBranches (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (τ : Ty) (yes : _root_.Surface.Block) (other : SExpr) : Prop where
   pattern : ∀ ss tail p, yes = .mk ss tail p → ¬ NamedLets c ss →
     ∃ t, trBlock (n-1) Φ Γ c ss tail = .ok ⟨τ,t⟩
   tail : ∃ t, trAt n Φ Γ c τ other = .ok t
@@ -2165,7 +2164,8 @@ theorem Descent.ifTerm {test yes other walk u hint y}
     (depth : d = i+1) (first : IfFirst i before want test yes other u hint y)
     (scan : IfScan walk cx n test yes other)
     (read : cx.tyAt sp = .ok τ)
-    (branches : IfBranches st n Φ Γ cx τ yes other y)
+    (joined : Front.lay st Front.layDepth y.ty = some τ)
+    (branches : IfBranches n Φ Γ cx τ yes other)
     (step : ∀ {j ss tail p a c z e t k}, yes = .mk ss tail p → i = j+1 →
       Check.enter.run u = .ok ((),a) → NameVisit j tail hint cx a ss (n-1) c z e t k →
       ValuePath rs c j z e t k → LayoutRecording rs c ∧ ∀ Δ, Descent rs d Φ Δ c) :
@@ -2185,7 +2185,7 @@ theorem Descent.ifTerm {test yes other walk u hint y}
       cases ret
       have reads : NameReads cx ss := ScanTrace.valueBlockReads scan.branch names
       have layout : Front.lay st Front.layDepth result.ty = some τ := by
-        cases ss <;> exact branches.layout
+        cases ss <;> exact joined
       refine names.translate (rs := rs) reads (by omega : j ≤ d) values
         ((frame.transport first.preserves).entered enter) layout ?_
       intro c z e t k pos
