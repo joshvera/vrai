@@ -522,6 +522,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``missingState, ``guardName,
     ``slotDepth, ``slotRoles, ``Spare.deeper, ``Spare.bind,
     ``Spare.binding, ``Spare.move, ``StmtPath.spare, ``Frame.temp,
+    ``Guard.variableRead, ``Guard.Reads.field, ``Guard.protectedTemp, ``Guard.unchanged,
+    ``Guard.empty, ``Guard.named, ``Guard.letsAppend, ``Guard.readyAppend, ``Guard.Valid.joined,
+    ``Guard.Reads.tag, ``Guard.Reads.payload, ``Guard.Valid.wrapped,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
