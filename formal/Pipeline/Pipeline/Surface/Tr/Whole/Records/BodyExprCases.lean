@@ -155,7 +155,7 @@ theorem flatOfWrites (writes : SkippedWrites rs c) : FlatArithmetic rs c := by
 right operand through the inner check and sibling join. BodyUse keeps
 that continuation as well as the full traces supplied by ExprReached. -/
 structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
-  budget : PathBudget rs c
+  scans : ScanTrace rs c
   stable : PathStable rs c
   logic : LogicPlain rs c
   slots : SlotStable rs c
@@ -204,6 +204,8 @@ inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
 
 structure Cases (rs : RequestRoots st) (c : Cx) : Prop extends Rules rs c where
   nested : ∀ {cx}, NestedScopes rs c cx → cx ≠ c → Rules rs cx
+
+theorem Cases.budget (laws : Cases rs c) : PathBudget rs c := laws.scans.budgetAt
 
 theorem pathTerm {p : _root_.Surface.Path}
     (frame : Frame st b Γ c) (plain : c.wantAtRec c.unit s = none)
@@ -260,7 +262,7 @@ theorem Cases.translate (casesAt : Cases rs c)
   have step : ∀ {cx}, NestedScopes rs root cx → ∀ Δ, Descent rs d Φ Δ cx := by
     intro cx inScope Δ
     have rules := atScope inScope
-    exact ⟨here.selected,here.scan,here.functions,rules.budget,rules.stable,rules.slots,
+    exact ⟨here.selected,here.scan,here.functions,rules.scans.budgetAt,rules.stable,rules.slots,
       fun j le b x w a m y z n t h => ih j le b x w a m h.finish.body y z n Δ cx t inScope h⟩
   have go := step under Γ
   by_cases plain : c.wantAtRec c.unit sp = none
@@ -268,7 +270,7 @@ theorem Cases.translate (casesAt : Cases rs c)
   by_cases pending : Pending c raw.ty kind
   · exact laws.remaining here go plain pending
   have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
-  have recording : LayoutRecording rs c := TypeHistory.layouts laws.history laws.budget
+  have recording : LayoutRecording rs c := TypeHistory.layouts laws.history go.budget
   have read : RecordedLayout c sp target := here.directRead recording layout
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
@@ -281,14 +283,14 @@ theorem Cases.translate (casesAt : Cases rs c)
     cases layout
     exact ⟨_,h⟩
   | int => exact integerTerm checked layout read plain
-  | bitVec => exact suffixTerm checked layout read plain (PathBudget.digits laws.budget here.path)
+  | bitVec => exact suffixTerm checked layout read plain (PathBudget.digits go.budget here.path)
   | selfValue =>
     obtain ⟨x,σ,name,lay,bound⟩ := here.toFrame.selfPresent (Δ := Γ) checked (fun _ _ h => h)
     rw [layout] at lay
     cases lay
     exact ⟨_,receiver plain name bound⟩
   | path p =>
-    have enough := (laws.budget here.path).2.2.1 p .simple
+    have enough := (go.budget here.path).2.2.1 p .simple
     cases k with
     | zero => omega
     | succ => exact pathTerm here.toFrame plain layout (laws.names here plain) pending
@@ -310,7 +312,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     obtain ⟨j,id,name,fs,ts,rfl,rfl,decl,row⟩ := laws.row here go plain pending
     exact rowTerm decl row p args
   | component =>
-    obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases laws.history laws.budget) plain here.toFrame here.path checked
+    obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases laws.history go.budget) plain here.toFrame here.path checked
     rw [layout] at lay
     cases lay
     exact term

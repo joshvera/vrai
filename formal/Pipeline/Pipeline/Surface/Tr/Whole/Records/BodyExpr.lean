@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
@@ -218,31 +219,6 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   rw [ty] at ok
   change false = true at ok
   contradiction
-
-/-- The constructor-specific tests in the selected expression scan.
-The not guard observes only the final lookup, before any reasoning about
-the operand's checker run. -/
-def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
-  | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
-      c.checkTy x.sp = .ok t → ArmScan c t k arms
-  | .bitVec raw => hasMagnitude raw = true
-  | .unary .not x => (BodyLimits.typed c x.sp).any Check.isBv = false
-  | .tuple xs => xs.length + 1 < n
-  | .map xs => xs.length + 1 < n
-  | .seq xs => xs.length + 1 < n ∧
-      (xs = [] → ∀ τ, c.tyAt sp = .ok τ → ∃ t, τ = .seq t)
-  | .set xs => xs.length + 1 < n ∧
-      (xs = [] → ∀ τ, c.tyAt sp = .ok τ → (∃ t, τ = .set t) ∨ ∃ k v, τ = .map k v)
-  | _ => True
-
-/-- The shared scan projection still needed for visited subexpressions.
-The extra path step pays for trPath. Subtraction on child edges saturates
-at zero, so no positive budget is built into the syntax of a path. -/
-def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {actual i b x w n}, VisitPath rs c actual i b x w n →
-    BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
-    (∀ p, PathForm p x.k → 1 < n) ∧
-    NodeChecks c x.sp n x.k
 
 /-- Only the lexical fields of a preceding operand must be preserved.
 The typed, resolution and instance recordings are free to change. -/
@@ -1699,10 +1675,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     BodyUse rs i b x w r z y q (n+1) f g c t →
     Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit.useBody).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
-  have budgets : ∀ scope, PathBudget rs scope := by
-    -- #440 round 13. The left operand of (self, true).0 == self (also !=)
-    -- needs trAt for State { x: u8 }. At fuel 8 the tuple gets only 3.
-    sorry -- [scanPathBudget] #440 round 13, project site and fuel including ordered arms, flat probes, list room and literal checks
+  have scans : ∀ scope, ScanTrace rs scope := by
+    sorry -- [scanVisits] project the selected walk to each visit (including #440 round 13) and align flat probes and ordered retries
+  have budgets : ∀ scope, PathBudget rs scope := fun scope => (scans scope).budgetAt
   have budget : PathBudget rs c := budgets c
   have frames : ∀ scope, PathStable rs scope ∧ SlotStable rs scope := by
     sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand

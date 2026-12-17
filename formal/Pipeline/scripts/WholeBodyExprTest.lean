@@ -1,4 +1,5 @@
 import Lean.CoreM
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
@@ -37,6 +38,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``indexValue, ``Descent.indexTerm, ``Trace.otherSite, ``ArithSpine.otherSite,
     ``VisitPath.skippedArithmetic, ``flatAt, ``siblingLayout, ``joinLayout,
     ``inferredLayout, ``mapRun, ``mapLayout, ``collectionRead, ``Descent.argument,
+    ``ScanTrace.budgetAt, ``Cases.budget,
     ``VisitPath.entrySpace, ``VisitPath.matchScope, ``Frame.entry,
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,

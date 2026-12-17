@@ -209,10 +209,8 @@ the prefix, recording modes, and constructor lookup agreement between
 the checker run and the final context. Expanded alternatives must
 export the names and types used by the shared body. Flat selections
 must correspond to a checked row and the same visible field bindings.
-`scanPathBudget` now includes projecting `ArmScan` from the shared scan,
-including the correspondence between the scanner's flat probe and
-`ctorArm`, and the budget at each visited body. Action matches are
-outside this value rule.
+The second dependency, `scanVisits`, is discussed below. Action matches
+are outside this value rule.
 
 Checkpoint 11 replaces `lessOrSubset` with `subsetLeft`. For an
 uncoerced `<=`, `lessRun` derives Bool and classifies the checked pair.
@@ -229,9 +227,8 @@ set layout and both translations in the original context. A non-set
 layout rules out this premise, so the numeric branches need no lifting.
 
 Checkpoint 10 removes the separate `bitDigits` obligation. Both the
-literal and unary-minus cases use `PathBudget.digits`. The existing
-`scanPathBudget` obligation now includes projecting the scanner's
-exact prefix test at a visited literal.
+literal and unary-minus cases use `PathBudget.digits`. Checkpoint 14
+recovers the exact prefix test from a successful scan of the literal.
 
 The field case splits into two obligations. `fieldOwner` needs the same
 visible struct at the final owner on a hit, or agreement of the
@@ -323,17 +320,29 @@ follows just from `innerSlot`.
   that test true and stop the scan at `BitNot`. The proof therefore
   eliminates bit-vector negation without assuming a Boolean operand.
 
-`scanPathBudget` still has to project the scanner's tests to visited
-nodes. These include the `BitNot` guard, list fuel and `EmptyLiteralType`.
-An empty sequence needs a sequence layout. Empty braces admit both set
-and map layouts. Each collection slot in `operandFrame` carries a checker
+[ScanTrace.budgetAt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprScan.lean)
+derives `PathBudget` from scan evidence at the visited occurrences. It
+recovers the site check, positive fuel, the extra path step, bit digits,
+the bit-vector negation guard and the list terminator for tuples, maps,
+sets and sequences. For an empty sequence the checked layout must be a
+sequence. For empty braces the layout must be a set or map. The proof
+uses the same recorded type as the scanner and translator.
+
+`scanVisits` still needs the correspondence between the selected walk
+and each visit, plus agreement of the flat probes and ordered retries
+with `ArmScan` after the scrutinee. `VisitScan.expected` allows the
+fixed-width literal shortcut in `AtTypeScan`. The shortcut checks a
+site without entering the value walker, so any path that also needs
+the value must justify positive remaining fuel separately.
+
+Each collection slot in `operandFrame` carries a checker
 prefix from the parent visit. A fixed-width integer or negated integer
 can use `BVLiteral.argument` without a recursive value visit, while
 its check must still preserve the lexical frame for the next slot.
 
 ### Equality fuel and #440 round 13
 
-`scanPathBudget` remains open. At `5dc93b0f` the scanner used
+At `5dc93b0f` the scanner used
 `Check.isBv` on the source type while `bvAt` used the translated
 layout. A single-field `State { x: u8 }` has a bit-vector layout.
 For `(self, true).0 == self` and `!=` the translator spends an extra
@@ -382,7 +391,7 @@ and bit width from three facts still needed about the recording history.
 the run to its source occurrence remains open, including writes made
 while checking other declarations and instances.
 
-Other shared obligations include `scanPathBudget`, `operandFrame`,
+Other shared obligations include `scanVisits`, `operandFrame`,
 `booleanMeet`, `effectiveMeet`, `typeHistory` and `pathRecorded`.
 The remaining constructor cases name their own obligations.
 The merged visit paths include predicate tails, ordinary action returns,
@@ -393,7 +402,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and `BodyExprMatch` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 189 named results for dependencies outside `propext`,
+It checks 191 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate

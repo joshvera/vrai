@@ -1,0 +1,284 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
+import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
+
+/-! F0019, #440. Recover the node tests and translator fuel from
+the shared scanner. Keep the walk depth separate from that fuel. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
+open _root_.Surface
+open _root_.Surface.Check (St)
+
+variable {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+
+/-- The constructor-specific tests in the selected expression scan.
+The not guard observes only the final lookup, before any reasoning about
+the operand's checker run. -/
+def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
+  | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
+      c.checkTy x.sp = .ok t → ArmScan c t k arms
+  | .bitVec raw => hasMagnitude raw = true
+  | .unary .not x => (BodyLimits.typed c x.sp).any Check.isBv = false
+  | .tuple xs => xs.length + 1 < n
+  | .map xs => xs.length + 1 < n
+  | .seq xs => xs.length + 1 < n ∧
+      (xs = [] → ∀ τ, c.tyAt sp = .ok τ → ∃ t, τ = .seq t)
+  | .set xs => xs.length + 1 < n ∧
+      (xs = [] → ∀ τ, c.tyAt sp = .ok τ → (∃ t, τ = .set t) ∨ ∃ k v, τ = .map k v)
+  | _ => True
+
+/-- The shared scan projection still needed for visited subexpressions.
+The extra path step pays for trPath. Subtraction on child edges saturates
+at zero, so no positive budget is built into the syntax of a path. -/
+def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {actual i b x w n}, VisitPath rs c actual i b x w n →
+    BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
+    (∀ p, PathForm p x.k → 1 < n) ∧
+    NodeChecks c x.sp n x.k
+
+inductive ScanLiteral : ExprKind → Prop where
+  | pos {i} : ScanLiteral (.int i)
+  | neg {i s} : ScanLiteral (.unary .neg (.mk (.int i) s))
+
+/-- An expected-type visit can stop at a fixed-width integer. Only
+that shortcut needs a separate lower bound on the value fuel. -/
+inductive VisitScan (c : Cx) (n : Nat) (e : SExpr) : Prop where
+  | value {d} (ok : BodyLimits.Scanned d c n (.value e))
+  | expected {d} (ok : BodyLimits.AtTypeScan d c (n+1) e)
+      (literal : ScanLiteral e.k → 0 < n)
+
+/-- Two remaining scan correspondences. The first follows the selected
+walk to an occurrence. The second identifies the arm queue after a
+successful scrutinee scan, including any retry after a flat refusal. -/
+structure ScanTrace (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop where
+  visits : ∀ {actual i b x w n}, VisitPath rs c actual i b x w n → VisitScan c n x
+  branches : ∀ {actual i b x arms s w k t d},
+    VisitPath rs c actual i b (.mk (.match_ x arms) s) w (k+2) →
+    c.wantAtRec c.unit s = none →
+    BodyLimits.Scanned (d+1) c (k+2) (.value (.mk (.match_ x arms) s)) →
+    BodyLimits.Scanned d c (k+1) (.value x) → BodyLimits.typed c x.sp = some t →
+    ArmScan c t k arms
+
+namespace ScanTrace
+open BodyLimits
+variable {n d : Nat} {e : Expr}
+variable {s : Span}
+
+private def left (c : Cx) (s : Span) (n : Nat) :=
+  n - (if (c.wantAtRec c.unit s).isSome then 1 else 0)
+
+private theorem splitOK {α β : Type} {x : Except Problem α} {f : α → Except Problem β} {y}
+    (h : (x >>= f) = .ok y) : ∃ z, x = .ok z ∧ f z = .ok y := by
+  cases x with
+  | error _ => contradiction
+  | ok _ => exact ⟨_,rfl,h⟩
+
+private theorem enough {what} (h : budget c s n what = .ok ()) : 0 < n := by
+  cases n with
+  | zero => contradiction
+  | succ n => exact Nat.succ_pos _
+
+private theorem room (h : Scanned d c n (.value e)) : site c e.sp = .ok () ∧ 0 < n := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    change (site c e.sp >>= fun _ => budget c e.sp (left c e.sp n) "expression" >>= _) = .ok () at h
+    obtain ⟨_,ok,tail⟩ := splitOK h
+    obtain ⟨_,cost,_⟩ := splitOK tail
+    exact ⟨ok,Nat.lt_of_lt_of_le (enough cost) (Nat.sub_le ..)⟩
+
+private theorem path (p : _root_.Surface.Path) (h : Scanned (d+1) c n (.value (.mk (.path p) s))) :
+    1 < n := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+    budget c p.span (left c s n - 1) "path" >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  obtain ⟨_,cost,_⟩ := splitOK tail
+  have := enough cost
+  unfold left at this
+  omega
+
+
+private theorem member (p : _root_.Surface.Path) {args m} (h : Scanned (d+1) c n (.value (.mk (.genericPath p args (some m)) s))) :
+    1 < n := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+    budget c p.span (left c s n - 1) "path" >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  obtain ⟨_,cost,_⟩ := splitOK tail
+  have := enough cost
+  unfold left at this
+  omega
+
+
+private theorem mapRoom {xs} (h : Scanned (d+1) c n (.value (.mk (.map xs) s))) :
+    xs.length + 1 < n := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+    (_ : Except Problem PUnit) >>= fun _ => budget c s (left c s n - 1 - xs.length) "map entries") = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  obtain ⟨_,_,cost⟩ := splitOK tail
+  have := enough cost
+  unfold left at this
+  omega
+
+
+private def literal (c : Cx) (s : Span) (seq : Bool) : Result := do
+  let some t := typed c s | missing c s "empty literal"
+  match seq, Front.lay c.st Front.layDepth t with
+  | true, some (.seq _) | false, some (.set _) | false, some (.map ..) => pure ()
+  | _, _ => stop c s .emptyLiteralType (if seq then "[]" else "{}")
+
+private theorem listCost {xs : List Expr} {tuple seq : Bool} {loop : Except Problem PUnit}
+    (h : (let done := loop >>= fun _ => budget c s (left c s n - 1 - xs.length) "literal list"
+          if xs.isEmpty && !tuple then literal c s seq >>= fun _ => done else done) = .ok ()) :
+    xs.length + 1 < n ∧ (xs = [] → tuple = false → literal c s seq = .ok ()) := by
+  have cost (ok : (loop >>= fun _ => budget c s (left c s n - 1 - xs.length) "literal list") = .ok ()) :
+      xs.length + 1 < n := by
+    obtain ⟨_,_,last⟩ := splitOK ok
+    have := enough last
+    unfold left at this
+    omega
+  dsimp only at h
+  split at h
+  · obtain ⟨_,empty,rest⟩ := splitOK h
+    exact ⟨cost rest,fun _ _ => empty⟩
+  · rename_i ne
+    exact ⟨cost h,fun eq t => False.elim (ne (by simp [eq,t]))⟩
+
+private theorem emptyOK {seq : Bool} {τ : TypedTLA.Ty}
+    (empty : literal c s seq = .ok ()) (read : c.tyAt s = .ok τ) :
+    if seq then ∃ t, τ = .seq t else (∃ t, τ = .set t) ∨ ∃ k v, τ = .map k v := by
+  unfold literal typed at empty
+  unfold Cx.tyAt Cx.checkTy at read
+  cases h : c.tyAtRec c.unit s with
+  | none => rw [h] at read; contradiction
+  | some t =>
+    rw [h] at empty read
+    change c.lay t = .ok τ at read
+    unfold Cx.lay at read
+    split at read <;> try contradiction
+    rename_i _ eq
+    cases read
+    simp only [eq] at empty
+    cases seq <;> cases τ <;> first | contradiction | simp
+
+private theorem listRoom {xs : List Expr} {tuple seq : Bool} {loop : Unit → Unit → Except Problem PUnit}
+    (h : (site c s >>= fun a => budget c s (left c s n) "expression" >>= fun b =>
+          let done := loop a b >>= fun _ => budget c s (left c s n - 1 - xs.length) "literal list"
+          if xs.isEmpty && !tuple then literal c s seq >>= fun _ => done else done) = .ok ()) :
+    xs.length + 1 < n ∧ (xs = [] → tuple = false → literal c s seq = .ok ()) := by
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  exact listCost tail
+
+private theorem seqRoom {xs} (h : Scanned (d+1) c n (.value (.mk (.seq xs) s))) :
+    xs.length + 1 < n ∧ (xs = [] → ∀ τ, c.tyAt s = .ok τ → ∃ t, τ = .seq t) := by
+  have := listRoom (c := c) (s := s) (n := n) (xs := xs) (tuple := false) (seq := true) (loop := fun _ _ => _) h
+  exact ⟨this.1,fun eq _ read => emptyOK (this.2 eq rfl) read⟩
+
+private theorem setRoom {xs} (h : Scanned (d+1) c n (.value (.mk (.set xs) s))) :
+    xs.length + 1 < n ∧ (xs = [] → ∀ τ, c.tyAt s = .ok τ → (∃ t, τ = .set t) ∨ ∃ k v, τ = .map k v) := by
+  have := listRoom (c := c) (s := s) (n := n) (xs := xs) (tuple := false) (seq := false) (loop := fun _ _ => _) h
+  exact ⟨this.1,fun eq _ read => emptyOK (this.2 eq rfl) read⟩
+
+private theorem tupleRoom {xs} (h : Scanned (d+1) c n (.value (.mk (.tuple xs) s))) :
+    xs.length + 1 < n := by
+  exact (listRoom (c := c) (s := s) (n := n) (xs := xs) (tuple := true) (seq := false) (loop := fun _ _ => _) h).1
+
+private theorem digits {raw} (h : Scanned (d+1) c n (.value (.mk (.bitVec raw) s))) :
+    hasMagnitude raw = true := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+    if hasMagnitude raw then pure () else stop c s .bitDigits raw) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  apply Classical.byContradiction
+  intro bad
+  rw [ite_eq_right bad] at tail
+  exact nomatch tail
+
+private theorem negation {x} (h : Scanned (d+1) c n (.value (.mk (.unary .not x) s))) :
+    (typed c x.sp).any Check.isBv = false := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= fun _ =>
+    if (typed c x.sp).any Check.isBv then stop c s .bitNot "bit-vector not" else (_ : Result)) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  split at tail <;> first | contradiction | exact Bool.eq_false_iff.mpr ‹_›
+
+private theorem typedVisit {n} (h : AtTypeScan d c (n+1) e) :
+    Scanned d c n (.value e) ∨
+      site c e.sp = .ok () ∧ ScanLiteral e.k := by
+  change (budget c e.sp (n+1) "expected type" >>= fun _ =>
+    match typed c e.sp, e.k with
+    | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => site c e.sp
+    | _, _ => (_ : Result)) = .ok () at h
+  obtain ⟨_,_,tail⟩ := splitOK h
+  split at tail
+  · exact .inr ⟨tail,by rw [‹e.k = _›]; exact .pos⟩
+  · exact .inr ⟨tail,by rw [‹e.k = _›]; exact .neg⟩
+  · exact .inl tail
+
+private theorem scrutinee {x arms k} (plain : c.wantAtRec c.unit s = none)
+    (h : Scanned (d+1) c (k+2) (.value (.mk (.match_ x arms) s))) :
+    Scanned d c (k+1) (.value x) := by
+  change (site c s >>= fun _ => budget c s (left c s (k+2)) "expression" >>= fun _ =>
+    (_ : Result) >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  obtain ⟨_,run,_⟩ := splitOK tail
+  change Scanned d c (left c s (k+2) - 1) (.value x) at run
+  simp only [left,plain,Option.isSome_none,Bool.false_eq_true,ite_false,Nat.sub_zero] at run
+  exact run
+
+private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
+    (reach : VisitPath rs c actual i b (.mk kind s) w n)
+    (ok : Scanned (d+1) c n (.value (.mk kind s))) : NodeChecks c s n kind := by
+  cases kind <;> try exact True.intro
+  case bitVec => exact digits ok
+  case seq => exact seqRoom ok
+  case set => exact setRoom ok
+  case tuple => exact tupleRoom ok
+  case map => exact mapRoom ok
+  case unary op x =>
+    cases op with
+    | not => exact negation ok
+    | neg => exact True.intro
+  case match_ x arms =>
+    intro plain k t fuel read
+    subst n
+    apply trace.branches reach plain ok (scrutinee plain ok)
+    unfold Cx.checkTy at read
+    split at read <;> try contradiction
+    cases read
+    assumption
+
+/-- Both the local induction and family composition use these checks.
+In particular the scanner charges the path lookup and the list terminator
+in addition to the expression itself. -/
+theorem budgetAt (trace : ScanTrace rs c) : PathBudget rs c := by
+  intro actual i b e w n reach
+  have direct : (∃ d, Scanned d c n (.value e)) ∨
+      (site c e.sp = .ok () ∧ 0 < n ∧ ScanLiteral e.k) := by
+    cases trace.visits reach with
+    | value h => exact .inl ⟨_,h⟩
+    | expected h pos =>
+      rcases typedVisit h with value | ⟨check,form⟩
+      · exact .inl ⟨_,value⟩
+      exact .inr ⟨check,pos form,form⟩
+  rcases direct with ⟨d,h⟩ | ⟨check,pos,lit⟩
+  · obtain ⟨check,pos⟩ := room h
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      obtain ⟨kind,s⟩ := e
+      refine ⟨check,pos,?_,trace.nodes reach h⟩
+      intro p form
+      change PathForm p kind at form
+      cases form
+      · exact path p h
+      · exact member p h
+  · obtain ⟨kind,s⟩ := e
+    change ScanLiteral kind at lit
+    cases lit <;> exact ⟨check,pos,(fun _ form => nomatch form),True.intro⟩
+
+end ScanTrace
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
