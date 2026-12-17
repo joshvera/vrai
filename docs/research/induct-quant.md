@@ -19,6 +19,15 @@ Removing the examples discharges no obligation.
 | Membership and methods | [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean) distinguishes the literal probe, left-driven inference and right-driven probe. `membership` selects a bit-vector, ordinary set or direct range. `declaredContains` dispatches before `containsKey`. | Supply `ProbeTerms` from those child runs and coherent width records. A declared method needs its `resAtRec` and invocation proof. A builtin needs the absence of that resolution. |
 | Range domains, `choose` and `sum` | `recordedBound` and `rangeDomain` compose both stored endpoints. `choose` and `sum` compose the single-name children. | The bound owner, adjustment, range equality and substituted cache laws below stay open. `SumBody` needs the recursive visit in the extended function environment as well as the ordinary visit. |
 
+For `any`, `LocalBinders` tracks the checker prefix and `AnyPrefix`
+tracks the corresponding translator steps from the reached caller.
+Both the next domain and the final body require both witnesses.
+Ordinary steps use the actual `bindPat` result and ordered pattern lets.
+`anyNameBinding` preserves receiver separation for a name. Destructuring
+patterns still owe the same property for their own writes. Map steps
+reuse the caller environment for symbolic keys and fold the indexed
+pick writes for closed keys before binding the map.
+
 [BodyQuantQuote](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantQuote.lean)
 proves `closedCount` by induction on the literal type and component lists.
 The final fold in `picks` reuses the initial enumeration length after all
@@ -34,7 +43,8 @@ later rejects a duplicate key.
 
 The gate recipe `experimental-whole-batch` builds each module and runs
 [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
-The audit rejects dependencies outside the three standard axioms.
+The audit lists 86 results and rejects dependencies outside the three
+standard axioms.
 At `df838cfb`, hosted `experimental-fragment` run `50062778882` built all
 eight family modules and verified 82 reports, including `anyShadowsInt`.
 That run then failed in the separate Plant fixture. The compatibility
@@ -365,6 +375,12 @@ frame, scope and continuation. They use the following projections.
 `anyShadowsInt` checks the ordinary `bindPat` rule when a Boolean `any`
 binder shadows an integer local. The new target reads as Bool. Requiring
 the suffix to extend the original integer binding gives a contradiction.
+At `1a8965c2`, `AnyChildren` also admitted an unrelated context where
+`x` denoted the integer receiver in `any x: Bool { self }`.
+`anyRejectsCapture` shows that the write destroys the receiver frame
+and that this context cannot enter the new path. `anyReachesShadow`
+constructs the path and post-frame for a distinct receiver, checking
+that the local reads as Bool and the receiver still reads as Int.
 Tuple components whose names collide with constructors remain open for
 the round 16 shared constructor lookup.
 

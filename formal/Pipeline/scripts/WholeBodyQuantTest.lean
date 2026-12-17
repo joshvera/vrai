@@ -9,7 +9,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
 
 /-! F0019, #440. Audit the quantifier and set lemmas, including the
-shadowing regression, independently of the remaining family obligations. -/
+receiver and shadowing regressions, independently of the remaining family obligations. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface TypedTLA
 
@@ -28,6 +28,55 @@ theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
   · intro old
     have wrong := old _ _ outer
     simp [TyEnv.extend] at wrong
+
+private def boolBinder (x : _root_.Surface.Ident) (pos : Span) : SBinder :=
+  .mk (.mk (.path ⟨[x],pos⟩) pos) (.type (.mk (.path ⟨[⟨"Bool",pos⟩],pos⟩ []) pos)) pos
+
+/-- The old child premise could demand this impossible post-frame.
+The receiver is Int before the Boolean write, even at an empty prefix. -/
+theorem anyRejectsCapture {Γ Δ : TyEnv} {c parent : Cx} {s m : Check.St}
+    (x : _root_.Surface.Ident) (pos : Span) (k : Nat)
+    (frame : BodyStmt.Frame s Γ c) (has : s.body.hasSelf = true)
+    (layout : Front.lay c.st Front.layDepth s.body.selfTy = some .int)
+    (aliasing : c.self = some (c.name x.text))
+    (write : (Check.bind x.text .bool).run s = .ok ((),m)) :
+    Γ (c.name x.text) = some .int ∧
+    ¬ BodyStmt.Frame m (Γ.extend (c.name x.text) .bool) (c.bind x.text) ∧
+    ¬ AnyPrefix .empty Δ parent [boolBinder x pos] (k+1) (k+1) Γ c [boolBinder x pos] := by
+  refine ⟨?_,?_,fun path => path.separate.1 x.text aliasing⟩
+  · obtain ⟨y,τ,recv,ty,hit⟩ := frame.scope.receiver has
+    cases Option.some.inj (aliasing.symm.trans recv)
+    cases Option.some.inj (layout.symm.trans ty)
+    exact hit
+  · intro post
+    cases write
+    obtain ⟨y,τ,recv,ty,hit⟩ := post.scope.receiver has
+    cases Option.some.inj (aliasing.symm.trans recv)
+    cases Option.some.inj (layout.symm.trans ty)
+    simp [TyEnv.extend] at hit
+
+/-- The very same write reaches the body when x shadows a local.
+Its target becomes Bool and self still reads the distinct Int slot. -/
+theorem anyReachesShadow {Γ : TyEnv} {c : Cx} {s m : Check.St} {y : Var}
+    (x : _root_.Surface.Ident) (pos : Span) (k : Nat)
+    (frame : BodyStmt.Frame s Γ c) (sep : BodyStmt.Separate c)
+    (recv : c.self = some y) (slot : Γ y = some .int)
+    (outer : Γ (c.name x.text) = some .int)
+    (read : c.patTyRec c.unit pos = some .bool)
+    (write : (Check.bind x.text .bool).run s = .ok ((),m)) :
+    AnyPrefix .empty Γ c [boolBinder x pos] (k+3) (k+2)
+      (Γ.extend (c.name x.text) .bool) (c.bind x.text) [] ∧
+    BodyStmt.Frame m (Γ.extend (c.name x.text) .bool) (c.bind x.text) ∧
+    (Γ.extend (c.name x.text) .bool) (c.name x.text) = some .bool ∧
+    (Γ.extend (c.name x.text) .bool) y = some .int := by
+  obtain ⟨bind,_,localRead,_⟩ := anyShadowsInt (Δ := Γ) x pos pos (k+3) outer (fun _ _ h => h)
+  refine ⟨?_,frame.afterChoice sep (fun _ _ => rfl) write rfl,localRead,?_⟩
+  · have dom : DomainChild (k+2) .empty Γ c pos
+        (.type (.mk (.path ⟨[⟨"Bool",pos⟩],pos⟩ []) pos)) .bool .bool :=
+      ⟨read,_,boolDomain⟩
+    exact AnyPrefix.ordinary (.start sep) rfl dom bind True.intro (sep.bind x.text)
+  · have ne : y ≠ c.name x.text := fun eq => sep.1 x.text (recv.trans (congrArg some eq))
+    simp [TyEnv.extend,ne,slot]
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -48,6 +97,7 @@ theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
     ``nameRun, ``checkedName, ``quantify, ``boolean,
     ``choose, ``mapOfName, ``sum, ``closedCount,
     ``emptyLeaf, ``random, ``picks, ``mapsChild,
+    ``AnyPrefix.separate, ``anyNameBinding, ``anyRejectsCapture, ``anyReachesShadow,
     ``oneOf, ``anyBinders, ``anyStep, ``setRun,
     ``setLayout, ``finalBinder, ``singleSet, ``keyFields,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,

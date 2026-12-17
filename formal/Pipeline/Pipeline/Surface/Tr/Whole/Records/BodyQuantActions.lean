@@ -76,15 +76,25 @@ structure ClosedPicks (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (n count : Nat)
   value : ∀ Δ, Preserves c Γ Δ → ∀ j, n-count ≤ j → j < n →
     ∃ u, trAt j Φ Δ c (.set vt) values = .ok u
 
+/-- Exactly the temporary writes made by trPicks, in index order. -/
+def pickEnv (c : Cx) (vt : Ty) (Γ : TyEnv) (indices : List Nat) : TyEnv :=
+  indices.foldl (fun Δ i => Δ.extend (c.temp s!"pick{i}") vt) Γ
+
+def mapEnv (c : Cx) {kt : Ty} (vt : Ty) (u : Tm Φ Γ (.set kt)) : TyEnv :=
+  match (closedElems "maps" kt u.e : E (List (Tm Φ Γ kt))) with
+  | .error _ => Γ
+  | .ok ks => pickEnv c vt Γ (List.range ks.length)
+
 theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
     closedElems "maps" kt dom = .ok ks ∧ ks.length = count)
     (input : ClosedPicks Φ Γ cx k count vt values)
-    (resume : ∀ Δ, Preserves cx Γ Δ →
+    (resume : ∀ Δ, Preserves cx Γ Δ → Δ = pickEnv cx vt Γ (List.range count) →
       ∃ a, rest (Δ.extend (cx.name x) (.map kt vt)) (cx.bind x) = .ok a) :
     ∃ a, trPicks k Φ Γ cx F alg x dom kt vt values (List.range count) rest = .ok a := by
   have go (is : List Nat) (n : Nat) (Δ : TyEnv)
       (spent : n = k - count + is.length) (subset : ∀ i ∈ is, i < count)
       (limit : is.length ≤ count) (preserve : Preserves cx Γ Δ)
+      (target : pickEnv cx vt Δ is = pickEnv cx vt Γ (List.range count))
       (seen : ∀ i, i < count → i ∉ is → Δ (cx.temp s!"pick{i}") = some vt) :
       ∃ a, trPicks n Φ Δ cx F alg x dom kt vt values is rest = .ok a := by
     have enough := input.enough
@@ -99,7 +109,7 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
           intro a i pos
           have h := (List.mem_zipIdx pos).2.1
           exact seen i (by omega) (by simp))
-        obtain ⟨a,done⟩ := resume Δ preserve
+        obtain ⟨a,done⟩ := resume Δ preserve target
         simp only [Bind.bind,Except.bind,pure,Except.pure] at write
         rw [trPicks.eq_def]
         simp only [enumerate,write,done,Bind.bind,Except.bind,pure,Except.pure]
@@ -117,7 +127,7 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
               intro eq
               subst y
               exact input.fresh i (subset i (.head _)) live
-            rw [TyEnv.extend,ite_eq_right ne,preserve y live]) (by
+            rw [TyEnv.extend,ite_eq_right ne,preserve y live]) target (by
             intro j lt absent
             rw [TyEnv.extend]
             split
@@ -133,7 +143,26 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
         exact ⟨_,rfl⟩
   have enough := input.enough
   exact go _ _ Γ (by rw [List.length_range]; omega) (fun _ h => List.mem_range.mp h)
-    (by simp) (fun _ _ => rfl) (fun i lt no => False.elim (no (List.mem_range.mpr lt)))
+    (by simp) (fun _ _ => rfl) rfl (fun i lt no => False.elim (no (List.mem_range.mpr lt)))
+
+private theorem mapsAt {u : Tm Φ Γ (.set kt)} {v : Tm Φ Γ (.set vt)}
+    (left : tr k Φ Γ cx keys = .ok ⟨.set kt,u⟩)
+    (right : tr k Φ Γ cx values = .ok ⟨.set vt,v⟩)
+    (closed : ∀ ks : List (Tm Φ Γ kt), closedElems "maps" kt u.e = .ok ks →
+      ClosedPicks Φ Γ cx k ks.length vt values)
+    (resume : ∀ Δ, Preserves cx Γ Δ → Δ = mapEnv cx vt u →
+      ∃ a, rest (Δ.extend (cx.name x) (.map kt vt)) (cx.bind x) = .ok a) :
+    ∃ a, trOneOfMaps (k+1) Φ Γ cx F alg x keys values rest = .ok a := by
+  rw [trOneOfMaps.eq_def]
+  simp only [left,right,Bind.bind,Except.bind,setElem,pure,Except.pure]
+  cases h : (closedElems "maps" kt u.e : E (List (Tm Φ Γ kt))) with
+  | error msg =>
+    obtain ⟨a,done⟩ := resume Γ (fun _ _ => rfl) (by rw [mapEnv,h])
+    simp only [done,STm.at,Tm.at?,↓reduceDIte,pure,Except.pure]
+    exact ⟨_,rfl⟩
+  | ok ks =>
+    rw [mapEnv,h] at resume
+    exact picks ⟨ks,h,rfl⟩ (closed ks h) resume
 
 theorem mapsChild {u : Tm Φ Γ (.set kt)} {v : Tm Φ Γ (.set vt)}
     (left : tr k Φ Γ cx keys = .ok ⟨.set kt,u⟩)
@@ -142,14 +171,7 @@ theorem mapsChild {u : Tm Φ Γ (.set kt)} {v : Tm Φ Γ (.set vt)}
       ClosedPicks Φ Γ cx k ks.length vt values) :
     MapsChild Φ Γ cx (k+1) alg x keys values (.map kt vt) := by
   intro body resume
-  rw [trOneOfMaps.eq_def]
-  simp only [left,right,Bind.bind,Except.bind,setElem,pure,Except.pure]
-  cases h : (closedElems "maps" kt u.e : E (List (Tm Φ Γ kt))) with
-  | error msg =>
-    obtain ⟨a,done⟩ := resume Γ (fun _ _ => rfl)
-    simp only [done,STm.at,Tm.at?,↓reduceDIte,pure,Except.pure]
-    exact ⟨_,rfl⟩
-  | ok ks => exact picks ⟨ks,h,rfl⟩ (closed ks h) resume
+  exact mapsAt left right closed (fun Δ ext _ => resume Δ ext)
 
 /-- Annotation and argument checks precede the choice. The statement
 suffix starts after the checked write, once for each possible extension
@@ -197,29 +219,86 @@ theorem oneOf {name one : _root_.Surface.Ident} {path pat pos fn s : Span}
     exact suffix m _ _ (choiceSuffix reached draw ext head ⟨here.finalState,post⟩)
 
 variable {whole : List SBinder} {budget : Nat} {start : St} {result : History}
-  {bound : TyEnv} {parent : Cx} {b : _root_.Surface.AnyBody}
+  {b : _root_.Surface.AnyBody}
 
-/-- Maps binders dispatch before binderDom. Other binders use the
-ordinary scope, including shadowing a local of a different type. -/
+/-- Translator half of a checked any prefix. The empty prefix starts at
+the caller. A nonempty prefix records the same dispatch, domain and
+writes as trAny, including the pick temporaries for a closed map. -/
+inductive AnyPrefix (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (whole : List SBinder)
+    (budget : Nat) : Nat → TyEnv → Cx → List SBinder → Prop where
+  | start (sep : BodyStmt.Separate cx) : AnyPrefix Φ Γ cx whole budget budget Γ cx whole
+  | ordinary {n Δ c p dom pos rest t σ x ls next}
+      (prior : AnyPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest))
+      (dispatch : mapsBinder (.mk p dom pos) = none)
+      (domain : DomainChild n Φ Δ c p.sp dom t σ)
+      (bind : bindPat (Φ := Φ) (n+1) c p t σ = .ok (x,ls,next))
+      (ready : BodyStmt.Ready ls (Δ.extend x σ))
+      (sep : BodyStmt.Separate next) :
+      AnyPrefix Φ Γ cx whole budget n (BodyStmt.letEnv ls (Δ.extend x σ)) next rest
+  | maps {n Δ c head rest x l r kt vt} {u : Tm Φ Δ (.set kt)} {v : Tm Φ Δ (.set vt)}
+      (prior : AnyPrefix Φ Γ cx whole budget (n+1) Δ c (head :: rest))
+      (dispatch : mapsBinder head = some (x,l,r))
+      (left : tr n Φ Δ c l = .ok ⟨.set kt,u⟩)
+      (right : tr n Φ Δ c r = .ok ⟨.set vt,v⟩)
+      (closed : ∀ ks : List (Tm Φ Δ kt), closedElems "maps" kt u.e = .ok ks →
+        ClosedPicks Φ Δ c n ks.length vt r)
+      (preserve : Preserves c Δ (mapEnv c vt u)) :
+      AnyPrefix Φ Γ cx whole budget n
+        ((mapEnv c vt u).extend (c.name x) (.map kt vt)) (c.bind x) rest
+
+theorem AnyPrefix.separate {n Δ c bs}
+    (path : AnyPrefix Φ Γ cx whole budget n Δ c bs) : BodyStmt.Separate c := by
+  induction path with
+  | start sep => exact sep
+  | ordinary _ _ _ _ _ sep _ => exact sep
+  | maps _ _ _ _ _ _ ih => exact ih.bind _
+
+/-- The pattern proof for an action also preserves the receiver and
+source-name separation. A tuple must establish this for its own lets. -/
+def AnyBinding (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (p : _root_.Surface.Pattern)
+    (t : Check.Ty) (τ : Ty) (z : St) : Prop :=
+  Binding n Φ Γ c p t τ z ∧
+    ∀ x ls next, bindPat (Φ := Φ) n c p t τ = .ok (x,ls,next) → BodyStmt.Separate next
+
+/-- Use the ordinary checkedName result at the actual prefix. This
+also allows the new binding to shadow an older local of another type. -/
+theorem anyNameBinding {x : _root_.Surface.Ident} {pos : Span} {t : Check.Ty}
+    (sep : BodyStmt.Separate cx)
+    (binding : Binding k Φ Γ cx (.mk (.path ⟨[x],pos⟩) sp) t τ after) :
+    AnyBinding k Φ Γ cx (.mk (.path ⟨[x],pos⟩) sp) t τ after := by
+  refine ⟨binding,?_⟩
+  intro y ls next hit
+  cases hit
+  exact sep.bind x.text
+
+/-- Maps binders dispatch before binderDom. Each child is requested
+only at the frame and translator prefix reached from this caller. -/
 def AnyChildren (rs : BodyLimits.RequestRoots st) (d : Nat) (start : St)
-    (whole : List SBinder) (budget : Nat) (parent : Cx) (alg : Alg Φ F) : Prop :=
+    (whole : List SBinder) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) : Prop :=
   ∀ s m a r p dom pos rest n Δ c,
-    LocalBinders rs d start whole budget Δ parent s a (.mk p dom pos :: rest) (n+1) Φ Δ c →
+    LocalBinders rs d start whole budget Δ cx s a (.mk p dom pos :: rest) (n+1) Φ Δ c →
+    AnyPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest) →
     (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,m) →
     match mapsBinder (.mk p dom pos) with
-    | none => ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ Binding (n+1) Φ Δ c p t σ m
-    | some (x,l,r) => ∃ σ, MapsChild Φ Δ c (n+1) alg x l r σ ∧
-        ∀ Ω, Preserves c Δ Ω → BodyStmt.Frame m (Ω.extend (c.name x) σ) (c.bind x)
+    | none => ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ AnyBinding (n+1) Φ Δ c p t σ m
+    | some (x,l,r) => ∃ kt vt (u : Tm Φ Δ (.set kt)) (v : Tm Φ Δ (.set vt)),
+        tr n Φ Δ c l = .ok ⟨.set kt,u⟩ ∧ tr n Φ Δ c r = .ok ⟨.set vt,v⟩ ∧
+        (∀ ks : List (Tm Φ Δ kt), closedElems "maps" kt u.e = .ok ks →
+          ClosedPicks Φ Δ c n ks.length vt r) ∧
+        (Preserves c Δ (mapEnv c vt u) →
+          BodyStmt.Frame m ((mapEnv c vt u).extend (c.name x) (.map kt vt)) (c.bind x))
 
 theorem anyBinders
     (run : (Check.bindersAt (d+1) whole false).run start = .ok (result,after))
-    (initial : LocalBinders rs d start whole budget bound parent start ([],[]) whole budget Φ Γ cx)
-    (children : AnyChildren rs d start whole budget parent alg)
+    (initial : LocalBinders rs d start whole budget Γ cx start ([],[]) whole budget Φ Γ cx)
+    (sep : BodyStmt.Separate cx)
+    (children : AnyChildren rs d start whole budget Φ Γ cx)
     {z : St} {state : Check.Ty}
     (checked : match b with
       | .block v => (Check.stepBlockAt (d+1) v state).run after = .ok ((),z)
       | .arms es => (branches (d+1) state es).run after = .ok ((),z))
-    (body : ∀ n Δ c, LocalBinders rs d start whole budget Δ parent after result [] n Φ Δ c →
+    (body : ∀ n Δ c, LocalBinders rs d start whole budget Δ cx after result [] n Φ Δ c →
+      AnyPrefix Φ Γ cx whole budget n Δ c [] →
       match (generalizing := false) b with
       | .block (.mk xs e pos) =>
         (Check.stepBlockAt (d+1) (.mk xs e pos) state).run after = .ok ((),z) →
@@ -230,9 +309,10 @@ theorem anyBinders
         ∃ a, trA n Φ Δ c F alg out e = .ok a) :
     ∃ a, trAny (budget+1) Φ Γ cx F alg out whole b = .ok a := by
   refine walkBinders run initial (fun n Δ c xs =>
-    ∃ a, trAny (n+1) Φ Δ c F alg out xs b = .ok a) ?_ ?_
-  · intro n Δ c here
-    have done := body n Δ c here
+    AnyPrefix Φ Γ cx whole budget n Δ c xs →
+    ∃ a, trAny (n+1) Φ Δ c F alg out xs b = .ok a) ?_ ?_ (.start sep)
+  · intro n Δ c here path
+    have done := body n Δ c here path
     cases b with
     | block block =>
       obtain ⟨xs,e,pos⟩ := block
@@ -244,25 +324,30 @@ theorem anyBinders
       obtain ⟨as,_,hit⟩ := anyArms (cx := c) (alg := alg) (out := out)
         (Γ := Δ) (k := n) here.selected checked done
       exact ⟨alg.any as,hit⟩
-  · intro s m a r p dom pos rest n Δ c here head _ ih
-    have child := children _ _ _ _ _ _ _ _ _ _ _ here head
+  · intro s m a r p dom pos rest n Δ c here head _ ih path
+    have child := children _ _ _ _ _ _ _ _ _ _ _ here path head
     rw [trAny.eq_def]
     cases hit : mapsBinder (.mk p dom pos) with
     | some args =>
       obtain ⟨x,l,y⟩ := args
       rw [hit] at child
-      obtain ⟨σ,maps,post⟩ := child
-      obtain ⟨v,term⟩ := maps (fun Ω c' => trAny (n+1) Φ Ω c' F alg out rest b)
-        (fun Ω ext => ih _ _ (post Ω ext) rfl rfl rfl)
+      obtain ⟨kt,vt,u,w,left,right,closed,post⟩ := child
+      obtain ⟨v,term⟩ := mapsAt (alg := alg) (x := x)
+        (rest := fun Ω c' => trAny (n+1) Φ Ω c' F alg out rest b)
+        left right closed (by
+          intro Ω ext eq
+          subst Ω
+          exact ih _ _ (post ext) rfl rfl rfl (.maps path hit left right closed ext))
       simp only [hit,term]
       exact ⟨v,rfl⟩
     | none =>
       rw [hit] at child
-      obtain ⟨_,σ,domain,x,ls,next,bind,ready,frame,same,key,recs⟩ := child
+      obtain ⟨_,σ,domain,⟨x,ls,next,bind,ready,frame,same,key,recs⟩,keep⟩ := child
       obtain ⟨_,_,read⟩ := domain.term
       obtain ⟨_,term⟩ := BodyStmt.wrapAction (alg := alg)
         (body := fun Ω => trAny (n+1) Φ Ω next F alg out rest b)
-        ready (ih _ _ frame same key recs)
+        ready (ih _ _ frame same key recs
+          (.ordinary path hit domain bind ready (keep _ _ _ bind)))
       simp only [hit,read,Bind.bind,Except.bind,setElem,pure,Except.pure,STm.at,Tm.at?,
         ↓reduceDIte,Tm.cast,bind,term]
       exact ⟨_,rfl⟩
@@ -276,12 +361,13 @@ theorem anyStep
     (enough : whole.length ≤ budget)
     (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
     (children : ∀ s, Check.enter.run before = .ok ((),s) →
-      AnyChildren rs d s whole budget cx alg)
+      AnyChildren rs d s whole budget Φ Γ cx)
     (body : ∀ s a m z, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) whole false).run s = .ok (a,m) →
       Check.leave.run z = .ok ((),after) →
       ∀ σ, Front.lay st Front.layDepth state = some σ → BodyStmt.Handles Φ σ F alg out →
       ∀ n Δ c, LocalBinders rs d s whole budget Δ cx m a [] n Φ Δ c →
+      AnyPrefix Φ Γ cx whole budget n Δ c [] →
       match (generalizing := false) b with
       | .block (.mk xs e pos) =>
         (Check.stepBlockAt (d+1) (.mk xs e pos) state).run m = .ok ((),z) →
@@ -298,7 +384,7 @@ theorem anyStep
   rw [trBlockA.eq_def]
   change ∃ a, trA (budget+2) Φ Γ cx F alg out (.mk (.any whole b) sp) = .ok a
   rw [trA.eq_def]
-  exact anyBinders (b := b) (state := state) (z := z) run initial (children s enter)
-    checked (body s a m z enter run leave σ layout handles)
+  exact anyBinders (b := b) (state := state) (z := z) run initial here.site.path.separate
+    (children s enter) checked (body s a m z enter run leave σ layout handles)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
