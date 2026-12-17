@@ -424,6 +424,8 @@ jobs:
           }
           echo "== pass main: without try, structpat, guards" | tee fuzz.log
           run main "$seeds" try structpat guards
+          echo "== pass binders: let-pattern collisions only" | tee -a fuzz.log
+          run binders "$first:$quarter" try structpat guards matchbinders or
           echo "== pass structpat" | tee -a fuzz.log
           run structpat "$first:$quarter" try guards
           echo "== pass guards" | tee -a fuzz.log

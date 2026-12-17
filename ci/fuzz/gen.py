@@ -18,23 +18,24 @@ arm reads a bare constructor name as the constructor); it is not an oracle. A pr
 rejects is data: the driver compares what each checker says.
 
 usage: gen.py SEED [--without FEATURE...]      (prints the program)
-Features: try, guards, or, quant, nested, spread, qualified, named, require, structpat (patterns
+Features: matchbinders (bare binder arms in a match), try, guards, or, quant, nested, spread, qualified, named, require, structpat (patterns
 of the struct types R and O; the Lean checker has rejected them, which hides the rest of the program).
 """
 import argparse
 import random
 import sys
 
-FEATURES = ("try", "guards", "or", "quant", "nested", "spread", "qualified", "named", "require", "structpat")
+FEATURES = ("try", "guards", "or", "quant", "nested", "spread", "qualified", "named", "require", "structpat", "matchbinders")
 
-CTORS = ("Wrap", "Pair", "Leaf")
+CTORS = ("Wrap", "Pair", "Leaf", "Solo")
 FIELDS = ("a", "b", "n", "r")
 LOCALS = ("x", "y", "z", "p", "q", "k")
 POOL = (*LOCALS, *FIELDS, *CTORS)
 # Names weighted toward the collisions the proofs have met.
-WEIGHTED = (*LOCALS, "a", "b", "n", "r", "r", "n", "Wrap", "Wrap", "Pair", "Leaf", "k", "k")
+WEIGHTED = (*LOCALS, "a", "b", "n", "r", "r", "n", "Wrap", "Wrap", "Pair", "Leaf", "Solo", "Solo", "k", "k")
 
 PRELUDE = """type V = | Wrap(Int) | Pair(Int, Int) | Leaf
+type S = | Solo(Int)
 type W = | Tag { a: Int, b: Int } | Nil
 type E = | Bad(Int)
 struct R { a: Int, b: Int }
@@ -43,7 +44,6 @@ struct State { s0: Int, s1: Int, s2: Int, s3: Int }
 fn clamp(x: Int) -> Int { if x < 0 { 0 } else if x > 3 { 3 } else { x } }"""
 TRY_PRELUDE = "fn chk(x: Int) -> Result<Int, E> { if x > 2 { Err(Bad(x)) } else { Ok(x) } }"
 
-SCALARS = ("Int", "V", "R", "O", "W", "T2", "T2V", "Set", "Opt", "Bool")
 
 
 class Gen:
@@ -130,7 +130,7 @@ class Gen:
         return f"if {self.e_bool(d - 1)} {{ 1 }} else {{ 0 }}"
 
     def int_match(self, d):
-        scrut = self.pick(("V", "V", "T2", "T2V", "R", "O", "W", "Opt", "Int"))
+        scrut = self.pick(("V", "V", "S", "S", "T2", "T2V", "R", "O", "W", "Opt", "Int"))
         return self.match(scrut, "Int", d)
 
     def paren(self, s):
@@ -245,6 +245,13 @@ class Gen:
             forms.append(lambda d: f"if {self.e_bool(d - 1)} {{ {self.e_v(d - 1)} }} else {{ {self.e_v(d - 1)} }}")
         return self.pick(forms)(d)
 
+    def e_s(self, d):
+        """The type with one constructor, so a bare constructor name in a let pattern is irrefutable."""
+        vs = self.vars_of("S")
+        if vs and (d <= 0 or self.chance(0.35)):
+            return self.pick(vs)
+        return f"{'S::' if self.on['qualified'] and self.chance(0.4) else ''}Solo({self.e_int(d - 1)})"
+
     def e_r(self, d):
         vs = self.vars_of("R")
         if vs and (d <= 0 or self.chance(0.35)):
@@ -294,6 +301,8 @@ class Gen:
 
     # -- patterns ------------------------------------------------------------------------
     def bind(self, binds, ty, in_match, p_dup=0.04):
+        if in_match and not self.on["matchbinders"]:
+            return "_"
         taken = () if self.chance(p_dup) else tuple(n for n, _ in binds)
         n = self.name(avoid=taken, in_match=in_match)
         binds.append((n, ty))
@@ -314,6 +323,14 @@ class Gen:
             return self.bind(binds, "Int", in_match)
         if ty == "V":
             return self.pat_v(binds, d, in_match)
+        if ty == "S":
+            r = self.rng.random()
+            if r < 0.15:
+                return "_"
+            if r < 0.3:
+                return self.bind(binds, "S", in_match)
+            solo = "S::Solo" if in_match and self.on["qualified"] and self.chance(0.4) else "Solo"
+            return f"{solo}({self.pattern('Int', binds, d - 1, in_match)})"
         if ty == "T2":
             return f"({self.pattern('Int', binds, d - 1, in_match)}, {self.pattern('Int', binds, d - 1, in_match)})"
         if ty == "T2V":
@@ -361,7 +378,7 @@ class Gen:
 
     def field_pat(self, binds, field, ty, d, in_match):
         """`field: pattern`, or the shorthand `field` that binds the field's own name."""
-        if self.chance(0.35):
+        if self.chance(0.35) and (self.on["matchbinders"] or not in_match):
             binds.append((field, ty))
             return field
         return f"{field}: {self.pattern(ty, binds, d - 1, in_match)}"
@@ -408,7 +425,7 @@ class Gen:
         """One `let` line (or a `require let` in an action); updates the environment."""
         r = self.rng.random()
         if r < 0.45:
-            ty = self.pick(("Int", "Int", "V", "V", "R", "O", "W", "Set", "Opt", "T2", "T2V"))
+            ty = self.pick(("Int", "Int", "V", "V", "S", "R", "O", "W", "Set", "Opt", "T2", "T2V"))
             e = self.expr(ty, d)
             n = self.name()
             self.env[n] = ty
@@ -420,9 +437,12 @@ class Gen:
         if r < 0.45:
             pat = f"({self.bind(binds, 'Int', False)}, {self.bind(binds, 'Int', False)})"
             e = self.e_t2(d)
-        elif r < 0.85:
+        elif r < 0.7:
             pat = f"({self.bind(binds, 'V', False)}, {self.bind(binds, 'Int', False)})"
             e = self.e_t2v(d)
+        elif r < 0.85:
+            pat = f"({self.bind(binds, 'S', False)}, {self.bind(binds, 'Int', False)})"
+            e = f"({self.e_s(d - 1)}, {self.e_int(d - 1)})"
         else:
             pat = f"(({self.bind(binds, 'Int', False)}, {self.bind(binds, 'Int', False)}), {self.bind(binds, 'Int', False)})"
             e = f"({self.e_t2(d - 1)}, {self.e_int(d - 1)})"
@@ -434,11 +454,21 @@ class Gen:
         """A binder named like a constructor, bound by a let and bound again by a let
         pattern: the shape of #509. Later statements may read the name."""
         c = self.pick(CTORS)
-        lines = [f"    let {c} = {self.e_v(d - 1)};"]
-        self.env[c] = "V"
+        ty = "S" if c == "Solo" else "V"
+        lines = [f"    let {c} = {self.expr(ty, d - 1)};"]
+        self.env[c] = ty
         other = self.name(avoid=(c,))
-        lines.append(f"    let ({c}, {other}) = ({self.e_v(d - 1)}, {self.e_int(d - 1)});")
-        self.env[c], self.env[other] = "V", "Int"
+        lines.append(f"    let ({c}, {other}) = ({self.expr(ty, d - 1)}, {self.e_int(d - 1)});")
+        self.env[c], self.env[other] = ty, "Int"
+        # read the rebound name at once: what it holds is what the checkers must agree on
+        binds = []
+        pat = self.pattern(ty, binds, 2, in_match=True)
+        saved = self.with_env(binds)
+        arm = self.e_int(1)
+        self.env = saved
+        u = self.name(avoid=(c, other))
+        lines.append(f"    let {u} = match {c} {{ {pat} => {arm}, _ => {self.e_int(1)} }};")
+        self.env[u] = "Int"
         return lines
 
     # -- program -------------------------------------------------------------------------

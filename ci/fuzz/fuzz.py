@@ -151,7 +151,8 @@ def classify(src, t, work):
             found.append(("tr-wider", shape_of(str(rust_err)), f"spock: {rust_err}"))
         return done("rust-reject", str(rust_err)[:120])
     if not row["ok"]:
-        return done("tr-refused", str(row.get("error", ""))[:200])
+        res["refusal"] = str(row.get("error", ""))[:200]
+        return done("tr-refused", res["refusal"])
 
     res["stage"] = "translated"
     irdir = os.path.join(work, "ir")
@@ -337,6 +338,7 @@ def run(a):
     lo, hi = map(int, a.seeds.split(":"))
     os.makedirs(a.out, exist_ok=True)
     counts, found, stages = collections.Counter(), {}, collections.Counter()
+    refusals = collections.Counter()
 
     def one(seed):
         text = gen.generate(seed, a.without)
@@ -348,6 +350,8 @@ def run(a):
     for seed, text, res in results:
         counts[res["class"]] += 1
         stages[res["stage"]] += 1
+        if res.get("refusal"):
+            refusals[shape_of(res["refusal"])] += 1
         for cls, shape, detail in res["all"]:
             if is_known(known, cls, shape):
                 counts[f"known {cls}"] += 1
@@ -362,6 +366,8 @@ def run(a):
     accepted = n - counts["rust-reject"] - counts["parse-reject"] - counts["tool-error"]
     print(f"spock accepted {accepted}; translator refused {counts['tr-refused']}")
     print("furthest stage reached: " + ", ".join(f"{k} {v}" for k, v in sorted(stages.items())))
+    for why, n_ in refusals.most_common(6):
+        print(f"  translator refused {n_}: {why}")
     print("(compared-to-ir: translated model matched spock's IR; compared-verdicts: and both verdicts decided)")
     if counts["tool-error"] * 2 > n:
         print("FAIL: most programs hit a tool error, the run says nothing")
