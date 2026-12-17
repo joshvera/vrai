@@ -1276,6 +1276,8 @@ def structExprAt (depth : Nat) (p : Path) (targs : List TypeExpr) (fields : List
         given := f.text :: given
       if let some d := c.fields.find? (!given.contains ·.name) then
         err span s!"{c.name} needs field {d.name}"
+      -- Reusing the inferred type as an expectation can resolve a different name.
+      noteRes p.span (.ctor vt i)
       return { ty := vt }
 
 /-- `call_args`. -/

@@ -407,8 +407,9 @@ also have the following checks.
 The gate inventories 17 declaration updates including the list indexes
 and five ordered appends. It checks the key used at each declaration map
 insert and distinguishes two test initializers. For spans and bounds,
-15 record updates and 24 calls to `noteRes`, `notePat`, `expectedV` and
-`recordBound` have paired controls. They include the type log.
+15 record updates and 25 calls to `noteRes`, `notePat`, `expectedV` and
+`recordBound` have paired controls. They include the type log and the
+constructor owner and index at each variant literal's path span.
 The test identifies a call by module, definition,
 helper and ordinal. Each fixture runs the corresponding checker rule with
 a clean input and a conflict. For membership, `true in {1}` reaches

@@ -365,7 +365,17 @@ def kindName : _root_.Surface.ExprKind → String
   | .closure .. => "a closure" | .bitVec _ => "a bit vector" | .hole => "a hole"
   | .quant .. => "this quantifier" | _ => "this expression"
 
-/-- Resolve the original path at the checked type in the caller's source unit.
+/-- A variant literal may have been inferred without an expected type.
+Use its recorded constructor, checking both ownership and the payload index. -/
+def Cx.literalCtor (cx : Cx) (t : CTy) (recorded : Option _root_.Surface.Check.Res) :
+    Option (Nat × List _root_.Surface.Check.Field) := do
+  let some (.ctor owner i) := recorded | none
+  guard (owner == t)
+  let .ok cs := cx.ctorInfo t | none
+  let (_,fs) ← cs[i]?
+  return (i,fs)
+
+/-- Resolve a pattern path at the checked type in the caller's source unit.
 A singleton declared on this type wins immediately, as in Check.resolveCtor.
 For every other spelling let the checker scope the path and resolve aliases,
 generic owners and unique global names. An identifier can contain literal

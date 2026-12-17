@@ -396,8 +396,8 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
             return ⟨τ, ← (Tm.letIn tmp b r).at? τ "a struct"⟩
         | some { kind := .variant _, .. } =>
           if base.isSome then throw "translator: a variant with a base"
-          let some (i,_,fs) := cx.lookupCtor c p
-            | throw s!"translator: no constructor {_root_.Surface.Check.pathText p}"
+          let some (i,fs) := cx.literalCtor c (cx.resAtRec cx.unit p.span)
+            | throw s!"translator: no recorded constructor for {_root_.Surface.Check.pathText p}"
           let ts ← fs.mapM (cx.lay ·.ty)
           let pts ← cx.payloadTys c
           let vs ← trFields fuel Φ Γ cx fs ts fields none
