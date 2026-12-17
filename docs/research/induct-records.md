@@ -2,7 +2,15 @@
 
 ## Interface change request for #511 and #440
 
-ICR #7 was accepted. The shared #440 branch will reconcile #511.
+ICR #7 was accepted. Merge `432fb319` brings in the #440 reconciliation
+at `471ff780`, including #511. The reconciliation is under review.
+`stepMatch` derives ordinary mode from the selected site. `predicatePlan`
+carries that mode through the checked right-hand side to `valueReads`.
+The arm and guard proofs use `matchPat .testing`. Destructuring lets
+use `matchBinding`. The scan excludes guarded value matches through
+[`Scanned.notGuarded`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L950).
+
+The following request describes the pre-merge conflict.
 
 At `ba16083b` this lane includes `codex/whole-bodies` through `2663a6ba`,
 including the move of the open expression cases out of the gate.
@@ -155,7 +163,7 @@ drafts closes none of those hypotheses.
 | Draft cases | Composition proved | Remaining work at the selected checker run |
 | --- | --- | --- |
 | Patterns (8) | [Guards](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordGuards.lean) uses the shared checker induction for Boolean and integer tests, paths, positional and named fields, and nested tuples. `LiteralTree.lookups` needs no constructor table. `guardPlan` returns the scope and lets of the same result as its test. | Supply the expression laws. Checkpoint 3 derives `GuardTypeAt` from selected storage. Outside guards, derive constructor lookup agreement for each arm. `BitPattern` and `NestedAlternative` remain scanner refusals. |
-| Conversion, empty and nonempty tuples, component, stored and derived fields (6) | [BodyExpr.Cases.translate](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean) uses the smaller checker runs for tuple elements, selection by index and stored projections. It also excludes a successful guarded match. | Prove the observation and fuel laws, `meet` at conversions, and the selected call on a derived receiver. |
+| Conversion, empty and nonempty tuples, component, stored and derived fields (6) | [BodyExpr.Cases.translate](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean) uses the smaller checker runs for tuple elements, selection by index and stored projections. The scan excludes guarded matches via `Scanned.notGuarded`. | Prove the observation and fuel laws, `meet` at conversions, and the selected call on a derived receiver. |
 | Construction and update (4) | [Rows](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordRows.lean) builds declaration-order slots for explicit children, ordinary visible locals, nullary constructors and inherited fields. `rowTerm` in the shared expression induction and the record family distinguish an absent, variable or computed base. `namedVariant` injects a named row. | Recover declaration arity and field reads. Supply explicit children under the base binder when required. Handle receiver and Nat shorthands separately and prove the applicable shorthand and option limits. |
 | Constructor paths and calls (4) | [Constructors](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordConstructors.lean) derives the slot from the payload table and injects at any index. `Arguments` pairs each destination with one positional argument. `genericNullary`, `positional` and `inferredSome` keep recorded resolution separate from inference. | Recover the correct instance owner, final resolution, layouts and argument children. Show that a declared callee takes precedence over the spelling `Some`. |
 | Value matches (2) | The [ordered](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Match.lean) and [flat](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Flat.lean) value rules compose the selected body terms. `expandAt` preserves source order. | Restore the original positions after first-arm inference and sibling joins. Build the coverage and ordered derivations, including completed flat refusal before retry. |
@@ -210,7 +218,7 @@ The value-match join and the other checkpoint 2 obligations remain open.
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
-[`exprBodyAt`](../../formal/Surface/Surface/Check/Expr.lean#L725)
+[`exprBodyAt`](../../formal/Surface/Surface/Check/Expr.lean#L776)
 have 37 expression constructors. Nine enter this family, counting shared
 dispatch for paths and calls. The table includes the helper folds and
 the action entry. The common recording, conversion, layout and fuel cases
@@ -223,20 +231,22 @@ in the [statement](whole-bodies.md) apply throughout.
 | `.tuple`, `.component` | Empty and nonempty products, matching component expectations or inference, checked index and nested projection. |
 | `.path`, `.genericPath`, `.call` | Nullary, positional and specialized variant constructors. Preserve declaration precedence and argument order. Split contextual Option from inferred `Some` and `InferredQualifiedSome`. |
 | `.match_` | Value inference may check another arm first. Restore source order after joining. `stepAt` checks scoped step branches in order. Both require exhaustiveness. Split flat dispatch, retry, sequential empty suffix, alternative expansion, unconditional stop and conditional continuation. |
-| `.guardedMatch` | Checker rejection, including the action fallback to expression checking. |
+| `.guardedMatch` | The checker rejects action guards. For values it checks the ordered arms and guards. The scan reports `.guardedMatch`. |
 
-All nine [`PatternKind` cases](../../formal/Surface/Surface/Check/Expr.lean#L2543)
+All nine [`PatternKind` cases](../../formal/Surface/Surface/Check/Expr.lean#L2563)
 enter `patternAt`. Use each actual result's context and ordered lets.
 
 | Pattern | Cases |
 | --- | --- |
 | `.wild`, `.path` | Unchanged scope or nullary constructor. If lookup fails, reject qualified paths and uppercase names registered as constructors. Otherwise bind the path text for zero or one segment. Distinguish a first binding from a repeated alternative lookup. |
 | `.int`, `.bool`, `.bitVec` | Integer or contextual fixed-width test, Boolean test, explicit `BitPattern`. |
-| `.positional`, `.named`, `.tuple` | Empty and nonempty projection lists, recursive subpatterns, explicit fields, shorthand and omitted rest fields. A repeated field in a named pattern is a checker rejection. |
+| `.positional`, `.named`, `.tuple` | Empty and nonempty projection lists, recursive subpatterns, explicit fields, shorthand and omitted rest fields. Check struct fields before trying a named variant. A repeated field in a named pattern is a checker rejection. |
 | `.or` | Ordered expansion at arm heads, including the binding obligation above. `NestedAlternative` outside expansion. |
 
-[`letPatternAt`](../../formal/Surface/Surface/Check/Expr.lean#L2186)
-accepts only single names, wildcards binding `_` and recursive tuples.
+[`letPatternAt`](../../formal/Surface/Surface/Check/Expr.lean#L2209)
+accepts single names, wildcards binding `_` and recursive tuples.
+Named struct lets require `structLets`, which `StmtReached.plain`
+rules out at selected ordinary sites.
 `bindersAt` accepts names and tuples. Keep the checker's `(tuple)` and
 bound action's `(step)` separate from source names. Check
 `RefutableBinding` on destructuring. Of the three statement forms,
