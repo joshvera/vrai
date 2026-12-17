@@ -89,11 +89,6 @@ theorem pickedArm {name fields k arms binds body}
         obtain ⟨rfl,rfl⟩ := pick
         exact ⟨p,s,List.mem_cons_self,hit⟩
 
-private theorem afterProbe {α β : Type} (cond : Prop) [Decidable cond]
-    (f g : Check.M α) (k : α → Check.M β) :
-    (if cond then f >>= k else g >>= k) = ((if cond then f else g) >>= k) := by
-  split <;> rfl
-
 private theorem flatPath {path : _root_.Surface.Path} {s pat}
     (run : (Check.patternAt d (.mk (.path path) s) input none).run b = .ok (pat,u))
     (sites : BodyStmt.Guard.Lookups c d b (.mk (.path path) s) input)
@@ -105,7 +100,7 @@ private theorem flatPath {path : _root_.Surface.Path} {s pat}
     rw [Check.patternAt.eq_def] at run
     obtain ⟨cs,a,read,flow⟩ := bindRun run
     dsimp only at flow
-    rw [afterProbe] at flow
+    rw [BodyStmt.Guard.probeThen] at flow
     obtain ⟨opt,m,probe,rest⟩ := bindRun flow
     have resolve : (BodyStmt.Guard.bare d path input).run b = .ok (opt,m) := by
       unfold BodyStmt.Guard.bare
@@ -113,7 +108,21 @@ private theorem flatPath {path : _root_.Surface.Path} {s pat}
       exact probe
     cases opt with
     | none =>
-      have miss := (sites.1 resolve).2
+      -- A successful binding rules out a qualified path. The shared
+      -- bare lookup law only applies to an unqualified name.
+      dsimp only at rest
+      obtain ⟨_,_,get,rest⟩ := bindRun rest
+      cases get
+      split at rest
+      · obtain ⟨_,_,_,bad⟩ := bindRun rest
+        contradiction
+      rename_i short
+      have one : path.segments.length ≤ 1 := by
+        apply Classical.byContradiction
+        intro high
+        have gt : path.segments.length > 1 := by omega
+        simp [gt] at short
+      have miss := (sites.1 one resolve).2
       unfold Cx.flatCtor at known
       split at known <;> try contradiction
       rename_i hit
