@@ -62,7 +62,7 @@ theorem Selected.assemble (v : Selected j st u) {id S i n}
   have full : trFull st = .ok (result j.source t) := by
     have lay : stateOf st = .ok (.def_ id,t.S) := by rw [ty]; exact state
     have rng : typeOkOf st (.def_ id) t.S j.source.init.unit = .ok none := by rw [ty]; exact range
-    simp only [trFull,tr,Bind.bind,Except.bind,empty,Bool.false_eq_true,↓reduceIte,
+    simp only [trFull,trFullFrom,tr,Bind.bind,Except.bind,empty,Bool.false_eq_true,↓reduceIte,
       behavior,lay,main,rng,absent "constraints" (by decide),absent "invariants" (by decide),
       absent "step_constraints" (by decide),absent "step_properties" (by decide),
       absent "terminal" (by decide),absent "fairness" (by decide),propsOf,trRankings,

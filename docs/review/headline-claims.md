@@ -16,7 +16,7 @@ may be weaker or narrower than the claim; each is something to confirm or refute
 finding. Items marked *optional* support the core excerpts and can be skipped on a first pass.
 
 **Size.** Core: about 330 lines of Lean and 150 lines of `.spock`, docstrings included.
-Optional: about 340 more. Theorems are shown up to `:=`; the proof is not part of the review.
+Optional excerpts add about 340 lines, plus the complete C8 protocol below. Theorems are shown up to `:=`; the proof is not part of the review.
 
 **Excerpts are generated.** Each block below is the exact text of the named declaration,
 filled in by `just review-render` from
@@ -28,7 +28,8 @@ or when a declaration under a signed-off claim has changed since the commit it w
 | Source | Commit | Note |
 |---|---|---|
 | vrai-lang/vrai `origin/main` | `b6941261834f606c7b8f46737684cdbeb38e430a` | C1 to C7, local tracking ref at this refresh |
-| joshvera/conformance-testbed `main` | `4fe6f53` | C8, C10 |
+| joshvera/conformance-testbed `main` | `890601b` | C8, corrected store and model |
+| joshvera/conformance-testbed `main` | `4fe6f53` | C10 |
 | joshvera/conformance-testbed `main` | `21f8d8c` | C9, historical pin in main's history |
 
 The table names the evidence revisions. Individual source links can point to an
@@ -376,7 +377,7 @@ def Quiet (M : Model) (s : Val) : Prop :=
 2. `Holds` needs every invariant to evaluate to `.ok (.bool true)`: an evaluation error is a
    failure, not a pass. Same question for `next` erring (`Local`'s first conjunct).
 3. `NotDead` applies only when `deadlock = true`. A model with `deadlock = false` that stops is
-   `Safe`. C8's redb `cert` model sets `deadlock = false`.
+   `Safe`. Each C8 entry inherits the setting `deadlock = false`.
 4. `trModel` (C4) puts the declared types first in `invs`, as "(declared types)". So "every
    invariant" includes the type ranges. Is that spock's semantics (RFD0001)?
 5. `refuteB_sound` gives `¬ Safe M`. That is also true when an assumption fails or `init` is
@@ -1613,47 +1614,70 @@ give examples of what the experiments detect and what they leave open.
 
 ## C8. redb model crash safety under reordering without early eviction or on a strict disk
 
-**Claim.** The redb model is crash safe under reordering without early
-eviction and on a strict disk at the bounds below. In each case it refines
-`store::main` via `State::as_store` at testbed `890601b`. After a crash,
-recovery serves either the previous durable pair or the interrupted write
-retained in the down state.
+**Claim.** At testbed `890601b`, the three bounded models below refine
+`store::main` via `State::as_store`. On power loss during a write, recovery
+serves either the previous durable pair or the pair retained in the down
+state. [PR #218](https://github.com/vrai-lang/vrai/pull/218) limits C8 to
+these configurations.
 
-The [corrected replays](redb-reproduction.md#corrected-runs) used the
-compiled Lean checker on the exported IR. VMAX bounds version IDs and NV
-counts values per key, including absence.
+| Entry model | Inherits through | Disk | VMAX / NV | EVICT | IR-bound Lean chunks |
+|---|---|---|---|---|---|
+| `cert_noevict` | `walk → cert` | Reorder | 3 / 3 | false | 16/16 passed |
+| `cert5` | `walk → cert → cert_noevict → cert4` | Reorder | 5 / 2 | false | 16/16 passed |
+| `cert_strict` | `walk → cert` | Strict | 3 / 3 | true, ignored | 16/16 passed |
 
-| Model | Disk | VMAX / NV | IR-bound Lean chunks |
-|---|---|---|---|
-| `cert_noevict` | Reorder without early eviction | 3 / 3 | 16/16 passed |
-| `cert5` | Reorder without early eviction | 5 / 2 | 16/16 passed |
-| `cert_strict` | Strict (ignores evictions) | 3 / 3 | 16/16 passed |
+All three inherit `State::init` and `State::next` from `walk`, and
+`deadlock = false` and the single refinement from `cert`. There is no
+fairness or progress claim. VMAX bounds version IDs. NV counts values
+per key including absence and is passed to the store. `cert4` sets NV
+to 2 and `cert5` overrides its version bound. Reorder can retain a subset
+of unsynced writes in order. Strict drops them on power loss.
 
-Spock found a refinement violation in both [negative controls](redb-reproduction.md#counterexamples).
-`torn.spock` persisted a torn pair. Removing the page guard with
-`check-skips-pages.patch` let `check` sync a header without its data pages,
-so recovery served an older pair. The certificates cover the model only.
-They establish no guarantee about a redb binary.
+**What recovery serves.** While up, the in-memory primary names the
+durable version even if a newer pair is visible. While down, `as_store`
+and `reopen` both select `prim(served(img, base))`. Recovery finalizes the
+header, falling back to the other slot if a one-phase primary lacks pages.
+The page check follows repair versions through `base`. A successful open
+copies the selected version's pair from `hist` into the visible fields.
+A new repair version copies that same pair. Thus `hist[d]` describes
+what this model would serve, even when the bound prevents another open.
 
-**Excluded.** We do not claim refinement for `cert` with Reorder and
-eviction enabled. An [empty abort](redb-reproduction.md#why-vmax-does-not-bound-cert)
-can append `Evict(-1)` to `pending` without syncing or advancing the version.
-Repeating it grows `pending` without bound, so no finite closed graph exists.
-Exploration stopped at 678,505 distinct states with a budget error.
-No certificate was emitted.
+**What a crash retains.** A cut commit records its arguments in `a,b`.
+A cut check keeps the visible pair. The abstract crash can choose any
+pair, but must show that same pair while down if it chooses to persist
+it. The refinement observes states. It does not establish that a client
+actually issued a particular request or authenticate the retained pair
+against an independent input log.
 
-**Historical excerpts (testbed `4fe6f53`).** The following three blocks quote
-the old specification, mapping and model verbatim. Their comments describe
-the intended guarantee. They do not establish it.
+**Evidence.** The [recorded replays](redb-reproduction.md#corrected-runs)
+used compiled Lean on exported IR, with all 16 indices checked separately
+for each model. They assume the exporter and give no guarantee about a
+redb binary. Spock reported refinement failures for both
+[negative controls](redb-reproduction.md#counterexamples). The torn write
+left durable (0,1) with both previous and retained pairs (0,0). Removing
+the page guard let a check sync a header without its data pages and
+recovery fall back past the durable version.
+
+**Excluded.** Eviction-enabled Reorder (`cert`) is an inheritance source
+only. An [empty abort](redb-reproduction.md#why-vmax-does-not-bound-cert)
+can repeatedly append `Evict(-1)` without advancing the version. Search
+stopped on budget at 678,505 states. There was no certificate. The source
+comment about nothing being enabled at the bound overlooks audit and,
+while up, abort.
+
+**Historical comparison only.** The [old store at 4fe6f53](https://github.com/joshvera/conformance-testbed/blob/4fe6f535acebe1cfb04239606b2497d62ad8f519/specs/redb/store.spock)
+could explain the torn pair by choosing an unrelated interrupted write.
+None of its declarations supply evidence for this claim.
 
 <!-- item: redb.store -->
-[`specs/redb/store.spock:1-72`](https://github.com/joshvera/conformance-testbed/blob/4fe6f53/specs/redb/store.spock#L1-L72) (testbed)
+[`specs/redb/store.spock:1-76`](https://github.com/joshvera/conformance-testbed/blob/890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/store.spock#L1-L76) (testbed)
 
 ```rust
 // The store redb's commit protocol implements (specs/redb/redb.spock refines it): two keys,
 // written together by commits that are atomic, and a power loss that keeps the last durable
 // state, or the state an interrupted commit or check was making durable, and nothing else.
-// `dur` is what the next open serves.
+// `dur` is what the next open serves. While the power is off, `(a, b)` is the write the
+// power loss interrupted, so the state says which write a crash may make durable.
 
 // How many values a key takes, absent (0) included.
 const NV: Int;
@@ -1685,12 +1709,15 @@ impl State {
         State { ..self, dur: (self.a, self.b) }
     }
 
-    // The power goes while the database writes `(a, b)` durably (a commit or a check): the
-    // next open serves it or the durable state before.
+    // The power goes while the database makes `(a, b)` durable: a commit of `(a, b)`, or a
+    // check, which makes what the database shows durable (`(a, b)` is `(self.a, self.b)`).
+    // The write in flight is what the store shows until the next open, which serves it or
+    // the durable state before. So a power loss never serves a value no write carried, and
+    // never drops a durable commit: `specs/redb/breaks/torn.spock` does both and must fail.
     action crash(self, a: V, b: V) -> State {
         require self.up;
         any keep: Bool {
-            State { ..self, up: false, dur: if keep { (a, b) } else { self.dur } }
+            State { a: a, b: b, up: false, dur: if keep { (a, b) } else { self.dur } }
         }
     }
 
@@ -1726,7 +1753,7 @@ spec main {
 <!-- /item -->
 
 <!-- item: redb.as_store -->
-[`specs/redb/redb.spock:486-491`](https://github.com/joshvera/conformance-testbed/blob/4fe6f53/specs/redb/redb.spock#L486-L491) (testbed)
+[`specs/redb/redb.spock:492-497`](https://github.com/joshvera/conformance-testbed/blob/890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock#L492-L497) (testbed)
 
 ```rust
     // The store this is: what it shows, and what an open would serve (the primary while up;
@@ -1738,12 +1765,580 @@ spec main {
 ```
 <!-- /item -->
 
-**Historical declaration only.** The eviction-enabled model below is outside C8.
-
-<!-- item: redb.cert -->
-[`specs/redb/redb.spock:527-535`](https://github.com/joshvera/conformance-testbed/blob/4fe6f53/specs/redb/redb.spock#L527-L535) (testbed)
+<!-- item: redb.cert_noevict -->
+[`specs/redb/redb.spock:548-553`](https://github.com/joshvera/conformance-testbed/blob/890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock#L548-L553) (testbed)
 
 ```rust
+// Longer runs with fewer values: four and five versions, a key absent or holding one value.
+// Without evictions (redb's default cache in these walks writes nothing back early).
+model cert_noevict {
+    ..cert;
+    const EVICT = false;
+}
+```
+<!-- /item -->
+
+<!-- item: redb.cert5 -->
+[`specs/redb/redb.spock:561-564`](https://github.com/joshvera/conformance-testbed/blob/890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock#L561-L564) (testbed)
+
+```rust
+model cert5 {
+    ..cert4;
+    const VMAX = 5;
+}
+```
+<!-- /item -->
+
+<!-- item: redb.cert_strict -->
+[`specs/redb/redb.spock:543-546`](https://github.com/joshvera/conformance-testbed/blob/890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock#L543-L546) (testbed)
+
+```rust
+model cert_strict {
+    ..cert;
+    type Disk = Strict;
+}
+```
+<!-- /item -->
+
+<details>
+<summary>Complete protocol, including disk handlers, crash paths and inherited settings</summary>
+
+<!-- item: redb.protocol -->
+[`specs/redb/redb.spock:1-564`](https://github.com/joshvera/conformance-testbed/blob/890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock#L1-L564) (testbed)
+
+```rust
+// redb (cberner/redb) as a key-value store over a disk that is an effect (Vrai, F0014).
+//
+// The model is a two-key store whose commits go through redb's commit protocol at the
+// `StorageBackend` boundary: every call the database makes there is one operation `io` of
+// the interface `Disk`, and the disk's crash behaviour is the handler. A commit writes the
+// header (two commit slots, the primary bit, the two-phase and recovery flags), the data
+// pages, and syncs; a crash keeps the synced image plus any subset of the writes since the
+// last sync; reopening reads that image and runs redb's recovery (finalize the header,
+// rebuild the allocator unless the primary is the creation, a two-phase repair commit,
+// mark the file in use). See crates/drivers/redb for the driver and spikes/redb-ops for how
+// the protocol was read off redb 5f36b26.
+//
+// Versions. Every commit gets a version id (`n`), durable or not, and so does the repair
+// commit an open makes; `hist` is each version's data. A header slot names a version. The
+// driver maps redb's transaction ids to versions in the order they first appear.
+//
+// What a power loss takes is an argument: `at` is the index, in the action's own list of
+// `io` operations, of the first one the disk does not perform; `at` past the end is no crash.
+// Every operation from `at` on is called with `fail` and reports `Off(img)`, `img` the image that survived (the driver
+// says which writes it kept; the handler checks that some subset of the unsynced writes,
+// applied in order, gives it).
+
+use store { const NV = NV; }
+
+// Versions a model may name: a step that would name a newer one is not taken (a bound for
+// checking; the walks' is out of reach).
+const VMAX: Int;
+
+// How many values a key takes, absent (0) included.
+const NV: Int;
+// Whether redb's cache may write pages back early (evict them): before and between a
+// transaction's file extensions, including an aborted transaction's (`W::Evict`).
+const EVICT: Bool;
+
+// A key's value: 0 is absent.
+type V = 0..NV;
+// Where a power loss cuts an action's operations (past the last one: no crash).
+type At = 0..16;
+
+struct Hdr {
+    primary: Int,
+    s0: Int,
+    s1: Int,
+    two_phase: Bool,
+    recovery: Bool,
+}
+
+// One call at the StorageBackend boundary: `set_len` up or down, a header write (offset 0),
+// a run of data-page writes for a version, a run of data pages of a version written before
+// the action's first header write (pages redb's cache wrote back early; -1 for an aborted
+// transaction's), `sync_data`.
+type W = | Grow | Trim | Header(Hdr) | Pages(Int) | Evict(Int) | Sync;
+
+// What a disk holds: the last header written and the versions whose pages are all there.
+struct Img {
+    hdr: Hdr,
+    pages: Set<Int>,
+}
+
+type Power = | On | Off(Img);
+
+interface Disk {
+    action new() -> Disk;
+    action io(self, w: W, fail: Bool) -> (Disk, Power);
+    // The reads of an action (redb's `read` calls, from the end of the last action to the end
+    // of this one): whether every one returned what the disk holds, the bytes last written
+    // there since the image a power loss left.
+    action reads(self) -> (Disk, Bool);
+}
+
+fn init_hdr() -> Hdr {
+    Hdr { primary: 0, s0: 0, s1: 0, two_phase: true, recovery: true }
+}
+
+fn apply(img: Img, w: W) -> Img {
+    match w {
+        W::Header(h) => Img { ..img, hdr: h },
+        W::Pages(c) => Img { ..img, pages: img.pages | {c} },
+        W::Grow => img,
+        W::Trim => img,
+        W::Evict(c) => img,
+        W::Sync => img,
+    }
+}
+
+fn apply_all(img: Img, ws: Seq<W>) -> Img {
+    if ws.len() == 0 { img } else { apply_all(apply(img, ws.head()), ws.tail()) }
+}
+
+// Every image a power loss can leave: the synced image plus some subset of the writes since,
+// in order. Pages of a version the cache wrote back early may be all its tree needs (whether
+// they are is redb's checksums' to say), so one kept makes the version whole or not.
+fn survivors(img: Img, ws: Seq<W>) -> Set<Img> {
+    if ws.len() == 0 {
+        {img}
+    } else {
+        let early = match ws.head() {
+            W::Evict(c) => if c >= 0 { survivors(Img { ..img, pages: img.pages | {c} }, ws.tail()) } else { ({}) },
+            _ => ({}),
+        };
+        survivors(img, ws.tail()) | survivors(apply(img, ws.head()), ws.tail()) | early
+    }
+}
+
+// A disk whose writes since the last sync survive a power loss in any subset (the page cache
+// writes back in any order).
+struct Reorder {
+    durable: Img,
+    pending: Seq<W>,
+    dead: Bool,
+}
+
+impl Reorder {
+    action new() -> Reorder {
+        Reorder { durable: Img { hdr: init_hdr(), pages: {0} }, pending: [], dead: false }
+    }
+
+    action reads(self) -> (Reorder, Bool) {
+        (self, true)
+    }
+
+    action io(self, w: W, fail: Bool) -> (Reorder, Power) {
+        if fail && self.dead {
+            (self, Power::Off(self.durable))
+        } else if fail {
+            any img in survivors(self.durable, self.pending) {
+                (Reorder { durable: img, pending: [], dead: true }, Power::Off(img))
+            }
+        } else {
+            match w {
+                W::Sync => (Reorder { durable: apply_all(self.durable, self.pending), pending: [], dead: false }, Power::On),
+                W::Header(h) => (Reorder { ..self, pending: self.pending.push(w), dead: false }, Power::On),
+                W::Pages(c) => (Reorder { ..self, pending: self.pending.push(w), dead: false }, Power::On),
+                W::Grow => (Reorder { ..self, dead: false }, Power::On),
+                W::Evict(c) => (Reorder { ..self, pending: self.pending.push(w), dead: false }, Power::On),
+                W::Trim => (Reorder { ..self, dead: false }, Power::On),
+            }
+        }
+    }
+}
+
+// A disk that loses everything since the last sync (writes reach it only at a sync).
+struct Strict {
+    durable: Img,
+    pending: Seq<W>,
+    dead: Bool,
+}
+
+impl Strict {
+    action new() -> Strict {
+        Strict { durable: Img { hdr: init_hdr(), pages: {0} }, pending: [], dead: false }
+    }
+
+    action reads(self) -> (Strict, Bool) {
+        (self, true)
+    }
+
+    action io(self, w: W, fail: Bool) -> (Strict, Power) {
+        if fail {
+            (Strict { durable: self.durable, pending: [], dead: true }, Power::Off(self.durable))
+        } else {
+            match w {
+                W::Sync => (Strict { durable: apply_all(self.durable, self.pending), pending: [], dead: false }, Power::On),
+                W::Header(h) => (Strict { ..self, pending: self.pending.push(w), dead: false }, Power::On),
+                W::Pages(c) => (Strict { ..self, pending: self.pending.push(w), dead: false }, Power::On),
+                W::Grow => (Strict { ..self, dead: false }, Power::On),
+                W::Evict(c) => (Strict { ..self, dead: false }, Power::On),
+                W::Trim => (Strict { ..self, dead: false }, Power::On),
+            }
+        }
+    }
+}
+
+fn slot(h: Hdr, i: Int) -> Int {
+    if i == 0 { h.s0 } else { h.s1 }
+}
+
+fn with_slot(h: Hdr, i: Int, c: Int) -> Hdr {
+    if i == 0 { Hdr { ..h, s0: c } } else { Hdr { ..h, s1: c } }
+}
+
+fn prim(h: Hdr) -> Int {
+    slot(h, h.primary)
+}
+
+fn sec(h: Hdr) -> Int {
+    slot(h, 1 - h.primary)
+}
+
+fn opt(b: Bool, w: W) -> Seq<W> {
+    if b { [w] } else { [] }
+}
+
+// A transaction body's operations: `g` file extensions (each synced before anything is
+// written), and before each and after the last, if bit k of `m` is set, a run `w` of data
+// pages that redb's cache wrote back early (evicted). `m` ranges over 0..evictions(g).
+fn body(g: Int, m: Int, w: W) -> Seq<W> {
+    let e = opt(m % 2 == 1, w);
+    if g == 0 {
+        e
+    } else if g == 1 {
+        e ++ [W::Grow, W::Sync] ++ opt((m / 2) % 2 == 1, w)
+    } else {
+        e ++ [W::Grow, W::Sync] ++ opt((m / 2) % 2 == 1, w) ++ [W::Grow, W::Sync] ++ opt((m / 4) % 2 == 1, w)
+    }
+}
+
+fn evictions(g: Int) -> Int {
+    if !EVICT { 1 } else if g == 0 { 2 } else if g == 1 { 4 } else { 8 }
+}
+
+fn swap(h: Hdr) -> Hdr {
+    Hdr { ..h, primary: 1 - h.primary }
+}
+
+// The header an open finalizes: a one-phase primary loses to a newer secondary (a crash after
+// the first header write of a commit; the slots are ordered by version).
+fn sel(h: Hdr) -> Hdr {
+    if !h.two_phase && sec(h) > prim(h) { swap(h) } else { h }
+}
+
+// Whether version `v`'s pages are all on the disk: an open's repair commit writes no pages, its
+// roots are those of the version it repaired (`base`).
+fn has(pages: Set<Int>, base: Map<Int, Int>, v: Int) -> Bool {
+    if v in pages { true } else if base.contains_key(v) { has(pages, base, base[v]) } else { false }
+}
+
+// The header an open serves from: the finalized one, unless its one-phase primary's pages did
+// not all reach the disk (the root checksum fails), then the other slot.
+fn served(img: Img, base: Map<Int, Int>) -> Hdr {
+    let h = sel(img.hdr);
+    if h.two_phase || has(img.pages, base, prim(h)) { h } else { swap(h) }
+}
+
+// Nothing was ever committed: both slots are creation's.
+fn never(h: Hdr) -> Bool {
+    h.s0 == 0 && h.s1 == 0
+}
+
+// The operations of an open of `img` that serves header `h`, `r` the repair commit's version: finalize the header
+// (if the image needs recovery), then, unless nothing was ever committed, clear the recovery
+// flag after rebuilding the allocator, a two-phase repair commit, and set the flag again.
+fn open_ops(img: Img, h: Hdr, r: Int) -> Seq<W> {
+    let fin = if img.hdr.recovery { [W::Header(sel(img.hdr)), W::Sync] } else { [] };
+    if never(h) {
+        fin ++ [W::Header(Hdr { ..h, recovery: true }), W::Sync]
+    } else {
+        let hc = Hdr { ..h, recovery: false };
+        let hr1 = with_slot(hc, 1 - hc.primary, r);
+        let hr2 = Hdr { ..hr1, primary: 1 - hr1.primary, two_phase: true };
+        fin ++ [W::Header(hc), W::Sync, W::Header(hr1), W::Sync, W::Header(hr2), W::Sync,
+                W::Header(Hdr { ..hr2, recovery: true }), W::Sync]
+    }
+}
+
+// The in-memory header after a successful open that serves header `h`.
+fn open_hdr(h: Hdr, r: Int) -> Hdr {
+    if never(h) {
+        Hdr { ..h, recovery: true }
+    } else {
+        let hr1 = with_slot(h, 1 - h.primary, r);
+        Hdr { ..hr1, primary: 1 - hr1.primary, two_phase: true, recovery: true }
+    }
+}
+
+struct State {
+    // What the database shows (observed while it is up).
+    a: Int,
+    b: Int,
+    up: Bool,
+    // Version -> (a, b).
+    hist: Map<Int, (Int, Int)>,
+    n: Int,
+    // redb's in-memory header.
+    hdr: Hdr,
+    // The latest non-durable commit not yet made durable, or -1.
+    pend: Int,
+    // The image a power loss left.
+    img: Img,
+    // The version each repair commit an open made was made from (it has that version's
+    // roots; the next open from the same version, finding it the secondary still, makes the
+    // same commit again).
+    base: Map<Int, Int>,
+    disk: Disk,
+}
+
+impl State {
+    action init() -> State {
+        let d = Disk::new();
+        State {
+            a: 0, b: 0, up: true, hist: {0 -> (0, 0)}, n: 0, hdr: init_hdr(), pend: -1,
+            img: Img { hdr: init_hdr(), pages: {0} }, base: {}, disk: d,
+        }
+    }
+
+    // Does the operations `ws` in order, the one at index `at` (if any) and every later one
+    // after the power is lost, then the action's reads. The power after the last operation
+    // says whether it was lost.
+    action run(self, ws: Seq<W>, at: Int) -> (State, Power) {
+        let (s, pw) = self.writes(ws, at);
+        // The handlers say every read is fresh; a trace that says otherwise has no behavior.
+        let (d, fresh) = s.disk.reads();
+        (State { ..s, disk: d }, pw)
+    }
+
+    action writes(self, ws: Seq<W>, at: Int) -> (State, Power) {
+        if ws.len() == 0 {
+            (self, Power::On)
+        } else {
+            let (d0, p0) = self.disk.io(ws[0], at <= 0);
+            if ws.len() == 1 {
+                (State { ..self, disk: d0 }, p0)
+            } else {
+                let (d1, p1) = d0.io(ws[1], at <= 1);
+                if ws.len() == 2 {
+                    (State { ..self, disk: d1 }, p1)
+                } else {
+                    let (d2, p2) = d1.io(ws[2], at <= 2);
+                    if ws.len() == 3 {
+                        (State { ..self, disk: d2 }, p2)
+                    } else {
+                        let (d3, p3) = d2.io(ws[3], at <= 3);
+                        if ws.len() == 4 {
+                            (State { ..self, disk: d3 }, p3)
+                        } else {
+                            let (d4, p4) = d3.io(ws[4], at <= 4);
+                            if ws.len() == 5 {
+                                (State { ..self, disk: d4 }, p4)
+                            } else {
+                                let (d5, p5) = d4.io(ws[5], at <= 5);
+                                if ws.len() == 6 {
+                                    (State { ..self, disk: d5 }, p5)
+                                } else {
+                                    let (d6, p6) = d5.io(ws[6], at <= 6);
+                                    if ws.len() == 7 {
+                                        (State { ..self, disk: d6 }, p6)
+                                    } else {
+                                        let (d7, p7) = d6.io(ws[7], at <= 7);
+                                        if ws.len() == 8 {
+                                            (State { ..self, disk: d7 }, p7)
+                                        } else {
+                                            let (d8, p8) = d7.io(ws[8], at <= 8);
+                                            if ws.len() == 9 {
+                                                (State { ..self, disk: d8 }, p8)
+                                            } else {
+                                                let (d9, p9) = d8.io(ws[9], at <= 9);
+                                                if ws.len() == 10 {
+                                                    (State { ..self, disk: d9 }, p9)
+                                                } else {
+                                                    let (d10, p10) = d9.io(ws[10], at <= 10);
+                                                    if ws.len() == 11 {
+                                                        (State { ..self, disk: d10 }, p10)
+                                                    } else {
+                                                        let (d11, p11) = d10.io(ws[11], at <= 11);
+                                                        if ws.len() == 12 {
+                                                            (State { ..self, disk: d11 }, p11)
+                                                        } else {
+                                                            let (d12, p12) = d11.io(ws[12], at <= 12);
+                                                            (State { ..self, disk: d12 }, p12)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A write transaction that sets both keys (0 deletes) and commits, durably or not, in one
+    // or two phases. What else redb does is the handler's to choose and the log's to say: the
+    // body's file extensions and evicted pages (`g`, `m`), and a trim of free space at the
+    // end of the file.
+    action commit(self, a: V, b: V, durable: Bool, two_phase: Bool, at: At) -> State {
+        require self.up && self.n < VMAX;
+        let c = self.n + 1;
+        let p = self.hdr.primary;
+        let h1 = with_slot(self.hdr, 1 - p, c);
+        let h2 = Hdr { ..h1, primary: 1 - p, two_phase: two_phase };
+        any g in 0..3 {
+            any m in 0..evictions(g) {
+                any shrink: Bool {
+                    let ws = if !durable {
+                        body(g, m, W::Evict(c))
+                    } else if two_phase {
+                        body(g, m, W::Evict(c)) ++ [W::Header(h1), W::Pages(c), W::Sync, W::Header(h2), W::Sync] ++ opt(shrink, W::Trim)
+                    } else {
+                        body(g, m, W::Evict(c)) ++ [W::Header(h2), W::Pages(c), W::Sync] ++ opt(shrink, W::Trim)
+                    };
+                    let (s, pw) = self.run(ws, at);
+                    match pw {
+                        // A durable commit that freed pages leaves a non-durable epilogue
+                        // commit of the same data (`epi`), which a check makes durable.
+                        Power::On => any epi: Bool {
+                            State {
+                                ..s, a: a, b: b, hist: s.hist.update(c, (a, b)), n: c,
+                                hdr: if durable { h2 } else { h1 },
+                                pend: if durable && !epi { -1 } else { c },
+                            }
+                        },
+                        // While down, `(a, b)` is the write the power cut (store::crash).
+                        Power::Off(img) => State { ..s, a: a, b: b, up: false, img: img, hist: s.hist.update(c, (a, b)), n: c },
+                    }
+                }
+            }
+        }
+    }
+
+    // A write transaction that sets both keys and aborts: what it grew is given back. Pages
+    // the cache evicted belong to no version.
+    action abort(self, a: V, b: V, at: At) -> State {
+        require self.up;
+        any g in 0..3 {
+            any m in 0..evictions(g) {
+            any t: Bool {
+                let (s, pw) = self.run(body(g, m, W::Evict(0 - 1)) ++ opt(t, W::Trim), at);
+                match pw {
+                    Power::On => s,
+                    Power::Off(img) => State { ..s, up: false, img: img },
+                }
+            }
+            }
+        }
+    }
+
+    // Database::check_integrity: a non-durable commit still pending is made durable by a
+    // one-phase commit of the live data, a new version; otherwise the header is written clear
+    // of the recovery flag and set again.
+    action check(self, at: At) -> State {
+        require self.up && self.n < VMAX;
+        let p = self.hdr.primary;
+        let c = self.n + 1;
+        let h = Hdr { ..with_slot(self.hdr, 1 - p, c), primary: 1 - p, two_phase: false };
+        any g in 0..3 {
+            any m in 0..(if self.pend >= 0 { evictions(g) } else { 1 }) {
+            any pages: Bool {
+                // A pending commit's data pages are written, unless its data is the durable
+                // version's (an epilogue), whose pages are on the disk already. Without this
+                // the header names a version with no pages and an open falls back past it
+                // (breaks/check-skips-pages.patch).
+                require pages || self.pend < 0 || self.hist[self.pend] == self.hist[prim(self.hdr)];
+                any shrink: Bool {
+                    let ws = if self.pend >= 0 {
+                        body(g, m, W::Evict(c)) ++ [W::Header(h)] ++ opt(pages, W::Pages(c)) ++ [W::Sync] ++ opt(shrink, W::Trim)
+                    } else {
+                        [W::Sync, W::Header(Hdr { ..self.hdr, recovery: false }), W::Sync, W::Header(self.hdr), W::Sync]
+                    };
+                    let (s, pw) = self.run(ws, at);
+                    let hist = if self.pend >= 0 { s.hist.update(c, (self.a, self.b)) } else { s.hist };
+                    let n = if self.pend >= 0 { c } else { s.n };
+                    match pw {
+                        Power::On => if self.pend >= 0 { State { ..s, hist: hist, n: n, hdr: h, pend: -1 } } else { s },
+                        Power::Off(img) => State { ..s, up: false, img: img, hist: hist, n: n },
+                    }
+                }
+            }
+            }
+        }
+    }
+
+    // Opens the image the power loss left (Database::create on the same backend).
+    action reopen(self, at: At) -> State {
+        require !self.up && self.n < VMAX;
+        let img = self.img;
+        let h = served(img, self.base);
+        let rec = prim(h);
+        // Nothing was ever committed: no repair commit.
+        let fresh = never(h);
+        // The repair commit from `rec` is the same commit as an earlier open's from `rec` (same
+        // roots, same transaction id), when that one is still the secondary: no new version.
+        let again = self.base.contains_key(sec(h)) && self.base[sec(h)] == rec;
+        let new = !fresh && !again;
+        let r = if fresh { self.n } else if again { sec(h) } else { self.n + 1 };
+        let (ra, rb) = self.hist[rec];
+        let hist = if new { self.hist.update(r, (ra, rb)) } else { self.hist };
+        let base = if new { self.base.update(r, rec) } else { self.base };
+        let n = if new { r } else { self.n };
+        let (s, pw) = self.run(open_ops(img, h, r), at);
+        match pw {
+            Power::On => State {
+                ..s, up: true, a: ra, b: rb, hist: hist, n: n, base: base, hdr: open_hdr(h, r), pend: -1,
+            },
+            Power::Off(img2) => State { ..s, img: img2, hist: hist, n: n, base: base },
+        }
+    }
+
+    // The store this is: what it shows, and what an open would serve (the primary while up;
+    // what recovery serves from the image while down).
+    fn as_store(self) -> store::State {
+        let d = if self.up { prim(self.hdr) } else { prim(served(self.img, self.base)) };
+        store::State { a: self.a, b: self.b, up: self.up, dur: self.hist[d] }
+    }
+
+    // The reads redb made since the last step's own, checked on their own (after a step redb
+    // refused or panicked in, whose line the trace cannot have): nothing else changes.
+    action audit(self) -> State {
+        let (d, fresh) = self.disk.reads();
+        State { ..self, disk: d }
+    }
+
+    action next(self) -> State {
+        any {
+            self.audit(),
+            any a: V { any b: V { any durable: Bool { any two_phase: Bool { any at: At {
+                self.commit(a, b, durable, two_phase, at)
+            } } } } },
+            any a: V { any b: V { any at: At { self.abort(a, b, at) } } },
+            any at: At { self.check(at) },
+            any at: At { self.reopen(at) },
+        }
+    }
+}
+
+model walk {
+    type Disk = Reorder;
+    const VMAX = 1000000000;
+    const NV = 3;
+    const EVICT = true;
+    init = State::init;
+    next = State::next;
+}
+
+model strict {
+    ..walk;
+    type Disk = Strict;
+}
+
 // Bounded to `VMAX` versions, the store refines `store::main`: commits are atomic, and a power
 // loss leaves the last durable state or the one being made durable (Reorder and Strict alike).
 model cert {
@@ -1753,27 +2348,45 @@ model cert {
     deadlock = false;
     refines = [store::main via State::as_store];
 }
+
+model cert_strict {
+    ..cert;
+    type Disk = Strict;
+}
+
+// Longer runs with fewer values: four and five versions, a key absent or holding one value.
+// Without evictions (redb's default cache in these walks writes nothing back early).
+model cert_noevict {
+    ..cert;
+    const EVICT = false;
+}
+
+model cert4 {
+    ..cert_noevict;
+    const VMAX = 4;
+    const NV = 2;
+}
+
+model cert5 {
+    ..cert4;
+    const VMAX = 5;
+}
 ```
 <!-- /item -->
 
+</details>
+
 **Check.**
 
-1. In the historical store, why can `torn.spock` lose data and still pass?
-   How does retaining the interrupted pair in the corrected down state
-   constrain what `open` can serve?
-2. Why does the version bound leave `pending` unbounded in `cert`? How do the three
-   certified configurations avoid that abort path?
-3. `as_store` maps `dur` through `hist[d]`. Is reading the durable state through the history the
-   right abstraction of "what an open would serve"?
+1. Which down-state field rules out the historical torn pair? Could the
+   abstract state alone distinguish a halt from a crash writing the visible pair?
+2. Why does the repair mapping preserve the pair that an open serves?
+3. Why can a strict run inherit early eviction without growing the same
+   pending queue as Reorder? Where does `cert5` get its value bound?
 
-**For Josh.** [#259](https://github.com/vrai-lang/vrai/issues/259) tracks moving
-the historical pins to the corrected store and the three certified models,
-then reconciling the [property ledger](../F0023-property-ledger.md#shortcuts)
-with their inherited settings. Testbed [PR 48](https://github.com/joshvera/conformance-testbed/pull/48)
-is pending. Its proposed bound omits unversioned abort entries from the
-pending queue while keeping their power-loss cut. The branch reports a
-bounded Spock search for eviction-enabled `cert` and no certificate.
-Keep the three configurations above as the limit of the certificate claim.
+**For Josh.** [#259](https://github.com/vrai-lang/vrai/issues/259) awaits
+human review. The [property inventory](../F0023-property-ledger.md#shortcuts)
+records the three requests as omitted from the current differential.
 
 ---
 

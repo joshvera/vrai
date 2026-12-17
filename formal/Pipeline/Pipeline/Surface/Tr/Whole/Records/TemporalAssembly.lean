@@ -200,7 +200,7 @@ theorem full (v : Valid (FromTemporal ds r) g m p)
   unfold refs at hc hi hp he
   have ignored := Requests.ignored v.frameEvidence
   refine ⟨ok,?_⟩
-  simp only [trFull,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,behavior,
+  simp only [trFull,trFullFrom,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,behavior,
     layout.1,show p.init.resolved.2.1 = p.init.unit from rfl,layout.2,props.all v.frameEvidence,
     trRankings,read.setting,Requests.absent p r "step_constraints" (by decide) (by decide),
     Requests.absent p r "terminal" (by decide) (by decide),Requests.fairness,

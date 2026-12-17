@@ -72,7 +72,7 @@ theorem Result.with_names (r : Result src ps id es last) {t : TModel}
   obtain ⟨_, slot, _⟩ := r.allow.oneRef
   have present : (refsFor last "constraints").isEmpty = false := by rw [slot]; rfl
   unfold refsFor at i c present
-  simp only [trFull, tr, Bind.bind, Except.bind, r.stateful, Bool.false_eq_true, ↓reduceIte,
+  simp only [trFull,trFullFrom, tr, Bind.bind, Except.bind, r.stateful, Bool.false_eq_true, ↓reduceIte,
     r.behavior, layout, main, range, i, c, r.absent "step_constraints" (by unfold supported; decide),
     r.absent "step_properties" (by unfold supported; decide),
     r.absent "terminal" (by unfold supported; decide), r.absent "fairness" (by unfold supported; decide),

@@ -34,7 +34,7 @@ theorem Result.with_names (r : p.Result g f src id st checked last)
   have present : (refsFor last "constraints").isEmpty = false := by
     rw [refsFor, setting, entriesOf, r.entries]; rfl
   unfold refsFor at i c present
-  simp only [trFull, tr, Bind.bind, Except.bind, full, Bool.false_eq_true, ↓reduceIte,
+  simp only [trFull,trFullFrom, tr, Bind.bind, Except.bind, full, Bool.false_eq_true, ↓reduceIte,
     r.behavior, layout, main, noRange, i, c, h.stepConstraints, h.stepProps, h.terminal,
     h.fair, h.props, h.inductiveInv, props, rankings]
   erw [ignored]

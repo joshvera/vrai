@@ -115,7 +115,7 @@ theorem Tables.full (h : Tables p st id) : ∃ ok, trFull st = .ok (p.result ok)
     unfold Plan.entries
     cases p.edge <;> rfl
   refine ⟨ok,?_⟩
-  simp only [trFull,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,
+  simp only [trFull,trFullFrom,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,
     h.behavior,h.layout.stateOf,resolved,h.layout.generated,absent "constraints" (by decide),
     absent "invariants" (by decide),absent "step_constraints" (by decide),
     absent "terminal" (by decide),absent "fairness" (by decide),propsOf,trRankings,

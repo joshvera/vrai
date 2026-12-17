@@ -38,7 +38,7 @@ theorem assembleStateless {xs : Tests} (mode : stateless st = true)
               stepProps := ?_, terminal := ?_ },rfl⟩ <;> intro _ h <;> cases h
   obtain ⟨ok,hit⟩ := model
   refine ⟨ok,?_⟩
-  simp only [trFull,hit,bindOk,mode,↓reduceIte,expect]
+  simp only [trFull,trFullFrom,hit,bindOk,mode,↓reduceIte,expect]
   rfl
 
 def Inputs.tests (p : Inputs) : Tests := [p.lower,p.universal]

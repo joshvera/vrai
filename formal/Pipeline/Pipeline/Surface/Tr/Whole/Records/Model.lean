@@ -135,7 +135,7 @@ private theorem full (v : Valid frame g m p)
     rfl
   unfold refs at hc hi
   refine ⟨ok,?_⟩
-  simp only [trFull,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,behavior,
+  simp only [trFull,trFullFrom,tr,Bind.bind,Except.bind,active,Bool.false_eq_true,↓reduceIte,behavior,
     layout.1,show p.init.resolved.2.1 = p.init.unit from rfl,layout.2,propsOf,trRankings,
     read.setting,same "step_constraints" (by decide),
     same "step_properties" (by decide),
