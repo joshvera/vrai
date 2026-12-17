@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 14
+# F0019 expression induction, #440 checkpoint 15
 
 ## From a successful recording to an expression
 
@@ -167,8 +167,16 @@ of the lexical frame and the applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
-Checkpoint 14 narrows two obligations. The local example still has
-28 named `sorry` sites. `patternFacts` and `scanVisits` replace
+Checkpoint 15 discharges `subsetLeft`. The local example has 27 named
+`sorry` sites. `Descent.subsetLeft` recovers the left operand's checker
+input in all three cases of `PairOrder`. When the right operand runs
+first, its lexical effect transports the frame. The sibling join
+preserves the left layout. `VisitPath.subset` keeps that checked visit
+and its comparison fuel under the right set's temporary. The proof
+uses `VisitPath.subsetSpace` and `Frame.temporary` to descend with
+the extended target environment.
+
+Checkpoint 14 narrowed two obligations. `patternFacts` and `scanVisits` replace
 `patternHistory` and `scanPathBudget` respectively.
 
 * [BodyExprScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprScope.lean)
@@ -233,10 +241,9 @@ a `Ready` budget of `n-3`, so `trAt` gets `n-2`.
 For a subset test the translator binds the right set to `subsetS`.
 `subsetBinary` proves that the generated element `subsetX` is distinct,
 checks both variable reads and constructs the quantified membership test.
-`SubsetLeft` still requires translation of the left set under that
-binding at the next temporary depth. Its premise includes the recorded
-set layout and both translations in the original context. A non-set
-layout rules out this premise, so the numeric branches need no lifting.
+`SubsetLeft` describes translation of the left set under that binding
+at the next temporary depth. A non-set layout rules out its premise,
+so the numeric branches need no lifting.
 
 Checkpoint 10 removes the separate `bitDigits` obligation. Both the
 literal and unary-minus cases use `PathBudget.digits`. Checkpoint 14
@@ -265,9 +272,9 @@ premises as the local proof. It derives the tuple and negation reads and
 calls the checked rules for `eq`, `ne`, `le`, sequences, sets, maps and
 value matches. `Cases.translate` generalizes the environment and context
 as it descends. `Cases.nested` supplies the rules only under reached pattern
-scopes and guarded map entries. `Rules.branches` supplies
-`MatchHistory` and `Rules.subset` supplies only the scoped left operand
-of a subset test.
+scopes, guarded map entries and the left operand of a subset test.
+`Rules.branches` supplies `MatchHistory`. Checkpoint 15 removes
+`Rules.subset`.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 checks that none of those seven direct cases can invoke `Rules.remaining`.
 It also proves `SubsetLeft` for any non-set read and checks that a
@@ -414,7 +421,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 198 named results for dependencies outside `propext`,
+It checks 200 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate
@@ -503,7 +510,7 @@ a term of the indicated map type. These results make no claim about
 agreement with Spock on the value or evaluation errors of map literals.
 
 After #500 the value may be translated under a temporary containing
-the map prefix and key. `Frame.entry` preserves the visible bindings
+the map prefix and key. `Frame.temporary` preserves the visible bindings
 and `VisitPath.guarded` retains the checked row and the original fuel.
 The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean)
 checks that both TypedTLA and SpockIR reject `{1 -> 10, 1 -> 20}`

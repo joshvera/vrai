@@ -268,6 +268,15 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (kind : ComparisonOp op) (plain : c.wantAtRec c.unit s = none)
       (checked : PairOrder i b l r p q a) (pos : PairPosition i b l r left u e t) :
       VisitPath rs c true i u e t (comparisonFuel op c l r n left)
+  /-- Subset evaluates its left operand under the right set's
+  temporary. The checker input and comparison fuel are unchanged. -/
+  | subset {c : Cx} {i b w n l r s p q a u hint v z t}
+      (parent : VisitPath rs c true (i+6) b (.mk (.binary .le l r) s) w n)
+      (plain : c.wantAtRec c.unit s = none)
+      (order : PairOrder i b l r p q a) (pos : PairPosition i b l r true u l hint)
+      (left : (Check.exprAt i l hint).run u = .ok (v,z))
+      (read : c.tyAt l.sp = .ok (.set t)) :
+      VisitPath rs c.deeper true i u l hint (n-3)
   | arithLeft {c : Cx} {actual i j b w n l r s op t p a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
@@ -450,10 +459,11 @@ structure MatchScope (c : Cx) : Prop where
 
 def EntrySpace (c : Cx) : Prop := c.temp "entry" ∉ c.live
 
-theorem Frame.entry {σ : Ty} (frame : Frame st b Γ c) (space : EntrySpace c) :
-    Frame st b (Γ.extend (c.temp "entry") σ) c.deeper := by
-  have keep {y} (live : y ∈ c.live) : (Γ.extend (c.temp "entry") σ) y = Γ y := by
-    have ne : y ≠ c.temp "entry" := fun h => space (h ▸ live)
+theorem Frame.temporary {role : String} {σ : Ty} (frame : Frame st b Γ c)
+    (space : c.temp role ∉ c.live) :
+    Frame st b (Γ.extend (c.temp role) σ) c.deeper := by
+  have keep {y} (live : y ∈ c.live) : (Γ.extend (c.temp role) σ) y = Γ y := by
+    have ne : y ≠ c.temp role := fun h => space (h ▸ live)
     simp [TyEnv.extend,ne]
   refine ⟨⟨?_,?_⟩,frame.finalState,frame.unit,frame.owner,frame.recording,frame.ordinary⟩
   · intro has

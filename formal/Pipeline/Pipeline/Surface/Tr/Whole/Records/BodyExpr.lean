@@ -1340,17 +1340,56 @@ theorem lessBinary {σ : Ty} (plain : cx.wantAtRec cx.unit sp = none)
   · obtain ⟨_,rfl,_⟩ := setLayout layout
     exact subsetBinary plain lhs rhs under
 
+/-- The left operand always runs through exprAt, even when its
+sibling supplied the expectation. Recover its exact input state and
+the result layout after the sibling join. -/
+theorem Descent.subsetLeft {p q a σ} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (i+6) before (.mk (.binary .le l r) sp) want n)
+    (order : PairOrder i before l r p q a)
+    (layout : Front.lay st Front.layDepth p.ty = some σ)
+    (read : RecordedLayout cx l.sp σ)
+    (under : ∀ {j b w k}, ValuePath rs cx.deeper j b l w k → ∀ Δ, Descent rs d Φ Δ cx.deeper) :
+    SubsetLeft (n-3) Φ Γ cx l := by
+  intro t compared
+  have eq := compared.1
+  unfold RecordedLayout at read eq
+  rw [read] at eq
+  cases eq
+  have source : ∃ b w v z, PairPosition i before l r true b l w ∧ Frame st b Γ cx ∧
+      (Check.exprAt i l w).run b = .ok (v,z) ∧ LayoutEq p.ty v.ty := by
+    have right {y b w} (first : RightFirst before l r y w)
+        (rhs : (Check.exprAt i r none).run before = .ok (y,b)) : Frame st b Γ cx :=
+      frame.transport (go.stable (.compared path (.inr rfl) plain order (.rhs first rhs)) rhs)
+    cases order with
+    | inferred first rhs lhs =>
+      exact ⟨_,_,_,_,.inferred first rhs,right first rhs,lhs,fun _ _ => rfl⟩
+    | literal first rhs lhs join =>
+      exact ⟨_,_,_,_,.inferred first rhs,right first rhs,lhs,joinedLeftLayout join⟩
+    | left first lhs rhs =>
+      obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
+      rw [Check.pairRhsAt.eq_def] at rhs
+      obtain ⟨_,_,_,join⟩ := BodyHistory.bindRun rhs
+      exact ⟨_,_,_,_,.lhs first,frame,lhs,joinedLeftLayout join⟩
+  obtain ⟨b,w,v,z,pos,here,run,joined⟩ := source
+  have visit := VisitPath.subset path plain order pos run (collectionRead compared.1)
+  have actual : Front.lay st Front.layDepth v.ty = some (.set t) :=
+    (joined st _).symm.trans layout
+  exact ((under visit _).ready le visit (here.temporary path.subsetSpace) run
+    (fun _ _ _ _ => actual)).2
+
 theorem Descent.lessTerm (go : Descent rs d Φ Γ cx) (recording : LayoutRecording rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.binary .le l r) sp) want n)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary .le l r) sp) want).run before = .ok (v,after))
-    (under : SubsetLeft (n-3) Φ Γ cx l) :
+    (under : ∀ {j b w k}, ValuePath rs cx.deeper j b l w k → ∀ Δ, Descent rs d Φ Δ cx.deeper) :
     v.ty = .bool ∧ ∃ t, tr n Φ Γ cx (.mk (.binary .le l r) sp) = .ok ⟨.bool,t⟩ := by
   obtain ⟨ty,i,_,_,_,rfl,order,shape⟩ := lessRun run
   obtain ⟨enough,σ,layout,left,right⟩ :=
     go.comparisonPair (by omega) (.inr rfl) recording plain frame path order
   obtain ⟨k,rfl⟩ : ∃ k, n = k+3 := ⟨n-3,by omega⟩
-  exact ⟨ty,lessBinary (k := k) plain shape layout left right under⟩
+  have lifted := go.subsetLeft (by omega) plain frame path order layout left.1 under
+  exact ⟨ty,lessBinary (k := k) plain shape layout left right lifted⟩
 
 theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (pos : SlotPath rs cx i before e want n) (frame : Frame st before Γ cx)
@@ -1432,7 +1471,7 @@ theorem Descent.entries {xs kw vw kt vt κ υ} (go : Descent rs d Φ Γ cx)
           obtain ⟨_,_,_,_,_,_,parent,plain,slot⟩ := sites (.value key)
           have direct := VisitPath.argument parent plain slot value ((valueTy _ _).trans values) lit
           have path := guarded (.value key) rfl direct
-          exact ((buffer.under path _).ready (Nat.le_refl _) path (mid.entry buffer.space) value
+          exact ((buffer.under path _).ready (Nat.le_refl _) path (mid.temporary (role := "entry") buffer.space) value
             (fun _ _ _ _ => (valueTy _ _).trans values)).2
       obtain ⟨_,run⟩ := lifted
       have read : (Γ.extend (cx.temp "entry") (.pair (.map κ υ) κ)) (cx.temp "entry") =
@@ -1797,9 +1836,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | lt =>
       exact ⟨target,rawLayout,go.scalarTerm .lt recording plain reached.toFrame reached.path checked rawLayout⟩
     | le =>
-      have under : SubsetLeft (n+1-3) Φ Γ c l := by
-        sorry -- [subsetLeft] lift the left set under subsetS at the next temporary depth
-      obtain ⟨ty,term⟩ := go.lessTerm recording plain reached.toFrame reached.path checked under
+      obtain ⟨ty,term⟩ := go.lessTerm recording plain reached.toFrame reached.path checked
+        (fun _ => atScope _)
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | gt =>
       exact ⟨target,rawLayout,go.scalarTerm .gt recording plain reached.toFrame reached.path checked rawLayout⟩

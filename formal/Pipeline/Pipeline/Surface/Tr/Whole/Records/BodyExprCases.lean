@@ -177,9 +177,6 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
     Ready (n+1) Φ Γ c e τ
-  subset : ∀ {i b l r s w raw u v z n Φ Γ τ},
-    BodyUse rs (i+1) b (.mk (.binary .le l r) s) w raw u v z (n+1) Φ Γ c τ →
-    Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → SubsetLeft (n+1-3) Φ Γ c l
   branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
     c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
@@ -190,13 +187,17 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
       Families.Records.Layout c s id name fs ts ∧ RowChildren Φ Γ c k fs ts gs base
 
 /-- The induction extends its starting context only at visited pattern
-bodies and values under the map literal's duplicate-key guard. -/
+bodies, guarded map values and the left operand of a subset test. -/
 inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
   | here : NestedScopes rs root root
   | guarded {parent d b xs sp w n a e t k}
       (prev : NestedScopes rs root parent)
       (map : ValuePath rs parent (d+3) b (.mk (.map xs) sp) w n)
       (visit : ValuePath rs parent.deeper d a e t k) : NestedScopes rs root parent.deeper
+  | subset {parent d b l r sp w n j a t k}
+      (prev : NestedScopes rs root parent)
+      (test : ValuePath rs parent (d+3) b (.mk (.binary .le l r) sp) w n)
+      (visit : ValuePath rs parent.deeper j a l t k) : NestedScopes rs root parent.deeper
   | enter {parent t σ arms p e k cx i b w}
       (prev : NestedScopes rs root parent)
       (scope : ArmContext parent t σ arms p e (k+1) cx)
@@ -351,7 +352,7 @@ theorem Cases.translate (casesAt : Cases rs c)
       exact term
     | le =>
       obtain ⟨ty,term⟩ := go.lessTerm recording plain here.toFrame here.path checked
-        (laws.subset here go plain)
+        (fun visit => step (.subset under here.path visit))
       rw [ty] at layout
       cases layout
       exact term
