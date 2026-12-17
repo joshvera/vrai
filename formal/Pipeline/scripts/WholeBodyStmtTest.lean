@@ -1006,12 +1006,15 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
     ``LetLookups.positive, ``dispatchSites, ``dispatchConflict,
     ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,
-    ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``LetLookups.rawCompatible,
+    ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``StmtReached.rawCompatible,
     ``bindingEffect, ``tailRecording, ``ResultStorage.read, ``GuardStorage.read, ``clashBlocksRead,
     ``Calls.pairedSetup, ``Calls.Link.same, ``Calls.Link.trans, ``Calls.Link.ofEffect,
     ``Calls.visitLinks, ``Calls.blockLinks, ``Calls.blockSignature, ``Calls.writesLink,
     ``StmtReached.headSignature, ``StmtReached.boundSignature, ``pairSignature, ``changedResult,
-    ``slotReplay,
+    ``slotReplay, ``slotInBlock, ``StmtPath.slot, ``SlotInSuffix.returned,
+    ``BodyHistory.Slots.fromSlot, ``BodyHistory.Slots.committed, ``BodyHistory.Slots.Committed.survives,
+    ``BodyHistory.committedExpressionSlot, ``StmtReached.survives, ``StmtReached.rhsSlot,
+    ``guardStorage, ``resultStorage, ``BodySound.requestedContext,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

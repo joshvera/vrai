@@ -2,16 +2,15 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 343 named
+The `experimental-whole-batch` recipe builds it and checks all 355 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
-## Checkpoint 6, interface change request #6 for #440
+## Checkpoint 6, expression slots at committed visits (ICR #6)
 
-**Request.** Add a checker lemma for the lifetime of an expression
-recording in a committed visit. At `56d809b3` the shared
+**Why a separate proof is needed.** At `56d809b3` the shared
 [checker effects](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
 preserve the mode bits and declaration tables. Even with a successful
 site check they cannot transport the raw type of an earlier expression.
@@ -41,13 +40,14 @@ in `experimental-whole-batch` separates the two ways to repeat that check.
   Running the checker from `recordingStart` recovers `Int`, excluding
   this altered final state by `CommittedEntry.recorded`.
 
-**Proposed lemma.** Derive `BodyHistory.committedExpressionSlot` from
-the completed history, selection, successful scan and the actual
-`At` visit of a requested block. Follow its ordered `Suffixes` to
+[BodyHistory.committedExpressionSlot](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotCommitted.lean)
+uses the completed history, selection and actual `At` visit of a requested
+block. Its signature keeps the scan premise. Selection already gives the
+source separation needed here. The ordered `Suffixes` lead to
 the `exprAt` equation in `Head.value`, `Head.step` with
 `Introduced.value`, `Head.matching` or the predicate's `Suffixes.value`.
-For the post-state `u` of that check, prove `u.cur` equals the visit's
-unit and establish the following facts at the expression span.
+The post-state `u` has the visit's unit. At the expression span the proof
+distinguishes two cases.
 
 * For an instance or synthetic write, `u.within` is the visit key,
   its `monoClash` bit is clear and the final effective read equals
@@ -55,17 +55,16 @@ unit and establish the following facts at the expression span.
 * For an ordinary write, the final effective read equals the
   post-check `tyAt` slot, including the precedence of instance reads.
 
-The proof needs to relate later writes in the suffix, other visits and
-model lowering to their source occurrences and owners. Span uniqueness
-alone describes syntax. It cannot identify the writer of a table entry.
-Use the state **after** `expectedV` so a literal can still narrow in its
-own check.
+The [slot proof](whole-bodies.md#expression-slots-at-committed-statements-icr-6)
+uses the state **after** `expectedV` so the literal can narrow during
+its own check. The committed graph controls exercise ordinary and
+specialized writes, a negative action probe, separate units, distinct
+end offsets and a later instance visit.
 
-**Impact.** This would supply [`TypeWrite.Survives`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTypes.lean)
-at the three statement reads, discharging `LetLookups.rhsSlot`,
-`GuardStorage` and `ResultStorage`. The shared guard composition needs
-exact type equality even when two types have the same layout.
-No change to selection, limits, judgments or checker behavior is requested.
+**Impact.** `StmtReached.survives` supplies [`TypeWrite.Survives`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTypes.lean)
+at all three reads. `StmtReached.rhsSlot`, `guardStorage` and `resultStorage`
+replace the three family assumptions. Uncoerced guards get exact type
+equality. Selection, limits, judgments and checker behavior are unchanged.
 
 ## Checkpoint 5, tuple children and lookup agreement
 
@@ -122,11 +121,11 @@ writes the intrinsic type. The second can replace it for a nonnegative
 literal narrowing to Nat. For a tuple variable the destination goes
 into the coercion table and the projections retain their original
 types. Both paths give compatibility, and a check without an expected
-type gives equality. `LetLookups.rawCompatible`, `GuardStorage.read`
+type gives equality. `StmtReached.rawCompatible`, `GuardStorage.read`
 and `ResultStorage.read` apply this to the RHS, scrutinee and predicate
 tail. `tailRecording` follows each preceding binding.
 
-The remaining recording obligation, `TypeWrite.Survives`, concerns the
+The recording property `TypeWrite.Survives` concerns the
 actual slot after the check. In instance and synthetic bodies it requires
 the caller's key and no conflict there. The final lookup must still
 return the value of this slot. The gate checks both coercions in ordinary
@@ -134,7 +133,7 @@ and instance recordings, and rejects a conflicting instance type.
 
 ### Interface change request #5, constructor tables at committed prefixes
 
-Round 20 (`8b070ee1`, in review) implements the requested lemma.
+Round 20 (`8b070ee1`, reviewed) implements the requested lemma.
 [BodyHistory.committedConstructorTables](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCommitted.lean)
 uses the actual action occurrence, earlier statements, scrutinee check
 and checked siblings. Both statement compositions derive `ConstructorFacts`
@@ -617,9 +616,8 @@ from the history and checked heads. The child proofs supply lexical scope
 and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
-* `LetLookups` covers declaration stability at annotated ordinary lets,
-  preservation of the recorded slot for a destructuring RHS and
-  the remaining checker facts at calls. A value call resolving to a
+* `LetLookups` covers declaration stability at annotated ordinary lets
+  and the remaining checker facts at calls. A value call resolving to a
   function needs its pure signature. A bound action needs its instance
   owner, preservation of the written resolution through later checks
   at a conflict-free site and absence of an effect operation. Other expressions need no action lookup law.
@@ -628,8 +626,7 @@ flag. A successful pattern retains the caller's final checker state.
   traversal, matching raw and coerced components by compatibility.
   Each projection reads the original temporary. `StmtPath.tupleTargets`
   proves a nested tuple slot cannot displace a different live name.
-* `ValueChildren` covers the predicate tail term and preservation of
-  its recorded type slot for a destructuring wrapper.
+* `ValueChildren` covers the predicate tail term.
 * `ActionLetChildren` covers inline calls and
   set or map expressions. `boundWrites` recovers the actual step edge
   and ordered checker writes. For a path, `Frame.singleBinding` installs
@@ -638,8 +635,8 @@ flag. A successful pattern retains the caller's final checker state.
   check after the step slot. `Frame.boundWildcard` proves both the slot
   alias and the wildcard write. Both paths use `TupleLet.binding` for
   tuples. The gate applies it to a pair with an Int to Nat coercion.
-* `ActionChildren` covers guard expressions, scrutinee slot preservation
-  and the children of the action tail. `guardBoolean` derives
+* `ActionChildren` covers guard expressions, scrutinee terms and
+  the children of the action tail. `guardBoolean` derives
   the checked guard type. None of the children supplies a translated
   guard pattern or a translated suffix.
 

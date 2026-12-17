@@ -28,16 +28,13 @@ scrutinee translation, translated guard pattern or enclosing step. -/
 theorem withFamilyLayouts
     (families : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs →
       Expressions rs ∧ BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
-      (∀ e v z, BodyStmt.ResultStorage rs (checkDepth-1) (some .bool) e v z .bool) ∧
-      BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧ BodyStmt.GuardStorage rs ∧
+      BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧
       BodyStmt.PendingChildren rs p.S) :
     Sound (checkedBodies Layout) := by
   apply familySound checkedModes Layout.sound
   intro p rs layout selected
-  obtain ⟨expr,laws,rhs,result,binding,read,step⟩ := families layout selected
-  exact ⟨expr,BodyStmt.remainder selected.selected expr laws rhs
-    (fun e v z => BodyStmt.ResultStorage.read (result e v z))
-    binding (BodyStmt.GuardStorage.read read) step⟩
+  obtain ⟨expr,laws,rhs,binding,step⟩ := families layout selected
+  exact ⟨expr,BodyStmt.remainder selected.selected expr laws rhs binding step⟩
 
 /-- Static checking admits extra literals. A suffix in that mode cannot
 be reached from any selected recording, even after a successful head. -/

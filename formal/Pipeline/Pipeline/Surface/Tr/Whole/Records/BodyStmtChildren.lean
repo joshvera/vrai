@@ -159,7 +159,7 @@ theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨t,found,seen⟩ := pattern complex
     have same := Except.ok.inj (found.symm.trans read)
     subst t
-    have compat := laws.rawCompatible here start expr complex found
+    have compat := here.rawCompatible selected start expr found
     have lay := (BodyExpr.compatibleLayout compat).trans layout
     rcases complexBinding pat complex with ⟨sp,rfl,rfl⟩ | tuple
     · obtain ⟨r,ok,resume⟩ := frame.singleBinding (Φ := Φ) (j := j) (raw := raw)
@@ -188,6 +188,13 @@ def ResultStorage (rs : RequestRoots st) (d : Nat) (want : Option Check.Ty)
     ValueReached rs d want b (.let_ p ann e s :: xs) tail v z n Γ c τ →
     ¬ Simple p → TypeWrite.Survives c z tail.sp
 
+theorem resultStorage {want τ} (selected : BodyLimits.roots st = .ok rs) :
+    ResultStorage rs d want tail v z τ := by
+  intro b p ann e s xs n Γ c here _
+  have run := here.run
+  rw [here.expected] at run
+  exact here.site.survives selected (.returned run)
+
 /-- Follow the actual bindings to the final expression. This includes
 the pattern writes on the way to its input state. -/
 theorem tailRecording {want}
@@ -207,17 +214,16 @@ theorem ResultStorage.read {want τ} (keep : ResultStorage rs d want tail v z τ
   exact ⟨t,found,BodyExpr.compatibleLayout ty⟩
 
 structure ValueChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
-  result : ∀ {d want tail v z τ}, ResultStorage rs d want tail v z τ
   term : ∀ {d want b e v z n Γ c τ},
     ValueReached rs d want b [] e v z n Γ c τ →
     (Check.exprAt d e want).run b = .ok (v,z) → Scanned 1000 (scanCx c) n (.value e) →
     ∃ t, tr n Φ Γ c e = .ok ⟨τ,t⟩
 
 theorem valueBindings {want τ} (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (result : ResultRead rs d want tail v z τ) :
+    (laws : LetLookups rs) (rhs : RhsChildren rs Φ) :
     BodySound.ValueBindings rs d want tail v z Φ τ where
   reads _ _ _ _ _ _ _ _ _ _ _ _ here source :=
-    laws.valueReads selected here source (result here)
+    laws.valueReads selected here source (ResultStorage.read (resultStorage selected) here)
   rhsIH := by
     rintro b m p ann e s rest n Δ c w t here source
     obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero
@@ -234,7 +240,7 @@ theorem valueBindings {want τ} (selected : BodyLimits.roots st = .ok rs)
 theorem valueCases {want τ} (selected : BodyLimits.roots st = .ok rs)
     (laws : LetLookups rs) (rhs : RhsChildren rs Φ) (value : ValueChildren rs Φ) :
     ValueCases rs d want tail v z Φ τ where
-  toValueBindings := valueBindings selected laws rhs (ResultStorage.read value.result)
+  toValueBindings := valueBindings selected laws rhs
   tailIH _ _ _ _ here run := value.term here run (here.site.scannedTail selected)
 
 theorem Frame.afterStep {key} (frame : Frame z Γ c)
@@ -376,6 +382,10 @@ def GuardStorage (rs : RequestRoots st) : Prop :=
     StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
     (Check.exprAt d e none).run b = .ok (v,u) → TypeWrite.Survives c u e.sp
 
+theorem guardStorage (selected : BodyLimits.roots st = .ok rs) : GuardStorage rs := by
+  intro d b p e s xs tail n Γ c v u here expr
+  exact here.survives selected (.matching expr)
+
 theorem GuardStorage.read (keep : GuardStorage rs) : GuardTypeAt rs := by
   intro d b p e s xs tail n Γ c v u raw here expr found
   exact (TypeWrite.read expr here.frame.recording (keep here expr) found).2 rfl
@@ -394,12 +404,11 @@ def ConstructorsAt (rs : RequestRoots st) : Prop :=
     (Check.patternAt d p v.ty none).run u = .ok (pat,a) →
     Guard.Lookups (scanCx c) d u p v.ty
 
-theorem constructorReads (selected : BodyLimits.roots st = .ok rs)
-    (read : GuardTypeAt rs) : ConstructorsAt rs := by
+theorem constructorReads (selected : BodyLimits.roots st = .ok rs) : ConstructorsAt rs := by
   intro d b p e s xs tail n Γ c v u pat a here expr checked
   obtain ⟨unit,clear,facts⟩ := constructorFacts selected here expr checked
   obtain ⟨_,raw,hit,scan⟩ := here.matchRead selected
-  rw [read here expr hit] at scan
+  rw [GuardStorage.read (guardStorage selected) here expr hit] at scan
   exact facts.lookups unit clear (Nat.lt_of_succ_lt_succ here.path.guardDepth) scan
 
 /-- Two expression sites, constructor lookups and the children of
@@ -411,7 +420,6 @@ structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F
     (Check.exprAt d e (some .bool)).run b = .ok (v,m) → v.ty = .bool →
     AtTypeScan 1000 (scanCx c) n e →
     m.within = b.within ∧ BodyEntry.Scope m Γ c ∧ ∃ t, trAt n Φ Γ c .bool e = .ok t
-  lookup : GuardStorage rs
   scrutinee : ∀ {d b p e s xs tail n Γ c v u},
     StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
     (Check.exprAt d e none).run b = .ok (v,u) → Scanned 1000 (scanCx c) n (.value e) →
@@ -442,21 +450,21 @@ theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
   matchRead := by
     intro b p e s rest n Δ c w u here expr
     obtain ⟨_,raw,read,_⟩ := here.site.matchRead selected
-    rw [← GuardStorage.read ih.lookup here.site expr read]
+    rw [← GuardStorage.read (guardStorage selected) here.site expr read]
     exact read
   matchIH := by
     intro b m p e s rest n Δ c here head
     cases actionHead head with
     | matching expr pat miss =>
       obtain ⟨scan,raw,read,seen⟩ := here.site.matchRead selected
-      rw [GuardStorage.read ih.lookup here.site expr read] at seen
+      rw [GuardStorage.read (guardStorage selected) here.site expr read] at seen
       obtain ⟨σ,t,lay,term,owner,scope⟩ := ih.scrutinee here.site expr scan
       have frame := here.site.frame.afterCheck (((Pass.step d).exprAt _ _).run expr) owner scope
       have layout := lay
       rw [← here.site.finalState] at layout
       obtain ⟨r,run,test,ready,owner',scope'⟩ := Guard.matching (Φ := Φ) (a := scanCx c)
         frame here.site.path.separate here.site.path.spare rfl rfl
-        (constructorReads selected (GuardStorage.read ih.lookup) here.site expr pat) pat miss layout seen
+        (constructorReads selected here.site expr pat) pat miss layout seen
       exact ⟨_,_,σ,t,r,expr,lay,term,run,test,ready,patternPost here.site.finalState
         ((patternCaller Φ n).1 _ _ _ _ _ _ run) here.site.frame
         (((Pass.step (d+1)).stepStmtAt _).run head) (owner'.trans owner) scope'⟩
