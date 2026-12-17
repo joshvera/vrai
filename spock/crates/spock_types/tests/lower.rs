@@ -119,6 +119,20 @@ fn or_patterns_must_bind_the_same_locals() {
 }
 
 #[test]
+fn a_repeated_field_cannot_erase_an_alternative_binding() {
+    let read = |fields: &str| {
+        format!(
+            "type V = | A {{ n: Int }} | B {{ n: Int }}
+             fn read(v: V) -> Int {{ match v {{ A {{ n: y }} | B {{ {fields} }} => y }} }}"
+        )
+    };
+    ok(&read("n: y"), "");
+    for fields in ["n: y, n: _", "n: y, n: false"] {
+        assert_eq!(error(&read(fields), ""), "field n is matched twice");
+    }
+}
+
+#[test]
 fn well_typed_constructs_lower() {
     // A match on a tuple covers every value when its arms do, together.
     ok(
