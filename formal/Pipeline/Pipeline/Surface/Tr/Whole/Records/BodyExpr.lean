@@ -215,7 +215,8 @@ at zero, so no positive budget is built into the syntax of a path. -/
 def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b x w n}, ValuePath rs c i b x w n →
     BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
-    (∀ p, x.k = .path p → 1 < n)
+    (∀ p, x.k = .path p → 1 < n) ∧
+    (∀ xs, x.k = .tuple xs → xs.length + 1 < n)
 
 /-- Only the lexical fields of a preceding operand must be preserved.
 The typed, resolution and instance recordings are free to change. -/
@@ -474,6 +475,56 @@ theorem Descent.negativeTerm {x : SExpr}
       rw [show n+1-2+1 = n by omega] at term
       simp only [term]; exact ⟨_,rfl⟩
 
+theorem Descent.items {xs ws vs ts} (go : Descent rs d Φ Γ cx)
+    (items : Items d before xs ws after vs)
+    (frame : Frame st before Γ cx) (enough : xs.length < n)
+    (sites : ∀ {u x t m}, Element d before xs ws n u x t m → ValuePath rs cx d u x t m)
+    (le : i ≤ Front.layDepth) (layout : Front.layAll st i (vs.map (·.ty)) = some ts) :
+    ∃ terms, trList n Φ Γ cx xs = .ok terms ∧ terms.map (·.ty) = ts := by
+  induction items generalizing ts n i with
+  | nil =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      cases i with
+      | zero => contradiction
+      | succ i => cases layout; exact ⟨[],by rw [trList]; rfl,rfl⟩
+  | @cons b e w v a xs ws z vs run rest ih =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      cases i with
+      | zero => contradiction
+      | succ i =>
+        simp only [List.map_cons] at layout
+        obtain ⟨σ,tail,head,lay,rfl⟩ := layoutCons layout
+        have p := sites .here
+        have full := layoutMore (Nat.le_of_succ_le le) head
+        obtain ⟨t,term⟩ := go.child (Nat.le_refl _) p frame run (fun _ _ _ _ => full)
+        have next := frame.transport (go.stable p run)
+        obtain ⟨ts,more,types⟩ := ih next (Nat.lt_of_succ_lt_succ enough)
+          (fun pos => sites (.later run pos)) (Nat.le_of_succ_le le) lay
+        refine ⟨⟨σ,t⟩ :: ts,?_,by simp only [List.map_cons,types]⟩
+        rw [trList,term,more]
+        rfl
+
+theorem Descent.tupleTerm {xs : List SExpr} (go : Descent rs d Φ Γ cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.tuple xs) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.tuple xs) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ t, tr (n+1) Φ Γ cx (.mk (.tuple xs) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨_,items,ty⟩ := tupleRun run
+  rw [ty] at layout
+  obtain ⟨ts,lay,rfl⟩ := tupleLayout layout
+  have enough := Nat.lt_of_succ_lt_succ ((go.budget path).2.2.2 xs rfl)
+  obtain ⟨terms,translated,types⟩ := go.items items frame enough
+    (fun pos => .item path plain pos) (Nat.sub_le _ _) lay
+  subst ts
+  rw [tr,plain]
+  simp only [translated]
+  exact ⟨_,rfl⟩
+
 set_option maxHeartbeats 1000000 in
 example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
     ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
@@ -527,7 +578,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
             some (r.ty,info) := by
           sorry -- localResolution: effective local agrees with the checker lookup at this occurrence
         obtain ⟨info,visible⟩ := binding
-        have enough := (budget reached.path).2.2 p rfl
+        have enough := (budget reached.path).2.2.1 p rfl
         cases n with
         | zero => omega
         | succ m => exact lexicalRead reached.toFrame plain resolution visible
@@ -580,7 +631,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- #440 callable identity, resolved active keys for State::init vs free init and callee signature
   | method =>
     sorry -- receiver dispatch, builtin signatures and substitution-indexed method lookup
-  | tuple => sorry -- ordered component induction
+  | tuple =>
+    exact ⟨target,rawLayout,go.tupleTerm plain reached.toFrame reached.path checked rawLayout⟩
   | set => sorry -- sibling join and EmptyLiteralType
   | map => sorry -- key and value induction
   | seq => sorry -- sibling join and EmptyLiteralType

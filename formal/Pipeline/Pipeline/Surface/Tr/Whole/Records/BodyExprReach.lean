@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
+import Pipeline.Surface.Tr.Whole.Records.BodyExprTuple
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -145,6 +146,11 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (entry : Entry rs step r b c (.graph g m))
       (pos : RootSite rs r b step d u x w fuel) :
       ValuePath rs c d u x w fuel
+  | item {i b w n xs s u e t m}
+      (parent : ValuePath rs c (i+3) b (.mk (.tuple xs) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none)
+      (pos : Element i b xs (tupleWants xs w) n u e t m) :
+      ValuePath rs c i u e t m
   | endpoint {i b w n lo hi incl s u x}
       (parent : ValuePath rs c (i+3) b (.mk (.range lo hi incl) s) w n)
       (plain : c.wantAtRec c.unit s = none)
