@@ -2,11 +2,95 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 245 named
+The `experimental-whole-batch` recipe builds it and checks all 294 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 5, tuple children and constructor lookup
+
+[TupleLet.binding](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTuple.lean)
+derives the two tuple children from `Check.letPatternAt`. The bound
+case keeps the step alias across an arbitrary extension preserving
+live names. For ordinary lets the recorded type must be compatible
+with the coerced result. Layout equality alone loses tuple structure,
+since `Front.tupTy [t] = t`.
+
+[Guard.lookupAgreement](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTable.lean)
+equates `Cx.lookupCtor` with the checker query in the caller's unit
+for every path, including misses and ambiguous names. The direct
+singleton lookup agrees with the checker's expected-type precedence.
+`Guard.tableOfResolution` then recovers the scanner fields and the
+translator's payload at the checked index for options and variants.
+
+[Guard.Prefix.resolve](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPrefix.lean)
+transports a successful resolution from an earlier state, given the
+checker facts below. It follows imports, expected-type precedence,
+global keys, generic owners, ordinary type names and aliases.
+[Guard.Prefixes.lookups](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAgreement.lean)
+follows the checked siblings in order. The scan and
+`StmtPath.guardDepth` rule out a resolution failure caused by zero
+checker fuel at a nested binding. Both statement compositions now use
+`constructorReads` to derive `ConstructorsAt`.
+
+### Interface change request #5, constructor tables at committed prefixes
+
+**Reproducer.** [`effectAlone`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+exhibits two states that satisfy `BodyHistory.Pass.Effect true`.
+They have identical units, type declarations, names, callables, pending
+jobs, mode and resolved input. Both contain variant 1 with tags A and B.
+Only the second registers the global key `"leaf::A" ↦ [(1,0)]`.
+
+At depth 10, `Check.patternAt` checks `Some(leaf::A)` on
+`Option<leaf::V>` in the first state. The child is a single lower-case
+identifier containing `::`. It misses and binds the full name. In the
+second state the same child selects tag zero. Lean proves that
+`Guard.Lookups` fails for this pair. This refutes transport from the
+[effect projection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
+alone. Whether the two states occur in one successful model check is
+a separate proposition. No failing graph is claimed.
+
+**Requested checker lemma.** For a selected recording history and
+`BodyHistory.At w i p`, prove preservation from each actual constructor
+probe in the committed block to the final state, including probes after
+earlier siblings. The observations needed at a checked type `t` are
+spelled out in `Guard.ShortTables` and `Guard.Prefix`.
+
+* The caller's unit is in range. Units, names, generic declarations and
+  the global constructor registry agree. The final opaque type list is empty.
+* The variant rows and generic owner at `t` survive. A singleton global
+  hit for this type names an existing row. Later allocations are allowed.
+* A successful alias lookup returning `t` preserves lexical scope. Replaying
+  that lookup in the final caller unit returns `t` with the same rows.
+
+The proof needs the actual declaration pass and the intervening checker
+calls. [`declarationPreservation`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerLemmas.lean)
+covers callable signatures and items. `resolvedInputStability` covers
+units, model and plain substitutions. Neither supplies the registry.
+
+**Impact.** This would discharge `ConstructorFacts` in both statement
+compositions. The positive controls `importedLookups` and `nestedLookups`
+cover both spellings of the imported name after an unrelated allocation
+and the nested option guard. No change to selection, limits, accepted
+graphs or the soundness statement is proposed. The let, scrutinee and
+result recording laws remain separate obligations.
+
+## Checkpoint 4, interface change request #4 for #440 (accepted)
+
+Round 16 (`43fd9ebc`) shares `Cx.lookupCtor` between the scanner and
+translator. On an imported `leaf::V = A | B`, the checker resolves
+both `["leaf::A"]` and `["leaf","A"]` to constructor zero. At `cf613612`
+the first positional guard passed selection and scanning but failed
+`stepActOf` with `translator: pattern: unknown constructor`. The second
+translated. Both now translate on the same two-segment scrutinee.
+
+[`leafTable` and `leafGuard`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+prove the table equation and apply the guard induction to both spellings.
+The single identifier uses the global key intact. The two segments enter
+the imported unit. [The graph controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+also test bare guards against both tags. The remaining general lookup
+law compares a checker prefix with the final recorded table.
 
 ## Checkpoint 4, interface change request #3 for #440 (accepted)
 
@@ -116,7 +200,7 @@ six units and the same action translates.
 [BodyStmtPattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPattern.lean)
 proves the three-unit minimum for a resolved fieldless constructor.
 `bareConstructorScanned` derives that budget from the actual scan,
-including when a qualified name resolves by its final segment. A
+using the source unit and the same scoped lookup as translation. A
 readable sum then gives a condition and no lets.
 `WholeBodyStmtTest` runs both translations and evaluates the condition
 at six. Round 12 (`899e6965`) charges the empty payload traversal. The
@@ -435,20 +519,43 @@ flag. A successful pattern retains the caller's final checker state.
 
 * `LetLookups` covers declaration stability at annotated ordinary lets,
   call resolution and signature tables, the absence of an effect
-  operation on a bound call, and layout agreement for destructuring.
+  operation on a bound call, and compatibility of the recorded RHS type
+  with the checked type after coercion.
   A non-call expression needs no action lookup law.
-* `RhsChildren` covers the expression and any binding pattern after it.
-  The statement proof supplies the scan for each, including the exact
-  pattern budget and the raw read. It installs a simple name itself.
+* `RhsChildren` covers the expression. `complexBinding` inverts the
+  checked pattern. `TupleLet.checked` follows the left-to-right checker
+  traversal, matching raw and coerced components by compatibility.
+  Each projection reads the original temporary. `StmtPath.tupleTargets`
+  proves a nested tuple slot cannot displace a different live name.
 * `ValueChildren` covers the predicate tail term and the recorded layout
   used by a destructuring wrapper.
-* `ActionLetChildren` covers inline calls, bound patterns and set or map
-  expressions. `boundWrites` recovers the actual step edge and ordered
-  checker writes. The statement proof handles the caller's continuation.
+* `ActionLetChildren` covers inline calls and
+  set or map expressions. `boundWrites` recovers the actual step edge
+  and ordered checker writes. For a path, `Frame.singleBinding` installs
+  the result under the full path text after any extension preserving
+  live targets. For non-path results, `destructRun` recovers the actual
+  check after the step slot. `Frame.boundWildcard` proves both the slot
+  alias and the wildcard write. Both paths use `TupleLet.binding` for
+  tuples. The gate applies it to a pair with an Int to Nat coercion.
 * `ActionChildren` covers guard expressions, scrutinee lookup, constructor
   reads and the children of the action tail. `guardBoolean` derives
   the checked guard type. None of the children supplies a translated
   guard pattern or a translated suffix.
+
+### Using the expression induction
+
+[BodyStmtFamily](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
+builds `BodySound.Remainder` at the selected roots. `valueBindings` and
+`actionLets` supply the let rules without requiring a tail translation.
+`guardCases` uses the expression family's frame preservation at the
+scrutinee, followed by the statement proof of the pattern and suffix.
+The expression induction supplies the predicate tail, ordinary action
+returns, Boolean guards and scrutinee terms. Only a `PendingStep` needs
+action children, including the separate branches of a conditional.
+
+The gate applies `familySound` to this composition in `withFamilyLayouts`.
+Modes, expression cases, the let children, lookup laws and pending step
+children are still hypotheses. No whole model is assumed.
 
 ### Refutable guards
 
@@ -458,6 +565,9 @@ integer (including fixed width), path, positional, named and tuple
 patterns. The scanner excludes bit-vector syntax and nested alternatives.
 `Fields.run` uses the scan at each field's remaining fuel. Named fields
 use the declaration index in the order written, including shorthand.
+The induction keeps the scanner's recording state and source unit
+through every earlier field and payload binding. Both facts follow from
+the caller context at the guard.
 
 `Guard.matching` gives `actionCases` the actual test, ordered lets and
 suffix scope. `StmtPath.spare` protects earlier tuple and step aliases
@@ -465,15 +575,16 @@ by depth. `Valid.wrapped` evaluates a constructor's test under the payload
 variable and keeps that variable in the suffix only when the payload
 contributes lets. `missingState` preserves the whole checker state.
 
-The remaining `ActionChildren.constructors` law is
+The guard induction consumes
 [`Guard.Lookups`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtGuardLookups.lean).
 At each constructor probe it relates the recorded prefix to the final
 table, including a miss, and preserves owner, unit, recording and
 lexical lookups. `Each` advances only through successful child checks.
-The statement proof uses the reviewed scanner and selection unchanged.
+`ActionChildren.constructors` supplies the checker facts for
+`constructorReads` as described at checkpoint 5.
 
 The gate proves the lookup equations and applies `Guard.checked` to
-both review examples. `someBareConstructor` leaves the state unchanged
+the reviewed option examples. `someBareConstructor` leaves the state unchanged
 for `Some(None)`. `someEmptyBinding` installs a Boolean source binding
 named `""` for the zero-segment child. The executable tests check the
 five and six fuel boundary and read the binding in a selected suffix.
