@@ -195,12 +195,8 @@ theorem rangeMembership {lo hi : SExpr} {pos : Span} {inc : Bool}
   have bits : (bvAt cx l.sp <|> bvAt cx (.mk (.range lo hi inc) pos : SExpr).sp) = none := ordinary
   rw [tr,plain,trBinary]
   simp only [bits,left,lower,upper,Bind.bind,Except.bind]
-  let x := generated "range"
-  let t := Ty.pair .int (.pair .int .int)
-  obtain ⟨_,read⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Γ.extend x t)
-    (x := x) (ξ := t) (by simp [TyEnv.extend])
   unfold rangeMem
-  simp only [read,Bind.bind,Except.bind,pure,Except.pure]
+  simp only [Bind.bind,Except.bind,pure,Except.pure]
   exact ⟨_,rfl⟩
 
 set_option maxHeartbeats 1200000 in

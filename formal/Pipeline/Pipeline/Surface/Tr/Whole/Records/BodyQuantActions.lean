@@ -147,7 +147,7 @@ theorem mapsChild {u : Tm Φ Γ (.set kt)} {v : Tm Φ Γ (.set vt)}
   cases h : (closedElems "maps" kt u.e : E (List (Tm Φ Γ kt))) with
   | error msg =>
     obtain ⟨a,done⟩ := resume Γ (fun _ _ => rfl)
-    simp only [done,STm.at,Tm.at?,↓reduceDIte,Bind.bind,Except.bind,pure,Except.pure]
+    simp only [done,STm.at,Tm.at?,↓reduceDIte,pure,Except.pure]
     exact ⟨_,rfl⟩
   | ok ks => exact picks ⟨ks,h,rfl⟩ (closed ks h) resume
 
@@ -254,7 +254,7 @@ theorem anyBinders
       obtain ⟨σ,maps,post⟩ := child
       obtain ⟨v,term⟩ := maps (fun Ω c' => trAny (n+1) Φ Ω c' F alg out rest b)
         (fun Ω ext => ih _ _ (post Ω ext) rfl rfl rfl)
-      simp only [hit,term,Bind.bind,Except.bind,pure,Except.pure]
+      simp only [hit,term]
       exact ⟨v,rfl⟩
     | none =>
       rw [hit] at child

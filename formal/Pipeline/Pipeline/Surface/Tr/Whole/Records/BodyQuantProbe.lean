@@ -58,24 +58,24 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun more
       cases done
       refine ⟨rfl,.literal lit left ?_ right⟩
-      rw [literalType,if_pos bv] <;> rfl
+      rw [literalType,ite_eq_left bv] <;> rfl
     · rename_i int
       obtain ⟨_,u,expect,rest⟩ := BodyHistory.bindRun more
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun rest
       cases done
       refine ⟨rfl,.literal lit left ?_ right⟩
-      rw [literalType,if_neg int,StateT.run_bind,expect] <;> rfl
-  · simp only [lit,↓reduceIte,bind_assoc,pure_bind] at run
+      rw [literalType,ite_eq_right int,StateT.run_bind,expect] <;> rfl
+  · simp only [lit,pure_bind] at run
     obtain ⟨test,s,probe,more⟩ := BodyHistory.bindRun run
     cases test with
     | true =>
-      simp only [↓reduceIte,bind_assoc,pure_bind] at more
+      simp only [↓reduceIte] at more
       obtain ⟨v,m,left,rest⟩ := BodyHistory.bindRun more
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun rest
       cases done
       exact ⟨rfl,.infer lit probe left right⟩
     | false =>
-      simp only [Bool.false_eq_true,↓reduceIte,bind_assoc,pure_bind] at more
+      simp only [Bool.false_eq_true,↓reduceIte] at more
       obtain ⟨v,m,right,rest⟩ := BodyHistory.bindRun more
       split at rest
       · rename_i t elem
@@ -156,7 +156,6 @@ theorem declaredContains {method : _root_.Surface.Ident} {args : List SArg}
   refine ⟨a,?_⟩
   rw [tr,plain,trMethod.eq_def]
   simp only [receiver,allowed,Bind.bind,Except.bind,pure,Except.pure]
-  split <;> simp only [skip,Bool.false_eq_true,↓reduceIte,term,resolve,hit,
-    Bind.bind,Except.bind,pure,Except.pure] <;> rfl
+  split <;> simp only [skip,Bool.false_eq_true,↓reduceIte,term,resolve,hit] <;> rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

@@ -364,7 +364,7 @@ theorem sum {x : _root_.Surface.Ident} {path block body : Span} {t : Check.Ty}
   rw [tr,plain]
   simp only [read,Bind.bind,Except.bind,pure,Except.pure,setElem]
   split
-  · simp only [simple,Bind.bind,Except.bind,pure,Except.pure]
+  · simp only [simple]
     exact ⟨_,rfl⟩
   · let v := (cx.quantVar x.text).name x.text
     let a := cx.temp "sa"
@@ -384,7 +384,7 @@ theorem sum {x : _root_.Surface.Ident} {path block body : Span} {t : Check.Ty}
     obtain ⟨_,init⟩ := recursiveCall (Φ := Φ) (f := cx.temp "sum") (σ := σ)
       (Tm.pair (Tm.intLit 0) dom')
     dsimp only [Ψ,σ,a,v] at ra ra' rx call
-    simp only [ra,ra',rx,step,call,second,Bind.bind,Except.bind,pure,Except.pure,
+    simp only [ra,ra',rx,step,call,second,pure,Except.pure,
       STm.at,Tm.at?,↓reduceDIte,Tm.cast,init]
     exact ⟨_,rfl⟩
 

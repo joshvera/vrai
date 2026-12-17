@@ -108,7 +108,7 @@ theorem closedCount {keys : List (Tm Φ Γ kt)} {dom : TypedTLA.Expr} {what : St
       cases hit
       obtain ⟨ks,quoted,len⟩ := quoteList (quoteValue Φ Γ Δ kt) read
       refine ⟨ks,?_,len⟩
-      simp only [eval,quoted] <;> rfl
+      simp only [quoted] <;> rfl
   · contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

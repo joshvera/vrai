@@ -468,7 +468,7 @@ theorem extendBinder {Δ : TyEnv} (ext : Extends Γ Δ) (x : Var) (τ : Ty)
     intro y σ read
     by_cases eq : y = v
     · simpa [TyEnv.extend, eq] using read
-    · simp only [TyEnv.extend, if_neg eq] at read ⊢
+    · simp only [TyEnv.extend, ite_eq_right eq] at read ⊢
       exact h y σ read
   suffices go : ∀ A B : TyEnv, Extends A B →
       Extends (BodyStmt.letEnv lets A) (BodyStmt.letEnv lets B) from

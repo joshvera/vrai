@@ -41,7 +41,7 @@ theorem setRun
         | none => project
         | some f => Check.exprAt d f (some .bool) >>= fun _ => project) := by
     rw [Check.exprBodyAt.eq_def]
-    cases filter <;> simp only [bind_assoc,pure_bind,project,elementWant] <;> rfl
+    cases filter <;> simp only [project,elementWant] <;> rfl
   rw [eq] at run
   obtain ⟨s,z,enter,inside,leave⟩ := BodyHistory.scopeRun run
   obtain ⟨r,m,binders,tail⟩ := BodyHistory.bindRun inside
@@ -94,12 +94,12 @@ theorem finalBinder {t : Check.Ty} {σ : Ty}
   | none =>
     obtain ⟨_,test⟩ := BodyStmt.wrapValue
       (body := fun _ => .ok (Tm.boolLit true)) ready ⟨_,rfl⟩
-    simp only [test,body,Bind.bind,Except.bind,STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure]
+    simp only [test,body,STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure]
     exact ⟨_,rfl⟩
   | some f =>
     obtain ⟨_,test⟩ := BodyStmt.wrapValue
       (body := fun Δ => trAt (k+1) Φ Δ next .bool f) ready (guard f rfl)
-    simp only [test,body,Bind.bind,Except.bind,STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure]
+    simp only [test,body,STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure]
     exact ⟨_,rfl⟩
 
 /-- At a single binder the last child is reached by one checked write.
