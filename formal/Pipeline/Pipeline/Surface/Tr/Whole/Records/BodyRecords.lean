@@ -169,6 +169,7 @@ theorem emptyRecord {id : Nat} {name : String}
     ∃ t, tr (k+2) Φ Γ cx (.mk (.struct p args [] none) sp) = .ok ⟨Front.tupTy [],t⟩ :=
   ⟨_,Families.Records.construct layout .nil p args⟩
 
+set_option maxHeartbeats 1500000 in
 /-- A nullary variant may have siblings with nonempty payloads. -/
 theorem nullaryAt {ts : List Ty} {i : Nat} (slot : ts[i]? = some .bool) :
     ∃ t : Tm Φ Γ (Front.sumTy ts), nullary ts i = .ok t := by
@@ -191,9 +192,12 @@ theorem nullaryAt {ts : List Ty} {i : Nat} (slot : ts[i]? = some .bool) :
         subst a
         exact ⟨Tm.inl (Front.sumTy (b::ts)) (Tm.boolLit false),rfl⟩
       | succ i =>
-        obtain ⟨t,run⟩ := @ih i (by simpa using slot)
-        refine ⟨Tm.inr a t,?_⟩
-        rw [Tm.inject,run] <;> rfl
+        have tail : (b::ts)[i]? = some .bool := by simpa using slot
+        obtain ⟨t,run⟩ := ih tail
+        let liftRight : E (Tm Φ Γ (Front.sumTy (b::ts))) →
+            E (Tm Φ Γ (Front.sumTy (a::b::ts))) :=
+          fun child => do return Tm.inr a (← child)
+        exact ⟨Tm.inr a t,congrArg liftRight run⟩
 
 theorem constructorPath {c : CTy} {ts : List Ty} {i : Nat} {s : Span}
     (recorded : cx.res s = .ok (.ctor c i))
