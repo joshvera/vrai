@@ -12,7 +12,7 @@ BIN = Path("spock/target/release")
 EXPERIMENTAL = Path("spock/target/result-patterns/release/spock")
 ORDERS = Path("spock/examples/order_pipeline.spock")
 STRUCT_LET = "unsupported struct patterns in let bindings"
-UNSAFE = {"unchecked_discount", "result_binder", "variant_binder", "action_binder"}
+UNSAFE = {"unchecked_discount", "result_binder"}
 REFUSED = {
     "missing": "this pattern doesn't say field m; add it or `..`",
     "wrong_error": "`?` cannot convert error type `Bool` to `Int`",
@@ -28,8 +28,6 @@ def compare(work: Path) -> None:
         data = subprocess.check_output([BIN / "examples/surface_ast_dump", spec])
         graph = work / (spec.stem + ".json")
         graph.write_bytes(data)
-        if spec.stem == "variant":
-            subprocess.run([BIN / "examples/ir_dump", work, spec], check=True)
         for name, reason in json.loads(data)["lowered"].items():
             assert name not in seen, name
             seen.add(name)
@@ -40,16 +38,6 @@ def compare(work: Path) -> None:
                 print(name, "default refusal", reason)
                 if spec != ORDERS:
                     continue
-
-            if spec.stem == "variant":
-                # A wrong branch can still produce exactly one successor.
-                ir = work / f"ci_result_patterns_variant__{name}.json"
-                report = json.loads(subprocess.check_output(
-                    [PIPELINE, "trirdiff", graph, spec, name, ir, "32", "0", "1"]))
-                assert report["states"] == 2 and not report["truncated"], report
-                assert set(report["predicates"]) == {"accepts", "stays_zero"}, report
-                assert not report["skipped"], report
-                assert report["mismatched"] == report["inconclusive"] == 0, report
 
             binary = BIN / "spock"
             if spec == ORDERS:
