@@ -200,7 +200,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified 342 statement axiom reports' "$log"
     grep -Fxq 'Checked tuple coercions, literal narrowing and instance type conflicts' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
-    grep -Fxq 'Verified 26 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 30 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
@@ -220,6 +220,7 @@ experimental-whole-batch:
     # A panic can return a default value and leave the evaluation successful.
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked bare and qualified constructor fuel in require let' "$log"
+    grep -Fxq 'Checked ordinary and static recording after an annotated binding' "$log"
     grep -Fxq 'Verified ordered constructor probes and six registry mutations' "$log"
     grep -Fxq 'Checked zero and one segment pattern bindings in guard suffixes' "$log"
     grep -Fxq 'Rejected an unresolved qualified pattern path' "$log"

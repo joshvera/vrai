@@ -25,19 +25,29 @@ theorem withLayouts
 /-- Use the expression induction at every ordinary return, including
 struct construction. The statement obligations contain no predicate tail,
 scrutinee translation, translated guard pattern or enclosing step. -/
-theorem withFamilyLayouts (modes : Modes)
+theorem withFamilyLayouts
     (families : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs →
       Expressions rs ∧ BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
       (∀ e v z, BodyStmt.ResultStorage rs (checkDepth-1) (some .bool) e v z .bool) ∧
       BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧ BodyStmt.GuardStorage rs ∧
       BodyStmt.PendingChildren rs p.S) :
     Sound (checkedBodies Layout) := by
-  apply familySound modes Layout.sound
+  apply familySound checkedModes Layout.sound
   intro p rs layout selected
   obtain ⟨expr,laws,rhs,result,binding,read,step⟩ := families layout selected
-  exact ⟨expr,BodyStmt.remainder modes selected.selected expr laws rhs
+  exact ⟨expr,BodyStmt.remainder selected.selected expr laws rhs
     (fun e v z => BodyStmt.ResultStorage.read (result e v z))
     binding (BodyStmt.GuardStorage.read read) step⟩
+
+/-- Static checking admits extra literals. A suffix in that mode cannot
+be reached from any selected recording, even after a successful head. -/
+theorem noStaticSuffix {g model st} {b : Check.St} {rs : RequestRoots st} {tail step d ss n Γ c}
+    (hc : Check.checkModel g model true = .ok st) (selected : BodyLimits.roots st = .ok rs)
+    (wide : b.staticOnly = true) : ¬ BodyStmt.StmtPath rs tail step d b ss n Γ c := by
+  intro path
+  have ordinary := checkedModes.onPath ⟨g,model,hc⟩ selected path
+  rw [wide] at ordinary
+  contradiction
 
 /-- Changing only a path span must fail, even for two occurrences of the
 same declaration. A key lookup or unordered membership would lose this. -/
@@ -61,6 +71,7 @@ theorem rejectMissingTest {p : Input} {rs : RequestRoots p.st} {r : Ref} {i : Na
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
+  ``BodyHistory.Pass.modesAt, ``BodyStmt.headEffect, ``checkedModes, ``noStaticSuffix,
   ``BodyStmt.valueBindings, ``BodyStmt.actionLets, ``BodyStmt.guardCases, ``BodyStmt.remainder,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
 
