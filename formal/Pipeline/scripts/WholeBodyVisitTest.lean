@@ -139,6 +139,31 @@ positional constructor at the same child cannot pass the checker. -/
     | throw <| IO.userError "a positional constructor escaped let checking"
   IO.println "Checked nested name and positional constructor in let patterns"
 
+#eval show IO Unit from do
+  let p := Pattern.mk (.tuple [drawName,.mk .wild ⟨8,9⟩]) ⟨4,10⟩
+  let rhs := Expr.mk (.tuple [.mk (.bool true) ⟨13,17⟩,.mk (.bool false) ⟨18,23⟩]) ⟨12,24⟩
+  let stmt := Stmt.let_ p none rhs ⟨0,25⟩
+  let .ok ((),st) := (Check.stepStmtAt 20 stmt).run emptyContext.st
+    | throw <| IO.userError "tuple value failed the action checker"
+  let some (.tuple [.bool,.bool]) := BodyLimits.typed {emptyContext.toCx with st} rhs.sp
+    | throw <| IO.userError "negative action probe lost the tuple RHS type"
+  IO.println "Checked tuple RHS recording after a negative action probe"
+
+/-- Predicate lets must record their RHS even if the scan later fails. -/
+theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
+    {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
+    {xs ys : List Stmt} {q ann s tail sp} {rhs : Expr}
+    (init : st.callables.get? rs.initial.key = some (.action [] rs.state))
+    (next : st.callables.get? rs.next.key = some (.action [rs.state] rs.state))
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (member : RootAt rs i false r)
+    (body : r.fn.body = .mk (xs ++ .let_ q ann rhs s :: ys) tail sp) :
+    ∃ t, BodyLimits.typed (rootCx st r) rhs.sp = some t := by
+  rcases member.typedOrProbe init next hc selected body (by intro h; contradiction) with
+    found | ⟨bad,_⟩
+  · exact found
+  contradiction
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -153,6 +178,7 @@ end Bindings
     ``BodyLimits.Failure.Maps.run, ``BodyLimits.Failure.picksRun,
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
+    ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
