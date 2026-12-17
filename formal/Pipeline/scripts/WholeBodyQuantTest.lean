@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyQuant
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 
 /-! F0019, #440. Audit the completed quantifier proofs independently of
 the open induction in WholeBodyQuantOpen. -/
@@ -33,7 +33,10 @@ theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
     ``bindersInduction, ``booleanRun, ``anyNotValue, ``booleanNotStep,
     ``selectedTrace, ``choiceSuffix, ``guardOperand, ``anyVisit,
     ``selfAvailable, ``noMissingSelf, ``noBoolBlockAtInt, ``noBoolResultAtInt,
-    ``noBoolActionAtInt, ``extendBinder, ``LocalBinders.frame, ``anyShadowsInt]
+    ``noBoolActionAtInt, ``extendBinder, ``LocalBinders.frame, ``anyShadowsInt,
+    ``elements, ``moreValue, ``setLiteral, ``emptyBracesMap,
+    ``entries, ``mapLiteral, ``interval, ``bitMembership,
+    ``setMembership, ``rangeMembership, ``containsKey, ``mapsValue]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
