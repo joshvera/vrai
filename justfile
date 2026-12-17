@@ -734,6 +734,41 @@ pipeline-diff base:
         sys.exit("\n".join(added.elements()))
     print("No new actionlint or ShellCheck diagnostics")
 
+verify-pipeline-tests:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    git worktree add --detach "$RUNNER_TEMP/after" 1feb2551
+    cd "$RUNNER_TEMP/after"
+    go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+    PATH="$(go env GOPATH)/bin:$PATH" just pipeline-check
+
+verify-pipeline-substitutions:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    step() {
+      git show "$1:.github/workflows/pipeline.yml" | ruby -ryaml -e 'puts YAML.safe_load(STDIN.read, aliases: true)["jobs"]["build"]["steps"].find { |s| s["name"].to_s.start_with?(ARGV[0]) }.fetch("run")' "$2"
+    }
+    step 748bf792 "package both" > "$RUNNER_TEMP/before.sh"
+    step 1feb2551 "package both" > "$RUNNER_TEMP/after.sh"
+    step 1feb2551 "record the binaries" > "$RUNNER_TEMP/record.sh"
+    cd "$RUNNER_TEMP/fixture"
+    tar -xf pipeline.tar
+    tar -xf extended.tar
+    bash -eo pipefail "$RUNNER_TEMP/record.sh"
+    bash -eo pipefail "$RUNNER_TEMP/after.sh"
+    for bin in spock/target/release/{spock,examples/walk_dump}; do
+      mv "$bin" "$bin.original"
+      cp /bin/true "$bin"
+      bash -eo pipefail "$RUNNER_TEMP/before.sh"
+      echo "Old packaging accepted substituted $bin"
+      mv pipeline.tar "$RUNNER_TEMP/old.tar"
+      if bash -eo pipefail "$RUNNER_TEMP/after.sh" > "$RUNNER_TEMP/check" 2>&1; then exit 1; fi
+      grep -F "$bin: FAILED" "$RUNNER_TEMP/check"
+      test ! -e pipeline.tar
+      mv "$bin.original" "$bin"
+    done
+    bash -eo pipefail "$RUNNER_TEMP/after.sh"
+
 pipeline-check:
     actionlint -shellcheck='' .github/workflows/pipeline.yml
     python3 -B -m unittest discover -s ci -p 'test_pipeline.py'
