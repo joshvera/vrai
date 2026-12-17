@@ -206,6 +206,31 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
   IO.println "Verified membership scan branches"
 
 #eval show IO Unit from do
+  let st := { ctx.st with record := true }
+  let lo : SExpr := .mk (.int 1) ⟨36,37⟩
+  let hi : SExpr := .mk (.int 3) ⟨41,42⟩
+  let probe : SExpr := .mk (.int 2) ⟨30,31⟩
+  let bits : SExpr := .mk (.bitVec "2u8") ⟨30,33⟩
+  let .ok ({ty := .bv false 8, ..},_) := (Check.exprAt 24 bits none).run st
+    | throw (IO.userError "the fixed-width control does not check in isolation")
+  for inc in [false,true] do
+    let domain : SExpr := .mk (.range lo hi inc) ⟨35,42⟩
+    let check := fun x => (Check.binaryAt 24 .in_ x domain none ⟨30,42⟩).run st
+    let .ok ({ty := .bool, ..},z) := check probe
+      | throw (IO.userError "integer membership in a range did not check")
+    let c := { ctx with st := z }
+    let some (.set .int) := c.tyAtRec c.unit domain.sp
+      | throw (IO.userError "missing range type")
+    for x in [lo,hi,probe] do
+      let some .int := c.tyAtRec c.unit x.sp
+        | throw (IO.userError "missing integer operand type")
+    let none := bvAt c probe.sp <|> bvAt c domain.sp
+      | throw (IO.userError "integer range selected a fixed width")
+    let .error _ := check bits
+      | throw (IO.userError "integer range accepted a fixed-width probe")
+  IO.println "Verified range probe writes"
+
+#eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
   for q in [_root_.Surface.Quant.all, .exists_] do
     unless !fits 6 (.quant q [] b) && fits 7 (.quant q [] b) &&
@@ -589,6 +614,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
     ``scannedMembership, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,

@@ -56,7 +56,7 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ MapChildren st i j n Φ Γ c b u pairs w r
     | .mk (.binary .in_ a domain) _ =>
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          ∀ d, i = d+1 → ProbeRun d b a domain u → ProbeChildren j (n-1) Φ Γ c a domain
+          ∀ d, i = d+1 → ProbeRun d b a domain u → ProbeChildren d j (n-1) Φ Γ c b u a domain
     | .mk (.method recv m args) _ =>
         if m.text = "contains" ∨ m.text = "contains_key" then
           ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →

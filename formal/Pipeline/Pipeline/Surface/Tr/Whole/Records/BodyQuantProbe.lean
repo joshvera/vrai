@@ -210,12 +210,76 @@ theorem literalChildren {j} (lit : Check.literalSet r = true) :
       exact False.elim (other (List.all_eq_true.mp all e mem))
   · contradiction
 
-/-- For a range, read agreement excludes the bit-vector branch.
-For other probes the scanner follows exactly the recorded bit width. -/
-def ProbeChildren (j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (l r : SExpr) : Prop :=
+/-- A range supplies the probe type. The two endpoint checks run inside
+the right operand, before its recording and the left operand check. -/
+structure RangeVisit (d : Nat) (before after : St) (l lo hi : SExpr)
+    (inc : Bool) (pos : Span) where
+  i : Nat
+  depth : d = i+3
+  domain : V
+  mid : St
+  right : (Check.exprAt d (.mk (.range lo hi inc) pos) none).run before = .ok (domain,mid)
+  element : domain.ty = .set .int
+  a : V
+  u : St
+  b : V
+  z : St
+  lower : (Check.exprAt i lo (some .int)).run before = .ok (a,u)
+  upper : (Check.exprAt i hi (some .int)).run u = .ok (b,z)
+  probe : V
+  left : (Check.exprAt d l (some .int)).run mid = .ok (probe,after)
+
+variable {lo hi : SExpr} {inc : Bool} {pos : Span}
+
+theorem rangeVisit (run : ProbeRun d before l (.mk (.range lo hi inc) pos) after) :
+    Nonempty (RangeVisit d before after l lo hi inc pos) := by
+  have test : (Check.needsContext (.mk (.range lo hi inc) pos)).run before =
+      .ok (false,before) := rfl
+  cases run with
+  | literal lit => contradiction
+  | infer _ check => rw [test] at check; cases check
+  | @known s v mid a t _ check right element left =>
+    rw [test] at check
+    cases check
+    obtain ⟨i,raw,z,depth,trace⟩ := BodyExpr.traceExpr right
+    cases i with
+    | zero =>
+      have bad := trace.body
+      rw [Check.exprBodyAt.eq_1] at bad
+      contradiction
+    | succ i =>
+      obtain ⟨ty,x,u,y,lower,upper⟩ := BodyExpr.intervalRun trace.body
+      have shape : v.ty = .set .int := by rw [trace.resultEq]; exact ty
+      rw [shape] at element
+      cases element
+      exact ⟨⟨i,depth,v,mid,right,shape,x,u,y,z,lower,upper,a,left⟩⟩
+
+/-- The final read of the left slot can differ from the intrinsic type
+after coercion. Its layout still agrees with the integer expectation. -/
+theorem RangeVisit.noBits (visit : RangeVisit d before after l lo hi inc pos)
+    (record : before.record = true)
+    (domain : BodyStmt.TypeWrite.Survives cx visit.mid pos)
+    (probe : BodyStmt.TypeWrite.Survives cx after l.sp) :
+    (bvAt cx l.sp <|> bvAt cx pos) = none := by
+  obtain ⟨_,read,_,exactType⟩ := BodyStmt.TypeWrite.agreement visit.right record domain
+  have active := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) visit.right).record
+  obtain ⟨t,left,compat,_⟩ := BodyStmt.TypeWrite.agreement visit.left (active.trans record) probe
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr visit.left
+  have int : Front.lay cx.st Front.layDepth t = some .int :=
+    (BodyExpr.compatibleLayout compat).trans trace.intLayout
+  change cx.tyAtRec cx.unit pos = _ at read
+  simp only [bvAt,left,read,exactType rfl,visit.element,Bind.bind,Option.bind,int]
+  rfl
+
+/-- Range operands come from the actual checker visits. Only the
+recording history is needed to select the integer branch. -/
+def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (before after : St) (l r : SExpr) : Prop :=
   match r with
-  | .mk (.range lo hi _) _ =>
-      (bvAt cx l.sp <|> bvAt cx r.sp) = none ∧
+  | .mk (.range lo hi inc) pos =>
+      ∀ visit : RangeVisit d before after l lo hi inc pos,
+      BodyStmt.TypeWrite.Survives cx visit.mid pos ∧
+      BodyStmt.TypeWrite.Survives cx after l.sp ∧
       (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx .int l = .ok u) ∧
       (BodyLimits.AtTypeScan j cx k lo → ∃ u, trAt k Φ Γ cx .int lo = .ok u) ∧
       (BodyLimits.AtTypeScan j cx k hi → ∃ u, trAt k Φ Γ cx .int hi = .ok u)
@@ -229,13 +293,15 @@ def ProbeChildren (j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (l r : SExpr
         (BodyLimits.Scanned j cx k (.value r) → ∃ u, tr k Φ Γ cx r = .ok ⟨.set σ,u⟩)
 
 theorem probeChildren {j} (scan : ProbeScans j cx k l r)
-    (children : ProbeChildren j k Φ Γ cx l r) : ProbeTerms k Φ Γ cx l r := by
+    (record : before.record = true) (run : ProbeRun d before l r after)
+    (children : ProbeChildren d j k Φ Γ cx before after l r) : ProbeTerms k Φ Γ cx l r := by
   obtain ⟨left,right⟩ := scan
   unfold ProbeChildren at children
   unfold ProbeTerms
   split at children
-  · obtain ⟨bits,lhs,lo,hi⟩ := children
-    rw [bits]
+  · obtain ⟨visit⟩ := rangeVisit run
+    obtain ⟨domain,probe,lhs,lo,hi⟩ := children visit
+    erw [visit.noBits record domain probe]
     exact ⟨lhs left,lo right.1,hi right.2⟩
   · rename_i ordinary
     split at right
@@ -270,7 +336,7 @@ theorem scannedMembership {j : Nat} {v : V} {z : St}
     (plain : cx.wantAtRec cx.unit sp = none)
     (scan : BodyLimits.Scanned (j+1) cx (k+1) (.value (.mk (.binary .in_ l r) sp)))
     (children : ∀ i, d = i+1 → ProbeRun i before l r after →
-      ProbeChildren j (k-1) Φ Γ cx l r) :
+      ProbeChildren i j (k-1) Φ Γ cx before after l r) :
     BodyExpr.Ready (k+1) Φ Γ cx (.mk (.binary .in_ l r) sp) τ := by
   obtain ⟨room,visits⟩ := membershipScan plain scan
   cases d with
@@ -284,6 +350,6 @@ theorem scannedMembership {j : Nat} {v : V} {z : St}
     | zero => contradiction
     | succ n =>
       apply membership here plain
-      exact fun run => probeChildren visits (children i rfl run)
+      exact fun run => probeChildren visits here.recording run (children i rfl run)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
