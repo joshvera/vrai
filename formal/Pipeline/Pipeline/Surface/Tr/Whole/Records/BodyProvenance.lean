@@ -258,17 +258,74 @@ theorem predicateResult {body result}
 variable {g : Graph} {model : String} {st : St} {rs : BodyLimits.RequestRoots st}
   {r : BodyLimits.Root} {c : Cx} {step : Bool}
 
-/-- The remaining declaration lookup law, stated independently of any
-entry, scope, block or translation hypothesis. The signature of a
-selected test must be the signature used at its visit. -/
-structure RootLookup (w : BodyHistory.History g model st)
-    (rs : BodyLimits.RequestRoots st) (step : Bool) (r : BodyLimits.Root) : Prop where
+/-- Compare the whole typed argument list with the selected signature.
+A state argument is either the sole receiver or the sole source parameter.
+There is no restriction on the spelling of a source parameter. -/
+def rootArguments (f : FnItem) (expected actual : List Check.Ty) : Bool :=
+  actual == expected && match expected,f.selfParam,f.params with
+    | [],none,[] | [_],some _,[] | [_],none,[_] => true
+    | _,_,_ => false
+
+/-- Correspondence at a selected declaration, before inspecting its body.
+The two lists count a receiver as an argument, never as a named parameter. -/
+structure RootDeclaration (w : BodyHistory.History g model st)
+    (r : BodyLimits.Root) (sig : BodyHistory.Signature) : Prop where
   installed : st.fnDefs.get? r.key = some (r.fn,r.unit)
   hit : ∃ v ∈ w.visits, BodyHistory.dispatched r.key v = true
   agree : ∀ i p, BodyHistory.At w i p → p.key = r.key →
-    p.item = r.fn ∧ p.start.cur = r.unit ∧ p.sig.action = step ∧
-    p.sig.result = (if step then rs.state else .bool) ∧
-    (p.item.selfParam.isSome = true → p.sig.params = [rs.state])
+    p.item = r.fn ∧ p.start.cur = r.unit ∧
+    p.item.kind = (if sig.action then .action else .fn) ∧
+    p.sig.action = sig.action ∧ p.sig.result = sig.result ∧
+    rootArguments p.item sig.params p.sig.params = true
+
+/-- The open lookup law only ranges over actual selected roots. Keeping
+a key while substituting another item in a request cannot justify a visit. -/
+def RootLookup (w : BodyHistory.History g model st) : Prop :=
+  ∀ {rs : BodyLimits.RequestRoots st} {step r c sig},
+    BodyLimits.roots st = .ok rs → BodyEntry.Requested rs step r c →
+    BodyHistory.signature (st.callables.get? r.key) = some sig → RootDeclaration w r sig
+
+private theorem requestedSignature (req : BodyEntry.Requested rs step r c) :
+    ∃ args, BodyHistory.signature (st.callables.get? r.key) =
+      some ⟨args,step,if step then rs.state else .bool⟩ ∧
+      ((args = [] ∧ c = Cx.forCall st r.unit r.key r.fn.name.text) ∨
+       (args = [rs.state] ∧ c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn)) := by
+  cases step with
+  | true =>
+    rcases req with ⟨_,init,ctx⟩ | ⟨_,next,ctx⟩
+    · exact ⟨[],by rw [init]; rfl,.inl ⟨rfl,ctx⟩⟩
+    · exact ⟨[rs.state],by rw [next]; rfl,.inr ⟨rfl,ctx⟩⟩
+  | false =>
+    obtain ⟨⟨_,test,_,rfl⟩,ctx⟩ := req
+    have sig := test.property
+    unfold BodyLimits.BooleanAt at sig
+    exact ⟨[rs.state],by rw [sig]; rfl,.inr ⟨rfl,ctx⟩⟩
+
+/-- A second request can repeat a key, but cannot change its declaration
+or unit. Both occurrences must come from the selected roots. -/
+theorem selectedKeyUnique {w : BodyHistory.History g model st} {step' r' c'}
+    (law : RootLookup w) (selected : BodyLimits.roots st = .ok rs)
+    (left : BodyEntry.Requested rs step r c) (right : BodyEntry.Requested rs step' r' c')
+    (same : r.key = r'.key) : r.fn = r'.fn ∧ r.unit = r'.unit := by
+  obtain ⟨_,sig,_⟩ := requestedSignature left
+  obtain ⟨_,sig',_⟩ := requestedSignature right
+  have a := (law selected left sig).installed
+  have b := (law selected right sig').installed
+  rw [same] at a
+  exact Prod.mk.inj (Option.some.inj (a.symm.trans b))
+
+private theorem initArguments {f ps} (ok : rootArguments f [] ps = true) :
+    ps = [] ∧ f.selfParam = none ∧ f.params = [] := by
+  obtain ⟨args,h⟩ := Bool.and_eq_true_iff.mp ok
+  refine ⟨eq_of_beq args,?_⟩
+  split at h <;> first | contradiction | exact ⟨by assumption,by assumption⟩
+
+private theorem stateArguments {f ps t} (ok : rootArguments f [t] ps = true) :
+    ps = [t] ∧ (f.selfParam = none → f.params.length = 1) ∧
+      (f.selfParam.isSome = true → f.params = []) := by
+  obtain ⟨args,h⟩ := Bool.and_eq_true_iff.mp ok
+  refine ⟨eq_of_beq args,?_⟩
+  split at h <;> simp_all
 
 /-- The local state-only path is the specialization where reconstructing
 the resolved input from the final units, model and plain bindings agrees
@@ -286,27 +343,49 @@ theorem stateEntry {b : St} (w : BodyHistory.History g model st)
     rw [BodyEntry.entryAt,BodyEntry.Recording.input,BodyHistory.okBind,← same]
     exact h
 
-/-- Connect the graph derivation to the entry used by the family
-inductions. The open correspondence is between a final request and
-the declaration visit. It cannot supply a body run or a receiver. -/
-theorem checkedRoot (hc : Check.checkModel g model true = .ok st) :
-    ∃ w : BodyHistory.History g model st, ∀ {rs : BodyLimits.RequestRoots st} {step r c},
-      BodyEntry.Requested rs step r c → RootLookup w rs step r →
+/-- The sole target obligation for a state argument is the state layout
+and variable. Both parameter shapes follow from the correspondence. -/
+def StateBinding (rs : BodyLimits.RequestRoots st) (r : BodyLimits.Root)
+    (c : Cx) (Γ : TyEnv) : Prop :=
+  c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn →
+    ∃ τ, Front.lay st Front.layDepth rs.state = some τ ∧ Γ "self" = some τ
+
+theorem checkedRoot (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) :
+    ∃ w : BodyHistory.History g model st, RootLookup w → ∀ {step r c},
+      BodyEntry.Requested rs step r c →
       ∃ b, BodyEntry.Entry rs step r b c (.graph g model) ∧
-        (w.source = BodyEntry.recordingStart st → BodyEntry.Entry rs step r b c) := by
+        (w.source = BodyEntry.recordingStart st → BodyEntry.Entry rs step r b c) ∧
+        ∀ Γ, StateBinding rs r c Γ → Scope b Γ c := by
   obtain ⟨w,entries⟩ := BodyEntry.checkedEntries hc
   refine ⟨w,?_⟩
-  intro rs step r c requested link
+  intro lookup step r c requested
+  obtain ⟨args,sig,calling⟩ := requestedSignature requested
+  have link := lookup selected requested sig
   obtain ⟨i,p,visit,key,committed⟩ := entries r.key link.hit
-  obtain ⟨item,unit,mode,result,params⟩ := link.agree i p visit key
+  obtain ⟨item,unit,_,mode,result,params⟩ := link.agree i p visit key
+  dsimp only at mode result params
   have installed := visit.installed
   have self := installed.self.trans (by rw [item])
+  obtain ⟨_,_,_,b,_,_,_,_,entered,_⟩ := traceBlock visit.checked
   have receiver : p.start.body.hasSelf = true → p.start.body.selfTy = rs.state := by
     intro has
-    rw [installed.receiver has,params (installed.self.symm.trans has)]; rfl
-  obtain ⟨_,_,_,b,_,_,_,_,entered,_⟩ := traceBlock visit.checked
+    rcases calling with ⟨rfl,_⟩ | ⟨rfl,_⟩
+    · rw [installed.self,(initArguments params).2.1] at has
+      contradiction
+    · rw [installed.receiver has,(stateArguments params).1]; rfl
+  have scope : ∀ Γ, StateBinding rs r c Γ → Scope b Γ c := by
+    intro Γ state
+    rcases calling with ⟨rfl,ctx⟩ | ⟨rfl,ctx⟩
+    · obtain ⟨ps,noSelf,_⟩ := initArguments params
+      rw [ctx,← key,← item]
+      exact BodyEntry.initScope visit ps noSelf entered r.unit
+    · obtain ⟨ps,named,_⟩ := stateArguments params
+      obtain ⟨τ,layout,bound⟩ := state ctx
+      rw [ctx,← key,← item]
+      exact BodyEntry.stateScope visit ps named entered layout bound r.unit
   suffices entry : BodyEntry.Entry rs step r b c (.graph g model) from
-    ⟨b,entry,fun same => stateEntry w same entry⟩
+    ⟨b,entry,(fun same => stateEntry w same entry),scope⟩
   obtain ⟨finish,checked⟩ := visit.checked
   refine ⟨requested,link.installed,p.start,finish,committed,unit,
     visit.owner.trans (by rw [key]),self,receiver,entered,?_⟩

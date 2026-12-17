@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Model
-import Pipeline.Surface.Tr.Whole.Records.BodyVisits
+import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.BodyEntry
 import Pipeline.Surface.Tr.Whole.Records.JointReach
@@ -26,12 +26,16 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item := [])
     (initBody : Option Block := none) (predicate : Option FnItem := none)
     (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := [])
-    (settings : List ModelEntry := []) : Graph :=
+    (settings : List ModelEntry := []) (namedNext := false) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
   let next : FnItem := ⟨false, .action, ident "next" 185, some ⟨.move, 190, 194⟩, [],
     ty "State" 199, .mk [] (nextTail.getD (.mk .selfValue ⟨210, 214⟩)) ⟨208, 216⟩, ⟨178, 216⟩, []⟩
+  let next := if namedNext then
+    { next with selfParam := none, params := [.mk (ident "s" 191) (ty "State" 193) ⟨191,198⟩],
+                body := .mk [] (ref "s" 210) ⟨208,216⟩ }
+    else next
   let init := { init with body := initBody.getD init.body }
   let requests := predicate.toList.map fun _ =>
     let p : Path := ⟨[ident "State" 315, ident "test" 322], ⟨315, 326⟩⟩
@@ -1027,6 +1031,13 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
   let keys := visits.filterMap fun v => (BodyHistory.blockAt v).map (·.key)
   unless keys == [rs.initial.key,rs.next.key,test.val.key] do
     throw <| IO.userError s!"wrong committed visit order {keys}"
+  for p in visits.filterMap BodyHistory.blockAt do
+    let expected := if p.key == rs.initial.key then [] else [rs.state]
+    unless BodyStmt.rootArguments p.item expected p.sig.params do
+      throw <| IO.userError s!"wrong argument list for {p.key}"
+    if BodyStmt.rootArguments {p.item with params := [.mk (ident "x" 355) (ty "State" 363)
+        ⟨355,368⟩]} expected p.sig.params then
+      throw <| IO.userError s!"accepted an extra parameter for {p.key}"
   for key in keys do
     for input in [BodyEntry.Recording.graph g "demo", .fromState] do
       let b ← IO.ofExcept ((BodyEntry.entryAt st key input).mapError (·.msg))
@@ -1041,10 +1052,31 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     [.mk arg (ty "State" 363) ⟨355,368⟩],ty "Bool" 373,
     .mk [] (.mk (.bool true) ⟨380,384⟩) ⟨378,386⟩,⟨347,386⟩,[]⟩
   let fixture := fun f => graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
-    (predicate := some f)
+    (predicate := some f) (namedNext := true)
   let n := fixture named
   let ns ← IO.ofExcept ((Check.checkModel n "demo" true).mapError (·.msg))
-  let nb ← IO.ofExcept ((BodyEntry.entryAt ns test.val.key (.graph n "demo")).mapError (·.msg))
+  let .ok namedRoots := roots ns | throw <| IO.userError "named roots rejected"
+  let [namedTest] := namedRoots.tests | throw <| IO.userError "missing named predicate"
+  let (namedVisits,_) ← IO.ofExcept ((BodyHistory.history n "demo").mapError (·.msg))
+  let blocks := namedVisits.filterMap BodyHistory.blockAt
+  let some next := blocks.find? (·.key == namedRoots.next.key)
+    | throw <| IO.userError "missing receiver-free next action"
+  unless next.item.selfParam.isNone && next.sig.action &&
+      BodyStmt.rootArguments next.item [namedRoots.state] next.sig.params do
+    throw <| IO.userError "named next action lost its state parameter"
+  let some namedBlock := blocks.find? (·.key == namedTest.val.key)
+    | throw <| IO.userError "missing named visit"
+  let some (.fn args .bool) := ns.callables.get? namedTest.val.key
+    | throw <| IO.userError "wrong selected predicate signature"
+  let agrees := BodyStmt.rootArguments namedBlock.item args
+  unless args == [namedRoots.state] && agrees namedBlock.sig.params do
+    throw <| IO.userError "named predicate lost its checked state argument"
+  if agrees [] || agrees [.bool] || agrees (args ++ args) then
+    throw <| IO.userError "named predicate accepted a missing, mistyped or extra argument"
+  if BodyStmt.rootArguments {namedBlock.item with params := []} args args ||
+      BodyStmt.rootArguments {namedBlock.item with selfParam := some ⟨.move,355,359⟩} args args then
+    throw <| IO.userError "named predicate accepted a missing parameter or an extra receiver"
+  let nb ← IO.ofExcept ((BodyEntry.entryAt ns namedTest.val.key (.graph n "demo")).mapError (·.msg))
   let [[("(tuple)",actual,_)]] := nb.body.scopes
     | throw <| IO.userError "lost a source parameter named like a tuple slot"
   unless !nb.body.hasSelf && some actual == ns.stateTy do

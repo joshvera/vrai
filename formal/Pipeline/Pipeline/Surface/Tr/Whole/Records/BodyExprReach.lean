@@ -84,61 +84,40 @@ structure Frame (st b : St) (Γ : TyEnv) (c : Cx) : Prop where
   recording : b.record = true
   ordinary : b.staticOnly = false
 
-/-- Additional declaration and mode facts needed at the selected visit.
-No scope, expression check, or translation is an input. -/
-structure RootFacts (h : BodyHistory.History g model st) (rs : BodyLimits.RequestRoots st)
-    (step : Bool) (r : BodyLimits.Root) : Prop extends RootLookup h rs step r where
-  flags : ∀ i p, BodyHistory.At h i p → p.key = r.key →
+/-- The two mode bits at the first committed dispatch. This is a
+checker invariant, independent of signature lookup or translation. -/
+def RecordingModes (h : BodyHistory.History g model st) : Prop :=
+  ∀ k p, BodyHistory.pick h.source k = .ok p →
     p.start.record = true ∧ p.start.staticOnly = false
-  init : ∀ i p, BodyHistory.At h i p → p.key = r.key →
-    st.callables.get? r.key = some (.action [] rs.state) →
-    p.sig.params = [] ∧ p.item.selfParam = none
-  named : ∀ i p, BodyHistory.At h i p → p.key = r.key →
-    (step = false ∨ st.callables.get? r.key = some (.action [rs.state] rs.state)) →
-    p.item.selfParam = none → p.sig.params = [rs.state] ∧ p.item.params.length = 1
 
-theorem entryFrame {h : BodyHistory.History g model st} {σ : Ty}
-    (facts : RootFacts h rs step r)
-    (entry : Entry rs step r b c (.graph g model))
-    (layout : Front.lay st Front.layDepth rs.state = some σ)
-    (bound : step = false ∨ st.callables.get? r.key = some (.action [rs.state] rs.state) →
-      Γ "self" = some σ) : Frame st b Γ c := by
-  obtain ⟨i,p,picked,visit,key⟩ := BodyHistory.pickRun h facts.hit
-  obtain ⟨item,unit,_,_,receiver⟩ := facts.agree i p visit key
-  obtain ⟨recording,ordinary⟩ := facts.flags i p visit key
-  obtain ⟨start,_,committed,_,owner,_,_,entered,_⟩ := entry.block
+theorem entryFrame {h : BodyHistory.History g model st}
+    (modes : RecordingModes h) (entry : Entry rs step r b c (.graph g model))
+    (scope : Scope b Γ c) : Frame st b Γ c := by
+  obtain ⟨start,_,committed,unit,owner,_,_,entered,_⟩ := entry.block
   have eq := committed.atEntry
-  rw [BodyEntry.entryAt,BodyEntry.Recording.input,h.input,BodyHistory.okBind,
-    picked,BodyHistory.okBind] at eq
-  cases eq
-  have checked : b.cur = r.unit ∧ b.within = some r.key ∧ b.record = true ∧ b.staticOnly = false := by
+  rw [BodyEntry.entryAt,BodyEntry.Recording.input,h.input,BodyHistory.okBind] at eq
+  cases pick : BodyHistory.pick h.source r.key with
+  | error err => rw [pick] at eq; contradiction
+  | ok p =>
+    rw [pick,BodyHistory.okBind] at eq
+    cases eq
+    obtain ⟨recording,ordinary⟩ := modes _ _ pick
+    have identity : c.st = st ∧ c.unit = r.unit ∧ c.key = r.key := by
+      have req := entry.requested
+      suffices c = Cx.forCall st r.unit r.key r.fn.name.text ∨
+          c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn by
+        rcases this with rfl | rfl
+        · exact ⟨rfl,rfl,rfl⟩
+        · unfold Cx.bindState; split <;> exact ⟨rfl,rfl,rfl⟩
+      cases step with
+      | false => exact .inr req.2
+      | true =>
+        rcases req with ⟨_,_,cx⟩ | ⟨_,_,cx⟩
+        · exact .inl cx
+        · exact .inr cx
     cases entered
-    exact ⟨unit,owner,recording,ordinary⟩
-  obtain ⟨cur,own,recFlag,stat⟩ := checked
-  have state (mode : step = false ∨ st.callables.get? r.key = some (.action [rs.state] rs.state))
-      (cx : c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn) : Frame st b Γ c := by
-    have named := facts.named i p visit key mode
-    have args : p.sig.params = [rs.state] := by
-      cases recv : p.item.selfParam with
-      | none => exact (named recv).1
-      | some _ => exact receiver (by rw [recv]; rfl)
-    have scope := BodyEntry.stateScope visit args (fun miss => (named miss).2)
-      entered layout (bound mode) r.unit
-    rw [key,item] at scope
-    subst c
-    refine ⟨scope,?_,?_,?_,recFlag,stat⟩ <;>
-      unfold Cx.bindState <;> split <;> first | rfl | exact cur | exact own
-  have req := entry.requested
-  cases step with
-  | false => exact state (.inl rfl) req.2
-  | true =>
-    rcases req with ⟨_,init,cx⟩ | ⟨_,next,cx⟩
-    · obtain ⟨args,self⟩ := facts.init i p visit key init
-      have scope := BodyEntry.initScope (Γ := Γ) visit args self entered r.unit
-      rw [key,item] at scope
-      subst c
-      exact ⟨scope,rfl,cur,own,recFlag,stat⟩
-    · exact state (.inr next) cx
+    exact ⟨scope,identity.1,unit.trans identity.2.1.symm,
+      owner.trans (congrArg some identity.2.2.symm),recording,ordinary⟩
 
 /-- A negative probe need only preserve the scope and its owner. It
 may have changed caches and other fields of the recording state. -/
@@ -202,11 +181,8 @@ expression result nor its checker run, receiver or scope is assumed.
 The site and result layout are the target side of the induction. -/
 theorem checkedReached (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ()) :
-    ∃ h : BodyHistory.History g model st, ∀ {step r c} {Γ : TyEnv} {σ},
-      Requested rs step r c → RootFacts h rs step r →
-      Front.lay st Front.layDepth rs.state = some σ →
-      (step = false ∨ st.callables.get? r.key = some (.action [rs.state] rs.state) →
-        Γ "self" = some σ) →
+    ∃ h : BodyHistory.History g model st, RootLookup h → RecordingModes h →
+      ∀ {step r c Γ}, Requested rs step r c → BodyStmt.StateBinding rs r c Γ →
       ∃ b, Entry rs step r b c (.graph g model) ∧ Frame st b Γ c ∧
         ∀ {d u x w fuel}, RootSite rs r b step d u x w fuel →
         ∃ i raw mid v a, d = i+2 ∧ Trace i u x w raw mid v a ∧
@@ -215,11 +191,11 @@ theorem checkedReached (hc : Check.checkModel g model true = .ok st)
             (step = true → Ordinary x →
               (Check.actionCallAt (checkDepth-2) x).run b = .ok (none,u) → Preserves b u) →
             ExprReached rs i u x w raw mid v a fuel FnTyEnv.empty Γ c τ) := by
-  obtain ⟨h,roots⟩ := BodyStmt.checkedRoot hc
+  obtain ⟨h,roots⟩ := BodyStmt.checkedRoot hc selected
   refine ⟨h,?_⟩
-  intro step r c Γ σ request facts layout bound
-  obtain ⟨b,entry,_⟩ := roots request facts.toRootLookup
-  have frame := entryFrame facts entry layout bound
+  intro lookup modes step r c Γ request binding
+  obtain ⟨b,entry,_,scope⟩ := roots lookup request
+  have frame := entryFrame modes entry (scope Γ binding)
   refine ⟨b,entry,frame,?_⟩
   intro d u x w fuel pos
   obtain ⟨v,a,i,raw,mid,rfl,trace⟩ := rootTrace entry pos
