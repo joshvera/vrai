@@ -254,3 +254,72 @@ fn coi_keeps_a_type_violation_from_a_helper_that_builds_state() {
         "COI gave {projected:?}, exact search {full:?}"
     );
 }
+
+// Projection maps every `State` value to its live fields. Anything that observes a whole value
+// (set and map identity, equality) sees two temporaries that differ only in a dead field as one.
+const PAIR: [&str; 2] =
+    ["State { live: self.live, spare: 0 }", "State { live: self.live, spare: 1 }"];
+
+/// Exact search gives `expected` on the two-field model with invariant `invariant`, and COI
+/// gives the same outcome.
+fn coi_agrees(invariant: &str, expected: fn(&Outcome) -> bool) {
+    let program = model_of("live: Bool, spare: Int", "live: true, spare: 0", "", invariant, "self");
+    let full = check_on(&program, &exact(), Backend::Vm).outcome;
+    let projected = check_on(&program, &coi(), Backend::Vm).outcome;
+    assert!(expected(&full), "exact search gave {full:?} for {invariant}");
+    assert_eq!(projected, full, "COI disagrees with exact search on {invariant}");
+}
+
+#[test]
+fn coi_keeps_set_elements_that_differ_in_a_dead_field() {
+    let [a, b] = PAIR;
+    let invariant = format!("self.live && (sum s in {{ {a}, {b} }} {{ 9223372036854775807 }}) > 0");
+    keeps_overflow_in(
+        &model_of("live: Bool, spare: Int", "live: true, spare: 0", "", &invariant, "self"),
+        &invariant,
+        coi(),
+        Backend::Vm,
+    );
+}
+
+#[test]
+fn por_keeps_set_elements_that_differ_in_a_dead_field() {
+    // Control: POR evaluates the unprojected program, so it never merged the two.
+    let [a, b] = PAIR;
+    let invariant = format!("self.live && (sum s in {{ {a}, {b} }} {{ 9223372036854775807 }}) > 0");
+    keeps_overflow_in(
+        &model_of("live: Bool, spare: Int", "live: true, spare: 0", "", &invariant, "self"),
+        &invariant,
+        por(),
+        Backend::Vm,
+    );
+}
+
+#[test]
+fn coi_keeps_states_that_differ_in_a_dead_field_unequal() {
+    let [a, b] = PAIR;
+    coi_agrees(&format!("self.live && {a} == {b}"), |o| {
+        matches!(o, Outcome::InvariantViolated { .. })
+    });
+}
+
+#[test]
+fn coi_keeps_map_keys_that_differ_in_a_dead_field() {
+    let [a, b] = PAIR;
+    coi_agrees(&format!("self.live && {{ {a} -> 1, {b} -> 2 }}.len() == 2"), |o| *o == Outcome::Ok);
+}
+
+#[test]
+fn coi_keeps_the_size_of_a_state_type_domain() {
+    let program = model_of(
+        "live: Bool, spare: 0..=1",
+        "live: true, spare: 0",
+        "",
+        "self.live && (sum s: State { 1 }) == 4",
+        "self",
+    );
+    let full = check_on(&program, &exact(), Backend::Vm).outcome;
+    let projected = check_on(&program, &coi(), Backend::Vm).outcome;
+    assert_eq!(full, Outcome::Ok);
+    assert_eq!(projected, full);
+}

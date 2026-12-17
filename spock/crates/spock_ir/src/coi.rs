@@ -2107,16 +2107,229 @@ fn same_expr_ignoring_spans(a: &Expr, b: &Expr) -> bool {
     }
 }
 
+/// Checks condition 2 of [`RewriteCx`]: every `State` value flows only into uses that commute
+/// with projection.
+///
+/// It is a deny-by-default check on types, not a list of observers. A node of type `State`
+/// must sit in a slot its parent marks as transparent, and no node may have a type that
+/// strictly contains `State`, so no container, tuple or variant ever holds one. It walks every
+/// function and action, reached or not, and never consults the liveness analysis.
+struct StateFlow<'a> {
+    p: &'a Program,
+    state_ty: Ty,
+    state_ty_id: TypeId,
+}
+
+impl StateFlow<'_> {
+    fn commutes_with_projection(&self) -> bool {
+        let m = &self.p.model;
+        // The rewrite leaves constants, fairness and temporal formulas as they are, so they may
+        // not mention a `State` value at all.
+        self.p.fns.iter().all(|f| self.expr(&f.body, true))
+            && self.p.actions.iter().all(|a| self.step(&a.body))
+            && self.p.consts.iter().all(|c| c.value.as_ref().is_none_or(|e| self.untouched(e)))
+            && m.fairness.iter().all(|f| {
+                f.binders.iter().all(|(_, d)| self.domain(d))
+                    && f.args.iter().all(|e| self.untouched(e))
+            })
+            && m.properties.iter().all(|prop| self.temporal(&prop.formula))
+    }
+
+    /// Whether `ty` is `State` or holds one somewhere inside it.
+    fn holds_state(&self, ty: Ty) -> bool {
+        let mut seen = HashSet::new();
+        self.holds_state_inner(ty, &mut seen)
+    }
+
+    fn holds_state_inner(&self, ty: Ty, seen: &mut HashSet<TypeId>) -> bool {
+        match self.p.ty(ty) {
+            Type::Bool
+            | Type::Int
+            | Type::Range { .. }
+            | Type::Nat
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Char
+            | Type::String => false,
+            Type::Set(e) | Type::Seq(e) => self.holds_state_inner(*e, seen),
+            Type::Map(k, v) => self.holds_state_inner(*k, seen) || self.holds_state_inner(*v, seen),
+            Type::Tuple(es) => es.iter().any(|&e| self.holds_state_inner(e, seen)),
+            Type::Def(tid) => {
+                if *tid == self.state_ty_id {
+                    return true;
+                }
+                if !seen.insert(*tid) {
+                    return false;
+                }
+                match &self.p.types[tid.index()].kind {
+                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
+                    TypeDefKind::Struct(fs) => {
+                        fs.iter().any(|f| self.holds_state_inner(f.ty, seen))
+                    }
+                    TypeDefKind::Variant(ctors) => ctors
+                        .iter()
+                        .any(|c| c.fields.iter().any(|f| self.holds_state_inner(f.ty, seen))),
+                }
+            }
+        }
+    }
+
+    /// Whether `e` mentions no `State` value and quantifies over no type that holds one.
+    fn untouched(&self, e: &Expr) -> bool {
+        let mut seen_state = false;
+        e.visit(&mut |n| seen_state |= self.holds_state(n.ty));
+        !seen_state && self.expr(e, false)
+    }
+
+    fn domain(&self, d: &Domain) -> bool {
+        match d {
+            Domain::Type(ty) => !self.holds_state(*ty),
+            Domain::Set(e) | Domain::Seq(e) => self.expr(e, false),
+        }
+    }
+
+    fn temporal(&self, t: &crate::Temporal) -> bool {
+        use crate::Temporal as T;
+        match t {
+            T::State(_, args) | T::Step(_, args) => args.iter().all(|e| self.untouched(e)),
+            T::Not(a) | T::Always(a) | T::Eventually(a) => self.temporal(a),
+            T::All(_, dom, a) | T::Any(_, dom, a) => {
+                dom.expr().is_none_or(|e| self.untouched(e)) && self.domain(dom) && self.temporal(a)
+            }
+            T::And(xs) | T::Or(xs) => xs.iter().all(|x| self.temporal(x)),
+            T::Implies(a, b) | T::LeadsTo(a, b) => self.temporal(a) && self.temporal(b),
+            T::Branch(..) | T::Past(..) | T::Probability(..) => false,
+        }
+    }
+
+    fn step(&self, s: &Step) -> bool {
+        match s {
+            Step::Stop => true,
+            // The reached-state boundary: the engine stores and compares `π` of what is yielded.
+            Step::Yield(e) => self.expr(e, true),
+            Step::Let { value, then, .. } => self.expr(value, true) && self.step(then),
+            Step::OneOf { domain, then, .. } => self.domain(domain) && self.step(then),
+            Step::Random { domain, outcome, .. } => {
+                self.domain(domain) && self.expr(outcome, false)
+            }
+            Step::Any(bs) => bs.iter().all(|b| self.step(b)),
+            Step::If { cond, then, otherwise } => {
+                self.expr(cond, false) && self.step(then) && self.step(otherwise)
+            }
+            Step::Match { scrutinee, arms } => {
+                self.expr(scrutinee, true) && arms.iter().all(|(_, b)| self.step(b))
+            }
+            Step::Bind { args, then, .. } => {
+                args.iter().all(|a| self.expr(a, true)) && self.step(then)
+            }
+        }
+    }
+
+    /// Whether `e` and everything inside it uses `State` values only as allowed, where
+    /// `transparent` says whether `e`'s parent passes a `State` value on or reads it only at a
+    /// field.
+    fn expr(&self, e: &Expr, transparent: bool) -> bool {
+        if e.ty == self.state_ty {
+            if !transparent {
+                return false;
+            }
+        } else if self.holds_state(e.ty) {
+            return false;
+        }
+        let all = |es: &[Expr], t: bool| es.iter().all(|x| self.expr(x, t));
+        match &e.kind {
+            ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Atom(_, _)
+            | ExprKind::Const(_)
+            | ExprKind::Local(_)
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => true,
+            // Reading a field is the one observation of a `State` value; the rewrite refuses a
+            // dead one.
+            ExprKind::Field(base, _) | ExprKind::Component(base, _) => self.expr(base, true),
+            ExprKind::Unary(_, a) => self.expr(a, false),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.expr(a, false) && self.expr(b, false)
+            }
+            ExprKind::Builtin(_, es)
+            | ExprKind::Tuple(es)
+            | ExprKind::Set(es)
+            | ExprKind::Seq(es)
+            | ExprKind::Struct(_, es)
+            | ExprKind::Ctor(_, _, es) => all(es, false),
+            // A parameter's uses are checked in the callee's own body.
+            ExprKind::Call(_, es) | ExprKind::Enabled(_, es) => all(es, true),
+            ExprKind::If { cond, then, otherwise } => {
+                self.expr(cond, false)
+                    && self.expr(then, transparent)
+                    && self.expr(otherwise, transparent)
+            }
+            // Patterns test only fields, and the rewrite refuses one on a dead field.
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(scrutinee, true) && arms.iter().all(|(_, b)| self.expr(b, transparent))
+            }
+            // The local's uses are checked where they occur.
+            ExprKind::Let { value, body, .. } => {
+                self.expr(value, true) && self.expr(body, transparent)
+            }
+            ExprKind::Map(ps) => ps.iter().all(|(k, v)| self.expr(k, false) && self.expr(v, false)),
+            ExprKind::Update { base, updates } => {
+                self.expr(base, true)
+                    && updates.iter().all(|(path, v)| {
+                        self.expr(v, false)
+                            && path.iter().all(|ps| match ps {
+                                PathStep::Index(ix) => self.expr(ix, false),
+                                PathStep::Field(_) | PathStep::Component(_) => true,
+                            })
+                    })
+            }
+            ExprKind::Quant { binders, body, .. } => {
+                binders.iter().all(|(_, d)| self.domain(d)) && self.expr(body, false)
+            }
+            ExprKind::Choose { domain, body, .. } => self.domain(domain) && self.expr(body, false),
+            ExprKind::SetOf { binders, filter, value }
+            | ExprKind::SeqOf { binders, filter, value } => {
+                binders.iter().all(|(_, d)| self.domain(d))
+                    && filter.as_deref().is_none_or(|f| self.expr(f, false))
+                    && self.expr(value, false)
+            }
+            ExprKind::SumOf { binders, value } => {
+                binders.iter().all(|(_, d)| self.domain(d)) && self.expr(value, false)
+            }
+            ExprKind::MapOf { domain, value, .. } => self.domain(domain) && self.expr(value, false),
+        }
+    }
+}
+
 /// What the rewrite needs to decide whether an expression it drops can fail.
 ///
-/// Projection removes evaluation of a reachable body in exactly three places: the value of a
-/// dead field in a `State` literal, the value and path of a dead field's update, and a `let`
-/// whose local nothing uses any more. Each site checks [`expr_can_fail`] itself and refuses
-/// (`ok = false`) or keeps the expression when it can, wherever the `State` is built: in a
-/// yield, a temporary, a helper or a predicate. The analysis marks the fields of yielded
-/// failing writes live first, so the refusal only fires for failing values elsewhere. A
-/// function or action that [`reachable_items`] doesn't reach is stubbed whole instead, since
-/// nothing evaluates it.
+/// Projection is sound when the rewritten program computes, for every expression, the value
+/// the original computes, except that each `State` value `v` becomes `π(v)`, `v` without its
+/// dead fields. The engine then compares and stores `π` of every reached state, which loses
+/// nothing because no live field, guard or predicate reads a dead field. The invariant holds by
+/// induction on evaluation, given two conditions the rewrite enforces:
+///
+/// 1. **No dropped evaluation fails.** Projection removes evaluation in exactly three places:
+///    the value of a dead field in a `State` literal, the value and path of a dead field's
+///    update, and a `let` whose local nothing uses any more. Each site checks [`expr_can_fail`]
+///    and keeps the expression or refuses (`ok = false`) when it can fail. The analysis marks
+///    the fields of yielded failing writes live first, so the refusal only fires elsewhere.
+/// 2. **Every use of a `State` value commutes with `π`.** [`StateFlow`] declines the whole
+///    model unless each `State` value is only read at a live field, matched by field patterns,
+///    passed through a `let`, a branch, a call, a step or `enabled(..)` to another such use, or
+///    yielded as the next state. Those uses give `π(v).f = v.f` for a live `f`, or hand `π(v)`
+///    on unchanged. Everything else (equality and order, set elements, map keys, any other
+///    container, built-ins, quantifiers over a type that holds `State`) can tell two values
+///    apart that differ only in a dead field, so it never sees one: no value of a type that
+///    strictly contains `State` exists in an accepted program.
+///
+/// A function or action that [`reachable_items`] doesn't reach is stubbed whole when its
+/// rewrite refuses, since nothing evaluates it.
 struct RewriteCx<'a> {
     program: &'a Program,
     /// The locals of the body being rewritten that hold a reached state: the action's `State`
@@ -2138,6 +2351,10 @@ fn rewrite_program(
     live_fields: &[usize],
     old_to_new: &[Option<usize>],
 ) -> Option<Program> {
+    let flow = StateFlow { p: program, state_ty, state_ty_id };
+    if !flow.commutes_with_projection() {
+        return None;
+    }
     let (reach_fns, reach_actions) = reachable_items(program);
     let mut out = program.clone();
 
