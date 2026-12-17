@@ -108,7 +108,11 @@ class Pipeline(unittest.TestCase):
     def test_all_checks_are_required(self):
         self.assertIn("pipeline-required", self.jobs)
         required = self.jobs["pipeline-required"]
-        self.assertEqual(set(required["needs"]), self.jobs.keys() - {"pipeline-required", "scan-logs"})
+        # `fuzz` is a dispatch-only, continue-on-error campaign. The aggregate demands "success" of
+        # every need, so a nightly run (fuzz skipped) would fail, and a fuzz finding must never
+        # fail or un-memoise the required checks. scan-logs still waits for it.
+        self.assertEqual(set(required["needs"]), self.jobs.keys() - {"pipeline-required", "scan-logs", "fuzz"})
+        self.assertEqual(self.jobs["scan-logs"]["needs"].count("fuzz"), 1)
         for job in set(required["needs"]) - {"memo", "build"}:
             self.assertEqual(self.jobs[job]["needs"], "build", job)
             self.assertNotIn("if", self.jobs[job], job)
