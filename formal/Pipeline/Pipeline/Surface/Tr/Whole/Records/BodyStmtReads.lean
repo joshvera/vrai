@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartIf
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtOrdinary
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSubst

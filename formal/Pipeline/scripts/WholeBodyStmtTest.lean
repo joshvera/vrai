@@ -1119,6 +1119,18 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "aliased signature did not write an ordinary function")
   let .error (.alias 0 (.resolution,10,14)) := BodyLimits.Occurrence.check [siblings key] 0
     | throw (IO.userError "sibling signature supplied a resolution for inferred Some")
+  let neighbor (i : Nat) (path : Span) : Item :=
+    let callee : SExpr := .mk (.path ⟨[⟨"read",path⟩],path⟩) ⟨i,i+4⟩
+    .fn { (default : FnItem) with
+      name := ⟨s!"neighbor{i}",⟨i-10,i-1⟩⟩
+      body := .mk [] (.mk (.call callee []) ⟨i,i+6⟩) ⟨i-1,i+7⟩ }
+  let neighbors (before after : Span) : File :=
+    ⟨[neighbor 540 before] ++ (file separate).items ++ [neighbor 570 after]⟩
+  let .ok () := BodyLimits.Occurrence.check [neighbors ⟨540,544⟩ ⟨570,574⟩] 0
+    | throw (IO.userError "distinct calls before and after the action were rejected")
+  for adjacent in [neighbors key ⟨570,574⟩, neighbors ⟨540,544⟩ key] do
+    let .error (.alias 0 (.resolution,10,14)) := BodyLimits.Occurrence.check [adjacent] 0
+      | throw (IO.userError "ordinary neighbor reused the action-let resolution")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1694,6 +1706,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.operands, ``Apart.chain, ``Apart.Bodies.prev, ``Apart.Bodies.probe, ``Apart.pairRhs, ``Apart.pair,
     ``Apart.defaultBinary, ``Apart.typedChain, ``Apart.binary, ``Apart.loopThen, ``Apart.conditional,
     ``Sites.fileRoom, ``Sites.AtLeast.member, ``Sites.AtMost.others, ``Sites.reservedBody, ``Sites.outside,
+    ``Sites.Outside.function, ``Sites.otherSource, ``Sites.distinctDirect, ``Sites.otherDirect, ``Sites.directNeighbors,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

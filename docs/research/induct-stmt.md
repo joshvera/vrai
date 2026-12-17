@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 603 named
+The `experimental-whole-batch` recipe builds it and checks all 608 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -70,6 +70,14 @@ including the signature of the action itself. The gate records an
 ordinary function in an unused sibling's return-type bound. Its
 path can coexist with inferred `Some` only at a distinct resolution
 span, even when the expression spans stay distinct in both runs.
+
+[`Sites.directNeighbors`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtOrdinary.lean)
+cuts the recorded visits at the exact checker index. For a direct
+action, the charge for its tail expression rules out a second
+ordinary visit to that body in the same unit. Other direct bodies
+have no occurrence of the selected resolution. The gate checks
+both preceding and following siblings with distinct expression
+spans and an aliased callee path.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
