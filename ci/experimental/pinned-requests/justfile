@@ -1,8 +1,24 @@
-# Run on the three checkouts staged by pinned-requests.yml.
+# Run from the three checkouts staged by pinned-requests.yml.
+
 [working-directory: '../../..']
-check:
+check: build
+    PYTHONPATH="$PWD/ci" python3 -BOO ci/experimental/pinned-requests/check.py check
+
+[working-directory: '../../..']
+write: build
+    PYTHONPATH="$PWD/ci" python3 -BOO ci/experimental/pinned-requests/check.py write
+
+[working-directory: '../../..']
+control: check
+    PYTHONPATH="$PWD/ci" python3 -BOO ci/experimental/pinned-requests/check.py control
+
+[working-directory: '../../..']
+pins:
+    @PYTHONPATH="$PWD/ci" python3 -BOO ci/experimental/pinned-requests/check.py pins
+
+[working-directory: '../../..']
+build:
     test "$(git -C legacy rev-parse HEAD)" = 57e2bbf362c91a6a51e409dd9267d8f4addd4d1f
     rustup toolchain install 1.97.0 --profile minimal
     cd legacy/spock && CARGO_PROFILE_DEV_DEBUG=0 cargo +1.97.0 build --locked -p spock-cli --bin spock
     sha256sum legacy/spock/target/debug/spock
-    PYTHONPATH=ci python3 -BOO ci/experimental/pinned-requests/check.py

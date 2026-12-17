@@ -4,6 +4,148 @@ Count aggregate hosted Linux job time for pilot workflows, including setup,
 log scans, failed attempts and cancellations. Independent checks triggered by
 repository pushes are outside this ledger. Times below are seconds.
 
+## V2 clean checkpoint
+
+Josh approved 30 additional hosted Linux runner-minutes for V2 on
+2026-12-17 at 07:13Z. The aggregate cap is now **37,800 seconds (10h30m)**.
+With 33,581 seconds spent, V2 opened with **4,219 seconds (70m19s)**
+(40m19s plus 30m). Count failed attempts, setup, artifacts and log scans.
+Check the sum of all eligible job ceilings against the remaining balance
+before each dispatch. Stop on a clean failure or insufficient budget.
+
+Reserve **2,880 seconds (48m)** for the three sequential clean dispatches.
+Charge actual job durations after each run. Each dispatch builds on the
+same revision with no cross-run cache.
+
+| Dispatch | Registration | Build | Contract | Log scan | Ceiling | Remaining at ceiling |
+|---|---:|---:|---:|---:|---:|---:|
+| Clean 1 | 60 | 240 | 540 | 120 | 960 | 3,259 |
+| Clean 2 | 60 | 240 | 540 | 120 | 960 | 2,299 |
+| Clean 3 | 60 | 240 | 540 | 120 | 960 | 1,339 |
+
+The [V1 log](https://github.com/vrai-lang/vrai/actions/runs/49983117560/job/154069390542)
+shows 73.86s for both clean builds and 9.84s for 12 drives. Scaling by
+482 versus 24 deliveries and allowing one V1 drive per matrix and reference
+call gives about 300s of execution. With 25% planning margin rounded up
+to whole minutes, the build step gets 120s and the contract step 420s.
+Each job also allows 120s for setup and artifacts.
+
+Use `clean` once and `repeat` twice. Both repeats must match the first
+clean `v2.json` via `v2_baseline` (`sha:normalized_sha256`). Stop for review
+after the clean repetitions. A later warm pair needs at least 1,380s
+remaining for control (420s) followed by contract (960s). Recheck the
+balance before each dispatch. No retries are planned.
+
+### Actual V2 runner charges
+
+Tested revision `f0207aa42deab92288467ddf76d595a1f44676e1` on
+`codex/vrai-in-vrai-v2`. Times are completed job durations, excluding queue
+waits and skipped jobs. The baseline normalized SHA-256 is
+`b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac`.
+
+| Run | Registration | Build | Contract | Log scan | Total | Balance | Result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| [Clean 1](https://github.com/vrai-lang/vrai/actions/runs/50002676229) | 8 | 151 | 188 | 5 | 352 | 3,867 | Passed, baseline |
+| [Clean 2](https://github.com/vrai-lang/vrai/actions/runs/50004423756) | 12 | 152 | 292 | 5 | 461 | 3,406 | Passed, matched baseline |
+| [Clean 3](https://github.com/vrai-lang/vrai/actions/runs/50006736826) | 11 | 160 | 174 | 14 | 359 | 3,047 | Passed, matched baseline |
+
+The three runs used **1,172 seconds (19m32s)**. Aggregate usage reached
+**34,753 of 37,800 seconds** at the clean checkpoint, leaving **3,047
+seconds (50m47s)** before the warm pair. The combined 1,380s ceiling fit
+that balance.
+
+Each run passed all 84 schedules and 12 obligations, with 312 deliveries,
+134 insertions, 134 published rows, 70 changed winners, 64 concrete changes
+and 54 witness schedules. All 64 development seeds and 100 matrix cells
+matched. The matrix covered 25 cases on VM and JIT with one and four workers.
+All three negative checks passed in each run. The archives include 100
+barrier logs per run, separate from the problem-prefix counts.
+
+The four clean history groups (pr55 and c2 through c4) and both MEET
+races passed. The c2 constraint, c3 step property and c4 enabled branch
+refused at byte ranges 683–705, 675–697 and 380–402 respectively.
+MEET reached 1,002 distinct states at depth three. These clean controls
+earn no historical detection credit.
+
+### Preliminary warm pair
+
+Opening balance **3,047 seconds (50m47s)**. The warm control ceiling is
+420s and the warm contract ceiling is 960s. GitHub rejected the initial
+control dispatch by raw SHA at 08:24Z on 2026-12-17 (HTTP 422, no such
+ref). No run was created and the charge was zero.
+
+The named ref `codex/vrai-in-vrai-v2-warm` pins the clean revision
+`f0207aa42deab92288467ddf76d595a1f44676e1`. Wall time runs from workflow
+creation to completion, including queues. Only active job durations are
+charged to the ledger.
+
+| Arm | Registration | Build | Contract | Log scan | Charged | Wall | Balance |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [Control](https://github.com/vrai-lang/vrai/actions/runs/50010545332) | 13 | 124 | 0 | 5 | 142 | 203 | 2,905 |
+| [Contract](https://github.com/vrai-lang/vrai/actions/runs/50011416550) | 9 | 156 | 290 | 10 | 465 | 681 | 2,440 |
+
+The control passed, leaving **2,905 seconds (48m25s)** before the contract.
+This covered its full 960s ceiling. The contract passed and matched the
+clean normalized digest, including coverage. Both arms built on hosted
+Ubuntu 24.04 with a 12 GiB container limit and no cross-run cache. Their
+candidate and driver SHA-256 values matched. The contract used its own
+prebuilt binaries.
+
+**Preliminary wall-time delta +478s (7m58s)**, 178s above the five-minute
+target. The control ran from 08:29:21Z to 08:32:44Z and the contract arm
+from 08:34:25Z to 08:45:46Z on 2026-12-17. Active jobs added 323s and
+the intervals outside active jobs added 155s (216s versus 61s). This
+single pair is preliminary. The registered five warm pairs and one cold
+pair remain outstanding.
+
+The warm pair used **607s (10m07s)**. V2 used **1,779s (29m39s)** across
+all five dispatches. Total pilot charges are **35,360 of 37,800 seconds**,
+leaving **2,440s (40m40s)** at V2 review.
+
+## M1, independent V1 acceptance
+
+The [#458 follow-up ledger](https://github.com/vrai-lang/vrai/blob/ea378830b4478ea17ecba1b851fca04e777a5dff/research/vrai-symmetry/RUNNER-LEDGER.md)
+records 33,113 seconds through D3 and the four bounded follow-up dispatches.
+
+| Run | Seconds | Outcome |
+|---|---:|---|
+| [49979827060](https://github.com/vrai-lang/vrai/actions/runs/49979827060) | 114 | BothGood probe observed successful reevaluation |
+| [49982356158](https://github.com/vrai-lang/vrai/actions/runs/49982356158) | 184 | Harness error at `97963637`, no credit. The M2 comparison changed an earlier input through a shared row in the expected table. |
+| [49983117560](https://github.com/vrai-lang/vrai/actions/runs/49983117560) | 170 | V1 passed at `2e1f39ad` |
+
+The passing dispatch used 10 seconds for registration, 150 for the contract
+and 10 for log scanning. The three runs add 468 seconds for a total of
+**33,581 seconds (9h19m41s)**, leaving 2,419 seconds (40m19s) under ten hours.
+
+Independent Codex reviewer `v1_acceptance` returned **READY** on
+`2e1f39ad835158cfcc25dd8f2e2621c6b89130ed` against main `6c73e604` after
+reviewing the [contract job](https://github.com/vrai-lang/vrai/actions/runs/49983117560/job/154069390542)
+and [evidence bundle](https://github.com/vrai-lang/vrai/actions/runs/49983117560/artifacts/17084580208).
+The frozen driver used M0 `b18fba7a`. The corrected verifier checks the
+two changed fields against the untouched hand answers and requires the
+frozen engine to report divergence on replay.
+
+All 12 controlled VM deliveries matched through inspection with zero
+stutters, unsupported actions or refusals. BothBad and BothGood used pure
+symmetry with the Tag swap and least key `[2,0]`. Drop and Find used a view.
+
+| Pair | Frontier in both orders | Witness |
+|---|---|---|
+| BothBad | KA at 3 | P → KA |
+| BothGood | KA at 3 | None |
+| Drop | KA at 3 | None |
+| Find | KA at 3 | P → KA |
+| Separate | KA at 3, LB at 9 | Q → LB |
+| Seen | LB at 9, prior KB unchanged | None |
+
+Isolated M2 on BothBad reached position 3 in order 9,3 but retained KB.
+The first difference on line 5 was
+`finish_level.batch.result.frontier[0].item.rep` (expected A, observed B).
+The witness also retained B. The rejected prefix reproduced byte for byte.
+Order 3,9 matched. This checkpoint covers controlled VM delivery only.
+
+## M0 and D3 history
+
 | Run | Seconds | Outcome |
 |---|---:|---|
 | [49849060909](https://github.com/vrai-lang/vrai/actions/runs/49849060909) | 549 | M0 passed |
@@ -92,3 +234,101 @@ The base SHA-256 was `2b0a00eaa1becb789d6aec25685b2f5d09ff0a4933dc4fea409e3ccc07
 and the candidate was `9752cc56dd2a4d422f4e514ba634bc0a69152276ac9c4eae9eaae12125ab741a`.
 Both match the prior corpus run. The performance candidate digest differs
 despite identical crate sources. The cause remains unresolved.
+
+## Targeted evidence for #458
+
+Josh authorized up to one runner-hour for this follow-up. The dispatch
+reuses the exact pair from run 49936302366 and verifies each binary against
+its recorded digest. Registration, comparison and log scanning have caps of
+3, 40 and 15 minutes, respectively. The maximum of 58 minutes fits within
+the 58m34s remaining above. No full-corpus rerun is scheduled.
+
+Run all three SIGKILL pairs without a state limit at the original 120 seconds
+per invocation. Save peak RSS and host and cgroup memory around each process.
+Then run the ten previously timed-out models on both engines, 20 bounded pairs.
+Use the same `--max-distinct` on both binaries and engines. The threshold is
+100,000 except for `elevator.safety_large`, whose 390,625 initial states
+require a higher threshold (500,000) to exercise successors. Stop after the
+first whole breadth-first level that exceeds the threshold. A matching exit
+20 requires the exact budget cause, count and limit. Compare every JSON field
+except top-level seconds. Missing reports, unexpected exits and wall timeouts
+(32 seconds per bounded invocation) fail the job.
+
+The six exit-150 models listed above for ghost fields, generic functions
+and struct patterns are outside the equivalence claim on both engines.
+
+### Full-budget diagnostics
+
+[Dispatch 49944530169](https://github.com/vrai-lang/vrai/actions/runs/49944530169)
+on `0f27cada` failed closed. Each of the six full-budget processes returned
+137 with empty stdout and stderr. For each invocation the container's
+`memory.events` recorded one additional `oom_kill` at a 12 GiB memory limit.
+The [raw artifact](https://github.com/vrai-lang/vrai/actions/runs/49944530169/artifacts/17067441830)
+includes host memory snapshots, cgroup counters and GNU time peak RSS.
+These results identify memory exhaustion on the rerun. No full model report
+was available for any of these three pairs.
+
+| Model | Engine | Base peak RSS (KiB) | Head peak RSS (KiB) | Result |
+|---|---|---:|---:|---|
+| mc_reachability.graph_7 | JIT | 12,531,256 | 12,534,292 | Both OOM-killed |
+| mc_reachability.graph_7 | VM | 12,539,660 | 12,540,464 | Both OOM-killed |
+| ewd998_chan.trace | JIT | 12,542,884 | 12,543,956 | Both OOM-killed |
+
+All 20 bounded comparisons matched in this dispatch. Registration took 6
+seconds, comparisons 406 and log scanning 14, totaling 426 seconds (7m06s).
+The bounded-only dispatch on `codex/d3-bounded` repeats those 20 pairs
+without repeating the OOM cases. Its maximum including setup and scanning is
+46 runner-minutes, within both the follow-up allowance and the campaign cap.
+
+### Bounded results on codex/d3-bounded
+
+[Dispatch 49945798259](https://github.com/vrai-lang/vrai/actions/runs/49945798259)
+at `54c24e30` passed all 20 pairs. The [artifact](https://github.com/vrai-lang/vrai/actions/runs/49945798259/artifacts/17066322965)
+contains 40 reports from the pinned binaries. Each report matched its
+counterpart in the first dispatch after removing only top-level seconds.
+Every invocation returned exit 20 with cause `budget`. No comparison was
+missing or mismatched. Every trace was empty. The table gives the actual
+counts and depth shared by both binaries and engines after finishing the
+level that crossed the distinct-state threshold.
+
+| Model | Threshold | Distinct | Generated | Depth | JIT (4 workers) | VM (1 worker) |
+|---|---:|---:|---:|---:|---|---|
+| spock_cache_dst.spock_cache_dst | 100,000 | 100,647 | 2,567,215 | 53 | Bounded match | Bounded match |
+| spock_check_dst.spock_check_dst | 100,000 | 100,801 | 1,498,576 | 225 | Bounded match | Bounded match |
+| ewd998.four | 100,000 | 169,320 | 479,440 | 4 | Bounded match | Bounded match |
+| ewd998.five | 100,000 | 420,480 | 924,672 | 3 | Bounded match | Bounded match |
+| ewd998.six | 100,000 | 395,264 | 481,280 | 2 | Bounded match | Bounded match |
+| elevator.safety_large | 500,000 | 1,328,125 | 6,171,875 | 2 | Bounded match | Bounded match |
+| elevator.safety_medium | 100,000 | 112,995 | 485,514 | 3 | Bounded match | Bounded match |
+| key_value_store.medium | 100,000 | 112,500 | 654,194 | 10 | Bounded match | Bounded match |
+| multi_paxos.mc | 100,000 | 111,677 | 273,383 | 15 | Bounded match | Bounded match |
+| ewd998_chan.trace | 100,000 | 494,376 | 2,320,857 | 6 | Bounded match | Bounded match |
+
+The evidence establishes agreement through the reported levels. The original
+full comparisons remain 280/293 JIT and 276/293 VM. Four JIT oracle models
+already matched without a bound. Counting them only once, each engine has
+286 models with either full or bounded agreement. The six excluded models
+and `mc_reachability.graph_7` have no equivalence result.
+
+Registration took 6 seconds, comparisons 69 and scanning 6. This adds
+81 seconds to the first dispatch's 426. The first two dispatches used **507 seconds
+(8m27s)** of one hour. Aggregate pilot spend is **32,993 seconds (9h09m53s)**,
+leaving 3,007 seconds (50m07s) under ten hours.
+
+### Verification after merging main
+
+[Dispatch 49977765938](https://github.com/vrai-lang/vrai/actions/runs/49977765938)
+at `8eff2e83` failed during container setup. GHCR returned `manifest unknown`.
+No model ran. Registration, setup and log scanning took 9, 14 and 6 seconds
+respectively, totaling 29 seconds.
+
+After granting the bounded job read-only access to the pinned image,
+[dispatch 49977988879](https://github.com/vrai-lang/vrai/actions/runs/49977988879)
+at `7ee2d4e6` passed all three harness tests and verified both archived D3
+binary digests. The [reports](https://github.com/vrai-lang/vrai/actions/runs/49977988879/artifacts/17080514725)
+confirm the same 20 bounded matches above. This adds no new model coverage.
+Registration took 7 seconds, comparisons 79 and log scanning 5, totaling 91.
+
+The four #458 dispatches used **627 seconds (10m27s)** of one hour.
+Aggregate pilot spend is **33,113 seconds (9h11m53s)**, leaving 2,887 seconds
+(48m07s) under ten hours.

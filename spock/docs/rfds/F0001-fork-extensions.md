@@ -318,7 +318,7 @@ invariant: the engine looks for a state where `any args { goal }` holds and repo
 shortest behavior to it, plus the arguments. The JSON adds, per goal, the action, the
 require's index and source span, the behavior, and the probe input.
 
-### Experimental whole-action refusals (#418, proposed)
+### Experimental whole-action refusals (#418)
 
 **Baseline at `8c0dee0f`.** Legacy `--cover guards` already seeks refusals per condition
 (unique cause, then short circuit). `requires::can_probe` skips a method or caller if
@@ -357,6 +357,15 @@ continuation and discard its effects. If ruling out acceptance requires an opera
 report the goal as unsupported. On replay, require a nonempty set of states consistent
 with the observed prefix and refusal in all of them. Record acceptance versus refusal
 separately from oracle hits.
+
+The experimental `cover-guard.yml` workflow runs the `replay` recipe in
+`ci/experimental/cover-guard/justfile` against a pinned testbed. It compares
+`--cover guards` with `--experimental-negated-guards --cover negated-guards`
+and checks the generated cases. Removing the final attempt must invalidate
+the campaign case. The membership driver regenerates cases and runs them
+against both implementations. Only the one missing the guard may take the
+disabled campaign. The bounded raft-rs control must report an exhausted
+budget without a campaign case. It cannot establish an R-07 result.
 
 ### Case files
 
