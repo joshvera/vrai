@@ -1730,6 +1730,24 @@ theorem drawRun {dom} :
     contradiction
   | some pair => obtain ⟨k,v⟩ := pair; exact .inr ⟨k,v,mapsSource.mp map,rfl⟩
 
+theorem Maps.run {dom keys vals} (shape : Maps dom keys vals) :
+    drawDomain d c n dom = mapPicks d c n keys vals := by
+  unfold drawDomain
+  rw [mapsSource.mpr shape]
+  rfl
+
+theorem picksRun {keys vals} :
+    mapPicks d c n keys vals = (do
+      visit d c (n-1) (.value keys)
+      visit d c (n-1) (.value vals)
+      match enumeration c keys with
+      | .error msg => stop c keys.sp .openEnumeration msg
+      | .ok (.fallback _) => pure ()
+      | .ok (.closed count) =>
+        budget c keys.sp (n-1-count) "closed map keys"
+        if count > 0 then expected d c (n-1-count) vals) := by
+  rfl
+
 end Failure
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
