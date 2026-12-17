@@ -1,5 +1,59 @@
 # F0019 records and matches, #440 review
 
+## Interface change request for #511 and #440
+
+At `ba16083b` this lane includes `codex/whole-bodies` through `2663a6ba`,
+including the move of the open expression cases out of the gate.
+Merging main at `ec9711a2` conflicts in the translator's `Expr.lean`,
+`Pattern.lean` and `Fuel.lean`, and in the checker's `Base.lean`.
+The conflict affects the frozen statement transition even after
+resolving the overlapping lines.
+
+### Counterexample
+
+Take an ordinary value let with pattern `.mk .wild sp`, right-hand
+side `true`, no earlier binding for `_` and positive pattern fuel.
+[The checker on main](https://github.com/vrai-lang/vrai/blob/ec9711a2/formal/Surface/Surface/Check/Expr.lean#L2248)
+writes `_ : Bool`. At the [let call on main](https://github.com/vrai-lang/vrai/blob/ec9711a2/formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L701),
+[`matchPat .binding`](https://github.com/vrai-lang/vrai/blob/ec9711a2/formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean#L113)
+returns `lets := []` and the input context. In #440,
+[`matchBinding`](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean#L200)
+defines the source name `_`, so the two results already differ before
+the next statement. An empty tuple similarly requires the internal
+`(tuple)` slot. A non-path action binding also needs `(step)`.
+
+The [records let proof](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordLets.lean#L16)
+uses `PatternChild.matched` and `BodyBindings.valueReads`.
+[Move.pattern and Move.bound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean#L407)
+require the exact `matchBinding` result. Substituting the result of
+`matchPat .binding` loses the required write. This source comparison covers the two transitions.
+It leaves whole-model behavior untested.
+
+There is a separate type mismatch in [Move.matching](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean#L421)
+and [GuardCases.pattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyFamilySound.lean#L197).
+They pass a natural number as the first explicit argument of `matchPat`.
+[Main](https://github.com/vrai-lang/vrai/blob/ec9711a2/formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean#L107)
+expects `PatternUse` there and also threads it through `subPats`.
+
+### Proposed change and impact
+
+Please reconcile #511 in the shared #440 lane. Keep the ordered writes
+of `matchBinding` for ordinary and action destructuring, including the
+#509 rule that a constructor spelling can bind a local. Specify
+`.testing` for guards, arm tests and their recursive projections in
+the shared judgments and lemmas. Verify the transitions with a wildcard,
+a tuple containing a constructor-named local, and a tuple action result.
+The suffix must use the lets and context returned by the chosen operation.
+
+Recheck the shared checker inversions as part of that integration.
+Main now [checks guarded value matches](https://github.com/vrai-lang/vrai/blob/ec9711a2/formal/Surface/Surface/Check/Expr.lean#L986).
+The [expression proof](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean#L354)
+currently derives a contradiction from checker success alone.
+The existing [scan refusal](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L505)
+still excludes that case. No wider selection or new limit is requested.
+After review the records lane can adopt the shared testing signature
+and resume checking the flat and ordered arm proofs.
+
 ## Regression for a missing arm binding
 
 At `14db5ca1`, consider a single-field state with an identity successor,
