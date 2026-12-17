@@ -8498,9 +8498,14 @@ impl<'a> Lowerer<'a> {
                 if !body.stmts.is_empty() {
                     return err(body.span, "a fairness's quantifier has no `let`s");
                 }
-                let mut all = binders;
-                all.extend(self.names(b, more, "a fairness's")?);
-                self.fairness_in(b, all, &body.tail, state, out, depth)
+                b.enter();
+                let result = (|| {
+                    let mut all = binders;
+                    all.extend(self.names(b, more, "a fairness's")?);
+                    self.fairness_in(b, all, &body.tail, state, out, depth)
+                })();
+                b.leave();
+                result
             }
             ExprKind::Path(path) => match self.callables.get(&self.qualify(path)).cloned() {
                 Some(Callable::Formula { item, fairness: true, unit }) => {
@@ -8640,7 +8645,6 @@ impl<'a> Lowerer<'a> {
         state: Ty,
     ) -> R<(ActionId, Vec<ir::Expr>)> {
         let [param] = params else { return err(body.span, "a fairness's action takes one state") };
-        let captures = self.captures(b, body);
         let mut inner = self.body(Ctx::Action);
         let ty = match &param.ty {
             Some(ann) => {
@@ -8655,6 +8659,8 @@ impl<'a> Lowerer<'a> {
         let Some(param_id) = param.as_ident() else {
             return err(param.span, "a fairness action parameter must be an identifier");
         };
+        let mut captures = self.captures(b, body);
+        captures.retain(|(name, _)| name != &param_id.text);
         inner.bind(&param_id.text, ty, param_id.span);
         for (name, id) in &captures {
             inner.bind_capture(name, b, *id, body.span);

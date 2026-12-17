@@ -95,10 +95,16 @@ def ctorOf (cx : Cx) (c : CTy) (p : _root_.Surface.Path) :
   | some ((_, fs), i) => return some (i, fs, ← cx.payloadTys c)
   | none => return none
 
+/-- A bare name in an irrefutable let or binder always introduces a local.
+Only a match arm or `require let` tests whether the name is a constructor. -/
+inductive PatternUse where
+  | binding
+  | testing
+
 mutual
 
 /-- `Elab.matchPat`: the pattern `pat` against the value `v` of `check`'s type `c`. -/
-def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ : Ty) → Open Φ τ →
+def matchPat {Φ} (use : PatternUse) : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ : Ty) → Open Φ τ →
     E (PRes Φ)
   | 0, _, _, _, _, _ => fuelErr
   | fuel + 1, cx, .mk k _, c, τ, v => do
@@ -116,7 +122,10 @@ def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ 
       return { cond := fun Γ => do return Tm.eq (← (← v Γ).at? .bool "a boolean") (Tm.boolLit b),
                isTrue := false, lets := [], cx }
     | .path p =>
-      match ← ctorOf cx c p, p.segments with
+      let ctor ← match use with
+        | .binding => pure none
+        | .testing => ctorOf cx c p
+      match ctor, p.segments with
       | some (i, fs, pts), _ => payload fuel cx tmp pts i fs [] τ v
       | none, [x] =>
         return { cond := trueO, isTrue := true, lets := [⟨cx.name x.text, τ, v⟩],
@@ -127,6 +136,15 @@ def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ 
       if pats.length != fs.length then throw "translator: pattern: wrong number of fields"
       payload fuel cx tmp pts i fs (pats.zipIdx.map fun (q, j) => (j, q)) τ v
     | .named p fields _ =>
+      if let .def_ id := c then
+        if let some { kind := .struct fs, .. } := cx.st.types[id]? then
+          let ts ← fs.mapM (cx.lay ·.ty)
+          let v' : Open Φ (Front.tupTy ts) := fun Γ => do (← v Γ).at? (Front.tupTy ts) "a struct"
+          let subs ← fields.mapM fun (f, q) => do
+            let some (fd, j) := fs.zipIdx.find? (·.1.name == f.text)
+              | throw s!"translator: pattern: no field {f.text}"
+            pure (j, q.getD (.mk (.path ⟨[f], f.span⟩) f.span), fd.ty)
+          return ← subPats use fuel cx ts v' subs { cond := trueO, isTrue := true, lets := [], cx }
       let some (i, fs, pts) ← ctorOf cx c p | throw "translator: pattern: unknown constructor"
       let subs ← fields.mapM fun (f, q) => do
         let some (_, j) := fs.zipIdx.find? (·.1.name == f.text)
@@ -138,21 +156,21 @@ def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ 
       if pats.length != cs.length then throw "translator: a tuple pattern of the wrong length"
       let ts ← cs.mapM cx.lay
       let v' : Open Φ (Front.tupTy ts) := fun Γ => do (← v Γ).at? (Front.tupTy ts) "a tuple"
-      subPats fuel cx ts v' ((pats.zip cs).zipIdx.map fun ((q, c), j) => (j, q, c))
+      subPats use fuel cx ts v' ((pats.zip cs).zipIdx.map fun ((q, c), j) => (j, q, c))
         { cond := trueO, isTrue := true, lets := [], cx }
     | .or _ => throw "translator: an or-pattern outside a match"
     | .bitVec _ => throw "translator: a bit vector"
 
 /-- Sub-patterns on fields of the record `v`, after `acc`. -/
-def subPats {Φ} : Nat → Cx → (ts : List Ty) → Open Φ (Front.tupTy ts) →
+def subPats {Φ} (use : PatternUse) : Nat → Cx → (ts : List Ty) → Open Φ (Front.tupTy ts) →
     List (Nat × _root_.Surface.Pattern × CTy) → PRes Φ → E (PRes Φ)
   | 0, _, _, _, _, _ => fuelErr
   | _ + 1, _, _, _, [], acc => pure acc
   | fuel + 1, cx, ts, v, (j, q, c) :: rest, acc => do
     let t := ts.getD j .bool
-    let r ← matchPat fuel acc.cx q c t (fieldO ts j v t)
+    let r ← matchPat use fuel acc.cx q c t (fieldO ts j v t)
     let (cond, isTrue) := andAlso acc.cond acc.isTrue r.cond r.isTrue
-    subPats fuel cx ts v rest { cond, isTrue, lets := acc.lets ++ r.lets, cx := r.cx }
+    subPats use fuel cx ts v rest { cond, isTrue, lets := acc.lets ++ r.lets, cx := r.cx }
 
 /-- The sub-patterns `subs` of constructor `i` on its payload (`matchPat`'s `payload`). -/
 def payload {Φ} : Nat → Cx → Var → (pts : List Ty) → Nat → List _root_.Surface.Check.Field →
@@ -163,7 +181,7 @@ def payload {Φ} : Nat → Cx → Var → (pts : List Ty) → Nat → List _root
     let ts ← fs.mapM (cx.lay ·.ty)
     let P := pts.getD i .bool
     let pvO : Open Φ (Front.tupTy ts) := fun Γ => varAt pv (Front.tupTy ts)
-    let r ← subPats fuel cx.deeper ts pvO (subs.map fun (j, q) => (j, q, (fs.getD j default).ty))
+    let r ← subPats .testing fuel cx.deeper ts pvO (subs.map fun (j, q) => (j, q, (fs.getD j default).ty))
       { cond := trueO, isTrue := true, lets := [], cx := cx.deeper }
     let sv : Open Φ (Front.sumTy pts) := fun Γ => do (← v Γ).at? (Front.sumTy pts) "a variant"
     let bindP : PLet Φ := ⟨pv, P, payloadAt tmp pv pts i sv P⟩
@@ -184,7 +202,7 @@ def bindPat {Φ} (fuel : Nat) (cx : Cx) (pat : _root_.Surface.Pattern) (c : CTy)
   | .mk .wild _ => return ("_", [], cx)
   | pat =>
     let x := cx.temp "b"
-    let r ← matchPat (Φ := Φ) fuel cx.deeper pat c τ (fun _ => varAt x τ)
+    let r ← matchPat (Φ := Φ) .binding fuel cx.deeper pat c τ (fun _ => varAt x τ)
     if !r.isTrue then throw "translator: a binder with a pattern that may not match"
     return (x, r.lets, r.cx)
 

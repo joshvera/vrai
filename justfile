@@ -1,6 +1,9 @@
 review-render:
     python3 tools/review/review.py render
 
+ci-concurrency:
+    python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
+
 scope-counts exporter:
     python3 -B docs/research/scope_counts.py {{quote(exporter)}}
 
@@ -10,6 +13,15 @@ approximation-ledger:
 
 review-check testbed=(home_directory() / "github/conformance-testbed"):
     python3 tools/review/review.py check --testbed "{{testbed}}"
+
+# Uses pipeline's release Spock, surface_ast_dump, ir_dump and Lean executables.
+match-guards-test:
+    python3 -B -OO ci/match_guards_test.py
+
+# Keep the opt-in VM separate from the default release binary used by the census.
+result-patterns-test:
+    cd spock && cargo +1.97 build --release --locked -p spock-cli --features spock_types/experimental-upstream --target-dir target/result-patterns
+    python3 -B -OO ci/result_patterns_test.py
 
 # Experimental. List translation-rule mutants without building either implementation.
 experimental-rule-list:
@@ -682,6 +694,7 @@ history-ladder:
     cd spock && SPOCK_FLAT=1 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history -- --nocapture
     cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
     cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --lib history::tests
+    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
     cd spock && cargo +1.97 test --locked -p spock_engine --test cover
 
 history-cases:
@@ -708,6 +721,19 @@ pipeline-times run:
       .url, .headSha, (.jobs[] | row(.name; .startedAt; .completedAt)),
       row("wall"; .createdAt; .updatedAt)'
     gh api 'repos/{owner}/{repo}/actions/runs/'{{quote(run)}}'/artifacts' --jq '[.artifacts[].name]'
+
+# Hosted build step seconds, cache outcomes, workspace recompiles and Lake timings.
+pipeline-build-times run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    job=$(gh run view {{quote(run)}} --json jobs --jq '.jobs[] | select(.name == "build") | .databaseId')
+    test -n "$job"
+    gh api "repos/{owner}/{repo}/actions/jobs/$job" --jq '
+      .html_url, (.steps[] | [.name, .conclusion, (if .conclusion == "skipped" then "-"
+        else ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) end)] | @tsv)'
+    gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" |
+      LC_ALL=C tr -cd '\11\12\15\40-\176' |
+      grep -E 'Cache (not found|restored from key|saved with key|hit for)|Compiling spock[-_]|Finished .*release|info: downloading|\] (Built|Building|Failed) |Build completed|error: .*\.lean:|Z spock [0-9]|(spock|walk_dump): OK'
 
 # Diff each original step in its original shell and working directory, ignoring job order.
 [positional-arguments]

@@ -813,7 +813,7 @@ or disappears from the corpus.
 | --- | --- |
 | `escrow_ghost` · `conserved_escrow`, `leaked_fee` | Struct destructuring in a `let` binding |
 | `generic_pipeline` · `calibrated_batch`, `unclipped_gain` | Generic function `map_seq<A, B>` |
-| `order_pipeline` · `unchecked_discount`, `validated_orders` | Type arguments on `Result<Int, Reject>` |
+| `order_pipeline` · `unchecked_discount`, `validated_orders` | Struct destructuring in `let` (experimental in Spock) |
 
 **Concrete translation needs a bound (`MAX_ATTEMPTS`).** The
 [`ddmin_unbounded` model](../spock/specs/ddmin.spock#L579) leaves constants symbolic.
@@ -1477,6 +1477,43 @@ Before the cutover, on 263 models spock lowered, the translator accepted
   type, and `check` does not record where), as are a recursive function and an action's
   result over `Nat`.
 
+**Guarded match expressions (#158).** In the ordinary typed translation,
+`checkMatch` checks the Boolean guard and body under the pattern bindings.
+Only unguarded arms count toward coverage. `trGuarded` binds the scrutinee
+once and tests arms in source order. `trAlternatives` selects the first
+matching alternative before evaluating its guard. A false guard skips
+the entire arm, an error propagates, and a missed pattern masks the guard.
+This uses the existing pattern and type layouts. Default Spock rejects
+guards in action bodies, including let initializers, so Lean does too.
+The compact effect and contract paths still exclude guarded matches.
+`just match-guards-test` compares refusals, reachable steps and predicates
+against Spock's lowerer and IR, and checks the defined example against the VM.
+
+**Result and struct patterns (#158).** The checker interns each built-in
+`Result<T, E>` as the ordered variant `Ok(T) | Err(E)`. For a function-body
+`let x = e?;`, the typed translation evaluates `e` once. Only `Ok` runs
+the rest of the function. `Err` returns the same payload immediately, even
+when the function changes the success type. Destructuring an earlier let
+keeps its bindings in scope and continues checking for later `?` bindings.
+The checker requires identical error types. Named struct patterns use
+declaration indices for projections and coverage, so fields can be omitted
+with `..`, renamed or reordered.
+The flat matcher checks the payload type before binding a name. For example,
+`Err(Zero)` tests the constructor `Zero` with the nested matcher. Treating it
+as a variable would also catch `Err(Negative)`.
+
+In a `let` or domain binder, a bare name always introduces a local, even
+inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
+first component even if `Wrap` is also a constructor. Match arms and
+`require let` still test constructors.
+
+Spock gates struct `let` patterns on `experimental-upstream`. Both default
+checkers refuse the whole `order_pipeline` file because one action uses
+that feature. The experimental `pipeline verdict --experimental-struct-lets`
+enables the same binding form for a safety comparison. `just result-patterns-test`
+compares both `order_pipeline` models with the opted-in VM and checks ordinary match
+patterns, error propagation and refusals against the default build.
+
 Refused: a constant whose value needs itself (spock refuses it; it was a `letRec` that never
 returns). Bit vectors: `u8`..`i64` lay out as Typed TLA's `Ty.bv`. An unsuffixed literal takes
 the expected fixed-width type; `+ - *` are checked `bvArith`, `/ %` `bvDivRem`, `& | ^ << >>`
@@ -1671,5 +1708,8 @@ error.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
 
-- [#158](https://github.com/vrai-lang/vrai/issues/158): proof translation still excludes closures, match guards, `?`, generic fns, `#ghost`, floats, `Char` and `String`. The differential checks a subset statically. #131 is parked.
+- [#158](https://github.com/vrai-lang/vrai/issues/158): the ordinary typed route handles guarded
+  match expressions within the supported pattern fragment. Higher-order closures,
+  `?` outside unannotated function-body name bindings, generic functions, ghost-field semantics, floats, `Char` and `String`
+  remain open. Static checking alone supplies no executable layout.
 - [#175](https://github.com/vrai-lang/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.

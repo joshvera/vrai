@@ -1,6 +1,8 @@
 # Differential fuzzer for the Lean pipeline (ci/fuzz): small seeded spock programs through spock's
 # checker, the Lean checker, the Lean translator and spock's IR and verdicts. Not required, never
-# red for a finding. One job, bounded to 15 minutes, a cached Lean build, no pull_request trigger.
+# red for a finding. The fuzz job is bounded to 15 minutes and only restores executables; `seed` builds
+# them (and saves them) when their cache misses, so a cold build never counts against the fuzz budget.
+# No pull_request trigger.
 # A finding is minimised and written to FINDINGS.md in the `fuzz-findings` artifact:
 #   gh run download "$(gh run list --workflow fuzz.yml --branch BRANCH --json databaseId \
 #     --jq '.[0].databaseId')" -n fuzz-findings
@@ -18,7 +20,6 @@ on:
       - codex/induct-stmt
       - codex/induct-quant
       - codex/induct-records
-      - claude/fuzz-440
     paths:
       - "formal/**"
       - "spock/**"
@@ -26,21 +27,38 @@ on:
       - ".github/workflows/fuzz.yml"
   workflow_dispatch:
 
-# A newer push to a branch supersedes its running fuzz; the nightly run has its own group.
+# The repo's supersede policy (ci/test_workflow_env.py): a lane branch's first run is replaced by
+# its next push; the nightly run, dispatches and reruns each have a group of their own.
 concurrency:
-  group: fuzz-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    fuzz-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
   contents: read
 
 jobs:
-  fuzz:
+  # Builds and caches what the fuzz job restores. Each cache key hashes what the executable is built
+  # from: its sources, the compiler selection, Cargo configuration and the recipe in this file and the
+  # actions it uses, so a changed build command cannot restore a stale binary. A cold Lean build takes
+  # about 15 minutes, hence its own generous bound; a hit makes this job a few seconds.
+  seed:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     continue-on-error: true
+    outputs:
+      lean-key: ${{ steps.keys.outputs.lean }}
+      exporter-key: ${{ steps.keys.outputs.exporter }}
     steps:
-      - name: Mask runner cache credentials
+      - &mask-cache
+        name: Mask runner cache credentials
         shell: bash
         working-directory: .
         env:
@@ -77,22 +95,26 @@ jobs:
             fi
           fi
       - uses: actions/checkout@v5
-      # The executables are cached by the hash of what they are built from and saved as soon as
-      # each is built, so a cold run that then runs out of time still leaves the next one warm,
-      # and a run on an unchanged tree builds nothing. (Lake's own cache restores only part of
-      # the build.)
+      - id: keys
+        shell: bash
+        env:
+          LEAN: ${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lean-toolchain', 'formal/**/lake-manifest.json', '.github/actions/lean/**', '.github/workflows/fuzz.yml', '!formal/**/.lake/**') }}
+          SPOCK: ${{ hashFiles('spock/**/*.rs', 'spock/**/Cargo.*', 'spock/rust-toolchain.toml', 'spock/.cargo/**', '.cargo/config*', 'spock.toml', '.github/actions/spock-bins/**', '.github/workflows/fuzz.yml') }}
+        run: |
+          echo "lean=fuzz-lean-v2-${ImageOS:-unknown}-${{ runner.arch }}-$LEAN" >> "$GITHUB_OUTPUT"
+          echo "exporter=fuzz-exporter-v2-rust1.97-${ImageOS:-unknown}-${{ runner.arch }}-$SPOCK" >> "$GITHUB_OUTPUT"
       - id: lean
         uses: actions/cache/restore@v4
         with:
           path: |
             formal/Pipeline/.lake/build/bin/pipeline
             formal/Surface/.lake/build/bin/surface
-          key: fuzz-lean-bins-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lean-toolchain', 'formal/**/lake-manifest.json', '!formal/**/.lake/**') }}
+          key: ${{ steps.keys.outputs.lean }}
+          lookup-only: true
       - if: steps.lean.outputs.cache-hit != 'true'
         uses: ./.github/actions/lean
         with:
           key: pipeline
-          save: "false"
       - if: steps.lean.outputs.cache-hit != 'true'
         name: build the Lean translator and checker executables
         run: |
@@ -104,13 +126,14 @@ jobs:
           path: |
             formal/Pipeline/.lake/build/bin/pipeline
             formal/Surface/.lake/build/bin/surface
-          key: ${{ steps.lean.outputs.cache-primary-key }}
+          key: ${{ steps.keys.outputs.lean }}
       - uses: ./.github/actions/spock-bins
       - id: exporter
         uses: actions/cache/restore@v4
         with:
           path: spock/target/release/examples/surface_ast_dump
-          key: fuzz-exporter-${{ hashFiles('spock/**/*.rs', 'spock/**/Cargo.*') }}
+          key: ${{ steps.keys.outputs.exporter }}
+          lookup-only: true
       - if: steps.exporter.outputs.cache-hit != 'true'
         name: build the graph exporter
         working-directory: spock
@@ -119,7 +142,29 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: spock/target/release/examples/surface_ast_dump
-          key: ${{ steps.exporter.outputs.cache-primary-key }}
+          key: ${{ steps.keys.outputs.exporter }}
+
+  fuzz:
+    needs: seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            formal/Pipeline/.lake/build/bin/pipeline
+            formal/Surface/.lake/build/bin/surface
+          key: ${{ needs.seed.outputs.lean-key }}
+          fail-on-cache-miss: true
+      - uses: ./.github/actions/spock-bins
+      - uses: actions/cache/restore@v4
+        with:
+          path: spock/target/release/examples/surface_ast_dump
+          key: ${{ needs.seed.outputs.exporter-key }}
+          fail-on-cache-miss: true
       - name: fuzz
         shell: bash
         run: |
@@ -143,3 +188,11 @@ jobs:
           name: fuzz-findings
           path: fuzz-findings
           retention-days: 14
+
+  scan-logs:
+    if: ${{ !cancelled() || contains(needs.*.result, 'cancelled') }}
+    needs: [seed, fuzz]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
