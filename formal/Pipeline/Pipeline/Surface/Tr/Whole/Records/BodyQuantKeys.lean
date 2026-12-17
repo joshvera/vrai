@@ -1,5 +1,5 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardFields
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantSets
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardLookups
 
 /-! F0019, #440. Single-name and tuple map keys. The tuple projections
 in the second mapOf scope never dispatch a tuple pattern or enumerate
@@ -436,5 +436,80 @@ theorem tupleMap {bs : List SBinder} {keys : List SExpr} {m : St}
   · exact ⟨_,rfl⟩
   · rename_i mismatch
     exact False.elim (mismatch rfl)
+
+/-- The final value scan excludes truncated subtraction. Here n is
+the allowance after entering the map, shared by trUnion and trBinds. -/
+theorem tupleBudget {n : Nat} (bs : List SBinder)
+    (scan : BodyLimits.AtTypeScan d cx (n-bs.length-1) value) :
+    ∃ k, 0 < k ∧ n+1 = k+bs.length+2 ∧ n-bs.length = k+1 ∧ n-bs.length-1 = k := by
+  have paid : n-bs.length-1 ≠ 0 := by
+    intro low
+    rw [low] at scan
+    unfold BodyLimits.AtTypeScan at scan
+    cases scan
+  exact ⟨n-bs.length-1,by omega,by omega,by omega,rfl⟩
+
+/-- Both scopes come from one reached map. The last union binder
+passes its remaining fuel directly to the key. The value spends one
+more unit on the empty trBinds suffix after all the field writes. -/
+theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.V} {τ : Ty}
+    {keys : List SExpr} {bs : List SBinder}
+    (here : BodyExpr.ExprReached rs (d+3) before
+      (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp)
+      want raw after v z (k+bs.length+2) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
+    (check : BodyLimits.keyMatches (.mk (.tuple keys) key) bs = true)
+    (active : cx.active = [cx.key]) (sep : BodyStmt.Separate cx)
+    (free : cx.temp "mapKey" ∉ cx.live)
+    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
+    (children : ∀ s u r m a z' w cs j l b y σ ξ,
+      Check.enter.run before = .ok ((),s) → Check.enter.run s = .ok ((),u) →
+      (Check.bindersAt (d+1) bs false).run u = .ok (r,m) →
+      (Check.exprAt (d+1) (.mk (.tuple keys) key) none).run m = .ok (a,z') →
+      a.ty = .tuple cs → Check.leave.run z' = .ok ((),w) →
+      (Check.bind "(key)" (.tuple cs)).run w = .ok ((),j) →
+      (keyWrites ((bs.filterMap mapBinderName).zip cs)).run j = .ok ((),l) →
+      (Check.exprAt (d+1) value (mapWants want).2).run l = .ok (b,y) →
+      Check.leave.run y = .ok ((),after) →
+      Front.lay st Front.layDepth (.tuple cs) = some σ →
+      Front.lay st Front.layDepth b.ty = some ξ →
+      BodyStmt.Guard.Lexical s w ∧ cx.checkTy key = .ok (.tuple cs) ∧
+      UnionChildren rs d u bs (k+bs.length) Φ Γ cx ∧
+      (∀ Δ c, LocalBinders rs d u bs (k+bs.length) Δ cx m r [] k Φ Δ c →
+        UnionPrefix Φ Γ cx bs (k+bs.length) k Δ c [] →
+        ∃ t, trAt (k+1) Φ Δ c σ (.mk (.tuple keys) key) = .ok t) ∧
+      (∀ Δ c, BodyStmt.Frame l Δ c → BodyStmt.Separate c →
+        c.st = cx.st → c.key = cx.key → c.recs = cx.recs →
+        Δ (cx.temp "mapKey") = some σ → ∃ t, trAt k Φ Δ c ξ value = .ok t)) :
+    BodyExpr.Ready (k+bs.length+2) Φ Γ cx
+      (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp) τ := by
+  obtain ⟨s,u,r,m,a,z',w,cs,j,l,b,y,enter,inner,run,visit,shape,count,exit,slot,fields,
+    body,result,leave⟩ := tupleMapRun (d := d+1) check here.body
+  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  rw [result] at layout
+  obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout layout
+  obtain ⟨restore,keyRead,domains,project,child⟩ := children s u r m a z' w cs j l b y σ ξ
+    enter inner run visit shape exit slot fields body leave keyTy valTy
+  have outer : BodyStmt.Frame s Γ cx := by
+    cases enter
+    exact ⟨here.unit,here.owner,active,here.recording,here.scope.receiver,here.scope.visible⟩
+  have initial := LocalBinders.enter (d := d) (whole := bs) here.selected here.scan outer
+    here.finalState recursive (Nat.le_add_left bs.length k) inner
+  have built := unionBinders (τ := σ) (value := .mk (.tuple keys) key) (filter := none)
+    run initial sep domains (by
+      intro n Δ c reached path
+      obtain ⟨prior,eq,_,fuel⟩ := reached.prefixRun
+      rw [List.append_nil] at eq
+      rw [← eq] at fuel
+      have same : n = k := Nat.add_right_cancel fuel
+      subst n
+      exact ⟨by intro f h; cases h,project Δ c reached path⟩)
+  refine tupleMap plain read check keyRead (restore.frame outer) sep free count.symm
+    (by rw [here.finalState]; exact keyTy) slot fields ?_ child
+  cases bs with
+  | nil =>
+    have many := (tupleNames check).2.2.2
+    simp at many
+  | cons => exact built
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

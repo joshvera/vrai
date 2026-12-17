@@ -14,7 +14,7 @@ Removing the examples discharges no obligation.
 | Boolean quantifiers and binder lists | [BodyQuantBinders](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantBinders.lean) uses `LocalBinders.enter`, `walkBinders` and `boolean`. The initial frame comes from the reached expression. Each step changes the bound environment before resuming. | `PatternRead` must transport the actual `notePat` write to `patTyRec`. `BinderChildren` needs the domain induction hypothesis at each prefix. A tuple pattern still needs the ordered projection and frame proof. |
 | `any`, `random`, `one_of` and map draws | [BodyQuantActions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean) carries the reached continuation through `anyStep`, `random` and `oneOf`. `picks` follows all indexed choices before folding the updates. | `AnyChildren`, the annotation and element layout in `ActionLetChildren.draw`, and the value block after the random draw need their child proofs. `ClosedPicks` needs the initial count to fit, fresh slots and a value-set proof at **each** remaining budget. |
 | Set comprehensions | [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean) extracts the optional filter and projection from the scoped check. `setComprehension` uses the checked element layout and follows the pattern lets twice. `unionBinders` handles all nonempty binder lists. | The final occurrence needs a coherent `tyAt` read and `Projection` at the updated frame. `UnionChildren` needs domain translation, a separated binding and the outer probe budget for each nonfinal binder. |
-| Map comprehensions | `checkedMapName` follows the expected key and value types through the single-name scope, including the checked key write. [BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean) follows the second scope for a tuple **key**. `tupleNames` derives the name order from `keyMatches`. `tupleMapRun` recovers both scopes, and `keyArity` counts the checked tuple components so the second scope writes every name. `tupleMap` combines the first union with `keyBody`, which installs the key alias and projects the fields in order. | For a single name, supply the domain, observation and child in the reached frame. For a tuple, transport the key recording to `checkTy`, prove freshness, and supply the first union from the checked key. The names in the second scope do not use a tuple **pattern**. |
+| Map comprehensions | `checkedMapName` follows the expected key and value types through the single-name scope, including the checked key write. [BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean) follows the second scope for a tuple **key**. `tupleNames` derives the name order from `keyMatches`. `tupleMapRun` recovers both scopes, and `keyArity` counts the checked tuple components so the second scope writes every name. `tupleMap` combines the first union with `keyBody`, which installs the key alias and projects the fields in order. | For a single name, supply the domain, observation and child in the reached frame. For a tuple, transport the key recording to `checkTy`, prove freshness and lexical restoration after the first scope, and supply the domain, key and value children. The names in the second scope do not use a tuple **pattern**. |
 | Literals, `maps` and range values | [BodyQuantValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantValues.lean) indexes each element or entry by position, including repeated keys. `interval` uses expression descent. | `Elements` and `Entries` require sibling joins and narrowed children. `mapsValue` needs intrinsic resolution to remain absent. The effective literal layout and coercion records must survive later checks. |
 | Membership and methods | [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean) distinguishes the literal probe, left-driven inference and right-driven probe. `membership` selects a bit-vector, ordinary set or direct range. `declaredContains` dispatches before `containsKey`. | Supply `ProbeTerms` from those child runs and coherent width records. A declared method needs its `resAtRec` and invocation proof. A builtin needs the absence of that resolution. |
 | Range domains, `choose` and `sum` | `recordedBound` and `rangeDomain` compose both stored endpoints. `choose` and `sum` compose the single-name children. | The bound owner, adjustment, range equality and substituted cache laws below stay open. `SumBody` needs the recursive visit in the extended function environment as well as the ordinary visit. |
@@ -51,6 +51,20 @@ eight family modules and verified 82 reports, including `anyShadowsInt`.
 That run then failed in the separate Plant fixture. The compatibility
 fix from `8074b681` aligns its match temporary and the mutation control
 with the translator. No model-specific result is used in the induction.
+
+## Tuple maps after checkpoint 2
+
+`checkedTupleMap` uses the two scopes from one reached checker run.
+The first goes through `unionBinders` with the tuple as its projection.
+The second starts after leaving the first. Its value child sees the
+key alias and all the field writes. Neither scope rechecks the key.
+
+With `n` units after map dispatch and `m` binders, the key receives
+`n - m` and the value receives `n - m - 1`. The last union binder
+projects directly. The field writes use an extra dispatch at the empty
+suffix. `tupleBudget` recovers both allowances from the value scan.
+`tupleValueBoundary` checks that with two fields and three units the
+empty suffix exhausts the value allowance and the scan refuses it.
 
 ## Nonfinal set binders after checkpoint 2
 
@@ -132,7 +146,7 @@ has not run. The local guard denied the slot file before Lean started.
   propagates exhaustion. Only an ordinary refusal can select the symbolic
   union. With 988 guards the same chain reaches `tyDom 1 Bool`.
 
-This fixture uses the existing [graph and guard helpers](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L28)
+This fixture uses the existing [graph and guard helpers](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L33)
 in `WholeBodyLimitsTest`. Run the two cases with `checkNextFuel` in
 `experimental-whole-batch`. With the proposed scan the 989-guard case
 should report `BodyFuel` at the first binder. On the current scan the
@@ -212,7 +226,7 @@ judgment includes this case even though `any` is rejected as a value.
   gives `fuelErr` before arm dispatch. At two units, [`anyEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean#L59)
   instead gives `.ok (alg.any [])`.
 
-The following fixture uses the [`WholeBodyLimits` graph helper](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L28)
+The following fixture uses the [`WholeBodyLimits` graph helper](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L33)
 and distinct expression spans. It places the boundary in `State::next`
 of `demo` with the production budget.
 

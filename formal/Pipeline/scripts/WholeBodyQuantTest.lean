@@ -211,6 +211,22 @@ theorem tupleWritesBoth {d : Nat} {before after : Check.St} {raw : Check.V}
     tupleMapRun accepted run
   exact ⟨w,cs,j,l,slot,by simp [List.length_zip,count],fields⟩
 
+/-- With two key fields, three units give the empty projection
+suffix one dispatch but leave zero for the value. The scan must
+exclude that case, even when the key itself fits. -/
+theorem tupleValueBoundary (d : Nat) (Γ : TyEnv) (c : Cx)
+    (x y : _root_.Surface.Ident) (p q : Span) (value : SExpr) (τ : Ty) :
+    (¬ BodyLimits.AtTypeScan d c (3 - [boolBinder x p,boolBinder y q].length - 1) value) ∧
+    trBinds 1 .empty Γ c τ [.bool,.bool] (c.temp "mapKey") [] value = .error exhausted := by
+  refine ⟨?_,?_⟩
+  · intro scan
+    obtain ⟨k,pos,total,_⟩ := tupleBudget (n := 3) [boolBinder x p,boolBinder y q] scan
+    simp only [List.length_cons,List.length_nil] at total
+    omega
+  · rw [trBinds.eq_def]
+    change trAt 0 .empty Γ c τ value = .error exhausted
+    rw [trAt.eq_def] <;> rfl
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``domainInconclusive, ``binderBudget, ``boolDomain, ``rangeValue,
@@ -239,6 +255,7 @@ theorem tupleWritesBoth {d : Nat} {before after : Check.St} {raw : Check.V}
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
     ``mapNameRun, ``mapLayout, ``checkedMapName, ``expectedMapDomain,
     ``tupleNames, ``keyArity, ``tupleMapRun, ``tupleMap, ``tupleOrder, ``tupleWritesBoth,
+    ``tupleBudget, ``checkedTupleMap, ``tupleValueBoundary,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
     ``membership, ``declaredContains]
   for name in names do
