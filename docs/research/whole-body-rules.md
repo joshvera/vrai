@@ -16,7 +16,8 @@ are source predicates. The cases below describe proposed proof obligations.
   means the branch requires `staticOnly` or a type available only there.
 * Before following any recorded edge, root selection establishes
   [`SpanInjective`](whole-bodies.md#occurrence-identity) for the checker's
-  units. Two occurrences sharing a key fail selection with `SiteConflict`,
+  units and [`Declaration.Distinct`](whole-bodies.md#checker-write-coverage)
+  for named indexes. Two occurrences sharing a key fail selection with `SiteConflict`,
   including when one writes nothing. An incomplete walk fails with
   `OccurrenceDepth`. Both failures exclude the `selected` premise.
 * At each reached node check effective recording keys (`SiteConflict`), layout
@@ -59,7 +60,7 @@ specify the successful branches of those judgments.
 | `tyAt` on `.tuple`, `.range` | Layout of the ordered product or integer interval. Follow both bounds and preserve inclusivity. |
 | `tyAt` on `.path`, `.anyTrait`, `.fnType` | Layout after substitution, `Self`, a local selected implementation, a qualified name or generic instantiation. Built-ins are Bool, Int, Nat, the eight fixed widths below, Set, Seq, Option and Map with arities 0, 1 or 2 as appropriate. Reject a function type, unselected trait or Temporal/Fairness as a value type. |
 | `namedTypeAt`, `bareAliasStepAt`, `typeNamedAt` | Check local and imported names, cached definitions, alias chains and expansion. Layout of atoms, structs and variants by declaration. Apply `RecursiveLayout`, `OpaqueLayout`, `LayoutDepth`, `TypeCheckDepth`. Static types use the static rows below. |
-| `boundConstAt`, `constTyAt` | Check canonical bound key, defining unit, exclusive upper adjustment, cached or freshly checked declaration type. Follow assigned values by value induction. Reject a type dependency cycle. A value cycle is `ConstantCycle`. |
+| `boundConstAt`, `constTyAt` | Use [`recordBound_preserves` and `recordBound_lower`](whole-bodies.md#range-bound-identity) for the effective endpoint. Check the cached or freshly checked declaration type. Follow assigned values by value induction. Reject a type dependency cycle. A value cycle is `ConstantCycle`. |
 | `instGenericAt`, `instTysAt` | Layout by checked actual types. Reuse a cached instance or follow the newly allocated struct or variant definition. |
 | `matchPatAt`, `declareMonoAt`, `stampImplAt`, `ensureMonoAt` | Check implementation type matching, substitution and method registration. Invert the matching pending body using its own key. A nonmatch supplies no call rule. |
 | `defKey?At`, `pureMethodAt`, `selfCallAt`, `methodKey` | Check owner, Option or pure implementation lookup and receiver compatibility. Call the selected declaration. On a miss continue through the checker dispatch below. |

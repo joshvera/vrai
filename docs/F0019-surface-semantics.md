@@ -155,6 +155,8 @@ and tracks conflicting ordinary and instance writes. Before root selection,
 the [occurrence check](research/whole-bodies.md#occurrence-identity) requires
 distinct spans per checker unit and role, including sites with no write.
 `roots_spanInjective` proves that selection entails this premise.
+`roots_distinctDeclarations` also requires distinct declaration keys
+within each namespace, including specialized methods.
 An alias or a conflict at a request path prevents selection. Each body
 lookup uses the relevant unit, instance and span. Resolution uses a
 path's span and typing uses the
@@ -164,9 +166,10 @@ and applies Nat conversions before counting elements. It reports
 an unknown required cardinality and `UnclassifiedIntrinsic` for an
 unclassified call. A wildcard in a let binds `_`, including inside a tuple.
 Match wildcards leave scope unchanged. The `experimental-whole-batch` recipe
-checks the graph cases and requires clean and conflicting fixtures for
-each checker write to a span table. `whole-model-refusals` also checks the
-premise on both the parser exports and the resolved checker units.
+[checks every map and set key](research/whole-bodies.md#checker-write-coverage)
+and requires clean and conflicting fixtures for span and bound writes.
+`whole-model-refusals` checks occurrences on parser exports and checker
+units, and declaration keys on the recording result.
 General checker-to-translation soundness remains
 a proposed statement.
 
@@ -431,6 +434,14 @@ evaluates every constant once at load (`compile.rs:709-731`; `Ctx.load`, `SpockI
 ConstId }`, `spock_ir/src/lib.rs:157-163`; 113 models), while Typed TLA's `range (lo hi : Int)`
 takes integers. So the pipeline is `check` with a constant evaluator interleaved, not a straight
 `check → elab → eval`.
+
+Range endpoints have a [typed identity](research/whole-bodies.md#range-bound-identity).
+The checker folds an exclusive integer literal when its predecessor fits,
+retains the declaring unit for constant paths and keys other computations
+by unit, both byte offsets and the pending adjustment. In particular,
+the upper bound of `0..2` and lower bound of `1..=1` can share the stored
+value `1`. Retaining `2` and a pending subtraction there would change the
+second range to `2..=1` because lower bounds take no adjustment.
 
 ### Inlined functions, an action table
 

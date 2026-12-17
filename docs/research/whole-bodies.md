@@ -41,8 +41,8 @@ the actual entries, including duplicates. The existing `Records.Valid` stays
 unchanged.
 
 **Selection precedes the theorem.** The `selected` premise now entails
-`BodyLimits.SpanInjective st` by
-[`roots_spanInjective`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean).
+`BodyLimits.SpanInjective st` and `BodyLimits.Declaration.Distinct st` by
+[`roots_spanInjective` and `roots_distinctDeclarations`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean).
 Before looking up a root, `roots` checks all source occurrences in the
 checker's units. A repeated key fails selection with `SiteConflict` even
 when the two observations agree or one writes nothing. A walk that exceeds
@@ -159,7 +159,7 @@ succeeds would reintroduce the premise we need to prove.
 
 | Proposed tags | Witness |
 | --- | --- |
-| `SiteConflict` | Incompatible observations share an effective key at a reached site. Occurrence aliases and conflicts at request paths already fail selection. |
+| `SiteConflict` | Incompatible observations share an effective key at a reached site. Occurrence aliases, duplicate declaration keys and conflicts at request paths already fail selection. |
 | `RecursiveLayout`, `StaticScalar`, `OpaqueLayout`, `BitWidth` | A cycle in a by-value type, a static-only rational, float, character or string, an unrepresented abstract type, or a width outside 8, 16, 32, 64. |
 | `LayoutDepth`, `TypeCheckDepth`, `NatDepth`, `BodyFuel` | A path exhausting layout depth 1000, generated-check depth 400, nested Nat comparison depth [64](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L448) or the local translation budget, with the path and remaining allowance. |
 | `UnenumerableType`, `OpenEnumeration`, `ProductSize` | A type binder lacks a finite domain rule, a required enumeration lacks known quotable values or a cardinality needed for a strategy is unknown, or a tuple, record or constructor product exceeds [4096](../../formal/Pipeline/Pipeline/Surface/Limits.lean#L29). Above eight elements a powerset can stay symbolic. |
@@ -279,21 +279,57 @@ writes into the ordinary table. Each alias fails at selection after a
 successful recording check. Distinct keys preserve the qualified
 constructor limit and let the other cases translate.
 
+### Range bound identity
+
+[`recordBound`](../../formal/Surface/Surface/Check/Base.lean) compares
+typed identities on every string hit. It rejects a mismatch even on a
+graph with an identifier spelled `1`. The first display name is retained.
+
+| Endpoint | Evidence for reuse |
+| --- | --- |
+| Integer literal | Same effective value. Fold a safe exclusive predecessor before storing the expression. At the minimum integer keep the adjustment for `exclBounds`. |
+| Constant path, possibly in empty blocks | Same resolved declaration unit, qualified name and adjustment, including through import aliases. |
+| Other expression | Same checker unit, start, end and adjustment. The occurrence check includes both endpoints of each range. |
+
+[`BodyKeys`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyKeys.lean)
+proves the literal equation, characterizes the three identities and proves
+`recordBound_preserves` for each successful insertion or reuse.
+`recordBound_lower` justifies discarding the lower flag in the generated
+invariant and binder domain. The graph controls evaluate both outputs and
+compare them with `boundValue` in eleven cases. They cover both orders of
+`0..2` and `1..=1`, equal literal and indexed bounds, indexed bounds with
+one start and different ends, a computed exclusive upper bound and matching
+offsets in different units.
+
 ### Checker write coverage
 
 Use the differential control for this milestone. A new write can bypass a
 recording helper. [CheckerWritesTest](../../formal/Pipeline/scripts/CheckerWritesTest.lean)
 parses every `Surface/Check/*.lean` file in `experimental-whole-batch`. It
-derives the span tables from `Check.St`, includes the type log and conflict
-sets, and inventories 14 record updates plus 23 calls to `noteRes`,
-`notePat` and `expectedV`. The test identifies a call by module, definition,
+checks the key type of every map and set in `Check.St`. New fields require
+classification. The 30 tables have four policies.
+
+| Tables | Check |
+| --- | --- |
+| 11 span maps and conflict sets | `SpanInjective` and the effective ordinary or specialized lookup. |
+| 2 bound maps | Typed identity and the bound laws above. |
+| 12 declaration indexes and caches | `Declaration.check_iff` establishes uniqueness from unit declarations, constant order, specialized method history and instance allocations. Keys include the owner for fields. `fresh_preserves` covers fresh insertion. Alias and constant type caches share the declaration key. |
+| 5 ordered multimaps | `append_preserves` retains all entries in order. The gate checks the read and insert use the same map and key for atoms, constructors, generic implementations, references and steps. |
+
+The gate inventories 17 declaration updates including the list indexes
+and five ordered appends. It checks the key used at each declaration map
+insert and distinguishes two test initializers. For spans and bounds,
+15 record updates and 24 calls to `noteRes`, `notePat`, `expectedV` and
+`recordBound` have paired controls. They include the type log.
+The test identifies a call by module, definition,
 helper and ordinal. Each fixture runs the corresponding checker rule with
 a clean input and a conflict. For membership, `true in {1}` reaches
 `expectedV` with a Boolean probe. Seeding its raw type would fail earlier
 in `exprInner`. The test checks the effective lookup or the exact diagnostic.
-The gate rejects duplicate or stale registrations, a new write and the removal of
-either control from any site. These are tests of the checker and scanner.
-They do not establish a theorem about every evaluator read.
+The gate rejects stale registrations, an unregistered write or table,
+a constant replacement for a declaration key, a destructive list update
+and either missing control at a paired site. This is a source inventory
+and executable check. A theorem about every evaluator read remains open.
 
 Each table selects its own instance or ordinary key. Pattern conflicts
 survive both overwrite and first-write retention. A literal can narrow
