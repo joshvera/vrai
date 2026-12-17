@@ -2,9 +2,23 @@ import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
 
 /-! F0019, #440. Audit the records lemmas and both induction principles. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+
+open _root_.Surface
+
+-- Neither a nested tuple nor its literals require a constructor table.
+example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
+    BodyStmt.Guard.Lookups c d b
+      (.mk (.tuple [.mk .wild s, .mk (.tuple [.mk (.int 3) s, .mk (.bool true) s]) s]) s) t := by
+  apply LiteralTree.lookups
+  apply LiteralTree.tuple
+  simp only [List.forall_mem_cons,List.not_mem_nil,IsEmpty.forall_iff,implies_true,and_true]
+  exact ⟨.wild,.tuple (by simp [LiteralTree.int,LiteralTree.bool])⟩
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -17,7 +31,9 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
     ``patternInduction, ``bodyInduction, ``letWild, ``letEmpty,
     ``freshRead, ``injectAt, ``payloadSlot, ``Arguments.tuple,
     ``positional, ``inferredSome, ``genericNullary, ``rowPayload, ``namedVariant,
-    ``LiteralTree.lookups, ``GuardReads.cases]
+    ``LiteralTree.lookups, ``GuardReads.cases, ``stepMatch, ``ArmRuns.origins,
+    ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
+    ``checkedBounds, ``scannedRange, ``noComponents, ``predicatePlan]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
