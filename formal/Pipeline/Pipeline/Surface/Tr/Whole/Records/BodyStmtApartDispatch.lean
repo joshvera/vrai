@@ -99,22 +99,4 @@ theorem call {f w pos} (values : Values r d)
       cases mem <;> rw [Check.callExprAt.eq_def] <;> dsimp only [Expr.k] <;> check_apart
     all_goals rw [Check.callExprAt.eq_def]; exact failure
 
-def Remaining : ExprKind → Prop
-  | .mapOf .. | .struct ..
-  | .binary .. | .if_ .. | .match_ .. | .guardedMatch .. => True
-  | _ => False
-
-theorem dispatch {x : Expr} {w} (values : Values r d)
-    (room : Clear r.sp (.expr x)) (done : ¬ Remaining x.k) :
-    Safe r (Check.exprBodyAt (d+1) x w) := by
-  obtain ⟨kind,pos⟩ := x
-  cases kind
-  case call => rw [Check.exprBodyAt.eq_def]; exact call values room
-  case method => rw [Check.exprBodyAt.eq_def]; exact method values room
-  all_goals first | exact False.elim (done trivial) | exact simple values room (fun h => False.elim h)
-
-def BodyWrite (r : Slot) : Prop :=
-  ∃ x d w a raw b, Clear r.sp (.expr x) ∧ Values r d ∧ Bodies r (d+1) ∧ Remaining x.k ∧
-    (Check.exprBodyAt (d+1) x w).run a = .ok (raw,b) ∧ ¬ r.hit a ∧ r.hit b
-
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Apart

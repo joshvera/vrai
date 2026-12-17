@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 578 named
+The `experimental-whole-batch` recipe builds it and checks all 583 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -42,11 +42,19 @@ sequence comprehensions, blocks and quantifiers. The sequence control
 checks that a later call supplies the element type for an earlier
 `None`, with separate constructor and function resolutions.
 
-[`Apart.dispatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartDispatch.lean)
-also excludes method and function calls. A method can use a fallback
+[`Apart.method` and `Apart.call`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartDispatch.lean)
+also exclude method and function calls. A method can use a fallback
 receiver or a built-in. A named call can check an action inside
 `enabled` or `steps_to`. The control checks that `enabled(tick(read()))`
 records the action and argument while leaving the built-in site empty.
+
+[`Apart.fields`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartFields.lean)
+uses membership in the checked field list for explicit values. Shorthand
+fields use the path checker. The same module covers the two paths
+through map comprehensions. [`Apart.guarded`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartMatch.lean)
+and `plainMatch` follow indexed arms even if inference changes their
+order. Controls check the domain and value of a map, then a struct
+update with a guard, both arm bodies, a scrutinee and a base call.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

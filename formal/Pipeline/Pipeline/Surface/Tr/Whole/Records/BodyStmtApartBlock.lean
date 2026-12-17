@@ -10,18 +10,6 @@ open BodyHistory.Slots (statements blockSites)
 open Sites
 variable {r : Slot} {α β : Type} {d n : Nat}
 
-theorem eachStep {xs : List α} {init : β} {f : α → β → M (ForInStep β)}
-    (h : ∀ a ∈ xs, ∀ c, Safe r (f a c)) : Safe r (forIn xs init f) := by
-  induction xs generalizing init with
-  | nil => rw [List.forIn_nil]; exact ret
-  | cons a xs ih =>
-    rw [List.forIn_cons]
-    obtain ⟨first,rest⟩ := List.forall_mem_cons.mp h
-    apply seq (first _)
-    intro next; cases next
-    · exact ret
-    · exact ih rest
-
 theorem blockParts {xs e pos sp} (room : Clear sp (.block (.mk xs e pos))) :
     (∀ x ∈ xs, ∃ n, AtMost (resolution sp) (statements n x) 0) ∧ Clear sp (.expr e) := by
   obtain ⟨n,h⟩ := room

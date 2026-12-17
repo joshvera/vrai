@@ -97,16 +97,17 @@ private theorem emptyTuple (d) : Safe r (Check.tyAt d default) := by
     rw [Check.tyAt.eq_def]
     exact seq ret fun _ => ret
 
-theorem loop {xs : List α} {init : β} {f : α → β → M (ForInStep β)}
-    (h : ∀ a c, Safe r (f a c)) : Safe r (forIn xs init f) := by
+theorem eachStep {xs : List α} {init : β} {f : α → β → M (ForInStep β)}
+    (h : ∀ a ∈ xs, ∀ c, Safe r (f a c)) : Safe r (forIn xs init f) := by
   induction xs generalizing init with
   | nil => rw [List.forIn_nil]; exact ret
   | cons a xs ih =>
     rw [List.forIn_cons]
-    apply seq (h _ _)
+    obtain ⟨first,rest⟩ := List.forall_mem_cons.mp h
+    apply seq (first _)
     intro next; cases next
     · exact ret
-    · apply ih
+    · exact ih rest
 
 theorem attempt {f : M α} {g : Check.Diag → M α} (x : Safe r f)
     (y : ∀ d, Safe r (g d)) : Safe r (tryCatch f g) := by
@@ -151,7 +152,7 @@ private partial def safeCheck (g : MVarId) : TacticM Unit := g.withContext do
     | some ``MonadState.get => ``getState
     | some ``ite => ``branch
     | some ``List.mapM => ``listMap
-    | some ``ForIn.forIn => ``loop
+    | some ``ForIn.forIn => ``eachStep
     | some ``MonadExcept.tryCatch => ``attempt
     | some ``Check.showTy => ``Setup.displayQuiet
     | some ``Check.bad | some ``Check.err | some ``MonadExcept.throw => ``failure

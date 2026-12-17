@@ -1053,6 +1053,37 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "enabled lost the nested argument target")
   unless result.ty == .bool && (nestedCalls.monoRes.get? ("test",0,231,235)).isNone do
     throw (IO.userError "enabled changed the result type or recorded a function for itself")
+  let keyName : Path := ⟨[⟨"k",⟨261,262⟩⟩],⟨261,262⟩⟩
+  let table : SExpr := .mk (.mapOf (.mk (.path keyName) keyName.span) (branch 271)
+    [.mk (binder "k" ⟨281,282⟩) (.in_ (probe "pool" 291 [])) ⟨281,297⟩]) ⟨260,298⟩
+  let .ok (mapping,mapped) := (Check.exprAt 28 table none).run act
+    | throw (IO.userError "single-binder map lost its domain or value")
+  let some (.fn "pool") := mapped.monoRes.get? ("test",0,291,295)
+    | throw (IO.userError "map domain lost its specialized function")
+  let some (.fn "read") := mapped.monoRes.get? ("test",0,271,275)
+    | throw (IO.userError "map value lost its specialized function")
+  unless mapping.ty == .map .bool .bool && (mapped.monoRes.get? ("test",0,261,262)).isNone do
+    throw (IO.userError "map inferred the wrong type or recorded a function at the key")
+  let arm (i : Nat) : Arm := .mk (.mk .wild ⟨i,i+1⟩) (branch (i+2)) ⟨i,i+8⟩
+  let choice : SExpr := .mk (.guardedMatch (branch 321)
+    [(arm 340,some (branch 331)),(arm 350,none)]) ⟨320,359⟩
+  let box : Path := ⟨[⟨"Box",⟨301,304⟩⟩],⟨301,304⟩⟩
+  let update : SExpr := .mk (.struct box [] [(⟨"flag",⟨311,315⟩⟩,some choice)]
+    (some (probe "old" 361 []))) ⟨301,368⟩
+  let fn := { act with
+    body := { ctx := .fn }
+    types := #[⟨"Box",.struct [⟨"flag",.bool⟩]⟩]
+    names := act.names.insert "Box" (.def_ 0)
+    callables := act.callables.insert "old" (.fn [] (.def_ 0)) }
+  let .ok (_,updated) := (Check.exprAt 32 update none).run fn
+    | throw (IO.userError "update with guarded field failed")
+  for i in [321,331,342,352] do
+    let some (.fn "read") := updated.monoRes.get? ("test",0,i,i+4)
+      | throw (IO.userError s!"guarded field lost the call at {i}")
+  let some (.fn "old") := updated.monoRes.get? ("test",0,361,365)
+    | throw (IO.userError "update lost its base resolution")
+  unless (updated.monoRes.get? ("test",0,301,304)).isNone do
+    throw (IO.userError "a child wrote at the struct name")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1601,7 +1632,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.branch, ``Apart.listMap, ``Apart.body, ``Apart.endpoint, ``Apart.ty,
     ``Sites.mark, ``Sites.many, ``Sites.arg, ``Sites.stmt, ``Sites.optional,
     ``Calls.Setup.receiverKey, ``Calls.Setup.methodKey, ``Calls.Setup.displayQuiet,
-    ``Calls.arguments, ``Apart.loop, ``Apart.changeState, ``Apart.attempt, ``Apart.generic,
+    ``Calls.arguments, ``Apart.changeState, ``Apart.attempt, ``Apart.generic,
     ``Apart.note, ``Apart.actuals, ``Apart.different, ``Apart.argsClear,
     ``Apart.methodParts, ``Apart.callParts, ``Apart.pathSpan, ``Apart.genericParts, ``Apart.action,
     ``Apart.Safe.defOf, ``Apart.Safe.showQ, ``Apart.Safe.bvWant, ``Apart.Safe.expectTy,
@@ -1622,6 +1653,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.defaultClear, ``Apart.sameType, ``Apart.mapParts, ``Apart.simple, ``Sites.bodyWrite,
     ``Apart.Safe.ensureMonoAt, ``Apart.Safe.defKey?At, ``Apart.Safe.methodKey, ``Apart.Safe.pureMethodAt,
     ``Apart.selfCall, ``Apart.method, ``Apart.call, ``Apart.dispatch,
+    ``Apart.binderDomain, ``Apart.comprehension, ``Apart.fields,
+    ``Apart.Safe.discard, ``Apart.guarded, ``Apart.plainMatch,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
