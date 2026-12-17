@@ -1,0 +1,1060 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
+import Pipeline.Surface.Tr.Families.Boolean
+
+/-! F0019, #440. The expression body returns its intrinsic type. The
+surrounding exprInnerAt records it and exprAt applies expectedV. Keep
+checker depth, before/after states and translation fuel independent. -/
+
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyEntry (Extends scopeExtend)
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k d : Nat} {sp : Span}
+  {before after : St} {want : Option Check.Ty} {v : V} {e : SExpr}
+
+/-- The two wrappers decrease depth separately. Preserve both boundaries
+so a future lookup law can distinguish narrowing from an inserted meet. -/
+theorem expectedRun
+    (run : (Check.exprAt (d+2) e want).run before = .ok (v,after)) :
+    ∃ raw mid recorded,
+      (Check.exprBodyAt d e want).run before = .ok (raw,mid) ∧
+      (Check.exprInnerAt (d+1) e want).run before = .ok (raw,recorded) ∧
+      (Check.expectedV e raw want).run recorded = .ok (v,after) := by
+  rw [Check.exprAt] at run
+  obtain ⟨raw,recorded,inner,meet⟩ := BodyHistory.bindRun run
+  obtain ⟨mid,body⟩ := innerRun inner
+  exact ⟨raw,mid,recorded,body,inner,meet⟩
+
+theorem boolValue (b : Bool) (plain : cx.wantAtRec cx.unit sp = none) :
+    tr (k+1) Φ Γ cx (.mk (.bool b) sp) = .ok ⟨.bool,Tm.boolLit b⟩ := by
+  rw [tr,plain] <;> rfl
+
+theorem intValue (n : Int) (plain : cx.wantAtRec cx.unit sp = none)
+    (ordinary : bvAt cx sp = none) :
+    tr (k+1) Φ Γ cx (.mk (.int n) sp) = .ok ⟨.int,Tm.intLit n⟩ := by
+  rw [tr,plain]
+  simp only [ordinary] <;> rfl
+
+theorem narrowedValue (n : Int) {s w} (plain : cx.wantAtRec cx.unit sp = none)
+    (bits : bvAt cx sp = some (s,w)) :
+    tr (k+1) Φ Γ cx (.mk (.int n) sp) = .ok (bvLitAt s w n) := by
+  rw [tr,plain]
+  simp only [bits] <;> rfl
+
+theorem suffixedValue {raw : String} {n : Int} {s w}
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (bits : bvAt cx sp = some (s,w)) (digits : bvLitValue raw = some n) :
+    tr (k+1) Φ Γ cx (.mk (.bitVec raw) sp) = .ok (bvLitAt s w n) := by
+  rw [tr,plain]
+  simp only [bits,digits] <;> rfl
+
+private theorem variableRead {x : Var} {τ : Ty} (bound : Γ x = some τ) :
+    Tm.var (Φ := Φ) (Γ := Γ) x = .ok ⟨τ,⟨.var x,.var bound⟩⟩ := by
+  unfold Tm.var
+  split
+  · rename_i t ht
+    rw [bound] at ht
+    cases ht
+    rfl
+  · rename_i ht
+    rw [bound] at ht
+    contradiction
+
+theorem receiver {x : Var} {τ : Ty} (plain : cx.wantAtRec cx.unit sp = none)
+    (self : cx.self = some x) (bound : Γ x = some τ) :
+    tr (k+1) Φ Γ cx (.mk .selfValue sp) = .ok ⟨τ,⟨.var x,.var bound⟩⟩ := by
+  rw [tr,plain]
+  simp only [self]
+  exact variableRead bound
+
+/-- Resolution uses the path span, not the enclosing expression span. -/
+theorem localRead {p : _root_.Surface.Path} {name : String} {x : Var} {τ : Ty}
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (resolved : cx.resAtRec cx.unit p.span = some (.local_ name))
+    (visible : cx.locals.lookup name = some x) (bound : Γ x = some τ) :
+    tr (k+2) Φ Γ cx (.mk (.path p) sp) = .ok ⟨τ,⟨.var x,.var bound⟩⟩ := by
+  rw [tr,plain]
+  change trPath (k+1) Φ Γ cx p.span sp = _
+  rw [trPath]
+  simp only [Cx.res,resolved,Bind.bind,Except.bind,Pure.pure,Except.pure,visible]
+  exact variableRead bound
+
+theorem negation {t : Tm Φ Γ .bool} (plain : cx.wantAtRec cx.unit sp = none)
+    (child : trAt k Φ Γ cx .bool e = .ok t) :
+    tr (k+1) Φ Γ cx (.mk (.unary .not e) sp) = .ok ⟨.bool,Tm.not t⟩ := by
+  rw [tr,plain]
+  simp only [child] <;> rfl
+
+theorem intAt {t : Tm Φ Γ .int} (child : tr k Φ Γ cx e = .ok ⟨.int,t⟩) :
+    trAt (k+1) Φ Γ cx .int e = .ok t := by
+  simp only [trAt.eq_def, child] <;> rfl
+
+theorem interval {lo hi : SExpr} {a b : Tm Φ Γ .int} (inclusive : Bool)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (left : trAt k Φ Γ cx .int lo = .ok a) (right : trAt k Φ Γ cx .int hi = .ok b) :
+    tr (k+1) Φ Γ cx (.mk (.range lo hi inclusive) sp) =
+      .ok ⟨.set .int, if inclusive then Tm.rangeSet a b else rangeExcl a b⟩ := by
+  rw [tr,plain]
+  simp only [left,right] <;> rfl
+
+/-- Recover both checked endpoints and their sequencing. Neither endpoint
+is inferred from the other's type. -/
+theorem intervalRun {lo hi : SExpr} {inclusive : Bool}
+    (run : (Check.exprBodyAt (d+1) (.mk (.range lo hi inclusive) sp) want).run before =
+      .ok (v,after)) :
+    v.ty = .set .int ∧ ∃ a mid b,
+      (Check.exprAt d lo (some .int)).run before = .ok (a,mid) ∧
+      (Check.exprAt d hi (some .int)).run mid = .ok (b,after) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  obtain ⟨a,mid,left,rest⟩ := BodyHistory.bindRun run
+  obtain ⟨b,last,right,doneEq⟩ := BodyHistory.bindRun rest
+  change Except.ok (ε := Check.Diag) (({ ty := .set .int } : V),last) = .ok (v,after) at doneEq
+  cases doneEq
+  exact ⟨rfl,a,mid,b,left,right⟩
+
+/-- Induct on the checker depth at a successful body. The caller can choose
+a motive generalizing over the target context, remaining budget and result.
+Use expectedRun to cross the two wrapper checks at child sites. -/
+theorem bodyInduction {st : St} {rs : BodyLimits.RequestRoots st}
+    (selected : BodyLimits.roots st = .ok rs)
+    (run : (Check.exprBodyAt d e want).run before = .ok (v,after))
+    (P : Nat → St → SExpr → Option Check.Ty → V → St → Prop)
+    (step : ∀ n b k s w r z,
+      (Check.exprBodyAt (n+1) (.mk k s) w).run b = .ok (r,z) →
+      BodyLimits.SpanInjective st →
+      (∀ i, i ≤ n → ∀ b' e' w' v' z',
+        (Check.exprBodyAt i e' w').run b' = .ok (v',z') → P i b' e' w' v' z') →
+      P (n+1) b (.mk k s) w r z) :
+    P d before e want v after := by
+  induction d using Nat.strongRecOn generalizing before e want v after with
+  | ind n ih =>
+    cases n with
+    | zero => rw [Check.exprBodyAt] at run; contradiction
+    | succ n =>
+      cases e with
+      | mk kind s =>
+        apply step n before kind s want v after run
+          (BodyLimits.roots_spanInjective selected)
+        intro i smaller b x w a z checked
+        exact ih i (Nat.lt_succ_of_le smaller) checked
+
+/-- A checked Boolean needs no premise about type or resolution tables. -/
+theorem checkedBool {b : Bool}
+    (run : (Check.exprBodyAt (d+1) (.mk (.bool b) sp) want).run before = .ok (v,after))
+    (plain : cx.wantAtRec cx.unit sp = none) :
+    before = after ∧ v.ty = .bool ∧
+    tr (k+1) Φ Γ cx (.mk (.bool b) sp) = .ok ⟨.bool,Tm.boolLit b⟩ := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  change Except.ok (ε := Check.Diag) (({ ty := .bool } : V),before) = .ok (v,after) at run
+  cases run
+  exact ⟨rfl,rfl,boolValue b plain⟩
+
+/-- The unsuffixed, context-free integer is the checker leaf before any
+sibling pairing. An eventual Nat write has the same layout. -/
+theorem checkedInt {i : Int}
+    (run : (Check.exprBodyAt (d+1) (.mk (.int i) sp) none).run before = .ok (v,after))
+    (plain : cx.wantAtRec cx.unit sp = none) (ordinary : bvAt cx sp = none) :
+    before = after ∧ v.ty = .int ∧ v.lit = some i ∧
+    tr (k+1) Φ Γ cx (.mk (.int i) sp) = .ok ⟨.int,Tm.intLit i⟩ := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  change Except.ok (ε := Check.Diag) (({ ty := .int, lit := some i } : V),before) =
+    .ok (v,after) at run
+  cases run
+  exact ⟨rfl,rfl,rfl,intValue i plain ordinary⟩
+
+/-- Invert the actual checker guard before using the scope invariant. -/
+theorem selfRun
+    (run : (Check.exprBodyAt (d+1) (.mk .selfValue sp) want).run before = .ok (v,after)) :
+    before.body.hasSelf = true ∧ v.ty = before.body.selfTy := by
+  rw [Check.exprBodyAt.eq_def] at run
+  cases h : before.body.hasSelf <;>
+    simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,h] at run
+  · contradiction
+  · change Except.ok (ε := Check.Diag) (({ ty := before.body.selfTy } : V),before) =
+      .ok (v,after) at run
+    cases run
+    exact ⟨rfl,rfl⟩
+
+variable {st : St} {rs : BodyLimits.RequestRoots st}
+
+variable {result : V} {out : St} {τ : Ty}
+
+/-- The review counterexample cannot lose self even under a fresh extension. -/
+theorem ExprReached.selfPresent {Δ : TyEnv}
+    (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v after result out k Φ Γ cx τ)
+    (ext : Extends Γ Δ) :
+    ∃ x τ, cx.self = some x ∧ Front.lay st Front.layDepth v.ty = some τ ∧ Δ x = some τ := by
+  obtain ⟨present,ty⟩ := selfRun h.body
+  obtain ⟨x,τ,name,layout,bound⟩ := (scopeExtend h.scope ext).receiver present
+  rw [h.finalState] at layout
+  exact ⟨x,τ,name,by rw [ty]; exact layout,bound⟩
+
+example (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v after result out k Φ Γ cx τ) :
+    cx.self ≠ none := by
+  obtain ⟨_,_,name,_,_⟩ := h.selfPresent (Δ := Γ) (fun _ _ bound => bound)
+  rw [name]
+  exact nofun
+
+/-- A Bool body cannot feed an Int continuation, even if the intrinsic
+body check ignored the expected type. -/
+example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx τ) :
+    v.ty ≠ .bool := by
+  intro ty
+  have ok := h.accepts .int rfl
+  rw [ty] at ok
+  change false = true at ok
+  contradiction
+
+/-- The shared scan projection still needed for visited subexpressions.
+The extra path step pays for trPath. Subtraction on child edges saturates
+at zero, so no positive budget is built into the syntax of a path. -/
+def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {actual i b x w n}, VisitPath rs c actual i b x w n →
+    BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
+    (∀ p, x.k = .path p → 1 < n) ∧
+    (∀ xs, x.k = .tuple xs → xs.length + 1 < n)
+
+/-- Only the lexical fields of a preceding operand must be preserved.
+The typed, resolution and instance recordings are free to change. -/
+def PathStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b x w n y z}, ValuePath rs c i b x w n →
+    (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
+
+def LogicPlain (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {actual i b op l r sp w n}, VisitPath rs c actual i b (.mk (.binary op l r) sp) w n →
+    Logical op → c.wantAtRec c.unit sp = none
+
+/-- A parent may translate its child as a value or at a known layout.
+In particular, trAt translates the elements of a nonempty bit-vector
+set itself, without first translating the set as a value. -/
+def Ready (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (e : SExpr) (τ : Ty) : Prop :=
+  (∃ a, tr n Φ Γ c e = .ok ⟨τ,a⟩) ∧ ∃ a, trAt (n+1) Φ Γ c τ e = .ok a
+
+theorem readyOfValue {n} (other : ¬ ∃ es, e.k = .set es)
+    (value : ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩) : Ready n Φ Γ cx e τ := by
+  refine ⟨value,?_⟩
+  obtain ⟨a,run⟩ := value
+  simp only [trAt.eq_def]
+  split
+  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · exact False.elim (other ⟨_,rfl⟩)
+  · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+theorem BVLiteral.argument {n} (lit : BVLiteral τ e) :
+    ∃ a, trAt (n+1) Φ Γ cx τ e = .ok a := by
+  cases lit <;> simp [trAt.eq_def,bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+/-- The recursive call is indexed by the smaller intrinsic body check.
+Its caller supplies the actual continuation, never a translated child. -/
+structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
+    (Γ : TyEnv) (c : Cx) : Prop where
+  selected : BodyLimits.roots st = .ok rs
+  scan : BodyLimits.scan st = .ok ()
+  functions : Φ = FnTyEnv.empty
+  budget : PathBudget rs c
+  stable : PathStable rs c
+  recur : ∀ i, i ≤ depth → ∀ b x w v m y z n τ,
+    ExprReached rs i b x w v m y z (n+1) Φ Γ c τ →
+    Ready (n+1) Φ Γ c x τ
+
+variable {i n : Nat}
+
+theorem Descent.ready (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (path : ValuePath rs cx i before e want n) (frame : Frame st before Γ cx)
+    (run : (Check.exprAt i e want).run before = .ok (result,out))
+    (layout : ∀ j raw mid, Trace j before e want raw mid result out →
+      Front.lay st Front.layDepth result.ty = some τ) :
+    Ready n Φ Γ cx e τ := by
+  obtain ⟨j,raw,mid,rfl,trace⟩ := traceExpr run
+  obtain ⟨site,pos,_⟩ := go.budget path
+  cases n with
+  | zero => contradiction
+  | succ m =>
+    exact go.recur j (by omega) _ _ _ _ _ _ _ m τ
+      ⟨trace,frame,go.selected,go.scan,path,go.functions,site,layout _ _ _ trace⟩
+
+theorem Descent.child (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (path : ValuePath rs cx i before e want n) (frame : Frame st before Γ cx)
+    (run : (Check.exprAt i e want).run before = .ok (result,out))
+    (layout : ∀ j raw mid, Trace j before e want raw mid result out →
+      Front.lay st Front.layDepth result.ty = some τ) :
+    ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ :=
+  (go.ready le path frame run layout).1
+
+theorem boolAt {a : Tm Φ Γ .bool} (h : tr n Φ Γ cx e = .ok ⟨.bool,a⟩) :
+    trAt (n+1) Φ Γ cx .bool e = .ok a := by
+  simp only [trAt.eq_def,h] <;> rfl
+
+theorem logicTerm {op : BinaryOp} {l r : SExpr} {a b : Tm Φ Γ .bool} (opKind : Logical op)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (left : trAt k Φ Γ cx .bool l = .ok a) (right : trAt k Φ Γ cx .bool r = .ok b) :
+    ∃ t, tr (k+2) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,t⟩ := by
+  rcases opKind with rfl | rfl | rfl
+  · refine ⟨Tm.and a b,?_⟩
+    rw [tr,plain,trBinary]
+    cases (bvAt cx l.sp <|> bvAt cx r.sp) with
+    | none => simp only [left,right] <;> rfl
+    | some bits => cases bits; simp only [left,right] <;> rfl
+  · exact ⟨_,Families.Boolean.disjunction plain left right⟩
+  · exact ⟨_,Families.Boolean.implication plain left right⟩
+
+/-- Rebuild flattened Boolean syntax by induction on the checker spine.
+Only leaves go through the depth IH. Each right sibling starts after the
+complete left run, including any intermediate recording effects. -/
+theorem Descent.logic {op j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (logical : Logical op) (direct : LogicPlain rs cx)
+    (tree : Spine op i j before e after)
+    (path : VisitPath rs cx actual j before e want n) (frame : Frame st before Γ cx)
+    (atLeaf : j = i → want = some .bool ∧ actual = true) :
+    Frame st after Γ cx ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨.bool,a⟩ := by
+  induction tree generalizing want n actual with
+  | leaf _ run =>
+    obtain ⟨rfl,rfl⟩ := atLeaf rfl
+    exact ⟨frame.transport (go.stable path run),
+      go.child le path frame run (fun _ _ _ trace => trace.boolLayout)⟩
+  | @branch j b l a r v z s ordinary left right ih =>
+    have plain := direct path logical
+    have lp := VisitPath.logicLeft path logical plain ordinary left
+    have rp := VisitPath.logicRight path logical plain ordinary left
+    obtain ⟨mid,_,lt⟩ := ih lp frame (fun eq => ⟨rfl,beq_iff_eq.mpr eq⟩)
+    obtain ⟨_,rt⟩ := go.child le rp mid right (τ := .bool) (fun _ _ _ trace => trace.boolLayout)
+    refine ⟨mid.transport (go.stable rp right),?_⟩
+    have pos := (go.budget lp).2.1
+    have term := logicTerm logical plain (boolAt lt) (boolAt rt)
+    rwa [show n-3+1+2 = n by omega] at term
+
+theorem Descent.intervalTerm {lo hi : SExpr} {inclusive : Bool}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.range lo hi inclusive) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.range lo hi inclusive) sp) want).run before =
+      .ok (v,after)) :
+    v.ty = .set .int ∧
+      ∃ a, tr (n+1) Φ Γ cx (.mk (.range lo hi inclusive) sp) = .ok ⟨.set .int,a⟩ := by
+  obtain ⟨ty,_,mid,_,left,right⟩ := intervalRun run
+  have lp := VisitPath.endpoint (u := before) (x := lo) path plain (.inl ⟨rfl,rfl⟩)
+  have rp := VisitPath.endpoint (u := mid) (x := hi) path plain (.inr ⟨rfl,_,left⟩)
+  obtain ⟨_,lt⟩ := go.child (τ := .int) (Nat.le_refl _) lp frame left (fun _ _ _ trace => trace.intLayout)
+  have next := frame.transport (go.stable lp left)
+  obtain ⟨_,rt⟩ := go.child (τ := .int) (Nat.le_refl _) rp next right (fun _ _ _ trace => trace.intLayout)
+  have pos := (go.budget lp).2.1
+  have l := intAt lt
+  have r := intAt rt
+  rw [show n+1-2+1 = n by omega] at l r
+  exact ⟨ty,_,interval inclusive plain l r⟩
+
+theorem Descent.notTerm {x : SExpr}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.unary .not x) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.unary .not x) sp) want).run before = .ok (v,after))
+    (noBits : ∀ a u, (Check.exprAt d x none).run before = .ok (a,u) → Check.isBv a.ty ≠ true) :
+    v.ty = .bool ∧ ∃ a, tr (n+1) Φ Γ cx (.mk (.unary .not x) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨a,u,child,bits | ⟨arg,ty⟩⟩ := notRun run
+  · exact False.elim (noBits a u child bits)
+  have p := VisitPath.negated path plain
+  obtain ⟨_,t⟩ := go.child (τ := .bool) (Nat.le_refl _) p frame child (by rw [arg]; intros; rfl)
+  have pos := (go.budget p).2.1
+  have term := boolAt t
+  rw [show n+1-2+1 = n by omega] at term
+  exact ⟨ty,_,negation plain term⟩
+
+theorem Descent.binaryLogic {op : BinaryOp} {l r : SExpr}
+    (go : Descent rs d Φ Γ cx) (logical : Logical op) (direct : LogicPlain rs cx)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before =
+        .ok (v,after)) :
+    v.ty = .bool ∧ ∃ a, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨i,rfl,ty,tree⟩ := logicRun logical run
+  exact ⟨ty,(go.logic (by omega) logical direct tree path frame (by intro; omega)).2⟩
+
+theorem lexicalRead {p : _root_.Surface.Path} {name : String} {t : Check.Ty} {info}
+    (frame : Frame st before Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (resolved : cx.resAtRec cx.unit p.span = some (.local_ name))
+    (visible : (before.body.scopes.findSome? fun sc => sc.lookup name) = some (t,info)) :
+    ∃ τ, Front.lay st Front.layDepth t = some τ ∧
+      ∃ a, tr (k+2) Φ Γ cx (.mk (.path p) sp) = .ok ⟨τ,a⟩ := by
+  obtain ⟨x,τ,read,layout,bound⟩ := frame.scope.visible _ _ _ visible
+  rw [frame.finalState] at layout
+  rcases read with hit | ⟨miss,rfl,self⟩
+  · exact ⟨τ,layout,_,localRead plain resolved hit bound⟩
+  · refine ⟨τ,layout,⟨.var x,.var bound⟩,?_⟩
+    rw [tr,plain]
+    change trPath (k+1) Φ Γ cx p.span sp = _
+    rw [trPath]
+    simp only [Cx.res,resolved,Bind.bind,Except.bind,Pure.pure,Except.pure,miss,
+      Cx.receiverFor,beq_self_eq_true,↓reduceIte,self]
+    exact variableRead bound
+
+def NumericSite : ExprKind → Prop
+  | .int _ | .bitVec _ | .unary .neg _ => True
+  | _ => False
+
+/-- At a direct numeric occurrence only the target layout is observed.
+An Int to Nat write may change the recorded type without changing it. -/
+def NumericRead (c : Cx) (sp : Span) (τ : Ty) : Prop :=
+  (c.tyAtRec c.unit sp >>= Front.lay c.st Front.layDepth) = some τ
+
+def Digits (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b raw sp w n}, ValuePath rs c i b (.mk (.bitVec raw) sp) w n →
+    ∃ value, bvLitValue raw = some value
+
+theorem integerTerm {m : Int}
+    (run : (Check.exprBodyAt (d+1) (.mk (.int m) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (read : NumericRead cx sp τ) (plain : cx.wantAtRec cx.unit sp = none) :
+    ∃ t, tr (k+1) Φ Γ cx (.mk (.int m) sp) = .ok ⟨τ,t⟩ := by
+  unfold NumericRead at read
+  rcases intRun run with ty | ⟨_,_,ty,_⟩
+  · rw [ty] at layout
+    have eq := Option.some.inj (show some Ty.int = some τ from layout)
+    subst τ
+    exact ⟨_,intValue m plain (by rw [bvAt,read])⟩
+  · obtain ⟨_,_,rfl⟩ := bitsLayout layout ty
+    exact ⟨_,narrowedValue m plain (by rw [bvAt,read])⟩
+
+theorem suffixTerm {raw : String}
+    (run : (Check.exprBodyAt (d+1) (.mk (.bitVec raw) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (read : NumericRead cx sp τ) (plain : cx.wantAtRec cx.unit sp = none)
+    (digits : ∃ m, bvLitValue raw = some m) :
+    ∃ t, tr (k+1) Φ Γ cx (.mk (.bitVec raw) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨_,_,ty⟩ := bitRun run
+  obtain ⟨_,_,rfl⟩ := bitsLayout layout ty
+  obtain ⟨m,ok⟩ := digits
+  unfold NumericRead at read
+  exact ⟨_,suffixedValue plain (by rw [bvAt,read]) ok⟩
+
+theorem bvArgument {sign width} {a : Tm Φ Γ (.bv sign width)}
+    (run : tr n Φ Γ cx e = .ok ⟨.bv sign width,a⟩) :
+    ∃ b, trAt (n+1) Φ Γ cx (.bv sign width) e = .ok b := by
+  simp only [trAt.eq_def]
+  split <;> simp_all [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+section
+
+/-- At a scalar occurrence, the effective type after ordinary and instance
+writes must agree up to integer erasure. Layout success follows from site. -/
+def ScalarRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b e w n raw mid y z t}, ValuePath rs c (i+2) b e w n →
+    Trace i b e w raw mid y z → scalar raw.ty = some t →
+    ∃ u, c.tyAtRec c.unit e.sp = some u ∧ scalar u = some t
+
+theorem scalarRead {t : Check.Ty} (recording : ScalarRecording rs cx)
+    (path : ValuePath rs cx (i+2) before e want n)
+    (trace : Trace i before e want v after result out)
+    (state : cx.st = st) (site : BodyLimits.site cx e.sp = .ok ())
+    (ty : scalar v.ty = some t) :
+    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ NumericRead cx e.sp σ := by
+  obtain ⟨u,read,typed⟩ := recording path trace ty
+  obtain ⟨σ,lay⟩ := siteLayout site read
+  refine ⟨σ,?_,?_⟩
+  · rwa [state,scalarLayout typed] at lay
+  · unfold NumericRead
+    rw [read]
+    exact lay
+
+theorem numericScalar {kind : ExprKind} (num : NumericSite kind)
+    (run : (Check.exprBodyAt (d+1) (.mk kind sp) want).run before = .ok (v,after)) :
+    ∃ t, scalar v.ty = some t := by
+  cases kind <;> try contradiction
+  case int =>
+    rcases intRun run with ty | ⟨_,_,ty,_⟩ <;> rw [ty] <;> exact ⟨_,rfl⟩
+  case bitVec =>
+    obtain ⟨_,_,ty⟩ := bitRun run
+    rw [ty]; exact ⟨_,rfl⟩
+  case unary op x =>
+    cases op with
+    | not => contradiction
+    | neg =>
+      rcases negativeRun run with ⟨_,_,_,_,ty⟩ | ⟨a,_,_,⟨ty,_⟩ | ⟨ty,other⟩⟩
+      · rw [ty]; exact ⟨_,rfl⟩
+      · rw [ty]; exact ⟨_,rfl⟩
+      · rw [ty]
+        cases h : a.ty <;> rw [h] at other <;> first | contradiction | exact ⟨_,rfl⟩
+
+def ScalarTerm (st : St) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (e : SExpr)
+    (t : Check.Ty) (n : Nat) : Prop :=
+  ∃ σ, Front.lay st Front.layDepth t = some σ ∧ NumericRead cx e.sp σ ∧
+    ∃ a, tr n Φ Γ cx e = .ok ⟨σ,a⟩
+
+theorem Descent.scalarChild {t : Check.Ty} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (recording : ScalarRecording rs cx) (path : ValuePath rs cx i before e want n)
+    (frame : Frame st before Γ cx)
+    (run : (Check.exprAt i e want).run before = .ok (result,out))
+    (ty : scalar result.ty = some t) :
+    Frame st out Γ cx ∧ ScalarTerm st Φ Γ cx e t n := by
+  obtain ⟨j,raw,mid,rfl,trace⟩ := traceExpr run
+  obtain ⟨σ,layout,read⟩ := scalarRead recording path trace frame.finalState
+    (go.budget path).1 (trace.scalarEq.symm.trans ty)
+  refine ⟨frame.transport (go.stable path run),σ,layout,read,go.child le path frame run ?_⟩
+  intro _ _ _ _
+  rwa [scalarLayout ty]
+
+variable {op : BinaryOp} {cmp : Bool} {l r : SExpr} {t : Check.Ty}
+
+theorem Descent.scalarPair (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (kind : Paired op l) (recording : ScalarRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (i+6) before (.mk (.binary op l r) sp) want n)
+    (pair : CheckedPair i before l r t) :
+    0 < n-3 ∧ (∃ u, scalar u = some t) ∧
+      ScalarTerm st Φ Γ cx l t (n-3) ∧ ScalarTerm st Φ Γ cx r t (n-3) := by
+  have edge {u x w} (pos : PairPosition i before l r u x w) :
+      ValuePath rs cx i u x w (n-3) := .operand path kind plain pair pos
+  cases pair with
+  | left order lhs _ rhs lt rt =>
+    have lp := edge (.lhs order)
+    have rp := edge (.sibling order lhs)
+    obtain ⟨mid,left⟩ := go.scalarChild le recording lp frame lhs lt
+    exact ⟨(go.budget lp).2.1,⟨_,lt⟩,left,(go.scalarChild le recording rp mid rhs rt).2⟩
+  | right order rhs lhs lt rt =>
+    have rp := edge (.rhs order rhs)
+    have lp := edge (.inferred order rhs)
+    obtain ⟨mid,right⟩ := go.scalarChild le recording rp frame rhs rt
+    exact ⟨(go.budget rp).2.1,⟨_,lt⟩,(go.scalarChild le recording lp mid lhs lt).2,right⟩
+
+private theorem scalarShape (source : ∃ u, scalar u = some t)
+    (layout : Front.lay st Front.layDepth t = some τ) :
+    (t = .int ∧ τ = .int) ∨ ∃ sign width, τ = .bv sign width := by
+  obtain ⟨u,h⟩ := source
+  cases u <;> cases h <;> try contradiction
+  all_goals first
+    | exact .inl ⟨rfl,(Option.some.inj (show some Ty.int = some τ from layout)).symm⟩
+    | exact .inr (bitsLayout layout rfl)
+
+set_option maxHeartbeats 1200000 in
+theorem scalarBinary {σ : Ty} {a b : Tm Φ Γ σ} (kind : ScalarOp op cmp)
+    (plain : cx.wantAtRec cx.unit sp = none) (source : ∃ u, scalar u = some t)
+    (output : ScalarOutput cmp t v.ty)
+    (layout : Front.lay st Front.layDepth t = some σ)
+    (target : Front.lay st Front.layDepth v.ty = some τ)
+    (rl : NumericRead cx l.sp σ) (rr : NumericRead cx r.sp σ)
+    (lhs : tr k Φ Γ cx l = .ok ⟨σ,a⟩) (rhs : tr k Φ Γ cx r = .ok ⟨σ,b⟩) :
+    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  have result : τ = if cmp then .bool else σ := by
+    cases cmp with
+    | true =>
+      change v.ty = .bool at output
+      rw [output] at target
+      exact (Option.some.inj (show some Ty.bool = some τ from target)).symm
+    | false =>
+      change Check.isBv t = true ∧ v.ty = t at output
+      rw [output.2] at target
+      exact Option.some.inj (target.symm.trans layout)
+  subst τ
+  unfold NumericRead at rl rr
+  rcases scalarShape source layout with ⟨rfl,rfl⟩ | ⟨s,w,rfl⟩
+  · have cmpTrue : cmp = true := by
+      cases cmp
+      · change Check.isBv .int = true ∧ _ at output
+        exact False.elim (Bool.false_ne_true output.1)
+      · rfl
+    subst cmp
+    have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by rw [bvAt,bvAt,rl,rr]; rfl
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [no,intAt lhs,intAt rhs] <;> exact ⟨_,rfl⟩
+  · obtain ⟨_,la⟩ := bvArgument lhs
+    obtain ⟨_,ra⟩ := bvArgument rhs
+    have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by rw [bvAt,rl]; rfl
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [bits,la,ra] <;> exact ⟨_,rfl⟩
+
+theorem Descent.scalarTerm (go : Descent rs d Φ Γ cx)
+    (kind : ScalarOp op cmp) (recording : ScalarRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after))
+    (target : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ z, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  obtain ⟨i,t,rfl,output,pair⟩ := scalarRun kind run
+  obtain ⟨pos,source,⟨σ,lay,rl,_,lhs⟩,⟨ρ,lay',rr,_,rhs⟩⟩ :=
+    go.scalarPair (by omega) (.inl ⟨_,kind⟩) recording plain frame path pair
+  rw [lay] at lay'
+  cases lay'
+  have term := scalarBinary kind plain source output lay target rl rr lhs rhs
+  rwa [show n-3+3 = n by omega] at term
+
+/-- Only the left intermediate nodes skipped by the checker need this
+lookup fact. The right operand still supplies the fixed width to trBinary. -/
+def FlatArithmetic (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b op l r sp w n}, VisitPath rs c false i b (.mk (.binary op l r) sp) w n →
+    Arithmetic op → c.wantAtRec c.unit sp = none ∧ bvAt c sp = none
+
+/-- Split the outstanding history argument at the skipped subtree.
+Its own accumulator and both recording wrappers are handled here. -/
+theorem flatAt {x : SExpr} (tree : ArithSpine op d t i before x v after)
+    (history : observations cx.key cx.unit x.sp before = (none,none,none,none) ∧
+      Apart cx.key cx.unit x.sp op d t before x ∧
+      observations cx.key cx.unit x.sp cx.st = observations cx.key cx.unit x.sp after) :
+    cx.wantAtRec cx.unit x.sp = none ∧ bvAt cx x.sp = none := by
+  obtain ⟨early,apart,late⟩ := history
+  have absent := late.trans ((tree.otherSite apart).trans early)
+  simp only [observations,Prod.mk.injEq] at absent
+  obtain ⟨ty,mono,want,monoWant⟩ := absent
+  rw [Cx.wantAtRec,bvAt,Cx.tyAtRec,ty,mono,want,monoWant]
+  exact ⟨rfl,rfl⟩
+
+set_option maxHeartbeats 1200000 in
+theorem arithmeticBinary {a b : Tm Φ Γ τ} (kind : Arithmetic op)
+    (plain : cx.wantAtRec cx.unit sp = none) (source : ∃ u, scalar u = some t)
+    (layout : Front.lay st Front.layDepth t = some τ)
+    (left : NumericRead cx l.sp τ ∨ bvAt cx l.sp = none) (right : NumericRead cx r.sp τ)
+    (lhs : tr k Φ Γ cx l = .ok ⟨τ,a⟩) (rhs : tr k Φ Γ cx r = .ok ⟨τ,b⟩) :
+    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  unfold NumericRead at left right
+  rcases scalarShape source layout with ⟨_,rfl⟩ | ⟨s,w,rfl⟩
+  · have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by
+      rcases left with read | skip
+      · rw [bvAt,bvAt,read,right]; rfl
+      · rw [skip,bvAt,right]; rfl
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [no,intAt lhs,intAt rhs] <;> exact ⟨_,rfl⟩
+  · obtain ⟨_,la⟩ := bvArgument lhs
+    obtain ⟨_,ra⟩ := bvArgument rhs
+    have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by
+      rcases left with read | skip
+      · rw [bvAt,read]; rfl
+      · rw [skip,bvAt,right]; rfl
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [bits,la,ra] <;> exact ⟨_,rfl⟩
+
+/-- Translate the flattened part by induction on the checker accumulator.
+Only a real expression visit can use the smaller-depth hypothesis. -/
+theorem Descent.arithmeticSpine {j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (kind : Arithmetic op) (recording : ScalarRecording rs cx) (flat : FlatArithmetic rs cx)
+    (tree : ArithSpine op i t j before e v after)
+    (path : VisitPath rs cx actual j before e want n) (frame : Frame st before Γ cx)
+    (layout : Front.lay st Front.layDepth t = some τ)
+    (atLeaf : j = i → want = none ∧ actual = true)
+    (root : j ≠ i → actual = true → ∀ l r s, e = .mk (.binary op l r) s →
+      sameLeft op l = true ∧ cx.wantAtRec cx.unit s = none) :
+    Frame st after Γ cx ∧ (actual = false → bvAt cx e.sp = none) ∧
+      (j = i → NumericRead cx e.sp τ) ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ := by
+  induction tree generalizing want n actual with
+  | leaf _ run ty =>
+    obtain ⟨rfl,rfl⟩ := atLeaf rfl
+    obtain ⟨last,_,lay,read,term⟩ := go.scalarChild le recording path frame run ty
+    rw [layout] at lay
+    cases lay
+    exact ⟨last,nofun,fun _ => read,term⟩
+  | @branch j b a z l r p y v s left right ty _ ih =>
+    have chain := fun h => root (by omega) h l r s rfl
+    have plain : cx.wantAtRec cx.unit s = none := by
+      cases actual
+      · exact (flat path kind).1
+      · exact (chain rfl).2
+    have lp := VisitPath.arithLeft path kind (fun h => (chain h).1) plain left
+    have rp := VisitPath.arithRight path kind (fun h => (chain h).1) plain left
+    obtain ⟨mid,skip,read,_,lhs⟩ := ih lp frame (fun eq => ⟨rfl,beq_iff_eq.mpr eq⟩)
+      (fun ne hit => False.elim (ne (beq_iff_eq.mp hit)))
+    obtain ⟨last,_,lay,rr,_,rhs⟩ := go.scalarChild le recording rp mid right ty
+    rw [layout] at lay
+    cases lay
+    have rl : NumericRead cx l.sp τ ∨ bvAt cx l.sp = none := by
+      by_cases eq : j = i
+      · exact .inl (read eq)
+      · exact .inr (skip (beq_eq_false_iff_ne.mpr eq))
+    refine ⟨last,?_,fun h => by omega,?_⟩
+    · intro eq; subst actual; exact (flat path kind).2
+    · have pos := (go.budget lp).2.1
+      have term := arithmeticBinary kind plain ⟨_,ty⟩ layout rl rr lhs rhs
+      rwa [show n-3+3 = n by omega] at term
+
+theorem Descent.arithmeticTerm (go : Descent rs d Φ Γ cx)
+    (kind : Arithmetic op) (recording : ScalarRecording rs cx) (flat : FlatArithmetic rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ z, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  obtain ⟨t,ty,check⟩ := arithmeticRun kind run
+  rw [scalarLayout ty] at layout
+  rcases check with ⟨single,i,rfl,pair⟩ | ⟨chain,i,rfl,tree⟩
+  · obtain ⟨pos,source,⟨_,lay,rl,_,lhs⟩,⟨_,lay',rr,_,rhs⟩⟩ :=
+      go.scalarPair (by omega) (.inr ⟨kind,single⟩) recording plain frame path pair
+    rw [layout] at lay lay'
+    cases lay
+    cases lay'
+    have term := arithmeticBinary kind plain source layout (.inl rl) rr lhs rhs
+    rwa [show n-3+3 = n by omega] at term
+  · refine (go.arithmeticSpine (by omega) kind recording flat tree path frame layout
+      (fun h => by omega) ?_).2.2.2
+    intro _ _ l r s eq
+    cases eq
+    exact ⟨chain,plain⟩
+
+end
+
+theorem Descent.negativeTerm {x : SExpr}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.unary .neg x) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.unary .neg x) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (read : NumericRead cx sp τ) (digits : Digits rs cx) :
+    ∃ t, tr (n+1) Φ Γ cx (.mk (.unary .neg x) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨shape,arg⟩ := negativeLayout (negativeRun run) layout
+  unfold NumericRead at read
+  rw [tr.eq_def]
+  rcases shape with rfl | ⟨sign,width,rfl⟩ <;> simp only [plain,bvAt,read]
+  · split
+    · exact ⟨_,rfl⟩
+    · rename_i other
+      have notInt : ∀ k, x.k ≠ .int k := by
+        cases x with
+        | mk kind s => intro k eq; cases eq; exact other _ _ rfl
+      obtain ⟨a,u,child,lay⟩ := arg notInt
+      have p := VisitPath.minus path plain child notInt
+      have noSuffix : ∀ t, x.k ≠ .bitVec t := by
+        intro text eq
+        obtain ⟨_,_,_,_,trace⟩ := traceExpr child
+        cases x with
+        | mk kind s =>
+          cases eq
+          obtain ⟨_,_,bad⟩ := trace.bitLayout lay
+          cases bad
+      have cost : minusCost x = 2 := by
+        unfold minusCost
+        split
+        · rename_i eq; exact False.elim (noSuffix _ eq)
+        · rfl
+      rw [cost] at p
+      have pos := (go.budget p).2.1
+      obtain ⟨_,lt⟩ := go.child (Nat.le_refl _) p frame child (fun _ _ _ _ => lay)
+      have term := intAt lt
+      rw [show n+1-2+1 = n by omega] at term
+      simp only [term]; exact ⟨_,rfl⟩
+  · split
+    · exact ⟨_,rfl⟩
+    · obtain ⟨_,_,child,_⟩ := arg (by simp [_root_.Surface.Expr.k])
+      have p := VisitPath.minus path plain child (by simp [_root_.Surface.Expr.k])
+      obtain ⟨_,valid⟩ := digits p
+      rw [valid]; exact ⟨_,rfl⟩
+    · rename_i otherInt other
+      have notInt : ∀ k, x.k ≠ .int k := by
+        cases x with
+        | mk kind s => intro k eq; cases eq; exact otherInt _ _ rfl
+      obtain ⟨_,_,child,lay⟩ := arg notInt
+      have p := VisitPath.minus path plain child notInt
+      have cost : minusCost x = 2 := by
+        unfold minusCost
+        cases x with
+        | mk kind s =>
+          simp only [_root_.Surface.Expr.k]
+          split
+          · exact False.elim (other _ _ rfl)
+          · rfl
+      rw [cost] at p
+      have pos := (go.budget p).2.1
+      obtain ⟨_,lt⟩ := go.child (Nat.le_refl _) p frame child (fun _ _ _ _ => lay)
+      obtain ⟨_,term⟩ := bvArgument lt
+      rw [show n+1-2+1 = n by omega] at term
+      simp only [term]; exact ⟨_,rfl⟩
+
+/-- Only projection bases need this observation. Both are checked with
+no expectation. The selected site then supplies layout success. -/
+def BaseRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b x n y z}, ValuePath rs c i b x none n →
+    (Check.exprAt i x none).run b = .ok (y,z) →
+    ((∃ cs, y.ty = .tuple cs) ∨ ∃ t k, Domain t y.ty k) →
+    c.tyAtRec c.unit x.sp = some y.ty
+
+theorem componentValue {x : SExpr} {j : Nat} {js cs ts} {base : Tm Φ Γ (Front.tupTy ts)}
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (recorded : cx.tyAtRec cx.unit x.sp = some (.tuple cs))
+    (mapped : cs.mapM cx.lay = .ok ts) (item : ts[j]? = some τ)
+    (translated : trAt n Φ Γ cx (Front.tupTy ts) x = .ok base) :
+    ∃ a, tr (n+1) Φ Γ cx (.mk (.component x j js) sp) = .ok ⟨τ,a⟩ := by
+  rw [tr,plain]
+  simp only [Cx.checkTy,recorded,Bind.bind,Except.bind,Pure.pure,Except.pure,mapped,translated]
+  exact fieldAt item base
+
+theorem Descent.componentTerm {x : SExpr} {j : Nat} {js}
+    (go : Descent rs d Φ Γ cx) (recording : BaseRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.component x j js) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.component x j js) sp) want).run before =
+      .ok (v,after)) :
+    ∃ σ, Front.lay st Front.layDepth v.ty = some σ ∧
+      ∃ a, tr (n+1) Φ Γ cx (.mk (.component x j js) sp) = .ok ⟨σ,a⟩ := by
+  obtain ⟨base,cs,child,ty,item⟩ := componentRun run
+  have p := VisitPath.component path plain
+  have read := recording p child (.inl ⟨cs,ty⟩)
+  obtain ⟨site,pos,_⟩ := go.budget p
+  obtain ⟨ρ,layout⟩ := siteLayout site read
+  rw [ty] at read layout
+  obtain ⟨ts,σ,rfl,mapped,atIndex,field⟩ := projectionLayout layout item
+  rw [frame.finalState] at layout field
+  have ready := go.ready (Nat.le_refl _) p frame child (τ := Front.tupTy ts)
+    (fun _ _ _ _ => ty.symm ▸ layout)
+  obtain ⟨_,term⟩ := ready.2
+  rw [show n-1+1 = n by omega] at term
+  exact ⟨σ,field,componentValue plain read mapped atIndex term⟩
+
+theorem indexValue {x key : SExpr} {σ κ} {a : Tm Φ Γ σ} {b : Tm Φ Γ κ}
+    (plain : cx.wantAtRec cx.unit sp = none) (dom : Target τ σ κ)
+    (base : tr n Φ Γ cx x = .ok ⟨σ,a⟩) (arg : trAt n Φ Γ cx κ key = .ok b) :
+    ∃ z, tr (n+1) Φ Γ cx (.mk (.index x key) sp) = .ok ⟨τ,z⟩ := by
+  rw [tr,plain]
+  cases dom <;> simp [base,arg,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+theorem Descent.indexTerm {x key : SExpr}
+    (go : Descent rs d Φ Γ cx) (recording : BaseRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.index x key) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.index x key) sp) want).run before = .ok (v,after))
+    (target : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ z, tr (n+1) Φ Γ cx (.mk (.index x key) sp) = .ok ⟨τ,z⟩ := by
+  obtain ⟨base,a,k,arg,child,dom,check⟩ := indexRun run
+  have p := VisitPath.indexed path plain
+  have read := recording p child (.inr ⟨_,_,dom⟩)
+  obtain ⟨site,pos,_⟩ := go.budget p
+  obtain ⟨σ,layout⟩ := siteLayout site read
+  rw [frame.finalState] at layout
+  obtain ⟨κ,keyType,kind⟩ := dom.layout layout target
+  obtain ⟨_,term⟩ := go.child (Nat.le_refl _) p frame child (fun _ _ _ _ => layout)
+  cases n with
+  | zero => contradiction
+  | succ n =>
+    have argument : ∃ b, trAt (n+1) Φ Γ cx κ key = .ok b := by
+      by_cases lit : BVLiteral κ key
+      · exact lit.argument
+      have q := VisitPath.indexKey path plain child dom keyType lit
+      have next := frame.transport (go.stable p child)
+      exact (go.ready (Nat.le_refl _) q next check
+        (fun _ _ _ trace => trace.expectedLayout.trans keyType)).2
+    obtain ⟨_,argTerm⟩ := argument
+    exact indexValue plain kind term argTerm
+
+theorem Descent.items {xs ws vs ts} (go : Descent rs d Φ Γ cx)
+    (items : Items d before xs ws after vs)
+    (frame : Frame st before Γ cx) (enough : xs.length < n)
+    (sites : ∀ {u x t m}, Element d before xs ws n u x t m → ValuePath rs cx d u x t m)
+    (le : i ≤ Front.layDepth) (layout : Front.layAll st i (vs.map (·.ty)) = some ts) :
+    ∃ terms, trList n Φ Γ cx xs = .ok terms ∧ terms.map (·.ty) = ts := by
+  induction items generalizing ts n i with
+  | nil =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      cases i with
+      | zero => contradiction
+      | succ i => cases layout; exact ⟨[],by rw [trList]; rfl,rfl⟩
+  | @cons b e w v a xs ws z vs run rest ih =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      cases i with
+      | zero => contradiction
+      | succ i =>
+        simp only [List.map_cons] at layout
+        obtain ⟨σ,tail,head,lay,rfl⟩ := layoutCons layout
+        have p := sites .here
+        have full := layoutMore (Nat.le_of_succ_le le) head
+        obtain ⟨t,term⟩ := go.child (Nat.le_refl _) p frame run (fun _ _ _ _ => full)
+        have next := frame.transport (go.stable p run)
+        obtain ⟨ts,more,types⟩ := ih next (Nat.lt_of_succ_lt_succ enough)
+          (fun pos => sites (.later run pos)) (Nat.le_of_succ_le le) lay
+        refine ⟨⟨σ,t⟩ :: ts,?_,by simp only [List.map_cons,types]⟩
+        rw [trList,term,more]
+        rfl
+
+theorem Descent.tupleTerm {xs : List SExpr} (go : Descent rs d Φ Γ cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.tuple xs) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.tuple xs) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ t, tr (n+1) Φ Γ cx (.mk (.tuple xs) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨_,items,ty⟩ := tupleRun run
+  rw [ty] at layout
+  obtain ⟨ts,lay,rfl⟩ := tupleLayout layout
+  have enough := Nat.lt_of_succ_lt_succ ((go.budget path).2.2.2 xs rfl)
+  obtain ⟨terms,translated,types⟩ := go.items items frame enough
+    (fun pos => .item path plain pos) (Nat.sub_le _ _) lay
+  subst ts
+  rw [tr,plain]
+  simp only [translated]
+  exact ⟨_,rfl⟩
+
+set_option maxHeartbeats 1000000 in
+example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
+    ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
+  refine (bodyInduction visit.selected visit.body (fun i b x w r z => ∀ y q n f g c t,
+    ExprReached rs i b x w r z y q (n+1) f g c t →
+    Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit).1
+  intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
+  have budget : PathBudget rs c := by
+    sorry -- [scanPathBudget] project site and positive fuel from the selected body scan
+  have stable : PathStable rs c := by
+    sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
+  have clean : LogicPlain rs c := by
+    sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
+  have go : Descent rs depth Φ Γ c :=
+    ⟨reached.selected,reached.scan,reached.functions,budget,stable,
+      fun i le b x w v m y z n τ h => ih i le b x w v m h.body y z n Φ Γ c τ h⟩
+  by_cases direct : c.wantAtRec c.unit s = none ∧
+      Front.lay st Front.layDepth r.ty = some target
+  case neg =>
+    sorry -- [effectiveMeet] effective coercion write or absence, met re-entry, conversion and NatDepth
+  obtain ⟨plain,rawLayout⟩ := direct
+  have recording : ScalarRecording rs c := by
+    sorry -- [numericRecording] effective scalar class and width survive ordinary and instance writes
+  have flat : FlatArithmetic rs c := by
+    intro i b op l r sp w n path kind
+    obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
+    apply flatAt tree
+    sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
+  have bases : BaseRecording rs c := by
+    sorry -- [baseRecording] effective tuple, map or sequence type at a base checked without expectation
+  have numeric : NumericSite kind → NumericRead c s target := by
+    intro num
+    obtain ⟨t,ty⟩ := numericScalar num checked
+    obtain ⟨σ,lay,read⟩ := scalarRead recording reached.path reached.toTrace reached.finalState
+      reached.site ty
+    rw [scalarLayout ty,lay] at rawLayout
+    cases rawLayout
+    exact read
+  have digits : Digits rs c := by
+    sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
+  by_cases setForm : ∃ es, kind = .set es
+  · obtain ⟨es,rfl⟩ := setForm
+    sorry -- [setElements] sibling join, EmptyLiteralType and trAt on nonempty bit-vector sets
+  apply readyOfValue (e := .mk kind s) setForm
+  suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
+      ∃ t, tr (n+1) Φ Γ c (.mk kind s) = .ok ⟨σ,t⟩ by
+    obtain ⟨σ,layout,translated⟩ := this
+    rw [rawLayout] at layout
+    cases layout
+    exact translated
+  cases kind with
+  | bool value =>
+    obtain ⟨_,ty,h⟩ := checkedBool (Φ := Φ) (Γ := Γ) (k := n) checked plain
+    exact ⟨.bool,by rw [ty] <;> rfl,_,h⟩
+  | int _ =>
+    exact ⟨target,rawLayout,integerTerm checked rawLayout (numeric trivial) plain⟩
+  | bitVec _ =>
+    exact ⟨target,rawLayout,suffixTerm checked rawLayout (numeric trivial) plain (digits reached.path)⟩
+  | selfValue =>
+    obtain ⟨x,τ,name,layout,bound⟩ :=
+      reached.selfPresent (Δ := Γ) (fun _ _ bound => bound)
+    exact ⟨τ,layout,_,receiver plain name bound⟩
+  | path p =>
+    cases resolution : c.resAtRec c.unit p.span with
+    | none => sorry -- [pathRecorded] reached path resolution write survives ordinary and instance fallback
+    | some res =>
+      cases res with
+      | local_ name =>
+        have binding : ∃ info, (b.body.scopes.findSome? fun sc => sc.lookup name) =
+            some (r.ty,info) := by
+          sorry -- [localResolution] effective local agrees with the checker lookup at this occurrence
+        obtain ⟨info,visible⟩ := binding
+        have enough := (budget reached.path).2.2.1 p rfl
+        cases n with
+        | zero => omega
+        | succ m => exact lexicalRead reached.toFrame plain resolution visible
+      | const key => sorry -- [constReplay] constant value unit, bound owner and substitution-indexed const cache
+      | atom => sorry -- [atomLayout] scoped model atom identity and declared layout
+      | ctor => sorry -- [ctorPayload] nullary constructor owner and substitution-indexed alias cache
+      | fn => sorry -- [bareFunction] resolution stability excludes a standalone function
+  | genericPath _ _ member =>
+    cases member with
+    | none =>
+      rw [Check.exprBodyAt.eq_def] at checked
+      simp only [_root_.Surface.Expr.k] at checked
+      obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
+      contradiction
+    | some _ => sorry -- [genericInstance] selected instance and specialized constructor resolution
+  | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
+  | component => exact go.componentTerm bases plain reached.toFrame reached.path checked
+  | index =>
+    exact ⟨target,rawLayout,go.indexTerm bases plain reached.toFrame reached.path checked rawLayout⟩
+  | unary op x =>
+    cases op with
+    | not =>
+      have noBits : ∀ a u, (Check.exprAt depth x none).run b = .ok (a,u) →
+          Check.isBv a.ty ≠ true := by
+        sorry -- [bitNotRecording] a bit-vector operand makes the selected scan stop at BitNot
+      obtain ⟨ty,term⟩ := go.notTerm plain reached.toFrame reached.path checked noBits
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
+    | neg =>
+      exact ⟨target,rawLayout,go.negativeTerm plain reached.toFrame reached.path checked
+        rawLayout (numeric trivial) digits⟩
+  | binary op l h =>
+    cases op with
+    | implies | or | and =>
+      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean reached.toFrame reached.path checked
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
+    | eq => sorry -- [equalPair] paired layout after range type equality under substitution
+    | ne => sorry -- [unequalPair] paired layout after range type equality under substitution
+    | lt =>
+      exact ⟨target,rawLayout,go.scalarTerm .lt recording plain reached.toFrame reached.path checked rawLayout⟩
+    | le => sorry -- [lessOrSubset] effective left layout selects subset or numeric comparison
+    | gt =>
+      exact ⟨target,rawLayout,go.scalarTerm .gt recording plain reached.toFrame reached.path checked rawLayout⟩
+    | ge =>
+      exact ⟨target,rawLayout,go.scalarTerm .ge recording plain reached.toFrame reached.path checked rawLayout⟩
+    | in_ => sorry -- [membership] probe type, literal set or range bound owner
+    | union => sorry -- [unionChain] typed chain, sibling join or bitwise union
+    | intersect => sorry -- [intersectionChain] typed chain, set probe or bitwise intersection
+    | xor =>
+      exact ⟨target,rawLayout,go.scalarTerm .xor recording plain reached.toFrame reached.path checked rawLayout⟩
+    | shl =>
+      exact ⟨target,rawLayout,go.scalarTerm .shl recording plain reached.toFrame reached.path checked rawLayout⟩
+    | shr =>
+      exact ⟨target,rawLayout,go.scalarTerm .shr recording plain reached.toFrame reached.path checked rawLayout⟩
+    | add =>
+      exact ⟨target,rawLayout,go.arithmeticTerm .add recording flat plain reached.toFrame
+        reached.path checked rawLayout⟩
+    | sub => sorry -- [subtractionChain] typed chain, difference or checked subtraction
+    | concat => sorry -- [concatChain] sequence sibling join through the typed chain
+    | mul =>
+      exact ⟨target,rawLayout,go.arithmeticTerm .mul recording flat plain reached.toFrame
+        reached.path checked rawLayout⟩
+    | div =>
+      exact ⟨target,rawLayout,go.arithmeticTerm .div recording flat plain reached.toFrame
+        reached.path checked rawLayout⟩
+    | rem =>
+      exact ⟨target,rawLayout,go.arithmeticTerm .rem recording flat plain reached.toFrame
+        reached.path checked rawLayout⟩
+  | range lo hi inclusive =>
+    obtain ⟨ty,term⟩ := go.intervalTerm plain reached.toFrame reached.path checked
+    exact ⟨.set .int,by rw [ty]; rfl,term⟩
+  | call =>
+    sorry -- [callableIdentity] #440 must distinguish State::init from free init and preserve the signature
+  | method =>
+    -- Receiver dispatch also needs builtin signatures and substitution-indexed lookup.
+    sorry -- [methodDispatch] #440 recursive body fuel, see E1 and E200 in WholeBodyLimitsTest
+  | tuple =>
+    exact ⟨target,rawLayout,go.tupleTerm plain reached.toFrame reached.path checked rawLayout⟩
+  | set es => exact False.elim (setForm ⟨es,rfl⟩)
+  | map => sorry -- [mapEntries] key and value induction
+  | seq => sorry -- [sequenceElements] sibling join and EmptyLiteralType
+  | setOf => sorry -- [setBinder] set binder induction
+  | mapOf => sorry -- [mapBinder] map binder induction
+  | seqOf => sorry -- [sequenceBinder] sequence binder induction
+  | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
+  | struct => sorry -- [recordFields] row induction, including shorthand and spread
+  | if_ => sorry -- [branchJoin] branch induction and sibling join
+  | block => sorry -- [nestedBlock] scoped statement induction
+  | match_ => sorry -- [matchArms] ordered arm and pattern induction
+  | floatLit _ | charLit _ | strLit _ =>
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,
+      reached.ordinary] at checked
+    contradiction
+  | hole | guardedMatch | try_ | within | random | closure | lambda =>
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k] at checked
+    contradiction
+  | any bs _ =>
+    cases bs <;> rw [Check.exprBodyAt.eq_def] at checked <;>
+      simp only [_root_.Surface.Expr.k] at checked <;> contradiction
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
