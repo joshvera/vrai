@@ -10,12 +10,12 @@ import sys
 from tempfile import TemporaryDirectory
 import tomllib
 
-from bundle import ARCHIVE, FEATURE, IMAGE, TARGET, identity, inventory, pack
+from bundle import ARCHIVE, FEATURE, TARGET, identity, inventory, pack, run_in_image
 from provenance import canonical, require, sha
 from rebuild import TOOLS, digest, label
 
 ROOT = Path(__file__).resolve().parents[3]
-DRIVER = Path(__file__).relative_to(ROOT)
+DRIVER = Path(__file__).resolve().relative_to(ROOT)
 PIPELINE = ROOT / "formal/Pipeline"
 SPOCK = ROOT / "spock"
 LOCK = SPOCK / "Cargo.lock"
@@ -38,13 +38,7 @@ def container(commit: str, out: Path, control: bool) -> None:
     clean(commit, initial=True)
     require((ROOT / ".git").is_dir() and not out.is_relative_to(ROOT), "use a clone and external output")
     out.mkdir()
-    # Vary the host checkout, but give all compilers (including build scripts)
-    # the same logical paths. No host caches, credentials or Git config.
-    sp.run(["docker", "run", "--rm", "--platform=linux/amd64",
-            "-v", f"{ROOT}:/input:ro", "-v", f"{out}:/output", IMAGE,
-            "bash", "-euc", 'cp -R /input /src && cd /src && exec python3 -EsBu "$@"',
-            "build", DRIVER, "inside", commit, "/output/bundle", *(["control"] if control else [])],
-           check=True)
+    run_in_image(ROOT, out, DRIVER, "inside", commit, "/output/bundle", *(["control"] if control else []))
 
 
 def runtime(tools: Path) -> dict[str, str]:

@@ -24,6 +24,15 @@ def identity(commit: str) -> dict[str, str]:
     return dict(commit=commit, image=IMAGE, target=TARGET, profile="release", feature=FEATURE)
 
 
+def run_in_image(root: Path, out: Path, *args: str | Path) -> None:
+    # Keep the registry pin visible to the CI image audit. The host checkout
+    # varies, but every compiler sees the same paths and no host caches.
+    subprocess.run(["docker", "run", "--rm", "--platform=linux/amd64",
+                    "-v", f"{root}:/input:ro", "-v", f"{out}:/output", IMAGE,
+                    "bash", "-euc", 'cp -R /input /src && cd /src && exec python3 -EsBu "$@"',
+                    "build", *args], check=True)
+
+
 def sums(hashes: dict[str, str]) -> bytes:
     return "".join(f"{value}  {name}\n" for name, value in hashes.items()).encode()
 
