@@ -94,6 +94,8 @@ PRIORITY = ("tr-ir", "verdict", "tr-wider", "check-rejects", "check-wider")
 
 
 def shape_of(msg):
+    """A message with its numbers and the names it mentions blanked, so one cause is one shape."""
+    msg = re.sub(r"\b(bind|constructor|Wrap|Pair|Leaf|R|O|Result) \w+", r"\1 NAME", msg)
     return re.sub(r"\d+", "N", msg)[:60]
 
 
@@ -271,6 +273,21 @@ def shrink(text, t, target, budget=300):
         seen[key] = same_bug(got, target) and got.get("rust", "").split(":")[0] == target.get("rust", "").split(":")[0]
         return seen[key]
 
+    # Whole items first: a top-level item runs from a line at brace depth 0 to the line that closes it.
+    progress = True
+    while progress and calls < budget:
+        progress = False
+        starts, depth = [], 0
+        for i, l in enumerate(lines):
+            if depth == 0:
+                starts.append(i)
+            depth += l.count("{") - l.count("}")
+        for k, st in enumerate(starts):
+            end = starts[k + 1] if k + 1 < len(starts) else len(lines)
+            if holds(lines[:st] + lines[end:]):
+                lines = lines[:st] + lines[end:]
+                progress = True
+                break
     n = 2
     while len(lines) >= 2 and calls < budget:
         chunk = max(1, len(lines) // n)
