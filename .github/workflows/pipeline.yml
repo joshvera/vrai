@@ -114,15 +114,43 @@ jobs:
       - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/pipeline-build
+      - run: rustup toolchain install 1.97 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+          key: pipeline-deps-rust1.97
+          cache-workspace-crates: "false"
+          cache-bin: "false"
+      # Build before the export step replaces the tracked ast_dump source.
+      # Even on a cache hit, discard both packages' Cargo fingerprints and
+      # outputs. Only this job's builds may supply the two release binaries.
+      - name: build the release CLI and walk_dump
+        working-directory: spock
+        shell: bash
+        run: |
+          git diff --exit-code HEAD -- . ../tools/spock
+          cargo +1.97 clean --locked --release -p spock-cli -p spock_engine
+          for bin in target/release/spock target/release/examples/walk_dump; do
+            if [[ -e "$bin" || -L "$bin" ]]; then
+              echo "Unexpected executable before compilation: $bin" >&2
+              exit 1
+            fi
+          done
+          cargo +1.97 build --locked --release -p spock-cli
+          cargo +1.97 build --locked --release -p spock_engine --example walk_dump
+          target/release/spock --version | grep -F "($(git rev-parse --short HEAD))"
+      - name: record the binaries built on this runner
+        shell: bash
+        run: |
+          sha256sum spock/target/release/{spock,examples/walk_dump} > "$RUNNER_TEMP/release.sha256"
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
         shell: bash
         run: |
-          rustup toolchain install 1.97 --profile minimal
           mkdir -p spock/crates/spock_types/examples
           cp tools/spock/ast_dump.rs tools/spock/ir_dump.rs spock/crates/spock_types/examples/
           cd spock
-          cargo +1.97 build -q --release -p spock_types --example ast_dump --example ir_dump
+          cargo +1.97 build -q --locked --release -p spock_types --example ast_dump --example ir_dump
           mkdir -p ../ast ../ir
           find specs examples -name '*.spock' | sort > ../specs.txt
           ./target/release/examples/ast_dump ../ast $(cat ../specs.txt) > ../ast.log
@@ -130,14 +158,10 @@ jobs:
           echo "syntax trees: $(ls ../ast | wc -l); IR models: $(ls ../ir | wc -l)"
           # The source graphs the typed translator reads, one per file under ../src.
           git show HEAD:spock/crates/spock_types/examples/ast_dump.rs > crates/spock_types/examples/surface_ast_dump.rs
-          cargo +1.97 build -q --release -p spock_types --example surface_ast_dump
+          cargo +1.97 build -q --locked --release -p spock_types --example surface_ast_dump
           ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
           cd ..
           python3 ci/elabdiff.py graphs graphs.jsonl src
-      - name: build the release CLI and walk_dump
-        run: |
-          (cd spock && cargo +1.97 build -q --release -p spock-cli)
-          (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
       - name: Distinguish whole-value binders and nested constructors in expressions and actions
         run: python3 -B -OO ci/variant_binder_test.py
       # Preserve the two input sets. In particular, the diff must never see
@@ -158,6 +182,7 @@ jobs:
       - name: package both exports and the executables with their original modes
         shell: bash
         run: |
+          sha256sum --check "$RUNNER_TEMP/release.sha256"
           bins=(formal/Pipeline/.lake/build/bin/pipeline spock/target/release/spock
                 spock/target/release/examples/{ast_dump,ir_dump,surface_ast_dump,walk_dump})
           for bin in "${bins[@]}"; do
