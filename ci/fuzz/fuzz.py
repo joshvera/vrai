@@ -36,6 +36,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -340,12 +341,16 @@ def run(a):
     counts, found, stages = collections.Counter(), {}, collections.Counter()
     refusals = collections.Counter()
 
+    deadline = time.time() + a.time_limit if a.time_limit else None
+
     def one(seed):
+        if deadline and time.time() > deadline:
+            return seed, None, None            # out of time: not run, not counted
         text = gen.generate(seed, a.without)
         return seed, text, classify_text(text, t, f"seed{seed}.spock")
 
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        results = list(pool.map(one, range(lo, hi)))
+        results = [r for r in pool.map(one, range(lo, hi)) if r[1] is not None]
     known = load_known(a.known)
     for seed, text, res in results:
         counts[res["class"]] += 1
@@ -359,7 +364,7 @@ def run(a):
             found.setdefault((cls, shape), []).append((seed, text, {**res, "class": cls, "shape": shape, "detail": detail}))
         if res["class"] == "tool-error":
             counts["tool-error:" + res["detail"][:60]] += 1
-    n = hi - lo
+    n = len(results)
     print(f"programs: {n}")
     for k, v in sorted(counts.items()):
         print(f"  {k:28} {v}")
@@ -384,6 +389,20 @@ def run(a):
         print(small if calls else "(not minimised)")
         report.append({"class": cls, "seeds": [h[0] for h in hits], "detail": res["detail"],
                        "reproducer": path, "shrunk": bool(calls)})
+    if a.summary:
+        with open(a.summary, "a") as f:
+            f.write(f"## {a.out}: seeds {a.seeds}, {n} programs run\n\n")
+            f.write("| class | programs |\n|---|---|\n")
+            for k, v in sorted(counts.items()):
+                if not k.startswith("tool-error:"):
+                    f.write(f"| {k} | {v} |\n")
+            f.write(f"\nfurthest stage: {dict(stages)}\n\n")
+            if not report:
+                f.write("No unknown disagreement.\n\n")
+            for r_ in report:
+                src = open(r_["reproducer"]).read()
+                f.write(f"### {r_['class']}: {r_['detail']} ({len(r_['seeds'])} seeds, first {r_['seeds'][0]})\n\n"
+                        f"Reproducer `{r_['reproducer']}`{'' if r_['shrunk'] else ' (not minimised)'}:\n\n```spock\n{src}```\n\n")
     json.dump({"counts": counts, "findings": report}, open(os.path.join(a.out, "report.json"), "w"), indent=1)
     return 1 if report and a.strict else 0
 
@@ -400,6 +419,8 @@ def main():
     r.add_argument("--out", required=True)
     r.add_argument("--jobs", type=int, default=2)
     r.add_argument("--shrink", action="store_true")
+    r.add_argument("--time-limit", type=int, default=0, help="stop starting programs after this many seconds")
+    r.add_argument("--summary", help="append a markdown summary of the run to this file")
     r.add_argument("--max-shrink", type=int, default=8, help="minimise at most this many findings")
     r.add_argument("--budget", type=int, default=800)
     r.add_argument("--known", default=os.path.join(HERE, "known.txt"))

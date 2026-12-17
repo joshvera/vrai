@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       fuzz:
-        description: "also run the differential fuzzer (ci/fuzz); the nightly run always does"
+        description: "also run the differential fuzzer (ci/fuzz); fuzz.yml runs it nightly and on family branches"
         type: boolean
         default: false
       only_fuzz:
@@ -369,7 +369,7 @@ jobs:
   # the findings are the artifact and the step summary. lean_ref and revert run it against
   # another formal/ tree, to show it finds a bug a fix removed.
   fuzz:
-    if: ${{ github.event_name == 'schedule' || inputs.fuzz || inputs.only_fuzz }}
+    if: ${{ inputs.fuzz || inputs.only_fuzz }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     continue-on-error: true
