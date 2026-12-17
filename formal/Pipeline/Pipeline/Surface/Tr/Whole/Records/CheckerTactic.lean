@@ -17,10 +17,12 @@ theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.c
     (impls : t.genericImpls = s.genericImpls) (builtin : t.builtinImpls = s.builtinImpls)
     (clear : t.opaqueTys = s.opaqueTys) (kinds : t.genericTypes = s.genericTypes)
     (globals : t.ctors = s.ctors) (types : t.types = s.types)
-    (origin : t.monoOrigin = s.monoOrigin) (cache : t.aliasTys = s.aliasTys) : Progress b s t :=
+    (origin : t.monoOrigin = s.monoOrigin) (cache : t.aliasTys = s.aliasTys)
+    (values : t.boundExprs = s.boundExprs) (owners : t.boundNames = s.boundNames) : Progress b s t :=
   ⟨.same input cur flags (fun _ => ⟨names,generic⟩) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,
-    fun _ => .same (congrArg BodyLimits.Cache.Source.units input) names kinds globals types origin cache⟩
+    (fun _ => .same (congrArg BodyLimits.Cache.Source.units input) names kinds globals types origin cache),
+    .same values owners⟩
 
 theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
     (h : ∀ a, From b r (step a)) : From b r (xs.mapM step) := by
@@ -32,9 +34,11 @@ theorem beforeHeaders {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
     (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending)
     (impls : t.genericImpls = s.genericImpls) (builtin : t.builtinImpls = s.builtinImpls)
-    (clear : t.opaqueTys = s.opaqueTys) : Progress false s t :=
+    (clear : t.opaqueTys = s.opaqueTys)
+    (values : t.boundExprs = s.boundExprs) (owners : t.boundNames = s.boundNames) : Progress false s t :=
   ⟨.same input cur flags (by simp) order calls defs queue,clear,.same order queue,
-    by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,by simp⟩
+    by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,by simp,
+    .same values owners⟩
 
 theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
     (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by

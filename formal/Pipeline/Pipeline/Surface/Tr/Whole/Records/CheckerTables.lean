@@ -16,13 +16,14 @@ namespace Pass
 /-- Unlike Progress, this projection survives a queue pop. -/
 structure During (s t : St) : Prop extends Tables s t where
   clear : t.opaqueTys = s.opaqueTys
+  bounds : BoundFrame s t
 
-theorem Progress.during (e : Progress true s t) : During s t := ⟨e.tables rfl,e.clear⟩
+theorem Progress.during (e : Progress true s t) : During s t := ⟨e.tables rfl,e.clear,e.bounds⟩
 
-theorem During.refl (s : St) : During s s := ⟨.refl _,rfl⟩
+theorem During.refl (s : St) : During s s := ⟨.refl _,rfl,.same rfl rfl⟩
 
 theorem During.trans (a : During s t) (b : During t u) : During s u :=
-  ⟨a.toTables.trans b.toTables,b.clear.trans a.clear⟩
+  ⟨a.toTables.trans b.toTables,b.clear.trans a.clear,a.bounds.trans b.bounds⟩
 
 structure Interval (s t : St) (xs : List Visit) : Prop where
   total : During s t
@@ -43,7 +44,7 @@ private theorem queueInterval {n} (run : (queue n).run s = .ok (xs,t))
     run ⟨.refl _,by simp⟩ visits).2
   intro b prev mb ms z _ before job
   have pop : During b {b with pending := ms} :=
-    ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl⟩
+    ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl⟩
   have check : Progress true {b with pending := ms} z :=
     (Safe.job (.instanceOf mb)).progress job
   exact before.append ⟨pop.trans check.during,by
@@ -64,7 +65,7 @@ theorem intervals (p : Phases w) : Interval p.declared st w.visits := by
     (show Pass.Safe Check.markRecursion by unfold Check.markRecursion; checker_effect).progress p.finish
   have out : During w.final st := by
     apply (show ∀ z : St, z = {w.final with effects := st.effects} → During w.final z from ?_) _ w.output
-    rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl⟩
+    rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl⟩
   have post := finish.during.trans out
   have endPart : Interval p.defined st p.late :=
     ⟨middle.during.trans (last.total.trans post),

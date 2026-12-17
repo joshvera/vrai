@@ -49,12 +49,14 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     (input : Stable z t) (cur : t.cur = z.cur) (flags : modeBits t = modeBits z)
     (names : t.names = z.names) (generic : t.genericStructs = z.genericStructs)
     (clear : t.opaqueTys = z.opaqueTys) (tables : Tables z t)
-    (impl : t.genericImpls = z.genericImpls) (builtin : t.builtinImpls = z.builtinImpls) :
+    (impl : t.genericImpls = z.genericImpls) (builtin : t.builtinImpls = z.builtinImpls)
+    (values : t.boundExprs = z.boundExprs) (owners : t.boundNames = z.boundNames) :
     Progress b r t := by
   have all := base.trans prior
   refine ⟨all.toEffect.trans ⟨input,cur,flags,fun _ => ⟨names,generic⟩,
     by rw [order]; exact List.suffix_cons _ _,?_,?_⟩,
-    clear.trans all.clear,?_,?_,fun h => (all.tables h).trans tables⟩
+    clear.trans all.clear,?_,?_,(fun h => (all.tables h).trans tables),
+    all.bounds.trans (.same values owners)⟩
   · intro k hk
     have ne : mb.key ≠ k := by intro e; apply hk; rw [order,e]; exact .head _
     rw [calls,items,Std.HashMap.get?_insert,Std.HashMap.get?_insert,
@@ -102,7 +104,7 @@ private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
     have eq : a.cur = mb.unit := pre.cur.trans cur
     refine register (mb := mb) (a := ⟨ps,f.kind == .action,ret⟩)
       (c := match f.kind with | .fn => .fn ps ret | .action => .action ps ret)
-      base valid miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl (.same rfl rfl rfl rfl rfl rfl rfl) rfl rfl
+      base valid miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl (.same rfl rfl rfl rfl rfl rfl rfl) rfl rfl rfl rfl
     · cases f.kind <;> rfl
     · dsimp only [mb]; cases f.kind <;> rfl
     · dsimp only [mb] at *

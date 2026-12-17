@@ -107,6 +107,24 @@ def Located (s : St) : Prop :=
   (∀ u j, (u,j) ∈ s.builtinImpls → HasImpl s.units u j) ∧
   (∀ mb ∈ s.pending, HasMethod s.units mb.unit mb.item)
 
+/-- Once a range has a payload, both its value and its saved
+declaration context survive later checks, including equal-key writes. -/
+def BoundFrame (s t : St) : Prop :=
+  ∀ k v, s.boundExprs.get? k = some v →
+    t.boundExprs.get? k = some v ∧ t.boundNames.get? k = s.boundNames.get? k
+
+theorem BoundFrame.same (values : t.boundExprs = s.boundExprs)
+    (owners : t.boundNames = s.boundNames) : BoundFrame s t := by
+  intro k v hit
+  rw [values,owners]
+  exact ⟨hit,rfl⟩
+
+theorem BoundFrame.trans (x : BoundFrame s t) (y : BoundFrame t u) : BoundFrame s u := by
+  intro k v hit
+  obtain ⟨mid,old⟩ := x k v hit
+  obtain ⟨last,owner⟩ := y k v mid
+  exact ⟨last,owner.trans old⟩
+
 /-- Keep the original effect projection available to callers which only
 need the callable log. Its fields alone do not imply table stability. -/
 structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t where
@@ -114,12 +132,13 @@ structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t w
   ledger : Ledger s t
   located : Located s → Located t
   tables : locked = true → Tables s t
+  bounds : BoundFrame s t
 
-theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,fun _ => .refl _⟩
+theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl⟩
 
 theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
   ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,x.ledger.trans y.ledger,
-    y.located ∘ x.located,fun h => (x.tables h).trans (y.tables h)⟩
+    y.located ∘ x.located,(fun h => (x.tables h).trans (y.tables h)),x.bounds.trans y.bounds⟩
 
 /-- Keeping an arbitrary earlier state allows a recording write to use
 a snapshot obtained from get, including inside a conditional. -/
@@ -255,7 +274,7 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
-  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_⟩
+  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))

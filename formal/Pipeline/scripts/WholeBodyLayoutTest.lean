@@ -1,6 +1,8 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
 
 /-! F0019, #440. Exercise the layout construction with no expression
 translation hypothesis for literal bounds. -/
@@ -87,6 +89,72 @@ theorem widthPolicy (st : _root_.Surface.Check.St) :
   check (.tuple (List.replicate 999 .bool)) (some (.limit .layoutDepth))
   IO.println "Checked layout depths, cycles, siblings, abstract types, widths and missing declarations"
 
+/-- A hole in a variant payload reached through the second tuple
+field would contradict the checked action signature. -/
+theorem danglingPayload {st : _root_.Surface.Check.St} {g m key i j}
+    (initial : st.callables.get? key = some (.action [] (.tuple [.int,.def_ i])))
+    (visible : st.opaqueTys.contains i = false)
+    (row : st.types[i]? = some ⟨"V",.variant [⟨"A",[]⟩,⟨"B",[⟨"x",.option (.def_ j)⟩]⟩]⟩)
+    (outside : st.opaqueTys.contains j = false) (distinct : j ≠ i)
+    (missing : st.types[j]? = none) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok st := by
+  have why : Diagnosis st (.tuple [.int,.def_ i]) .missingRecord { depth := 4 } := by
+    exact .inl (.tuple (.tail _ (.head _))
+      (.payload visible (by simp) row (.tail _ (.head _)) (.head _)
+        (.option (.absent outside (by simpa using distinct) missing))))
+  intro hc
+  exact why.checked hc initial rfl
+
+open _root_.Surface in
+#eval show IO Unit from do
+  let st : Check.St := { units := #[default], model := default, record := true }
+  let interval (hi : Int) (inclusive : Bool) : _root_.Surface.TypeExpr :=
+    .mk (.range (.mk (.int 1) ⟨10,11⟩) (.mk (.int hi) ⟨15,16⟩) inclusive) ⟨10,16⟩
+  for (hi,inclusive,expected) in [(1,true,"1"),(2,false,"1"),(2,true,"2")] do
+    let (.range l h,t) ← IO.ofExcept (((Check.tyAt checkDepth (interval hi inclusive)).run st).mapError (·.msg))
+      | throw <| IO.userError "interval lost its checked range type"
+    unless l == "1" && h == expected do
+      throw <| IO.userError s!"wrong endpoint keys {l}, {h}"
+    let some (.mk (.int 1) ⟨10,11⟩,0,false) := t.boundExprs.get? l
+      | throw <| IO.userError "lower endpoint lost its original occurrence"
+    if expected == "2" then
+      let some (.mk (.int 2) ⟨15,16⟩,0,false) := t.boundExprs.get? h
+        | throw <| IO.userError "missing distinct upper endpoint"
+    else
+      unless t.boundExprs.size == 1 do
+        throw <| IO.userError "an equal upper endpoint failed to share the key"
+  IO.println "Checked distinct, shared and exclusive endpoint recordings"
+
+open _root_.Surface in
+#eval show IO Unit from do
+  let st : Check.St :=
+   { units := #[default,default], model := default, record := true,
+     inMono := true, within := some "G<Int>::make", tySubst := [("T",.int)], selfTy? := some .int }
+  let inner : _root_.Surface.TypeExpr :=
+    .mk (.range (.mk (.int 1) ⟨24,25⟩) (.mk (.int 4) ⟨28,29⟩) true) ⟨24,29⟩
+  let bind := _root_.Surface.Stmt.let_ (.mk (.path ⟨[⟨"y",21,22⟩],⟨21,22⟩⟩) ⟨21,22⟩)
+    (some inner) (.mk (.int 3) ⟨32,33⟩) ⟨17,34⟩
+  let hi := _root_.Surface.Expr.mk (.block (.mk [bind] (.mk (.int 5) ⟨35,36⟩) ⟨15,38⟩)) ⟨15,38⟩
+  let outer : _root_.Surface.TypeExpr := .mk (.range (.mk (.int 1) ⟨10,11⟩) hi true) ⟨10,38⟩
+  let (.range l h,t) ← IO.ofExcept (((Check.tyAt checkDepth outer).run st).mapError (·.msg))
+    | throw <| IO.userError "nested check lost the outer range"
+  let later := { t with
+    cur := 1, within := some "G<Bool>::make",
+    tySubst := [("T",.bool)], selfTy? := some .bool }
+  let (.range l' h',z) ← IO.ofExcept (((Check.tyAt checkDepth inner).run later).mapError (·.msg))
+    | throw <| IO.userError "second specialization lost the inner range"
+  unless l == l' && h' == "4" && h != h' && t.boundExprs.size == 3 do
+    throw <| IO.userError "expected a shared lower key and two distinct upper keys"
+  let some (.mk (.int 1) ⟨10,11⟩,0,false) := z.boundExprs.get? l
+    | throw <| IO.userError "inner bounds replaced the outer occurrence"
+  let some (.mk (.int 4) ⟨28,29⟩,0,false) := z.boundExprs.get? h'
+    | throw <| IO.userError "later unit replaced the inner occurrence"
+  let some (.mk (.block _) ⟨15,38⟩,0,false) := z.boundExprs.get? h
+    | throw <| IO.userError "lost the computed upper endpoint"
+  for k in [l,h,h'] do
+    let some ⟨_,"G<Int>::make",[("T",.int)],some .int⟩ := z.boundNames.get? k
+      | throw <| IO.userError s!"lost the original endpoint scope at {k}"
+  IO.println "Checked nested endpoint writes and retained specialization scopes"
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -104,7 +172,12 @@ theorem widthPolicy (st : _root_.Surface.Check.St) :
     ``Path.failure, ``BoundFailure.depthPath, ``scanFailure, ``missingLower,
     ``members, ``failedBind, ``failedList, ``failedEach,
     ``Exhausted.missing, ``exhaustedOfWalk, ``layoutFailure, ``Diagnosis.kinds,
-    ``classify, ``tupleBoundary, ``rowBoundary, ``widthPolicy]
+    ``classify, ``tupleBoundary, ``rowBoundary, ``widthPolicy,
+    ``BodyHistory.Index.recorded, ``Fault.allocated, ``Diagnosis.checked,
+    ``FirstFailure.position, ``rootFailure, ``checkedFailure, ``danglingPayload,
+    ``endpointWrite, ``endpointPresent, ``retainedByWrite, ``intervalWrites, ``intervalMissing,
+    ``BodyHistory.Pass.BoundFrame.same, ``BodyHistory.Pass.BoundFrame.trans,
+    ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
