@@ -1384,17 +1384,19 @@ up to 29 cases rejected by Rust's effect checks that the one pass does not mirro
 
 **Temporal coverage.** Acceptance gives a typed model for safety. The translator records
 unsupported properties in `TFull.propErrs`. When `trFair` cannot translate fairness (for
-example, a `changes:` view), `fairOf` uses an empty list and `ignoredOf` flags fairness.
+example, a `changes:` view or an unsupported action body), `trModel` rejects the model
+with the fairness error and its cause. Only an absent setting defaults to no fairness.
+The separate projected-obligations diagnostic translates each action and its view.
 `ElabProps` requires no property errors and neither setting ignored, as well as `SafeC`,
 no state or step constraints, machine closure and satisfaction of every translated property.
 `checkElabProps_sound` proves this about the front end's reported meaning. It gives no
 guarantee about Rust's lowering or verdicts.
 
 `pipeline props` can show a supported property alongside an unsupported one, or prove
-termination despite an invariant violation, with aggregate `ok: false`. If fairness is
-ignored or machine closure is unproved, the report explains why
+termination despite an invariant violation, with aggregate `ok: false`. If machine closure
+is unproved, the report explains why
 and withholds individual successes. A failed proof attempt supplies no counterexample.
-`pipeline verdict` still checks safety independently. To reproduce from `formal/Pipeline`,
+For accepted models, `pipeline verdict` checks safety independently. To reproduce from `formal/Pipeline`,
 export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
 `lake env lean --run scripts/temporal.lean graph.json`.
 

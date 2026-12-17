@@ -115,8 +115,7 @@ theorem Reads.full (h : Reads st) : ∃ ok, trFull st = .ok (result ok) := by
     absent "invariants" (by decide),absent "step_constraints" (by decide),
     absent "step_properties" (by decide),absent "terminal" (by decide),fair,h.requestList,
     trRankings,read,absent "inductive" (by decide),absent "rankings" (by decide)]
-  erw [fairness h]
-  simp only [Except.toOption,Option.isSome_some,ignored,requests,listOf,Option.map_some,
+  simp only [Except.toOption,ignored,requests,listOf,Option.map_some,
     Option.getD_some,List.filterMap_cons,List.filterMap_nil,propBody,tickLookup h,timesLookup h]
   have args : callArgs "weakly_fair" (unaryCall "weakly_fair" ⟨1733,1744⟩ ⟨1733,1757⟩
       (fairRef.expr bounds plan.nextFn)) = some [fairRef.expr bounds plan.nextFn] := rfl

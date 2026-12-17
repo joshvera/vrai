@@ -14,10 +14,10 @@ private theorem bind_ok {α β : Type} {x : E α} {f : α → E β} {v : β} :
 
 theorem Result.model_layout (r : Result src ps id es last) {t : TModel}
     (model : trModel last = .ok t) : stateOf last = .ok (.def_ id, t.S) := by
-  simp only [trModel, r.stateful, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
+  simp only [trModel,trModelWith, r.stateful, Bool.false_eq_true, ↓reduceIte, bind_ok, pure, Except.pure,
     Except.ok.injEq] at model
   obtain ⟨⟨c,S⟩, layout, rest⟩ := model
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := rest
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := rest
   have eq := layout
   rw [stateOf, r.state] at eq
   simp only [pure, Except.pure] at eq

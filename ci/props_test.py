@@ -32,6 +32,8 @@ model mc { init = State::init; next = State::next; }
 OUTSIDE = "inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison"
 HELD = "run | established | established:engine report"
 MIXED = f"mixed | temporal State::stays_off | {HELD}"
+REFUSAL = ("unsupported:translation: translator: the model's fairness is not modelled "
+           "(translator: fairness: not a list of fairness conditions)")
 ROWS = [
     "safety | model | run fair=0/0/0 | ok | ok",
     "supported | model | slow fair=0/0/0 | unchecked:slow | unchecked:slow",
@@ -40,8 +42,8 @@ ROWS = [
     MIXED,
     "mixed | temporal State::can_stay | run | unsupported:translator: the temporal operator "
     "potentially_always | established:engine report",
-    "ignored | model | run fair=1/0/1 | fairness not modelled | ok",
-    "ignored | temporal State::stays_off | run | unsupported:fairness not modelled | established:engine report",
+    f"ignored | model | run fair=1/-/1 | {REFUSAL} | ok",
+    f"ignored | temporal State::stays_off | run | {REFUSAL} | established:engine report",
     "unproved | model | run fair=0/0/0 | open | property State::turns_on",
     "unproved | temporal State::turns_on | run | unknown:not shown | unknown:reported violation",
 ] + [f"{m} | invariant State::off | {OUTSIDE}"
@@ -229,7 +231,7 @@ if cmd[1] != 'props' or cmd[-1] != {model!r}:
     os.execv(cmd[0], cmd)
 r = subprocess.run(cmd, capture_output=True)
 out = json.loads(r.stdout)
-p = out['properties']
+p = out.get('properties')
 {mutation}
 print(json.dumps(out))
 sys.exit(r.returncode)
@@ -237,15 +239,15 @@ sys.exit(r.returncode)
         shim.chmod(0o700)
         return shim
 
-    def test_search_error_preserves_translation_and_fairness_blockers(self):
-        for model in ("mixed", "ignored"):
-            with self.subTest(model=model):
-                reason = "unknown:search state limit"
-                rows = [r.replace(" | open |", f" | {reason} |")
-                        .replace(" | fairness not modelled |", f" | {reason} |")
-                        .replace(" | established |", f" | {reason} |") for r in ROWS]
-                shim = self.lean_report("out = dict(search='state limit')", model)
-                self.compare(rows, only=model, pipeline=shim)
+    def test_search_error_preserves_translation_blockers(self):
+        reason = "unknown:search state limit"
+        rows = [r.replace(" | open |", f" | {reason} |")
+                .replace(" | established |", f" | {reason} |") for r in ROWS]
+        self.compare(rows, only="mixed", pipeline=self.lean_report("out = dict(search='state limit')"))
+
+    def test_fairness_refusal_cannot_be_replaced_by_search(self):
+        shim = self.lean_report("out = dict(search='state limit')", "ignored")
+        self.compare(only="ignored", pipeline=shim, error="inconsistent refusal")
 
     def test_observed_deletion_and_duplicate(self):
         for op, error in [('p.pop()', "missing ['can_stay']"),
@@ -474,7 +476,7 @@ model ignored {
         self.record_run("specs/check.spock")
         rows = self.snapshot.read_text().splitlines()
         self.assertIn(" | constraints not supported | ok", self.expected.read_text())
-        self.assertIn(" | fairness not modelled | ok", self.expected.read_text())
+        self.assertIn(f" | {REFUSAL} | ok", self.expected.read_text())
         for model in ("plain", "live", "ignored"):
             with self.subTest(model=model):
                 row, = [r for r in rows if f"specs/check.spock {model} | temporal" in r]

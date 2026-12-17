@@ -73,8 +73,8 @@ private def expand (S : TypedTLA.Ty) :
     | _ => throw s!"unsupported fairness at {loc cx.unit e}"
 
 /-- Keep the parent even if a binder has zero instances. -/
-def requests (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) :
-    E (List String × List (String × Rule)) := do
+private def requests (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) :
+    E (List String × List (String × TFair .empty (Model.selfTy S) S × Option TypedTLA.Expr)) := do
   let some e := setting st "fairness" | return ([], [])
   if (listOf e).isEmpty then return ([s!"fairness@{e.sp.lo}"], [])
   let cx : Cx := { st, unit := (← behaviorOf st).unit, fn := "fair", self := some "self" }
@@ -88,7 +88,7 @@ def requests (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) :
       match row with
       | none => empty := site :: empty
       | some (f, v) =>
-        rows := (site, { strong := f.strong, action := f.act.a, view := v : Rule }) :: rows
+        rows := (site, f, v) :: rows
   return (empty.reverse, rows.reverse)
 
 /-- BFS supplies a candidate predecessor for each node. Neither ordering
@@ -322,13 +322,19 @@ graph again and binds rows to the positions in that input. The exit
 status concerns initialization and both closure checks only. -/
 def check (g : _root_.Surface.Graph) (name : String) (limit : Nat := 4096) :
     E (Json × Bool) := do
-  let full ← accept g name
-  if full.assumptionsOnly then throw "no transition system"
   let st ← Pipeline.Surface.Front.run g name
+  if stateless st then throw "no transition system"
   unless st.effects.isEmpty do throw "effect fairness not supported"
-  let S := full.model.S
-  let M := full.model.M
-  let (empty, fs) ← requests st S
+  -- This diagnostic understands projected conditions. Translate every action
+  -- and its view before building the model, then use those rules for both graphs.
+  let t ← trModelWith st fun S _ => do
+    let (_, rows) ← requests st S
+    return rows.map (·.2.1)
+  let S := t.S
+  let M := t.M
+  let (empty, rows) ← requests st S
+  let fs := rows.map fun (site, f, view) =>
+    (site, { strong := f.strong, action := f.act.a, view : Rule })
   if fs.any (·.2.view.isSome) && !(M.constraints.isEmpty && M.stepConstraints.isEmpty) then
     throw "projected fairness with constraints not supported"
   let (d, paths) ← discover M limit

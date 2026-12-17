@@ -13,8 +13,8 @@ that `Front.run` alone guarantees successful translation. Part (A) is `accept_ty
 Comparison with Rust is empirical on the corpus (`pipeline trcensus`, `elabdiff.py census`)
 and spock's check cases (`elabdiff.py trir`, with the ledger `ci/tr_refused_cases.txt`).
 
-An untranslated temporal property or fairness setting leaves the safety model available.
-`TFull.propErrs` and `TFull.ignored` record the gaps for the temporal checker.
+Unsupported temporal properties remain explicit in `TFull.propErrs`. Failure to
+translate a fairness setting rejects the model before any verdict is available.
 -/
 
 namespace Pipeline.Surface.Tr

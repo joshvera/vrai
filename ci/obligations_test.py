@@ -206,9 +206,13 @@ def check_replay(graph: Path, saved: dict) -> None:
 
 
 def check_refusals(graph: Path) -> None:
-    for name, reason in (("closing", "fairness not modelled"), ("pruned", "constraints not supported")):
+    for name, field, reason in (
+        ("closing", "rejected", "translator: the model's fairness is not modelled "
+         "(translator: fairness: not a list of fairness conditions)"),
+        ("pruned", "why", "constraints not supported"),
+    ):
         result = subprocess.run([PIPELINE, "props", graph, name], stdout=subprocess.PIPE)
-        assert result.returncode == 1 and json.loads(result.stdout)["why"] == reason, result
+        assert result.returncode == 1 and json.loads(result.stdout)[field] == reason, result
     for side in ("model", "spec"):
         cmd = [PIPELINE, "refine", graph, f"projected_{side}", "0"]
         result = subprocess.run(cmd, stdout=subprocess.PIPE, text=True)
