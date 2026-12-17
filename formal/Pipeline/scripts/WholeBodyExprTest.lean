@@ -32,7 +32,9 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``Trace.expectedLayout, ``projectionLayout, ``fieldAt, ``Domain.layout, ``readyOfValue,
     ``BVLiteral.argument, ``Descent.ready, ``componentValue, ``Descent.componentTerm,
     ``indexValue, ``Descent.indexTerm, ``Trace.otherSite, ``ArithSpine.otherSite,
-    ``VisitPath.skippedArithmetic, ``flatAt]
+    ``VisitPath.skippedArithmetic, ``flatAt, ``siblingLayout, ``joinLayout,
+    ``inferredLayout, ``mapRun, ``mapLayout, ``collectionRead, ``Descent.argument,
+    ``Descent.entries, ``Descent.mapTerm]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -158,5 +160,32 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
   checkSkipped true false
   checkSkipped false true
   IO.println "Checked skipped arithmetic spans in instance and synthetic recordings"
+
+private def checkLiteral (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
+    (target : TypedTLA.Ty) (fuel : Nat) : IO Unit := do
+  let (v,st) ← IO.ofExcept (((Check.expr e want).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "literal" }
+  unless v.ty == source && cx.tyAtRec 0 e.sp == some source do
+    throw <| IO.userError "wrong collection result or recording"
+  let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
+  unless term.ty == target do throw <| IO.userError "wrong collection layout"
+  let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
+    | throw <| IO.userError "collection translated below its fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected collection failure {msg}"
+
+#eval show IO Unit from do
+  let first := (Expr.mk (.bitVec "1u8") ⟨1,4⟩, Expr.mk (.bitVec "3i16") ⟨6,10⟩)
+  let k := Expr.mk (.int 4) ⟨12,13⟩
+  let v := Expr.mk (.unary .neg (.mk (.int 1) ⟨16,17⟩)) ⟨15,17⟩
+  let table := fun xs => Expr.mk (.map xs) ⟨0,18⟩
+  let source := Check.Ty.map (.bv false 8) (.bv true 16)
+  let target := TypedTLA.Ty.map (.bv .unsigned .w8) (.bv .signed .w16)
+  checkLiteral (table [first,(k,v)]) none source target 4
+  checkLiteral (table []) (some source) source target 2
+  let flag := Expr.mk (.bool true) ⟨12,14⟩
+  for xs in [[],[first,(flag,v)],[first,(k,.mk (.bool false) ⟨15,17⟩)]] do
+    if let .ok _ := (Check.expr (table xs) none).run start then
+      throw <| IO.userError "accepted an untyped empty map or a mismatched row"
+  IO.println "Checked typed empty maps and independent key and value expectations"
 
 end ScalarPairs

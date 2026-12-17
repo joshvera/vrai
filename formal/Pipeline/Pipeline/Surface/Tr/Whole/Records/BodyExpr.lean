@@ -209,6 +209,11 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   change false = true at ok
   contradiction
 
+def ListBudget (n : Nat) : ExprKind → Prop
+  | .tuple xs | .set xs | .seq xs => xs.length + 1 < n
+  | .map xs => xs.length + 1 < n
+  | _ => True
+
 /-- The shared scan projection still needed for visited subexpressions.
 The extra path step pays for trPath. Subtraction on child edges saturates
 at zero, so no positive budget is built into the syntax of a path. -/
@@ -216,7 +221,7 @@ def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {actual i b x w n}, VisitPath rs c actual i b x w n →
     BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
     (∀ p, x.k = .path p → 1 < n) ∧
-    (∀ xs, x.k = .tuple xs → xs.length + 1 < n)
+    ListBudget n x.k
 
 /-- Only the lexical fields of a preceding operand must be preserved.
 The typed, resolution and instance recordings are free to change. -/
@@ -258,6 +263,7 @@ structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
   functions : Φ = FnTyEnv.empty
   budget : PathBudget rs c
   stable : PathStable rs c
+  slotStable : SlotStable rs c
   recur : ∀ i, i ≤ depth → ∀ b x w v m y z n τ,
     ExprReached rs i b x w v m y z (n+1) Φ Γ c τ →
     Ready (n+1) Φ Γ c x τ
@@ -833,6 +839,83 @@ theorem Descent.indexTerm {x key : SExpr}
     obtain ⟨_,argTerm⟩ := argument
     exact indexValue plain kind term argTerm
 
+/-- Direct literals read their own effective type, including a map
+whose key and value types came from separate sibling joins. -/
+def CollectionSite : ExprKind → Prop
+  | .map _ | .seq _ | .set _ => True
+  | _ => False
+
+theorem collectionRead (state : cx.st = st)
+    (read : cx.tyAtRec cx.unit sp = some v.ty)
+    (layout : Front.lay st Front.layDepth v.ty = some τ) :
+    cx.tyAt sp = .ok τ := by
+  unfold Cx.tyAt Cx.checkTy
+  rw [read]
+  change cx.lay v.ty = _
+  unfold Cx.lay
+  rw [state,layout]
+  rfl
+
+theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (pos : SlotPath rs cx i before e want n) (frame : Frame st before Γ cx)
+    (run : (Check.exprAt i e want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) (fuel : 0 < n) :
+    Frame st after Γ cx ∧ ∃ a, trAt n Φ Γ cx τ e = .ok a := by
+  refine ⟨frame.transport (go.slotStable pos run),?_⟩
+  cases n with
+  | zero => contradiction
+  | succ m =>
+    by_cases lit : BVLiteral τ e
+    · exact lit.argument
+    obtain ⟨_,_,_,_,_,_,parent,plain,slot⟩ := pos
+    have path := VisitPath.argument parent plain slot run layout lit
+    exact (go.ready le path frame run (fun _ _ _ _ => layout)).2
+
+theorem Descent.entries {xs kw vw kt vt κ υ} (go : Descent rs d Φ Γ cx)
+    (rows : Rows d kt vt before xs kw vw after)
+    (frame : Frame st before Γ cx) (enough : xs.length < n)
+    (sites : ∀ {j s e w}, RowPosition d before xs kw vw j s e w →
+      SlotPath rs cx d s e w (n-1-j))
+    (keys : Front.lay st Front.layDepth kt = some κ)
+    (values : Front.lay st Front.layDepth vt = some υ) (acc : Tm Φ Γ (.map κ υ)) :
+    ∃ a, trEntries n Φ Γ cx κ υ xs acc = .ok a := by
+  induction rows generalizing n acc with
+  | nil =>
+    cases n with
+    | zero => contradiction
+    | succ => exact ⟨_,by rw [trEntries]; rfl⟩
+  | cons key value keyTy valueTy _ ih =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      rw [List.length_cons] at enough
+      obtain ⟨mid,_,lhs⟩ := go.argument (Nat.le_refl _) (sites .key) frame key
+        ((keyTy _ _).trans keys) (by omega)
+      obtain ⟨next,_,rhs⟩ := go.argument (Nat.le_refl _) (sites (.value key)) mid value
+        ((valueTy _ _).trans values) (by omega)
+      rw [trEntries]
+      simp only [Nat.add_sub_cancel,Nat.sub_zero] at lhs rhs
+      rw [lhs,rhs]
+      exact ih next (by omega) (fun {j s e w} pos => by
+        have later := sites (.later key value pos)
+        rwa [show n+1-1-(j+1) = n-1-j by omega] at later) _
+
+theorem Descent.mapTerm {xs} (go : Descent rs d Φ Γ cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.map xs) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.map xs) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) (read : cx.tyAt sp = .ok τ) :
+    ∃ a, tr (n+1) Φ Γ cx (.mk (.map xs) sp) = .ok ⟨τ,a⟩ := by
+  obtain ⟨kt,vt,ty,rows⟩ := mapRun run
+  rw [ty] at layout
+  obtain ⟨κ,υ,rfl,keys,values⟩ := mapLayout layout
+  have enough : xs.length + 1 < n+1 := (go.budget path).2.2.2
+  obtain ⟨_,entries⟩ := go.entries rows frame (Nat.lt_of_succ_lt_succ enough)
+    (fun pos => ⟨_,_,_,_,_,_,path,plain,.entry pos⟩) keys values (Tm.mapEmpty κ υ)
+  rw [tr,plain]
+  simp only [read,Bind.bind,Except.bind,Pure.pure,Except.pure,entries]
+  exact ⟨_,rfl⟩
+
 theorem Descent.items {xs ws vs ts} (go : Descent rs d Φ Γ cx)
     (items : Items d before xs ws after vs)
     (frame : Frame st before Γ cx) (enough : xs.length < n)
@@ -875,7 +958,7 @@ theorem Descent.tupleTerm {xs : List SExpr} (go : Descent rs d Φ Γ cx)
   obtain ⟨_,items,ty⟩ := tupleRun run
   rw [ty] at layout
   obtain ⟨ts,lay,rfl⟩ := tupleLayout layout
-  have enough := Nat.lt_of_succ_lt_succ ((go.budget path).2.2.2 xs rfl)
+  have enough : xs.length < n := Nat.lt_of_succ_lt_succ (go.budget path).2.2.2
   obtain ⟨terms,translated,types⟩ := go.items items frame enough
     (fun pos => .item path plain pos) (Nat.sub_le _ _) lay
   subst ts
@@ -892,12 +975,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
   have budget : PathBudget rs c := by
     sorry -- [scanPathBudget] project site and positive fuel from the selected body scan
-  have stable : PathStable rs c := by
+  have stable : PathStable rs c ∧ SlotStable rs c := by
     sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
   have clean : LogicPlain rs c := by
     sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
   have go : Descent rs depth Φ Γ c :=
-    ⟨reached.selected,reached.scan,reached.functions,budget,stable,
+    ⟨reached.selected,reached.scan,reached.functions,budget,stable.1,stable.2,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.body y z n Φ Γ c τ h⟩
   by_cases direct : c.wantAtRec c.unit s = none ∧
       Front.lay st Front.layDepth r.ty = some target
@@ -913,6 +996,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
   have bases : BaseRecording rs c := by
     sorry -- [baseRecording] effective tuple, map or sequence type at a base checked without expectation
+  have literal : CollectionSite kind → c.tyAt s = .ok target := by
+    intro form
+    refine collectionRead reached.finalState ?_ rawLayout
+    sorry -- [literalRecording] intrinsic type of a collection literal survives effective lookup
   have numeric : NumericSite kind → NumericRead c s target := by
     intro num
     obtain ⟨t,ty⟩ := numericScalar num checked
@@ -1034,7 +1121,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | tuple =>
     exact ⟨target,rawLayout,go.tupleTerm plain reached.toFrame reached.path checked rawLayout⟩
   | set es => exact False.elim (setForm ⟨es,rfl⟩)
-  | map => sorry -- [mapEntries] key and value induction
+  | map =>
+    exact ⟨target,rawLayout,go.mapTerm plain reached.toFrame reached.path checked rawLayout
+      (literal trivial)⟩
   | seq => sorry -- [sequenceElements] sibling join and EmptyLiteralType
   | setOf => sorry -- [setBinder] set binder induction
   | mapOf => sorry -- [mapBinder] map binder induction

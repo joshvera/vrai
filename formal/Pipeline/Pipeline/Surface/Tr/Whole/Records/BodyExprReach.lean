@@ -1,5 +1,5 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCollection
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
-import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
@@ -158,6 +158,14 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (plain : c.wantAtRec c.unit s = none)
       (pos : Element i b xs (tupleWants xs w) n u e t m) :
       VisitPath rs c true i u e t m
+  | argument {i b kind sp w n d a x t m y z τ}
+      (parent : VisitPath rs c true i b (.mk kind sp) w (n+1))
+      (plain : c.wantAtRec c.unit sp = none)
+      (pos : Slot i b kind w n d a x t m)
+      (checked : (Check.exprAt d x t).run a = .ok (y,z))
+      (layout : Front.lay st Front.layDepth y.ty = some τ)
+      (visit : ¬ BVLiteral τ x) :
+      VisitPath rs c true d a x t (m-1)
   | component {i b w n x j js s}
       (parent : VisitPath rs c true (i+3) b (.mk (.component x j js) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) :
@@ -218,6 +226,17 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
 /-- A flattened left intermediate has index false. The translator
 visits its syntax but only a true index can enter the checker IH. -/
 abbrev ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) := VisitPath rs c true
+
+/-- A checked collection slot includes direct literal arguments. Only
+slots that need a value translation become recursive value paths. -/
+def SlotPath (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
+    (a : St) (x : SExpr) (t : Option Check.Ty) (m : Nat) : Prop :=
+  ∃ i b kind sp w n, ValuePath rs c i b (.mk kind sp) w (n+1) ∧
+    c.wantAtRec c.unit sp = none ∧ Slot i b kind w n d a x t m
+
+def SlotStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b x w n y z}, SlotPath rs c i b x w n →
+    (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
 
 /-- For a flattened left branch the path carries the remaining fuel
 but does not provide a ValuePath for a recursive call. -/
