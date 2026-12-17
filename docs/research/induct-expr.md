@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 38
+# F0019 expression induction, #440 checkpoint 39
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,22 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 39 recovers the explicit initializer checks from the scan.
+The loop visits supplied fields in source order. `ExplicitReads` keeps
+the first declaration lookup, the conversion-depth check when needed,
+the expected-type scan for each initializer and the spread visit.
+
+`FieldValues.terms` consumes these facts in declaration order. It
+derives the destination wrapper from a typed argument and, for a
+destination mentioning `Nat`, the recorded layout. `RowValues.children`
+applies this proof in both the original scope and the deeper scope for
+a computed spread. The control supplies a Boolean and a natural number
+in reverse order, checks the resulting pair, and requires the duplicate
+field diagnostic on a second initializer for the Boolean.
+
+The 22 named obligations include `recordFields` for field lookup
+agreement, child arguments, spreads, variants and shorthand.
+
 Checkpoint 38 recovers the declaration and field budget for record
 literals from the selected scan. `ScanTrace.recordRoom` uses the actual
 field lookup. A successful constructor lookup outside `Option` requires
@@ -254,8 +270,6 @@ has fields or the expression has a spread. The empty, spread-free row
 needs none. Controls check the recorded owner and the Boolean layout
 at fuel two for an empty record, then the integer layout at fuel five
 for a singleton, with exhaustion one unit below each boundary.
-`recordFields` still covers variants, shorthand, nonempty field
-children and spreads. There are 22 named obligations.
 
 Checkpoint 37 handles a terminal else wrapped in a block with no
 statements and no recorded expectation at the wrapper. `strippedElse`

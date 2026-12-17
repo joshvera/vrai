@@ -67,11 +67,19 @@ structure IfScan (d : Nat) (c : Cx) (n : Nat) (test : SExpr) (yes : Block) (othe
   branch : BodyLimits.Scanned d c (n-1) (.block false yes)
   tail : BodyLimits.AtTypeScan d c n other
 
+def ExplicitReads (d : Nat) (c : Cx) (n : Nat) (fs : List Check.Field)
+    (gs : List (Ident × Option Expr)) (base : Option Expr) : Prop :=
+  (∀ x e, (x,some e) ∈ gs → ∃ f, fs.find? (·.name == x.text) = some f ∧
+    NatStep c e f.ty ∧ BodyLimits.AtTypeScan d c (n-3) e) ∧
+  (∀ e, base = some e → BodyLimits.AtTypeScan d c (n-1) e)
+
 /-- Both record syntaxes require trFields fuel, even with no fields.
 The effective type names either a struct or a variant declaration. -/
-def RecordScan (c : Cx) (s : Span) (n : Nat) : Prop :=
+def RecordScan (c : Cx) (s : Span) (n : Nat)
+    (gs : List (Ident × Option Expr)) (base : Option Expr) : Prop :=
   1 < n ∧ ∃ id name, c.tyAtRec c.unit s = some (.def_ id) ∧
-    ((∃ fs, c.st.types[id]? = some ⟨name,.struct fs⟩) ∨
+    ((∃ fs, c.st.types[id]? = some ⟨name,.struct fs⟩ ∧
+      (c.wantAtRec c.unit s = none → (∀ x, (x,none) ∉ gs) → ∃ d, ExplicitReads d c n fs gs base)) ∨
      ∃ cs, c.st.types[id]? = some ⟨name,.variant cs⟩)
 
 /-- The constructor-specific tests in the selected expression scan.
@@ -80,7 +88,7 @@ the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
   | .if_ test yes tail => ∃ other, tail = some other ∧
       (c.wantAtRec c.unit sp = none → ∃ d, IfScan d c (n-1) test yes other)
-  | .struct .. => RecordScan c sp n
+  | .struct _ _ gs base => RecordScan c sp n gs base
   | .guardedMatch .. => False
   | .setOf _ bs _ => bs ≠ []
   | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
@@ -166,6 +174,10 @@ private theorem enough {what} (h : budget c s n what = .ok ()) : 0 < n := by
   | zero => contradiction
   | succ n => exact Nat.succ_pos _
 
+theorem atTypeRoom (ok : AtTypeScan d c n e) : 0 < n := by
+  change (budget c e.sp n "expected type" >>= _) = .ok () at ok
+  exact enough (splitOK ok).choose_spec.1
+
 private theorem literalOwner {t recd j decl}
     (ordinary : ∀ u, t ≠ Check.Ty.option u)
     (hit : c.literalCtor t recd = some (j,decl)) :
@@ -207,9 +219,28 @@ private theorem fieldsOwner {t p decl}
     obtain ⟨id,name,cs,ty,kind⟩ := literalOwner ordinary hit
     exact ⟨id,name,ty,.inr ⟨cs,kind⟩⟩
 
-theorem recordRoom {p args fs base}
-    (ok : Scanned (d+1) c n (.value (.mk (.struct p args fs base) s))) :
-    RecordScan c s n := by
+private theorem explicitLoop {gs : List (Ident × Option Expr)} {out : PUnit.{1}}
+    {step : Ident × Option Expr → PUnit → Except Problem (ForInStep PUnit)}
+    {goal : Ident → Expr → Prop}
+    (full : ∀ x, (x,none) ∉ gs) (loop : forIn gs PUnit.unit step = .ok out)
+    (one : ∀ x e a, step (x,some e) PUnit.unit = .ok a → a = .yield PUnit.unit ∧ goal x e) :
+    ∀ x e, (x,some e) ∈ gs → goal x e := by
+  induction gs with
+  | nil => simp
+  | cons g gs ih =>
+    obtain ⟨id,_ | val⟩ := g
+    · exact False.elim (full id List.mem_cons_self)
+    rw [List.forIn_cons] at loop
+    obtain ⟨a,run,rest⟩ := splitOK loop
+    obtain ⟨rfl,hit⟩ := one id val a run
+    intro x e mem
+    rcases List.mem_cons.mp mem with eq | later
+    · cases eq; exact hit
+    · exact ih (fun y m => full y (List.mem_cons_of_mem _ m)) rest x e later
+
+theorem recordRoom {p args gs base}
+    (ok : Scanned (d+1) c n (.value (.mk (.struct p args gs base) s))) :
+    RecordScan c s n gs base := by
   change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at ok
   obtain ⟨_,_,flow⟩ := splitOK ok
   obtain ⟨_,_,body⟩ := splitOK flow
@@ -218,7 +249,8 @@ theorem recordRoom {p args fs base}
     if let .option _ := t then stop c s .optionStruct (Check.pathText p)
     let decl ← fields c t p
     budget c s (left c s n - 1) "record fields"
-    (_ : Result)) = .ok () at body
+    forIn gs PUnit.unit (_ : Ident × Option Expr → PUnit → Except Problem (ForInStep PUnit)) >>= _
+    ) = .ok () at body
   split at body
   · rename_i t h
     dsimp only at body
@@ -226,11 +258,46 @@ theorem recordRoom {p args fs base}
     · contradiction
     · rename_i other
       obtain ⟨decl,checked,rest⟩ := splitOK body
-      obtain ⟨_,cost,_⟩ := splitOK rest
+      obtain ⟨_,cost,rest⟩ := splitOK rest
       have pos := enough cost
       unfold left at pos
       obtain ⟨id,name,rfl,kind⟩ := fieldsOwner other checked
-      exact ⟨by omega,id,name,h,kind.imp_left (fun eq => ⟨_,eq⟩)⟩
+      refine ⟨by omega,id,name,h,kind.imp_left ?_⟩
+      intro structDecl
+      refine ⟨_,structDecl,?_⟩
+      intro plain full
+      refine ⟨d,?_⟩
+      obtain ⟨_,loop,spread⟩ := splitOK rest
+      constructor
+      · refine explicitLoop full loop ?_
+        intro x e a head
+        dsimp only at head
+        split at head <;> try contradiction
+        rename_i f lookup
+        obtain ⟨_,dest,ret⟩ := splitOK head
+        cases ret
+        refine ⟨rfl,f,lookup,?_⟩
+        change (if natNested f.ty && (c.wantAtRec c.unit e.sp).isNone then _ else _ : Result) = .ok _ at dest
+        constructor
+        · intro nested absent src hit
+          rw [ite_eq_left (by simp [nested,absent])] at dest
+          split at dest
+          · rename_i u found
+            change c.tyAtRec c.unit e.sp = some u at found
+            cases found.symm.trans hit
+            obtain ⟨_,checked,_⟩ := splitOK dest
+            exact ⟨c,checked⟩
+          · rename_i miss
+            exact False.elim (miss src hit)
+        · rw [show n-3 = left c s n - 1 - 1 - 1 by simp [left,plain]; omega]
+          split at dest
+          · split at dest
+            · exact (splitOK dest).choose_spec.2
+            · exact dest
+          · exact dest
+      · rintro e rfl
+        change AtTypeScan d c (left c s n - 1) e at spread
+        simpa [left,plain] using spread
   · contradiction
 
 theorem valueBranches {test yes tail}

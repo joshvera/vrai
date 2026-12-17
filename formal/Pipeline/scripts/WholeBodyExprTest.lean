@@ -112,6 +112,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
+    ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
     ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
     ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
@@ -1037,6 +1038,24 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
       | throw <| IO.userError "record translated below its field fuel boundary"
     unless msg == exhausted do throw <| IO.userError s!"unexpected record failure {msg}"
   IO.println "Checked an empty record and a singleton record at their field fuel boundaries"
+  let fs : List Check.Field := [⟨"x",.nat⟩,⟨"y",.bool⟩]
+  let initial : Check.St := { start with
+    types := #[⟨"Record",.struct fs⟩], typeUnits := #[0]
+    body := { ctx := .fn, owner := some (.def_ 0) } }
+  let gs : List (Ident × Option Expr) :=
+    [(⟨"y",7,8⟩,some (.mk (.bool true) ⟨10,14⟩)),(⟨"x",16,17⟩,some (.mk (.int 3) ⟨19,20⟩))]
+  let literal := Expr.mk (.struct p [] gs none) ⟨0,22⟩
+  let (_,st) ← IO.ofExcept (((Check.expr literal none).run initial).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "reordered" }
+  let term ← IO.ofExcept (tr 5 .empty (fun _ => none) cx literal)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+      .ok (.pair (.int 3) (.bool true)) do
+    throw <| IO.userError "record initializer order displaced a declared field"
+  let duplicate := gs ++ [(⟨"y",22,23⟩,some (.mk (.bool false) ⟨25,30⟩))]
+  let .error diag := (Check.expr (.mk (.struct p [] duplicate none) ⟨0,32⟩) none).run initial
+    | throw <| IO.userError "accepted duplicate field initializers"
+  unless diag.msg == "field y is given twice" do throw <| IO.userError diag.msg
+  IO.println "Checked declaration order and Nat conversion for reversed record fields"
 
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.

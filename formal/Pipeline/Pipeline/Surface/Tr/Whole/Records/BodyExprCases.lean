@@ -98,6 +98,75 @@ def RowChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
     ((∀ name, a.e ≠ .var name) →
       FieldChildren Φ (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper k fs gs true)
 
+/-- A supplied initializer needs the type chosen by the declaration
+lookup and its checked argument. trDest is assembled below. -/
+def FieldValues (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
+    (fs : List Check.Field) (gs : Families.Records.Entries) (spread : Bool) : Prop :=
+  ∀ f ∈ fs, ∀ t, c.lay f.ty = .ok t →
+    match gs.find? (·.1.text == f.name) with
+    | some (x,some e) => fs.find? (·.name == x.text) = some f ∧
+      (mentionsNat f.ty = true → RecordedLayout c e.sp t) ∧
+      ∃ a, trAt (k-1) Φ Γ c t e = .ok a
+    | some (_,none) => True
+    | none => spread = true
+
+theorem FieldValues.terms {k d fs gs base spread source}
+    (values : FieldValues Φ Γ c k fs gs spread)
+    (reads : ExplicitReads d source (k+2) fs gs base)
+    (full : ∀ x, (x,none) ∉ gs)
+    (same : ∀ e t, NatStep source e t → NatStep c e t) :
+    FieldChildren Φ Γ c k fs gs spread := by
+  intro f mem t lay
+  have input := values f mem t lay
+  cases found : gs.find? (·.1.text == f.name) with
+  | none => rw [found] at input; exact input
+  | some pair =>
+    have listed := List.mem_of_find?_eq_some found
+    rw [found] at input
+    obtain ⟨x,_ | e⟩ := pair
+    · exact False.elim (full x listed)
+    obtain ⟨hit,record,a,term⟩ := input
+    obtain ⟨g,lookup,step,scan⟩ := reads.1 x e listed
+    cases hit.symm.trans lookup
+    have room := ScanTrace.atTypeRoom scan
+    obtain ⟨m,rfl⟩ : ∃ m, k = m+2 := ⟨k-2,by omega⟩
+    rw [show m+2-1 = m+1 from rfl] at term
+    by_cases nat : mentionsNat f.ty = true
+    · have layout : Front.lay c.st Front.layDepth f.ty = some t := by
+        unfold Cx.lay at lay
+        split at lay <;> try contradiction
+        cases lay; assumption
+      exact (same e f.ty step).term nat (record nat) layout term
+    have scalar : ¬ (f.ty == .nat) = true := fun eq => nat (by rw [eq_of_beq eq]; rfl)
+    change ∃ a, trDest (m+2) Φ Γ c f.ty t e = .ok a
+    rw [trDest.eq_def]
+    by_cases met : (c.wantAtRec c.unit e.sp).isSome = true
+    · simp only [met,↓reduceIte,term]; exact ⟨_,rfl⟩
+    simp only [met,↓reduceIte,natNested,Bool.eq_false_iff.mpr nat,Bool.and_false,
+      Bool.false_eq_true,natDest,Bool.eq_false_iff.mpr scalar,Bind.bind,Except.bind,
+      pure,Except.pure,Bool.not_false,term]
+    exact ⟨_,rfl⟩
+
+def RowValues (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
+    (fs : List Check.Field) (ts : List Ty) (gs : Families.Records.Entries) :
+    Option SExpr → Prop
+  | none => FieldValues Φ Γ c k fs gs false
+  | some x => ∃ a, trAt (k+1) Φ Γ c (Front.tupTy ts) x = .ok a ∧
+    ((∃ name, a.e = .var name) → FieldValues Φ Γ c k fs gs true) ∧
+    ((∀ name, a.e ≠ .var name) →
+      FieldValues Φ (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper k fs gs true)
+
+theorem RowValues.children {k d fs ts gs base}
+    (values : RowValues Φ Γ c k fs ts gs base)
+    (reads : ExplicitReads d c (k+2) fs gs base) (full : ∀ x, (x,none) ∉ gs) :
+    RowChildren Φ Γ c k fs ts gs base := by
+  cases base with
+  | none => exact FieldValues.terms values reads full (fun _ _ step => step)
+  | some x =>
+    obtain ⟨a,term,direct,computed⟩ := values
+    exact ⟨a,term,fun var => (direct var).terms reads full (fun _ _ step => step),
+      fun bound => (computed bound).terms reads full (fun _ _ step => step)⟩
+
 theorem rowTerm {id name fs ts gs base}
     (layout : Families.Records.Layout c s id name fs ts)
     (row : RowChildren Φ Γ c n fs ts gs base) (p : _root_.Surface.Path) (args : List TypeExpr) :
@@ -157,7 +226,7 @@ def RowWork (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (s : Span)
     (raw : Check.Ty) (τ : Ty) (gs : Families.Records.Entries) (base : Option SExpr) : Prop :=
   ∀ {k id name fs ts}, n = k+1 → raw = .def_ id → τ = Front.tupTy ts →
     Families.Records.Layout c s id name fs ts → (fs ≠ [] ∨ base ≠ none) →
-    RowChildren Φ Γ c k fs ts gs base
+    ∀ {d}, ExplicitReads d c (k+2) fs gs base → RowValues Φ Γ c k fs ts gs base
 
 theorem BodyUse.recordTerm {p args gs base}
     (here : BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ)
@@ -174,7 +243,7 @@ theorem BodyUse.recordTerm {p args gs base}
     · exact Option.some.inj (hit.symm.trans read)
     · have bad : some Check.Ty.nat = some (.def_ id) := hit.symm.trans read
       cases bad
-  rcases kind with ⟨fs,decl⟩ | ⟨cs,decl⟩
+  rcases kind with ⟨fs,decl,scan⟩ | ⟨cs,decl⟩
   case inr => exact False.elim (ordinary (.inl ⟨id,name,cs,ty,decl⟩))
   have visible : c.st.opaqueTys.contains id = false := by
     rw [here.finalState,here.path.noOpaque]; rfl
@@ -184,10 +253,12 @@ theorem BodyUse.recordTerm {p args gs base}
   have row : Families.Records.Layout c s id name fs ts :=
     ⟨plain,by rw [Cx.checkTy,read]; rfl,by unfold Cx.lay; rw [layout]; rfl,decl,types⟩
   refine rowTerm row ?_ p args
-  by_cases empty : fs = []
-  case neg => exact kids rfl ty rfl row (.inl empty)
-  by_cases absent : base = none
-  case neg => exact kids rfl ty rfl row (.inr absent)
+  have full : ∀ x, (x,none) ∉ gs := fun x hit => ordinary (.inr ⟨x,hit⟩)
+  obtain ⟨d,reads⟩ := scan plain full
+  by_cases work : fs ≠ [] ∨ base ≠ none
+  · exact (kids rfl ty rfl row work reads).children reads full
+  have empty : fs = [] := Classical.byContradiction (fun h => work (.inl h))
+  have absent : base = none := Classical.byContradiction (fun h => work (.inr h))
   subst fs base
   intro f mem
   cases mem
