@@ -2,13 +2,24 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 159 named
+The `experimental-whole-batch` recipe builds it and checks all 166 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
-## Checkpoint 4 interface change request for #440
+## Checkpoint 4 annotation reads
+
+Round 11 (`722eabb7`) closes the limit gap below. The scanner compares
+the declaration-scope annotation with replay, including bare `Self`.
+[BodyStmtReads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+projects that comparison for predicates and ordinary action lets.
+A bound action instead exposes the selected key and the successful
+`annNoNat` check. Agreement with the original checker prefix is a
+separate lookup law. The direct and bound generic controls run in
+`WholeBodyLimitsTest`.
+
+## Checkpoint 4 interface change request for #440 (accepted)
 
 At `b1d187a7` (whole-bodies `5fe8f019`), a successful recording check,
 selection and scan still allow an action translation to fail. A generic

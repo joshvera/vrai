@@ -446,6 +446,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``NonCall.noProbe, ``Rhs.unannotated, ``StepRhs.unannotated, ``Rhs.nameReads,
     ``NonCall.nameReads, ``StmtReached.drawReads, ``Separate.bind, ``Separate.binding,
     ``Separate.move, ``StmtPath.separate, ``Frame.installName, ``Frame.afterName, ``Frame.afterChoice,
+    ``BodyLimits.BlockScan.predicateAnnotation, ``BodyLimits.BlockScan.actionAnnotation,
+    ``replayRead, ``StmtReached.notChoice, ``StmtReached.predicateRead, ``StmtReached.actionRead,
+    ``StmtReached.matchRead,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

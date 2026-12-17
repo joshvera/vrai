@@ -656,6 +656,67 @@ private theorem choiceAnnotation {c : Cx} {ann : Option TypeExpr} {v t}
     · obtain ⟨_,bad,_⟩ := splitRun read
       contradiction
 
+/-- The exact source reconstruction tested by round 11. This property
+retains the declaration check as well as the translator's replay. -/
+def AtDeclaration (c : Cx) (te : TypeExpr) (t : CTy) : Prop :=
+  ∃ source z, (callable c).source.get = some source ∧
+    (Check.ty te).run { source with cur := c.unit } = .ok (t,z)
+
+def PlainReplay (c : Cx) (te : TypeExpr) (e : Expr) (t : CTy) : Prop :=
+  replay c false te e = some t
+
+private theorem plainAnnotation {c : Cx} {te v t}
+    (read : annotation (callable c) false (some te) v = .ok t) :
+    ∃ ty, AtDeclaration c te ty ∧ PlainReplay c te v ty := by
+  simp only [annotation] at read
+  split at read <;> try contradiction
+  split at read <;> try contradiction
+  rename_i source found _ ty z checked
+  split at read
+  · rename_i same
+    exact ⟨ty,⟨source,z,found,checked⟩,eq_of_beq same⟩
+  · obtain ⟨_,bad,_⟩ := splitRun read
+    contradiction
+
+theorem BlockScan.predicateAnnotation {n : Nat} {c : Cx} {p te e s xs tail}
+    (h : BlockScan c false n (.let_ p (some te) e s :: xs) tail) :
+    ∃ t, AtDeclaration c te t ∧ PlainReplay c te e t := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  simp only [Bool.false_eq_true,↓reduceIte] at head
+  obtain ⟨_,read,_⟩ := splitRun head
+  exact plainAnnotation read
+
+def ActionKeyAt (c : Cx) (e : Expr) (key : Option String) : Prop :=
+  actionKey c e = .ok key
+
+/-- Keep the positive and negative scan probes separate. The call
+proof can use the recorded signature to pick the appropriate side. -/
+theorem BlockScan.actionAnnotation {n : Nat} {c : Cx} {p te e s xs tail}
+    (h : BlockScan c true n (.let_ p (some te) e s :: xs) tail)
+    (plain : ∀ path fn a arg, e.k = .call (.mk (.path path) fn) [.mk a arg] →
+      Check.pathText path ≠ "one_of") :
+    (ActionKeyAt c e none ∧ ∃ t, AtDeclaration c te t ∧ PlainReplay c te e t) ∨
+    (∃ key, ActionKeyAt c e (some key) ∧ c.annNoNat (some te) = .ok ()) := by
+  simp only [BlockScan,block,List.forIn_cons] at h
+  obtain ⟨_,loop,_⟩ := splitRun h
+  obtain ⟨_,head,_⟩ := splitRun loop
+  simp only [↓reduceIte] at head
+  split at head
+  all_goals try
+    rename_i path fn a arg eq
+    rw [ite_eq_right (fun key => plain path fn a arg eq (eq_of_beq key))] at head
+  all_goals
+    obtain ⟨key,probe,next⟩ := splitRun head
+    cases key with
+    | none =>
+      obtain ⟨_,read,_⟩ := splitRun next
+      exact .inl ⟨probe,plainAnnotation read⟩
+    | some key =>
+      obtain ⟨_,read,_⟩ := splitRun next
+      exact .inr ⟨key,probe,choiceAnnotation read⟩
+
 /-- A successful scan of a one_of head has already excluded a
 destructured binder and a Nat annotation. -/
 theorem BlockScan.oneOf {n : Nat} {c : Cx} {p ann path fn a e sp s xs tail}
