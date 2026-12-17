@@ -46,7 +46,7 @@ def aba_terminals() -> dict[str, str]:
     return dict.fromkeys(["State::unforg_ltl", "State::corr_ltl", "State::agreement_ltl"], "holds")
 
 
-def graph_seven(order: tuple[int, ...] = (1, 35, 3, 26, 27, 13, 22, 4, 18, 21)) -> dict[str, str]:
+def graph_seven(order: tuple[int, ...] = (1, 35, 3, 34, 9, 49, 22, 4, 18, 21)) -> dict[str, str]:
     """Replay init_check, explore, all pending each steps, trc and a terminal self-loop."""
     text = source("specs/mc_reachability.spock")
     edges = unique(((int(v), set(map(int, re.findall(r"\d+", values))))

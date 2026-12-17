@@ -349,7 +349,7 @@ successor processing enables a changing step. Weak fairness of `next` rules
 out waiting forever there. This proves `termination` for every order.
 
 For `live`, check 1 and explore in order
-`1, 35, 3, 26, 27, 13, 22, 4, 18, 21`, processing every new successor
+`1, 35, 3, 34, 9, 49, 22, 4, 18, 21`, processing every new successor
 between explorations. No batch discovers 50. Vertex 21 has no successors,
 so `done` becomes true. The predecessor steps build a path from 1 ending
 at 21. Only the terminal self-loop remains, which satisfies weak fairness.
