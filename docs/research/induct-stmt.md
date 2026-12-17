@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 488 named
+The `experimental-whole-batch` recipe builds it and checks all 531 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -16,6 +16,14 @@ from an earlier statement, a child check, a later statement or the
 tail. Each source subtree has zero occurrences of this resolution
 key. The remaining proof must exclude writes from disjoint syntax
 and separately account for ordinary fallback.
+
+[`Apart.statement`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartStmt.lean)
+reduces both earlier and later statements to expression checks.
+[`Apart.action`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartAction.lean)
+separates a probe's own write from checks of its receiver, type arguments
+and actual arguments. The gate follows a refutable guard, a draw and a
+bound action in one specialized state. It checks all four function
+writes and excludes resolutions at the pattern and `one_of` spans.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

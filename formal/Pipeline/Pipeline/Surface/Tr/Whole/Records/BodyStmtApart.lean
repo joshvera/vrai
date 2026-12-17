@@ -86,24 +86,63 @@ private theorem emptyTuple (d) : Safe r (Check.tyAt d default) := by
     rw [Check.tyAt.eq_def]
     exact seq ret fun _ => ret
 
+theorem loop {xs : List α} {init : β} {f : α → β → M (ForInStep β)}
+    (h : ∀ a c, Safe r (f a c)) : Safe r (forIn xs init f) := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil]; exact ret
+  | cons a xs ih =>
+    rw [List.forIn_cons]
+    apply seq (h _ _)
+    intro next; cases next
+    · exact ret
+    · apply ih
+
+theorem attempt {f : M α} {g : Check.Diag → M α} (x : Safe r f)
+    (y : ∀ d, Safe r (g d)) : Safe r (tryCatch f g) := by
+  intro s t a run
+  change tryCatch (f.run s) (fun d => (g d).run s) = _ at run
+  cases eq : f.run s with
+  | error d => rw [eq] at run; exact y d run
+  | ok p => cases p; rw [eq] at run; cases run; exact x eq
+
+theorem changeState {f : St → St} (keep : ∀ s, (f s).monoRes = s.monoRes) :
+    Safe r (modify f : M Unit) := by
+  intro s t a run hit
+  cases run
+  unfold Slot.hit at hit
+  rw [keep] at hit
+  exact hit
+
 /- Follow only the outer checker operation. In particular, leave cache keys
-and the names in diagnostics opaque when splitting type-checking branches. -/
+and the names in diagnostics opaque when splitting checker branches. -/
 open Lean Meta Elab Tactic in
-private partial def safeType (g : MVarId) : TacticM Unit := g.withContext do
+private partial def safeCheck (g : MVarId) : TacticM Unit := g.withContext do
   let t := (← instantiateMVars (← g.getType)).consumeMData
   if t.isForall then
     let (_,g) ← g.intro1
-    return ← safeType g
-  unless t.isAppOf ``Safe do throwError "unexpected type check {t}"
-  let e := t.appArg!.headBeta.consumeMData
+    return ← safeCheck g
+  unless t.isAppOf ``Safe do throwError "unexpected checker goal {t}"
+  let mut e := t.appArg!.headBeta.consumeMData
+  while e.isLet do e := (e.letBody!.instantiate1 e.letValue!).headBeta.consumeMData
+  let g ← if e == t.appArg! then pure g else g.change (mkApp t.appFn! e)
   if (← matchMatcherApp? e).isSome then
-    for m in ← Split.splitMatch g e do safeType m
+    for m in ← Split.splitMatch g e do safeCheck m
     return
+  if e.isAppOf ``List.mapM then
+    if let some _ ← observing? (withReducible g.assumption) then return
+  if e.isAppOf ``modify then
+    let [h] ← g.applyConst ``changeState | throwError "expected state update"
+    let (_,h) ← h.intro1
+    return ← h.refl
   let rule := match e.getAppFn.constName? with
     | some ``Bind.bind => ``seq
     | some ``Pure.pure => ``ret
     | some ``MonadState.get => ``getState
     | some ``ite => ``branch
+    | some ``List.mapM => ``listMap
+    | some ``ForIn.forIn => ``loop
+    | some ``MonadExcept.tryCatch => ``attempt
+    | some ``Check.showTy => ``Setup.displayQuiet
     | some ``Check.bad | some ``Check.err | some ``MonadExcept.throw => ``failure
     | some ``Check.scopedPath => ``Setup.scopePath
     | some ``Check.qualify => ``Setup.qualify
@@ -111,27 +150,28 @@ private partial def safeType (g : MVarId) : TacticM Unit := g.withContext do
     | some ``Check.namedTypeAt => ``Setup.named
     | some ``Check.resultTy => ``Setup.result
     | some ``Check.instTysAt => ``Setup.instantiate
+    | some (.str _ name) => ``Safe ++ name.toName
     | _ => .anonymous
-  if rule.isAnonymous then
+  if rule.isAnonymous || !(← getEnv).contains rule || (← Term.getDeclName?) == some rule then
     for x in ← getLCtx do
-      if x.type.getForallBody.isAppOf ``Safe then
+      if (← instantiateMVars x.type).getForallBody.isAppOf ``Safe then
         if x.kind == .auxDecl then continue
         if let some _ ← observing? (do
           let [] ← withReducible (g.apply x.toExpr) | throwError "unresolved child"
           pure ()) then return
-    throwError "missing type rule for {e}\n{g}"
+    throwError "missing resolution rule for {e}\n{g}"
   if rule.getPrefix == (``Setup.result).getPrefix then
     let [m] ← g.applyConst ``quiet | throwError "expected one setup operation"
     let [] ← m.applyConst rule | throwError "unresolved setup"
     return
-  for m in ← g.applyConst rule do safeType m
+  for m in ← g.applyConst rule do safeCheck m
 
 open Lean Elab Tactic in
-elab "check_apart_type" : tactic => do
-  safeType (← getMainGoal)
+elab "check_apart" : tactic => do
+  safeCheck (← getMainGoal)
   replaceMainGoal []
 
-private theorem generic {key sp} {args : List TypeExpr}
+theorem generic {key sp} {args : List TypeExpr}
     (items : ∀ t ∈ args, ∀ d, Safe r (Check.tyAt d t)) :
     Safe r (Check.instGenericAt d key args sp) := by
   cases d with
@@ -140,7 +180,7 @@ private theorem generic {key sp} {args : List TypeExpr}
     have all : Safe r (args.mapM (Check.tyAt d)) := listMap fun x m => items x m _
     rw [Check.instGenericAt.eq_def]
     dsimp only
-    check_apart_type
+    check_apart
 
 private theorem path {p sp} {args : List TypeExpr}
     (items : ∀ t ∈ args, ∀ d, Safe r (Check.tyAt d t)) :
@@ -158,7 +198,7 @@ private theorem path {p sp} {args : List TypeExpr}
   have inst : ∀ key, Safe r (Check.instGenericAt d key args sp) := fun _ => generic items
   rw [Check.tyAt.eq_def]
   dsimp only
-  check_apart_type
+  check_apart
 
 theorem ty {x} (values : Values r)
     (room : Sites.AtMost (Sites.resolution r.sp) (visit n (.ty x)) 0) :
@@ -180,7 +220,7 @@ theorem ty {x} (values : Values r)
       | anyTrait =>
         rw [Check.tyAt.eq_def]
         dsimp only
-        check_apart_type
+        check_apart
       | range lo hi incl =>
         rw [visit.eq_def] at room
         dsimp only at room

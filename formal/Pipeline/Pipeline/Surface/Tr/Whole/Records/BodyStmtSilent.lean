@@ -79,7 +79,7 @@ inductive Children (recv : Option Expr) (args : List Arg) : St → St → Prop w
       Children recv args s t
   | trans {s u t : St} : Children recv args s u → Children recv args u t → Children recv args s t
 
-private theorem arguments {ps name sp vs}
+theorem arguments {ps name sp vs}
     (run : (Check.callArgsAt d args ps name sp).run s = .ok (vs,t)) :
     Children recv args s t := by
   cases d with
@@ -276,7 +276,7 @@ theorem matching (n : Nat) (i params pat ty sub) :
     dsimp only
     setup_quiet ih home
 
-private theorem displayQuiet (t : Check.Ty) : Quiet (Check.showTy t) := by
+theorem displayQuiet (t : Check.Ty) : Quiet (Check.showTy t) := by
   intro s u v h i
   cases display _ h
   rfl
@@ -380,6 +380,16 @@ theorem named (d name) : Quiet (Check.namedTypeAt d name) := by
     dsimp only
     unfold Check.q Check.unit
     setup_quiet alias ret
+
+theorem receiverKey (d ty) : Quiet (Check.defKey?At d ty) := by
+  intro s t a h i
+  cases defKey d ty h
+  rfl
+
+theorem methodKey (ty name v) : Quiet (Check.methodKey ty name v) := by
+  intro s t a h i
+  cases method ty name v h
+  rfl
 
 end Setup
 

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtApart
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartStmt
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
@@ -663,16 +663,13 @@ inductive Outside (sp : Span) : St → St → Prop where
   | value {s t x w v d n}
       (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.expr x)) 0)
       (run : (Check.exprAt d x w).run s = .ok (v,t)) : Outside sp s t
-  | statement {s t x d n}
-      (apart : AtMost (resolution sp) (Slots.statements n x) 0)
-      (run : (Check.stepStmtAt d x).run s = .ok ((),t)) : Outside sp s t
   | result {s t x state d n}
       (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.expr x)) 0)
       (run : (Check.stepAt d x state).run s = .ok ((),t)) : Outside sp s t
 
 def Change (sp : Span) (P : St → Prop) := ∃ a b, Outside sp a b ∧ ¬ P a ∧ P b
 
-variable {P : St → Prop} {sp : Span} {recv : Option SExpr} {args : List Arg} {pre : List SStmt}
+variable {sp : Span} {recv : Option SExpr} {args : List Arg} {pre : List SStmt}
 
 def Hit (c : Cx) (sp : Span) (k : String) (a : St) :=
   a.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = some (.fn k)
@@ -693,22 +690,37 @@ theorem children {k} (sep : Separate sp n pre ann recv args xs tail)
     · exact left before middle
     · exact right middle after
 
-theorem earlier {ss start} (path : Before d start ss b xs) :
-    ∃ pre, ss = pre ++ xs ∧ (¬ P start → P b →
-      ∀ n, (∀ x ∈ pre, AtMost (resolution sp) (Slots.statements n x) 0) → Change sp P) := by
+private theorem valuesOfNoChange {k} (no : ¬ Change sp (Hit c sp k)) :
+    Apart.Values ⟨c.key,c.unit,sp,k⟩ := by
+  rintro depth x want ⟨fuel,room⟩ u v a run late
+  apply Classical.byContradiction
+  intro early
+  exact no ⟨u,v,.value room run,early,late⟩
+
+theorem statementChange {k x}
+    (room : AtMost (resolution sp) (Slots.statements n x) 0)
+    (run : (Check.stepStmtAt d x).run b = .ok ((),m))
+    (before : ¬ Hit c sp k b) (after : Hit c sp k m) : Change sp (Hit c sp k) := by
+  apply Classical.byContradiction
+  intro no
+  exact before (Apart.statement (valuesOfNoChange no) room run after)
+
+theorem earlier {ss start k} (path : Before d start ss b xs) :
+    ∃ pre, ss = pre ++ xs ∧ (¬ Hit c sp k start → Hit c sp k b →
+      ∀ n, (∀ x ∈ pre, AtMost (resolution sp) (Slots.statements n x) 0) → Change sp (Hit c sp k)) := by
   induction path with
   | here => exact ⟨[],rfl,fun before after => (before after).elim⟩
   | @next a u x ys _ run ih =>
     obtain ⟨pre,rfl,left⟩ := ih
     refine ⟨pre ++ [x],by simp,?_⟩
     intro before after i apart
-    by_cases mid : P a
+    by_cases mid : Hit c sp k a
     · exact left before mid i fun y h => apart y (List.mem_append_left _ h)
-    · exact ⟨a,u,.statement (apart x (by simp)) run,mid,after⟩
+    · exact statementChange (apart x (by simp)) run mid after
 
-theorem later {state} (room : AtMost (resolution sp) (suffix n xs tail) 0)
+theorem later {state k} (room : AtMost (resolution sp) (suffix n xs tail) 0)
     (run : (steps d state xs tail).run b = .ok ((),m))
-    (before : ¬ P b) (after : P m) : Change sp P := by
+    (before : ¬ Hit c sp k b) (after : Hit c sp k m) : Change sp (Hit c sp k) := by
   induction xs generalizing b with
   | nil =>
     simp only [steps,List.forIn_nil,pure_bind] at run
@@ -716,8 +728,8 @@ theorem later {state} (room : AtMost (resolution sp) (suffix n xs tail) 0)
   | cons x xs ih =>
     obtain ⟨a,head,rest⟩ := stepsCons run
     obtain ⟨first,last⟩ := room.suffixCons
-    by_cases mid : P a
-    · exact ⟨b,a,.statement first head,before,mid⟩
+    by_cases mid : Hit c sp k a
+    · exact statementChange first head before mid
     · exact ih last rest mid
 
 private theorem pushed (ws : List BodyBindings.Write) (a : St) :
@@ -747,12 +759,7 @@ theorem headChange {k}
       cases ret
       apply Classical.byContradiction
       intro no
-      have values : Apart.Values ⟨c.key,c.unit,sp,k⟩ := by
-        rintro depth x want ⟨fuel,room⟩ u v a run late
-        apply Classical.byContradiction
-        intro early
-        exact no ⟨u,v,.value room run,early,late⟩
-      exact before (Apart.ty values (sep.annotation _ rfl) h mid)
+      exact before (Apart.ty (valuesOfNoChange no) (sep.annotation _ rfl) h mid)
   · exact children sep path mid after
 
 def Inherited (c : Cx) (sp : Span) (k : String) : Prop :=
@@ -790,7 +797,7 @@ theorem StmtReached.inherited {sp recv args k}
     have bound := Sites.source (k := Sites.resolution sp)
       (BodyLimits.roots_spanInjective selected) row.unit src
     rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites] at bound
-    obtain ⟨pre,cut,left⟩ := Sites.earlier (sp := sp) (P := Sites.Hit c sp k) prev
+    obtain ⟨pre,cut,left⟩ := Sites.earlier (sp := sp) (c := c) (k := k) prev
     rw [cut] at bound
     have apart := Sites.separate (p := p) (s := s) (pre := pre) site bound
     rw [key] at empty hit

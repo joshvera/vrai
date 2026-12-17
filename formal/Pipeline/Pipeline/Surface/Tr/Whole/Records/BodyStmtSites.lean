@@ -48,16 +48,16 @@ private theorem seq (p : Grows k a) (q : Grows k b) :
 private theorem pureStep : Grows k (pure ()) := by
   intro x y h; cases h; exact Nat.le_refl _
 
-private theorem mark {role sp} : Grows k (add role sp) := by
+theorem mark {role sp} : Grows k (add role sp) := by
   intro x y h; cases h; simp [List.count_cons]
 
-private theorem many {xs : List α} {f : α → Collect} (p : ∀ x, Grows k (f x)) :
+theorem many {xs : List α} {f : α → Collect} (p : ∀ x, Grows k (f x)) :
     Grows k (xs.forM f) := by
   induction xs with
   | nil => exact pureStep
   | cons x xs ih => exact seq (p x) ih
 
-private theorem optional {x : Option α} {f : α → Collect} (p : ∀ x, Grows k (f x)) :
+theorem optional {x : Option α} {f : α → Collect} (p : ∀ x, Grows k (f x)) :
     Grows k (x.forM f) := by cases x; exact pureStep; exact p _
 
 private def Yield (k : Key) (f : Walk (ForInStep Unit)) :=
@@ -110,7 +110,7 @@ theorem node {d : Nat} {x : Node} : Grows k (visit d x) := by
     dsimp only
     count_keys
 
-private theorem stmt {x d} : Grows k (statements d x) := by
+theorem stmt {x d} : Grows k (statements d x) := by
   cases x <;> simp only [statements] <;>
     (repeat' first | apply node | apply seq | apply optional | intro)
 
@@ -175,7 +175,7 @@ def argSites (n : Nat) (a : Arg) : Collect :=
   match a with
   | .mk _ e => visit n (.expr e)
 
-private theorem arg (a : Arg) : Grows k (argSites n a) := by cases a; exact node
+theorem arg (a : Arg) : Grows k (argSites n a) := by cases a; exact node
 
 variable {e tail : Expr} {sp : Span} {recv : Option Expr} {args : List Arg}
 

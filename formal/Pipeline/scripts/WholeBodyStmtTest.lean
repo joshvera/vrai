@@ -995,6 +995,28 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "second owner lost its dispatch write")
   let some (.fn "otherRead") := post.monoRes.get? ("other",slot)
     | throw (IO.userError "second owner displaced the earlier target")
+  let probe (name : String) (i : Nat) (args : List Arg) : SExpr :=
+    let p : Span := ⟨i,i+4⟩
+    .mk (.call (.mk (.path ⟨[⟨name,p⟩],p⟩) p) args) ⟨i,i+6⟩
+  let binder (name : String) (p : Span) : Pattern :=
+    .mk (.path ⟨[⟨name,p⟩],p⟩) p
+  let act := { current with callables :=
+    (current.callables.insert "pool" (.fn [] (.set .bool))).insert "tick" (.action [.bool] .bool) }
+  let .ok ((),guarded) := (Check.stepStmtAt 18 (.requireLet (.mk (.bool true) key)
+    (probe "read" 31 []) default)).run act
+    | throw (IO.userError "specialized guard failed")
+  let .ok ((),draw) := (Check.stepStmtAt 18 (.let_ (binder "x" ⟨39,40⟩) none
+    (probe "one_of" 41 [.mk none (probe "pool" 51 [])]) default)).run guarded
+    | throw (IO.userError "specialized draw failed")
+  let .ok ((),bound) := (Check.stepStmtAt 18 (.let_ (binder "y" ⟨59,60⟩) none
+    (probe "tick" 61 [.mk none (probe "read" 71 [])]) default)).run draw
+    | throw (IO.userError "specialized action binding failed")
+  let atPath := fun i => bound.monoRes.get? ("test",0,i,i+4)
+  let (some (.fn "read"),some (.fn "pool"),some (.fn "tick"),some (.fn "read")) :=
+      (atPath 31,atPath 51,atPath 61,atPath 71)
+    | throw (IO.userError "guard, draw argument or bound action lost a specialized write")
+  unless (atPath key.lo).isNone && (atPath 41).isNone do
+    throw (IO.userError "pattern or one_of fabricated a dispatch target")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1541,6 +1563,17 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.Setup.instantiate, ``Calls.Setup.alias, ``Calls.Setup.named,
     ``Apart.quiet, ``Apart.seq, ``Apart.ret, ``Apart.getState, ``Apart.failure,
     ``Apart.branch, ``Apart.listMap, ``Apart.body, ``Apart.endpoint, ``Apart.ty,
+    ``Sites.mark, ``Sites.many, ``Sites.arg, ``Sites.stmt, ``Sites.optional,
+    ``Calls.Setup.receiverKey, ``Calls.Setup.methodKey, ``Calls.Setup.displayQuiet,
+    ``Calls.arguments, ``Apart.loop, ``Apart.changeState, ``Apart.attempt, ``Apart.generic,
+    ``Apart.note, ``Apart.actuals, ``Apart.different, ``Apart.argsClear,
+    ``Apart.methodParts, ``Apart.callParts, ``Apart.pathSpan, ``Apart.genericParts, ``Apart.action,
+    ``Apart.Safe.defOf, ``Apart.Safe.showQ, ``Apart.Safe.bvWant, ``Apart.Safe.expectTy,
+    ``Apart.Safe.variantCtors, ``Apart.Safe.structFields, ``Apart.Safe.structPattern,
+    ``Apart.Safe.bind, ``Apart.Safe.addRef, ``Apart.Safe.addStep, ``Apart.Safe.enter,
+    ``Apart.Safe.leave, ``Apart.Safe.scope, ``Apart.Safe.missing, ``Apart.Safe.resolveCtorAt,
+    ``Apart.Safe.letPatternAt, ``Apart.Safe.patternAt, ``Apart.Safe.positional,
+    ``Apart.annotation, ``Apart.statement, ``Sites.statementChange,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
