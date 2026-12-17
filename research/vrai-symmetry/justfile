@@ -25,6 +25,30 @@ build:
 keep-reference: registration-digest
     python3 -B schedules.py ../../spock/target/release/spock results
 
+v1: registration-digest
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir results
+    exec > >(tee results/run.log) 2>&1
+    echo "revision=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT runner=ubuntu-24.04 memory=12g cache=none"
+    rustc +1.97 -Vv
+    cargo +1.97 -V
+    python3 --version
+    if grep -F keep-bridge ../../.github/workflows/release.yml; then exit 1; fi
+    cmp keep_protocol.spock ../../reference/research/vrai-symmetry/keep_protocol.spock
+    sha256sum drive.rs *.py keep_protocol.spock PREREGISTRATION.md ../../{reference/,}spock/Cargo.lock
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+    frozen=../../reference/spock
+    examples="$frozen/crates/spock_trace/examples"
+    mkdir -p "$examples"
+    cp drive.rs "$examples/keep_v1.rs"
+    (cd "$frozen" && cargo +1.97 build --locked -p spock_trace --example keep_v1 --config 'profile.dev.package."*".opt-level=0')
+    cp "$frozen/target/debug/examples/keep_v1" results/driver
+    sha256sum results/driver > results/reference.sha256
+    PYTHONUNBUFFERED=1 python3 -B v1.py
+    sha256sum -c results/reference.sha256
+    (cd results && find . -type f ! -name run.log ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+
 keep-probe:
     #!/usr/bin/env bash
     set -euo pipefail
