@@ -3,6 +3,7 @@ import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
+import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 
 /-! Keep the proved parts of the expression induction independent of
 the local, incomplete case split. -/
@@ -47,7 +48,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
     ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
-    ``Descent.lessTerm]
+    ``Descent.lessTerm, ``contextIndexRun, ``armOrder.perm, ``matchRun,
+    ``ArmSteps.rowIndices, ``sourceRows_indices, ``ArmSchedule.atIndex]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -596,5 +598,45 @@ private def checkLe (l r : Expr) (fuel : Nat) (expected : Bool) : IO Unit := do
     if let .ok _ := (Check.expr bad none).run start then
       throw <| IO.userError "accepted incompatible <= operands"
   IO.println "Checked numeric <= and nested subsets in both operand orders at the fuel boundary"
+
+-- The empty first arm gets its element type from the later wildcard.
+-- The match must still select and report arms in source order.
+private def matchSeq (flag : Bool) (later : Expr) : Expr :=
+  .mk (.match_ (.mk (.bool flag) ⟨1,6⟩) [
+    .mk (.mk (.bool true) ⟨8,12⟩) (.mk (.seq []) ⟨16,18⟩) ⟨8,18⟩,
+    .mk (.mk .wild ⟨20,21⟩) later ⟨20,28⟩]) ⟨0,29⟩
+
+#eval show IO Unit from do
+  let values := Expr.mk (.seq [.mk (.int 7) ⟨26,27⟩]) ⟨25,28⟩
+  for flag in [true,false] do
+    let e := matchSeq flag values
+    let (v,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    unless v.ty == .seq .int && st.tyAt.get? (0,16,18) == some (.seq .int) do
+      throw <| IO.userError "later arm failed to type the empty first sequence"
+    let cx : Cx := { st, unit := 0, fn := "matchSeq" }
+    let term ← IO.ofExcept (tr 8 .empty (fun _ => none) cx e)
+    unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+        .ok (.seq (if flag then [] else [.int 7])) do
+      throw <| IO.userError "match followed inference order instead of source order"
+    let .error msg := tr 7 .empty (fun _ => none) cx e
+      | throw <| IO.userError "translated both sequence arms below the fuel boundary"
+    unless msg == exhausted do throw <| IO.userError s!"unexpected match failure {msg}"
+  let seed := Expr.mk (.path ⟨[⟨"xs",⟨25,27⟩⟩],⟨25,27⟩⟩) ⟨25,27⟩
+  let initial := { start with body :=
+    { ctx := .fn, scopes := [[("xs",.seq .int,.iface "Later")]] } }
+  let (later,_) ← IO.ofExcept (((Check.expr seed none).run initial).mapError (·.msg))
+  let .iface "Later" := later.plain | throw <| IO.userError "missing interface on the seed"
+  let (v,_) ← IO.ofExcept (((Check.expr (matchSeq true seed) none).run initial).mapError (·.msg))
+  let .none := v.plain | throw <| IO.userError "match inherited the later arm's interface"
+  let early := Arm.mk (.mk .wild ⟨8,9⟩) (.mk (.bool false) ⟨13,18⟩) ⟨8,18⟩
+  let other := Arm.mk (.mk (.bool true) ⟨20,24⟩) (.mk (.bool true) ⟨28,32⟩) ⟨20,32⟩
+  let test := fun arms => Expr.mk (.match_ (.mk (.bool true) ⟨1,5⟩) arms) ⟨0,33⟩
+  checkFuelBoundary (test [early,other]) (some .bool) .bool .bool 4 (some false)
+  let number := Arm.mk (.mk (.bool true) ⟨8,12⟩) (.mk (.int 1) ⟨16,17⟩) ⟨8,17⟩
+  let flag := Arm.mk (.mk .wild ⟨20,21⟩) (.mk (.bool true) ⟨28,32⟩) ⟨20,32⟩
+  for bad in [test [other],test [number,flag]] do
+    if let .ok _ := (Check.expr bad none).run start then
+      throw <| IO.userError "accepted nonexhaustive or incompatible match arms"
+  IO.println "Checked match inference order, source priority, coverage and wildcard fuel"
 
 end ScalarPairs

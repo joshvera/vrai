@@ -63,15 +63,14 @@ the checker state, so the first expression starts in the original state. -/
 def seedIndex (xs : List SExpr) (indices : List Nat) : Check.M (Option Nat) :=
   indices.findM? fun i => do return !(← Check.needsContext xs[i]!)
 
-theorem seedIndexRun {xs : List SExpr} {indices : List Nat} {choice}
-    (run : (seedIndex xs indices).run s = .ok (choice,z)) :
+theorem contextIndexRun (item : Nat → SExpr) {indices : List Nat} {choice}
+    (run : (indices.findM? fun i => do return !(← Check.needsContext (item i))).run s = .ok (choice,z)) :
     z = s ∧ ∀ i, choice = some i → i ∈ indices := by
   induction indices with
   | nil =>
     cases run
     exact ⟨rfl,by simp⟩
   | cons i rest ih =>
-    unfold seedIndex at run
     rw [List.findM?] at run
     obtain ⟨flag,u,probe,tail⟩ := bindRun run
     obtain ⟨test,_,checked,ret⟩ := bindRun probe
@@ -82,6 +81,11 @@ theorem seedIndexRun {xs : List SExpr} {indices : List Nat} {choice}
       exact ⟨rfl,by intro j hit; cases hit; exact List.mem_cons_self⟩
     · obtain ⟨eq,mem⟩ := ih tail
       exact ⟨eq,fun j hit => List.mem_cons_of_mem _ (mem j hit)⟩
+
+theorem seedIndexRun {xs : List SExpr} {indices : List Nat} {choice}
+    (run : (seedIndex xs indices).run s = .ok (choice,z)) :
+    z = s ∧ ∀ i, choice = some i → i ∈ indices := by
+  exact contextIndexRun (fun i => xs[i]!) run
 
 /-- The only nontrivial scalar layout identification is that Nat and
 ranges erase to Int. Retain signedness, width and static decimal types. -/
