@@ -154,14 +154,34 @@ value binding. The gate tests a character literal after an annotated let.
 Only the static checker accepts it. The integer control passes selection
 and scanning under the ordinary checker.
 
+[BodyLayout.casesOfScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+recovers the state type from the selected recording on a successful scan.
+It replaces only the target type in the input. The error branch retains
+the exact scanner diagnostic. The [layout induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutBuild.lean)
+follows the scanned fields, map keys and values, and variant payloads.
+Its generated-check depth is a parameter until the production call at 400.
+It preserves the state variable through nested binders and retains the
+positions of constructors without payload checks.
+
+[BodyLayout.construct](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutRange.lean)
+derives `stateOf` and `typeOkOf`. For a range, recover each bound in its
+recording unit, specialization and annotation scope. The proof handles
+integer literals recorded as Int without coercion. Other endpoints still
+need an expression proof at the scanned occurrence in each enclosing
+target environment. `BodyLayout.families` uses this construction and
+`checkedModes` to supply the first two arguments of `familySound`.
+The [layout audit](../../formal/Pipeline/scripts/WholeBodyLayoutTest.lean)
+specializes the result to literal endpoints. The executable test checks
+both keys of a nested map and the exclusive upper bound of a variant
+payload, including a one-unit change in the generated-check budget.
+
 The result remains conditional. `Expressions` still needs lookup and fuel
 facts, frame stability, call probes, coercions, field children and the
 cases listed in `Pending`.
 `Remainder` needs the let rules, pattern bindings and remaining step forms.
 These are hypotheses of the composition theorem. The source grammar and
-the scan do not ask for child translations. General layout construction
-and the independent classification of scanner errors in `checkedCases`
-also remain open.
+the scan do not ask for child translations. The independent classification
+of scanner errors in `checkedCases` remains open.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the

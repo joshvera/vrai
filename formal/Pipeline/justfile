@@ -219,7 +219,11 @@ experimental-whole-batch:
     lake build Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
     lake env lean -j1 scripts/WholeBodyFamiliesTest.lean | tee "$log"
     grep -Fxq 'Verified 27 expression and record composition axiom reports' "$log"
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
+    lake env lean -j1 scripts/WholeBodyLayoutTest.lean | tee "$log"
+    grep -Fxq 'Verified 44 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
+    grep -Fxq 'Checked both map keys, variant payload bounds and generated check depth' "$log"
     # A panic can return a default value and leave the evaluation successful.
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked constructor shadowing and arm tests in predicates and actions' "$log"
