@@ -100,6 +100,52 @@ open Pipeline.Surface.Tr in
   unless s == sp do throw <| IO.userError "selection rejected the wrong occurrence"
   IO.println "Checked committed guard, disjoint write, same-site replay and duplicate syntax"
 
+-- A recorded Option<Nat> to Option<Int> conversion still walks the
+-- entire type, even though the destination contains no Nat.
+private def optionConversion (n : Nat) : Graph :=
+  let decl (p : Nat) (name leaf : String) (rhs : Expr) :=
+    let t := (List.range n).foldr (fun i a => applied "Option" (p+8+8*i) a)
+      (ty leaf (p+8+8*n))
+    Stmt.let_ (.mk (.path (path name (p+4))) ⟨p+4,p+5⟩) (some t) rhs ⟨p,rhs.sp.hi+1⟩
+  let inner : Block := .mk [decl 500 "a" "Nat" (ref "None" 1200),
+    decl 1300 "b" "Int" (ref "a" 2000)] (.mk (.bool true) ⟨2006,2010⟩) ⟨490,2013⟩
+  let ok := Stmt.let_ (.mk (.path (path "ok" 485)) ⟨485,487⟩) none
+    (.mk (.block inner) ⟨490,2013⟩) ⟨481,2014⟩
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
+    (nextBody := some (.mk [ok] (.mk .selfValue ⟨2016,2020⟩) ⟨208,2022⟩))
+  { g with files := g.files.map fun f => { f with ast := ⟨f.ast.items.map fun
+    | .impl i => .impl { i with span := ⟨63,2024⟩, items := i.items.map fun fn =>
+        if fn.name.text == "next" then { fn with span := ⟨178,2022⟩ } else fn }
+    | .model _ => .model ⟨ident "demo" 2032, none,
+        [entry "init" 2040, entry "next" 2070], ⟨2026,2100⟩⟩
+    | x => x⟩ } }
+
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  for n in [63,64] do
+    let st ← IO.ofExcept ((Check.checkModel (optionConversion n) "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError s!"Option depth {n} failed selection"
+    let r := rs.next
+    let cx := (Cx.forCall st r.unit r.key r.fn.name.text).bind "a"
+    let nest (t : Check.Ty) := (List.range n).foldl (fun a _ => Check.Ty.option a) t
+    let read := ref "a" 2000
+    unless r.key == "State::next" && r.unit == 0 &&
+        cx.tyAtRec 0 read.sp == some (nest .nat) && cx.wantAtRec 0 read.sp == some (nest .int) do
+      throw <| IO.userError s!"Option depth {n} lost the recorded conversion at the local read"
+    let src ← IO.ofExcept (cx.lay (nest .nat))
+    let Γ := fun x => if x == cx.name "a" then some src else none
+    let _ ← IO.ofExcept (tr 999 .empty Γ {cx with met := some (0,2000,2001)} read)
+    let translated := (trModel st).map fun _ => ()
+    match n, scan st, translated with
+    | 63, .ok (), .ok _ => pure ()
+    | 64, .error ⟨.limit .natDepth,0,"State::next",⟨2000,2001⟩,_⟩,
+        .error "translator: out of fuel" => pure ()
+    | 64, .ok (), .error "translator: out of fuel" =>
+      throw <| IO.userError "scan accepted 64 recorded Option layers but translation exhausted fuel"
+    | _, report, result =>
+      throw <| IO.userError s!"Option depth {n}, scan {repr report}, translation {repr result}"
+  IO.println "Checked recorded Option conversion at 63 and 64 layers"
+
 -- Spend the production budget one guard at a time.
 private def guardStmts (count : Nat) : List Stmt :=
   (List.range count).map fun i =>

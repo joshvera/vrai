@@ -150,7 +150,14 @@ by the fixture grammar. This adds no whole-model admissions to that grammar.
 The experimental [checked-body scan](research/whole-bodies.md#executable-scan-and-controls)
 for #440 requires a checked Boolean result for every selected invariant and
 constraint. It reports Option constructors written as struct literals under
-`OptionStruct`. The checker records specialized action keys at the base path
+`OptionStruct`. For recorded conversions, the scan follows `natMeet` at
+every destination except scalar `Nat`, even if the destination contains
+no `Nat`. Each `Option` layer and the leaf consume one unit of the
+64-unit allowance. The [boundary controls](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L103)
+accept 63 layers and report `NatDepth` at the local read for 64 layers.
+Unrecorded destinations retain the separate `trDest` rule.
+
+The checker records specialized action keys at the base path
 and tracks conflicting ordinary and instance writes. Before root selection,
 the [occurrence check](research/whole-bodies.md#occurrence-identity) requires
 distinct spans per checker unit and role, including sites with no write.
