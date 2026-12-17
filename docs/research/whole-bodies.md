@@ -279,9 +279,19 @@ owner, unit, span and tag with a source witness. `RequestLimit.rejects`
 rules out a successful scan using that witness alone after selection.
 This covers state limits, the initial site and value budget of a range
 endpoint or direct tail, terminal syntax, and an empty action budget.
-`OpenVisit` still carries failed statements, recursive expressions and
-nontrivial actions. Proving named limits or checker impossibility for
-these cases remains necessary for `checkedCases`.
+
+For `require`, the witness accounts for the expected-type budget and
+the direct bitvector literal path. For `requireLet`, the scrutinee and
+[pattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyPatternFailure.lean)
+are separate visits. A pattern witness follows constructor fields and
+tuple children by position, charging for earlier children and the
+final empty list. A failed lookup of a positional constructor stays a
+missing record. Only a named limit can justify a refusal.
+
+`OpenVisit` still carries failed bindings, recursive expressions,
+nontrivial actions and missing type or constructor evidence in guards.
+Proving named limits or checker impossibility for these cases remains
+necessary for `checkedCases`.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
