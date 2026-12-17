@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecords
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 
 /-! F0019, #440. Value-match inference can visit an arm out of order.
@@ -223,5 +223,91 @@ theorem ValueRuns.source {a : St} {p : Pattern} {body : SExpr} {sp : Span}
   obtain ⟨_,_,_,q,entry,m,w,y,same,enter,pattern,child⟩ := rowRun runs mem
   rw [pos] at same; cases same
   exact ⟨pat,v,q,entry,m,w,y,hit,enter,pattern,child⟩
+
+open Front (lay layAll layDepth)
+
+/-- The sibling rule only widens Nat to Int. Traverse tuple cells
+at their own layout depth, including empty and nested products. -/
+private theorem siblingLayouts (st : St) (n : Nat) :
+    (∀ a, lay st n (Check.siblingTy a) = lay st n a) ∧
+    (∀ as_ : List CTy, layAll st n (as_.map Check.siblingTy) = layAll st n as_) := by
+  induction n with
+  | zero => exact ⟨fun _ => rfl, fun _ => rfl⟩
+  | succ n ih =>
+    obtain ⟨single,many⟩ := ih
+    constructor
+    · intro a
+      cases a <;> rw [Check.siblingTy] <;> try rfl
+      all_goals simp only [lay,single,many]
+    · intro as_
+      cases as_ with
+      | nil => rfl
+      | cons a as_ => rw [List.map_cons,layAll,layAll,single,many]
+
+private theorem expectedRows {target : CTy} (runs : ValueRuns d xs t b want order rows z)
+    (known : want = some target) :
+    ∀ row ∈ rows, lay st n row.2.2.ty = lay st n target := by
+  induction runs with
+  | done => simp
+  | cons source enter pattern child leave later ih =>
+    cases known
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr child
+    exact List.forall_mem_cons.mpr ⟨trace.expectedLayout,ih rfl⟩
+
+/-- Whether the checker retains the first type or widens it, every
+completed branch has that same target layout. -/
+theorem ValueRuns.layout {target : CTy}
+    (runs : ValueRuns d xs t b want order rows z)
+    (result : joined want (seed want none rows) rows = some target) :
+    ∀ row ∈ rows, lay st n row.2.2.ty = lay st n target := by
+  cases want with
+  | some w =>
+    change some w = some target at result
+    exact expectedRows runs result
+  | none =>
+    cases rows with
+    | nil => simp
+    | cons row rs =>
+      obtain ⟨i,pat,v⟩ := row
+      change some (Check.joinSiblings v.ty (((i,pat,v)::rs).map (·.2.2.ty))) = some target at result
+      have same : lay st n target = lay st n v.ty := by
+        rw [← Option.some.inj result,Check.joinSiblings]
+        split
+        · rfl
+        · exact (siblingLayouts st n).1 _
+      rw [same]
+      refine List.forall_mem_cons.mpr ⟨rfl,?_⟩
+      intro row mem
+      cases runs with
+      | cons _ _ _ _ _ later =>
+        exact (expectedRows (st := st) (n := n) (target := Check.siblingTy v.ty)
+          later rfl row mem).trans ((siblingLayouts st n).1 _)
+
+/-- At a source position, the scoped expression has the layout of
+the recorded match, including any outer expected-value conversion. -/
+theorem valueArmLayout {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
+    {result : V} {τ : Ty} {after : St} {p : Pattern} {body : SExpr} {sp : Span}
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after n Γ c τ)
+    (pos : xs[i]? = some (.mk p body sp)) :
+    ∃ v u start order rows finish q a pat m w r y, (Check.exprAt d e none).run b = .ok (v,u) ∧
+      InferenceOrder xs want u start order ∧ ValueRuns d xs v.ty start want order rows finish ∧
+      (sourceRows xs.length rows)[i]? = some (i,pat,r) ∧
+      Check.enter.run q = .ok ((),a) ∧
+      (Check.patternAt d p v.ty none).run a = .ok (pat,m) ∧
+      (Check.exprAt d body w).run m = .ok (r,y) ∧ lay st layDepth r.ty = some τ := by
+  obtain ⟨v,u,start,order,rows,finish,expr,picked,runs,_,join,_⟩ := valueMatch visit
+  obtain ⟨pat,r,q,a,m,w,y,found,enter,pattern,child⟩ := runs.source picked pos
+  obtain ⟨_,_,read⟩ := List.mem_filterMap.mp (List.mem_of_getElem? found)
+  have row := List.mem_of_find?_eq_some read
+  have intrinsic : lay st layDepth raw.ty = some τ := by
+    obtain ⟨j,_,_,depth,trace⟩ := BodyExpr.traceExpr visit.effective
+    have eq := Nat.succ.inj (Nat.succ.inj depth)
+    subst j
+    have same := trace.body
+    rw [visit.body] at same
+    cases same
+    exact trace.intrinsicLayout.trans visit.layout
+  exact ⟨v,u,start,order,rows,finish,q,a,pat,m,w,r,y,expr,picked,runs,found,enter,pattern,child,
+    (runs.layout join _ row).trans intrinsic⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

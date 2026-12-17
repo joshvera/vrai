@@ -105,6 +105,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``LiteralTree.lookups, ``structPatternLimit, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
     ``inferFirst, ``sourceRowAt,
     ``InferenceOrder.perm, ``ValueRuns.indices, ``valueMatch, ``ValueRuns.source,
+    ``ValueRuns.layout, ``valueArmLayout,
     ``stepArmLookups, ``stepArmPlan,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
