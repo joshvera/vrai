@@ -82,6 +82,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
     ``seqChecksRun, ``seqValueDomainRun,
+    ``Schedule.element, ``seqLiteralDomainRun, ``SeqPrefix.literal,
     ``seqConsRun, ``ScanTrace.seqHeads, ``ScanTrace.firstSequence,
     ``ScanTrace.setBinders, ``ScanTrace.keyBinders, ``ScanTrace.mapBinders,
     ``seqBodyRun, ``closedLength, ``foldTerm, ``SeqInputs.term, ``SeqInputs.translate,
@@ -388,6 +389,11 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let literal := ExprKind.seq [two,one,.mk (.int 2) ⟨20,21⟩]
   let closed := ExprKind.set [one,two]
   let empty := ExprKind.range two one true
+  let untyped := Binder.mk name (.in_ (.mk (.seq []) ⟨13,22⟩)) ⟨8,22⟩
+  let .error err := (Check.expr (.mk (.seqOf ref [untyped] none) ⟨1,23⟩) none).run start
+    | throw <| IO.userError "accepted an empty sequence domain without a type"
+  unless err.msg == "an empty sequence needs a type here, such as a field's" do
+    throw <| IO.userError s!"wrong empty sequence domain error {err.msg}"
   for (kind,fuel,values) in [(literal,6,[2,1,2]),(closed,8,[1,2]),(empty,6,[])] do
     let binder := Binder.mk name (.in_ (.mk kind ⟨13,22⟩)) ⟨8,22⟩
     let e := Expr.mk (.seqOf ref [binder] none) ⟨1,23⟩

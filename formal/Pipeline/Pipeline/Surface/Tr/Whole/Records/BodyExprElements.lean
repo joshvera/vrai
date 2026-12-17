@@ -70,6 +70,44 @@ variable {b z : St} {d i : Nat} {xs : List SExpr} {indices : List Nat}
   {w first : Option Check.Ty} {pre : Option (Nat × V)} {t ty : Check.Ty}
   {out vs : List V} {sp : Span} {v : V}
 
+/-- A reused entry points back to the check that selected the seed.
+All other entries have an actual check in the loop. -/
+private theorem Steps.element (steps : Steps d xs pre t b indices w z)
+    (j : Nat) (mem : j ∈ indices) :
+    (∃ y, pre = some (j,y)) ∨
+      ∃ a u y m, StepPosition d xs pre b indices w j a u ∧
+        (Check.exprAt d xs[j]! u).run a = .ok (y,m) ∧ LayoutEq y.ty t := by
+  induction steps with
+  | nil => contradiction
+  | check fresh run shape _ ih =>
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact .inr ⟨_,_,_,_,.here fresh,run,shape⟩
+    rcases ih later with hit | ⟨a,u,y,m,pos,checked,layout⟩
+    · exact .inl hit
+    exact .inr ⟨a,u,y,m,.next fresh run pos,checked,layout⟩
+  | reuse hit _ ih =>
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact .inl ⟨_,hit⟩
+    rcases ih later with cached | ⟨a,u,y,m,pos,checked,layout⟩
+    · exact .inl cached
+    exact .inr ⟨a,u,y,m,.skip hit pos,checked,layout⟩
+
+/-- Index by source occurrence, including when equal expressions repeat. -/
+theorem Schedule.element (schedule : Schedule d xs b t z w)
+    (j : Nat) (lt : j < xs.length) :
+    ∃ a u y m, ListPosition d xs b w j a u ∧
+      (Check.exprAt d xs[j]! u).run a = .ok (y,m) ∧ LayoutEq y.ty t := by
+  cases schedule with
+  | direct order steps =>
+    rcases steps.element j (List.mem_range.mpr lt) with ⟨_,bad⟩ | ⟨a,u,y,m,pos,run,layout⟩
+    · contradiction
+    exact ⟨a,u,y,m,.direct order pos,run,layout⟩
+  | seed pick checked shape steps =>
+    rcases steps.element j (List.mem_range.mpr lt) with ⟨_,hit⟩ | ⟨a,u,y,m,pos,run,layout⟩
+    · cases hit
+      exact ⟨_,_,_,_,.first pick,checked,shape⟩
+    exact ⟨a,u,y,m,.later pick checked pos,run,layout⟩
+
 private def batch (d : Nat) (xs : List SExpr) (indices : List Nat)
     (pre : Option (Nat × V)) (first want : Option Check.Ty) (out : List V) :
     Check.M (List V × Check.Ty) := do
@@ -317,6 +355,34 @@ theorem seqRun {x : SExpr}
   cases d with
   | zero => rw [Check.sameTypeAt] at checked; contradiction
   | succ i => exact ⟨i,ty,rfl,rfl,sameRun (by simp) checked⟩
+
+/-- A literal domain has no expected type. The empty literal cannot
+pass, and the inferred sequence type fixes the schedule's element type. -/
+theorem seqLiteralDomainRun {p t}
+    (run : (seqDomainCheck d (.in_ (.mk (.seq xs) p))).run b = .ok (t,z)) :
+    ∃ x ys i v m, xs = x::ys ∧ d = i+5 ∧
+      Trace (i+2) b (.mk (.seq (x::ys)) p) none v m v z ∧
+      v.ty = .seq t ∧ Schedule i (x::ys) b t m none := by
+  obtain ⟨k,y,rfl,checked,ty⟩ := seqValueDomainRun run
+  obtain ⟨i,v,m,rfl,trace⟩ := traceExpr checked
+  have body := trace.body
+  have eq : y = v := trace.resultEq
+  subst y
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases xs with
+    | nil =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte] at body
+      contradiction
+    | cons x ys =>
+      obtain ⟨j,a,rfl,shape,schedule⟩ := seqRun body
+      rw [shape] at ty
+      rcases ty with bad | hit
+      · contradiction
+      · cases hit
+        exact ⟨x,ys,j,v,m,rfl,rfl,trace,shape,schedule⟩
 
 theorem setRun {x : SExpr}
     (run : (Check.exprBodyAt (d+1) (.mk (.set (x::xs)) sp) w).run b = .ok (v,z)) :

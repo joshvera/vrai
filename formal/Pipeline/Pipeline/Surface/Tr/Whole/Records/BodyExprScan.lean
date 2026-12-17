@@ -42,6 +42,23 @@ def SeqPrefix (c : Cx) (visit : Nat → SExpr → Prop) : Nat → List Binder �
     ∀ x xs, LiteralDomain c b (x::xs) →
       (∀ e ∈ x::xs, visit (n-2) e) ∧ SeqPrefix c visit (n-1) bs
 
+/-- Pair the scan with each check in the literal's actual schedule.
+The scanner uses one fuel value for all indices, even for a later seed.
+Agreement of the final type read with the checker write is separate. -/
+theorem SeqPrefix.literal {visit n pat es p s bs d b t z u}
+    (steps : SeqPrefix c visit n (.mk pat (.in_ (.mk (.seq es) p)) s :: bs))
+    (run : (seqDomainCheck d (.in_ (.mk (.seq es) p))).run b = .ok (t,z))
+    (read : BodyLimits.typed c p = some (.seq u)) :
+    ∃ i, d = i+5 ∧ SeqPrefix c visit (n-1) bs ∧
+      ∀ j, j < es.length → visit (n-2) es[j]! ∧
+        ∃ a w y m, ListPosition i es b none j a w ∧
+          (Check.exprAt i es[j]! w).run a = .ok (y,m) ∧ LayoutEq y.ty t := by
+  obtain ⟨x,xs,i,_,_,rfl,rfl,_,_,schedule⟩ := seqLiteralDomainRun run
+  obtain ⟨each,rest⟩ := steps.2.2 x xs ⟨pat,p,s,u,rfl,read⟩
+  refine ⟨i,rfl,rest,fun j lt => ⟨each _ ?_,schedule.element j lt⟩⟩
+  rw [getElem!_pos (x::xs) j lt]
+  exact List.getElem_mem lt
+
 /-- The constructor-specific tests in the selected expression scan.
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/

@@ -1,6 +1,11 @@
-# F0019 expression induction, #440 checkpoint 28
+# F0019 expression induction, #440 checkpoint 29
 
-## Interface change request for #440, recorded option conversions
+## Accepted ICR #8, recorded option conversions
+
+Whole-bodies `dd97e9c5` applies the change below. The shared scanner
+now checks every recorded destination except scalar `Nat`. Its graph
+control accepts 63 option layers and reports `.natDepth` at 64.
+The following reproducer describes the earlier scanner.
 
 At `9d8aa505` with whole-bodies `110278b4`, the `effectiveMeet`
 obligation has a counterexample. A recorded coercion can exhaust
@@ -235,6 +240,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 29 pairs a literal domain's checker and scanner visits.
+`seqLiteralDomainRun` recovers the sequence check, its element type
+and the checker schedule. The domain supplies no expected type, so
+the checker rejects an empty literal even though the scan alone can
+stop there. The control checks that rejection alongside the successful
+empty range.
+
+`Schedule.element` recovers the checker state, expected type and layout
+at each source index. When the checker selected a later sibling as
+the seed, the proof uses its original check and skips the cached entry.
+`SeqPrefix.literal` pairs every index with a scan at the same fuel
+and retains the scan of the suffix. It requires a final sequence type
+read. Agreement with the pattern recording and child translation in
+the extended scope remain open in `sequenceBinder`.
 
 Checkpoint 28 follows the scan across consecutive nonempty literal
 sequence domains. `ScanTrace.seqHeads` reads the actual indexed loop.
@@ -725,7 +745,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 251 named results for dependencies outside `propext`,
+It checks 254 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
