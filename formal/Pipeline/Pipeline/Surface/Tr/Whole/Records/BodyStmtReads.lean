@@ -629,7 +629,9 @@ theorem StmtReached.callSites {sp recv args}
       exact ⟨pre ++ [x],by simp⟩
   obtain ⟨pre,rfl⟩ := cut before
   rw [unit]
-  refine ⟨q.item,src,pre,loc,body,Sites.separate (p := p) (s := s) site ?_⟩
+  have paid := Sites.reservedBody site body
+  have outside := Sites.outside (BodyLimits.roots_spanInjective selected) row.unit src paid
+  refine ⟨q.item,src,pre,loc,body,outside,Sites.separate (p := p) (s := s) site ?_⟩
   rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites] at bound
   exact bound
 

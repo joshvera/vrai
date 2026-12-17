@@ -1103,6 +1103,22 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "nested conditional lost its specialized type")
   unless val.ty == .set .bool && (recorded.monoRes.get? ("test",0,420,479)).isNone do
     throw (IO.userError "conditional changed type or wrote at the nested if span")
+  let bound (p : Span) : TypeExpr :=
+    let limit : SExpr := .mk (.call (.mk (.path ⟨[⟨"size",p⟩],p⟩) ⟨501,505⟩) []) ⟨501,507⟩
+    .mk (.range (.mk (.int 0) ⟨498,499⟩) limit true) ⟨498,507⟩
+  let unused (p : Span) : FnItem := { (default : FnItem) with
+    ret := bound p
+    body := .mk [] (.mk (.int 0) ⟨510,511⟩) ⟨509,512⟩ }
+  let siblings (p : Span) : File := ⟨(file separate).items ++ [.fn (unused p)]⟩
+  let .ok () := BodyLimits.Occurrence.check [siblings ⟨501,505⟩] 0
+    | throw (IO.userError "disjoint resolution in a sibling signature was rejected")
+  let .ok (_,fromSig) := (Check.tyAt 28 (bound key)).run
+      { base with callables := base.callables.insert "size" (.fn [] .int) }
+    | throw (IO.userError "sibling range endpoint failed")
+  let some (.fn "size") := fromSig.resAt.get? (0,key.lo,key.hi)
+    | throw (IO.userError "aliased signature did not write an ordinary function")
+  let .error (.alias 0 (.resolution,10,14)) := BodyLimits.Occurrence.check [siblings key] 0
+    | throw (IO.userError "sibling signature supplied a resolution for inferred Some")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1677,6 +1693,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.expectedTables, ``Apart.Safe.expectedV, ``Apart.Safe.pairCheckedV, ``Apart.Safe.binaryValuesAt,
     ``Apart.operands, ``Apart.chain, ``Apart.Bodies.prev, ``Apart.Bodies.probe, ``Apart.pairRhs, ``Apart.pair,
     ``Apart.defaultBinary, ``Apart.typedChain, ``Apart.binary, ``Apart.loopThen, ``Apart.conditional,
+    ``Sites.fileRoom, ``Sites.AtLeast.member, ``Sites.AtMost.others, ``Sites.reservedBody, ``Sites.outside,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

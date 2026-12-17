@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 598 named
+The `experimental-whole-batch` recipe builds it and checks all 603 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -62,6 +62,14 @@ pair checks. [`Apart.conditional`](../../formal/Pipeline/Pipeline/Surface/Tr/Who
 keeps the bounds for the current expression and every collected branch.
 The gate checks an empty first set, a later chain of unions and a final
 block. The nested conditional receives a type and no function resolution.
+
+[`Sites.outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSites.lean)
+reserves the callee key across the caller's entire source unit.
+It separates all signatures, impl arguments and struct fields,
+including the signature of the action itself. The gate records an
+ordinary function in an unused sibling's return-type bound. Its
+path can coexist with inferred `Some` only at a distinct resolution
+span, even when the expression spans stay distinct in both runs.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
