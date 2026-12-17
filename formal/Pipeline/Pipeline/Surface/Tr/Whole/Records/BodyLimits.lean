@@ -23,7 +23,7 @@ private def value (go : Visit) : ValueVisit := fun c n e => go c n (.value e)
 private def atType (go : Visit) (c : Cx) (fuel : Nat) (e : Expr) : Result := do
   budget c e.sp fuel "expected type"
   match typed c e.sp, e.k with
-  | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => pure ()
+  | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => site c e.sp
   | _, _ => value go c (fuel-1) e
 
 private def dest (go : Visit) (c : Cx) (fuel : Nat) (t : CTy) (e : Expr) : Result := do
@@ -65,12 +65,47 @@ private def record (go : Visit) (c : Cx) (n : Nat) (s : Span) (p : Path)
       | _ => missing c x.span "shorthand resolution"
   if let some b := base then atType go c n b
 
+/-- A missing declaration alone is insufficient evidence of an intrinsic.
+Check the receiver, method and arity against the ordinary checker rules. -/
+private def intrinsic (t : CTy) (name : String) (arity : Nat) : Bool :=
+  let cast := name.startsWith "to_" && (Check.bvType? (name.drop 3).toString).isSome
+  match t, name, arity with
+  | .bv .., "to_int", 0 => true
+  | .bv .., _, 1 => (Check.bvModifier name).isSome
+  | .int, "to_nat", 0 | .range .., "to_nat", 0 => true
+  | .set _, "len", 0 | .set _, "is_empty", 0 | .set _, "subsets", 0
+  | .set (.set _), "flatten", 0 => true
+  | .set a, "min", 0 | .set a, "max", 0 => Check.isInt a
+  | .map .., "len", 0 | .map .., "is_empty", 0 | .map .., "keys", 0
+  | .map .., "contains_key", 1 | .map .., "remove", 1 | .map .., "update", 2
+  | .seq _, "len", 0 | .seq _, "is_empty", 0 | .seq _, "head", 0 | .seq _, "tail", 0
+  | .seq _, "elements", 0 | .seq _, "push", 1 | .seq _, "update", 2 | .seq _, "slice", 2 => true
+  | _, _, 0 => (Check.isBv t || Check.isInt t) && cast
+  | _, _, _ => false
+
+/-- A lookup with no write can still inherit a declaration from another
+occurrence. Check dispatch before classifying an action or following an edge. -/
+private def dispatch (c : Cx) (e : Expr) (s : Span) : Except Problem (Option Check.Res) := do
+  let r ← resolution c s
+  if r.isSome then
+    let implicit := match e.k with
+      | .method x m args => (typed c x.sp).any (intrinsic · m.text args.length)
+      | .field x f => match typed c x.sp with
+        | some (.def_ i) => match c.st.types[i]? with
+          | some { kind := .struct fs, .. } => fs.any (·.name == f.text)
+          | _ => false
+        | _ => false
+      | .call (.mk (.path p) _) _ => ["maps","enabled","steps_to"].contains (Check.pathText p)
+      | _ => false
+    if implicit then stop c s .siteConflict "intrinsic or field inherited a resolution"
+  return r
+
 private def actionKey (c : Cx) (e : Expr) : Except Problem (Option String) := do
   let s ← match e.k with
     | .method _ m _ => pure m.span
     | .call (.mk (.path p) _) _ | .call (.mk (.genericPath p _ (some _)) _) _ => pure p.span
     | _ => return none
-  let some (.fn k) ← resolution c s | return none
+  let some (.fn k) ← dispatch c e s | return none
   let some (.action ..) := c.st.callables.get? k | return none
   return some k
 
@@ -110,15 +145,15 @@ private def invoke (go : Visit) (c : Cx) (n : Nat) (s : Span) (key : String)
     consts := c.consts }
   go own (n-2-args.length) (.block step f.body)
 
-private def call (go : Visit) (c : Cx) (n : Nat) (s : Span) (callee : Expr)
+private def call (go : Visit) (c : Cx) (n : Nat) (e : Expr) (callee : Expr)
     (args : List Arg) : Result := do
   let p ← match callee.k with
     | .path p | .genericPath p _ (some _) => pure p
-    | _ => missing c s "callee path"
-  match ← resolution c p.span with
+    | _ => missing c e.sp "callee path"
+  match ← dispatch c e p.span with
   | some (.fn k) => invoke go c (n-1) p.span k none args
   | some (.ctor t i) =>
-    let some k := (ctors c t)[i]? | missing c s "constructor"
+    let some k := (ctors c t)[i]? | missing c e.sp "constructor"
     for (.mk _ a,f) in args.zip k.fields do dest go c (n-2) f.ty a
   | _ =>
     match Check.pathText p, args with
@@ -305,24 +340,6 @@ private def binary (go : Visit) (c : Cx) (n : Nat) (op : BinaryOp) (a b : Expr) 
     atType go c n a
     atType go c n b
 
-/-- A missing declaration alone is insufficient evidence of an intrinsic.
-Check the receiver, method and arity against the ordinary checker rules. -/
-private def intrinsic (t : CTy) (name : String) (arity : Nat) : Bool :=
-  let cast := name.startsWith "to_" && (Check.bvType? (name.drop 3).toString).isSome
-  match t, name, arity with
-  | .bv .., "to_int", 0 => true
-  | .bv .., _, 1 => (Check.bvModifier name).isSome
-  | .int, "to_nat", 0 | .range .., "to_nat", 0 => true
-  | .set _, "len", 0 | .set _, "is_empty", 0 | .set _, "subsets", 0
-  | .set (.set _), "flatten", 0 => true
-  | .set a, "min", 0 | .set a, "max", 0 => Check.isInt a
-  | .map .., "len", 0 | .map .., "is_empty", 0 | .map .., "keys", 0
-  | .map .., "contains_key", 1 | .map .., "remove", 1 | .map .., "update", 2
-  | .seq _, "len", 0 | .seq _, "is_empty", 0 | .seq _, "head", 0 | .seq _, "tail", 0
-  | .seq _, "elements", 0 | .seq _, "push", 1 | .seq _, "update", 2 | .seq _, "slice", 2 => true
-  | _, _, 0 => (Check.isBv t || Check.isInt t) && cast
-  | _, _, _ => false
-
 private def expression (go : Visit) (c : Cx) (left : Nat) (e : Expr) : Result := do
   let s := e.sp
   site c s
@@ -352,7 +369,7 @@ private def expression (go : Visit) (c : Cx) (left : Nat) (e : Expr) : Result :=
     budget c s (n-xs.length) "map entries"
   | .struct p _ fs base => record go c n s p fs base
   | .field x f =>
-    if let some (.fn key) := ← resolution c f.span then
+    if let some (.fn key) := ← dispatch c e f.span then
       v x
       invoke go c n f.span key (some x) []
     else expected x
@@ -368,15 +385,16 @@ private def expression (go : Visit) (c : Cx) (left : Nat) (e : Expr) : Result :=
     | .bitVec _ => v x
     | _ => expected x
   | .binary op a b => binary go c (n-1) op a b
-  | .call callee args => call go c n s callee args
+  | .call callee args => call go c n e callee args
   | .method recv m args =>
+    let method ← dispatch c e m.span
     if let .range lo hi _ := recv.k then
       if m.text == "len" then
         atType go c (n-1) lo
         atType go c (n-1) hi
         return
     value go c (n-1) recv
-    if let some (.fn key) := ← resolution c m.span then
+    if let some (.fn key) := method then
       invoke go c (n-1) m.span key (some recv) args
     else
       unless (typed c recv.sp).any (intrinsic · m.text args.length) do

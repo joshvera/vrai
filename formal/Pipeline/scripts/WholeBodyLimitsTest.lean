@@ -22,7 +22,7 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 -- State { x: value } or State { x }, followed by the identity action.
 private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item := [])
     (initBody : Option Block := none) (predicate : Option FnItem := none)
-    (setting := "invariants") (nextTail : Option Expr := none) : Graph :=
+    (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := []) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
@@ -36,7 +36,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
   let items : List Item := decls ++ [
     .struct ⟨ident "State" 33, [], [⟨ident "x" 41, field, ⟨41, 60⟩⟩], [], ⟨26, 62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
-            tyArgs := [], span := ⟨63, 218⟩, items := [init, next] ++ predicate.toList },
+            tyArgs := [], span := ⟨63, 218⟩, items := [init, next] ++ predicate.toList ++ extra },
     .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
@@ -332,6 +332,8 @@ private def writes (second : String) : Graph :=
     | throw <| IO.userError "root write"
   let .ok (_, restored) := (Check.noteRes ⟨240,251⟩ (.fn "State::init")).run clash
     | throw <| IO.userError "root restore"
+  let .error {kind := .limit .siteConflict, span := ⟨240,251⟩, ..} := roots restored
+    | throw <| IO.userError "a conflicting request satisfied the selected premise"
   let .error {kind := .limit .siteConflict, span := ⟨240,251⟩, ..} := scan restored
     | throw <| IO.userError "restoring the ordinary root erased the collision"
   IO.println "Checked instance resolution collisions"
@@ -360,6 +362,62 @@ private def writes (second : String) : Graph :=
 #eval observe "receiver path" (graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
   (nextTail := some (ref "self" 210))) fun st =>
     st.resAt.get? (0,210,214) == some (.local_ "self")
+
+private def naturalDomain (i : Int) : Graph :=
+  let bind := Stmt.let_ (.mk (.path (path "x" 532)) ⟨532,533⟩) none
+    (.mk (.int i) ⟨536,538⟩) ⟨528,539⟩
+  let f : FnItem := ⟨false, .fn, ident "f" 510, none, [], ty "Nat" 520,
+    .mk [bind] (ref "x" 540) ⟨526,542⟩, ⟨506,542⟩, []⟩
+  comprehension false (.mk (.call (ref "f" 135) []) ⟨135,138⟩) [.fn f]
+
+#eval show IO Unit from do
+  let converted := fun (st : Check.St) => st.wantAt.get? (0,540,541) == some .nat
+  observe "nonnegative conversion" (naturalDomain 1) converted
+  observe "negative conversion" (naturalDomain (-1)) converted
+    (some (.openEnumeration, "translator: a sequence comprehension: not a closed set"))
+
+private def conflicting (label : String) (g : Graph) (sp : Span) : IO Unit := do
+  match Check.checkModel g "demo" true with
+  | .error d => throw <| IO.userError s!"{label} checker rejected {d.msg}"
+  | .ok st =>
+    let .error {kind := .limit .siteConflict, unit := 0, span, ..} := scan st
+      | throw <| IO.userError s!"{label} missed SiteConflict at {repr sp}"
+    unless span == sp do throw <| IO.userError s!"{label} wrong conflict at {repr span}"
+
+private def methods (aliasSpan reverse : Bool) : Graph :=
+  let len : FnItem := ⟨false, .fn, ident "len" 510, some ⟨.move, 516, 520⟩, [],
+    ty "Bool" 524, .mk [] (.mk (.bool true) ⟨531,535⟩) ⟨529,537⟩, ⟨506,537⟩, []⟩
+  let declared := Expr.mk (.method (.mk .selfValue ⟨600,604⟩) (ident "len" 605) []) ⟨600,610⟩
+  let seq := Expr.mk (.seq [.mk (.int 1) ⟨621,622⟩]) ⟨620,623⟩
+  let builtin := Expr.mk (.method seq (ident "len" (if aliasSpan then 605 else 624)) []) ⟨620,629⟩
+  let bind (v : Expr) (x : String) (lo : Nat) :=
+    Stmt.let_ (.mk (.path (path x lo)) ⟨lo,lo+1⟩) none v ⟨lo,lo+15⟩
+  let lets := [bind declared "a" 596, bind builtin "b" 616]
+  let tail := Expr.mk (.block (.mk (if reverse then lets.reverse else lets)
+    (.mk .selfValue ⟨632,636⟩) ⟨594,638⟩)) ⟨594,638⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) (nextTail := some tail) (extra := [len])
+
+#eval show IO Unit from do
+  observe "distinct methods" (methods false false) fun st =>
+    typeAt 600 610 .bool st && typeAt 620 629 .int st
+  for reverse in [false,true] do
+    conflicting "intrinsic and declared method" (methods true reverse) ⟨605,608⟩
+
+private def patterns (aliasSpan : Bool) : Graph :=
+  let seq := TypeExpr.mk (.path (path "Seq" 45) [ty "Int" 49]) ⟨45,53⟩
+  let bind (x : String) (lo pos : Nat) (v : ExprKind) :=
+    let p := Pattern.mk (.path (path x lo)) ⟨lo,lo+1⟩
+    let d := Expr.mk (.seq [.mk v ⟨pos+1,pos+2⟩]) ⟨pos,pos+3⟩
+    Binder.mk p (.in_ d) ⟨pos-4,pos+3⟩
+  let bs := [bind "i" 130 134 (.int 1), bind "j" (if aliasSpan then 130 else 146) 150 (.bool true)]
+  graph seq (some (.mk (.seqOf (.mk (.int 0) ⟨124,125⟩) bs none) ⟨123,155⟩))
+
+#eval show IO Unit from do
+  observe "distinct pattern sites" (patterns false) fun st =>
+    st.patTy.get? (0,130,131) == some .int && st.patTy.get? (0,146,147) == some .bool
+  conflicting "binder types" (patterns true) ⟨130,131⟩
+  IO.println "Checked graph keys, receiver, Nat conversion, intrinsic and pattern collisions"
+
 
 -- Put each generated role between a live local and its read. Equal types
 -- force us to check the actual value rather than just successful typing.

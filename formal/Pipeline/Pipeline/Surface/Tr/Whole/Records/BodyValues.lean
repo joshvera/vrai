@@ -50,6 +50,18 @@ private def combine (op : BinaryOp) (a b : Fact) : Eval := do
 private def aggregate (xs : List Fact) : Eval :=
   if xs.contains .unquotable then .ok .unquotable else .error .unknown
 
+/-- Check the destination before discarding a value or counting set
+elements. A cardinality cannot certify the sign of nested components. -/
+private def convert (src : Option Check.Ty) (dst : Check.Ty) (v : Fact) : Eval := do
+  if dst == .nat then
+    let .int i := v | throw .unknown
+    if i < 0 then throw (.failed "negative integer at Nat")
+  else if natNested dst && src != some dst then throw .unknown
+  return v
+
+private def declared (c : Cx) (e : Expr) (t : Check.Ty) (v : Fact) : Eval :=
+  if (c.wantAtRec c.unit e.sp).isSome then .ok v else convert (typed c e.sp) t v
+
 /-- At the outer site a live local is free. A callee instead sees the
 evaluated arguments. Do not read a branch which the guard skips. -/
 private def observe : Nat → Cx → Env → Expr → Eval
@@ -65,27 +77,41 @@ private def observe : Nat → Cx → Env → Expr → Eval
       | some (.const k) =>
         let some d := c.st.consts.get? k | throw .unknown
         let some v := d.value | throw .unknown
-        observe n { c with unit := d.valueUnit } [] v
+        let some t := c.st.constTys.get? k | throw .unknown
+        let own := { c with unit := d.valueUnit }
+        declared own v t (← observe n own [] v)
       | _ => throw .unknown
     let block (ctx : Cx) (locals : Env) (b : Block) : Eval := do
       let .mk stmts tail _ := b
       let mut scope := locals
       for stmt in stmts do
-        let .let_ (.mk pat _) _ v _ := stmt | throw .unknown
+        let .let_ (.mk pat _) ann v _ := stmt | throw .unknown
         let name ← match pat with
           | .path ⟨[x],_⟩ => pure x.text
           | .wild => pure "_"
           | _ => throw .unknown
-        scope := (name, ← observe n ctx scope v) :: scope
+        let x ← observe n ctx scope v
+        let x ← match ann with
+          | none => pure x
+          | some te => do
+            let .ok (t,_) := (Check.ty te).run { ctx.st with cur := ctx.unit } | throw .unknown
+            declared ctx v t x
+        scope := (name, x) :: scope
       observe n ctx scope tail
     let invoke (s : Span) (recv : Option Fact) (args : List Arg) : Eval := do
       let actual ← args.mapM fun (.mk _ a) => go a
       let some (.fn k) := resolved c s | aggregate actual
       if c.stack.contains k then throw .unknown
       let some (f,u) := c.st.fnDefs.get? k | throw .unknown
+      let some (.fn ps result) := c.st.callables.get? k | throw .unknown
+      let ts := ps.drop recv.toList.length
+      if ts.length != args.length || f.params.length != args.length then throw .unknown
+      let values ← ((args.zip ts).zip actual).mapM fun ((.mk _ a,t),v) => declared c a t v
       let params := f.params.map fun (.mk x _ _) => x.text
-      let scope := (recv.toList.map ("self", ·)) ++ params.zip actual
-      block { c with unit := u, key := k, stack := k :: c.stack } scope f.body
+      let scope := params.zip values ++ recv.toList.map ("self", ·)
+      let own := { c with unit := u, key := k, stack := k :: c.stack }
+      let .mk _ tail _ := f.body
+      declared own tail result (← block own scope f.body)
     let v ← match e.k with
       | .int i => checked i
       | .bool b => pure (.bool b)
@@ -142,6 +168,9 @@ private def observe : Nat → Cx → Env → Expr → Eval
         | _ => throw .unknown
       | .index x i => discard (go x); discard (go i); throw .unknown
       | _ => throw .unknown
+    if let some w := c.wantAtRec c.unit e.sp then
+      let some src := typed c e.sp | throw .unknown
+      return ← convert (some src) w v
     if (typed c e.sp).any Check.isBv then return .unquotable
     return v
 
