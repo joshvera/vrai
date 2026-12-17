@@ -1332,6 +1332,14 @@ use lexical depth and a role prefixed by `$`, outside the source identifier alph
 Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
 named `__m` or `__p` remain visible in arm bodies.
 
+A bare name outside the scrutinee's constructors binds the whole value.
+In both expressions and steps, such a pattern (including an or-pattern
+alternative) requires ordered matching. Flat dispatch would skip that arm
+and could select a later constructor instead. The flat dispatch proofs
+check bare names against the recorded constructor list.
+`just variant-binder-test` compares the steps and predicates with Spock IR
+and checks that both failing invariants are reported as unsafe.
+
 A speculative match or comprehension retries only after a completed refusal. Exhaustion
 propagates, so increasing the budget cannot switch one successful translation to another.
 For a flat expression match, `matchChain` walks the constructor list structurally. Each

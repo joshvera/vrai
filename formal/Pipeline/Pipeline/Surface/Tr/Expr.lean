@@ -781,6 +781,7 @@ def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (t
     Tm Φ Γ (Front.sumTy (ctors.map (·.2))) → E (Tm Φ Γ τ)
   | 0, _, _, _, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, τ, tmp, pv, arms, ctors, s => do
+    if !flatNames (ctors.map (·.1.1)) arms then throw "translator: whole-value pattern"
     -- The arm of constructor `k` with payload type `p`, under `Γ'` with its variable bound.
     let branch (Γ' : TyEnv) (k : String × List _root_.Surface.Check.Field) (p : Ty) :
         E ((x : Var) × Tm Φ (Γ'.extend x p) τ) := do
@@ -1398,6 +1399,7 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
     -- A match whose arms are constructors with variables; otherwise arm by arm.
     let flat : E (F Γ) := do
       let ctors ← cx.ctorInfo c
+      if !flatNames (ctors.map Prod.fst) arms then throw "translator: whole-value pattern"
       let pts ← cx.payloadTys c
       let sty := Front.sumTy pts
       let svO : Open Φ sty := fun Γ' => varAt sv sty

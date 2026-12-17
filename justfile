@@ -47,6 +47,10 @@ experimental-obligations-recheck graph model saved:
 experimental-obligations-test:
     python3 -B ci/obligations_test.py
 
+# Uses the release binaries and exporters built by the pipeline workflow.
+variant-binder-test:
+    python3 -B ci/variant_binder_test.py
+
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
     cd formal/Pipeline && lake build Pipeline.Proofs.ConstrainedRefine
