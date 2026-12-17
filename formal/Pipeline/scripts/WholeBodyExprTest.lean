@@ -42,7 +42,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.equalityPair,
     ``equalityBinary, ``Descent.equalityTerm, ``BodyUse.directRead, ``pathRun,
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
-    ``atomTerm, ``variantAfter]
+    ``atomTerm, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
+    ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -465,5 +466,45 @@ private def checkNullary (initial : Check.St) (e : Expr) (want : Option Check.Ty
   unless t.ty == .atom && t.tm.e == .atomLit 6 do
     throw <| IO.userError "lost the atom base or index"
   IO.println "Checked lexical shadowing, resolution conflicts and nullary paths with mixed payloads"
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records
+
+private def checkIntrinsic (mono synthetic : Bool) : IO Unit := do
+  let key := "intrinsic"
+  let initial := { start with within := some key, inMono := mono, synthetic }
+  let cx := fun st => Cx.forCall st 0 key key
+  let lit := Expr.mk (.int 7) ⟨1,2⟩
+  let (v,inner) ← IO.ofExcept (((Check.exprInner lit (some .nat)).run initial).mapError (·.msg))
+  let (_,final) ← IO.ofExcept (((Check.expectedV lit v (some .nat)).run inner).mapError (·.msg))
+  unless v.ty == .int && (cx inner).tyAtRec 0 lit.sp == some .int &&
+      (cx final).tyAtRec 0 lit.sp == some .nat do
+    throw <| IO.userError "expected an intrinsic Int followed by in-place Nat narrowing"
+  let flag := Expr.mk (.bool true) ⟨5,9⟩
+  let tuple := Expr.mk (.tuple [flag]) ⟨4,11⟩
+  let (_,one) ← IO.ofExcept (((Check.expr tuple none).run final).mapError (·.msg))
+  unless (cx one).tyAtRec 0 tuple.sp == some (.tuple [.bool]) do
+    throw <| IO.userError "lost the singleton tuple type at its unhinted base"
+  let byte := Expr.mk (.bitVec "1u8") flag.sp
+  let .ok () := BodyLimits.site (cx one) flag.sp
+    | throw <| IO.userError "rejected the original Bool site"
+  let clash := (Check.exprInner byte none).run one
+  if mono || synthetic then
+    let (raw,other) ← IO.ofExcept (clash.mapError (·.msg))
+    unless raw.ty == .bv false 8 && (cx other).tyAtRec 0 flag.sp == some .bool &&
+        other.monoClash.contains (key,0,flag.sp.lo,flag.sp.hi) do
+      throw <| IO.userError "a conflicting instance write must retain the original Bool"
+    let .error {kind := .limit .siteConflict, key := owner, span, ..} := BodyLimits.site (cx other) flag.sp
+      | throw <| IO.userError "the scanner accepted a stale Bool for a bit-vector operand"
+    unless owner == key && span == flag.sp do throw <| IO.userError "wrong instance conflict site"
+  else
+    let .error diag := clash | throw <| IO.userError "the checker accepted an ordinary type conflict"
+    unless diag.span == flag.sp && diag.msg.contains "different types" do
+      throw <| IO.userError diag.msg
+
+#eval show IO Unit from do
+  checkIntrinsic false false
+  checkIntrinsic true false
+  checkIntrinsic false true
+  IO.println "Checked intrinsic types, literal narrowing and same-span conflicts in all recording modes"
 
 end ScalarPairs

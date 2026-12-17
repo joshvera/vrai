@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArithmetic
 
-/-! F0019, #440. Recording at a different span preserves a flattened
-intermediate, including any ordinary fallback under an instance. -/
+/-! F0019, #440. Intrinsic type writes and their effective reads. Writes at
+other spans preserve flattened intermediates, including ordinary fallbacks. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 open _root_.Surface
 open _root_.Surface.Check (St V)
@@ -13,6 +13,97 @@ variable {b a z : St} {x : SExpr} {w : Option Check.Ty} {d : Nat} {v y : V}
 def observations (key : String) (u : Nat) (sp : Span) (s : St) :=
   (s.tyAt.get? (u,sp.lo,sp.hi),s.monoTy.get? (key,u,sp.lo,sp.hi),
    s.wantAt.get? (u,sp.lo,sp.hi),s.monoWant.get? (key,u,sp.lo,sp.hi))
+
+/-- When recording, a successful ordinary check installs its type.
+For keyed checks, a conflicting older type can remain in the slot. -/
+def SlotWritten (s : St) (sp : Span) (ty : Check.Ty) : Prop :=
+  s.record = true →
+  if s.inMono || s.synthetic then
+    ∀ k, s.within = some k →
+      s.monoClash.contains (k,s.cur,sp.lo,sp.hi) = false →
+      s.monoTy.get? (k,s.cur,sp.lo,sp.hi) = some ty
+  else s.tyAt.get? (s.cur,sp.lo,sp.hi) = some ty
+
+set_option maxHeartbeats 1000000 in
+/-- Read the state immediately after exprInnerAt, before expectedV.
+In synthetic mode the checker skips even the ordinary typed log. -/
+theorem innerSlot (run : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
+    SlotWritten z x.sp v.ty := by
+  rw [Check.exprInnerAt] at run
+  obtain ⟨raw,a,body,rest⟩ := bindRun run
+  clear run body
+  dsimp only at rest
+  cases recOn : a.record <;> cases inst : a.inMono <;> cases syn : a.synthetic
+  all_goals
+    repeat' first
+      | split at rest
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+          Check.unit,pure_bind,recOn,inst,syn,Bool.false_and,Bool.true_and,Bool.false_or,
+          Bool.true_or,Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at rest
+  all_goals first | contradiction | cases rest
+  all_goals simp_all [SlotWritten,Std.HashMap.get?_eq_getElem?,bne]
+
+variable {c : Cx} {ty : Check.Ty}
+
+theorem siteNoClash (site : BodyLimits.site c sp = .ok ()) :
+    c.st.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = false := by
+  cases clash : c.st.monoClash.contains (c.key,c.unit,sp.lo,sp.hi)
+  · rfl
+  unfold BodyLimits.site at site
+  cases h : BodyLimits.typeSite c sp .expression <;>
+    cases k : BodyLimits.typeSite c sp .coercion <;>
+    simp only [h,k,clash,↓reduceIte,Bind.bind,Except.bind,BodyLimits.stop] at site <;> contradiction
+
+/-- The history still needed between the inner write and the final read.
+Track the active table, the persistence of conflicts and the possible
+in-place narrowing to Nat. The intrinsic result is not a premise. -/
+def TypeAt (c : Cx) (sp : Span) (s : St) : Prop :=
+  s.record = true ∧ s.cur = c.unit ∧
+  ((s.inMono || s.synthetic) = true →
+    s.within = some c.key ∧ (s.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = true →
+      c.st.monoClash.contains (c.key,c.unit,sp.lo,sp.hi) = true)) ∧
+  ∀ t, (if s.inMono || s.synthetic then s.monoTy.get? (c.key,c.unit,sp.lo,sp.hi)
+          else s.tyAt.get? (c.unit,sp.lo,sp.hi)) = some t →
+    c.tyAtRec c.unit sp = some t ∨
+    (Check.narrowsToNat t .nat = true ∧ c.tyAtRec c.unit sp = some .nat)
+
+theorem TypeAt.read (history : TypeAt c sp z) (site : BodyLimits.site c sp = .ok ())
+    (slot : SlotWritten z sp ty) :
+    c.tyAtRec c.unit sp = some ty ∨
+      (Check.narrowsToNat ty .nat = true ∧ c.tyAtRec c.unit sp = some .nat) := by
+  obtain ⟨recording,unit,special,final⟩ := history
+  apply final
+  specialize slot recording
+  rw [unit] at slot
+  split at slot
+  · rename_i mode
+    obtain ⟨owner,persists⟩ := special mode
+    rw [ite_eq_left mode]
+    apply slot c.key owner
+    cases clash : z.monoClash.contains (c.key,c.unit,sp.lo,sp.hi)
+    · rfl
+    have := persists clash
+    rw [siteNoClash site] at this
+    contradiction
+  · rename_i mode
+    rwa [ite_eq_right mode]
+
+theorem TypeAt.layout {st : St} (history : TypeAt c sp z)
+    (site : BodyLimits.site c sp = .ok ()) (slot : SlotWritten z sp ty) :
+    ∃ t, c.tyAtRec c.unit sp = some t ∧
+      Front.lay st Front.layDepth t = Front.lay st Front.layDepth ty := by
+  rcases history.read site slot with read | ⟨can,read⟩
+  · exact ⟨_,read,rfl⟩
+  refine ⟨_,read,?_⟩
+  cases ty <;> first | contradiction | rfl
+
+theorem TypeAt.exactType (history : TypeAt c sp z)
+    (site : BodyLimits.site c sp = .ok ()) (slot : SlotWritten z sp ty)
+    (keep : Check.narrowsToNat ty .nat ≠ true) :
+    c.tyAtRec c.unit sp = some ty := by
+  rcases history.read site slot with read | ⟨can,_⟩
+  · exact read
+  exact False.elim (keep can)
 
 private def Keeps (p : St → Prop) {α : Type} (m : Check.M α) : Prop :=
   ∀ ⦃s v z⦄, p s → m.run s = .ok (v,z) → p z

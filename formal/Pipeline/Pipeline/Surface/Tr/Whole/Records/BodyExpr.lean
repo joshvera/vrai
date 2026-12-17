@@ -216,7 +216,11 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   change false = true at ok
   contradiction
 
-def ListBudget (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
+/-- The constructor-specific tests in the selected expression scan.
+The not guard observes only the final lookup, before any reasoning about
+the operand's checker run. -/
+def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
+  | .unary .not x => (BodyLimits.typed c x.sp).any Check.isBv = false
   | .tuple xs => xs.length + 1 < n
   | .map xs => xs.length + 1 < n
   | .seq xs => xs.length + 1 < n ∧
@@ -232,7 +236,7 @@ def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {actual i b x w n}, VisitPath rs c actual i b x w n →
     BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
     (∀ p, PathForm p x.k → 1 < n) ∧
-    ListBudget c x.sp n x.k
+    NodeChecks c x.sp n x.k
 
 /-- Only the lexical fields of a preceding operand must be preserved.
 The typed, resolution and instance recordings are free to change. -/
@@ -384,16 +388,37 @@ theorem Descent.intervalTerm {lo hi : SExpr} {inclusive : Bool}
   rw [show n+1-2+1 = n by omega] at l r
   exact ⟨ty,_,interval inclusive plain l r⟩
 
+/-- The open recording law compares the actual slot at the end of the
+inner check with the final lookup at this occurrence. -/
+def TypeHistory (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b e w n raw u}, ValuePath rs c (i+2) b e w n →
+    (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) → TypeAt c e.sp u
+
+theorem TypeHistory.unhinted (history : TypeHistory rs cx) (budget : PathBudget rs cx)
+    (path : ValuePath rs cx i before e none n)
+    (run : (Check.exprAt i e none).run before = .ok (v,after))
+    (keep : Check.narrowsToNat v.ty .nat ≠ true) : cx.tyAtRec cx.unit e.sp = some v.ty := by
+  obtain ⟨_,_,_,rfl,trace⟩ := traceExpr run
+  obtain ⟨_,inner,_⟩ := trace.continuation
+  rw [trace.resultEq] at keep ⊢
+  exact (history path inner).exactType (budget path).1 (innerSlot inner) keep
+
 theorem Descent.notTerm {x : SExpr}
     (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
     (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.unary .not x) sp) want (n+1))
     (run : (Check.exprBodyAt (d+1) (.mk (.unary .not x) sp) want).run before = .ok (v,after))
-    (noBits : ∀ a u, (Check.exprAt d x none).run before = .ok (a,u) → Check.isBv a.ty ≠ true) :
+    (history : TypeHistory rs cx) :
     v.ty = .bool ∧ ∃ a, tr (n+1) Φ Γ cx (.mk (.unary .not x) sp) = .ok ⟨.bool,a⟩ := by
-  obtain ⟨a,u,child,bits | ⟨arg,ty⟩⟩ := notRun run
-  · exact False.elim (noBits a u child bits)
   have p := VisitPath.negated path plain
+  obtain ⟨a,u,child,bits | ⟨arg,ty⟩⟩ := notRun run
+  · have excluded : (BodyLimits.typed cx x.sp).any Check.isBv = false :=
+      (go.budget path).2.2.2
+    have read := history.unhinted go.budget p child (by
+      intro can
+      cases t : a.ty <;> rw [t] at bits can <;> contradiction)
+    simp only [BodyLimits.typed,read,Option.any_some,bits] at excluded
+    contradiction
   obtain ⟨_,t⟩ := go.child (τ := .bool) (Nat.le_refl _) p frame child (by rw [arg]; intros; rfl)
   have pos := (go.budget p).2.1
   have term := boolAt t
@@ -543,6 +568,11 @@ def LayoutRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) →
     ∃ t, c.tyAtRec c.unit e.sp = some t ∧
       Front.lay st Front.layDepth t = Front.lay st Front.layDepth raw.ty
+
+theorem TypeHistory.layouts (history : TypeHistory rs cx) (budget : PathBudget rs cx) :
+    LayoutRecording rs cx := by
+  intro i b e w n raw u path inner
+  exact (history path inner).layout (budget path).1 (innerSlot inner)
 
 theorem finishRead (recording : LayoutRecording rs cx)
     (path : ValuePath rs cx (i+2) before e want n)
@@ -980,6 +1010,14 @@ def BaseRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (∃ cs, y.ty = .tuple cs) →
     c.tyAtRec c.unit x.sp = some y.ty
 
+theorem TypeHistory.bases (history : TypeHistory rs cx) (budget : PathBudget rs cx) :
+    BaseRecording rs cx := by
+  rintro i b x n y z path child ⟨cs,ty⟩
+  apply history.unhinted budget path child
+  rw [ty]
+  intro can
+  contradiction
+
 theorem componentValue {x : SExpr} {j : Nat} {js cs ts} {base : Tm Φ Γ (Front.tupTy ts)}
     (plain : cx.wantAtRec cx.unit sp = none)
     (recorded : cx.tyAtRec cx.unit x.sp = some (.tuple cs))
@@ -1364,7 +1402,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have budget : PathBudget rs c := by
     -- #440 round 13. The left operand of (self, true).0 == self (also !=)
     -- needs trAt for State { x: u8 }. At fuel 8 the tuple gets only 3.
-    sorry -- [scanPathBudget] #440 round 13, project site, layout-sensitive fuel, list room and EmptyLiteralType
+    sorry -- [scanPathBudget] #440 round 13, project site, layout-sensitive fuel, list room, EmptyLiteralType and BitNot
   have stable : PathStable rs c ∧ SlotStable rs c := by
     sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
   have clean : LogicPlain rs c := by
@@ -1377,8 +1415,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   case neg =>
     sorry -- [effectiveMeet] effective coercion write or absence, met re-entry, conversion and NatDepth
   obtain ⟨plain,rawLayout⟩ := direct
-  have recording : LayoutRecording rs c := by
-    sorry -- [layoutRecording] effective operand layout survives ordinary and instance writes, including range substitution
+  have history : TypeHistory rs c := by
+    sorry -- [typeHistory] write mode, owner, conflict persistence and slot stability through narrowing and substitution
+  have recording : LayoutRecording rs c := history.layouts budget
   have flat : FlatArithmetic rs c := by
     intro i b op l r sp w n path kind
     obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
@@ -1388,8 +1427,6 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
     sorry -- [ctorPayload] valid plain index and visible declaration under alias and generic substitution
-  have bases : BaseRecording rs c := by
-    sorry -- [baseRecording] effective tuple field list at a component base checked without expectation
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
   have digits : Digits rs c := by
     sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
@@ -1454,16 +1491,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨target,rawLayout,ctorTerm .member budget writes ctors plain reached.path checked
         (reached.finalState.symm ▸ rawLayout) decl (.inr bound) empty write⟩
   | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
-  | component => exact go.componentTerm bases plain reached.toFrame reached.path checked
+  | component => exact go.componentTerm (history.bases budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩
   | unary op x =>
     cases op with
     | not =>
-      have noBits : ∀ a u, (Check.exprAt depth x none).run b = .ok (a,u) →
-          Check.isBv a.ty ≠ true := by
-        sorry -- [bitNotRecording] a bit-vector operand makes the selected scan stop at BitNot
-      obtain ⟨ty,term⟩ := go.notTerm plain reached.toFrame reached.path checked noBits
+      obtain ⟨ty,term⟩ := go.notTerm plain reached.toFrame reached.path checked history
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | neg =>
       exact ⟨target,rawLayout,go.negativeTerm plain reached.toFrame reached.path checked

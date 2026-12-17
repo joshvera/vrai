@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 8
+# F0019 expression induction, #440 checkpoint 9
 
 ## From a successful recording to an expression
 
@@ -144,10 +144,10 @@ of the lexical frame and the applicable recording observations.
   `Descent.steps` obtains a translation for each original index
   with its own fuel. `listAtOfIndices` assembles these in source order.
 
-The local induction example has 30 named `sorry` sites, down from 33.
-Checkpoint 8 removes `localResolution`, `bareFunction` and
-`genericInstance`. The overloaded `le` remains open because its subset
-branch extends the target environment.
+The local induction example has 28 named `sorry` sites, down from 30.
+Checkpoint 9 derives the tuple-base and negation results from the type
+write, a shared history law and the scan checks. The overloaded `le`
+remains open because its subset branch extends the target environment.
 
 ### What remains for value paths
 
@@ -176,27 +176,38 @@ selection and limits are unchanged by the expression proofs.
 
 ### Other recording obligations
 
-`layoutRecording` generalizes the open `numericRecording` law to
-include non-scalar operands. At a visited inner check the effective
-recorded type must exist and have the same layout as the intrinsic
-type in the final checker state. This permits an Int to Nat write.
-It still requires lookup stability under substitution, including for
-ranges. `finishRead` combines this law with `siteLayout` from the
-selected scan. The proofs use no draft checker lemma.
+[BodyExprWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprWrites.lean)
+proves `innerSlot` directly from `exprInnerAt`. A successful ordinary
+recording installs the intrinsic type in `tyAt`. A keyed instance or
+synthetic recording uses `monoTy`. On a disagreement it keeps the old
+type and flags `monoClash`. The new `siteNoClash` proof excludes a
+conflict at the selected key in the final state.
 
-`BodyUse.directRead` and `collectionRead` remove the separate
-`literalRecording` obligation. On a direct visit, `layoutRecording`
-suffices to recover the exact `tyAt` result used by the map, sequence
-and set translators. `Descent.indexTerm` also uses this law to recover
-the layout of a checked sequence or map base. The `baseRecording` law
-is now limited to tuple components. Their translator reads the source
-field list through `checkTy`. A singleton tuple and its element can
-have the same layout.
+The open `typeHistory` obligation replaces `layoutRecording`. It must
+identify the mode, unit and keyed owner at the inner write, carry any
+conflict forward, and relate the active slot to the final effective
+lookup, including under range substitution. It allows a change to Nat
+when `narrowsToNat` permits one. This is a stronger history requirement
+than layout equality alone. Neither persistence nor lookup stability
+follows just from `innerSlot`.
 
-`scanPathBudget` now also asks for the list fuel checks and the
-`EmptyLiteralType` check in the selected scan. The empty sequence
-needs a sequence layout. Empty braces admit both set and map layouts.
-`operandFrame` includes collection slots. Each slot carries a checker
+* `TypeHistory.layouts` derives `LayoutRecording` because narrowing
+  preserves the layout. `finishRead` also uses `siteLayout`. On a direct
+  visit, `BodyUse.directRead` and `collectionRead` recover the layout for
+  map, sequence and set translation. Indexing uses the base layout.
+* `TypeHistory.unhinted` recovers the exact type for an operand checked
+  without an expectation when narrowing is impossible. This proves
+  `BaseRecording` for tuple components. A singleton tuple has the same
+  layout as its element, but `checkTy` needs the actual field list.
+* `Descent.notTerm` uses the same argument for bit vectors. The selected
+  scanner tests the effective operand type. Exact recovery would make
+  that test true and stop the scan at `BitNot`. The proof therefore
+  eliminates bit-vector negation without assuming a Boolean operand.
+
+`scanPathBudget` still has to project the scanner's tests to visited
+nodes. These include the `BitNot` guard, list fuel and `EmptyLiteralType`.
+An empty sequence needs a sequence layout. Empty braces admit both set
+and map layouts. Each collection slot in `operandFrame` carries a checker
 prefix from the parent visit. A fixed-width integer or negated integer
 can use `BVLiteral.argument` without a recursive value visit, while
 its check must still preserve the lexical frame for the next slot.
@@ -253,17 +264,22 @@ the run to its source occurrence remains open, including writes made
 while checking other declarations and instances.
 
 Other shared obligations include `scanPathBudget`, `operandFrame`,
-`booleanMeet`, `effectiveMeet`, `layoutRecording`, `bitDigits`,
-`pathRecorded` and `bitNotRecording`. The remaining constructor cases
-name their own obligations. The selected paths still need extension through
+`booleanMeet`, `effectiveMeet`, `typeHistory`, `bitDigits` and `pathRecorded`.
+The remaining constructor cases name their own obligations.
+The selected paths still need extension through
 later suffixes, nested bodies and calls with active signatures. The example
 exports no soundness theorem. The three whole models remain regression
 targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 136 named results for dependencies outside `propext`,
+It checks 144 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+The intrinsic controls check Int to Nat narrowing, singleton tuple reads
+and a conflicting u8 write after Bool in ordinary, instance and synthetic
+modes. The graph controls in `WholeBodyLimitsTest` compare Boolean and
+u8 negation in a checked helper called by the initializer. Only the u8
+case should hit `BitNot` at the operator and fail translation.
 The path controls check shadowing of an outer binding and a function,
 rejection of the bare function, separate expression and path spans,
 repeat writes, conflicting writes and another owner's fallback in

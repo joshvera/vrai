@@ -206,7 +206,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 136 expression axiom reports' "$log"
+    grep -Fxq 'Verified 144 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
     grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
     grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"
@@ -218,6 +218,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked single-field record comparisons at the bit-vector and Boolean fuel boundaries' "$log"
     grep -Fxq 'Checked Nat recordings with Int layouts in sequences and map indexing' "$log"
     grep -Fxq 'Checked lexical shadowing, resolution conflicts and nullary paths with mixed payloads' "$log"
+    grep -Fxq 'Checked intrinsic types, literal narrowing and same-span conflicts in all recording modes' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     # A panic can return a default value and leave the evaluation successful.
     if grep -q '^PANIC ' "$log"; then exit 1; fi
