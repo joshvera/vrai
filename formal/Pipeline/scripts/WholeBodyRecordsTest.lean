@@ -7,6 +7,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -86,6 +87,16 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} (input : Open Φ σ)
   change QueueAt c t input (k+2) _ (k+1) (.mk (.mk (.or [.mk .wild s]) s) body s :: rest) at first
   exact QueueAt.expand first
 
+-- A succeeds with one unit. B reaches the alternative with the same
+-- budget but cannot afford its wildcard. The failure stays at B.
+example (s : Span) (left right : SExpr) (c : Cx) (Γ : TypedTLA.TyEnv) :
+    ValueRefusal c 1
+      [.mk (.mk (.path ⟨[⟨"A",s⟩],s⟩) s) left s,
+       .mk (.mk (.or [.mk .wild s]) s) right s] Γ
+      [(("A",[]),.bool),(("B",[]),.bool)] exhausted := by
+  refine ⟨Γ.extend (generated "m") .bool,("B",[]),.bool,[],?_,rfl⟩
+  exact .next (ctor := ("A",[])) (p := .bool) (binds := []) (body := left) .start rfl
+
 -- Permuted bindings must preserve shadowed and inherited reads on exit.
 example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String) :
     let scopes := [("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)] ::
@@ -122,6 +133,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueRuns.layout, ``valueArmLayout,
     ``ValueBranch.checked, ``QueueAt.branches, ``orderedValues,
     ``selectedLeaf, ``valueSelected,
+    ``ValueChain.member, ``valuePayloads, ``valueChainResult,
+    ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``InferenceOrder.bounds, ``ValuePath.room, ``valueArmLookups,
     ``valueArmPlan,
     ``ArmScan.failure,
