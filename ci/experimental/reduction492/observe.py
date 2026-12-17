@@ -16,3 +16,11 @@ insert("search.rs", "let search_prog = coi.as_ref().map_or(active, |c| &c.progra
     eprintln!("IR {:?}", search_prog);''')
 insert("compile.rs", "for plan in crate::por::plan(program) {", '''
             eprintln!("AMPLE {:?}", plan);''')
+
+# Observe complete breadth-first levels. Never set max_distinct (it disables POR).
+# For large cases stop the process with a dedicated non-verdict status.
+insert("search.rs", "self.progress(depth);", '''
+            eprintln!("LEVEL {} {} {}", depth, self.distinct, self.generated);
+            if self.distinct >= 250_000 && std::env::var_os("PREFIX_ONLY").is_some() {
+                std::process::exit(42);
+            }''')

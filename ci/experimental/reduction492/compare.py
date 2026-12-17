@@ -21,18 +21,23 @@ for label in labels:
         raise ValueError((label, len(names), set(names) ^ set(ledger)))
 
 
-def run(label, model, seconds):
+def run(label, model, seconds, prefix=False):
     args = [root / "bin" / label, *model.split(), mode, backend]
     try:
-        p = subprocess.run(args, capture_output=True, timeout=seconds)
+        env = dict(os.environ)
+        if prefix:
+            env["PREFIX_ONLY"] = "1"
+        p = subprocess.run(args, capture_output=True, timeout=seconds, env=env)
         err = p.stderr
         data = json.loads(p.stdout) if p.returncode == 0 else {"exit": p.returncode}
     except subprocess.TimeoutExpired as ex:
         data, err = {"timeout": seconds}, ex.stderr or b""
-    plans, other = [], []
+    plans, other, levels = [], [], []
     for line in err.splitlines():
         tag, _, body = line.partition(b" ")
-        if tag == b"IR":
+        if tag == b"LEVEL":
+            levels.append(list(map(int, body.split())))
+        elif tag == b"IR":
             data["ir"] = sha256(body).hexdigest()
         elif tag == b"PROJECTION":
             data["projection"] = body.decode()
@@ -42,6 +47,7 @@ def run(label, model, seconds):
             plans.append(sha256(body).hexdigest())
         else:
             other.append(line.decode(errors="replace"))
+    data["levels"] = levels
     data["por"] = plans
     if other:
         data["stderr"] = other[-6:]
@@ -76,23 +82,20 @@ model m { init = State::init; next = State::next; invariants = [State::holds]; }
 """)
 control = [run(label, f"{fixture} m", 30) for label in labels]
 print("CONTROL", json.dumps(control))
-counts = Counter()
+retry = (root / "ci/experimental/reduction492/retry.txt").read_text().splitlines()
+if len(set(retry)) != 18 or not set(retry) <= set(ledger):
+    raise ValueError("retry coverage")
+# These five completed in at least two JIT configurations on run 50026194398.
+longer = {"aba_asyn_byz", "bosco", "boulanger", "dijkstra_mutex", "slush"}
 with (root / "impact.jsonl").open("w") as out:
-    for model in sorted(ledger):
-        seconds = 120 if model.startswith(("specs/ewd998.spock ", "examples/effects/token_ring.spock ")) else 30
-        a, b = [run(label, model, seconds) for label in labels]
+    for model in retry:
+        prefix = Path(model.split()[0]).stem not in longer
+        a, b = [run(label, model, 135, prefix) for label in labels]
         kind = classify(a, b)
+        if a["levels"] != b["levels"] or not a["levels"]:
+            kind = "level-mismatch"
+        elif kind == "incomplete" and a.get("exit") == b.get("exit") == 42:
+            kind = "prefix"
         row = dict(model=model, mode=mode, backend=backend, pins=pins, main=a, fix=b, result=kind)
-        counts[kind] += 1
         print(json.dumps(row), file=out, flush=True)
-        if kind != "equal" or a.get("sum") or a.get("min"):
-            print(kind, model, a.get("verdict"), b.get("verdict"), a.get("distinct"), b.get("distinct"))
-            if kind not in ("equal", "refused", "incomplete"):
-                print("DETAIL", json.dumps(row))
-print("TOTAL", mode, backend, len(files), len(ledger), dict(counts))
-if counts["missing-ir"] or counts["refusal-change"]:
-    raise ValueError("coverage")
-if mode == "coi" and (control[0]["verdict"] != ["ok"] or
-                      control[1]["verdict"][:2] != ["error", "Undefined"] or
-                      control[0]["projection"] == control[1]["projection"]):
-    raise ValueError("sum control")
+        print(kind, model, a["levels"][-1:], b["levels"][-1:])
