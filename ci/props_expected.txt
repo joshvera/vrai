@@ -921,8 +921,13 @@ specs/yo_yo_pruning.spock five_nodes | invariant State::neighbor_inv | inventory
 specs/yo_yo_pruning.spock five_nodes | invariant State::finish_iff_terminated | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/yo_yo_pruning.spock five_nodes | temporal State::liveness | run | established | established:engine report
 
+# Each C8 entry inherits one refinement and deadlock=false from cert over walk.
+# Reorder without eviction at 3/3 and (via cert4) 5/2. Strict ignores eviction at 3/3.
+# Both raft instances inherit small.
 # Generated from the C8/C9 review pins by pinned-requests. No checker credit.
-testbed@4fe6f53/specs/redb/redb.spock cert | refinement specs/redb/store.spock::refines store::main via State::as_store | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock cert_noevict | refinement specs/redb/store.spock::refines store::main via State::as_store | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock cert5 | refinement specs/redb/store.spock::refines store::main via State::as_store | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock cert_strict | refinement specs/redb/store.spock::refines store::main via State::as_store | external | unchecked:legacy effects | unchecked:legacy effects
 testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::election_safety | external | unchecked:legacy effects | unchecked:legacy effects
 testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::committed_agree | external | unchecked:legacy effects | unchecked:legacy effects
 testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::commit_in_log | external | unchecked:legacy effects | unchecked:legacy effects
