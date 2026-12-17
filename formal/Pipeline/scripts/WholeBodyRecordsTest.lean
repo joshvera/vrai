@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -103,6 +104,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``positional, ``inferredSome, ``genericNullary, ``rowPayload, ``namedVariant,
     ``LiteralTree.lookups, ``structPatternLimit, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
     ``inferFirst, ``sourceRowAt,
+    ``InferenceOrder.perm, ``ValueRuns.indices, ``valueMatch, ``ValueRuns.source,
     ``stepArmLookups, ``stepArmPlan,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
