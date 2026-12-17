@@ -23,7 +23,7 @@ For `any`, `LocalBinders` tracks the checker prefix and `AnyPrefix`
 tracks the corresponding translator steps from the reached caller.
 Both the next domain and the final body require both witnesses.
 Ordinary steps use the actual `bindPat` result and ordered pattern lets.
-`anyNameBinding` preserves receiver separation for a name. Destructuring
+`separatedNameBinding` preserves receiver separation for a name. Destructuring
 patterns still owe the same property for their own writes. Map steps
 reuse the caller environment for symbolic keys and fold the indexed
 pick writes for closed keys before binding the map.
@@ -59,6 +59,12 @@ takes the actual domain and pattern results. It consumes the induction
 hypothesis at one suffix. Typed binders and symbolic fallback use the
 caller environment. Successful enumeration of an expression domain adds
 `mapDomain` before the binder write and the ordered pattern lets.
+
+`unionBase` also covers the last binder, which skips the outer probe.
+`unionPreserves` needs freshness only when the temporary is installed.
+`unionNameBinding` moves the frame there before applying the checked
+write. `unionSlots` distinguishes the expression, typed and final cases
+and verifies that a source-name write leaves the temporary intact.
 
 `outerProbe` proves that quotation cannot introduce a fuel failure.
 For a closed expression domain, `closedDomain` and `closedBudget`

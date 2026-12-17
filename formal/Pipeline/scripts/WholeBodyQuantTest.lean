@@ -108,6 +108,26 @@ theorem outerBoolName {Γ : TyEnv} {c : Cx} {τ : Ty} {b : SBinder} {bs : List S
     rw [tyDom.eq_def] at bad
     contradiction
 
+/-- Only an enumerated, nonfinal expression binder installs mapDomain.
+The slot survives shadowing at the source name, and the corresponding
+typed and final binders leave the old environment untouched. -/
+theorem unionSlots (Γ : TyEnv) (c : Cx) (x : String) (b : SBinder) (k : Nat)
+    (fresh : c.temp "mapDomain" ∉ c.live)
+    (hit : ∃ xs, outerElems k .empty Γ c .bool .bool
+      (Γ.extend (c.temp "mapDomain") (.set .bool)) = .ok xs) :
+    BodyStmt.Preserves c Γ (unionBase k .empty Γ c .bool .bool false [b]) ∧
+    (TyEnv.extend (unionBase k .empty Γ c .bool .bool false [b]) (c.name x) .bool)
+      (c.temp "mapDomain") = some (.set .bool) ∧
+    unionBase k .empty Γ c .bool .bool true [b] = Γ ∧
+    unionBase k .empty Γ c .bool .bool false [] = Γ := by
+  refine ⟨unionPreserves (fun _ _ _ _ => fresh),?_,rfl,rfl⟩
+  obtain ⟨xs,read⟩ := hit
+  have base : unionBase k .empty Γ c .bool .bool false [b] =
+      Γ.extend (c.temp "mapDomain") (.set .bool) := by
+    simp [unionBase,unionEnv,Cx.closedValues,read]
+  rw [base]
+  simp [TyEnv.extend,c.temp_ne_name c "mapDomain" x]
+
 /-- The second outer visit on Set<Set<Bool>> exhausts four units.
 Five suffice even when quotation chooses a symbolic powerset. -/
 theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
@@ -139,10 +159,11 @@ theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
     ``nameRun, ``checkedName, ``quantify, ``boolean,
     ``choose, ``mapOfName, ``sum, ``closedCount,
     ``emptyLeaf, ``random, ``picks, ``mapsChild,
-    ``AnyPrefix.separate, ``anyNameBinding, ``anyRejectsCapture, ``anyReachesShadow,
+    ``AnyPrefix.separate, ``separatedNameBinding, ``anyRejectsCapture, ``anyReachesShadow,
     ``oneOf, ``anyBinders, ``anyStep, ``setRun,
     ``setLayout, ``finalBinder, ``singleSet, ``keyFields,
     ``closedDomain, ``closedBudget, ``nestedProbeBudget,
+    ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
     ``membership, ``declaredContains]

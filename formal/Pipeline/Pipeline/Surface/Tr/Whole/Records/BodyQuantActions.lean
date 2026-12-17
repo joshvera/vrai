@@ -253,24 +253,6 @@ theorem AnyPrefix.separate {n Δ c bs}
   | ordinary _ _ _ _ _ sep _ => exact sep
   | maps _ _ _ _ _ _ ih => exact ih.bind _
 
-/-- The pattern proof for an action also preserves the receiver and
-source-name separation. A tuple must establish this for its own lets. -/
-def AnyBinding (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (p : _root_.Surface.Pattern)
-    (t : Check.Ty) (τ : Ty) (z : St) : Prop :=
-  Binding n Φ Γ c p t τ z ∧
-    ∀ x ls next, bindPat (Φ := Φ) n c p t τ = .ok (x,ls,next) → BodyStmt.Separate next
-
-/-- Use the ordinary checkedName result at the actual prefix. This
-also allows the new binding to shadow an older local of another type. -/
-theorem anyNameBinding {x : _root_.Surface.Ident} {pos : Span} {t : Check.Ty}
-    (sep : BodyStmt.Separate cx)
-    (binding : Binding k Φ Γ cx (.mk (.path ⟨[x],pos⟩) sp) t τ after) :
-    AnyBinding k Φ Γ cx (.mk (.path ⟨[x],pos⟩) sp) t τ after := by
-  refine ⟨binding,?_⟩
-  intro y ls next hit
-  cases hit
-  exact sep.bind x.text
-
 /-- Maps binders dispatch before binderDom. Each child is requested
 only at the frame and translator prefix reached from this caller. -/
 def AnyChildren (rs : BodyLimits.RequestRoots st) (d : Nat) (start : St)
@@ -280,7 +262,7 @@ def AnyChildren (rs : BodyLimits.RequestRoots st) (d : Nat) (start : St)
     AnyPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest) →
     (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,m) →
     match mapsBinder (.mk p dom pos) with
-    | none => ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ AnyBinding (n+1) Φ Δ c p t σ m
+    | none => ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ SeparatedBinding (n+1) Φ Δ c p t σ m
     | some (x,l,r) => ∃ (kt vt : Ty) (u : Tm Φ Δ (.set kt)) (v : Tm Φ Δ (.set vt)),
         tr n Φ Δ c l = .ok ⟨.set kt,u⟩ ∧ tr n Φ Δ c r = .ok ⟨.set vt,v⟩ ∧
         (∀ ks : List (Tm Φ Δ kt), closedElems "maps" kt u.e = .ok ks →

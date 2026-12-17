@@ -123,6 +123,24 @@ theorem nameBinding {x : _root_.Surface.Ident} {t : Check.Ty}
   ⟨cx.name x.text,[],cx.bind x.text,rfl,True.intro,
     frame.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write layout,rfl,rfl,rfl⟩
 
+/-- An ordinary action or comprehension binder preserves receiver and
+source-name separation. A tuple must establish this for its own lets. -/
+def SeparatedBinding (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (p : _root_.Surface.Pattern)
+    (t : Check.Ty) (τ : Ty) (z : St) : Prop :=
+  Binding n Φ Γ c p t τ z ∧
+    ∀ x ls next, bindPat (Φ := Φ) n c p t τ = .ok (x,ls,next) → BodyStmt.Separate next
+
+/-- Use the ordinary checkedName result at the actual prefix. This
+also allows the new binding to shadow an older local of another type. -/
+theorem separatedNameBinding {x : _root_.Surface.Ident} {pos : Span} {t : Check.Ty}
+    (sep : BodyStmt.Separate cx)
+    (binding : Binding k Φ Γ cx (.mk (.path ⟨[x],pos⟩) sp) t τ after) :
+    SeparatedBinding k Φ Γ cx (.mk (.path ⟨[x],pos⟩) sp) t τ after := by
+  refine ⟨binding,?_⟩
+  intro y ls next hit
+  cases hit
+  exact sep.bind x.text
+
 /-- Renaming the quantifier cannot capture a receiver or any visible
 local, even if the source name already occurs in the outer scope. -/
 theorem quantNameBinding {x : _root_.Surface.Ident} {t : Check.Ty}

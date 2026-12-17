@@ -260,6 +260,49 @@ def unionEnv (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
     | .error _ => Γ
   else Γ
 
+/-- The final binder skips the enumeration probe entirely. -/
+def unionBase (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ : Ty)
+    (typed : Bool) : List SBinder → TyEnv
+  | [] => Γ
+  | _ :: _ => unionEnv n Φ Γ c t σ typed
+
+/-- Reusing a dead temporary is harmless. Only the branch that actually
+installs mapDomain needs a freshness proof. -/
+theorem unionPreserves {t : Check.Ty} {σ : Ty} {typed : Bool}
+    (fresh : bs ≠ [] → typed = false → cx.closedValues t = true →
+      (∃ xs, outerElems k Φ Γ cx t σ (Γ.extend (cx.temp "mapDomain") (.set σ)) = .ok xs) →
+      cx.temp "mapDomain" ∉ cx.live) :
+    BodyStmt.Preserves cx Γ (unionBase k Φ Γ cx t σ typed bs) := by
+  intro x live
+  cases bs with
+  | nil => rfl
+  | cons b rest =>
+    cases typed with
+    | true => rfl
+    | false =>
+      cases closed : cx.closedValues t with
+      | false => simp [unionBase,unionEnv,closed]
+      | true =>
+        cases hit : outerElems k Φ Γ cx t σ (Γ.extend (cx.temp "mapDomain") (.set σ)) with
+        | error msg => simp [unionBase,unionEnv,closed,hit]
+        | ok xs =>
+          have avoid := fresh (by simp) rfl closed ⟨xs,hit⟩
+          have ne : x ≠ cx.temp "mapDomain" := fun eq => avoid (eq ▸ live)
+          simp only [unionBase,unionEnv,closed,hit,Bool.false_eq_true,↓reduceIte]
+          simp [TyEnv.extend,ne]
+
+/-- Move the frame to the chosen environment before writing the new
+name. The binder may shadow a local while the receiver remains live. -/
+theorem unionNameBinding {x : _root_.Surface.Ident} {path : Span}
+    {t : Check.Ty} {σ : Ty} {typed : Bool}
+    (frame : BodyStmt.Frame before Γ cx) (sep : BodyStmt.Separate cx)
+    (keep : BodyStmt.Preserves cx Γ (unionBase k Φ Γ cx t σ typed bs))
+    (write : (Check.bind x.text t).run before = .ok ((),after))
+    (layout : Front.lay cx.st Front.layDepth t = some σ) :
+    SeparatedBinding k Φ (unionBase k Φ Γ cx t σ typed bs) cx
+      (.mk (.path ⟨[x],path⟩) sp) t σ after :=
+  separatedNameBinding sep (nameBinding (frame.preserve keep) sep write layout)
+
 /-- One checked nonfinal binder. Use the suffix once in the environment
 chosen by the probe, including the binder's own writes and lets. -/
 theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
