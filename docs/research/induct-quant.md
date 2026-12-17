@@ -11,7 +11,7 @@ Removing the examples discharges no obligation.
 
 | Cases | Where the proof proceeds | What remains to instantiate it |
 | --- | --- | --- |
-| Boolean quantifiers and binder lists | [BodyQuantBinders](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantBinders.lean) uses `LocalBinders.enter`, `walkBinders` and `boolean`. The initial frame comes from the reached expression. Each step changes the bound environment before resuming. | `PatternRead` must transport the actual `notePat` write to `patTyRec`. `BinderChildren` needs the domain induction hypothesis at each prefix. A tuple pattern still needs the shared constructor and projection laws. |
+| Boolean quantifiers and binder lists | [BodyQuantBinders](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantBinders.lean) uses `LocalBinders.enter`, `walkBinders` and `boolean`. The initial frame comes from the reached expression. Each step changes the bound environment before resuming. | `PatternRead` must transport the actual `notePat` write to `patTyRec`. `BinderChildren` needs the domain induction hypothesis at each prefix. A tuple pattern still needs the ordered projection and frame proof. |
 | `any`, `random`, `one_of` and map draws | [BodyQuantActions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean) carries the reached continuation through `anyStep`, `random` and `oneOf`. `picks` follows all indexed choices before folding the updates. | `AnyChildren`, the annotation and element layout in `ActionLetChildren.draw`, and the value block after the random draw need their child proofs. `ClosedPicks` needs the initial count to fit, fresh slots and a value-set proof at **each** remaining budget. |
 | Set comprehensions | [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean) extracts the optional filter and projection from the scoped check. `setComprehension` uses the checked element layout and follows the pattern lets twice. `unionBinders` handles all nonempty binder lists. | The final occurrence needs a coherent `tyAt` read and `Projection` at the updated frame. `UnionChildren` needs domain translation, a separated binding and the outer probe budget for each nonfinal binder. |
 | Map comprehensions | `checkedMapName` follows the expected key and value types through the single-name scope, including the checked key write. [BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean) follows the second scope for a tuple **key**. `tupleNames` derives the name order from `keyMatches`. `tupleMapRun` recovers both scopes, and `keyArity` counts the checked tuple components so the second scope writes every name. `tupleMap` combines the first union with `keyBody`, which installs the key alias and projects the fields in order. | For a single name, supply the domain, observation and child in the reached frame. For a tuple, transport the key recording to `checkTy`, prove freshness, and supply the first union from the checked key. The names in the second scope do not use a tuple **pattern**. |
@@ -101,9 +101,9 @@ The case uses ordinary names, distinct spans and no constructors.
 
 Bind `xs = {{{true}}}` in `State::next`, spend 989 guards, then bind
 `out = {true for i in xs, j in xs}` and return `self`. The first binder's
-type is `Set (Set Bool)`. The [checker](../../formal/Surface/Surface/Check/Expr.lean#L843)
+type is `Set (Set Bool)`. The [checker](../../formal/Surface/Surface/Check/Expr.lean#L927)
 checks both domains, recording the element type of each. The
-[domain scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean#L148)
+[domain scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean#L169)
 visits each local path at its own allowance. Both succeed.
 
 The following trace is by reduction of the definitions. The graph check
@@ -114,7 +114,7 @@ has not run. The local guard denied the slot file before Lean started.
 | 988 | 10 | 7 | 6 | 5 | success | success |
 | 989 | 9 | 6 | 5 | 4 | success | `exhausted` |
 
-* [Step translation](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L303)
+* [Step translation](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L309)
   starts at 1000. The first ordinary action let spends two units on the
   suffix. Each guard spends one. At 989 guards the final let runs
   `trBlockA 9 → trLet 8 → trLetValue 7 → tr 6 → trUnion 5`.
@@ -124,7 +124,7 @@ has not run. The local guard denied the slot file before Lean started.
   suffix still has 7 units. All three value visits and the tail fit.
 * [`closedValues`](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L257)
   returns true through both set layers. For the outer expression binder,
-  [`trUnion`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L918)
+  [`trUnion`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1008)
   tries to enumerate the type before guarding each instance by domain
   membership. The chain is `tyDom 4 (Set (Set Bool)) → typeDom 3 (Set Bool)
   → tyDom 2 (Set Bool) → typeDom 1 Bool → tyDom 0 Bool`.
@@ -167,13 +167,13 @@ private def outerSets (count : Nat) : Graph :=
 
 ### Proposed change and impact
 
-Charge the [outer enumeration](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L930)
+Charge the [outer enumeration](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1034)
 only where the scanner follows `trUnion`, including tuple-keyed `mapOf`.
 For a nonfinal `in_` binder with `closedValues t = true`, let `n` be
 the allowance at that binder before dispatch. Check `n - 1` for
-[`tyDom`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L666).
+[`tyDom`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L745).
 The closed types end at Bool or atoms and need one unit there, plus two
-per enclosing set through [`typeDom`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L745).
+per enclosing set through [`typeDom`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L824).
 Report the existing `BodyFuel` at the binder if that allowance falls short.
 
 The last binder only builds a comprehension. Boolean quantifiers and
@@ -195,11 +195,11 @@ without involving a pattern, constructor, cache or lookup.
 ### Counterexample
 
 Take `e = Expr.mk (.any [] (.arms [])) sp`. The
-[step checker](../../formal/Surface/Surface/Check/Expr.lean#L2908) enters
+[step checker](../../formal/Surface/Surface/Check/Expr.lean#L2984) enters
 scope, checks the empty binder list and visits zero arms. The graph
 judgment includes this case even though `any` is rejected as a value.
 
-* [`walk`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L507)
+* [`walk`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L511)
   checks that the action fuel is positive, then calls `action` with zero.
   In the [`any` branch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L364)
   both loops are empty. Natural subtraction gives `left = 0`, and no
@@ -207,7 +207,7 @@ judgment includes this case even though `any` is rejected as a value.
   for every scanner context `c`.
 * [`StepTerms`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAction.lean#L39)
   now requires `∃ a, trAny 0 Φ Γ cx F alg out [] (.arms []) = .ok a`.
-  [`trA 1`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1233)
+  [`trA 1`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1349)
   makes exactly that call. [`noAnyFuel`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean#L73)
   gives `fuelErr` before arm dispatch. At two units, [`anyEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean#L59)
   instead gives `.ok (alg.any [])`.
@@ -271,7 +271,7 @@ intermediate checker state.
 ## Enumeration from the checker
 
 The 37 distinct outer alternatives of
-[exprBodyAt](../../formal/Surface/Surface/Check/Expr.lean#L725) include
+[exprBodyAt](../../formal/Surface/Surface/Check/Expr.lean#L776) include
 `set`, `map`, `setOf`, `mapOf`, `range`, `quant`, `any` and `random`.
 Membership, method calls and choices also enter through `binary`, `method`,
 `call` and the action statement checker. The relevant nested
@@ -286,27 +286,26 @@ The rows separate the recursive helpers from their callers.
 
 | Checker entry | Cases and obligations | Open at checkpoint 1 |
 | --- | --- | ---: |
-| [bindersAt](../../formal/Surface/Surface/Check/Expr.lean#L2303), Boolean quantification | Empty list passes the block through. For `in_` and `type`, recover the pattern type, extend the quantifier scope and instantiate the suffix at the new environment. | 2 |
-| [stepAt](../../formal/Surface/Surface/Check/Expr.lean#L2908), `any` | Empty binders lead to a block or ordered arms, including zero arms. Cons splits expression domains into ordinary draws and `maps` draws. Type binders use finite domains. | 3 |
-| [setOf](../../formal/Surface/Surface/Check/Expr.lean#L843), `trUnion` | Zero binders give `EmptySetOf`. Split each domain constructor at the last binder. There the optional Boolean filter and value share scope. Earlier binders use closed expansion, guarded expansion or symbolic union. | 4 |
-| [set and map literals](../../formal/Surface/Surface/Check/Expr.lean#L809) | Empty braces admit set and map layouts, subject to `EmptyLiteralType`. Empty pairs require a map. Nonempty sets infer a common element. Maps join keys and values independently in entry order. | 4 |
-| [callExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1403), `maps` | Two positional sets produce a set of maps. Check intrinsic dispatch before using the result as a domain. | 1 |
-| [exprBodyAt](../../formal/Surface/Surface/Check/Expr.lean#L928), `quant` | `all` and `exists_` check a Boolean block. `choose` returns the binder type. `sum` returns Nat on Nat and Int on Int or an interval. The last two require one name (`QuantifierBinder`). A checked sequence sum hits `SequenceSum`. Set sums have closed and symbolic paths. | 4 |
+| [bindersAt](../../formal/Surface/Surface/Check/Expr.lean#L2374), Boolean quantification | Empty list passes the block through. For `in_` and `type`, recover the pattern type, extend the quantifier scope and instantiate the suffix at the new environment. | 2 |
+| [stepAt](../../formal/Surface/Surface/Check/Expr.lean#L2984), `any` | Empty binders lead to a block or ordered arms, including zero arms. Cons splits expression domains into ordinary draws and `maps` draws. Type binders use finite domains. | 3 |
+| [setOf](../../formal/Surface/Surface/Check/Expr.lean#L927), `trUnion` | Zero binders give `EmptySetOf`. Split each domain constructor at the last binder. There the optional Boolean filter and value share scope. Earlier binders use closed expansion, guarded expansion or symbolic union. | 4 |
+| [set and map literals](../../formal/Surface/Surface/Check/Expr.lean#L893) | Empty braces admit set and map layouts, subject to `EmptyLiteralType`. Empty pairs require a map. Nonempty sets infer a common element. Maps join keys and values independently in entry order. | 4 |
+| [callExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1468), `maps` | Two positional sets produce a set of maps. Check intrinsic dispatch before using the result as a domain. | 1 |
+| [exprBodyAt](../../formal/Surface/Surface/Check/Expr.lean#L989), `quant` | `all` and `exists_` check a Boolean block. `choose` returns the binder type. `sum` returns Nat on Nat and Int on Int or an interval. The last two require one name (`QuantifierBinder`). A checked sequence sum hits `SequenceSum`. Set sums have closed and symbolic paths. | 4 |
 | `setOf` wrapper | Recover the checked set layout and any conversion at the expression span. | 1 |
-| [mapOfAt](../../formal/Surface/Surface/Check/Expr.lean#L2418) | One matching name uses `domainWantAt`. An ordered tuple of at least two matching names checks the key and value in separate scopes. A failed `keyMatches` gives the `MapKey` condition. | 2 |
-| [binaryAt](../../formal/Surface/Surface/Check/Expr.lean#L1683), `in_` | Literal set with a fixed-width or Int probe, left-driven inference, right-driven direct range, right-driven ordinary set. Keep Nat probe erasure separate from the domain type. | 4 |
-| [methodExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1543) | `contains` needs a declared or pure method or the checker rejects it. Only `contains_key` has the intrinsic map rule. Preserve declaration precedence in both cases. | 2 |
-| [range value](../../formal/Surface/Surface/Check/Expr.lean#L894) and [range type](../../formal/Surface/Surface/Check/Expr.lean#L307) | Value endpoints share the same Int budget. Type endpoints use the stored unit and effective upper adjustment. The lower adjustment must be false. | 2 |
-| [random](../../formal/Surface/Surface/Check/Expr.lean#L2903) | Draw from a set, check the value block at the state type, then resume the continuation. | 1 |
-| [stepStmtAt](../../formal/Surface/Surface/Check/Expr.lean#L2793), `one_of` | One positional set and one name. Split ordinary draws from `one_of(maps(d,r))`. Check `ChoiceName`, `AnnotationScope` and `NatChoice` before resuming the suffix. | 2 |
+| [mapOfAt](../../formal/Surface/Surface/Check/Expr.lean#L2489) | One matching name uses `domainWantAt`. An ordered tuple of at least two matching names checks the key and value in separate scopes. A failed `keyMatches` gives the `MapKey` condition. | 2 |
+| [binaryAt](../../formal/Surface/Surface/Check/Expr.lean#L1748), `in_` | Literal set with a fixed-width or Int probe, left-driven inference, right-driven direct range, right-driven ordinary set. Keep Nat probe erasure separate from the domain type. | 4 |
+| [methodExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1566) | `contains` needs a declared or pure method or the checker rejects it. Only `contains_key` has the intrinsic map rule. Preserve declaration precedence in both cases. | 2 |
+| [range value](../../formal/Surface/Surface/Check/Expr.lean#L978) and [range type](../../formal/Surface/Surface/Check/Expr.lean#L355) | Value endpoints share the same Int budget. Type endpoints use the stored unit and effective upper adjustment. The lower adjustment must be false. | 2 |
+| [random](../../formal/Surface/Surface/Check/Expr.lean#L2979) | Draw from a set, check the value block at the state type, then resume the continuation. | 1 |
+| [stepStmtAt](../../formal/Surface/Surface/Check/Expr.lean#L2869), `one_of` | One positional set and one name. Split ordinary draws from `one_of(maps(d,r))`. Check `ChoiceName`, `AnnotationScope` and `NatChoice` before resuming the suffix. | 2 |
 | **Total** | **15 local examples** | **32** |
 
 The checker rejects `any`, `random` and `one_of` in value position and
 rejects `all` and `exists_` as steps. The shared binder loop accepts a
 single name or a tuple, records the pattern and forbids a later expression
-domain from reading an earlier tuple part. The projection proof must
-exclude `RefutableBinding`. Only the sequence comprehension and sum
-paths pass the sequence flag. Sequence construction belongs to the
+domain from reading an earlier tuple part. Only the sequence
+comprehension and sum paths pass the sequence flag. Sequence construction belongs to the
 [sequence rule](whole-body-rules.md#expression-rules).
 
 ## Structural results
@@ -329,7 +328,7 @@ occurrence still needs its own conversion proof.
 ## Budgets and open laws
 
 For an allowance of `n+1` at the named
-[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L882),
+[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1054),
 the following are the child arguments. Each child must pass its own
 positive-fuel check. Sibling budgets are independent.
 
@@ -338,7 +337,7 @@ positive-fuel check. Sibling budgets are independent.
 | `trQuant` or ordinary `trAny`, cons | `n` for the domain, pattern and suffix. A value domain enters `tr` one step below `binderDom`. A type domain enters `typeDom` there. |
 | `trQuant` or `trAny`, nil | `n` for `trBlockAt`, `trBlockA` or every `trA` arm. An empty arm list needs no child. |
 | `trUnion` | `n` for the domain, binding and inner union or final filter and value. An enumeration probe can fall back to the symbolic union. |
-| [`trAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L448) on a set of bitvectors | A nonempty literal enters `trListAt` at `n`. Element `i` (zero-based) gets `n-1-i` and the empty suffix needs `n > items.length`. An empty literal enters `tr` at `n` to recover its type. |
+| [`trAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L480) on a set of bitvectors | A nonempty literal enters `trListAt` at `n`. Element `i` (zero-based) gets `n-1-i` and the empty suffix needs `n > items.length`. An empty literal enters `tr` at `n` to recover its type. |
 | `tr` on an uncoerced range, choice or sum | `n` for both endpoint checks, or for the domain and body independently. A type range descends through `typeDom`, `tyDom`, `trBound`, then `trAt` with the stored unit and recording owner, locals and receiver cleared. |
 | `trOneOfMaps` | `n` for keys, values and the first `trPicks`. With `j` closed keys, the final empty pick needs `n > j`. For positive `j` the tightest value-set check receives `n-j`. The continuation retains the enclosing caller's allowance. |
 
@@ -415,8 +414,17 @@ At `1a8965c2`, `AnyChildren` also admitted an unrelated context where
 and that this context cannot enter the new path. `anyReachesShadow`
 constructs the path and post-frame for a distinct receiver, checking
 that the local reads as Bool and the receiver still reads as Int.
-Tuple components whose names collide with constructors remain open for
-the round 16 shared constructor lookup.
+
+With ICR #7 at `471ff780`, [bindersAt](../../formal/Surface/Surface/Check/Expr.lean#L2426)
+writes the tuple slot before `letPatternAt`. On the translator side,
+[bindPat](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean#L268)
+uses `matchBinding` with the binder temporary. Its ordered writes treat
+a path as a source name even when it spells a constructor. The
+[pattern scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean#L40)
+reserves constructor lookup for tests and reports `StructPattern` for
+a named struct binding. The tuple binder case still needs to relate
+the initial slot and the ordered projections to the suffix frame.
+The tuple map key case uses two scopes of names and bypasses this step.
 
 The regression theorems `noMissingSelf`, `noBoolBlockAtInt`,
 `noBoolResultAtInt` and `noBoolActionAtInt` exclude a missing receiver,
