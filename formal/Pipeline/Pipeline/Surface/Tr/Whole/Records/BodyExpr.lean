@@ -1,5 +1,6 @@
-import Pipeline.Surface.Tr.Whole.Records.BodySites
+import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Families.Boolean
+import Pipeline.Surface.Tr.Model
 
 /-! F0019, #440. The expression body returns its intrinsic type. The
 surrounding exprInnerAt records it and exprAt applies expectedV. Keep
@@ -134,14 +135,14 @@ Use expectedRun to cross the two wrapper checks at child sites. -/
 theorem bodyInduction {st : St} {rs : BodyLimits.RequestRoots st}
     (selected : BodyLimits.roots st = .ok rs)
     (run : (Check.exprBodyAt d e want).run before = .ok (v,after))
-    (P : St → SExpr → Option Check.Ty → V → St → Prop)
+    (P : Nat → St → SExpr → Option Check.Ty → V → St → Prop)
     (step : ∀ n b k s w r z,
       (Check.exprBodyAt (n+1) (.mk k s) w).run b = .ok (r,z) →
       BodyLimits.SpanInjective st →
       (∀ i, i ≤ n → ∀ b' e' w' v' z',
-        (Check.exprBodyAt i e' w').run b' = .ok (v',z') → P b' e' w' v' z') →
-      P b (.mk k s) w r z) :
-    P before e want v after := by
+        (Check.exprBodyAt i e' w').run b' = .ok (v',z') → P i b' e' w' v' z') →
+      P (n+1) b (.mk k s) w r z) :
+    P d before e want v after := by
   induction d using Nat.strongRecOn generalizing before e want v after with
   | ind n ih =>
     cases n with
@@ -180,24 +181,147 @@ theorem checkedInt {i : Int}
   cases run
   exact ⟨rfl,rfl,rfl,intValue i plain ordinary⟩
 
-/- Local checkpoint only. Live will come from the mutual inversion of
-selected, reached sites within limits. It must relate the lexical scope,
-recording history, active keys and remaining budget. Arbitrary Live does
-not imply the open goals. No soundness claim is exported by the example. -/
+/-- Scope is independent of the expression being checked. In particular a
+method receiver remains available even if a lexical binding shadows its name. -/
+structure Scope (b : St) (Γ : TyEnv) (c : Cx) : Prop where
+  selfBound : b.body.hasSelf = true → ∃ x τ, c.self = some x ∧
+    Front.lay c.st Front.layDepth b.body.selfTy = some τ ∧ Γ x = some τ
+  visible : ∀ name t opaqueInfo,
+    (b.body.scopes.findSome? fun sc => sc.lookup name) = some (t,opaqueInfo) →
+    ∃ x τ, (c.locals.lookup name = some x ∨
+      (c.locals.lookup name = none ∧ name = "self" ∧ c.self = some x)) ∧
+      Front.lay c.st Front.layDepth t = some τ ∧ Γ x = some τ
+
+/-- Invert the actual checker guard before using the scope invariant. -/
+theorem selfRun
+    (run : (Check.exprBodyAt (d+1) (.mk .selfValue sp) want).run before = .ok (v,after)) :
+    before.body.hasSelf = true ∧ v.ty = before.body.selfTy := by
+  rw [Check.exprBodyAt.eq_def] at run
+  cases h : before.body.hasSelf <;>
+    simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,h] at run
+  · contradiction
+  · change Except.ok (ε := Check.Diag) (({ ty := before.body.selfTy } : V),before) =
+      .ok (v,after) at run
+    cases run
+    exact ⟨rfl,rfl⟩
+
 variable {st : St} {rs : BodyLimits.RequestRoots st}
-  (Live : St → SExpr → Option Check.Ty → V → St → Nat → FnTyEnv → TyEnv → Cx → Prop)
+
+/-- Scope extension preserves variables available to the continuation. -/
+def Extends (Γ Δ : TyEnv) : Prop :=
+  ∀ x τ, Γ x = some τ → Δ x = some τ
+
+/-- The projection needed from RequestFrame and checker inversion. Tests
+retain their occurrence index and BooleanAt evidence. The checker enters
+the block's fresh scope before its first statement or its tail. -/
+structure Entry (rs : BodyLimits.RequestRoots st) (c : Cx) (r : BodyLimits.Root)
+    (step : Bool) (b : St) : Prop where
+  requested : if step then
+      (r = rs.initial ∧ st.callables.get? r.key = some (.action [] rs.state) ∧
+        c = Cx.forCall st r.unit r.key r.fn.name.text) ∨
+      (r = rs.next ∧ st.callables.get? r.key = some (.action [rs.state] rs.state) ∧
+        c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn)
+    else (∃ i : Nat, ∃ p, rs.tests[i]? = some p ∧ r = p.val) ∧
+      c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+  installed : st.fnDefs.get? r.key = some (r.fn,r.unit)
+  checkedBlock : ∃ start finish : St,
+    start.cur = r.unit ∧ start.within = some r.key ∧
+    start.body.hasSelf = r.fn.selfParam.isSome ∧
+    Check.enter.run start = .ok ((),b) ∧
+    (if step then (Check.stepBlock r.fn.body rs.state).run start = .ok ((),finish)
+     else ∃ result, (Check.block r.fn.body (some .bool)).run start = .ok (result,finish) ∧
+       result.ty = .bool)
+
+/-- Concrete source paths used by this checkpoint. Indices are the depth of
+exprAt and the fuel of tr (including their outer wrappers). A path starts
+in a requested block. Additional statement and callee edges belong to
+the mutual derivation, not to an arbitrary predicate supplied by a caller. -/
+inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
+    Nat → St → SExpr → Option Check.Ty → Nat → Prop where
+  | predicate {r b x s} (entry : Entry rs c r false b)
+      (body : r.fn.body = .mk [] x s) :
+      ValuePath rs c (checkDepth-1) b x (some .bool) 998
+  | returned {r b u s} {x : SExpr} (entry : Entry rs c r true b)
+      (body : r.fn.body = .mk [] x s)
+      (valueForm : match x.k with
+        | .any .. | .block .. | .if_ .. | .match_ .. | .random .. => False
+        | _ => True)
+      (ordinary : (Check.actionCallAt (checkDepth-2) x).run b = .ok (none,u)) :
+      ValuePath rs c (checkDepth-2) u x (some rs.state) 998
+  | guard {r b x s rest tail t} (entry : Entry rs c r true b)
+      (body : r.fn.body = .mk (.require x s :: rest) tail t) :
+      ValuePath rs c (checkDepth-2) b x (some .bool) 998
+  | firstLet {r b x p s rest tail t} (entry : Entry rs c r false b)
+      (body : r.fn.body = .mk (.let_ p none x s :: rest) tail t) :
+      ValuePath rs c (checkDepth-1) b x none 997
+  | endpoint {i b w n lo hi incl s u x}
+      (parent : ValuePath rs c (i+3) b (.mk (.range lo hi incl) s) w (n+2))
+      (plain : c.wantAtRec c.unit s = none)
+      (child : (x = lo ∧ u = b) ∨
+        (x = hi ∧ ∃ a, (Check.exprAt i lo (some .int)).run b = .ok (a,u))) :
+      ValuePath rs c i u x (some .int) n
+
+/-- Local projection until #440 supplies Reached. For a value occurrence
+the immediate continuation is expectedV. Its result can differ from the
+intrinsic value (e.g. Int to Nat). No target term or final lookup law is
+part of the evidence. -/
+structure ExprReached (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (x : SExpr)
+    (w : Option Check.Ty) (v : V) (n : Nat) (Γ : TyEnv) (c : Cx) : Prop where
+  checked : ∃ g m, Check.checkModel g m true = .ok st
+  scan : BodyLimits.scan st = .ok ()
+  path : ValuePath rs c (d+2) b x w (n+1)
+  under : ∀ Δ, Extends Γ Δ → Scope b Δ c
+  finalState : c.st = st
+  unit : b.cur = c.unit
+  owner : b.within = some c.key
+  recording : b.record = true
+  ordinary : b.staticOnly = false
+  site : BodyLimits.site c x.sp = .ok ()
+  accepts : ∀ t, w = some t → Check.compatible v.ty t = true
+  continuation : ∃ recorded result out,
+    (Check.exprInnerAt (d+1) x w).run b = .ok (v,recorded) ∧
+    (Check.expectedV x v w).run recorded = .ok (result,out) ∧
+    (Check.exprAt (d+2) x w).run b = .ok (result,out) ∧
+    result.ty = (match w with | none => v | some t => Check.coerce v t).ty
+
+/-- The review counterexample cannot lose self even under a fresh extension. -/
+theorem ExprReached.selfPresent {Δ : TyEnv}
+    (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v k Γ cx)
+    (run : (Check.exprBodyAt (d+1) (.mk .selfValue sp) want).run before = .ok (v,after))
+    (ext : Extends Γ Δ) :
+    ∃ x τ, cx.self = some x ∧ Front.lay st Front.layDepth v.ty = some τ ∧ Δ x = some τ := by
+  obtain ⟨present,ty⟩ := selfRun run
+  obtain ⟨x,τ,name,layout,bound⟩ := (h.under Δ ext).selfBound present
+  rw [h.finalState] at layout
+  exact ⟨x,τ,name,by rw [ty]; exact layout,bound⟩
+
+example (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v k Γ cx)
+    (run : (Check.exprBodyAt (d+1) (.mk .selfValue sp) want).run before = .ok (v,after)) :
+    cx.self ≠ none := by
+  obtain ⟨_,_,name,_,_⟩ := h.selfPresent (Δ := Γ) run (fun _ _ bound => bound)
+  rw [name]
+  exact nofun
+
+/-- A Bool body cannot feed an Int continuation, even if the intrinsic
+body check ignored the expected type. -/
+example (h : ExprReached rs d before e (some .int) v k Γ cx) : v.ty ≠ .bool := by
+  intro ty
+  have ok := h.accepts .int rfl
+  rw [ty] at ok
+  change false = true at ok
+  contradiction
 
 set_option maxHeartbeats 1000000 in
 example (selected : BodyLimits.roots st = .ok rs)
     (run : (Check.exprBodyAt d e want).run before = .ok (v,after)) :
-    ∀ n Φ Γ c, Live before e want v after n Φ Γ c → c.st = st →
+    ∀ n (Φ : FnTyEnv) Γ c, ExprReached rs d before e want v n Γ c →
       ∃ τ, Front.lay st Front.layDepth v.ty = some τ ∧
         ∃ t, tr (n+1) Φ Γ c e = .ok ⟨τ,t⟩ := by
-  refine bodyInduction selected run (fun b x w r z => ∀ n Φ Γ c,
-    Live b x w r z n Φ Γ c → c.st = st →
+  refine bodyInduction selected run (fun i b x w r _ => ∀ n (Φ : FnTyEnv) Γ c,
+    ExprReached rs i b x w r n Γ c →
     ∃ τ, Front.lay st Front.layDepth r.ty = some τ ∧
       ∃ t, tr (n+1) Φ Γ c x = .ok ⟨τ,t⟩) ?_
-  intro depth b kind s w r z checked spans ih n Φ Γ c live finalState
+  intro depth b kind s w r z checked spans ih n Φ Γ c reached
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
     sorry -- effective coercion write, met re-entry, nested conversion and NatDepth
@@ -227,11 +351,9 @@ example (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨sign,width,i,layout,recorded,digits⟩ := bits
     exact ⟨_,layout,_,suffixedValue plain recorded digits⟩
   | selfValue =>
-    have self : ∃ τ x, Front.lay st Front.layDepth r.ty = some τ ∧
-        c.self = some x ∧ Γ x = some τ := by
-      sorry -- receiver layout and binding survive fresh scope extensions
-    obtain ⟨τ,x,layout,name,bound⟩ := self
-    exact ⟨_,layout,_,receiver plain name bound⟩
+    obtain ⟨x,τ,name,layout,bound⟩ :=
+      reached.selfPresent (Δ := Γ) checked (fun _ _ bound => bound)
+    exact ⟨τ,layout,_,receiver plain name bound⟩
   | path p =>
     cases resolution : c.resAtRec c.unit p.span with
     | none => sorry -- reached path resolution write survives ordinary and instance fallback
@@ -291,10 +413,10 @@ example (selected : BodyLimits.roots st = .ok rs)
       have site : ∃ j m raw out, j ≤ depth ∧ n = m+2 ∧
           (Check.exprBodyAt j x (some .int)).run u = .ok (raw,out) ∧
           Front.lay st Front.layDepth raw.ty = some .int ∧
-          Live u x (some .int) raw out m Φ Γ c := by
+          ExprReached rs j u x (some .int) raw m Γ c := by
         sorry -- expectedRun, child budgets and Int layout under range type equality
-      obtain ⟨j,m,raw,out,smaller,fuel,body,layout,reached⟩ := site
-      obtain ⟨τ,eq,t,h⟩ := ih j smaller u x _ raw out body m Φ Γ c reached finalState
+      obtain ⟨j,m,raw,out,smaller,fuel,body,layout,childSite⟩ := site
+      obtain ⟨τ,eq,t,h⟩ := ih j smaller u x _ raw out body m Φ Γ c childSite
       rw [layout] at eq
       cases eq
       rw [fuel]
@@ -303,7 +425,7 @@ example (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨y,hy⟩ := endpoint mid hi b' z right (.inr ⟨rfl,rfl,rfl⟩)
     exact ⟨.set .int,by rw [ty] <;> rfl,_,interval inclusive plain hx hy⟩
   | call =>
-    sorry -- active stack uses resolved keys, actuals and instantiated declaration agree
+    sorry -- #440 callable identity, resolved active keys for State::init vs free init and callee signature
   | method =>
     sorry -- receiver dispatch, builtin signatures and substitution-indexed method lookup
   | tuple => sorry -- ordered component induction

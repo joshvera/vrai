@@ -15,12 +15,38 @@ lexical reads, Boolean negation and inclusive or exclusive intervals.
 The literal and read rules take the applicable local observations
 explicitly. `intervalRun` recovers the state between the two endpoints.
 
-The final local example applies the induction to the typed translation
-goal. Its `Live` parameter stands for the still-to-be-derived relationship
-between a reached check, the final state, scope and budget. Selection alone
-does not establish it. Each open case has an explicit `sorry`. No result
-about arbitrary `Live` is exported. The three whole-model fixtures remain
-regression targets for the later general proof.
+## Temporary premise for the expression induction
+
+The shared statement still proposes `RequestFrame` and `InputFor`.
+[BodyExpr.ExprReached](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean)
+names the facts needed from the forthcoming shared `Reached` judgment.
+The local example takes the successful body equation and the selection
+equation. The induction motive retains the exact checker depth.
+
+* `Entry` identifies the selected initializer, successor or indexed Boolean
+  predicate, its installed declaration and signature, the target entry
+  context and a successful check of that block starting in the right unit
+  and callable. `ValuePath` tracks the expression, state, expectation,
+  checker depth and remaining translation fuel from that entry.
+* `ExprReached` requires a recording model check, a successful source
+  scan and site check, and the same intrinsic value in the recording
+  wrapper. The value continuation is `expectedV`. Its input must be
+  compatible with the destination. Its result has the checked type after
+  coercion and is the result of the enclosing `exprAt`.
+* `Scope` relates visible bindings and the receiver to their layouts
+  under every environment extension preserving existing variables.
+  `selfRun` recovers the receiver guard and type from the checker.
+  `ExprReached.selfPresent` and two Lean examples exclude a missing
+  receiver and a Boolean value passed to an Int continuation.
+
+These are local premises. The shared proof must recover the actual block
+entry and subsequent sites from the same model run, extend the paths
+through statement suffixes, nested expressions and calls, and account
+for limits independently of the scanner. The present paths cover direct
+predicate and action value tails, a leading guard or unannotated predicate
+let, and range endpoints. They do not establish coverage. The local
+example exports no soundness theorem. The three whole-model fixtures
+remain regression targets for the general proof.
 
 ## Open lookup laws in round 8
 
@@ -33,64 +59,21 @@ regression targets for the later general proof.
 * Range type equality must preserve the identities of both endpoints
   and the effective upper adjustment. A display spelling is insufficient.
 * Helper and method calls need the resolved declaration, instantiated
-  signature and active call identity. The following controls expose a
-  counterexample for that last law.
+  signature and active call identity. The controls below exercise the
+  active-key repair.
 
 ## Active call identity
 
-At `7511e936`, a call from the selected action `State::init` to a free
-function `init` can enter the recursive branch before the helper has
-been visited. This blocks the [call case](whole-body-rules.md#calls-and-methods)
-and the [closed limits](whole-bodies.md#closed-limits) argument.
+The [original controls at 3258fbb5](https://github.com/vrai-lang/vrai/actions/runs/49961180249)
+showed an acyclic call from `State::init` to free `init()` entering the
+recursive branch. For a Nat result this reported `NatRecursion`. For
+a malformed u8 literal the scan missed `BitDigits`.
 
-### Reproducer
-
-The `experimental-whole-batch` recipe in `formal/Pipeline` runs
-[`helperAtInit`](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L616).
-It constructs a graph with one field `x`, an initializer returning
-`State { x: helper() }`, an identity successor and no tests. The free
-helper takes no arguments and returns a literal. Rename only the helper
-and its reference, keeping the spans fixed. Each control requires
-`Check.checkModel g "demo" true`, successful `BodyLimits.roots`, the
-recorded resolution and exactly one edge from the initializer to a
-callee with no outgoing edges. It exercises `stepActOf` at the layout
-from `stateOf`, the equation required by `Records.First`.
-
-| Free function | Body | Scan | Initial translation |
-| --- | --- | --- | --- |
-| `seed() → Nat` | `1` | OK | OK |
-| `init() → Nat` | `1` | `NatRecursion` at the call | refuses recursive function over Nat |
-| `seed() → u8` | `.bitVec "u8"` | `BitDigits` in the helper | refuses the literal |
-| `init() → u8` | `.bitVec "u8"` | OK | refuses the literal |
-
-[Hosted controls at 3258fbb5](https://github.com/vrai-lang/vrai/actions/runs/49961180249)
-observed all four rows. The Nat case has no recursive source edge to witness `NatRecursion`.
-The second pair uses a graph literal accepted by the checker's suffix
-test. The missing digits witness the existing `BitDigits` limit even
-when the scan misses it. The two failures thus affect opposite directions
-of the proposed scan equivalence.
-
-### Identity decision for review
-
-[`callableKey`](../../formal/Surface/Surface/Check/Model.lean#L433)
-distinguishes `State::init` and `init`. Both
-[`scanRoot`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L457)
-and [`stepIn`](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L304)
-start with `["init"]`. [`invoke`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L135)
-tests the resolved key against that stack and cuts the edge. In contrast,
-[`inlineFn`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1147)
-retries a perceived recursive call under `letRec` unless a Nat signature
-stops it. This explains why the digit error is still reached in translation.
-
-For #440 review, use resolved declaration keys for active calls in both
-the scan and translation. Check predicate entry and nested action calls
-too. [`inlineA`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1456)
-deliberately keeps a bare name for elaboration compatibility, so review
-that behavior before changing either side. After repair, both Nat cases
-should translate, both digit cases should report the helper site and a
-genuinely recursive Nat function should still hit `NatRecursion`. The
-reproducer pins the discrepancy until that decision. No new limit or
-selection exclusion is assumed here.
+The #440 repair at `57f99a53` starts the stack with the resolved key.
+The shared [controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L616)
+now cover the original four graphs, genuine recursion and a same-named
+predicate helper. The expression call case remains open for the proof
+that active keys identify the checked callee and instantiated signature.
 
 ## Constructor enumeration
 
