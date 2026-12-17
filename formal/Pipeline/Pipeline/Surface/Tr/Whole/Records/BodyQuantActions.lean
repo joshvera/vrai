@@ -67,18 +67,19 @@ private theorem updates {xs : List (Tm Φ Γ kt × Nat)} (acc : Tm Φ Γ (.map k
     simp only [read,Bind.bind,Except.bind,pure,Except.pure]
     exact ih (Tm.mapUpdate acc a u) (fun b j h => reads b j (.tail _ h))
 
+/-- Exactly the temporary writes made by trPicks, in index order. -/
+def pickEnv (c : Cx) (vt : Ty) (Γ : TyEnv) (indices : List Nat) : TyEnv :=
+  indices.foldl (fun Δ i => Δ.extend (c.temp s!"pick{i}") vt) Γ
+
 /-- Facts used only when closedElems returned a concrete list. Reads
 of the value set are separate visits at decreasing allowances. -/
 structure ClosedPicks (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (n count : Nat)
     (vt : Ty) (values : SExpr) : Prop where
   enough : count < n
   fresh : ∀ i, i < count → c.temp s!"pick{i}" ∉ c.live
-  value : ∀ Δ, Preserves c Γ Δ → ∀ j, n-count ≤ j → j < n →
-    ∃ u, trAt j Φ Δ c (.set vt) values = .ok u
-
-/-- Exactly the temporary writes made by trPicks, in index order. -/
-def pickEnv (c : Cx) (vt : Ty) (Γ : TyEnv) (indices : List Nat) : TyEnv :=
-  indices.foldl (fun Δ i => Δ.extend (c.temp s!"pick{i}") vt) Γ
+  value : ∀ pre i rest, List.range count = pre ++ i :: rest →
+    Preserves c Γ (pickEnv c vt Γ pre) →
+    ∃ u, trAt (n-1-pre.length) Φ (pickEnv c vt Γ pre) c (.set vt) values = .ok u
 
 def mapEnv (c : Cx) {kt : Ty} (vt : Ty) (u : Tm Φ Γ (.set kt)) : TyEnv :=
   match (closedElems "maps" kt u.e : E (List (Tm Φ Γ kt))) with
@@ -94,7 +95,7 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
   have go (is : List Nat) (n : Nat) (Δ : TyEnv)
       (spent : n = k - count + is.length) (subset : ∀ i ∈ is, i < count)
       (limit : is.length ≤ count) (preserve : Preserves cx Γ Δ)
-      (target : pickEnv cx vt Δ is = pickEnv cx vt Γ (List.range count))
+      (written : ∃ pre, List.range count = pre ++ is ∧ Δ = pickEnv cx vt Γ pre)
       (seen : ∀ i, i < count → i ∉ is → Δ (cx.temp s!"pick{i}") = some vt) :
       ∃ a, trPicks n Φ Δ cx F alg x dom kt vt values is rest = .ok a := by
     have enough := input.enough
@@ -109,7 +110,8 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
           intro a i pos
           have h := (List.mem_zipIdx pos).2.1
           exact seen i (by omega) (by simp))
-        obtain ⟨a,done⟩ := resume Δ preserve target
+        obtain ⟨pre,eq,env⟩ := written
+        obtain ⟨a,done⟩ := resume Δ preserve (by rw [eq,List.append_nil,env])
         simp only [Bind.bind,Except.bind,pure,Except.pure] at write
         rw [trPicks.eq_def]
         simp only [enumerate,write,done,Bind.bind,Except.bind,pure,Except.pure]
@@ -119,7 +121,12 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
       cases n with
       | zero => omega
       | succ n =>
-        obtain ⟨u,read⟩ := input.value Δ preserve n (by omega) (by omega)
+        obtain ⟨pre,eq,env⟩ := written
+        have len := congrArg List.length eq
+        simp only [List.length_range,List.length_append,List.length_cons] at len
+        have value := input.value pre i is eq (env ▸ preserve)
+        rw [← env,show k-1-pre.length = n by omega] at value
+        obtain ⟨u,read⟩ := value
         obtain ⟨a,suffix⟩ := ih n (Δ.extend (cx.temp s!"pick{i}") vt)
           (by omega) (fun j hj => subset _ (.tail _ hj)) (by omega) (by
             intro y live
@@ -127,7 +134,10 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
               intro eq
               subst y
               exact input.fresh i (subset i (.head _)) live
-            rw [TyEnv.extend,ite_eq_right ne,preserve y live]) target (by
+            rw [TyEnv.extend,ite_eq_right ne,preserve y live]) (by
+            refine ⟨pre ++ [i],by simp [eq],?_⟩
+            rw [env]
+            simp [pickEnv,List.foldl_append]) (by
             intro j lt absent
             rw [TyEnv.extend]
             split
@@ -143,7 +153,7 @@ theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
         exact ⟨_,rfl⟩
   have enough := input.enough
   exact go _ _ Γ (by rw [List.length_range]; omega) (fun _ h => List.mem_range.mp h)
-    (by simp) (fun _ _ => rfl) rfl (fun i lt no => False.elim (no (List.mem_range.mpr lt)))
+    (by simp) (fun _ _ => rfl) ⟨[],rfl,rfl⟩ (fun i lt no => False.elim (no (List.mem_range.mpr lt)))
 
 private theorem mapsAt {u : Tm Φ Γ (.set kt)} {v : Tm Φ Γ (.set vt)}
     (left : tr k Φ Γ cx keys = .ok ⟨.set kt,u⟩)
