@@ -27,7 +27,7 @@ The rows separate the recursive helpers from their callers.
 | Checker entry | Cases and obligations | Open |
 | --- | --- | ---: |
 | [bindersAt](../../formal/Surface/Surface/Check/Expr.lean#L2303), Boolean quantification | Empty list passes the block through. For `in_` and `type`, recover the pattern type, extend the quantifier scope and instantiate the suffix at the new environment. | 2 |
-| [stepAt](../../formal/Surface/Surface/Check/Expr.lean#L2894), `any` | Empty binders lead to a block or ordered arms, including zero arms. Cons splits expression domains into ordinary draws and `maps` draws. Type binders use finite domains. | 3 |
+| [stepAt](../../formal/Surface/Surface/Check/Expr.lean#L2907), `any` | Empty binders lead to a block or ordered arms, including zero arms. Cons splits expression domains into ordinary draws and `maps` draws. Type binders use finite domains. | 3 |
 | [setOf](../../formal/Surface/Surface/Check/Expr.lean#L843), `trUnion` | Zero binders give `EmptySetOf`. Split each domain constructor at the last binder. There the optional Boolean filter and value share scope. Earlier binders use closed expansion, guarded expansion or symbolic union. | 4 |
 | [set and map literals](../../formal/Surface/Surface/Check/Expr.lean#L809) | Empty braces admit set and map layouts, subject to `EmptyLiteralType`. Empty pairs require a map. Nonempty sets infer a common element. Maps join keys and values independently in entry order. | 4 |
 | [callExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1403), `maps` | Two positional sets produce a set of maps. Check intrinsic dispatch before using the result as a domain. | 1 |
@@ -37,8 +37,8 @@ The rows separate the recursive helpers from their callers.
 | [binaryAt](../../formal/Surface/Surface/Check/Expr.lean#L1683), `in_` | Literal set with a fixed-width or Int probe, left-driven inference, right-driven direct range, right-driven ordinary set. Keep Nat probe erasure separate from the domain type. | 4 |
 | [methodExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1543) | `contains` needs a declared or pure method or the checker rejects it. Only `contains_key` has the intrinsic map rule. Preserve declaration precedence in both cases. | 2 |
 | [range value](../../formal/Surface/Surface/Check/Expr.lean#L894) and [range type](../../formal/Surface/Surface/Check/Expr.lean#L307) | Value endpoints share the same Int budget. Type endpoints use the stored unit and effective upper adjustment. The lower adjustment must be false. | 2 |
-| [random](../../formal/Surface/Surface/Check/Expr.lean#L2889) | Draw from a set, check the value block at the state type, then resume the continuation. | 1 |
-| [stepStmtAt](../../formal/Surface/Surface/Check/Expr.lean#L2779), `one_of` | One positional set and one name. Split ordinary draws from `one_of(maps(d,r))`. Check `ChoiceName`, `AnnotationScope` and `NatChoice` before resuming the suffix. | 2 |
+| [random](../../formal/Surface/Surface/Check/Expr.lean#L2902) | Draw from a set, check the value block at the state type, then resume the continuation. | 1 |
+| [stepStmtAt](../../formal/Surface/Surface/Check/Expr.lean#L2792), `one_of` | One positional set and one name. Split ordinary draws from `one_of(maps(d,r))`. Check `ChoiceName`, `AnnotationScope` and `NatChoice` before resuming the suffix. | 2 |
 | **Total** | **15 local examples** | **32** |
 
 The checker rejects `any`, `random` and `one_of` in value position and
