@@ -101,6 +101,34 @@ class FragmentBuild(unittest.TestCase):
         self.assertIn("checked: ${{ steps.complete.outputs.checked }}", workflow)
         self.assertNotIn("verify-push", gate)
 
+    def test_fragment_runs_in_pinned_image_without_runner_installers(self):
+        workflow = Path(".github/workflows/fragment.yml").read_text()
+        self.assertRegex(workflow, r"(?m)^      image: ghcr\.io/vrai-lang/fragment-ci@sha256:[0-9a-f]{64}$")
+        self.assertIn("options: --memory=12g --memory-swap=12g", workflow)
+        for command in ("apt-get", "curl ", "elan toolchain install"):
+            self.assertNotIn(command, workflow)
+
+    def test_wrong_image_toolchain_stops_before_fragment(self):
+        workflow = Path(".github/workflows/fragment.yml").read_text()
+        block = workflow.split("        id: complete\n")[1]
+        script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
+        with tempfile.TemporaryDirectory() as tmp:
+            pin = Path(tmp) / "lean-toolchain"
+            script = textwrap.dedent(script).replace("/opt/fragment/lean-toolchain", str(pin))
+            # Use the real revision and pin checks. Only stub the heavy build.
+            script = 'just() { echo "$1"; }\n' + script
+            source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "SOURCE": source,
+                   "GITHUB_WORKSPACE": str(Path.cwd()), "GITHUB_OUTPUT": str(Path(tmp) / "output")}
+            expected = Path("formal/Pipeline/lean-toolchain").read_text()
+            for value in (expected + ".mismatch", expected):
+                pin.write_text(value)
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", script],
+                                        env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, value == expected, result.stderr)
+                self.assertEqual("fragment-ci" in result.stdout, value == expected)
+                self.assertEqual(Path(env["GITHUB_OUTPUT"]).exists(), value == expected)
+
     def test_hosted_log_pairs_revision_with_exporter_digest(self):
         recipe = Path("justfile").read_text().split("\nfragment-ci:\n")[1]
         # Exercise the evidence block with a real binary and checksum utility.

@@ -43,6 +43,7 @@ fn step_predicate(span: Span, around: Around) -> R<()> {
 mod bitvec;
 mod branching;
 mod contracts;
+mod covers;
 mod defunc;
 mod dependencies;
 mod derived;
@@ -274,6 +275,7 @@ fn lower_prepared<'a>(
         action_shapes: HashMap::new(),
         spec_fns: HashSet::new(),
         trait_actions: HashSet::new(),
+        ghost_ops: HashSet::new(),
         trait_ctors: Vec::new(),
         opaque_effect_binds: HashSet::new(),
         ty_subst: HashMap::new(),
@@ -301,15 +303,7 @@ fn lower_prepared<'a>(
         fn_type_by_ty: HashMap::new(),
         try_tmp_counter: 0,
     };
-    lowerer.run(contracts)?;
-    // Collect the opted-in generic and imported effects the lift did not handle.
-    let bound = lowerer.trait_effects().map_err(one)?;
-    let mut sites: Vec<(ActionId, ir::OpSite)> = bound.ops;
-    for (name, site) in &resolved.ops {
-        if let Some(Callable::Action { id, .. }) = lowerer.callables.get(name) {
-            sites.push((*id, site.clone()));
-        }
-    }
+    let bound = lowerer.run(contracts, resolved)?;
     let rets: HashMap<ActionId, Ty> = lowerer
         .callables
         .values()
@@ -318,7 +312,7 @@ fn lower_prepared<'a>(
             _ => None,
         })
         .collect();
-    for (id, mut site) in sites {
+    for (id, mut site) in bound.ops {
         if let Some(ret) = rets.get(&id)
             && let Type::Tuple(parts) = lowerer.program.ty(*ret)
             && parts.len() == 2
@@ -338,16 +332,6 @@ fn lower_prepared<'a>(
         let TypeDefKind::Struct(fs) = &def.kind else { continue };
         tags.insert((st, field), format!("{tr} ({}.{})", def.name, fs[field as usize].name));
     }
-    for (st, field, iface) in &resolved.fields {
-        for (id, def) in lowerer.program.types.iter().enumerate() {
-            if let TypeDefKind::Struct(fs) = &def.kind
-                && def.name == *st
-                && let Some(i) = fs.iter().position(|f| f.name == *field)
-            {
-                tags.insert((TypeId(id as u32), i as u32), format!("{iface} ({st}.{field})"));
-            }
-        }
-    }
     if !crate::effects::skip_typed() {
         let mut impls = bound.impls;
         for (i, def) in lowerer.program.types.iter().enumerate() {
@@ -357,6 +341,11 @@ fn lower_prepared<'a>(
         }
         crate::effects::typed::declarations(&lowerer.program, &tags, &impls).map_err(one)?;
         crate::effects::typed::linear(&lowerer.program, tags, &reads).map_err(one)?;
+    }
+    // Opacity and linearity need the operation signatures. Drop only the ghost
+    // marks before commit analysis, SROA and the engine's trace compilation.
+    for id in &lowerer.ghost_ops {
+        lowerer.program.actions[id.index()].op = None;
     }
     // The commit rule across actions (Leo's, F0014's on the source): after an operation, no
     // step may call an action that can fail, an operation included.
@@ -1140,7 +1129,7 @@ struct Lowerer<'a> {
     keyed_fields: Vec<(TypeId, u32, String)>,
     /// Receiver move/borrow mode for actions.
     action_self_mode: HashMap<ActionId, ast::SelfMode>,
-    /// Receiver move/borrow mode for trait functions (non-trait fns default to Borrow).
+    /// Receiver mode for trait functions and explicit borrows of inherent spec reads.
     fn_self_mode: HashMap<FnId, ast::SelfMode>,
     /// Effect handler results. Plain trait Self is specific to the dispatch site.
     fn_ret_opaque: HashMap<FnId, Opaque>,
@@ -1155,6 +1144,8 @@ struct Lowerer<'a> {
     spec_fns: HashSet<FnId>,
     /// Actions implementing trait methods (hidden from `enabled(..)` inside actions).
     trait_actions: HashSet<ActionId>,
+    /// F0027 handler actions, including constructors. Never driver operations.
+    ghost_ops: HashSet<ActionId>,
     /// Direct calls of selected trait constructors, in lowering order.
     trait_ctors: Vec<(Dependency, ir::Span)>,
     /// Direct consuming opaque trait action calls: `(caller_action, callee_trait_action)`.
@@ -1394,6 +1385,8 @@ const SETTINGS: &[&str] = &[
     "init",
     "next",
     "assumptions",
+    #[cfg(feature = "experimental-upstream")]
+    "covers",
     "invariants",
     "inductive",
     "step_properties",
@@ -1493,7 +1486,11 @@ impl<'a> Lowerer<'a> {
 
     /// The passes, in order. Each constant's value, and each function's and action's body, is
     /// lowered on its own, so an error in one doesn't hide those in others.
-    fn run(&mut self, contracts: Option<&mut Vec<crate::Contract>>) -> Result<(), Vec<Diagnostic>> {
+    fn run(
+        &mut self,
+        contracts: Option<&mut Vec<crate::Contract>>,
+        resolved: &crate::effects::Resolved<'_>,
+    ) -> Result<traits::TraitEffects, Vec<Diagnostic>> {
         let one = |d: Diagnostic| vec![d];
         self.declare_types().map_err(one)?;
         self.declare_traits().map_err(one)?;
@@ -1506,6 +1503,11 @@ impl<'a> Lowerer<'a> {
         self.declare_derived().map_err(one)?;
         self.check_trait_impls().map_err(one)?;
         self.declare_specs().map_err(one)?;
+        // Linearity checks run as bodies are lowered, before final monomorphization.
+        if cfg!(feature = "experimental-upstream") {
+            self.ghost_ops =
+                self.ghost_operations(&self.trait_effects(resolved).map_err(one)?).map_err(one)?;
+        }
         let mut errors = self.define_consts();
         errors.extend(self.define_callables());
         if !errors.is_empty() {
@@ -1517,7 +1519,7 @@ impl<'a> Lowerer<'a> {
             return Err(errors);
         }
         if self.model.is_some() {
-            self.in_unit(0, |this| this.lower_model(contracts)).map_err(one)?;
+            self.in_unit(0, |this| this.lower_model(contracts, resolved)).map_err(one)?;
             self.observe_derived().map_err(one)?;
             if !self.pending_mono_bodies.is_empty() {
                 let more = self.drain_pending_mono_bodies();
@@ -1527,6 +1529,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.finalize_fn_types();
+        let effects = self.trait_effects(resolved).map_err(one)?;
         let ghosts = self.program.types.iter().any(|td| {
             matches!(&td.kind, TypeDefKind::Struct(fields) if fields.iter().any(ir::Field::is_ghost))
         });
@@ -1541,11 +1544,14 @@ impl<'a> Lowerer<'a> {
         self.check_spec_fn_isolation(&deps).map_err(one)?;
         self.check_commit_rules().map_err(one)?;
         if ghosts {
+            // Include any carriers instantiated while lowering bodies. A late
+            // real alias of a ghost handler must still fail closed.
+            self.ghost_ops = self.ghost_operations(&effects).map_err(one)?;
             self.check_ghost_noninterference(&deps).map_err(one)?;
         }
         self.mark_recursion().map_err(one)?;
         self.populate_trait_metadata();
-        Ok(())
+        Ok(effects)
     }
 
     /// Marks the recursive functions, and rejects recursive actions.
@@ -2929,6 +2935,11 @@ impl<'a> Lowerer<'a> {
                     });
                     if f.is_spec {
                         self.spec_fns.insert(id);
+                        // Local effects become inherent methods. Keep explicit borrows
+                        // distinct from static functions with a handler argument.
+                        if f.self_param.is_some_and(|p| p.mode == ast::SelfMode::Borrow) {
+                            self.fn_self_mode.insert(id, ast::SelfMode::Borrow);
+                        }
                     }
                     if let Some(tr) = trait_path {
                         if let Some(sp) = f.self_param {
@@ -7612,7 +7623,11 @@ impl<'a> Lowerer<'a> {
         Ok(fairness)
     }
 
-    fn lower_model(&mut self, mut contracts: Option<&mut Vec<crate::Contract>>) -> R<()> {
+    fn lower_model(
+        &mut self,
+        mut contracts: Option<&mut Vec<crate::Contract>>,
+        resolved: &crate::effects::Resolved<'_>,
+    ) -> R<()> {
         let (model_name, model_span, entries) = {
             let model = self.require_model()?;
             (model.name, model.span, model.entries.clone())
@@ -7629,6 +7644,9 @@ impl<'a> Lowerer<'a> {
                         };
                         *requests = self.contracts(value)?;
                         continue;
+                    }
+                    if key.text == "covers" && !cfg!(feature = "experimental-upstream") {
+                        return err(key.span, "`covers` requires the experimental-upstream feature");
                     }
                     if !SETTINGS.contains(&key.text.as_str()) {
                         return err(
@@ -7756,6 +7774,9 @@ impl<'a> Lowerer<'a> {
             unreachable!("actions return structs")
         };
         self.program.state = state;
+        if let Some(value) = settings.get("covers") {
+            m.covers = self.lower_covers(value, &self.trait_effects(resolved)?)?;
+        }
         let predicates = |this: &mut Self, key: &str, states: usize| -> R<Vec<FnId>> {
             let Some(value) = settings.get(key) else { return Ok(Vec::new()) };
             let mut ids = Vec::new();
@@ -7919,17 +7940,17 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// `expect = ok | deadlock | assumption[(f)] | invariant[(f)] | step_property[(f)]
+    /// `expect = ok | empty_init | deadlock | assumption[(f)] | invariant[(f)] | step_property[(f)]
     /// | property[(f)]`: what a suite (`spock check`, `spock prove`) expects the model to produce.
     fn expect_setting(&self, value: &Expr, m: &ir::Model) -> R<crate::Expect> {
-        let help = "expect is `ok`, `deadlock`, `assumption`, `invariant`, `step_property` or \
+        let help = "expect is `ok`, `empty_init`, `deadlock`, `assumption`, `invariant`, `step_property` or \
                     `property`";
         let (kind, arg) = match &value.kind {
             ExprKind::Path(p) if p.segments.len() == 1 => (p.segments[0].text.as_str(), None),
             ExprKind::Call { callee, args } => match &callee.kind {
                 ExprKind::Path(p) if p.segments.len() == 1 => {
                     let kind = p.segments[0].text.as_str();
-                    if matches!(kind, "ok" | "deadlock") {
+                    if matches!(kind, "ok" | "empty_init" | "deadlock") {
                         return err(value.span, format!("`{kind}` takes no name"));
                     }
                     if !matches!(kind, "assumption" | "invariant" | "step_property" | "property") {
@@ -7959,6 +7980,12 @@ impl<'a> Lowerer<'a> {
         };
         match (kind, arg) {
             ("ok", None) => Ok(crate::Expect::Ok),
+            ("empty_init", None) => {
+                if m.assumptions_only {
+                    return err(value.span, "`empty_init` requires a stateful model");
+                }
+                Ok(crate::Expect::EmptyInit)
+            }
             ("deadlock", None) => {
                 if !m.deadlock {
                     return err(

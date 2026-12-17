@@ -25,7 +25,9 @@ function literals(source: string, table: RegExp): string[] {
 export const keywords = literals(lexer, /keywords!\s*\{([\s\S]*?)\n\}/);
 export const punctuation = literals(lexer, /puncts!\s*\{([\s\S]*?)\n\}/);
 export const settings = literals(
-  readFileSync(resolve(project, 'crates/spock_types/src/lower.rs'), 'utf8'),
+  // Keep gated settings, but ignore quoted feature names in their attributes.
+  readFileSync(resolve(project, 'crates/spock_types/src/lower.rs'), 'utf8')
+    .replace(/^[ \t]*#\[cfg\(.*\)\]/gm, ''),
   /const SETTINGS:[^=]*=\s*&\[([\s\S]*?)\];/,
 );
 export const declarations = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'trait', 'type', 'use'];

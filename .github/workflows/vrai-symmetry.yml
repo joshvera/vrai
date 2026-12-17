@@ -32,27 +32,25 @@ jobs:
   keep-reference:
     if: ${{ !inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded }}
     needs: registration-digest
+    permissions:
+      contents: read
+      packages: read
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     container:
-      image: ubuntu:24.04
+      image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       options: --memory=12g --memory-swap=12g
     defaults:
       run:
         shell: bash
         working-directory: research/vrai-symmetry
     steps:
-      - name: Prepare hosted runner
-        working-directory: /
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@v3
       - name: Build the checked-out Spock CLI
         run: just build
       - name: Check frozen model, then verify reference controls and schedules
@@ -72,7 +70,7 @@ jobs:
     # Eight minutes for setup, 22 for compilation and two for archiving.
     timeout-minutes: 32
     container:
-      image: ubuntu:24.04
+      image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
       options: --memory=12g --memory-swap=12g
     defaults:
       run:
@@ -120,7 +118,7 @@ jobs:
     # Allow three minutes for setup, 23 for comparison and one for evidence.
     timeout-minutes: 27
     container:
-      image: ubuntu:24.04
+      image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
       options: --memory=12g --memory-swap=12g
     defaults:
       run:
@@ -161,7 +159,7 @@ jobs:
     # takes at most 46 runner-minutes including registration (3) and log scanning (15).
     timeout-minutes: ${{ inputs.d3_bounded && 28 || 40 }}
     container:
-      image: ubuntu:24.04
+      image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
       options: --memory=12g --memory-swap=12g
     defaults:
       run:

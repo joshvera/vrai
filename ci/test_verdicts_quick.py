@@ -48,11 +48,12 @@ class VerdictWorkflow(unittest.TestCase):
         (self.root / "src/specs_demo.json").write_text(self.export.read_text())
         self.census = self.root / "census"
         self.census.write_text("".join(json.dumps(dict(spec="src/specs_demo.json", model=f"m{i}",
-                                                      ok=i != 18, error="unsupported")) + "\n"
+                                                      ok=i != 18, assumptions_only=False, error="unsupported")) + "\n"
                                       for i in range(19)))
         (ci / "elab_refused.txt").write_text("specs_demo__m18\n")
         executable(self.root / "formal/Pipeline/.lake/build/bin/pipeline", """
 if [[ $1 == census ]]; then if [[ $2 == src/specs_demo.json ]]; then cat census; fi
+elif [[ $3 == m0 && -f m0.json ]]; then cat m0.json
 elif [[ $3 == "$UNKNOWN" ]]; then printf '{"model":"%s","verdict":"unknown"}\\n' "$3"
 else printf '{"model":"%s","verdict":"safe","distinct":1,"generated":0,"depth":0}\\n' "$3"
 fi
@@ -136,6 +137,44 @@ printf '{"model":"%s","outcome":{"kind":"ok"},"distinct":1,"generated":0,"depth"
         result = self.verdict(unknown="m0")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("quick models without agreement", result.stderr)
+
+    def test_full_cannot_count_a_stateful_verdict_without_a_census_marker(self):
+        rows = [json.loads(line) for line in self.census.read_text().splitlines()]
+        del rows[0]["assumptions_only"]
+        self.census.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        result = self.verdict(full=True)
+        self.assertNotEqual(result.returncode, 0)
+        report = json.loads((self.root / "work-verdicts/verdicts.json").read_text())
+        self.assertEqual(report["summary"]["agree"], 17)
+        self.assertEqual(report["summary"]["protocol_error"], 1)
+
+    def test_rejected_key_cannot_hide_a_verdict_above_the_agreement_floor(self):
+        for verdict in [
+            dict(verdict="safe", distinct=0, generated=0, depth=0),
+            dict(verdict="no_states", assumptions=True),
+            dict(verdict="safe", distinct=1, generated=0, depth=0),
+        ]:
+            with self.subTest(verdict=verdict):
+                response = dict(model="m0", rejected=None, **verdict)
+                (self.root / "m0.json").write_text(json.dumps(response))
+                result = self.verdict(full=True)
+                report = json.loads((self.root / "work-verdicts/verdicts.json").read_text())
+                row, = [r for r in report["models"] if r["model"] == "m0"]
+                self.assertEqual(report["summary"]["agree"], 17)
+                self.assertEqual(row["class"], "protocol_error")
+                for mode in ("plain", "vm", "reduce"):
+                    self.assertEqual(row[mode]["outcome"]["kind"], "ok")
+                self.assertEqual(report["summary"]["protocol_error"], 1)
+                self.assertEqual(report["summary"]["lean_unknown"], 0)
+                self.assertEqual(result.returncode, 1)
+
+    def test_rejection_without_a_verdict_remains_inconclusive(self):
+        (self.root / "m0.json").write_text(json.dumps(dict(model="m0", rejected="unsupported")))
+        result = self.verdict(full=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads((self.root / "work-verdicts/verdicts.json").read_text())
+        self.assertEqual(report["summary"]["lean_unknown"], 1)
+        self.assertEqual(report["summary"]["protocol_error"], 0)
 
     def test_full_accounts_for_unknowns(self):
         result = self.verdict(full=True, unknown="m0")

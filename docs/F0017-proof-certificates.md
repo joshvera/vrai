@@ -260,6 +260,15 @@ Estimate: 1 to 2 weeks [guess]. The encodings exist; the prototype's obligations
 
 ## 7. Liveness obligations and machine closure
 
+An experimental finite check also works without a ranking. It replays a legal
+prefix to every indexed state, checks initial and successor coverage, and
+computes the states with fair continuations. [Obligations.lean](../formal/Pipeline/Pipeline/Obligations.lean)
+proves the equivalence with extension of every legal prefix. With the ordinary
+unprojected rules, the constrained result is `MachineClosedC`. A failed
+sub-action test need not refute closure. The exact check can still succeed
+if a finite prefix leads out of the enabled region. See the
+[experimental evidence rows](F0019-surface-semantics.md#experimental-temporal-obligations).
+
 Rev 5 §6's VCs stand, on the constrained system. Enabledness is of the state-changing step **into the model**.
 
 A ranking for one fairness condition `b` of the spec is a depth `d`, a length `len(s)` in `1..d`, and per position a rank term and a tag (a helper of the model, or `none`). The VCs are the fields of `ExitRep M.NextC M.FairnessC`, each under `Inv s`; for weak `b` also under `Q s := Enabled b (f s)`.
@@ -352,6 +361,7 @@ Estimates are [guess] unless a measurement is cited.
 - [impl] Tests: `spock_smt/tests/constrained.rs` (new, in CI); `nat.rs`, `sum_expansion.rs`, `prove_and_symbolic.rs` and the CLI's `prove.rs`, `proof_progress.rs` updated for the bounds VCs. `spock_smt` `progress::triage_reports_each_failure_and_every_depth_it_searches` fails before and after this change.
 - **Left.** i64 typing of collection elements. RFD 0018's wording on `Nat` predates checked integers.
 - **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
+- **Suite grading ([#164](https://github.com/vrai-lang/vrai/issues/164)).** A stateful fixture can declare `expect = empty_init;`. With no unchecked requests, the suite matches a failed NV0 obligation or the explicit checker's empty initial set. On a missing witness, the prover retains the NV0 failure and checks initiation, including evaluation, state types and invariants on excluded states. It skips consecution and ranking. Only a sole NV0 failure can match. An undefined initializer or constraint takes precedence in grading even if the constraints exclude every state. Contradictory assumptions, skipped nonvacuity checks and unknown results cannot satisfy this expectation.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
@@ -381,6 +391,20 @@ Estimates are [guess] unless a measurement is cited.
   | `ci/rank/gap` `ok` (`gap4ok`) | | 7/7 | 0.03 s | true |
   | `ci/rank/phantom` `toggles` | | 5/5 | 0.03 s | true |
   | `ci/rank/en` `free` | | 13/13 | 0.06 s | true |
+
+- [measured] In [the failed job](https://github.com/vrai-lang/vrai/actions/runs/48934967339/job/150506112584)
+  and [its rerun](https://github.com/vrai-lang/vrai/actions/runs/48934967339/job/150511606698)
+  on the same commit, all four proofs completed. In table order their final times fell
+  from 3593, 3988, 4806 and 6007 ms to 1442, 1876, 3232 and 3248 ms. The slowdown
+  affected the whole family. The logs do not measure CPU contention directly.
+  In ten more Gate jobs with proof timings (runs 49845642836 through 49902057906),
+  `six` took 2270 to 3506 ms and 1.14 to 1.38 times as long as `five` (rounded outwards).
+- [impl] For [#166](https://github.com/vrai-lang/vrai/issues/166), keep the 5 s target and
+  one retry for a slow, complete proof. Only `six` can exceed the target after retry,
+  up to 1.5 times a passing `five` in that job. Both use the ring constraint. The ratio
+  leaves room above the sample and the original table's 2.4/1.7. The 5 s cap on `five`
+  bounds `six` at 7.5 s. A slowdown shared by both can pass within those bounds.
+  `just proof-timing-test` checks the recorded pair and the cutoffs.
 
 - [measured] Required failures, all killed.
 
@@ -626,6 +650,5 @@ run discharges independent replay.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
 
-- [#163](https://github.com/vrai-lang/vrai/issues/163): neither machine closure under constraints (§7) nor vacuous property antecedents is checked.
-- [#164](https://github.com/vrai-lang/vrai/issues/164): no `expect` form matches an `init_nonempty` failure.
+- [#163](https://github.com/vrai-lang/vrai/issues/163) remains open for [general constrained closure and antecedent reachability](research/temporal-obligations.md). The ranking route in §7 can establish closure for a particular certificate. Unranked models also need a check, and closure alone gives no trigger witness.
 - [#165](https://github.com/vrai-lang/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.

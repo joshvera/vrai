@@ -105,6 +105,17 @@ model requirements are identified, not silently promoted to a complete model pro
 Models with no applicable obligations are explicitly identified, not counted as proved.
 A vacuity failure is not safety proof success.
 
+A stateful model can use `expect = empty_init;` without a target. With no unchecked
+requirements, this matches an explicit search with no admitted initial state or a
+proof whose sole failure is `init_nonempty`. A missing witness still requires checking
+initialization. An evaluation failure there makes the suite exit 150 even when a
+constraint excludes every candidate. The raw proof retains both failures and exits
+10. The explicit report keeps `kind = error`
+and uses `cause = empty_init` for both a raw empty initializer and an initial set
+excluded by constraints. The proof report keeps `kind = failed`. Raw exits remain
+150 and 10 respectively. Failed assumptions use the separate `assumption` expectation.
+Skipping nonvacuity or passing a bounded symbolic check cannot establish emptiness.
+
 An induction counterexample may be unreachable. A model's `expect = invariant(...)`
 requires a known reachable violation (e.g. an initiation failure), not merely a matching
 name on an inductive-step CTI. The current grader recognizes matching initiation
@@ -126,6 +137,9 @@ Events identify actual work and are thread-safe because obligations run in Rayon
 Do not add console output or callback fields to serialized proof options. The silent
 public proof entry point delegates to the same implementation with a no-op observer.
 Counts represent obligations, not states, and only use a total after a real plan exists.
+When a failed NV0 leads to an initiation plan, the plan counts that obligation once.
+It emits a start and an immediate failure with the original kind and label before the
+remaining queries. This reuses the result without a second query or CTI decoding.
 Fast EPR and cached results must not claim external solver activity. Do not log source,
 SMT bodies or state values per progress tick. Final reports remain authoritative.
 

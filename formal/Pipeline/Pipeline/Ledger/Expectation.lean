@@ -52,11 +52,11 @@ inductive Kind where
   deriving DecidableEq, Repr
 
 inductive Want where
-  | ok | deadlock | violation (kind : Kind) (target : Option String)
+  | ok | emptyInit | deadlock | violation (kind : Kind) (target : Option String)
   deriving DecidableEq, Repr
 
 inductive Outcome where
-  | ok | deadlock | violation (kind : Kind) (name : String) | error (message : String)
+  | ok | emptyInit | deadlock | violation (kind : Kind) (name : String) | error (message : String)
   deriving DecidableEq, Repr
 
 inductive Grade where
@@ -74,6 +74,7 @@ bounded search verdict. Error takes precedence even over unchecked requests. -/
 def grade {α : Type} (want : Want) (r : Report α) : Grade :=
   match r.outcome with
   | .error _ => .error
+  | .emptyInit => if want = .emptyInit ∧ r.unchecked = [] then .matched else .error
   | actual =>
     if !r.unchecked.isEmpty then .incomplete
     else match want, actual with
@@ -88,7 +89,7 @@ model order, as in spock_types/src/lower.rs. -/
 def decode (st : St) (info : ModelInfo) (source : Option SExpr) : E Want := do
   let some value := source | return .ok
   let entry := { st with cur := 0 }
-  let (kind, _) ← ((expectSetting value info).run entry).mapError (·.msg)
+  let (kind, _) ← ((expectSetting value info (stateless st)).run entry).mapError (·.msg)
   let target ← match value.k with
     | .path _ => pure none
     | .call _ [.mk none (.mk (.path p) _)] => do
@@ -101,6 +102,7 @@ def decode (st : St) (info : ModelInfo) (source : Option SExpr) : E Want := do
     | _ => throw "unrecognized expectation"
   match kind with
   | "ok" => return .ok
+  | "empty_init" => return .emptyInit
   | "deadlock" => return .deadlock
   | "assumption" => return .violation .assumption target
   | "invariant" => return .violation .invariant target

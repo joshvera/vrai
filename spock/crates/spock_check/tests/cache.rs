@@ -25,6 +25,17 @@ fn load(source: &str, model: &str) -> Program {
         .unwrap_or_else(|d| panic!("{}", d.render("test.spock", source)))
 }
 
+#[test]
+fn no_history_goals_preserves_program_cache_digest() {
+    // Program component of the cache key at c96e9ae6, before Model::covers.
+    let p = load(SPEC, "a");
+    assert!(p.model.covers.is_empty());
+    assert_eq!(
+        spock_cache::Digest::of(&p).to_string(),
+        "d8d856af4899ca958dc2481e0647b06bb602cbfdb78deedde1d23da9f4d056e4"
+    );
+}
+
 fn options(workers: usize) -> Options {
     Options { workers, progress: false, max_distinct: None, ..Options::default() }
 }
