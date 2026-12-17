@@ -549,4 +549,38 @@ theorem noBoolActionAtInt
       (Alg.act Φ .int) (Out.top .int)) : False :=
   BodyStmt.noBoolToIntReturn h
 
+private theorem appendBinder {prior : List SBinder} {b : SBinder} {m : St}
+    {mid : History} (prefixRun : (bindersFrom d false acc prior).run before = .ok (mid,m))
+    (step : (bindersFrom d false mid [b]).run m = .ok (result,after)) :
+    (bindersFrom d false acc (prior ++ [b])).run before = .ok (result,after) := by
+  induction prior generalizing before acc with
+  | nil =>
+    have eq : (acc,before) = (mid,m) := Except.ok.inj prefixRun
+    cases eq
+    exact step
+  | cons x xs ih =>
+    obtain ⟨a,s,head,tail⟩ := bindersCons prefixRun
+    rw [List.cons_append,splitLoop,StateT.run_bind,head,bindOk]
+    exact ih tail
+
+/-- Keep the checked prefix and change the reference environment at
+the write. The suffix extends the newly bound names, even after a pick
+temporary or a shadowing binder. -/
+theorem LocalBinders.advance {start : St} {whole : List SBinder} {budget : Nat}
+    {bound Δ : TyEnv} {parent next : Cx} {b : SBinder}
+    (h : LocalBinders rs d start whole budget bound parent before acc (b :: bs) (k+1) Φ Γ cx)
+    (step : (bindersFrom d false acc [b]).run before = .ok (result,after))
+    (frame : BodyStmt.Frame after Δ next) (same : next.st = cx.st)
+    (key : next.key = cx.key) (recs : next.recs = cx.recs) :
+    LocalBinders rs d start whole budget Δ parent after result bs k Φ Δ next := by
+  refine ⟨h.selected,h.scan,frame,same.trans h.sameState,?_,?_,?_,key.trans h.owner,
+    fun _ _ eq => eq,Nat.le_of_succ_le_succ h.remaining⟩
+  · rw [recs]
+    exact h.recursive
+  · obtain ⟨prior,split,run,cost⟩ := h.prefixRun
+    refine ⟨prior ++ [b], by simp [split], appendBinder run step, ?_⟩
+    simp only [List.length_append,List.length_cons,List.length_nil]
+    omega
+  · rw [frame.active,key,← h.boundFrame.active,h.active]
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
