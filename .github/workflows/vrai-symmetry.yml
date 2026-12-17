@@ -154,12 +154,16 @@ jobs:
     permissions:
       actions: read
       contents: read
+      packages: read
     runs-on: ubuntu-24.04
     # Reserve three minutes for setup and one for upload. The bounded run
     # takes at most 46 runner-minutes including registration (3) and log scanning (15).
     timeout-minutes: ${{ inputs.d3_bounded && 28 || 40 }}
     container:
       image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       options: --memory=12g --memory-swap=12g
     defaults:
       run:
