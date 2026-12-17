@@ -18,7 +18,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
     ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead, ``intRun, ``bitRun,
     ``bitsLayout, ``negativeRun, ``negativeLayout, ``Trace.bitLayout, ``integerTerm,
     ``suffixTerm, ``bvArgument, ``Descent.negativeTerm, ``layoutMore, ``tupleRun,
-    ``tupleLayout, ``layoutCons, ``Descent.items, ``Descent.tupleTerm]
+    ``tupleLayout, ``layoutCons, ``Descent.items, ``Descent.tupleTerm, ``flattenedLeft]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

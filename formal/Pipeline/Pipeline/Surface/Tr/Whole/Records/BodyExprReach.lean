@@ -139,44 +139,59 @@ def minusCost (x : SExpr) : Nat :=
 
 /-- A path starts in an actual recording, with the very graph that
 supplies the selected entry. Child edges retain the parent occurrence. -/
-inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
-    Nat → St → SExpr → Option Check.Ty → Nat → Prop where
+inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
+    Bool → Nat → St → SExpr → Option Check.Ty → Nat → Prop where
   | root {g m step r b d u x w fuel}
       (checked : Check.checkModel g m true = .ok st)
       (entry : Entry rs step r b c (.graph g m))
       (pos : RootSite rs r b step d u x w fuel) :
-      ValuePath rs c d u x w fuel
+      VisitPath rs c true d u x w fuel
   | item {i b w n xs s u e t m}
-      (parent : ValuePath rs c (i+3) b (.mk (.tuple xs) s) w (n+1))
+      (parent : VisitPath rs c true (i+3) b (.mk (.tuple xs) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)
       (pos : Element i b xs (tupleWants xs w) n u e t m) :
-      ValuePath rs c i u e t m
+      VisitPath rs c true i u e t m
   | endpoint {i b w n lo hi incl s u x}
-      (parent : ValuePath rs c (i+3) b (.mk (.range lo hi incl) s) w n)
+      (parent : VisitPath rs c true (i+3) b (.mk (.range lo hi incl) s) w n)
       (plain : c.wantAtRec c.unit s = none)
       (child : (x = lo ∧ u = b) ∨
         (x = hi ∧ ∃ a, (Check.exprAt i lo (some .int)).run b = .ok (a,u))) :
-      ValuePath rs c i u x (some .int) (n-2)
+      VisitPath rs c true i u x (some .int) (n-2)
   | negated {i b w n e s}
-      (parent : ValuePath rs c (i+3) b (.mk (.unary .not e) s) w n)
+      (parent : VisitPath rs c true (i+3) b (.mk (.unary .not e) s) w n)
       (plain : c.wantAtRec c.unit s = none) :
-      ValuePath rs c i b e none (n-2)
+      VisitPath rs c true i b e none (n-2)
   | minus {i b w n e s a u}
-      (parent : ValuePath rs c (i+3) b (.mk (.unary .neg e) s) w n)
+      (parent : VisitPath rs c true (i+3) b (.mk (.unary .neg e) s) w n)
       (plain : c.wantAtRec c.unit s = none)
       (evaluated : (Check.exprAt i e none).run b = .ok (a,u))
       (nonliteral : ∀ k, e.k ≠ .int k) :
-      ValuePath rs c i b e none (n - minusCost e)
-  | logicLeft {i j b w n l r s op a}
-      (parent : ValuePath rs c (i+4) b (.mk (.binary op l r) s) w n)
+      VisitPath rs c true i b e none (n - minusCost e)
+  | logicLeft {actual i j b w n l r s op a}
+      (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
       (ordinary : op = .implies → j = i) (left : Spine op i j b l a) :
-      ValuePath rs c j b l (some .bool) (n-3)
-  | logicRight {i j b w n l r s op a}
-      (parent : ValuePath rs c (i+4) b (.mk (.binary op l r) s) w n)
+      VisitPath rs c (j == i) j b l (some .bool) (n-3)
+  | logicRight {actual i j b w n l r s op a}
+      (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
       (ordinary : op = .implies → j = i) (left : Spine op i j b l a) :
-      ValuePath rs c i a r (some .bool) (n-3)
+      VisitPath rs c true i a r (some .bool) (n-3)
+
+/-- A flattened left intermediate has index false. The translator
+visits its syntax but only a true index can enter the checker IH. -/
+abbrev ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) := VisitPath rs c true
+
+/-- For a flattened left branch the path carries the remaining fuel
+but does not provide a ValuePath for a recursive call. -/
+theorem flattenedLeft {actual i n op l r s a}
+    (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
+    (logical : Logical op) (flat : op ≠ .implies) (plain : c.wantAtRec c.unit s = none)
+    (left : Spine op i (i+4) b l a) :
+    VisitPath rs c false (i+4) b l (some .bool) (n-3) := by
+  have p := VisitPath.logicLeft parent logical plain (fun h => False.elim (flat h)) left
+  rw [show ((i+4) == i) = false from beq_eq_false_iff_ne.mpr (by omega)] at p
+  exact p
 
 /-- The local projection of #440 Reached and At. Trace is recovered
 from the checker. Frame describes the corresponding target bindings. -/

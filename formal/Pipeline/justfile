@@ -200,7 +200,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 56 expression axiom reports' "$log"
+    grep -Fxq 'Verified 57 expression axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
     grep -Fxq 'Checked explicit, shadowed and shorthand receiver fields' "$log"
     grep -Fxq 'Checked weak fairness with receiver shorthand' "$log"

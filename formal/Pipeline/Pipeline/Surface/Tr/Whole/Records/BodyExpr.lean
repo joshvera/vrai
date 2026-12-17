@@ -213,7 +213,7 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
 The extra path step pays for trPath. Subtraction on child edges saturates
 at zero, so no positive budget is built into the syntax of a path. -/
 def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b x w n}, ValuePath rs c i b x w n →
+  ∀ {actual i b x w n}, VisitPath rs c actual i b x w n →
     BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
     (∀ p, x.k = .path p → 1 < n) ∧
     (∀ xs, x.k = .tuple xs → xs.length + 1 < n)
@@ -225,7 +225,7 @@ def PathStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
 
 def LogicPlain (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b op l r sp w n}, ValuePath rs c i b (.mk (.binary op l r) sp) w n →
+  ∀ {actual i b op l r sp w n}, VisitPath rs c actual i b (.mk (.binary op l r) sp) w n →
     Logical op → c.wantAtRec c.unit sp = none
 
 /-- The recursive call is indexed by the smaller intrinsic body check.
@@ -277,23 +277,22 @@ theorem logicTerm {op : BinaryOp} {l r : SExpr} {a b : Tm Φ Γ .bool} (opKind :
 /-- Rebuild flattened Boolean syntax by induction on the checker spine.
 Only leaves go through the depth IH. Each right sibling starts after the
 complete left run, including any intermediate recording effects. -/
-theorem Descent.logic {op j} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+theorem Descent.logic {op j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (logical : Logical op) (direct : LogicPlain rs cx)
     (tree : Spine op i j before e after)
-    (path : ValuePath rs cx j before e want n) (frame : Frame st before Γ cx)
-    (atLeaf : j = i → want = some .bool) :
+    (path : VisitPath rs cx actual j before e want n) (frame : Frame st before Γ cx)
+    (atLeaf : j = i → want = some .bool ∧ actual = true) :
     Frame st after Γ cx ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨.bool,a⟩ := by
-  induction tree generalizing want n with
+  induction tree generalizing want n actual with
   | leaf _ run =>
-    have same := atLeaf rfl
-    subst want
+    obtain ⟨rfl,rfl⟩ := atLeaf rfl
     exact ⟨frame.transport (go.stable path run),
       go.child le path frame run (fun _ _ _ trace => trace.boolLayout)⟩
   | @branch j b l a r v z s ordinary left right ih =>
     have plain := direct path logical
-    have lp := ValuePath.logicLeft path logical plain ordinary left
-    have rp := ValuePath.logicRight path logical plain ordinary left
-    obtain ⟨mid,_,lt⟩ := ih lp frame (fun _ => rfl)
+    have lp := VisitPath.logicLeft path logical plain ordinary left
+    have rp := VisitPath.logicRight path logical plain ordinary left
+    obtain ⟨mid,_,lt⟩ := ih lp frame (fun eq => ⟨rfl,beq_iff_eq.mpr eq⟩)
     obtain ⟨_,rt⟩ := go.child le rp mid right (τ := .bool) (fun _ _ _ trace => trace.boolLayout)
     refine ⟨mid.transport (go.stable rp right),?_⟩
     have pos := (go.budget lp).2.1
@@ -309,8 +308,8 @@ theorem Descent.intervalTerm {lo hi : SExpr} {inclusive : Bool}
     v.ty = .set .int ∧
       ∃ a, tr (n+1) Φ Γ cx (.mk (.range lo hi inclusive) sp) = .ok ⟨.set .int,a⟩ := by
   obtain ⟨ty,_,mid,_,left,right⟩ := intervalRun run
-  have lp := ValuePath.endpoint (u := before) (x := lo) path plain (.inl ⟨rfl,rfl⟩)
-  have rp := ValuePath.endpoint (u := mid) (x := hi) path plain (.inr ⟨rfl,_,left⟩)
+  have lp := VisitPath.endpoint (u := before) (x := lo) path plain (.inl ⟨rfl,rfl⟩)
+  have rp := VisitPath.endpoint (u := mid) (x := hi) path plain (.inr ⟨rfl,_,left⟩)
   obtain ⟨_,lt⟩ := go.child (τ := .int) (Nat.le_refl _) lp frame left (fun _ _ _ trace => trace.intLayout)
   have next := frame.transport (go.stable lp left)
   obtain ⟨_,rt⟩ := go.child (τ := .int) (Nat.le_refl _) rp next right (fun _ _ _ trace => trace.intLayout)
@@ -329,7 +328,7 @@ theorem Descent.notTerm {x : SExpr}
     v.ty = .bool ∧ ∃ a, tr (n+1) Φ Γ cx (.mk (.unary .not x) sp) = .ok ⟨.bool,a⟩ := by
   obtain ⟨a,u,child,bits | ⟨arg,ty⟩⟩ := notRun run
   · exact False.elim (noBits a u child bits)
-  have p := ValuePath.negated path plain
+  have p := VisitPath.negated path plain
   obtain ⟨_,t⟩ := go.child (τ := .bool) (Nat.le_refl _) p frame child (by rw [arg]; intros; rfl)
   have pos := (go.budget p).2.1
   have term := boolAt t
@@ -344,7 +343,7 @@ theorem Descent.binaryLogic {op : BinaryOp} {l r : SExpr}
         .ok (v,after)) :
     v.ty = .bool ∧ ∃ a, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,a⟩ := by
   obtain ⟨i,rfl,ty,tree⟩ := logicRun logical run
-  exact ⟨ty,(go.logic (by omega) logical direct tree path frame (by omega)).2⟩
+  exact ⟨ty,(go.logic (by omega) logical direct tree path frame (by intro; omega)).2⟩
 
 theorem lexicalRead {p : _root_.Surface.Path} {name : String} {t : Check.Ty} {info}
     (frame : Frame st before Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
@@ -428,7 +427,7 @@ theorem Descent.negativeTerm {x : SExpr}
         cases x with
         | mk kind s => intro k eq; cases eq; exact other _ _ rfl
       obtain ⟨a,u,child,lay⟩ := arg notInt
-      have p := ValuePath.minus path plain child notInt
+      have p := VisitPath.minus path plain child notInt
       have noSuffix : ∀ t, x.k ≠ .bitVec t := by
         intro text eq
         obtain ⟨_,_,_,_,trace⟩ := traceExpr child
@@ -451,7 +450,7 @@ theorem Descent.negativeTerm {x : SExpr}
   · split
     · exact ⟨_,rfl⟩
     · obtain ⟨_,_,child,_⟩ := arg (by simp [_root_.Surface.Expr.k])
-      have p := ValuePath.minus path plain child (by simp [_root_.Surface.Expr.k])
+      have p := VisitPath.minus path plain child (by simp [_root_.Surface.Expr.k])
       obtain ⟨_,valid⟩ := digits p
       rw [valid]; exact ⟨_,rfl⟩
     · rename_i otherInt other
@@ -459,7 +458,7 @@ theorem Descent.negativeTerm {x : SExpr}
         cases x with
         | mk kind s => intro k eq; cases eq; exact otherInt _ _ rfl
       obtain ⟨_,_,child,lay⟩ := arg notInt
-      have p := ValuePath.minus path plain child notInt
+      have p := VisitPath.minus path plain child notInt
       have cost : minusCost x = 2 := by
         unfold minusCost
         cases x with
@@ -533,23 +532,23 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     ∃ a, tr (n+1) f g c x = .ok ⟨t,a⟩) ?_ result out k Φ Γ cx τ visit
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
   have budget : PathBudget rs c := by
-    sorry -- scanPathBudget: project site and positive fuel from the selected body scan
+    sorry -- [scanPathBudget] project site and positive fuel from the selected body scan
   have stable : PathStable rs c := by
-    sorry -- operandFrame: restore scope, owner and recording mode after a successful operand
+    sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
   have clean : LogicPlain rs c := by
-    sorry -- booleanMeet: no effective coercion on Bool or unrecorded chain intermediates
+    sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
   have go : Descent rs depth Φ Γ c :=
     ⟨reached.selected,reached.scan,reached.functions,budget,stable,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.body y z n Φ Γ c τ h⟩
   by_cases direct : c.wantAtRec c.unit s = none ∧
       Front.lay st Front.layDepth r.ty = some target
   case neg =>
-    sorry -- effective coercion write or absence, met re-entry, conversion and NatDepth
+    sorry -- [effectiveMeet] effective coercion write or absence, met re-entry, conversion and NatDepth
   obtain ⟨plain,rawLayout⟩ := direct
   have numeric : NumericSite kind → NumericRead c s target := by
-    sorry -- numericRecording: effective type has the direct numeric layout after later writes
+    sorry -- [numericRecording] effective type has the direct numeric layout after later writes
   have digits : Digits rs c := by
-    sorry -- bitDigits: recover a parseable magnitude from the successful literal scan
+    sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
   suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
       ∃ t, tr (n+1) Φ Γ c (.mk kind s) = .ok ⟨σ,t⟩ by
     obtain ⟨σ,layout,translated⟩ := this
@@ -570,32 +569,39 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     exact ⟨τ,layout,_,receiver plain name bound⟩
   | path p =>
     cases resolution : c.resAtRec c.unit p.span with
-    | none => sorry -- reached path resolution write survives ordinary and instance fallback
+    | none => sorry -- [pathRecorded] reached path resolution write survives ordinary and instance fallback
     | some res =>
       cases res with
       | local_ name =>
         have binding : ∃ info, (b.body.scopes.findSome? fun sc => sc.lookup name) =
             some (r.ty,info) := by
-          sorry -- localResolution: effective local agrees with the checker lookup at this occurrence
+          sorry -- [localResolution] effective local agrees with the checker lookup at this occurrence
         obtain ⟨info,visible⟩ := binding
         have enough := (budget reached.path).2.2.1 p rfl
         cases n with
         | zero => omega
         | succ m => exact lexicalRead reached.toFrame plain resolution visible
-      | const key => sorry -- constant value unit, bound owner and substitution-indexed const cache
-      | atom => sorry -- scoped model atom identity and declared layout
-      | ctor => sorry -- nullary constructor owner and substitution-indexed alias cache
-      | fn => sorry -- resolution stability excludes a standalone function
-  | genericPath => sorry -- selected instance and specialized constructor resolution
-  | field => sorry -- stored slot or derived key agrees with the checked owner
-  | component => sorry -- checked projection index and tuple layout
-  | index => sorry -- map key or sequence offset, compatible layouts
+      | const key => sorry -- [constReplay] constant value unit, bound owner and substitution-indexed const cache
+      | atom => sorry -- [atomLayout] scoped model atom identity and declared layout
+      | ctor => sorry -- [ctorPayload] nullary constructor owner and substitution-indexed alias cache
+      | fn => sorry -- [bareFunction] resolution stability excludes a standalone function
+  | genericPath _ _ member =>
+    cases member with
+    | none =>
+      rw [Check.exprBodyAt.eq_def] at checked
+      simp only [_root_.Surface.Expr.k] at checked
+      obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
+      contradiction
+    | some _ => sorry -- [genericInstance] selected instance and specialized constructor resolution
+  | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
+  | component => sorry -- [componentLayout] checked projection index and tuple layout
+  | index => sorry -- [indexDomain] map key or sequence offset, compatible layouts
   | unary op x =>
     cases op with
     | not =>
       have noBits : ∀ a u, (Check.exprAt depth x none).run b = .ok (a,u) →
           Check.isBv a.ty ≠ true := by
-        sorry -- bitNotRecording: a bit-vector operand makes the selected scan stop at BitNot
+        sorry -- [bitNotRecording] a bit-vector operand makes the selected scan stop at BitNot
       obtain ⟨ty,term⟩ := go.notTerm plain reached.toFrame reached.path checked noBits
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | neg =>
@@ -606,44 +612,44 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | implies | or | and =>
       obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean reached.toFrame reached.path checked
       exact ⟨.bool,by rw [ty]; rfl,term⟩
-    | eq => sorry -- paired layout after range type equality under substitution
-    | ne => sorry -- paired layout after range type equality under substitution
-    | lt => sorry -- paired integer or fixed-width comparison
-    | le => sorry -- effective left layout selects subset or numeric comparison
-    | gt => sorry -- reversed integer or fixed-width comparison
-    | ge => sorry -- reversed non-strict comparison
-    | in_ => sorry -- probe type, literal set or range bound owner
-    | union => sorry -- typed chain, sibling join or bitwise union
-    | intersect => sorry -- typed chain, set probe or bitwise intersection
-    | xor => sorry -- matching bit-vector layouts
-    | shl => sorry -- matching bit-vector layouts
-    | shr => sorry -- matching bit-vector layouts
-    | add => sorry -- flattened arithmetic accumulator and effective width
-    | sub => sorry -- typed chain, difference or checked subtraction
-    | concat => sorry -- sequence sibling join through the typed chain
-    | mul => sorry -- flattened arithmetic accumulator and effective width
-    | div => sorry -- flattened arithmetic accumulator and effective width
-    | rem => sorry -- flattened arithmetic accumulator and effective width
+    | eq => sorry -- [equalPair] paired layout after range type equality under substitution
+    | ne => sorry -- [unequalPair] paired layout after range type equality under substitution
+    | lt => sorry -- [lessPair] paired integer or fixed-width comparison
+    | le => sorry -- [lessOrSubset] effective left layout selects subset or numeric comparison
+    | gt => sorry -- [greaterPair] reversed integer or fixed-width comparison
+    | ge => sorry -- [greaterEqualPair] reversed non-strict comparison
+    | in_ => sorry -- [membership] probe type, literal set or range bound owner
+    | union => sorry -- [unionChain] typed chain, sibling join or bitwise union
+    | intersect => sorry -- [intersectionChain] typed chain, set probe or bitwise intersection
+    | xor => sorry -- [xorPair] matching bit-vector layouts
+    | shl => sorry -- [shiftLeftPair] matching bit-vector layouts
+    | shr => sorry -- [shiftRightPair] matching bit-vector layouts
+    | add => sorry -- [additionChain] flattened arithmetic accumulator and effective width
+    | sub => sorry -- [subtractionChain] typed chain, difference or checked subtraction
+    | concat => sorry -- [concatChain] sequence sibling join through the typed chain
+    | mul => sorry -- [multiplicationChain] flattened arithmetic accumulator and effective width
+    | div => sorry -- [divisionChain] flattened arithmetic accumulator and effective width
+    | rem => sorry -- [remainderChain] flattened arithmetic accumulator and effective width
   | range lo hi inclusive =>
     obtain ⟨ty,term⟩ := go.intervalTerm plain reached.toFrame reached.path checked
     exact ⟨.set .int,by rw [ty]; rfl,term⟩
   | call =>
-    sorry -- #440 callable identity, resolved active keys for State::init vs free init and callee signature
+    sorry -- [callableIdentity] #440 must distinguish State::init from free init and preserve the signature
   | method =>
-    sorry -- receiver dispatch, builtin signatures and substitution-indexed method lookup
+    sorry -- [methodDispatch] receiver dispatch, builtin signatures and substitution-indexed method lookup
   | tuple =>
     exact ⟨target,rawLayout,go.tupleTerm plain reached.toFrame reached.path checked rawLayout⟩
-  | set => sorry -- sibling join and EmptyLiteralType
-  | map => sorry -- key and value induction
-  | seq => sorry -- sibling join and EmptyLiteralType
-  | setOf => sorry -- set binder induction
-  | mapOf => sorry -- map binder induction
-  | seqOf => sorry -- sequence binder induction
-  | quant => sorry -- quantified block induction and bound owner identity
-  | struct => sorry -- row induction, including shorthand and spread
-  | if_ => sorry -- branch induction and sibling join
-  | block => sorry -- scoped statement induction
-  | match_ => sorry -- ordered arm and pattern induction
+  | set => sorry -- [setElements] sibling join and EmptyLiteralType
+  | map => sorry -- [mapEntries] key and value induction
+  | seq => sorry -- [sequenceElements] sibling join and EmptyLiteralType
+  | setOf => sorry -- [setBinder] set binder induction
+  | mapOf => sorry -- [mapBinder] map binder induction
+  | seqOf => sorry -- [sequenceBinder] sequence binder induction
+  | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
+  | struct => sorry -- [recordFields] row induction, including shorthand and spread
+  | if_ => sorry -- [branchJoin] branch induction and sibling join
+  | block => sorry -- [nestedBlock] scoped statement induction
+  | match_ => sorry -- [matchArms] ordered arm and pattern induction
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,
