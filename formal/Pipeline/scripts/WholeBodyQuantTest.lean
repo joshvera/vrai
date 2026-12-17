@@ -1,5 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -252,8 +253,21 @@ theorem patternRestored {s first second : Check.St} {c : Cx} {p : Span}
   rw [left] at right
   cases right
 
+/-- Both components are bindings, including the constructor spelling.
+The later source write also hides the earlier tuple slot. -/
+theorem tupleAliasShadow (c : Cx) (sp : Span) :
+    let leaf := fun name => _root_.Surface.Pattern.mk
+      (.path ⟨[⟨name,0,1⟩],sp⟩) sp
+    let p := _root_.Surface.Pattern.mk (.tuple [leaf "Some",leaf "(tuple)"]) sp
+    ∃ ls next, bindPat (Φ := .empty) 2 c p (.tuple [.bool,.bool]) (Front.tupTy [.bool,.bool]) =
+      .ok (c.temp "b",ls,next) ∧ next.locals.lookup "Some" = some (c.name "Some") ∧
+        next.locals.lookup "(tuple)" = some (c.name "(tuple)") := by
+  exact ⟨_,_,rfl,rfl,rfl⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
+    ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``BinderScan.checked, ``patternRestored,
     ``domainInconclusive, ``binderBudget, ``boolDomain, ``rangeValue,

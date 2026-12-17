@@ -247,35 +247,51 @@ theorem checkedName {x : _root_.Surface.Ident} {path : Span} (rename : Bool)
   | false => exact nameBinding frame (sep rfl) write layout
   | true => exact quantNameBinding frame write layout
 
+/-- Match a checked prefix with the exact environment and context
+created by trQuant. A frame for an unrelated context cannot start or
+resume this path. -/
+inductive QuantPrefix (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (whole : List SBinder)
+    (budget : Nat) : Nat → TyEnv → Cx → List SBinder → Prop where
+  | start : QuantPrefix Φ Γ cx whole budget budget Γ cx whole
+  | step {n Δ c p dom pos rest t σ x ls next}
+      (prior : QuantPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest))
+      (domain : DomainChild n Φ Δ c p.sp dom t σ)
+      (bind : bindPat (Φ := Φ) (n+1) (c.quantScope p) p t σ = .ok (x,ls,next))
+      (ready : BodyStmt.Ready ls (Δ.extend x σ)) :
+      QuantPrefix Φ Γ cx whole budget n (BodyStmt.letEnv ls (Δ.extend x σ)) next rest
+
 def BinderChildren (rs : BodyLimits.RequestRoots st) (d : Nat) (start : St)
-    (whole : List SBinder) (budget : Nat) (parent : Cx) (Φ : FnTyEnv)
-    (scope : Cx → _root_.Surface.Pattern → Cx) : Prop :=
+    (whole : List SBinder) (budget : Nat) (Γ : TyEnv) (cx : Cx) (Φ : FnTyEnv) : Prop :=
   ∀ s m a r p dom pos rest n Δ c,
-    LocalBinders rs d start whole budget Δ parent s a (.mk p dom pos :: rest) (n+1) Φ Δ c →
+    LocalBinders rs d start whole budget Δ cx s a (.mk p dom pos :: rest) (n+1) Φ Δ c →
+    QuantPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest) →
     (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,m) →
-    ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ Binding (n+1) Φ Δ (scope c p) p t σ m
+    ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ Binding (n+1) Φ Δ (c.quantScope p) p t σ m
 
 theorem quantify (all : Bool)
     (run : (Check.bindersAt (d+1) whole false).run start = .ok (result,after))
-    (initial : LocalBinders rs d start whole budget bound parent start ([],[]) whole budget Φ Γ cx)
-    (children : BinderChildren rs d start whole budget parent Φ Cx.quantScope)
-    (body : ∀ n Δ c, LocalBinders rs d start whole budget Δ parent after result [] n Φ Δ c →
+    (initial : LocalBinders rs d start whole budget Γ cx start ([],[]) whole budget Φ Γ cx)
+    (children : BinderChildren rs d start whole budget Γ cx Φ)
+    (body : ∀ n Δ c, LocalBinders rs d start whole budget Δ cx after result [] n Φ Δ c →
+      QuantPrefix Φ Γ cx whole budget n Δ c [] →
       ∃ t, trBlockAt n Φ Δ c .bool ss tail = .ok t) :
     ∃ t, trQuant (budget+1) Φ Γ cx all whole ss tail = .ok t := by
   refine walkBinders run initial (fun n Δ c xs =>
-    ∃ t, trQuant (n+1) Φ Δ c all xs ss tail = .ok t) ?_ ?_
-  · intro n Δ c here
-    obtain ⟨t,term⟩ := body n Δ c here
+    QuantPrefix Φ Γ cx whole budget n Δ c xs →
+    ∃ t, trQuant (n+1) Φ Δ c all xs ss tail = .ok t) ?_ ?_ .start
+  · intro n Δ c here path
+    obtain ⟨t,term⟩ := body n Δ c here path
     exact ⟨t,quantNil all term⟩
-  · intro s m a r p dom pos rest n Δ c here head _ ih
+  · intro s m a r p dom pos rest n Δ c here head _ ih path
     obtain ⟨t,σ,child,x,ls,next,bind,ready,frame,stEq,key,recs⟩ :=
-      children _ _ _ _ _ _ _ _ _ _ _ here head
+      children _ _ _ _ _ _ _ _ _ _ _ here path head
     obtain ⟨u,typed,domain⟩ := child.term
     have keep : (c.quantScope p).st = c.st ∧ (c.quantScope p).key = c.key ∧
         (c.quantScope p).recs = c.recs := by
       unfold Cx.quantScope
       split <;> exact ⟨rfl,rfl,rfl⟩
     have suffix := ih _ next frame (stEq.trans keep.1) (key.trans keep.2.1) (recs.trans keep.2.2)
+      (.step path child bind ready)
     obtain ⟨v,term⟩ := BodyStmt.wrapValue
       (body := fun Ω => trQuant (n+1) Φ Ω next all rest ss tail) ready suffix
     rw [trQuant.eq_def]
@@ -293,11 +309,12 @@ theorem boolean {w : Option Check.Ty} {raw v : V} {z : St} (all : Bool)
     (active : cx.active = [cx.key]) (enough : whole.length ≤ budget)
     (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
     (children : ∀ s, Check.enter.run before = .ok ((),s) →
-      BinderChildren rs d s whole budget cx Φ Cx.quantScope)
+      BinderChildren rs d s whole budget Γ cx Φ)
     (body : ∀ s result m a u, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) whole false).run s = .ok (result,m) →
       (Check.blockAt (d+1) (.mk ss tail pos) (some .bool)).run m = .ok (a,u) →
       ∀ n Δ c, LocalBinders rs d s whole budget Δ cx m result [] n Φ Δ c →
+      QuantPrefix Φ Γ cx whole budget n Δ c [] →
       ∃ t, trBlockAt n Φ Δ c .bool ss tail = .ok t) :
     Ready (budget+2) Φ Γ cx
       (.mk (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp) τ := by

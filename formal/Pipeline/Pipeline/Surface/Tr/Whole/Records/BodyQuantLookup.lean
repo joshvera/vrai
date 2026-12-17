@@ -288,4 +288,49 @@ theorem BinderScan.checked {p : Pattern} {dom : Domain} {pos : Span} {n : Nat}
       obtain ⟨_,_,bad⟩ := bindSuccess lay
       contradiction
 
+variable {n d : Nat} {b : Block}
+
+/-- The residual block is visited even when the binder list is empty.
+Its positive budget pays for the last quantifier dispatch. -/
+structure BooleanScan (c : Cx) (n d : Nat) (bs : List Binder) (b : Block) : Prop where
+  room : bs.length < n-2
+  body : Scanned d c (n-1-bs.length-2) (.block false b)
+  entries : ∃ (a : ScanCx) (v : ValueVisit) (done : Bool), a.toCx = c ∧
+    domains v a (n-1) .set bs = .ok done ∧
+    ∀ j e, v a j e = .ok () → Scanned d c j (.value e)
+
+private theorem scanResult {done : Bool}
+    (plain : c.wantAtRec c.unit sp = none)
+    (run : domains visit a ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1)
+      .set bs = .ok done)
+    (same : a.toCx = c)
+    (child : ∀ j e, visit a j e = .ok () → Scanned d c j (.value e))
+    (tail : Scanned d c ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1-bs.length-2)
+      (.block false b)) : BooleanScan c n d bs b := by
+  simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at run tail
+  refine ⟨?_,tail,_,_,_,same,run,child⟩
+  have positive : 0 < n-1-bs.length-2 := by
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      obtain ⟨xs,x,s⟩ := b
+      unfold Scanned at tail
+      obtain ⟨_,paid,_⟩ := bindSuccess tail
+      apply Nat.pos_of_ne_zero
+      intro bad
+      rw [bad] at paid
+      contradiction
+  omega
+
+theorem booleanScan (all : Bool) (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c n (.value (.mk
+      (.quant (if all then .all else .exists_) bs b) sp))) :
+    BooleanScan c n d bs b := by
+  cases all <;> unfold Scanned at scan
+  all_goals
+    obtain ⟨_,_,more⟩ := bindSuccess scan
+    obtain ⟨_,_,more⟩ := bindSuccess more
+    obtain ⟨_,dom,tail⟩ := bindSuccess more
+    exact scanResult plain dom rfl (fun _ _ h => h) tail
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
