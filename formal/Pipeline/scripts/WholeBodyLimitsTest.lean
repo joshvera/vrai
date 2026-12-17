@@ -2,9 +2,8 @@ import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
-/-! Graph-level controls for #440. Demand a successful recording check
-for the limit cases. The messages pin current behavior, not the definition
-of a source limit. -/
+/-! Graph-level controls for #440. Limit fixtures require a successful recording
+check. The ill-typed or-pattern must fail before selection. -/
 namespace WholeBodyLimits
 open Surface
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
@@ -41,8 +40,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
--- #440 review witness. Only the second tuple's last pattern changes.
--- The wildcard must fail before selection. The control must translate.
+-- Only the last pattern of (true, y) | (false, y) => y changes.
 private def tupleAlternatives (both : Bool) : Graph :=
   let s := Expr.mk (.tuple [.mk (.bool false) ⟨121,126⟩, .mk (.int 7) ⟨128,129⟩]) ⟨120,130⟩
   let a := Pattern.mk (.tuple [.mk (.bool true) ⟨134,138⟩,
@@ -55,10 +53,10 @@ private def tupleAlternatives (both : Bool) : Graph :=
 
 #eval show IO Unit from do
   match Check.checkModel (tupleAlternatives false) "demo" true with
-  | .ok _ => throw <| IO.userError "accepted a missing alternative binding"
   | .error d =>
     unless d.msg == "every alternative must bind y, with one type" do
-      throw <| IO.userError s!"unexpected tuple pattern diagnostic: {d.msg}"
+      throw <| IO.userError s!"unexpected or-pattern rejection {d.msg}"
+  | .ok _ => throw <| IO.userError "checker accepted an alternative missing y"
   let st ← IO.ofExcept ((Check.checkModel (tupleAlternatives true) "demo" true).mapError (·.msg))
   let .ok rs := roots st | throw <| IO.userError "tuple alternatives failed selection"
   unless rs.initial.key == "State::init" && rs.next.key == "State::next" && rs.tests.isEmpty do
@@ -69,7 +67,7 @@ private def tupleAlternatives (both : Bool) : Graph :=
   let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
   let init := (rs.initial.fn, rs.initial.unit, rs.initial.key)
   let _ ← IO.ofExcept (Pipeline.Surface.Tr.stepActOf st layout init (fun _ => none) false)
-  IO.println "Rejected missing alternative binding and translated its control"
+  IO.println "Rejected the missing or-pattern binding and translated the selected tuple initializer"
 
 private def binder (seq : Bool) : Binder :=
   let xs : List Expr := [.mk (.int 1) ⟨132, 133⟩]
