@@ -682,6 +682,7 @@ history-ladder:
     cd spock && SPOCK_FLAT=1 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history -- --nocapture
     cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
     cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --lib history::tests
+    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
     cd spock && cargo +1.97 test --locked -p spock_engine --test cover
 
 history-cases:
