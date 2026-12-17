@@ -375,3 +375,36 @@ fn the_json_report_lists_receives_no_log_sends() {
     let unmatched = serde_json::json!([{"log": "o", "line": 2, "id": "d7"}]);
     assert_eq!(report["unmatched_receives"], unmatched, "{}", run.stdout);
 }
+
+#[test]
+fn experimental_movers_reduce_independent_logs_only_when_requested() {
+    let spec = r#"
+struct State { a: Bool, b: Bool }
+impl State {
+    action init() -> State { State { a: false, b: false } }
+    action mark_a(self) -> State { Self { ..self, a: true } }
+    action mark_b(self) -> State { Self { ..self, b: true } }
+    action next(self) -> State { any { self.mark_a(), self.mark_b() } }
+}
+model marks { init = State::init; next = State::next; deadlock = false; }
+"#;
+    let a = "{\"state\":{}}\n{\"action\":\"State::mark_a\"}\n";
+    let b = "{\"state\":{}}\n{\"action\":\"State::mark_b\"}\n";
+    let d = dir(&[("marks.spock", spec), ("a", a), ("b", b)]);
+    let mut args = vec!["trace", "marks.spock", "--log", "a=a", "--log", "b=b", "--json"];
+    let full = spock(d.path(), &args);
+    assert_eq!(full.code, 0, "{}{}", full.stdout, full.stderr);
+    assert_eq!(json(&full)["most"], 2);
+    args.push("--experimental-movers");
+    let reduced = spock(d.path(), &args);
+    assert_eq!(reduced.code, 0, "{}{}", reduced.stdout, reduced.stderr);
+    assert_eq!(json(&reduced)["matched"], 4);
+    assert_eq!(json(&reduced)["most"], 1);
+    args.extend(["--max-states", "1"]);
+    let capped = spock(d.path(), &args);
+    assert_ne!(capped.code, 0);
+    args.retain(|arg| *arg != "--experimental-movers");
+    let reference = spock(d.path(), &args);
+    assert_eq!(reference.code, capped.code);
+    assert_eq!(json(&reference)["outcome"], json(&capped)["outcome"]);
+}

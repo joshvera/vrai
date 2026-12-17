@@ -2,7 +2,7 @@
 //! model matches some interleaving of the logs' events that keeps each log's order and every
 //! edge between them.
 //!
-//! The logs aren't merged into one order first. Every order the edges allow is searched, so
+//! By default the logs are not merged into one order first. Every order the edges allow is searched, so
 //! the answer is as exact as slice 1's: a rejection means no order the edges allow has a
 //! matching behavior, not that the order a sort picked has none. The search is over pairs of a
 //! state and a cut, how many events of each log are matched, as linearizability checkers search
@@ -21,6 +21,8 @@
 //! only when the model checks no invariant or step property, the case it is fast for, as in
 //! CCF's trace checking (RFD0008, Drawbacks); otherwise it visits every pair as breadth first
 //! does, in another order.
+
+mod movers;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -42,6 +44,9 @@ pub enum Search {
     /// One order at a time, keeping every (state, cut) seen. Stops at the first behavior that
     /// matches every event.
     Depth,
+    /// Experimental breadth first: take one order only for certified movers.
+    /// All rejections, inconclusive attempts and unsupported inputs use full search.
+    ExperimentalMovers,
 }
 
 /// What checking several logs found.
@@ -101,6 +106,8 @@ enum Probe {
     Count,
     /// Take only that event at such a cut: the reduced search.
     Reduce,
+    /// A certified order, never the optimistic measurement above.
+    Movers,
 }
 
 /// How far an order of the logs got, and where it stopped.
@@ -128,6 +135,23 @@ pub(crate) fn validate_logs(
     let started = Instant::now();
     let places = places(logs);
     let joined = crate::threads::on_big_stack(|| {
+        if search == Search::ExperimentalMovers {
+            if let Some(cuts) =
+                movers::bound(program, logs).filter(|&n| n > 0 && n <= options.max_states)
+            {
+                let attempt = run(program, logs, options, search, started, backend, stats);
+                let report = &attempt.0;
+                // A matching witness suffices only if no omitted layer could
+                // exceed the user's state limit. Preserve the full rejection
+                // frontier and any errors by restarting with a fresh session.
+                if matches!(report.outcome, Outcome::Matches { .. })
+                    && report.most <= options.max_states / cuts
+                {
+                    return attempt;
+                }
+            }
+            return run(program, logs, options, Search::Breadth, started, backend, stats);
+        }
         run(program, logs, options, search, started, backend, stats)
     });
     let (report, frontier, stats, probes) = joined.unwrap_or_else(|panic| {
@@ -370,8 +394,14 @@ fn run(
     let mut stats = Stats::default();
     let mut judged = Vec::new();
     let (report, cuts) = match search {
-        Search::Breadth => {
-            let probe = if measure { Probe::Count } else { Probe::Off };
+        Search::Breadth | Search::ExperimentalMovers => {
+            let probe = if search == Search::ExperimentalMovers {
+                Probe::Movers
+            } else if measure {
+                Probe::Count
+            } else {
+                Probe::Off
+            };
             let mut judge = Judge { refused: &refused, judged: &mut judged };
             breadth(model, progress, &mut machines, &shape, started, probe, &mut stats, &mut judge)
         }
@@ -583,7 +613,10 @@ fn breadth<'m>(
         let mut stuck: Option<(usize, Vec<u32>)> = None;
         let mut width = 0;
         for (cut, states) in &layer {
-            let (ready, waiting) = shape.heads(cut);
+            let (mut ready, waiting) = shape.heads(cut);
+            if probe == Probe::Movers {
+                ready.truncate(1);
+            }
             let heads: Vec<usize> = ready.iter().map(|&(_, e)| e).collect();
             let Machines { heap, vm, checks } = machines;
             let (closure, mut after) = match check.step_many(heap, vm, checks, &heads, states) {

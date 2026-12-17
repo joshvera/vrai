@@ -156,6 +156,9 @@ pub struct TraceArgs {
     /// otherwise it visits every state, as breadth first does, for the same verdict.
     #[arg(long)]
     depth_first: bool,
+    /// Experimental: reduce independent log orders, falling back to full breadth first.
+    #[arg(long, requires = "log", conflicts_with = "depth_first")]
+    experimental_movers: bool,
     /// Also judge the inputs the system refused, the trace's `{"refused": true, "action": ..,
     /// "args": ..}` lines (RFD0016): in F, the states the run could be in after the lines
     /// before it closed under hidden steps, a refusal fails if the input is enabled in all of
@@ -653,7 +656,13 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
     let defaults = Options::default();
     let options =
         Options { max_states: args.max_states.map_or(defaults.max_states, |n| n as usize) };
-    let search = if args.depth_first { Search::Depth } else { Search::Breadth };
+    let search = if args.depth_first {
+        Search::Depth
+    } else if args.experimental_movers {
+        Search::ExperimentalMovers
+    } else {
+        Search::Breadth
+    };
     let report = spock_engine::validate_logs(&program, &logs, &options, search);
     let unchecked = spock_engine::trace::unchecked(&program);
     let strict = args.strict.then(|| {
@@ -786,7 +795,9 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
 /// The search mode, as JSON names it.
 fn search_name(search: spock_engine::trace::Search) -> &'static str {
     match search {
-        spock_engine::trace::Search::Breadth => "breadth_first",
+        spock_engine::trace::Search::Breadth | spock_engine::trace::Search::ExperimentalMovers => {
+            "breadth_first"
+        }
         spock_engine::trace::Search::Depth => "depth_first",
     }
 }
