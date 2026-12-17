@@ -2,13 +2,72 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 306 named
+The `experimental-whole-batch` recipe builds it and checks all 343 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
-## Checkpoint 5, tuple children and constructor lookup
+## Checkpoint 6, interface change request #6 for #440
+
+**Request.** Add a checker lemma for the lifetime of an expression
+recording in a committed visit. At `56d809b3` the shared
+[checker effects](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
+preserve the mode bits and declaration tables. Even with a successful
+site check they cannot transport the raw type of an earlier expression.
+The counterexample below concerns that projection. The selected graph
+itself checks and keeps its original type.
+
+**Reproducer.** [`slotReplay`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+proves in Lean that checking `7` at unit 0, span `[608,609)`, with
+no expected type records `Int`. Checking the same literal again with
+expected type `Nat` satisfies `Pass.Progress true` and leaves
+`BodyLimits.site` successful, yet the effective read is now `Nat`.
+[`expectedV`](../../formal/Surface/Surface/Check/Expr.lean#L210)
+compares the old value with the intrinsic `Int` before narrowing the
+literal in place. The predecessor matches, so no conflict is recorded.
+
+The [graph control](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L60)
+in `experimental-whole-batch` separates the two ways to repeat that check.
+
+* In `State::next`, the scrutinee of `require let 7 = 7` keeps `Int`
+  through the return of `self`, including with a later `let x: Nat = 7`
+  at a different span.
+* Reusing the scrutinee span for the let RHS changes the guard read to
+  `Nat`. The checker and site check succeed. Selection rejects the
+  duplicate expression key with `SiteConflict`.
+* With just the guard in the source, appending the extra check **after**
+  the run changes the read to `Nat` while `roots` and `scan` both succeed.
+  Running the checker from `recordingStart` recovers `Int`, excluding
+  this altered final state by `CommittedEntry.recorded`.
+
+**Proposed lemma.** Derive `BodyHistory.committedExpressionSlot` from
+the completed history, selection, successful scan and the actual
+`At` visit of a requested block. Follow its ordered `Suffixes` to
+the `exprAt` equation in `Head.value`, `Head.step` with
+`Introduced.value`, `Head.matching` or the predicate's `Suffixes.value`.
+For the post-state `u` of that check, prove `u.cur` equals the visit's
+unit and establish the following facts at the expression span.
+
+* For an instance or synthetic write, `u.within` is the visit key,
+  its `monoClash` bit is clear and the final effective read equals
+  the post-check `monoTy` slot.
+* For an ordinary write, the final effective read equals the
+  post-check `tyAt` slot, including the precedence of instance reads.
+
+The proof needs to relate later writes in the suffix, other visits and
+model lowering to their source occurrences and owners. Span uniqueness
+alone describes syntax. It cannot identify the writer of a table entry.
+Use the state **after** `expectedV` so a literal can still narrow in its
+own check.
+
+**Impact.** This would supply [`TypeWrite.Survives`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTypes.lean)
+at the three statement reads, discharging `LetLookups.rhsSlot`,
+`GuardStorage` and `ResultStorage`. The shared guard composition needs
+exact type equality even when two types have the same layout.
+No change to selection, limits, judgments or checker behavior is requested.
+
+## Checkpoint 5, tuple children and lookup agreement
 
 [TupleLet.binding](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTuple.lean)
 derives the two tuple children from `Check.letPatternAt`. The bound
@@ -25,8 +84,8 @@ singleton lookup agrees with the checker's expected-type precedence.
 translator's payload at the checked index for options and variants.
 
 [Guard.Prefix.resolve](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPrefix.lean)
-transports a successful resolution from an earlier state, given the
-checker facts below. It follows imports, expected-type precedence,
+transports a successful resolution from an earlier state using the
+committed constructor tables. It follows imports, expected-type precedence,
 global keys, generic owners, ordinary type names and aliases.
 [Guard.Prefixes.lookups](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAgreement.lean)
 follows the checked siblings in order. The scan and
@@ -34,7 +93,53 @@ follows the checked siblings in order. The scan and
 checker fuel at a nested binding. Both statement compositions now use
 `constructorReads` to derive `ConstructorsAt`.
 
+[Calls.probeWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProbe.lean)
+inverts a successful action probe for methods, direct calls and generic
+members. `Calls.written` proves the immediate resolution write, including
+the conflict bit when an earlier instance write wins. `Calls.keyRead`
+extracts the scanner's actual lookup and clearance of that bit.
+`Calls.declarationAt` uses a committed visit to recover the declaration
+and its kind from the final signature. The two branches in
+[BodyStmtReads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+now derive the scanner key and `calledAction`, including the receiver
+and arguments. `dispatchSites` and `dispatchConflict` check ordinary
+fallback, instance precedence and rejection after a conflicting write.
+
+[Calls.blockSignature](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSignatures.lean)
+preserves the signature read inside the committed action. At setup,
+every signature has a paired declaration, including pending instances.
+Checker growth retains these pairs and supplies each new one. Queue
+pops keep them intact. Selection gives uniqueness of the final log,
+hence of every earlier log. `StmtReached.boundSignature` applies this at
+the probe between receiver setup and argument checks. It follows the
+step edge, ordered binding writes and the remaining statements. The
+bound call no longer assumes a final signature. `changedResult` accepts
+a resolution write and excludes replacing only the tuple result by Bool.
+
+[TypeWrite.agreement](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTypes.lean)
+follows the intrinsic check and the expected-type check. The first
+writes the intrinsic type. The second can replace it for a nonnegative
+literal narrowing to Nat. For a tuple variable the destination goes
+into the coercion table and the projections retain their original
+types. Both paths give compatibility, and a check without an expected
+type gives equality. `LetLookups.rawCompatible`, `GuardStorage.read`
+and `ResultStorage.read` apply this to the RHS, scrutinee and predicate
+tail. `tailRecording` follows each preceding binding.
+
+The remaining recording obligation, `TypeWrite.Survives`, concerns the
+actual slot after the check. In instance and synthetic bodies it requires
+the caller's key and no conflict there. The final lookup must still
+return the value of this slot. The gate checks both coercions in ordinary
+and instance recordings, and rejects a conflicting instance type.
+
 ### Interface change request #5, constructor tables at committed prefixes
+
+Round 20 (`8b070ee1`, in review) implements the requested lemma.
+[BodyHistory.committedConstructorTables](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCommitted.lean)
+uses the actual action occurrence, earlier statements, scrutinee check
+and checked siblings. Both statement compositions derive `ConstructorFacts`
+from selection and the committed visit. `changedGlobal` proves that the
+two states below violate the required table preservation.
 
 **Reproducer.** [`effectAlone`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
 exhibits two states that satisfy `BodyHistory.Pass.Effect true`.
@@ -51,12 +156,8 @@ second state the same child selects tag zero. Lean proves that
 alone. Whether the two states occur in one successful model check is
 a separate proposition. No failing graph is claimed.
 
-**Checker lemma.** For a selected recording history and `BodyHistory.At w i p`,
-[`committedConstructorTables`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCommitted.lean)
-proves preservation from each actual constructor
-probe in the committed block to the final state, including probes after
-earlier siblings. The observations needed at a checked type `t` are
-spelled out in `Guard.ShortTables` and `Guard.Prefix`.
+**Preserved observations.** `Guard.ShortTables` and `Guard.Prefix`
+relate a probe at checked type `t` to the final state.
 
 * The caller's unit is in range. Units, names, generic declarations and
   the global constructor registry agree. The final opaque type list is empty.
@@ -70,12 +171,10 @@ calls. [`declarationPreservation`](../../formal/Pipeline/Pipeline/Surface/Tr/Who
 covers callable signatures and items. `resolvedInputStability` covers
 units, model and plain substitutions. Neither supplies the registry.
 
-**Impact.** Both statement compositions derive `ConstructorFacts` from
-the selected recording history. The positive controls `importedLookups` and `nestedLookups`
+The positive controls `importedLookups` and `nestedLookups`
 cover both spellings of the imported name after an unrelated allocation
-and the nested option guard. No change to selection, limits, accepted
-graphs or the soundness statement was needed. The let, scrutinee and
-result recording laws remain separate obligations.
+and the nested option guard. The let, scrutinee and result recording
+laws remain separate obligations.
 
 ## Checkpoint 4, interface change request #4 for #440 (accepted)
 
@@ -519,17 +618,18 @@ and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
 * `LetLookups` covers declaration stability at annotated ordinary lets,
-  call resolution and signature tables, the absence of an effect
-  operation on a bound call, and compatibility of the recorded RHS type
-  with the checked type after coercion.
-  A non-call expression needs no action lookup law.
+  preservation of the recorded slot for a destructuring RHS and
+  the remaining checker facts at calls. A value call resolving to a
+  function needs its pure signature. A bound action needs its instance
+  owner, preservation of the written resolution through later checks
+  at a conflict-free site and absence of an effect operation. Other expressions need no action lookup law.
 * `RhsChildren` covers the expression. `complexBinding` inverts the
   checked pattern. `TupleLet.checked` follows the left-to-right checker
   traversal, matching raw and coerced components by compatibility.
   Each projection reads the original temporary. `StmtPath.tupleTargets`
   proves a nested tuple slot cannot displace a different live name.
-* `ValueChildren` covers the predicate tail term and the recorded layout
-  used by a destructuring wrapper.
+* `ValueChildren` covers the predicate tail term and preservation of
+  its recorded type slot for a destructuring wrapper.
 * `ActionLetChildren` covers inline calls and
   set or map expressions. `boundWrites` recovers the actual step edge
   and ordered checker writes. For a path, `Frame.singleBinding` installs
@@ -538,8 +638,8 @@ flag. A successful pattern retains the caller's final checker state.
   check after the step slot. `Frame.boundWildcard` proves both the slot
   alias and the wildcard write. Both paths use `TupleLet.binding` for
   tuples. The gate applies it to a pair with an Int to Nat coercion.
-* `ActionChildren` covers guard expressions, scrutinee lookup, constructor
-  reads and the children of the action tail. `guardBoolean` derives
+* `ActionChildren` covers guard expressions, scrutinee slot preservation
+  and the children of the action tail. `guardBoolean` derives
   the checked guard type. None of the children supplies a translated
   guard pattern or a translated suffix.
 
@@ -582,9 +682,8 @@ The guard induction consumes
 At each constructor probe it relates the recorded prefix to the final
 table, including a miss, and preserves owner, unit, recording and
 lexical lookups. `Each` advances only through successful child checks.
-`constructorReads` obtains the checker facts from `constructorFacts` at
-the reached guard. The equality between the recorded scrutinee and its
-checked type remains a separate obligation, `GuardTypeAt`.
+`constructorReads` now obtains the prefix facts from `constructorFacts`
+and the checked type from `GuardStorage.read` as described at checkpoint 5.
 
 The gate proves the lookup equations and applies `Guard.checked` to
 the reviewed option examples. `someBareConstructor` leaves the state unchanged
