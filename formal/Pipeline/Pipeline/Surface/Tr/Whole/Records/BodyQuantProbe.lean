@@ -104,7 +104,8 @@ theorem membership {v : V} {z : St}
     BodyExpr.Ready (k+2) Φ Γ cx (.mk (.binary .in_ l r) sp) τ := by
   have check := here.body
   rw [Check.exprBodyAt.eq_def] at check
-  obtain ⟨bool,run⟩ := probeRun (l := l) (r := r) (sp := sp) (want := want) check
+  simp only [_root_.Surface.Expr.k] at check
+  obtain ⟨bool,run⟩ := probeRun (d := d) (l := l) (r := r) (sp := sp) (want := want) check
   have layout := here.toTrace.intrinsicLayout.trans here.layout
   rw [bool] at layout
   change some Ty.bool = some τ at layout
@@ -124,7 +125,8 @@ theorem membership {v : V} {z : St}
       exact rangeMembership plain bits terms.1 terms.2.1 terms.2.2
     · unfold PlainProbe at terms
       split at terms
-      · exact False.elim (range ⟨_,_,_,_,rfl⟩)
+      · rename_i lo hi inc pos eq
+        exact False.elim (range ⟨lo,hi,inc,pos,eq⟩)
       · obtain ⟨σ,probe,domain⟩ := terms
         exact setMembership plain bits range probe domain
 

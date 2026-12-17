@@ -16,7 +16,6 @@ variable {start : St} {whole bs : List SBinder} {budget : Nat}
   {ss : List SStmt} {tail : SExpr} {pos : Span}
   {pat : _root_.Surface.Pattern} {dom : _root_.Surface.Domain}
 
-open BodyStmt (Frame)
 open BodyExpr (Ready readyOfValue)
 
 /-- Lookup of the recorded binder type is separate from the domain IH.
@@ -41,8 +40,8 @@ theorem DomainChild.term {t : Check.Ty} (h : DomainChild k Φ Γ cx sp dom t τ)
 
 theorem recordedBound {key : String} {e : SExpr} {unit : Nat} {adjust : Bool}
     (owner : cx.st.boundExprs.get? key = some (e,unit,adjust))
-    (child : ∃ a, trAt k Φ Γ { cx with unit, key := cx.st.boundOwner key,
-      locals := [], self := none } .int e = .ok a) :
+    (child : ∃ a, trAt k Φ Γ { cx with
+      unit := unit, key := cx.st.boundOwner key, locals := [], self := none } .int e = .ok a) :
     ∃ a, trBound (k+1) Φ Γ cx key = .ok (a,adjust) := by
   obtain ⟨a,hit⟩ := child
   refine ⟨a,?_⟩
@@ -64,7 +63,7 @@ theorem rangeDomain {l h : String} {adjust : Bool}
 starts at the caller and changes at the first actual binder write. -/
 theorem LocalBinders.enter
     (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
-    (frame : Frame before Γ cx) (same : cx.st = st)
+    (frame : BodyStmt.Frame before Γ cx) (same : cx.st = st)
     (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
     (enough : whole.length ≤ budget) (entry : Check.enter.run before = .ok ((),start)) :
     LocalBinders rs d start whole budget Γ cx start ([],[]) whole budget Φ Γ cx := by
@@ -86,7 +85,7 @@ theorem walkBinders
       LocalBinders rs d start whole budget Δ parent s a (.mk p dom pos :: rest) (n+1) Φ Δ c →
       (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,m) →
       (bindersFrom d false r rest).run m = .ok (result,after) →
-      (∀ Ω next, Frame m Ω next → next.st = c.st → next.key = c.key → next.recs = c.recs →
+      (∀ Ω next, BodyStmt.Frame m Ω next → next.st = c.st → next.key = c.key → next.recs = c.recs →
         P n Ω next rest) → P (n+1) Δ c (.mk p dom pos :: rest)) :
     P budget Γ cx whole := by
   have first : LocalBinders rs d start whole budget Γ parent start ([],[]) whole budget Φ Γ cx :=
@@ -111,29 +110,29 @@ theorem walkBinders
 For a single name it follows directly from the checked write. -/
 def Binding (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (p : _root_.Surface.Pattern)
     (t : Check.Ty) (τ : Ty) (z : St) : Prop :=
-  ∃ x (ls : List (PLet Φ)) next,
-    bindPat n c p t τ = .ok (x,ls,next) ∧ BodyStmt.Ready ls (Γ.extend x τ) ∧
-    Frame z (BodyStmt.letEnv ls (Γ.extend x τ)) next ∧
+  ∃ x ls next,
+    bindPat (Φ := Φ) n c p t τ = .ok (x,ls,next) ∧ BodyStmt.Ready ls (Γ.extend x τ) ∧
+    BodyStmt.Frame z (BodyStmt.letEnv ls (Γ.extend x τ)) next ∧
     next.st = c.st ∧ next.key = c.key ∧ next.recs = c.recs
 
 theorem nameBinding {x : _root_.Surface.Ident} {t : Check.Ty}
-    (frame : Frame before Γ cx) (sep : BodyStmt.Separate cx)
+    (frame : BodyStmt.Frame before Γ cx) (sep : BodyStmt.Separate cx)
     (write : (Check.bind x.text t).run before = .ok ((),after))
     (layout : Front.lay cx.st Front.layDepth t = some τ) :
     Binding k Φ Γ cx (.mk (.path ⟨[x],pos⟩) sp) t τ after :=
   ⟨cx.name x.text,[],cx.bind x.text,rfl,True.intro,
-    frame.afterChoice sep (fun _ _ => rfl) write layout,rfl,rfl,rfl⟩
+    frame.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write layout,rfl,rfl,rfl⟩
 
 /-- Renaming the quantifier cannot capture a receiver or any visible
 local, even if the source name already occurs in the outer scope. -/
 theorem quantNameBinding {x : _root_.Surface.Ident} {t : Check.Ty}
-    (frame : Frame before Γ cx)
+    (frame : BodyStmt.Frame before Γ cx)
     (write : (Check.bind x.text t).run before = .ok ((),after))
     (layout : Front.lay cx.st Front.layDepth t = some τ) :
     Binding k Φ Γ (cx.quantVar x.text) (.mk (.path ⟨[x],pos⟩) sp) t τ after := by
   let c := cx.quantVar x.text
   have fresh := cx.quantVar_avoids x.text
-  have scope : Frame before Γ c :=
+  have scope : BodyStmt.Frame before Γ c :=
     ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
   cases write
   refine ⟨c.name x.text,[],c.bind x.text,rfl,True.intro,
@@ -212,7 +211,7 @@ theorem checkedName {x : _root_.Surface.Ident} {path : Span} (rename : Bool)
     (sep : rename = false → BodyStmt.Separate cx)
     (child : ∀ t b m, (checkDomain d dom).run before = .ok (t,b) →
       (Check.notePat sp t).run b = .ok ((),m) →
-      ∃ σ, Frame m Γ cx ∧ Front.lay cx.st Front.layDepth t = some σ ∧
+      ∃ σ, BodyStmt.Frame m Γ cx ∧ Front.lay cx.st Front.layDepth t = some σ ∧
         match dom with
         | .in_ e => ∃ a, tr k Φ Γ cx e = .ok ⟨.set σ,a⟩
         | .type _ => ∃ a, typeDom k Φ Γ cx t = .ok ⟨.set σ,a⟩) :
@@ -290,14 +289,15 @@ theorem boolean {w : Option Check.Ty} {raw v : V} {z : St} (all : Bool)
   rw [← eq] at layout
   change some Ty.bool = some τ at layout
   cases layout
-  have frame : Frame before Γ cx := ⟨here.unit,here.owner,active,here.recording,here.scope⟩
+  have frame : BodyStmt.Frame before Γ cx := ⟨here.unit,here.owner,active,here.recording,here.scope⟩
   have initial := LocalBinders.enter (d := d) here.selected here.scan frame here.finalState
     recursive enough entry
   obtain ⟨t,term⟩ := quantify all binders initial (children s entry)
     (body s _ m a y entry binders block)
   apply readyOfValue (by rintro ⟨_,h⟩; cases h)
   refine ⟨t,?_⟩
-  cases all <;> rw [tr,plain] <;> simp only [Bool.false_eq_true,↓reduceIte,term] <;> rfl
+  cases all <;> simp only [Bool.false_eq_true,↓reduceIte] <;> rw [tr,plain] <;>
+    simp only [term] <;> rfl
 
 theorem choose {x : _root_.Surface.Ident} {path block startSpan : Span} {t : Check.Ty}
     (plain : cx.wantAtRec cx.unit sp = none) (domain : DomainChild k Φ Γ cx pos dom t τ)
@@ -379,8 +379,9 @@ theorem sum {x : _root_.Surface.Ident} {path block body : Span} {t : Check.Ty}
         (Tm.setDiff (Tm.snd av') (Tm.setInsert xv (Tm.setEmpty τ))))
     obtain ⟨_,init⟩ := recursiveCall (Φ := Φ) (f := cx.temp "sum") (σ := σ)
       (Tm.pair (Tm.intLit 0) dom')
+    dsimp only [Ψ,σ,a,v] at ra ra' rx call
     simp only [ra,ra',rx,step,call,second,Bind.bind,Except.bind,pure,Except.pure,
-      STm.at,Tm.at?,↓reduceDIte,init]
+      STm.at,Tm.at?,↓reduceDIte,Tm.cast,init]
     exact ⟨_,rfl⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

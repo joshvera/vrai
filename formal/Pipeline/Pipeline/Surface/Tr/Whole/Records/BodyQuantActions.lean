@@ -15,7 +15,7 @@ variable {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   {state : Check.Ty} {ss : List SStmt} {tail : SExpr}
   {x : String} {keys values : SExpr} {dom : TypedTLA.Expr}
   {count : Nat} {rest : (Δ : TyEnv) → Cx → E (F Δ)}
-open BodyStmt (Preserves MapsChild ActionReached Frame)
+open BodyStmt (Preserves MapsChild ActionReached)
 
 /-- With no binder and no child, the new final-dispatch check is the
 only reason one unit of action fuel is impossible. -/
@@ -208,7 +208,7 @@ def AnyChildren (rs : BodyLimits.RequestRoots st) (d : Nat) (start : St)
     match mapsBinder (.mk p dom pos) with
     | none => ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ Binding (n+1) Φ Δ c p t σ m
     | some (x,l,r) => ∃ σ, MapsChild Φ Δ c (n+1) alg x l r σ ∧
-        ∀ Ω, Preserves c Δ Ω → Frame m (Ω.extend (c.name x) σ) (c.bind x)
+        ∀ Ω, Preserves c Δ Ω → BodyStmt.Frame m (Ω.extend (c.name x) σ) (c.bind x)
 
 theorem anyBinders
     (run : (Check.bindersAt (d+1) whole false).run start = .ok (result,after))
