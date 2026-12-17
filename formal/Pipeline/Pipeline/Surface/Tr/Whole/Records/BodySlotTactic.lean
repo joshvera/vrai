@@ -1,6 +1,6 @@
 import Lean.Elab.Tactic
 import Lean.Meta.Tactic.Split
-import Pipeline.Surface.Tr.Whole.Records.BodySlotWrites
+import Pipeline.Surface.Tr.Whole.Records.BodySlotInputs
 
 /-! Follow the flow of source occurrences through matches, binds and state updates.
 Each rule is a theorem about the actual value or checker call. -/
@@ -29,7 +29,39 @@ theorem eachAt (u : Nat) {xs : List α} {init : β} {step : α → β → M (For
     | yield v => exact ih (fun _ i => items _ (.tail _ i)) good
 
 
+omit [Support α] in
+theorem skipItems {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
+    (acc : Good n init)
+    (body : ∀ a c, Good n c → Safe n (step a c)) :
+    Safe n (forIn xs init step) := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil]; exact ret acc
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    apply seq (body x init acc)
+    intro out good
+    cases out with
+    | done v => exact ret good
+    | yield v => exact ih good
+
+
+omit [Support α] in
+theorem skipUnits {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
+    (acc : Good n init) (body : ∀ a c, Good n c → Safe n (step a c)) :
+    Safe n (forIn xs init step) := by
+  rw [← Array.forIn_toList]; exact skipItems acc body
+
 private def splitValue : Name → Name
+  | ``_root_.Surface.Item.use => ``Good.Item_use
+  | ``_root_.Surface.Item.type => ``Good.Item_type
+  | ``_root_.Surface.Item.model => ``Good.Item_model
+  | ``_root_.Surface.Item.struct => ``Good.Item_struct
+  | ``_root_.Surface.Item.fn => ``Good.Item_fn
+  | ``_root_.Surface.Item.spec => ``Good.Item_spec
+  | ``_root_.Surface.Item.impl => ``Good.Item_impl
+  | ``_root_.Surface.Item.const => ``Good.Item_const
+  | ``_root_.Surface.Given.type => ``Good.typedGiven
+  | ``_root_.Surface.Given.const => ``Good.valGiven
   | ``Prod.mk => ``Good.prod
   | ``List.cons => ``Good.uncons
   | ``Option.some => ``Good.unsome
@@ -82,6 +114,22 @@ private def splitValue : Name → Name
   | _ => .anonymous
 
 private def valueRule : Name → Name
+  | ``_root_.Surface.File.items => ``Good.fileItems
+  | ``_root_.Surface.Check.SrcUnit.used => ``Good.used
+  | ``_root_.Surface.Check.SrcUnit.file => ``Good.file
+  | ``_root_.Surface.StructItem.derived => ``Good.derived
+  | ``_root_.Surface.Check.constItems => ``Good.constants
+  | ``_root_.Surface.UseItem.givens => ``Good.givens
+  | ``_root_.Surface.ConstItem.value => ``Good.defined
+  | ``_root_.Surface.ConstItem.ty => ``Good.declared
+  | ``_root_.Surface.Check.ConstDef.value => ``Good.value
+  | ``_root_.Surface.Check.ConstDef.mk => ``Good.putConst
+  | ``_root_.Surface.Check.TypeName.alias => ``Good.putName
+  | ``_root_.Surface.Check.TypeName.def_ => ``Good.putId
+  | ``_root_.Surface.Check.Callable.formula => ``Good.putFormula
+  | ``EmptyCollection.emptyCollection => ``Good.emptyTable
+  | ``Std.HashMap.getD => ``Good.mapD
+  | ``Std.HashMap.get! => ``Good.atBang
   | ``List.findSome? => ``Good.findSome
   | ``_root_.Surface.Arg.value => ``Good.argValue
   | ``Check.blockTail => ``Good.blockTail
@@ -162,7 +210,8 @@ private partial def component (want p : Lean.Expr) : MetaM (Option Lean.Expr) :=
   if a == want then return some p
   let mut rule := splitValue (a.getAppFn.constName?.getD .anonymous)
   if a.isAppOf ``Prod.mk then
-    for split in [``Good ++ `unpack,``Good.forType,``Good.forImpl,``Good.forStruct,``Good.forSpec] do
+    for split in [``Good ++ `unpack,``Good.fromUse,``Good.fromExpr,``Good.fromAlias,``Good.defGiven,
+        ``Good.forType,``Good.forImpl,``Good.forStruct,``Good.forSpec] do
       if (← getEnv).contains split then
         if let some q ← observing? (mkAppM split #[p]) then return ← component want q
   if a.isAppOf ``_root_.Surface.TypeExpr.mk then
@@ -176,7 +225,7 @@ private partial def free (g : MVarId) (fuel : Nat := 18) : MetaM Unit := g.withC
   let t ← instantiateMVars (← g.getType)
   if t.isForall then return ← free (← g.intro1).2 (fuel-1)
   let inst := t.getAppArgs[1]!.getAppFn.constName?.getD .anonymous
-  if inst == ``trivialSupport then return ← g.assign (mkConst ``True.intro)
+  if inst == ``trivialSupport || inst == ``Good.opaqueReturns then return ← g.assign (mkConst ``True.intro)
   let rule := match t.getAppArgs[0]!.getAppFn.constName?.getD .anonymous with
     | ``List => ``allList
     | ``Array => ``allArray
@@ -334,10 +383,43 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
                 if ← isDefEq (← inferType eq) ty then m.assign eq else checkMode m
             else proveSlots m
           return
+    for d in (← getLCtx).decls.toList.reverse do
+      let some d := d | continue
+      if !d.type.isAppOf ``State then continue
+      if let some remaining ← observing? do
+          let goals ← matchState g ``State.register d e
+          for m in goals.take 5 do m.refl
+          pure (goals.drop 5)
+        then
+          for m in remaining do proveSlots m
+          return
     throwError "missing write {e}"
 
   if t.isAppOf ``Good then
     if (← observing? (free g)).isSome then return
+    if head == ``Check.SrcUnit.used then
+      if let some h ← source e.appArg! then
+        let p ← mkAppM ``Good.used #[h]
+        if ← isDefEq t (← inferType p) then return ← g.assign p
+    if n.isAppOf ``Focus.home && n.appArg!.isAppOf ``Check.St.cur then
+      for d in ← getLCtx do
+        if !d.type.isAppOf ``State || d.type.appArg! != n.appArg!.appArg! then continue
+        let p ← mkAppM ``State.cur #[d.toExpr]
+        let res ← g.rewrite t p
+        return ← proveSlots (← g.replaceTargetEq res.eNew res.eqProof)
+    if head == ``_root_.Surface.Check.SrcUnit.file && e.appArg!.isAppOf ``GetElem?.getElem! then
+      for m in ← g.applyConst ``Good.fileAt do proveSlots m
+      return
+    if head == ``Prod.mk then
+      for put in [``Good.putExpr,``Good.putAlias,``Good.putSpec,``Good.putGiven,``Good.putType,
+          ``Good.putImpl,``Good.putStruct] do
+        if let some gs ← observing? (g.applyConst put) then
+          for m in gs do proveSlots m
+          return
+    if head == ``HAppend.hAppend && t.getAppArgs[0]!.isAppOf ``Array then
+      if let some gs ← observing? (g.applyConst ``Good.appendArray) then
+        for m in gs do proveSlots m
+        return
     if (← observing? (g.applyConst ``emptySpans)).isSome then return
     if let some gs ← observing? (g.applyConst ``pushSpan) then
       for m in gs do proveSlots m
@@ -356,8 +438,11 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
       return
     if let some h ← source e then
       if ← isDefEq t (← inferType h) then return ← g.assign h
+      if let some gs ← observing? (g.applyConst ``Good.entryZero) then
+        for m in gs do proveSlots m
+        return
     if e.isAppOf ``default then
-      for r in [``Good.hole,``Good.blockDefault,``Good.emptyTy,``Good.emptyArm,``Good.emptyBinder] do
+      for r in [``Good.emptyDef,``Good.hole,``Good.blockDefault,``Good.emptyTy,``Good.emptyArm,``Good.emptyBinder] do
         if (← observing? (g.applyConst r)).isSome then return
     if (← matchMatcherApp? e).isSome then
       for m in ← Split.splitMatch g e do proveSlots m
@@ -390,6 +475,26 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
     throwError "missing value {e} ({head})\n{g}"
   if head == ``ForIn.forIn then
     let xs := e.appFn!.appFn!.appArg!
+    if (← Term.getDeclName?) == some (``Safe ++ `checkGivens) then
+      let rule := if (← inferType xs).isAppOf ``Array then ``skipUnits else ``skipItems
+      for m in ← g.applyConst rule do proveSlots m
+      return
+    if xs.isAppOf ``_root_.Surface.UseItem.givens || (xs.isAppOf ``_root_.Surface.File.items &&
+        xs.appArg!.isAppOf ``Check.SrcUnit.file && xs.appArg!.appArg!.isAppOf ``GetElem?.getElem!) then
+      let mut unit := none
+      if xs.isAppOf ``_root_.Surface.UseItem.givens then
+        for d in ← getLCtx do
+          let ty := d.type
+          if !ty.isAppOf ``Eq then continue
+          let p := ty.appArg!
+          if p.isAppOf ``Option.some && p.appArg!.isAppOf ``Prod.mk &&
+              p.appArg!.appFn!.appArg! == xs.appArg! then unit := some p.appArg!.appArg!
+      else unit := some xs.appArg!.appArg!.appArg!
+      let some u := unit | throwError "missing unit {xs}"
+      let a := (← inferType xs).appArg!
+      let b ← inferType e.appFn!.appArg!
+      for m in ← g.apply (← mkAppOptM ``eachAt #[some a,some b,none,none,some n,some u]) do proveSlots m
+      return
     if xs.isAppOf ``List.zip && xs.getAppArgs[0]!.isConstOf ``_root_.Surface.TypeExpr then
       let left := xs.appFn!.appArg!
       let u ← if left.isAppOf ``_root_.Surface.ImplItem.tyArgs then do
@@ -458,7 +563,11 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
   for m in sub do proveSlots m
 
 elab "checker_slots" : tactic => do
-  proveSlots (← getMainGoal)
+  let g ← getMainGoal
+  proveSlots g
+  let left ← getMVars (← instantiateMVars (mkMVar g))
+  for m in left do
+    if !(← m.isAssigned) then throwError "unassigned slot proof {m}"
   replaceMainGoal []
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

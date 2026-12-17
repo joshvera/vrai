@@ -14,14 +14,14 @@ theorem State.atUnit (h : State k s) (u : Nat) :
     change {Mode.ofState s with cur := u} = _
     rw [h.mode]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
-theorem Safe.inUnit {u} {f : M α} (out : ∀ a : α, Good k a)
+theorem Safe.inUnit {u} {f : M α} (out : ∀ a : α, Good {k with mode.cur := u} a → Good k a)
     (body : Safe {k with mode.cur := u} f) : Safe k (Check.inUnit u f) := by
   intro b hs x z run
   obtain ⟨v,c,rfl⟩ := Pass.inUnitEffect run
-  have h := (body (hs.atUnit u) c).1
+  obtain ⟨h,value⟩ := body (hs.atUnit u) c
   exact ⟨h.restore (by
     change {Mode.ofState v with cur := b.cur} = _
-    rw [h.mode,hs.cur]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,out _⟩
+    rw [h.mode,hs.cur]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,out x value⟩
 
 theorem Safe.inDeclaration {u x} {f : M α}
     (out : ∀ a : α, Good k a) (body : Safe (k.home u) f) :
