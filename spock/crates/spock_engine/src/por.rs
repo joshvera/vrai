@@ -252,6 +252,15 @@ fn flatten_any(step: &Step, out: &mut Vec<Step>) {
     }
 }
 
+/// Reads, writes and whether an arm can fail, for arms the search runs on reached states.
+///
+/// The small-integer rule is COI's ([`is_small_int`]): only a field path from a state local
+/// is trusted. The state locals here are always reached states, by construction: they start
+/// as `self` of the arms of `next`, which the search runs only on states it reached and
+/// checked against their types, and grow only through a `let` that names one, a call or step
+/// that passes one, or neither. A built state passed to a step sets `can_err`, and so does
+/// `enabled(..)`. So POR needs no program-wide check of action inputs, unlike COI, which
+/// rewrites bodies that `enabled(..)` may also run.
 struct MaskAnalyzer<'p> {
     p: &'p Program,
     state_ty: Ty,
@@ -646,5 +655,45 @@ impl<'p> MaskAnalyzer<'p> {
                 *can_err = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plan;
+
+    /// `next` keeps the state or sets `spare` to `value`, and the invariant reads only `n`.
+    fn ranged(items: &str, value: &str) -> spock_ir::Program {
+        let source = format!(
+            "struct State {{ n: 0..=1, spare: Int }}
+             {items}
+             impl State {{
+                 action init() -> State {{ State {{ n: 0, spare: 0 }} }}
+                 action next(self) -> State {{
+                     any {{ self, State {{ n: self.n, spare: {value} }} }}
+                 }}
+                 fn holds(self) -> Bool {{ self.n == 0 }}
+             }}
+             model m {{ init = State::init; next = State::next; invariants = [State::holds]; }}"
+        );
+        spock_types::load("test.spock", &source, Some("m")).expect("the spec loads")
+    }
+
+    #[test]
+    fn an_arm_on_a_field_of_the_reached_state_is_ample() {
+        assert!(!plan(&ranged("", "self.n + 1")).is_empty());
+    }
+
+    #[test]
+    fn a_temporary_state_is_not_trusted() {
+        let value = "(State { n: 9223372036854775807, spare: 0 }).n + 1";
+        assert!(plan(&ranged("", value)).is_empty());
+    }
+
+    #[test]
+    fn a_helper_state_parameter_is_not_trusted() {
+        let items = "fn peek(s: State) -> Int { s.n + 1 }";
+        let value = "peek(State { n: 9223372036854775807, spare: 0 })";
+        assert!(plan(&ranged(items, value)).is_empty());
     }
 }

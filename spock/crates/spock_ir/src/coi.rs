@@ -1614,13 +1614,27 @@ fn action_inputs(p: &Program, state_ty: Ty) -> ActionInputs {
             find(v);
         }
     }
-    for a in &p.actions {
-        a.body.visit(&mut |e| find(e), &mut |_| {});
+    // `Step::visit` skips sequence domains, so walk the steps here.
+    for step in p.actions.iter().flat_map(|a| a.body.nodes()) {
+        match step {
+            Step::Stop | Step::Any(_) => {}
+            Step::Yield(e)
+            | Step::Let { value: e, .. }
+            | Step::If { cond: e, .. }
+            | Step::Match { scrutinee: e, .. } => find(e),
+            Step::OneOf { domain, .. } => domain.expr().into_iter().for_each(&mut find),
+            Step::Random { domain, outcome, .. } => {
+                domain.expr().into_iter().for_each(&mut find);
+                find(outcome);
+            }
+            Step::Bind { args, .. } => args.iter().for_each(&mut find),
+        }
     }
     for prop in &p.model.properties {
         temporal_exprs(&prop.formula, &mut find);
     }
     for fair in &p.model.fairness {
+        fair.binders.iter().filter_map(|(_, d)| d.expr()).for_each(&mut find);
         fair.args.iter().for_each(&mut find);
     }
     let steps_reached = p
@@ -2095,12 +2109,14 @@ fn same_expr_ignoring_spans(a: &Expr, b: &Expr) -> bool {
 
 /// What the rewrite needs to decide whether an expression it drops can fail.
 ///
-/// Projection removes evaluation in exactly three places: the value of a dead field in a
-/// `State` literal, the value (and index paths) of a dead field's update, and a `let` whose
-/// local nothing uses any more. Each site checks [`expr_can_fail`] itself and refuses
+/// Projection removes evaluation of a reachable body in exactly three places: the value of a
+/// dead field in a `State` literal, the value and path of a dead field's update, and a `let`
+/// whose local nothing uses any more. Each site checks [`expr_can_fail`] itself and refuses
 /// (`ok = false`) or keeps the expression when it can, wherever the `State` is built: in a
 /// yield, a temporary, a helper or a predicate. The analysis marks the fields of yielded
-/// failing writes live first, so the refusal only fires for failing values elsewhere.
+/// failing writes live first, so the refusal only fires for failing values elsewhere. A
+/// function or action that [`reachable_items`] doesn't reach is stubbed whole instead, since
+/// nothing evaluates it.
 struct RewriteCx<'a> {
     program: &'a Program,
     /// The locals of the body being rewritten that hold a reached state: the action's `State`
@@ -2552,10 +2568,9 @@ fn rewrite_expr(
                             );
                             kept.push((path, val));
                         } else if p.can_fail(&val)
-                            || path
-                                .iter()
-                                .any(|ps| matches!(ps, PathStep::Index(ix) if p.can_fail(ix)))
+                            || path.iter().any(|ps| matches!(ps, PathStep::Index(_)))
                         {
+                            // An indexed path can fail on its own, as `expr_can_fail` counts it.
                             *ok = false;
                         }
                     }

@@ -232,3 +232,25 @@ fn coi_trusts_a_field_of_a_reached_state() {
     assert_eq!(projected.outcome, Outcome::Ok);
     assert_eq!((full.distinct, projected.distinct), (2, 1));
 }
+
+// The same, when the helper builds the whole state.
+#[test]
+fn coi_keeps_a_type_violation_from_a_helper_that_builds_state() {
+    let next = "any { self, make(self) }";
+    let items = "fn make(s: State) -> State { State { live: s.live, spare: 7 } }";
+    let fields = "live: Bool, spare: 0..=1";
+    let program = model_of(fields, "live: true, spare: 0", items, "self.live", next);
+    let full = check_on(&program, &exact(), Backend::Vm).outcome;
+    let projected = check_on(&program, &coi(), Backend::Vm).outcome;
+    assert!(
+        matches!(&full, Outcome::InvariantViolated { name, .. } if name.contains("spare")),
+        "exact search gave {full:?}"
+    );
+    assert!(
+        matches!((&full, &projected), (
+            Outcome::InvariantViolated { name: a, .. },
+            Outcome::InvariantViolated { name: b, .. },
+        ) if a == b),
+        "COI gave {projected:?}, exact search {full:?}"
+    );
+}
