@@ -613,4 +613,45 @@ private def checkRanges (label : String) (g : Graph) (otherLo : Int) : IO Unit :
   checkRanges "same positions in different units" (twoRanges state other false true) 0
   IO.println "Checked generated range invariants and binder domains across declaration orders and units"
 
+-- #440 review reproducer. Both declarations are acyclic. These are observations
+-- of the current disagreement, not additional source limits.
+private def helperAtInit (name result : String) (body : Expr)
+    (limit : Option Tag) (failure : Option String) : IO Unit := do
+  let f : FnItem := ⟨false, .fn, ident name 510, none, [], ty result 520,
+    .mk [] body ⟨528,537⟩, ⟨506,537⟩, []⟩
+  let call := Expr.mk (.call (ref name 135) []) ⟨135,141⟩
+  let g := graph (ty result 45) (some call) [.fn f]
+  let .ok st := Check.checkModel g "demo" true
+    | throw <| IO.userError s!"{name} rejected by checker"
+  let .ok rs := roots st | throw <| IO.userError s!"{name} failed selection"
+  let root := rs.initial
+  unless root.key == "State::init" && st.resAt.get? (0,135,139) == some (.fn name) &&
+      st.refs.getD root.key [] == [name] && (st.refs.getD name []).isEmpty do
+    throw <| IO.userError s!"expected exactly State::init → {name}"
+  let observed : Option Tag ← match scan st with
+    | .ok () => pure none
+    | .error {kind := .limit t, key, span, ..} =>
+      unless (t == .natRecursion && key == root.key && span == ⟨135,139⟩) ||
+          (t == .bitDigits && key == name && span == body.sp) do
+        throw <| IO.userError s!"wrong site {repr (t,key,span)}"
+      pure (some t)
+    | .error issue => throw <| IO.userError s!"unexpected problem {repr issue}"
+  let .ok (_, S) := Pipeline.Surface.Tr.stateOf st
+    | throw <| IO.userError "no state layout"
+  let init := Pipeline.Surface.Tr.stepActOf st S (root.fn, root.unit, root.key) (fun _ => none) false
+  let reason := match init with | .ok _ => none | .error msg => some msg
+  IO.println s!"State::init → {name}() : {result}, scan {repr observed}, First {repr reason}"
+  unless observed == limit && reason == failure do
+    throw <| IO.userError "helper behavior changed, revisit the #440 recursion reproducer"
+
+#eval show IO Unit from do
+  let one := Expr.mk (.int 1) ⟨531,532⟩
+  let missingDigits := Expr.mk (.bitVec "u8") ⟨531,533⟩
+  helperAtInit "seed" "Nat" one none none
+  helperAtInit "init" "Nat" one (some .natRecursion)
+    (some "translator: not yet the recursive function init over Nat")
+  let bad := some "translator: the literal u8"
+  helperAtInit "seed" "u8" missingDigits (some .bitDigits) bad
+  helperAtInit "init" "u8" missingDigits none bad
+
 end WholeBodyLimits
