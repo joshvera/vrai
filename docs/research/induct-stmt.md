@@ -1,4 +1,4 @@
-# F0019, #440. Statement induction, checkpoint 2
+# F0019, #440. Statement induction
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
@@ -176,6 +176,84 @@ open for the state-only path from the earlier checkpoint.
 Neither bridge is a hypothesis of `checkedStatements`. Extending
 the source trace to target frames still requires the layout,
 freshness, lookup and fuel facts of the joint induction.
+
+## Checkpoint 3 awaits shared checker lemmas for #440
+
+The [shared Pick rule](whole-cache-coherence.md#shared-reachability-judgment)
+needs a link between final declarations and committed visits in the
+same recording run. `History.completed` proves that every scheduled
+visit ran successfully. To derive `Picked`, we also need to prove that
+every selected callable had a visit. This belongs in the shared checker
+proof. It requires no change to `checkedCases` or selection.
+
+### A selected initializer can still be pending
+
+The focused Lean reproducer varies the
+[`specialized` graph](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L144).
+Give the ordinary `State::init` the body `State { x: 1 }`. Set the model's
+`init` directly to the generic path `G::<Int>::make`, with a fresh path
+span. Keep `State::next` and let `make` return `State { x: 1 }` with
+its literal at span `452..453`. The recording check and selection succeed.
+
+| Point in the [schedule](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyHistory.lean#L352) | Observation for `G<Int>::make` |
+| --- | --- |
+| After ordinary visits and the first drain | No declaration, signature or dispatch. Only `State::init` and `State::next` have run. |
+| After [model lowering](../../formal/Surface/Surface/Check/Model.lean#L1127) | `roots` already selects the final key, item and unit. Both `fnDefs` and `callables` lookups equal their final values. The body is pending and `monoTy` has no entry at `(key, 0, 452, 453)`. |
+| After the second drain | The only new visit dispatches the initializer. The queue is empty and the recorded type at that site is `Int`. |
+
+The middle state is a prefix of the run. It illustrates why
+[`roots_callable`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L167)
+and declaration uniqueness alone cannot certify a completed visit.
+The example satisfies the desired correspondence at the end of the run.
+
+### What the shared proof needs to supply
+
+Fix [`w : BodyHistory.History g m st`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyHistory.lean#L384)
+from `hc` and use `roots st = .ok rs`. For each selected key `k`, the
+shared proof needs both directions of the correspondence.
+
+* **Coverage.** If `signature (st.callables.get? k) = some a`, obtain
+  `∃ i p, At w i p ∧ p.key = k`. The projection excludes formulas.
+* **Preservation.** For every `At w i p` with `p.key = k`, prove
+  `st.fnDefs.get? k = some (p.item, p.start.cur)` and
+  `signature (st.callables.get? k) = some p.sig`. The source kind
+  agrees with `p.sig.action` and
+  `p.sig.params.length = p.item.params.length + p.item.selfParam.toList.length`.
+  The parameter loop uses `zip`, so its success alone cannot prove arity.
+
+Track ordinary headers from [declaration](../../formal/Surface/Surface/Check/Model.lean#L440)
+to dispatch. For [specializations](../../formal/Surface/Surface/Check/Expr.lean#L3064),
+track each registration through queue insertion and removal, including
+jobs added by another body or by lowering. Preserve earlier entries
+through later checks and discard rolled-back probes. A successful
+[run](../../formal/Surface/Surface/Check/Model.lean#L1288) finishes both drains.
+
+A separate local step is to project
+`st.fnDefs.get? r.key = some (r.fn, r.unit)` from the
+[selector](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L75)
+at init, next or the indexed test.
+[`checkedAt` and `atUnique`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyVisits.lean#L337)
+turn coverage into `dispatched` at that position. Preservation then gives
+agreement for every matching visit. The zero or one argument in
+`requestedSignature` and the arity equation give all three shapes of
+`rootArguments`, completing the reduction to
+[`RootLookup`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean#L283).
+
+For replay, the needed checker invariant is
+`Cache.source w.final = Cache.source w.source` for `w.run`.
+[`Cache.source`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CacheCoherence.lean#L19)
+contains exactly the units, resolved model and plain substitutions.
+Inverting `w.input` gives `w.source = recordingStart w.source`.
+The effects update in `w.output` preserves all three fields. Thus the
+invariant gives `w.source = recordingStart st` without equating the
+other checker fields or assuming a second run follows the same history.
+
+Two temporary Lean proofs checked these reductions. The first takes
+the selector projection, coverage and preservation as hypotheses. The
+second takes equality of the source fields across `w.run`. These checks
+leave the checker invariants and the selector projection open.
+
+## Statement transitions and controls
 
 `StmtPath.suffix` consumes the actual head check. `Move` counts the block
 wrappers and specifies the target environment. A guard, choice, matching
