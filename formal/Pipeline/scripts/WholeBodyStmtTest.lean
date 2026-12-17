@@ -452,6 +452,8 @@ theorem noQuantifiedGuardStep {d b z bs body sp state q}
   let .error msg := matchPat 5 c.deeper p ty σ v
     | throw (IO.userError "Some(None) unexpectedly translated at five")
   unless msg == exhausted do throw (IO.userError s!"unexpected pattern rejection {msg}")
+  let .error { kind := .limit .bodyFuel, .. } := BodyLimits.pattern (scanCx c) false 5 ty p
+    | throw (IO.userError "expected a bodyFuel limit for Some(None) at five")
   let .ok () := BodyLimits.pattern (scanCx c) false 6 ty p
     | throw (IO.userError "scanner rejected Some(None) at six")
   let r ← IO.ofExcept (matchPat 6 c.deeper p ty σ v)
@@ -516,6 +518,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyLimits.Scanned.stateValue, ``directRun, ``directReturn, ``callReturn, ``stepReturn,
     ``tailValueCall, ``noQuantifiedGuardStep,
     ``bareConstructorShort, ``ctorPayloadsNonempty, ``bareConstructorReady,
+    ``constructorSeen, ``bareConstructorRoom, ``bareConstructorScanned,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

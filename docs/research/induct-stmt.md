@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 201 named
+The `experimental-whole-batch` recipe builds it and checks all 204 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -108,7 +108,9 @@ six units and the same action translates.
 
 [BodyStmtPattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPattern.lean)
 proves the three-unit minimum for a resolved fieldless constructor.
-At that budget a readable sum gives a condition and no lets.
+`bareConstructorScanned` derives that budget from the actual scan,
+including when a qualified name resolves by its final segment. A
+readable sum then gives a condition and no lets.
 `WholeBodyStmtTest` runs both translations and evaluates the condition
 at six. Round 12 (`899e6965`) charges the empty payload traversal. The
 five-unit case now reports `bodyFuel` at the inner constructor. The

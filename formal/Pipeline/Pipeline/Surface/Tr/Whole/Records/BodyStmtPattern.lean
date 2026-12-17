@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Pattern
+import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 
 /-! F0019, #440. Fuel spent by a path that resolves to a fieldless
 constructor. Even its empty payload goes through `subPats`. -/
@@ -87,5 +88,68 @@ theorem bareConstructorReady (ctor : ctorOf c ty p = .ok (some (i, [], pts))) (r
   · obtain ⟨x,h⟩ := read
     simp only [isCtor, sv, h, Bind.bind, Except.bind, Tm.at?, ↓reduceDIte, pure, Except.pure]
     exact ctorChain (generated "m") i 0 (ctorPayloadsNonempty ctor) x
+
+variable {a : Cx}
+
+/-- The scanner compares the last segment against the same constructor
+table as the translator, even under a deeper pattern context. -/
+private theorem namesAt {cs} (same : a.st = c.st) (read : c.ctorInfo ty = .ok cs) :
+    cs = (BodyLimits.ctors a ty).map (fun k => (k.name,k.fields)) := by
+  cases ty <;> simp only [Cx.ctorInfo,BodyLimits.ctors,same] at * <;> try contradiction
+  · split at read <;> try contradiction
+    rename_i eq
+    rw [eq]
+    cases read
+    rfl
+  · cases read
+    rfl
+
+theorem constructorSeen {fs} (same : a.st = c.st)
+    (ctor : ctorOf c ty p = .ok (some (i,fs,pts))) :
+    p.segments.getLast?.any (fun x => (BodyLimits.ctors a ty).any (·.name == x.text)) = true := by
+  unfold ctorOf at ctor
+  cases read : c.ctorInfo ty with
+  | error msg =>
+    rw [read] at ctor
+    simp only [Bind.bind, Except.bind] at ctor
+    repeat' first | split at ctor | cases ctor
+  | ok cs =>
+    rw [read] at ctor
+    have found : ∃ k ∈ cs, p.segments.getLast?.map (·.text) = some k.1 := by
+      cases hit : cs.zipIdx.find? (fun pair =>
+          p.segments.getLast?.map (·.text) == some pair.1.1) with
+      | none =>
+        simp only [Bind.bind, Except.bind, hit] at ctor
+        repeat' first | split at ctor | cases ctor
+      | some pair =>
+        obtain ⟨⟨x,fields⟩,j⟩ := pair
+        obtain ⟨_,_,eq⟩ := List.mem_zipIdx (List.mem_of_find?_eq_some hit)
+        have last := List.find?_some hit
+        exact ⟨(x,fields),eq.symm ▸ List.getElem_mem _,eq_of_beq last⟩
+    rw [namesAt same read] at found
+    obtain ⟨k,mem,last⟩ := found
+    obtain ⟨x,h,rfl⟩ := List.mem_map.mp mem
+    obtain ⟨y,e,t⟩ := Option.map_eq_some_iff.mp last
+    exact (Option.any_eq_true _ _).mpr ⟨y,e,List.any_eq_true.mpr ⟨x,h,beq_iff_eq.mpr t.symm⟩⟩
+
+theorem bareConstructorRoom {fs} (same : a.st = c.st)
+    (ctor : ctorOf c ty p = .ok (some (i,fs,pts)))
+    (scan : BodyLimits.pattern a false n ty (.mk (.path p) s) = .ok ()) : 3 ≤ n := by
+  have hit := constructorSeen same ctor
+  match n with
+  | 0 => rw [BodyLimits.pattern.eq_def] at scan; contradiction
+  | 1 | 2 =>
+    rw [BodyLimits.pattern.eq_def] at scan
+    simp only [hit, ↓reduceIte] at scan
+    contradiction
+  | _+3 => omega
+
+theorem bareConstructorScanned (same : a.st = c.st)
+    (ctor : ctorOf c ty p = .ok (some (i,[],pts)))
+    (scan : BodyLimits.pattern a false n ty (.mk (.path p) s) = .ok ())
+    {v : Open Φ (Front.sumTy pts)} (read : ∃ x, v Γ = .ok x) :
+    ∃ r, matchPat n c (.mk (.path p) s) ty (Front.sumTy pts) v = .ok r ∧
+      r.lets = [] ∧ r.cx = c.deeper ∧ ∃ test, r.cond Γ = .ok test :=
+  bareConstructorReady ctor (bareConstructorRoom same ctor scan) read
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
