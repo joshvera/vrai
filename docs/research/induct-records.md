@@ -11,7 +11,8 @@ State { x: match (false, 7) { (true, y) | (false, _) => y } }
 
 The control changes just the wildcard to `y`. The
 [paired graph test](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L44)
-in `experimental-whole-batch` checks rejection of the wildcard. For the control it checks selection of
+in `experimental-whole-batch` checks rejection of the wildcard.
+For the control it checks selection of
 `State::init` and `State::next`, the local resolution of `y` at 159–160,
 the limit scan and state layout. It tests the exact initializer call in
 [`First`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L27).
@@ -49,7 +50,9 @@ Before the fix, the two checkers and translator behaved as follows.
 The [rule inventory](whole-body-rules.md#patterns-domains-and-steps)
 requires equal bindings. The checker repair in `d82fcd4d` checks later
 alternatives in fresh scopes and requires each name exactly once with
-its original type. The induction no longer assumes binding agreement.
+its original type. The follow-up `6a6f523f` rejects duplicate named fields
+before a later subpattern can overwrite an earlier result.
+The induction no longer assumes binding agreement.
 Recovering it from the checker equation for the expanded bodies remains
 part of the match cases.
 
@@ -95,7 +98,7 @@ enter `patternAt`. Use each actual result's context and ordered lets.
 | --- | --- |
 | `.wild`, `.path` | Unchanged scope, name binding or nullary constructor. Distinguish a first binding from a repeated alternative lookup. |
 | `.int`, `.bool`, `.bitVec` | Integer or contextual fixed-width test, Boolean test, explicit `BitPattern`. |
-| `.positional`, `.named`, `.tuple` | Empty and nonempty projection lists, recursive subpatterns, explicit fields, shorthand and omitted rest fields. |
+| `.positional`, `.named`, `.tuple` | Empty and nonempty projection lists, recursive subpatterns, explicit fields, shorthand and omitted rest fields. A repeated field in a named pattern is a checker rejection. |
 | `.or` | Ordered expansion at arm heads, including the binding obligation above. `NestedAlternative` outside expansion. |
 
 [`letPatternAt`](../../formal/Surface/Surface/Check/Expr.lean#L2186)
