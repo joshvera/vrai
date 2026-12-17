@@ -326,8 +326,21 @@ charges once per key. A nonempty one revisits the value set with the
 remaining budget. Ten keys at eleven units fail at the key set. At
 twelve units the failure moves to the value set.
 
-`OpenVisit` still carries recursive expressions and actions, and missing
-recordings on destructured bindings.
+`RootAt.knownLet` recovers the checker visit at the failed binding,
+including the earlier statements. A nested tuple can only visit its
+checked components. A positional constructor fails let checking and
+a named field pattern reaches the struct limit before any lookup.
+This rules out missing constructor records for ordinary and bound-action
+lets even if the recorded type precedes a coercion.
+
+`RootAt.typedOrProbe` locates the post-coercion slot of a value
+binding in the committed run. In an action, a failed action probe
+can change the state before the RHS is checked. A successful probe
+bypasses that RHS check, so the proof keeps the actual call and prefix.
+
+`OpenVisit` still carries recursive expressions and actions, and a
+possible dispatch mismatch when a successful action probe reaches
+the ordinary value path with no recorded RHS type.
 Proving named limits or checker impossibility for these cases remains
 necessary for `checkedCases`.
 

@@ -1,5 +1,6 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtInterval
 import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
-import Pipeline.Surface.Tr.Whole.Records.BodyPatternFailure
+import Pipeline.Surface.Tr.Whole.Records.BodyBindingKnown
 
 /-! F0019, #440. Isolate a failed visit in the selected request. The
 positive witnesses use source syntax, recorded facts and budgets only.
@@ -536,28 +537,37 @@ theorem OperandLimit.rejects (why : OperandLimit c n step q w e loc tag) :
     obtain ⟨_,_,run⟩ := BodyLimits.splitRun pass
     exact why.rejects (d := d) run
 
+/-- The action probe checks a call without checking its enclosing
+expression as a value. Keep the actual committed prefix for dispatch. -/
+def ActionProbeAt (c : Cx) (e : Expr) : Prop :=
+  ∃ g m, ∃ w : BodyHistory.History g m c.st, ∃ j q b a u want call last ss xs y sp p ann s,
+    BodyHistory.At w j q ∧ q.key = c.key ∧ q.start.cur = c.unit ∧ q.sig.action = true ∧
+    q.item.body = .mk ss y sp ∧ Check.enter.run q.start = .ok ((),b) ∧
+    BodyHistory.Before (checkDepth-1) b ss a (.let_ p ann e s :: xs) ∧
+    (ann.mapM (Check.tyAt (checkDepth-2))).run a = .ok (want,u) ∧
+    (Check.actionCallAt (checkDepth-2) e).run u = .ok (some call,last)
+
+def RhsRecorded (a : Cx) (mode : Bool) (x : Expr) : Prop :=
+  (mode = true → draw? x = none) → (∃ t, typed a x.sp = some t) ∨
+    (mode = true ∧ ActionProbeAt a x)
+
 inductive OperandRest (depth : Nat) (a : ScanCx) (fuel : Nat) (mode : Bool)
     (pat : Pattern) (want : Option Check.Ty) (x : Expr) (err : Problem) : Prop where
   | rhs (plain : Ordinary a mode x)
       (cost : k = bindFuel mode fuel - 1 ∨ bindFuel mode fuel - 1 - 1 = k+1)
       (more : PendingValue depth a k x err)
-  | untyped (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
+  | probe (act : mode = true) (checked : ActionProbeAt a x)
+      (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
       (miss : typed a x.sp = none) (whereAt : Located a x.sp err) (kind : err.kind = .missingRecord)
-  | pattern (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
-      (read : typed a x.sp = some raw) (whereAt : Located a atSite err) (kind : err.kind = .missingRecord)
-      (why : PatternIssue a true (bindFuel mode fuel) raw pat atSite .missingRecord)
   | draw (act : mode = true) (hit : draw? x = some y) (plain : ¬ ∃ k v, Maps y k v)
       (more : PendingValue depth a (fuel-1) y err)
   | maps (act : mode = true) (hit : draw? x = some y) (shape : Maps y k v)
       (more : PickRest depth a (fuel-1) k v err)
-  | bound (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
-      (sig : a.st.callables.get? k = some (.action args out))
-      (whereAt : Located a atSite err) (kind : err.kind = .missingRecord)
-      (why : PatternIssue a true (fuel-2) out pat atSite .missingRecord)
   | action (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
       (more : TailRest a x true (fuel-1)) (bad : visit depth a (fuel-1) (.action x) = .error err)
 
 theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
+    (known : BindingKnown q) (recorded : RhsRecorded c step e)
     (bad : operands (d+2) c n step q w e = .error p) :
     (∃ s t, Located c s p ∧ p.kind = .limit t ∧ OperandLimit c n step q w e s t) ∨
       OperandRest (d+2) c n step q w e p := by
@@ -575,12 +585,14 @@ theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
       obtain ⟨s,whereAt,why⟩ := patternFailure rest
       rcases why.kinds with miss | ⟨t,kind⟩
       · rw [miss] at why
-        exact .inr (.pattern plain unpack read whereAt miss why)
+        exact False.elim (known why)
       rw [kind] at why
       exact .inl ⟨_,_,whereAt,kind,.pattern plain unpack read why⟩
     · rename_i miss
       cases rest
-      exact .inr (.untyped plain unpack (by cases eq : typed c e.sp with
+      rcases recorded (fun h => (plain h).1) with ⟨t,read⟩ | ⟨act,checked⟩
+      · exact False.elim (miss t read)
+      exact .inr (.probe act checked plain unpack (by cases eq : typed c e.sp with
         | none => rfl
         | some t => exact False.elim (miss t eq)) ⟨rfl,rfl,rfl⟩ rfl)
   cases step
@@ -608,7 +620,7 @@ theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
       · obtain ⟨s,whereAt,why⟩ := patternFailure fail
         rcases why.kinds with miss | ⟨t,kind⟩
         · rw [miss] at why
-          exact .inr (.bound rfl draw hit sig whereAt miss why)
+          exact False.elim (known why)
         rw [kind] at why
         exact .inl ⟨_,_,whereAt,kind,.bound rfl draw hit sig why⟩
       rcases tailFailure (step := true) (e := e) hc rest with ⟨whereAt,t,kind,why⟩ | more
@@ -699,14 +711,15 @@ inductive GuardRest (d : Nat) (c : ScanCx) (step : Bool) (fuel : Nat) (p : Probl
       (more : OperandRest d c fuel step q w y p) : GuardRest d c step fuel p (.let_ q ann y sp)
 
 /-- This is a premise of the local inversion only. At selected roots
-the actual committed slot supplies the scrutinee type before scanning. -/
-def GuardRead (a : Cx) : Stmt → Prop
+the committed visit supplies guard types and checks binding patterns. -/
+def GuardRead (a : Cx) (mode : Bool) : Stmt → Prop
   | .requireLet q y _ => ∃ ty, BodyLimits.typed a y.sp = some ty ∧ PatternKnown a q ty
-  | _ => True
+  | .let_ q _ y _ => BindingKnown q ∧ RhsRecorded a mode y
+  | .require .. => True
 
 def GuardReads (rs : RequestRoots st) : Prop :=
   ∀ {j b r before x after y sp}, RootAt rs j b r →
-    r.fn.body = .mk (before ++ x :: after) y sp → GuardRead (rootCx st r) x
+    r.fn.body = .mk (before ++ x :: after) y sp → GuardRead (rootCx st r) b x
 
 inductive StatementLimit (c : ScanCx) (step : Bool) (n : Nat) : Stmt → Span → BodyLimits.Tag → Prop where
   | guard (why : GuardLimit c n stmt loc t) : StatementLimit c step n stmt loc t
@@ -716,7 +729,7 @@ inductive StatementLimit (c : ScanCx) (step : Bool) (n : Nat) : Stmt → Span �
       (why : OperandLimit c n step q w y loc t) : StatementLimit c step n (.let_ q ann y sp) loc t
 
 theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
-    (stop : Stops (d+2) c n step x p) (present : GuardRead c x) :
+    (stop : Stops (d+2) c n step x p) (present : GuardRead c step x) :
     (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ StatementLimit c step n x loc t) ∨
       GuardRest (d+2) c step n p x := by
   cases x with
@@ -724,7 +737,7 @@ theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
     rcases bindingCases c step q ann y with ready | ⟨loc,t,msg,why,fail⟩
     · obtain ⟨ok,w,fit⟩ := ready
       have fail := stop.failed hc fun _ _ => operandsRun ok fit
-      rcases operandFailure hc fail with ⟨loc,t,whereAt,eq,why⟩ | more
+      rcases operandFailure hc present.1 present.2 fail with ⟨loc,t,whereAt,eq,why⟩ | more
       · exact .inl ⟨_,_,whereAt,eq,.operand ok fit why⟩
       exact .inr (.binding ok fit more)
     have eq := (stop [] y).symm.trans (fail (d+2) n sp [] y)
