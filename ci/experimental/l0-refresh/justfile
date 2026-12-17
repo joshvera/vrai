@@ -26,13 +26,14 @@ measure:
     python3 -m zipfile -e "$tmp"/*.whl "$tmp"
     export Z3_BIN="$tmp/z3_solver-5.3.3.0.data/data/bin/z3"
     chmod +x "$Z3_BIN"
-    cat > "$tmp/z3" <<'SH'
+    mkdir "$tmp/bin"
+    cat > "$tmp/bin/z3" <<'SH'
     #!/bin/sh
     case " $* " in *" -in -smt2 "*) echo "$*" >> solver.log ;; esac
     exec "$Z3_BIN" "$@"
     SH
-    chmod +x "$tmp/z3"
-    export PATH="$tmp:$PATH"
+    chmod +x "$tmp/bin/z3"
+    export PATH="$tmp/bin:$PATH"
     {
       echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
       cat l0-refresh/revisions.txt
