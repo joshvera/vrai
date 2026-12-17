@@ -35,6 +35,8 @@ structure Cx where
   locals : List (String × Var) := []
   fn : String
   self : Option Var := none
+  /-- Active declaration keys, innermost first. The local prefix `fn` can be
+  shared by unrelated declarations and never determines recursion. -/
   stack : List String := []
   /-- The recursive functions being defined around the expression (`letRec`), with their
   argument and result types: a call of one is a `call`. -/
@@ -54,6 +56,12 @@ structure Cx where
   /-- Variables needed when an enclosing action resumes. They constrain
   allocation without making the caller's locals visible in the callee. -/
   reserved : List Var := []
+
+/-- Start a callable in its own recording scope and extend the active
+declarations by the same resolved key. -/
+abbrev Cx.forCall (st : _root_.Surface.Check.St) (unit : Nat) (key scope : String)
+    (callers : List String := []) (self : Option Var := none) : Cx :=
+  { st, unit, key, fn := scope, self, stack := key :: callers }
 
 mutual
 /-- Whether a type mentions `Nat` other than through a named type. -/

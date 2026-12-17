@@ -286,8 +286,7 @@ def statePredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
   let (f, u, key) := fu
   unless f.selfParam.toList.length + f.params.length == 1 do
     throw s!"translator: {f.name.text} is not a predicate"
-  let fname := f.name.text
-  let cx : Cx := { st, unit := u, key, fn := fname, stack := [fname] }
+  let cx := Cx.forCall st u key f.name.text
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty (Γ.extend "self" S) (← cx.checkedState f) .bool stmts tail
 
@@ -304,8 +303,7 @@ def statePred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
 def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnItem × Nat × String)
     (Γ : TyEnv) (withSelf : Bool) (scope : Cx → Cx) : E (sp.F Γ) := do
   let (f, u, key) := fu
-  let fname := f.name.text
-  let cx := scope { st, unit := u, key, fn := fname, stack := [fname] }
+  let cx := scope (Cx.forCall st u key f.name.text)
   let cx ← if withSelf then cx.checkedState f else pure cx
   let .mk stmts tail _ := f.body
   trBlockA 1000 .empty Γ cx _ sp.alg sp.out stmts tail
@@ -322,8 +320,7 @@ def stepPredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
   let (f, u, key) := fu
   let [.mk x _ _] := f.params | throw s!"translator: {f.name.text} is not a predicate of a step"
   if f.selfParam.isNone then throw s!"translator: {f.name.text} is not a predicate of a step"
-  let fname := f.name.text
-  let cx : Cx := { st, unit := u, key, fn := fname, self := some "self", stack := [fname] }
+  let cx := Cx.forCall st u key f.name.text (self := some "self")
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty ((Γ.extend "self" S).extend "next" S) (cx.bindVar x.text "next") .bool
     stmts tail
@@ -343,8 +340,7 @@ def assumption (st : _root_.Surface.Check.St) (ref : SExpr) :
   let (f, u, key) ← refFn st ref
   if f.selfParam.isSome || !f.params.isEmpty then
     throw s!"translator: the assumption {f.name.text} takes parameters"
-  let fname := f.name.text
-  let cx : Cx := { st, unit := u, key, fn := fname, stack := [fname] }
+  let cx := Cx.forCall st u key f.name.text
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty (fun _ => none) cx .bool stmts tail
 

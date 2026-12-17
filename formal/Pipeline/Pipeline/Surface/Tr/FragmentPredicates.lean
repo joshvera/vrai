@@ -9,7 +9,7 @@ open _root_.Surface _root_.Surface.Check Witness TypedTLA
 variable {st : St} {id : Nat}
 
 def predCx (st : St) (name : String) : Cx :=
-  { st, unit := 0, key := "S::" ++ name, fn := name, stack := [name], self := some "self" }
+  Cx.forCall st 0 ("S::" ++ name) name (self := some "self")
 
 theorem at_int {Γ : TyEnv} {cx : Cx} {e : SExpr} {t : Tm .empty Γ .int} (n : Nat)
     (h : tr n .empty Γ cx e = .ok ⟨.int, t⟩) :
@@ -102,7 +102,7 @@ theorem pred_fn {f : SFn} {name : String} {e : SExpr} {span : SSpan}
     statePredFn st .int (fun _ => none) (f, 0, "S::" ++ name) = .ok t := by
   obtain ⟨receiver, hit⟩ := Option.isSome_iff_exists.mp self
   have checked : Cx.checkedState
-      {st, unit := 0, key := "S::" ++ name, fn := name, stack := [name]} f =
+      (Cx.forCall st 0 ("S::" ++ name) name) f =
       .ok (predCx st name) := by
     simp only [Cx.checkedState, effects, Cx.bindState, hit]
     rfl

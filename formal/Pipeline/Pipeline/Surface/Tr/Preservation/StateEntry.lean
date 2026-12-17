@@ -111,8 +111,7 @@ theorem Input.enter {s method f x bind} (i : Input s method f x bind) :
     exact (named_context (cx := cx) (f := f) plain no args).2
 
 def base (b : Binding) (st : Check.St) : Cx :=
-  { st, unit := 0, key := "::".intercalate b.path, fn := b.decl.name.text,
-    stack := [b.decl.name.text] }
+  Cx.forCall st 0 ("::".intercalate b.path) b.decl.name.text
 
 /-- A single binder for the independently read body, every input record, and
 the production step translator. The equation retains errors from the block. -/

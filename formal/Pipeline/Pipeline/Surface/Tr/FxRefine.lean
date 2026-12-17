@@ -32,7 +32,7 @@ def trRefineFx (st0 : _root_.Surface.Check.St) (file : File) (m : String) (k : N
   let (f, u, key) ← fnByKey st r.map
   if f.selfParam.isNone || !f.params.isEmpty then
     throw s!"translator: {f.name.text}: not a function of the state"
-  let cx : Cx := { st, unit := u, key, fn := f.name.text, self := some "self", stack := [f.name.text] }
+  let cx := Cx.forCall st u key f.name.text (self := some "self")
   let .mk stmts tail _ := f.body
   let map ← trBlockAt 1000 .empty (Pipeline.Model.selfTy fx.W) cx S' stmts tail
   return { fx, S', spec, specOk, map }

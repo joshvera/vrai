@@ -50,7 +50,7 @@ theorem Reads.built (h : Reads st) :
 private theorem startBlock {f : SFn} {key : String} {body : SExpr} {sp : Span}
     (shape : f.body = .mk [] body sp) :
     stepActOf st S (f,0,key) EmptyEnv false =
-      trBlockA 1000 .empty EmptyEnv { st, unit := 0, key, fn := f.name.text, stack := [f.name.text] }
+      trBlockA 1000 .empty EmptyEnv (Cx.forCall st 0 key f.name.text)
         _ (Alg.act .empty S) (Out.top S) [] body := by
   unfold stepActOf stepIn
   generalize (1000 : Nat) = fuel
@@ -66,7 +66,7 @@ private theorem actionPair (h : Reads st) :
     · exact h
     · rfl
   · have recv : Cx.checkedState
-        { st, unit := 0, key := "State::next", fn := nextFn.name.text, stack := [nextFn.name.text] } nextFn = .ok (nextCx st) := by
+        (Cx.forCall st 0 "State::next" nextFn.name.text) nextFn = .ok (nextCx st) := by
       simp only [Cx.checkedState,h.effects]; rfl
     have body : nextFn.body = .mk [] nextBody ⟨642,678⟩ := rfl
     rw [Fragment.Preservation.ChoiceBridge.stepActOf_receiver_block S Env recv body]

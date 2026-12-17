@@ -162,6 +162,19 @@ theorem roots_coherence {st : Check.St} {rs : RequestRoots st}
     ∃ ref, Cache.fresh (Cache.source st) = some ref ∧ Cache.Agrees st ref :=
   Cache.coherence (roots_cache_check selected)
 
+/-- An active key selects exactly the declaration and signature returned
+by fresh resolution. No name-based fallback is needed. -/
+theorem roots_callable {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) :
+    ∃ ref, Cache.fresh (Cache.source st) = some ref ∧ ∀ k : String,
+      st.fnDefs.get? k = ref.fnDefs.get? k ∧ st.callables.get? k = ref.callables.get? k := by
+  obtain ⟨ref, fresh, agree⟩ := roots_coherence selected
+  refine ⟨ref, fresh, fun k => ⟨?_, ?_⟩⟩
+  · exact agree (Cache.table "fnDefs" Check.St.fnDefs)
+      (by repeat first | apply List.Mem.head | apply List.Mem.tail) k
+  · exact agree (Cache.table "callables" Check.St.callables)
+      (by repeat first | apply List.Mem.head | apply List.Mem.tail) k
+
 def ctors (c : Cx) : Check.Ty → List Check.Ctor
   | .option t => [⟨"None", []⟩, ⟨"Some", [⟨"0", t⟩]⟩]
   | .def_ i => match c.st.types[i]? with
