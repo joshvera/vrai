@@ -31,7 +31,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``Descent.arithmeticTerm, ``componentRun, ``indexRun, ``compatibleLayout,
     ``Trace.expectedLayout, ``projectionLayout, ``fieldAt, ``Domain.layout, ``readyOfValue,
     ``BVLiteral.argument, ``Descent.ready, ``componentValue, ``Descent.componentTerm,
-    ``indexValue, ``Descent.indexTerm]
+    ``indexValue, ``Descent.indexTerm, ``Trace.otherSite, ``ArithSpine.otherSite,
+    ``VisitPath.skippedArithmetic, ``flatAt]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -137,5 +138,25 @@ private def checkProjection (e : Expr) (base : Span) (source result : Check.Ty)
     if let .ok _ := (Check.expr bad none).run start then
       throw <| IO.userError "Boolean key accepted for a numeric domain"
   IO.println "Checked tuple projections, sequence offsets and typed map keys"
+
+private def checkSkipped (mono synthetic : Bool) : IO Unit := do
+  let left := pair .add (.bitVec "9u8") (.int 1)
+  let e := Expr.mk (.binary .add left (.mk (.int 2) ⟨13,14⟩)) ⟨1,14⟩
+  let owner := "test"
+  let initial := { start with within := some owner, inMono := mono, synthetic }
+  let (_,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  unless observations owner 0 left.sp st == (none,none,none,none) do
+    throw <| IO.userError "a skipped add had a type or coercion write"
+  let cx : Cx := { st, unit := 0, fn := owner, key := owner }
+  unless cx.tyAtRec 0 e.sp == some (.bv false 8) do
+    throw <| IO.userError "missing instance recording on the outer add"
+  let result ← IO.ofExcept (tr 7 .empty (fun _ => none) cx e)
+  unless result.ty == .bv .unsigned .w8 do
+    throw <| IO.userError "instance width lost across skipped add"
+
+#eval show IO Unit from do
+  checkSkipped true false
+  checkSkipped false true
+  IO.println "Checked skipped arithmetic spans in instance and synthetic recordings"
 
 end ScalarPairs

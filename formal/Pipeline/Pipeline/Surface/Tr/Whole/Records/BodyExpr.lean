@@ -587,6 +587,20 @@ def FlatArithmetic (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b op l r sp w n}, VisitPath rs c false i b (.mk (.binary op l r) sp) w n →
     Arithmetic op → c.wantAtRec c.unit sp = none ∧ bvAt c sp = none
 
+/-- Split the outstanding history argument at the skipped subtree.
+Its own accumulator and both recording wrappers are handled here. -/
+theorem flatAt {x : SExpr} (tree : ArithSpine op d t i before x v after)
+    (history : observations cx.key cx.unit x.sp before = (none,none,none,none) ∧
+      Apart cx.key cx.unit x.sp op d t before x ∧
+      observations cx.key cx.unit x.sp cx.st = observations cx.key cx.unit x.sp after) :
+    cx.wantAtRec cx.unit x.sp = none ∧ bvAt cx x.sp = none := by
+  obtain ⟨early,apart,late⟩ := history
+  have absent := late.trans ((tree.otherSite apart).trans early)
+  simp only [observations,Prod.mk.injEq] at absent
+  obtain ⟨ty,mono,want,monoWant⟩ := absent
+  rw [Cx.wantAtRec,bvAt,Cx.tyAtRec,ty,mono,want,monoWant]
+  exact ⟨rfl,rfl⟩
+
 set_option maxHeartbeats 1200000 in
 theorem arithmeticBinary {a b : Tm Φ Γ τ} (kind : Arithmetic op)
     (plain : cx.wantAtRec cx.unit sp = none) (source : ∃ u, scalar u = some t)
@@ -893,7 +907,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have recording : ScalarRecording rs c := by
     sorry -- [numericRecording] effective scalar class and width survive ordinary and instance writes
   have flat : FlatArithmetic rs c := by
-    sorry -- [flatArithmeticRecording] no effective coercion or bit width at skipped arithmetic nodes
+    intro i b op l r sp w n path kind
+    obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
+    apply flatAt tree
+    sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
   have bases : BaseRecording rs c := by
     sorry -- [baseRecording] effective tuple, map or sequence type at a base checked without expectation
   have numeric : NumericSite kind → NumericRead c s target := by

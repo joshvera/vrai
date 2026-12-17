@@ -1,6 +1,6 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExprArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
+import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -229,6 +229,25 @@ theorem flattenedLeft {actual i n op l r s a}
   have p := VisitPath.logicLeft parent logical plain (fun h => False.elim (flat h)) left
   rw [show ((i+4) == i) = false from beq_eq_false_iff_ne.mpr (by omega)] at p
   exact p
+
+/-- A skipped arithmetic position comes from the accumulator at
+that precise subtree, with its own checker input and output states. -/
+theorem VisitPath.skippedArithmetic {cx : Cx} {op i l r sp want n}
+    (path : VisitPath rs cx false i b (.mk (.binary op l r) sp) want n)
+    (kind : Arithmetic op) :
+    ∃ d t v z, ArithSpine op d t i b (.mk (.binary op l r) sp) v z := by
+  generalize eq : false = actual at path
+  cases path <;> try contradiction
+  case arithLeft =>
+    rename_i left
+    cases left with
+    | leaf => simp at eq
+    | branch prev right ty combine => exact ⟨_,_,_,_,.branch prev right ty combine⟩
+  case logicLeft =>
+    rename_i logical _ _ _ left
+    cases left
+    · simp at eq
+    · cases kind <;> simp [Logical] at logical
 
 /-- The local projection of #440 Reached and At. Trace is recovered
 from the checker. Frame describes the corresponding target bindings. -/

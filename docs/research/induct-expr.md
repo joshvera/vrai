@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 4
+# F0019 expression induction, #440 checkpoint 5
 
 ## From a successful recording to an expression
 
@@ -36,7 +36,10 @@ and keeps the following premises visible.
 
 * Selection and scan succeed. `BodyStmt.RootLookup` links the final
   signature to the committed declaration. `RecordingModes` requires a
-  recording, non-static start at each first dispatch.
+  recording, non-static start at each first dispatch. The shared
+  [BodyDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
+  now proves `BodySound.rootLookup` from selection and the selected
+  declaration table lookups.
 * `Requested` fixes the root and context. `BodyStmt.StateBinding` supplies
   the target state binding when the call binds a receiver.
 * The site check and layout apply to the actual occurrence and result.
@@ -95,20 +98,54 @@ of the lexical frame and the applicable recording observations.
   every accumulator step. `Descent.arithmeticSpine` rebuilds the nested
   translation, charging three fuel units per binary edge. Only checked
   operands use the smaller-depth induction hypothesis.
+* [BodyExprProjection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprProjection.lean)
+  recovers the tuple slot, map key type or sequence offset from the
+  successful check. `projectionLayout` and `fieldAt` follow the checked
+  index through the right-nested tuple, including its singleton tail.
+  `compatibleLayout` proves that compatible types have the same layout
+  at every depth. `Trace.expectedLayout` applies this through coercion
+  to the actual key check, which starts in the base's output state.
 
-These ten operators use the shared scan and frame obligations plus
-`numericRecording`. That open lookup law covers scalar operands as
+The ten scalar and arithmetic operators use the shared scan and frame
+obligations plus `numericRecording`. That open lookup law covers scalar operands as
 well as literals and unary minus. It requires the effective recorded type
 to preserve the scalar class, including signedness and width. Int, Nat
 and integer ranges share one layout. `siteLayout` recovers layout success
 from the scan at a recorded site. The proofs use no draft checker lemma.
 The overloaded `le` remains open because it also handles subsets.
 
-The local induction example has 39 named `sorry` sites, down from 42.
-Four arithmetic branches closed. The new `flatArithmeticRecording`
-obligation concerns skipped intermediate nodes. No effective coercion
-or bit width should appear at those spans after later writes. This lets
-`trBinary` use the recorded right operand for fixed-width dispatch.
+The local induction example has 38 named `sorry` sites, down from 39.
+`Descent.componentTerm` and `Descent.indexTerm` replace `componentLayout`
+and `indexDomain`. Both use one open law, `baseRecording`. A tuple,
+map or sequence checked without an expectation must retain its type
+in the effective table. The site check then supplies layout success.
+The projection cases use the same scan and lexical frame obligations
+as the other direct rules.
+
+The local induction asks for both parts of `Ready` together. A parent
+can call `tr` or use one additional unit of fuel for `trAt`. The latter
+translates a nonempty set of bit vectors from its elements. That part
+of the induction remains in `setElements`. For a fixed-width integer
+key, `BVLiteral.argument` handles the positive and negated literal forms
+without requiring a recursive value visit.
+
+[BodyExprWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprWrites.lean)
+isolates the remaining `flatArithmeticRecording` argument.
+`VisitPath.skippedArithmetic` recovers the checker accumulator for the
+skipped subtree. `Trace.otherSite` proves that both recording wrappers
+preserve the ordinary and instance type and coercion entries at any
+different unit or span. `ArithSpine.otherSite` composes this result in
+checker order. `flatAt` then derives absence of an effective coercion
+and bit width from three facts still needed about the recording history.
+
+* All four entries are empty on entry to the skipped subtree.
+* Each actual operand writes at a different key and its intrinsic body
+  preserves those entries.
+* The rest of the run preserves those entries through the final lookup.
+
+`SpanInjective` separates source occurrences. Relating every write in
+the run to its source occurrence remains open, including writes made
+while checking other declarations and instances.
 
 Other shared obligations include `scanPathBudget`, `operandFrame`,
 `booleanMeet`, `effectiveMeet`, `numericRecording`, `bitDigits`,
@@ -120,7 +157,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 75 named results for dependencies outside `propext`,
+It checks 93 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The same script runs integer comparisons and checks both operand orders
 for a u8 literal paired with an unsuffixed integer. It checks the recorded
@@ -128,7 +165,11 @@ operand and result types, the translated type and rejection of mismatched
 signedness or width. For each arithmetic operator the script also checks
 four-operand Int and i16 chains. Both intermediate spans lack type and
 coercion recordings. Translation succeeds with fuel 10 and exhausts
-fuel at 9.
+fuel at 9. Instance and synthetic checks verify all four empty entries
+at a skipped add and the u8 width of the translated chain. Projection
+controls exercise middle and final tuple slots, a sequence offset,
+a u8 map key and a set of u8 values as a map key. The checker rejects a past-the-end
+component and Boolean indices into both numeric domains.
 
 ## Receiver lookup sweep
 
