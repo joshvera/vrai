@@ -206,6 +206,94 @@ theorem seqBodyRun {x bs filter}
     cases ret
     exact ⟨a,info,h,u,y,m,enter,binders,.present guard,value,rfl,leave⟩
 
+def seqDomainCheck (k : Nat) : _root_.Surface.Domain → Check.M Check.Ty
+  | .in_ e => Check.valueDomainAt k e none true
+  | d => Check.domainWantAt k d none
+
+/-- Follow a prefix of single names. Each step supplies a real domain check,
+pattern write and binding. The scanner must establish the pattern shape
+before consuming a step. -/
+def seqChecks (k : Nat) (z : St) : List Binder → St → Prop
+  | [], b => z = b
+  | a :: bs, b =>
+    ∀ id ps p dom sp, a = .mk (.mk (.path ⟨[id],ps⟩) p) dom sp →
+    ∃ t h j y, (seqDomainCheck k dom).run b = .ok (t,h) ∧
+      (Check.notePat p t).run h = .ok ((),j) ∧ (Check.bind id.text t).run j = .ok ((),y) ∧
+      seqChecks k z bs y
+
+private abbrev SeqInfo := List Check.Ty × List String
+
+private theorem seqLoopChecks {k bs tys info} {step : Binder → SeqInfo → Check.M (ForInStep SeqInfo)}
+    (loop : (forIn bs (tys,[]) step).run b = .ok (info,z))
+    (one : ∀ id ps p dom sp tys b next y,
+      (step (.mk (.mk (.path ⟨[id],ps⟩) p) dom sp) (tys,[])).run b = .ok (next,y) →
+        ∃ t h j, (seqDomainCheck k dom).run b = .ok (t,h) ∧
+          (Check.notePat p t).run h = .ok ((),j) ∧ (Check.bind id.text t).run j = .ok ((),y) ∧
+          next = .yield (tys ++ [t],[])) : seqChecks k z bs b := by
+  induction bs generalizing b tys with
+  | nil =>
+    rw [List.forIn_nil] at loop
+    cases loop
+    rfl
+  | cons a bs ih =>
+    intro id ps p dom sp eq
+    subst a
+    rw [List.forIn_cons] at loop
+    obtain ⟨next,y,first,rest⟩ := bindRun loop
+    obtain ⟨t,h,j,chk,record,localRun,rfl⟩ := one _ _ _ _ _ _ _ _ _ first
+    exact ⟨t,h,j,y,chk,record,localRun,ih (tys := tys ++ [t]) rest⟩
+
+theorem seqChecksRun {bs info}
+    (run : (Check.bindersAt (d+1) bs true).run b = .ok (info,z)) :
+    seqChecks d z bs b := by
+  rw [Check.bindersAt.eq_def] at run
+  obtain ⟨_,_,loop,fin⟩ := bindRun run
+  cases fin
+  apply seqLoopChecks loop
+  intro id ps p dom sp tys b next y first
+  have none (xs : List String) : xs.any ([] : List String).contains = false := by
+    induction xs with
+    | nil => rfl
+    | cons x xs ih => simp [ih]
+  cases dom <;>
+    simp only [none,Bool.false_eq_true,↓reduceIte,List.length_cons,List.length_nil,
+      beq_self_eq_true] at first <;>
+    obtain ⟨t,h,term,rest⟩ := bindRun first <;>
+    obtain ⟨_,j,record,rest⟩ := bindRun rest <;>
+    obtain ⟨_,y,bound,ret⟩ := bindRun rest <;>
+    cases ret <;>
+    exact ⟨t,h,j,term,record,bound,rfl⟩
+
+theorem seqValueDomainRun {e t}
+    (run : (seqDomainCheck d (.in_ e)).run b = .ok (t,z)) :
+    ∃ k y, d = k+1 ∧ (Check.exprAt k e none).run b = .ok (y,z) ∧
+      (y.ty = .set t ∨ y.ty = .seq t) := by
+  rw [seqDomainCheck] at run
+  cases d with
+  | zero => rw [Check.valueDomainAt] at run; contradiction
+  | succ k =>
+    rw [Check.valueDomainAt.eq_def] at run
+    obtain ⟨y,u,checked,rest⟩ := bindRun run
+    split at rest
+    · cases rest
+      exact ⟨k,y,rfl,checked,.inl (by assumption)⟩
+    · cases rest
+      exact ⟨k,y,rfl,checked,.inr (by assumption)⟩
+    · obtain ⟨_,_,_,err⟩ := bindRun rest
+      contradiction
+
+theorem seqConsRun {id ps p dom sp bs info}
+    (run : (Check.bindersAt d (.mk (.mk (.path ⟨[id],ps⟩) p) dom sp :: bs) true).run b =
+      .ok (info,z)) :
+    ∃ k t h j y, d = k+1 ∧ (seqDomainCheck k dom).run b = .ok (t,h) ∧
+      (Check.notePat p t).run h = .ok ((),j) ∧
+      (Check.bind id.text t).run j = .ok ((),y) ∧ seqChecks k z bs y := by
+  cases d with
+  | zero => rw [Check.bindersAt] at run; contradiction
+  | succ k =>
+    obtain ⟨t,h,j,y,domain,record,bound,rest⟩ := seqChecksRun run id ps p dom sp rfl
+    exact ⟨k,t,h,j,y,rfl,domain,record,bound,rest⟩
+
 theorem seqLeafRun {x filter}
     (run : (Check.exprBodyAt (d+1) (.mk (.seqOf x [] filter) sp) w).run b = .ok (v,z)) :
     ∃ a u y m, Check.enter.run b = .ok ((),a) ∧ FilterRun d a filter u ∧

@@ -210,8 +210,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       have layout := rawLayout
       rw [ty] at layout
       obtain ⟨σ,rfl,elem⟩ := seqLayout layout
-      have inputs : SeqInputs Φ σ x filter n Γ c (b :: bs) := by
-        sorry -- [sequenceBinder] derive binder reads, enumeration and scoped children from binders and scan
+      have first : 1 < n+1 ∧ SeqHead c b := (budget reached.path).2.2.2
+      obtain ⟨room,id,ps,p,dom,sp,recorded,t,rfl,record,lay⟩ := first
+      obtain ⟨i,ty,pre,post,bound,depth,domain,write,localRun,suffix⟩ := seqConsRun binders
+      obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by omega⟩
+      have inputs : SeqInputs Φ σ x filter (k+1) Γ c
+          (.mk (.mk (.path ⟨[id],ps⟩) p) dom sp :: bs) := by
+        sorry -- [sequenceBinder] initial domain, scoped children and reads for each visited suffix
       exact ⟨_,rawLayout,inputs.translate plain (collectionRead read)⟩
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
   | struct => sorry -- [recordFields] row induction, including shorthand and spread

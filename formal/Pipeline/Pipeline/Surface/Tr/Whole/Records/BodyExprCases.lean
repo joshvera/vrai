@@ -144,7 +144,8 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .struct _ _ gs _ =>
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
     ∃ f, (f,none) ∈ gs
-  | .setOf _ bs _ | .seqOf _ bs _ => bs ≠ []
+  | .setOf _ bs _ => bs ≠ []
+  | .seqOf _ (b :: _) _ => SeqHead c b
   | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
   | .call .. | .method .. | .quant .. | .if_ .. => True
   | .block (.mk ss _ _) => ¬ NamedLets c ss
@@ -413,10 +414,13 @@ theorem Cases.translate (casesAt : Cases rs c)
     have nested := NestedScopes.named under here.path depth enter pos visit
     exact ⟨TypeHistory.layouts (atScope nested).history (step nested Γ).budget,step nested⟩
   | seqOf x bs filter =>
-    have empty : bs = [] := Classical.byContradiction pending
-    subst bs
-    exact go.seqLeaf plain here.toFrame here.path checked layout (collectionRead read)
-      (fun visit => step (.sequence under here.path visit))
+    cases bs with
+    | nil =>
+      exact go.seqLeaf plain here.toFrame here.path checked layout (collectionRead read)
+        (fun visit => step (.sequence under here.path visit))
+    | cons b bs =>
+      have first : SeqHead c b := (go.budget here.path).2.2.2.2
+      exact False.elim (pending first)
   | setOf | mapOf => exact False.elim (pending (go.budget here.path).2.2.2)
   | call | method | quant | if_ =>
     exact False.elim (pending trivial)

@@ -24,6 +24,12 @@ def NameReads (c : Cx) (ss : List SStmt) : Prop :=
   ∀ {p te e s}, Stmt.let_ p (some te) e s ∈ ss →
     ∃ t, BodyLimits.AtDeclaration c te t ∧ BodyLimits.PlainReplay c te e t ∧ NatStep c e t
 
+/-- The first binder is always visited. Later binders may follow an
+empty enumeration and have no corresponding translator read. -/
+def SeqHead (c : Cx) (b : Binder) : Prop :=
+  ∃ id ps p dom sp u t, b = .mk (.mk (.path ⟨[id],ps⟩) p) dom sp ∧
+    c.patTyRec c.unit p = some u ∧ c.lay u = .ok t
+
 /-- The constructor-specific tests in the selected expression scan.
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
@@ -32,6 +38,7 @@ def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
   | .setOf _ bs _ => bs ≠ []
   | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
   | .seqOf _ [] _ => 2 < n
+  | .seqOf _ (b :: _) _ => 1 < n ∧ SeqHead c b
   | .block (.mk ss _ _) => NamedLets c ss → NameReads c ss
   | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
       c.checkTy x.sp = .ok t → ArmScan c t k arms
@@ -382,6 +389,60 @@ theorem mapBinders {key x bs}
     rw [keyBinders] at eq
     contradiction
 
+private theorem seqPattern (pat : Pattern)
+    (h : ¬(Mode.sequence == Mode.sequence && (simple pat).isNone) = true) :
+    ∃ id ps p, pat = .mk (.path ⟨[id],ps⟩) p := by
+  obtain ⟨k,p⟩ := pat
+  cases k <;> try exact False.elim (h rfl)
+  rename_i q
+  obtain ⟨xs,s⟩ := q
+  cases xs with
+  | nil => exact False.elim (h rfl)
+  | cons id xs =>
+    cases xs with
+    | nil => exact ⟨id,s,p,rfl⟩
+    | cons => exact False.elim (h rfl)
+
+private theorem seqBinderLayout {p u a} (ok : layout c p u = .ok a) :
+    ∃ t, c.lay u = .ok t := by
+  unfold layout at ok
+  cases h : Front.lay c.st Front.layDepth u with
+  | none =>
+    rw [h] at ok
+    obtain ⟨_,_,bad⟩ := splitOK ok
+    contradiction
+  | some t => exact ⟨t,by rw [Cx.lay,h]; rfl⟩
+
+theorem firstSequence {x b bs f}
+    (h : Scanned (d+1) c n (.value (.mk (.seqOf x (b :: bs) f) s))) :
+    1 < n ∧ SeqHead c b := by
+  obtain ⟨pat,dom,sp⟩ := b
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  simp only [_root_.Surface.Expr.k,List.isEmpty_cons,Bool.not_true,Bool.false_and,
+    Bool.false_eq_true,↓reduceIte] at tail
+  obtain ⟨_,reached,_⟩ := splitOK tail
+  simp only [domains,List.zipIdx_cons,List.forIn_cons] at reached
+  obtain ⟨_,loop,_⟩ := splitOK reached
+  obtain ⟨_,step,_⟩ := splitOK loop
+  obtain ⟨_,cost,head⟩ := splitOK step
+  have room := enough cost
+  refine ⟨by change 0 < left c s n - 1 - 0 at room; unfold left at room; omega,?_⟩
+  by_cases simplePat : (Mode.sequence == Mode.sequence && (simple pat).isNone) = true
+  · rw [ite_eq_left simplePat] at head
+    obtain ⟨_,bad,_⟩ := splitOK head
+    contradiction
+  rw [ite_eq_right simplePat] at head
+  obtain ⟨_,_,typed⟩ := splitOK head
+  split at typed
+  · rename_i u hit
+    obtain ⟨_,lay,_⟩ := splitOK typed
+    obtain ⟨t,read⟩ := seqBinderLayout (c := c) lay
+    obtain ⟨id,ps,p,rfl⟩ := seqPattern pat simplePat
+    exact ⟨id,ps,p,dom,sp,u,t,rfl,hit,read⟩
+  · contradiction
+
 private theorem seqLeafRoom {x filter}
     (h : Scanned (d+1) c n (.value (.mk (.seqOf x [] filter) s))) : 2 < n := by
   change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
@@ -416,7 +477,7 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
   case seqOf _ bs _ =>
     cases bs
     · exact seqLeafRoom ok
-    · exact True.intro
+    · exact firstSequence ok
   case block b => cases b; exact blockReads ok
   case bitVec => exact digits ok
   case seq => exact seqRoom ok

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 26
+# F0019 expression induction, #440 checkpoint 27
 
 ## Interface change request for #440, recorded option conversions
 
@@ -235,6 +235,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 27 recovers the first sequence binder from the scan.
+`ScanTrace.firstSequence` proves that the first binder has fuel,
+binds a single name and has a recorded type with a valid layout.
+`SeqHead` uses the binder pattern's own span for this lookup.
+`seqConsRun` recovers the domain check, pattern write and local binding
+from the actual checker run. `seqChecksRun` retains the state after
+each single name so the next domain sees earlier bindings.
+`seqValueDomainRun` recovers the expression check and its set or
+sequence element type. Agreement between the pattern write and final
+read remains part of `sequenceBinder`.
+That obligation still covers the first domain, the children in the
+extended scope and subsequent visited binders. An empty enumeration
+can end the fold early, so the proof makes no claim that the scanner
+visited the entire suffix. The count remains 22 named obligations.
 
 Checkpoint 26 proves the sequence fold given the reads and child
 translations at each visited binder. [BodyExprSequence](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprSequence.lean)
@@ -697,7 +712,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 246 named results for dependencies outside `propext`,
+It checks 250 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
@@ -708,6 +723,12 @@ or action. A tuple let, a match arm and
 a negative action probe exercise a Bool shadow of an outer Int. The
 outer Int must return, the inner Bool recording must survive and neither
 the second tuple name nor the internal tuple slot may escape.
+
+The first-binder proof controls exclude a tuple pattern and a name
+with no pattern recording. A single name with a recorded type and a
+successful layout retains the domain and suffix obligations.
+A two-binder control follows the second domain through the final
+pattern write and binding, with the exact outgoing checker state.
 
 The sequence fold controls preserve the order and duplicates in
 `[2, 1, 2]`, enumerate a closed set as `[1, 2]` and produce `[]` for an

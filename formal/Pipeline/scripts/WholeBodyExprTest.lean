@@ -15,6 +15,22 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     Ordinary (.mk (.quant q bs b) sp) ↔ q = .choose ∨ q = .sum := by
   cases q <;> simp [Ordinary,Expr.k]
 
+open Surface in
+example (a z : Check.St) (d : Nat) (x y : Ident) (p q : Span) (e f : Expr)
+    (info : List Check.Ty × List String)
+    (run : (Check.bindersAt d
+      [.mk (.mk (.path ⟨[x],p⟩) p) (.in_ e) p, .mk (.mk (.path ⟨[y],q⟩) q) (.in_ f) q]
+      true).run a = .ok (info,z)) :
+    ∃ k b v t h j, d = k+2 ∧ (Check.exprAt k f none).run b = .ok (v,h) ∧
+      (v.ty = .set t ∨ v.ty = .seq t) ∧ (Check.notePat q t).run h = .ok ((),j) ∧
+      (Check.bind y.text t).run j = .ok ((),z) := by
+  obtain ⟨i,_,_,_,b,rfl,_,_,_,tail⟩ := seqConsRun run
+  obtain ⟨t,h,j,w,term,record,bound,done⟩ := tail y q q (.in_ f) q rfl
+  change z = w at done
+  subst w
+  obtain ⟨k,v,rfl,checked,ty⟩ := seqValueDomainRun term
+  exact ⟨k,b,v,t,h,j,rfl,checked,ty,record,bound⟩
+
 #eval show Lean.CoreM Unit from do
   let proofs := [
     ``innerRun, ``expectedResult, ``traceExpr, ``stepValue, ``traceHead, ``traceSuffixes,
@@ -48,7 +64,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``VisitPath.noOpaque, ``VisitPath.entrySpace, ``VisitPath.subsetSpace, ``VisitPath.matchScope, ``Frame.temporary,
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
-    ``ScanTrace.setBinders, ``ScanTrace.keyBinders, ``ScanTrace.mapBinders,
+    ``seqChecksRun, ``seqValueDomainRun,
+    ``seqConsRun, ``ScanTrace.firstSequence, ``ScanTrace.setBinders, ``ScanTrace.keyBinders, ``ScanTrace.mapBinders,
     ``seqBodyRun, ``closedLength, ``foldTerm, ``SeqInputs.term, ``SeqInputs.translate,
     ``seqLeafRun, ``VisitPath.seqSpace, ``Descent.seqLeaf,
     ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
@@ -223,12 +240,27 @@ example (c : Cx) (t : Check.Ty) (key x : Expr) (bs : List Binder)
   exact Bool.noConfusion (bad.symm.trans pending.2)
 
 example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) :
-    ¬ Pending c t (.seqOf x [] filter) := fun pending => pending rfl
+    ¬ Pending c t (.seqOf x [] filter) := fun pending => pending
 
-example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) (b : Binder) (bs : List Binder) :
-    Pending c t (.seqOf x (b :: bs) filter) := by
-  intro empty
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) (bs : List Binder)
+    (dom : Domain) (sp : Span) (ps : List Pattern) :
+    ¬ Pending c t (.seqOf x (.mk (.mk (.tuple ps) sp) dom sp :: bs) filter) := by
+  rintro ⟨_,_,_,_,_,_,_,eq,_⟩
+  cases eq
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) (bs : List Binder)
+    (dom : Domain) (path sp binder : Span) (id : Ident) (miss : c.patTyRec c.unit sp = none) :
+    ¬ Pending c t (.seqOf x (.mk (.mk (.path ⟨[id],path⟩) sp) dom binder :: bs) filter) := by
+  rintro ⟨_,_,_,_,_,_,_,eq,hit,_⟩
+  cases eq
+  rw [miss] at hit
   contradiction
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) (bs : List Binder)
+    (dom : Domain) (path sp binder : Span) (id : Ident) (u : Check.Ty) (σ : TypedTLA.Ty)
+    (hit : c.patTyRec c.unit sp = some u) (lay : c.lay u = .ok σ) :
+    Pending c t (.seqOf x (.mk (.mk (.path ⟨[id],path⟩) sp) dom binder :: bs) filter) :=
+  ⟨id,path,sp,dom,binder,u,σ,rfl,hit,lay⟩
 
 private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
     (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do
