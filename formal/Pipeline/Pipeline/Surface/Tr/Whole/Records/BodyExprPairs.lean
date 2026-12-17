@@ -1,7 +1,7 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExprRuns
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCollection
 
-/-! F0019, #440. The six scalar operators whose operands go through
-pairAt without a chain or an expected collection type. -/
+/-! F0019, #440. Scalar operators and equality use pairAt without a chain
+or an expected collection type. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 open _root_.Surface
 open _root_.Surface.Check (St V)
@@ -235,8 +235,22 @@ private theorem rightFirst {t} (order : RightFirst s l r y (some y.ty))
   change v = Check.coerce raw y.ty at out
   exact .right order rhs lhs lt (by rwa [out,scalarCoerce raw y.ty same] at lt)
 
-theorem pairRun {p q t} (run : (Check.pairAt (d+1) l r).run s = .ok ((p,q),z))
-    (numeric : scalar p.ty = some t) : CheckedPair d s l r t := by
+/-- Preserve the actual checking order before specializing to scalar
+operations or equality. Only the left-first branch uses pairRhsAt. -/
+inductive PairOrder (d : Nat) (s : St) (l r : SExpr) : V → V → St → Prop where
+  | left {a z : St} {v p q : V} (order : LeftFirst s l r)
+      (lhs : (Check.exprAt d l none).run s = .ok (v,a))
+      (rhs : (Check.pairRhsAt d v r).run a = .ok ((p,q),z)) : PairOrder d s l r p q z
+  | inferred {a z : St} {v y : V} (order : RightFirst s l r y (some y.ty))
+      (rhs : (Check.exprAt d r none).run s = .ok (y,a))
+      (lhs : (Check.exprAt d l (some y.ty)).run a = .ok (v,z)) : PairOrder d s l r v y z
+  | literal {a u z : St} {v y p q : V} (order : RightFirst s l r y none)
+      (rhs : (Check.exprAt d r none).run s = .ok (y,a))
+      (lhs : (Check.exprAt d l none).run a = .ok (v,u))
+      (join : (Check.pairCheckedV v y r.sp).run u = .ok ((p,q),z)) : PairOrder d s l r p q z
+
+theorem pairOrder {p q} (run : (Check.pairAt (d+1) l r).run s = .ok ((p,q),z)) :
+    PairOrder d s l r p q z := by
   rw [Check.pairAt.eq_def] at run
   dsimp only at run
   obtain ⟨test,b,first,h⟩ := bindRun run
@@ -248,11 +262,10 @@ theorem pairRun {p q t} (run : (Check.pairAt (d+1) l r).run s = .ok ((p,q),z))
     · rename_i has
       obtain ⟨_,_,lhs,done⟩ := bindRun h
       cases done
-      exact rightFirst (.literal first lit (by rw [ite_eq_left has])) rhs lhs numeric
+      exact .inferred (.literal first lit (by rw [ite_eq_left has])) rhs lhs
     · rename_i no
       obtain ⟨_,_,lhs,done⟩ := bindRun h
-      obtain ⟨_,lt,rt⟩ := checkedPair done
-      exact .right (.literal first lit (by rw [ite_eq_right no])) rhs lhs (lt.trans numeric) (rt.trans numeric)
+      exact .literal (.literal first lit (by rw [ite_eq_right no])) rhs lhs done
   · rename_i other
     obtain ⟨_,_,a,h⟩ := bindRun h
     cases readsContext _ _ a
@@ -265,11 +278,21 @@ theorem pairRun {p q t} (run : (Check.pairAt (d+1) l r).run s = .ok ((p,q),z))
       obtain ⟨_,_,rhs,h⟩ := bindRun h
       obtain ⟨_,_,lhs,done⟩ := bindRun h
       cases done
-      exact rightFirst (.context a first other ctx) rhs lhs numeric
+      exact .inferred (.context a first other ctx) rhs lhs
     · rename_i no
       obtain ⟨_,_,lhs,h⟩ := bindRun h
-      obtain ⟨lt,_,_,inner,rhs,rt⟩ := scalarRhs h numeric
-      exact .left ⟨_,_,a,first,other,no⟩ lhs inner rhs lt rt
+      exact .left ⟨_,_,a,first,other,no⟩ lhs h
+
+theorem pairRun {p q t} (run : (Check.pairAt (d+1) l r).run s = .ok ((p,q),z))
+    (numeric : scalar p.ty = some t) : CheckedPair d s l r t := by
+  cases pairOrder run with
+  | inferred order rhs lhs => exact rightFirst order rhs lhs numeric
+  | literal order rhs lhs done =>
+    obtain ⟨_,lt,rt⟩ := checkedPair done
+    exact .right order rhs lhs (lt.trans numeric) (rt.trans numeric)
+  | left order lhs h =>
+    obtain ⟨lt,_,_,inner,rhs,rt⟩ := scalarRhs h numeric
+    exact .left order lhs inner rhs lt rt
 
 /-- The Bool index distinguishes comparisons from bitwise operators. -/
 inductive ScalarOp : BinaryOp → Bool → Prop where
@@ -349,49 +372,75 @@ private theorem scalarValues (kind : ScalarOp op cmp)
             <;> exact ⟨_,rfl,rfl⟩
       | split at run
 
+inductive EqualityOp : BinaryOp → Prop where
+  | eq : EqualityOp .eq
+  | ne : EqualityOp .ne
+
+private theorem defaultPair (kind : (∃ cmp, ScalarOp op cmp) ∨ EqualityOp op)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) w).run s = .ok (v,z)) :
+    ∃ i p q a, d = i+3 ∧ (Check.pairAt (i+1) l r).run s = .ok ((p,q),a) ∧
+      (Check.binaryValuesAt (i+1) op p q sp).run a = .ok (v,z) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  cases d with
+  | zero => rw [Check.binaryAt] at run; contradiction
+  | succ d =>
+    have defaultRun : (Check.defaultBinaryAt d op l r w sp).run s = .ok (v,z) := by
+      rw [Check.binaryAt.eq_def] at run
+      rcases kind with ⟨_,kind⟩ | kind <;> cases kind <;> exact run
+    cases d with
+    | zero => rw [Check.defaultBinaryAt] at defaultRun; contradiction
+    | succ d =>
+      rw [Check.defaultBinaryAt.eq_def] at defaultRun
+      have both : (Check.pairAt d l r >>= fun pq =>
+          Check.binaryValuesAt d op pq.1 pq.2 sp).run s = .ok (v,z) := by
+        rcases kind with ⟨_,kind⟩ | kind <;> cases kind <;> exact defaultRun
+      obtain ⟨⟨p,q⟩,a,pair,next⟩ := bindRun both
+      cases d with
+      | zero => rw [Check.pairAt] at pair; contradiction
+      | succ i => exact ⟨i,p,q,a,rfl,pair,next⟩
+
 theorem scalarRun (kind : ScalarOp op cmp)
     (h : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) w).run s = .ok (v,z)) :
     ∃ i t, d = i+3 ∧ ScalarOutput cmp t v.ty ∧ CheckedPair i s l r t := by
-  rw [Check.exprBodyAt.eq_def] at h
-  simp only [_root_.Surface.Expr.k] at h
-  cases d with
-  | zero => rw [Check.binaryAt] at h; contradiction
-  | succ n =>
-    have defRun : (Check.defaultBinaryAt n op l r w sp).run s = .ok (v,z) := by
-      rw [Check.binaryAt.eq_def] at h
-      cases kind <;> exact h
-    cases n with
-    | zero => rw [Check.defaultBinaryAt] at defRun; contradiction
-    | succ i =>
-      have both : ∃ p q a, (Check.pairAt i l r).run s = .ok ((p,q),a) ∧
-          (Check.binaryValuesAt i op p q sp).run a = .ok (v,z) := by
-        rw [Check.defaultBinaryAt.eq_def] at defRun
-        have run : (Check.pairAt i l r >>= fun pq =>
-            Check.binaryValuesAt i op pq.1 pq.2 sp).run s = .ok (v,z) := by
-          cases kind <;> exact defRun
-        obtain ⟨⟨p,q⟩,a,pair,next⟩ := bindRun run
-        exact ⟨p,q,a,pair,next⟩
-      obtain ⟨p,q,a,pair,next⟩ := both
-      cases i with
-      | zero => rw [Check.pairAt] at pair; contradiction
-      | succ i =>
-        obtain ⟨t,ty,out⟩ := scalarValues kind next
-        exact ⟨_,_,rfl,out,pairRun pair ty⟩
+  obtain ⟨i,_,_,_,rfl,pair,next⟩ := defaultPair (.inl ⟨_,kind⟩) h
+  obtain ⟨t,ty,out⟩ := scalarValues kind next
+  exact ⟨i,t,rfl,out,pairRun pair ty⟩
+
+theorem joinedLayout {u} (h : (Check.pairCheckedV v y sp).run s = .ok ((p,q),u)) :
+    LayoutEq y.ty v.ty := by
+  obtain ⟨ok,_⟩ := checkedPair h
+  exact fun _ _ => (compatibleLayout ok).trans siblingLayout
+
+private theorem equalityValues (kind : EqualityOp op)
+    (run : (Check.binaryValuesAt (d+1) op p q sp).run s = .ok (v,z)) : v.ty = .bool := by
+  rw [Check.binaryValuesAt.eq_def] at run
+  cases kind <;> simp only [Check.bvBinary] at run
+  all_goals
+    repeat' first | solve | cases run; rfl
+                  | split at run
+
+theorem equalityRun (kind : EqualityOp op)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) w).run s = .ok (v,z)) :
+    v.ty = .bool ∧ ∃ i p q a, d = i+3 ∧ PairOrder i s l r p q a := by
+  obtain ⟨i,p,q,a,rfl,pair,next⟩ := defaultPair (.inr kind) run
+  exact ⟨equalityValues kind next,i,p,q,a,rfl,pairOrder pair⟩
 
 /-- Only the branch selected by the context probes can supply a path.
-The second position also fixes the state after the first operand. -/
+The Boolean marks the left operand in source order. The second
+position in checker order fixes the state after the first operand. -/
 inductive PairPosition (d : Nat) (s : St) (l r : SExpr) :
-    St → SExpr → Option Check.Ty → Prop where
-  | lhs (order : LeftFirst s l r) : PairPosition d s l r s l none
+    Bool → St → SExpr → Option Check.Ty → Prop where
+  | lhs (order : LeftFirst s l r) : PairPosition d s l r true s l none
   | sibling {v : V} {a : St} (order : LeftFirst s l r)
       (run : (Check.exprAt d l none).run s = .ok (v,a)) :
-      PairPosition d s l r a r (some (Check.siblingTy v.ty))
+      PairPosition d s l r false a r (some (Check.siblingTy v.ty))
   | rhs {y : V} {w : Option Check.Ty} {a : St} (order : RightFirst s l r y w)
       (run : (Check.exprAt d r none).run s = .ok (y,a)) :
-      PairPosition d s l r s r none
+      PairPosition d s l r false s r none
   | inferred {y : V} {w : Option Check.Ty} {a : St} (order : RightFirst s l r y w)
       (run : (Check.exprAt d r none).run s = .ok (y,a)) :
-      PairPosition d s l r a l w
+      PairPosition d s l r true a l w
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 

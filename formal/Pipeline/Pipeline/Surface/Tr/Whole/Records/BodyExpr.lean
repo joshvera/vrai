@@ -516,7 +516,7 @@ theorem Descent.scalarPair (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (pair : CheckedPair i before l r t) :
     0 < n-3 ∧ (∃ u, scalar u = some t) ∧
       ScalarTerm st Φ Γ cx l t (n-3) ∧ ScalarTerm st Φ Γ cx r t (n-3) := by
-  have edge {u x w} (pos : PairPosition i before l r u x w) :
+  have edge {left u x w} (pos : PairPosition i before l r left u x w) :
       ValuePath rs cx i u x w (n-3) := .operand path kind plain pair pos
   cases pair with
   | left order lhs _ rhs lt rt =>

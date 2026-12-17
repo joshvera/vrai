@@ -154,6 +154,11 @@ theorem Frame.transport (frame : Frame st b Γ c) (keep : Preserves b u) : Frame
 def minusCost (x : SExpr) : Nat :=
   match x.k with | .bitVec _ => 1 | _ => 2
 
+/-- Ordinary equality translates the left operand directly. All other
+operands pass through trAt, costing one extra unit of fuel. -/
+def equalityFuel (c : Cx) (l r : SExpr) (n : Nat) (left : Bool) : Nat :=
+  if left && (bvAt c l.sp <|> bvAt c r.sp).isNone then n-2 else n-3
+
 /-- At an expected bit width trAt can construct a literal directly.
 Such a key need not have fuel for an additional value visit. -/
 inductive BVLiteral : Ty → SExpr → Prop where
@@ -213,11 +218,16 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (evaluated : (Check.exprAt i e none).run b = .ok (a,u))
       (nonliteral : ∀ k, e.k ≠ .int k) :
       VisitPath rs c true i b e none (n - minusCost e)
-  | operand {i b w n op l r s ty u e t}
+  | operand {i b w n op l r s ty u e t left}
       (parent : VisitPath rs c true (i+6) b (.mk (.binary op l r) s) w n)
       (kind : Paired op l) (plain : c.wantAtRec c.unit s = none)
-      (checked : CheckedPair i b l r ty) (pos : PairPosition i b l r u e t) :
+      (checked : CheckedPair i b l r ty) (pos : PairPosition i b l r left u e t) :
       VisitPath rs c true i u e t (n-3)
+  | compared {i b w n op l r s p q a u e t left}
+      (parent : VisitPath rs c true (i+6) b (.mk (.binary op l r) s) w n)
+      (kind : EqualityOp op) (plain : c.wantAtRec c.unit s = none)
+      (checked : PairOrder i b l r p q a) (pos : PairPosition i b l r left u e t) :
+      VisitPath rs c true i u e t (equalityFuel c l r n left)
   | arithLeft {actual i j b w n l r s op t p a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
@@ -242,6 +252,53 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
 /-- A flattened left intermediate has index false. The translator
 visits its syntax but only a true index can enter the checker IH. -/
 abbrev ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) := VisitPath rs c true
+
+section
+variable {s a : St} {v y : V}
+
+/-- The checker uses the ordinary wrapper for an inferred operand. A
+left-first sibling instead goes straight from recording to pairCheckedV.
+The sibling indices are its value and state immediately after recording.
+The enclosing comparison fixes both the left input to the join and the
+actual pairCheckedV call, including its output state. -/
+inductive Finish (rs : BodyLimits.RequestRoots st) (c : Cx) (fuel d : Nat) (s : St) (x : SExpr) :
+    Option Check.Ty → V → St → V → St → Prop where
+  | full {w : Option Check.Ty} {v y : V} {a z : St}
+      (trace : Trace d s x w v a y z) : Finish rs c fuel d s x w v a y z
+  | sibling {l v p q : V} {a u z start : St} {n op e sp want}
+      (parent : ValuePath rs c (d+2+6) start (.mk (.binary op e x) sp) want n)
+      (kind : EqualityOp op) (plain : c.wantAtRec c.unit sp = none)
+      (order : LeftFirst start e x) (lhs : (Check.exprAt (d+2) e none).run start = .ok (l,s))
+      (paid : fuel = n-3)
+      (body : (Check.exprBodyAt d x (some (Check.siblingTy l.ty))).run s = .ok (v,a))
+      (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy l.ty))).run s = .ok (v,u))
+      (join : (Check.pairCheckedV l v x.sp).run u = .ok ((p,q),z)) :
+      Finish rs c fuel d s x (some (Check.siblingTy l.ty)) v a v u
+
+theorem Finish.body {u} (h : Finish rs c fuel d s x w v a y u) :
+    (Check.exprBodyAt d x w).run s = .ok (v,a) := by
+  cases h with
+  | full trace => exact trace.body
+  | sibling _ _ _ _ _ _ body _ _ => exact body
+
+theorem Finish.inner {u} (h : Finish rs c fuel d s x w v a y u) :
+    ∃ b, (Check.exprInnerAt (d+1) x w).run s = .ok (v,b) := by
+  cases h with
+  | full trace =>
+    obtain ⟨b,inner,_⟩ := trace.continuation
+    exact ⟨b,inner⟩
+  | sibling _ _ _ _ _ _ _ inner _ => exact ⟨_,inner⟩
+
+theorem Finish.layout {u} (h : Finish rs c fuel d s x w v a y u) : LayoutEq y.ty v.ty := by
+  intro st n
+  cases h with
+  | sibling => rfl
+  | full trace =>
+    cases w with
+    | none => rw [trace.resultEq]
+    | some t => exact trace.expectedLayout.trans (compatibleLayout (trace.accepts t rfl)).symm
+
+end
 
 /-- A checked collection slot includes direct literal arguments. Only
 slots that need a value translation become recursive value paths. -/
