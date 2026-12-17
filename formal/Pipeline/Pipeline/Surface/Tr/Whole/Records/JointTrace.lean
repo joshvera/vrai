@@ -166,7 +166,7 @@ theorem Visits.run (h : Visits st ws n xs) (extra : Nat) :
   induction h with
   | done => cases extra <;> rfl
   | step ok _ ih =>
-    simp [Nat.add_succ,walk,ok,ih,Except.map]
+    simp [walk,ok,ih,Except.map]
 
 theorem visits_of_success (ok : walk st n ws = .ok xs) :
     ∃ count, Visits st ws count xs := by
@@ -198,8 +198,8 @@ theorem visits_of_success (ok : walk st n ws = .ok xs) :
           exact ⟨k+1,.step h v⟩
 
 /-- Every emitted constant on a completed walk is tied to an actual
-pair of adjacent translator outcomes at that fuel in the indexed request. This also applies to
-walks outside the fixture grammar and to reads before a signature error. -/
+pair of adjacent translator outcomes in the indexed request. This also
+applies outside the fixtures and before a signature error. -/
 theorem Visits.measured (h : Visits st ws n xs) {x : Use} (mem : x ∈ xs)
     {key slot number} (read : x.payload = .constant key slot number) :
     ∃ q, x.lookupKey = some q ∧

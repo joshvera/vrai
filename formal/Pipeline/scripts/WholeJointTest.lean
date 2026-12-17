@@ -254,9 +254,8 @@ private def gates (g : Graph) : Except String Unit := do
 original entries using the local frame rules, including negative fixtures
 before signature screening. An unhandled fixture shape fails the check. -/
 namespace Budgets
-open Constants (Binding Site)
 
-private def bindings (g : Graph) (st : Check.St) : Option (List Binding) := do
+private def bindings (g : Graph) (st : Check.St) : Option (List Constants.Binding) := do
   let file ← g.files.head?
   (Constants.bindings st.model.entries).mapM fun (i,e) => do
     let .const n v sp := e | none
@@ -265,8 +264,8 @@ private def bindings (g : Graph) (st : Check.St) : Option (List Binding) := do
     return ⟨i,n,v,sp,item,t⟩
 
 -- Constants.Walk.field consumes four units. A receiver by itself has no reads.
-private def action (cs : List Binding) (st : Check.St) (ref : SExpr)
-    (tailFuel : Nat) : Option (List Site) := do
+private def action (cs : List Constants.Binding) (st : Check.St) (ref : SExpr)
+    (tailFuel : Nat) : Option (List Constants.Site) := do
   let (f,u,key) ← (refFn st ref).toOption
   let cx : Cx := { st, unit := u, key, fn := f.name.text }
   let .mk stmts e _ := f.body
@@ -289,8 +288,8 @@ private def action (cs : List Binding) (st : Check.St) (ref : SExpr)
 
 -- Extend the local scalar walk only for receiver fields. A derived
 -- method enters inlineFn directly and finishes in an empty trBlock.
-private def operand (cs : List Binding) (cx : Cx) (k : Nat) (e : SExpr) :
-    Option (List Site) := do
+private def operand (cs : List Constants.Binding) (cx : Cx) (k : Nat) (e : SExpr) :
+    Option (List Constants.Site) := do
   let .mk (.field base id) _ := e | Assumptions.expressionSites cs cx k e
   match base with
   | .mk .selfValue _ => pure ()
@@ -304,8 +303,8 @@ private def operand (cs : List Binding) (cx : Cx) (k : Nat) (e : SExpr) :
   let .mk [] body _ := f.body | none
   Assumptions.expressionSites cs (Constants.callee cx key u) (k - 4) body
 
-private def predicate (cs : List Binding) (st : Check.St) (ref : SExpr) :
-    Option (List Site) := do
+private def predicate (cs : List Constants.Binding) (st : Check.St) (ref : SExpr) :
+    Option (List Constants.Site) := do
   let (f,u,key) ← (refFn st ref).toOption
   let cx : Cx := { st, unit := u, key, fn := f.name.text }
   match f.body with
@@ -318,7 +317,7 @@ private def predicate (cs : List Binding) (st : Check.St) (ref : SExpr) :
 
 -- Temporal.FormulaTree.one invokes trAt 1000. A predicate reference
 -- instead enters statePredFn with a fresh block budget.
-private def formula (cs : List Binding) (cx : Cx) : Nat → SExpr → Option (List Site)
+private def formula (cs : List Constants.Binding) (cx : Cx) : Nat → SExpr → Option (List Constants.Site)
   | 0,_ => none
   | n+1,e => do
     match e with
@@ -339,8 +338,8 @@ private def formula (cs : List Binding) (cx : Cx) : Nat → SExpr → Option (Li
       return (← args.mapM fun (.mk _ a) => formula cs cx n a).flatten
     | _ => none
 
-private def localSites (cs : List Binding) (st : Check.St) (k : String) (e : SExpr) :
-    Option (List Site) := do
+private def localSites (cs : List Constants.Binding) (st : Check.St) (k : String) (e : SExpr) :
+    Option (List Constants.Site) := do
   match k with
   | "deadlock" => return []
   | "init" | "next" => action cs st e 998 -- Constants.Action
