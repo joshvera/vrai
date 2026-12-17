@@ -499,6 +499,65 @@ private def testPredicate (body : Block) : FnItem :=
   ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
     body, ⟨347,425⟩, []⟩
 
+-- Unlike a literal, the method probe writes its receiver's type.
+-- Then check a pure call followed by a binding and a use of that name.
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  let rhs := Expr.mk (.method (.mk (.int 7) ⟨608,609⟩) (ident "to_nat" 610) []) ⟨608,618⟩
+  let head := Stmt.let_ (.mk .wild ⟨603,604⟩) none rhs ⟨599,619⟩
+  let f : FnItem := ⟨false, .fn, ident "answer" 510, none, [], ty "Bool" 520,
+    .mk [] (.mk (.bool true) ⟨531,535⟩) ⟨529,537⟩, ⟨505,537⟩, []⟩
+  let call := Expr.mk (.call (ref "answer" 630) []) ⟨630,638⟩
+  let second := Stmt.let_ (.mk (.path (path "ok" 625)) ⟨625,627⟩) none call ⟨621,639⟩
+  let guard := Stmt.require (ref "ok" 650) ⟨642,653⟩
+  let next := Block.mk [head,second,guard] (.mk .selfValue ⟨656,660⟩) ⟨598,661⟩
+  let lit := Expr.mk (.int 7) ⟨395,396⟩
+  let ann := ty "Nat" 389
+  let pat := Pattern.mk .wild ⟨386,387⟩
+  let bind := Stmt.let_ pat (some ann) lit ⟨382,397⟩
+  let tail := Expr.mk (.bool true) ⟨399,403⟩
+  let test := testPredicate (.mk [bind] tail ⟨380,404⟩)
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) [.fn f]
+    (nextBody := some next) (predicate := some test)
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "ordinary slots failed selection"
+  let [pred] := rs.tests | throw <| IO.userError "lost the predicate"
+  let r := rs.next
+  let entry ← IO.ofExcept ((entryAt st r.key).mapError (·.msg))
+  let (_,b) ← IO.ofExcept ((Check.enter.run entry).mapError (·.msg))
+  let (none,z) ← IO.ofExcept (((Check.actionCallAt (checkDepth-2) rhs).run b).mapError (·.msg))
+    | throw <| IO.userError "conversion probed as an action"
+  let (v,u) ← IO.ofExcept (((Check.exprAt (checkDepth-2) rhs none).run z).mapError (·.msg))
+  let read := (Cx.forCall st r.unit r.key r.fn.name.text).tyAtRec r.unit
+  unless (scan st).isOk && !b.tyAt.contains (0,608,609) && z.tyAt.get? (0,608,609) == some .int &&
+      !z.tyAt.contains (0,608,618) && v.ty == .nat && u.tyAt.get? (0,608,618) == some v.ty &&
+      read ⟨608,609⟩ == some .int && read rhs.sp == some v.ty && read ⟨650,652⟩ == some .bool do
+    throw <| IO.userError "receiver, method or guard lost its recording"
+  let (_,m) ← IO.ofExcept (((Check.stepStmtAt (checkDepth-1) head).run b).mapError (·.msg))
+  let (none,y) ← IO.ofExcept (((Check.actionCallAt (checkDepth-2) call).run m).mapError (·.msg))
+    | throw <| IO.userError "function probed as an action"
+  let (_,postCall) ← IO.ofExcept (((Check.exprAt (checkDepth-2) call none).run y).mapError (·.msg))
+  let some (.fn k) := st.resAt.get? (0,630,636) | throw <| IO.userError "lost function resolution"
+  unless k == "answer" && postCall.resAt.get? (0,630,636) == some (.fn k) do
+    throw <| IO.userError "function reference resolved to a different key"
+  for state in [postCall,st] do
+    let some (.fn [] .bool) := state.callables.get? k
+      | throw <| IO.userError "pure call lost its signature after a negative probe"
+  let start ← IO.ofExcept ((entryAt st pred.val.key).mapError (·.msg))
+  let (_,a) ← IO.ofExcept ((Check.enter.run start).mapError (·.msg))
+  let (t,before) ← IO.ofExcept (((Check.tyAt (checkDepth-1) ann).run a).mapError (·.msg))
+  let (value,post) ← IO.ofExcept
+    (((Check.exprAt (checkDepth-1) lit (some t)).run before).mapError (·.msg))
+  let (_,after) ← IO.ofExcept
+    (((Check.letPatternAt (checkDepth-1) pat value.ty value.plain).run post).mapError (·.msg))
+  let (result,last) ← IO.ofExcept
+    (((Check.exprAt (checkDepth-1) tail (some .bool)).run after).mapError (·.msg))
+  unless value.ty == .nat && post.tyAt.get? (0,395,396) == some value.ty &&
+      st.tyAt.get? (0,395,396) == some value.ty && result.ty == .bool &&
+      last.tyAt.get? (0,399,403) == some result.ty && st.tyAt.get? (0,399,403) == some result.ty do
+    throw <| IO.userError "predicate lost its narrowed RHS or tail"
+  IO.println "Checked receiver probe, function signature after binding, predicate RHS and tail"
+
 private def wrapperDecl (field : String) : Item :=
   .struct ⟨ident "Wrapper" 1, [], [⟨ident "self" 10, ty field 16, ⟨10,21⟩⟩], [], ⟨0,24⟩⟩
 

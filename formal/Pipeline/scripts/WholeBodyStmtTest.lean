@@ -914,6 +914,17 @@ theorem slotReplay :
     have h := kept.2
     simp [TypeWrite.slot,ctx,Cx.tyAtRec,Cx.forCall,seven,later,inner,post,start,Expr.sp] at h
 
+/-- A local push and a fresh temporary preserve the selected slot,
+including the failure of an out-of-run replay to preserve it. -/
+theorem slotAfterBinding :
+    ∃ v post w later,
+      (Check.exprAt 4 seven none).run start = .ok (v,post) ∧
+      (Check.exprAt 4 seven (some .nat)).run post = .ok (w,later) ∧
+      TypeWrite.Survives ((ctx post).deeper.bind "(tuple)") post seven.sp ∧
+      ¬ TypeWrite.Survives ((ctx later).deeper.bind "(tuple)") post seven.sp := by
+  obtain ⟨v,post,w,later,first,again,_,_,_,_,_,keep,_,lost⟩ := slotReplay
+  exact ⟨v,post,w,later,first,again,keep.ofCaller rfl,fun h => lost (h.ofCaller rfl)⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1012,6 +1023,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.visitLinks, ``Calls.blockLinks, ``Calls.blockSignature, ``Calls.writesLink,
     ``StmtReached.headSignature, ``StmtReached.boundSignature, ``pairSignature, ``changedResult,
     ``slotReplay,
+    ``TypeWrite.Survives.ofCaller, ``StmtReached.valueWrites, ``StmtReached.valueSignature,
+    ``slotAfterBinding,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

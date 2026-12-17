@@ -2,16 +2,38 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 343 named
+The `experimental-whole-batch` recipe builds it and checks all 347 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
-## Checkpoint 6, interface change request #6 for #440
+## Checkpoint 6, recording slots
 
-**Request.** Add a checker lemma for the lifetime of an expression
-recording in a committed visit. At `56d809b3` the shared
+[StmtReached.valueWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+locates the checked RHS after a negative action probe. The scan rules
+out a draw. Determinism identifies the annotation, probe and ordered
+pattern writes in the committed head. `StmtReached.valueSignature`
+then preserves a function signature from the state after the RHS
+through those writes, the suffix and later visits. `LetLookups.noCall`
+only needs `valueCall` when the final resolution names a key without
+a function signature at that point.
+
+The graph control checks a negative method probe that records the
+receiver before the RHS. A second let calls a pure function and binds
+its result for a guard. The control checks the signature immediately
+after the call and after the run, and follows an annotated predicate
+let through its pattern to the Boolean tail.
+
+### Interface change request #6, accepted
+
+The shared proof of `BodyHistory.committedExpressionSlot` belongs to
+#440. `TypeWrite.Survives.ofCaller` transports its conclusion through
+the local and temporary changes of a statement path. The remaining
+dependency is slot survival in the committed visit.
+
+**Request.** Derive the lifetime of an expression recording in a
+committed visit. At `56d809b3` the shared
 [checker effects](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
 preserve the mode bits and declaration tables. Even with a successful
 site check they cannot transport the raw type of an earlier expression.
@@ -41,7 +63,7 @@ in `experimental-whole-batch` separates the two ways to repeat that check.
   Running the checker from `recordingStart` recovers `Int`, excluding
   this altered final state by `CommittedEntry.recorded`.
 
-**Proposed lemma.** Derive `BodyHistory.committedExpressionSlot` from
+**Accepted lemma.** Derive `BodyHistory.committedExpressionSlot` from
 the completed history, selection, successful scan and the actual
 `At` visit of a requested block. Follow its ordered `Suffixes` to
 the `exprAt` equation in `Head.value`, `Head.step` with

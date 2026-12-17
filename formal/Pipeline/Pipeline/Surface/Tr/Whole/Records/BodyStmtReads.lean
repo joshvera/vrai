@@ -154,6 +154,41 @@ theorem writesLink (ws : List BodyBindings.Write) (b : St) :
 
 end Calls
 
+/-- Moving through bindings changes only locals and temporary depth.
+The effective read and its owner still come from the picked caller. -/
+theorem TypeWrite.Survives.ofCaller {root : Cx} (same : caller c = caller root)
+    (keep : TypeWrite.Survives root z s) : TypeWrite.Survives c z s := by
+  change TypeWrite.Survives (caller c) z s
+  rw [same]
+  exact keep
+
+/-- Recover the RHS after a negative probe in this head. A choice
+can bind without probing at all, so the negative probe alone would
+not identify this occurrence. -/
+theorem StmtReached.valueWrites
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m))
+    (plain : ¬ Draw p e) (source : Probe d b ann e w none z) :
+    ∃ v u, (Check.exprAt d e w).run z = .ok (v,u) ∧
+      m = (BodyBindings.writes d p v.ty v.plain).foldl BodyBindings.push u := by
+  obtain ⟨a,read,probe⟩ := source
+  cases actionHead head with
+  | step check intro post =>
+    rw [read] at check
+    cases check
+    cases intro with
+    | value neg rhs _ =>
+      rw [probe] at neg
+      cases neg
+      exact ⟨_,_,rhs,post⟩
+    | choice draw one _ _ _ =>
+      obtain ⟨_,eq⟩ := draw
+      exact False.elim (here.notChoice selected plain _ _ _ _ eq one)
+    | action hit _ _ | destruct hit _ _ _ _ =>
+      rw [probe] at hit
+      cases hit
+
 /-- Recover the step edge and ordered writes for the very call seen
 by the probe. A draw cannot enter this branch. -/
 theorem StmtReached.boundWrites {call}
@@ -209,6 +244,31 @@ theorem StmtReached.headSignature {stmt}
   exact same (before.trans left)
     (right.trans (after.trans (.ofEffect (Pass.Safe.leave.run leave)))) hit
 
+/-- A negative probe need not see a function installed during RHS
+checking. Retain the post-RHS signature across the pattern writes,
+remaining statements and all later visits. -/
+theorem StmtReached.valueSignature
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w none z) :
+    ∃ v u, (Check.exprAt d e w).run z = .ok (v,u) ∧
+      ∀ {k ps t}, u.callables.get? k = some (.fn ps t) →
+        c.st.callables.get? k = some (.fn ps t) := by
+  obtain ⟨m,head,retain⟩ := here.headSignature selected
+  obtain ⟨v,u,expr,post⟩ := here.valueWrites selected head plain probe
+  refine ⟨v,u,expr,?_⟩
+  intro k ps t hit
+  have first := Calls.Link.ofEffect ((probeEffect probe).trans (((Pass.step d).exprAt e w).run expr))
+  have last := Calls.writesLink (BodyBindings.writes d p v.ty v.plain) u
+  rw [← post] at last
+  have final := retain first last (k := k) (sig := ⟨ps,false,t⟩) (by rw [hit]; rfl)
+  cases h : c.st.callables.get? k with
+  | none => rw [h] at final; contradiction
+  | some item =>
+    rw [h] at final
+    cases item <;> cases final
+    rfl
+
 /-- The action probe can allocate before the signature read and again
 inside the arguments. Use both intervals at the actual read, including
 the step edge and ordered writes that follow the probe. -/
@@ -242,10 +302,13 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c →
     BeforeRhs (p := p) step d b (some te) e w z →
     AtDeclaration (scanCx c) te t → w = some t
-  valueCall : ∀ {d b p ann e s xs tail n Γ c w z sp recv args k},
+  /-- Only a resolution without a matching local function still needs
+  an origin argument. The positive case follows from valueSignature. -/
+  valueCall : ∀ {d b p ann e s xs tail n Γ c w z sp recv args k v u},
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
     ¬ Draw p e → Probe d b ann e w none z → Calls.CallSite e sp recv args →
-    c.resAtRec c.unit sp = some (.fn k) →
+    (Check.exprAt d e w).run z = .ok (v,u) → c.resAtRec c.unit sp = some (.fn k) →
+    (¬ ∃ ps t, u.callables.get? k = some (.fn ps t)) →
     ∃ ps t, c.st.callables.get? k = some (.fn ps t)
   boundCall : ∀ {d b p ann e s xs tail n Γ c w call z sp recv args},
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
@@ -282,8 +345,15 @@ theorem LetLookups.noCall (selected : BodyLimits.roots st = .ok rs)
   · obtain ⟨sp,recv,args,site⟩ := site
     obtain ⟨k,hit⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
       (here.notChoice selected plain)
-    obtain ⟨pureKey,miss⟩ := site.value here.checked selected here.finalState
-      (fun _ => laws.valueCall here plain probe site)
+    obtain ⟨v,u,expr,keep⟩ := here.valueSignature selected plain probe
+    have pureCall : ∀ key, c.resAtRec c.unit sp = some (.fn key) →
+        ∃ ps t, c.st.callables.get? key = some (.fn ps t) := by
+      intro key found
+      by_cases hit : ∃ ps t, u.callables.get? key = some (.fn ps t)
+      · obtain ⟨ps,t,localFn⟩ := hit
+        exact ⟨ps,t,keep localFn⟩
+      · exact laws.valueCall here plain probe site expr found hit
+    obtain ⟨pureKey,miss⟩ := site.value here.checked selected here.finalState pureCall
     have eq := (Calls.keyRead site hit).1.trans pureKey
     subst k
     exact ⟨hit,miss⟩
