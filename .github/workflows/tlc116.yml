@@ -1,0 +1,45 @@
+name: TLC power replay
+on:
+  push:
+    branches: [codex/tlc116]
+    paths: [.github/workflows/tlc116.yml, 'ci/experimental/tlc116/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/model-checker-hardening
+          ref: 5642879f662e2db78ffefc40961d8b7df9a0d585
+          path: ci/experimental/tlc116/fuzz
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/spock
+          ref: 07d728b24dd824eed546970dc6912a8641f03ce9
+          path: ci/experimental/tlc116/engine
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: extractions/setup-just@v3
+      - name: Verify historical pins and build tools
+        run: just --justfile ci/experimental/tlc116/justfile prepare
+      - name: Require the original recursion failure and the corrected TLC result
+        run: just --justfile ci/experimental/tlc116/justfile controls
+
+  scan-logs:
+    needs: [controls]
+    if: always()
+    uses: ./.github/workflows/cache-log-scan.yml
