@@ -1,8 +1,10 @@
-"""Exercise the pipeline's actual result check before a passing memo is written."""
+"""Exercise the pipeline's cache boundaries and passing memo guard."""
 
 import json
 import os
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 from test_workflow_env import workflows
@@ -11,7 +13,50 @@ from test_workflow_env import workflows
 class Pipeline(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.jobs = workflows()[".github/workflows/pipeline.yml"]["jobs"]
+        files = workflows()
+        cls.jobs = files[".github/workflows/pipeline.yml"]["jobs"]
+        cls.lean = files[".github/actions/lean/action.yml"]["runs"]["steps"]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.root, check=True)
+
+    def output(self, step, **env):
+        path = self.root / "outputs"
+        path.write_text("")
+        subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=self.root,
+                       env={**os.environ, "GITHUB_OUTPUT": str(path), **env}, check=True)
+        return path.read_text().strip()
+
+    def test_pipeline_restore_scope(self):
+        scope, = [step for step in self.lean if step.get("id") == "scope"]
+        clients = [step for step in self.lean if step.get("uses", "").startswith("actions/cache")]
+        self.assertEqual(len(clients), 2)
+        for step in clients:
+            self.assertEqual(step["with"]["restore-keys"], "${{ steps.scope.outputs.prefix }}")
+            self.assertTrue(step["with"]["key"].startswith(step["with"]["restore-keys"]))
+            self.assertTrue("inputs.save == 'true'" in step["if"] or "inputs.save != 'off'" in step["if"])
+
+        self.git("init", "-q")
+        package = self.root / "formal/Pipeline"
+        package.mkdir(parents=True)
+
+        def prefix(name):
+            (package / name).write_text("changed")
+            self.git("add", "formal")
+            return self.output(scope, PACKAGE="pipeline")
+
+        previous = self.output(scope, PACKAGE="pipeline")
+        self.assertEqual(prefix("Proof.lean"), previous)
+        for name in ("lean-toolchain", "lakefile.toml", "lake-manifest.json"):
+            current = prefix(name)
+            self.assertNotEqual(previous, current, name)
+            previous = current
+        self.assertEqual(self.output(scope, PACKAGE="surface"), "prefix=lake-surface-")
 
     def test_all_checks_are_required(self):
         self.assertIn("pipeline-required", self.jobs)
