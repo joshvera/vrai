@@ -114,8 +114,9 @@ provides the frozen source judgment. `selectedTrace` applies
 signature, it obtains a dispatch position and extracts the first committed
 visit of that key from the same history. The two positions can differ.
 It exposes the item, unit, signature, committed entry and bracketed
-`BlockTrace`. The proof is conditional on `BodyStmt.RootLookup` and
-declaration preservation at the visits. It does not import the three
+`BlockTrace`. The proof uses [BodyDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
+to derive `RootLookup` from `Schedule`, selection and `Tables`.
+It does not import the three
 admissions in [CheckerLemmas](checker-lemmas.md).
 
 At the [statement boundary](induct-stmt.md#deriving-statement-visits)
@@ -125,6 +126,7 @@ frame, scope and continuation. They use the following projections.
 * `Operand` distinguishes predicate tails, value lets, guards, matching
   guards, ordinary step lets, choice domains and action value tails.
   It keeps the annotation and negative action probe where applicable.
+  The [statement index](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyCases.lean) already excludes the outer block wrapper.
   The allowance for a direct expression in a guard is two below the
   block allowance. An ordinary action let passes through `trLet` and
   `trLetValue`, spending three before the unannotated expression.

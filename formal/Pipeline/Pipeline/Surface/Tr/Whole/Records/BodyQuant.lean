@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.FragmentBlocks
-import Pipeline.Surface.Tr.Whole.Records.BodyReached
+import Pipeline.Surface.Tr.Whole.Records.BodyDispatch
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
 
 /-! F0019, #440. Induction inside a checked binder scope. Keep checker
@@ -302,13 +302,10 @@ open BodyEntry (Extends)
 open BodyStmt (ValueReached ActionReached)
 
 /-- Take the committed visit from the same checker history as the
-positional visit. RootLookup and declaration preservation are the
-round 9 obligations, kept explicit while checker-lemmas is in draft. -/
+positional visit. Keep the schedule and selected tables explicit. -/
 theorem selectedTrace {g : Graph} {m : String}
     (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs) :
-    ∃ w : BodyHistory.History g m st, BodyStmt.RootLookup w →
-      (∀ {i p}, BodyHistory.At w i p →
-        BodyHistory.Declaration st p.key p.item p.start.cur p.sig) →
+    ∃ w : BodyHistory.History g m st, BodySound.Schedule w → BodySound.Tables rs →
       ∀ {step r c sig}, BodyEntry.Requested rs step r c →
         BodyHistory.signature (st.callables.get? r.key) = some sig →
         ∃ j p, BodyHistory.At w j p ∧ p.key = r.key ∧ p.item = r.fn ∧
@@ -316,7 +313,8 @@ theorem selectedTrace {g : Graph} {m : String}
           BodyEntry.CommittedEntry st r.key p.start (.graph g m) ∧ BodyStmt.BlockTrace p := by
   obtain ⟨w,visits⟩ := checkedReached hc
   refine ⟨w,?_⟩
-  intro lookup preserve step r c sig requested found
+  intro schedule tables step r c sig requested found
+  have lookup := BodySound.rootLookup schedule selected tables
   have link := lookup selected requested found
   obtain ⟨v,mem,hit⟩ := link.hit
   obtain ⟨i,pos⟩ := List.getElem?_of_mem mem
@@ -330,7 +328,7 @@ theorem selectedTrace {g : Graph} {m : String}
     subst key
     obtain ⟨_,j,p,visit,owner,committed,block⟩ := trace
     obtain ⟨item,unit,_⟩ := link.agree j p visit owner
-    have signature := (preserve visit).callable
+    have signature := (schedule.declarations visit).callable
     rw [owner,found] at signature
     exact ⟨j,p,visit,owner,item,unit,(Option.some.inj signature).symm,committed,block⟩
 
@@ -356,42 +354,43 @@ theorem choiceSuffix {x : _root_.Surface.Ident} {path pat ann e s σ Δ z}
   exact Nat.lt_of_succ_lt_succ reached.site.budget
 
 /-- Direct operands of reached statement suffixes. The caller supplies
-the checked suffix, including the actual pre-state of a let after its
+the checked suffix. Its index is the fuel inside the block wrapper.
+Keep the actual pre-state of a let after its
 annotation and, for an ordinary step let, the negative action probe. -/
 inductive Operand (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
     Nat → St → SExpr → Option Check.Ty → Nat → Prop where
   | predicate {d b e want v z n τ}
-      (tail : ValueReached rs d want b [] e v z (n+1) Γ c τ) :
+      (tail : ValueReached rs d want b [] e v z n Γ c τ) :
       Operand rs Γ c d b e want n
   | binding {d b p ann e s rest last result v z n τ w u}
-      (suffix : ValueReached rs d result b (.let_ p ann e s :: rest) last v z (n+2) Γ c τ)
+      (suffix : ValueReached rs d result b (.let_ p ann e s :: rest) last v z (n+1) Γ c τ)
       (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
       Operand rs Γ c d u e w n
   | guard {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
       {d state b e s rest last z n}
-      (suffix : ActionReached rs (d+1) state b (.require e s :: rest) last z (n+2) Γ c alg out) :
+      (suffix : ActionReached rs (d+1) state b (.require e s :: rest) last z (n+1) Γ c alg out) :
       Operand rs Γ c d b e (some .bool) n
   | matching {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
       {d state b p e s rest last z n}
-      (suffix : ActionReached rs (d+1) state b (.requireLet p e s :: rest) last z (n+1) Γ c alg out) :
+      (suffix : ActionReached rs (d+1) state b (.requireLet p e s :: rest) last z n Γ c alg out) :
       Operand rs Γ c d b e none n
   | stepLet {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
       {d state b p ann e s rest last z n w u a}
-      (suffix : ActionReached rs (d+1) state b (.let_ p ann e s :: rest) last z (n+3) Γ c alg out)
+      (suffix : ActionReached rs (d+1) state b (.let_ p ann e s :: rest) last z (n+2) Γ c alg out)
       (plain : ¬ BodyStmt.Draw p e)
       (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
       (probe : (Check.actionCallAt d e).run u = .ok (none,a)) :
       Operand rs Γ c d a e w n
   | choice {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
       {d state b p ann e s rest last z n w u one path fn label arg pos}
-      (suffix : ActionReached rs (d+1) state b (.let_ p ann e s :: rest) last z (n+1) Γ c alg out)
+      (suffix : ActionReached rs (d+1) state b (.let_ p ann e s :: rest) last z n Γ c alg out)
       (call : e = .mk (.call (.mk (.path ⟨[one],path⟩) fn) [.mk label arg]) pos)
       (name : one.text = "one_of")
       (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
       Operand rs Γ c d u arg (w.map Check.Ty.set) n
   | stepValue {Φ : FnTyEnv} {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
       {d state b e z n u}
-      (tail : ActionReached rs (d+1) state b [] e z (n+2) Γ c alg out)
+      (tail : ActionReached rs (d+1) state b [] e z (n+1) Γ c alg out)
       (probe : (Check.actionCallAt d e).run b = .ok (none,u))
       (value : ∃ v, (Check.exprAt d e (some state)).run u = .ok (v,z)) :
       Operand rs Γ c d u e (some state) n
@@ -399,7 +398,7 @@ inductive Operand (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
 /-- A Boolean quantifier in a guard consumes the guard check. The
 remainder starts at exactly its post-state, even for an empty suffix. -/
 theorem guardOperand {e : SExpr} {z : St}
-    (h : ActionReached rs (d+1) state before (.require e sp :: ss) tail z (k+2) Γ cx alg out) :
+    (h : ActionReached rs (d+1) state before (.require e sp :: ss) tail z (k+1) Γ cx alg out) :
     Operand rs Γ cx d before e (some .bool) k ∧
       ∃ v m, (Check.exprAt d e (some .bool)).run before = .ok (v,m) ∧
         BodyStmt.Suffixes (d+1) state tail z true none m ss := by
@@ -555,7 +554,7 @@ example (all : Bool) (blockSpan : Span) (selected : BodyLimits.roots st = .ok rs
     sorry -- type domain: same pattern law and substitution-stable type lookup
 
 example (b : _root_.Surface.AnyBody) (selected : BodyLimits.roots st = .ok rs)
-    (outer : ActionReached rs (d+2) state start [] (.mk (.any bs b) sp) finish (k+3)
+    (outer : ActionReached rs (d+2) state start [] (.mk (.any bs b) sp) finish (k+2)
       base cx alg out)
     (enter : Check.enter.run start = .ok ((),before))
     (run : (Check.bindersAt (d+1) bs false).run before = .ok (result,after))
@@ -714,7 +713,7 @@ example (lo hi : SExpr) (inc : Bool) (l h : String)
     (pattern : _root_.Surface.Pattern) (pos : Span) (rest whole : List SBinder)
     (body : _root_.Surface.AnyBody) (site : Span)
     (outer : ActionReached rs (d+4) state source [] (.mk (.any whole body) site) z
-      (budget+3) base parent alg out)
+      (budget+2) base parent alg out)
     (entered : Check.enter.run source = .ok ((),start))
     (reached : LocalBinders rs (d+2) start whole budget base parent before acc
       (.mk pattern (.type (.mk (.range lo hi inc) sp)) pos :: rest) (k+1) Φ Γ cx)
@@ -727,7 +726,7 @@ example (lo hi : SExpr) (inc : Bool) (l h : String)
 example (x : _root_.Surface.Ident) (set : SExpr) (b : SBlock)
     (run : (Check.stepAt (d+1) (.mk (.random x set b) sp) state).run before = .ok ((),after))
     (reached : ActionReached rs (d+1) state before [] (.mk (.random x set b) sp) after
-      (k+1) Γ cx alg out) :
+      k Γ cx alg out) :
     ∃ a, trA k Φ Γ cx F alg out (.mk (.random x set b) sp) = .ok a := by
   sorry -- effective element type and block layout under the draw
 
@@ -737,8 +736,8 @@ example (pos : Span) (p : _root_.Surface.Pattern) (ann : Option _root_.Surface.T
       (.mk (.call (.mk (.path path) callSite) [.mk none arg]) sp) pos :: ss) tail z (k+1)
       Γ cx alg out)
     (suffix : ∀ m Δ c, ActionReached rs (d+1) state m ss tail z k Δ c alg out →
-      ∃ a, trBlockA k Φ Δ c F alg out ss tail = .ok a) :
-    ∃ a, trBlockA (k+1) Φ Γ cx F alg out (.let_ p ann
+      ∃ a, trBlockA (k+1) Φ Δ c F alg out ss tail = .ok a) :
+    ∃ a, trBlockA (k+2) Φ Γ cx F alg out (.let_ p ann
       (.mk (.call (.mk (.path path) callSite) [.mk none arg]) sp) pos :: ss) tail = .ok a := by
   obtain ⟨m,run,rest⟩ := BodyStmt.stepsCons reached.run
   have head := BodyStmt.actionHead run
