@@ -47,6 +47,7 @@ pub use report::{
     Witness, WitnessKind,
 };
 pub use rt::{ErrorKind, MAX_ELEMENTS};
+pub use search::nonvacuity;
 pub use search::{RawScalar, RawSeed, RawSeedResult, Seed};
 
 /// What runs a model's compiled code (RFD0004, RFD0011). Both give the same answers; the

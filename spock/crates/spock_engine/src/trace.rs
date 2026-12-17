@@ -971,6 +971,7 @@ impl Session {
                 gates: gated(),
                 ops: true,
                 por: false,
+                exhaustive_from: None,
                 #[cfg(feature = "experimental-history-goals")]
                 history: None,
             },
