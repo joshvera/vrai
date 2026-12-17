@@ -300,8 +300,19 @@ a struct row from an absent constructor. Together these rule out both
 an untyped guard scrutinee and a missing constructor anywhere along
 the pattern failure path, at any scan budget.
 
-`OpenVisit` still carries failed bindings, recursive expressions and
-nontrivial actions.
+For a `let`, `bindingCases` checks the source form before visiting the
+operands. In an action, a draw requires a simple binder. Other calls
+check collisions at the path or method span under the effective
+recording owner, including a resolution inherited by an intrinsic.
+The annotation must agree with its declaration type under replay.
+Only an ordinary value can recover a bare struct `Self`. A choice or
+bound action rejects a matching annotation that mentions `Nat`.
+`BindingIssue.rejects` rules out every successful continuation at
+any budget. The [visit controls](../../formal/Pipeline/scripts/WholeBodyVisitTest.lean)
+check the refusal order and a successful integer draw.
+
+`OpenVisit` still carries failures in binding operands and patterns,
+recursive expressions and nontrivial actions.
 Proving named limits or checker impossibility for these cases remains
 necessary for `checkedCases`.
 

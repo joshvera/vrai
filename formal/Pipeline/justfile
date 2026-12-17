@@ -232,6 +232,10 @@ experimental-whole-batch:
     grep -Fxq 'Checked distinct, shared and exclusive endpoint recordings' "$log"
     grep -Fxq 'Checked nested endpoint writes and retained specialization scopes' "$log"
     grep -Fxq 'Verified 158 generated layout axiom reports' "$log"
+    lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
+    if grep -q '^PANIC ' "$log"; then exit 1; fi
+    grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"
+    grep -Fxq 'Verified 11 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked first failing predicate after duplicate requests' "$log"
     grep -Fxq 'Checked both map keys, variant payload bounds and generated check depth' "$log"
