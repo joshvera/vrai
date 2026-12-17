@@ -167,6 +167,25 @@ prefix from the parent visit. A fixed-width integer or negated integer
 can use `BVLiteral.argument` without a recursive value visit, while
 its check must still preserve the lexical frame for the next slot.
 
+### Equality fuel and #440 round 13
+
+`scanPathBudget` remains open. At `5dc93b0f` the scanner used
+`Check.isBv` on the source type while `bvAt` used the translated
+layout. A single-field `State { x: u8 }` has a bit-vector layout.
+For `(self, true).0 == self` and `!=` the translator spends an extra
+unit on the left operand. With eight units at the comparison the
+tuple receives three, so the two-element tuple cannot finish.
+The old scan gave it four and accepted the expression.
+
+The expression control checks both operators with a recorded receiver.
+For a u8 field translation exhausts fuel at eight and succeeds at nine.
+For a Bool field it exhausts fuel at seven and succeeds at eight.
+The #440 lane owns the scan change and its graph-level control. The
+review reproducer puts the comparison after 986 Boolean literals in
+a sequence bound by the first unannotated predicate let.
+
+### Recursive translation budgets
+
 The local induction asks for both parts of `Ready` together. A parent
 can call `tr` or use one additional unit of fuel for `trAt`. For a
 nonempty set of bit vectors the second path calls `trListAt` directly.

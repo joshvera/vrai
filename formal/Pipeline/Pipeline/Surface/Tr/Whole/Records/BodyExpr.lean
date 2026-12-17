@@ -1296,7 +1296,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit.useBody).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
   have budget : PathBudget rs c := by
-    sorry -- [scanPathBudget] project site, fuel, list room and EmptyLiteralType from the scan
+    -- #440 round 13. The left operand of (self, true).0 == self (also !=)
+    -- needs trAt for State { x: u8 }. At fuel 8 the tuple gets only 3.
+    sorry -- [scanPathBudget] #440 round 13, project site, layout-sensitive fuel, list room and EmptyLiteralType
   have stable : PathStable rs c ∧ SlotStable rs c := by
     sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
   have clean : LogicPlain rs c := by

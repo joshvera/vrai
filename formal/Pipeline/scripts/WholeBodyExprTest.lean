@@ -315,4 +315,33 @@ private def checkOptionPair (op : BinaryOp) : IO Unit := do
         throw <| IO.userError s!"accepted incompatible operands for {repr op}"
   IO.println "Checked equality and inequality across operand orders and fuel boundaries"
 
+-- #440 round 13. A one-field State has its field's layout. The
+-- component sees the extra trAt only for the fixed-width layout.
+private def checkRecordEquality (op : BinaryOp) (field : Check.Ty)
+    (layout : TypedTLA.Ty) (fuel : Nat) : IO Unit := do
+  let initial := { start with
+    types := #[⟨"State",.struct [⟨"x",field⟩]⟩], typeUnits := #[0]
+    body := { ctx := .fn, hasSelf := true, selfTy := .def_ 0 } }
+  let xs := Expr.mk (.tuple [.mk .selfValue ⟨1,5⟩,.mk (.bool true) ⟨7,11⟩]) ⟨0,12⟩
+  let lhs := Expr.mk (.component xs 0 ⟨13,14⟩) ⟨0,14⟩
+  let rhs := Expr.mk .selfValue ⟨18,22⟩
+  let e := Expr.mk (.binary op lhs rhs) ⟨0,22⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "test", self := some "s" }
+  let env : TypedTLA.TyEnv := fun x => if x == "s" then some layout else none
+  unless v.ty == .bool && cx.tyAtRec 0 lhs.sp == some (.def_ 0) &&
+      cx.tyAtRec 0 rhs.sp == some (.def_ 0) && equalityFuel cx lhs rhs fuel true == 6 do
+    throw <| IO.userError s!"wrong operand type or fuel for {repr op} on a single-field record"
+  let term ← IO.ofExcept (tr fuel .empty env cx e)
+  unless term.ty == .bool do throw <| IO.userError "wrong record comparison result"
+  let .error msg := tr (fuel-1) .empty env cx e
+    | throw <| IO.userError s!"record comparison {repr op} succeeded below its fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected record comparison failure {msg}"
+
+#eval show IO Unit from do
+  for op in [BinaryOp.eq, .ne] do
+    checkRecordEquality op (.bv false 8) (.bv .unsigned .w8) 9
+    checkRecordEquality op .bool .bool 8
+  IO.println "Checked single-field record comparisons at the bit-vector and Boolean fuel boundaries"
+
 end ScalarPairs
