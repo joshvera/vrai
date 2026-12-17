@@ -6,10 +6,6 @@ on:
     - cron: "0 6 * * *"
   workflow_dispatch:
 
-concurrency:
-  group: pipeline-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   # Pipeline builds Surface and exports tools/surface/cases, so both stay in the key.
   # Excluded: tlc/ (only the separate TLC jobs use it) and formal/Discipline and
