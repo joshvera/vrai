@@ -58,7 +58,7 @@ experimental-obligations-test:
 
 # Uses the release binaries and exporters built by the pipeline workflow.
 variant-binder-test:
-    python3 -B ci/variant_binder_test.py
+    python3 -B -OO ci/variant_binder_test.py
 
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:

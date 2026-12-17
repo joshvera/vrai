@@ -138,8 +138,8 @@ jobs:
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
-      - name: Whole-value match arms precede later constructors in expressions and actions
-        run: python3 -B ci/variant_binder_test.py
+      - name: Distinguish whole-value binders and nested constructors in expressions and actions
+        run: python3 -B -OO ci/variant_binder_test.py
       - name: Check guarded matches against Spock lowering, IR and the VM (#158)
         run: python3 -B ci/match_guards_test.py
       - name: Compare Result and struct patterns with both Spock VM profiles (#158)

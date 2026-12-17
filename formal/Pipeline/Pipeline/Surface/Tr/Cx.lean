@@ -373,17 +373,18 @@ def patBinds (name : String) (fields : List (String × List String)) : Nat → _
   | 0, _ => some fuelErr
   | fuel + 1, .mk k _ =>
     let isC (p : _root_.Surface.Path) := p.segments.getLast?.map (·.text) == some name
+    let bindField (i : Nat) (tags : List String) (x : String) : E (Option (Nat × String)) := do
+      if tags.contains x then throw "translator: nested constructor pattern"
+      pure (some (i, x))
     match k with
     | .wild => some (pure [])
     | .path p => if isC p then some (pure []) else none
     | .positional p pats =>
       if !isC p then none else some do
         if pats.length != fields.length then throw s!"translator: pattern {name}: wrong number of fields"
-        let bs ← pats.zipIdx.mapM fun
-          | (.mk .wild _, _) => pure none
-          | (.mk (.path ⟨[v], _⟩) _, i) => do
-            if fields[i]!.2.contains v.text then throw "translator: nested constructor pattern"
-            pure (some (i, v.text))
+        let bs ← (pats.zip fields).zipIdx.mapM fun
+          | ((.mk .wild _, _), _) => pure none
+          | ((.mk (.path ⟨[v], _⟩) _, (_, tags)), i) => bindField i tags v.text
           | _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .named p fs _ =>
@@ -391,13 +392,10 @@ def patBinds (name : String) (fields : List (String × List String)) : Nat → _
         let bs ← fs.mapM fun (f, pat) => do
           let some ((_, tags), i) := fields.zipIdx.find? (·.1.1 == f.text)
             | throw s!"translator: pattern {name}: no field {f.text}"
-          let bindField (x : String) : E (Option (Nat × String)) := do
-            if tags.contains x then throw "translator: nested constructor pattern"
-            pure (some (i, x))
           match pat with
-          | none => bindField f.text
+          | none => bindField i tags f.text
           | some (.mk .wild _) => pure none
-          | some (.mk (.path ⟨[v], _⟩) _) => bindField v.text
+          | some (.mk (.path ⟨[v], _⟩) _) => bindField i tags v.text
           | some _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .or alts => alts.findSome? (patBinds name fields fuel)
