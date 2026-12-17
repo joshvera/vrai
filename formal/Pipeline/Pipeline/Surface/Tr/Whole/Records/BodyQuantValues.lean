@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyQuant
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
@@ -200,37 +201,4 @@ theorem rangeMembership {lo hi : SExpr} {pos : Span} {inc : Bool}
   exact ⟨_,rfl⟩
 
 set_option maxHeartbeats 1200000 in
-/-- The checker has only an intrinsic contains_key rule. A declared
-method, including a function named contains, dispatches first. -/
-theorem containsKey {key : SExpr} {label : Option _root_.Surface.Ident}
-    {m : Span} {a b : Check.Ty} (plain : cx.wantAtRec cx.unit sp = none)
-    (receiver : cx.checkTy r.sp = .ok (.map a b))
-    (ordinary : ¬ ∃ lo hi inc pos, r = .mk (.range lo hi inc) pos)
-    (builtin : cx.resAtRec cx.unit m = none)
-    (term : ∃ t, tr k Φ Γ cx r = .ok ⟨.map kt vt,t⟩)
-    (probe : ∃ u, trAt k Φ Γ cx kt key = .ok u) :
-    Ready (k+2) Φ Γ cx (.mk (.method r ⟨"contains_key",m⟩ [.mk label key]) sp) .bool := by
-  obtain ⟨t,recv⟩ := term
-  obtain ⟨u,arg⟩ := probe
-  apply readyOfValue (by rintro ⟨_,h⟩; cases h)
-  refine ⟨Tm.mem u (Tm.mapDom t),?_⟩
-  rw [tr,plain,trMethod]
-  · simp only [receiver,readsHandler,Bind.bind,Except.bind,pure,Except.pure,
-      recv,builtin,castMethod,List.getElem?_cons_zero,arg,STm.at,Tm.at?,↓reduceDIte,Tm.cast] <;> rfl
-  · exact fun lo hi inc pos eq => ordinary ⟨lo,hi,inc,pos,eq⟩
-
-theorem mapsValue {id path call : Span} {a b : Option _root_.Surface.Ident}
-    (plain : cx.wantAtRec cx.unit sp = none) (builtin : cx.resAtRec cx.unit path = none)
-    (keys : ∃ u, tr k Φ Γ cx l = .ok ⟨.set kt,u⟩)
-    (values : ∃ v, tr k Φ Γ cx r = .ok ⟨.set vt,v⟩) :
-    Ready (k+2) Φ Γ cx (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call)
-      [.mk a l,.mk b r]) sp) (.set (.map kt vt)) := by
-  obtain ⟨u,left⟩ := keys
-  obtain ⟨v,right⟩ := values
-  apply readyOfValue (by rintro ⟨_,h⟩; cases h)
-  refine ⟨Tm.setMaps u v,?_⟩
-  rw [tr,plain,trCall]
-  simp only [builtin,Bind.bind,Except.bind,pure,Except.pure,List.map_cons,List.map_nil,
-    left,right,STm.at,Tm.at?,↓reduceDIte,Tm.cast] <;> rfl
-
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

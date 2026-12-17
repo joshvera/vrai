@@ -138,27 +138,6 @@ theorem membership {v : V} {z : St}
       · obtain ⟨σ,probe,domain⟩ := terms
         exact setMembership plain bits range probe domain
 
-set_option maxHeartbeats 1200000 in
-/-- Dispatch a user-defined contains or contains_key before considering
-builtins. Only the method invocation is left to the call induction. -/
-theorem declaredContains {method : _root_.Surface.Ident} {args : List SArg}
-    {key : String} {t : Check.Ty} {recv : STm Φ Γ}
-    (name : method.text = "contains" ∨ method.text = "contains_key")
-    (plain : cx.wantAtRec cx.unit sp = none)
-    (receiver : cx.checkTy r.sp = .ok t) (allowed : readsHandler cx t = .ok ())
-    (term : tr k Φ Γ cx r = .ok recv)
-    (resolve : cx.resAtRec cx.unit method.span = some (.fn key))
-    (invoke : ∃ a, inlineFn k Φ Γ cx key (some recv) (some r) args = .ok ⟨τ,a⟩) :
-    BodyExpr.Ready (k+2) Φ Γ cx (.mk (.method r method args) sp) τ := by
-  have skip : (method.text == "len") = false := by
-    rcases name with h | h <;> rw [h] <;> decide
-  obtain ⟨a,hit⟩ := invoke
-  apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
-  refine ⟨a,?_⟩
-  rw [tr,plain,trMethod.eq_def]
-  simp only [receiver,allowed,Bind.bind,Except.bind,pure,Except.pure]
-  split <;> simp only [skip,Bool.false_eq_true,↓reduceIte,term,resolve,hit] <;> rfl
-
 /-- The scanner inspects both recorded layouts. The translator chooses
 the first bit width, if one was found. -/
 theorem probeBits_eq (cx : Cx) (l r : SExpr) :

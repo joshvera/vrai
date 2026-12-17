@@ -5,6 +5,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote

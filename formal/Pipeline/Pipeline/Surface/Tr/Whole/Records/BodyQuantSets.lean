@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardTerms
 
@@ -60,17 +61,6 @@ theorem setRun
     obtain ⟨v,u,checked,ret⟩ := BodyHistory.bindRun more
     cases ret
     exact ⟨s,r,m,b,v,_,enter,binders,⟨a,guard⟩,checked,rfl,leave⟩
-
-theorem setLayout {t : Check.Ty}
-    (layout : Front.lay st Front.layDepth (.set t) = some τ) :
-    ∃ σ, τ = .set σ ∧ Front.lay st Front.layDepth t = some σ := by
-  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at layout
-  cases read : Front.lay st (Front.layDepth-1) t with
-  | none => rw [read] at layout; contradiction
-  | some σ =>
-    rw [read] at layout
-    cases layout
-    exact ⟨σ,rfl,BodyExpr.layoutMore (Nat.sub_le ..) read⟩
 
 def Projection (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
     (value : SExpr) (filter : Option SExpr) : Prop :=

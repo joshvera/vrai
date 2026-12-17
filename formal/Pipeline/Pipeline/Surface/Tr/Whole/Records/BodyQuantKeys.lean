@@ -229,23 +229,6 @@ theorem mapNameRun (matchKey : y.text = x.text)
     cases done
     exact ⟨s,t,b,m,u,a,_,enter,check,note,write,body,rfl,leave⟩
 
-theorem mapLayout {st : St} {a b : Check.Ty} {τ : Ty}
-    (layout : Front.lay st Front.layDepth (.map a b) = some τ) :
-    ∃ σ ξ, τ = .map σ ξ ∧ Front.lay st Front.layDepth a = some σ ∧
-      Front.lay st Front.layDepth b = some ξ := by
-  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at layout
-  cases left : Front.lay st (Front.layDepth-1) a with
-  | none => rw [left] at layout; contradiction
-  | some σ =>
-    rw [left] at layout
-    cases right : Front.lay st (Front.layDepth-1) b with
-    | none => rw [right] at layout; contradiction
-    | some ξ =>
-      rw [right] at layout
-      cases layout
-      exact ⟨σ,ξ,rfl,BodyExpr.layoutMore (Nat.sub_le ..) left,
-        BodyExpr.layoutMore (Nat.sub_le ..) right⟩
-
 /-- The post-frame follows from the checked key write. The only
 pattern lookup is the observation in DomainChild at this notePat. -/
 theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.V} {τ : Ty}
