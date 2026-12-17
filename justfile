@@ -29,6 +29,12 @@ experimental-rule-mutation shard report:
     python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
 # F0023. Use the release ast_dump and ir_dump built by the spock-bins action.
+experimental-temporal-search-controls:
+    python3 -B ci/temporal_search_test.py -v
+
+experimental-temporal-search output:
+    python3 -B ci/temporal_search.py --experimental {{quote(output)}}
+
 temporal-inventory-controls:
     python3 -B ci/temporal_inventory_test.py -v
 
@@ -765,3 +771,39 @@ pipeline-check:
     python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
     python3 -B -m unittest discover -s ci -p 'test_memo.py'
     python3 -B -m unittest discover -s ci -p 'test_release_evidence.py'
+
+# The clean and deliberately broken builds share only a disposable workspace.
+symmetry-verdict:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$PWD
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    git archive HEAD spock | tar -x -C "$scratch"
+    cd "$scratch/spock"
+    export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0
+    check=(cargo +1.97 test --locked -p spock_engine --test symmetry_verdict --config 'profile.dev.package."*".opt-level=0')
+    "${check[@]}" -- --nocapture | tee ../clean.log
+    grep -F 'test result: ok. 2 passed;' ../clean.log
+
+    # Make all one-slot states share a key. Only the specific false pass counts.
+    sym=crates/spock_engine/src/symmetry.rs
+    cp "$sym" ../original.rs
+    sed '/if self.cache_entries > CACHE_MAX {/i\
+            if state.len() == 1 { self.best.clear(); self.best.push(Word::int(0)); return &self.best; }
+    ' ../original.rs > "$sym"
+    rc=0
+    "${check[@]}" open_door -- --exact --nocapture > ../red.log 2>&1 || rc=$?
+    cat ../red.log
+    test "$rc" = 101
+    grep -F 'open_door: reduced Safe, exhaustive OverCapacity(3)' ../red.log
+    cp ../original.rs "$sym"
+
+    cd "$scratch"
+    pilot="$root"
+    # Until #479 lands, apply only its test hooks to this revision in scratch.
+    if [[ ! -f spock/crates/spock_engine/src/search/keep_bridge.rs ]]; then
+        pilot="$root/bridge"
+        git -C "$pilot" diff --no-ext-diff 6c73e604976c1d5ab7ab63bd2adb9a96496f4f82 HEAD -- spock/crates/spock_engine | git apply -
+    fi
+    PYTHONPATH="$pilot/research/vrai-symmetry" python3 -B "$root/ci/symmetry_verdict.py"
