@@ -163,6 +163,10 @@ jobs:
         run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
       - name: Check guarded matches against Spock lowering, IR and the VM (#158)
         run: python3 -B ci/match_guards_test.py
+      - name: Compare Result and struct patterns with both Spock VM profiles (#158)
+        run: |
+          (cd spock && cargo +1.97 build --release --locked -p spock-cli --features spock_types/experimental-upstream --target-dir target/result-patterns)
+          python3 -B ci/result_patterns_test.py
       # Every u8/i8 operation at the type's bounds (ci/bitvec/ops.spock): 58,146 states, ~1 s.
       - name: the typed translator's fixed-width operations against spock's IR, errors included
         shell: bash
