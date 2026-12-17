@@ -966,7 +966,14 @@ impl Session {
             &fns,
             &mut heap,
             backend,
-            CompileOptions { arms: false, gates: gated(), ops: true, por: false },
+            CompileOptions {
+                arms: false,
+                gates: gated(),
+                ops: true,
+                por: false,
+                #[cfg(feature = "experimental-history-goals")]
+                history: None,
+            },
         ) {
             Ok(compiled) => compiled,
             Err(err) => return Err(error(err.message, err.span)),
@@ -2618,7 +2625,7 @@ fn slot_pat(domain: &Domain, store: &Store, value: &Pat) -> SlotPat {
 }
 
 /// The word of `value`, interned in `heap`'s store as the engine makes it.
-fn encode(heap: &mut Heap, value: &Value) -> Result<Word, String> {
+pub(crate) fn encode(heap: &mut Heap, value: &Value) -> Result<Word, String> {
     fn all(heap: &mut Heap, values: &[Value]) -> Result<Vec<Word>, String> {
         values.iter().map(|v| encode(heap, v)).collect()
     }

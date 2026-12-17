@@ -2,39 +2,56 @@ name: History cover checks
 on:
   workflow_dispatch:
   push:
-    branches: [codex/history-goals, codex/history-goals-m2]
+    branches: [codex/history-goals, codex/history-goals-m2, codex/history-goals-m3]
     paths:
       - justfile
       - spock/crates/spock_ir/src/**
       - spock/crates/spock_types/tests/history_goals.rs
       - spock/crates/spock_types/tests/traits.rs
       - spock/crates/spock_check/tests/cache.rs
-      - spock/crates/spock_engine/src/past/product_tests.rs
+      - spock/crates/spock_engine/src/**
+      - spock/crates/spock_engine/Cargo.toml
       - spock/crates/spock_types/src/**
       - spock/crates/spock_types/tests/ghost_carriers.rs
       - spock/crates/spock_check/tests/ghost_carriers.rs
       - spock/specs/history_read_index.spock
       - spock/crates/spock_engine/tests/history.rs
+      - spock/crates/spock_engine/tests/fixtures/history_*.spock
+      - spock/crates/spock/src/cases.rs
+      - spock/crates/spock/src/main.rs
+      - spock/crates/spock/Cargo.toml
       - .github/workflows/history-flat.yml
 permissions:
   contents: read
 jobs:
   flat:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - uses: extractions/setup-just@v3
       - run: rustup toolchain install 1.97 --profile minimal
+      - run: just history-ladder
       - run: just history-goals-test
       - run: just history-carriers
       - run: just history-flat
 
+  cases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just history-cases
+
   scan-logs:
     if: always()
-    needs: [flat]
+    needs: [flat, cases]
     permissions:
       actions: read
       contents: read
