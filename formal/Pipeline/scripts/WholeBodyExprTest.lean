@@ -24,7 +24,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
-    ``toNatTerm, ``natMeetSame, ``NatStep.term, ``NameRoute.term,
+    ``toNatTerm, ``natMeetSame, ``natPartsTerm, ``natMeetTerm, ``NatStep.term, ``NameRoute.term,
     ``annotationPreserves, ``ScanTrace.blockReads, ``DirectAnn.term,
     ``Frame.namedLet, ``NamedLets.translate, ``Descent.namedBlock, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
     ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead, ``intRun, ``bitRun,
@@ -167,7 +167,7 @@ example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExp
     (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e .nat)
     (record : RecordedLayout c e.sp .int) :
     ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) :=
-  fun h => h (.cons (.destination hit rfl rfl record (.inl rfl)) .nil)
+  fun h => h (.cons (.destination hit rfl rfl record) .nil)
 
 example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
     (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e (.seq .nat))
@@ -175,7 +175,18 @@ example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExp
     ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
   intro h
   apply h
-  refine .cons (.destination (σ := .seq .int) hit rfl rfl ?_ (.inr (.inr record))) .nil
+  refine .cons (.destination (σ := .seq .int) hit rfl rfl ?_) .nil
+  rw [RecordedLayout,record]
+  rfl
+
+-- Different source and destination types no longer require a recorded meet.
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e (.set .nat))
+    (record : c.tyAtRec c.unit e.sp = some (.set .int)) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
+  intro h
+  apply h
+  refine .cons (.destination (σ := .set .int) hit rfl rfl ?_) .nil
   rw [RecordedLayout,record]
   rfl
 
@@ -189,7 +200,7 @@ example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExp
   | cons route _ =>
     cases route with
     | direct plain => exact Bool.noConfusion (plain _ _ rfl hit)
-    | destination replay _ layout read _ =>
+    | destination replay _ layout read =>
       have eq := Option.some.inj (Eq.trans (Eq.symm hit) replay)
       cases eq
       cases Option.some.inj (Eq.trans (Eq.symm record) read)
@@ -362,6 +373,37 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
     unless result == (if negative then .err else .ok (.int 1)) do
       throw <| IO.userError "wrong Nat conversion of a bound integer"
   IO.println "Checked scalar Nat, recorded conversions and nested Nat identity at the fuel boundary"
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let cx : Cx := { st := start, unit := 0, fn := "natParts" }
+  let shape (t : Check.Ty) := Check.Ty.tuple [.option t,.set t,.map .int t]
+  let src := shape .int
+  let dst := shape .nat
+  let sp : Span := ⟨1,21⟩
+  let .ok () := BodyLimits.conversion cx sp 3 src dst
+    | throw <| IO.userError "conversion scan rejected a three-level Nat check"
+  let .error problem := BodyLimits.conversion cx sp 2 src dst
+    | throw <| IO.userError "conversion scan missed the innermost Nat check"
+  unless problem.kind == .limit .natDepth do
+    throw <| IO.userError "wrong limit on a short Nat conversion"
+  for (a,b,c) in [(1,2,3),(-1,2,3),(1,-2,3),(1,2,-3)] do
+    let opt := Tm.inr .bool (Tm.intLit a)
+    let set := Tm.setInsert (Tm.intLit b) (Tm.setEmpty .int)
+    let table := Tm.mapUpdate (Tm.mapEmpty .int .int) (Tm.intLit (-4)) (Tm.intLit c)
+    let input : STm .empty (fun _ => none) := ⟨_,Tm.pair opt (Tm.pair set table)⟩
+    let some _ ← IO.ofExcept (natParts cx 3 _ src dst input)
+      | throw <| IO.userError "lost the nested Nat predicates"
+    let .error msg := natParts cx 2 _ src dst input
+      | throw <| IO.userError "translated the tuple without fuel for the Nat leaves"
+    unless msg == exhausted do throw <| IO.userError msg
+    let term ← IO.ofExcept (natMeet cx src dst input)
+    let result := TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+    let expected := if a < 0 || b < 0 || c < 0 then TypedTLA.EvalRes.err else
+      .ok (.pair (.inr (.int a)) (.pair (.set [.int b]) (.map [(.int (-4),.int c)])))
+    unless result == expected do
+      throw <| IO.userError s!"incorrect nested Nat conversion at {a}, {b}, {c}"
+  IO.println "Checked Nat depth and negative option payloads, set elements and map values in tuples"
 
 #eval show IO Unit from do
   let member := fun x r => Expr.mk (.binary .in_ x r) ⟨1,17⟩

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 23
+# F0019 expression induction, #440 checkpoint 24
 
 ## From a successful recording to an expression
 
@@ -170,7 +170,27 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
-Checkpoint 23 covers single-name lets whose replayed type mentions
+Checkpoint 24 removes the source-type restriction on nested `Nat`
+destinations. For single-name lets it suffices that the replayed
+destination and effective recording have the same layout.
+`ScanTrace.blockReads` now extracts `NatStep` from the scanner's
+destination path. When there is no recorded coercion, the check applies
+to the actual recorded source type and the replayed destination.
+The context used for conversion diagnostics can differ from the
+translator's extended locals.
+
+[BodyExprNat](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprNat.lean)
+proves `natPartsTerm` by induction on the conversion depth. It uses
+the destination layout for option payloads, set elements and map
+values. For tuples, each indexed field comes from the same zipped
+pair that passed the scan. `natMeetTerm` constructs the result at the
+original layout. This proves translation success. Evaluating the
+generated guard may still reject a negative value. The sketch retains
+22 named obligations, including `nestedBlock` for the remaining layout
+agreement and destructuring cases and `effectiveMeet` for re-entry
+through a recorded coercion.
+
+Checkpoint 23 covered single-name lets whose replayed type mentions
 `Nat` when the destination and recorded right-hand side have the same
 layout and one of three cases applies. `NatStep.term` handles a recorded
 coercion, a scalar `Nat` conversion or an exact source type match.
@@ -184,10 +204,7 @@ induction hypothesis supplies `trAt` after reserving two more units for
 `trDest` and `trAt`. The suffix still loses just one unit for the name.
 `NameRoute.term` compares the layout from the actual RHS visit with the
 destination layout through the same effective recording. It does not
-assume that source types at those two sites are identical. The count
-remains 22 named obligations. `nestedBlock` still covers establishing
-layout agreement in general, recursive `natParts` conversions and
-destructuring.
+assume that source types at those two sites are identical.
 
 Checkpoint 22 extends the nested block induction to any mix of
 unannotated names and names whose replayed type does not mention
@@ -202,9 +219,7 @@ after checking the annotation. `annotationPreserves` carries the frame
 to that state. `Finish.layout` relates the recorded layout to the result
 after coercion. `DirectAnn.term` uses the replayed type to select the
 direct translation branch of `BodyStmt.letTerm`. That branch needs no
-equality between the replayed and checker types. The 22 named obligations
-still include `nestedBlock` for `trDest` (including nested `Nat`) and
-destructuring. The selection and scanner are unchanged.
+equality between the replayed and checker types. The selection and scanner are unchanged.
 
 Checkpoint 21 proves nested blocks with any number of unannotated
 single-name lets. `NameVisit` follows the actual binding runs. It charges
@@ -583,7 +598,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 233 named results for dependencies outside `propext`,
+It checks 235 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
@@ -612,6 +627,13 @@ of fuel. A singleton sequence at `Seq<Nat>` and a second let that binds
 an integer variable at `Nat` each need nine. For the latter, both
 signs translate with a recorded conversion. Evaluation returns one
 for the positive input and an error for the negative input.
+
+A `Set<Int>` recording now suffices for a `Set<Nat>` destination in
+the proof control. A tuple of an option, a set and a map needs three
+levels of conversion depth. At two, the scan returns `natDepth` and
+`natParts` runs out of fuel. At three the generated tests cover all
+three payloads. Negative inputs fail separately at each position,
+and a negative integer map key is preserved.
 
 The typed-chain controls exercise inferred and expected empty operands,
 reject pairs of untyped empty operands and check skipped bit-vector

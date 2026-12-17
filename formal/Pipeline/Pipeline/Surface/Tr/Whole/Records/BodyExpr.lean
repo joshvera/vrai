@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprVisitContext
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 import Pipeline.Surface.Tr.Whole.Records.BodyExprScan
+import Pipeline.Surface.Tr.Whole.Records.BodyExprNat
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
@@ -669,7 +670,7 @@ theorem DirectAnn.term {ann p s ss σ} {a : Tm Φ Γ σ}
   cases ann with
   | none => exact BodyStmt.letTerm (w := none) ⟨layout,k,rfl,a,ok⟩ rfl
   | some te =>
-    obtain ⟨t,_,hit⟩ := reads (List.mem_cons_self ..)
+    obtain ⟨t,_,hit,_⟩ := reads (List.mem_cons_self ..)
     have read : BodyStmt.Replay cx (some te) e (some t) := by
       have ann := BodyStmt.replayRead (c := cx) hit
       simp [BodyStmt.Replay,Option.mapM,ann]; rfl
@@ -705,7 +706,7 @@ theorem natMeetSame (t : Check.Ty) (a : STm Φ Γ) : natMeet cx t t a = .ok a :=
   simp only [beq_self_eq_true,↓reduceIte,pure,Except.pure]
 
 theorem NatStep.term {t : Check.Ty} {σ : Ty} {a : Tm Φ Γ σ}
-    (step : NatStep cx e t) (nat : mentionsNat t = true)
+    (step : NatStep cx e t) (nat : mentionsNat t = true) (record : RecordedLayout cx e.sp σ)
     (lay : Front.lay cx.st Front.layDepth t = some σ)
     (ok : trAt (k+1) Φ Γ cx σ e = .ok a) :
     ∃ b, trDest (k+2) Φ Γ cx t σ e = .ok b := by
@@ -722,14 +723,16 @@ theorem NatStep.term {t : Check.Ty} {σ : Ty} {a : Tm Φ Γ σ}
       Bool.false_and,Bool.false_eq_true,Bool.not_true,ok,converted,Bind.bind,Except.bind,
       pure,Except.pure,Tm.at?]
     exact ⟨_,rfl⟩
-  have same : cx.tyAtRec cx.unit e.sp = some t := by
-    rcases step with rfl | h | h
-    · exact False.elim (scalar (beq_self_eq_true _))
-    · contradiction
-    · exact h
   have nested : natNested t = true := by simp [natNested,nat,scalar,bne]
-  simp only [met,nested,↓reduceIte,same,ok,natMeetSame,Bind.bind,Except.bind,Tm.at?]
-  exact ⟨_,rfl⟩
+  cases read : cx.tyAtRec cx.unit e.sp with
+  | none => simp [RecordedLayout,read] at record
+  | some src =>
+    have plain : cx.wantAtRec cx.unit e.sp = none := by
+      cases h : cx.wantAtRec cx.unit e.sp <;> simp_all only [Option.isSome_some,not_true_eq_false]
+    obtain ⟨base,scan⟩ := step nested plain src read
+    obtain ⟨b,converted⟩ := natMeetTerm scan lay a
+    simp only [met,nested,↓reduceIte,read,ok,converted,Bind.bind,Except.bind,Tm.at?]
+    exact ⟨_,rfl⟩
 
 theorem NameRoute.term {ann p s ss σ extra}
     (route : NameRoute cx e ann extra) (reads : NameReads cx (.let_ p ann e s :: ss))
@@ -740,14 +743,16 @@ theorem NameRoute.term {ann p s ss σ extra}
   | direct plain =>
     obtain ⟨_,ok⟩ := ready.1
     exact plain.term (v := v) reads layout ok
-  | @destination te t τ hit nat lay read step =>
+  | @destination te t τ hit nat lay read =>
+    obtain ⟨u,_,replayed,step⟩ := reads (List.mem_cons_self ..)
+    cases Option.some.inj (hit.symm.trans replayed)
     have same : τ = σ := Option.some.inj (Eq.trans (Eq.symm read) record)
     subst τ
     have replay : BodyStmt.Replay cx (some te) e (some t) := by
       have ann := BodyStmt.replayRead (c := cx) hit
       simp [BodyStmt.Replay,Option.mapM,ann]; rfl
     obtain ⟨_,ok⟩ := ready.2
-    have dest := step.term nat lay ok
+    have dest := step.term nat record lay ok
     refine BodyStmt.letTerm ⟨layout,k+2,rfl,?_⟩ replay
     cases scalar : t == .nat with
     | true =>

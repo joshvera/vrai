@@ -10,11 +10,19 @@ open _root_.Surface.Check (St)
 
 variable {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 
+/-- The successful walk checked conversion depth before descending
+to an uncoerced RHS. Its diagnostic context is the block's, before
+the translator extended its locals for the preceding names. -/
+def NatStep (c : Cx) (e : SExpr) (t : Check.Ty) : Prop :=
+  natNested t = true → c.wantAtRec c.unit e.sp = none →
+  ∀ src, c.tyAtRec c.unit e.sp = some src →
+    ∃ base, BodyLimits.conversion base e.sp 64 src t = .ok ()
+
 /-- Every annotated name passed both the declaration check and the
 replay comparison. Neither result is inferred from the RHS recording. -/
 def NameReads (c : Cx) (ss : List SStmt) : Prop :=
   ∀ {p te e s}, Stmt.let_ p (some te) e s ∈ ss →
-    ∃ t, BodyLimits.AtDeclaration c te t ∧ BodyLimits.PlainReplay c te e t
+    ∃ t, BodyLimits.AtDeclaration c te t ∧ BodyLimits.PlainReplay c te e t ∧ NatStep c e t
 
 /-- The constructor-specific tests in the selected expression scan.
 The not guard observes only the final lookup, before any reasoning about
@@ -270,7 +278,7 @@ private theorem nameLoop {ss j}
     (step : ∀ {x : Ident} {q p ann e s i a},
       f (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s) i = .ok a →
       a = .yield (i-1) ∧ ∀ te, ann = some te →
-        ∃ t, AtDeclaration c te t ∧ PlainReplay c te e t) :
+        ∃ t, AtDeclaration c te t ∧ PlainReplay c te e t ∧ NatStep c e t) :
     NameReads c ss := by
   induction names generalizing n with
   | nil => intro _ _ _ _ mem; contradiction
@@ -318,7 +326,22 @@ theorem blockReads {ss tail p}
       simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte] at read
       split at read
       · rename_i same
-        exact ⟨ty,⟨source,z,found,checked⟩,eq_of_beq same⟩
+        refine ⟨ty,⟨source,z,found,checked⟩,eq_of_beq same,?_⟩
+        cases read
+        intro nested plain src hit
+        have nat := (Bool.and_eq_true_iff.mp nested).2
+        simp only [nat,↓reduceIte] at next
+        obtain ⟨_,dest,_⟩ := splitOK next
+        change (if natNested ty && (c.wantAtRec c.unit e.sp).isNone then _ else _ : Result) = .ok _ at dest
+        rw [ite_eq_left (by simp [nested,plain])] at dest
+        split at dest
+        · rename_i u found
+          change c.tyAtRec c.unit e.sp = some u at found
+          cases found.symm.trans hit
+          obtain ⟨_,checked,_⟩ := splitOK dest
+          exact ⟨c,checked⟩
+        · rename_i miss
+          exact False.elim (miss src hit)
       · obtain ⟨_,bad,_⟩ := splitOK read
         contradiction
 

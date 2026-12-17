@@ -202,7 +202,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     · refine ⟨target,rawLayout,go.namedBlock plain reached.toFrame reached.path checked rawLayout names ?_⟩
       intro i a cx u e t k _ _ _ _
       exact ⟨TypeHistory.layouts (histories cx) (budgets cx),atScope cx⟩
-    · sorry -- [nestedBlock] Nat layout agreement, recursive natParts and destructuring pattern and tail reads
+    · sorry -- [nestedBlock] Nat layout agreement and destructuring pattern and tail reads
   | match_ x arms =>
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
