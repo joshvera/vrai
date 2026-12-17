@@ -227,7 +227,18 @@ v3 arm:
 # reference driver remain outside the patched source tree.
 evaluation reference: registration-digest
     test "$GITHUB_ACTIONS" = true && test "$GITHUB_REPOSITORY" != vrai-lang/vrai && test "$KEEP_REPOSITORY_VISIBILITY" = private
-    python3 -B evaluation.py {{quote(reference)}}
+    python3 -ISB evaluation.py {{quote(reference)}}
+
+# The hosted regression uses only the clean and history artifacts. It
+# never invokes a trial or opens the evaluator's private workspace.
+evaluation-regression:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PUBLIC_V3_ARCHIVE="$(cd ../../.. && pwd)"
+    out="$PUBLIC_V3_ARCHIVE/candidate/research/vrai-symmetry/results"
+    mkdir "$out"
+    cp "$PUBLIC_V3_ARCHIVE/research/vrai-symmetry/provenance.json" "$out"
+    python3 -B -m unittest -v test_evaluation 2>&1 | tee "$out/public-regression.log"
 
 # Run after both workflows complete. Each directory contains cold.json
 # from its artifact and run.json from the final status poll.

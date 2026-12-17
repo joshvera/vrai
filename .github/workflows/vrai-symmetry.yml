@@ -5,7 +5,7 @@ on:
       v3:
         description: Public V3 controls or cold timing on the pinned V2 engine
         type: choice
-        options: [off_v3, dev1, dev2, history, freeze, cold_control, cold_contract]
+        options: [off_v3, dev1, dev2, history, freeze, preflight, cold_control, cold_contract]
         default: off_v3
       v3_run:
         description: Accepted clean run ID for freeze, or the cold control run ID for cold_contract
@@ -148,8 +148,16 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
       options: --memory=12g --memory-swap=12g
     steps:
+      # Reconstruct the reviewed public archive for the substitution test.
+      # Only the launcher and regression come from the dispatch revision.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.v3 == 'preflight' && 'b29163935e2ce68040f367f539d8e7177439250e' || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        if: inputs.v3 == 'preflight'
+        with:
+          path: launcher
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
@@ -162,20 +170,25 @@ jobs:
           path: candidate/reference
           persist-credentials: false
       - uses: actions/download-artifact@v4
-        if: inputs.v3 == 'freeze'
+        if: inputs.v3 == 'freeze' || inputs.v3 == 'preflight'
         with:
           name: keep-v2-${{ inputs.v3_run }}-1
           run-id: ${{ inputs.v3_run }}
           github-token: ${{ github.token }}
           path: clean-evidence
       - uses: actions/download-artifact@v4
-        if: inputs.v3 == 'freeze'
+        if: inputs.v3 == 'freeze' || inputs.v3 == 'preflight'
         with:
           name: keep-v3-${{ inputs.history_run }}-1
           run-id: ${{ inputs.history_run }}
           github-token: ${{ github.token }}
           path: history-evidence
+      - name: Check the evaluator with frozen public artifacts
+        if: inputs.v3 == 'preflight'
+        timeout-minutes: 2
+        run: just --justfile launcher/research/vrai-symmetry/justfile evaluation-regression
       - name: Execute public arm
+        if: inputs.v3 != 'preflight'
         timeout-minutes: ${{ inputs.v3 == 'history' && 30 || inputs.v3 == 'cold_contract' && 21 || (inputs.v3 == 'dev1' || inputs.v3 == 'dev2') && 24 || 2 }}
         env:
           ARM: ${{ inputs.v3 }}
