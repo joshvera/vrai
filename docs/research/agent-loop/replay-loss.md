@@ -51,6 +51,10 @@ initial x = 0, legal values 0 and 1, no path from 0 to 1 and the advertised
 zero-argument inputs disabled at 0. Write 0 and 1 for complete state
 objects. Hold the model, options, seed and handshake fixed within each pair.
 
+All three comparisons omit the elapsed time in the rejection message.
+The trace summary prints it in seconds to two decimal places, so the
+same trace can produce different message text across runs.
+
 **Which input refused?** Advertise [A,B,C], disable periodic probes and
 allow three calls. With no enabled input the picker falls back to the
 live disabled list (D:420–451). At seed 31 the first three draws are
