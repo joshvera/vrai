@@ -110,6 +110,15 @@ Record each effective setting as applied, irrelevant with reason, or unsupported
 
 ### Fairness fallback
 
+**Current translator.** [F0019](F0019-surface-semantics.md) supersedes the fallback
+described below for #127. A failed fairness translation now rejects the ordinary
+model before a safety verdict. The ledger marks safety and dependent claims
+`unsupported` and the model `incomplete`. The `ignored` fixture now returns
+`rejected` with the fairness error. A successfully translated model whose
+machine closure remains open can still establish partial safety.
+
+**Historical behavior on #127.**
+
 `fairOf` returns `[]` both when fairness is absent and when translation fails. `ignoredOf` records the latter. On the base revision the aggregate omits that distinction (`S/Tr/Model.lean:302–310`, `S/Tr/Full.lean:148–160,196–208`, `S/Verify.lean:519–545`).
 
 - **Absent.** Empty fairness is the requested semantics.
