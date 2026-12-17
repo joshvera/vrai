@@ -169,6 +169,24 @@ already matched without a bound. Counting them only once, each engine has
 and `mc_reachability.graph_7` have no equivalence result.
 
 Registration took 6 seconds, comparisons 69 and scanning 6. This adds
-81 seconds to the first dispatch's 426. The follow-up used **507 seconds
+81 seconds to the first dispatch's 426. The first two dispatches used **507 seconds
 (8m27s)** of one hour. Aggregate pilot spend is **32,993 seconds (9h09m53s)**,
 leaving 3,007 seconds (50m07s) under ten hours.
+
+### Verification after merging main
+
+[Dispatch 49977765938](https://github.com/vrai-lang/vrai/actions/runs/49977765938)
+at `8eff2e83` failed during container setup. GHCR returned `manifest unknown`.
+No model ran. Registration, setup and log scanning took 9, 14 and 6 seconds
+respectively, totaling 29 seconds.
+
+After granting the bounded job read-only access to the pinned image,
+[dispatch 49977988879](https://github.com/vrai-lang/vrai/actions/runs/49977988879)
+at `7ee2d4e6` passed all three harness tests and verified both archived D3
+binary digests. The [reports](https://github.com/vrai-lang/vrai/actions/runs/49977988879/artifacts/17080514725)
+confirm the same 20 bounded matches above. This adds no new model coverage.
+Registration took 7 seconds, comparisons 79 and log scanning 5, totaling 91.
+
+The four #458 dispatches used **627 seconds (10m27s)** of one hour.
+Aggregate pilot spend is **33,113 seconds (9h11m53s)**, leaving 2,887 seconds
+(48m07s) under ten hours.
