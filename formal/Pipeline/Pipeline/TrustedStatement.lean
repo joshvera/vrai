@@ -30,6 +30,8 @@ def trusted (m : Name) : Bool :=
     -- accept checks the handle discipline on the erased source and its model entries.
     `Pipeline.Surface.Ast, `Pipeline.Surface.Erase, `Pipeline.Surface.Entries,
     `Pipeline.Surface.Handles, `Pipeline.Surface.Tr.Fx, `Pipeline.Surface.Tr.Accept,
+    -- Alg.op and noOp take the effect language's OpName even on the plain action path.
+    `Pipeline.Fx,
     -- The target model, temporal formulas and the Model.Typed judgment.
     `Pipeline.Model, `Pipeline.Temp, `Pipeline.Typing,
     -- Target terms, value order, evaluation, actions, integer mode and typing rules.

@@ -26,6 +26,13 @@ open Lean StatementAudit
     s!"{indirect}: forbidden {tag} from {owner}"
   reject missing trusted s!"missing theorem {missing}"
   reject ``StatementAuditFixture.wrapper trusted s!"expected theorem {``StatementAuditFixture.wrapper}"
+  -- Both generic assembly results still require proof-side grammar evidence.
+  for n in [``Pipeline.Surface.Tr.Fragment.Whole.Records.complete,
+            ``Pipeline.Surface.Tr.Fragment.Whole.Records.atomsComplete] do
+    let .error msg := StatementAudit.check env n | throwError "accepted {n}"
+    unless msg.contains " from Pipeline.Surface.Tr.Whole.Records.Model" do
+      throwError "unexpected rejection: {msg}"
+    IO.println s!"Rejected {n} with proof-side grammar premises"
   IO.println "Checked direct, transitive, missing and non-theorem statement refusals"
 
 #eval StatementAudit.reviewGate
