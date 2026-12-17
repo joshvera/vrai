@@ -342,6 +342,21 @@ private theorem reservedItem {x : Item} {f : FnItem}
     exact AtLeast.seq (many fun _ => node) (AtLeast.seq (many fun _ => node)
       (paid.member (fun _ => fn) mem))
 
+/-- A method with a reserved body cannot be declared by a second
+source item in the same unit, even under a different owner. -/
+theorem uniqueOwner {st : Check.St} {u : Nat} {f : FnItem} {x y : Item}
+    (inj : BodyLimits.SpanInjective st) (lt : u < st.units.size)
+    (paid : AtLeast k (bodySites f) 1)
+    (a : x ∈ st.units[u]!.file.items) (b : y ∈ st.units[u]!.file.items)
+    (left : f ∈ functions x) (right : f ∈ functions y) : x = y := by
+  apply Classical.byContradiction
+  intro ne
+  have cost : AtLeast k (functionSites f) 1 := AtLeast.seq signatureGrowth paid
+  obtain ⟨xs,ys,run,bound⟩ := (fileRoom inj lt).others (fun _ => item)
+    b (reservedItem right cost) x a ne
+  have := reservedItem left cost xs ys run
+  omega
+
 /-- All declaration inputs are disjoint, including the signature of
 the function that contains the call. Only its body may use this key. -/
 def Outside (k : Key) (f : FnItem) : Item → Prop

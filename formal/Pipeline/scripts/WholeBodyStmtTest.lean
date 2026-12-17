@@ -1131,6 +1131,32 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
   for adjacent in [neighbors key ⟨570,574⟩, neighbors ⟨540,544⟩ key] do
     let .error (.alias 0 (.resolution,10,14)) := BodyLimits.Occurrence.check [adjacent] 0
       | throw (IO.userError "ordinary neighbor reused the action-let resolution")
+  let [.fn method] := (file separate).items
+    | throw (IO.userError "missing action for impl classification")
+  let owner (name : String) (params : List Ident) : ImplItem :=
+    { typeParams := params, traitPath := none, traitArgs := []
+      ty := ⟨name,default⟩, tyArgs := [], items := [method], span := default }
+  let concrete := owner "Concrete" []
+  let generic := owner "Box" [⟨"T",default⟩]
+  let builtin := owner "Int" []
+  let withImpl (i : ImplItem) : St :=
+    { base with units := #[{ (default : Check.SrcUnit) with file := ⟨[.impl i]⟩ }] }
+  let .ok ([(some receiver,none,_)],_) := Check.fnItems.run (withImpl concrete)
+    | throw (IO.userError "concrete impl lost its ordinary header")
+  unless receiver.text == "Concrete" do
+    throw (IO.userError "ordinary header lost its concrete receiver")
+  for (imp,expected) in [(generic,(0,1)),(builtin,(1,0))] do
+    let .ok ([],_) := Check.fnItems.run (withImpl imp)
+      | throw (IO.userError "instance method was also scheduled directly")
+    let .ok ((),registered) := Check.declareCallables.run (withImpl imp)
+      | throw (IO.userError "instance registration failed")
+    let counts := (registered.builtinImpls.length,(registered.genericImpls.getD "Box" []).length)
+    unless counts == expected do
+      throw (IO.userError "impl was registered in the wrong table")
+    let .ok () := BodyLimits.Occurrence.check [⟨[.impl imp]⟩] 0
+      | throw (IO.userError "single instance method failed occurrence selection")
+    let .error (.alias ..) := BodyLimits.Occurrence.check [⟨[.impl imp,.impl concrete]⟩] 0
+      | throw (IO.userError "same action body selected under instance and direct owners")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1707,6 +1733,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.defaultBinary, ``Apart.typedChain, ``Apart.binary, ``Apart.loopThen, ``Apart.conditional,
     ``Sites.fileRoom, ``Sites.AtLeast.member, ``Sites.AtMost.others, ``Sites.reservedBody, ``Sites.outside,
     ``Sites.Outside.function, ``Sites.otherSource, ``Sites.distinctDirect, ``Sites.otherDirect, ``Sites.directNeighbors,
+    ``Sites.uniqueOwner, ``Sites.directOwner, ``Sites.directHeader, ``Sites.instanceSeparate,
+    ``Sites.instanceNeighbor, ``Sites.instanceSource,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

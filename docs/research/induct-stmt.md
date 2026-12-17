@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 608 named
+The `experimental-whole-batch` recipe builds it and checks all 614 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -78,6 +78,15 @@ ordinary visit to that body in the same unit. Other direct bodies
 have no occurrence of the selected resolution. The gate checks
 both preceding and following siblings with distinct expression
 spans and an aliased callee path.
+
+[`Sites.instanceNeighbor`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtHeaders.lean)
+separates direct visits from methods classified for instantiation.
+The positive filter result survives from either registration branch
+to the final environment. A direct occurrence would need a negative
+result at the same impl, since a second owner would duplicate the
+resolution. The gate contrasts concrete, generic and built-in impls.
+The remaining queue proof must carry this classification through
+registration, stamping and both drains.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
