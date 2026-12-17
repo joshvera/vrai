@@ -163,6 +163,10 @@ pub struct TraceArgs {
     /// --max-inconclusive).
     #[arg(long)]
     strict: bool,
+    /// Experimental: check one observed message against a designated send in a
+    /// named step's batch of sends. Requires a single JSON trace with `abstract_send`.
+    #[arg(long, requires = "trace", conflicts_with_all = ["log", "depth_first", "strict", "session", "stream"])]
+    experimental_abstract_sends: bool,
     /// Plumbing for drive libraries (F0022), not for users, so it is left out of --help:
     /// check a run a line at a time, as a driver walks it. It reads requests on stdin, one
     /// JSON object per line, and answers each with a line of JSON on stdout; the protocol and
@@ -278,7 +282,10 @@ pub fn run(args: TraceArgs) -> ExitCode {
             Err(err) => return cannot(&err.to_string(), None, &format!("{path}: {err}\n")),
         }
     };
-    let read = if args.strict {
+    let read = if args.experimental_abstract_sends {
+        spock_types::experimental_abstract_sends(&program, path, &text)
+            .map(|trace| (trace, Vec::new()))
+    } else if args.strict {
         spock_types::strict_trace(&program, path, &text)
     } else {
         spock_types::trace(&program, path, &text).map(|trace| (trace, Vec::new()))
