@@ -288,8 +288,16 @@ tuple children by position, charging for earlier children and the
 final empty list. A failed lookup of a positional constructor stays a
 missing record. Only a named limit can justify a refusal.
 
+[RootAt.recordedGuard](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyGuardRecorded.lean)
+uses the selected declaration and its committed visit, including for a
+failed scan. The ordered prefix identifies the checker state at the
+guard and the slot just after checking the scrutinee. Since that check
+has no expected type, its surviving type equals the one used in the
+pattern check. This rules out an untyped guard scrutinee and recovers
+the constructor table facts at that check.
+
 `OpenVisit` still carries failed bindings, recursive expressions,
-nontrivial actions and missing type or constructor evidence in guards.
+nontrivial actions and missing constructor evidence in guards.
 Proving named limits or checker impossibility for these cases remains
 necessary for `checkedCases`.
 
