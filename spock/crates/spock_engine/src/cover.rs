@@ -273,14 +273,15 @@ fn cover_selected(
     )
 }
 
-/// Experimental F0027 cover with a bound on the number of distinct seeds per stage.
+/// Experimental F0027 cover. A nonzero limit keeps the first K distinct hits.
+/// Pass [`crate::history::SeedSelection::ByDepth`] to spread roots across depths.
 #[cfg(feature = "experimental-history-goals")]
 pub fn with_history(
     program: &Program,
     options: &Options,
     families: &[Family],
     refusals: bool,
-    limit: std::num::NonZeroUsize,
+    selection: impl Into<crate::history::SeedSelection>,
 ) -> (Report, Option<Covered>) {
     if !families.contains(&Family::History) {
         return shared_cover(program, options, families, refusals);
@@ -290,7 +291,7 @@ pub fn with_history(
     if let Some(c) = &mut covered
         && c.failure.is_none()
     {
-        crate::history::ladder(program, options, limit, c);
+        crate::history::ladder(program, options, selection.into(), c);
     }
     (report, covered)
 }

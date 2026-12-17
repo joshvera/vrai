@@ -44,7 +44,7 @@ mod ladder {
     use spock_engine::{
         State, Status, Value,
         cover::{self, Family, Unsupported},
-        history::HistoryGoal,
+        history::{HistoryGoal, SeedSelection},
     };
     use spock_ir::{Event, Program, Seen};
     use std::num::NonZeroUsize;
@@ -56,13 +56,17 @@ mod ladder {
     }
 
     fn stages(p: &Program, workers: usize, k: usize, budget: u64) -> Vec<HistoryGoal> {
-        let (report, covered) = cover::with_history(
-            p,
-            &options(workers, budget),
-            &[Family::History],
-            false,
-            NonZeroUsize::new(k).unwrap(),
-        );
+        selected(p, workers, NonZeroUsize::new(k).unwrap(), budget)
+    }
+
+    fn selected(
+        p: &Program,
+        workers: usize,
+        selection: impl Into<SeedSelection>,
+        budget: u64,
+    ) -> Vec<HistoryGoal> {
+        let (report, covered) =
+            cover::with_history(p, &options(workers, budget), &[Family::History], false, selection);
         let c = covered.unwrap_or_else(|| panic!("{:?}", report.outcome));
         assert!(c.failure.is_none(), "{:?}", c.failure);
         c.history.unwrap()
@@ -300,6 +304,73 @@ mod ladder {
     }
 
     const TOY: &str = include_str!("fixtures/history_read_index.spock");
+
+    #[test]
+    fn by_depth_fills_spare_slots_in_bfs_order_and_keeps_terminal_hits() {
+        let p = common::load(FORK, "m");
+        let spread = |k| selected(&p, 1, SeedSelection::ByDepth(NonZeroUsize::new(k).unwrap()), 10);
+        // Two starts at depth one, then finish at depth two.
+        assert_eq!(spread(1), stages(&p, 1, 1, 10));
+        assert_eq!(spread(3), stages(&p, 1, 3, 10));
+        let two = spread(2);
+        assert_eq!(two[1].seeds.len(), 2);
+        assert_eq!(two[0].witnesses[1].hits[0].depth, 2);
+        let w = &two[1].witnesses[0];
+        assert_eq!(w.hits[1].depth, 0);
+        replay(&p, &w.trace);
+
+        // With no next stage, return both shortest witnesses even under ByDepth.
+        let mut single = p.clone();
+        single.model.covers.truncate(1);
+        let policy = SeedSelection::ByDepth(NonZeroUsize::new(2).unwrap());
+        assert_eq!(selected(&single, 1, policy, 10), stages(&single, 1, 2, 10));
+    }
+
+    #[test]
+    fn by_depth_keeps_a_stale_read_with_an_echo_still_in_flight() {
+        // Ask only for stale and answered. Once elected, a follower cannot
+        // echo a new probe. The useful prefix needs an earlier send and echo.
+        let source = TOY.replace(
+            "Reads::pending, Reads::stale, Reads::reused, Reads::answered",
+            "Reads::stale, Reads::answered",
+        );
+        let p = common::load(&source, "m");
+        let k = NonZeroUsize::new(4).unwrap();
+        let budget = 25_000;
+        let depths = |stage: &HistoryGoal| {
+            stage.witnesses.iter().map(|w| w.hits[0].depth).collect::<Vec<_>>()
+        };
+        let first = selected(&p, 1, k, budget);
+        assert_eq!(depths(&first[0]), [4, 4, 4, 5]);
+        assert!(matches!(first[1].status, Status::BudgetExhausted { .. }));
+        assert!(first[1].witnesses.is_empty());
+
+        let policy = SeedSelection::ByDepth(k);
+        let spread = selected(&p, 1, policy, budget);
+        assert_eq!(spread, selected(&p, 4, policy, budget));
+        assert_eq!(spread[0].distinct, first[0].distinct);
+        assert_eq!(spread[0].projected_distinct, first[0].projected_distinct);
+        assert_eq!(spread[0].witnesses[0], first[0].witnesses[0]);
+        assert_eq!(depths(&spread[0]), [4, 5, 6, 7]);
+        assert_eq!(spread[1].seeds.len(), k.get());
+        assert_eq!(spread[1].status, Status::Reached);
+        let w = &spread[1].witnesses[0];
+        let prefix = w.hits[0].depth;
+        assert!(
+            w.trace[..=prefix]
+                .iter()
+                .any(|s| s.action.is_some_and(|a| p.actions[a.index()].name == "State::echo"))
+        );
+        assert!(spread[0].witnesses.iter().any(|s| s.trace == w.trace[..=prefix]));
+        replay(&p, &w.trace);
+        println!("stale at {prefix}, answered after {} more inputs", w.hits[1].depth);
+
+        let fixed = common::load(&source.replace("self.reuse(c)", "self.request(c)"), "m");
+        let control = selected(&fixed, 1, policy, budget);
+        assert_eq!(control[0].status, Status::Reached);
+        assert!(matches!(control[1].status, Status::BudgetExhausted { .. }));
+        assert!(control[1].witnesses.is_empty());
+    }
 
     #[test]
     fn ladder_beats_flat_at_the_same_total_budget() {

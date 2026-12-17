@@ -3105,7 +3105,7 @@ impl<'a> Search<'a, '_> {
     /// frontier at a budget stop. Each state is distinct and contributes at
     /// most one hit, even when several map keys satisfy the read.
     #[cfg(feature = "experimental-history-goals")]
-    fn history_cover(&mut self, limit: usize) -> Result<Coverage, String> {
+    fn history_cover(&mut self, seeds: &crate::history::Seeds<'_>) -> Result<Coverage, String> {
         let shared = self.shared;
         let compiled = shared.compiled;
         let probe = compiled.history.as_ref().ok_or("missing history probe")?;
@@ -3113,7 +3113,11 @@ impl<'a> Search<'a, '_> {
         let projection = crate::history::Projection::new(shared.program);
         let mut projected = rustc_hash::FxHashSet::default();
         let mut coverage = Coverage::default();
+        // First hits at new depths displace the latest fallback, never an
+        // earlier depth's representative. Keep at most K prefixes in all.
+        let mut fallback = Vec::new();
         for level in 0..self.frontiers.len() {
+            let mut first_at_depth = true;
             let frontier = self.frontiers[level].clone();
             for (index, &id) in frontier.iter().enumerate() {
                 if index.is_multiple_of(4096) && !shared.check_memory(0) {
@@ -3123,7 +3127,10 @@ impl<'a> Search<'a, '_> {
                 let got = unsafe { shared.seen.state(id) };
                 let cur = &as_words(&got)[..compiled.vars];
                 projected.insert(projection.key(shared.program, layout, &mut self.heap, cur)?);
-                if coverage.witnesses.len() == limit {
+                let preferred = !seeds.by_depth || first_at_depth;
+                if coverage.witnesses.len() == seeds.limit
+                    || (!preferred && coverage.witnesses.len() + fallback.len() == seeds.limit)
+                {
                     continue;
                 }
                 let mut hit = None;
@@ -3151,9 +3158,22 @@ impl<'a> Search<'a, '_> {
                 if let Some((action, args)) = hit {
                     let mut trace = self.trace(level, id);
                     trace.push(State { action: Some(action), args, fields: self.fields(cur) });
-                    coverage.witnesses.push((action, trace));
+                    if preferred {
+                        if coverage.witnesses.len() + fallback.len() == seeds.limit {
+                            fallback.pop();
+                        }
+                        coverage.witnesses.push((action, trace));
+                        first_at_depth = false;
+                    } else {
+                        fallback.push((action, trace));
+                    }
                 }
             }
+        }
+        if !fallback.is_empty() {
+            // Stable sort puts each representative before its same-level siblings.
+            coverage.witnesses.extend(fallback);
+            coverage.witnesses.sort_by_key(|(_, trace)| trace.len());
         }
         coverage.projected_distinct = Some(projected.len() as u64);
         Ok(coverage)
@@ -3168,7 +3188,7 @@ impl<'a> Search<'a, '_> {
         if let Mode::CoverFrom(seeds) = _mode
             && seeds.probe.is_some()
         {
-            return self.history_cover(seeds.limit);
+            return self.history_cover(seeds);
         }
         let shared = self.shared;
         let (program, compiled) = (shared.program, shared.compiled);
