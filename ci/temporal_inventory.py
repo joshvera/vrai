@@ -1,0 +1,150 @@
+"""F0023. Match the temporal ledger to a fresh export, without searching any model."""
+import argparse
+from collections import Counter
+from pathlib import Path
+import re
+import tempfile
+
+from props import checked, decode, exact, expectations, indexed, model_instance, require, unique
+
+SNAPSHOT = Path("ci/temporal_inventory.txt")
+
+
+def operators(formula):
+    """Keep the operator tree, including branch bounds, but omit predicate IDs and domains."""
+    (tag, value), = formula.items()
+    if tag in ("State", "Step"):
+        return tag
+    if tag == "Probability":
+        return f"{tag}({value[0]})"
+    if tag == "Paths":
+        op, child = value
+        if isinstance(op, dict):
+            (name, bound), = op.items()
+            op = name if bound is None else f"{name}[{bound}]"
+        return f"{op}({operators(child)})"
+    if tag in ("All", "Any"):
+        value = value[2]
+    children = value if isinstance(value, list) else [value]
+    return f"{tag}({','.join(map(operators, children))})"
+
+
+def generated(refinements):
+    """Derive the exact temporal children from each target, independently of properties."""
+    for ref in refinements:
+        name = ref["name"]
+        yield name + ": initial states", name
+        n = len(ref["fairness"])
+        for i in range(n):
+            yield name + ": fairness" + (f" {i+1}" if n > 1 else ""), name
+
+
+def export(root, tools):
+    paths = sorted(p.relative_to(root).as_posix() for d in ("specs", "examples")
+                   for p in (root / d).rglob("*.spock"))
+    require(paths, "empty temporal corpus")
+    data = checked([tools / "ast_dump", "--inventory", *paths], root)
+    graphs = indexed(map(decode, data.splitlines()), "entry", "Rust graphs")
+    exact("Rust graphs", paths, graphs)
+    with tempfile.TemporaryDirectory() as tmp:
+        checked([tools / "ir_dump", tmp, *paths], root)
+        files = {}
+        for path, graph in graphs.items():
+            require("error" not in graph, f"{path}: {graph.get('error')}")
+            models = unique(((m, None) for m in graph["models"]), path)
+            exact(path, models, graph["lowered"])
+            ir = indexed(graph["inventory"], "model", path)
+            exact(path, [m for m, error in graph["lowered"].items() if error is None], ir)
+            for name, error in graph["lowered"].items():
+                key = f"{path} {name}"
+                if error is not None:
+                    # A refusal cannot hide a temporal request. As in trcensus, only
+                    # simple source-only safety models can be accounted for here.
+                    items = graph["files"][0]["ast"]["items"]
+                    model, = [i["Model"] for i in items if "Model" in i
+                              and i["Model"]["name"]["text"] == name]
+                    require(not model["base"] and all(
+                        "Set" in e and e["Set"]["key"]["text"] in
+                        {"init", "next", "invariants", "step_properties", "constraints",
+                         "step_constraints", "deadlock", "expect", "assumptions", "inductive"}
+                        for e in model["entries"]), f"{key}: unresolved source requests")
+                    yield key, error, None
+                    continue
+                filename = path[:-len(".spock")].replace("/", "_") + f"__{name}.json"
+                require(filename not in files, f"{key}: duplicate IR filename {filename}")
+                files[filename] = key
+                model = decode((Path(tmp) / filename).read_text())["model"]
+                require(model["name"] == name, f"{key}: wrong IR model")
+                for kind, field in (("temporal", "properties"), ("refinement", "refinements")):
+                    names = [p["name"] for p in model.get(field, [])]
+                    require(names == ir[name][kind], f"{key}: Rust {kind} exports disagree")
+                yield key, None, model
+        exact("IR files", files, [p.name for p in Path(tmp).glob("*.json")])
+
+
+def inventory(exports, ledger):
+    models = unique(((key, (error, ir)) for key, error, ir in exports), "Rust models")
+    corpus = {(m, k): row for (m, k), row in ledger.items() if not m.startswith("testbed@")}
+    exact("corpus models", models, [m for m, k in corpus if k == "model"])
+    rows = []
+    counts = Counter()
+    for key, (error, ir) in sorted(models.items()):
+        settings, _, rust = corpus[key, "model"]
+        policy = settings.split()[0]
+        instance = model_instance(key, settings)
+        claims = {k: row for (m, k), row in corpus.items() if m == key}
+        temporal = {k: row for k, row in claims.items() if k.startswith("temporal ")}
+        refs = unique(((k.split(".spock::", 1)[-1].removeprefix("refinement "), k)
+                       for k in claims if k.startswith("refinement ")), key)
+        if error is not None:
+            require(error and policy == "unlowered" and rust == "unsupported:" + error
+                    and not temporal and not refs, f"{key}: unaccounted Rust refusal")
+            counts["unlowered"] += 1
+            continue
+        refinements = ir.get("refinements", [])
+        exact(key + " refinements", indexed(refinements, "name", key), refs)
+        children = unique(generated(refinements), key)
+        props = indexed(ir["properties"], "name", key)
+        direct = {}
+        for name, prop in props.items():
+            if name not in children:
+                offset = f"@{prop['span']['lo']}" if re.fullmatch(r"property [1-9]\d*", name) else ""
+                direct["temporal " + name + offset] = name
+        exact(key + " temporal requests", direct, temporal)
+        exact(key + " synthesized requests", children, set(props) - set(direct.values()))
+        for claim, name in direct.items():
+            status = temporal[claim]
+            require(status[0] == policy and policy in ("run", "slow", "blocked"),
+                    f"{key} {claim}: invalid policy {status[0]}")
+            rows.append((instance, claim, operators(props[name]["formula"]), *status))
+            counts[policy] += 1
+        for name, ref in children.items():
+            parent = refs[ref]
+            # These are sub-obligations of the refinement, not additional C2 verdicts.
+            rows.append((instance, parent + name[len(ref):], operators(props[name]["formula"]),
+                         *claims[parent]))
+            counts["synthesized"] += 1
+    require(sum(counts[p] for p in ("run", "slow", "blocked")), "empty temporal inventory")
+    print(f"{len(models)} models, {len(rows)} temporal predicates: {dict(counts)}")
+    return ("# Generated by just temporal-inventory-write from Rust IR and ci/props_expected.txt\n"
+            "# Refinement children carry their parent's disposition in the temporal differential.\n"
+            "# entry model [bindings=SHA256] | request | operators | policy | Lean | Rust\n"
+            + "".join(" | ".join(row) + "\n" for row in sorted(rows)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true")
+    args = parser.parse_args()
+    root = Path("spock").resolve()
+    text = inventory(export(root, root / "target/release/examples"),
+                     expectations("ci/props_expected.txt", None))
+    if args.write:
+        SNAPSHOT.write_text(text)
+    else:
+        require(SNAPSHOT.read_text() == text,
+                f"stale {SNAPSHOT}, inspect the changes with just temporal-inventory-write")
+
+
+if __name__ == "__main__":
+    main()
