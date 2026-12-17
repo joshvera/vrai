@@ -63,6 +63,14 @@ example (s : Span) (left right : SExpr) (name : String) (fields : List PatternFi
        .mk (.mk .wild s) right s] =
       .error "translator: not yet a match on a literal or tuple pattern" := rfl
 
+-- Inference visits the third arm first. Plainness still comes from
+-- index zero, even when two source arms produce equal values.
+example :
+    ∃ x, (sourceRows 3 [(2,7),(0,4),(1,7)])[0]? = some (0,x) ∧
+      (0,x) ∈ [(2,7),(0,4),(1,7)] := by
+  refine sourceRowAt ?_ (by decide)
+  exact inferFirst (n := 3) (i := 2) (by decide)
+
 -- Permuted bindings must preserve shadowed and inherited reads on exit.
 example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String) :
     let scopes := [("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)] ::
@@ -94,6 +102,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``freshRead, ``injectAt, ``payloadSlot, ``Arguments.tuple,
     ``positional, ``inferredSome, ``genericNullary, ``rowPayload, ``namedVariant,
     ``LiteralTree.lookups, ``structPatternLimit, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
+    ``inferFirst, ``sourceRowAt,
     ``stepArmLookups, ``stepArmPlan,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,

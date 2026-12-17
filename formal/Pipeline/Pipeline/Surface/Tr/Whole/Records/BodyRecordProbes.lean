@@ -108,4 +108,42 @@ theorem leaveLookup {scopes : List (List (String × α × β))}
           rw [hit] at agree
           simp only [List.tail_cons,List.findSome?_cons,h,hit] <;> exact agree
 
+/-- The inference probe promotes one index and leaves every other
+index in its original order. Equal bodies still have distinct indices. -/
+theorem inferFirst {i n : Nat} (hit : i ∈ List.range n) :
+    (i :: (List.range n).filter (· != i)).Perm (List.range n) := by
+  rw [← List.nodup_range.erase_eq_filter i]
+  exact (List.perm_cons_erase hit).symm
+
+def sourceRows (n : Nat) (rows : List (Nat × α)) :=
+  (List.range n).filterMap fun i => rows.find? (·.1 == i)
+
+private theorem restored {rows : List (Nat × α)} {order : List Nat}
+    (has : ∀ i ∈ order, i ∈ rows.map Prod.fst) :
+    (order.filterMap fun i => rows.find? (·.1 == i)).map Prod.fst = order := by
+  induction order with
+  | nil => rfl
+  | cons i rest ih =>
+    obtain ⟨row,mem,same⟩ := List.mem_map.mp (has i (.head _))
+    cases found : rows.find? (·.1 == i) with
+    | none => exact False.elim ((List.find?_eq_none.mp found row mem) (beq_iff_eq.mpr same))
+    | some r =>
+      have key := List.find?_some found
+      have eq : r.1 = i := eq_of_beq key
+      simp only [List.filterMap_cons,found,List.map_cons,eq]
+      exact congrArg (i :: ·) (ih (fun j h => has j (.tail _ h)))
+
+/-- Sorting the checker's results recovers the actual checked pair
+at each source position, including the arm supplying plainness. -/
+theorem sourceRowAt {rows : List (Nat × α)} {i n : Nat}
+    (order : (rows.map Prod.fst).Perm (List.range n)) (lt : i < n) :
+    ∃ x, (sourceRows n rows)[i]? = some (i,x) ∧ (i,x) ∈ rows := by
+  have keys : (sourceRows n rows).map Prod.fst = List.range n :=
+    restored (fun _ h => order.mem_iff.mpr h)
+  have found := List.getElem?_range lt
+  rw [← keys,List.getElem?_map] at found
+  obtain ⟨⟨j,x⟩,hit,rfl⟩ := Option.map_eq_some_iff.mp found
+  obtain ⟨_,_,read⟩ := List.mem_filterMap.mp (List.mem_of_getElem? hit)
+  exact ⟨x,hit,List.mem_of_find?_eq_some read⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
