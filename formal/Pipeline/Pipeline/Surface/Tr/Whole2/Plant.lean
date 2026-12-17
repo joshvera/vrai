@@ -158,12 +158,12 @@ def moveTo (n : Int) : Action :=
   .letAct "State::move_to.dest" (.intLit n) (.ret (.var "State::move_to.dest"))
 
 def phaseCase (n : Int) (yes no : Action) : Action :=
-  let test := TypedTLA.Expr.eq (.var "next.$s") (.intLit n)
+  let test := TypedTLA.Expr.eq (.var "$s") (.intLit n)
   .any [.req test yes,.req (.not test) no]
 
 def target : Pipeline.Model :=
   { init := .ret (.intLit 0)
-    next := .letAct "next.$s" (.var "self")
+    next := .letAct "$s" (.var "self")
       (phaseCase 0 (.any [moveTo 1,moveTo 2]) (phaseCase 2 (moveTo 3) (.ret (.var "self"))))
     deadlock := false, cfg := elabCfg, fairness := [], assumes := [], invs := [],
     constraints := [], stepConstraints := [], stepProps := [], terminal := none }
@@ -174,7 +174,7 @@ def expected (ok : target.Typed .int) : TFull :=
     constraintNames := [], stepConstraintNames := [], stepPropNames := [], terminalName := none,
     inductiveInv := some [], rankings := .ok [] }
 
-private abbrev env := (Pipeline.Model.selfTy .int).extend "next.$s" .int
+private abbrev env := (Pipeline.Model.selfTy .int).extend "$s" .int
 private abbrev dest (n : Int) := assigned env "State::move_to.dest" n
 
 private theorem moveHit (r : Rest) (t : Tables st) (lo k : Nat) {lit}
