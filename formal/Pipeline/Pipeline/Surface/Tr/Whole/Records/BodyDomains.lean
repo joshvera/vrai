@@ -64,44 +64,6 @@ private def cap (n : Nat) := min n (maxTyVals + 1)
 private def boundedPow (base exponent : Nat) : Nat :=
   if base < 2 then base ^ exponent else cap (base ^ min exponent 13)
 
-private def sizeOfDomain (c : Cx) (s : Span) :
-    Nat → CTy → Except Problem Nat
-  | 0, _ => stop c s .bodyFuel "type domain"
-  | n+1, t => do
-    let size := sizeOfDomain c s n
-    let productOf (ts : List CTy) := do
-      let mut acc := 1
-      for a in ts do
-        let b ← sizeOfDomain c s (n-1) a
-        acc := cap (acc*b)
-      if acc > maxTyVals then stop c s .productSize s!"product exceeds {maxTyVals}"
-      pure acc
-    match t with
-    | .bool => return 2
-    | .range lo hi =>
-      let some l := boundValue c lo | stop c s .openEnumeration lo
-      let some h := boundValue c hi | stop c s .openEnumeration hi
-      return cap (h-l+1).toNat
-    | .set a => return boundedPow 2 (← size a)
-    | .map k v =>
-      let x ← size k
-      let y ← size v
-      return boundedPow (y+1) x
-    | .tuple ts => productOf ts
-    | .option _ | .def_ _ =>
-      if let .def_ i := t then
-        match c.st.types[i]? with
-        | some {kind := .struct fs, ..} => return ← productOf (fs.map (·.ty))
-        | some {kind := .atoms xs, ..} => return xs.length
-        | some {kind := .variant _, ..} => pure ()
-        | _ => stop c s .unenumerableType s!"type {i}"
-      let mut total := 0
-      for k in ctors c t do
-        let a ← productOf (k.fields.map (·.ty))
-        total := cap (total+a)
-      return total
-    | _ => stop c s .unenumerableType "no finite domain rule"
-
 /-- The recording key can outlive a declaration boundary (constant
 values), or refer to an earlier one (retained bounds). Keep the source
 type scope separate from the final state used for annotation replay. -/
@@ -112,22 +74,82 @@ instance : Coe ScanCx Cx := ⟨ScanCx.toCx⟩
 
 abbrev ValueVisit := ScanCx → Nat → Expr → Result
 
-/-- Walk the bounds in the unit of each canonical expression. The generated
-check starts each expression at a new budget. A binder inherits its budget. -/
-def bounds (visit : ValueVisit) (c : ScanCx) (s : Span) (main : Option Nat) :
+/-- trBound and trAt each spend one unit before the bound expression. -/
+private def rangeBounds (visit : ValueVisit) (c : ScanCx) (s : Span) (fuel : Nat)
+    (lo hi : String) : Result := do
+  for key in [lo,hi] do
+    let some (e,u,_) := c.st.boundExprs.get? key | missing c s s!"range bound {key}"
+    let scope := c.st.boundContext key
+    visit { c with unit := u, key := c.st.boundOwner key, source := Thunk.mk fun _ => some scope }
+      (fuel-2) e
+
+private inductive DomainStep where
+  | typeDom | tyDom | tyVals | variantVals
+
+/-- Spend one unit per domain call, including dispatches on the same
+type. Siblings share the remaining budget. Check bounds on this same
+path so a range under a product or collection inherits the exact fuel. -/
+private def sizeOfDomain (visit : ValueVisit) (c : ScanCx) (s : Span) :
+    Nat → DomainStep → CTy → Except Problem Nat
+  | 0, _, _ => stop c s .bodyFuel "type domain"
+  | n+1, step, t => do
+    let child := sizeOfDomain visit c s n
+    let productOf (ts : List CTy) := do
+      let mut acc := 1
+      for a in ts do
+        let b ← child .tyVals a
+        acc := cap (acc*b)
+      if acc > maxTyVals then stop c s .productSize s!"product exceeds {maxTyVals}"
+      pure acc
+    match step with
+    | .typeDom =>
+      let listed := match t with
+        | .option _ | .tuple _ => true
+        | .def_ i => match c.st.types[i]? with
+          | some {kind := .struct _, ..} | some {kind := .variant _, ..} => true
+          | _ => false
+        | _ => false
+      child (if listed then .tyVals else .tyDom) t
+    | .tyDom => match t with
+      | .bool => return 2
+      | .range lo hi =>
+        rangeBounds visit c s n lo hi
+        let some l := boundValue c lo | stop c s .openEnumeration lo
+        let some h := boundValue c hi | stop c s .openEnumeration hi
+        return cap (h-l+1).toNat
+      | .set a => return boundedPow 2 (← child .typeDom a)
+      | .map k v =>
+        let x ← child .typeDom k
+        let y ← child .typeDom v
+        return boundedPow (y+1) x
+      | .def_ i => match c.st.types[i]? with
+        | some {kind := .atoms xs, ..} => return xs.length
+        | _ => stop c s .unenumerableType s!"type {i}"
+      | _ => stop c s .unenumerableType "no finite domain rule"
+    | .tyVals => match t with
+      | .tuple ts => productOf ts
+      | .def_ i => match c.st.types[i]? with
+        | some {kind := .struct fs, ..} => productOf (fs.map (·.ty))
+        | some {kind := .variant _, ..} => child .variantVals t
+        | _ => child .tyDom t
+      | .option _ => child .variantVals t
+      | _ => child .tyDom t
+    | .variantVals =>
+      let mut total := 0
+      for k in ctors c t do
+        let a ← productOf (k.fields.map (·.ty))
+        total := cap (total+a)
+      return total
+
+/-- The generated state check walks tyOk and starts each trBound at 1000. -/
+def bounds (visit : ValueVisit) (c : ScanCx) (s : Span) :
     Nat → CTy → Result
-  | 0, _ => if main.isSome then stop c s .typeCheckDepth "generated check depth 400"
-            else stop c s .bodyFuel "type binder"
+  | 0, _ => stop c s .typeCheckDepth "generated check depth 400"
   | n+1, t => do
-    if main.isSome && natNested t then return
-    let go := bounds visit c s main n
+    if natNested t then return
+    let go := bounds visit c s n
     match t with
-    | .range lo hi =>
-      for key in [lo,hi] do
-        let some (e,u,_) := c.st.boundExprs.get? key | missing c s s!"range bound {key}"
-        let scope := c.st.boundContext key
-        visit { c with unit := u, key := c.st.boundOwner key, source := Thunk.mk fun _ => some scope }
-          (if main.isSome then 998 else n-2) e
+    | .range lo hi => rangeBounds visit c s 1000 lo hi
     | .tuple ts => ts.forM go
     | .map a b => go a; go b
     | .seq a | .option a | .set a => go a
@@ -135,7 +157,7 @@ def bounds (visit : ValueVisit) (c : ScanCx) (s : Span) (main : Option Nat) :
       if c.st.opaqueTys.contains i then return
       match c.st.types[i]? with
       | some {kind := .struct fs, ..} =>
-        if main.isNone || c.st.typeUnits[i]? == main then for f in fs do go f.ty
+        if c.st.typeUnits[i]? == some c.unit then for f in fs do go f.ty
       | some {kind := .variant cs, ..} => for k in cs do for f in k.fields do go f.ty
       | _ => pure ()
     | _ => pure ()
@@ -143,12 +165,6 @@ def bounds (visit : ValueVisit) (c : ScanCx) (s : Span) (main : Option Nat) :
 inductive Mode where
   | set | union | sequence | sum | choose
   deriving BEq
-
-/-- For a closed element type, tyDom spends one unit on Bool or atoms.
-Each set layer enters typeDom and then tyDom again. -/
-private def outerEnumeration (c : Cx) (s : Span) : CTy → Nat → Result
-  | .set t, n => outerEnumeration c s t (n-2)
-  | _, n => budget c s n "outer set enumeration"
 
 /-- An empty sequence fold never visits the remaining binders or projection. -/
 def domains (visit : ValueVisit) (c : ScanCx) (fuel : Nat) (mode : Mode) (bs : List Binder) :
@@ -164,8 +180,9 @@ def domains (visit : ValueVisit) (c : ScanCx) (fuel : Nat) (mode : Mode) (bs : L
     if (simple p).isNone then pattern c true (n-1) t p
     match d with
     | .type _ =>
-      bounds visit c s none (n-2) t
-      let size ← sizeOfDomain c s (n-2) t
+      -- A typed outer probe starts tyDom with more fuel than this path.
+      -- For listed types it immediately falls back to the symbolic union.
+      let size ← sizeOfDomain visit c s (n-2) .typeDom t
       if mode == .sequence && size == 0 then return false
     | .in_ e =>
       if let some (.seq _) := typed c e.sp then
@@ -179,7 +196,7 @@ def domains (visit : ValueVisit) (c : ScanCx) (fuel : Nat) (mode : Mode) (bs : L
       -- trUnion probes the type separately from translating the domain.
       -- Exhaustion propagates even when the symbolic union would fit.
       if mode == .union && i+1 < count && c.toCx.closedValues t then
-        outerEnumeration c s t (n-1)
+        discard <| sizeOfDomain visit c s (n-1) .tyDom t
       if mode == .sequence then
         match enumeration c e with
         | .error msg | .ok (.fallback msg) => stop c e.sp .openEnumeration msg
