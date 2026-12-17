@@ -1,0 +1,46 @@
+// The last key is fresh at n = 0 and repeats the first key at n = 1.
+type Side = | Left | Right
+
+fn swap(s: Side) -> Side {
+    match s { Left => Right, Right => Left }
+}
+
+fn to_right(s: Side) -> Side {
+    match s { Left => Right, Right => Right }
+}
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { State { n: 1 } }
+
+    fn constant(self) -> Bool {
+        let m = {1 -> 10, 1 -> 20};
+        m[1] == 20
+    }
+    fn computed(self) -> Bool {
+        let m = {0 -> 10, 2 -> 30, 1 - self.n -> 10};
+        m[1 - self.n] == 10
+    }
+    fn distinct(self) -> Bool {
+        let m = {self.n -> 10, self.n + 1 -> 20};
+        m[self.n] == 10 && m[self.n + 1] == 20 && m.update(self.n, 30)[self.n] == 30
+    }
+    fn repeated_tag(self) -> Bool {
+        let k = if self.n == 0 { Left } else { Right };
+        let m = {k -> 10, to_right(k) -> 20};
+        m[Right] == 20
+    }
+    fn opposite_tags(self) -> Bool {
+        let k = if self.n == 0 { Left } else { Right };
+        let m = {k -> 10, swap(k) -> 20};
+        m[k] == 10 && m[swap(k)] == 20
+    }
+    fn masked(self) -> Bool {
+        if self.n == 0 { self.computed() } else { true }
+    }
+}
+model duplicate_constant { init = State::init; next = State::next; invariants = [State::constant]; }
+model duplicate_computed { init = State::init; next = State::next; invariants = [State::computed]; }
+model duplicate_tag { init = State::init; next = State::next; invariants = [State::repeated_tag]; }
+model valid_updates { init = State::init; next = State::next; invariants = [State::distinct, State::masked, State::opposite_tags]; }
