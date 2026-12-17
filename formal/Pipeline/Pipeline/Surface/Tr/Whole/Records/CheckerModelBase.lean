@@ -22,7 +22,7 @@ theorem Safe.pushType a : Safe (Check.pushType a) := by
   intro b r s pre v t h
   cases h
   apply pre.trans
-  refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
+  refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,id,
     fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩⟩
   · simp
   · intro i h

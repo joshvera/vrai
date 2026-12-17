@@ -77,6 +77,78 @@ theorem noOpaque (w : History g m st) : st.opaqueTys = [] := by
     recordingStartOfStable (w := w) (resolvedInputStability w)]
   rfl
 
+private def Home (v : Visit) :=
+  (v.job.localState v.before).cur < v.before.units.size
+
+private theorem queueHomes {n} (run : (queue n).run s = .ok (xs,t))
+    (all : ∀ v ∈ xs, Completed v) (start : Located s) :
+    Located t ∧ ∀ v ∈ xs, Home v := by
+  suffices Located t ∧ ∀ v ∈ [] ++ xs, Home v from this
+  refine (drain (xs := []) (P := fun b prev => Located b ∧ ∀ v ∈ prev, Home v)
+    (Q := Completed) ?_ run ⟨start,by simp⟩ all).2
+  intro b prev mb ms z pop before job
+  have good : Located {b with pending := ms} :=
+    ⟨before.1.1,before.1.2.1,fun j mem => before.1.2.2 j (by rw [pop]; exact .tail _ mem)⟩
+  have effect : Progress true {b with pending := ms} z :=
+    (Safe.job (.instanceOf mb)).progress job
+  refine ⟨effect.located good,List.forall_mem_append.mpr ⟨before.2,?_⟩⟩
+  intro v mem; cases List.mem_singleton.mp mem
+  exact before.1.2.2 mb (by rw [pop]; exact .head _)
+
+private theorem homes (w : History g m st) : ∀ v ∈ w.visits, Home v := by
+  obtain ⟨p⟩ := phases w
+  have all := w.completed
+  rw [p.visits] at all ⊢
+  obtain ⟨pre,late⟩ := List.forall_mem_append.mp all
+  have start : Located w.source := by
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+    simp [Located,BodyEntry.recordingStart]
+  have jobs := direct p.calls
+  have first := queueHomes p.first (List.forall_mem_append.mp pre).2
+    (jobs.effect.located ((setupRun p.setup).2.2.2.1 start))
+  have middle : Progress true p.defined p.lowered :=
+    (show Pass.Safe (Check.inUnit 0 (Check.lowerModel false)) by checker_effect).progress p.model
+  refine List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr ⟨?_,first.2⟩,
+    (queueHomes p.second late (middle.located first.1)).2⟩
+  intro v mem
+  have pos := List.mem_map_of_mem (f := Visit.job) mem
+  rw [jobs.jobs] at pos
+  obtain ⟨⟨u,h⟩,hj,job⟩ := List.mem_map.mp pos
+  obtain ⟨j,bound,entry⟩ := List.mem_flatMap.mp hj
+  obtain ⟨_,_,eq⟩ := List.mem_map.mp entry
+  cases eq
+  unfold Home
+  rw [← job,(jobs.steps v mem).1.toEffect.env.units]
+  exact List.mem_range.mp bound
+
+theorem unitAt {i p} (pos : At w i p) : p.start.cur < st.units.size := by
+  obtain ⟨v,hv,hit⟩ := Option.bind_eq_some_iff.mp pos.position
+  have mem := List.mem_of_getElem? hv
+  obtain ⟨ph⟩ := phases w
+  have cuts := intervals ph
+  rw [cuts.total.units,← (cuts.cut _ mem).1.units]
+  have home := homes w v mem
+  obtain ⟨k,sig,z,read,_⟩ := checkedAt w hv
+  rw [blockAt,read] at hit
+  cases sig with
+  | none => contradiction
+  | some a =>
+    change (enter v.job k a z).toOption = some p at hit
+    cases result : enter v.job k a z with
+    | error _ => rw [result] at hit; contradiction
+    | ok q =>
+      rw [result] at hit; cases hit
+      rw [(entered result).2.2.1]
+      unfold lookup at read
+      obtain ⟨⟨_,u⟩,key,last⟩ := bindResult read
+      have state := (Prod.mk.inj (Prod.mk.inj (Except.ok.inj last)).2).2
+      rw [← state]
+      have keep : Effect true (v.job.localState v.before) u := by
+        refine Safe.run ?_ key
+        cases v.job <;> unfold Job.key <;> checker_effect
+      rw [keep.cur]
+      exact home
+
 end Pass
 
 private theorem localEnd {v : Visit} (h : Completed v) :

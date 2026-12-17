@@ -51,7 +51,7 @@ structure Step (n : Nat) : Prop where
   instGenericAt : ∀ a b c, Safe (Check.instGenericAt n a b c)
   instTysAt : ∀ a b c, Safe (Check.instTysAt n a b c)
   matchPatAt : ∀ a b c d e, Safe (Check.matchPatAt n a b c d e)
-  stampImplAt : ∀ a b c d, Safe (Check.stampImplAt n a b c d)
+  stampImplAt : ∀ u i o sub b r, (Located r → u < r.units.size) → From b r (Check.stampImplAt n u i o sub)
   ensureMonoAt : ∀ a, Safe (Check.ensureMonoAt n a)
   pureMethodAt : ∀ a b, Safe (Check.pureMethodAt n a b)
   selfCallAt : ∀ a b c d e, Safe (Check.selfCallAt n a b c d e)

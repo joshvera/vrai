@@ -10,7 +10,7 @@ namespace Pass
 
 variable {s t z st : St} {xs : List Visit} {js : List Slot}
 
-private theorem entered {j k a p} (ok : enter j k a s = .ok p) :
+theorem entered {j k a p} (ok : enter j k a s = .ok p) :
     p.key = k ∧ p.item = j.item ∧ p.start.cur = s.cur ∧ p.sig = a ∧
       p.start.record = s.record := by
   unfold enter at ok
@@ -87,7 +87,7 @@ theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
 Start the ordinary book only once the type names are available. -/
 theorem setupRun (ok : declarations.run s = .ok ([],t)) :
     Stable s t ∧ t.record = s.record ∧ t.opaqueTys = s.opaqueTys ∧
-    (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
+    (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
   obtain ⟨_,a,types,h⟩ := bindRun ok
   obtain ⟨_,b,consts,h⟩ := bindRun h
@@ -104,7 +104,7 @@ theorem setupRun (ok : declarations.run s = .ok ([],t)) :
       (Safe.defineConsts.progress finish))
   have middle := (declare calls).after post
   refine ⟨Eq.trans middle.trail.env.input pre.input,middle.record.trans pre.record,
-    middle.clear.trans pre.clear,?_⟩
+    middle.clear.trans pre.clear,middle.located ∘ pre.located,?_⟩
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
   have h := Book.start (empty.grow (pre.growth (middle.trail.unique unique).order))
@@ -124,7 +124,7 @@ private theorem emptyStart (st : St) : Account (BodyEntry.recordingStart st) [] 
 theorem setup (p : Phases w) :
     Stable w.source p.declared ∧
     (BodyLimits.Declaration.Distinct st → Account p.declared p.direct) := by
-  obtain ⟨stable,_,_,start⟩ := setupRun p.setup
+  obtain ⟨stable,_,_,_,start⟩ := setupRun p.setup
   refine ⟨stable,?_⟩
   intro selected
   have run := p.stable stable (fun v hv => (completed w v hv).input) (model p).input

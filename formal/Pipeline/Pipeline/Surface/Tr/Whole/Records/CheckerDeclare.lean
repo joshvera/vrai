@@ -142,8 +142,61 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
   obtain ⟨returns,y,prep,checking⟩ := bindRun afterUnit
   have ex : Progress true {a with cur := u} x := (show Safe Check.unit by checker_effect).progress unit
   have ey : Progress true x y := by
-    refine Safe.progress ?_ prep
-    checker_effect
+    have valid : u < x.units.size := by
+      rw [ex.toEffect.env.units]
+      exact List.mem_range.mp hu
+    refine (show From true x _ from ?_) (.refl _) prep
+    apply loop
+    intro item acc
+    cases item <;> dsimp only <;> try checker_effect
+    case impl i =>
+      apply seq
+      · checker_effect
+      intro builtin
+      split
+      · apply seq
+        · intro s prior v t ok
+          cases ok
+          apply prior.trans
+          refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,?_,
+            fun _ => .same rfl rfl rfl rfl rfl rfl rfl⟩
+          intro h
+          refine ⟨h.1,?_,h.2.2⟩
+          intro k imp mem
+          rcases List.mem_append.mp mem with old | new
+          · exact h.2.1 _ _ old
+          · cases List.mem_singleton.mp new
+            exact (show u < s.units.size by rwa [prior.toEffect.env.units])
+        · checker_effect
+      · apply seq
+        · checker_effect
+        intro mono
+        split
+        · apply seq
+          · checker_effect
+          intro key
+          apply seq
+          · intro s prior v t ok
+            cases ok
+            apply prior.trans
+            refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,?_,
+              fun _ => .same rfl rfl rfl rfl rfl rfl rfl⟩
+            intro h
+            refine ⟨?_,h.2⟩
+            intro k rows hit j imp mem
+            simp only [Std.HashMap.get?_insert] at hit
+            split at hit
+            · cases hit
+              rcases List.mem_append.mp mem with old | new
+              · rw [Std.HashMap.getD_eq_getD_getElem?] at old
+                cases decl : s.genericImpls[key]? <;> rw [decl] at old
+                · contradiction
+                · exact h.1 key _ decl _ _ old
+              · cases List.mem_singleton.mp new
+                exact (show u < s.units.size by rwa [prior.toEffect.env.units])
+            · exact h.1 _ _ hit _ _ mem
+          · checker_effect
+        · checker_effect
   clear unit prep inside body afterUnit
   have start := ex.trans ey
   rw [StateT.run_bind,itemsRun,okBind] at checking

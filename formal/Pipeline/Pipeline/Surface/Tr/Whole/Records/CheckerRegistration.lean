@@ -37,6 +37,7 @@ theorem absent {k : String} (miss : ¬ s.callables.contains k = true) :
   exact Std.HashMap.getElem?_eq_none (by simpa using miss)
 
 private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signature}
+    {r : St} (base : Progress b r s) (valid : Located r → mb.unit < r.units.size)
     (absent : s.callables.get? mb.key = none) (prior : Progress b s z)
     (sig : signature (some c) = some a)
     (kind : mb.item.kind = (if a.action then .action else .fn))
@@ -47,11 +48,13 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     (order : t.callableOrder = mb.key :: z.callableOrder)
     (input : Stable z t) (cur : t.cur = z.cur) (record : t.record = z.record)
     (names : t.names = z.names) (generic : t.genericStructs = z.genericStructs)
-    (clear : t.opaqueTys = z.opaqueTys) (tables : Tables z t) :
-    Progress b s t := by
-  apply prior.trans
-  refine ⟨⟨input,cur,record,fun _ => ⟨names,generic⟩,by rw [order]; exact List.suffix_cons _ _,?_,?_⟩,
-    clear,fun _ => tables⟩
+    (clear : t.opaqueTys = z.opaqueTys) (tables : Tables z t)
+    (impl : t.genericImpls = z.genericImpls) (builtin : t.builtinImpls = z.builtinImpls) :
+    Progress b r t := by
+  have all := base.trans prior
+  refine ⟨all.toEffect.trans ⟨input,cur,record,fun _ => ⟨names,generic⟩,
+    by rw [order]; exact List.suffix_cons _ _,?_,?_⟩,
+    clear.trans all.clear,?_,fun h => (all.tables h).trans tables⟩
   · intro k hk
     have ne : mb.key ≠ k := by intro e; apply hk; rw [order,e]; exact .head _
     rw [calls,items,Std.HashMap.get?_insert,Std.HashMap.get?_insert,
@@ -62,10 +65,23 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     have fresh := (prior.outside mb.key (List.nodup_cons.mp nd).1).1.trans absent
     exact Growth.register fresh sig kind arity items calls queue
 
+  · intro loc
+    have good := all.located loc
+    unfold Located
+    rw [impl,builtin,queue,tables.units]
+    refine ⟨good.1,good.2.1,?_⟩
+    intro j hj
+    rcases List.mem_append.mp hj with h | h
+    · exact good.2.2 _ h
+    · cases List.mem_singleton.mp h
+      rw [show z.units = r.units from congrArg BodyLimits.Cache.Source.units all.input]
+      exact valid loc
+
 private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
+    {r : St} (base : Progress b r s) (valid : Located r → u < r.units.size)
     (cur : s.cur = u) (miss : s.callables.get? k = none)
     (ok : (Check.declareMonoAt (n+1) k o f).run s = .ok ((),t)) :
-    Progress b s {t with pending := t.pending ++ [⟨u,o,k,f,sub⟩]} := by
+    Progress b r {t with pending := t.pending ++ [⟨u,o,k,f,sub⟩]} := by
   rw [Check.declareMonoAt.eq_def] at ok
   dsimp only at ok
   let mb : Check.Pending := ⟨u,o,k,f,sub⟩
@@ -83,21 +99,20 @@ private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
     have eq : a.cur = mb.unit := pre.cur.trans cur
     refine register (mb := mb) (a := ⟨ps,f.kind == .action,ret⟩)
       (c := match f.kind with | .fn => .fn ps ret | .action => .action ps ret)
-      miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl (.same rfl rfl rfl rfl rfl rfl rfl)
+      base valid miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl (.same rfl rfl rfl rfl rfl rfl rfl) rfl rfl
     · cases f.kind <;> rfl
     · dsimp only [mb]; cases f.kind <;> rfl
     · dsimp only [mb] at *
       rw [eq]
 
 theorem stamp {n} (safe : ∀ d, n = d+1 → ∀ a, Safe (Check.tyAt d a)) u imp o sub :
-    Safe (Check.stampImplAt (n+1) u imp o sub) := by
+    ∀ b r, (Located r → u < r.units.size) → From b r (Check.stampImplAt (n+1) u imp o sub) := by
   rw [Check.stampImplAt.eq_def]
   dsimp only
-  intro b r
+  intro b r valid
   apply seq (Safe.showTy _ _ _)
   intro name
-  apply Safe.inDeclaration
-  intro y hy
+  apply underDeclaration
   apply Safe.withSelfTy
   apply seq
   · apply loop
@@ -110,10 +125,9 @@ theorem stamp {n} (safe : ∀ d, n = d+1 → ∀ a, Safe (Check.tyAt d a)) u imp
     · rename_i miss
       obtain ⟨⟨⟩,z,one,rest⟩ := bindRun ok
       cases rest
-      apply pre.trans
       cases n with
       | zero => rw [Check.declareMonoAt.eq_def] at one; contradiction
-      | succ n => exact install (safe n rfl) (pre.cur.trans hy) (absent miss) one
+      | succ n => exact install (safe n rfl) pre valid pre.cur (absent miss) one
   · intro; apply ret
 
 end Pass
