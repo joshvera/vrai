@@ -188,19 +188,26 @@ whole-model-census exporter: experimental-whole-model
 experimental-whole-batch:
     #!/usr/bin/env bash
     set -euo pipefail
+    lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyProvenance
+    lake build Pipeline.Surface.Tr.Whole.Records.BodySound
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
-    grep -Fxq 'Verified 107 statement axiom reports' "$log"
+    grep -Fxq 'Verified 108 statement axiom reports' "$log"
+    lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
+    grep -Fxq 'Verified 20 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
+    lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
+    grep -Fxq 'Verified 15 checker schedule axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
     grep -Fxq 'Checked committed entries, named parameters and queued instances' "$log"
+    grep -Fxq 'Checked selected generic initializer across the second drain' "$log"
     grep -Fxq 'Checked four whole-body translation limits' "$log"
+    grep -Fxq 'Checked two ordered predicate sites against one committed dispatch' "$log"
     grep -Fxq 'Checked recording, subset hygiene, Option syntax and predicate signatures' "$log"
     grep -Fxq 'Checked declaration key conflicts before root selection' "$log"
     grep -Fxq 'Checked reached bodies and the production budget' "$log"
@@ -215,10 +222,12 @@ experimental-whole-batch:
     grep -Fxq 'Checked 45 generated binder roles' "$log"
     grep -Fxq 'Checked generated range invariants and binder domains across declaration orders and units' "$log"
     grep -Fxq 'Checked active declaration keys at roots, nested actions and recursive calls' "$log"
+    grep -Fxq 'Checked recursive predicate fuel at depths 1, 164, 165 and 200 and mutual calls' "$log"
     grep -Fxq 'Checked shared bounds under both specialized recording owners' "$log"
     grep -Fxq 'Checked computed range equality at generic instantiation' "$log"
     grep -Fxq 'Checked declaration scope for alias cache in both orders' "$log"
     grep -Fxq 'Checked declaration scope for constant cache in both orders' "$log"
+    grep -Fxq 'Checked concrete impl identity and initializer result in both first-use orders' "$log"
     grep -Fxq 'Checked fresh cache resolution, mutations and reordered maps' "$log"
     grep -Fxq 'Checked generic alias substitutions in both orders' "$log"
     lake env lean -j1 scripts/CheckerWritesTest.lean | tee "$log"

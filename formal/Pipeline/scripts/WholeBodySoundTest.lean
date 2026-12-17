@@ -1,0 +1,50 @@
+import Lean.CoreM
+import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BodySound
+import Pipeline.Surface.Tr.Whole.Records.Layout
+
+/-! F0019, #440. Exercise the existing layout family and check the
+ordered request identity against the actual input predicate. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodySound
+open _root_.Surface
+open Whole2 (Ref)
+open BodyLimits (RequestRoots)
+
+/-- The mixed and counter layout proofs already supply the first projection. -/
+theorem withLayouts (laws : Laws)
+    (children : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs → Children rs p.S) :
+    Sound (checkedBodies Layout) :=
+  checkedSoundOf laws Layout.sound children
+
+/-- Changing only a path span must fail, even for two occurrences of the
+same declaration. A key lookup or unordered membership would lose this. -/
+theorem rejectMovedTest {p : Input} {rs : RequestRoots p.st} {r : Ref} {q} {i : Nat}
+    (input : p.predicates[i]? = some r) (selected : rs.tests[i]? = some q)
+    (changed : r.pathSpan ≠ q.val.site) : ¬ InputFor p rs := by
+  intro h
+  obtain ⟨a,hit,same⟩ := h.occurrence input
+  obtain rfl := Option.some.inj (hit.symm.trans selected)
+  exact changed (congrArg BodyLimits.Root.site same)
+
+/-- A collapsed duplicate is also a different request list. -/
+theorem rejectMissingTest {p : Input} {rs : RequestRoots p.st} {r : Ref} {i : Nat}
+    (input : p.predicates[i]? = some r) (missing : rs.tests[i]? = none) :
+    ¬ InputFor p rs := by
+  intro h
+  obtain ⟨_,hit,_⟩ := h.occurrence input
+  rw [missing] at hit
+  contradiction
+
+private def audited : List Lean.Name := [
+  ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
+  ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
+  ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
+
+#eval show Lean.CoreM Unit from do
+  for name in audited do
+    for ax in ← Lean.collectAxioms name do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{name} depends on {ax}"
+  IO.println s!"Verified {audited.length} checked body soundness axiom reports"
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodySound

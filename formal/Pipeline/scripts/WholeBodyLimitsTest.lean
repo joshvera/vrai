@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
 /-! Graph-level controls for #440. Limit fixtures require a successful recording
@@ -24,7 +25,7 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item := [])
     (initBody : Option Block := none) (predicate : Option FnItem := none)
     (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := [])
-    (namedNext := false) : Graph :=
+    (namedNext := false) (initial : ModelEntry := entry "init" 232) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
@@ -43,7 +44,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .struct ⟨ident "State" 33, [], [⟨ident "x" 41, field, ⟨41, 60⟩⟩], [], ⟨26, 62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
             tyArgs := [], span := ⟨63, 218⟩, items := [init, next] ++ predicate.toList ++ extra },
-    .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
+    .model ⟨ident "demo" 225, none, ([initial, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
 -- Only the last pattern of (true, y) | (false, y) => y changes.
@@ -141,16 +142,61 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
   IO.println "Checked four whole-body translation limits"
 
 -- G::<Int>::make() is an action, including when the caller is not generic.
-private def specialized (value : Expr) (extra : List Item := []) : Graph :=
+private def specialized (value : Expr) (extra : List Item := []) (late := false) : Graph :=
   let make : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
     .mk [] (.mk (.struct (path "State" 440) [] [(ident "x" 449, some value)]
       none) ⟨440, 455⟩) ⟨438, 457⟩, ⟨413, 457⟩, []⟩
   let call := Expr.mk (.genericPath (path "G" 113) [ty "Int" 117] (some (ident "make" 123))) ⟨113, 127⟩
-  graph (ty "Int" 45) none (extra ++ [
+  let setting := ModelEntry.set (ident "init" 232)
+    (.mk (.genericPath (path "G" 240) [ty "Int" 244] (some (ident "make" 250))) ⟨240,254⟩) ⟨232,255⟩
+  graph (ty "Int" 45) (if late then some (.mk (.int 1) ⟨115,116⟩) else none) (extra ++ [
     .struct ⟨ident "G" 350, [ident "T" 352], [⟨ident "a" 357, ty "T" 360, ⟨357, 361⟩⟩], [], ⟨343, 363⟩⟩,
     .impl { ty := ident "G" 400, typeParams := [ident "T" 397], traitPath := none, traitArgs := [],
             tyArgs := [ty "T" 402], span := ⟨392, 460⟩, items := [make] }])
-    (some (.mk [] (.mk (.call call []) ⟨113, 129⟩) ⟨99, 174⟩))
+    (if late then none else some (.mk [] (.mk (.call call []) ⟨113, 129⟩) ⟨99, 174⟩))
+    (initial := if late then setting else entry "init" 232)
+
+-- Selecting a generic initializer can create the first job of the second drain.
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory in
+#eval show IO Unit from do
+  let g := specialized (.mk (.int 1) ⟨452,453⟩) (late := true)
+  let final ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots final | throw <| IO.userError "generic initializer refused"
+  let k := rs.initial.key
+  let src ← IO.ofExcept ((resolve g "demo").mapError (·.msg))
+  let ([],a) ← IO.ofExcept ((declarations.run src).mapError (·.msg))
+    | throw <| IO.userError "unexpected declaration error"
+  let (direct,b) ← IO.ofExcept (((ordinary (List.range a.units.size)).run a).mapError (·.msg))
+  let (early,c) ← IO.ofExcept (((queue checkDepth).run b).mapError (·.msg))
+  let (_,d) ← IO.ofExcept (((Check.inUnit 0 (Check.lowerModel false)).run c).mapError (·.msg))
+  let (late,e) ← IO.ofExcept (((queue checkDepth).run d).mapError (·.msg))
+  let .ok mid := roots d | throw <| IO.userError "expected selection before the second drain"
+  unless k == "G<Int>::make" && !c.callables.contains k && !c.fnDefs.contains k &&
+      !(direct ++ early).any (dispatched k) && d.pending.map (·.key) == [k] &&
+      !d.monoTy.contains (k,0,452,453) && mid.initial.key == k &&
+      (Cache.Same.eq (d.fnDefs.get? k) (final.fnDefs.get? k)).isSome &&
+      (Cache.Same.eq (d.callables.get? k) (final.callables.get? k)).isSome do
+    throw <| IO.userError "expected a selected but pending initializer"
+  let [v] := late | throw <| IO.userError "expected one late visit"
+  let some p := blockAt v | throw <| IO.userError "missing late block"
+  unless e.pending.isEmpty && dispatched k v && p.key == k && p.start.cur == rs.initial.unit &&
+      (Cache.Same.eq p.item rs.initial.fn).isSome && p.sig.action && p.sig.params.isEmpty &&
+      p.sig.result == rs.state && p.start.tySubst.lookup "T" == some .int &&
+      final.monoTy.get? (k,0,452,453) == some .int do
+    throw <| IO.userError "late dispatch disagrees with the selected declaration"
+  for input in [BodyEntry.Recording.graph g "demo", .fromState] do
+    let start ← IO.ofExcept ((BodyEntry.entryAt final k input).mapError (·.msg))
+    unless start.within == some k && start.cur == p.start.cur && start.record &&
+        start.inMono && start.tySubst == p.start.tySubst && !start.monoTy.contains (k,0,452,453) do
+      throw <| IO.userError "replay selected the wrong generic entry"
+  let bad := specialized (.mk (.bool true) ⟨452,453⟩) (late := true)
+  let .error err := Check.checkModel bad "demo" true
+    | throw <| IO.userError "bad late initializer accepted"
+  let .error replay := history bad "demo" | throw <| IO.userError "failed late visit was committed"
+  unless err.span == ⟨452,453⟩ && replay.span == err.span && replay.msg == err.msg do
+    throw <| IO.userError s!"wrong late initializer failure {err.msg} at {repr err.span}"
+  IO.println "Checked selected generic initializer across the second drain"
 
 #eval observe "specialized action" (specialized (.mk (.int 1) ⟨452, 453⟩)) (fun st =>
   match st.resAt.get? (0, 113, 114) with
@@ -198,6 +244,35 @@ private def withPredicate (setting : String) (boolean : Bool) : Graph :=
   let test : FnItem := ⟨false, .fn, ident "test" 350, some ⟨.move, 355, 359⟩, [],
     result, .mk [] tail ⟨378, 384⟩, ⟨347, 384⟩, []⟩
   graph (ty "Int" 45) (some (.mk (.int 1) ⟨115, 116⟩)) (predicate := some test) (setting := setting)
+
+-- Two request occurrences, one checker visit. Keep both paths in order
+-- even when their declaration, unit and translated predicate coincide.
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  let src := withPredicate "constraints" true
+  let path : Surface.Path := ⟨[ident "State" 435, ident "test" 442], ⟨435,446⟩⟩
+  let inv := ModelEntry.set (ident "invariants" 420)
+    (.mk (.seq [.mk (.path path) path.span]) ⟨434,447⟩) ⟨420,448⟩
+  let g := { src with files := src.files.map fun f =>
+    { f with ast := ⟨f.ast.items.map fun
+      | .model m => .model { m with entries := m.entries ++ [inv], span := ⟨219,449⟩ }
+      | x => x⟩ } }
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "repeated predicate failed selection"
+  let [a,b] := rs.tests | throw <| IO.userError "lost a repeated predicate occurrence"
+  unless a.val.key == "State::test" && a.val.key == b.val.key &&
+      a.val.site == ⟨315,326⟩ && b.val.site == path.span do
+    throw <| IO.userError "ordered predicate sites changed"
+  let (visits,_) ← IO.ofExcept ((BodyHistory.history g "demo").mapError (·.msg))
+  unless (visits.filter (BodyHistory.dispatched a.val.key)).length == 1 do
+    throw <| IO.userError "expected one dispatch for both requests"
+  let .ok () := scan st | throw <| IO.userError "repeated predicate failed the body scan"
+  let (_,S) ← IO.ofExcept (stateOf st)
+  for p in rs.tests do
+    let r := p.val
+    let _ ← IO.ofExcept (statePredFn st S (fun _ => none) (r.fn,r.unit,r.key))
+  IO.println "Checked two ordered predicate sites against one committed dispatch"
 
 #eval show IO Unit from do
   for setting in ["invariants", "constraints"] do
@@ -722,6 +797,45 @@ private def helperAtInit (name result : String) (body : Expr)
       st.resAt.get? (0,452,456) == some (.fn "make")
   IO.println "Checked active declaration keys at roots, nested actions and recursive calls"
 
+-- E₀ is self.test(). Each false && Eᵢ costs three units, including
+-- the expected-type wrapper on the right. All occurrence spans are fresh.
+private def recursivePredicate (depth : Nat) (exhausts : Bool) : IO Unit := do
+  let start := 380 + 9 * depth
+  let hi := start + 11
+  let key := "State::test"
+  let m := ident "test" (start+5)
+  let recv := Expr.mk .selfValue ⟨start,start+4⟩
+  let call := Expr.mk (.method recv m []) ⟨start,hi⟩
+  let tail := (List.range depth).foldr (fun i rhs =>
+    let lo := 380 + 9 * i
+    Expr.mk (.binary .and (.mk (.bool false) ⟨lo,lo+5⟩) rhs) ⟨lo,hi⟩) call
+  let f : FnItem := ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
+    .mk [] tail ⟨378,hi+2⟩, ⟨347,hi+2⟩, []⟩
+  let g := graph (ty "Int" 45) (some (rangeLit 1 115)) (predicate := some f)
+  let recorded := fun (st : Check.St) => st.refs.getD key [] == [key] &&
+    st.resAt.get? (0,m.span.lo,m.span.hi) == some (.fn key)
+  let expected := if exhausts then some (Tag.bodyFuel, "translator: out of fuel") else none
+  observe s!"recursive invariant at depth {depth}" g recorded expected key
+
+#eval recursivePredicate 200 true
+#eval recursivePredicate 1 false
+#eval recursivePredicate 164 false
+#eval recursivePredicate 165 true
+
+-- A second letRec inside the first must retain the first signature.
+#eval show IO Unit from do
+  let call := Expr.mk (.call (ref "via" 380) [.mk none (.mk .selfValue ⟨384,388⟩)]) ⟨380,389⟩
+  let pred : FnItem := ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
+    .mk [] call ⟨378,391⟩, ⟨347,391⟩, []⟩
+  let back := Expr.mk (.method (ref "s" 540) (ident "test" 542) []) ⟨540,548⟩
+  let via : FnItem := ⟨false, .fn, ident "via" 510, none,
+    [.mk (ident "s" 514) (ty "State" 517) ⟨514,522⟩], ty "Bool" 528,
+    .mk [] back ⟨538,550⟩, ⟨506,550⟩, []⟩
+  let g := graph (ty "Int" 45) (some (rangeLit 1 115)) [.fn via] (predicate := some pred)
+  observe "mutual predicate recursion" g fun st =>
+    st.refs.getD "State::test" [] == ["via"] && st.refs.getD "via" [] == ["State::test"]
+  IO.println "Checked recursive predicate fuel at depths 1, 164, 165 and 200 and mutual calls"
+
 -- A bound can be interned by a specialization the model never calls.
 private def scopedSum (o : Nat) : Expr :=
   let dom := rangeField (rangeLit 0 (o+8)) (ref "N" (o+12))
@@ -823,6 +937,59 @@ private def shadow (constant first : Bool) (x : String) : Graph :=
     unless d.span == ⟨449,454⟩ || d.span == ⟨453,454⟩ || d.span == ⟨525,526⟩ do
       throw <| IO.userError s!"unexpected constant failure at {repr d.span}: {d.msg}"
   IO.println "Checked declaration scope for constant cache in both orders"
+
+-- The two aliases are reversed in the caller's substitution. The unused
+-- ordinary function forces H<Int> before G<Int, Bool>::make is checked.
+private def pickImpl (ordinaryFirst : Bool) : Graph × FnItem :=
+  let pick (o : Nat) (n : Int) : FnItem :=
+    ⟨false,.fn,ident "pick" (o+14),none,[],ty "Int" (o+24),
+      .mk [] (rangeLit n (o+30)) ⟨o+28,o+33⟩,⟨o+11,o+33⟩,[]⟩
+  let candidate (x : String) (o : Nat) (f : FnItem) := Item.impl {
+    ty := ident "H" (o+5), typeParams := [], traitPath := none, traitArgs := [],
+    tyArgs := [ty x (o+7)], items := [f], span := ⟨o,o+35⟩ }
+  let expected := pick 460 1
+  let call (o : Nat) := Expr.mk (.call (.mk (.genericPath (path "H" o) [ty "Int" (o+4)]
+    (some (ident "pick" (o+10)))) ⟨o,o+14⟩) []) ⟨o,o+16⟩
+  let make : FnItem := ⟨false,.action,ident "make" 580,none,[],ty "State" 590,
+    .mk [] (.mk (.struct (path "State" 600) [] [(ident "x" 608,some (call 611))]
+      none) ⟨600,629⟩) ⟨598,631⟩,⟨573,631⟩,[]⟩
+  let decls : List Item := [
+    .type ⟨ident "X" 345,[],.alias (ty "Bool" 349),⟨340,354⟩⟩,
+    .type ⟨ident "Y" 360,[],.alias (ty "Int" 364),⟨355,368⟩⟩,
+    .struct ⟨ident "H" 380,[ident "T" 382],[⟨ident "v" 387,ty "T" 390,⟨387,391⟩⟩],[],⟨373,393⟩⟩,
+    candidate "X" 410 (pick 410 0), candidate "Y" 460 expected,
+    .struct ⟨ident "G" 510,[ident "X" 512,ident "Y" 515],
+      [⟨ident "a" 520,ty "X" 523,⟨520,524⟩⟩,⟨ident "b" 526,ty "Y" 529,⟨526,530⟩⟩],[],⟨503,532⟩⟩,
+    .impl {
+      ty := ident "G" 551, typeParams := [ident "X" 545,ident "Y" 548],
+      traitPath := none, traitArgs := [], tyArgs := [ty "X" 553,ty "Y" 556],
+      items := [make], span := ⟨540,633⟩ }]
+  let warm := Item.fn ⟨false,.fn,ident "warm" 650,none,[],ty "Int" 660,
+    .mk [] (call 666) ⟨664,684⟩,⟨647,684⟩,[]⟩
+  let initial := ModelEntry.set (ident "init" 232)
+    (.mk (.genericPath (path "G" 239) [ty "Int" 243,ty "Bool" 248]
+      (some (ident "make" 255))) ⟨239,259⟩) ⟨232,260⟩
+  (graph (ty "Int" 45) (some (rangeLit 7 115))
+    (if ordinaryFirst then warm :: decls else decls) (initial := initial), expected)
+
+#eval show IO Unit from do
+  for ordinaryFirst in [true,false] do
+    let (g, expected) := pickImpl ordinaryFirst
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "impl selection refused"
+    let key := "H<Int>::pick"
+    unless rs.initial.key == "G<Int, Bool>::make" &&
+        st.monoRes.get? (rs.initial.key,0,611,612) == some (.fn key) &&
+        (st.resAt.get? (0,666,667) == some (.fn key)) == ordinaryFirst do
+      throw <| IO.userError "expected the specialized caller and the optional ordinary call"
+    if let .error issue := scan st then throw <| IO.userError s!"impl scan failed {repr issue}"
+    let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+    let ([.int n],false) := TypedTLA.evalActionM model.M.cfg (fun _ => none) model.M.init
+      | throw <| IO.userError "expected a single initial integer without errors"
+    let some (chosen,u) := st.fnDefs.get? key | throw <| IO.userError "missing H<Int>::pick"
+    unless u == 0 && (Cache.Same.eq chosen expected).isSome && n == 1 do
+      throw <| IO.userError s!"ordinary first = {ordinaryFirst}, {key} at {chosen.span.lo} gave {n}, expected H<Y> at {expected.span.lo} giving 1"
+  IO.println "Checked concrete impl identity and initializer result in both first-use orders"
 
 -- Declaration uniqueness cannot catch a different observation at the same key.
 private def acceptsRoots (label : String) (g : Graph) : IO Check.St := do

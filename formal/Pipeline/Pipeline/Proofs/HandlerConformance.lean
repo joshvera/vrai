@@ -88,6 +88,7 @@ private def receive : FAct :=
   .op "Net.recv" (.boolLit true) "$r:0:State::deliver" <|
   .letAct "$l:0:State::deliver" (.pair preE (.var "$r:0:State::deliver")) <|
   .letAct "State::deliver.net" (.fst result) <|
+  .letAct "$tuple:1:State::deliver" (.snd result) <|
   .letAct "State::deliver.to" (.fst (.snd result)) <|
   .letAct "State::deliver.m" (.snd (.snd result)) <|
   .letAct "$s" (.var "State::deliver.m") <|
