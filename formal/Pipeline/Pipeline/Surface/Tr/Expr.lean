@@ -87,10 +87,15 @@ def mapsBinder : SBinder → Option (String × SExpr × SExpr)
     if maps.text == "maps" then some (x.text, d, r) else none
   | _ => none
 
+/-- Graph paths can spell the receiver as a local. Use this fallback
+only after looking for a shadowing binding. -/
+def Cx.receiverFor (cx : Cx) (name : String) : Option Var :=
+  if name == "self" then cx.self else none
+
 /-- Whether a receiver is the state: `self` or a local (`Elab.elabA`'s `state`). -/
 def stateRecv (cx : Cx) : SExpr → Bool
   | .mk .selfValue _ => cx.self.isSome
-  | .mk (.path ⟨[x], _⟩) _ => (cx.locals.lookup x.text).isSome
+  | .mk (.path ⟨[x], _⟩) _ => (cx.locals.lookup x.text).isSome || (cx.receiverFor x.text).isSome
   | _ => false
 
 /-- The fixed-width integer type (`u8..u64`, `i8..i64`) `check` gives the node at `sp`, if it
@@ -497,10 +502,8 @@ def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (sp : SSpan) →
     | .local_ x => match cx.locals.lookup x with
       | some v => Tm.var v
       | none =>
-        -- A graph may spell the receiver as a path. Inner bindings still win.
-        if x == "self" then
-          if let some v := cx.self then return ← Tm.var v
-        throw s!"translator: no local {x}"
+        let some v := cx.receiverFor x | throw s!"translator: no local {x}"
+        Tm.var v
     | .const key =>
       let some d := cx.st.consts.get? key | throw s!"translator: no constant {key}"
       let some v := d.value | throw s!"translator: the constant {key} has no value"
@@ -764,19 +767,23 @@ def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Su
     (fs.zip ts).zipIdx.mapM fun ((f, t), j) => do
       match given.find? (·.1.text == f.name) with
       | some (_, some v) => return ⟨t, ← trDest fuel Φ Γ cx f.ty t v⟩
-      | some (id, none) => match cx.locals.lookup f.name with
-        | some v =>
+      | some (id, none) =>
+        let read (v : Var) : E (STm Φ Γ) := do
           if natNested f.ty then
             let some src := cx.tyAtRec cx.unit id.span | natNestedErr
             return ⟨t, ← (← natMeet cx src f.ty ⟨t, ← varAt v t⟩).tm.at? t "a field with Nat inside"⟩
           if ← natDest f.ty then
             return ⟨t, ← (← toNat (cx.temp "n") (← varAt v .int)).at? t "a Nat"⟩
           return ⟨t, ← varAt v t⟩
+        match cx.locals.lookup f.name with
+        | some v => read v
         | none =>
-          -- The checker also resolves a shorthand as a nullary constructor
-          -- using the declared field type as its expected type.
-          if let some (.ctor ..) := cx.resAtRec cx.unit id.span then
+          let res := cx.resAtRec cx.unit id.span
+          -- The declared field type can resolve a nullary constructor.
+          if let some (.ctor ..) := res then
             return ⟨t, ← (← trPath fuel Φ Γ cx id.span).tm.at? t "a field"⟩
+          if res == some (.local_ f.name) then
+            if let some v := cx.receiverFor f.name then return ← read v
           throw s!"translator: no local {f.name} for the field"
       | none => match base with
         | some b => Tm.field ts j b

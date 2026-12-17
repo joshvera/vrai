@@ -63,6 +63,38 @@ environment. These local paths do not establish coverage. The local
 example exports no soundness theorem. The three whole-model fixtures
 remain regression targets for the general proof.
 
+## Receiver lookup sweep
+
+The graph form of `Wrapper { self }` records a local at the field name.
+The receiver lives in `Cx.self`, while a later `let self` writes to
+`Cx.locals`. The three translator lookups below now use `Cx.receiverFor`
+after a lexical miss. `WholeBodyLimitsTest` pairs the shorthand with
+`Wrapper { self: self }` and shadows the receiver with a Bool local.
+The receiver has an Int layout, so using it for the Bool field fails
+the target type check.
+
+Sites in [Tr](../../formal/Pipeline/Pipeline/Surface/Tr) at this checkpoint
+include direct lookups and lookups after extending the local list.
+
+| Site | How it uses the name |
+| --- | --- |
+| `Expr.lean:98` | `stateRecv` recognizes a one-segment receiver path. It currently has no production caller. |
+| `Expr.lean:502` | `trPath` resolves a recorded local and falls back to the receiver for `self`. |
+| `Expr.lean:778` | `trFields` preserves the recorded constructor branch. A recorded local matching the field can use the receiver with the same conversions as a lexical binding. |
+| `Whole/Records/AssumptionReads.lean:61` | `expressionSites` starts without a receiver and follows only receiver-free helpers. |
+| `Preservation/BodyBuilder.lean:118,157` | `scalar` checks named Int and Bool locals. Its receiver-field case is separate. |
+| `Preservation/Guards.lean:73` | `intTarget` chooses the current or enclosing lexical target for the scalar proof. |
+| `Whole/Records/BodyEntry.lean:23,24`, `Whole/Records/BodyExpr.lean:90,336` | Scope includes the receiver fallback. The expression proof splits on lexical lookup and leaves receiver agreement open. |
+| `Families/Records.lean:19,23`, `Preservation/MixedFields.lean:28`, `Preservation/RecordSource.lean:50`, `Whole/Records/ConstantFrame.lean:25` | Premises for local, constructor and constant derivations. |
+| `Calls/Composition.lean:35`, `Domains/Universal.lean:31,33,47`, `Preservation/GuardedBindings.lean:16`, `Preservation/Guards.lean:31,49,96,136,354,356,389`, `Preservation/LocalScope.lean:20,33`, `Preservation/ParamReturn.lean:48,53` | Lexical binding and scope extension proofs. |
+| `FragmentBranchRender.lean:24,40,44`, `FragmentDualTailTr.lean:21,33`, `FragmentFlagTr.lean:13,18`, `FragmentScopeTr.lean:20`, `FragmentSeqTr.lean:17,22,30`, `FragmentTypedRender.lean:17,33,47` | Proofs about parameters and bound variables in fragment grammars. |
+| `CarTalk/Arithmetic.lean:45`, `CarTalk/Body.lean:17,18`, `LiveClock/Reads.lean:53,66`, `RangeState/Steps.lean:119`, `RangeState/Terms.lean:74`, `SumsEven/Terms.lean:67`, `Whole/Lock/Helper.lean:31`, `Whole/Lock/Terms.lean:41,73` | Model-specific hypotheses about known locals. |
+
+The other context uses collect live variables (`Cx.lean:124`,
+`Calls/Composition.lean:16`), install bindings (`Cx.lean:175`,
+`Pattern.lean:241`) or require an empty lexical list
+(`Preservation/ActionForest.lean:126`).
+
 ## Open lookup laws in round 8
 
 * Effective type, resolution and coercion observations must survive later

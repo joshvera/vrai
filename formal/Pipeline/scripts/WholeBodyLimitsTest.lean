@@ -86,6 +86,27 @@ private def testPredicate (body : Block) : FnItem :=
   ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
     body, ⟨347,425⟩, []⟩
 
+-- In graph syntax the field can be named self. A Bool local of that
+-- name has a different layout from the receiver (a one-Int record).
+private def receiverWrapper (field : String) (value : Option Expr) (heads : List Stmt := []) : Graph :=
+  let wrapper := Item.struct ⟨ident "Wrapper" 1, [],
+    [⟨ident "self" 10, ty field 16, ⟨10,21⟩⟩], [], ⟨0,24⟩⟩
+  let rhs := Expr.mk (.struct (path "Wrapper" 395) [] [(ident "self" 403, value)] none) ⟨395,414⟩
+  let bind := Stmt.let_ (.mk (.path (path "y" 393)) ⟨393,394⟩) none rhs ⟨392,415⟩
+  let pred := testPredicate (.mk (heads ++ [bind]) (.mk (.bool true) ⟨418,422⟩) ⟨378,424⟩)
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [wrapper] (predicate := some pred)
+
+#eval show IO Unit from do
+  let recorded (st : Check.St) := st.resAt.get? (0,403,407) == some (.local_ "self")
+  observe "explicit receiver field" (receiverWrapper "State" (some (.mk .selfValue ⟨409,413⟩))) fun st =>
+    st.stateTy.isSome && st.tyAt.get? (0,409,413) == st.stateTy
+  let shadow := Stmt.let_ (.mk (.path (path "self" 380)) ⟨380,384⟩) none
+    (.mk (.bool false) ⟨385,390⟩) ⟨379,391⟩
+  observe "local self shadows receiver" (receiverWrapper "Bool" none [shadow]) fun st =>
+    recorded st && typeAt 385 390 .bool st
+  observe "receiver shorthand" (receiverWrapper "State" none) recorded
+  IO.println "Checked explicit, shadowed and shorthand receiver fields"
+
 private def fieldX : Expr :=
   .mk (.field (.mk .selfValue ⟨390,394⟩) (ident "x" 395)) ⟨390,396⟩
 
@@ -435,7 +456,10 @@ private def writes (second : String) (aliasSpan := false) : Graph :=
 
 #eval observe "receiver path" (graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
   (nextTail := some (ref "self" 210))) fun st =>
-    st.resAt.get? (0,210,214) == some (.local_ "self")
+    let cx := Pipeline.Surface.Tr.Cx.forCall st 0 "State::next" "next" (self := some "self")
+    st.resAt.get? (0,210,214) == some (.local_ "self") &&
+      Pipeline.Surface.Tr.stateRecv cx (ref "self" 210) &&
+      !Pipeline.Surface.Tr.stateRecv cx (ref "other" 210)
 
 private def naturalDomain (i : Int) : Graph :=
   let bind := Stmt.let_ (.mk (.path (path "x" 532)) ⟨532,533⟩) none
