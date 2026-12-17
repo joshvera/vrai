@@ -115,9 +115,9 @@ signature, it obtains a dispatch position and extracts the first committed
 visit of that key from the same history. The two positions can differ.
 It exposes the item, unit, signature, committed entry and bracketed
 `BlockTrace`. The proof uses [BodyDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
-to derive `RootLookup` from `Schedule`, selection and `Tables`.
-It does not import the three
-admissions in [CheckerLemmas](checker-lemmas.md).
+to derive `RootLookup` from selection and `Tables`.
+The [checker lemmas](checker-lemmas.md) supply callable coverage and
+declaration preservation for the selected run.
 
 At the [statement boundary](induct-stmt.md#deriving-statement-visits)
 the local cases consume `ValueReached` or `ActionReached` and the shared

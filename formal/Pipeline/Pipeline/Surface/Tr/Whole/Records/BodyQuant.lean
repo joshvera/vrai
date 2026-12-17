@@ -302,10 +302,10 @@ open BodyEntry (Extends)
 open BodyStmt (ValueReached ActionReached)
 
 /-- Take the committed visit from the same checker history as the
-positional visit. Keep the schedule and selected tables explicit. -/
+positional visit. The selected tables fix the declaration at each key. -/
 theorem selectedTrace {g : Graph} {m : String}
     (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs) :
-    ∃ w : BodyHistory.History g m st, BodySound.Schedule w → BodySound.Tables rs →
+    ∃ w : BodyHistory.History g m st, BodySound.Tables rs →
       ∀ {step r c sig}, BodyEntry.Requested rs step r c →
         BodyHistory.signature (st.callables.get? r.key) = some sig →
         ∃ j p, BodyHistory.At w j p ∧ p.key = r.key ∧ p.item = r.fn ∧
@@ -313,8 +313,8 @@ theorem selectedTrace {g : Graph} {m : String}
           BodyEntry.CommittedEntry st r.key p.start (.graph g m) ∧ BodyStmt.BlockTrace p := by
   obtain ⟨w,visits⟩ := checkedReached hc
   refine ⟨w,?_⟩
-  intro schedule tables step r c sig requested found
-  have lookup := BodySound.rootLookup schedule selected tables
+  intro tables step r c sig requested found
+  have lookup := BodySound.rootLookup w selected tables
   have link := lookup selected requested found
   obtain ⟨v,mem,hit⟩ := link.hit
   obtain ⟨i,pos⟩ := List.getElem?_of_mem mem
@@ -328,7 +328,7 @@ theorem selectedTrace {g : Graph} {m : String}
     subst key
     obtain ⟨_,j,p,visit,owner,committed,block⟩ := trace
     obtain ⟨item,unit,_⟩ := link.agree j p visit owner
-    have signature := (schedule.declarations visit).callable
+    have signature := (BodyHistory.declarationPreservation selected visit).callable
     rw [owner,found] at signature
     exact ⟨j,p,visit,owner,item,unit,(Option.some.inj signature).symm,committed,block⟩
 
