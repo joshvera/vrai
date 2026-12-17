@@ -82,7 +82,7 @@ theorem selected_block (v : Valid (methodsAt req i) req.key src)
     stepActOf st .int src.next.resolved Γ true = blockTr Γ (Capture.stepCx st) 1000 ss e := by
   have role := (Witness.select_methods (method_template v)).roles.next
   have checked : Cx.checkedState
-      {st, unit := 0, key := "S::step", fn := "step", stack := ["step"]} src.next.decl =
+      (Cx.forCall st 0 "S::step" "step") src.next.decl =
         .ok (Capture.stepCx st) := by
     simp only [Cx.checkedState, no, List.isEmpty_nil, Bool.not_true, Bool.false_and,
       Bool.false_eq_true, ↓reduceIte, Cx.bindState, params]
@@ -91,8 +91,7 @@ theorem selected_block (v : Valid (methodsAt req i) req.key src)
   rw [role.path]
   change (do
     let cx ← Cx.checkedState
-      {st, unit := 0, key := "S::step", fn := src.next.decl.name.text,
-       stack := [src.next.decl.name.text]} src.next.decl
+      (Cx.forCall st 0 "S::step" src.next.decl.name.text) src.next.decl
     let .mk stmts tail _ := src.next.decl.body
     blockTr Γ cx 1000 stmts tail) = _
   rw [role.label, checked, body]

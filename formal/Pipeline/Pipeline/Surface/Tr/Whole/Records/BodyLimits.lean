@@ -139,10 +139,7 @@ private def invoke (go : Visit) (c : Cx) (n : Nat) (s : Span) (key : String)
     for .mk _ a in args do atType go c (n-1) a
     return
   for ((.mk _ a,t),i) in (args.zip params).zipIdx do dest go c (n-2-i) t a
-  let own : Cx := {
-    st := c.st, unit := u, fn := f.name.text, key
-    stack := if step then key :: f.name.text :: stack else key :: stack
-    consts := c.consts }
+  let own := { Cx.forCall c.st u key f.name.text stack with consts := c.consts }
   go own (n-2-args.length) (.block step f.body)
 
 private def call (go : Visit) (c : Cx) (n : Nat) (e : Expr) (callee : Expr)
@@ -455,7 +452,7 @@ private def walk : Nat → Visit
       block go c n step b
 
 private def scanRoot (st : Check.St) (step : Bool) (r : Root) : Result :=
-  let c : Cx := { st, unit := r.unit, key := r.key, fn := r.fn.name.text, stack := [r.fn.name.text] }
+  let c := Cx.forCall st r.unit r.key r.fn.name.text
   walk 1001 c (if step then 1000 else 999) (.block step r.fn.body)
 
 /-- Start only after a successful recording check. A scan of bodies does

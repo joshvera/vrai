@@ -27,7 +27,7 @@ def Slot.target : Slot → Ty
   | .map => .map .int .int
 
 def enter (cx : Cx) (key : String) (u : Nat) : Cx :=
-  { st := cx.st, unit := u, key, fn := cx.freshScope key, stack := key :: cx.stack,
+  { Cx.forCall cx.st u key (cx.freshScope key) cx.stack with
     recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts }
 
 structure Resolved (cx : Cx) (p : _root_.Surface.Path) (sp : Span) (key : String)

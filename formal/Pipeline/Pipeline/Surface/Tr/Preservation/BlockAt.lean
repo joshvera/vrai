@@ -708,14 +708,14 @@ theorem realize_threshold {k : Int} (walk : Traversal m b ss e ps xs)
   have built : stepActOf last .int src.next.resolved Γ true = .ok next := by
     rw [decl]
     have checkedStep : Cx.checkedState
-        {st := last, unit := 0, key := "S::step", fn := "step", stack := ["step"]} (m.header b ss e).2 =
+        (Cx.forCall last 0 "S::step" "step") (m.header b ss e).2 =
         .ok (Capture.stepCx last) := by
       rw [Cx.checkedState, run.plain.effects]
       rfl
     unfold stepActOf stepIn Binding.resolved
     change (do
       let cx ← Cx.checkedState
-        {st := last, unit := 0, key := "S::step", fn := "step", stack := ["step"]} (m.header b ss e).2
+        (Cx.forCall last 0 "S::step" "step") (m.header b ss e).2
       blockTr Γ cx 1000 ss e) = _
     rw [checkedStep]
     exact tr

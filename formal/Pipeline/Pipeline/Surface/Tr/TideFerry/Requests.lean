@@ -30,7 +30,7 @@ private theorem predicateBlock {f : SFn} {key : String} {e : SExpr}
     {inner : Cx} {sp recv : Span} (shape : f.body = .mk [] e sp)
     (self : f.selfParam = some ⟨.move,recv⟩) (args : f.params = [])
     (bindState : Cx.checkedState
-      { st, unit := 0, key, fn := f.name.text, stack := [f.name.text] } f = .ok inner) :
+      (Cx.forCall st 0 key f.name.text) f = .ok inner) :
     statePredFn st S EmptyEnv (f,0,key) = trBlockAt 1000 .empty Env inner .bool [] e := by
   unfold statePredFn
   generalize (1000 : Nat) = fuel
@@ -40,7 +40,7 @@ private theorem predicateBlock {f : SFn} {key : String} {e : SExpr}
 theorem predicate (h : Reads st) {e : SExpr}
     (look : refFn st e = .ok (acrossFn,0,"State::across")) :
     statePredIn st S EmptyEnv e = .ok doneT := by
-  let cx : Cx := { st, unit := 0, fn := "across", key := "State::across", stack := ["across"] }
+  let cx : Cx := Cx.forCall st 0 "State::across" "across"
   let inner := { cx with self := some "self" }
   have recv : cx.checkedState acrossFn = .ok inner := by
     simp only [Cx.checkedState,cx,h.effects]; rfl
@@ -55,8 +55,7 @@ theorem predicate (h : Reads st) {e : SExpr}
 
 theorem request (h : Reads st) : trProp st S propRef = .ok ("eventually_across",eventual) := by
   let cx : Cx :=
-    { st, unit := 0, fn := "eventually_across", key := "State::eventually_across",
-      stack := ["eventually_across"] }
+    Cx.forCall st 0 "State::eventually_across" "eventually_across"
   have inner : trTemp st S 399 EmptyEnv cx inProp = .ok ⟨.state doneT.e,.state doneT.ok⟩ := by
     have look := innerLookup h
     have hit := predicate h look

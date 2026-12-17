@@ -109,7 +109,7 @@ private def observe : Nat → Cx → Env → Expr → Eval
       let values ← ((args.zip ts).zip actual).mapM fun ((.mk _ a,t),v) => declared c a t v
       let params := f.params.map fun (.mk x _ _) => x.text
       let scope := params.zip values ++ recv.toList.map ("self", ·)
-      let own := { c with unit := u, key := k, stack := k :: c.stack }
+      let own := Cx.forCall c.st u k f.name.text c.stack
       let .mk _ tail _ := f.body
       declared own tail result (← block own scope f.body)
     let v ← match e.k with

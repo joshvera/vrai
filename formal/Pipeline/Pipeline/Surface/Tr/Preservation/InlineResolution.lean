@@ -60,9 +60,8 @@ structure Target where
   unit : Nat
 
 def Target.context (d : Target) (cx : Cx) : Cx :=
-  { st := cx.st, unit := d.unit, key := d.key, fn := cx.freshScope d.key,
-    stack := d.key :: d.decl.name.text :: cx.stack, recs := cx.recs, consts := cx.consts,
-    tempDepth := cx.tempDepth, reserved := cx.live }
+  { Cx.forCall cx.st d.unit d.key (cx.freshScope d.key) cx.stack with
+    recs := cx.recs, consts := cx.consts, tempDepth := cx.tempDepth, reserved := cx.live }
 
 structure Definition (cx : Cx) (d : Target) : Prop where
   entry : cx.st.fnDefs.get? d.key = some (d.decl,d.unit)
