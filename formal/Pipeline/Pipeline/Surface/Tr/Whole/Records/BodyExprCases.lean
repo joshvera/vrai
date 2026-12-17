@@ -170,7 +170,7 @@ right operand through the inner check and sibling join. BodyUse keeps
 that continuation as well as the full traces supplied by ExprReached. -/
 structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   scans : ScanTrace rs c
-  logic : LogicPlain rs c
+  logic : LogicHistory rs c
   history : TypeHistory rs c
   skipped : SkippedWrites rs c
   typedPrefix : FlatTyped rs c
@@ -369,7 +369,7 @@ theorem Cases.translate (casesAt : Cases rs c)
   | binary op l h =>
     cases op with
     | implies | or | and =>
-      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) laws.logic here.toFrame here.path checked
+      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) laws.logic plain here.toFrame here.path checked
       rw [ty] at layout
       cases layout
       exact term

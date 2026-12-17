@@ -27,8 +27,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [scanVisits] project the selected walk to each visit (including #440 round 13) and align flat probes and ordered retries
   have budgets : ∀ scope, PathBudget rs scope := fun scope => (scans scope).budgetAt
   have budget : PathBudget rs c := budgets c
-  have clean : LogicPlain rs c := by
-    sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
+  have clean : LogicHistory rs c := by
+    sorry -- [booleanMeet] vacancy before a skipped and/or prefix, intrinsic operand effects and later writes
   have atScope : ∀ cx Δ, Descent rs depth Φ Δ cx := fun cx Δ =>
     ⟨reached.selected,reached.scan,reached.functions,budgets cx,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
@@ -131,7 +131,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | binary op l h =>
     cases op with
     | implies | or | and =>
-      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean reached.toFrame reached.path checked
+      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean plain reached.toFrame reached.path checked
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | eq =>
       obtain ⟨ty,term⟩ := go.equalityTerm .eq recording plain reached.toFrame reached.path checked

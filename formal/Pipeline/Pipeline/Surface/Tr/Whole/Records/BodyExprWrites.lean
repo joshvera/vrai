@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprArithmetic
+import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 
 /-! F0019, #440. Intrinsic type writes and their effective reads. Writes at
 other spans preserve flattened intermediates, including ordinary fallbacks. -/
@@ -193,6 +194,64 @@ theorem changedWant {c : Cx} {dst : Check.Ty}
       all_goals
         simp only [Option.orElse] at hs ⊢
         split at hs <;> simp_all <;> rintro rfl <;> exact ⟨by assumption,by assumption⟩
+
+def NoWant (c : Cx) (sp : Span) (s : St) : Prop :=
+  ({ c with st := s } : Cx).wantAtRec c.unit sp = none
+
+/-- The inner wrapper never writes a destination. The expected-value
+wrapper cannot install a Bool destination, even at this very span. -/
+theorem Trace.boolVacant {c : Cx} (trace : Trace d b x (some .bool) v a y z)
+    (body : NoWant c sp a) : NoWant c sp z := by
+  obtain ⟨m,inner,expected,_⟩ := trace.continuation
+  have mid : NoWant c sp m := by
+    rw [Check.exprInnerAt,StateT.run_bind,trace.body,BodyHistory.okBind] at inner
+    suffices ∀ {f : Check.M V}, Keeps (NoWant c sp) f →
+        f.run a = .ok (v,m) → NoWant c sp m by
+      refine this ?_ inner
+      repeat' first | with_reducible exact retKeep
+                    | with_reducible exact errKeep
+                    | with_reducible exact unitKeep
+                    | with_reducible apply readKeep; intro s hs
+                    | with_reducible apply setKeep
+                    | with_reducible refine thenKeep ?_ fun _ => ?_
+                    | dsimp only
+                    | split
+      all_goals exact hs
+    exact fun keep run => keep body run
+  unfold NoWant at mid ⊢
+  cases hit : ({ c with st := z } : Cx).wantAtRec c.unit sp with
+  | none => rfl
+  | some dst =>
+    obtain ⟨eq,_,need⟩ := changedWant expected (by rw [mid]; simp) hit
+    cases eq
+    have never (t : Check.Ty) : Check.needsCoerce t .bool = false := by cases t <;> rfl
+    rw [never] at need
+    contradiction
+
+/-- The only checks executed by the flattened Boolean loop are its
+first operand and each right operand after the preceding prefix. -/
+inductive BoolOperand (op : BinaryOp) (d : Nat) (b : St) : SExpr → St → SExpr → Prop where
+  | first {e} (atomic : op = .implies ∨ ∀ l r sp, e ≠ _root_.Surface.Expr.mk (.binary op l r) sp) :
+      BoolOperand op d b e b e
+  | left {l r s a e} (pos : BoolOperand op d b l a e) :
+      BoolOperand op d b (.mk (.binary op l r) s) a e
+  | right {l r s i a} (prev : Spine op d i b l a) :
+      BoolOperand op d b (.mk (.binary op l r) s) a r
+
+def BoolBodies (c : Cx) (sp : Span) (op : BinaryOp) (d : Nat) (b : St) (x : SExpr) : Prop :=
+  ∀ {s e i raw a v z}, BoolOperand op d b x s e → d = i+2 →
+    Trace i s e (some .bool) raw a v z → NoWant c sp s → NoWant c sp a
+
+theorem Spine.vacant {op j} (tree : Spine op d j b x z) (start : NoWant c sp b)
+    (bodies : BoolBodies c sp op d b x) : NoWant c sp z := by
+  induction tree with
+  | leaf atomic run =>
+    obtain ⟨_,_,_,depth,trace⟩ := traceExpr run
+    exact trace.boolVacant (bodies (.first atomic) depth trace start)
+  | branch _ left right ih =>
+    have prior := ih start (fun pos => bodies (.left pos))
+    obtain ⟨_,_,_,depth,trace⟩ := traceExpr right
+    exact trace.boolVacant (bodies (.right left) depth trace prior)
 
 set_option maxHeartbeats 1000000 in
 /-- From the state immediately after the intrinsic body, the only raw

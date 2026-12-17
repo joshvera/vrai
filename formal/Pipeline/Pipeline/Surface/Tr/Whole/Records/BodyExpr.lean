@@ -224,9 +224,14 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   change false = true at ok
   contradiction
 
-def LogicPlain (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {actual i b op l r sp w n}, VisitPath rs c actual i b (.mk (.binary op l r) sp) w n →
-    Logical op → c.wantAtRec c.unit sp = none
+/-- Only skipped and/or prefixes need a recording history here. A
+direct branch already passed the dispatch test for recorded meets. -/
+def LogicHistory (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b op l r sp w n z},
+    VisitPath rs c false (i+4) b (.mk (.binary op l r) sp) w n →
+    (op = .and ∨ op = .or) → Spine op i (i+4) b (.mk (.binary op l r) sp) z →
+    NoWant c sp b ∧ BoolBodies c sp op i b (.mk (.binary op l r) sp) ∧
+      (NoWant c sp z → NoWant c sp c.st)
 
 /-- A parent may translate its child as a value or at a known layout.
 In particular, trAt translates the elements of a nonempty bit-vector
@@ -362,9 +367,10 @@ theorem logicTerm {op : BinaryOp} {l r : SExpr} {a b : Tm Φ Γ .bool} (opKind :
 Only leaves go through the depth IH. Each right sibling starts after the
 complete left run, including any intermediate recording effects. -/
 theorem Descent.logic {op j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (logical : Logical op) (direct : LogicPlain rs cx)
+    (logical : Logical op) (history : LogicHistory rs cx)
     (tree : Spine op i j before e after)
     (path : VisitPath rs cx actual j before e want n) (frame : Frame st before Γ cx)
+    (direct : j ≠ i → actual = true ∨ op = .implies → cx.wantAtRec cx.unit e.sp = none)
     (atLeaf : j = i → want = some .bool ∧ actual = true) :
     Frame st after Γ cx ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨.bool,a⟩ := by
   induction tree generalizing want n actual with
@@ -373,10 +379,24 @@ theorem Descent.logic {op j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     exact ⟨frame.transport (exprPreserves run),
       go.child le path frame run (fun _ _ _ trace => trace.boolLayout)⟩
   | @branch j b l a r v z s ordinary left right ih =>
-    have plain := direct path logical
+    have plain : cx.wantAtRec cx.unit s = none := by
+      by_cases root : actual = true ∨ op = .implies
+      · exact direct (by omega) root
+      have skipped : actual = false := Bool.eq_false_iff.mpr (fun h => root (.inl h))
+      subst actual
+      have flat : op = .and ∨ op = .or := by
+        rcases logical with h | h | h
+        · exact .inl h
+        · exact .inr h
+        · exact False.elim (root (.inr h))
+      have tree := Spine.branch ordinary left right (sp := s)
+      obtain ⟨start,bodies,finish⟩ := history path flat tree
+      exact finish (tree.vacant start bodies)
     have lp := VisitPath.logicLeft path logical plain ordinary left
     have rp := VisitPath.logicRight path logical plain ordinary left
-    obtain ⟨mid,_,lt⟩ := ih lp frame (fun eq => ⟨rfl,beq_iff_eq.mpr eq⟩)
+    obtain ⟨mid,_,lt⟩ := ih lp frame (by
+      intro ne root
+      exact False.elim (ne (root.elim eq_of_beq ordinary))) (fun eq => ⟨rfl,beq_iff_eq.mpr eq⟩)
     obtain ⟨_,rt⟩ := go.child le rp mid right (τ := .bool) (fun _ _ _ trace => trace.boolLayout)
     refine ⟨mid.transport (exprPreserves right),?_⟩
     have pos := (go.budget lp).2.1
@@ -441,14 +461,14 @@ theorem Descent.notTerm {x : SExpr}
   exact ⟨ty,_,negation plain term⟩
 
 theorem Descent.binaryLogic {op : BinaryOp} {l r : SExpr}
-    (go : Descent rs d Φ Γ cx) (logical : Logical op) (direct : LogicPlain rs cx)
-    (frame : Frame st before Γ cx)
+    (go : Descent rs d Φ Γ cx) (logical : Logical op) (history : LogicHistory rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before =
         .ok (v,after)) :
     v.ty = .bool ∧ ∃ a, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,a⟩ := by
   obtain ⟨i,rfl,ty,tree⟩ := logicRun logical run
-  exact ⟨ty,(go.logic (by omega) logical direct tree path frame (by intro; omega)).2⟩
+  exact ⟨ty,(go.logic (by omega) logical history tree path frame (fun _ _ => plain) (by intro; omega)).2⟩
 
 theorem lexicalRead {p : _root_.Surface.Path} {name : String} {t : Check.Ty} {info}
     (frame : Frame st before Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
@@ -2155,7 +2175,7 @@ theorem MeetInputs.value {kind dst} (inputs : MeetInputs k Φ Γ cx (.mk kind sp
     · have depth := ScanTrace.recordedConversion site source want scalar
       obtain ⟨b,converted⟩ := natMeetTerm depth layout a
       exact ⟨b,by simp only [Bool.false_eq_true,↓reduceIte,raw,scalar,
-        converted,Bind.bind,Except.bind,pure,Except.pure]⟩
+        converted,Bind.bind,Except.bind]⟩
 
 theorem MeetInputs.ready {kind dst} (inputs : MeetInputs k Φ Γ cx (.mk kind sp) τ dst)
     (fresh : cx.met = none) (site : BodyLimits.site cx sp = .ok ())

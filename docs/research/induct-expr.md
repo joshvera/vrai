@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 30
+# F0019 expression induction, #440 checkpoint 31
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,23 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 31 limits the Boolean recording obligation to skipped
+`and` and `or` prefixes. `Descent.logic` now uses the dispatch test for
+a direct branch. Both operands of implication take the recursive
+hypothesis, so that operator needs no skipped-prefix premise.
+
+For a skipped prefix, `Trace.boolVacant` proves that the two recording
+wrappers preserve an absent coercion lookup after the operand body.
+The inner wrapper writes no destination. A change in the outer wrapper
+would require a coercion to `Bool`, which `changedWant` rules out with
+`needsCoerce`. `Spine.vacant` composes these facts in checker order.
+`LogicHistory` still needs absence on entry, preservation by the
+intrinsic operand bodies and persistence through subsequent writes.
+These remain in `booleanMeet`, one of 22 named obligations.
+
+The controls compare a skipped left prefix with a checked implication
+operand in ordinary, instance and synthetic recordings.
 
 Checkpoint 30 applies ICR #8 to the expression induction.
 `VisitPath.unmet` proves that the source path starts with an empty
@@ -773,7 +790,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 261 named results for dependencies outside `propext`,
+It checks 263 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.

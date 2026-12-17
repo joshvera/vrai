@@ -68,6 +68,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
+    ``Trace.boolVacant, ``Spine.vacant,
     ``changedWant, ``MeetInputs.ofWrite,
     ``NoMeetLayout.reject, ``VisitPath.unmet, ``ScanTrace.recordedConversion, ``MeetInputs.value, ``MeetInputs.ready,
     ``toNatTerm, ``natMeetSame, ``natPartsTerm, ``natMeetTerm, ``NatStep.term, ``NameRoute.term,
@@ -363,6 +364,17 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
   let e := Expr.mk (.binary .add left (.mk (.int 2) ⟨13,14⟩)) ⟨1,14⟩
   let owner := "test"
   let initial := { start with within := some owner, inMono := mono, synthetic }
+  for op in [BinaryOp.and, .or, .implies] do
+    let prefixExpr := pair op (.bool true) (.bool false)
+    let chain := Expr.mk (.binary op prefixExpr (.mk (.bool true) ⟨13,14⟩)) ⟨1,14⟩
+    let (_,recorded) ← IO.ofExcept (((Check.expr chain none).run initial).mapError (·.msg))
+    let context : Cx := { st := recorded, unit := 0, fn := owner, key := owner }
+    let expected := if op == .implies then some Check.Ty.bool else none
+    unless context.tyAtRec 0 prefixExpr.sp == expected &&
+        (context.wantAtRec 0 prefixExpr.sp).isNone && context.tyAtRec 0 chain.sp == some .bool do
+      throw <| IO.userError s!"wrong Boolean prefix recording for {repr op}"
+    let term ← IO.ofExcept (tr 7 .empty (fun _ => none) context chain)
+    unless term.ty == .bool do throw <| IO.userError "Boolean chain lost its layout"
   let (_,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
   unless observations owner 0 left.sp st == (none,none,none,none) do
     throw <| IO.userError "a skipped add had a type or coercion write"
@@ -374,9 +386,10 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
     throw <| IO.userError "instance width lost across skipped add"
 
 #eval show IO Unit from do
+  checkSkipped false false
   checkSkipped true false
   checkSkipped false true
-  IO.println "Checked skipped arithmetic spans in instance and synthetic recordings"
+  IO.println "Checked arithmetic and Boolean prefixes in ordinary, instance and synthetic recordings"
 
 private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
     (target : TypedTLA.Ty) (fuel : Nat) (expected : Option Bool := none) : IO Unit := do
