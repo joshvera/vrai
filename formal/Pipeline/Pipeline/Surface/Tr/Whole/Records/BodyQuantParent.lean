@@ -926,4 +926,47 @@ theorem scannedSum
   | type te =>
     exact typedChild (c := cx.deeper) layout (site.2.2.2.2 te rfl) second
 
+variable {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
+  {state : Check.Ty} {set : SExpr}
+
+/-- A random step translates a set and a value block, even in an
+action. Both visits use the allowance left after action dispatch. -/
+theorem scannedRandom
+    (sep : Separate cx)
+    (domain : ∀ i a m t, d = i+1 → (Check.exprAt i set none).run before = .ok (a,m) →
+      a.ty = .set t → BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.value set) →
+      Frame m Γ cx ∧ ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
+        tr k Φ Γ cx set = .ok ⟨.set σ,u⟩)
+    (body : ∀ t σ m s u a y,
+      (Check.valueDomainAt d set none false).run before = .ok (t,m) →
+      Front.lay cx.st Front.layDepth t = some σ → Check.enter.run m = .ok ((),s) →
+      (Check.bind x.text t).run s = .ok ((),u) →
+      (Check.blockAt d (.mk ss tail bsp) (some state)).run u = .ok (a,y) →
+      Check.leave.run y = .ok ((),after) →
+      Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
+      Separate (cx.bind x.text) →
+      BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.block false (.mk ss tail bsp)) →
+      ∃ r, trBlock k Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ss tail = .ok ⟨τ,r⟩) :
+    BodyStmt.LeafChildren Γ cx alg out state τ (d+1) (l+1) (k+1) before after
+      (.mk (.random x set (.mk ss tail bsp)) sp) := by
+  intro run scan
+  unfold BodyLimits.Scanned at scan
+  obtain ⟨_,_,more⟩ := BodyLimits.splitRun scan
+  obtain ⟨_,paid,final⟩ := BodyLimits.splitRun more
+  rw [Check.stepAt] at run
+  obtain ⟨t,m,source,scope⟩ := bindRun run
+  obtain ⟨s,z,entry,inside,leave⟩ := BodyHistory.scopeRun scope
+  obtain ⟨_,u,write,block⟩ := bindRun inside
+  obtain ⟨a,y,checked,done⟩ := bindRun block
+  cases done
+  obtain ⟨i,p,depth,expr,setTy⟩ := domainValue (d := d) (e := set) source
+  obtain ⟨frame,σ,v,layout,read⟩ := domain i p m t depth expr setTy paid
+  have entered : Frame s Γ cx := by
+    cases entry
+    exact ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
+  have post := entered.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write layout
+  obtain ⟨r,term⟩ := body t σ m s u a _ source layout entry write checked leave post
+    (sep.bind x.text) final
+  exact ⟨σ,v,r,read,term⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

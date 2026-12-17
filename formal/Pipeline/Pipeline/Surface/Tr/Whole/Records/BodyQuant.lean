@@ -124,18 +124,52 @@ theorem branchesCons {e : SExpr}
     simp only [List.forIn_cons, StateT.run_bind, h, bindOk] at run
     exact run
 
+/-- The checker has consumed exactly the arms before this suffix.
+Equal expressions at different positions can have different pre-states. -/
+def ArmPrefix (d : Nat) (state : Check.Ty) (start : St) (whole : List SExpr)
+    (b : St) (rest : List SExpr) : Prop :=
+  ∃ earlier, whole = earlier ++ rest ∧ (branches d state earlier).run start = .ok ((),b)
+
+private theorem branchesPush {e : SExpr} {m : St}
+    (first : (Check.stepBranchAt d e state).run before = .ok ((),m))
+    (rest : (branches d state xs).run m = .ok ((),after)) :
+    (branches d state (e :: xs)).run before = .ok ((),after) := by
+  unfold branches at *
+  simp only [List.forIn_cons,StateT.run_bind,first,bindOk] at rest ⊢
+  exact rest
+
+private theorem armsSnoc {e : SExpr} {m : St}
+    (run : (branches d state xs).run before = .ok ((),m))
+    (last : (Check.stepBranchAt d e state).run m = .ok ((),after)) :
+    (branches d state (xs ++ [e])).run before = .ok ((),after) := by
+  induction xs generalizing before with
+  | nil =>
+    cases run
+    exact branchesPush last rfl
+  | cons x xs ih =>
+    obtain ⟨u,first,rest⟩ := branchesCons run
+    exact branchesPush first (ih rest)
+
+theorem ArmPrefix.advance {b : St} {e : SExpr} {rest : List SExpr}
+    (prior : ArmPrefix d state before xs b (e :: rest))
+    (head : (Check.stepBranchAt d e state).run b = .ok ((),after)) :
+    ArmPrefix d state before xs after rest := by
+  obtain ⟨earlier,rfl,run⟩ := prior
+  exact ⟨earlier ++ [e],by simp,armsSnoc run head⟩
+
 /-- Preserve order and multiplicity, including repeated equal branches.
 The mutual hypothesis applies to each actual checked child in its own
 pre-state, with the same continuation and local budget. -/
 theorem anyArms {rs' : BodyLimits.RequestRoots cx.st} (selected : BodyLimits.roots cx.st = .ok rs')
     (run : (branches d state xs).run before = .ok ((), after))
-    (child : ∀ b m e, e ∈ xs →
+    (child : ∀ b m e rest, ArmPrefix d state before xs b (e :: rest) →
       (Check.stepBranchAt d e state).run b = .ok ((), m) →
+      (branches d state rest).run m = .ok ((),after) →
       BodyLimits.SpanInjective cx.st → BodyLimits.Declaration.Distinct cx.st →
       ∃ a, trA k Φ Γ cx F alg out e = .ok a) :
     ∃ as : List (F Γ), as.length = xs.length ∧
       trAny (k+1) Φ Γ cx F alg out [] (.arms xs) = .ok (alg.any as) := by
-  have go (ys : List SExpr) (b : St) (sub : ∀ e ∈ ys, e ∈ xs)
+  have go (ys : List SExpr) (b : St) (prior : ArmPrefix d state before xs b ys)
       (ok : (branches d state ys).run b = .ok ((), after)) :
       ∃ as : List (F Γ), as.length = ys.length ∧
         ys.mapM (trA k Φ Γ cx F alg out) = .ok as := by
@@ -143,13 +177,13 @@ theorem anyArms {rs' : BodyLimits.RequestRoots cx.st} (selected : BodyLimits.roo
     | nil => exact ⟨[],rfl,rfl⟩
     | cons e es ih =>
       obtain ⟨mid,head,rest⟩ := branchesCons ok
-      obtain ⟨a,ha⟩ := child b mid e (sub e (.head _)) head
+      obtain ⟨a,ha⟩ := child b mid e es prior head rest
         (BodyLimits.roots_spanInjective selected) (BodyLimits.roots_distinctDeclarations selected)
-      obtain ⟨as,len,hs⟩ := ih mid (fun x hx => sub x (.tail _ hx)) rest
+      obtain ⟨as,len,hs⟩ := ih mid (prior.advance head) rest
       refine ⟨a :: as, by simp [len], ?_⟩
       rw [List.mapM_cons,ha,hs]
       rfl
-  obtain ⟨as,len,hs⟩ := go xs before (fun _ hx => hx) run
+  obtain ⟨as,len,hs⟩ := go xs before ⟨[],rfl,rfl⟩ run
   refine ⟨as,len,?_⟩
   rw [trAny.eq_def]
   simp only [hs]

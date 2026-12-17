@@ -285,8 +285,9 @@ theorem anyBinders
       | .block (.mk xs e pos) =>
         (Check.stepBlockAt (d+1) (.mk xs e pos) state).run after = .ok ((),z) →
         ∃ a, trBlockA n Φ Δ c F alg out xs e = .ok a
-      | .arms es => ∀ s m e, e ∈ es →
+      | .arms es => ∀ s m e rest, ArmPrefix (d+1) state after es s (e :: rest) →
         (Check.stepBranchAt (d+1) e state).run s = .ok ((),m) →
+        (branches (d+1) state rest).run m = .ok ((),z) →
         BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
         ∃ a, trA n Φ Δ c F alg out e = .ok a) :
     ∃ a, trAny (budget+1) Φ Γ cx F alg out whole b = .ok a := by
@@ -354,8 +355,9 @@ theorem anyStep
       | .block (.mk xs e pos) =>
         (Check.stepBlockAt (d+1) (.mk xs e pos) state).run m = .ok ((),z) →
         ∃ a, trBlockA n Φ Δ c F alg out xs e = .ok a
-      | .arms es => ∀ u v e, e ∈ es →
+      | .arms es => ∀ u v e rest, ArmPrefix (d+1) state m es u (e :: rest) →
         (Check.stepBranchAt (d+1) e state).run u = .ok ((),v) →
+        (branches (d+1) state rest).run v = .ok ((),z) →
         BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
         ∃ a, trA n Φ Δ c F alg out e = .ok a) :
     ∃ a, trBlockA (budget+3) Φ Γ cx F alg out [] (.mk (.any whole b) sp) = .ok a := by

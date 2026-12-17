@@ -34,6 +34,21 @@ theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
 private def boolBinder (x : _root_.Surface.Ident) (pos : Span) : SBinder :=
   .mk (.mk (.path ⟨[x],pos⟩) pos) (.type (.mk (.path ⟨[⟨"Bool",pos⟩],pos⟩ []) pos)) pos
 
+/-- Even for identical alternatives, the second occurrence starts in
+the post-state of the first. Membership alone cannot recover that state. -/
+theorem repeatedArm {b m : Check.St} {state : Check.Ty} {e : SExpr} {d : Nat}
+    (first : (Check.stepBranchAt d e state).run b = .ok ((),m)) :
+    ArmPrefix d state b [e,e] m [e] ∧ ∀ u, ArmPrefix d state b [e,e] u [e] → u = m := by
+  refine ⟨ArmPrefix.advance ⟨[],rfl,rfl⟩ first,?_⟩
+  rintro u ⟨earlier,eq,run⟩
+  have shape : [e] = earlier := List.append_cancel_right (as := [e]) eq
+  subst earlier
+  obtain ⟨q,head,rest⟩ := branchesCons run
+  cases rest
+  rw [first] at head
+  cases head
+  rfl
+
 namespace ScanExample
 
 private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
@@ -481,6 +496,7 @@ theorem tupleValueContexts :
     ``quantNil, ``anyBlock, ``anyEmpty, ``noUnion,
     ``noQuantFuel, ``noAnyFuel, ``noPickFuel, ``emptySetElements,
     ``emptyMapEntries, ``armsRun, ``anyBlockRun, ``branchesCons,
+    ``ArmPrefix.advance, ``repeatedArm, ``scannedRandom,
     ``anyArms, ``scopeBinders, ``bindersRun, ``bindersCons,
     ``bindersInduction, ``booleanRun, ``anyNotValue, ``booleanNotStep,
     ``selectedTrace, ``choiceSuffix, ``guardOperand, ``anyVisit,

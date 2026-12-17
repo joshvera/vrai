@@ -1,5 +1,38 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 6, action children
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `scannedRandom` at the statement family's `LeafChildren` interface.
+For a random step with fuel `k + 1`, the domain value and the value block
+both get `k`. The domain child receives the actual `exprAt` returning a
+set. From its post-frame and the checked name write the proof builds
+the frame for the block and preserves receiver separation. The value
+block is checked against the state type.
+
+For `any` arms, list membership and a successful branch check used to
+suffice to request a child. In a focused checker experiment, two visits
+to the same Boolean literal starting in unit 0 both finished in unit 0.
+Checking that literal independently in unit 1 succeeded too. The old
+child hypothesis could request this unrelated check.
+
+[BodyQuant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean)
+now records the earlier arms and their checker run in `ArmPrefix`.
+`anyArms`, `anyBinders` and `anyStep` give the child that prefix, its own
+check and the remaining run to the parent's final state before scope
+exit. The `repeatedArm` regression proves both existence and uniqueness
+of the second pre-state for two equal arms, ruling out the unit change.
+
+The random child translations and domain post-frame remain inputs.
+The next action obligations include recovering the `any` binder and arm
+allowances from the scan and instantiating map draws at each pick.
+
+The focused combined-source check through `lane_lean.py` verified
+152 axiom reports, 22 scanner controls and both tuple-map regressions.
+The quantifier sources match this checkpoint. As at checkpoint 5, the
+checker and statement dependencies predate the merged endpoint changes
+through `880db371`. Full dependency verification remains with hosted CI.
+
 ## Checkpoint 5, choice and sum parents
 
 [BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
