@@ -1135,7 +1135,7 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
     let foreign := f.selfParam.isSome && u != cx.unit
     if foreign && (!args.isEmpty || !(ret == .bool || ret == .int)) then
       throw s!"translator: {fname}: a method of a used file with arguments or a compound result"
-    let (stack, recs) := if foreign then ([], []) else (cx.stack, cx.recs)
+    let (stack, recs) := if foreign then ([], []) else (cx.active, cx.recs)
     if let some (a, r) := recs.lookup rid then
       let ⟨a', arg⟩ ← packed Φ self
       if a' != a then throw s!"translator: the call of {fname} at another type"
@@ -1455,14 +1455,14 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     if (cx.st.fxOps.lookup key).isSome then
       throw s!"translator: the operation {key} where its result is not bound by a let"
     -- State::init, Net::init and a free init are three distinct declarations.
-    if cx.stack.contains rid then throw (recErr rid)
+    if cx.active.contains rid then throw (recErr rid)
     let ptys ← params.mapM cx.lay
     let ret ← cx.lay retC
     if ← natDest retC then throw s!"translator: not yet the action {fname} to Nat"
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
     -- Nested actions wrap the caller's continuation in their own lets.
     -- Reserve the whole chain even when this callee has no parameters.
-    let callee := { Cx.forCall cx.st u key (cx.freshScope rid) cx.stack with
+    let callee := { Cx.forCall cx.st u key (cx.freshScope rid) cx.active with
       recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts, reserved := cx.live }
     let .mk stmts tail _ := f.body
     match f.selfParam, recv, ptys with

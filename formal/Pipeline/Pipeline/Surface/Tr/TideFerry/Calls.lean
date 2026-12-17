@@ -12,7 +12,7 @@ def nextCx (st : Check.St) : Cx :=
 def fairCx (st : Check.St) : Cx := { st, unit := 0, fn := "fair", self := some "self" }
 
 def Implements (st : Check.St) (key : String) (a : ActionAt Env) : Prop :=
-  ∀ (cx : Cx), cx.st = st → cx.self = some "self" → cx.stack.contains key = false →
+  ∀ (cx : Cx), cx.st = st → cx.self = some "self" → cx.active.contains key = false →
     ∀ (sp : Span) (k : Nat), inlineA (k+16) .empty Env cx _ (Alg.act .empty S) key
       (some (.mk .selfValue sp)) [] (Out.top S) = .ok a
 
@@ -53,7 +53,7 @@ theorem sail (h : Reads st) : Implements st "State::sail" sailT :=
 private theorem methodCall {f : SFn} {key : String} {a : ActionAt Env}
     (name : String) (s m outer : Span) (h : Reads st) (d : ActionDecl st key f)
     (kind : f.kind = .action) (r : st.resAt.get? (0,m.lo,m.hi) = some (.fn key))
-    (fresh : (nextCx st).stack.contains key = false) (hit : Implements st key a) :
+    (fresh : (nextCx st).active.contains key = false) (hit : Implements st key a) :
     trA 997 .empty Env (nextCx st) _ (Alg.act .empty S) (Out.top S) (invoke name s m outer) =
       .ok a := by
   let cx := nextCx st

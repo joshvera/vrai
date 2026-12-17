@@ -35,8 +35,8 @@ structure Cx where
   locals : List (String × Var) := []
   fn : String
   self : Option Var := none
-  /-- Active declaration keys, innermost first. The local prefix `fn` can be
-  shared by unrelated declarations and never determines recursion. -/
+  /-- Current frame label followed by enclosing declaration keys. A root
+  can be labelled with a display name. Use `active` for recursion. -/
   stack : List String := []
   /-- The recursive functions being defined around the expression (`letRec`), with their
   argument and result types: a call of one is a `call`. -/
@@ -51,11 +51,29 @@ structure Cx where
   generic item's instance or a pure-trait copy, `check` records types and resolutions by it
   (`monoTy`, `monoRes`, `monoPat`, `monoWant`). -/
   key : String := ""
+  /-- The declaration entered with this frame. Following a retained bound
+  changes the recording key without changing the enclosing declaration. -/
+  decl : String := key
   /-- Lexical depth of generated scopes, independent of the recursion allowance. -/
   tempDepth : Nat := 0
   /-- Variables needed when an enclosing action resumes. They constrain
   allocation without making the caller's locals visible in the callee. -/
   reserved : List Var := []
+
+/-- The resolved declaration identifies the current frame, independently
+of its display label or the recording owner of a subexpression. -/
+def Cx.active (c : Cx) : List String :=
+  match c.stack with
+  | [] => []
+  | _ :: callers => c.decl :: callers
+
+theorem Cx.active_entry (st : _root_.Surface.Check.St) (u : Nat)
+    (key scope label : String) (callers : List String) :
+    ({ st, unit := u, key, fn := scope, stack := label :: callers } : Cx).active =
+      key :: callers := rfl
+
+theorem Cx.active_recording (c : Cx) (u : Nat) (owner : String) :
+    ({ c with unit := u, key := owner } : Cx).active = c.active := rfl
 
 /-- Start a callable in its own recording scope and extend the active
 declarations by the same resolved key. -/

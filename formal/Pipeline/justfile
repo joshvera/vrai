@@ -226,7 +226,7 @@ whole-model-refusals exporter output: experimental-whole-batch
     just whole-model-graphs "$dump" > "$tmp/graphs"
     lake env lean -j1 --run scripts/WholeBodySpansTest.lean "$tmp/graphs" | tee "$tmp/spans"
     grep -Fxq 'Checked semantic caches against fresh resolution for 264 models' "$tmp/spans"
-    grep -Fxq 'Verified 14 checker key axiom reports' "$tmp/spans"
+    grep -Fxq 'Verified 16 checker key axiom reports' "$tmp/spans"
     grep -Eq '^Checked occurrence keys in [1-9][0-9]* parsed file instances and [1-9][0-9]* checker units for 264 models$' "$tmp/spans"
     lake build Pipeline.Surface.Tr.Whole.Records.Example Pipeline.Surface.Tr.Whole.Records.Increment
     "$dump" scripts/whole_records.spock > "$tmp/whole-records"
