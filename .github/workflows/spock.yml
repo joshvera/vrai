@@ -133,7 +133,9 @@ jobs:
           z3 --version
       - name: Check initial witnesses and initialization failures
         working-directory: spock
-        run: cargo +1.97 test --locked -p spock_smt --test init_nonempty
+        run: |
+          cargo +1.97 test --locked -p spock_smt --test init_nonempty
+          cargo +1.97 test --locked -p spock_smt --test progress empty_init_progress
   # F0017 M1c: `spock prove` proves ewd998's `small`, `four`, `five` and `six` as constrained
   # models under checked 64-bit integers, each in under 5 s; `four` without `qb`, `four`
   # without its constraint and two more seeded mutants must fail.

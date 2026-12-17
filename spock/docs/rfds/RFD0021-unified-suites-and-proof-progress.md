@@ -137,6 +137,9 @@ Events identify actual work and are thread-safe because obligations run in Rayon
 Do not add console output or callback fields to serialized proof options. The silent
 public proof entry point delegates to the same implementation with a no-op observer.
 Counts represent obligations, not states, and only use a total after a real plan exists.
+When a failed NV0 leads to an initiation plan, the plan counts that obligation once.
+It emits a start and an immediate failure with the original kind and label before the
+remaining queries. This reuses the result without a second query or CTI decoding.
 Fast EPR and cached results must not claim external solver activity. Do not log source,
 SMT bodies or state values per progress tick. Final reports remain authoritative.
 

@@ -454,27 +454,35 @@ fn prove_smt_body(
     // 3. Build proof obligations (with static frame/identity pruning).
     progress.phase(ProvePhase::Planning);
     let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns, scope);
-    let total = required + statically_proved + failures.len();
-    progress.planned(ObligationPlan { statically_proved, queued: tasks.len() });
+    let retained = failures.len();
+    let total = retained + required + statically_proved;
+    progress.planned(ObligationPlan { statically_proved, queued: retained + tasks.len() });
 
     // 4. Execute remaining obligations in parallel.
-    let results =
-        match solve_tasks(&enc, &assumptions, vc_cache.as_ref(), &tasks, options, progress) {
-            Ok(results) => results,
-            Err(message) => {
-                return ProveReport {
-                    obligations: total,
-                    proved: statically_proved,
-                    failed: failures.len(),
-                    unknown: 0,
-                    unknowns: Vec::new(),
-                    proved_total_maps,
-                    liveness: None,
-                    elapsed: started.elapsed(),
-                    outcome: ProveOutcome::Error { message, span: None },
-                };
-            }
-        };
+    let results = match solve_tasks(
+        &enc,
+        &assumptions,
+        vc_cache.as_ref(),
+        &failures,
+        &tasks,
+        options,
+        progress,
+    ) {
+        Ok(results) => results,
+        Err(message) => {
+            return ProveReport {
+                obligations: total,
+                proved: statically_proved,
+                failed: failures.len(),
+                unknown: 0,
+                unknowns: Vec::new(),
+                proved_total_maps,
+                liveness: None,
+                elapsed: started.elapsed(),
+                outcome: ProveOutcome::Error { message, span: None },
+            };
+        }
+    };
 
     commit_cache(vc_cache.as_ref(), progress);
 
@@ -540,26 +548,35 @@ fn prove_smt_body(
     }
 }
 
-/// Runs every planned obligation in parallel, reusing one warm solver session per worker thread
-/// (non-incremental `(reset)` per VC) and answering unchanged proved VCs from the BLAKE3 cache
-/// without spawning a solver. Results are in plan order; `Err` means the worker pool could not
-/// start.
+/// Reports retained failures, then runs the remaining obligations in parallel. Each worker
+/// reuses a warm solver session (non-incremental `(reset)` per VC) and can answer unchanged
+/// proved VCs from the BLAKE3 cache. Results cover just the new queries in task order.
+/// `Err` means the worker pool could not start.
 fn solve_tasks(
     enc: &Encoded<'_>,
     assumptions: &str,
     vc_cache: Option<&VcCache>,
+    retained: &[Failure],
     tasks: &[VcTask],
     options: &ProveOptions,
     progress: &ProveProgress,
 ) -> Result<Vec<VcResult>, String> {
     let run_all = || -> Vec<VcResult> {
         progress.phase(ProvePhase::Solving);
+        // NV0 was decided during the vacuity phase. Publish its existing failure
+        // once, before the worker queries, without another solver call or CTI.
+        for (index, failure) in retained.iter().enumerate() {
+            progress
+                .start(ObligationId::new(index), failure.kind, &failure.label)
+                .finish(ObligationOutcome::Failed);
+        }
+        let query_id = |index| ObligationId::new(retained.len() + index);
         if options.dump_smt {
             tasks
                 .par_iter()
                 .enumerate()
                 .map(|(index, task)| {
-                    let scope = progress.start(ObligationId::new(index), task.kind, &task.label);
+                    let scope = progress.start(query_id(index), task.kind, &task.label);
                     let res = run_task_fresh(enc, assumptions, task, options, &scope);
                     scope.finish(res.progress_outcome());
                     res
@@ -572,8 +589,7 @@ fn solve_tasks(
                 .map_init(
                     || Option::<Session>::None,
                     |slot, (index, task)| {
-                        let scope =
-                            progress.start(ObligationId::new(index), task.kind, &task.label);
+                        let scope = progress.start(query_id(index), task.kind, &task.label);
                         let res = run_task_pooled(
                             enc,
                             assumptions,
@@ -2584,8 +2600,8 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let events = std::sync::Mutex::new(Vec::new());
         let observer = |event| events.lock().expect("recorder lock").push(event);
         let progress = ProveProgress::new(&observer);
-        let results =
-            solve_tasks(&enc, &assumptions, None, &tasks, &options, &progress).expect("a pool");
+        let results = solve_tasks(&enc, &assumptions, None, &[], &tasks, &options, &progress)
+            .expect("a pool");
         let events = events.into_inner().expect("recorder lock");
 
         assert!(matches!(&results[0], VcResult::Error(m) if m.contains("undeclared_constant")));
