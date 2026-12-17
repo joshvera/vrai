@@ -1063,6 +1063,64 @@ impl Serialize for Fields<'_> {
     }
 }
 
+/// The first witness at each F0027 stage. Hit offsets count real inputs from
+/// init, so several predicates can hold at the same offset (including zero).
+#[cfg(feature = "experimental-history-goals")]
+pub fn history(
+    sources: &crate::Sources<'_>,
+    goals: &[spock_engine::history::HistoryGoal],
+) -> Result<Vec<serde_json::Value>, String> {
+    use serde_json::json;
+    use spock_ir::CarrierPath;
+    let program = sources.program;
+    let mut entries = Vec::with_capacity(goals.len());
+    for g in goals {
+        let (CarrierPath::Field(i) | CarrierPath::Keyed(i)) = g.goal.carrier;
+        let field = &program.state_fields()[i as usize];
+        // Lowering gives a let chain the span of its tail. Recover the
+        // original block from the bound function, including every initializer.
+        let span = program.fns[g.goal.pred.index()].span;
+        let (_, source) = sources.source(span).ok_or("missing history predicate source")?;
+        let declaration = source
+            .get(span.lo as usize..span.hi as usize)
+            .ok_or("invalid history predicate span")?;
+        let parsed = spock_syntax::parse(declaration)
+            .map_err(|_| "cannot parse history predicate declaration")?;
+        let [spock_syntax::ast::Item::Fn(predicate)] = parsed.items.as_slice() else {
+            return Err("expected one history predicate declaration".into());
+        };
+        // Keep expression-only IDs stable. A block with statements needs its
+        // braces so the case canonicalizer parses the whole block as one expression.
+        let block = &predicate.body;
+        let body_span = if block.stmts.is_empty() { block.tail.span } else { block.span };
+        let body = declaration
+            .get(body_span.lo as usize..body_span.hi as usize)
+            .ok_or("invalid history predicate body span")?;
+        let mut entry = json!({
+            "goal": g.goal.name, "body": body, "carrier": field.name,
+            "keyed": matches!(g.goal.carrier, CarrierPath::Keyed(_)),
+            "stage": g.stage, "status": g.status.as_str(), "shortest": g.shortest,
+            "searched_depth": g.depth, "distinct": g.distinct,
+            "projected_distinct": g.projected_distinct,
+            "seeds": trace_json(program, &g.seeds),
+        });
+        if let Some(witness) = g.witnesses.first() {
+            let mut offset = 0;
+            let mut stages = Vec::new();
+            for (stage, hit) in goals.iter().zip(&witness.hits) {
+                offset += hit.depth;
+                let key = hit.key.as_ref().map(|k| value_json(program, k));
+                stages.push(json!({"goal": stage.goal.name, "input_index": offset, "depth": hit.depth, "key": key}));
+            }
+            entry["key"] = stages.last().map(|s| s["key"].clone()).unwrap_or_default();
+            entry["stages"] = stages.into();
+            entry["trace"] = trace_json(program, &witness.trace);
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
 /// A behavior as `spock check --json` writes a trace: each state with the action and
 /// arguments that reached it.
 pub fn trace_json(program: &Program, trace: &[State]) -> serde_json::Value {
@@ -1237,6 +1295,14 @@ fn each<'a>(program: &'a Program, values: &'a [Value]) -> impl Iterator<Item = J
 /// invariant or step-property violation.
 pub const TRACE_VERSION: u32 = 3;
 
+/// A single order cannot establish how many states were possible across all orders.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum TraceWidth {
+    Standard { most: usize },
+    Reduced { retained_width: usize },
+}
+
 /// The report of `spock trace`: whether a behavior of the model matches the trace, or the
 /// logs. One schema for every mode (RFD0008, the report).
 #[derive(Serialize)]
@@ -1244,8 +1310,10 @@ struct TraceJson<'a> {
     version: u32,
     /// `trace` for one trace, `logs` for `--log`s.
     mode: &'static str,
-    /// `breadth_first` or `depth_first`.
+    /// The search that supplied the result, including `experimental_movers` on reduced success.
     search: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    movers: Option<trace::MoverSearch>,
     spec: &'a str,
     model: Option<&'a str>,
     /// The trace's path, in `trace` mode.
@@ -1277,8 +1345,8 @@ struct TraceJson<'a> {
     states: usize,
     /// How many of them, from the first, a behavior matches.
     matched: usize,
-    /// The most states the run could have been in at one of them.
-    most: usize,
+    #[serde(flatten)]
+    width: TraceWidth,
     generated: u64,
     seconds: f64,
     /// A behavior that matches the trace, or the states `matched` of it.
@@ -1444,6 +1512,7 @@ pub enum Checked<'a> {
         of: &'a [u32],
         edges: &'a serde_json::Value,
         frontier: &'a [spock_engine::trace::Cut],
+        movers: Option<trace::MoverSearch>,
         /// `once` or `at_least_once`: how often the run may send one id.
         sends: &'static str,
         /// The receives of ids that no log sends.
@@ -1519,9 +1588,18 @@ pub fn trace_report(
             (TraceKind::Error { message, location, line, log }, behavior)
         }
     };
-    let (sends, unmatched_receives) = match checked {
-        Checked::Trace { .. } => (None, None),
-        Checked::Logs { sends, unmatched, .. } => (Some(*sends), Some(*unmatched)),
+    let (sends, unmatched_receives, movers) = match checked {
+        Checked::Trace { .. } => (None, None, None),
+        Checked::Logs { sends, unmatched, movers, .. } => (Some(*sends), Some(*unmatched), *movers),
+    };
+    let (search, width) = match movers {
+        Some(trace::MoverSearch::Reduced) => {
+            ("experimental_movers", TraceWidth::Reduced { retained_width: report.most })
+        }
+        _ => {
+            let search = if depth_first { "depth_first" } else { "breadth_first" };
+            (search, TraceWidth::Standard { most: report.most })
+        }
     };
     let (trace, logs, edges, frontier) = match checked {
         Checked::Trace { path } => (Some(*path), None, None, None),
@@ -1549,7 +1627,8 @@ pub fn trace_report(
             Checked::Trace { .. } => "trace",
             Checked::Logs { .. } => "logs",
         },
-        search: if depth_first { "depth_first" } else { "breadth_first" },
+        search,
+        movers,
         spec,
         model: Some(&program.model.name),
         trace,
@@ -1562,7 +1641,7 @@ pub fn trace_report(
         unchecked,
         states: lines.len(),
         matched: report.matched,
-        most: report.most,
+        width,
         generated: report.generated,
         seconds: report.elapsed.as_secs_f64(),
         behavior: behavior
@@ -1607,6 +1686,7 @@ pub fn trace_error(
         version: TRACE_VERSION,
         mode: if trace.is_some() { "trace" } else { "logs" },
         search: if depth_first { "depth_first" } else { "breadth_first" },
+        movers: None,
         spec,
         model,
         trace,
@@ -1619,7 +1699,7 @@ pub fn trace_error(
         unchecked: &[],
         states: 0,
         matched: 0,
-        most: 0,
+        width: TraceWidth::Standard { most: 0 },
         generated: 0,
         seconds: 0.0,
         behavior: Vec::new(),
