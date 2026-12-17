@@ -137,3 +137,38 @@ seconds, comparisons 406 and log scanning 14, totaling 426 seconds (7m06s).
 The bounded-only dispatch on `codex/d3-bounded` repeats those 20 pairs
 without repeating the OOM cases. Its maximum including setup and scanning is
 46 runner-minutes, within both the follow-up allowance and the campaign cap.
+
+### Bounded results on codex/d3-bounded
+
+[Dispatch 49945798259](https://github.com/vrai-lang/vrai/actions/runs/49945798259)
+at `54c24e30` passed all 20 pairs. The [artifact](https://github.com/vrai-lang/vrai/actions/runs/49945798259/artifacts/17066322965)
+contains 40 reports from the pinned binaries. Each report matched its
+counterpart in the first dispatch after removing only top-level seconds.
+Every invocation returned exit 20 with cause `budget`. No comparison was
+missing or mismatched. Every trace was empty. The table gives the actual
+counts and depth shared by both binaries and engines after finishing the
+level that crossed the distinct-state threshold.
+
+| Model | Threshold | Distinct | Generated | Depth | JIT (4 workers) | VM (1 worker) |
+|---|---:|---:|---:|---:|---|---|
+| spock_cache_dst.spock_cache_dst | 100,000 | 100,647 | 2,567,215 | 53 | Bounded match | Bounded match |
+| spock_check_dst.spock_check_dst | 100,000 | 100,801 | 1,498,576 | 225 | Bounded match | Bounded match |
+| ewd998.four | 100,000 | 169,320 | 479,440 | 4 | Bounded match | Bounded match |
+| ewd998.five | 100,000 | 420,480 | 924,672 | 3 | Bounded match | Bounded match |
+| ewd998.six | 100,000 | 395,264 | 481,280 | 2 | Bounded match | Bounded match |
+| elevator.safety_large | 500,000 | 1,328,125 | 6,171,875 | 2 | Bounded match | Bounded match |
+| elevator.safety_medium | 100,000 | 112,995 | 485,514 | 3 | Bounded match | Bounded match |
+| key_value_store.medium | 100,000 | 112,500 | 654,194 | 10 | Bounded match | Bounded match |
+| multi_paxos.mc | 100,000 | 111,677 | 273,383 | 15 | Bounded match | Bounded match |
+| ewd998_chan.trace | 100,000 | 494,376 | 2,320,857 | 6 | Bounded match | Bounded match |
+
+The evidence establishes agreement through the reported levels. The original
+full comparisons remain 280/293 JIT and 276/293 VM. Four JIT oracle models
+already matched without a bound. Counting them only once, each engine has
+286 models with either full or bounded agreement. The six excluded models
+and `mc_reachability.graph_7` have no equivalence result.
+
+Registration took 6 seconds, comparisons 69 and scanning 6. This adds
+81 seconds to the first dispatch's 426. The follow-up used **507 seconds
+(8m27s)** of one hour. Aggregate pilot spend is **32,993 seconds (9h09m53s)**,
+leaving 3,007 seconds (50m07s) under ten hours.
