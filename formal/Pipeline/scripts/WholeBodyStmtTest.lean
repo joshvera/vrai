@@ -541,16 +541,6 @@ private theorem emptyLookups :
   rw [Check.patternAt.eq_def]
   rfl
 
-private theorem noneLookups :
-    Guard.Lookups (ctx start) 10 start (someGuard nonePath) (.option (.option .bool)) := by
-  apply someLookups
-  refine Guard.ShortTables.lookups (d := 7) (pat := .ctor 0 []) (z := start)
-    ⟨rfl,rfl,rfl,rfl⟩ (by decide) rfl (by decide) ?_
-  unfold nonePath
-  rw [Check.patternAt.eq_def]
-  simp only [Check.resolveCtorAt.eq_def (depth := 8), singleGuardPath]
-  rfl
-
 -- The final state may allocate unrelated types after the actual prefix.
 private def laterState : St :=
   { leafState with types := leafState.types.push ⟨"later",.struct []⟩ }
@@ -567,6 +557,119 @@ theorem laterAllocation :
   rw [leafResolution 8 joinedA (.inl rfl)]
   rfl
 
+theorem importedPrefix : Guard.Prefix (ctx laterState) leafState (.def_ 1) := by
+  refine ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,fun _ _ => rfl,?_,?_⟩
+  · intro key id i owner lookup
+    simp [leafState,start,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at lookup
+    obtain ⟨_,_,rfl⟩ := lookup
+    exact ⟨_,⟨"A",[]⟩,rfl,rfl⟩
+  · intro key x target home n m old
+    simp [leafState,start,Std.HashMap.get?_eq_getElem?] at old
+
+theorem importedLookups (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
+    Guard.Lookups (ctx laterState) 10 leafState (.mk (.positional p []) ⟨518,527⟩) (.def_ 1) := by
+  have hit := leafResolution 8 p shape
+  have table := importedPrefix.table (by decide) rfl (u := leafState)
+    (opt := some [⟨"A",[]⟩,⟨"B",[]⟩]) hit rfl
+  apply Guard.Prefixes.lookups (n := 4) (by decide) rfl (by decide)
+  · rw [BodyLimits.pattern.eq_def]
+    simp only [table.2.1]
+    rfl
+  · rw [Guard.Prefixes.eq_def]
+    refine ⟨importedPrefix,?_⟩
+    intro i m cs u resolve ctors
+    rw [hit] at resolve
+    cases resolve
+    cases ctors
+    trivial
+
+private theorem startPrefix (t : Check.Ty) : Guard.Prefix (ctx start) start t := by
+  refine ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,fun _ _ => rfl,?_,?_⟩
+  · intro key id i owner lookup
+    simp [start,Std.HashMap.get?_eq_getElem?] at lookup
+  · intro key x target home n m old
+    simp [start,Std.HashMap.get?_eq_getElem?] at old
+
+theorem nestedLookups :
+    Guard.Lookups (ctx start) 10 start (someGuard nonePath) (.option (.option .bool)) := by
+  apply Guard.Prefixes.lookups (n := 6) (by decide) rfl (by decide)
+  · unfold someGuard
+    rw [BodyLimits.pattern.eq_def]
+    change Guard.checkFields (ctx start) ⟨0,10⟩ 5 2 [(.mk (.path nonePath) nonePath.span,.option .bool)] = _
+    rw [Guard.checkFields,List.zipIdx_cons,List.forIn_cons]
+    dsimp only
+    rw [BodyLimits.pattern.eq_def]
+    rfl
+  · rw [Guard.Prefixes.eq_def]
+    refine ⟨startPrefix _,?_⟩
+    intro i m cs u resolve ctors
+    rw [Check.resolveCtorAt.eq_def] at resolve
+    simp only [singleGuardPath] at resolve
+    cases resolve
+    cases ctors
+    exact ⟨startPrefix _,fun _ _ _ => trivial⟩
+
+-- An effect projection is weaker than the full checker history. Change
+-- just the constructor registry and keep the types and units identical.
+private def noGlobal : St := { leafState with ctors := {} }
+
+private theorem noGlobalProbe :
+    (Check.resolveCtorAt 8 joinedA (some (.def_ 1))).run noGlobal = .ok (none,noGlobal) := by
+  rw [Check.resolveCtorAt.eq_def]
+  unfold joinedA
+  simp only [singleGuardPath,StateT.run_bind,StateT.run_get,pure_bind,Guard.variantRun,
+    StateT.run_pure,BodyHistory.okBind]
+  let finish : Check.M (Option (Check.Ty × Nat)) :=
+    match noGlobal.ctors.get? "leaf::A" with
+    | some [(id,i)] => pure (some (.def_ id,i))
+    | some (_ :: _ :: _) => Check.err joinedA.span "leaf::A is a constructor of several types"
+    | _ => pure none
+  change finish.run noGlobal = _
+  unfold finish
+  simp only [noGlobal,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_empty]
+  rfl
+
+theorem effectAlone :
+    BodyHistory.Pass.Effect true noGlobal leafState ∧
+    (Check.patternAt 10 (someGuard joinedA) (.option (.def_ 1)) none).run noGlobal =
+      .ok (.ctor 1 [.bind],BodyBindings.push noGlobal ⟨.source "leaf::A",.def_ 1,.none⟩) ∧
+    ¬ Guard.Lookups (ctx leafState) 10 noGlobal (someGuard joinedA) (.option (.def_ 1)) := by
+  have someHit : (Check.resolveCtorAt 9 ⟨[⟨"Some",⟨0,4⟩⟩],⟨0,4⟩⟩
+      (some (.option (.def_ 1)))).run noGlobal = .ok (some (.option (.def_ 1),1),noGlobal) :=
+    Guard.preferred (cs := [⟨"None",[]⟩,⟨"Some",[⟨"0",.def_ 1⟩]⟩]) rfl rfl 8
+  have query : (Guard.bare 8 joinedA (.def_ 1)).run noGlobal = .ok (none,noGlobal) := by
+    rw [Guard.bare,StateT.run_bind,Guard.variantRun,BodyHistory.okBind]
+    change tryCatch ((Check.resolveCtorAt 8 joinedA (some (.def_ 1))).run noGlobal)
+      (fun _ => Except.ok (none,noGlobal)) = _
+    rw [noGlobalProbe]; rfl
+  refine ⟨BodyHistory.Pass.Effect.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,?_,?_⟩
+  · unfold someGuard
+    rw [Check.patternAt.eq_def,StateT.run_bind,someHit]
+    change (do
+      let children ← [()].mapM fun _ =>
+        Check.patternAt 9 (.mk (.path joinedA) joinedA.span) (.def_ 1) none
+      return Check.IPat.ctor 1 children).run noGlobal = _
+    simp only [List.mapM_cons,StateT.run_bind]
+    rw [Check.patternAt.eq_def,StateT.run_bind,Guard.variantRun,BodyHistory.okBind]
+    dsimp only
+    rw [Guard.probeThen,StateT.run_bind]
+    rw [Guard.bare,StateT.run_bind,Guard.variantRun,BodyHistory.okBind] at query
+    rw [query]
+    rfl
+  · intro sites
+    rw [Guard.Lookups.eq_def] at sites
+    have child : Guard.Lookups (ctx leafState) 9 noGlobal (.mk (.path joinedA) joinedA.span) (.def_ 1) :=
+      (sites (cs := some [⟨"None",[]⟩,⟨"Some",[⟨"0",.def_ 1⟩]⟩]) (u := noGlobal) someHit rfl).2.2.1
+    rw [Guard.Lookups.eq_def] at child
+    have miss := (child.1 (by decide) query).2
+    have table := leafTable joinedA (.inl rfl)
+    rw [ctorOf] at miss
+    have global := table.1
+    unfold BodyLimits.constructorFields at global
+    obtain ⟨⟨i,name,fs⟩,hit,_⟩ := Option.map_eq_some_iff.mp global
+    rw [hit] at miss
+    cases h : (ctx leafState).payloadTys (.def_ 1) <;> simp [h,Bind.bind,Except.bind,pure,Except.pure] at miss
+
 theorem someEmptyBinding :
     Guard.Translates (ctx start) start (someGuard emptyPath) (.option .bool)
       (BodyBindings.push start ⟨.source "",.bool,.none⟩) := by
@@ -578,7 +681,7 @@ theorem someEmptyBinding :
 
 theorem someBareConstructor :
     Guard.Translates (ctx start) start (someGuard nonePath) (.option (.option .bool)) start := by
-  refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.ctor 0 []]) ?_ @noneLookups
+  refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.ctor 0 []]) ?_ @nestedLookups
   have sub : Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none =
       pure (.ctor 0 []) := by
     unfold nonePath
@@ -726,6 +829,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.tableOfResolution, ``Guard.preferredTable,
     ``Guard.bareHit, ``Guard.bareMiss, ``Guard.ShortTables.transfer, ``Guard.probeThen,
     ``Guard.ShortTables.lookups, ``laterAllocation,
+    ``Guard.scopeEq, ``Guard.foundIndex, ``Guard.Prefix.resolve, ``Guard.Prefix.table,
+    ``Guard.Prefix.path, ``Guard.Prefixes.lookups, ``StmtPath.guardDepth, ``constructorReads,
+    ``importedPrefix, ``importedLookups, ``nestedLookups, ``effectAlone,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 282 named
+The `experimental-whole-batch` recipe builds it and checks all 294 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -23,8 +23,58 @@ for every path, including misses and ambiguous names. The direct
 singleton lookup agrees with the checker's expected-type precedence.
 `Guard.tableOfResolution` then recovers the scanner fields and the
 translator's payload at the checked index for options and variants.
-This theorem compares reads in the same state. Transport from a
-committed checker prefix to the final state is separate.
+
+[Guard.Prefix.resolve](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPrefix.lean)
+transports a successful resolution from an earlier state, given the
+checker facts below. It follows imports, expected-type precedence,
+global keys, generic owners, ordinary type names and aliases.
+[Guard.Prefixes.lookups](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAgreement.lean)
+follows the checked siblings in order. The scan and
+`StmtPath.guardDepth` rule out a resolution failure caused by zero
+checker fuel at a nested binding. Both statement compositions now use
+`constructorReads` to derive `ConstructorsAt`.
+
+### Interface change request #5, constructor tables at committed prefixes
+
+**Reproducer.** [`effectAlone`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+exhibits two states that satisfy `BodyHistory.Pass.Effect true`.
+They have identical units, type declarations, names, callables, pending
+jobs, mode and resolved input. Both contain variant 1 with tags A and B.
+Only the second registers the global key `"leaf::A" ↦ [(1,0)]`.
+
+At depth 10, `Check.patternAt` checks `Some(leaf::A)` on
+`Option<leaf::V>` in the first state. The child is a single lower-case
+identifier containing `::`. It misses and binds the full name. In the
+second state the same child selects tag zero. Lean proves that
+`Guard.Lookups` fails for this pair. This refutes transport from the
+[effect projection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
+alone. Whether the two states occur in one successful model check is
+a separate proposition. No failing graph is claimed.
+
+**Requested checker lemma.** For a selected recording history and
+`BodyHistory.At w i p`, prove preservation from each actual constructor
+probe in the committed block to the final state, including probes after
+earlier siblings. The observations needed at a checked type `t` are
+spelled out in `Guard.ShortTables` and `Guard.Prefix`.
+
+* The caller's unit is in range. Units, names, generic declarations and
+  the global constructor registry agree. The final opaque type list is empty.
+* The variant rows and generic owner at `t` survive. A singleton global
+  hit for this type names an existing row. Later allocations are allowed.
+* A successful alias lookup returning `t` preserves lexical scope. Replaying
+  that lookup in the final caller unit returns `t` with the same rows.
+
+The proof needs the actual declaration pass and the intervening checker
+calls. [`declarationPreservation`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerLemmas.lean)
+covers callable signatures and items. `resolvedInputStability` covers
+units, model and plain substitutions. Neither supplies the registry.
+
+**Impact.** This would discharge `ConstructorFacts` in both statement
+compositions. The positive controls `importedLookups` and `nestedLookups`
+cover both spellings of the imported name after an unrelated allocation
+and the nested option guard. No change to selection, limits, accepted
+graphs or the soundness statement is proposed. The let, scrutinee and
+result recording laws remain separate obligations.
 
 ## Checkpoint 4, interface change request #4 for #440 (accepted)
 
@@ -525,12 +575,13 @@ by depth. `Valid.wrapped` evaluates a constructor's test under the payload
 variable and keeps that variable in the suffix only when the payload
 contributes lets. `missingState` preserves the whole checker state.
 
-The remaining `ActionChildren.constructors` law is
+The guard induction consumes
 [`Guard.Lookups`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtGuardLookups.lean).
 At each constructor probe it relates the recorded prefix to the final
 table, including a miss, and preserves owner, unit, recording and
 lexical lookups. `Each` advances only through successful child checks.
-The statement proof uses the reviewed scanner and selection unchanged.
+`ActionChildren.constructors` supplies the checker facts for
+`constructorReads` as described at checkpoint 5.
 
 The gate proves the lookup equations and applies `Guard.checked` to
 the reviewed option examples. `someBareConstructor` leaves the state unchanged

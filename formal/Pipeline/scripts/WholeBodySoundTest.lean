@@ -30,7 +30,7 @@ theorem withFamilyLayouts (modes : Modes)
       Expressions rs ∧ BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
       (∀ e v z, BodyStmt.ResultRead rs (checkDepth-1) (some .bool) e v z .bool) ∧
       BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧ BodyStmt.GuardTypeAt rs ∧
-      BodyStmt.ConstructorsAt rs ∧ BodyStmt.PendingChildren rs p.S) :
+      BodyStmt.ConstructorFacts rs ∧ BodyStmt.PendingChildren rs p.S) :
     Sound (checkedBodies Layout) := by
   apply familySound modes Layout.sound
   intro p rs layout selected
