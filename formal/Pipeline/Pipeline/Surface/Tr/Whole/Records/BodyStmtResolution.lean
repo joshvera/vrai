@@ -67,7 +67,7 @@ theorem atHead {stmt} (selected : BodyLimits.roots st = .ok rs)
   obtain ⟨w⟩ := checkedHistory hc
   obtain ⟨rfl,i,q,ss,site,start,atBlock,action,body,entered,prev⟩ :=
     here.path.actionOccurrence w selected rfl
-  obtain ⟨finish,block,after⟩ := afterBlock atBlock
+  obtain ⟨finish,block,after,_⟩ := afterBlock atBlock
   rw [checkBlock,ite_eq_left action,body,Check.stepBlock,
     show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at block
   obtain ⟨_,_,entry,run,leave⟩ := scopeRun block

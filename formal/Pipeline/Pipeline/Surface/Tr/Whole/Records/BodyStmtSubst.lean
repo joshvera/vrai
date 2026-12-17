@@ -20,20 +20,21 @@ structure Context where
   cur : Nat
   units : Array Check.SrcUnit
   consts : Std.HashMap String Check.ConstDef
+  names : Std.HashMap String Check.TypeName
 
 def context (s : St) : Context :=
-  ⟨s.tySubst,s.selfTy?,generic s,s.cur,s.units,s.consts⟩
+  ⟨s.tySubst,s.selfTy?,generic s,s.cur,s.units,s.consts,s.names⟩
 
 theorem contextEq {s t : St}
     (tables : Log.indexes true t = Log.indexes true s)
     (cur : t.cur = s.cur) (sub : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?) :
     context t = context s := by
   simp only [Log.indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at tables
-  obtain ⟨units,consts,_,gs,gt,_⟩ := tables
+  obtain ⟨units,consts,names,gs,gt,_⟩ := tables
   have eq : generic t = generic s := by
     funext name
     simp only [generic,cur,units,gs,gt]
-  rw [context,context,cur,sub,self,units,consts,eq]
+  rw [context,context,cur,sub,self,units,consts,names,eq]
 
 theorem contextAfter {d x s a u} (run : (Check.tyAt d x).run s = .ok (a,u)) :
     context u = context s := by
@@ -54,7 +55,7 @@ theorem boundAgree {d f x dec s t a b u v} (eq : context s = context t)
     (right : (Check.boundConstAt f x dec).run t = .ok (b,v)) : a = b := by
   have after := (boundAfter left).trans (eq.trans (boundAfter right).symm)
   simp only [context,Context.mk.injEq] at after
-  obtain ⟨sub,self,_,cur,units,consts⟩ := after
+  obtain ⟨sub,self,_,cur,units,consts,_⟩ := after
   rw [endpoint left,endpoint right,cur,boundIdentity _ units consts sub self]
 
 theorem rangeAgree {d f lo hi incl sp s t a b u v} (eq : context s = context t)
@@ -129,11 +130,22 @@ inductive Wrapper : String → (Check.Ty → Check.Ty) → Prop where
   | seq : Wrapper "Seq" .seq
   | option : Wrapper "Option" .option
 
+/-- A local type declaration is consulted only after substitution,
+generic instantiation and the builtin cases have been ruled out. -/
+structure Declared (env : Context) (name : String) : Prop where
+  free : env.subst.lookup name = none
+  off : env.generic name = false
+  ordinary : name ∉ "Self" :: Check.builtinTypes
+  width : Check.bvType? name = none
+  present : ∃ n, env.names.get? (env.units[env.cur]!.pre ++ name) = some n
+
 /-- Check the shared generic index before treating a name
 as a builtin. Type parameters take precedence even over Self. -/
 inductive Scoped (env : Context) : TypeExpr → Prop where
   | closed {te} (h : ¬ NeedsLookup te) : Scoped env te
   | localName {x : Ident} {sp pos a} (hit : env.subst.lookup x.text = some a) :
+      Scoped env (.mk (.path ⟨[x],pos⟩ []) sp)
+  | declared {x : Ident} {sp pos} (known : Declared env x.text) :
       Scoped env (.mk (.path ⟨[x],pos⟩ []) sp)
   | scalar {x : Ident} {sp pos} (name : Atomic x.text)
       (off : env.generic x.text = false) :
@@ -202,6 +214,49 @@ theorem scalarName {s u : St} {x : Ident} {d pos sp b}
         simp [Check.bvType?] at run
         cases run; simp [primitive,Check.bvType?]
 
+theorem declaredRun {s u : St} {x : Ident} {pos sp d a}
+    (known : Declared (context s) x.text)
+    (run : (Check.tyAt d (.mk (.path ⟨[x],pos⟩ []) sp)).run s = .ok (a,u)) :
+    (Check.typeNamedAt (d-2) (s.units[s.cur]!.pre ++ x.text) x).run s = .ok (a,u) := by
+  obtain ⟨free,off,ordinary,width,_,hit⟩ := known
+  simp only [context,generic] at free off hit
+  have present : s.names.contains (s.units[s.cur]!.pre ++ x.text) = true := by
+    rw [Std.HashMap.contains_eq_isSome_getElem?,← Std.HashMap.get?_eq_getElem?,hit]; rfl
+  simp only [Check.builtinTypes,List.mem_cons,List.not_mem_nil,or_false,not_or] at ordinary
+  cases d with
+  | zero => rw [Check.tyAt.eq_def] at run; contradiction
+  | succ d =>
+    rw [Check.tyAt.eq_def] at run
+    simp only [StateT.run_bind,single,okBind,StateT.run_get,pure_bind,List.length_cons,
+      List.length_nil,beq_self_eq_true,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
+      List.isEmpty_nil,head,free,off,width,beq_eq_false_iff_ne.mpr ordinary.1,
+      Bool.and_true,present,Bool.not_true,Bool.and_false] at run
+    split at run <;> try solve | clear run; grind
+    all_goals
+      cases d with
+      | zero => rw [Check.namedTypeAt.eq_def] at run; contradiction
+      | succ d =>
+        rw [Check.namedTypeAt.eq_def] at run
+        exact run
+
+theorem declaredAgree {s t u v : St} {x : Ident} {pos sp d f a b}
+    (known : Declared (context s) x.text) (scope : context s = context t)
+    (left : (Check.tyAt d (.mk (.path ⟨[x],pos⟩ []) sp)).run s = .ok (a,u))
+    (right : (Check.tyAt f (.mk (.path ⟨[x],pos⟩ []) sp)).run t = .ok (b,v))
+    (later : Pass.Tables u t) : a = b := by
+  have l := declaredRun known left
+  have r := declaredRun (scope ▸ known) right
+  have cur : s.cur = t.cur := congrArg Context.cur scope
+  have units : s.units = t.units := congrArg Context.units scope
+  rw [← cur,← units] at r
+  obtain ⟨name,decl⟩ := known.present
+  simp only [context] at decl
+  cases h : f - 2 with
+  | zero => rw [h,Check.typeNamedAt.eq_def] at r; contradiction
+  | succ n =>
+    rw [h,namedReplay (name := name) decl l later x n] at r
+    exact (Prod.mk.inj (Except.ok.inj r)).1
+
 theorem unaryRun {s u : St} {name loc pos sp wrap x d a} (kind : Wrapper name wrap)
     (off : generic s name = false)
     (run : (Check.tyAt d (.mk (.path ⟨[⟨name,loc⟩],pos⟩ [x]) sp)).run s = .ok (a,u)) :
@@ -244,12 +299,15 @@ theorem mapRun {s u : St} {loc pos sp x y d a}
 theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {u v a b}
     (ls : context s = env) (rs : context t = env)
     (left : (Check.tyAt d te).run s = .ok (a,u))
-    (right : (Check.tyAt f te).run t = .ok (b,v)) : a = b := by
+    (right : (Check.tyAt f te).run t = .ok (b,v))
+    (later : Pass.Tables u t) : a = b := by
   induction h generalizing d f s t u v a b with
   | closed no => exact same no left right
   | localName hit =>
     exact (Annotation.localName (by rw [show s.tySubst = _ from congrArg Context.subst ls]; exact hit) left).trans
       (Annotation.localName (by rw [show t.tySubst = _ from congrArg Context.subst rs]; exact hit) right).symm
+  | declared known =>
+    exact declaredAgree (by rw [ls]; exact known) (ls.trans rs.symm) left right later
   | range => exact rangeAgree (ls.trans rs.symm) left right
   | scalar name off =>
     have l := scalarName name (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
@@ -262,11 +320,14 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
   | unary kind off _ ih =>
     obtain ⟨_,l,rfl⟩ := unaryRun kind (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
     obtain ⟨_,r,rfl⟩ := unaryRun kind (by rw [show generic t = _ from congrArg Context.generic rs]; exact off) right
-    rw [ih ls rs l r]
+    rw [ih ls rs l r later]
   | map off _ _ keys values =>
     obtain ⟨_,_,_,kl,vl,rfl⟩ := mapRun (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
     obtain ⟨_,_,_,kr,vr,rfl⟩ := mapRun (by rw [show generic t = _ from congrArg Context.generic rs]; exact off) right
-    rw [keys ls rs kl kr,values ((contextAfter kl).trans ls) ((contextAfter kr).trans rs) vl vr]
+    have keyPost := ((Pass.step (d-1)).tyAt _).tables vl
+    have valuePre := ((Pass.step (f-1)).tyAt _).tables kr
+    rw [keys ls rs kl kr (keyPost.trans later),values ((contextAfter kl).trans ls)
+      ((contextAfter kr).trans rs) vl vr (later.trans valuePre)]
   | @tuple xs sp children ih =>
     cases d with
     | zero => rw [Check.tyAt.eq_def] at left; contradiction
@@ -289,10 +350,12 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
           obtain ⟨_,_,more,lt⟩ := bindRun l
           obtain ⟨_,_,other,rt⟩ := bindRun r
           cases lt; cases rt
-          have one := ih x (.head _) ls rs a b
+          have post := (Pass.listMap (fun x _ => (Pass.step d).tyAt x true _) (.refl _) more).tables rfl
+          have pre := ((Pass.step f).tyAt _).tables b
+          have one := ih x (.head _) ls rs a b (post.trans later)
           have next := rest (fun y m => ih y (.tail _ m))
             ((contextAfter a).trans ls)
-            ((contextAfter b).trans rs) _ _ more other
+            ((contextAfter b).trans rs) (later := later.trans pre) _ _ more other
           rw [one,next]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Annotation

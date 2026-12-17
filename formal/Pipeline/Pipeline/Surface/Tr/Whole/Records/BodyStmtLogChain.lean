@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerTables
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtLogVisit
 
 /-! F0019, #440. Follow ordinary bodies and both instance queues.
@@ -110,15 +111,16 @@ theorem noOperations (w : BodyHistory.History g m st) : st.fxOps = [] := by
   exact ((sequence p).history w.completed).ops.trans (initial p).ops
 
 theorem afterBlock {i} (visit : At w i q) :
-    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z st := by
+    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z st ∧ Pass.Tables z st := by
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
-  obtain ⟨_,_,z,run,after⟩ := (visitLog (w.completed v (List.mem_of_getElem? pos))).block q hit
+  obtain ⟨_,_,z,run,after,tables⟩ := (visitLog (w.completed v (List.mem_of_getElem? pos))).block q hit
   obtain ⟨p⟩ := phases w
+  have later := ((Pass.intervals p).cut v (List.mem_of_getElem? pos)).2.toTables
   have all := w.completed
   have chain := sequence p
   obtain ⟨xs,ys,eq⟩ := List.append_of_mem (List.mem_of_getElem? pos)
   rw [eq] at chain all
   exact ⟨z,run,after.trans (chain.cut.2.history (fun v h =>
-    all v (List.mem_append_right _ (.tail _ h))))⟩
+    all v (List.mem_append_right _ (.tail _ h)))),tables.trans later⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Log

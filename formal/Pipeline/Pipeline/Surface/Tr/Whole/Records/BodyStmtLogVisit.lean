@@ -34,18 +34,18 @@ structure VisitLog (v : Visit) : Prop extends History true v.before v.after wher
     Unchanged k v.before v.after
   block : ∀ q, blockAt v = some q →
     q.start.cur = Slots.home v.job ∧ (Slots.generated v.job = true → owner q.start = some q.key) ∧
-    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z v.after
+    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z v.after ∧ Pass.Tables z v.after
 
 private theorem localEnd (h : Completed v) :
     ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧ Between z v.after ∧
-      (∀ k, Unchanged k z v.after) := by
+      (∀ k, Unchanged k z v.after) ∧ Pass.Tables z v.after := by
   obtain ⟨j,b,a⟩ := v
   cases j with
   | ordinary unit hdr =>
     obtain ⟨o,i,f⟩ := hdr
     obtain ⟨z,run,rfl⟩ := Pass.inUnitEffect (i := unit) (f := Check.defineCallable o i f)
       (s := b) (t := a) (a := ()) h
-    exact ⟨z,run,Progress.between (by apply sameFields <;> rfl),fun _ _ => rfl⟩
+    exact ⟨z,run,Progress.between (by apply sameFields <;> rfl),fun _ _ => rfl,.same rfl rfl rfl rfl rfl rfl rfl⟩
   | instanceOf mb =>
     obtain ⟨z,run,rfl⟩ := Pass.inUnitEffect (i := mb.unit)
       (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := a) (a := ()) h
@@ -54,16 +54,17 @@ private theorem localEnd (h : Completed v) :
     obtain ⟨⟨_,y⟩,good,last⟩ := bindResult run
     cases last
     exact ⟨y,Pass.uncatch good (fun _ => ⟨_,rfl⟩),
-      ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩,fun _ _ => rfl⟩
+      ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩,fun _ _ => rfl,
+      .same rfl rfl rfl rfl rfl rfl rfl⟩
 
 private theorem clear {j : Job} {o b} (h : j.clear.run {s with selfTy? := o,body := b} = .ok ((),t)) :
-    History true s t ∧ owner t = none ∧ ∀ k, Unchanged k s t := by
+    History true s t ∧ owner t = none ∧ (∀ k, Unchanged k s t) ∧ Pass.Tables s t := by
   cases j <;> cases h <;>
     exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
-      by simp [owner],fun _ _ => rfl⟩
+      by simp [owner],fun _ _ => rfl,.same rfl rfl rfl rfl rfl rfl rfl⟩
 
 theorem visitLog (h : Completed v) : VisitLog v := by
-  obtain ⟨z,run,out,same⟩ := localEnd h
+  obtain ⟨z,run,out,same,exitTables⟩ := localEnd h
   rw [dispatch_eq,dispatch] at run
   obtain ⟨k,b,key,body⟩ := bindRun run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at body
@@ -114,7 +115,7 @@ theorem visitLog (h : Completed v) : VisitLog v := by
     have actual : (checkBlock q.sig q.item).run q.start = .ok ((),d) :=
       Pass.uncatch done (fun _ => ⟨_,rfl⟩)
     have keep := (show Safe (checkBlock q.sig q.item) by unfold checkBlock; check_log).run actual
-    obtain ⟨endLog,idle,last⟩ := clear (s := d) reset
+    obtain ⟨endLog,idle,last,cleanup⟩ := clear (s := d) reset
     have after := endLog.trans out.toHistory
     refine ⟨before.toHistory.trans (mark.1.trans (keep.toHistory.trans after)),
       fun _ => out.idle idle,?_,?_⟩
@@ -124,7 +125,8 @@ theorem visitLog (h : Completed v) : VisitLog v := by
     · intro p hp
       cases Option.some.inj (hp.symm.trans hit)
       refine ⟨(Pass.entered (j := v.job) (k := k) (a := sig) (s := b) (p := q)
-        (by simp only [enter,own,okBind,pars]; rfl)).2.2.1.trans home,?_,d,actual,after⟩
+        (by simp only [enter,own,okBind,pars]; rfl)).2.2.1.trans home,?_,d,actual,after,
+        cleanup.trans exitTables⟩
       unfold q
       cases v.job <;> simp [Slots.generated,Job.mark,owner]
 

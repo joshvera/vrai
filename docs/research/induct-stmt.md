@@ -2,21 +2,33 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 415 named
+The `experimental-whole-batch` recipe builds it and checks all 419 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
-## Named type replay after checkpoint 7
+## Checkpoint 8, declared types and alias cache preservation
 
 `Annotation.namedReplay` proves that a successful lookup of a declared
 type or alias repeats at any positive depth once its post-state tables
 extend to the replay state. The alias proof uses the cache entry filled
 by that very lookup. The control checks a two-link alias to the range-keyed
 map below. At depth one the cold read fails and the cached read succeeds.
-Applying this lemma inside arbitrary annotations still needs the table
-extension from each lookup to the declaration replay.
+
+[StmtReached.annotationTables](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+derives that extension for each ordinary let annotation. The proof
+uses the selected invocation's exact Boolean or action signature, then
+follows the checked suffix to the block exit. An action's negative
+probe, RHS and ordered binding writes are part of that same run.
+The remaining visits and model lowering preserve filled entries.
+
+[Annotation.declaredAgree](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSubst.lean)
+uses the result for unqualified declarations after checking substitution
+and builtin precedence. For tuples and maps the induction carries a
+component's writes through the remaining original components and
+the earlier replayed components. The gate checks a map whose key
+fills an alias also used in the nested value type.
 
 ## Checkpoint 7, lookup-dependent annotations
 

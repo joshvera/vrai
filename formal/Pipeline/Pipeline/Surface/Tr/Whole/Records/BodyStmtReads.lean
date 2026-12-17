@@ -342,31 +342,152 @@ theorem StmtPath.typeScope (path : StmtPath rs tail step d b xs n Γ c) :
 All registration precedes it, and both queues preserve the indexes. -/
 theorem StmtPath.indexes {g model} (w : BodyHistory.History g model st)
     (selected : BodyLimits.roots st = .ok rs) (path : StmtPath rs tail step d b xs n Γ c) :
-    Log.indexes true st = Log.indexes true b := by
+    Log.indexes true st = Log.indexes true b ∧
+    ∃ finish, Pass.Tables finish st ∧
+      (if step then (steps d rs.state xs tail).run b = .ok ((),finish)
+       else ∃ v, (values d (some .bool) xs tail).run b = .ok (v,finish)) := by
   induction path with
-  | root entry _ =>
+  | root entry body =>
     obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
     obtain ⟨_,hit,_⟩ := BodySound.requestedArity entry.requested
     obtain ⟨_,_,pos,key⟩ := BodyHistory.callableCoverage w selected hit
     have found := (BodySound.dispatch pos).1
     rw [key] at found
     have replay := recordingStartOfStable (w := w) (resolvedInputStability w)
-    obtain ⟨_,q,visit,_,atStart⟩ := BodyEntry.committedOfSource w replay found
+    obtain ⟨_,q,visit,keyEq,atStart⟩ := BodyEntry.committedOfSource w replay found
     rw [BodyEntry.entryUnique committed atStart] at entered
-    obtain ⟨_,run,last⟩ := Log.afterBlock visit
+    obtain ⟨_,run,last,post⟩ := Log.afterBlock visit
     have keep := (show Log.Safe (checkBlock q.sig q.item) by unfold checkBlock; check_log).run run
-    exact (last.tables.trans keep.tables).trans (Log.Safe.enter.run entered).tables.symm
-  | suffix _ head _ ih => exact ih.trans (headLog head).tables.symm
+    refine ⟨(last.tables.trans keep.tables).trans (Log.Safe.enter.run entered).tables.symm,?_⟩
+    have retained := declarationPreservation selected visit
+    rw [keyEq] at retained
+    have item := (Prod.mk.inj (Option.some.inj (retained.item.symm.trans entry.installed))).1
+    have call := retained.callable
+    rw [checkBlock,item,body] at run
+    cases step with
+    | true =>
+      have sig : q.sig.action = true ∧ q.sig.result = rs.state := by
+        rcases entry.requested with ⟨_,init,_⟩ | ⟨_,next,_⟩
+        · rw [init] at call
+          rw [← Option.some.inj call]; exact ⟨rfl,rfl⟩
+        · rw [next] at call
+          rw [← Option.some.inj call]; exact ⟨rfl,rfl⟩
+      rw [ite_eq_left sig.1,sig.2,Check.stepBlock,
+        show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at run
+      obtain ⟨_,_,hit,core,leave⟩ := scopeRun run
+      rw [entered] at hit; cases hit
+      exact ⟨_,(Pass.Safe.leave.tables leave).trans post,core⟩
+    | false =>
+      obtain ⟨⟨_,test,_,eq⟩,_⟩ := entry.requested
+      have prop := test.property
+      unfold BodyLimits.BooleanAt at prop
+      rw [eq,prop] at call
+      have sig : q.sig = ⟨[rs.state],false,.bool⟩ := (Option.some.inj call).symm
+      rw [sig] at run
+      simp only [Bool.false_eq_true,↓reduceIte,Check.fnBlock] at run
+      rw [Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at run
+      obtain ⟨_,_,block,ret⟩ := bindRun run
+      cases ret
+      obtain ⟨_,_,hit,core,leave⟩ := scopeRun block
+      rw [entered] at hit; cases hit
+      obtain ⟨_,_,value,ret⟩ := bindRun core
+      cases ret
+      exact ⟨_,(Pass.Safe.leave.tables leave).trans post,_,value⟩
+  | suffix _ head _ ih =>
+    obtain ⟨tables,finish,post,run⟩ := ih
+    refine ⟨tables.trans (headLog head).tables.symm,finish,post,?_⟩
+    cases step with
+    | true =>
+      obtain ⟨_,hit,rest⟩ := stepsCons run
+      simp only [↓reduceIte] at head
+      rw [head] at hit; cases hit
+      exact rest
+    | false =>
+      obtain ⟨v,run⟩ := run
+      obtain ⟨_,hit,rest⟩ := valuesCons run
+      simp only [Bool.false_eq_true,↓reduceIte] at head
+      rw [head] at hit; cases hit
+      exact ⟨v,rest⟩
+
+private theorem suffixTables {finish state}
+    (run : (if step then (steps d state xs tail).run b = .ok ((),finish)
+       else ∃ v, (values d (some .bool) xs tail).run b = .ok (v,finish))) :
+    Pass.Tables b finish := by
+  have h := Pass.step d
+  cases step with
+  | true =>
+    induction xs generalizing b with
+    | nil =>
+      simp only [↓reduceIte,steps,List.forIn_nil,pure_bind] at run
+      exact (h.stepAt _ _).tables run
+    | cons _ _ ih =>
+      obtain ⟨_,head,rest⟩ := stepsCons run
+      exact ((h.stepStmtAt _).tables head).trans (ih rest)
+  | false =>
+    simp only [Bool.false_eq_true,↓reduceIte] at run
+    obtain ⟨v,run⟩ := run
+    induction xs generalizing b with
+    | nil =>
+      simp only [values,List.forIn_nil,pure_bind] at run
+      exact (h.exprAt _ _).tables run
+    | cons stmt _ ih =>
+      obtain ⟨_,head,rest⟩ := valuesCons run
+      cases stmt with
+      | require | requireLet => contradiction
+      | let_ =>
+        obtain ⟨_,_,⟨_,_,_,read,expr,_,pat⟩⟩ := rhsRun head
+        have ann := (Pass.optMap (fun x => h.tyAt x true b) (.refl b) read).tables rfl
+        exact ann.trans (((h.exprAt _ _).tables expr).trans
+          (((h.letPatternAt _ _ _).tables pat).trans (ih rest)))
+
+/-- Follow the actual RHS, pattern bindings, remaining statements and
+callable exit. The action probe can itself fill a cache before the RHS. -/
+theorem StmtReached.annotationTables {a}
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (start : BeforeRhs (p := p) step d b ann e w z)
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Pass.Tables a st := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  obtain ⟨_,finish,post,run⟩ := here.path.indexes history selected
+  have h := Pass.step d
+  cases step with
+  | false =>
+    simp only [Bool.false_eq_true,↓reduceIte] at run
+    obtain ⟨v,run⟩ := run
+    obtain ⟨_,head,rest⟩ := valuesCons run
+    obtain ⟨_,_,⟨_,_,_,first,expr,_,pat⟩⟩ := rhsRun head
+    rw [read] at first; cases first
+    have suffix := suffixTables (step := false) (state := rs.state) (d := d)
+      (b := _) (xs := xs) (tail := tail) (finish := finish) ⟨v,rest⟩
+    exact ((h.exprAt _ _).tables expr).trans (((h.letPatternAt _ _ _).tables pat).trans
+      (suffix.trans post))
+  | true =>
+    simp only [↓reduceIte] at run
+    obtain ⟨_,head,rest⟩ := stepsCons run
+    obtain ⟨_,u,expr,eq⟩ := here.valueWrites selected head start.1 start.2
+    obtain ⟨_,first,probe⟩ := start.2
+    rw [read] at first; cases first
+    rw [eq] at rest
+    have suffix := suffixTables (step := true) (state := rs.state) (d := d+1)
+      (b := _) (xs := xs) (tail := tail) (finish := finish) rest
+    have writes (ws : List BodyBindings.Write) (u : St) :
+        Pass.Tables u (ws.foldl BodyBindings.push u) := by
+      induction ws generalizing u with
+      | nil => exact .refl _
+      | cons x _ ih => exact Pass.Tables.trans (t := BodyBindings.push u x) (.same rfl rfl rfl rfl rfl rfl rfl) (ih (BodyBindings.push u x))
+    exact ((h.actionCallAt _).tables probe).trans (((h.exprAt _ _).tables expr).trans
+      ((writes _ u).trans (suffix.trans post)))
 
 theorem StmtReached.declaration (here : StmtReached rs step d b xs tail n Γ c)
     (selected : BodyLimits.roots st = .ok rs)
     (decl : AtDeclaration (scanCx c) te t) :
-    ∃ source finish : St, Annotation.context source = Annotation.context b ∧
+    ∃ source finish : St, Annotation.context source = Annotation.context b ∧ Pass.Tables st source ∧
       (Check.ty te).run source = .ok (t,finish) := by
   obtain ⟨entry,atEntry,sub,self⟩ := here.path.typeScope
   obtain ⟨_,_,checked⟩ := here.checked
   obtain ⟨history⟩ := checkedHistory checked
-  have tables := here.path.indexes history selected
+  have tables := (here.path.indexes history selected).1
   obtain ⟨source,finish,src,run⟩ := decl
   change (do
     let start ← (BodyEntry.entryAt c.st c.key).toOption
@@ -377,8 +498,9 @@ theorem StmtReached.declaration (here : StmtReached rs step d b xs tail n Γ c)
   rw [atEntry] at src
   simp only [Except.toOption,Option.bind_eq_bind,Option.bind_some] at src
   generalize guardEq : (guard (entry.cur == c.unit && entry.within == some c.key) : Option Unit) = test at src
-  refine ⟨{ source with cur := (scanCx c).unit },finish,?_,run⟩
+  refine ⟨{ source with cur := (scanCx c).unit },finish,?_⟩
   cases test <;> cases src
+  refine ⟨?_,by rw [← here.finalState]; exact .same rfl rfl rfl rfl rfl rfl rfl,run⟩
   apply Annotation.contextEq
   · change Log.indexes true c.st = _
     rw [here.finalState]
@@ -460,11 +582,12 @@ theorem LetLookups.annotation (laws : LetLookups rs)
       obtain ⟨_,a,h,_⟩ := start
       exact ⟨a,h⟩
   obtain ⟨_,run⟩ := read
+  have later := here.annotationTables (d := d) selected start run
   rw [Option.mapM_some,← bind_pure_comp] at run
   obtain ⟨_,_,ty,ret⟩ := bindRun run
   cases ret
-  obtain ⟨src,_,scope,checked⟩ := here.declaration selected decl
-  exact congrArg some (localTy.agree (f := checkDepth) (s := b) (t := src) rfl scope ty checked)
+  obtain ⟨src,_,scope,replay,checked⟩ := here.declaration selected decl
+  exact congrArg some (localTy.agree (f := checkDepth) (s := b) (t := src) rfl scope ty checked (later.trans replay))
 
 /-- The negative action probe belongs to the committed prefix. A choice
 or a successful probe has no ordinary expression check at this site. -/

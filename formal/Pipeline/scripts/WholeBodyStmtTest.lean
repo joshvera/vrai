@@ -981,6 +981,7 @@ theorem genericShadowsScalar {env : Annotation.Context} {name : String}
   cases h with
   | closed no => exact no .path
   | localName found => change env.subst.lookup name = _ at found; rw [miss] at found; contradiction
+  | declared known => exact Bool.false_ne_true (known.off.symm.trans hit)
   | scalar _ off => change env.generic name = false at off; rw [hit] at off; contradiction
 
 private def importedRange : TypeExpr :=
@@ -1004,6 +1005,15 @@ theorem mapScope : Annotation.Scoped (Annotation.context start) mapAnn := by
     simp [Annotation.context,Annotation.generic,start]
   exact .map (off _) .range (.unary .seq (off _) (.unary .option (off _)
     (.unary .set (off _) (.scalar (.fixed fixed) (off _)))))
+
+private def aliasPair :=
+  appliedAnn "Map" [simpleAnn "U",appliedAnn "Option" [pathAnn]]
+
+theorem aliasPairScope {env : Annotation.Context}
+    (u : Annotation.Declared env "U") (t : Annotation.Declared env "T")
+    (map : env.generic "Map" = false) (opt : env.generic "Option" = false) :
+    Annotation.Scoped env aliasPair :=
+  .map map (.declared u) (.unary .option opt (.declared t))
 
 theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importedRange := .range
 
@@ -1035,6 +1045,12 @@ theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importe
     | throw (IO.userError "alias did not replay at one fuel")
   unless fresh == m && cached == m && filled.aliasTys.get? "T" == some m do
     throw (IO.userError "alias chain lost the imported range or intermediate type")
+  let .ok (first,afterPair) := (Check.tyAt 26 aliasPair).run base
+    | throw (IO.userError "nested type aliases did not check")
+  let .ok (second,_) := (Check.tyAt 5 aliasPair).run afterPair
+    | throw (IO.userError "nested type aliases did not replay from the key cache")
+  unless first == .map m (.option m) && first == second do
+    throw (IO.userError "map key and nested value disagreed on a shared alias")
   IO.println "Checked fresh and cached imported bounds and nested container types"
 
 #eval show IO Unit from do
@@ -1232,7 +1248,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Annotation.contextAfter, ``Annotation.localName, ``Annotation.scalarName,
     ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
     ``Annotation.contextEq, ``Annotation.boundIdentity, ``Annotation.boundAfter, ``Annotation.boundAgree, ``Annotation.rangeAgree, ``importedScope,
-    ``Annotation.unaryRun, ``Annotation.mapRun, ``Annotation.namedReplay, ``mapScope,
+    ``Annotation.unaryRun, ``Annotation.mapRun, ``Annotation.namedReplay,
+    ``Annotation.declaredRun, ``Annotation.declaredAgree, ``StmtReached.annotationTables, ``aliasPairScope, ``mapScope,
     ``substitutedName, ``genericShadowsScalar,
     ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``LetLookups.annotation, ``nestedClosed, ``nestedOpen,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
