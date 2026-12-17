@@ -662,13 +662,38 @@ def NameChildren (rs : BodyLimits.RequestRoots st) (d i : Nat) (Φ : FnTyEnv)
   ∀ {cx u e t k}, NameVisit i tail w c b ss n cx u e t k →
     ValuePath rs cx i u e t k ∧ LayoutRecording rs cx ∧ ∀ Δ, Descent rs d Φ Δ cx
 
+/-- The scanner's replay chooses the translator branch. On the direct
+branch the term and layout come from the actual checker child, so no
+equality of the declaration and occurrence types is required. -/
+theorem DirectAnn.term {ann p s ss σ} {a : Tm Φ Γ σ}
+    (direct : DirectAnn cx ann e)
+    (reads : NameReads cx (.let_ p ann e s :: ss))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some σ)
+    (ok : tr k Φ Γ cx e = .ok ⟨σ,a⟩) :
+    ∃ t, trLetValue (k+1) Φ Γ cx ann e = .ok ⟨σ,t⟩ := by
+  cases ann with
+  | none => exact BodyStmt.letTerm (w := none) ⟨layout,k,rfl,a,ok⟩ rfl
+  | some te =>
+    obtain ⟨t,_,hit⟩ := reads (List.mem_cons_self ..)
+    have read : BodyStmt.Replay cx (some te) e (some t) := by
+      have ann := BodyStmt.replayRead (c := cx) hit
+      simp [BodyStmt.Replay,Option.mapM,ann]; rfl
+    have plain := direct te t rfl hit
+    have other : (t == .nat) = false := by
+      cases h : t == .nat with
+      | false => rfl
+      | true => cases eq_of_beq h; contradiction
+    refine BodyStmt.letTerm ⟨layout,k,rfl,?_⟩ read
+    simp only [BodyStmt.RhsTerm,natNested,plain,Bool.and_false,other,Bool.false_eq_true,↓reduceIte]
+    exact ⟨a,ok⟩
+
 theorem NamedLets.translate {ss tail}
-    (names : NamedLets ss) (smaller : i ≤ d)
+    (names : NamedLets cx ss) (reads : NameReads cx ss) (smaller : i ≤ d)
     (run : (BodyStmt.values i want ss tail).run before = .ok (v,after))
     (frame : Frame st before Γ cx) (lay : Front.lay st Front.layDepth v.ty = some τ)
     (children : NameChildren rs d i Φ cx before ss tail want n) :
     ∃ t, trBlock n Φ Γ cx ss tail = .ok ⟨τ,t⟩ := by
-  induction names generalizing before Γ cx n with
+  induction names generalizing before Γ n with
   | nil =>
     simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
     obtain ⟨visit,_,go⟩ := children .tailValue
@@ -678,23 +703,24 @@ theorem NamedLets.translate {ss tail}
     | succ n =>
       obtain ⟨t,ok⟩ := (go Γ).child (τ := τ) smaller visit frame run (fun _ _ _ _ => lay)
       exact ⟨t,BodyStmt.valueNil (k := n) ok⟩
-  | @cons x q p e s ss _ ih =>
+  | @cons cx x q p ann e s ss direct _ ih =>
     obtain ⟨m,head,rest⟩ := BodyStmt.valuesCons run
-    obtain ⟨y,u,rhs,pat⟩ := BodyStmt.unannotatedRun head
-    obtain ⟨visit,reads,steps⟩ := children .rhs
+    obtain ⟨w,_,⟨u,y,z,read,rhs,rfl,pat⟩⟩ := BodyStmt.rhsRun head
+    have current := frame.transport (annotationPreserves read)
+    obtain ⟨visit,history,steps⟩ := children (.rhs direct read)
     have go := steps Γ
     obtain ⟨site,pos,_⟩ := go.budget visit
     obtain ⟨j,rfl⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
     obtain ⟨σ,layout⟩ : ∃ σ, Front.lay st Front.layDepth y.ty = some σ := by
       obtain ⟨depth,r,z,rfl,trace⟩ := traceExpr rhs
-      obtain ⟨σ,h,_⟩ := finishRead reads visit (.full trace) frame.finalState site
-      exact ⟨σ,by rw [trace.resultEq]; exact h⟩
-    obtain ⟨a,ok⟩ := go.child (τ := σ) smaller visit frame rhs (fun _ _ _ _ => layout)
-    have term : trLetValue (j+1) Φ Γ cx none e = .ok ⟨σ,a⟩ := by
-      rw [trLetValue.eq_def]
-      exact ok
-    have next := (frame.transport (exprPreserves rhs)).namedLet visit.matchScope pat layout
-    obtain ⟨t,done⟩ := ih (n := j+1) rest next (fun pos => children (.later head pos))
+      have finish := Finish.full (rs := rs) (c := cx) (fuel := j) trace
+      obtain ⟨σ,h,_⟩ := finishRead history visit finish current.finalState site
+      exact ⟨σ,(finish.layout st Front.layDepth).trans h⟩
+    obtain ⟨a,ok⟩ := go.child (τ := σ) smaller visit current rhs (fun _ _ _ _ => layout)
+    obtain ⟨_,term⟩ := direct.term (v := y) reads (by rw [frame.finalState]; exact layout) ok
+    have next := (current.transport (exprPreserves rhs)).namedLet visit.matchScope pat layout
+    have later : NameReads (cx.bind x.text) ss := fun mem => reads (List.mem_cons_of_mem _ mem)
+    obtain ⟨t,done⟩ := ih (n := j+1) later rest next (fun pos => children (.later head pos))
     exact ⟨_,BodyStmt.valueName q p s term done⟩
 
 theorem Descent.namedBlock {ss tail p}
@@ -703,7 +729,7 @@ theorem Descent.namedBlock {ss tail p}
     (path : ValuePath rs cx (d+3) before (.mk (.block (.mk ss tail p)) sp) want (k+1))
     (run : (Check.exprBodyAt (d+1) (.mk (.block (.mk ss tail p)) sp) want).run before =
       .ok (v,after))
-    (lay : Front.lay st Front.layDepth v.ty = some τ) (names : NamedLets ss)
+    (lay : Front.lay st Front.layDepth v.ty = some τ) (names : NamedLets cx ss)
     (step : ∀ {i b c u e t n}, d = i+1 → Check.enter.run before = .ok ((),b) →
       NameVisit i tail want cx b ss k c u e t n → ValuePath rs c i u e t n →
       LayoutRecording rs c ∧ ∀ Δ, Descent rs d Φ Δ c) :
@@ -724,7 +750,9 @@ theorem Descent.namedBlock {ss tail p}
         intro c u e t n pos
         have child := VisitPath.blockChild path plain enter pos
         exact ⟨child,step rfl enter pos child⟩
-      obtain ⟨t,ok⟩ := names.translate (Nat.le_succ i) values (frame.entered enter) (τ := τ) lay children
+      have reads : NameReads cx (stmt::ss) := (go.budget path).2.2.2 names
+      obtain ⟨t,ok⟩ := names.translate reads (Nat.le_succ i) values (frame.entered enter)
+        (τ := τ) lay children
       exact ⟨t,BodyStmt.valueBlock p sp plain ok⟩
 
 theorem scalarRead {t : Check.Ty} (recording : LayoutRecording rs cx)

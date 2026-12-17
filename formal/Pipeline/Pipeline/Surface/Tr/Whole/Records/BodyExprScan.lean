@@ -10,11 +10,18 @@ open _root_.Surface.Check (St)
 
 variable {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 
+/-- Every annotated name passed both the declaration check and the
+replay comparison. Neither result is inferred from the RHS recording. -/
+def NameReads (c : Cx) (ss : List SStmt) : Prop :=
+  ∀ {p te e s}, Stmt.let_ p (some te) e s ∈ ss →
+    ∃ t, BodyLimits.AtDeclaration c te t ∧ BodyLimits.PlainReplay c te e t
+
 /-- The constructor-specific tests in the selected expression scan.
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
   | .guardedMatch .. => False
+  | .block (.mk ss _ _) => NamedLets c ss → NameReads c ss
   | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
       c.checkTy x.sp = .ok t → ArmScan c t k arms
   | .binary .in_ _ (.mk (.set (x::xs)) _) => (x::xs).length + 1 < n-2
@@ -257,6 +264,64 @@ private theorem scrutinee {x arms k} (plain : c.wantAtRec c.unit s = none)
   simp only [left,plain,Option.isSome_none,Bool.false_eq_true,ite_false,Nat.sub_zero] at run
   exact run
 
+private theorem nameLoop {ss j}
+    {f : Stmt → Nat → Except Problem (ForInStep Nat)}
+    (names : NamedLets c ss) (loop : forIn ss n f = .ok j)
+    (step : ∀ {x : Ident} {q p ann e s i a},
+      f (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s) i = .ok a →
+      a = .yield (i-1) ∧ ∀ te, ann = some te →
+        ∃ t, AtDeclaration c te t ∧ PlainReplay c te e t) :
+    NameReads c ss := by
+  induction names generalizing n with
+  | nil => intro _ _ _ _ mem; contradiction
+  | @cons c x q p ann e s ss _ _ ih =>
+    rw [List.forIn_cons] at loop
+    obtain ⟨_,head,rest⟩ := splitOK loop
+    obtain ⟨rfl,read⟩ := step head
+    intro pat te v sp mem
+    rcases List.mem_cons.mp mem with eq | mem
+    · cases eq; exact read te rfl
+    · exact ih rest (fun hit => step hit) mem
+
+/-- The nested block has its own walk depth. Peel its loop at that
+depth instead of applying the root-only BlockScan (walk 1000). -/
+theorem blockReads {ss tail p}
+    (ok : Scanned (d+1) c n (.value (.mk (.block (.mk ss tail p)) s)))
+    (names : NamedLets c ss) : NameReads c ss := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at ok
+  obtain ⟨_,_,flow⟩ := splitOK ok
+  obtain ⟨_,_,block⟩ := splitOK flow
+  change Scanned d c (left c s n - 1) (.block false (.mk ss tail p)) at block
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    change (budget c p (left c s n - 1) "block" >>= fun _ =>
+      (forIn ss (left c s n - 1) (_ : Stmt → Nat → Except Problem (ForInStep Nat))) >>= _) = .ok () at block
+    obtain ⟨_,_,rest⟩ := splitOK block
+    obtain ⟨_,loop,_⟩ := splitOK rest
+    apply nameLoop names loop
+    intro x q pat ann e sp i a head
+    change ((_ : Except Problem (Option Check.Ty)) >>= _) = .ok a at head
+    obtain ⟨w,read,next⟩ := splitOK head
+    constructor
+    · cases w <;> simp only [simple,Option.isNone_some,Bool.false_eq_true,↓reduceIte] at next
+      all_goals try split at next
+      all_goals
+        obtain ⟨_,_,finish⟩ := splitOK next
+        cases finish
+        rfl
+    · rintro te rfl
+      conv at read => lhs; whnf
+      split at read <;> try contradiction
+      split at read <;> try contradiction
+      rename_i source found _ ty z checked
+      simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte] at read
+      split at read
+      · rename_i same
+        exact ⟨ty,⟨source,z,found,checked⟩,eq_of_beq same⟩
+      · obtain ⟨_,bad,_⟩ := splitOK read
+        contradiction
+
 private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     (reach : VisitPath rs c actual i b (.mk kind s) w n)
     (ok : Scanned (d+1) c n (.value (.mk kind s))) : NodeChecks c s n kind := by
@@ -270,6 +335,7 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     · exact True.intro
     · exact memberRoom ok
   case guardedMatch => exact ok.notGuarded.elim
+  case block b => cases b; exact blockReads ok
   case bitVec => exact digits ok
   case seq => exact seqRoom ok
   case set => exact setRoom ok

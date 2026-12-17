@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 21
+# F0019 expression induction, #440 checkpoint 22
 
 ## From a successful recording to an expression
 
@@ -166,6 +166,23 @@ applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
+Checkpoint 22 extends the nested block induction to any mix of
+unannotated names and names whose replayed type does not mention
+`Nat`. [ScanTrace.blockReads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprScan.lean)
+extracts the declaration check and the replay comparison from each
+iteration of the nested scan at its actual walk depth. This includes
+the bare `Self` rule via `BodyStmt.replayRead`. The existing `scanVisits`
+obligation still connects the selected root scan to that occurrence.
+
+`BodyStmt.rhsRun` supplies the actual checker expectation and the state
+after checking the annotation. `annotationPreserves` carries the frame
+to that state. `Finish.layout` relates the recorded layout to the result
+after coercion. `DirectAnn.term` uses the replayed type to select the
+direct translation branch of `BodyStmt.letTerm`. That branch needs no
+equality between the replayed and checker types. The 22 named obligations
+still include `nestedBlock` for `trDest` (including nested `Nat`) and
+destructuring. The selection and scanner are unchanged.
+
 Checkpoint 21 proves nested blocks with any number of unannotated
 single-name lets. `NameVisit` follows the actual binding runs. It charges
 one unit per statement and another for the right-hand side wrapper.
@@ -173,8 +190,7 @@ one unit per statement and another for the right-hand side wrapper.
 type and the site check. Only after translating that expression does
 `Frame.namedLet` use `BodyStmt.Frame.afterName` to extend the environment
 for the suffix. This works with shadowing and preserves the original
-expectation for the tail. The 22 named obligations still include
-`nestedBlock` for annotations and destructuring.
+expectation for the tail.
 
 The ICR #7 merge separates pattern testing from binding. Ordered arms
 use `matchPat .testing`. A single name uses `BodyStmt.valueName` and
@@ -544,7 +560,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 225 named results for dependencies outside `propext`,
+It checks 228 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
@@ -563,6 +579,11 @@ four units. All three controls require fuel exhaustion one unit below
 the successful budget. A fourth test shadows `x` with its own negation.
 The right-hand side must see the old value and the tail must see the
 new one. It evaluates to true at eight units and exhausts fuel at seven.
+The same test with two `Bool` annotations has the same boundary. A
+`u8` annotation narrows an integer literal and the resulting block needs
+five units. A `Bool` annotation on that integer fails in the checker.
+The proof controls exclude a replayed `Bool` name from `Pending` and
+retain a name with destination `Seq<Nat>`.
 
 The typed-chain controls exercise inferred and expected empty operands,
 reject pairs of untyped empty operands and check skipped bit-vector

@@ -34,10 +34,11 @@ private theorem statementContext {tail step xs Γ} (path : BodyStmt.StmtPath rs 
 private theorem NameVisit.ctx {tail w ss cx y t k}
     (pos : NameVisit d tail w c b ss n cx a y t k) : a.body.ctx = b.body.ctx := by
   induction pos with
-  | rhs | tailValue => rfl
-  | @later _ _ _ x q p e s _ _ _ _ _ _ _ head _ ih =>
+  | tailValue => rfl
+  | rhs _ read => exact (annotationPreserves read).ctx
+  | @later _ _ _ x q p ann e s _ _ _ _ _ _ _ head _ ih =>
     exact ih.trans (headContext (step := false) (d := d)
-      (stmt := .let_ (.mk (.path ⟨[x],q⟩) p) none e s) head)
+      (stmt := .let_ (.mk (.path ⟨[x],q⟩) p) ann e s) head)
 
 private theorem Element.ctx {xs ws e t m} (pos : Element d b xs ws n a e t m) :
     a.body.ctx = b.body.ctx := by

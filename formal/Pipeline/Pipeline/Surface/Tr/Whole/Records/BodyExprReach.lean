@@ -147,6 +147,21 @@ theorem Frame.transport (frame : Frame st b Γ c) (keep : Preserves b u) : Frame
   · rw [body]; exact frame.scope.receiver
   · rw [body]; exact frame.scope.visible
 
+/-- Resolving the annotation may populate caches. The RHS starts in
+the resulting state with the same lexical and recording context. -/
+theorem annotationPreserves {n s t w} {ann : Option TypeExpr}
+    (read : (ann.mapM (Check.tyAt n)).run s = .ok (w,t)) : Preserves s t := by
+  have pass := BodyBindings.annotationPass read
+  have lex : t.body = s.body ∧ t.within = s.within := by
+    cases ann with
+    | none => cases read; exact ⟨rfl,rfl⟩
+    | some te =>
+      rw [Option.mapM_some,← bind_pure_comp] at read
+      obtain ⟨_,_,ty,ret⟩ := BodyHistory.bindRun read
+      cases ret
+      exact ((Lexical.step n).tyAt te).run ty
+  exact ⟨lex.1,pass.cur,lex.2,pass.record,pass.staticOnly⟩
+
 def minusCost (x : SExpr) : Nat :=
   match x.k with | .bitVec _ => 1 | _ => 2
 
@@ -170,24 +185,31 @@ inductive BVLiteral : Ty → SExpr → Prop where
   | pos {s w i sp} : BVLiteral (.bv s w) (.mk (.int i) sp)
   | neg {s w i sp p} : BVLiteral (.bv s w) (.mk (.unary .neg (.mk (.int i) p)) sp)
 
-/-- Unannotated names need no annotation replay or pattern layout lookup. -/
-inductive NamedLets : List SStmt → Prop where
-  | nil : NamedLets []
-  | cons {x : Ident} {q p e s ss} (rest : NamedLets ss) :
-      NamedLets (.let_ (.mk (.path ⟨[x],q⟩) p) none e s :: ss)
+/-- Only destinations mentioning Nat take the extra trDest path. The
+scan proves replay succeeds. This test only classifies the result. -/
+def DirectAnn (c : Cx) (ann : Option TypeExpr) (e : SExpr) : Prop :=
+  ∀ te t, ann = some te → BodyLimits.PlainReplay c te e t → mentionsNat t = false
+
+inductive NamedLets : Cx → List SStmt → Prop where
+  | nil {c : Cx} : NamedLets c []
+  | cons {c : Cx} {x : Ident} {q p ann e s ss} (direct : DirectAnn c ann e)
+      (rest : NamedLets (c.bind x.text) ss) :
+      NamedLets c (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss)
 
 /-- trBlock spends one unit per name. trLetValue spends another on
 the RHS, which is checked before the name enters either environment. -/
 inductive NameVisit (d : Nat) (tail : SExpr) (want : Option Check.Ty) :
     Cx → St → List SStmt → Nat → Cx → St → SExpr → Option Check.Ty → Nat → Prop where
   | tailValue {c b n} : NameVisit d tail want c b [] n c b tail want (n-1)
-  | rhs {c b n x q p e s ss} :
-      NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) none e s :: ss) n
-        c b e none (n-2)
-  | later {c : Cx} {b n x q p e s ss m cx a y w k}
-      (head : (BodyStmt.binding d (.let_ (.mk (.path ⟨[x],q⟩) p) none e s)).run b = .ok ((),m))
+  | rhs {c b n x q p ann e s ss u w}
+      (direct : DirectAnn c ann e)
+      (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
+      NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss) n
+        c u e w (n-2)
+  | later {c : Cx} {b n x q p ann e s ss m cx a y w k}
+      (head : (BodyStmt.binding d (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s)).run b = .ok ((),m))
       (pos : NameVisit d tail want (c.bind x.text) m ss (n-1) cx a y w k) :
-      NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) none e s :: ss) n cx a y w k
+      NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss) n cx a y w k
 
 /-- A path starts in an actual recording, with the very graph that
 supplies the selected entry. Child edges retain the parent occurrence. -/

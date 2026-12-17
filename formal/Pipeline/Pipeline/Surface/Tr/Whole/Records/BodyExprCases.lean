@@ -146,7 +146,7 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
     ∃ f, (f,none) ∈ gs
   | .call .. | .method .. | .setOf .. | .mapOf .. | .seqOf ..
   | .quant .. | .if_ .. => True
-  | .block (.mk ss _ _) => ¬ NamedLets ss
+  | .block (.mk ss _ _) => ¬ NamedLets c ss
   | _ => False
 
 /-- At a skipped arithmetic node the accumulator itself preserves
@@ -395,7 +395,7 @@ theorem Cases.translate (casesAt : Cases rs c)
       (descend.matchBranches plain here.toFrame here.path layout (laws.branches here plain))
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
-    have names : NamedLets ss := Classical.byContradiction pending
+    have names : NamedLets c ss := Classical.byContradiction pending
     apply go.namedBlock plain here.toFrame here.path checked layout names
     intro i a cx u e t n depth enter pos visit
     have nested := NestedScopes.named under here.path depth enter pos visit

@@ -198,11 +198,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | if_ => sorry -- [branchJoin] branch induction and sibling join
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
-    by_cases names : NamedLets ss
+    by_cases names : NamedLets c ss
     · refine ⟨target,rawLayout,go.namedBlock plain reached.toFrame reached.path checked rawLayout names ?_⟩
       intro i a cx u e t k _ _ _ _
       exact ⟨TypeHistory.layouts (histories cx) (budgets cx),atScope cx⟩
-    · sorry -- [nestedBlock] annotated lets need annotation replay and destructuring needs pattern and tail reads
+    · sorry -- [nestedBlock] Nat destinations need trDest and destructuring needs pattern and tail reads
   | match_ x arms =>
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩

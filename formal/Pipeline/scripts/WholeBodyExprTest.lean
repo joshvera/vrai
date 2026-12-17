@@ -24,6 +24,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
+    ``annotationPreserves, ``ScanTrace.blockReads, ``DirectAnn.term,
     ``Frame.namedLet, ``NamedLets.translate, ``Descent.namedBlock, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
     ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead, ``intRun, ``bitRun,
     ``bitsLayout, ``negativeRun, ``negativeLayout, ``Trace.bitLayout, ``integerTerm,
@@ -146,12 +147,27 @@ example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) :
 
 example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) :
     ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) none e p] e p)) :=
-  fun h => h (.cons .nil)
+  fun h => h (.cons (by intro _ _ bad; contradiction) .nil)
 
-example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr) :
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e .bool) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
+  intro pending
+  apply pending
+  refine .cons ?_ .nil
+  intro te ty someEq replay
+  cases someEq
+  unfold Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay at hit replay
+  rw [hit] at replay
+  cases replay
+  rfl
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e (.seq .nat)) :
     Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
   intro names
-  cases names
+  cases names with
+  | cons direct _ => exact Bool.noConfusion (direct _ _ rfl hit)
 
 private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
     (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do
@@ -273,6 +289,24 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let e := Expr.mk (.block (.mk [first,second] (ref ⟨28,29⟩) ⟨0,30⟩)) ⟨0,30⟩
   checkFuelBoundary e (some .bool) .bool .bool 8 (some true)
   IO.println "Checked nested let shadowing and RHS scope at the fuel boundary"
+
+#eval show IO Unit from do
+  let path (x : String) (sp : Span) : Path := ⟨[⟨x,sp⟩],sp⟩
+  let ref (sp : Span) := Expr.mk (.path (path "x" sp)) sp
+  let named (sp : Span) (ty : String) (pos : Span) (e : Expr) (s : Span) :=
+    Stmt.let_ (.mk (.path (path "x" sp)) sp)
+      (some (.mk (.path (path ty pos) []) pos)) e s
+  let first := named ⟨5,6⟩ "Bool" ⟨8,12⟩ (.mk (.bool false) ⟨15,20⟩) ⟨1,21⟩
+  let second := named ⟨26,27⟩ "Bool" ⟨29,33⟩ (.mk (.unary .not (ref ⟨37,38⟩)) ⟨36,38⟩) ⟨22,39⟩
+  let e := Expr.mk (.block (.mk [first,second] (ref ⟨40,41⟩) ⟨0,42⟩)) ⟨0,42⟩
+  checkFuelBoundary e (some .bool) .bool .bool 8 (some true)
+  let literal := Expr.mk (.int 2) ⟨13,14⟩
+  let block (ty : String) := Expr.mk (.block (.mk
+    [named ⟨5,6⟩ ty ⟨8,10⟩ literal ⟨1,15⟩] (ref ⟨16,17⟩) ⟨0,18⟩)) ⟨0,18⟩
+  checkFuelBoundary (block "u8") none (.bv false 8) (.bv .unsigned .w8) 5
+  if let .ok _ := (Check.expr (block "Bool") none).run start then
+    throw <| IO.userError "accepted an integer under a Bool let annotation"
+  IO.println "Checked nested annotations with shadowing and literal narrowing"
 
 #eval show IO Unit from do
   let member := fun x r => Expr.mk (.binary .in_ x r) ⟨1,17⟩
