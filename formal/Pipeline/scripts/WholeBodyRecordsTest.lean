@@ -5,6 +5,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRows
 
 /-! F0019, #440. Audit the records lemmas and both induction principles. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
@@ -17,8 +18,16 @@ example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
       (.mk (.tuple [.mk .wild s, .mk (.tuple [.mk (.int 3) s, .mk (.bool true) s]) s]) s) t := by
   apply LiteralTree.lookups
   apply LiteralTree.tuple
-  simp only [List.forall_mem_cons,List.not_mem_nil,IsEmpty.forall_iff,implies_true,and_true]
-  exact ⟨.wild,.tuple (by simp [LiteralTree.int,LiteralTree.bool])⟩
+  intro p h
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at h
+  rcases h with rfl | rfl
+  · exact .wild
+  apply LiteralTree.tuple
+  intro q h
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at h
+  rcases h with rfl | rfl
+  · exact .int
+  · exact .bool
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -33,7 +42,8 @@ example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
     ``positional, ``inferredSome, ``genericNullary, ``rowPayload, ``namedVariant,
     ``LiteralTree.lookups, ``GuardReads.cases, ``stepMatch, ``ArmRuns.origins,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
-    ``checkedBounds, ``scannedRange, ``noComponents, ``predicatePlan]
+    ``checkedBounds, ``scannedRange, ``noComponents, ``predicatePlan,
+    ``Short.slot, ``suppliedRow]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

@@ -1,0 +1,101 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardTerms
+
+/-! F0019, #440. Declaration-order rows with local and constructor
+shorthands. Only an omitted field needs the spread projection. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface TypedTLA
+open Families.Records (Entries Row Slot)
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b : Check.St}
+  {gs : Entries} {ts : List Ty} {fs : List Check.Field} {k : Nat}
+  {base : Option (Tm Φ Γ (Front.tupTy ts))}
+
+/-- Look up the shorthand in the actual checker scope. A receiver and
+a conversion to Nat require separate translator branches. -/
+inductive Short (b : Check.St) (c : Cx) (x : Ident) (f : Check.Field) : Ty → Prop where
+  | localName {t o τ}
+      (visible : (b.body.scopes.findSome? fun sc => sc.lookup f.name) = some (t,o))
+      (ordinary : f.name ≠ "self") (accepted : Check.compatible t f.ty = true)
+      (layout : Front.lay c.st Front.layDepth f.ty = some τ)
+      (simple : natNested f.ty = false) (plain : natDest f.ty = .ok false) : Short b c x f τ
+  | constructorName {t i pts}
+      (free : c.locals.lookup f.name = none)
+      (res : c.resAtRec c.unit x.span = some (.ctor t i))
+      (types : c.payloadTys t = .ok pts) (index : pts[i]? = some .bool) :
+      Short b c x f (Front.sumTy pts)
+
+theorem Short.slot {x : Ident} {f : Check.Field} {τ : Ty} {j : Nat}
+    (scope : BodyEntry.Scope b Γ c) (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (h : Short b c x f τ) :
+    ∃ a, Slot (k+1) c gs base f τ j a := by
+  cases h with
+  | localName visible ordinary accepted layout simple plain =>
+    obtain ⟨v,σ,localVar,lay,bound⟩ := scope.visible _ _ _ visible
+    rw [BodyExpr.compatibleLayout accepted,layout] at lay
+    cases lay
+    rcases localVar with localVar | ⟨_,self,_⟩
+    · obtain ⟨a,read⟩ := BodyStmt.Guard.variableRead (Φ := Φ) bound
+      exact ⟨a,.localName found localVar simple plain read⟩
+    exact False.elim (ordinary self)
+  | constructorName free res types index =>
+    obtain ⟨a,hit⟩ := constructorPath (Φ := Φ) (Γ := Γ) (k := k) (sp := x.span)
+      (s := x.span) (by rw [Cx.res,res]; rfl) types index
+    exact ⟨a,.constructorName found free res hit (by simp [Tm.at?,Tm.cast,pure,Except.pure])⟩
+
+def Supplied (Φ : FnTyEnv) (Γ : TyEnv) (b : Check.St) (c : Cx) (gs : Entries)
+    (k : Nat) (spread : Bool) (f : Check.Field) (τ : Ty) : Prop :=
+  match gs.find? (·.1.text == f.name) with
+  | some (_,some e) => ∃ a, trDest k Φ Γ c f.ty τ e = .ok a
+  | some (x,none) => Short b c x f τ
+  | none => spread = true
+
+/-- The two lists must have the same length. Index by the declaration,
+so source order, repeated expressions and equal field types are harmless. -/
+theorem suppliedRow (scope : BodyEntry.Scope b Γ c)
+    (length : fs.length = ts.length)
+    (children : ∀ i f τ, fs[i]? = some f → ts[i]? = some τ →
+      Supplied Φ Γ b c gs (k+1) base.isSome f τ) :
+    ∃ xs, Row (k+1) c gs base 0 fs ts xs := by
+  have go : ∀ (fields : List Check.Field) (types : List Ty) (j : Nat),
+      fields.length = types.length →
+      (∀ i f τ, fields[i]? = some f → types[i]? = some τ →
+        ts[j+i]? = some τ ∧ Supplied Φ Γ b c gs (k+1) base.isSome f τ) →
+      ∃ xs, Row (k+1) c gs base j fields types xs := by
+    intro fields
+    induction fields with
+    | nil =>
+      intro types j h _
+      cases types with
+      | nil => exact ⟨[],.nil⟩
+      | cons => simp at h
+    | cons f rest ih =>
+      intro types j h kids
+      cases types with
+      | nil => simp at h
+      | cons τ tail =>
+        obtain ⟨xs,row⟩ := ih tail (j+1) (Nat.succ.inj h) (by
+          intro i g σ field ty
+          rw [show j+1+i = j+(i+1) by omega]
+          exact kids (i+1) g σ field ty)
+        obtain ⟨index,child⟩ := kids 0 f τ rfl rfl
+        unfold Supplied at child
+        cases found : gs.find? (·.1.text == f.name) with
+        | none =>
+          rw [found] at child
+          cases base with
+          | none => contradiction
+          | some val =>
+            obtain ⟨_,read⟩ := BodyExpr.fieldAt index val
+            exact ⟨_,.cons (.inherited found rfl read) row⟩
+        | some pair =>
+          obtain ⟨x,_ | e⟩ := pair
+          · rw [found] at child
+            obtain ⟨_,slot⟩ := Short.slot (base := base) (j := j) (k := k) scope found child
+            exact ⟨_,.cons slot row⟩
+          · rw [found] at child
+            obtain ⟨_,hit⟩ := child
+            exact ⟨_,.cons (.explicit found hit) row⟩
+  exact go fs ts 0 length (fun i f τ h t => ⟨by simpa using t,children i f τ h t⟩)
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
