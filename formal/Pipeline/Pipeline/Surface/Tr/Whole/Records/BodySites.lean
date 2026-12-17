@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Cx
+import Pipeline.Surface.Tr.Whole.Records.BodySpans
 
 /-! F0019, #440. Source observations for the experimental body scan.
 Only the recording checker supplies types, resolutions and definitions.
@@ -8,7 +9,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
 open _root_.Surface
 
 inductive Tag where
-  | siteConflict | recursiveLayout | staticScalar | opaqueLayout | bitWidth
+  | siteConflict | occurrenceDepth | recursiveLayout | staticScalar | opaqueLayout | bitWidth
   | layoutDepth | typeCheckDepth | natDepth | bodyFuel
   | unenumerableType | openEnumeration | productSize
   | mapKey | sequenceBinder | sequenceDomain | quantifierBinder | sequenceSum
@@ -92,7 +93,7 @@ private def predicate (st : Check.St) (state : Check.Ty) (e : Expr) :
 
 /-- The spec supplies behavior in its own unit. Model predicates always
 resolve in unit zero. Preserve duplicates and each occurrence's path span. -/
-def roots (st : Check.St) : Except Problem (RequestRoots st) := do
+private def recordedRoots (st : Check.St) : Except Problem (RequestRoots st) := do
   let bad := Problem.mk .missingRoot 0 st.model.name.text st.model.span "expected checked behavior"
   let some state := st.stateTy | throw bad
   let mut acts := st.model.entries
@@ -115,6 +116,22 @@ def roots (st : Check.St) : Except Problem (RequestRoots st) := do
       if n.text == "constraints" || n.text == "invariants" then
         for e in Check.listOf v do tests := (← predicate st state e) :: tests
   return ⟨state, initial, next, tests.reverse⟩
+
+/-- Establish that lookup keys identify occurrences before following any
+of the recorded roots. No side table can attest to an absent write. -/
+def roots (st : Check.St) : Except Problem (RequestRoots st) :=
+  match checkSpans st with
+  | .ok () => recordedRoots st
+  | .error (.alias u (role,lo,hi)) =>
+    .error ⟨.limit .siteConflict, u, "", ⟨lo,hi⟩, s!"repeated {repr role} span"⟩
+  | .error (.depth u) =>
+    .error ⟨.limit .occurrenceDepth, u, "", default, "occurrence walk exceeded checkDepth"⟩
+
+theorem roots_spanInjective {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) : SpanInjective st := by
+  apply (checkSpans_iff st).mp
+  unfold roots at selected
+  split at selected <;> simp_all
 
 def ctors (c : Cx) : Check.Ty → List Check.Ctor
   | .option t => [⟨"None", []⟩, ⟨"Some", [⟨"0", t⟩]⟩]

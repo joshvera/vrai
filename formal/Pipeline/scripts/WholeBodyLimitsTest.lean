@@ -106,15 +106,15 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
   IO.println "Checked four whole-body translation limits"
 
 -- G::<Int>::make() is an action, including when the caller is not generic.
-private def specialized (value : Expr) : Graph :=
+private def specialized (value : Expr) (extra : List Item := []) : Graph :=
   let make : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
     .mk [] (.mk (.struct (path "State" 440) [] [(ident "x" 449, some value)]
       none) ⟨440, 455⟩) ⟨438, 457⟩, ⟨413, 457⟩, []⟩
   let call := Expr.mk (.genericPath (path "G" 113) [ty "Int" 117] (some (ident "make" 123))) ⟨113, 127⟩
-  graph (ty "Int" 45) none [
+  graph (ty "Int" 45) none (extra ++ [
     .struct ⟨ident "G" 350, [ident "T" 352], [⟨ident "a" 357, ty "T" 360, ⟨357, 361⟩⟩], [], ⟨343, 363⟩⟩,
     .impl { ty := ident "G" 400, typeParams := [ident "T" 397], traitPath := none, traitArgs := [],
-            tyArgs := [ty "T" 402], span := ⟨392, 460⟩, items := [make] }]
+            tyArgs := [ty "T" 402], span := ⟨392, 460⟩, items := [make] }])
     (some (.mk [] (.mk (.call call []) ⟨113, 129⟩) ⟨99, 174⟩))
 
 #eval observe "specialized action" (specialized (.mk (.int 1) ⟨452, 453⟩)) (fun st =>
@@ -278,17 +278,17 @@ private def indexed (index : Int) : Graph :=
 
 -- Equal types, equal path span, distinct resolution writes. The expression
 -- spans are intentionally distinct from the path spans.
-private def writes (second : String) : Graph :=
+private def writes (second : String) (aliasSpan := false) : Graph :=
   let bind (x : String) (o : Nat) := Stmt.let_ (.mk (.path (path x o)) ⟨o,o+1⟩)
     none (.mk (.int 1) ⟨o+2,o+3⟩) ⟨o,o+4⟩
   let lhs := Expr.mk (.path (path "a" 134)) ⟨133,135⟩
-  let rhs := Expr.mk (.path (path second 134)) ⟨138,140⟩
+  let rhs := Expr.mk (.path (path second (if aliasSpan then 134 else 138))) ⟨138,140⟩
   let body := Block.mk [bind "a" 117,bind "b" 123] (.mk (.binary .add lhs rhs) ⟨133,140⟩) ⟨115,142⟩
   graph (ty "Int" 45) (some (.mk (.block body) ⟨115,142⟩))
 
 #eval observe "same resolution twice" (writes "a") (typeAt 133 135 .int)
 #eval show IO Unit from do
-  let .ok st := Check.checkModel (writes "b") "demo" true
+  let .ok st := Check.checkModel (writes "b" true) "demo" true
     | throw <| IO.userError "expected same-typed resolution collision to pass recording"
   let .error {kind := .limit .siteConflict, unit := 0, span := ⟨134,135⟩, ..} := scan st
     | throw <| IO.userError "ordinary resolution collision went undetected"
@@ -380,6 +380,12 @@ private def conflicting (label : String) (g : Graph) (sp : Span) : IO Unit := do
   match Check.checkModel g "demo" true with
   | .error d => throw <| IO.userError s!"{label} checker rejected {d.msg}"
   | .ok st =>
+    let .error (.alias 0 (_,lo,hi)) := checkSpans st
+      | throw <| IO.userError s!"{label} expected aliased occurrence keys"
+    let .error {kind := .limit .siteConflict, unit := 0, span := bad, ..} := roots st
+      | throw <| IO.userError s!"{label} expected selection to reject the alias"
+    unless sp == bad && lo == sp.lo && hi == sp.hi do
+      throw <| IO.userError s!"{label} wrong occurrence at {repr bad}"
     let .error {kind := .limit .siteConflict, unit := 0, span, ..} := scan st
       | throw <| IO.userError s!"{label} missed SiteConflict at {repr sp}"
     unless span == sp do throw <| IO.userError s!"{label} wrong conflict at {repr span}"
@@ -418,6 +424,75 @@ private def patterns (aliasSpan : Bool) : Graph :=
   conflicting "binder types" (patterns true) ⟨130,131⟩
   IO.println "Checked graph keys, receiver, Nat conversion, intrinsic and pattern collisions"
 
+-- Distinct callees, only one resolution. The enclosing expression spans
+-- differ even when the inner paths are made to share their lookup key.
+private def binding (name : String) (pos : Nat) (v : Expr) (nat := false) : Stmt :=
+  let p := path name pos
+  .let_ (.mk (.path p) p.span) (if nat then some (ty "Nat" (pos+2)) else none) v ⟨pos,pos+18⟩
+
+private def inferred (qualified reverse aliasSpan : Bool) : Graph :=
+  let f : FnItem := ⟨false, .fn, ident "f" 510, none, [], ty "Int" 520,
+    .mk [] (.mk (.int 1) ⟨531,532⟩) ⟨529,535⟩, ⟨506,535⟩, []⟩
+  let a := binding "a" 600 (.mk (.call (ref "f" 608) []) ⟨608,611⟩)
+  let p := if qualified then Path.mk [ident "Option" 628, ident "Some" 636] ⟨628,640⟩
+    else path "Some" 628
+  let b := binding "b" 620 (.mk (.call (.mk (.path
+    (if aliasSpan then { p with span := ⟨608,609⟩ } else p)) p.span)
+    [.mk none (.mk (.int 1) ⟨641,642⟩)]) ⟨628,643⟩)
+  graph (ty "Int" 45) (some (.mk (.block (.mk (if reverse then [b,a] else [a,b])
+    (.mk (.int 0) ⟨648,649⟩) ⟨595,651⟩)) ⟨595,651⟩)) [.fn f]
+
+#eval show IO Unit from do
+  for reverse in [false,true] do
+    observe "inferred Some" (inferred false reverse false) (typeAt 628 643 (.option .int))
+    observe "qualified Some" (inferred true reverse false) (typeAt 628 643 (.option .int))
+      (some (.inferredQualifiedSome, "translator: not yet the call Option::Some"))
+    for qualified in [false,true] do
+      conflicting "inherited callee" (inferred qualified reverse true) ⟨608,609⟩
+
+private def conversionBody (aliasSpan : Bool) : Expr :=
+  let i := binding "i" 600 (.mk (.int 1) ⟨608,609⟩)
+  let n := binding "n" 620 (ref "i" 628) true
+  let v := Expr.mk (.int (-1)) (if aliasSpan then ⟨628,629⟩ else ⟨648,650⟩)
+  .mk (.block (.mk [i,n] v ⟨595,651⟩)) ⟨595,651⟩
+
+#eval show IO Unit from do
+  let ordinary := fun e => graph (ty "Int" 45) (some e)
+  observe "ordinary conversion" (ordinary (conversionBody false)) fun st =>
+    st.wantAt.get? (0,628,629) == some .nat && !st.wantAt.contains (0,648,650)
+  observe "instance conversion" (specialized (conversionBody false)) fun st =>
+    st.monoWant.get? ("G<Int>::make",0,628,629) == some .nat &&
+    !st.monoWant.contains ("G<Int>::make",0,648,650)
+  conflicting "inherited conversion" (ordinary (conversionBody true)) ⟨628,629⟩
+  conflicting "inherited instance conversion" (specialized (conversionBody true)) ⟨628,629⟩
+  -- An unused ordinary declaration writes a key that the instance can
+  -- fall back to. There is no second write in either table.
+  let f := { unused with body := .mk [] (conversionBody false) ⟨590,655⟩ }
+  let fallback := fun sp => specialized (.mk (.int (-1)) sp) [.fn f]
+  observe "distinct fallback" (fallback ⟨452,454⟩) fun st =>
+    st.wantAt.get? (0,628,629) == some .nat &&
+    !st.monoWant.contains ("G<Int>::make",0,628,629)
+  conflicting "ordinary fallback" (fallback ⟨628,629⟩) ⟨628,629⟩
+
+private def narrowed (aliasSpan : Bool) : Graph :=
+  let a := binding "a" 600 (.mk (.method (.mk (.int 1) ⟨608,609⟩)
+    (ident "to_nat" 610) []) ⟨608,618⟩)
+  let b := binding "b" 620 (.mk (.int 2) (if aliasSpan then ⟨608,609⟩ else ⟨628,629⟩)) true
+  graph (ty "Int" 45) (some (.mk (.block (.mk [a,b] (.mk (.int 0) ⟨648,649⟩)
+    ⟨595,651⟩)) ⟨595,651⟩))
+
+#eval show IO Unit from do
+  observe "separate literal" (narrowed false) fun st =>
+    typeAt 608 609 .int st && typeAt 628 629 .nat st
+  conflicting "narrowed receiver" (narrowed true) ⟨608,609⟩
+  conflicting "identical resolution" (writes "a" true) ⟨134,135⟩
+  let some good := (writes "a").files.head? | throw <| IO.userError "missing unit"
+  let some bad := (writes "a" true).files.head? | throw <| IO.userError "missing mutation"
+  let .ok () := Occurrence.check [good.ast,good.ast] 0
+    | throw <| IO.userError "ranges in distinct units collided"
+  let .error (.alias 1 (.resolution,134,135)) := Occurrence.check [good.ast,bad.ast] 0
+    | throw <| IO.userError "alias in a later unit escaped"
+  IO.println "Checked occurrence keys before resolution, coercion and literal narrowing"
 
 -- Put each generated role between a live local and its read. Equal types
 -- force us to check the actual value rather than just successful typing.
