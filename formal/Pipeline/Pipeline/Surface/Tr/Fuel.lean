@@ -82,7 +82,7 @@ private theorem retry {α β : Type} (a : Side → E α) (b : Side → α → E 
       · exact FlatOrder.rel.refl
       · exact hc i j le s
 
-private theorem pat_step (name : String) (fields : List String) (n : Nat) (p : _root_.Surface.Pattern) :
+private theorem pat_step (name : String) (fields : List (String × List String)) (n : Nat) (p : _root_.Surface.Pattern) :
     patBinds name fields n p = some fuelErr ∨
     patBinds name fields n p = patBinds name fields (n+1) p := by
   induction n generalizing p with
@@ -104,7 +104,7 @@ private theorem pat_step (name : String) (fields : List String) (n : Nat) (p : _
           · exact .inr rfl
 
 @[local partial_fixpoint_monotone]
-private theorem ctor_step (name : String) (fields : List String) (n : Nat)
+private theorem ctor_step (name : String) (fields : List (String × List String)) (n : Nat)
     (arms : List _root_.Surface.Arm) :
     monotone (fun i => ctorArm name fields (level n i) arms) := by
   intro i j h

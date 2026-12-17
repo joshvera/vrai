@@ -337,9 +337,16 @@ def kindName : _root_.Surface.ExprKind → String
   | .closure .. => "a closure" | .bitVec _ => "a bit vector" | .hole => "a hole"
   | .quant .. => "this quantifier" | _ => "this expression"
 
+/-- A path in a payload slot may test a constructor of that slot's type.
+Keep those names with each field so the flat matcher can defer to matchPat. -/
+def Cx.patternField (cx : Cx) (f : _root_.Surface.Check.Field) : String × List String :=
+  (f.name, match cx.ctorInfo f.ty with
+    | .ok cs => cs.map Prod.fst
+    | .error _ => [])
+
 /-- `Elab.patBinds`: whether a pattern is for the constructor `name` with fields `fields`,
 and the fields it binds, by index, to variables. -/
-def patBinds (name : String) (fields : List String) : Nat → _root_.Surface.Pattern →
+def patBinds (name : String) (fields : List (String × List String)) : Nat → _root_.Surface.Pattern →
     Option (E (List (Nat × String)))
   | 0, _ => some fuelErr
   | fuel + 1, .mk k _ =>
@@ -352,25 +359,30 @@ def patBinds (name : String) (fields : List String) : Nat → _root_.Surface.Pat
         if pats.length != fields.length then throw s!"translator: pattern {name}: wrong number of fields"
         let bs ← pats.zipIdx.mapM fun
           | (.mk .wild _, _) => pure none
-          | (.mk (.path ⟨[v], _⟩) _, i) => pure (some (i, v.text))
+          | (.mk (.path ⟨[v], _⟩) _, i) => do
+            if fields[i]!.2.contains v.text then throw "translator: nested constructor pattern"
+            pure (some (i, v.text))
           | _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .named p fs _ =>
       if !isC p then none else some do
         let bs ← fs.mapM fun (f, pat) => do
-          let some (_, i) := fields.zipIdx.find? (·.1 == f.text)
+          let some ((_, tags), i) := fields.zipIdx.find? (·.1.1 == f.text)
             | throw s!"translator: pattern {name}: no field {f.text}"
+          let bindField (x : String) : E (Option (Nat × String)) := do
+            if tags.contains x then throw "translator: nested constructor pattern"
+            pure (some (i, x))
           match pat with
-          | none => pure (some (i, f.text))
+          | none => bindField f.text
           | some (.mk .wild _) => pure none
-          | some (.mk (.path ⟨[v], _⟩) _) => pure (some (i, v.text))
+          | some (.mk (.path ⟨[v], _⟩) _) => bindField v.text
           | some _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .or alts => alts.findSome? (patBinds name fields fuel)
     | _ => some (throw "translator: not yet a match on a literal or tuple pattern")
 
 /-- The first matching arm, keeping exhaustion distinct from no match. -/
-def ctorArm (name : String) (fields : List String) (fuel : Nat)
+def ctorArm (name : String) (fields : List (String × List String)) (fuel : Nat)
     (arms : List _root_.Surface.Arm) : E (List (Nat × String) × SExpr) := do
   let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
       (patBinds name fields fuel pat).map (·, body)
