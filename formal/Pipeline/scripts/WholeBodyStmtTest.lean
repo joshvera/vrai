@@ -557,13 +557,13 @@ theorem laterAllocation :
   rw [leafResolution 8 joinedA (.inl rfl)]
   rfl
 
-theorem importedPrefix : Guard.Prefix (ctx laterState) leafState (.def_ 1) := by
+theorem importedPrefix {d p} : Guard.Prefix (ctx laterState) d leafState p (.def_ 1) := by
   refine ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,fun _ _ => rfl,?_,?_⟩
   · intro key id i owner lookup
     simp [leafState,start,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at lookup
     obtain ⟨_,_,rfl⟩ := lookup
     exact ⟨_,⟨"A",[]⟩,rfl,rfl⟩
-  · intro key x target home n m old
+  · intro j y x key target home i m _ _ _ old
     simp [leafState,start,Std.HashMap.get?_eq_getElem?] at old
 
 theorem importedLookups (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
@@ -583,11 +583,11 @@ theorem importedLookups (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = s
     cases ctors
     trivial
 
-private theorem startPrefix (t : Check.Ty) : Guard.Prefix (ctx start) start t := by
+private theorem startPrefix {d p} (t : Check.Ty) : Guard.Prefix (ctx start) d start p t := by
   refine ⟨⟨rfl,rfl,rfl,rfl⟩,rfl,rfl,fun _ _ => rfl,?_,?_⟩
   · intro key id i owner lookup
     simp [start,Std.HashMap.get?_eq_getElem?] at lookup
-  · intro key x target home n m old
+  · intro j y x key target home i m _ _ _ old
     simp [start,Std.HashMap.get?_eq_getElem?] at old
 
 theorem nestedLookups :

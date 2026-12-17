@@ -23,11 +23,11 @@ def Prefixes (a : Cx) : Nat → St → Pattern → CTy → Prop
   | 0, _, _, _ => True
   | d+1, b, .mk kind _, t =>
     match kind with
-    | .path _ => Prefix a b t
+    | .path path => Prefix a d b path t
     | .tuple ps => ∀ cs, t = .tuple cs → Each d (Prefixes a d) b (ps.zip cs)
-    | .positional path ps => Prefix a b t ∧ WithFields d b path t fun u fs =>
+    | .positional path ps => Prefix a d b path t ∧ WithFields d b path t fun u fs =>
       Each d (Prefixes a d) u (ps.zip (fs.map (·.ty)))
-    | .named path xs _ => Prefix a b t ∧ WithFields d b path t fun u fs =>
+    | .named path xs _ => Prefix a d b path t ∧ WithFields d b path t fun u fs =>
       Each d (Prefixes a d) u (namedSites fs xs)
     | _ => True
 
