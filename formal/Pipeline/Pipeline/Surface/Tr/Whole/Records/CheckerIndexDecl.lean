@@ -7,7 +7,7 @@ open BodyHistory (bindRun)
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 4096
 
-variable {k : Nat}
+variable {k : Extent}
 
 theorem Safe.modelHasInductive : Safe k (Check.modelHasInductive) := by
   unfold Check.modelHasInductive
@@ -49,7 +49,7 @@ theorem Safe.setKind a b (_b : Good k b) : Safe k (Check.setKind a b) := by
   unfold Check.setKind
   apply modifyState
   intro s h hs
-  exact ⟨Array.size_modify,by checker_index⟩
+  exact ⟨by simp only [extent,Array.size_modify]; rfl,by checker_index⟩
 
 theorem Safe.defineTypes : Safe k (Check.defineTypes) := by
   unfold Check.defineTypes
