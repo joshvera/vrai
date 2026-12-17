@@ -23,7 +23,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``interval, ``intervalRun, ``bodyInduction, ``checkedBool, ``checkedInt, ``selfRun,
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
-    ``Descent.child, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
+    ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
     ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead, ``intRun, ``bitRun,
     ``bitsLayout, ``negativeRun, ``negativeLayout, ``Trace.bitLayout, ``integerTerm,
     ``suffixTerm, ``bvArgument, ``Descent.negativeTerm, ``layoutMore, ``tupleRun,
@@ -140,6 +140,14 @@ example (c : Cx) (t : Check.Ty) (l r : Expr) (op : BinaryOp) :
     ¬ Pending c t (.binary op l r) := by
   simp [Pending]
 
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) :
+    ¬ Pending c t (.block (.mk [] e p)) := by
+  simp [Pending]
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (s : Stmt) :
+    Pending c t (.block (.mk [s] e p)) := by
+  simp [Pending]
+
 private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
     (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do
   let left := pair op empty singleton
@@ -239,6 +247,16 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
     | throw <| IO.userError "translated below the expected fuel boundary"
   unless msg == exhausted do throw <| IO.userError s!"unexpected failure below the fuel boundary {msg}"
+
+#eval show IO Unit from do
+  let inner := Expr.mk (.block (.mk [] (.mk (.bool true) ⟨3,4⟩) ⟨2,5⟩)) ⟨2,5⟩
+  let outer := Expr.mk (.block (.mk [] inner ⟨1,6⟩)) ⟨1,6⟩
+  checkFuelBoundary inner none .bool .bool 3 (some true)
+  checkFuelBoundary outer (some .bool) .bool .bool 5 (some true)
+  let empty := Expr.mk (.seq []) ⟨3,5⟩
+  let seqBlock := Expr.mk (.block (.mk [] empty ⟨2,6⟩)) ⟨2,6⟩
+  checkFuelBoundary seqBlock (some (.seq .bool)) (.seq .bool) (.seq .bool) 4
+  IO.println "Checked nested block tails and inherited expectations at the fuel boundary"
 
 #eval show IO Unit from do
   let member := fun x r => Expr.mk (.binary .in_ x r) ⟨1,17⟩

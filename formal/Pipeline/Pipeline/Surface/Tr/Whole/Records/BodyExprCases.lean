@@ -130,7 +130,7 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
     ∃ f, (f,none) ∈ gs
   | .call .. | .method .. | .setOf .. | .mapOf .. | .seqOf ..
-  | .quant .. | .if_ .. | .block .. => True
+  | .quant .. | .if_ .. | .block (.mk (_::_) _ _) => True
   | _ => False
 
 /-- At a skipped arithmetic node the accumulator itself preserves
@@ -371,7 +371,12 @@ theorem Cases.translate (casesAt : Cases rs c)
       ⟨go,fun scope path => step (.enter under scope path)⟩
     exact go.matchTerm laws.history plain here.toFrame here.path checked read
       (descend.matchBranches plain here.toFrame here.path layout (laws.branches here plain))
-  | call | method | setOf | mapOf | seqOf | quant | if_ | block =>
+  | block b =>
+    obtain ⟨ss,tail,p⟩ := b
+    cases ss with
+    | nil => exact go.emptyBlock plain here.toFrame here.path checked layout
+    | cons => exact False.elim (pending trivial)
+  | call | method | setOf | mapOf | seqOf | quant | if_ =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>
     rw [Check.exprBodyAt.eq_def] at checked

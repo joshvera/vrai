@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 16
+# F0019 expression induction, #440 checkpoint 20
 
 ## From a successful recording to an expression
 
@@ -165,6 +165,15 @@ applicable recording observations.
   each index. The body layout agrees with the final result even when
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
+
+Checkpoint 20 narrows `nestedBlock` to blocks with a nonempty statement
+prefix. The count stays at 22 named obligations. For a block with only a
+tail, `emptyBlockRun` recovers the checker input after scope entry, the
+tail's full value under the original expectation and the state at scope
+exit. `Descent.emptyBlock` applies the induction hypothesis in that scope
+and uses `BodyStmt.valueNil` and `BodyStmt.valueBlock` to account for the
+two translation steps. The remaining case needs to translate each let and
+extend the frame for the suffix.
 
 Checkpoint 19 removes `atomLayout` from the case split, leaving 22 named
 obligations. The checker requires `ctxIsModelConst` for a bare model atom.
@@ -513,7 +522,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 218 named results for dependencies outside `propext`,
+It checks 220 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 [WholeBodyExprFramesTest](../../formal/Pipeline/scripts/WholeBodyExprFramesTest.lean)
 checks ten frame and context results separately. It verifies that a bare
@@ -522,6 +531,12 @@ or action. A tuple let, a match arm and
 a negative action probe exercise a Bool shadow of an outer Int. The
 outer Int must return, the inner Bool recording must survive and neither
 the second tuple name nor the internal tuple slot may escape.
+
+The block controls check the result of one and two nested Boolean blocks
+at three and five units of fuel. An empty sequence inside a block uses
+the expected element type from the enclosing expression and succeeds at
+four units. All three controls require fuel exhaustion one unit below
+the successful budget.
 
 The typed-chain controls exercise inferred and expected empty operands,
 reject pairs of untyped empty operands and check skipped bit-vector

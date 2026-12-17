@@ -194,6 +194,13 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
   | guardLet {c : Cx} {i b p x s ss tail n Γ}
       (site : BodyStmt.StmtReached rs true (i+1) b (.requireLet p x s :: ss) tail n Γ c) :
       VisitPath rs c true i b x none n
+  /-- An empty statement prefix leaves the tail's expectation unchanged.
+  The checker still enters a scope and the translator still calls trBlock. -/
+  | blockTail {c : Cx} {i b w n tail p s a}
+      (parent : VisitPath rs c true (i+4) b (.mk (.block (.mk [] tail p)) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none)
+      (enter : Check.enter.run b = .ok ((),a)) :
+      VisitPath rs c true i a tail w (n-1)
   | stored {c : Cx} {i b w n x f s}
       (parent : VisitPath rs c true (i+3) b (.mk (.field x f) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) (field : c.resAtRec c.unit f.span = none) :

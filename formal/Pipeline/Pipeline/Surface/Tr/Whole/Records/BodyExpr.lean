@@ -302,6 +302,43 @@ theorem Descent.child (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ :=
   (go.ready le path frame run layout).1
 
+/-- A block with no statements preserves the entire value of the tail.
+Keep both scope transitions, including the writes made inside the block. -/
+theorem emptyBlockRun {tail : SExpr} {p}
+    (run : (Check.exprBodyAt (d+1) (.mk (.block (.mk [] tail p)) sp) want).run before =
+      .ok (v,after)) :
+    ∃ i a m, d = i+1 ∧ Check.enter.run before = .ok ((),a) ∧
+      (Check.exprAt i tail want).run a = .ok (v,m) ∧ Check.leave.run m = .ok ((),after) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  cases d with
+  | zero => rw [Check.blockAt.eq_def] at run; contradiction
+  | succ i =>
+    rw [BodyStmt.blockRun] at run
+    obtain ⟨a,m,enter,scope,leave⟩ := BodyHistory.scopeRun run
+    obtain ⟨_,_,values,last⟩ := BodyHistory.bindRun scope
+    cases last
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at values
+    exact ⟨i,a,m,rfl,enter,values,leave⟩
+
+theorem Descent.emptyBlock {tail : SExpr} {p}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.block (.mk [] tail p)) sp) want (k+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.block (.mk [] tail p)) sp) want).run before =
+      .ok (v,after))
+    (lay : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ t, tr (k+1) Φ Γ cx (.mk (.block (.mk [] tail p)) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨i,a,m,rfl,enter,child,_⟩ := emptyBlockRun run
+  have visit := VisitPath.blockTail path plain enter
+  have pos := (go.budget visit).2.1
+  cases k with
+  | zero => contradiction
+  | succ n =>
+    obtain ⟨t,ok⟩ := go.child (τ := τ) (by omega) visit (frame.entered enter) child
+      (fun _ _ _ _ => lay)
+    exact ⟨t,BodyStmt.valueBlock p sp plain (BodyStmt.valueNil (k := n) ok)⟩
+
 theorem boolAt {a : Tm Φ Γ .bool} (h : tr n Φ Γ cx e = .ok ⟨.bool,a⟩) :
     trAt (n+1) Φ Γ cx .bool e = .ok a := by
   simp only [trAt.eq_def,h] <;> rfl
@@ -2364,7 +2401,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
   | struct => sorry -- [recordFields] row induction, including shorthand and spread
   | if_ => sorry -- [branchJoin] branch induction and sibling join
-  | block => sorry -- [nestedBlock] scoped statement induction
+  | block b =>
+    obtain ⟨ss,tail,p⟩ := b
+    cases ss with
+    | nil => exact ⟨target,rawLayout,go.emptyBlock plain reached.toFrame reached.path checked rawLayout⟩
+    | cons => sorry -- [nestedBlock] translate the nonempty prefix and extend the frame for its suffix
   | match_ x arms =>
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩

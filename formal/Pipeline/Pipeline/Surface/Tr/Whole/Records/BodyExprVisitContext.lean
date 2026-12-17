@@ -142,6 +142,7 @@ theorem VisitPath.noModelConst {actual e w} (path : VisitPath rs c actual d b e 
     | _ => exact start
   | predicate site | guard site | guardLet site => exact statementContext site.path
   | returned site _ probe => rw [(probePreserves probe).ctx]; exact statementContext site.path
+  | blockTail _ _ enter ih => cases enter; exact ih
   | item _ _ pos ih => rwa [pos.ctx]
   | argument _ _ pos _ _ _ ih => rwa [pos.ctx]
   | guarded _ _ _ _ _ _ ih => exact ih
