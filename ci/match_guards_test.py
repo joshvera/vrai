@@ -11,6 +11,7 @@ PIPELINE = Path("formal/Pipeline/.lake/build/bin/pipeline")
 BIN = Path("spock/target/release")
 SOURCES = Path("ci/match_guards")
 REFUSALS = {
+    "capture": "every alternative must bind y, with one type",
     "action_guard": "unsupported action match guards",
     "step_guard": "unsupported action match guards",
     "ill_typed": "expected `Bool`, found `Int`",
