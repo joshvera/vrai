@@ -2226,7 +2226,8 @@ impl<'a> Search<'a, '_> {
             } else {
                 "no initial state satisfies the constraints"
             };
-            let error = Error::new(message).at(shared.program.model.span);
+            let error = Error { kind: ErrorKind::EmptyInit, ..Error::new(message) }
+                .at(shared.program.model.span);
             return Some((temporal_error(error), 0));
         }
         // RFD0004: only the coordinator can stop on a distinct-state budget,
