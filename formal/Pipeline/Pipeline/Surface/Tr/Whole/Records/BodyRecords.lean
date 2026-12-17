@@ -191,12 +191,9 @@ theorem nullaryAt {ts : List Ty} {i : Nat} (slot : ts[i]? = some .bool) :
         subst a
         exact ⟨Tm.inl (Front.sumTy (b::ts)) (Tm.boolLit false),rfl⟩
       | succ i =>
-        obtain ⟨t,run⟩ := ih i (by simpa using slot)
+        obtain ⟨t,run⟩ := @ih i (by simpa using slot)
         refine ⟨Tm.inr a t,?_⟩
-        change (do let u ← Tm.inject (b::ts) i (Φ := Φ) (Γ := Γ) ⟨.bool,Tm.boolLit false⟩
-                   pure (Tm.inr a u)) = _
-        rw [run]
-        rfl
+        rw [Tm.inject,run] <;> rfl
 
 theorem constructorPath {c : CTy} {ts : List Ty} {i : Nat} {s : Span}
     (recorded : cx.res s = .ok (.ctor c i))
@@ -231,12 +228,11 @@ theorem storedField {e : SExpr} {f : Ident} {c : CTy} {fs : List Check.Field}
 /-- Both bound expressions are translated in the retained recording owner. -/
 theorem boundChild {key : String} {e : SExpr} {u : Nat} {adjust : Bool} {a : Tm Φ Γ .int}
     (recorded : cx.st.boundExprs.get? key = some (e,u,adjust))
-    (child : trAt k Φ Γ { cx with unit := u, key := cx.st.boundOwner key,
-      locals := [], self := none } .int e = .ok a) :
+    (child : trAt k Φ Γ { cx with
+      unit := u, key := cx.st.boundOwner key, locals := [], self := none } .int e = .ok a) :
     trBound (k+1) Φ Γ cx key = .ok (a,adjust) := by
   rw [trBound]
-  simp only [recorded,child]
-  rfl
+  simp only [recorded,child,Bind.bind,Except.bind] <;> rfl
 
 theorem rangeField {main : Nat} {lo hi : String} {x : SOpen Φ}
     {l h a : Tm Φ Γ .int} {excl : Bool}
@@ -254,9 +250,8 @@ theorem rangeField {main : Nat} {lo hi : String} {x : SOpen Φ}
   refine ⟨p,by rw [tyOk]; rfl,?_⟩
   unfold p
   rw [lower,upper,field]
-  cases excl with
-  | false => rfl
-  | true => simp only [↓reduceIte]; cases exclBounds l h <;> rfl
+  simp only [Bind.bind,Except.bind] <;>
+    cases (if excl then exclBounds l h else (l,h)) <;> rfl
 
 abbrev Arms := List _root_.Surface.Arm
 
@@ -315,8 +310,7 @@ theorem fixedPattern {s w} {input : Open Φ (.bv s w)} {x : Tm Φ Γ (.bv s w)}
   · rw [matchPat]; rfl
   · change test Γ = _
     unfold test
-    rw [read]
-    rfl
+    simp only [read,Bind.bind,Except.bind,Tm.at?,dite_eq_left rfl,pure,Except.pure] <;> rfl
 
 theorem noFields {ts : List Ty} {input : Open Φ (Front.tupTy ts)} (r : PRes Φ) :
     subPats (k+1) cx ts input [] r = .ok r := by
@@ -416,7 +410,8 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (parent : ValuePath rs c (i+3) b (.mk (.component e j pos) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none) :
       ValuePath rs c i b e none n
-  | firstField {i b e f fs s w n owner id name decls field}
+  | firstField {i b e f fs s w n owner} {id : Nat} {name : String}
+      {decls : List Check.Field} {field : Check.Field}
       (parent : ValuePath rs c (i+4) b
         (.mk (.struct owner [] ((f,some e)::fs) none) s) w (n+4))
       (plain : c.wantAtRec c.unit s = none)
@@ -702,7 +697,7 @@ example (selected : BodyLimits.roots st = .ok rs)
       · sorry -- named payload row and injection, excluding OptionStruct
       · sorry -- declaration-order row, explicit destinations and shorthands
     | some x =>
-      by_cases variableBase : ∃ ts (u : Tm Φ Δ (Front.tupTy ts)) name,
+      by_cases variableBase : ∃ ts, ∃ u : Tm Φ Δ (Front.tupTy ts), ∃ name,
           trAt n Φ Δ c (Front.tupTy ts) x = .ok u ∧ u.e = .var name
       · sorry -- variable spread and inherited fields
       · sorry -- computed base under its generated let
