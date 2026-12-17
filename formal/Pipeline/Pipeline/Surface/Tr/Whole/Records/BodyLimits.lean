@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyDomains
+import Pipeline.Surface.Tr.Whole.Records.BodyVisits
 
 /-! # Experimental scan of recording-checked bodies (F0019, #440)
 
@@ -16,22 +17,32 @@ inductive Job where
   | action (e : Expr)
   | block (step : Bool) (b : Block)
 
-abbrev Visit := Cx → Nat → Job → Result
+abbrev Visit := ScanCx → Nat → Job → Result
+
+/-- Recover even a static method's Self from its committed checker entry.
+Force the schedule only if this activation actually has an annotation.
+Keep final nominal allocations, including instances created in the body. -/
+private def callable (c : Cx) : ScanCx :=
+  { c with source := Thunk.mk fun _ => do
+      let start ← (BodyEntry.entryAt c.st c.key).toOption
+      guard (start.cur == c.unit && start.within == some c.key)
+      return { c.st with tySubst := start.tySubst, selfTy? := start.selfTy?,
+                         within := start.within, inMono := start.inMono, synthetic := start.synthetic } }
 
 private def value (go : Visit) : ValueVisit := fun c n e => go c n (.value e)
 
-private def atType (go : Visit) (c : Cx) (fuel : Nat) (e : Expr) : Result := do
+private def atType (go : Visit) (c : ScanCx) (fuel : Nat) (e : Expr) : Result := do
   budget c e.sp fuel "expected type"
   match typed c e.sp, e.k with
   | some (.bv ..), .int _ | some (.bv ..), .unary .neg (.mk (.int _) _) => site c e.sp
   | _, _ => value go c (fuel-1) e
 
-private def dest (go : Visit) (c : Cx) (fuel : Nat) (t : CTy) (e : Expr) : Result := do
+private def dest (go : Visit) (c : ScanCx) (fuel : Nat) (t : CTy) (e : Expr) : Result := do
   if natNested t && (c.wantAtRec c.unit e.sp).isNone then
     if let some src := typed c e.sp then conversion c e.sp 64 src t
   atType go c (fuel-1) e
 
-private def pathValue (go : Visit) (c : Cx) (n : Nat) (s : Span) (p : Path) : Result := do
+private def pathValue (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path) : Result := do
   budget c p.span n "path"
   match ← resolution c p.span with
   | some (.const k) =>
@@ -39,11 +50,12 @@ private def pathValue (go : Visit) (c : Cx) (n : Nat) (s : Span) (p : Path) : Re
     let some d := c.st.consts.get? k | missing c p.span k
     let some v := d.value | missing c p.span s!"constant value {k}"
     let some t := typed c s | missing c s k
-    dest go { c with unit := d.valueUnit, consts := k :: c.consts } (n-1) t v
+    let home := { c with unit := d.valueUnit, consts := k :: c.consts, source := Thunk.mk fun _ => some c.st }
+    dest go home (n-1) t v
   | some (.local_ _) | some (.ctor ..) | some (.atom ..) => pure ()
   | _ => missing c p.span "value resolution"
 
-private def record (go : Visit) (c : Cx) (n : Nat) (s : Span) (p : Path)
+private def record (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path)
     (fs : List (Ident × Option Expr)) (base : Option Expr) : Result := do
   let some t := typed c s | missing c s "record type"
   if let .option _ := t then stop c s .optionStruct (Check.pathText p)
@@ -111,7 +123,7 @@ private def actionKey (c : Cx) (e : Expr) : Except Problem (Option String) := do
 
 /-- An active pure declaration still needs its first letRec body. Only
 a signature installed around that body cuts a subsequent call. -/
-private def invoke (go : Visit) (c : Cx) (n : Nat) (s : Span) (key : String)
+private def invoke (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (key : String)
     (recv : Option Expr) (args : List Arg) : Result := do
   budget c s n "inline call"
   let some (f,u) := c.st.fnDefs.get? key | missing c s key
@@ -132,7 +144,7 @@ private def invoke (go : Visit) (c : Cx) (n : Nat) (s : Span) (key : String)
     if let some a := recv then value go c (n-1) a
   let params := ps.drop f.selfParam.toList.length
   let (stack,recs) := if foreign then ([],[]) else (c.active,c.recs)
-  let own := { Cx.forCall c.st u key f.name.text stack with recs, consts := c.consts }
+  let own := callable { Cx.forCall c.st u key f.name.text stack with recs, consts := c.consts }
   let installed := recs.lookup key
   if installed.isSome || stack.contains key then
     if step then stop c s .actionCycle key
@@ -156,7 +168,7 @@ private def invoke (go : Visit) (c : Cx) (n : Nat) (s : Span) (key : String)
   for ((.mk _ a,t),i) in (args.zip params).zipIdx do dest go c (n-2-i) t a
   go own (n-2-args.length) (.block step f.body)
 
-private def call (go : Visit) (c : Cx) (n : Nat) (e : Expr) (callee : Expr)
+private def call (go : Visit) (c : ScanCx) (n : Nat) (e : Expr) (callee : Expr)
     (args : List Arg) : Result := do
   let p ← match callee.k with
     | .path p | .genericPath p _ (some _) => pure p
@@ -196,7 +208,7 @@ private def flatPattern (name : String) : Nat → Pattern → Option Bool
     | .or alts => alts.findSome? (flatPattern name n)
     | _ => some false
 
-private def sequential (go : Visit) (c : Cx) (s : Span) (step : Bool) (t : CTy) :
+private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : CTy) :
     Nat → List Arm → Result
   | 0, _ => stop c s .bodyFuel "sequential arms"
   | _+1, [] => pure ()
@@ -212,7 +224,7 @@ private def sequential (go : Visit) (c : Cx) (s : Span) (step : Bool) (t : CTy) 
     | _ => pure ()
     sequential go c s step t n rest
 
-private def matching (go : Visit) (c : Cx) (n : Nat) (step : Bool) (x : Expr)
+private def matching (go : Visit) (c : ScanCx) (n : Nat) (step : Bool) (x : Expr)
     (arms : List Arm) : Result := do
   value go c n x
   let some t := typed c x.sp | missing c x.sp "scrutinee"
@@ -227,16 +239,26 @@ private def matching (go : Visit) (c : Cx) (n : Nat) (step : Bool) (x : Expr)
       return
   sequential go c x.sp step t n arms
 
-private def annotation (c : Cx) (choice : Bool) (ann : Option TypeExpr) (v : Expr) :
-    Except Problem (Option CTy) := do
-  let some te := ann | return none
+/-- Only a plain value let can recover bare Self from a recorded struct.
+Choices and bound actions use unit-only replay even for that spelling. -/
+private def replay (c : Cx) (choice : Bool) (te : TypeExpr) (v : Expr) : Option CTy := do
   if !choice then
     if let .mk (.path ⟨[x], _⟩ []) _ := te then
       if x.text == "Self" then
         if let some (.def_ i) := typed c v.sp then
-          if let some {kind := .struct _, ..} := c.st.types[i]? then return some (.def_ i)
-  let .ok (t,_) := (Check.ty te).run { c.st with cur := c.unit }
-    | stop c te.sp .annotationScope "annotation needs its declaration scope"
+          if let some {kind := .struct _, ..} := c.st.types[i]? then return .def_ i
+  return (← ((Check.ty te).run { c.st with cur := c.unit }).toOption).1
+
+private def annotation (c : ScanCx) (choice : Bool) (ann : Option TypeExpr) (v : Expr) :
+    Except Problem (Option CTy) := do
+  let some te := ann | return none
+  -- Compare the two resolutions of this annotation. The RHS record may
+  -- precede coercion, and distinct source types can have the same layout.
+  let some source := c.source.get | stop c te.sp .annotationScope "missing declaration scope"
+  let .ok (t,_) := (Check.ty te).run { source with cur := c.unit }
+    | stop c te.sp .annotationScope "cannot recover checked annotation"
+  unless replay c choice te v == some t do
+    stop c te.sp .annotationScope "annotation needs its declaration scope"
   if choice && mentionsNat t then stop c te.sp .natChoice "choice or bound step annotation"
   return some t
 
@@ -247,7 +269,7 @@ private def mapsArgs (e : Expr) : Option (Expr × Expr) := do
 
 /-- Each pick recurses with one less unit. The last value set has the
 tightest budget. The continuation uses the caller's original allowance. -/
-private def picks (go : Visit) (c : Cx) (n : Nat) (d r : Expr) : Result := do
+private def picks (go : Visit) (c : ScanCx) (n : Nat) (d r : Expr) : Result := do
   value go c (n-1) d
   value go c (n-1) r
   match enumeration c d with
@@ -257,7 +279,7 @@ private def picks (go : Visit) (c : Cx) (n : Nat) (d r : Expr) : Result := do
     budget c d.sp (n-1-count) "closed map keys"
     if count > 0 then atType go c (n-1-count) r
 
-private def block (go : Visit) (c : Cx) (fuel : Nat) (step : Bool) (b : Block) : Result := do
+private def block (go : Visit) (c : ScanCx) (fuel : Nat) (step : Bool) (b : Block) : Result := do
   let .mk stmts tail _ := b
   let mut n := fuel
   for stmt in stmts do
@@ -298,7 +320,7 @@ private def block (go : Visit) (c : Cx) (fuel : Nat) (step : Bool) (b : Block) :
         if !step then n := n-1
   go c (n-1) (if step then .action tail else .value tail)
 
-private def action (go : Visit) (c : Cx) (n : Nat) (e : Expr) : Result := do
+private def action (go : Visit) (c : ScanCx) (n : Nat) (e : Expr) : Result := do
   match e.k with
   | .block b => go c n (.block true b)
   | .if_ cond yes (some no) =>
@@ -334,7 +356,7 @@ private def emptyLiteral (c : Cx) (s : Span) (seq : Bool) : Result := do
   | true, some (.seq _) | false, some (.set _) | false, some (.map ..) => pure ()
   | _, _ => stop c s .emptyLiteralType (if seq then "[]" else "{}")
 
-private def binary (go : Visit) (c : Cx) (n : Nat) (op : BinaryOp) (a b : Expr) : Result := do
+private def binary (go : Visit) (c : ScanCx) (n : Nat) (op : BinaryOp) (a b : Expr) : Result := do
   let bits := [a,b].any fun v => (typed c v.sp).any Check.isBv
   match op with
   | .in_ =>
@@ -351,7 +373,7 @@ private def binary (go : Visit) (c : Cx) (n : Nat) (op : BinaryOp) (a b : Expr) 
     atType go c n a
     atType go c n b
 
-private def expression (go : Visit) (c : Cx) (left : Nat) (e : Expr) : Result := do
+private def expression (go : Visit) (c : ScanCx) (left : Nat) (e : Expr) : Result := do
   let s := e.sp
   site c s
   let n := left - (if (c.wantAtRec c.unit s).isSome then 1 else 0)
@@ -466,14 +488,15 @@ private def walk : Nat → Visit
       block go c n step b
 
 private def scanRoot (st : Check.St) (step : Bool) (r : Root) : Result :=
-  let c := Cx.forCall st r.unit r.key r.fn.name.text
+  let c := callable (Cx.forCall st r.unit r.key r.fn.name.text)
   walk 1001 c (if step then 1000 else 999) (.block step r.fn.body)
 
 /-- Start only after a successful recording check. A scan of bodies does
 not validate other model settings or replace the whole-model frame. -/
 def scan (st : Check.St) : Result := do
   let rs ← roots st
-  let c : Cx := { st, unit := rs.initial.unit, fn := "type_ok", key := "" }
+  let c : ScanCx := { st, unit := rs.initial.unit, fn := "type_ok", key := "",
+                      source := Thunk.mk fun _ => some st }
   layout c rs.initial.site rs.state
   bounds (value (walk 1001)) c rs.initial.site (some c.unit) 400 rs.state
   scanRoot st true rs.initial
@@ -508,7 +531,7 @@ private theorem suffixRoom {xs : List Stmt} {fuel left : Nat}
     rw [List.length_cons]
     omega
 
-private theorem tailRoom {d n : Nat} {c : Cx} {step : Bool} {e : Expr}
+private theorem tailRoom {d n : Nat} {c : ScanCx} {step : Bool} {e : Expr}
     (last : walk (d+1) c n (if step then .action e else .value e) = .ok ()) :
     0 < n := by
   cases n with
@@ -524,7 +547,7 @@ private theorem tailRoom {d n : Nat} {c : Cx} {step : Bool} {e : Expr}
       obtain ⟨_,bad,_⟩ := splitRun last
       contradiction
 
-private theorem blockRoom {d fuel : Nat} {c : Cx} {step : Bool} {xs : List Stmt} {e : Expr} {sp}
+private theorem blockRoom {d fuel : Nat} {c : ScanCx} {step : Bool} {xs : List Stmt} {e : Expr} {sp}
     (h : block (walk (d+1)) c fuel step (.mk xs e sp) = .ok ()) :
     xs.length < fuel - 1 := by
   unfold block at h

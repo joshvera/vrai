@@ -217,6 +217,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked explicit, shadowed and shorthand receiver fields' "$log"
     grep -Fxq 'Checked weak fairness with receiver shorthand' "$log"
     grep -Fxq 'Checked crossed field recordings and the nested tuple slot' "$log"
+    grep -Fxq 'Checked annotation scope at generic roots and bound calls' "$log"
     grep -Fxq 'Checked committed entries, named parameters and queued instances' "$log"
     grep -Fxq 'Checked selected generic initializer across the second drain' "$log"
     grep -Fxq 'Checked four whole-body translation limits' "$log"
