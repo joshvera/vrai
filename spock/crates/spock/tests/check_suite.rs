@@ -519,20 +519,26 @@ fn explicit_checks_are_exact_unless_reductions_are_requested() {
     fs::write(dir.path().join("search.spock"), include_str!("fixtures/reductions.spock")).unwrap();
     // COI merges the two initial noise values. POR prunes interleavings of inc and finish.
     let args = ["check", ".", "--no-cache", "--workers", "1", "--json"];
-    for (flags, distinct, generated) in [
-        (&[][..], 12, 16),
-        (&["--exact"], 12, 16),
-        (&["--no-coi"], 12, 16),
-        (&["--no-por"], 12, 16),
-        (&["--coi"], 6, 9),
-        (&["--coi", "--no-por"], 6, 9),
-        (&["--por"], 8, 8),
-        (&["--por", "--no-coi"], 8, 8),
-        (&["--coi", "--por"], 4, 5),
-        (&["--reduce"], 4, 5),
-        (&["--reduce", "--exact"], 12, 16),
-        (&["--reduce", "--no-coi"], 8, 8),
-        (&["--no-por", "--reduce"], 6, 9),
+    // (distinct, generated) for each search. A deadlock triggers a shortest-trace
+    // rerun without POR, retaining any COI projection. A passing check keeps POR.
+    let exact = (12, 16);
+    let coi = (6, 9);
+    let por = (8, 8);
+    let both = (4, 5);
+    for (flags, safety, stuck) in [
+        (&[][..], exact, exact),
+        (&["--exact"], exact, exact),
+        (&["--no-coi"], exact, exact),
+        (&["--no-por"], exact, exact),
+        (&["--coi"], coi, coi),
+        (&["--coi", "--no-por"], coi, coi),
+        (&["--por"], por, exact),
+        (&["--por", "--no-coi"], por, exact),
+        (&["--coi", "--por"], both, coi),
+        (&["--reduce"], both, coi),
+        (&["--reduce", "--exact"], exact, exact),
+        (&["--reduce", "--no-coi"], por, exact),
+        (&["--no-por", "--reduce"], coi, coi),
     ] {
         let run = spock(dir.path(), &[&args[..], flags].concat());
         assert_eq!(run.code, 0, "{flags:?}: {} {}", run.stdout, run.stderr);
@@ -542,11 +548,11 @@ fn explicit_checks_are_exact_unless_reductions_are_requested() {
         models.sort_unstable();
         assert_eq!(models, ["safety", "stuck", "temporal"], "{flags:?}: {}", run.stdout);
         for report in reports {
-            let (kind, states, generated) = match report["model"].as_str().unwrap() {
-                "safety" => ("ok", distinct, generated),
-                "stuck" => ("deadlock", distinct, generated),
+            let (kind, (states, generated)) = match report["model"].as_str().unwrap() {
+                "safety" => ("ok", safety),
+                "stuck" => ("deadlock", stuck),
                 // Temporal properties make both reductions inapplicable.
-                "temporal" => ("ok", 12, 16),
+                "temporal" => ("ok", exact),
                 _ => panic!("unexpected report: {report}"),
             };
             assert_eq!(report["outcome"]["kind"], kind, "{flags:?}: {report}");
