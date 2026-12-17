@@ -958,6 +958,23 @@ theorem clashBlocksRead {z : St} {c : Cx} {sp : Span}
 private def rangeAnn (incl : Bool) : TypeExpr :=
   .mk (.range (.mk (.int 0) ⟨80,81⟩) (.mk (.int 3) ⟨84,85⟩) incl) ⟨80,85⟩
 
+#eval show IO Unit from do
+  let sp : Span := ⟨13,31⟩
+  let p : _root_.Surface.Path := ⟨[⟨"Rational",⟨13,21⟩⟩,⟨"from_int",⟨23,31⟩⟩],sp⟩
+  let arg : SExpr := .mk (.int 1) ⟨32,33⟩
+  let rhs : SExpr := .mk (.call (.mk (.path p) sp) [.mk none arg]) ⟨13,34⟩
+  let functions := start.callables.insert "Rational::from_int" (.fn [.int] .bool)
+  let ordinary := { start with callables := functions }
+  let .ok (v,post) := (Check.exprAt 16 rhs none).run ordinary
+    | throw (IO.userError "ordinary Rational::from_int call failed")
+  let some (.fn "Rational::from_int") := post.resAt.get? (0,sp.lo,sp.hi)
+    | throw (IO.userError "ordinary Rational call lost its function resolution")
+  let .ok (w,quiet) := (Check.exprAt 16 rhs none).run { ordinary with staticOnly := true }
+    | throw (IO.userError "static Rational::from_int failed")
+  unless v.ty == .bool && w.ty == .rational && (quiet.resAt.get? (0,sp.lo,sp.hi)).isNone do
+    throw (IO.userError "Rational intrinsic did not respect checker mode")
+  IO.println "Checked ordinary and static Rational dispatch"
+
 private def nestedAnn : TypeExpr :=
   .mk (.tuple [rangeAnn true,.mk (.tuple [rangeAnn false]) default]) default
 
@@ -1392,7 +1409,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Log.Progress.insert, ``Log.resultRun, ``Log.instanceRun,
     ``Log.write, ``Log.step, ``Log.visitLog, ``Log.sequence, ``Log.noOperations,
     ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
-    ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.directWrite,
+    ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.ordinaryScalar, ``Calls.directWrite,
     ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
     ``StmtReached.valueDispatch, ``Log.Retained.resolve, ``stepStmtOwner, ``StmtReached.positive, ``dispatchSites, ``dispatchConflict,
     ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,

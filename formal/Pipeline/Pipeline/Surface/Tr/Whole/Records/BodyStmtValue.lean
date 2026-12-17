@@ -83,17 +83,22 @@ theorem genericWrite
       (((step d).callArgsAt _ _ _ _).run actuals).trans
         (((Safe.addRef _).run ref).trans ((Safe.noteRes _ _).run note)),item⟩
 
-/-- A direct call can succeed without writing only on these intrinsic
+/-- In ordinary mode a direct call can succeed without writing only on these intrinsic
 branches. The expected option controls which Some branch is taken. -/
 def BuiltinPath (p : Path) (w : Option Check.Ty) : Prop :=
   let name := Check.pathText p
-  ((name == "Rational::new" || name == "Rational::from_int") = true) ∨
   name = "maps" ∨ name = "enabled" ∨ name = "steps_to" ∨
   ((name == "Some" || name == "Option::Some") &&
     !(match w with | some (.option _) => true | _ => false)) = true
 
+theorem ordinaryScalar {o u} (mode : s.staticOnly = false)
+    (run : (Check.scalarType? "Rational").run s = .ok (o,u)) : o = none := by
+  simp only [Check.scalarType?,StateT.run_bind,StateT.run_get,Check.q,Check.unit,
+    pure_bind,StateT.run_pure,mode,Bool.not_false,Bool.true_or,↓reduceIte] at run
+  cases run; rfl
+
 set_option maxHeartbeats 1500000 in
-theorem directWrite (regular : ¬ BuiltinPath p w)
+theorem directWrite (mode : s.staticOnly = false) (regular : ¬ BuiltinPath p w)
     (run : (Check.callExprAt d (.mk (.path p) sp) args w site).run s = .ok (v,t)) :
     ValueWrite s t p.span := by
   cases d with
@@ -105,14 +110,15 @@ theorem directWrite (regular : ¬ BuiltinPath p w)
     obtain ⟨_,_,scalar,run⟩ := bindRun run
     split at run
     · rename_i rational
-      exact (regular (.inl (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp rational).1).1)).elim
+      rw [ordinaryScalar ((Safe.unit.run (b := true) unit).staticOnly.trans mode) scalar] at rational
+      cases (Bool.and_eq_true_iff.mp rational).2
     dsimp only at run
     split at run <;> try contradiction
+    · exact (regular (.inl (by assumption))).elim
     · exact (regular (.inr (.inl (by assumption)))).elim
     · exact (regular (.inr (.inr (.inl (by assumption))))).elim
-    · exact (regular (.inr (.inr (.inr (.inl (by assumption)))))).elim
     unfold BuiltinPath at regular
-    have noSome := (not_or.mp (not_or.mp (not_or.mp (not_or.mp regular).2).2).2).2
+    have noSome := (not_or.mp (not_or.mp (not_or.mp regular).2).2).2
     have skip {q : Prop} [Decidable q] {l r : Check.M V} {b}
         (h : (if q then l else r).run b = .ok (v,t)) (no : ¬ q) :
         r.run b = .ok (v,t) := by rw [ite_eq_right no] at h; exact h
@@ -238,7 +244,7 @@ inductive MaySkip (d : Nat) (s : St) (w : Option Check.Ty) : Expr → Prop where
   | method {x m as outer} (unnamed : NoOwner (d-4) s x) :
       MaySkip d s w (.mk (.method x m as) outer)
 
-theorem callWrite {x}
+theorem callWrite {x} (mode : s.staticOnly = false)
     (shape : CallSite e sp x args) (regular : ¬ MaySkip d s w e)
     (run : (Check.exprAt d e w).run s = .ok (v,t)) :
     ∃ n raw a, (Check.exprBodyAt n e w).run s = .ok (raw,a) ∧
@@ -254,7 +260,7 @@ theorem callWrite {x}
       exact genericWrite (d := n) body
     | direct =>
       rw [Check.exprBodyAt.eq_def] at body
-      exact directWrite (d := n) (w := w) (fun implicitCall => regular (.direct implicitCall)) body
+      exact directWrite (d := n) (w := w) mode (fun implicitCall => regular (.direct implicitCall)) body
     | method =>
       rw [Check.exprBodyAt.eq_def] at body
       exact methodWrite (d := n) (fun h => regular (.method h)) body

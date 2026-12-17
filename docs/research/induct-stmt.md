@@ -2,11 +2,20 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 444 named
+The `experimental-whole-batch` recipe builds it and checks all 445 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Value calls in ordinary mode
+
+`StmtPath.indexes` carries the committed visit's ordinary mode through
+the checked prefix. The annotation and negative action probe preserve
+it. `Calls.ordinaryScalar` therefore rules out the static-only branch
+for both `Rational` constructors. The same spelling `Rational::from_int`
+selects a Boolean function with a recorded resolution in ordinary mode
+and the intrinsic with no resolution in static mode in the gate control.
 
 ## Checkpoint 10, annotation agreement
 
@@ -152,9 +161,9 @@ resolution cannot become a function target at a clean site.
 `Calls.notVeto` rules out inherited targets on `maps`, `enabled` and
 `steps_to`. The remaining `valueCall` obligation requires a final
 function target without a local function signature at a site that
-may omit its write. These sites are inferred `Some` or `Option::Some`,
-the two Rational constructors and methods where the receiver check
-yields no definition key. The gate checks an ordinary function write
+may omit its write. The remaining sites are inferred `Some` or
+`Option::Some` and methods where the receiver check yields no
+definition key. The gate checks an ordinary function write
 and an inferred `Some` with no write.
 
 [BodyStmtMode](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMode.lean)

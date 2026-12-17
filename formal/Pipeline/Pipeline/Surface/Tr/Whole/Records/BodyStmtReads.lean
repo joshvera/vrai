@@ -342,7 +342,7 @@ theorem StmtPath.typeScope (path : StmtPath rs tail step d b xs n Γ c) :
 All registration precedes it, and both queues preserve the indexes. -/
 theorem StmtPath.indexes {g model} (w : BodyHistory.History g model st)
     (selected : BodyLimits.roots st = .ok rs) (path : StmtPath rs tail step d b xs n Γ c) :
-    Log.indexes true st = Log.indexes true b ∧
+    Log.indexes true st = Log.indexes true b ∧ b.staticOnly = false ∧
     ∃ finish, Annotation.Caches finish st ∧
       (if step then (steps d rs.state xs tail).run b = .ok ((),finish)
        else ∃ v, (values d (some .bool) xs tail).run b = .ok (v,finish)) := by
@@ -358,7 +358,11 @@ theorem StmtPath.indexes {g model} (w : BodyHistory.History g model st)
     rw [BodyEntry.entryUnique committed atStart] at entered
     obtain ⟨_,run,last,post⟩ := Log.afterBlock visit
     have keep := (show Log.Safe (checkBlock q.sig q.item) by unfold checkBlock; check_log).run run
-    refine ⟨(last.tables.trans keep.tables).trans (Log.Safe.enter.run entered).tables.symm,?_⟩
+    have modes := Pass.modesAt visit
+    rw [replay] at modes
+    have ordinary : q.start.staticOnly = false := congrArg (fun f => f.2.1) modes
+    refine ⟨(last.tables.trans keep.tables).trans (Log.Safe.enter.run entered).tables.symm,
+      (Pass.Safe.enter.run (b := true) entered).staticOnly.trans ordinary,?_⟩
     have retained := declarationPreservation selected visit
     rw [keyEq] at retained
     have item := (Prod.mk.inj (Option.some.inj (retained.item.symm.trans entry.installed))).1
@@ -394,8 +398,9 @@ theorem StmtPath.indexes {g model} (w : BodyHistory.History g model st)
       cases ret
       exact ⟨_,(Annotation.Caches.checked Pass.Safe.leave Log.Safe.leave leave).trans ⟨post,last.instances⟩,_,value⟩
   | suffix _ head _ ih =>
-    obtain ⟨tables,finish,post,run⟩ := ih
-    refine ⟨tables.trans (headLog head).tables.symm,finish,post,?_⟩
+    obtain ⟨tables,mode,finish,post,run⟩ := ih
+    refine ⟨tables.trans (headLog head).tables.symm,(headEffect head).staticOnly.trans mode,
+      finish,post,?_⟩
     cases step with
     | true =>
       obtain ⟨_,hit,rest⟩ := stepsCons run
@@ -452,7 +457,7 @@ theorem StmtReached.annotationTables {a}
     (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Annotation.Caches a st := by
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := checkedHistory hc
-  obtain ⟨_,finish,post,run⟩ := here.path.indexes history selected
+  obtain ⟨_,_,finish,post,run⟩ := here.path.indexes history selected
   have h := Pass.step d
   have log := Log.step d
   cases step with
@@ -531,7 +536,10 @@ theorem StmtReached.valueDispatch {sp recv args k}
   obtain ⟨m',head',keep⟩ := Log.atHead selected here
   rw [head] at head'; cases head'
   obtain ⟨v,u,expr,post⟩ := here.valueWrites selected head plain probe
-  obtain ⟨i,raw,a,body,⟨_,tag,note,read⟩,after,history⟩ := Calls.callWrite site regular expr
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨witness⟩ := checkedHistory hc
+  have mode := (probeEffect probe).staticOnly.trans (here.path.indexes witness selected).2.1
+  obtain ⟨i,raw,a,body,⟨_,tag,note,read⟩,after,history⟩ := Calls.callWrite mode site regular expr
   rw [post] at keep
   have live := keep.before (history.trans (Log.writes _ u))
   have effect := (probeEffect probe).trans (((Pass.step i).exprBodyAt _ _).run body)
