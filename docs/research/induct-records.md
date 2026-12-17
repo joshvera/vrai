@@ -10,7 +10,7 @@ State { x: match (false, 7) { (true, y) | (false, _) => y } }
 ```
 
 The control changes just the wildcard to `y`. The
-[paired graph test](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L44)
+[paired graph test](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L50)
 in `experimental-whole-batch` checks rejection of the wildcard.
 For the control it checks selection of
 `State::init` and `State::next`, the local resolution of `y` at 159–160,
@@ -60,11 +60,20 @@ part of the match cases.
 
 [`BodyRecords`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecords.lean)
 is built by `experimental-whole-batch`. The two strong inductions use the
-successful checker equation at decreasing depth. The examples use
-`BodyLimits.roots` and the scan, with the statement lane's local
-`CommittedEntry` projection pending the shared visit judgment. The paths
-cover selected entries and selected child edges. Extending them to every
-recursive visit and deriving the projection from the run remain open.
+successful checker equation at decreasing depth. Round 9 uses the
+[statement interface](induct-stmt.md) directly. `ValuePath` and
+`PatternPath` start at `StmtReached` suffixes, including their actual
+`Move` transitions. The step case consumes `ActionReached`. The let
+case uses `matchBinding` and `BodyBindings.valueReads` for the ordered
+source and internal writes. Extending the paths to every recursive
+child and deriving all the target frames remain open.
+
+The first anonymous example connects an entry and its final signature
+to `checkedStatements` in the selected run. It uses the positional visit
+for coverage and the committed visit for the item, unit, signature and
+block entry. This example depends on the three drafts in
+[CheckerLemmas](checker-lemmas.md). The named record lemmas do not use
+those drafts.
 
 The named lemmas cover the empty product and row, nullary injection,
 component and field translation, bound lookup and range membership,

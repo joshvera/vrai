@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
+import Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
 import Pipeline.Surface.Tr.Families.Records
 import Pipeline.Surface.Tr.Families.Flat
 import Pipeline.Surface.Tr.Model
@@ -17,8 +18,53 @@ variable {st : St} {rs : BodyLimits.RequestRoots st}
 
 open BodyStmt (Ready letEnv wrapAction StmtReached)
 
-/- The entry and scope are shared with the statement induction. In
-particular StmtReached.path carries the actual Move at every prefix. -/
+/- Round 9 integration check. Keep this anonymous while the three
+checker lemmas depend on draft pass proofs. The position obtained by
+coverage need not be the first visit of this key. Only the committed
+visit fixes the state at the head of the record's enclosing block. -/
+example {g : Graph} {model : String} {step : Bool} {root : BodyLimits.Root}
+    {sig : BodyHistory.Signature}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (entry : BodyEntry.Entry rs step root before cx)
+    (found : BodyHistory.signature (st.callables.get? root.key) = some sig) :
+    ∃ w : BodyHistory.History g model st, ∃ j q,
+      BodyHistory.At w j q ∧ q.key = root.key ∧ q.item = root.fn ∧
+      q.start.cur = root.unit ∧ q.sig = sig ∧ BodyStmt.BlockTrace q ∧
+      BodyEntry.CommittedEntry st root.key q.start (.graph g model) ∧
+      Check.enter.run q.start = .ok ((),before) := by
+  obtain ⟨w,visits⟩ := BodyStmt.checkedStatements hc
+  obtain ⟨i,p,position,key⟩ := BodyHistory.callableCoverage w selected found
+  obtain ⟨job,atJob,block⟩ := Option.bind_eq_some_iff.mp position.position
+  obtain ⟨k,s,a,read,trace⟩ := visits i job atJob
+  cases s with
+  | none =>
+    change BodyHistory.blockAt job = none at trace
+    rw [trace] at block
+    contradiction
+  | some s =>
+    obtain ⟨⟨b,atB,bKey,_⟩,j,q,atQ,qKey,committed,checked⟩ := trace
+    have lookup : k = root.key := bKey.symm.trans
+      ((congrArg BodyHistory.Block.key (BodyHistory.atUnique atB position)).trans key)
+    rw [lookup] at qKey committed
+    have decl := BodyHistory.declarationPreservation selected atQ
+    have item := decl.item
+    have fn := decl.callable
+    rw [qKey,entry.installed] at item
+    rw [qKey,found] at fn
+    obtain ⟨body,unit⟩ := Prod.mk.inj (Option.some.inj item.symm)
+    have same := BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)
+    have state : BodyEntry.CommittedEntry st root.key q.start := by
+      refine ⟨⟨_,w.info,w.final,rfl,?_,w.output⟩,?_⟩
+      · rw [← same]; exact w.run
+      · have h := committed.atEntry
+        rw [BodyEntry.entryAt,BodyEntry.Recording.input,w.input,BodyHistory.okBind] at h
+        rw [BodyEntry.entryAt,BodyEntry.Recording.input,BodyHistory.okBind,← same]
+        exact h
+    obtain ⟨start,finish,original,_,_,_,_,entered,_⟩ := entry.block
+    rw [BodyEntry.entryUnique original state] at entered
+    exact ⟨w,j,q,atQ,qKey,body,unit,Option.some.inj fn.symm,checked,committed,entered⟩
+
 /-- The checker and translator both have an empty product, with no child reads. -/
 theorem emptyTuple (run : (Check.exprBodyAt (d+1) (.mk (.tuple []) sp) want).run before =
     .ok (v,after)) (plain : cx.wantAtRec cx.unit sp = none) :
@@ -638,7 +684,7 @@ example {ss : List SStmt} {tail : SExpr} {ann : Option TypeExpr}
       have plan : matchBinding (Φ := Φ) (k+2) cx.deeper false (cx.temp "l")
           (.mk .wild pos) v.ty τ = .ok r := by
         simp [matchBinding,bindingWrites,Bind.bind,Except.bind,pure,Except.pure] <;> rfl
-      exact Or.inr ⟨r,plan,rfl,⟨freshRead (cx.temp "l"),True.intro⟩,
+      exact Or.inr ⟨r,plan,rfl,⟨freshRead (Φ := Φ) (Γ := Γ) (τ := τ) (cx.temp "l"),True.intro⟩,
         BodyBindings.valueReads binding plan⟩
     | path q =>
       obtain ⟨x,s,rfl⟩ : ∃ x s, q = ⟨[x],s⟩ := by
