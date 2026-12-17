@@ -2574,6 +2574,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         let mut subs : Array (Option IPat) := c.fields.toArray.map fun _ => none
         for (f, sub) in fields do
           let some j := c.fields.findIdx? (·.name == f.text) | err f.span s!"{c.name} has no field {f.text}"
+          if subs[j]!.isSome then err f.span s!"field {f.text} is matched twice"
           let ft := c.fields[j]!.ty
           let sp ← match sub with
             | some s => pattern s ft bound
