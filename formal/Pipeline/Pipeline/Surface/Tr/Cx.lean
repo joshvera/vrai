@@ -344,6 +344,28 @@ def Cx.patternField (cx : Cx) (f : _root_.Surface.Check.Field) : String × List 
     | .ok cs => cs.map Prod.fst
     | .error _ => [])
 
+mutual
+
+/-- A bare name outside the scrutinee's constructors binds the entire value.
+Constructor-by-constructor dispatch would skip it. Use the ordered matcher
+instead, including when the binding occurs inside an alternative. -/
+def flatPattern (tags : List String) : _root_.Surface.Pattern → Bool
+  | .mk (.path ⟨[x], _⟩) _ => tags.contains x.text
+  | .mk (.or alts) _ => flatAlts tags alts
+  | _ => true
+termination_by structural p => p
+
+-- Structural recursion keeps closed matches reducible in the replay proofs.
+def flatAlts (tags : List String) : List _root_.Surface.Pattern → Bool
+  | [] => true
+  | p :: ps => flatPattern tags p && flatAlts tags ps
+termination_by structural ps => ps
+
+end
+
+def flatNames (tags : List String) (arms : List _root_.Surface.Arm) : Bool :=
+  arms.all fun (.mk pat _ _) => flatPattern tags pat
+
 /-- `Elab.patBinds`: whether a pattern is for the constructor `name` with fields `fields`,
 and the fields it binds, by index, to variables. -/
 def patBinds (name : String) (fields : List (String × List String)) : Nat → _root_.Surface.Pattern →

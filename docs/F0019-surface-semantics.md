@@ -1450,6 +1450,12 @@ The flat matcher checks the payload type before binding a name. For example,
 `Err(Zero)` tests the constructor `Zero` with the nested matcher. Treating it
 as a variable would also catch `Err(Negative)`.
 
+At the top level of a pattern, a bare name outside the scrutinee's
+constructor list binds the whole value. Both expressions and actions use
+ordered matching in that case, including inside an or-pattern. Otherwise
+a later constructor could win over the earlier binding. The flat dispatch
+proofs check these names against the recorded constructors.
+
 Spock gates struct `let` patterns on `experimental-upstream`. Both default
 checkers refuse the whole `order_pipeline` file because one action uses
 that feature. The experimental `pipeline verdict --experimental-struct-lets`
