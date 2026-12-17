@@ -262,6 +262,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked struct and guarded matches, Result continuation and incompatible error type' "$log"
     grep -Fxq 'Checked bare and qualified constructor fuel in require let' "$log"
     grep -Fxq 'Checked ordinary and static recording after an annotated binding' "$log"
+    grep -Fxq 'Checked recorded Option conversion at 63 and 64 layers' "$log"
     grep -Fxq 'Checked committed guard, disjoint write, same-site replay and duplicate syntax' "$log"
     grep -Fxq 'Checked ordinary and instance narrowing across units, end offsets and late visits' "$log"
     grep -Fxq 'Verified ordered constructor probes and six registry mutations' "$log"
