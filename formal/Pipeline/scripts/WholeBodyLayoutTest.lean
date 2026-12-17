@@ -2,6 +2,7 @@ import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutBounds
 
 /-! F0019, #440. Exercise the layout construction with no expression
 translation hypothesis for literal bounds. -/
@@ -104,6 +105,26 @@ theorem danglingPayload {st : _root_.Surface.Check.St} {g m key i j}
   intro hc
   exact why.checked hc initial rfl
 
+open _root_.Surface in
+#eval show IO Unit from do
+  let st : Check.St := { units := #[default], model := default, record := true }
+  let interval (hi : Int) (inclusive : Bool) : _root_.Surface.TypeExpr :=
+    .mk (.range (.mk (.int 1) ⟨10,11⟩) (.mk (.int hi) ⟨15,16⟩) inclusive) ⟨10,16⟩
+  for (hi,inclusive,expected) in [(1,true,"1"),(2,false,"1"),(2,true,"2")] do
+    let (.range l h,t) ← IO.ofExcept (((Check.tyAt checkDepth (interval hi inclusive)).run st).mapError (·.msg))
+      | throw <| IO.userError "interval lost its checked range type"
+    unless l == "1" && h == expected do
+      throw <| IO.userError s!"wrong endpoint keys {l}, {h}"
+    let some (.mk (.int 1) ⟨10,11⟩,0,false) := t.boundExprs.get? l
+      | throw <| IO.userError "lower endpoint lost its original occurrence"
+    if expected == "2" then
+      let some (.mk (.int 2) ⟨15,16⟩,0,false) := t.boundExprs.get? h
+        | throw <| IO.userError "missing distinct upper endpoint"
+    else
+      unless t.boundExprs.size == 1 do
+        throw <| IO.userError "an equal upper endpoint failed to share the key"
+  IO.println "Checked distinct, shared and exclusive endpoint recordings"
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -122,7 +143,8 @@ theorem danglingPayload {st : _root_.Surface.Check.St} {g m key i j}
     ``Exhausted.missing, ``exhaustedOfWalk, ``layoutFailure, ``Diagnosis.kinds,
     ``classify, ``tupleBoundary, ``rowBoundary, ``widthPolicy,
     ``BodyHistory.Index.recorded, ``Fault.allocated, ``Diagnosis.checked,
-    ``FirstFailure.position, ``rootFailure, ``checkedFailure, ``danglingPayload]
+    ``FirstFailure.position, ``rootFailure, ``checkedFailure, ``danglingPayload,
+    ``endpointWrite, ``endpointPresent, ``retainedByWrite, ``intervalWrites, ``intervalMissing]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
