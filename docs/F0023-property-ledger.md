@@ -62,19 +62,39 @@ Distinguish unsupported reasons `translation`, `shape` and `setting`. A translat
 
 Require replay against the same model, settings and named predicate before promoting a reported violation to `refuted`. Validate reachability and the violating state or step, or the fair infinite continuation for a temporal claim. Branching and probability witnesses need their own semantic validators (`R/spock_report/src/json.rs:216–228,327–365`). Preserve an unvalidated violation as `unknown` with the raw report. Existing Lean negative routes include fair lassos for stabilization and refinement (`S/Verify.lean:318–347`).
 
-The experimental `just experimental-temporal-replay` checks fresh Rust reports
-for the 21 violation requests in the property inventory ([#177](https://github.com/joshvera/vrai/issues/177)).
-Lean resolves the qualified property on the same exported model, decodes
-states in the translator's layout and checks the initial state, edges,
-closing edge and fairness before evaluating the formula on the lasso.
-An initial state alone suffices for a state predicate without fairness.
-A formula the translator refuses remains outside the fragment. Results
-describe the state witness only. They neither validate action labels nor
-promote the production ledger or issue a theorem.
+The experimental `just experimental-temporal-replay` captures fresh Rust
+reports for the [21 inventory requests](https://github.com/vrai-lang/vrai/issues/177).
+It binds each to its source file, selected model and qualified property.
+Lean checks seven lassos (initialization, edges, closure, fairness and
+formula) and one initial predicate against the translated source model.
+
+For the other 13, the experiment requires the recorded Lean refusal and
+independently evaluates the checked IR exported by the same Spock binary.
+This trusts Spock's front end. The validator reconstructs reachable states
+without using the engine's search results. It rejects unsupported settings,
+actions and formulas, or a graph exceeding 64 states.
+
+- Five past-time reports require a legal prefix whose final state violates
+  the implication, including the history of that particular path.
+- Five branching reports require a progressing cycle avoiding the goal,
+  a missed deadline counted in state changes, an unreachable exit, or an
+  absorbing target with no fair continuation.
+- Three probability reports identify an initial state. To refute positive
+  reachability under every scheduler, one scheduler must be able to stay
+  in a target-free trap. To refute almost-sure reachability, a positive
+  chance of reaching such a trap before the target suffices. Keep all
+  outcomes of each random draw together when testing closure.
+
+The workflow retains the reports, checked inputs, Lean replies and control
+results. Only the fresh requests appear as `refuted` in `validated.jsonl`.
+The original inventory stays unchanged. This executable evidence covers
+states and predicates. It gives no theorem or validation of action labels.
 
 For inline refusals the producer returns the effective property position
 and source byte offset together. The comparison requires a bijection with
-the resolved requests, independent of response order.
+the resolved requests. `just experimental-temporal-controls` accepts reversed
+replies with intact identities and rejects crossed reasons even when those
+reasons arrive in request order.
 
 A failed induction step can start in an unreachable state (`R/spock/src/suite/assess.rs:315–336`). An aggregate safety refutation establishes `¬ SafeC` without identifying every failed predicate (`S/Cli.lean:150–165`). Never distribute either result across individual claims.
 

@@ -158,6 +158,63 @@ The last group contains twelve multi-field records and one record whose only
 field is `pc`. No model reached body analysis. The census stops for
 individual analysis if a model passes all these preliminary checks.
 
+**Atom declarations (#248, experimental).**
+[Records.atomsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomFrame.lean)
+covers inline models with one or more bindings for local abstract types.
+It checks the full ordered model entries. Only atom bindings are separated
+when reading the requests. Each binding keeps its position, identifiers,
+spans and ordered labels. The checker fixes the type ID, owner and every
+label's list of type and index pairs. Distinct types can share a spelling.
+
+[AtomDomains](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Atoms.lean)
+gives each type the atom layout and a domain numbered from zero. The theorem
+requires the ordinary numbering and excludes symmetry, constants and bases.
+It still requires independent record and body coverage. The
+[fixture proof](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomExample.lean)
+uses recording facts to pin the initial choice and its returned field in
+two siblings. A label permutation leaves the numeric domain unchanged,
+so the controls check the original label order independently.
+
+The hosted `whole-model-refusals` gate checks the 75 models whose first
+extra entry is an atom binding. Of those, 55 encounter constants next and
+eight reach record checks. That raises the combined count from 53 to 61
+of 264. None of the eight has the fixture grammar's single atom field.
+[The design](research/whole-atoms-frame.md) describes the proof boundary.
+
+**Model-bound constants (#248, experimental).**
+[Records.constantsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantFrame.lean)
+combines checked constant and optional atom bindings with independent layout,
+initializer, step and predicate proofs. The [frame](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Constants.lean)
+matches each root declaration lacking a value exactly once. It retains original
+positions, source values, declaration units, binding provenance and the full
+entry list. It rejects any recorded range bound, even a literal. Otherwise
+`trBound` could read a constant outside the expression walk, as it does for
+`D` and `N` in both [Hanoi models](../spock/specs/hanoi.spock).
+
+[ValueCoverage](research/whole-constants-frame.md) checks all bindings in a
+closed context, then visits every selected body and supported callee. The
+value rules cover Boolean and integer literals, typed atom labels, finite
+sets of labels and references. Body traversal also handles a single explicit
+field, receivers, locals, equality, nullary pure calls and a single predicate
+`let`. Unsupported forms have no rule. Each [read](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantValues.lean)
+fixes the recorded function key, unit, span, active stack and remaining fuel.
+Induction gives the exact typed destination and path terms.
+
+The [sibling proofs](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantExample.lean)
+use recording facts to derive initial fields 1 and 2 and three reads each.
+The two set reads use Color indices 1 and 0, including one inside a helper.
+A local named `LIMIT` contributes no constant read. `experimental-whole-model`
+checks the recording and translations on both fixtures and audits the proofs.
+
+`whole-model-refusals` checks 119 of the same 264 identities. Of 64 that
+first encounter constants, 58 stop at other requests, one at ordering and
+five at range bounds. Of 55 after atoms, 50 stop at other entries, one at
+range bounds and three at unsupported values. Only
+`missionaries_and_cannibals.three_each` reaches the one-integer-field check.
+It fails there. That brings the combined count reaching record checks to
+62 of 264. No new model reaches layout or body review or gains admission.
+[Issue #440](https://github.com/vrai-lang/vrai/issues/440) tracks family body rules.
+
 **Lexical binding (#387).** Helper arguments read the caller's locals even
 after translation has introduced earlier formals. The inliner reserves a
 prefix disjoint from live target names, including aliases, the receiver and
@@ -239,6 +296,23 @@ and the complete plant graph against the parser and removes a helper
 resolution to check that translation fails. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
+
+**Experimental imported refinements (#248).**
+Changing a receiver mapping can leave the accepted concrete model unchanged.
+[Racy.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Racy.lean)
+and [Peterson.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Peterson.lean)
+pair that model with the exact result of `trRefine st 0`. Given the
+[source selection and recording facts](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Frame.lean),
+each theorem derives both translations. The concrete result still lists
+`["refines"]` as ignored. The second translation supplies the same model,
+the imported spec with its own generated checks, and the typed mapping.
+This proves translation even for the racy increment, which can lose an update.
+
+The [census](../formal/Pipeline/scripts/WholeRefinementTest.lean) in
+`whole-model-refusals` counts these two witnesses separately from the
+two `Whole.Records` witnesses with an empty ignored list. It checks the
+input tables and exact outputs on the original graphs, removes action
+and mapping resolutions, changes the mapping, and drops the request.
 
 **Experimental stateless model (#248).**
 [SumsEven.complete](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Model.lean)
@@ -345,6 +419,8 @@ In `refuted`, the bit really does stay off, which also violates the invariant th
 In `mixed`, one property holds and another is unsupported. Neither individual success
 justifies aggregate success. Closure under constraints and checking whether an implication's
 trigger can ever occur remain open in [#163](https://github.com/vrai-lang/vrai/issues/163).
+The [temporal obligations design](research/temporal-obligations.md) gives separate
+evidence requirements for counting steps, extending prefixes and witnessing triggers.
 
 **Guards and arm order.** A false `require` disables the branch. An evaluation error
 remains an error. A `match` selects the first matching pattern. If that arm executes
@@ -602,7 +678,10 @@ stops translation, even if the entry file defines actions with the same names.
 A stateful check reports `empty_init` if no candidate is generated or none passes
 the constraints. Assumption failures, initialization errors, undefined constraints and broken
 invariants on excluded candidates take precedence. The differential counts matching hard
-errors separately from safety agreements. A backend timeout prevents agreement. Any
+errors separately from safety agreements. Before comparison, it checks that only models
+marked `assumptions_only` by `pipeline census` return `no_states` with a Boolean assumption
+result. A stateful `safe` verdict requires a positive distinct state count. Violations fail
+the run even if every engine times out. A backend timeout prevents agreement. Any
 disagreement observed on another backend still fails the comparison unless explicitly
 allowed, and the report records which backends timed out.
 
