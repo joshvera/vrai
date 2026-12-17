@@ -55,6 +55,12 @@ writes at a request path also prevent selection. `scan` forwards these
 failures. Only after selection do the alternatives in `checkedCases`
 apply, including conflicts between writes at one reached body occurrence.
 
+The shared [`Reached` judgment](whole-cache-coherence.md#shared-reachability-judgment)
+indexes both inductions by visits in the selected checker run. Derive
+it from the three `checkedCases` hypotheses. The expression and suffix
+[signatures](whole-cache-coherence.md#family-signatures) tie the target
+scope, result layout and continuation to the same visit.
+
 Define the grammar fields as the corresponding checked roots within the
 limits. Each carries its checker provenance, signature and context. Layout
 uses the state declaration. Init is a closed action returning that state.
