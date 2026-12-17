@@ -235,6 +235,7 @@ jobs:
               - "ci/determinism.py"
               - ".github/workflows/spock.yml"
               - ".github/actions/spock-bins/**"
+              - ".github/actions/proof-z3/**"
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
