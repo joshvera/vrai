@@ -25,7 +25,7 @@ prepare:
 
 controls:
     test "${RUNNER_ENVIRONMENT:-}" = github-hosted
-    javac -cp fuzz/target/tla2tools.jar Oracle.java
+    javac -cp fuzz/target/tla2tools.jar:fuzz/target/fuzztla.jar -d . Oracle.java
     python3 -B controls.py
 
 replay:

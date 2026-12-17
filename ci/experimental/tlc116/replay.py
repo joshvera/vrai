@@ -13,6 +13,15 @@ from controls import HERE, SPOCK, tlc
 IDENTITIES = "37bcc00c941c26ada2d8dd6cbf65f69e1918267dc809b8e1e2607a3281edba87"
 
 
+# TLC wraps three overflows as TLC_NESTED_EXPRESSION. The other 14 are
+# TLC_MODULE_OVERFLOW, which TLC maps to its *general* error exit.
+NESTED = {
+    "2218d529001282c2cedb6938426215f1c88b776eab179c88f3eef8e1b8d5d608",
+    "90eff8f4e946d4bb025d26062ec940a41bb5dda3d09eed40563cc79a63210009",
+    "dd17421fce541dd5d29aa7bb05adeb9064c25f4277659828f3c8ed0873187958",
+}
+
+
 def validate(ids: list[str]) -> None:
     digest = hashlib.sha256("".join(h + "\n" for h in sorted(ids)).encode()).hexdigest()
     if len(ids) != 17 or len(set(ids)) != 17 or digest != IDENTITIES:
@@ -50,14 +59,16 @@ def replay(work: Path, identity: str, diagnostic: str) -> bool:
         return False
     oracle = tlc(work)
     overflow = re.search(rb"Overflow when computing -?\d+\^\d+", oracle.stdout) is not None
+    raw = re.findall(rb"^TLC_RAW ([0-9]+) ([A-Z]+)$", oracle.stdout, re.MULTILINE)
+    expected = (75, [(b"2103", b"FAIL")]) if identity in NESTED else (255, [(b"2178", b"CRASH")])
     before = wrapper(work, "original")
     after = wrapper(work, "fuzz/script/spock")
     limit = before.returncode == 1 and before.stdout.strip() == diagnostic.encode()
     evaluation = after.returncode == 75 and after.stdout.startswith(b"Spock evaluation error:")
-    print(identity, f"TLC={oracle.returncode} power_overflow={overflow}",
+    print(identity, f"TLC={oracle.returncode} {raw=} power_overflow={overflow}",
           f"before={before.returncode} exact_limit={limit}",
           f"after={after.returncode} evaluation={evaluation}", flush=True)
-    return oracle.returncode in (75, 76) and overflow and limit and evaluation
+    return (oracle.returncode, raw) == expected and overflow and limit and evaluation
 
 
 def run() -> None:

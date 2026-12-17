@@ -1,3 +1,5 @@
+package io.github.tlaplus.hardening.workflow.tlc;
+
 import tlc2.TLC;
 import tlc2.output.EC;
 import util.SimpleFilenameToStream;
@@ -17,6 +19,9 @@ public final class Oracle {
         if (!tlc.handleParameters(args)) {
             throw new IllegalArgumentException("invalid TLC parameters");
         }
-        System.exit(EC.ExitStatus.errorConstantToExitStatus(tlc.process()));
+        var code = tlc.process();
+        var stage = TlcOutcomeClassifier.classifyErrorCode(code, "").outcome();
+        System.out.printf("TLC_RAW %d %s%n", code, stage);
+        System.exit(EC.ExitStatus.errorConstantToExitStatus(code));
     }
 }

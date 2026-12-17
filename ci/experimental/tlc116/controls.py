@@ -14,7 +14,7 @@ def tlc(work: Path) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run([
         "java", "-XX:ActiveProcessorCount=1", "-XX:TieredStopAtLevel=1", "-Xmx512m",
         "-XX:+ExitOnOutOfMemoryError", "-cp", f"{TLC}:{HERE}/fuzz/target/fuzztla.jar:{HERE}",
-        "Oracle", "-workers", "1", "-deadlock",
+        "io.github.tlaplus.hardening.workflow.tlc.Oracle", "-workers", "1", "-deadlock",
         "-fp", "61", "-seed", "-5623430450950767257", "-noGenerateSpecTE",
         "-metadir", "meta", "-config", "FuzzInput", "FuzzInput"
     ], cwd=work, capture_output=True, timeout=30)
