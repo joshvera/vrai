@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyRecords
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 
 /-! F0019, #440. Audit the records lemmas and both induction principles. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
@@ -14,7 +15,9 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
     ``binderWild, ``binderName, ``valueEnd, ``actionEnd,
     ``actionCons, ``guardPattern, ``expandAt, ``subCons,
     ``patternInduction, ``bodyInduction, ``letWild, ``letEmpty,
-    ``freshRead]
+    ``freshRead, ``injectAt, ``payloadSlot, ``Arguments.tuple,
+    ``positional, ``inferredSome, ``genericNullary, ``rowPayload, ``namedVariant,
+    ``LiteralTree.lookups, ``GuardReads.cases]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
