@@ -1,17 +1,17 @@
 import Pipeline.Surface.Tr.Whole.Records.CheckerIndices
 
-/-! The index is a lower bound for the size at entry. A successful call
-extends this bound. Its result and its state are valid at the new size. -/
+/-! The index is a lower bound for the allocation and recording extent at entry. A successful call
+extends this bound. Its result and its state are valid at the new extent. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
 open _root_.Surface
 open _root_.Surface.Check (St M)
 open BodyHistory (bindRun)
-variable {α β κ : Type} [Bound α] [Bound β] {n m : Nat}
+variable {α β κ : Type} [Bound α] [Bound β] {n m : Extent}
 
-def Safe (n : Nat) (f : M α) : Prop :=
-  ∀ ⦃s : St⦄, n ≤ s.types.size → State s.types.size s →
+def Safe (n : Extent) (f : M α) : Prop :=
+  ∀ ⦃s : St⦄, n ≤ (extent s) → State (extent s) s →
     ∀ ⦃a t⦄, f.run s = .ok (a,t) →
-      n ≤ t.types.size ∧ State t.types.size t ∧ Good t.types.size a
+      n ≤ (extent t) ∧ State (extent t) t ∧ Good (extent t) a
 
 variable {f : M α} {k : α → M β}
 
@@ -20,15 +20,15 @@ theorem seq (x : Safe n f) (y : ∀ a m, n ≤ m → Good m a → Safe m (k a)) 
   intro s h hs v t run
   obtain ⟨a,u,e,r⟩ := bindRun run
   obtain ⟨le,hu,b⟩ := x h hs e
-  obtain ⟨large,post⟩ := y a _ le b (Nat.le_refl _) hu r
-  exact ⟨Nat.le_trans le large,post⟩
+  obtain ⟨large,post⟩ := y a _ le b (Extent.refl _) hu r
+  exact ⟨Extent.trans le large,post⟩
 
 theorem read {k : St → M α}
-    (y : ∀ s : St, n ≤ s.types.size → State s.types.size s → Safe s.types.size (k s)) :
+    (y : ∀ s : St, n ≤ (extent s) → State (extent s) s → Safe (extent s) (k s)) :
     Safe n (get >>= k) := by
   intro s h hs v t run
-  obtain ⟨le,post⟩ := y s h hs (Nat.le_refl _) hs run
-  exact ⟨Nat.le_trans h le,post⟩
+  obtain ⟨le,post⟩ := y s h hs (Extent.refl _) hs run
+  exact ⟨Extent.trans h le,post⟩
 
 theorem ret {a : α} (ok : Good n a) : Safe n (pure a) := by
   intro s h hs a t e; cases e; exact ⟨h,hs,Bound.more h ok⟩
@@ -40,16 +40,16 @@ theorem failure {d : Check.Diag} : Safe n (throw d : M α) := by
   intro s h hs a t e; contradiction
 
 theorem modifyState {g : St → St}
-    (post : ∀ s : St, n ≤ s.types.size → State s.types.size s →
-      (g s).types.size = s.types.size ∧ State s.types.size (g s)) :
+    (post : ∀ s : St, n ≤ (extent s) → State (extent s) s →
+      (extent (g s)) = (extent s) ∧ State (extent s) (g s)) :
     Safe n (modify g) := by
   intro s h hs a t e; cases e
   obtain ⟨eq,wf⟩ := post s h hs
   rw [eq]; exact ⟨h,wf,trivial⟩
 
-theorem assign {s : St} (eq : s.types.size = n) (ok : State n s) :
+theorem assign {s : St} (eq : (extent s) = n) (ok : State n s) :
     Safe n (set s) := by
-  intro _ _ _ a t e; cases e; rw [eq]; exact ⟨Nat.le_refl _,ok,trivial⟩
+  intro _ _ _ a t e; cases e; rw [eq]; exact ⟨Extent.refl _,ok,trivial⟩
 
 theorem either {c : Prop} [Decidable c] {g : M α} (x : Safe n f) (y : Safe n g) :
     Safe n (if c then f else g) := by split <;> assumption
@@ -73,10 +73,10 @@ theorem listMap {xs : List α} {step : α → M β}
   | nil => rw [List.mapM_nil]; apply ret; intro x i; contradiction
   | cons x xs ih =>
     rw [List.mapM_cons]
-    apply seq (body x _ (Nat.le_refl _) (items _ (.head _)))
+    apply seq (body x _ (Extent.refl _) (items _ (.head _)))
     intro a m le va
     have rest : Good n xs := fun _ i => items _ (.tail _ i)
-    apply seq (ih (Bound.more le rest) (fun a l hl => body a l (Nat.le_trans le hl)))
+    apply seq (ih (Bound.more le rest) (fun a l hl => body a l (Extent.trans le hl)))
     intro bs j h vb
     apply ret
     intro v i
@@ -102,13 +102,13 @@ theorem loop {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
   | nil => rw [List.forIn_nil]; exact ret acc
   | cons x xs ih =>
     rw [List.forIn_cons]
-    apply seq (body x init n (Nat.le_refl _) (items _ (.head _)) acc)
+    apply seq (body x init n (Extent.refl _) (items _ (.head _)) acc)
     intro out j le good
     cases out with
     | done v => exact ret good
     | yield v =>
       have rest : Good n xs := fun _ i => items _ (.tail _ i)
-      exact ih (Bound.more le rest) good (fun a c l hl => body a c l (Nat.le_trans le hl))
+      exact ih (Bound.more le rest) good (fun a c l hl => body a c l (Extent.trans le hl))
 
 theorem rangeLoop {xs : Std.Legacy.Range} {init : β} {step : Nat → β → M (ForInStep β)}
     (acc : Good n init) (body : ∀ a c m, n ≤ m → Good m c → Safe m (step a c)) :
@@ -136,11 +136,11 @@ theorem findM {xs : List α} {step : α → M Bool}
   | nil => apply ret; intro _ e; contradiction
   | cons a xs ih =>
     rw [List.findM?]
-    apply seq (body a _ (Nat.le_refl _) (items _ (.head _)))
+    apply seq (body a _ (Extent.refl _) (items _ (.head _)))
     intro b m h _
     have rest : Good n xs := fun _ i => items _ (.tail _ i)
     cases b
-    · exact ih (Bound.more h rest) (fun a l hl => body a l (Nat.le_trans h hl))
+    · exact ih (Bound.more h rest) (fun a l hl => body a l (Extent.trans h hl))
     · apply ret; intro _ eq; cases eq; exact Bound.more h (items _ (.head _))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

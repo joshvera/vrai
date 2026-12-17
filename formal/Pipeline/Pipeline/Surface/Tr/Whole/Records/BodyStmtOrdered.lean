@@ -17,7 +17,7 @@ variable {a : Cx} {b m u z : St} {d : Nat} {q : Pattern} {t : CTy}
 /-- The row and its origin are stable from allocation onwards. -/
 def Allocated (b : St) (t : CTy) := ∀ id, t = .def_ id → id < b.types.size
 
-private theorem allocated (valid : Good b.types.size t) : Allocated b t := by
+private theorem allocated (valid : Good (Index.extent b) t) : Allocated b t := by
   rintro i rfl
   exact Good.allocated valid
 
@@ -119,12 +119,12 @@ private theorem barePost
 
 private def AtDepth (a : Cx) (d : Nat) : Prop :=
   ∀ {b p t pat z}, (Check.patternAt d p t none).run b = .ok (pat,z) →
-    Index.State b.types.size b → Good b.types.size t →
+    Index.State (Index.extent b) b → Good (Index.extent b) t →
     b.cur = a.unit → Tables z a.st → Prefixes a d b p t
 
 private theorem listed {qs : List (Pattern × CTy)} {pats}
     (ih : AtDepth a d) (checks : (checkList d qs).run b = .ok (pats,z))
-    (state : Index.State b.types.size b) (valid : Good b.types.size qs)
+    (state : Index.State (Index.extent b) b) (valid : Good (Index.extent b) qs)
     (unit : b.cur = a.unit) (later : Tables z a.st) :
     Tables b a.st ∧ Each d (Prefixes a d) b qs := by
   unfold checkList at checks
@@ -138,7 +138,7 @@ private theorem listed {qs : List (Pattern × CTy)} {pats}
     cases last
     have eff := ((step d).patternAt p t none).progress (b := true) head
     have ty := (Good.uncons valid).1.2
-    obtain ⟨le,hm,_⟩ := (Index.step d).patternAt p t none ty Good.none (Nat.le_refl _) state head
+    obtain ⟨le,hm,_⟩ := (Index.step d).patternAt p t none ty Good.none (Index.Extent.refl _) state head
     obtain ⟨post,sites⟩ := more tail hm (Bound.more le (Good.uncons valid).2) (eff.cur.trans unit)
     rw [Each]
     refine ⟨(eff.tables rfl).trans post,ih head state ty unit post,?_⟩
@@ -146,7 +146,7 @@ private theorem listed {qs : List (Pattern × CTy)} {pats}
 
 private theorem namedPrefixes {k : Check.Ctor} {xs : Named} {acc last : Slots}
     (ih : AtDepth a d) (checks : (forIn xs acc (visitNamed d k)).run b = .ok (last,z))
-    (state : Index.State b.types.size b) (valid : Good b.types.size k.fields)
+    (state : Index.State (Index.extent b) b) (valid : Good (Index.extent b) k.fields)
     (unit : b.cur = a.unit) (later : Tables z a.st) :
     Tables b a.st ∧ Each d (Prefixes a d) b (namedSites k.fields xs) := by
   induction xs generalizing b acc with
@@ -173,7 +173,7 @@ private theorem namedPrefixes {k : Check.Ctor} {xs : Named} {acc last : Slots}
           (shorthand f q,field.ty) :: namedSites k.fields xs := by simp [namedSites,direct]
       have eff := ((step d).patternAt _ _ _).progress (b := true) checked
       have ty := Good.field (Good.index valid field slot)
-      obtain ⟨le,hm,_⟩ := (Index.step d).patternAt _ _ none ty Good.none (Nat.le_refl _) state checked
+      obtain ⟨le,hm,_⟩ := (Index.step d).patternAt _ _ none ty Good.none (Index.Extent.refl _) state checked
       obtain ⟨post,sites⟩ := more tail hm (Bound.more le valid) (eff.cur.trans unit)
       rw [names,Each]
       refine ⟨(eff.tables rfl).trans post,ih checked state ty unit post,?_⟩
@@ -181,19 +181,19 @@ private theorem namedPrefixes {k : Check.Ctor} {xs : Named} {acc last : Slots}
     · contradiction
 
 private theorem atCtor {i cs} {children : List Check.Field → List (Pattern × CTy)}
-    (unit : b.cur = a.unit) (state : Index.State b.types.size b)
-    (valid : Good b.types.size t) (reg : Registry a.st)
+    (unit : b.cur = a.unit) (state : Index.State (Index.extent b) b)
+    (valid : Good (Index.extent b) t) (reg : Registry a.st)
     (hit : (Check.resolveCtorAt d path (some t)).run b = .ok (some (t,i),m))
     (rows : (Check.variantCtors t).run m = .ok (cs,u))
-    (sub : u.cur = a.unit → Index.State u.types.size u →
-      Good u.types.size ((cs.getD [])[i]!).fields → Tables u a.st ∧
+    (sub : u.cur = a.unit → Index.State (Index.extent u) u →
+      Good (Index.extent u) ((cs.getD [])[i]!).fields → Tables u a.st ∧
       Each d (Prefixes a d) u (children ((cs.getD [])[i]!).fields)) :
     Prefix a d b path t ∧ WithFields d b path t fun y fs =>
       Each d (Prefixes a d) y (children fs) := by
   obtain ⟨le,hm,_⟩ := (Index.step d).resolveCtorAt path (some t) (Good.some valid)
-    (Nat.le_refl _) state hit
-  obtain ⟨_,hu,values⟩ := Index.Safe.variantCtors t (Bound.more le valid) (Nat.le_refl _) hm rows
-  have payload : Good u.types.size ((cs.getD [])[i]!).fields :=
+    (Index.Extent.refl _) state hit
+  obtain ⟨_,hu,values⟩ := Index.Safe.variantCtors t (Bound.more le valid) (Index.Extent.refl _) hm rows
+  have payload : Good (Index.extent u) ((cs.getD [])[i]!).fields :=
     Good.fields (Good.bang (Good.getD values Good.nil) (Good.makeCtor Good.nil))
   rw [variantRun] at rows
   cases rows
@@ -209,7 +209,7 @@ private theorem atCtor {i cs} {children : List Check.Field → List (Pattern × 
 each component and a constructor passes the checked payload to its
 children, in source order. -/
 theorem orderedPrefixes (reg : Registry a.st)
-    (state : Index.State b.types.size b) (valid : Good b.types.size t)
+    (state : Index.State (Index.extent b) b) (valid : Good (Index.extent b) t)
     (run : (Check.patternAt d q t none).run b = .ok (pat,z))
     (unit : b.cur = a.unit) (later : Tables z a.st) : Prefixes a d b q t := by
   suffices AtDepth a d from this run state valid unit later

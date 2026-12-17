@@ -56,7 +56,7 @@ structure Step (n : Nat) : Prop where
   pureMethodAt : ∀ a b, Safe (Check.pureMethodAt n a b)
   selfCallAt : ∀ a b c d e, Safe (Check.selfCallAt n a b c d e)
 
-private theorem boundWrite {b s y k z p name}
+theorem boundWrite {b s y k z p name}
     (hit : (liftM (Check.recordBound s p name) : M _).run s = .ok ((k,z),y)) :
     Progress b s z := by
   cases h : Check.recordBound s p name with

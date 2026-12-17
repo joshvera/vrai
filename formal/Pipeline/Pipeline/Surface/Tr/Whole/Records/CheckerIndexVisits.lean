@@ -9,14 +9,14 @@ open BodyHistory (bindRun)
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 4096
 
-variable {k : Nat}
+variable {k : Extent}
 
-def JobOK (k : Nat) : Job → Prop
+def JobOK (k : Extent) : Job → Prop
   | .ordinary .. => True
   | .instanceOf mb => Good k mb
 
 def Snapshot (v : Visit) : Prop :=
-  State v.before.types.size v.before ∧ JobOK v.before.types.size v.job
+  State (extent v.before) v.before ∧ JobOK (extent v.before) v.job
 
 instance : Bound Visit := ⟨fun _ => Snapshot, fun _ a => a⟩
 
@@ -61,7 +61,7 @@ theorem Safe.queue d : Safe k (queue d) := by
       apply seqUnit
       · checker_index
       intro _
-      apply seq (Safe.visit (k := s.types.size) (.instanceOf mb) head)
+      apply seq (Safe.visit (k := extent s) (.instanceOf mb) head)
       intro v m le ok
       exact seq ih (fun vs j l more => ret (Good.cons (Bound.more l ok) more))
     · checker_index
@@ -71,7 +71,7 @@ theorem Safe.declarations : Safe k declarations := by
   checker_index
 
 private theorem initial (st : St) :
-    State (BodyEntry.recordingStart st).types.size (BodyEntry.recordingStart st) := by
+    State (extent (BodyEntry.recordingStart st)) (BodyEntry.recordingStart st) := by
   constructor
   all_goals first
     | rfl
@@ -83,18 +83,18 @@ private theorem initial (st : St) :
     | (intro k v hit; simp [BodyEntry.recordingStart] at hit)
 
 private theorem checkedIndices {g m st} (w : History g m st) :
-    State st.types.size st ∧ ∀ v ∈ w.visits, Snapshot v := by
+    State (extent st) st ∧ ∀ v ∈ w.visits, Snapshot v := by
   obtain ⟨p⟩ := phases w
-  have start : State w.source.types.size w.source := by
+  have start : State (extent w.source) w.source := by
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
     exact initial st
-  obtain ⟨_,hs,_⟩ := Safe.declarations (Nat.le_refl _) start p.setup
-  obtain ⟨_,ht,jobs⟩ := Safe.ordinary _ (Nat.le_refl _) hs p.calls
-  obtain ⟨_,hu,early⟩ := Safe.queue _ (Nat.le_refl _) ht p.first
-  have model : Safe p.defined.types.size (Check.inUnit 0 (Check.lowerModel false)) := by
+  obtain ⟨_,hs,_⟩ := Safe.declarations (Extent.refl _) start p.setup
+  obtain ⟨_,ht,jobs⟩ := Safe.ordinary _ (Extent.refl _) hs p.calls
+  obtain ⟨_,hu,early⟩ := Safe.queue _ (Extent.refl _) ht p.first
+  have model : Safe (extent p.defined) (Check.inUnit 0 (Check.lowerModel false)) := by
     checker_index
-  obtain ⟨_,hv,_⟩ := model (Nat.le_refl _) hu p.model
-  obtain ⟨_,endState,late⟩ := Safe.queue _ (Nat.le_refl _) hv p.second
+  obtain ⟨_,hv,_⟩ := model (Extent.refl _) hu p.model
+  obtain ⟨_,endState,late⟩ := Safe.queue _ (Extent.refl _) hv p.second
   constructor
   · rw [w.output,p.finished]
     cases endState
@@ -104,7 +104,7 @@ private theorem checkedIndices {g m st} (w : History g m st) :
 
 /-- The final recording includes all types allocated while draining the
 second queue, including the field types of generic instances. -/
-theorem recorded {g m st} (w : History g m st) : State st.types.size st :=
+theorem recorded {g m st} (w : History g m st) : State (extent st) st :=
   (checkedIndices w).1
 
 theorem snapshots {g m st} (w : History g m st) : ∀ v ∈ w.visits, Snapshot v :=
@@ -132,29 +132,29 @@ private theorem bodyParams {sig : Signature} {o} (ps : Good k sig.params)
   checker_index
 
 theorem stateAt {g model st} {w : History g model st} {i p} (atBlock : At w i p) :
-    State p.start.types.size p.start := by
+    State (extent p.start) p.start := by
   obtain ⟨v,hit,pos⟩ := Option.bind_eq_some_iff.mp atBlock.position
   obtain ⟨start,job⟩ := snapshots w v (List.mem_of_getElem? hit)
-  have localOk : State v.before.types.size (v.job.localState v.before) := by
+  have localOk : State (extent v.before) (v.job.localState v.before) := by
     cases eq : v.job with
     | ordinary =>
       simp only [Job.localState]
       checker_index
     | instanceOf mb =>
       rw [eq] at job
-      change Good v.before.types.size mb at job
+      change Good (extent v.before) mb at job
       simp only [Job.localState]
       checker_index
-  have size : v.before.types.size = (v.job.localState v.before).types.size := by
+  have same : extent v.before = extent (v.job.localState v.before) := by
     cases v.job <;> rfl
-  have keyOk : Safe v.before.types.size v.job.key := by
+  have keyOk : Safe (extent v.before) v.job.key := by
     cases v.job <;> simp only [Job.key] <;> checker_index
   unfold blockAt lookup at pos
   cases key : v.job.key.run (v.job.localState v.before) with
   | error => rw [key] at pos; contradiction
   | ok pair =>
     obtain ⟨name,b⟩ := pair
-    obtain ⟨le,hs,_⟩ := keyOk (Nat.le_of_eq size) (size ▸ localOk) key
+    obtain ⟨le,hs,_⟩ := keyOk (by rw [← same]; exact Extent.refl _) (same ▸ localOk) key
     simp only [key,okBind] at pos
     cases sig : signature (b.callables.get? name) with
     | none => rw [sig] at pos; contradiction
@@ -163,28 +163,28 @@ theorem stateAt {g model st} {w : History g model st} {i p} (atBlock : At w i p)
       change (enter v.job name a b).toOption = some p at pos
       unfold enter at pos
       have args := signatureArgs (hs.callables name) sig
-      have owner : Safe b.types.size v.job.owner := by
+      have owner : Safe (extent b) v.job.owner := by
         cases eq : v.job with
         | ordinary => simp only [Job.owner]; checker_index
         | instanceOf mb =>
           rw [eq] at job
-          change Good v.before.types.size mb at job
+          change Good (extent v.before) mb at job
           simp only [Job.owner]; checker_index
       cases o : v.job.owner.run b with
       | error => rw [o] at pos; contradiction
       | ok pair =>
         obtain ⟨value,u⟩ := pair
-        obtain ⟨le',hu,own⟩ := owner (Nat.le_refl _) hs o
+        obtain ⟨le',hu,own⟩ := owner (Extent.refl _) hs o
         simp only [o,okBind] at pos
         cases body : (parameters v.job.item a value).run u with
         | error => rw [body] at pos; contradiction
         | ok pair =>
           obtain ⟨result,z⟩ := pair
           obtain ⟨more,hz,valid⟩ := bodyParams (Bound.more le' args) own _
-            (Nat.le_refl _) hu body
+            (Extent.refl _) hu body
           simp only [body,okBind] at pos
           cases pos
           have finalOwner := Bound.more more own
-          cases v.job <;> simp only [Job.mark] <;> checker_index
+          cases v.job <;> simp only [Job.mark] <;> change State (extent z) _ <;> checker_index
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

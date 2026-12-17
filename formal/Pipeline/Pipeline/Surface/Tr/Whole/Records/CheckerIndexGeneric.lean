@@ -16,7 +16,7 @@ theorem advance_instGenericAt {n k} (_ih : Step n) a b c :
 
 /-- Reserve the row before checking fields. Recursive types can name
 the reservation while field types can allocate further rows. -/
-private theorem allocate {α : Type} [Bound α] {n : Nat} {key : String} {tys : List Check.Ty}
+private theorem allocate {α : Type} [Bound α] {n : Extent} {key : String} {tys : List Check.Ty}
     {name unit initial} {f : M α} (kind : α → Check.DefKind) (ok : Good n initial)
     (args : Good n tys) (value : ∀ {m x}, Good m x → Good m (kind x))
     (safe : ∀ m, n ≤ m → Safe m f) :
@@ -38,24 +38,24 @@ private theorem allocate {α : Type} [Bound α] {n : Nat} {key : String} {tys : 
   obtain ⟨fields,z,body,last⟩ := bindRun rest
   cases first
   cases last
-  have le := Nat.le_succ s.types.size
-  have args' := Bound.more (Nat.le_trans small le) args
-  have fresh : Good (s.types.size+1) (Check.Ty.def_ s.types.size) := Nominal.single (Nat.lt_succ_self _)
+  have le := Extent.grow (extent s)
+  have args' := Bound.more (Extent.trans small le) args
+  have fresh : Good (extent s).push (Check.Ty.def_ s.types.size) := Nominal.single (Nat.lt_succ_self _)
   have old := newer le hs
-  have start : State (s.types.size+1) {s with
+  have start : State (extent s).push {s with
       types := s.types.push ⟨name,initial⟩
       typeUnits := s.typeUnits.push unit
       monoTypes := ((key,tys),.def_ s.types.size) :: s.monoTypes
       monoOrigin := s.monoOrigin.insert s.types.size (key,tys) } := by
-    refine ⟨Good.arrayPush old.types (Good.row (Bound.more (Nat.le_trans small le) ok)),
+    refine ⟨Good.arrayPush old.types (Good.row (Bound.more (Extent.trans small le) ok)),
       old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
       old.self,old.subst,Good.cons (Good.makePair (Good.makePair trivial args') fresh) old.monoTypes,
       Good.insert old.origin (Good.makePair trivial args'),old.pending,old.homes.push⟩
-  have lower := Nat.le_trans small le
-  obtain ⟨large,post,payload⟩ := safe _ lower (by simp only [Array.size_push]; exact Nat.le_refl _)
-    (by simp only [Array.size_push]; exact start) body
-  simp only [Array.size_modify]
-  refine ⟨Nat.le_trans lower large,?_,Bound.more large fresh⟩
+  have lower := Extent.trans small le
+  obtain ⟨large,post,payload⟩ := safe _ lower (by simp only [extent,Array.size_push]; exact Extent.refl _)
+    (by simp only [extent,Array.size_push]; exact start) body
+  simp only [extent,Array.size_modify]
+  refine ⟨Extent.trans lower large,?_,Bound.more large fresh⟩
   exact ⟨Good.modifyArray post.types (fun _ _ => Good.row (value payload)),post.names,post.ctors,
     post.atoms,post.aliases,post.consts,post.callables,post.derived,post.body,post.self,post.subst,
     post.monoTypes,post.origin,post.pending,post.homes.modify⟩

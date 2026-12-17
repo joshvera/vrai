@@ -17,11 +17,11 @@ variable {g : Graph} {model : String} {st start b u z : St} {rs : RequestRoots s
 namespace BodyHistory
 
 private theorem Before.indices {d}
-    (h : Before d start ss b xs) (ok : Index.State start.types.size start) :
-    Index.State b.types.size b := by
+    (h : Before d start ss b xs) (ok : Index.State (Index.extent start) start) :
+    Index.State (Index.extent b) b := by
   induction h with
   | here => exact ok
-  | next _ head ih => exact ((Index.step d).stepStmtAt _ (Nat.le_refl _) ih head).2.1
+  | next _ head ih => exact ((Index.step d).stepStmtAt _ (Index.Extent.refl _) ih head).2.1
 
 /-- Starting at the actual committed action is essential. The checker can
 allocate instances both before this guard and in its earlier children. -/
@@ -37,9 +37,9 @@ theorem committedConstructorTables (w : History g model st)
     a.unit < st.units.size ∧ st.opaqueTys = [] ∧
       BodyStmt.Guard.Prefixes a (checkDepth-2) u p v.ty := by
   obtain ⟨cur,later⟩ := guardInterval atBlock action body entered prev expr checked
-  have entry := (Index.Safe.enter (Nat.le_refl _) (Index.stateAt atBlock) entered).2.1
+  have entry := (Index.Safe.enter (Index.Extent.refl _) (Index.stateAt atBlock) entered).2.1
   obtain ⟨_,state,val⟩ := (Index.step (checkDepth-2)).exprAt _ none Index.Good.none
-    (Nat.le_refl _) (prev.indices entry) expr
+    (Index.Extent.refl _) (prev.indices entry) expr
   subst st
   exact ⟨caller.symm ▸ Pass.unitAt atBlock,Pass.noOpaque w,
     BodyStmt.Guard.orderedPrefixes (BodyStmt.Guard.registered w selected) state
