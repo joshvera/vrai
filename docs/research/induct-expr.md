@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 20
+# F0019 expression induction, #440 checkpoint 21
 
 ## From a successful recording to an expression
 
@@ -166,9 +166,20 @@ applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
+Checkpoint 21 proves nested blocks with any number of unannotated
+single-name lets. `NameVisit` follows the actual binding runs. It charges
+one unit per statement and another for the right-hand side wrapper.
+`NamedLets.translate` obtains the right-hand side layout from the recorded
+type and the site check. Only after translating that expression does
+`Frame.namedLet` use `BodyStmt.Frame.afterName` to extend the environment
+for the suffix. This works with shadowing and preserves the original
+expectation for the tail. The 22 named obligations still include
+`nestedBlock` for annotations and destructuring.
+
 The ICR #7 merge separates pattern testing from binding. Ordered arms
-use `matchPat .testing` and let statements use `matchBinding`. The proof
-that temporary names remain free follows named struct fields as well as
+use `matchPat .testing`. A single name uses `BodyStmt.valueName` and
+destructuring uses `matchBinding`. The proof that temporary names
+remain free follows named struct fields as well as
 tuple components. The checker now sends ordinary matches through the
 guarded arm loop with every guard absent. `plainArmAt` recovers the
 original arm and shows that the coverage filter retains every row.
@@ -378,7 +389,8 @@ premises as the local proof. It derives the tuple and negation reads and
 calls the checked rules for all binary operators, sequences, sets, maps
 and value matches. `Cases.translate` generalizes the environment and context
 as it descends. `Cases.nested` supplies the rules only under reached pattern
-scopes, guarded map entries and the left operand of a subset test.
+scopes, named let prefixes, guarded map entries and the left operand of
+a subset test.
 `Rules.branches` supplies `MatchHistory`. Checkpoint 15 removes
 `Rules.subset`.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
@@ -532,7 +544,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 222 named results for dependencies outside `propext`,
+It checks 225 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
@@ -548,7 +560,9 @@ The block controls check the result of one and two nested Boolean blocks
 at three and five units of fuel. An empty sequence inside a block uses
 the expected element type from the enclosing expression and succeeds at
 four units. All three controls require fuel exhaustion one unit below
-the successful budget.
+the successful budget. A fourth test shadows `x` with its own negation.
+The right-hand side must see the old value and the tail must see the
+new one. It evaluates to true at eight units and exhausts fuel at seven.
 
 The typed-chain controls exercise inferred and expected empty operands,
 reject pairs of untyped empty operands and check skipped bit-vector

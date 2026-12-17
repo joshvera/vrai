@@ -330,7 +330,7 @@ theorem Descent.emptyBlock {tail : SExpr} {p}
     (lay : Front.lay st Front.layDepth v.ty = some τ) :
     ∃ t, tr (k+1) Φ Γ cx (.mk (.block (.mk [] tail p)) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨i,a,m,rfl,enter,child,_⟩ := emptyBlockRun run
-  have visit := VisitPath.blockTail path plain enter
+  have visit := VisitPath.blockChild path plain enter .tailValue
   have pos := (go.budget visit).2.1
   cases k with
   | zero => contradiction
@@ -639,6 +639,93 @@ theorem finishRead (recording : LayoutRecording rs cx)
   · unfold RecordedLayout
     rw [read]
     exact lay
+
+/-- The source path is a binder even when it spells a constructor (#509).
+Use the statement frame theorem for the environment extension. -/
+theorem Frame.namedLet {x : Ident} {q p y o σ}
+    (frame : Frame st before Γ cx) (room : MatchScope cx)
+    (run : (Check.letPatternAt i (.mk (.path ⟨[x],q⟩) p) y o).run before = .ok ((),after))
+    (lay : Front.lay st Front.layDepth y = some σ) :
+    Frame st after (Γ.extend (cx.name x.text) σ) (cx.bind x.text) := by
+  have current : BodyStmt.Frame before Γ cx :=
+    ⟨frame.unit,frame.owner,room.active,frame.recording,frame.scope⟩
+  have next := current.afterName room.separate run (frame.finalState.symm ▸ lay)
+  refine ⟨next.scope,frame.finalState,next.unit,next.owner,next.recording,?_⟩
+  cases i with
+  | zero => rw [Check.letPatternAt.eq_1] at run; contradiction
+  | succ i => rw [Check.letPatternAt] at run; cases run; exact frame.ordinary
+
+/-- Supply the induction hypothesis and the type read only at the exact
+RHS or tail, with the context obtained from the checked prefix. -/
+def NameChildren (rs : BodyLimits.RequestRoots st) (d i : Nat) (Φ : FnTyEnv)
+    (c : Cx) (b : St) (ss : List SStmt) (tail : SExpr) (w : Option Check.Ty) (n : Nat) : Prop :=
+  ∀ {cx u e t k}, NameVisit i tail w c b ss n cx u e t k →
+    ValuePath rs cx i u e t k ∧ LayoutRecording rs cx ∧ ∀ Δ, Descent rs d Φ Δ cx
+
+theorem NamedLets.translate {ss tail}
+    (names : NamedLets ss) (smaller : i ≤ d)
+    (run : (BodyStmt.values i want ss tail).run before = .ok (v,after))
+    (frame : Frame st before Γ cx) (lay : Front.lay st Front.layDepth v.ty = some τ)
+    (children : NameChildren rs d i Φ cx before ss tail want n) :
+    ∃ t, trBlock n Φ Γ cx ss tail = .ok ⟨τ,t⟩ := by
+  induction names generalizing before Γ cx n with
+  | nil =>
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+    obtain ⟨visit,_,go⟩ := children .tailValue
+    have pos := ((go Γ).budget visit).2.1
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      obtain ⟨t,ok⟩ := (go Γ).child (τ := τ) smaller visit frame run (fun _ _ _ _ => lay)
+      exact ⟨t,BodyStmt.valueNil (k := n) ok⟩
+  | @cons x q p e s ss _ ih =>
+    obtain ⟨m,head,rest⟩ := BodyStmt.valuesCons run
+    obtain ⟨y,u,rhs,pat⟩ := BodyStmt.unannotatedRun head
+    obtain ⟨visit,reads,steps⟩ := children .rhs
+    have go := steps Γ
+    obtain ⟨site,pos,_⟩ := go.budget visit
+    obtain ⟨j,rfl⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
+    obtain ⟨σ,layout⟩ : ∃ σ, Front.lay st Front.layDepth y.ty = some σ := by
+      obtain ⟨depth,r,z,rfl,trace⟩ := traceExpr rhs
+      obtain ⟨σ,h,_⟩ := finishRead reads visit (.full trace) frame.finalState site
+      exact ⟨σ,by rw [trace.resultEq]; exact h⟩
+    obtain ⟨a,ok⟩ := go.child (τ := σ) smaller visit frame rhs (fun _ _ _ _ => layout)
+    have term : trLetValue (j+1) Φ Γ cx none e = .ok ⟨σ,a⟩ := by
+      rw [trLetValue.eq_def]
+      exact ok
+    have next := (frame.transport (exprPreserves rhs)).namedLet visit.matchScope pat layout
+    obtain ⟨t,done⟩ := ih (n := j+1) rest next (fun pos => children (.later head pos))
+    exact ⟨_,BodyStmt.valueName q p s term done⟩
+
+theorem Descent.namedBlock {ss tail p}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.block (.mk ss tail p)) sp) want (k+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.block (.mk ss tail p)) sp) want).run before =
+      .ok (v,after))
+    (lay : Front.lay st Front.layDepth v.ty = some τ) (names : NamedLets ss)
+    (step : ∀ {i b c u e t n}, d = i+1 → Check.enter.run before = .ok ((),b) →
+      NameVisit i tail want cx b ss k c u e t n → ValuePath rs c i u e t n →
+      LayoutRecording rs c ∧ ∀ Δ, Descent rs d Φ Δ c) :
+    ∃ t, tr (k+1) Φ Γ cx (.mk (.block (.mk ss tail p)) sp) = .ok ⟨τ,t⟩ := by
+  cases ss with
+  | nil => exact go.emptyBlock plain frame path run lay
+  | cons stmt ss =>
+    rw [Check.exprBodyAt.eq_def] at run
+    simp only [_root_.Surface.Expr.k] at run
+    cases d with
+    | zero => rw [Check.blockAt.eq_def] at run; contradiction
+    | succ i =>
+      rw [BodyStmt.blockRun] at run
+      obtain ⟨a,m,enter,scope,_⟩ := BodyHistory.scopeRun run
+      obtain ⟨y,_,values,last⟩ := BodyHistory.bindRun scope
+      cases last
+      have children : NameChildren rs (i+1) i Φ cx a (stmt::ss) tail want k := by
+        intro c u e t n pos
+        have child := VisitPath.blockChild path plain enter pos
+        exact ⟨child,step rfl enter pos child⟩
+      obtain ⟨t,ok⟩ := names.translate (Nat.le_succ i) values (frame.entered enter) (τ := τ) lay children
+      exact ⟨t,BodyStmt.valueBlock p sp plain ok⟩
 
 theorem scalarRead {t : Check.Ty} (recording : LayoutRecording rs cx)
     (path : ValuePath rs cx (i+2) before e want n)

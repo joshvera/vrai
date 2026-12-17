@@ -23,7 +23,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``interval, ``intervalRun, ``bodyInduction, ``checkedBool, ``checkedInt, ``selfRun,
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
-    ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
+    ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
+    ``Frame.namedLet, ``NamedLets.translate, ``Descent.namedBlock, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
     ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead, ``intRun, ``bitRun,
     ``bitsLayout, ``negativeRun, ``negativeLayout, ``Trace.bitLayout, ``integerTerm,
     ``suffixTerm, ``bvArgument, ``Descent.negativeTerm, ``layoutMore, ``tupleRun,
@@ -141,12 +142,16 @@ example (c : Cx) (t : Check.Ty) (l r : Expr) (op : BinaryOp) :
   simp [Pending]
 
 example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) :
-    ¬ Pending c t (.block (.mk [] e p)) := by
-  simp [Pending]
+    ¬ Pending c t (.block (.mk [] e p)) := fun h => h .nil
 
-example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (s : Stmt) :
-    Pending c t (.block (.mk [s] e p)) := by
-  simp [Pending]
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) none e p] e p)) :=
+  fun h => h (.cons .nil)
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr) :
+    Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
+  intro names
+  cases names
 
 private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
     (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do
@@ -257,6 +262,17 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let seqBlock := Expr.mk (.block (.mk [] empty ⟨2,6⟩)) ⟨2,6⟩
   checkFuelBoundary seqBlock (some (.seq .bool)) (.seq .bool) (.seq .bool) 4
   IO.println "Checked nested block tails and inherited expectations at the fuel boundary"
+
+#eval show IO Unit from do
+  let path (sp : Span) : Path := ⟨[⟨"x",sp⟩],sp⟩
+  let bindName (sp : Span) (e : Expr) (s : Span) :=
+    Stmt.let_ (.mk (.path (path sp)) sp) none e s
+  let ref (sp : Span) := Expr.mk (.path (path sp)) sp
+  let first := bindName ⟨5,6⟩ (.mk (.bool false) ⟨9,14⟩) ⟨1,15⟩
+  let second := bindName ⟨20,21⟩ (.mk (.unary .not (ref ⟨25,26⟩)) ⟨24,26⟩) ⟨16,27⟩
+  let e := Expr.mk (.block (.mk [first,second] (ref ⟨28,29⟩) ⟨0,30⟩)) ⟨0,30⟩
+  checkFuelBoundary e (some .bool) .bool .bool 8 (some true)
+  IO.println "Checked nested let shadowing and RHS scope at the fuel boundary"
 
 #eval show IO Unit from do
   let member := fun x r => Expr.mk (.binary .in_ x r) ⟨1,17⟩

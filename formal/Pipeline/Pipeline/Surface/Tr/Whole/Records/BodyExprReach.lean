@@ -170,6 +170,25 @@ inductive BVLiteral : Ty → SExpr → Prop where
   | pos {s w i sp} : BVLiteral (.bv s w) (.mk (.int i) sp)
   | neg {s w i sp p} : BVLiteral (.bv s w) (.mk (.unary .neg (.mk (.int i) p)) sp)
 
+/-- Unannotated names need no annotation replay or pattern layout lookup. -/
+inductive NamedLets : List SStmt → Prop where
+  | nil : NamedLets []
+  | cons {x : Ident} {q p e s ss} (rest : NamedLets ss) :
+      NamedLets (.let_ (.mk (.path ⟨[x],q⟩) p) none e s :: ss)
+
+/-- trBlock spends one unit per name. trLetValue spends another on
+the RHS, which is checked before the name enters either environment. -/
+inductive NameVisit (d : Nat) (tail : SExpr) (want : Option Check.Ty) :
+    Cx → St → List SStmt → Nat → Cx → St → SExpr → Option Check.Ty → Nat → Prop where
+  | tailValue {c b n} : NameVisit d tail want c b [] n c b tail want (n-1)
+  | rhs {c b n x q p e s ss} :
+      NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) none e s :: ss) n
+        c b e none (n-2)
+  | later {c : Cx} {b n x q p e s ss m cx a y w k}
+      (head : (BodyStmt.binding d (.let_ (.mk (.path ⟨[x],q⟩) p) none e s)).run b = .ok ((),m))
+      (pos : NameVisit d tail want (c.bind x.text) m ss (n-1) cx a y w k) :
+      NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) none e s :: ss) n cx a y w k
+
 /-- A path starts in an actual recording, with the very graph that
 supplies the selected entry. Child edges retain the parent occurrence. -/
 inductive VisitPath (rs : BodyLimits.RequestRoots st) :
@@ -192,13 +211,12 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
   | guardLet {c : Cx} {i b p x s ss tail n Γ}
       (site : BodyStmt.StmtReached rs true (i+1) b (.requireLet p x s :: ss) tail n Γ c) :
       VisitPath rs c true i b x none n
-  /-- An empty statement prefix leaves the tail's expectation unchanged.
-  The checker still enters a scope and the translator still calls trBlock. -/
-  | blockTail {c : Cx} {i b w n tail p s a}
-      (parent : VisitPath rs c true (i+4) b (.mk (.block (.mk [] tail p)) s) w (n+1))
+  | blockChild {c : Cx} {i b w n ss tail p s a cx u y t k}
+      (parent : VisitPath rs c true (i+4) b (.mk (.block (.mk ss tail p)) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)
-      (enter : Check.enter.run b = .ok ((),a)) :
-      VisitPath rs c true i a tail w (n-1)
+      (enter : Check.enter.run b = .ok ((),a))
+      (pos : NameVisit i tail w c a ss n cx u y t k) :
+      VisitPath rs cx true i u y t k
   | stored {c : Cx} {i b w n x f s}
       (parent : VisitPath rs c true (i+3) b (.mk (.field x f) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) (field : c.resAtRec c.unit f.span = none) :

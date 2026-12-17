@@ -31,6 +31,14 @@ private theorem statementContext {tail step xs Γ} (path : BodyStmt.StmtPath rs 
   | root entry _ => exact atEntry entry
   | suffix _ head _ ih => rwa [headContext head]
 
+private theorem NameVisit.ctx {tail w ss cx y t k}
+    (pos : NameVisit d tail w c b ss n cx a y t k) : a.body.ctx = b.body.ctx := by
+  induction pos with
+  | rhs | tailValue => rfl
+  | @later _ _ _ x q p e s _ _ _ _ _ _ _ head _ ih =>
+    exact ih.trans (headContext (step := false) (d := d)
+      (stmt := .let_ (.mk (.path ⟨[x],q⟩) p) none e s) head)
+
 private theorem Element.ctx {xs ws e t m} (pos : Element d b xs ws n a e t m) :
     a.body.ctx = b.body.ctx := by
   induction pos with
@@ -142,7 +150,7 @@ theorem VisitPath.noModelConst {actual e w} (path : VisitPath rs c actual d b e 
     | _ => exact start
   | predicate site | guard site | guardLet site => exact statementContext site.path
   | returned site _ probe => rw [(probePreserves probe).ctx]; exact statementContext site.path
-  | blockTail _ _ enter ih => cases enter; exact ih
+  | blockChild _ _ enter pos ih => cases enter; rwa [pos.ctx]
   | item _ _ pos ih => rwa [pos.ctx]
   | argument _ _ pos _ _ _ ih => rwa [pos.ctx]
   | guarded _ _ _ _ _ _ ih => exact ih

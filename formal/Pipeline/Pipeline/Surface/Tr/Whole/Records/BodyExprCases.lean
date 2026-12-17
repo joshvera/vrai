@@ -145,7 +145,8 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
     ∃ f, (f,none) ∈ gs
   | .call .. | .method .. | .setOf .. | .mapOf .. | .seqOf ..
-  | .quant .. | .if_ .. | .block (.mk (_::_) _ _) => True
+  | .quant .. | .if_ .. => True
+  | .block (.mk ss _ _) => ¬ NamedLets ss
   | _ => False
 
 /-- At a skipped arithmetic node the accumulator itself preserves
@@ -198,9 +199,15 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
       Families.Records.Layout c s id name fs ts ∧ RowChildren Φ Γ c k fs ts gs base
 
 /-- The induction extends its starting context only at visited pattern
-bodies, guarded map values and the left operand of a subset test. -/
+bodies, named lets, guarded map values and the left operand of a subset test. -/
 inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
   | here : NestedScopes rs root root
+  | named {parent d b ss tail p sp w n i a cx u e t k}
+      (prev : NestedScopes rs root parent)
+      (block : ValuePath rs parent (d+3) b (.mk (.block (.mk ss tail p)) sp) w (n+1))
+      (depth : d = i+1) (enter : Check.enter.run b = .ok ((),a))
+      (pos : NameVisit i tail w parent a ss n cx u e t k)
+      (visit : ValuePath rs cx i u e t k) : NestedScopes rs root cx
   | guarded {parent d b xs sp w n a e t k}
       (prev : NestedScopes rs root parent)
       (map : ValuePath rs parent (d+3) b (.mk (.map xs) sp) w n)
@@ -388,9 +395,11 @@ theorem Cases.translate (casesAt : Cases rs c)
       (descend.matchBranches plain here.toFrame here.path layout (laws.branches here plain))
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
-    cases ss with
-    | nil => exact go.emptyBlock plain here.toFrame here.path checked layout
-    | cons => exact False.elim (pending trivial)
+    have names : NamedLets ss := Classical.byContradiction pending
+    apply go.namedBlock plain here.toFrame here.path checked layout names
+    intro i a cx u e t n depth enter pos visit
+    have nested := NestedScopes.named under here.path depth enter pos visit
+    exact ⟨TypeHistory.layouts (atScope nested).history (step nested Γ).budget,step nested⟩
   | call | method | setOf | mapOf | seqOf | quant | if_ =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>

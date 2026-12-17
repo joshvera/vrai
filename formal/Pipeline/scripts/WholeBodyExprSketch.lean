@@ -37,8 +37,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   case neg =>
     sorry -- [effectiveMeet] effective coercion write, met re-entry, conversion and NatDepth
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
-  have history : TypeHistory rs c := by
+  have histories : ∀ scope, TypeHistory rs scope := by
     sorry -- [typeHistory] write mode, owner, conflict persistence and slot stability through narrowing and substitution
+  have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts budget
   have flat : FlatArithmetic rs c := by
     intro i b op l r sp w n path kind
@@ -197,9 +198,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | if_ => sorry -- [branchJoin] branch induction and sibling join
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
-    cases ss with
-    | nil => exact ⟨target,rawLayout,go.emptyBlock plain reached.toFrame reached.path checked rawLayout⟩
-    | cons => sorry -- [nestedBlock] translate the nonempty prefix and extend the frame for its suffix
+    by_cases names : NamedLets ss
+    · refine ⟨target,rawLayout,go.namedBlock plain reached.toFrame reached.path checked rawLayout names ?_⟩
+      intro i a cx u e t k _ _ _ _
+      exact ⟨TypeHistory.layouts (histories cx) (budgets cx),atScope cx⟩
+    · sorry -- [nestedBlock] annotated lets need annotation replay and destructuring needs pattern and tail reads
   | match_ x arms =>
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩

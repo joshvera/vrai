@@ -236,10 +236,17 @@ private theorem Room.arm {t σ arms p e k cx}
     | nil => exact fun _ room => room
     | cons b bs ih => exact fun _ room => ih _ (room.bind b.2)
 
+private theorem Room.nameVisit {i tail w a ss cx u y t k}
+    (pos : NameVisit i tail w c a ss n cx u y t k) (room : Room c) : Room cx := by
+  induction pos with
+  | rhs | tailValue => exact room
+  | later _ _ ih => exact ih (room.bind _)
+
 private theorem roomAt {actual i b e w} (path : VisitPath rs c actual i b e w n) : Room c := by
   induction path with
   | root _ entry _ => exact .root entry.requested
   | predicate site | returned site _ _ | guard site | guardLet site => exact .statement site.path
+  | blockChild _ _ _ pos room => exact room.nameVisit pos
   | guarded _ _ _ _ _ _ room => exact room.deeper
   | subset _ _ _ _ _ _ room => exact room.deeper
   | arm _ _ _ _ _ _ _ scope _ _ _ _ room => exact room.arm scope
