@@ -40,6 +40,9 @@ EDITS = {
             "            let changed = changes(shared.compiled, &state, parent.as_deref());")],
     "pr55": [("let every = binders.iter().any(|(_, d)| self.atom_ordered(d));",
               "let every = false;"), FIRST,
+             # The pre-commit shortcut checks symmetry separately from
+             # Yield::Flag.all. Restore early exit at both sites.
+             ("if self.permuted.is_none() && !all {", "if !all {"),
              ("let all = self.permuted.is_some()\n            || p.model.refinements",
               "let all = p.model.refinements")],
     **{name: [FIRST] for name in ("c2", "c3", "c4")},
