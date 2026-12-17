@@ -16,6 +16,8 @@ class Pipeline(unittest.TestCase):
         files = workflows()
         cls.jobs = files[".github/workflows/pipeline.yml"]["jobs"]
         cls.lean = files[".github/actions/lean/action.yml"]["runs"]["steps"]
+        cls.build = files[".github/actions/pipeline-build/action.yml"]
+        cls.lean_full = files[".github/workflows/lean-full.yml"]["jobs"]
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -104,6 +106,49 @@ class Pipeline(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, f"packaged substituted {path.name}")
                 self.assertIn(f"{path.name}: FAILED", result.stdout)
                 self.assertFalse(archive.exists())
+
+    def test_heavy_steps_run_unless_heavy_is_false(self):
+        # pipeline.yml passes no `heavy`, so the default must keep every nightly check on.
+        self.assertEqual(self.build["inputs"]["heavy"]["default"], "true")
+        heavy = [step for step in self.build["runs"]["steps"]
+                 if "Proofs.Big" in step.get("run", "") or "proofcert_" in step.get("run", "")]
+        runs = "\n".join(step["run"] for step in heavy)
+        for command in ("lake build Pipeline.Proofs.Big Pipeline.Proofs.Nightly",
+                        "lake env lean scripts/axioms_nightly.lean",
+                        "scripts/proofcert_ewd998.py 4", "scripts/proofcert_model.lean",
+                        "scripts/proofcert_shallow.lean ewd998", "scripts/proofcert_shallow.lean lock_hs"):
+            self.assertIn(command, runs)
+        self.assertEqual(len(heavy), 3)
+        for step in heavy:
+            self.assertEqual(step["if"], "inputs.heavy != 'false'", step["name"])
+        light = [step for step in self.build["runs"]["steps"] if step not in heavy]
+        self.assertTrue(any("lake env lean scripts/axioms.lean" in step.get("run", "") for step in light))
+        for step in light:
+            self.assertNotIn("heavy", step.get("if", ""), step.get("name"))
+        for job in self.jobs.values():
+            for step in job.get("steps", []):
+                if step.get("uses") == "./.github/actions/pipeline-build":
+                    self.assertNotIn("heavy", step.get("with", {}))
+
+    def test_lane_build_skips_the_heavy_steps(self):
+        steps = [step for step in self.lean_full["build"]["steps"]
+                 if step.get("uses") == "./.github/actions/pipeline-build"]
+        self.assertEqual([step["with"].get("heavy") for step in steps], ["false"])
+
+    def test_every_nightly_module_is_imported_by_the_nightly_audit_and_not_by_the_default_build(self):
+        package = Path("formal/Pipeline")
+        root = (package / "Pipeline.lean").read_text()
+        nightly = (package / "Pipeline/Proofs/Nightly.lean").read_text()
+        audit = (package / "scripts/axioms_nightly.lean").read_text()
+        light = (package / "scripts/axioms.lean").read_text()
+        for module in ("IRLive", "IRLiveNative", "ElabRefineIRNative"):
+            line = f"import Pipeline.Proofs.{module}\n"
+            self.assertIn(line, nightly)
+            self.assertNotIn(line, root)
+        self.assertNotIn("Pipeline.Proofs.Nightly", root)
+        for line in ("import Pipeline.Proofs.Big\n", "import Pipeline.Proofs.Nightly\n"):
+            self.assertIn(line, audit)
+            self.assertNotIn(line, light)
 
     def test_all_checks_are_required(self):
         self.assertIn("pipeline-required", self.jobs)
