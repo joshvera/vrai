@@ -23,7 +23,9 @@ def kernel : List Lean.Name := [
   ``Pipeline.Proofs.flipRefinesStrongIR,
   ``Pipeline.Proofs.flipWeak_rejected_ir,
   ``Pipeline.Proofs.flipDropped_rejected_ir,
-  ``Pipeline.Proofs.flipWrongMap_rejected_ir]
+  ``Pipeline.Proofs.flipWrongMap_rejected_ir,
+  ``Pipeline.Proofs.Gen.Ewd998Four.admissible,
+  ``Pipeline.Proofs.Gen.Ewd998Four.nonvacuous]
 
 def native : List Lean.Name := [
   ``Pipeline.Proofs.paxosThreeBallots,
