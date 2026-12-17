@@ -122,8 +122,10 @@ general coercion cases in the body proof.
    expression lemma first and apply it inside the type induction. Measure
    alternative patterns by their pending expansion tree, so replacing one
    arm with several smaller alternatives decreases the measure. Flat walks
-   decrease the remaining constructors. Re-enter a recursive pure function
-   through its typed `letRec` signature. Track the active key for cycles.
+   decrease the remaining constructors. On first recursive re-entry,
+   [charge for rebuilding the body](whole-body-rules.md#calls-and-methods)
+   under its typed `letRec` signature. Further calls under that signature
+   check the packed arguments. Track the active key for cycles.
    Nested continuations use the induction hypothesis for the source suffix
    under an extended environment. The checker and translator budgets are
    independent. Compute the required budget from the actual rule costs,

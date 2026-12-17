@@ -212,6 +212,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked 45 generated binder roles' "$log"
     grep -Fxq 'Checked generated range invariants and binder domains across declaration orders and units' "$log"
     grep -Fxq 'Checked active declaration keys at roots, nested actions and recursive calls' "$log"
+    grep -Fxq 'Checked recursive predicate fuel at depths 1, 164, 165 and 200 and mutual calls' "$log"
     grep -Fxq 'Checked shared bounds under both specialized recording owners' "$log"
     grep -Fxq 'Checked computed range equality at generic instantiation' "$log"
     grep -Fxq 'Checked declaration scope for alias cache in both orders' "$log"
