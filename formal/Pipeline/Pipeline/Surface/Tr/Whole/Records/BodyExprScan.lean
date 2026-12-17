@@ -16,6 +16,7 @@ the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
   | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
       c.checkTy x.sp = .ok t → ArmScan c t k arms
+  | .binary .in_ _ (.mk (.set (x::xs)) _) => (x::xs).length + 1 < n-2
   | .bitVec raw => hasMagnitude raw = true
   | .unary .not x => (BodyLimits.typed c x.sp).any Check.isBv = false
   | .tuple xs => xs.length + 1 < n
@@ -181,6 +182,32 @@ private theorem setRoom {xs} (h : Scanned (d+1) c n (.value (.mk (.set xs) s))) 
   have := listRoom (c := c) (s := s) (n := n) (xs := xs) (tuple := false) (seq := false) (loop := fun _ _ => _) h
   exact ⟨this.1,fun eq _ read => emptyOK (this.2 eq rfl) read⟩
 
+/-- Both scans pay for the terminator. A nonempty bit-vector set
+goes straight to trListAt with the same budget as the ordinary set. -/
+private theorem memberRoom {l : Expr} {x : Expr} {xs : List Expr} {sp : Span}
+    (h : Scanned (d+1) c n (.value (.mk (.binary .in_ l (.mk (.set (x::xs)) sp)) s))) :
+    (x::xs).length + 1 < n-2 := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  obtain ⟨_,_,right⟩ := splitOK tail
+  let k := left c s n - 1 - 1
+  have limit : k ≤ n-2 := by unfold k left; omega
+  change (if (_ : Bool) then (_ : Result) else (_ : Result)) = .ok () at right
+  split at right
+  · change (budget c sp k "expected type" >>= fun _ => site c sp >>= fun _ =>
+      (_ : Except Problem PUnit) >>= fun _ =>
+        budget c sp (k-1-(x::xs).length) "literal list") = .ok () at right
+    obtain ⟨_,_,ok⟩ := splitOK right
+    obtain ⟨_,_,ok⟩ := splitOK ok
+    obtain ⟨_,_,last⟩ := splitOK ok
+    have := enough last
+    omega
+  · change Scanned d c k (.value (.mk (.set (x::xs)) sp)) at right
+    cases d with
+    | zero => contradiction
+    | succ d => exact Nat.lt_of_lt_of_le (setRoom right).1 limit
+
 private theorem tupleRoom {xs} (h : Scanned (d+1) c n (.value (.mk (.tuple xs) s))) :
     xs.length + 1 < n := by
   exact (listRoom (c := c) (s := s) (n := n) (xs := xs) (tuple := true) (seq := false) (loop := fun _ _ => _) h).1
@@ -233,6 +260,14 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     (reach : VisitPath rs c actual i b (.mk kind s) w n)
     (ok : Scanned (d+1) c n (.value (.mk kind s))) : NodeChecks c s n kind := by
   cases kind <;> try exact True.intro
+  case binary op l r =>
+    cases op <;> try exact True.intro
+    obtain ⟨k,t⟩ := r
+    cases k <;> try exact True.intro
+    rename_i xs
+    cases xs
+    · exact True.intro
+    · exact memberRoom ok
   case bitVec => exact digits ok
   case seq => exact seqRoom ok
   case set => exact setRoom ok

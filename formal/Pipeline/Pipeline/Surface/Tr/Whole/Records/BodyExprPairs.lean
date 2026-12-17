@@ -512,5 +512,77 @@ inductive PairPosition (d : Nat) (s : St) (l r : SExpr) :
       (run : (Check.exprAt d r none).run s = .ok (y,a)) :
       PairPosition d s l r true a l w
 
+/-- Membership checks either the element or the container first.
+For an untyped list of literals, only the bit-vector probe stops
+after exprInnerAt. The two depth indices account for this extra level. -/
+inductive MemberOrder (i : Nat) (s : St) (l r : SExpr) :
+    Nat → St → Option Check.Ty → St → Option Check.Ty → Prop where
+  | bits {v y : V} {a z : St} (literal : Check.literalSet r = true)
+      (lhs : (Check.exprInnerAt i l (some .int)).run s = .ok (v,a))
+      (width : Check.isBv v.ty = true)
+      (rhs : (Check.exprAt i r (some (.set v.ty))).run a = .ok (y,z)) :
+      MemberOrder i s l r (i+1) s (some .int) a (some (.set v.ty))
+  | ints {v y : V} {a z : St} (literal : Check.literalSet r = true)
+      (lhs : (Check.exprAt (i+1) l (some .int)).run s = .ok (v,a))
+      (rhs : (Check.exprAt i r (some (.set .int))).run a = .ok (y,z)) :
+      MemberOrder i s l r (i+1) s (some .int) a (some (.set .int))
+  | context {v y : V} {a z : St} (other : Check.literalSet r ≠ true)
+      (probe : (Check.needsContext r).run s = .ok (true,s))
+      (lhs : (Check.exprAt i l none).run s = .ok (v,a))
+      (rhs : (Check.exprAt i r (some (.set v.ty))).run a = .ok (y,z)) :
+      MemberOrder i s l r i s none a (some (.set v.ty))
+  | container {v y : V} {a z : St} {t : Check.Ty} (other : Check.literalSet r ≠ true)
+      (probe : (Check.needsContext r).run s = .ok (false,s))
+      (rhs : (Check.exprAt i r none).run s = .ok (y,a)) (ty : y.ty = .set t)
+      (lhs : (Check.exprAt i l (some (Check.probeTy t))).run a = .ok (v,z)) :
+      MemberOrder i s l r i a (some (Check.probeTy t)) s none
+
+theorem memberRun {w : Option Check.Ty}
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary .in_ l r) sp) w).run s = .ok (v,z)) :
+    v.ty = .bool ∧ ∃ i j a t b u, d = i+1 ∧ MemberOrder i s l r j a t b u := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  cases d with
+  | zero => rw [Check.binaryAt] at run; contradiction
+  | succ i =>
+    rw [Check.binaryAt.eq_def] at run
+    dsimp only at run
+    split at run
+    · rename_i literal
+      obtain ⟨p,b,inner,rest⟩ := bindRun run
+      split at rest
+      · rename_i width
+        simp only [pure_bind] at rest
+        obtain ⟨_,_,right,done⟩ := bindRun rest
+        cases done
+        exact ⟨rfl,i,_,_,_,_,_,rfl,.bits literal inner width right⟩
+      · simp only [pure_bind] at rest
+        obtain ⟨val,_,meet,rest⟩ := bindRun rest
+        obtain ⟨_,_,right,done⟩ := bindRun rest
+        cases done
+        refine ⟨rfl,i,_,_,_,_,_,rfl,.ints (v := val) literal ?_ right⟩
+        rw [Check.exprAt.eq_def]
+        dsimp only
+        change (Check.exprInnerAt i l (some .int)).run s = _ at inner
+        rw [StateT.run_bind,inner,BodyHistory.okBind]
+        exact meet
+    · rename_i other
+      obtain ⟨ctx,_,probe,rest⟩ := bindRun run
+      cases readsContext _ _ probe
+      cases ctx
+      · simp only [Bool.false_eq_true,↓reduceIte] at rest
+        obtain ⟨y,a,right,rest⟩ := bindRun rest
+        split at rest
+        · obtain ⟨_,_,lhs,done⟩ := bindRun rest
+          cases done
+          exact ⟨rfl,i,_,_,_,_,_,rfl,.container other probe right (by assumption) lhs⟩
+        · obtain ⟨_,_,_,bad⟩ := bindRun rest
+          contradiction
+      · simp only [↓reduceIte] at rest
+        obtain ⟨_,_,lhs,rest⟩ := bindRun rest
+        obtain ⟨_,_,rhs,done⟩ := bindRun rest
+        cases done
+        exact ⟨rfl,i,_,_,_,_,_,rfl,.context other probe lhs rhs⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 

@@ -35,7 +35,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``arithmeticRun, ``arithmeticBinary, ``Descent.arithmeticSpine,
     ``TypedOp.recover, ``TypedOp.values, ``TypedOp.operandLayout, ``joinedState, ``typedBinary,
     ``Descent.typedFull, ``Descent.typedSibling, ``Descent.typedFirst, ``Descent.typedNext,
-    ``Descent.typedSpine, ``Descent.typedTerm,
+    ``Descent.typedSpine, ``Descent.typedTerm, ``memberRun,
     ``Descent.arithmeticTerm, ``componentRun, ``indexRun, ``compatibleLayout,
     ``Trace.expectedLayout, ``projectionLayout, ``fieldAt, ``Domain.layout, ``readyOfValue,
     ``BVLiteral.argument, ``Descent.ready, ``componentValue, ``Descent.componentTerm,
@@ -240,6 +240,30 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
     | throw <| IO.userError "translated below the expected fuel boundary"
   unless msg == exhausted do throw <| IO.userError s!"unexpected failure below the fuel boundary {msg}"
+
+#eval show IO Unit from do
+  let member := fun x r => Expr.mk (.binary .in_ x r) ⟨1,17⟩
+  let x := Expr.mk (.int 2) ⟨1,2⟩
+  let bytes := Expr.mk (.bitVec "2i8") ⟨1,4⟩
+  let lo := Expr.mk (.int 1) ⟨9,10⟩
+  let hi := Expr.mk (.int 2) ⟨13,14⟩
+  let set := fun xs => Expr.mk (.set xs) ⟨7,16⟩
+  -- An untyped literal set probes with Int. Only the bit-vector
+  -- element skips expectedV, and its literals translate directly.
+  checkFuelBoundary (member x (set [lo,hi])) none .bool .bool 7 (some true)
+  let neg := Expr.mk (.unary .neg lo) ⟨8,10⟩
+  checkFuelBoundary (member bytes (set [neg,hi])) none .bool .bool 6 (some true)
+  -- Empty braces need the element first. A typed set supplies the
+  -- element type in the opposite direction.
+  checkFuelBoundary (member x (set [])) none .bool .bool 4 (some false)
+  let typed := set [.mk (.bitVec "2i8") ⟨9,12⟩]
+  checkFuelBoundary (member x typed) none .bool .bool 6 (some true)
+  for incl in [false,true] do
+    let bounds := Expr.mk (.range lo hi incl) ⟨9,14⟩
+    checkFuelBoundary (member x bounds) none .bool .bool 4 (some incl)
+  if let .ok _ := (Check.expr (member (.mk (.bool true) ⟨1,5⟩) typed) none).run start then
+    throw <| IO.userError "membership accepted a Boolean element in a bit-vector set"
+  IO.println "Checked membership probes, typed sets and both range endpoints at the fuel boundary"
 
 #eval show IO Unit from do
   let first := (Expr.mk (.bitVec "1u8") ⟨1,4⟩, Expr.mk (.bitVec "3i16") ⟨6,10⟩)
