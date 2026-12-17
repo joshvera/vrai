@@ -1,0 +1,70 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
+
+/-! F0019, #440. The scan chooses the state layout. The expression
+family handles computed bounds at the occurrences reached by that scan.
+No grammar field asks for a generated predicate or a translated body. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface TypedTLA
+open BodyLimits (RequestRoots roots stateScope)
+open BodySound (InputFor Selected Eligible checkedBodies Expressions Remainder)
+
+variable {p : Input} {rs : RequestRoots p.st} {g : Graph} {m : String} {frame : Frame}
+
+/-- Keep the selected identity and read the result type from the checker
+state. In particular, the witness does not choose the incoming `p.S`. -/
+def Source (p : Input) : Prop :=
+  ∃ rs : RequestRoots p.st, Selected p rs ∧ Front.lay p.st Front.layDepth rs.state = some p.S
+
+/-- Only the target type changes. The source references, their order and
+the checker recording are definitionally the original ones. -/
+theorem casesOfScan (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) :
+    (∃ S, Covered (checkedBodies Source) { p with S }) ∨
+      ∃ problem, BodyLimits.scan p.st = .error problem := by
+  cases scan : BodyLimits.scan p.st with
+  | error problem => exact .inr ⟨problem,rfl⟩
+  | ok u =>
+    cases u
+    obtain ⟨S,shape⟩ := (BodyLimits.scanLayout selected scan).1
+    let q := { p with S }
+    have same : InputFor q rs :=
+      ⟨input.state,input.initial,input.next,input.tests,input.initSig,input.nextSig⟩
+    have request : Selected q rs :=
+      ⟨⟨g,m,v.checked⟩,v.plain.effects,selected,same,input.tables v,scan⟩
+    have source : Source q := ⟨rs,request,shape⟩
+    have eligible : Eligible Source q := ⟨source,rs,request⟩
+    exact .inl ⟨S,source,eligible,eligible,fun _ mem => ⟨eligible,mem⟩⟩
+
+theorem result (request : Selected p rs)
+    (shape : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (remaining : Remaining (stateScope p.st rs.initial.unit) 400 rs.state) :
+    ∃ gen, LayoutResult p gen := by
+  obtain ⟨g,m,checked⟩ := request.checked
+  obtain ⟨S,gen,found,built⟩ := construct checked request.selected request.scan remaining
+  have fixed : stateOf p.st = .ok (rs.state,p.S) := by
+    simp only [stateOf,BodyLimits.roots_state request.selected,shape]
+    rfl
+  have eq : S = p.S := congrArg Prod.snd (Except.ok.inj (found.symm.trans fixed))
+  subst S
+  have home : rs.initial.unit = p.init.unit := congrArg BodyLimits.Root.unit request.input.initial
+  rw [request.input.state,home] at built
+  rw [request.input.state] at fixed
+  exact ⟨gen,fixed,built⟩
+
+/-- Discharge the layout and mode arguments of familySound. Computed
+range endpoints remain expression children, outside the grammar. -/
+theorem families
+    (bounds : ∀ {p : Input} {rs : RequestRoots p.st}, Selected p rs →
+      Remaining (stateScope p.st rs.initial.unit) 400 rs.state)
+    (children : ∀ {p : Input} {rs : RequestRoots p.st}, Selected p rs →
+      Front.lay p.st Front.layDepth rs.state = some p.S → Expressions rs ∧ Remainder rs p.S) :
+    Sound (checkedBodies Source) := by
+  apply BodySound.familySound BodySound.checkedModes
+  · rintro p ⟨rs,request,shape⟩
+    exact result request shape (bounds request)
+  · rintro p rs ⟨other,prior,shape⟩ request
+    cases Except.ok.inj (prior.selected.symm.trans request.selected)
+    exact children request shape
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
