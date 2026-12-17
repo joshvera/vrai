@@ -37,9 +37,21 @@ def export(graph: Path, spec: Path) -> None:
     assert "error" not in json.loads(graph.read_bytes()), spec
 
 
+def has_changes(node: object) -> bool:
+    """Find named arguments, excluding the unrelated within(k) AST field."""
+    if isinstance(node, list):
+        return any(map(has_changes, node))
+    if isinstance(node, dict):
+        name = node.get("name")
+        if "value" in node and isinstance(name, dict) and name.get("text") == "changes":
+            return True
+        return any(map(has_changes, node.values()))
+    return False
+
+
 def controls(graph: Path) -> None:
     export(graph, SPEC)
-    assert b'"changes"' in graph.read_bytes()  # same selector used by the corpus scan
+    assert has_changes(json.loads(graph.read_bytes())["files"])
     for strength in ("", "_sf"):
         for name in ("identity", "projected", "disabled"):
             compare(SPEC, graph, name + strength, name == "projected")
@@ -95,7 +107,7 @@ def corpus(graph: Path) -> None:
         data = json.loads(line)
         assert "error" not in data, data
         models += len(data["models"])
-        if b'"changes"' not in line:
+        if not has_changes(data["files"]):
             continue
         graph.write_bytes(line)
         for name in data["models"]:

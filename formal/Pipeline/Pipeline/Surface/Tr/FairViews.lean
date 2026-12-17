@@ -123,7 +123,7 @@ Next. A view that is undefined even at a disabled source is inconclusive.
 For identity fairness the existing checker removes full-state stutter. -/
 def checkedAt (M : Model) {S} (f : Clause (Model.selfTy S) S) (s : Val) : Bool :=
   defined M f.rule s && !(M.evA (Model.env s) f.action.a).2 &&
-    (!f.view.isSome || decide (succs M f.action.a s = counts M .engine f.rule s))
+    (!f.view.isSome || decide (succs M f.action.a s = Obligations.counts M .engine f.rule s))
 
 /-- Finite translation validation, independent of how the action was compiled.
 On a checked projected row the consuming list preserves order and duplicates,
@@ -131,7 +131,7 @@ and its membership and nonemptiness have the two required meanings. -/
 theorem checkedAt_sound (M : Model) {S} (f : Clause (Model.selfTy S) S) (s : Val)
     (hv : f.view.isSome = true) (h : checkedAt M f s = true) :
     defined M f.rule s = true ∧ (M.evA (Model.env s) f.action.a).2 = false ∧
-    succs M f.action.a s = counts M .engine f.rule s ∧
+    succs M f.action.a s = Obligations.counts M .engine f.rule s ∧
     (∀ t, t ∈ succs M f.action.a s ↔ NonStutterStep (ruleOn M .engine f.rule).act s t) ∧
     ((succs M f.action.a s).isEmpty = false ↔ Enabled (ruleOn M .engine f.rule).act s) := by
   simp only [checkedAt, hv, Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true',
