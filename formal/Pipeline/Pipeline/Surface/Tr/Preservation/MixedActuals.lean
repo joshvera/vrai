@@ -240,7 +240,7 @@ theorem mixed_method (k : Nat) (n : Int) (xs : List Arg) (name : Ident)
     (sig : cx.st.callables.get? d.key =
       some (.action (.def_ id :: (xs.map fun _ => .int)) (.def_ id)))
     (ordinary : (cx.st.fxOps.lookup d.key).isSome = false)
-    (fresh : cx.stack.contains d.key = false)
+    (fresh : cx.active.contains d.key = false)
     (method : d.decl.selfParam = some param) (params : d.decl.params = xs.map Arg.param)
     (block : d.decl.body = .mk ss tail outer) :
     let s : Scope := ⟨ChoiceBridge.env,{ d.context cx with self := some "self" }⟩
