@@ -1,0 +1,72 @@
+# F0019, #440. Statement induction, checkpoint 1
+
+[BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
+uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
+The `experimental-whole-batch` recipe builds it. The two local examples
+show the translation goals. They export no claim of soundness.
+
+## Enumeration
+
+[Syntax](../../formal/Surface/Surface/Syntax.lean#L102) has one block
+constructor, `mk stmts tail span`, and three statement constructors.
+Both inductions eliminate `Stmt` without a default case. The following
+rows split them by the [checker](../../formal/Surface/Surface/Check/Expr.lean#L2088).
+Each open row has one explicit `sorry` in the examples.
+
+| Checker branch | Translation step or rejection |
+| --- | --- |
+| `blockAt`, empty list | `valueNil` passes the checked tail term through unchanged. |
+| `blockAt`, `let_`, single name | `valueName` consumes the RHS before extending the environment. The child handles an absent or present annotation. |
+| `blockAt`, `let_`, wildcard or tuple | Open. Bind `_` as a name, descend through nested tuples and use `trBlockAt` for the suffix. |
+| `blockAt`, `require` | Impossible by `valuesInduction`. |
+| `blockAt`, `requireLet` | Impossible by `valuesInduction`. |
+| [stepBlockAt](../../formal/Surface/Surface/Check/Expr.lean#L2680), empty list | `actionNil` preserves the tail at the same continuation. |
+| `stepStmtAt`, `let_`, `one_of(maps(d,r))` | Open. Closed picks or symbolic fallback. |
+| `stepStmtAt`, `let_`, other `one_of` | Open. Set draw with a name. |
+| `stepStmtAt`, `let_`, bound action with a path | Open. Resume under the result binding. |
+| `stepStmtAt`, `let_`, bound action without a path | Open. Bind the step tuple before destructuring. |
+| `stepStmtAt`, `let_`, ordinary value with a simple name | Open. Translate the RHS and bind the name. |
+| `stepStmtAt`, `let_`, other ordinary pattern | Open. Wrap bindings in pattern order. |
+| `stepStmtAt`, `require` | `guardRun` recovers the Boolean check and its post-state. `guardCons` guards the translated suffix. |
+| `stepStmtAt`, `requireLet` | Open. The checker rejects an exhaustive pattern. Only the matching suffix receives the bindings. |
+
+`blockRun` retains the loss of literal status for nonempty value blocks.
+`stepBlockRun` keeps the action scope around the whole loop. `stepsCons`
+and `valuesCons` recover each intermediate checker state. The folds keep
+checker depth constant and quantify over independent translation fuel.
+
+## Tail and branch boundaries
+
+* [stepBranchAt and stepAt](../../formal/Surface/Surface/Check/Expr.lean#L2799)
+  dispatch a block or another step. `actionBlock` and `valueBlock` lift block
+  results. `actionIf` preserves both guards in order. `valueIf` uses the
+  recorded join type. The checker flattens else-if chains and rejects a
+  missing else in both modes. Extracting the children from that loop remains open.
+* There is no assignment or early-return statement. Each branch returns
+  its tail. A field update uses `ExprKind.struct` with a base. For init
+  and next, `returnStruct` passes the result to the continuation and
+  `stateResult` discharges the top return. The record child must still
+  derive the row for construction, variable spread or computed spread.
+  `returnSelf` proves the receiver leaf directly.
+* The step child also covers `random` with a value block, `any` with
+  binders and either arms or a block, exhaustive `match_`, tail action
+  calls and the fallback value at the state type. Boolean `all` and
+  `exists_` are rejected as steps. These are dependencies of the tail
+  hypothesis. No statement case claims a proof for those families.
+
+## Proof boundary
+
+The inductions use `BodyLimits.roots st = .ok rs` to recover occurrence
+and declaration uniqueness. Selection alone cannot relate an arbitrary
+intermediate checker run to a selected declaration. The examples leave
+that relation, environment alignment and the remaining budget abstract
+as `Live`. Its binding and pattern extension laws must come from the
+mutual proof. The examples cannot be promoted to theorems for arbitrary
+`Live`. Child hypotheses are for composition inside the induction only.
+
+Follow the [rule inventory](whole-body-rules.md#patterns-domains-and-steps)
+for `AnnotationScope`, `ChoiceName`, `NatChoice`, `RefutableBinding` and
+the applicable pattern, call, record and fuel limits. No new refusal is
+introduced here. Deriving the hypotheses from model checking, proving
+the limit split and recovering the admitted models from the general
+result remain outside this checkpoint.
