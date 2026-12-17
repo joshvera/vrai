@@ -1398,6 +1398,23 @@ and withholds individual successes. A failed proof attempt supplies no counterex
 export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
 `lake env lean --run scripts/temporal.lean graph.json`.
 
+**Experimental projected fairness ([#255](https://github.com/vrai-lang/vrai/issues/255)).**
+For ordinary, unconstrained models, `just experimental-fairness-views GRAPH MODEL`
+checks properties with each `changes:` closure compiled into the fairness action.
+A return counts only when the source and successor views differ. Both enabledness
+and occurrence use that action. Search and legal transitions still use full states.
+The default commands, effect models and refinement keep their existing refusals.
+
+Before reporting any property or aggregate success, including with no properties,
+the experimental route checks each instance at every searched state against the
+original action and the separately evaluated view. An error in any branch or
+evaluated view, including at a successor outside the search, blocks the verdict.
+`FairViews.checkedAt_sound` relates the validated ordered list to the Lean
+counting relation. This is finite validation. It does not prove Rust equivalence.
+`just experimental-fairness-views-test` compares property outcomes with Spock
+and scans the corpus, alongside the label comparisons in
+`just experimental-obligations-test`.
+
 **S4d on the translator (implemented).** `pipeline trcensus` runs `Tr.accept` on the
 exporter's model entries. It reports refusals and ignored settings and checks how often
 Lean accepts a model Rust refuses. `elabdiff.py trir` runs `pipeline trirdiff` on

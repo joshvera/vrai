@@ -138,6 +138,8 @@ jobs:
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
           SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/obligations_test.py
+      - name: Translate projected fairness on controls and all matching corpus models (#255)
+        run: SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/fairness_views_test.py graphs.jsonl
       - name: census of the models the typed translator accepts, none that spock refuses
         run: |
           formal/Pipeline/.lake/build/bin/pipeline trcensus graphs.jsonl > /dev/null
