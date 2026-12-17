@@ -82,7 +82,7 @@ consumer and per-successor attribution (M4).
 ## Lint `dead-arm`
 
 `spock lint` reports an arm a complete search of the model leaves `unreachable`
-(`crates/spock/src/lint_arms.rs`, F0008's catalogue). The file's other models are searched
+(`crates/spock_lint/src/arms.rs`, F0008's catalogue). The file's other models are searched
 within the same budget: an arm one of them takes, or whose decision names only constants,
 is a `configuration` note; the rest are `spec-bug` warnings. A budget-stopped search reports
 none.

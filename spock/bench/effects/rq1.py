@@ -30,6 +30,7 @@ Usage: rq1.py --spock target/release/spock [--repeats 5] [--workers 1] [--only N
 
 import argparse
 import json
+import math
 import os
 import re
 import statistics
@@ -99,8 +100,17 @@ def run(spock, path, model, backend, workers, root):
     if len(rows) != 1:
         raise SystemExit(f"{' '.join(cmd)}: expected one report\n{p.stdout}\n{p.stderr}")
     r = rows[0]
-    return {"verdict": r["outcome"]["kind"], "distinct": r.get("distinct"), "depth": r.get("depth"),
-            "generated": r.get("generated"), "seconds": r.get("seconds"), "wall": wall}
+    # --ignore-expect returns the raw outcome code, including for a counterexample.
+    codes = {"ok": 0, "assumption": 10, "deadlock": 11, "invariant": 12,
+             "step_property": 13, "property": 13}
+    kind = r.get("outcome", {}).get("kind")
+    if p.returncode != codes.get(kind):
+        raise SystemExit(f"{' '.join(cmd)}: exit {p.returncode}, outcome {kind}\n{p.stdout}\n{p.stderr}")
+    seconds = r.get("seconds")
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+        raise SystemExit(f"{' '.join(cmd)}: invalid search time {seconds!r}")
+    return {"verdict": kind, "exit": p.returncode, "distinct": r.get("distinct"), "depth": r.get("depth"),
+            "generated": r.get("generated"), "seconds": seconds, "wall": wall}
 
 
 def lower(spock, path, model):
@@ -110,7 +120,7 @@ def lower(spock, path, model):
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode != 0:
             return None, f"{' '.join(cmd)}\n{p.stdout}\n{p.stderr}"
-        return json.load(open(f.name)), None
+        return json.loads(Path(f.name).read_text()), None
 
 
 def ir(spock, path, model, root):

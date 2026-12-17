@@ -13,6 +13,8 @@ import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
 import Pipeline.Constrained
+import Pipeline.Obligations
+import Pipeline.ObligationReport
 import Pipeline.Fair
 import Pipeline.Refine
 import Pipeline.Scc
@@ -43,6 +45,7 @@ import Pipeline.Surface.Tr.Preservation.ModelLayout
 import Pipeline.Surface.Tr.TideFerry.Census
 import Pipeline.Surface.Tr.RangeState.Census
 import Pipeline.Surface.Tr.LiveClock.Census
+import Pipeline.Surface.Tr.Whole.Records.TemporalAssembly
 import Pipeline.Surface.Tr.SumsEven.Census
 import Pipeline.Surface.Tr.CarTalk.Census
 import Pipeline.Surface.Cli

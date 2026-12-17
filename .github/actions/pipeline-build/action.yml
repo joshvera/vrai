@@ -6,8 +6,11 @@ name: pipeline-build
 description: the full formal/Pipeline build, sorry and axiom audits, and generated-module checks
 inputs:
   save-cache:
-    description: "'false' restores the Lake cache without saving it (see the lean action)"
+    description: "'false' restores the Lake cache without saving it, 'off' builds without restoring it"
     default: "true"
+  source:
+    description: "Checkout containing formal/Pipeline (use off for a separate checkout)"
+    default: "."
 runs:
   using: composite
   steps:
@@ -18,24 +21,24 @@ runs:
         key: pipeline
         save: ${{ inputs.save-cache }}
     - name: build
-      working-directory: formal/Pipeline
+      working-directory: ${{ inputs.source }}/formal/Pipeline
       shell: bash
       run: lake build 2>&1 | tee build.log
     - name: no sorry; Lean's three axioms, plus one native_decide axiom per listed compiled verdict
-      working-directory: formal/Pipeline
+      working-directory: ${{ inputs.source }}/formal/Pipeline
       shell: bash
       run: |
         if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
         lake build Pipeline.Proofs.Big
         lake env lean scripts/axioms.lean
     - name: the generated modules of the proof certificate (F0017 M2a) are what their scripts write
-      working-directory: formal/Pipeline
+      working-directory: ${{ inputs.source }}/formal/Pipeline
       shell: bash
       run: |
         python3 scripts/proofcert_ewd998.py 4 | cmp - Pipeline/Proofs/Ewd998/Shallow.lean
         lake env lean --run scripts/proofcert_model.lean | cmp - Pipeline/Proofs/Ewd998/Model.lean
     - name: the generated proofs of ewd998 at 3 to 6 nodes and lock_hs (F0017 M2b) are what the generator writes
-      working-directory: formal/Pipeline
+      working-directory: ${{ inputs.source }}/formal/Pipeline
       shell: bash
       run: |
         for m in small:Small four:Four five:Five six:Six; do
@@ -45,6 +48,6 @@ runs:
         git diff --exit-code -- Pipeline/Proofs/Gen
         test -z "$(git status --porcelain -- Pipeline/Proofs/Gen)"
     - name: the pipeline executable the differential checks run
-      working-directory: formal/Pipeline
+      working-directory: ${{ inputs.source }}/formal/Pipeline
       shell: bash
       run: lake build pipeline

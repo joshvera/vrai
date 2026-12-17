@@ -1,0 +1,39 @@
+type Key = 1..3;
+effect Reads {
+    action new() -> Self;
+    action record(self, n: Int) -> (Self, Int);
+    spec fn started(&self) -> Bool;
+    spec fn done(&self) -> Bool;
+    spec fn empty(&self) -> Bool;
+}
+struct Book { #n: Int }
+impl Reads for Book {
+    action new() -> Book { Book { #n: 0 } }
+    action record(self, n: Int) -> (Book, Int) { (Book { #n: n }, 0) }
+    spec fn started(&self) -> Bool { self.#n > 0 }
+    spec fn done(&self) -> Bool { self.#n == 3 }
+    spec fn empty(&self) -> Bool { self.#n == 0 }
+}
+struct State { n: Int, #reads: any Reads }
+impl State {
+    action init() -> State {
+        let h = Reads::new();
+        State { n: 0, #reads: h }
+    }
+    action start(self, k: Key) -> State {
+        require self.n == 0;
+        let (h, _) = self.#reads.record(k);
+        State { ..self, n: k, #reads: h }
+    }
+    action finish(self) -> State {
+        require self.n == 2;
+        let (h, _) = self.#reads.record(3);
+        State { ..self, n: 3, #reads: h }
+    }
+    action next(self) -> State { any { any k: Key { self.start(k) }, self.finish() } }
+}
+model m {
+    type Reads = Book;
+    init = State::init; next = State::next; deadlock = false;
+    covers = [Reads::started, Reads::done];
+}

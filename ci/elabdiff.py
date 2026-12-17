@@ -835,8 +835,7 @@ def spock_class(rep):
     if k == "error":
         # An erring step or a 64-bit overflow is a failing state of `SafeC`.
         cause = o.get("cause")
-        if cause == "internal" and o.get("message") in (
-                "no initial state was generated", "no initial state satisfies the constraints"):
+        if cause == "empty_init":
             return "empty_init"
         if cause == "undefined" or (cause == "limit" and "overflow" in o.get("message", "")):
             return "unsafe"
@@ -865,14 +864,14 @@ def verdicts(a):
         accepted = {f"{spec_of.get(l['spec'], l['spec'])} {l['model']}" for l in lines}
         if subset - accepted:
             sys.exit(f"in {a.models} but not accepted by the translator: {sorted(subset - accepted)}")
-    by_spec = collections.defaultdict(list)
+    jobs = []
     for l in lines:
         spec = spec_of.get(l["spec"], l["spec"])
         if a.only and a.only not in f"{spec} {l['model']}":
             continue
         if subset is not None and f"{spec} {l['model']}" not in subset:
             continue
-        by_spec[spec].append(l["model"])
+        jobs.append((spec, l["model"], l.get("assumptions_only")))
     allow = {}
     if a.allow:
         for line in open(a.allow):
@@ -886,8 +885,10 @@ def verdicts(a):
         return {mode: spock_report(a.spock_bin, a.spock, spec, model, flags, a.timeout, env)
                 for mode, (flags, env) in MODES.items()}
 
+    decided = ("safe", "unsafe", "no_states", "empty_init")
+
     def lean_verdict(job):
-        spec, model = job
+        spec, model, stateless = job
         t0 = time.time()
         try:
             r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model],
@@ -895,35 +896,46 @@ def verdicts(a):
             lean = last_json(r)
             if lean.get("model") != model:
                 lean = {"rejected": f"no verdict for {model} (exit {r.returncode}): {lean}"}
-            elif lean.get("verdict") in ("safe", "unsafe", "no_states", "empty_init"):
+            elif lean.get("verdict") in decided:
                 expected_exit = 150 if lean["verdict"] == "empty_init" else 0
                 if r.returncode != expected_exit:
                     lean["protocol_error"] = (
                         f"Lean {lean['verdict']} exited {r.returncode}, expected {expected_exit}")
+                elif type(stateless) is not bool:
+                    lean["protocol_error"] = "Lean census requires a Boolean assumptions_only marker"
+                elif stateless != (lean["verdict"] == "no_states"):
+                    lean["protocol_error"] = (
+                        f"Lean {lean['verdict']} conflicts with census assumptions_only={stateless}")
+                elif stateless and type(lean.get("assumptions")) is not bool:
+                    lean["protocol_error"] = "Lean no_states requires a Boolean assumptions result"
+                elif lean["verdict"] == "safe" and (
+                        type(lean.get("distinct")) is not int or lean["distinct"] < 1):
+                    lean["protocol_error"] = "Lean safe requires at least one distinct state"
+                elif "rejected" in lean:
+                    lean["protocol_error"] = f"Lean returned both {lean['verdict']} and rejected"
         except subprocess.TimeoutExpired:
             lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
-        if lean.get("verdict") == "no_states":
+        if lean.get("verdict") == "no_states" and "protocol_error" not in lean:
             # Only assumptions: spock checks them and searches nothing.
             lean.update(verdict="safe" if lean["assumptions"] else "unsafe", distinct=0, generated=0, depth=0)
-        return spec, model, lean, round(time.time() - t0, 1)
+        return job, lean, round(time.time() - t0, 1)
 
-    jobs = [(spec, model) for spec in sorted(by_spec) for model in by_spec[spec]]
+    jobs.sort(key=lambda job: job[0])
     rows = []
     # Lean first, `--jobs` models at once; then spock, one model at a time (it uses every
     # core), on the models Lean decided.
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         verdicts_lean = list(pool.map(lean_verdict, jobs))
     print(f"Lean: {len(jobs)} models in {time.time() - t_start:.0f} s", flush=True)
-    for spec, model, lean, seconds in verdicts_lean:
+    for job, lean, seconds in verdicts_lean:
+        spec, model, _ = job
         row = {"spec": spec, "model": model, "lean": lean, "seconds": seconds}
         problems = []
-        engine = None
-        if "rejected" not in lean and lean.get("verdict") in ("safe", "unsafe", "empty_init"):
-            engine = engine_reports(spec, model)
-        if engine is None:
+        if lean.get("verdict") not in decided:
             row["class"] = "lean_unknown"
         else:
-            # Keep all three comparisons even when the verdict's exit status is wrong.
+            # A rejected key must never suppress a verdict's protocol error or comparisons.
+            engine = engine_reports(spec, model)
             if "protocol_error" in lean:
                 problems.append(lean["protocol_error"])
             row["timeouts"] = [mode for mode, rep in engine.items() if rep is None]
@@ -942,6 +954,8 @@ def verdicts(a):
                 elif got != lean["verdict"]:
                     problems.append(f"{mode}: spock {got} ({rep['outcome']['kind']}), Lean {lean['verdict']}")
                 elif mode in COUNTED and search_complete(rep) and "symmetry" not in lean.get("ignored", []):
+                    if "protocol_error" in lean and not {"distinct", "generated", "depth"} <= lean.keys():
+                        continue
                     row["counts_compared"] = True
                     if (rep["distinct"], rep["generated"], rep["depth"]) != (
                             lean["distinct"], lean["generated"], lean["depth"]):
@@ -951,7 +965,7 @@ def verdicts(a):
             if problems:
                 # Check reproducibility without discarding the original disagreement.
                 again = engine_reports(spec, model)
-                lean_again = lean_verdict((spec, model))[2]
+                lean_again = lean_verdict(job)[1]
                 row["rerun_same"] = (lean_again == lean and all(
                     (again[m] is None) == (engine[m] is None) and
                     (again[m] or {}).get(k) == (engine[m] or {}).get(k)

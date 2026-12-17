@@ -234,8 +234,9 @@ def measure(args, engines, models):
             if args.warmup:
                 for engine in engines:
                     one(engine, model, workers, args.timeout, args.answer_keys)
-            for _ in range(args.repeats):
-                for engine in engines:
+            for pair in range(args.repeats):
+                # Alternate first position without changing the reference or sample indices.
+                for engine in (engines if pair % 2 == 0 else reversed(engines)):
                     run_ = one(engine, model, workers, args.timeout, args.answer_keys)
                     runs[engine["name"]].append(run_)
             point = {"model": model["name"], "workers": workers, "engines": {}}

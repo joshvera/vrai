@@ -57,7 +57,8 @@ pub enum ProveEvent {
     /// before any obligation starts. A run that stops earlier (an encoding error, a failed
     /// constant check, contradictory assumptions) has no plan.
     Planned(ObligationPlan),
-    /// A queued obligation began on a worker: its cache lookup, then its solver queries.
+    /// A queued obligation began. A retained nonvacuity failure finishes immediately
+    /// with its known outcome, without another solver query.
     ObligationStarted { id: ObligationId, kind: ObligationKind, label: String },
     /// The solver found a counterexample for this started obligation and its model is being
     /// decoded into a CTI.
@@ -98,7 +99,7 @@ pub enum ProvePhase {
     CacheCommit,
 }
 
-/// How many obligations a proof has, and how many of them need a worker.
+/// How many obligations a proof has and how many emit individual progress events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ObligationPlan {
     /// Obligations proved while planning, by frame and write-set analysis, with no solver.
@@ -138,7 +139,7 @@ impl ObligationId {
 pub enum ObligationOutcome {
     /// Proved (`unsat`).
     Proved(ProofSource),
-    /// The solver found a counterexample (`sat`); the report carries its CTI.
+    /// The obligation failed. The report carries a CTI when one is available.
     Failed,
     /// The solver could not decide it; `reason` is the report's, `timeout` for a timeout.
     Unknown { reason: String },
