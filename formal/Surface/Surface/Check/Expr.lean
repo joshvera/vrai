@@ -767,6 +767,39 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
     let step := stepAt depth
     do
       let span := e.sp
+      -- A guard sees the same pattern locals as the body. It can always
+      -- fail, so only unguarded patterns witness coverage (lower.rs).
+      let checkMatch (s : Expr) (arms : List (Arm × Option Expr)) : M V := do
+        let sv ← expr s none
+        let mut t := want
+        let mut first : Option Ty := none
+        let mut order := List.range arms.length
+        if want.isNone then
+          if let some i ← (List.range arms.length).findM? fun i => do
+              let .mk _ body _ := arms[i]!.1
+              return !(← needsContext body) then
+            order := i :: order.filter (· != i)
+        let mut out : List (Nat × IPat × V) := []
+        for i in order do
+          let (.mk pat body _, guardExpr) := arms[i]!
+          let (pv, bvv) ← scope do
+            let pv ← pattern pat sv.ty none
+            if let some g := guardExpr then
+              discard <| expr g (some .bool)
+            let bvv ← expr body t
+            return (pv, bvv)
+          if t.isNone then
+            first := some bvv.ty
+            t := some (siblingTy bvv.ty)
+          out := out ++ [(i, pv, bvv)]
+        if let some f := first then
+          t := some (joinSiblings f (out.map (·.2.2.ty)))
+        let sorted := (List.range arms.length).filterMap fun i => out.find? (·.1 == i)
+        let unguarded := sorted.filter fun a => arms[a.1]!.2.isNone
+        exhaustive sv.ty (unguarded.map (·.2.1)) span
+        let some rt := t | err span "a `match` needs an arm"
+        -- Rust uses the first source arm even if type inference visited another first.
+        return { ty := rt, plain := (sorted.head?.map (·.2.2.plain)).getD .none }
       match e.k with
       | .bool _ => return { ty := .bool }
       | .int n =>
@@ -898,34 +931,11 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         let _ ← expr hi (some .int)
         return { ty := .set .int }
       | .if_ .. => ifExpr e want
-      | .match_ s arms =>
-        let sv ← expr s none
-        let mut t := want
-        let mut first : Option Ty := none
-        let mut order := List.range arms.length
-        if want.isNone then
-          if let some i ← (List.range arms.length).findM? fun i => do
-              let .mk _ body _ := arms[i]!
-              return !(← needsContext body) then
-            order := i :: order.filter (· != i)
-        let mut out : List (Nat × IPat × V) := []
-        for i in order do
-          let .mk pat body _ := arms[i]!
-          let (pv, bvv) ← scope do
-            let pv ← pattern pat sv.ty none
-            let bvv ← expr body t
-            return (pv, bvv)
-          if t.isNone then
-            first := some bvv.ty
-            t := some (siblingTy bvv.ty)
-          out := out ++ [(i, pv, bvv)]
-        if let some f := first then
-          t := some (joinSiblings f (out.map (·.2.2.ty)))
-        let sorted := (List.range arms.length).filterMap fun i => out.find? (·.1 == i)
-        exhaustive sv.ty (sorted.map (·.2.1)) span
-        let some rt := t | err span "a `match` needs an arm"
-        -- Rust uses the first source arm even if type inference visited another first.
-        return { ty := rt, plain := (sorted.head?.map (·.2.2.plain)).getD .none }
+      | .match_ s arms => checkMatch s (arms.map (·, none))
+      | .guardedMatch s arms =>
+        if (← get).body.ctx == .action then
+          err span "unsupported action match guards"
+        checkMatch s arms
       | .block b => block b want
       | .quant .sum bs body => scope do
         let _ ← binders bs true
@@ -944,7 +954,6 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
       | .any .. => err span "`any` chooses steps, in an action; for a Boolean quantifier write `exists x: T { .. }`"
       | .random .. => err span "`random` is a terminal step of the model's next action, not a pure expression"
       | .within .. => err span "within(k) bounds a temporal property, not a value"
-      | .guardedMatch .. => err span "unsupported guarded match"
       | .try_ .. => err span "unsupported try expression"
       | .lambda .. => err span "unsupported closure form"
       | .closure .. => err span "a closure is a predicate of a temporal property or a fairness"
