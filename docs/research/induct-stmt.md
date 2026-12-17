@@ -1,8 +1,8 @@
-# F0019, #440. Statement induction
+# F0019, #440. Statement induction, checkpoint 3
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 108 named
+The `experimental-whole-batch` recipe builds it and checks all 114 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -147,35 +147,41 @@ and an extra receiver. The old prefix projection returned
 an earlier init even when a later predicate failed. The new projection
 rejects that run with the checker diagnostic.
 
-## Proof boundary
+## Checkpoint 3. Selected entries
 
-The inductions use `BodyLimits.roots st = .ok rs` to recover occurrence
-uniqueness. `StmtReached` remains a local projection of the
-[frozen shared judgment](whole-cache-coherence.md#shared-reachability-judgment).
-The new derivation covers actual checker visits. Two bridges remain
-open for the state-only path from the earlier checkpoint.
+Import [BodyStmtRoots](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoots.lean).
+Given a successful recording check, `roots st = .ok rs` and a
+`BodyEntry.Requested` occurrence, `BodyStmt.selectedEntries` yields a
+single checker state with both the graph-indexed and state-only
+`BodyEntry.Entry`. The scope proof uses `StateBinding` for the state
+layout and target variable. Init takes no arguments. Next and each
+indexed Boolean test take a receiver or one named state parameter.
 
-* **Selected declaration lookup.** `RootLookup` is the open law for
-  `roots st = .ok rs`. Each requested occurrence must have an installed
-  declaration and a dispatch. Every visit of its key must agree with
-  the selected item, unit, callable kind, arguments and result.
-  `selectedKeyUnique` rules out substituting another item or unit at
-  the same key under this law. `roots_callable` relates two final tables.
-  It does not establish when a key was dispatched.
-  `checkedRoot` uses the law to derive the graph-indexed `Entry` and
-  the initial scope. Init takes no receiver or parameters. Next and
-  indexed tests take exactly `[state]`, either a receiver alone or one
-  named parameter alone. Only these state arguments require a target
-  layout and a binding for the state variable.
-* **Recording input preservation.** `stateEntry` specializes that proof
-  to the earlier state-only interface if the resolved input equals
-  `recordingStart st`. Proving this equality requires preservation of
-  units, model and plain substitutions through the checker. The
-  graph-indexed evidence uses the resolved input directly.
+* [`roots_installed`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L231)
+  recovers each item and home directly from selection. It follows the
+  action lookups after spec resolution and preserves the predicate
+  lookups through both loops and list reversal. `BodySound.selectedTables`
+  specializes the result to the requested occurrence.
+* `BodyStmt.checkedRootLookup w` supplies `RootLookup w` for any completed
+  recording history. It applies [`BodySound.rootLookup`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
+  to the selected tables. [Checker coverage and preservation](checker-lemmas.md)
+  give a dispatch and agreement at every visit of the key, including
+  argument count, receiver, kind and result. `checkedRoot` uses the first
+  committed dispatch even if coverage found a later visit.
+* `BodyStmt.replayInput w` derives `w.source = BodyEntry.recordingStart st`
+  from stability of the units, resolved model and plain substitutions.
+  This equality holds independently of selection. Applying it to the
+  replay proof from `checkedRoot` fixes the same state in both entry modes.
 
-Neither bridge is a hypothesis of `checkedStatements`. Extending
-the source trace to target frames still requires the layout,
-freshness, lookup and fuel facts of the joint induction.
+The [`repeatedEntry` control](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean#L319)
+proves that two requested predicates sharing a key enter the same scope
+across replay modes. The graph fixture uses two different path spans
+and checks that the checker dispatches the predicate once.
+
+This closes the two entry premises of the [frozen interface](whole-cache-coherence.md#shared-reachability-judgment).
+The recording flag at each visit and the statement-count bound in
+`BodySound.Laws` are separate obligations. Translation still needs the
+child proofs, layout, lookup and fuel facts of the joint induction.
 
 ## Reusing statement visits in expressions
 
@@ -183,12 +189,12 @@ At [`induct-expr` 73c4aed9](https://github.com/vrai-lang/vrai/blob/73c4aed930e10
 `ValuePath.firstLet` reaches the first RHS in `let a = true; let b = a; b`.
 It cannot reach the second RHS or the tail.
 
-1. Import [BodyProvenance](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean#L137).
+1. Import `BodyStmtRoots`, which includes `BodyProvenance`.
    Use `checkedStatements hc` once. Keep the positional visit for
    induction and the first committed visit for the selected key. Their
-   indices can differ. Factor `checkedRoot` to return that visit’s
-   `BlockTrace` alongside `Entry … (.graph g m)` and the initial scope.
-   This removes the need for prefix replay.
+   indices can differ. Use `BodySound.dispatch` for the committed
+   `BlockTrace` and `selectedEntries` for both entry modes and the initial
+   scope. `BodyEntry.entryUnique` identifies the committed start.
 2. Walk `Suffixes.cons`. Extract the `exprAt` run from each value-bearing
    `Head` and pass it to `expectedRun`, preserving the state after any
    annotation or negative action probe. For `one_of`, visit the domain.
@@ -196,18 +202,9 @@ It cannot reach the second RHS or the tail.
    ordered let binding. At the empty suffix, distinguish `Suffixes.value`
    from `Suffixes.action` before descending into the tail.
 3. Check that the second RHS sees `a` and the tail sees `b`. Keep
-   `RootLookup`, recording modes, coercion agreement, layout and fuel explicit.
+   recording modes, coercion agreement, layout and fuel explicit.
 
-## Checkpoint 3 awaits shared checker lemmas for #440
-
-The [shared Pick rule](whole-cache-coherence.md#shared-reachability-judgment)
-needs a link between final declarations and committed visits in the
-same recording run. `History.completed` proves that every scheduled
-visit ran successfully. To derive `Picked`, we also need to prove that
-every selected callable had a visit. This belongs in the shared checker
-proof. It requires no change to `checkedCases` or selection.
-
-### A selected initializer can still be pending
+## A selected initializer can still be pending
 
 The focused Lean reproducer varies the
 [`specialized` graph](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L144).
@@ -226,53 +223,6 @@ The middle state is a prefix of the run. It illustrates why
 [`roots_callable`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L167)
 and declaration uniqueness alone cannot certify a completed visit.
 The example satisfies the desired correspondence at the end of the run.
-
-### What the shared proof needs to supply
-
-Fix [`w : BodyHistory.History g m st`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyHistory.lean#L384)
-from `hc` and use `roots st = .ok rs`. For each selected key `k`, the
-shared proof needs both directions of the correspondence.
-
-* **Coverage.** If `signature (st.callables.get? k) = some a`, obtain
-  `∃ i p, At w i p ∧ p.key = k`. The projection excludes formulas.
-* **Preservation.** For every `At w i p` with `p.key = k`, prove
-  `st.fnDefs.get? k = some (p.item, p.start.cur)` and
-  `signature (st.callables.get? k) = some p.sig`. The source kind
-  agrees with `p.sig.action` and
-  `p.sig.params.length = p.item.params.length + p.item.selfParam.toList.length`.
-  The parameter loop uses `zip`, so its success alone cannot prove arity.
-
-Track ordinary headers from [declaration](../../formal/Surface/Surface/Check/Model.lean#L440)
-to dispatch. For [specializations](../../formal/Surface/Surface/Check/Expr.lean#L3064),
-track each registration through queue insertion and removal, including
-jobs added by another body or by lowering. Preserve earlier entries
-through later checks and discard rolled-back probes. A successful
-[run](../../formal/Surface/Surface/Check/Model.lean#L1288) finishes both drains.
-
-A separate local step is to project
-`st.fnDefs.get? r.key = some (r.fn, r.unit)` from the
-[selector](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L75)
-at init, next or the indexed test.
-[`checkedAt` and `atUnique`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyVisits.lean#L337)
-turn coverage into `dispatched` at that position. Preservation then gives
-agreement for every matching visit. The zero or one argument in
-`requestedSignature` and the arity equation give all three shapes of
-`rootArguments`, completing the reduction to
-[`RootLookup`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean#L283).
-
-For replay, the needed checker invariant is
-`Cache.source w.final = Cache.source w.source` for `w.run`.
-[`Cache.source`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CacheCoherence.lean#L19)
-contains exactly the units, resolved model and plain substitutions.
-Inverting `w.input` gives `w.source = recordingStart w.source`.
-The effects update in `w.output` preserves all three fields. Thus the
-invariant gives `w.source = recordingStart st` without equating the
-other checker fields or assuming a second run follows the same history.
-
-Two temporary Lean proofs checked these reductions. The first takes
-the selector projection, coverage and preservation as hypotheses. The
-second takes equality of the source fields across `w.run`. These checks
-leave the checker invariants and the selector projection open.
 
 ## Statement transitions and controls
 
