@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+experimental-history-goals = ["spock_types/experimental-upstream"]
 experimental-certified-run = ["dep:serde_json"]
 
 [dependencies]
