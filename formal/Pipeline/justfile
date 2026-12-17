@@ -197,7 +197,7 @@ experimental-whole-batch:
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Checked Some(None) translation at five and six fuel' "$log"
-    grep -Fxq 'Verified 342 statement axiom reports' "$log"
+    grep -Fxq 'Verified 343 statement axiom reports' "$log"
     grep -Fxq 'Checked tuple coercions, literal narrowing and instance type conflicts' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
     grep -Fxq 'Verified 30 checked body soundness axiom reports' "$log"
@@ -221,6 +221,7 @@ experimental-whole-batch:
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked bare and qualified constructor fuel in require let' "$log"
     grep -Fxq 'Checked ordinary and static recording after an annotated binding' "$log"
+    grep -Fxq 'Checked committed guard, disjoint write, same-site replay and duplicate syntax' "$log"
     grep -Fxq 'Verified ordered constructor probes and six registry mutations' "$log"
     grep -Fxq 'Checked zero and one segment pattern bindings in guard suffixes' "$log"
     grep -Fxq 'Rejected an unresolved qualified pattern path' "$log"

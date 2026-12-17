@@ -2,11 +2,70 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 342 named
+The `experimental-whole-batch` recipe builds it and checks all 343 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 6, interface change request #6 for #440
+
+**Request.** Add a checker lemma for the lifetime of an expression
+recording in a committed visit. At `56d809b3` the shared
+[checker effects](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerEffects.lean)
+preserve the mode bits and declaration tables. Even with a successful
+site check they cannot transport the raw type of an earlier expression.
+The counterexample below concerns that projection. The selected graph
+itself checks and keeps its original type.
+
+**Reproducer.** [`slotReplay`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+proves in Lean that checking `7` at unit 0, span `[608,609)`, with
+no expected type records `Int`. Checking the same literal again with
+expected type `Nat` satisfies `Pass.Progress true` and leaves
+`BodyLimits.site` successful, yet the effective read is now `Nat`.
+[`expectedV`](../../formal/Surface/Surface/Check/Expr.lean#L210)
+compares the old value with the intrinsic `Int` before narrowing the
+literal in place. The predecessor matches, so no conflict is recorded.
+
+The [graph control](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L60)
+in `experimental-whole-batch` separates the two ways to repeat that check.
+
+* In `State::next`, the scrutinee of `require let 7 = 7` keeps `Int`
+  through the return of `self`, including with a later `let x: Nat = 7`
+  at a different span.
+* Reusing the scrutinee span for the let RHS changes the guard read to
+  `Nat`. The checker and site check succeed. Selection rejects the
+  duplicate expression key with `SiteConflict`.
+* With just the guard in the source, appending the extra check **after**
+  the run changes the read to `Nat` while `roots` and `scan` both succeed.
+  Running the checker from `recordingStart` recovers `Int`, excluding
+  this altered final state by `CommittedEntry.recorded`.
+
+**Proposed lemma.** Derive `BodyHistory.committedExpressionSlot` from
+the completed history, selection, successful scan and the actual
+`At` visit of a requested block. Follow its ordered `Suffixes` to
+the `exprAt` equation in `Head.value`, `Head.step` with
+`Introduced.value`, `Head.matching` or the predicate's `Suffixes.value`.
+For the post-state `u` of that check, prove `u.cur` equals the visit's
+unit and establish the following facts at the expression span.
+
+* For an instance or synthetic write, `u.within` is the visit key,
+  its `monoClash` bit is clear and the final effective read equals
+  the post-check `monoTy` slot.
+* For an ordinary write, the final effective read equals the
+  post-check `tyAt` slot, including the precedence of instance reads.
+
+The proof needs to relate later writes in the suffix, other visits and
+model lowering to their source occurrences and owners. Span uniqueness
+alone describes syntax. It cannot identify the writer of a table entry.
+Use the state **after** `expectedV` so a literal can still narrow in its
+own check.
+
+**Impact.** This would supply [`TypeWrite.Survives`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTypes.lean)
+at the three statement reads, discharging `LetLookups.rhsSlot`,
+`GuardStorage` and `ResultStorage`. The shared guard composition needs
+exact type equality even when two types have the same layout.
+No change to selection, limits, judgments or checker behavior is requested.
 
 ## Checkpoint 5, tuple children and lookup agreement
 

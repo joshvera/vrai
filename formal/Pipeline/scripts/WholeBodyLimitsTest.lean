@@ -57,6 +57,49 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
       ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
+-- Rechecking a source occurrence is separate from duplicating its syntax.
+-- The extra expression check on st comes after the completed run.
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  let sp : Span := ⟨608,609⟩
+  let e : Expr := .mk (.int 7) sp
+  let guard := Stmt.requireLet (.mk (.int 7) ⟨603,604⟩) e ⟨590,610⟩
+  let sample (xs : List Stmt) := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+    (nextBody := some (.mk (guard :: xs) (.mk .selfValue ⟨650,654⟩) ⟨589,655⟩))
+  let st ← IO.ofExcept ((Check.checkModel (sample []) "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "integer guard failed selection"
+  let r := rs.next
+  let before ← IO.ofExcept ((entryAt st r.key).mapError (·.msg))
+  let (_,entered) ← IO.ofExcept ((Check.enter.run before).mapError (·.msg))
+  let (v,post) ← IO.ofExcept (((Check.exprAt (checkDepth-2) e none).run entered).mapError (·.msg))
+  let read (s : Check.St) := (Cx.forCall s r.unit r.key r.fn.name.text).tyAtRec r.unit sp
+  unless v.ty == .int && read post == some v.ty && read st == some v.ty && (scan st).isOk do
+    throw <| IO.userError "the committed guard lost its integer recording"
+  let bind (rhs : Expr) := Stmt.let_ (.mk (.path (path "x" 615)) ⟨615,616⟩)
+    (some (ty "Nat" 619)) rhs ⟨612,630⟩
+  let apart ← IO.ofExcept ((Check.checkModel (sample [bind (.mk (.int 7) ⟨628,629⟩)])
+    "demo" true).mapError (·.msg))
+  unless read apart == some v.ty && apart.tyAt.get? (0,628,629) == some .nat && (scan apart).isOk do
+    throw <| IO.userError "unrelated write changed the guard"
+  let (w,changed) ← IO.ofExcept
+    (((Check.exprAt (checkDepth-2) e (some .nat)).run st).mapError (·.msg))
+  unless w.ty == .nat && read changed == some .nat && (roots changed).isOk && (scan changed).isOk do
+    throw <| IO.userError "unexpected result after replaying the same guard site"
+  let input := Pipeline.Surface.Tr.Fragment.Whole.Records.BodyEntry.recordingStart changed
+  let (_,committed) ← IO.ofExcept (((Check.run false).run input).mapError (·.msg))
+  unless read committed == some v.ty do
+    throw <| IO.userError "committed replay did not recover the original guard"
+  let aliased ← IO.ofExcept ((Check.checkModel (sample [bind e]) "demo" true).mapError (·.msg))
+  let c := Cx.forCall aliased r.unit r.key r.fn.name.text
+  unless read aliased == some .nat && (site c sp).isOk do
+    throw <| IO.userError "expected the occurrence check alone to catch the overwritten guard"
+  let .error (.alias 0 (.expression,608,609)) := checkSpans aliased
+    | throw <| IO.userError "duplicate syntax did not hit the occurrence check"
+  let .error ⟨.limit .siteConflict,0,_,s,_⟩ := roots aliased
+    | throw <| IO.userError "duplicate syntax escaped selection"
+  unless s == sp do throw <| IO.userError "selection rejected the wrong occurrence"
+  IO.println "Checked committed guard, disjoint write, same-site replay and duplicate syntax"
+
 -- Spend the production budget one guard at a time.
 private def guardStmts (count : Nat) : List Stmt :=
   (List.range count).map fun i =>

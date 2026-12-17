@@ -861,6 +861,59 @@ theorem changedResult :
   have hit := pairSignature substituted (by simp [pairRecord,actionStart,start])
   simp [BodyHistory.signature,pair] at hit
 
+private def seven : SExpr := .mk (.int 7) ⟨608,609⟩
+
+/-- Replay a single site with a new expected type. The second call
+satisfies Progress and passes the site check while changing the raw read.
+It is outside the committed statement trace. -/
+theorem slotReplay :
+    ∃ v post w later,
+      (Check.exprAt 4 seven none).run start = .ok (v,post) ∧
+      (Check.exprAt 4 seven (some .nat)).run post = .ok (w,later) ∧
+      BodyHistory.Pass.Progress true post later ∧
+      v.ty = .int ∧ w.ty = .nat ∧
+      TypeWrite.slot post "test" seven.sp = some .int ∧
+      (ctx later).tyAtRec 0 seven.sp = some .nat ∧
+      TypeWrite.Survives (ctx post) post seven.sp ∧
+      BodyLimits.site (ctx later) seven.sp = .ok () ∧
+      ¬ TypeWrite.Survives (ctx later) post seven.sp := by
+  let post := { start with typed := #[("",seven.sp,.int)], tyAt := start.tyAt.insert (0,608,609) .int }
+  let inner := { post with tyAt := post.tyAt.insert (0,608,609) .int }
+  let later := { inner with
+    typed := #[("",seven.sp,.int),("",seven.sp,.nat)]
+    tyAt := inner.tyAt.insert (0,608,609) .nat
+    typeClash := inner.afterType .expression none seven.sp .int }
+  have first : (Check.exprAt 4 seven none).run start =
+      .ok ({ ty := .int, lit := some 7 },post) := by
+    rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
+    have body : (Check.exprBodyAt 2 seven none).run start =
+        .ok ({ ty := .int, lit := some 7 },start) := by rfl
+    rw [body,BodyHistory.okBind]
+    simp [Check.unit,StateT.run_bind,StateT.run_get,StateT.run_set,
+      post,start,seven,Expr.sp]
+    rfl
+  have again : (Check.exprAt 4 seven (some .nat)).run post =
+      .ok ({ ty := .nat, lit := some 7 },later) := by
+    rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
+    have body : (Check.exprBodyAt 2 seven (some .nat)).run post =
+        .ok ({ ty := .int, lit := some 7 },post) := by rfl
+    rw [body,BodyHistory.okBind]
+    simp [Check.unit,StateT.run_bind,StateT.run_get,StateT.run_set,
+      post,start,seven,Expr.sp]
+    rfl
+  refine ⟨_,_,_,_,first,again,((BodyHistory.Pass.step 4).exprAt _ _).progress again,
+    rfl,rfl,?_,?_,⟨by intro h; contradiction,?_⟩,?_,?_⟩
+  · simp [TypeWrite.slot,seven,Expr.sp,post,start]
+  · simp [ctx,Cx.tyAtRec,Cx.forCall,seven,Expr.sp,later,inner,post,start]
+  · simp [TypeWrite.slot,ctx,Cx.tyAtRec,Cx.forCall,post,start]
+  · simp [BodyLimits.site,BodyLimits.typeSite,BodyLimits.typed,BodyLimits.layout,
+      Bind.bind,Except.bind,Cx.tyAtRec,Cx.wantAtRec,ctx,Cx.forCall,seven,Expr.sp,
+      later,inner,post,start,St.afterType]
+    rfl
+  · intro kept
+    have h := kept.2
+    simp [TypeWrite.slot,ctx,Cx.tyAtRec,Cx.forCall,seven,later,inner,post,start,Expr.sp] at h
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -958,6 +1011,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.pairedSetup, ``Calls.Link.same, ``Calls.Link.trans, ``Calls.Link.ofEffect,
     ``Calls.visitLinks, ``Calls.blockLinks, ``Calls.blockSignature, ``Calls.writesLink,
     ``StmtReached.headSignature, ``StmtReached.boundSignature, ``pairSignature, ``changedResult,
+    ``slotReplay,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
