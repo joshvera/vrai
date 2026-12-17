@@ -41,9 +41,9 @@ example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
     ``patternInduction, ``bodyInduction, ``letWild, ``letEmpty,
     ``freshRead, ``injectAt, ``payloadSlot, ``Arguments.tuple,
     ``positional, ``inferredSome, ``genericNullary, ``rowPayload, ``namedVariant,
-    ``LiteralTree.lookups, ``GuardReads.cases, ``stepMatch, ``ArmRuns.origins,
+    ``LiteralTree.lookups, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
-    ``checkedBounds, ``scannedRange, ``noComponents, ``predicatePlan,
+    ``checkedBounds, ``scannedRange, ``predicatePlan,
     ``Short.slot, ``suppliedRow, ``flatStep]
   for name in names do
     for ax in ← Lean.collectAxioms name do

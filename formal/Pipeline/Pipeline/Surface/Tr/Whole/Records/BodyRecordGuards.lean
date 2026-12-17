@@ -1,11 +1,11 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtChildren
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
 /-! F0019, #440. Obtain the pattern and suffix obligations of GuardCases
 from the actual checked guard. No target pattern result is an input. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St)
+open BodyHistory
 open BodyStmt (StmtReached scanCx)
 open BodyStmt.Guard (Lookups Each)
 
@@ -39,56 +39,37 @@ theorem LiteralTree.lookups {p : Pattern} (tree : LiteralTree p) (a : Cx)
           apply rest
           exact fun q h => all q (List.mem_cons_of_mem _ h)
 
-/-- Only the final type read and the constructor lookups that a pattern
-actually makes remain. The latter follow the intervening checker writes. -/
-structure GuardReads (rs : BodyLimits.RequestRoots st) : Prop where
-  recorded : ∀ {d b p e s ss tail n Γ c v u},
-    StmtReached rs true (d+1) b (.requireLet p e s :: ss) tail n Γ c →
-    (Check.exprAt d e none).run b = .ok (v,u) → c.tyAtRec c.unit e.sp = some v.ty
-  constructors : ∀ {d b p e s ss tail n Γ c v u pat a},
-    StmtReached rs true (d+1) b (.requireLet p e s :: ss) tail n Γ c →
-    (Check.exprAt d e none).run b = .ok (v,u) →
-    PatternPath rs d u p v.ty →
-    (Check.patternAt d p v.ty none).run u = .ok (pat,a) →
-    ¬ LiteralTree p → Lookups (scanCx c) d u p v.ty
-
-/-- The scrutinee's checker output is the input to patternAt. Its lexical
-frame follows from expression stability. The scan fixes the pattern fuel.
-After the refutability check, determinism identifies the very same list
-of lets and context for any successful matchPat equation. -/
-theorem GuardReads.cases (reads : GuardReads rs)
-    (selected : BodyLimits.roots st = .ok rs) (expr : BodySound.Expressions rs) :
-    BodySound.GuardCases rs where
-  recorded := reads.recorded
-  pattern := by
-    intro d b p e s ss tail n Γ c v u pat a missing m σ site rhs path run miss layout
-    obtain ⟨_,raw,found,scan⟩ := site.matchRead selected
-    rw [Cx.checkTy,reads.recorded site rhs] at found
-    have eq : v.ty = raw := Except.ok.inj found
-    rw [← eq] at scan
-    have lookup : Lookups (scanCx c) d u p v.ty := by
-      by_cases h : LiteralTree p
-      · exact h.lookups _ _ _ _
-      exact reads.constructors site rhs path run h
-    obtain ⟨body,unit,owner,record,_⟩ :=
-      (expr.cases site).stable (.guardLet site) rhs
-    have frame : BodyStmt.Frame u Γ c := by
-      refine ⟨unit.trans site.frame.unit,owner.trans site.frame.owner,site.frame.active,
-        record.trans site.frame.recording,?_,?_⟩
-      · rw [body]; exact site.frame.scope.receiver
-      · rw [body]; exact site.frame.scope.visible
-    rw [← site.finalState] at layout
-    obtain ⟨r,hit,valid⟩ := BodyStmt.Guard.checked (scanCx c) d run lookup
-      (Φ := .empty) (c := c.deeper) rfl rfl layout
-      (BodyStmt.Guard.protectedTemp (c := c) (.inl rfl)) BodyStmt.Guard.variableRead scan
-    have bound : Γ.extend (c.temp "l") σ (c.temp "l") = some σ := by simp [TyEnv.extend]
-    refine ⟨fun _ => ⟨r,hit,valid.ready bound,valid.test bound⟩,?_⟩
-    intro other same
-    obtain rfl := Except.ok.inj (hit.symm.trans same)
-    have state := BodyStmt.missingState miss
-    subst m
-    obtain ⟨post,_,_⟩ := valid.post (frame.temp (σ := σ) site.path.spare (.inl rfl))
-      site.path.separate site.path.spare.deeper
-    exact ⟨valid.state.trans site.finalState,post⟩
+/-- The successful guard fixes one result for both the Boolean test and
+the continuation. The shared checker proof supplies constructor agreement
+even for paths and nested payloads. -/
+theorem guardPlan {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b u a m : St}
+    {d n : Nat} {p : Pattern} {e tail : SExpr} {s : Span} {xs : List SStmt}
+    {v : Check.V} {pat : Check.IPat} {missing} {σ : Ty}
+    (selected : BodyLimits.roots st = .ok rs)
+    (modes : BodySound.Modes) (expr : BodySound.Expressions rs) (read : BodyStmt.GuardTypeAt rs)
+    (here : StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail (n+1) Γ c)
+    (run : (Check.exprAt d e none).run b = .ok (v,u))
+    (checked : (Check.patternAt d p v.ty none).run u = .ok (pat,a))
+    (miss : (Check.missing v.ty [pat]).run a = .ok (some missing,m))
+    (layout : Front.lay st Front.layDepth v.ty = some σ) :
+    ∃ r : PRes Φ, matchPat (n+1) c.deeper p v.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
+      (∃ test, r.cond (Γ.extend (c.temp "l") σ) = .ok test) ∧
+      BodyStmt.Ready r.lets (Γ.extend (c.temp "l") σ) ∧
+      BodyStmt.Post st m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx := by
+  have same := BodyStmt.missingState miss
+  subst m
+  obtain ⟨_,raw,hit,scan⟩ := here.matchRead selected
+  rw [read here run hit] at scan
+  have keep := (expr.cases here).stable (.guardLet here) run
+  have after := (modes.expressionFrame selected here).transport keep
+  have frame : BodyStmt.Frame u Γ c :=
+    ⟨after.unit,after.owner,here.frame.active,after.recording,after.scope⟩
+  rw [← here.finalState] at layout
+  obtain ⟨r,matched,test,ready,owner,scope⟩ :=
+    BodyStmt.Guard.matching (Φ := Φ) (a := scanCx c) frame here.path.separate
+      here.path.spare rfl rfl (BodyStmt.constructorReads selected read here run checked)
+      checked miss layout scan
+  exact ⟨r,matched,test,ready,BodyStmt.patternPost here.finalState
+    ((BodyStmt.patternCaller Φ (n+1)).1 _ _ _ _ _ _ matched) frame (((Pass.step d).patternAt _ _ _).run checked) owner scope⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
