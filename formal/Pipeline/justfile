@@ -192,11 +192,11 @@ experimental-whole-batch:
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
     lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
     lake build Pipeline.Surface.Tr.Whole.Records.BodySound Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyQuantValues Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders Pipeline.Surface.Tr.Whole.Records.BodyQuantActions
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyQuantValues Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders Pipeline.Surface.Tr.Whole.Records.BodyQuantActions Pipeline.Surface.Tr.Whole.Records.BodyQuantSets
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyQuantTest.lean | tee "$log"
-    grep -Fxq 'Verified 68 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 72 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Checked Some(None) translation at five and six fuel' "$log"
