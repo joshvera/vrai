@@ -1,0 +1,79 @@
+name: Reduction impact 492
+on:
+  push:
+    branches: [codex/reduction-impact-492]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 3c23af4a5f7b2ab2115eb0bc915d5acf912190ac
+          path: main
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 230fae299e144e860758d007eba02b75841151f1
+          path: fix
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just --justfile ci/experimental/reduction492/justfile build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engines
+          path: bin/
+          if-no-files-found: error
+  compare:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [coi, por, both]
+        backend: [vm, jit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: engines
+          path: bin
+      - uses: extractions/setup-just@v3
+      - run: just --justfile ci/experimental/reduction492/justfile compare ${{ matrix.mode }} ${{ matrix.backend }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: impact-${{ matrix.mode }}-${{ matrix.backend }}
+          path: impact.jsonl
+          if-no-files-found: error
+  summary:
+    needs: [compare]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: impact-*
+          path: raw
+      - uses: extractions/setup-just@v3
+      - run: just --justfile ci/experimental/reduction492/justfile summary
+  scan-logs:
+    needs: [build, compare, summary]
+    if: always()
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

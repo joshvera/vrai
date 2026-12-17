@@ -1,0 +1,31 @@
+[working-directory: '../../..']
+build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    src=$PWD/ci/experimental/reduction492
+    mkdir bin
+    for label in main fix; do
+      tree="$RUNNER_TEMP/$label"
+      mkdir "$tree"
+      git -C "$label" archive HEAD spock | tar -x -C "$tree"
+      git -C "$label" rev-parse HEAD > "bin/$label.sha"
+      (
+        cd "$tree/spock"
+        python3 "$src/observe.py"
+        cp "$src/impact.rs" crates/spock_engine/examples/impact.rs
+        cargo +1.97 build --locked --profile gate -p spock_engine --example impact
+      )
+      cp "$tree/spock/target/gate/examples/impact" "bin/$label"
+    done
+    diff -qr main/spock/examples fix/spock/examples
+    diff -qr main/spock/specs fix/spock/specs
+    sha256sum bin/*
+
+[working-directory: '../../..']
+compare mode backend:
+    chmod +x bin/main bin/fix
+    python3 -u ci/experimental/reduction492/compare.py {{mode}} {{backend}}
+
+[working-directory: '../../..']
+summary:
+    python3 ci/experimental/reduction492/summary.py
