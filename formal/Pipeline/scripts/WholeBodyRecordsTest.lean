@@ -30,6 +30,14 @@ example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
   · exact .int
   · exact .bool
 
+-- The alternative costs one extra probe. At one unit the wildcard
+-- has no fuel, at two the very same branch supplies its body.
+example (s : Span) (body : SExpr) (name : String) (fields : List PatternField) :
+    let arms : Arms := [.mk (.mk (.or [.mk .wild s]) s) body s]
+    ctorArm name fields 1 arms = .error exhausted ∧
+      ctorArm name fields 2 arms = .ok ([],body) := by
+  exact ⟨rfl,rfl⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``committedVisit, ``emptyTuple, ``tupleCons, ``emptyRecord,
@@ -44,7 +52,7 @@ example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
     ``LiteralTree.lookups, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
-    ``Short.slot, ``suppliedRow, ``flatStep]
+    ``Short.slot, ``suppliedRow, ``flatStep, ``flatFailure, ``retryStep]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
