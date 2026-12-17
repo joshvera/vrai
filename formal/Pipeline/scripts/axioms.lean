@@ -1,6 +1,5 @@
 import Lean
 import Pipeline
-import Pipeline.Proofs.Big
 import Pipeline.Surface.Tr.Refine
 import Pipeline.Surface.Tr.FxAlpha
 import Pipeline.Surface.Tr.FxRefine
@@ -8,7 +7,11 @@ open Lean Core
 
 /-! Fails unless every theorem uses only Lean's three axioms, plus, for the compiled verdicts
 listed in `native`, the one axiom `native_decide` adds for that theorem (and, for a theorem in
-`derived`, the axiom of the compiled verdict it follows from). -/
+`derived`, the axiom of the compiled verdict it follows from).
+
+This is the audit of the modules `Pipeline` imports (the default `lake build`). The theorems of
+`Pipeline.Proofs.Big`, `Pipeline.Proofs.Gen` and `Pipeline.Proofs.Nightly` are in
+`axioms_nightly.lean`, which `pipeline.yml` runs after building them. -/
 
 def std : List Lean.Name := [``propext, ``Classical.choice, ``Quot.sound]
 
@@ -269,11 +272,6 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.IR.verifyRefineIR_sound, ``Pipeline.Surface.elabRefinesIR,
   ``Pipeline.Surface.elabStabIR, ``Pipeline.Surface.elabRefinesAgree,
   ``Pipeline.Surface.ElabRefinesAgree.refines,
-  ``Pipeline.Proofs.tokenRingStab33IR, ``Pipeline.Proofs.tokenRingLeads33IR,
-  ``Pipeline.Proofs.tokenRingMutantStab_ir, ``Pipeline.Proofs.tokenRingFalseStab_ir,
-  ``Pipeline.Proofs.tokenRingFalseLeads_ir, ``Pipeline.Proofs.flipRefinesIR,
-  ``Pipeline.Proofs.flipRefinesStrongIR, ``Pipeline.Proofs.flipWeak_rejected_ir,
-  ``Pipeline.Proofs.flipDropped_rejected_ir, ``Pipeline.Proofs.flipWrongMap_rejected_ir,
   -- M7: liveness, refinement and violations on orbit representatives
   ``Pipeline.IR.lowerVal_lowers, ``Pipeline.IR.orbitAll_sound, ``Pipeline.IR.checkStabSym_sound,
   ``Pipeline.IR.checkLeadsSym_sound, ``Pipeline.IR.verifyStabSym_sound,
@@ -342,7 +340,6 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.Ewd998.sys_sub, ``Pipeline.Proofs.Ewd998.fourRefines,
   ``Pipeline.Proofs.Ewd998.fourSimOut, ``Pipeline.Proofs.Ewd998.fourLeadsTo,
   ``Pipeline.Proofs.Ewd998.fourNonvacuous,
-  ``Pipeline.Proofs.Gen.Ewd998Four.admissible, ``Pipeline.Proofs.Gen.Ewd998Four.nonvacuous,
   ``Pipeline.Proofs.pruned_engine_none, ``Pipeline.Proofs.pruned_engine_vacuous,
   ``Pipeline.Proofs.pruned_fairC, ``Pipeline.Proofs.pruned_rejected,
   ``Pipeline.Proofs.pruned_safeC, ``Pipeline.Proofs.pruned_machineClosedC,
@@ -451,14 +448,13 @@ def native : List Lean.Name := [
   ``Pipeline.Proofs.ElabFx.tokenRingLive_needs_served,
   ``Pipeline.Proofs.ElabFx.tokenRingLive_arrives,
   ``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
-  ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
+  ``Pipeline.Proofs.paxosThree,
   ``Pipeline.Proofs.tokenRing44_ir, ``Pipeline.Proofs.tokenRing55_ir,
   ``Pipeline.Proofs.paxosThree_ir,
   ``Pipeline.Proofs.tokenRingStab55, ``Pipeline.Proofs.tokenRingStab66,
   ``Pipeline.Proofs.Elab.tokenRingSix, ``Pipeline.Proofs.Elab.tokenRingSixStab,
-  ``Pipeline.Proofs.Elab.paxosThreeAcceptors, ``Pipeline.Proofs.Elab.paxosThreeBallots,
+  ``Pipeline.Proofs.Elab.paxosThreeAcceptors,
   ``Pipeline.Proofs.paxosThreeSym_ir, ``Pipeline.Proofs.paxosLopsided_rejected,
-  ``Pipeline.Proofs.paxosThreeBallotsSym_ir,
   ``Pipeline.Proofs.ElabRefine.ewd840Sync, ``Pipeline.Proofs.ElabRefine.pcrProductStages,
   ``Pipeline.Proofs.ElabRefine.pcrStagesClean,
   ``Pipeline.Proofs.ElabRefine.paxosThreeAcceptorsVoting,
@@ -485,29 +481,6 @@ def native : List Lean.Name := [
   -- S3b: temporal properties under the model's fairness
   ``Pipeline.Proofs.ElabProps.hourClockLive, ``Pipeline.Proofs.ElabProps.schedulingAllocatorThree,
   ``Pipeline.Proofs.ElabProps.tokenRingSixProps,
-  -- M8: through the IR, each with the Typed TLA route's answer in the same run
-  ``Pipeline.Proofs.tokenRingStab55_ir, ``Pipeline.Proofs.Elab.tokenRingSixStabIR,
-  ``Pipeline.Proofs.ElabRefine.ewd840SyncIR, ``Pipeline.Proofs.ElabRefine.parReachReachableIR,
-  ``Pipeline.Proofs.ElabRefine.pcrProductStagesIR, ``Pipeline.Proofs.ElabRefine.pcrStagesCleanIR,
-  ``Pipeline.Proofs.ElabRefine.paxosThreeAcceptorsVotingIR,
-  ``Pipeline.Proofs.ElabRefine.votingThreeBallotsConsensusIR,
-  ``Pipeline.Proofs.ElabRefine.voteProofConsensusIR,
-  ``Pipeline.Proofs.ElabRefine.voucherIssueLifeCycleIR,
-  ``Pipeline.Proofs.ElabRefine.barriersSixBarrierIR,
-  ``Pipeline.Proofs.ElabRefine.votingThreeAcceptorsConsensusIR,
-  ``Pipeline.Proofs.ElabRefine.germanControlCmpIR, ``Pipeline.Proofs.ElabRefine.germanDataControlIR,
-  ``Pipeline.Proofs.ElabRefine.tlcmcReachabilityIR,
-  ``Pipeline.Proofs.ElabRefine.schedulingAllocatorSimpleIR,
-  ``Pipeline.Proofs.ElabRefine.allocatorImplementationSchedulingIR,
-  ``Pipeline.Proofs.ElabRefine.writeThroughCacheInternalIR,
-  ``Pipeline.Proofs.ElabRefine.writeThroughCacheLiveIR,
-  ``Pipeline.Proofs.ElabRefine.writeThroughCacheLiveEachIR,
-  ``Pipeline.Proofs.ElabRefine.voteProofConsensusIR32,
-  ``Pipeline.Proofs.ElabRefine.ewd840Unfair_rejectedIR,
-  ``Pipeline.Proofs.ElabRefine.pcrProductDropped_rejectedIR,
-  ``Pipeline.Proofs.ElabRefine.paxosIdentity_rejectedIR,
-  ``Pipeline.Proofs.ElabRefine.paxosSpecStronger_rejectedIR,
-  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejectedIR,
   -- M7: on orbit representatives
   ``Pipeline.Proofs.ElabRefineSymNative.votingThreeAcceptorsConsensus,
   ``Pipeline.Proofs.ElabRefineSymNative.votingThreeAcceptorsSafe,
@@ -532,19 +505,6 @@ def native : List Lean.Name := [
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [
   (``Pipeline.Proofs.Ewd998.ewd998Four, ``Pipeline.Proofs.Ewd998.four_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Small.safe, ``Pipeline.Proofs.Gen.Ewd998Small.model_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Four.safe, ``Pipeline.Proofs.Gen.Ewd998Four.model_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Five.safe, ``Pipeline.Proofs.Gen.Ewd998Five.model_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Six.safe, ``Pipeline.Proofs.Gen.Ewd998Six.model_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Four.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Four.leads_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Five.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Five.leads_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Six.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Six.leads_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Four.refines, ``Pipeline.Proofs.Gen.Ewd998Four.refine_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Five.refines, ``Pipeline.Proofs.Gen.Ewd998Five.refine_elab),
-  (``Pipeline.Proofs.Gen.Ewd998Six.refines, ``Pipeline.Proofs.Gen.Ewd998Six.refine_elab),
-  (``Pipeline.Proofs.Gen.LockHsTwoProcs.safe, ``Pipeline.Proofs.Gen.LockHsTwoProcs.model_elab),
-  (``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0.refines, ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0.refine_elab),
-  (``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref1.refines, ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref1.refine_elab),
   (``Pipeline.Proofs.Ewd998.ewd998FourRefines, ``Pipeline.Proofs.Ewd998.refine_elab),
   (``Pipeline.Proofs.Ewd998.ewd998FourLeadsTo, ``Pipeline.Proofs.Ewd998.leads_elab),
   (``Pipeline.Proofs.ElabFx.tokenRingBag_transfers, ``Pipeline.Proofs.ElabFx.tokenRingBag),
@@ -554,9 +514,7 @@ def derived : List (Lean.Name × Lean.Name) := [
   (``Pipeline.Proofs.tokenRing44IR, ``Pipeline.Proofs.tokenRing44_ir),
   (``Pipeline.Proofs.tokenRing55IR, ``Pipeline.Proofs.tokenRing55_ir),
   (``Pipeline.Proofs.paxosThreeIR, ``Pipeline.Proofs.paxosThree_ir),
-  (``Pipeline.Proofs.paxosThreeSym, ``Pipeline.Proofs.paxosThreeSym_ir),
-  (``Pipeline.Proofs.paxosThreeBallotsSym, ``Pipeline.Proofs.paxosThreeBallotsSym_ir),
-  (``Pipeline.Proofs.tokenRingStab55IR, ``Pipeline.Proofs.tokenRingStab55_ir)]
+  (``Pipeline.Proofs.paxosThreeSym, ``Pipeline.Proofs.paxosThreeSym_ir)]
 
 #eval show CoreM Unit from do
   let nativeAx (n : Lean.Name) (a : Lean.Name) : Bool :=

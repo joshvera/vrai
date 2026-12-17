@@ -1,12 +1,18 @@
-# The full formal/Pipeline Lean build and its audits: `lake build`, no sorry, Pipeline.Proofs.Big,
-# the axiom audit (scripts/axioms.lean), and the generated proof-certificate modules (F0017 M2a,
-# M2b) against their generators. pipeline.yml runs it before the differential checks; lean-full.yml
-# runs it alone on pushed lane branches. Leaves formal/Pipeline/build.log and the Lake build in place.
+# The full formal/Pipeline Lean build and its audits: `lake build`, no sorry, the axiom audit
+# (scripts/axioms.lean), and, unless `heavy` is "false", the long compiled runs outside the default
+# build: Pipeline.Proofs.Big, Pipeline.Proofs.Nightly (the IR-route duplicates of verdicts the
+# default build proves on the Typed TLA route), their audit (scripts/axioms_nightly.lean), and the
+# generated proof-certificate modules (F0017 M2a, M2b) against their generators. pipeline.yml runs
+# everything before the differential checks; lean-full.yml runs it alone on pushed lane branches
+# with heavy "false". Leaves formal/Pipeline/build.log and the Lake build in place.
 name: pipeline-build
 description: the full formal/Pipeline build, sorry and axiom audits, and generated-module checks
 inputs:
   save-cache:
     description: "'false' restores the Lake cache without saving it, 'off' builds without restoring it"
+    default: "true"
+  heavy:
+    description: "'false' skips Proofs.Big, Proofs.Nightly, their axiom audit and the generated-module checks (pipeline.yml runs them nightly)"
     default: "true"
   source:
     description: "Checkout containing formal/Pipeline (use off for a separate checkout)"
@@ -29,15 +35,29 @@ runs:
       shell: bash
       run: |
         if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
-        lake build Pipeline.Proofs.Big
+        # A checkout from before the nightly split (the pinned lowering fixtures) audits
+        # Proofs.Big inside axioms.lean, so it builds Proofs.Big first, as it always did.
+        if [[ ! -f scripts/axioms_nightly.lean ]]; then lake build Pipeline.Proofs.Big; fi
         lake env lean scripts/axioms.lean
+    - name: the long compiled runs and the generated modules' theorems (nightly), with their axiom audit
+      if: inputs.heavy != 'false'
+      working-directory: ${{ inputs.source }}/formal/Pipeline
+      shell: bash
+      run: |
+        # Nothing to add for a checkout from before the split: its axioms.lean covered Proofs.Big.
+        [[ -f scripts/axioms_nightly.lean ]] || exit 0
+        lake build Pipeline.Proofs.Big Pipeline.Proofs.Nightly 2>&1 | tee nightly-build.log
+        if grep -nE "declaration uses .sorry.|sorryAx" nightly-build.log; then exit 1; fi
+        lake env lean scripts/axioms_nightly.lean
     - name: the generated modules of the proof certificate (F0017 M2a) are what their scripts write
+      if: inputs.heavy != 'false'
       working-directory: ${{ inputs.source }}/formal/Pipeline
       shell: bash
       run: |
         python3 scripts/proofcert_ewd998.py 4 | cmp - Pipeline/Proofs/Ewd998/Shallow.lean
         lake env lean --run scripts/proofcert_model.lean | cmp - Pipeline/Proofs/Ewd998/Model.lean
     - name: the generated proofs of ewd998 at 3 to 6 nodes and lock_hs (F0017 M2b) are what the generator writes
+      if: inputs.heavy != 'false'
       working-directory: ${{ inputs.source }}/formal/Pipeline
       shell: bash
       run: |
