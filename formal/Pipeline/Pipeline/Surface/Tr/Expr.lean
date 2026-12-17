@@ -214,6 +214,32 @@ def matchChain {Φ τ} (tmp : Var)
     let r ← matchChain tmp branch (Γ.extend tmp rTy) ((k', p') :: rest) tv
     return Tm.matchSum s x b tmp r
 
+/-- The tag of a successful injection, looking through payload bindings. -/
+private def isLeftTag : TypedTLA.Expr → Option Bool
+  | .inl _ => some true
+  | .inr _ => some false
+  | .letIn _ _ body => isLeftTag body
+  | _ => none
+
+/-- If the keys both evaluate, can we tell their values apart? In particular,
+an inlined match on the first key can swap the two tags. Check both the
+actual argument and the scrutinee before using that fact. -/
+private def keysApart : TypedTLA.Expr → TypedTLA.Expr → Bool
+  | .intLit a, .intLit b => a != b
+  | .atomLit a, .atomLit b => a != b
+  | .boolLit a, .boolLit b => a != b
+  | .inl _, .inr _ | .inr _, .inl _ => true
+  | .var a, .letIn x (.var b) (.matchSum (.var y) _ l _ r) =>
+    a == b && x == y && isLeftTag l == some false && isLeftTag r == some true
+  | _, _ => false
+
+/-- Keep the direct update spine used by the lowering check when the translated
+keys are visibly distinct. Anything else needs the runtime domain test. -/
+private def freshLiteralKey (key : TypedTLA.Expr) : TypedTLA.Expr → Bool
+  | .mapEmpty => true
+  | .mapUpdate prev k _ => keysApart k key && freshLiteralKey key prev
+  | _ => false
+
 -- One command for the whole block: its match compilation outgrows the default budget.
 set_option maxHeartbeats 1000000 in
 mutual
@@ -478,13 +504,27 @@ def trListAt : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → 
   | fuel + 1, Φ, Γ, cx, τ, e :: es => do
     return (← trAt fuel Φ Γ cx τ e) :: (← trListAt fuel Φ Γ cx τ es)
 
-/-- `elab`'s map literal: `mapUpdate`s from the empty map, in order. -/
+/-- A literal evaluates each key once and fails on a duplicate before evaluating
+its value. Bind the partial map with the key so the guard never copies the prefix. -/
 def trEntries : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (kt vt : Ty) → List (SExpr × SExpr) →
     Tm Φ Γ (.map kt vt) → E (Tm Φ Γ (.map kt vt))
   | 0, _, _, _, _, _, _, _ => fuelErr
   | _ + 1, _, _, _, _, _, [], m => pure m
   | fuel + 1, Φ, Γ, cx, kt, vt, (k, v) :: rest, m => do
-    trEntries fuel Φ Γ cx kt vt rest (Tm.mapUpdate m (← trAt fuel Φ Γ cx kt k) (← trAt fuel Φ Γ cx vt v))
+    let key ← trAt fuel Φ Γ cx kt k
+    let next ← if freshLiteralKey key.e m.e then do
+      pure (Tm.mapUpdate m key (← trAt fuel Φ Γ cx vt v))
+    else do
+      let x := cx.temp "entry"
+      let ty := Ty.pair (.map kt vt) kt
+      let p ← varAt (Φ := Φ) (Γ := Γ.extend x ty) x ty
+      let acc := Tm.fst p
+      let idx := Tm.snd p
+      let value ← trAt fuel Φ (Γ.extend x ty) cx.deeper vt v
+      pure (Tm.letIn x (Tm.pair m key)
+        (Tm.ite (Tm.mem idx (Tm.mapDom acc)) (Tm.unreachable (.map kt vt))
+          (Tm.mapUpdate acc idx value)))
+    trEntries fuel Φ Γ cx kt vt rest next
 
 /-- A name in an expression, as `check` resolved it. -/
 def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → E (STm Φ Γ)
