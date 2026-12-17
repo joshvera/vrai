@@ -209,17 +209,25 @@ private def testType (s : Check.St) (label : String) (rule : Rule) (poison : Boo
   let before := if dest then
       let st := if poison then seedWant s else s
       if rule == .destination then seedType st .int else st
+    else if rule == .probe then s
     else if poison then seedType s .bool
     else if rule == .narrow then seedType s .int else s
   let act : Check.M Unit := match rule with
     | .expression => discard <| Check.exprInner literal none
-    | .probe => discard <| Check.binary .in_ literal
+    | .probe => discard <| Check.binary .in_ (if poison then .mk (.bool true) key else literal)
         (.mk (.set [.mk (.int 1) ⟨27,28⟩]) ⟨26,29⟩) none ⟨20,29⟩
     | .nestedIf => discard <| Check.ifExpr nested none
     | .narrow => discard <| Check.expectedV literal {ty := .int, lit := some 3} (some .nat)
     | .destination => discard <| Check.expectedV (.mk (.path (path "x")) key) {ty := .int} (some .nat)
     | .path => discard <| Check.expr (.mk (.path (path "x")) key) (some .nat)
   let ordinary := !s.inMono && !s.synthetic
+  -- Poisoning the raw type would stop in exprInner, before the probe.
+  -- true in {1} must reach the separate expectedV check in every mode.
+  if poison && rule == .probe then
+    let .error d := act.run before | throw <| IO.userError s!"{label} accepted a Bool probe in a set of Int"
+    unless d.span == key && d.msg == "expected `Int`, found `Bool`" do
+      throw <| IO.userError s!"{label} expected membership type error, got {d.msg}"
+    return
   if poison && raw && ordinary then
     let .error d := act.run before | throw <| IO.userError s!"{label} overwrote a checked type"
     unless d.span == key && d.msg == "check: two expressions at this span have different types" do
