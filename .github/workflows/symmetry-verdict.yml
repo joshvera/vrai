@@ -35,7 +35,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: compare
+    needs: [compare]
     permissions:
       actions: read
       contents: read
