@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtCost
+import Pipeline.Surface.Tr.Whole.Records.BodyBindings
 
 /-! F0019, #440. Recover the source side of every action let from the
 head equation and its own successful suffix scan. No second probe is
@@ -52,10 +53,11 @@ private theorem ordinaryProbe
     (seen : BodyLimits.BlockScan (scanCx c) true n (.let_ p ann e s :: xs) tail)
     (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m))
     (plain : ¬ Draw p e) :
-    ∃ w, (∃ t, StepRhs d b m p ann e w t) ∨ (∃ call z, Probe d b ann e w (some call) z) := by
+    ∃ w u, (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧
+      (probeLet d p e w).run u = .ok ((),m) := by
   rw [Check.stepStmtAt] at head
   obtain ⟨w,u,read,h⟩ := bindRun head
-  refine ⟨w,probeCases read ?_⟩
+  refine ⟨w,u,read,?_⟩
   dsimp only at h
   generalize he : e.k = kind at h
   split at h
@@ -78,6 +80,39 @@ private theorem ordinaryProbe
       · contradiction
     · exact h
   · exact h
+
+/-- A non-path result checks its actual pattern after the step slot.
+The origin list alone would forget whether the pattern check succeeded. -/
+theorem destructRun {call : Check.ActionCall} {a u w}
+    (seen : BodyLimits.BlockScan (scanCx c) true n (.let_ p ann e s :: xs) tail)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m))
+    (plain : ¬ Draw p e) (miss : ∀ q pos, p ≠ .mk (.path q) pos)
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a))
+    (probe : (Check.actionCallAt d e).run a = .ok (some call,z))
+    (edge : (Check.addStep call.key).run z = .ok ((),u)) :
+    (Check.letPatternAt d p call.state (u.plainReturns.getD call.key .none)).run
+      (BodyBindings.push u ⟨.step,call.state,.none⟩) = .ok ((),m) := by
+  obtain ⟨_,_,annot,run⟩ := ordinaryProbe seen head plain
+  rw [read] at annot
+  cases annot
+  unfold probeLet at run
+  obtain ⟨_,_,found,next⟩ := bindRun run
+  rw [probe] at found
+  cases found
+  obtain ⟨_,_,add,rest⟩ := bindRun next
+  rw [edge] at add
+  cases add
+  dsimp only at rest
+  split at rest
+  · exact False.elim (miss _ _ rfl)
+  split at rest
+  · contradiction
+  obtain ⟨_,_,slot,body⟩ := bindRun rest
+  cases slot
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at body
+  obtain ⟨_,_,pat,last⟩ := bindRun body
+  cases last
+  exact pat
 
 /-- A choice binds the actual element type and only after the set
 has been checked. The checker also rejects a named argument here. -/
@@ -131,8 +166,8 @@ theorem StmtReached.letCases {P : Pattern → SExpr → Nat → Prop}
     exact choice j x one path pat pos fn arg sp w z v u t rfl
       (Nat.lt_of_succ_lt_succ budget) name rfl rfl read set ty write
   · obtain ⟨j,rfl,room⟩ := here.letRoom selected draw
-    obtain ⟨w,⟨t,rhs⟩ | ⟨call,z,probe⟩⟩ :=
-      ordinaryProbe (here.path.scanned selected here.scan) head draw
+    obtain ⟨w,_,read,run⟩ := ordinaryProbe (here.path.scanned selected here.scan) head draw
+    rcases probeCases read run with ⟨t,rhs⟩ | ⟨call,z,probe⟩
     · exact value j w t rfl room draw rhs
     · exact bound j w call z rfl room draw probe
 

@@ -35,10 +35,10 @@ def FieldBudget (a : Cx) (n : Nat) (qs : List (Pattern × CTy)) : Prop :=
   qs.length < n ∧ ∀ q i, (q,i) ∈ qs.zipIdx →
     BodyLimits.pattern a false (n-1-i) q.2 q.1 = .ok ()
 
-private theorem loopSeen {xs : List ((Pattern × CTy) × Nat)} {k : Nat}
-    (scan : (do for ((q,t),j) in xs do BodyLimits.pattern a false (k-j) t q
+theorem loopSeen {binding : Bool} {xs : List ((Pattern × CTy) × Nat)} {k : Nat}
+    (scan : (do for ((q,t),j) in xs do BodyLimits.pattern a binding (k-j) t q
                 BodyLimits.budget a s n "pattern fields") = .ok ()) :
-    0 < n ∧ ∀ q i, (q,i) ∈ xs → BodyLimits.pattern a false (k-i) q.2 q.1 = .ok () := by
+    0 < n ∧ ∀ q i, (q,i) ∈ xs → BodyLimits.pattern a binding (k-i) q.2 q.1 = .ok () := by
   induction xs with
   | nil =>
     rw [List.forIn_nil] at scan
@@ -48,7 +48,7 @@ private theorem loopSeen {xs : List ((Pattern × CTy) × Nat)} {k : Nat}
   | cons x xs ih =>
     obtain ⟨⟨q,t⟩,j⟩ := x
     rw [List.forIn_cons] at scan
-    cases h : BodyLimits.pattern a false (k-j) t q with
+    cases h : BodyLimits.pattern a binding (k-j) t q with
     | error _ =>
       simp only [h,Bind.bind,Except.bind] at scan
       contradiction
@@ -69,7 +69,7 @@ def checkFields (a : Cx) (s : Span) (n cost : Nat) (xs : List (Pattern × CTy)) 
 
 theorem fieldBudget {cost} (scan : checkFields a s n cost qs = .ok ()) :
     FieldBudget a (n+1-cost) qs := by
-  obtain ⟨room,all⟩ := loopSeen (xs := qs.zipIdx) (k := n-cost)
+  obtain ⟨room,all⟩ := loopSeen (binding := false) (xs := qs.zipIdx) (k := n-cost)
     (n := n+1-cost-qs.length) (a := a) (s := s) scan
   rw [show n-cost = n+1-cost-1 by omega] at all
   exact ⟨by omega,all⟩
