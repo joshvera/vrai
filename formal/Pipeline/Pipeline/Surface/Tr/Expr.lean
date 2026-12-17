@@ -631,6 +631,16 @@ def trResultBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStm
       let v ← trLetValue fuel Φ Γ cx ann v
       let b ← trResultBlock fuel Φ (Γ.extend (cx.name x.text) v.ty) (cx.bind x.text) rest tail
       return ⟨b.ty, Tm.letIn (cx.name x.text) v.tm b.tm⟩
+    | .let_ pat ann v _ :: rest =>
+      let tmp := cx.temp "l"
+      let c ← cx.checkTy v.sp
+      let v ← trLetValue fuel Φ Γ cx ann v
+      let r ← matchPat fuel cx.deeper pat c v.ty (fun _ => varAt tmp v.ty)
+      if !r.isTrue then throw "translator: a let with a pattern that may not match"
+      let τ ← cx.tyAt tail.sp
+      let b ← wrapLets r.lets (Γ.extend tmp v.ty) fun Γ' => do
+        (← trResultBlock fuel Φ Γ' r.cx rest tail).at τ "a Result continuation"
+      return ⟨τ, Tm.letIn tmp v.tm b⟩
     | _ => trBlock fuel Φ Γ cx stmts tail
 
 /-- A block of an expression: `let`s, then the tail. -/

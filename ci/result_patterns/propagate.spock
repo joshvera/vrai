@@ -12,8 +12,9 @@ fn classify(p: Input) -> Result<Bool, Reject> {
 }
 
 fn quotient(p: Input) -> Result<Int, Reject> {
+    let (a, b) = (1, 2);
     let small = classify(p)?;
-    Ok(if small { 6 / p.n } else { 10 })
+    Ok(if small { (a + b + 3) / p.n } else { 10 })
 }
 
 struct State { n: Int }

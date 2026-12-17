@@ -1443,9 +1443,11 @@ against Spock's lowerer and IR, and checks the defined example against the VM.
 `Result<T, E>` as the ordered variant `Ok(T) | Err(E)`. For a function-body
 `let x = e?;`, the typed translation evaluates `e` once. Only `Ok` runs
 the rest of the function. `Err` returns the same payload immediately, even
-when the function changes the success type. The checker requires identical
-error types. Named struct patterns use declaration indices for projections
-and coverage, so fields can be omitted with `..`, renamed or reordered.
+when the function changes the success type. Destructuring an earlier let
+keeps its bindings in scope and continues checking for later `?` bindings.
+The checker requires identical error types. Named struct patterns use
+declaration indices for projections and coverage, so fields can be omitted
+with `..`, renamed or reordered.
 The flat matcher checks the payload type before binding a name. For example,
 `Err(Zero)` tests the constructor `Zero` with the nested matcher. Treating it
 as a variable would also catch `Err(Negative)`.
