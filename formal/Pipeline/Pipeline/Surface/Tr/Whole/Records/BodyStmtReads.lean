@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartMatch
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartIf
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
@@ -133,7 +133,6 @@ theorem BeforeRhs.effect (start : BeforeRhs (p := p) step d b ann e w z) :
 
 namespace Calls
 
-set_option maxHeartbeats 1600000 in
 /-- The two expression wrappers only write type and coercion information. -/
 theorem wrapperTables {raw v u}
     (trace : BodyExpr.Trace d b e w raw m v u) :
@@ -142,19 +141,7 @@ theorem wrapperTables {raw v u}
   have first : a.resAt = m.resAt ∧ a.monoRes = m.monoRes := by
     exact Apart.innerTables trace.body inner
   rw [← first.1,← first.2]
-  cases w with
-  | none => cases expected; exact ⟨rfl,rfl⟩
-  | some ty =>
-    have ok := trace.accepts ty rfl
-    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at expected
-    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at expected
-    split at expected <;> split at expected <;> (try split at expected)
-    all_goals try solve | cases expected
-    all_goals
-      obtain ⟨_,_,get,final⟩ := bindRun expected
-      cases get
-      repeat' first | solve | cases final; exact ⟨rfl,rfl⟩
-                    | split at final
+  exact Apart.expectedTables expected
 
 theorem valueChildren {sp recv args v u} (site : CallSite e sp recv args)
     (skip : MaySkip d z w e) (allowed : ¬ Veto e)
@@ -750,12 +737,10 @@ theorem headChange {k}
       exact before (Apart.ty (valuesOfNoChange no) (sep.annotation _ rfl) h mid)
   · exact children sep path mid after
 
-/-- The least fuel of a counterexample supplies the recursive hypotheses
-for both ordinary expression checks and uncoerced probes. -/
-theorem bodyWrite {k} (change : Change sp (Hit c sp k)) :
-    Apart.BodyWrite ⟨c.key,c.unit,sp,k⟩ := by
-  apply Classical.byContradiction
-  intro no
+/-- Induction on checker fuel provides both the full expression check
+and the uncoerced probes used in binary chains. -/
+theorem noChange {k} : ¬ Change sp (Hit c sp k) := by
+  intro change
   let r : Apart.Slot := ⟨c.key,c.unit,sp,k⟩
   have step : ∀ d, Apart.Bodies r d := by
     intro d
@@ -774,15 +759,10 @@ theorem bodyWrite {k} (change : Change sp (Hit c sp k)) :
         unfold Apart.Slot.hit at hit
         rw [(Calls.wrapperTables trace).2] at hit
         exact hit
-      intro x w clear a b raw run late
-      apply Classical.byContradiction
-      intro early
+      intro x w clear
       cases d with
-      | zero => rw [Check.exprBodyAt.eq_def] at run; contradiction
-      | succ d =>
-        by_cases remaining : Apart.Remaining x.k
-        · exact no ⟨x,d,w,a,raw,b,clear,values.prev,ih,remaining,run,early,late⟩
-        · exact early (Apart.dispatch values.prev clear remaining run late)
+      | zero => rw [Check.exprBodyAt.eq_def]; exact Apart.failure
+      | succ d => exact Apart.dispatch values.prev ih.prev clear
   obtain ⟨x,d,w,a,v,b,clear,run,early,late⟩ := change
   obtain ⟨i,raw,u,rfl,trace⟩ := BodyExpr.traceExpr run
   apply early
@@ -792,9 +772,8 @@ theorem bodyWrite {k} (change : Change sp (Hit c sp k)) :
   exact late
 
 def Inherited (c : Cx) (sp : Span) (k : String) : Prop :=
-    (c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none ∧
-      c.st.resAt.get? (c.unit,sp.lo,sp.hi) = some (.fn k)) ∨
-    Apart.BodyWrite ⟨c.key,c.unit,sp,k⟩
+  c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none ∧
+    c.st.resAt.get? (c.unit,sp.lo,sp.hi) = some (.fn k)
 
 end Sites
 
@@ -809,11 +788,11 @@ theorem StmtReached.inherited {sp recv args k}
     (origin : Log.Origin b (.let_ p ann e s :: xs) tail c sp k) :
     Sites.Inherited c sp k := by
   cases origin with
-  | ordinary miss hit => exact .inl ⟨miss,hit⟩
+  | ordinary miss hit => exact ⟨miss,hit⟩
   | @specialized g model final history i q ss loc start finish same atBlock key action
       body entered prev block _ empty hit _ =>
-    right
-    apply Sites.bodyWrite
+    exfalso
+    apply Sites.noChange (sp := sp) (c := c) (k := k)
     have eq := same.symm.trans here.finalState
     clear same
     subst final

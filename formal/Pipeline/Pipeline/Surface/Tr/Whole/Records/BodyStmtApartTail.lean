@@ -36,8 +36,8 @@ theorem stepBranch (steps : Steps r d) (blocks : Blocks r d) : Branches r (d+1) 
     exact blocks _ _ (clearBlock clear eq)
   · exact steps _ _ clear
 
-private theorem loopThen {xs : List α} {init : β} {f : α → β → M (ForInStep β)}
-    {k : β → M Unit} (I : β → Prop) (start : I init)
+theorem loopThen {γ : Type} {xs : List α} {init : β} {f : α → β → M (ForInStep β)}
+    {k : β → M γ} (I : β → Prop) (start : I init)
     (body : ∀ x a, I a → ∀ ⦃s out t⦄, (f x a).run s = .ok (out,t) →
       (r.hit t → r.hit s) ∧ (match out with | .yield b | .done b => I b))
     (finish : ∀ b, I b → Safe r (k b)) : Safe r (forIn xs init f >>= k) := by

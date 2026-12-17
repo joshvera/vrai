@@ -142,6 +142,21 @@ private partial def safeCheck (g : MVarId) : TacticM Unit := g.withContext do
     return
   if e.isAppOf ``List.mapM then
     if let some _ ← observing? (withReducible g.assumption) then return
+  -- The conditional checker records types with a get followed by a set.
+  -- Keep the read state in scope until the update has been checked.
+  if e.isAppOf ``Bind.bind && e.appFn!.appArg!.isAppOf ``MonadState.get &&
+      (e.appArg!.find? (·.isAppOf ``MonadStateOf.set)).isSome then
+    let saved ← getGoals
+    if let some _ ← observing? (do
+      setGoals [g]
+      evalTactic (← `(tactic| solve
+        | intro s t a run hit
+          obtain ⟨_,_,read,run⟩ := BodyHistory.bindRun run
+          cases read
+          repeat' first | solve | cases run; exact hit
+                        | split at run))
+      unless (← getGoals).isEmpty do throwError "state update"
+      setGoals saved) then return
   if e.isAppOf ``modify then
     let [h] ← g.applyConst ``changeState | throwError "expected state update"
     let (_,h) ← h.intro1
@@ -171,7 +186,11 @@ private partial def safeCheck (g : MVarId) : TacticM Unit := g.withContext do
         if let some _ ← observing? (do
           -- Splitting a positional built-in exposes a concrete argument list.
           -- Solve list-shape equations before the parameters they determine.
-          for m in ← withReducible (g.apply x.toExpr) do
+          -- The checker and the local proof can elaborate the same
+          -- match expression with different generated matcher names.
+          let sub ← if e.isAppOf ``Check.exprAt then g.apply x.toExpr
+            else withReducible (g.apply x.toExpr)
+          for m in sub do
             unless ← m.isAssigned do
               if (← observing? m.refl).isNone then withReducible m.assumption
           pure ()) then return

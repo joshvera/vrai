@@ -1084,6 +1084,25 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "update lost its base resolution")
   unless (updated.monoRes.get? ("test",0,301,304)).isNone do
     throw (IO.userError "a child wrote at the struct name")
+  let join (x y : SExpr) (lo hi : Nat) : SExpr := .mk (.binary .union x y) ⟨lo,hi⟩
+  let chain := join (join (probe "pool" 441 []) (probe "pool" 451 []) 441 457)
+    (probe "pool" 461 []) 441 467
+  let empty : Block := .mk [] (.mk (.set []) ⟨411,413⟩) ⟨410,414⟩
+  let last : SExpr := .mk (.block (.mk [] (probe "pool" 471 []) ⟨470,478⟩)) ⟨470,478⟩
+  let inner : SExpr := .mk (.if_ (branch 421) (.mk [] chain ⟨440,468⟩) (some last)) ⟨420,479⟩
+  let conditional : SExpr := .mk (.if_ (branch 401) empty (some inner)) ⟨400,480⟩
+  let .ok (val,recorded) := (Check.exprAt 36 conditional none).run fn
+    | throw (IO.userError "a later typed chain did not supply the conditional type")
+  for i in [401,421] do
+    let some (.fn "read") := recorded.monoRes.get? ("test",0,i,i+4)
+      | throw (IO.userError s!"missing condition at {i}")
+  for i in [441,451,461,471] do
+    let some (.fn "pool") := recorded.monoRes.get? ("test",0,i,i+4)
+      | throw (IO.userError s!"missing binary or final else operand at {i}")
+  let some (.set .bool) := recorded.monoTy.get? ("test",0,420,479)
+    | throw (IO.userError "nested conditional lost its specialized type")
+  unless val.ty == .set .bool && (recorded.monoRes.get? ("test",0,420,479)).isNone do
+    throw (IO.userError "conditional changed type or wrote at the nested if span")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1650,11 +1669,14 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.Safe.usedCtorPath, ``Apart.Safe.needsContextAt, ``Apart.Safe.needsContext,
     ``Apart.Safe.scalarType?, ``Apart.Safe.derivedField, ``Apart.Safe.constTyAt,
     ``Apart.Safe.pathExprAt, ``Apart.innerTables, ``Apart.inner, ``Apart.Safe.findM?,
-    ``Apart.defaultClear, ``Apart.sameType, ``Apart.mapParts, ``Apart.simple, ``Sites.bodyWrite,
+    ``Apart.defaultClear, ``Apart.sameType, ``Apart.mapParts, ``Apart.simple, ``Sites.noChange,
     ``Apart.Safe.ensureMonoAt, ``Apart.Safe.defKey?At, ``Apart.Safe.methodKey, ``Apart.Safe.pureMethodAt,
     ``Apart.selfCall, ``Apart.method, ``Apart.call, ``Apart.dispatch,
     ``Apart.binderDomain, ``Apart.comprehension, ``Apart.fields,
     ``Apart.Safe.discard, ``Apart.guarded, ``Apart.plainMatch,
+    ``Apart.expectedTables, ``Apart.Safe.expectedV, ``Apart.Safe.pairCheckedV, ``Apart.Safe.binaryValuesAt,
+    ``Apart.operands, ``Apart.chain, ``Apart.Bodies.prev, ``Apart.Bodies.probe, ``Apart.pairRhs, ``Apart.pair,
+    ``Apart.defaultBinary, ``Apart.typedChain, ``Apart.binary, ``Apart.loopThen, ``Apart.conditional,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

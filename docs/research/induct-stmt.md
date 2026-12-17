@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 583 named
+The `experimental-whole-batch` recipe builds it and checks all 598 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -14,8 +14,8 @@ lookup equations. Neither asserts whole-model soundness.
 cuts the committed action at the let. A specialized hit must come
 from an earlier statement, a child check, a later statement or the
 tail. Each source subtree has zero occurrences of this resolution
-key. The remaining proof must exclude writes from disjoint syntax
-and separately account for ordinary fallback.
+key. The specialized table must therefore miss. Only an ordinary
+fallback read remains in `Sites.Inherited`.
 
 [`Apart.statement`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartStmt.lean)
 reduces both earlier and later statements to expression checks.
@@ -32,9 +32,9 @@ The control checks both conditions, both then blocks, the domain of
 an `any` binder and both alternatives. `Sites.Change` now requires an
 actual value expression run with a missing resolution site.
 
-[`Sites.bodyWrite`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
-uses induction on checker fuel to locate a first possible write in
-an expression body. It derives both child hypotheses at lower fuel.
+[`Sites.noChange`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+proves by induction on checker fuel that expressions cannot supply
+a specialized target for a disjoint resolution site.
 [`Apart.simple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartExpr.lean)
 rules out literals, paths, fields, indexing, projections, unary
 operations, ranges, tuples, sets, sequences, map literals, set and
@@ -55,6 +55,13 @@ through map comprehensions. [`Apart.guarded`](../../formal/Pipeline/Pipeline/Sur
 and `plainMatch` follow indexed arms even if inference changes their
 order. Controls check the domain and value of a map, then a struct
 update with a guard, both arm bodies, a scrutinee and a base call.
+
+[`Apart.binary`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartBinary.lean)
+carries the operand bounds through left-chain flattening and uncoerced
+pair checks. [`Apart.conditional`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartIf.lean)
+keeps the bounds for the current expression and every collected branch.
+The gate checks an empty first set, a later chain of unions and a final
+block. The nested conditional receives a type and no function resolution.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
