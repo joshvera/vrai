@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEntry
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRuns
 import Pipeline.Surface.Tr.Families.Boolean
 
 /-! F0019, #440. The expression body returns its intrinsic type. The
@@ -13,33 +13,18 @@ open BodyEntry (Entry Extends Scope scopeExtend)
 variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k d : Nat} {sp : Span}
   {before after : St} {want : Option Check.Ty} {v : V} {e : SExpr}
 
-/-- Recover the head of a successful checker bind without assuming its
-writes survive the suffix. This also works for instance checks. -/
-private theorem headRun {α β : Type} {x : Check.M α} {f : α → Check.M β} {y : β}
-    (run : (x >>= f).run before = .ok (y,after)) :
-    ∃ a mid, x.run before = .ok (a,mid) ∧ (f a).run mid = .ok (y,after) := by
-  rw [StateT.run_bind] at run
-  cases h : x.run before with
-  | error err => rw [h] at run; contradiction
-  | ok pair =>
-    obtain ⟨a,mid⟩ := pair
-    rw [h] at run
-    exact ⟨a,mid,rfl,run⟩
-
 /-- The two wrappers decrease depth separately. Preserve both boundaries
 so a future lookup law can distinguish narrowing from an inserted meet. -/
 theorem expectedRun
     (run : (Check.exprAt (d+2) e want).run before = .ok (v,after)) :
-    ∃ raw mid innerValue recorded,
+    ∃ raw mid recorded,
       (Check.exprBodyAt d e want).run before = .ok (raw,mid) ∧
-      (Check.exprInnerAt (d+1) e want).run before = .ok (innerValue,recorded) ∧
-      (Check.expectedV e innerValue want).run recorded = .ok (v,after) := by
+      (Check.exprInnerAt (d+1) e want).run before = .ok (raw,recorded) ∧
+      (Check.expectedV e raw want).run recorded = .ok (v,after) := by
   rw [Check.exprAt] at run
-  obtain ⟨raw,recorded,inner,meet⟩ := headRun run
-  have innerRun := inner
-  rw [Check.exprInnerAt] at innerRun
-  obtain ⟨w,mid,body,_⟩ := headRun innerRun
-  exact ⟨w,mid,raw,recorded,body,inner,meet⟩
+  obtain ⟨raw,recorded,inner,meet⟩ := BodyHistory.bindRun run
+  obtain ⟨mid,body⟩ := innerRun inner
+  exact ⟨raw,mid,recorded,body,inner,meet⟩
 
 theorem boolValue (b : Bool) (plain : cx.wantAtRec cx.unit sp = none) :
     tr (k+1) Φ Γ cx (.mk (.bool b) sp) = .ok ⟨.bool,Tm.boolLit b⟩ := by
@@ -123,8 +108,8 @@ theorem intervalRun {lo hi : SExpr} {inclusive : Bool}
       (Check.exprAt d hi (some .int)).run mid = .ok (b,after) := by
   rw [Check.exprBodyAt.eq_def] at run
   simp only [_root_.Surface.Expr.k] at run
-  obtain ⟨a,mid,left,rest⟩ := headRun run
-  obtain ⟨b,last,right,doneEq⟩ := headRun rest
+  obtain ⟨a,mid,left,rest⟩ := BodyHistory.bindRun run
+  obtain ⟨b,last,right,doneEq⟩ := BodyHistory.bindRun rest
   change Except.ok (ε := Check.Diag) (({ ty := .set .int } : V),last) = .ok (v,after) at doneEq
   cases doneEq
   exact ⟨rfl,a,mid,b,left,right⟩
