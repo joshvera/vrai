@@ -78,9 +78,7 @@ fn builtin_receiver_patterns_use_their_own_aliases() {
     initial_violation(&source);
 }
 
-#[test]
-fn later_patterns_see_parameters_bound_by_the_same_impl() {
-    let source = r#"
+const CELL: &str = r#"
 trait Cell<A, B> { action new() -> Self; }
 struct Bit { v: Bool }
 impl<T> Cell<T, Seq<T>> for Bit { action new() -> Self { Bit { v: false } } }
@@ -92,6 +90,10 @@ impl S {
 }
 model m { init = S::init; next = S::next; }
 "#;
+
+#[test]
+fn later_patterns_see_parameters_bound_by_the_same_impl() {
+    let source = CELL;
     let names = spock_types::models(&spock_syntax::parse(source).unwrap());
     assert_eq!(names, ["m[Cell<Int, Seq<Int>>=Bit]"]);
     let program = load(source, &names[0]);
@@ -126,9 +128,7 @@ fn nested_binding_shadows_the_alias_and_matches_the_second_argument() {
     initial_violation(&nested_model("Int"));
 }
 
-#[test]
-fn trait_discovery_and_lowering_agree_on_nested_bindings() {
-    let source = r#"
+const NESTED_CELL: &str = r#"
 type X = Bool;
 trait Cell<A, B> { action new() -> Self; }
 struct Bit { v: Bool }
@@ -140,11 +140,52 @@ impl S {
 }
 model m { init = S::init; next = S::next; }
 "#;
+
+#[test]
+fn trait_discovery_and_lowering_agree_on_nested_bindings() {
+    let source = NESTED_CELL;
     let names = spock_types::models(&spock_syntax::parse(source).unwrap());
     assert_eq!(names, ["m[Cell<Seq<Int>, Int>=Bit]"]);
     let program = load(source, &names[0]);
     assert!(matches!(check_both(&program).outcome, Outcome::Ok));
 
+    let conflict = source.replace("Seq<Int>", "Seq<Bool>");
+    assert_eq!(spock_types::models(&spock_syntax::parse(&conflict).unwrap()), ["m"]);
+    assert!(spock_types::load("test.spock", &conflict, Some("m")).is_err());
+}
+
+#[test]
+fn tuple_components_bind_before_the_next_impl_argument() {
+    let tuple = |element: &str| {
+        nested_model(element)
+            .replace("Seq<X>", "(X, Bool)")
+            .replace(&format!("Seq<{element}>"), &format!("({element}, Bool)"))
+    };
+    let conflict = tuple("Bool");
+    let error = spock_types::load("test.spock", &conflict, Some("demo"))
+        .expect_err("selected impl<X> H<(X, Bool), X> for H<(Bool, Bool), Int>");
+    assert_eq!(error.message, "there's no function H::<..>::pick");
+    initial_violation(&tuple("Int"));
+}
+
+#[test]
+fn tuple_bindings_agree_in_trait_discovery_and_lowering() {
+    let source = NESTED_CELL.replace("Seq<X>", "(X, Bool)").replace("Seq<Int>", "(Int, Bool)");
+    let conflict = source.replace("(Int, Bool)", "(Bool, Bool)");
+    assert_eq!(spock_types::models(&spock_syntax::parse(&conflict).unwrap()), ["m"]);
+    assert!(spock_types::load("test.spock", &conflict, Some("m")).is_err());
+    let names = spock_types::models(&spock_syntax::parse(&source).unwrap());
+    assert_eq!(names, ["m[Cell<(Int, Bool), Int>=Bit]"]);
+    assert!(matches!(check_both(&load(&source, &names[0])).outcome, Outcome::Ok));
+}
+
+#[test]
+fn bound_alias_matches_its_expansion_in_trait_discovery_and_lowering() {
+    let source =
+        CELL.replace("impl<T> Cell<T, Seq<T>>", "type Row<U> = Seq<U>;\nimpl<T> Cell<T, Row<T>>");
+    let names = spock_types::models(&spock_syntax::parse(&source).unwrap());
+    assert_eq!(names, ["m[Cell<Int, Seq<Int>>=Bit]"]);
+    assert!(matches!(check_both(&load(&source, &names[0])).outcome, Outcome::Ok));
     let conflict = source.replace("Seq<Int>", "Seq<Bool>");
     assert_eq!(spock_types::models(&spock_syntax::parse(&conflict).unwrap()), ["m"]);
     assert!(spock_types::load("test.spock", &conflict, Some("m")).is_err());
