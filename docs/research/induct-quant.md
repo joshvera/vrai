@@ -78,6 +78,7 @@ positive-fuel check. Sibling budgets are independent.
 | `trQuant` or ordinary `trAny`, cons | `n` for the domain, pattern and suffix. A value domain enters `tr` one step below `binderDom`. A type domain enters `typeDom` there. |
 | `trQuant` or `trAny`, nil | `n` for `trBlockAt`, `trBlockA` or every `trA` arm. An empty arm list needs no child. |
 | `trUnion` | `n` for the domain, binding and inner union or final filter and value. An enumeration probe can fall back to the symbolic union. |
+| [`trAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L448) on a set of bitvectors | A nonempty literal enters `trListAt` at `n`. Element `i` (zero-based) gets `n-1-i` and the empty suffix needs `n > items.length`. An empty literal enters `tr` at `n` to recover its type. |
 | `tr` on an uncoerced range, choice or sum | `n` for both endpoint checks, or for the domain and body independently. A type range descends through `typeDom`, `tyDom`, `trBound`, then `trAt` with the stored unit and recording owner, locals and receiver cleared. |
 | `trOneOfMaps` | `n` for keys, values and the first `trPicks`. With `j` closed keys, the final empty pick needs `n > j`. For positive `j` the tightest value-set check receives `n-j`. The continuation retains the enclosing caller's allowance. |
 
