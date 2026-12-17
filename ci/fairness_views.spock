@@ -10,6 +10,14 @@ impl State {
     action next(self) -> State { any { self.flip(), self.tick() } }
     action mixed(self) -> State { any { self.tick(), State { ..self, n: 1 / self.n } } }
     fn one(self) -> Bool { self.n == 1 }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn broken(self) -> Bool { 1 / self.n == 0 }
+    fn broken_step(self, next: State) -> Bool { 1 / self.n == next.n }
+    fn bad_edges() -> Temporal { always(State::broken_step) }
+    fn missing_trigger() -> Temporal { leads_to(State::broken, State::one) }
+    fn missing_target() -> Temporal { leads_to(State::one, State::broken) }
+    fn triggered() -> Temporal { leads_to(State::zero, State::one) }
+    fn satisfied() -> Temporal { leads_to(State::zero, State::zero) }
     fn progress() -> Temporal { eventually(State::one) }
     fn advance() -> Fairness { strongly_fair(State::next, changes: fn(s: State) { s.n }) }
 }
@@ -38,4 +46,24 @@ model bad_source {
 model bad_branch {
     ..constant;
     fairness = [weakly_fair(State::mixed, changes: fn(s: State) { s.n })];
+}
+
+// The flip changes the view, but n remains zero at both reachable states.
+model bad_trigger {
+    init = State::init; next = State::flip;
+    fairness = [weakly_fair(State::flip, changes: fn(s: State) { s.b })];
+    properties = [State::missing_trigger];
+}
+model defined_trigger {
+    ..bad_trigger;
+    properties = [State::triggered];
+}
+model defined_success {
+    ..bad_trigger;
+    properties = [State::satisfied];
+}
+model partial_predicates {
+    init = State::init; next = State::flip;
+    properties = [State::satisfied, State::missing_trigger, State::missing_target,
+                  State::bad_edges];
 }

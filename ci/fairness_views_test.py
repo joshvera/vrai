@@ -49,6 +49,36 @@ def has_changes(node: object) -> bool:
     return False
 
 
+def check_predicates(graph: Path) -> None:
+    # Both states have n = 0. An undefined trigger used to erase every seed.
+    reason = "temporal predicate evaluation failed"
+    row = props(graph, "bad_trigger")
+    assert row["states"] == 2 and not row["ok"], row
+    assert row["properties"] == [
+        {"property": "missing_trigger", "verdict": "not shown", "why": reason}
+    ], row
+    row = props(graph, "defined_trigger")
+    assert not row["ok"] and row["properties"] == [
+        {"property": "triggered", "verdict": "not shown"}
+    ], row
+    row = props(graph, "defined_success")
+    assert row["ok"] and row["properties"] == [
+        {"property": "satisfied", "verdict": "holds"}
+    ], row
+
+    # The ordinary command shares the guard. A false trigger cannot mask
+    # a failing consequent, and a separate defined property can still hold.
+    run = subprocess.run([PIPELINE, "props", graph, "partial_predicates"],
+                         stdout=subprocess.PIPE, timeout=60)
+    row = json.loads(run.stdout)
+    assert run.returncode == 1 and not row["ok"], row
+    assert row["properties"] == [{"property": "satisfied", "verdict": "holds"}] + [
+        {"property": name, "verdict": "not shown", "why": reason}
+        for name in ("missing_trigger", "missing_target", "bad_edges")
+    ], row
+    print("checked undefined trigger, consequent and step, defined trigger and satisfied sibling")
+
+
 def controls(graph: Path) -> None:
     export(graph, SPEC)
     assert has_changes(json.loads(graph.read_bytes())["files"])
@@ -68,6 +98,7 @@ def controls(graph: Path) -> None:
 
     extra = Path("ci/fairness_views.spock")
     export(graph, extra)
+    check_predicates(graph)
     compare(extra, graph, "sometimes_weak", False)
     compare(extra, graph, "sometimes_strong", True)
     assert props(graph, "constant")["ok"]

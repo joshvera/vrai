@@ -106,12 +106,15 @@ def propsResult (model : String) (r : Meaning) (errors : List (String × String)
   -- individual results only when the shared prerequisites still hold.
   let blocked := if ok then none else propsBlocker r t
   let each := r.props.map fun (n, φ) =>
-    let v := if blocked.isSome then "not shown"
-      else if ok || Pipeline.checkPropIn r.model t (S.length + 1) φ then "holds"
-      else match φ.goals r.model (fun _ => none) with
-        | none => "not a checked shape"
-        | some _ => "not shown"
-    Json.mkObj [("property", n), ("verdict", v)]
+    let result (v : String) (extra : List (String × Json) := []) :=
+      Json.mkObj ([("property", toJson n), ("verdict", toJson v)] ++ extra)
+    if blocked.isSome then result "not shown"
+    else if ok || Pipeline.checkPropIn r.model t (S.length + 1) φ then result "holds"
+    else match φ.goals r.model (fun _ => none) with
+      | none => result "not a checked shape"
+      | some gs =>
+        if gs.all (Pipeline.goalDefined r.model t) then result "not shown"
+        else result "not shown" [("why", "temporal predicate evaluation failed")]
   let errs := errors.map fun (n, e) =>
     Json.mkObj [("property", n), ("verdict", s!"not modelled: {e}")]
   let why := if ok || blocked.isSome || Pipeline.checkTreeC r.model t then blocked
