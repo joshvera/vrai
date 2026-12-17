@@ -1,4 +1,76 @@
-# Quantifiers and sets, #440 checkpoint 1
+# Quantifiers and sets, #440
+
+## Checkpoint 2 interface change request for #440
+
+At `2e7661e1` (whole-bodies `43fd9ebc`), an empty `any` can pass the
+action scan with one unit left. Translation needs two. This blocks the
+`any` case of [`BodyStmt.LeafChildren`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAction.lean#L71)
+without involving a pattern, constructor, cache or lookup.
+
+### Counterexample
+
+Take `e = Expr.mk (.any [] (.arms [])) sp`. The
+[step checker](../../formal/Surface/Surface/Check/Expr.lean#L2908) enters
+scope, checks the empty binder list and visits zero arms. The graph
+judgment includes this case even though `any` is rejected as a value.
+
+* [`walk`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L507)
+  checks that the action fuel is positive, then calls `action` with zero.
+  In the [`any` branch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L364)
+  both loops are empty. Natural subtraction gives `left = 0`, and no
+  child checks that allowance. Thus `Scanned 1000 c 1 (.action e)` holds
+  for every scanner context `c`.
+* [`StepTerms`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAction.lean#L39)
+  now requires `∃ a, trAny 0 Φ Γ cx F alg out [] (.arms []) = .ok a`.
+  [`trA 1`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1233)
+  makes exactly that call. [`noAnyFuel`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean#L73)
+  gives `fuelErr` before arm dispatch. At two units, [`anyEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean#L59)
+  instead gives `.ok (alg.any [])`.
+
+The following fixture uses the [`WholeBodyLimits` graph helper](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L28)
+and distinct expression spans. It places the boundary in `State::next`
+of `demo` with the production budget.
+
+```lean
+private def emptyAny (count : Nat) : Graph :=
+  let guards := (List.range count).map fun i =>
+    let n := 600 + 16*i
+    Stmt.require (.mk (.bool true) ⟨n+8,n+12⟩) ⟨n,n+13⟩
+  let tail := Expr.mk (.any [] (.arms [])) ⟨17120,17124⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+    (nextBody := some (.mk guards tail ⟨500,17126⟩))
+```
+
+[`stepIn`](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L309)
+starts `trBlockA` at 1000. Each guard spends one on the suffix.
+With 998 guards the last guard enters `trAt 2` and checks `true` at
+one unit. The empty statement suffix enters `trBlockA 2`, hence
+`trA 1`. This also satisfies the existing strict bound `998 < 999`.
+The table follows by reduction of the fuel rules. The graph fixture
+has not been executed.
+
+| Guards | Action fuel | Current scan | Translation | Requested scan |
+| ---: | ---: | --- | --- | --- |
+| 997 | 2 | success | empty choice | success |
+| 998 | 1 | success | `exhausted` | `BodyFuel` at ⟨17120,17124⟩ |
+
+### Proposed change and impact
+
+In `BodyLimits.action`, after scanning the binders, check
+`budget c e.sp (n - bs.length) "any"` for `.arms []`. This is the
+allowance for the final `trAny` call. Checking `left` there would reject
+the 997-guard control because it already subtracts that last unit.
+Keep the existing scans for nonempty arms and blocks so they retain
+their child diagnostics.
+
+Use the existing `BodyFuel` tag. No change to selection, `Reached`,
+the checker, the translator or the joint visit rules is needed. The
+reviewed fix should check both fixtures through `Check.checkModel` with
+recording, `roots`, `scan` and `stepActOf` in `experimental-whole-batch`.
+This would let the induction justify the positive allowance required by
+the empty-arm base case instead of assuming it at a reached action.
+
+## Checkpoint 1
 
 [BodyQuant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean)
 works inside the [F0019 checked-body proof](whole-bodies.md). The
