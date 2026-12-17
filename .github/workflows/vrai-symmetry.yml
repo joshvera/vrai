@@ -19,6 +19,14 @@ on:
         description: Run only the BothGood predicate observation probe
         type: boolean
         default: false
+      d3_bounded:
+        description: Compare just the ten bounded models on both engines
+        type: boolean
+        default: false
+      d3_gap:
+        description: Recheck the unresolved D3 models using the archived corpus binaries
+        type: boolean
+        default: false
       d3:
         description: Compare the D3 extraction with its pinned parent
         type: boolean
@@ -163,7 +171,7 @@ jobs:
       - run: just --justfile research/vrai-symmetry/justfile keep-probe
 
   keep-reference:
-    if: ${{ !inputs.d3 && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
+    if: ${{ !inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
     needs: registration-digest
     permissions:
       contents: read
@@ -197,7 +205,7 @@ jobs:
           if-no-files-found: error
 
   d3-build:
-    if: ${{ inputs.d3 && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
+    if: ${{ inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
     needs: registration-digest
     runs-on: ubuntu-24.04
     # Eight minutes for setup, 22 for compilation and two for archiving.
@@ -281,9 +289,54 @@ jobs:
           path: research/vrai-symmetry/results/
           if-no-files-found: error
 
+  d3-gap:
+    if: (inputs.d3_gap || inputs.d3_bounded) && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2'
+    needs: registration-digest
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    runs-on: ubuntu-24.04
+    # Reserve three minutes for setup and one for upload. The bounded run
+    # takes at most 46 runner-minutes including registration (3) and log scanning (15).
+    timeout-minutes: ${{ inputs.d3_bounded && 28 || 40 }}
+    container:
+      image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --memory=12g --memory-swap=12g
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare hosted runner
+        run: |
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git python3 time z3
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49936302366
+          name: d3-build-49936302366-1
+          path: research/vrai-symmetry/binaries/
+      - name: Check the pinned binaries and compare every requested pair
+        timeout-minutes: ${{ inputs.d3_bounded && 24 || 36 }}
+        run: just --justfile research/vrai-symmetry/justfile d3-gap ${{ inputs.d3_bounded && 'bounded' || 'diagnostic' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d3-gap-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+          if-no-files-found: error
+
   scan-logs:
     if: always()
-    needs: [registration-digest, keep-reference, keep-probe, contract, v2-build, v2-contract, d3-build, d3-corpus]
+    needs: [registration-digest, keep-reference, keep-probe, contract, v2-build, v2-contract, d3-build, d3-corpus, d3-gap]
     permissions:
       actions: read
       contents: read

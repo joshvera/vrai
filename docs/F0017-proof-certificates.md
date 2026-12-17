@@ -358,7 +358,8 @@ Estimates are [guess] unless a measurement is cited.
 - [measured] Corpus (`specs`, `examples`, `redteam/repros/smt`; 600 models, 5 s per obligation), against the prover before this change. Models with `inductive`: only `ewd998` changes (`small`, `four` failed → proved; `five`, `six` new and proved). `natural_stock`, `stock_ledger`, `p2s`, `p3_inductive` keep their verdicts; `p2ab_triage_safety_target_constrained` still fails, now at the excluded-successor obligation.
 - [measured] Other verdict changes. Proved → failed, each a bounds VC that no invariant or constraint of the model discharges, so a correct failure of the checked-integer statement and not an overflow the bounded model reaches: `p2t_int_overflow_unchecked` (4 models, the repro's point), `ewd998_chan` `trace`, `increment_abstract` `two_threads`, `pcr_stages` `five`, `real_time_hour_clock` `mc`, `reset_cause` `one_reader` and `same_open_reader`. Failed → proved, constraints now honoured: `ok_symbolic_constraints` `beyond`, `p1r_triage_false_real_bug_constraint` `m`. Unknown → proved: `barriers` `six`. Unknown → failed on an overflow VC: `p2_prove_drops_unknowns` `fermat`, `span_tree_test` `four_nodes`. `stale_shrink` `tie_break_cascade` unknown → failed (index out of range, as the prior prover reports for `patient_too_short`).
 - [measured] Cost: `examples/write_options.spock` (no constraints, many `unknown` obligations) takes 320 s against 243 s, from the restarts and the added VCs. z3 crashed once (SIGSEGV) on `stale_shrink` `patient_too_short` in the corpus run and not in nine reruns.
-- [impl] Tests: `spock_smt/tests/constrained.rs` (new, in CI); `nat.rs`, `sum_expansion.rs`, `prove_and_symbolic.rs` and the CLI's `prove.rs`, `proof_progress.rs` updated for the bounds VCs. `spock_smt` `progress::triage_reports_each_failure_and_every_depth_it_searches` fails before and after this change.
+- [impl] Tests: `spock_smt/tests/constrained.rs` (new, in CI); `nat.rs`, `sum_expansion.rs`, `prove_and_symbolic.rs` and the CLI's `prove.rs`, `proof_progress.rs` updated for the bounds VCs. The triage progress test failed on both sides of M1c.
+- **Triage progress ([#165](https://github.com/vrai-lang/vrai/issues/165)).** `just triage-progress` checks Z3 5.3.3, 5.4.2 and 5.5.0. With an abstract manager type, the quantified map-domain check can time out during induction, before triage starts. Two managers suffice to reproduce abort after commit. The test requires both counterexamples at depth three. For the non-inductive invariant it follows the induction failure through depths zero to six, even when checked arithmetic reports overflow obligations first.
 - **Left.** i64 typing of collection elements. RFD 0018's wording on `Nat` predates checked integers.
 - **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
 - **Suite grading ([#164](https://github.com/vrai-lang/vrai/issues/164)).** A stateful fixture can declare `expect = empty_init;`. With no unchecked requests, the suite matches a failed NV0 obligation or the explicit checker's empty initial set. On a missing witness, the prover retains the NV0 failure and checks initiation, including evaluation, state types and invariants on excluded states. It skips consecution and ranking. Only a sole NV0 failure can match. An undefined initializer or constraint takes precedence in grading even if the constraints exclude every state. Contradictory assumptions, skipped nonvacuity checks and unknown results cannot satisfy this expectation.
@@ -646,9 +647,35 @@ the baseline. Repeat cold after integration changes including initialization cha
 this replay, source graph comparison or negative controls. Neither CI nor the author's
 run discharges independent replay.
 
+### Experimental finite non-vacuity diagnostic
+
+With `--local --experimental-nonvacuity`, `spock prove` separately explores the concrete
+constrained machine, even without rankings. It asks whether **every** reachable state
+admits a suffix satisfying all fairness clauses together. A changing fair action counts
+as enabled only if its target and step pass the constraints, even if the action is
+absent from `next`. A take requires the actual legal pair. Implicit stuttering remains
+available. JSON records the fair-state count and a prefix to a blocked state if one exists.
+
+For temporal properties, a root implication needs an initial witness. Under `always`,
+or for `leads_to`, the antecedent can hold at any reachable position. The state must
+admit a fair suffix. The diagnostic separates unreachable antecedents from those
+reachable only on trapped prefixes, per occurrence and universal binding. It checks
+state antecedents through conjunctions and universal quantifiers. An empty family
+does not pass. The diagnostic reports implications in history and branching-time
+formulas (including bounded `leads_to`) as unsupported. The same applies to nested
+contexts without a position rule and step or future triggers. This scan does not
+inspect implications inside ordinary Boolean functions.
+
+The JSON `nonvacuity` field is independent of the SMT `outcome` and `unchecked` list.
+A definite failure rejects the run even under `--ignore-expect` (raw exit 10 after
+SMT success). An unfinished search, including a stop at the 100,000-state budget,
+or unsupported input cannot establish non-vacuity (raw exit 15 after SMT success).
+The diagnostic requires NV0 and cannot be combined with `--no-vacuity`. These are
+engine observations. A witnessed antecedent establishes neither the response nor
+a replayable Lean certificate.
+
 ## Shortcuts
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
 
-- [#163](https://github.com/vrai-lang/vrai/issues/163) remains open for [general constrained closure and antecedent reachability](research/temporal-obligations.md). The ranking route in §7 can establish closure for a particular certificate. Unranked models also need a check, and closure alone gives no trigger witness.
-- [#165](https://github.com/vrai-lang/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.
+- [#163](https://github.com/vrai-lang/vrai/issues/163) remains open for [general constrained closure and antecedent reachability](research/temporal-obligations.md). The ranking route in §7 can establish closure for a particular certificate. The experimental finite check above leaves independent certification and non-enumerable models open.

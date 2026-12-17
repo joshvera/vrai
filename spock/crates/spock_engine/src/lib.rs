@@ -47,6 +47,7 @@ pub use report::{
     Witness, WitnessKind,
 };
 pub use rt::{ErrorKind, MAX_ELEMENTS};
+pub use search::nonvacuity;
 pub use search::{RawScalar, RawSeed, RawSeedResult, Seed};
 
 /// What runs a model's compiled code (RFD0004, RFD0011). Both give the same answers; the
@@ -197,8 +198,8 @@ pub fn validate_on(
 
 /// Checks several logs of one run against `program`'s model (RFD0008, slice 3): whether some
 /// behavior of the model matches some interleaving of their events that keeps each log's order
-/// and every edge between them. Every such interleaving is searched, so a rejection is as exact
-/// as [`validate`]'s.
+/// and every edge between them. The experimental mover search can accept one certified
+/// order. Every rejection still comes from a full search.
 pub fn validate_logs(
     program: &spock_ir::Program,
     logs: &spock_ir::Logs,

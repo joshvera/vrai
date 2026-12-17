@@ -6227,12 +6227,12 @@ impl<'a> Lowerer<'a> {
                     bound: &mut Option<HashMap<String, LocalId>>|
          -> R<ir::Pattern> {
             if let Some(map) = bound {
-                return match map.get(name) {
+                return match map.remove(name) {
                     Some(local)
-                        if b.ty(*local) == ty
-                            && b.local_opaque.get(local).unwrap_or(&Opaque::None) == opaque =>
+                        if b.ty(local) == ty
+                            && b.local_opaque.get(&local).unwrap_or(&Opaque::None) == opaque =>
                     {
-                        Ok(ir::Pattern::Bind(*local))
+                        Ok(ir::Pattern::Bind(local))
                     }
                     _ => err(span, format!("every alternative must bind {name}, with one type")),
                 };
@@ -6442,6 +6442,9 @@ impl<'a> Lowerer<'a> {
                             format!("{} has no field {}", ctor.name, field.text),
                         );
                     };
+                    if subs[i].is_some() {
+                        return err(field.span, format!("field {} is matched twice", field.text));
+                    }
                     let fty = ctor.fields[i].ty;
                     subs[i] = Some(match sub {
                         Some(sub) => self.pattern(b, sub, fty, &Opaque::None, bound)?,
@@ -6498,14 +6501,32 @@ impl<'a> Lowerer<'a> {
             }
             PatternKind::Or(alternatives) => {
                 let before = b.locals.len();
+                let pending = bound.clone();
                 let first = self.pattern(b, &alternatives[0], ty, opaque, bound)?;
-                let names: HashMap<String, LocalId> = (before..b.locals.len())
-                    .map(|i| (b.locals[i].name.clone(), LocalId(i as u32)))
-                    .collect();
+                // A nested or-pattern in a later alternative reuses locals.
+                // Its signature is just the names its first branch consumed.
+                let mut names = HashMap::new();
+                if let (Some(mut initial), Some(remaining)) = (pending, bound) {
+                    initial.retain(|name, _| !remaining.contains_key(name));
+                    names = initial;
+                } else {
+                    for i in before..b.locals.len() {
+                        let name = &b.locals[i].name;
+                        if names.insert(name.clone(), LocalId(i as u32)).is_some() {
+                            return err(span, format!("alternative binds {name} twice"));
+                        }
+                    }
+                }
                 let mut out = vec![first];
                 for alt in &alternatives[1..] {
                     let mut same = Some(names.clone());
                     out.push(self.pattern(b, alt, ty, opaque, &mut same)?);
+                    if let Some(name) = same.as_ref().and_then(|left| left.keys().min()) {
+                        return err(
+                            alt.span,
+                            format!("every alternative must bind {name}, with one type"),
+                        );
+                    }
                 }
                 Ok(ir::Pattern::Or(out))
             }

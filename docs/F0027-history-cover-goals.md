@@ -1,9 +1,9 @@
 # F0027 History cover goals
 
-Draft for [#419](https://github.com/vrai-lang/vrai/issues/419), through M2.
+Draft for [#419](https://github.com/vrai-lang/vrai/issues/419), through M4.
 Ghost carriers and the `covers` setting require the `experimental-upstream` Cargo feature.
-The proposed history family is experimental,
-opt-in with `--experimental-history-goals` and `--cover history`. Ordinary
+The experimental history family requires the `experimental-history-goals`
+Cargo feature and explicit opt-in with `--experimental-history-goals` and `--cover history`. Ordinary
 cover families, case IDs and models without `covers` keep their behavior.
 
 ## What a witness means
@@ -26,6 +26,15 @@ and report the seeds tried, depths and actual distinct counts. Worker count
 must not change seed selection. Join each segment to its own seed's prefix,
 dropping observation stutters. Only the first stage promises a globally
 shortest witness.
+
+By default, take the first K hits. With the experimental engine option
+`SeedSelection::ByDepth`, take the first hit at each of the first K satisfying
+depths of the current stage. Fill any spare slots with the earliest remaining
+hits. Return the selection in breadth-first order, including the original
+shortest hit. This can keep a delayed reply in flight when the earliest
+hits all lack one. It can also discard a useful sibling. Budgets, projection
+counts and the terminal stage's first-K rule stay the same. A seeded miss
+under either policy says nothing about global reachability.
 
 A final witness starts at init, follows real transitions of the bound model
 and ends where the final predicate holds. Erasing ghost state and operations
@@ -109,7 +118,7 @@ None establishes unreachability.
   model, including inherited settings with a new binding. Accept a borrowed
   `spec fn g(&self) -> Bool` on the effect or its bound handler. Keep the
   qualified name, source span, concrete function ID and state field index.
-  A keyed field selects the handler in the map value. M3 will search for keys.
+  A keyed field selects the handler in the map value. The ladder searches present keys.
 - **HG2** Require one ghost carrier for the interface in the state. Reject
   missing bindings, real carriers and ambiguous references to multiple fields.
   A key selects a handler within a field and cannot disambiguate fields.
@@ -120,6 +129,33 @@ None establishes unreachability.
   program digest from c96e9ae6. Build identity remains a separate cache input.
 
 M2 records metadata only. It adds no search mode, witness claim or CLI option.
+
+## Experimental search and case replay (M3 and M4)
+
+The ladder keeps full states for deduplication. `projected_distinct` counts
+states after recursive ghost erasure. `--history-seeds` limits the number of
+distinct witnesses retained per stage (default 8). Each stage receives its
+own `--history-stage-max-distinct` budget, falling back to the model's
+`--max-distinct`. The model and ordinary families keep their original
+budget. Random walks cannot run the ladder.
+
+The JSON report lists stages in declaration order under `coverage.history`.
+`history_searches` counts stage searches separately. A history ID includes
+the model, family, qualified predicate, canonical body, carrier and one-based
+stage number. The first witness for each reached stage becomes a case.
+Its inputs are real transitions with `expect: taken`. Each entry in
+`stages` identifies the goal, its ID, the number of inputs consumed
+(`input_index`), the segment depth and the witnessing key when applicable.
+
+Case replay checks every hit on the same execution. Two goals may hold
+before any input or after the same input. A successful model replay says
+nothing about an implementation's oracle. A successful check exits 0,
+a stage budget miss exits 20 and a conflicting case exits 21. Existing
+cases are preserved on conflict.
+
+The hosted checks use `just history-ladder`, `just history-cases` and
+`just history-cli` for projection, ordinary-family compatibility, CLI
+validation and replay.
 
 ## M0 ghost carrier spike
 
