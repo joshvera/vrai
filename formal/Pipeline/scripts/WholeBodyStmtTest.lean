@@ -1345,7 +1345,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Annotation.traitRun, ``Annotation.traitAgree, ``libScope, ``traitScope,
     ``Annotation.declaredRun, ``Annotation.declaredAgree, ``StmtReached.annotationTables, ``aliasPairScope, ``mapScope,
     ``substitutedName, ``genericShadowsScalar,
-    ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``LetLookups.annotation, ``nestedClosed, ``nestedOpen,
+    ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``Annotation.checked, ``StmtReached.annotation, ``nestedClosed, ``nestedOpen,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
     ``LetLookups.valueReads, ``pairNoAction,
     ``annotationOwner, ``actionCallOwner, ``exprOwner, ``probeOwner, ``BeforeRhs.owner,

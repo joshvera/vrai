@@ -697,4 +697,210 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
         apply congrArg Check.Ty.tuple
         exact argsAgree ih ls rs l r later
 
+/-! Coverage uses the checker fuel because the generic path takes two
+steps before checking its arguments. Only successful runs need a case. -/
+section Coverage
+set_option maxHeartbeats 2400000
+set_option maxRecDepth 4096
+
+private theorem emptyArgs {s u : St} {name loc pos sp a d}
+    (off : (context s).generic name = false) (free : s.tySubst.lookup name = none)
+    (run : (Check.tyAt (d+1) (.mk (.path ⟨[⟨name,loc⟩],pos⟩ []) sp)).run s = .ok (a,u)) :
+    Scoped (context s) (.mk (.path ⟨[⟨name,loc⟩],pos⟩ []) sp) := by
+  cases width : Check.bvType? name with
+  | some _ => exact .scalar (.fixed width) off
+  | none =>
+    by_cases ordinary : name ∈ "Self" :: Check.builtinTypes
+    case neg => exact .declared ⟨free,off,ordinary,width⟩
+    simp only [Check.builtinTypes,List.mem_cons,List.not_mem_nil,or_false] at ordinary
+    have miss : generic s name = false := off
+    unfold generic at miss
+    dsimp only at miss
+    rcases ordinary with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl
+    · exact .scalar .self off
+    · exact .scalar .bool off
+    · exact .scalar .int off
+    · exact .scalar .nat off
+    all_goals
+      rw [Check.tyAt.eq_def] at run
+      simp only [StateT.run_bind,single,okBind,StateT.run_get,pure_bind,List.length_cons,
+        List.length_nil,beq_self_eq_true,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
+        List.isEmpty_nil,Bool.and_self,head,free,miss,width] at run
+      simp [Check.bad,Check.err,StateT.run_bind] at run
+      contradiction
+
+private def Covered (d : Nat) :=
+  ∀ {s u : St} {te a}, (Check.tyAt d te).run s = .ok (a,u) → Scoped (context s) te
+
+private theorem moreArgs {s u : St} {name loc pos sp a d x xs} (ih : Covered d)
+    (off : (context s).generic name = false)
+    (run : (Check.tyAt (d+1) (.mk (.path ⟨[⟨name,loc⟩],pos⟩ (x :: xs)) sp)).run s = .ok (a,u)) :
+    Scoped (context s) (.mk (.path ⟨[⟨name,loc⟩],pos⟩ (x :: xs)) sp) := by
+  have miss : generic s name = false := off
+  unfold generic at miss
+  dsimp only at miss
+  rw [Check.tyAt.eq_def] at run
+  simp only [StateT.run_bind,single,okBind,StateT.run_get,pure_bind,List.length_cons,
+    List.length_nil,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
+    List.isEmpty_cons,Bool.and_false,head,miss] at run
+  split at run
+  · obtain ⟨_,_,arity,_⟩ := bindRun run
+    simp [Check.bad,Check.err] at arity
+    contradiction
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  by_cases result : (name == "Result" && !s.names.contains (s.units[s.cur]!.pre ++ name)) = true
+  · simp only [result,↓reduceIte] at run
+    obtain ⟨_,_,arity,inner⟩ := bindRun run
+    split at arity
+    · rename_i count
+      obtain ⟨y,rfl⟩ := List.length_eq_one_iff.mp (Nat.succ.inj (eq_of_beq count))
+      cases arity
+      obtain ⟨_,_,first,more⟩ := bindRun inner
+      obtain ⟨_,_,second,_⟩ := bindRun more
+      obtain ⟨same,absent⟩ := Bool.and_eq_true_iff.mp result
+      have eq := eq_of_beq same
+      subst name
+      refine .result off (by simpa [context] using absent) (ih first) ?_
+      rw [← contextAfter first]
+      exact ih second
+    · contradiction
+  simp only [Bool.eq_false_iff.mpr result,Bool.false_eq_true,↓reduceIte] at run
+  split at run <;> try contradiction
+  all_goals
+    obtain ⟨_,_,arity,inner⟩ := bindRun run
+    split at arity <;> try contradiction
+  all_goals
+    rename_i count
+    cases arity
+    obtain ⟨_,_,first,more⟩ := bindRun inner
+  · have eq : xs = [] := by simpa using count
+    subst xs; exact .unary .set off (ih first)
+  · have eq : xs = [] := by simpa using count
+    subst xs; exact .unary .seq off (ih first)
+  · have eq : xs = [] := by simpa using count
+    subst xs; exact .unary .option off (ih first)
+  · obtain ⟨y,rfl⟩ := List.length_eq_one_iff.mp (Nat.succ.inj (eq_of_beq count))
+    obtain ⟨_,_,second,_⟩ := bindRun more
+    refine .map off (ih first) ?_
+    rw [← contextAfter first]
+    exact ih second
+
+private theorem resolveOne {s u : St} {p : _root_.Surface.Path} {args sp d a}
+    (run : (Check.tyAt (d+1) (.mk (.path p args) sp)).run s = .ok (a,u)) :
+    ∃ home x, (context s).resolve p.segments = (home,[x]) := by
+  obtain ⟨home,rest,h⟩ : ∃ home rest, (context s).resolve p.segments = (home,rest) :=
+    ⟨_,_,rfl⟩
+  by_cases len : rest.length = 1
+  · obtain ⟨x,rfl⟩ := List.length_eq_one_iff.mp len
+    exact ⟨_,_,h⟩
+  have path : (Check.scopedPath p).run s = .ok ((home,rest),s) := by
+    change Except.ok (Check.scopedPath.go s s.cur p.segments,s) = _
+    rw [show Check.scopedPath.go s s.cur p.segments = _ from h]
+  rw [Check.tyAt.eq_def] at run
+  simp only [StateT.run_bind,path,okBind,show (rest.length != 1) = true from bne_iff_ne.mpr len,
+    ↓reduceIte] at run
+  obtain ⟨_,bad,_⟩ := bindResult run
+  contradiction
+
+private theorem importedArgs {s u : St} {p : _root_.Surface.Path} {args sp d a home x}
+    (known : Imported (context s) p home x)
+    (run : (Check.tyAt (d+1) (.mk (.path p args) sp)).run s = .ok (a,u)) : args = [] := by
+  obtain ⟨resolved,away,off⟩ := known
+  have path : (Check.scopedPath p).run s = .ok ((home,[x]),s) := by
+    change Except.ok (Check.scopedPath.go s s.cur p.segments,s) = _
+    rw [show Check.scopedPath.go s s.cur p.segments = _ from resolved]
+  have ne : home ≠ s.cur := away
+  simp only [context,genericKey] at off
+  cases args with
+  | nil => rfl
+  | cons arg args =>
+    rw [Check.tyAt.eq_def] at run
+    simp only [StateT.run_bind,path,okBind,StateT.run_get,pure_bind,List.length_cons,
+      List.length_nil,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,head,
+      Bool.and_false,off,show (home != s.cur) = true from bne_iff_ne.mpr ne,List.isEmpty_cons] at run
+    obtain ⟨_,bad,_⟩ := bindResult run
+    contradiction
+
+private theorem coveredArgs {d xs s ts u} (ih : Covered d)
+    (run : (List.mapM (Check.tyAt d) xs).run s = .ok (ts,u)) :
+    ∀ x ∈ xs, Scoped (context s) x := by
+  induction xs generalizing s ts u with
+  | nil => simp
+  | cons x xs rest =>
+    rw [List.mapM_cons] at run
+    obtain ⟨_,_,first,more⟩ := bindRun run
+    obtain ⟨_,_,others,_⟩ := bindRun more
+    rw [List.forall_mem_cons]
+    exact ⟨ih first,by rw [← contextAfter first]; exact rest others⟩
+
+private theorem onPath {s u : St} {p : _root_.Surface.Path} {args sp d a}
+    (ih : ∀ j < d+1, Covered j)
+    (run : (Check.tyAt (d+1) (.mk (.path p args) sp)).run s = .ok (a,u)) :
+    Scoped (context s) (.mk (.path p args) sp) := by
+  obtain ⟨home,x,resolved⟩ := resolveOne run
+  have liftLocal (path : (context s).resolve p.segments = ((context s).cur,[x]))
+      (child : Scoped (context s) (.mk (.path ⟨[x],p.span⟩ args) sp)) :
+      Scoped (context s) (.mk (.path p args) sp) := by
+    obtain ⟨segments,pos⟩ := p
+    match segments with
+    | [] => simp [context,Check.scopedPath.go] at path
+    | [y] =>
+      simp [context,Check.scopedPath.go] at path
+      cases path
+      exact child
+    | _ :: _ :: _ => exact .localPath path child
+  by_cases sub : home = s.cur ∧ args = [] ∧ (s.tySubst.lookup x.text).isSome
+  · obtain ⟨rfl,rfl,hit⟩ := sub
+    obtain ⟨_,found⟩ := Option.isSome_iff_exists.mp hit
+    exact liftLocal resolved (.localName found)
+  have free : home = s.cur → args = [] → s.tySubst.lookup x.text = none := by
+    intro same empty
+    cases h : s.tySubst.lookup x.text with
+    | none => rfl
+    | some _ => exact (sub ⟨same,empty,by rw [h]; rfl⟩).elim
+  cases active : (context s).genericKey ((context s).units[home]!.pre ++ x.text) with
+  | true =>
+    have known : Instantiates (context s) p args home x := ⟨resolved,free,active⟩
+    obtain ⟨_,_,checked,_⟩ := instanceArgs (genericRun known run)
+    exact .inst known (coveredArgs (ih _ (by omega)) checked)
+  | false =>
+    by_cases localUnit : home = s.cur
+    · subst home
+      apply liftLocal resolved
+      rw [localPathRun (x := x) resolved] at run
+      obtain ⟨name,loc⟩ := x
+      cases args with
+      | nil => exact emptyArgs active (free rfl rfl) run
+      | cons _ _ => exact moreArgs (ih d (by omega)) active run
+    · have known : Imported (context s) p home x := ⟨resolved,localUnit,active⟩
+      have eq := importedArgs known run
+      subst args
+      obtain ⟨segments,pos⟩ := p
+      match segments with
+      | [] => simp [context,Check.scopedPath.go] at resolved
+      | [_] =>
+        simp [context,Check.scopedPath.go] at resolved
+        exact (localUnit resolved.1.symm).elim
+      | _ :: _ :: _ => exact .imported known
+
+theorem checked {d s u te a} (run : (Check.tyAt d te).run s = .ok (a,u)) :
+    Scoped (context s) te := by
+  induction d using Nat.strongRecOn generalizing s u te a with
+  | ind d ih =>
+    cases d with
+    | zero => rw [Check.tyAt.eq_def] at run; contradiction
+    | succ d =>
+      obtain ⟨kind,sp⟩ := te
+      cases kind with
+      | path => exact onPath (fun j lt => fun {_ _ _ _} => ih j lt) run
+      | anyTrait => exact .trait
+      | range => exact .range
+      | fnType => rw [Check.tyAt.eq_def] at run; contradiction
+      | tuple xs =>
+        rw [Check.tyAt.eq_def] at run
+        obtain ⟨_,_,args,_⟩ := bindRun run
+        exact .tuple (coveredArgs (d := d) (fun {_ _ _ _} => ih d (by omega)) args)
+
+end Coverage
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Annotation

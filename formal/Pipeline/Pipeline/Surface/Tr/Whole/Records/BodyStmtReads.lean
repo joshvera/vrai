@@ -557,14 +557,8 @@ theorem StmtReached.valueDispatch {sp recv args k}
     cases item <;> cases final
     rfl
 
-/-- These two residual lookup laws concern declarations outside the
-local type environment and possible inherited dispatches. -/
+/-- The remaining lookup obligation concerns inherited dispatch. -/
 structure LetLookups (rs : RequestRoots st) : Prop where
-  declaration : ∀ {step d b p te e s xs tail n Γ c w z t},
-    StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c →
-    BeforeRhs (p := p) step d b (some te) e w z →
-    (¬ Annotation.Scoped (Annotation.context b) te) →
-    AtDeclaration (scanCx c) te t → w = some t
   /-- A call that may omit its write still needs an origin argument
   if the scanner permits the read and there is no local signature. -/
   valueCall : ∀ {d b p ann e s xs tail n Γ c w z sp recv args k v u},
@@ -576,13 +570,11 @@ structure LetLookups (rs : RequestRoots st) : Prop where
 
 /-- Recover the annotation read before the RHS or its action probe.
 Use the committed substitution and receiver for local names. -/
-theorem LetLookups.annotation (laws : LetLookups rs)
+theorem StmtReached.annotation
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c)
     (start : BeforeRhs (p := p) step d b (some te) e w z)
     (decl : AtDeclaration (scanCx c) te t) : w = some t := by
-  by_cases localTy : Annotation.Scoped (Annotation.context b) te
-  case neg => exact laws.declaration (d := d) here start localTy decl
   have read : ∃ a, ((some te).mapM (Check.tyAt d)).run b = .ok (w,a) := by
     cases step with
     | false => exact ⟨z,start⟩
@@ -595,7 +587,7 @@ theorem LetLookups.annotation (laws : LetLookups rs)
   obtain ⟨_,_,ty,ret⟩ := bindRun run
   cases ret
   obtain ⟨src,_,scope,replay,checked⟩ := here.declaration selected decl
-  exact congrArg some (localTy.agree (f := checkDepth) (s := b) (t := src) rfl scope ty checked (later.trans replay))
+  exact congrArg some ((Annotation.checked ty).agree (f := checkDepth) (s := b) (t := src) rfl scope ty checked (later.trans replay))
 
 /-- The negative action probe belongs to the committed prefix. A choice
 or a successful probe has no ordinary expression check at this site. -/
@@ -700,7 +692,7 @@ theorem LetLookups.ordinary (selected : BodyLimits.roots st = .ok rs)
       · obtain ⟨_,_,check,_⟩ := start
         cases check; rfl
     | some h =>
-      refine ⟨laws.annotation (d := d) selected here start h.1,?_⟩
+      refine ⟨here.annotation (d := d) selected start h.1,?_⟩
       simp [Replay,Option.mapM,replayRead h.2]; rfl
   obtain ⟨rfl,replay⟩ := same
   refine ⟨replay,rhs,?_⟩

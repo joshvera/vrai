@@ -2,11 +2,32 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 443 named
+The `experimental-whole-batch` recipe builds it and checks all 444 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 10, annotation agreement
+
+[Annotation.checked](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSubst.lean)
+derives `Scoped` for every successful `Check.tyAt` run by strong induction
+on checker fuel. The path proof recovers the single identifier after
+import resolution. It follows substitution, generic lookup, foreign
+lookup and local builtin precedence, using successful arity checks to
+recover the children. Tuples and generic arguments use the same
+left-to-right replay proof. Each instance lookup recovers the id or
+alias result cached under the resolved key and checked argument list.
+
+[StmtReached.annotation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+now derives the annotation equation from the selected suffix and the
+scanner's replay. This discharges `LetLookups.declaration`. The
+`genericShadowsScalar` control now proves that a hit with no substitution
+takes the generic branch. A generic `Bool` requiring one parameter
+rejects a bare use and resolves `Bool<T>` using the substituted argument.
+
+The remaining lookup obligation is `LetLookups.valueCall` for inherited
+dispatch at a call where the checker can omit a write.
 
 ## Checkpoint 9, instance retention and Result
 
@@ -59,9 +80,6 @@ checks both a selected alias and a scalar implementation.
 `Annotation.localPathRun` reduces paths back to the caller's own unit
 to the unqualified check. The control for `lib::back::T` returns a
 substituted `Nat` at one fuel despite competing aliases in both units.
-
-Generic argument replay and coverage of all successful checks remain open.
-`LetLookups.valueCall` remains open for inherited dispatch.
 
 ## Checkpoint 7, lookup-dependent annotations
 
@@ -766,9 +784,8 @@ from the history and checked heads. The child proofs supply lexical scope
 and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
-* `LetLookups` covers declaration stability for lookup-dependent annotations
-  and the origin of a possible inherited value-call resolution without
-  a matching local function. Bound actions use `StmtReached.positive` directly.
+* `LetLookups` covers the origin of a possible inherited value-call
+  resolution without a matching local function. Bound actions use `StmtReached.positive` directly.
 * `RhsChildren` covers the expression. `complexBinding` inverts the
   checked pattern. `TupleLet.checked` follows the left-to-right checker
   traversal, matching raw and coerced components by compatibility.
