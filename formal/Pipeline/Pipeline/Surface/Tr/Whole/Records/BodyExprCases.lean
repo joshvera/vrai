@@ -222,12 +222,62 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .block (.mk ss _ _) => ¬ NamedLets c ss
   | _ => False
 
-/-- Only the agreement of the two declaration lookups and any Nat
-recording remain for an override in either environment. -/
-def OverrideReads (c : Cx) (fs decls : List Check.Field) (gs : Families.Records.Entries) : Prop :=
-  ∀ f ∈ fs, ∀ t, c.lay f.ty = .ok t → ∀ x e, gs.find? (·.1.text == f.name) = some (x,some e) →
-    fs.find? (·.name == x.text) = some f ∧ decls.find? (·.name == x.text) = some f ∧
-    (mentionsNat f.ty = true → RecordedLayout c e.sp t)
+/-- Only singleton tuples can preserve a scalar bit-vector layout
+while the Nat predicate descends into a component. -/
+theorem bitLayoutNoNat {st : Check.St} {n : Nat} {t : Check.Ty} {s w}
+    (layout : Front.lay st n t = some (.bv s w)) (nat : mentionsNat t = true) : False := by
+  induction n using Nat.strongRecOn generalizing t with
+  | ind n ih =>
+    cases n with
+    | zero => rw [Front.lay] at layout; contradiction
+    | succ n =>
+      cases t <;> rw [mentionsNat] at nat <;> try contradiction
+      all_goals rw [Front.lay] at layout
+      all_goals simp only [Bind.bind,Option.bind_eq_some_iff,pure,Option.some.injEq,
+        reduceCtorEq,and_false,exists_false] at layout
+      all_goals try contradiction
+      rename_i xs
+      obtain ⟨ts,items,shape⟩ := layout
+      match ts with
+      | [] | _::_::_ => contradiction
+      | [t] =>
+        cases shape
+        cases n with
+        | zero => rw [Front.layAll] at items; contradiction
+        | succ n =>
+          cases xs with
+          | nil => rw [mentionsNatAny] at nat; contradiction
+          | cons x xs =>
+            rw [Front.layAll] at items
+            simp only [Option.bind_eq_some_iff,Bind.bind,pure,Option.some.injEq,
+              List.cons.injEq] at items
+            obtain ⟨_,elem,_,tail,rfl,rfl⟩ := items
+            cases xs with
+            | nil =>
+              simp only [mentionsNatAny,Bool.or_false] at nat
+              exact ih n (by omega) elem nat
+            | cons _ _ =>
+              cases n <;> rw [Front.layAll] at tail <;>
+                simp [Bind.bind,pure,Option.bind_eq_some_iff] at tail
+
+theorem LayoutRecording.argument (history : LayoutRecording rs c)
+    (path : ValuePath rs c i b e w n) (state : c.st = st)
+    (run : (Check.exprAt i e w).run b = .ok (v,z))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) :
+    RecordedLayout c e.sp τ := by
+  obtain ⟨j,r,m,rfl,trace⟩ := traceExpr run
+  obtain ⟨_,inner,_⟩ := trace.continuation
+  obtain ⟨t,hit,same⟩ := history path inner
+  unfold RecordedLayout
+  rw [hit,state]
+  change Front.lay st Front.layDepth t = some τ
+  exact same.trans (trace.intrinsicLayout.trans layout)
+
+/-- The caller only needs agreement between the checker and
+translator on the declaration for each supplied field. -/
+def OverrideReads (fs decls : List Check.Field) (gs : Families.Records.Entries) : Prop :=
+  ∀ f ∈ fs, ∀ x e, gs.find? (·.1.text == f.name) = some (x,some e) →
+    fs.find? (·.name == x.text) = some f ∧ decls.find? (·.name == x.text) = some f
 
 def BaseDescent (rs : RequestRoots st) (i : Nat) (Φ : FnTyEnv) (c : Cx) : Prop :=
   ∀ {j a e t k}, ValuePath rs c.deeper j a e t k → ∀ Δ, Descent rs i Φ Δ c.deeper
@@ -236,10 +286,10 @@ theorem BodyUse.overrides {p args gs base fs d Δ cx}
     (here : BodyUse rs (i+1) b (.mk (.struct p args gs (some base)) s) w r u v z (n+2) Φ Γ c τ)
     (go : Descent rs i Φ Γ c) (plain : c.wantAtRec c.unit s = none)
     (full : ∀ x, (x,none) ∉ gs) (reads : ExplicitReads d c (n+2) fs gs (some base))
-    (under : BaseDescent rs i Φ c)
+    (recording : LayoutRecording rs c) (under : BaseDescent rs i Φ c)
     (scope : (cx = c ∧ Δ = Γ) ∨ (cx = c.deeper ∧ Δ = Γ.extend (c.temp "base") τ))
     (agree : ∀ {j decls first a}, i = j+1 →
-      (spreadStart j p args gs w s).run b = .ok ((decls,first),a) → OverrideReads c fs decls gs) :
+      (spreadStart j p args gs w s).run b = .ok ((decls,first),a) → OverrideReads fs decls gs) :
     FieldValues Φ Δ cx n fs gs true := by
   have run := here.finish.body
   obtain ⟨j,rfl,decls,first,a,y,start,loop,term⟩ := spreadRun run
@@ -250,9 +300,7 @@ theorem BodyUse.overrides {p args gs base fs d Δ cx}
     obtain ⟨x,_ | e⟩ := pair
     · trivial
     have layout : c.lay f.ty = .ok t := by rcases scope with ⟨rfl,_⟩ | ⟨rfl,_⟩ <;> exact layout
-    obtain ⟨final,hit,record⟩ := agree rfl start f mem t layout x e picked
-    refine ⟨final,?_,?_⟩
-    · rcases scope with ⟨rfl,_⟩ | ⟨rfl,_⟩ <;> exact record
+    obtain ⟨final,hit⟩ := agree rfl start f mem x e picked
     have listed := List.mem_of_find?_eq_some picked
     obtain ⟨_,_,_,scan⟩ := reads.1 x e listed
     have room := ScanTrace.atTypeRoom scan
@@ -260,14 +308,24 @@ theorem BodyUse.overrides {p args gs base fs d Δ cx}
     obtain ⟨m,g,h,q,pre,found,checked,rest⟩ := (loop full).cut
     cases Option.some.inj (found.symm.trans hit)
     have keep := (Initializers.cons found checked rest).before (spreadPreserves run term)
-    have shape : Front.lay st Front.layDepth h.ty = some t := by
-      obtain ⟨_,_,_,_,trace⟩ := traceExpr checked
-      rw [trace.expectedLayout,← here.finalState]
+    have lay : Front.lay st Front.layDepth f.ty = some t := by
+      rw [← here.finalState]
       unfold Cx.lay at layout
       split at layout <;> try contradiction
       cases layout; assumption
-    rw [show n-1 = n+1-2 by omega]
+    have shape : Front.lay st Front.layDepth h.ty = some t := by
+      obtain ⟨_,_,_,_,trace⟩ := traceExpr checked
+      exact trace.expectedLayout.trans lay
     have pos := Slot.overrideField (c := c) (n := n+1) run start term pre found checked rest
+    refine ⟨final,?_,?_⟩
+    · intro nat
+      have other : ¬ BVLiteral t e := by
+        intro lit
+        cases lit <;> exact bitLayoutNoNat lay nat
+      have direct := VisitPath.argument here.path plain pos checked shape other
+      have read := recording.argument direct here.finalState checked shape
+      rcases scope with ⟨rfl,_⟩ | ⟨rfl,_⟩ <;> exact read
+    rw [show n-1 = n+1-2 by omega]
     have frame := here.toFrame.transport keep
     rcases scope with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
     · exact (go.argument (Nat.le_succ _) ⟨_,_,_,_,_,_,here.path,plain,pos⟩
@@ -292,7 +350,7 @@ def RowWork (i : Nat) (b : St) (p : _root_.Surface.Path) (args : List TypeExpr) 
     match base with
     | none => FieldValues Φ Γ c k fs gs false
     | some _ => ∀ {j decls first m}, i = j+1 →
-      (spreadStart j p args gs w s).run b = .ok ((decls,first),m) → OverrideReads c fs decls gs
+      (spreadStart j p args gs w s).run b = .ok ((decls,first),m) → OverrideReads fs decls gs
 
 /-- The spread check is the last action of a successful struct check.
 Use the outer and inner preservation theorems at their common endpoint. -/
@@ -347,8 +405,9 @@ theorem BodyUse.recordTerm {p args gs base}
     | none => exact fields
     | some x =>
       intro a term
-      exact ⟨fun _ => here.overrides go plain full reads (under x rfl) (.inl ⟨rfl,rfl⟩) fields,
-        fun _ => here.overrides go plain full reads (under x rfl) (.inr ⟨rfl,rfl⟩) fields⟩
+      have recording : LayoutRecording rs c := history.layouts go.budget
+      exact ⟨fun _ => here.overrides go plain full reads recording (under x rfl) (.inl ⟨rfl,rfl⟩) fields,
+        fun _ => here.overrides go plain full reads recording (under x rfl) (.inr ⟨rfl,rfl⟩) fields⟩
   have empty : gs = [] := Classical.byContradiction (fun h => work (.inl h))
   subst gs
   cases base with

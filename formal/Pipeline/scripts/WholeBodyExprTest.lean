@@ -112,6 +112,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
+    ``bitLayoutNoNat, ``LayoutRecording.argument,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.overrides,
     ``spreadRun, ``spreadPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
@@ -1125,6 +1126,26 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
       .ok (.pair (.int 3) (.bool false)) do
     throw <| IO.userError "computed spread captured the receiver in an initializer"
   IO.println "Checked receiver lookup inside a computed spread override"
+  let nested := Expr.mk (.tuple [.mk (.int 7) ⟨43,44⟩]) ⟨42,46⟩
+  let byte := Expr.mk (.int 9) ⟨51,52⟩
+  let mixedFields : List (Ident × Option Expr) := [(⟨"y",48,49⟩,some byte)]
+  let overload := Expr.mk (.struct spreadPath []
+    ((⟨"x",39,40⟩,some nested)::mixedFields) (some finalBase)) ⟨34,60⟩
+  let declared : List Check.Field := [⟨"x",.tuple [.nat]⟩,⟨"y",.bv false 8⟩]
+  let startPair := { withSelf with types := #[⟨"Record",.struct declared⟩] }
+  let (_,st) ← IO.ofExcept (((Check.expr overload none).run startPair).mapError (·.msg))
+  let checked := { cx with st }
+  let ty := TypedTLA.Ty.pair .int (.bv .unsigned .w8)
+  let vars := fun (x : String) => if x == "s" then some ty else none
+  let bytes ← IO.ofExcept (tr 8 .empty vars checked overload)
+  let original := TypedTLA.Val.pair (.int 1) (.bv .unsigned .w8 0)
+  let src := fun (x : String) => if x == "s" then some original else none
+  unless checked.tyAtRec 0 nested.sp == some (.tuple [.nat]) &&
+      checked.tyAtRec 0 byte.sp == some (.bv false 8) &&
+      TypedTLA.evalM Pipeline.Surface.elabCfg .empty src bytes.tm.e ==
+        .ok (.pair (.int 7) (.bv .unsigned .w8 9)) do
+    throw <| IO.userError "expected a scalar Nat layout beside the byte literal"
+  IO.println "Checked singleton Nat tuple and bit-vector literal overrides"
 
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.

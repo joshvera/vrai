@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 42
+# F0019 expression induction, #440 checkpoint 43
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 43 removes the Nat recording premise from both forms of
+spread. `bitLayoutNoNat` rules out the literal shortcut whenever the
+field type mentions Nat. It follows singleton tuples through the
+layout recursion. This leaves a checked argument visit, where
+`LayoutRecording.argument` uses the inner write and the checker's
+intrinsic and expected layouts. Both translation environments read
+the same recording. `OverrideReads` now requires only agreement of the
+declaration lookups.
+
+The control combines a singleton tuple of Nat with an unsigned byte
+literal and checks the recorded types and evaluated pair. There are
+22 named obligations.
 
 Checkpoint 42 derives computed spread overrides under the `base`
 temporary. `VisitPath.baseSpace` excludes a collision with any live
