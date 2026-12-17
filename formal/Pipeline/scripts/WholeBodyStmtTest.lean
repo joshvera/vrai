@@ -799,6 +799,42 @@ theorem dispatchConflict :
     simp [Calls.Clear,ctx,Cx.forCall,instanceWrite,pairRecord,actionStart,start,
       St.afterRes,neq] at clear
 
+/-- A clash in the instance table invalidates transport even if the
+ordinary table would supply exactly the type wanted by a reader. -/
+theorem clashBlocksRead {z : St} {c : Cx} {sp : Span}
+    (mono : z.inMono = true)
+    (hit : z.monoClash.contains (c.key,z.cur,sp.lo,sp.hi) = true) :
+    ¬ TypeWrite.Survives c z sp := by
+  intro keep
+  have ok := (keep.1 (by simp [mono])).2
+  rw [hit] at ok
+  contradiction
+
+#eval show IO Unit from do
+  let sp : Span := ⟨70,71⟩
+  let source := Check.Ty.tuple [.int,.bool]
+  let target := Check.Ty.tuple [.nat,.bool]
+  for mono in [false,true] do
+    let b := { start with inMono := mono, body := { ctx := .fn, scopes := [[("p",source,.none)]] } }
+    let .ok (v,z) := (Check.exprAt 10 (useName "p" sp) (some target)).run b
+      | throw (IO.userError "tuple coercion rejected")
+    unless v.ty == target && TypeWrite.slot z "test" sp == some source &&
+        (ctx z).tyAtRec 0 sp == some source && (ctx z).wantAtRec 0 sp == some target do
+      throw (IO.userError "tuple coercion lost the original projection types")
+    let .ok (n,a) := (Check.exprAt 10 (.mk (.int 7) sp) (some .nat)).run b
+      | throw (IO.userError "nonnegative literal rejected")
+    unless n.ty == .nat && TypeWrite.slot a "test" sp == some .nat &&
+        (ctx a).tyAtRec 0 sp == some .nat && (ctx a).wantAtRec 0 sp == none do
+      throw (IO.userError "literal did not narrow in place")
+  let bad := { start with inMono := true, monoTy := start.monoTy.insert ("test",0,70,71) .bool }
+  let .ok (_,a) := (Check.exprAt 10 (.mk (.int 7) sp) none).run bad
+    | throw (IO.userError "expected the instance checker to flag a conflict")
+  unless a.monoClash.contains ("test",0,70,71) do
+    throw (IO.userError "conflicting instance type was not marked")
+  let .error _ := BodyLimits.site (ctx a) sp
+    | throw (IO.userError "accepted conflicting instance type")
+  IO.println "Checked tuple coercions, literal narrowing and instance type conflicts"
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -886,6 +922,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.scannedKey, ``Calls.keyRead, ``Calls.declarationAt, ``Calls.probeWrite,
     ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
     ``LetLookups.positive, ``dispatchSites, ``dispatchConflict,
+    ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,
+    ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``LetLookups.rawCompatible,
+    ``bindingEffect, ``tailRecording, ``ResultStorage.read, ``GuardStorage.read, ``clashBlocksRead,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtCalls
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtTypes
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Read the annotation compared by the round 11 scan.
@@ -112,6 +113,12 @@ theorem probeEffect {call} (probe : Probe d b ann e w call z) : Pass.Effect true
   obtain ⟨_,read,hit⟩ := probe
   exact (annotationEffect read).trans (((Pass.step d).actionCallAt e).run hit)
 
+theorem BeforeRhs.effect (start : BeforeRhs (p := p) step d b ann e w z) :
+    Pass.Effect true b z := by
+  cases step
+  · exact annotationEffect (ann := ann) (d := d) (w := w) start
+  · exact probeEffect start.2
+
 /-- These are occurrence lookup laws. The declaration law is needed
 only at an annotation, and the action law only at a syntactic call.
 They contain no statement translations. -/
@@ -133,12 +140,20 @@ structure LetLookups (rs : RequestRoots st) : Prop where
       c.resAtRec c.unit sp = some (.fn call.key)) ∧
     c.st.callables.get? call.key = some (.action call.params call.state) ∧
     c.st.fxOps.lookup call.key = none
-  rawCompatible : ∀ {step d b p ann e s xs tail n Γ c w z v u raw},
+  rhsSlot : ∀ {step d b p ann e s xs tail n Γ c w z v u},
     StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c →
     BeforeRhs (p := p) step d b ann e w z →
     (Check.exprAt d e w).run z = .ok (v,u) → ¬ Simple p →
-    c.checkTy e.sp = .ok raw →
-    Check.compatible raw v.ty = true
+    TypeWrite.Survives c u e.sp
+
+theorem LetLookups.rawCompatible {v u raw} (laws : LetLookups rs)
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (start : BeforeRhs (p := p) step d b ann e w z)
+    (expr : (Check.exprAt d e w).run z = .ok (v,u)) (complex : ¬ Simple p)
+    (read : c.checkTy e.sp = .ok raw) :
+    Check.compatible raw v.ty = true := by
+  exact (TypeWrite.read expr (start.effect.record.trans here.frame.recording)
+    (laws.rhsSlot here start expr complex) read).1
 
 theorem NonCall.noKey (h : NonCall e) (c : Cx) : ActionKeyAt c e none := by
   obtain ⟨k,_⟩ := e

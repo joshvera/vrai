@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 305 named
+The `experimental-whole-batch` recipe builds it and checks all 318 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -45,6 +45,22 @@ and its kind from the final signature. The two branches in
 now derive the scanner key and `calledAction`, including the receiver
 and arguments. `dispatchSites` and `dispatchConflict` check ordinary
 fallback, instance precedence and rejection after a conflicting write.
+
+[TypeWrite.agreement](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTypes.lean)
+follows the intrinsic check and the expected-type check. The first
+writes the intrinsic type. The second can replace it for a nonnegative
+literal narrowing to Nat. For a tuple variable the destination goes
+into the coercion table and the projections retain their original
+types. Both paths give compatibility, and a check without an expected
+type gives equality. `LetLookups.rawCompatible`, `GuardStorage.read`
+and `ResultStorage.read` apply this to the RHS, scrutinee and predicate
+tail. `tailRecording` follows each preceding binding.
+
+The remaining recording obligation, `TypeWrite.Survives`, concerns the
+actual slot after the check. In instance and synthetic bodies it requires
+the caller's key and no conflict there. The final lookup must still
+return the value of this slot. The gate checks both coercions in ordinary
+and instance recordings, and rejects a conflicting instance type.
 
 ### Interface change request #5, constructor tables at committed prefixes
 
@@ -530,7 +546,7 @@ and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
 * `LetLookups` covers declaration stability at annotated ordinary lets,
-  compatibility of the recorded RHS type with the coerced result and
+  preservation of the recorded slot for a destructuring RHS and
   the remaining checker facts at calls. A value call resolving to a
   function needs its pure signature. A bound action needs its instance
   owner, preservation of the written resolution through later checks
@@ -541,8 +557,8 @@ flag. A successful pattern retains the caller's final checker state.
   traversal, matching raw and coerced components by compatibility.
   Each projection reads the original temporary. `StmtPath.tupleTargets`
   proves a nested tuple slot cannot displace a different live name.
-* `ValueChildren` covers the predicate tail term and the recorded layout
-  used by a destructuring wrapper.
+* `ValueChildren` covers the predicate tail term and preservation of
+  its recorded type slot for a destructuring wrapper.
 * `ActionLetChildren` covers inline calls and
   set or map expressions. `boundWrites` recovers the actual step edge
   and ordered checker writes. For a path, `Frame.singleBinding` installs
@@ -551,8 +567,8 @@ flag. A successful pattern retains the caller's final checker state.
   check after the step slot. `Frame.boundWildcard` proves both the slot
   alias and the wildcard write. Both paths use `TupleLet.binding` for
   tuples. The gate applies it to a pair with an Int to Nat coercion.
-* `ActionChildren` covers guard expressions, scrutinee lookup, constructor
-  reads and the children of the action tail. `guardBoolean` derives
+* `ActionChildren` covers guard expressions, scrutinee slot preservation,
+  constructor reads and the children of the action tail. `guardBoolean` derives
   the checked guard type. None of the children supplies a translated
   guard pattern or a translated suffix.
 

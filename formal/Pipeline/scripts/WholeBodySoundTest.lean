@@ -28,14 +28,16 @@ scrutinee translation, translated guard pattern or enclosing step. -/
 theorem withFamilyLayouts (modes : Modes)
     (families : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs →
       Expressions rs ∧ BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
-      (∀ e v z, BodyStmt.ResultRead rs (checkDepth-1) (some .bool) e v z .bool) ∧
-      BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧ BodyStmt.GuardTypeAt rs ∧
+      (∀ e v z, BodyStmt.ResultStorage rs (checkDepth-1) (some .bool) e v z .bool) ∧
+      BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧ BodyStmt.GuardStorage rs ∧
       BodyStmt.ConstructorFacts rs ∧ BodyStmt.PendingChildren rs p.S) :
     Sound (checkedBodies Layout) := by
   apply familySound modes Layout.sound
   intro p rs layout selected
   obtain ⟨expr,laws,rhs,result,binding,read,ctors,step⟩ := families layout selected
-  exact ⟨expr,BodyStmt.remainder modes selected.selected expr laws rhs result binding read ctors step⟩
+  exact ⟨expr,BodyStmt.remainder modes selected.selected expr laws rhs
+    (fun e v z => BodyStmt.ResultStorage.read (result e v z))
+    binding (BodyStmt.GuardStorage.read read) ctors step⟩
 
 /-- Changing only a path span must fail, even for two occurrences of the
 same declaration. A key lookup or unordered membership would lose this. -/

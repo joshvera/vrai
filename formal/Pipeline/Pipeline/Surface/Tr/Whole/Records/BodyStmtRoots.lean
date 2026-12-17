@@ -96,12 +96,7 @@ theorem StmtPath.recording {tail step d b xs n Γ c}
     have effect : BodyHistory.Pass.Effect true b u := by
       cases step with
       | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).run head
-      | false =>
-        cases valueHead head with
-        | value read expr pat _ _ =>
-          have safe := BodyHistory.Pass.step d
-          exact ((annotationEffect read).trans ((safe.exprAt _ _).run expr)).trans
-            ((safe.letPatternAt _ _ _).run pat)
+      | false => exact bindingEffect head
     exact effect.record.trans ih
 
 end BodyStmt
