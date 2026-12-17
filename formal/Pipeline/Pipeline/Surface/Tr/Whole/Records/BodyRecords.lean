@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyReached
-import Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
+import Pipeline.Surface.Tr.Whole.Records.BodyDispatch
 import Pipeline.Surface.Tr.Families.Records
 import Pipeline.Surface.Tr.Families.Flat
 import Pipeline.Surface.Tr.Model
@@ -18,11 +17,9 @@ variable {st : St} {rs : BodyLimits.RequestRoots st}
 
 open BodyStmt (Ready letEnv wrapAction StmtReached)
 
-/- Round 9 integration check. Keep this anonymous while the three
-checker lemmas depend on draft pass proofs. The position obtained by
-coverage need not be the first visit of this key. Only the committed
+/-- Coverage may return a later visit of this key. Only the committed
 visit fixes the state at the head of the record's enclosing block. -/
-example {g : Graph} {model : String} {step : Bool} {root : BodyLimits.Root}
+theorem committedVisit {g : Graph} {model : String} {step : Bool} {root : BodyLimits.Root}
     {sig : BodyHistory.Signature}
     (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs)
@@ -33,38 +30,27 @@ example {g : Graph} {model : String} {step : Bool} {root : BodyLimits.Root}
       q.start.cur = root.unit ∧ q.sig = sig ∧ BodyStmt.BlockTrace q ∧
       BodyEntry.CommittedEntry st root.key q.start (.graph g model) ∧
       Check.enter.run q.start = .ok ((),before) := by
-  obtain ⟨w,visits⟩ := checkedReached hc
+  obtain ⟨w,_⟩ := checkedReached hc
   obtain ⟨i,p,position,key⟩ := BodyHistory.callableCoverage w selected found
-  obtain ⟨job,atJob,block⟩ := Option.bind_eq_some_iff.mp position.position
-  have reached : Reached w i job := (visits i job).mp atJob
-  obtain ⟨k,s,a,read,trace⟩ := reached.2
-  cases s with
-  | none =>
-    change BodyHistory.blockAt job = none at trace
-    rw [trace] at block
-    contradiction
-  | some s =>
-    obtain ⟨⟨b,atB,bKey,_⟩,j,q,atQ,qKey,committed,checked⟩ := trace
-    have lookup : k = root.key := bKey.symm.trans
-      ((congrArg BodyHistory.Block.key (BodyHistory.atUnique atB position)).trans key)
-    rw [lookup] at qKey committed
-    have decl := BodyHistory.declarationPreservation selected atQ
-    have item := decl.item
-    have fn := decl.callable
-    rw [qKey,entry.installed] at item
-    rw [qKey,found] at fn
-    obtain ⟨body,unit⟩ := Prod.mk.inj (Option.some.inj item.symm)
-    have same := BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)
-    have state : BodyEntry.CommittedEntry st root.key q.start := by
-      refine ⟨⟨_,w.info,w.final,rfl,?_,w.output⟩,?_⟩
-      · rw [← same]; exact w.run
-      · have h := committed.atEntry
-        rw [BodyEntry.entryAt,BodyEntry.Recording.input,w.input,BodyHistory.okBind] at h
-        rw [BodyEntry.entryAt,BodyEntry.Recording.input,BodyHistory.okBind,← same]
-        exact h
-    obtain ⟨start,finish,original,_,_,_,_,entered,_⟩ := entry.block
-    rw [BodyEntry.entryUnique original state] at entered
-    exact ⟨w,j,q,atQ,qKey,body,unit,Option.some.inj fn.symm,checked,committed,entered⟩
+  obtain ⟨j,q,atQ,qKey,committed,checked⟩ := (BodySound.dispatch position).2
+  rw [key] at qKey committed
+  have decl := BodyHistory.declarationPreservation selected atQ
+  have item := decl.item
+  have fn := decl.callable
+  rw [qKey,entry.installed] at item
+  rw [qKey,found] at fn
+  obtain ⟨body,unit⟩ := Prod.mk.inj (Option.some.inj item.symm)
+  have same := BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)
+  have state : BodyEntry.CommittedEntry st root.key q.start := by
+    refine ⟨⟨_,w.info,w.final,rfl,?_,w.output⟩,?_⟩
+    · rw [← same]; exact w.run
+    · have h := committed.atEntry
+      rw [BodyEntry.entryAt,BodyEntry.Recording.input,w.input,BodyHistory.okBind] at h
+      rw [BodyEntry.entryAt,BodyEntry.Recording.input,BodyHistory.okBind,← same]
+      exact h
+  obtain ⟨start,finish,original,_,_,_,_,entered,_⟩ := entry.block
+  rw [BodyEntry.entryUnique original state] at entered
+  exact ⟨w,j,q,atQ,qKey,body,unit,Option.some.inj fn.symm,checked,committed,entered⟩
 
 /-- The checker and translator both have an empty product, with no child reads. -/
 theorem emptyTuple (run : (Check.exprBodyAt (d+1) (.mk (.tuple []) sp) want).run before =

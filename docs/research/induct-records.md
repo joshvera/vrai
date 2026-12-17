@@ -68,13 +68,13 @@ case uses `matchBinding` and `BodyBindings.valueReads` for the ordered
 source and internal writes. Extending the paths to every recursive
 child and deriving all the target frames remain open.
 
-The first anonymous example connects an entry and its final signature
+`committedVisit` connects an entry and its final signature
 to [`checkedReached`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
 in the selected run. It uses the positional visit
-for coverage and the committed visit for the item, unit, signature and
-block entry. This example depends on the three drafts in
-[CheckerLemmas](checker-lemmas.md). The named record lemmas do not use
-those drafts.
+for coverage. [`BodySound.dispatch`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
+supplies the committed visit for the item, unit, signature and block
+entry. The [checker lemmas](checker-lemmas.md) establish coverage,
+declaration preservation and stability of the input for replay.
 
 The named lemmas cover the empty product and row, nullary injection,
 component and field translation, bound lookup and range membership,
