@@ -101,7 +101,7 @@ private def observe : Nat → Cx → Env → Expr → Eval
     let invoke (s : Span) (recv : Option Fact) (args : List Arg) : Eval := do
       let actual ← args.mapM fun (.mk _ a) => go a
       let some (.fn k) := resolved c s | aggregate actual
-      if c.stack.contains k then throw .unknown
+      if c.active.contains k then throw .unknown
       let some (f,u) := c.st.fnDefs.get? k | throw .unknown
       let some (.fn ps result) := c.st.callables.get? k | throw .unknown
       let ts := ps.drop recv.toList.length
@@ -109,7 +109,7 @@ private def observe : Nat → Cx → Env → Expr → Eval
       let values ← ((args.zip ts).zip actual).mapM fun ((.mk _ a,t),v) => declared c a t v
       let params := f.params.map fun (.mk x _ _) => x.text
       let scope := params.zip values ++ recv.toList.map ("self", ·)
-      let own := Cx.forCall c.st u k f.name.text c.stack
+      let own := Cx.forCall c.st u k f.name.text c.active
       let .mk _ tail _ := f.body
       declared own tail result (← block own scope f.body)
     let v ← match e.k with

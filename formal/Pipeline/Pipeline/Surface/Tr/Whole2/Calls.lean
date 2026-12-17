@@ -25,7 +25,7 @@ structure Setter (g : Graph) (cx : Cx) (id : Nat) (owner key : String)
   found : Found cx name.span d.key
   sig : cx.st.callables.get? d.key = some (.action [.def_ id,.int] (.def_ id))
   ordinary : (cx.st.fxOps.lookup d.key).isSome = false
-  fresh : cx.stack.contains d.key = false
+  fresh : cx.active.contains d.key = false
   value : cx.tyAtRec cx.unit lit = some .int
   method : ∃ self, d.decl.selfParam = some ⟨.move,self⟩
   writes : ∃ x ty param p field y path inner sp outer,
