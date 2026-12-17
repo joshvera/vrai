@@ -43,7 +43,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``indexValue, ``Descent.indexTerm, ``Trace.otherSite, ``ArithSpine.otherSite,
     ``VisitPath.skippedArithmetic, ``flatAt, ``siblingLayout, ``joinLayout,
     ``inferredLayout, ``mapRun, ``mapLayout, ``collectionRead, ``Descent.argument,
-    ``ScanTrace.budgetAt, ``Cases.budget,
+    ``ScanTrace.budgetAt, ``Cases.budget, ``Cases.stable,
     ``VisitPath.noOpaque, ``VisitPath.entrySpace, ``VisitPath.subsetSpace, ``VisitPath.matchScope, ``Frame.temporary,
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,

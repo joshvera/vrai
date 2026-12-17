@@ -166,6 +166,10 @@ applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
+The shared guard and pattern-guard proofs use `Cases.stable` to carry
+the checker state across a value visit. This is now a theorem derived
+from `exprPreserves`. The old stability premise remains removed.
+
 Checkpoint 22 extends the nested block induction to any mix of
 unannotated names and names whose replayed type does not mention
 `Nat`. [ScanTrace.blockReads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprScan.lean)
@@ -560,7 +564,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 228 named results for dependencies outside `propext`,
+It checks 229 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.

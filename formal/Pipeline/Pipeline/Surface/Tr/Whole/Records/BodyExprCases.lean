@@ -226,6 +226,13 @@ structure Cases (rs : RequestRoots st) (c : Cx) : Prop extends Rules rs c where
 
 theorem Cases.budget (laws : Cases rs c) : PathBudget rs c := laws.scans.budgetAt
 
+/-- Guard and pattern-guard composition use the state after this
+exact visit. The checker run alone proves preservation, with no
+stability assumption in Cases. -/
+theorem Cases.stable (_laws : Cases rs c) (_path : ValuePath rs c i b e w n)
+    (run : (Check.exprAt i e w).run b = .ok (v,z)) : Preserves b z :=
+  exprPreserves run
+
 theorem pathTerm {p : _root_.Surface.Path}
     (frame : Frame st b Γ c) (plain : c.wantAtRec c.unit s = none)
     (layout : Front.lay st Front.layDepth r.ty = some τ)
