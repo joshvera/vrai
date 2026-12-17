@@ -204,10 +204,24 @@ that any such path forces layout failure. The witnesses take layout depth,
 generated-check depth and supported widths as parameters. The scanner
 uses its existing production values.
 
-`Outstanding` keeps four cases open for `checkedCases`. Missing declarations
-and missing range keys need recording proofs. Failed endpoint visits and
-later body errors need classification in their respective expression and
-body contexts. None of these cases by itself establishes a source limit.
+`Outstanding` separates four cases before we use the recording proof.
+[BodyLayout.checkedFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutRecorded.lean)
+rules out a missing declaration. The final checker state bounds every
+nominal reference in the initializer signature and in each declaration
+field, including variant payloads. The proof follows those references
+from the recorded action result. The audit exercises a dangling reference
+under a tuple, a variant and an option.
+
+After a successful layout and generated check, `RootFailure` distinguishes
+the initializer, successor and first failing predicate. For a predicate,
+`FirstFailure.position` gives its list index and the successful scans of
+every earlier occurrence. The executable control repeats a successful
+predicate, swaps two failing predicates, then repairs one and finally both.
+
+Three obligations remain here for `checkedCases`. A missing range key
+needs a recording proof. Failed endpoint visits and failed root scans
+need classification in their respective expression and body contexts.
+None of these cases by itself establishes a source limit.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the

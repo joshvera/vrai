@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRecorded
 
 /-! F0019, #440. Exercise the layout construction with no expression
 translation hypothesis for literal bounds. -/
@@ -87,6 +88,21 @@ theorem widthPolicy (st : _root_.Surface.Check.St) :
   check (.tuple (List.replicate 999 .bool)) (some (.limit .layoutDepth))
   IO.println "Checked layout depths, cycles, siblings, abstract types, widths and missing declarations"
 
+/-- A hole in a variant payload reached through the second tuple
+field would contradict the checked action signature. -/
+theorem danglingPayload {st : _root_.Surface.Check.St} {g m key i j}
+    (initial : st.callables.get? key = some (.action [] (.tuple [.int,.def_ i])))
+    (visible : st.opaqueTys.contains i = false)
+    (row : st.types[i]? = some ⟨"V",.variant [⟨"A",[]⟩,⟨"B",[⟨"x",.option (.def_ j)⟩]⟩]⟩)
+    (outside : st.opaqueTys.contains j = false) (distinct : j ≠ i)
+    (missing : st.types[j]? = none) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok st := by
+  have why : Diagnosis st (.tuple [.int,.def_ i]) .missingRecord { depth := 4 } := by
+    exact .inl (.tuple (.tail _ (.head _))
+      (.payload visible (by simp) row (.tail _ (.head _)) (.head _)
+        (.option (.absent outside (by simpa using distinct) missing))))
+  intro hc
+  exact why.checked hc initial rfl
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -104,7 +120,9 @@ theorem widthPolicy (st : _root_.Surface.Check.St) :
     ``Path.failure, ``BoundFailure.depthPath, ``scanFailure, ``missingLower,
     ``members, ``failedBind, ``failedList, ``failedEach,
     ``Exhausted.missing, ``exhaustedOfWalk, ``layoutFailure, ``Diagnosis.kinds,
-    ``classify, ``tupleBoundary, ``rowBoundary, ``widthPolicy]
+    ``classify, ``tupleBoundary, ``rowBoundary, ``widthPolicy,
+    ``BodyHistory.Index.recorded, ``Fault.allocated, ``Diagnosis.checked,
+    ``FirstFailure.position, ``rootFailure, ``checkedFailure, ``danglingPayload]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
