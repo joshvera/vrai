@@ -161,7 +161,6 @@ structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   slots : SlotStable rs c
   history : TypeHistory rs c
   skipped : SkippedWrites rs c
-  digits : Digits rs c
   names : ∀ {i b p s w r u v z n Φ Γ τ},
     BodyUse rs i b (.mk (.path p) s) w r u v z n Φ Γ c τ →
     c.wantAtRec c.unit s = none → PathInfo b c p r.ty τ
@@ -249,7 +248,7 @@ theorem Cases.translate (laws : Cases rs c)
     cases layout
     exact ⟨_,h⟩
   | int => exact integerTerm checked layout read plain
-  | bitVec => exact suffixTerm checked layout read plain (laws.digits here.path)
+  | bitVec => exact suffixTerm checked layout read plain (PathBudget.digits laws.budget here.path)
   | selfValue =>
     obtain ⟨x,σ,name,lay,bound⟩ := here.toFrame.selfPresent (Δ := Γ) checked (fun _ _ h => h)
     rw [layout] at lay
@@ -297,7 +296,7 @@ theorem Cases.translate (laws : Cases rs c)
       cases layout
       exact term
     | neg =>
-      exact go.negativeTerm plain here.toFrame here.path checked layout read laws.digits
+      exact go.negativeTerm plain here.toFrame here.path checked layout read
   | binary op l h =>
     cases op with
     | implies | or | and =>

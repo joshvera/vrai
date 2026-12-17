@@ -77,6 +77,12 @@ of the lexical frame and the applicable recording observations.
   negative integer case needs no check of the positive magnitude.
   Static-only literals and generic paths without a member cannot succeed
   in the corresponding ordinary value checks.
+* [BodyExprDigits](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprDigits.lean)
+  proves that the scanner's `BitDigits` guard implies `bvLitValue`
+  succeeds. `parsedMagnitude` follows the optional sign, the prefix of
+  digits and underscores, the search steps of `replace` and the decimal
+  parser. The prefix must contain a digit before the suffix. The
+  result proves parsing succeeds, without asserting a range bound.
 * [BodyExprPaths](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprPaths.lean)
   follows the successful branches of `pathExprAt`. `pathRun` recovers the
   lexical lookup with its type and `plain` value, or the constant,
@@ -148,8 +154,13 @@ of the lexical frame and the applicable recording observations.
   `Descent.steps` obtains a translation for each original index
   with its own fuel. `listAtOfIndices` assembles these in source order.
 
-The local induction example has 29 named `sorry` sites. Checkpoint 10
-splits field reads into two obligations. `fieldOwner` needs the same
+The local induction example still has 28 named `sorry` sites.
+Checkpoint 10 removes the separate `bitDigits` obligation. Both the
+literal and unary-minus cases use `PathBudget.digits`. The existing
+`scanPathBudget` obligation now includes projecting the scanner's
+exact prefix test at a visited literal.
+
+The field case splits into two obligations. `fieldOwner` needs the same
 visible struct at the final owner on a hit, or agreement of the
 effective resolution with the terminal write on a miss. `derivedField`
 still needs the selected method, receiver and inline body. Given the
@@ -293,7 +304,7 @@ the run to its source occurrence remains open, including writes made
 while checking other declarations and instances.
 
 Other shared obligations include `scanPathBudget`, `operandFrame`,
-`booleanMeet`, `effectiveMeet`, `typeHistory`, `bitDigits` and `pathRecorded`.
+`booleanMeet`, `effectiveMeet`, `typeHistory` and `pathRecorded`.
 The remaining constructor cases name their own obligations.
 The merged visit paths include predicate tails, ordinary action returns,
 guards and pattern guards at reached statement suffixes. Nested bodies
@@ -303,8 +314,11 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 146 named results for dependencies outside `propext`,
+It checks 148 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+The digit controls cover signed and separated magnitudes, unary minus
+and suffixes with no leading digit. They use checked ASTs, including
+spellings the source lexer need not produce.
 The field controls exercise single, first, middle and last slots at the
 fuel boundary. A stored Bool takes priority over a derived Int of the
 same name. Removing the slot makes the checker record the function on

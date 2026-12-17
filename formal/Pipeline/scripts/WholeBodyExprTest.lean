@@ -2,6 +2,7 @@ import Lean.CoreM
 import Lean.Util.CollectAxioms
 import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
+import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
 
 /-! Keep the proved parts of the expression induction independent of
 the local, incomplete case split. -/
@@ -44,7 +45,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
-    ``fieldRun, ``storedLayout]
+    ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -546,5 +547,25 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
   if let .ok _ := (Check.expr readX none).run { initial with derived := [] } then
     throw <| IO.userError "accepted a field without a stored or derived declaration"
   IO.println "Checked stored field priority, projection layouts, fuel and derived resolution"
+
+-- Suffix digits cannot supply a missing magnitude. The literal and
+-- unary-minus paths both parse the prefix at one unit of fuel.
+#eval show IO Unit from do
+  for (raw,n) in [("0u8",0),("1__2u8",12),("-1_2i8",-12),("_3_i8",3)] do
+    unless hasMagnitude raw && bvLitValue raw == some n do
+      throw <| IO.userError s!"unexpected magnitude for {raw}"
+  checkFuelBoundary (.mk (.bitVec "-1_2i8") ⟨1,7⟩) none (.bv true 8) (.bv .signed .w8) 1
+  checkFuelBoundary (.mk (.unary .neg (.mk (.bitVec "1_2i8") ⟨2,7⟩)) ⟨1,7⟩) none
+    (.bv true 8) (.bv .signed .w8) 1
+  for raw in ["u8","__u8","-__i8","x1u8"] do
+    if hasMagnitude raw then throw <| IO.userError s!"counted a suffix digit for {raw}"
+    let e := Expr.mk (.bitVec raw) ⟨1,1+raw.length⟩
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "literal" }
+    let .error msg := tr 1 .empty (fun _ => none) cx e
+      | throw <| IO.userError s!"translated {raw} without a magnitude"
+    unless msg == s!"translator: the literal {raw}" do
+      throw <| IO.userError s!"unexpected failure for {raw}: {msg}"
+  IO.println "Checked separated and signed magnitudes, unary minus and missing digits"
 
 end ScalarPairs

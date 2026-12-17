@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
 import Pipeline.Surface.Tr.Families.Boolean
@@ -221,6 +222,7 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
+  | .bitVec raw => hasMagnitude raw = true
   | .unary .not x => (BodyLimits.typed c x.sp).any Check.isBv = false
   | .tuple xs => xs.length + 1 < n
   | .map xs => xs.length + 1 < n
@@ -523,9 +525,10 @@ An Int to Nat write may change the recorded type without changing it. -/
 def RecordedLayout (c : Cx) (sp : Span) (τ : Ty) : Prop :=
   (c.tyAtRec c.unit sp >>= Front.lay c.st Front.layDepth) = some τ
 
-def Digits (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {i b raw sp w n}, ValuePath rs c i b (.mk (.bitVec raw) sp) w n →
-    ∃ value, bvLitValue raw = some value
+theorem PathBudget.digits {i b raw w n} (budget : PathBudget rs cx)
+    (path : ValuePath rs cx i b (.mk (.bitVec raw) sp) w n) :
+    ∃ value, bvLitValue raw = some value :=
+  parsedMagnitude (raw := raw) (budget path).2.2.2
 
 theorem integerTerm {m : Int}
     (run : (Check.exprBodyAt (d+1) (.mk (.int m) sp) want).run before = .ok (v,after))
@@ -943,7 +946,7 @@ theorem Descent.negativeTerm {x : SExpr}
     (path : ValuePath rs cx (d+3) before (.mk (.unary .neg x) sp) want (n+1))
     (run : (Check.exprBodyAt (d+1) (.mk (.unary .neg x) sp) want).run before = .ok (v,after))
     (layout : Front.lay st Front.layDepth v.ty = some τ)
-    (read : RecordedLayout cx sp τ) (digits : Digits rs cx) :
+    (read : RecordedLayout cx sp τ) :
     ∃ t, tr (n+1) Φ Γ cx (.mk (.unary .neg x) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨shape,arg⟩ := negativeLayout (negativeRun run) layout
   unfold RecordedLayout at read
@@ -980,7 +983,7 @@ theorem Descent.negativeTerm {x : SExpr}
     · exact ⟨_,rfl⟩
     · obtain ⟨_,_,child,_⟩ := arg (by simp [_root_.Surface.Expr.k])
       have p := VisitPath.minus path plain child (by simp [_root_.Surface.Expr.k])
-      obtain ⟨_,valid⟩ := digits p
+      obtain ⟨_,valid⟩ := PathBudget.digits go.budget p
       rw [valid]; exact ⟨_,rfl⟩
     · rename_i otherInt other
       have notInt : ∀ k, x.k ≠ .int k := by
@@ -1456,7 +1459,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have budget : PathBudget rs c := by
     -- #440 round 13. The left operand of (self, true).0 == self (also !=)
     -- needs trAt for State { x: u8 }. At fuel 8 the tuple gets only 3.
-    sorry -- [scanPathBudget] #440 round 13, project site, layout-sensitive fuel, list room, EmptyLiteralType and BitNot
+    sorry -- [scanPathBudget] #440 round 13, project site, layout-sensitive fuel, list room, EmptyLiteralType, BitDigits and BitNot
   have stable : PathStable rs c ∧ SlotStable rs c := by
     sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
   have clean : LogicPlain rs c := by
@@ -1481,8 +1484,6 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have ctors : CtorRecording rs c := by
     sorry -- [ctorPayload] valid plain index and visible declaration under alias and generic substitution
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
-  have digits : Digits rs c := by
-    sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
     exact go.setTerm plain reached.toFrame reached.path checked rawLayout (collectionRead read)
@@ -1500,7 +1501,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | int _ =>
     exact ⟨target,rawLayout,integerTerm checked rawLayout read plain⟩
   | bitVec _ =>
-    exact ⟨target,rawLayout,suffixTerm checked rawLayout read plain (digits reached.path)⟩
+    exact ⟨target,rawLayout,suffixTerm checked rawLayout read plain (PathBudget.digits budget reached.path)⟩
   | selfValue =>
     obtain ⟨x,τ,name,layout,bound⟩ :=
       reached.toFrame.selfPresent (Δ := Γ) checked (fun _ _ bound => bound)
@@ -1559,7 +1560,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | neg =>
       exact ⟨target,rawLayout,go.negativeTerm plain reached.toFrame reached.path checked
-        rawLayout read digits⟩
+        rawLayout read⟩
   | binary op l h =>
     cases op with
     | implies | or | and =>
