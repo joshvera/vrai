@@ -107,21 +107,24 @@ class Pipeline(unittest.TestCase):
                 self.assertIn(f"{path.name}: FAILED", result.stdout)
                 self.assertFalse(archive.exists())
 
+    def step(self, fragment, action=None):
+        steps = (action or self.build)["runs"]["steps"]
+        step, = [step for step in steps if fragment in step.get("name", "")]
+        return step
+
     def test_heavy_steps_run_unless_heavy_is_false(self):
         # pipeline.yml passes no `heavy`, so the default must keep every nightly check on.
         self.assertEqual(self.build["inputs"]["heavy"]["default"], "true")
-        heavy = [step for step in self.build["runs"]["steps"]
-                 if "Proofs.Big" in step.get("run", "") or "proofcert_" in step.get("run", "")]
+        steps = self.build["runs"]["steps"]
+        heavy = [step for step in steps if step.get("if") == "inputs.heavy != 'false'"]
+        self.assertEqual(len(heavy), 3)
         runs = "\n".join(step["run"] for step in heavy)
         for command in ("lake build Pipeline.Proofs.Big Pipeline.Proofs.Nightly",
                         "lake env lean scripts/axioms_nightly.lean",
                         "scripts/proofcert_ewd998.py 4", "scripts/proofcert_model.lean",
                         "scripts/proofcert_shallow.lean ewd998", "scripts/proofcert_shallow.lean lock_hs"):
             self.assertIn(command, runs)
-        self.assertEqual(len(heavy), 3)
-        for step in heavy:
-            self.assertEqual(step["if"], "inputs.heavy != 'false'", step["name"])
-        light = [step for step in self.build["runs"]["steps"] if step not in heavy]
+        light = [step for step in steps if step not in heavy]
         self.assertTrue(any("lake env lean scripts/axioms.lean" in step.get("run", "") for step in light))
         for step in light:
             self.assertNotIn("heavy", step.get("if", ""), step.get("name"))
@@ -129,6 +132,59 @@ class Pipeline(unittest.TestCase):
             for step in job.get("steps", []):
                 if step.get("uses") == "./.github/actions/pipeline-build":
                     self.assertNotIn("heavy", step.get("with", {}))
+
+    def run_step(self, fragment, files, build_output="", action=None):
+        """Run an action step's script in a scratch package with a recording `lake` stub."""
+        package = self.root / "package"
+        (package / "scripts").mkdir(parents=True)
+        for name in files:
+            (package / name).write_text("")
+        (package / "build.log").write_text("")
+        bin = self.root / "bin"
+        bin.mkdir()
+        stub = bin / "lake"
+        stub.write_text('#!/bin/bash\necho "lake $*" >> "$CALLS"\n'
+                        '[[ $1 == build ]] && printf "%s" "$BUILD_OUTPUT"\nexit 0\n')
+        stub.chmod(0o755)
+        script = self.step(fragment, action)["run"]
+        calls = self.root / "calls"
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", script], cwd=package, text=True, capture_output=True,
+            env={**os.environ, "PATH": f"{bin}:{os.environ['PATH']}", "CALLS": str(calls),
+                 "BUILD_OUTPUT": build_output})
+        return result, calls.read_text().splitlines() if calls.exists() else []
+
+    SORRY = "warning: Pipeline/Proofs/IRLive.lean:60:2: declaration uses 'sorry'\n"
+    NIGHTLY = "scripts/axioms_nightly.lean"
+
+    def test_a_sorry_in_a_nightly_module_fails_the_heavy_step(self):
+        for output, ok in (("", True), (self.SORRY, False), ("depends on axioms: [sorryAx]\n", False)):
+            with self.subTest(output=output):
+                self.tearDown_scratch()
+                result, calls = self.run_step("the long compiled runs", [self.NIGHTLY], output)
+                self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+                self.assertEqual("lake env lean scripts/axioms_nightly.lean" in calls, ok)
+
+    def test_pinned_checkout_keeps_its_original_build_sequence(self):
+        # Before the split axioms.lean imported Proofs.Big and there was no nightly audit.
+        result, calls = self.run_step("no sorry;", [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["lake build Pipeline.Proofs.Big", "lake env lean scripts/axioms.lean"])
+        self.tearDown_scratch()
+        result, calls = self.run_step("the long compiled runs", [])
+        self.assertEqual((result.returncode, calls), (0, []))
+        self.tearDown_scratch()
+        result, calls = self.run_step("no sorry;", [self.NIGHTLY])
+        self.assertEqual(calls, ["lake env lean scripts/axioms.lean"])
+
+    def tearDown_scratch(self):
+        import shutil
+        for name in ("package", "bin", "calls"):
+            path = self.root / name
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.exists():
+                path.unlink()
 
     def test_lane_build_skips_the_heavy_steps(self):
         steps = [step for step in self.lean_full["build"]["steps"]

@@ -35,13 +35,19 @@ runs:
       shell: bash
       run: |
         if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
+        # A checkout from before the nightly split (the pinned lowering fixtures) audits
+        # Proofs.Big inside axioms.lean, so it builds Proofs.Big first, as it always did.
+        if [[ ! -f scripts/axioms_nightly.lean ]]; then lake build Pipeline.Proofs.Big; fi
         lake env lean scripts/axioms.lean
     - name: the long compiled runs and the generated modules' theorems (nightly), with their axiom audit
       if: inputs.heavy != 'false'
       working-directory: ${{ inputs.source }}/formal/Pipeline
       shell: bash
       run: |
-        lake build Pipeline.Proofs.Big Pipeline.Proofs.Nightly
+        # Nothing to add for a checkout from before the split: its axioms.lean covered Proofs.Big.
+        [[ -f scripts/axioms_nightly.lean ]] || exit 0
+        lake build Pipeline.Proofs.Big Pipeline.Proofs.Nightly 2>&1 | tee nightly-build.log
+        if grep -nE "declaration uses .sorry.|sorryAx" nightly-build.log; then exit 1; fi
         lake env lean scripts/axioms_nightly.lean
     - name: the generated modules of the proof certificate (F0017 M2a) are what their scripts write
       if: inputs.heavy != 'false'
