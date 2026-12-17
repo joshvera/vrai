@@ -769,6 +769,10 @@ pipeline-diff base:
         sys.exit("\n".join(added.elements()))
     print("No new actionlint or ShellCheck diagnostics")
 
+# F0019, with the pipeline and release binaries built by the pipeline job.
+map-literal-test:
+    python3 -B -OO ci/map_literal_test.py
+
 pipeline-check:
     actionlint -shellcheck='' .github/workflows/pipeline.yml
     python3 -B -m unittest discover -s ci -p 'test_pipeline.py'
