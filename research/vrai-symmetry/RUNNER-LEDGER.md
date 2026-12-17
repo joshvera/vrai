@@ -4,6 +4,16 @@ Count aggregate hosted Linux job time for pilot workflows, including setup,
 log scans, failed attempts and cancellations. Independent checks triggered by
 repository pushes are outside this ledger. Times below are seconds.
 
+## V3 authorization, 2026-12-17
+
+Josh approved 620 additional hosted runner-minutes (37,200s). This raises
+the cumulative cap from 37,800s to 75,000s. After 35,360s through V2,
+**39,640s (660m40s)** remain. The [V3 plan](V3-PLAN.md) reserves 39,600s.
+The 680m figure would require another 1,160s beyond the approved increment.
+
+No V3 jobs dispatched or charged. The source-pin check is pending independent
+evaluator confirmation. Check the full ceiling of each arm before starting it.
+
 ## V2 clean checkpoint
 
 Josh approved 30 additional hosted Linux runner-minutes for V2 on

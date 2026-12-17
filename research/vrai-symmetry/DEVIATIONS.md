@@ -27,6 +27,15 @@ cap from eight hours to ten. The [ledger](RUNNER-LEDGER.md) records the
 prior spend and shard plan. Stop after that run even if coverage is incomplete.
 The frozen registration and comparison criteria remain unchanged.
 
+## V3 source-pin discrepancy, 2026-12-17
+
+Josh authorized resolving the pin. The [V3 plan](V3-PLAN.md) selects the
+tested candidate `f0207aa4`. Its engine source differs from the published
+seal at `13a0872d`. That revision predates the D3 boundary and test bridge.
+The original commitment stands. V3 is paused before any runner spend pending
+independent confirmation that the seal applies unchanged to the selected
+candidate. No claim of equivalence or new seal is made here.
+
 ## D3 exclusions for [#458](https://github.com/vrai-lang/vrai/issues/458)
 
 The six models below never reach initial-state discovery. The default
