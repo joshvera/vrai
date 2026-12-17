@@ -134,9 +134,10 @@ jobs:
           ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
           cd ..
           python3 ci/elabdiff.py graphs graphs.jsonl src
-      - name: build the release CLI for props
+      - name: build the release CLI and walk_dump
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
+          (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
       # Preserve the two input sets. In particular, the diff must never see
       # the extra examples, while props checks for stray graphs among them.
       - name: save the corpus before adding the non-corpus examples
@@ -156,7 +157,7 @@ jobs:
         shell: bash
         run: |
           bins=(formal/Pipeline/.lake/build/bin/pipeline spock/target/release/spock
-                spock/target/release/examples/{ast_dump,ir_dump,surface_ast_dump})
+                spock/target/release/examples/{ast_dump,ir_dump,surface_ast_dump,walk_dump})
           for bin in "${bins[@]}"; do
             test -s "$bin" && test -x "$bin" || { echo "Missing or empty executable: $bin"; exit 1; }
           done
@@ -196,6 +197,19 @@ jobs:
       # does a listed model that is compared now, until its line is taken out.
       - name: pointwise diff of every accepted model against spock's IR, refusals against ci/elab_refused.txt
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline src ir work-elab --max-states 300 --samples 200 --timeout 900 --refused ci/elab_refused.txt --jobs 4 --slow ci/elab_slow.txt
+
+  fairness:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - *download
+      - *corpus
+      - name: Compare projected fairness labels, closure and trigger evidence (#255, #163)
+        run: |
+          SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/obligations_test.py
 
   mutants:
     needs: build
@@ -324,7 +338,7 @@ jobs:
   # Gate's branch protection check is named "required". This workflow is
   # independent. A memo hit skips the whole suite, including its writer.
   pipeline-required:
-    needs: [memo, build, pointwise, mutants, lowering, translator, export, props]
+    needs: [memo, build, pointwise, fairness, mutants, lowering, translator, export, props]
     if: ${{ (!cancelled() || contains(needs.*.result, 'cancelled')) && needs.memo.outputs.hit != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -347,7 +361,7 @@ jobs:
 
   scan-logs:
     if: ${{ !cancelled() || contains(needs.*.result, 'cancelled') }}
-    needs: [memo, build, pointwise, mutants, lowering, translator, export, props, pipeline-required]
+    needs: [memo, build, pointwise, fairness, mutants, lowering, translator, export, props, pipeline-required]
     permissions:
       actions: read
       contents: read

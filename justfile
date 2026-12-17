@@ -36,6 +36,17 @@ experimental-temporal-controls:
     python3 -B -m unittest discover -s ci -p 'test_prop_identity.py'
     SPOCK_EXPORT="$PWD/spock/target/release/examples/ast_dump" python3 -B ci/props_test.py
 
+# Experimental. The graph is the source ast_dump export for one bound entry.
+experimental-obligations graph model:
+    python3 -B ci/obligations.py {{quote(graph)}} {{quote(model)}}
+
+experimental-obligations-recheck graph model saved:
+    python3 -B ci/obligations.py {{quote(graph)}} {{quote(model)}} --recheck {{quote(saved)}}
+
+# Uses the release Spock CLI, source ast_dump, walk_dump and pipeline.
+experimental-obligations-test:
+    python3 -B ci/obligations_test.py
+
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
     cd formal/Pipeline && lake build Pipeline.Proofs.ConstrainedRefine
@@ -59,6 +70,65 @@ init-constrained-controls:
 
 init-constrained-pair:
     python3 ci/init_test.py -v Initialization.test_filtered_initial_states
+
+# Replay the #166 timings and the exact boundaries without running a solver.
+proof-timing-test:
+    #!/usr/bin/env bash
+    set -eu
+    source ci/rank/timing.sh
+    check() {
+        local expected=$1 actual=fail
+        shift
+        if within_proof_budget "$@"; then actual=pass; fi
+        [[ $actual == "$expected" ]] || { echo "$*: expected $expected, got $actual" >&2; exit 1; }
+    }
+    check pass six 6007 4806
+    check pass six 3248 3232
+    check fail six 6007 3232
+    check pass six 5000 0
+    check fail six 5001 0
+    check pass six 6000 4000
+    check fail six 6001 4000
+    check pass six 7500 5000
+    check fail six 7501 5000
+    check fail six 6000 5001
+    check fail five 5001 4806
+    for invalid in "" -1 0 1.5 1+2 9223372036854775808; do
+        check fail six "$invalid" 4806
+        check fail five "$invalid" 0
+        check fail six 6007 "$invalid"
+    done
+
+    # Mutate one field at a time in a proof that qualifies for the timing allowance.
+    constraint=State::ring_constraint
+    line="ok    specs/ewd998.spock six (proved 1808/1808 obligations; assumed constraints: $constraint; rankings certify State::liveness; agree: true)"
+    proved_all "$line" "$constraint"
+    for bad in "${line/#ok/FAIL}" "${line/1808\/1808/0\/0}" "${line/1808/1807}" "${line/true/false}"; do
+        if proved_all "$bad" "$constraint"; then
+            echo "Accepted invalid proof: $bad" >&2
+            exit 1
+        fi
+    done
+
+spock-cli-lint:
+    cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
+
+diagnostics-help:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    name=diagnostics_require_the_experimental_feature
+    check_help() {
+        # Cargo also succeeds when the integration target contains no matching test.
+        cargo +1.97 test --locked -p spock-cli --test diagnostics_cli "$@" -- --exact "$name" --format pretty --color never |
+            awk -v expected="test $name ... ok" '
+                { print }
+                $0 == expected { passed = 1 }
+                END { if (!passed) { print "Missing test result: " expected > "/dev/stderr"; exit 1 } }
+            '
+    }
+    check_help
+    check_help --features experimental-diagnostics
 
 # Compare the ordinary CLI with a clean base worktree, in both feature configurations.
 [private]
