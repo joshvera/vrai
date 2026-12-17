@@ -3061,7 +3061,8 @@ def declareMonoAt (depth : Nat) (key : String) (owner : Ty) (f : FnItem) : M Uni
       | .fn => .fn params ret
       | .action => .action params ret
     let cur := (← get).cur
-    modify fun s => { s with callables := s.callables.insert key c, fnDefs := s.fnDefs.insert key (f, cur) }
+    modify fun s => { s with callables := s.callables.insert key c, fnDefs := s.fnDefs.insert key (f, cur),
+                             callableOrder := key :: s.callableOrder }
 
 /-- Declares `imp`'s methods for `owner` under `sub` and queues their bodies (`stamp_impl`). -/
 def stampImplAt (depth : Nat) (u : Nat) (imp : ImplItem) (owner : Ty) (sub : List (String × Ty)) : M Unit :=

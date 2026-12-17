@@ -10,11 +10,14 @@ open Surface
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
 
 #eval show Lean.CoreM Unit from do
-  for thm in [``checkSpans_iff, ``roots_spanInjective] do
+  let proofs := [``checkSpans_iff, ``roots_spanInjective, ``Declaration.check_iff,
+    ``roots_distinctDeclarations, ``literal_endpoint, ``boundAt_id, ``recordBound_preserves,
+    ``recordBound_lower, ``fresh_preserves, ``append_preserves]
+  for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on {ax}"
-  IO.println "Verified both occurrence-key axiom reports"
+  IO.println s!"Verified {proofs.length} checker key axiom reports"
 
 private def checkGraphs (path : String) : IO Unit := do
   let mut files := 0
@@ -29,6 +32,8 @@ private def checkGraphs (path : String) : IO Unit := do
       let st ← IO.ofExcept ((Check.checkModel g m true).mapError fun d => s!"{g.entry} {m} {d.msg}")
       if let .error e := checkSpans st then
         throw <| IO.userError s!"{g.entry} {m} checker units {repr e}"
+      unless Declaration.check st do
+        throw <| IO.userError s!"{g.entry} {m} ambiguous declaration keys"
       units := units + st.units.size
       models := models + 1
   unless models == 264 do throw <| IO.userError s!"expected 264 inventory models, got {models}"

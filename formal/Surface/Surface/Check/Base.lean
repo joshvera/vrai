@@ -284,6 +284,8 @@ structure St where
   plainFields : Std.HashMap (Nat × String) Opaque := {}
   plainReturns : Std.HashMap String Opaque := {}
   callables : Std.HashMap String Callable := {}
+  /-- Specialized method keys, newest first. Unlike ordinary callable
+  declarations these cannot be enumerated by fnItems after pending drains. -/
   callableOrder : List String := []
   specs : Std.HashMap String (SpecItem × Nat) := {}
   /-- Derived fields: owner type, name, the method's key, and type. -/

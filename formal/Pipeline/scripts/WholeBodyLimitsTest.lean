@@ -122,6 +122,19 @@ private def specialized (value : Expr) (extra : List Item := []) : Graph :=
   | some (.fn key) => key == "G<Int>::make"
   | _ => false)
 
+#eval show IO Unit from do
+  let g := specialized (.mk (.int 1) ⟨452,453⟩)
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok _ := roots st | throw <| IO.userError "specialized roots refused"
+  for t in [{ st with callableOrder := "State::init" :: st.callableOrder },
+            { st with constOrder := ["C","C"] },
+            { st with monoTypes := st.monoTypes ++ st.monoTypes }] do
+    let .error {kind := .limit .siteConflict, detail := "ambiguous declaration key", ..} := roots t
+      | throw <| IO.userError "duplicate declaration key satisfied selection"
+  unless st.callableOrder == ["G<Int>::make"] do
+    throw <| IO.userError "lost the specialized declaration after draining pending"
+  IO.println "Checked declaration key conflicts before root selection"
+
 -- A generated subset binder must not shadow the Int local in the left set.
 private def subset (name : String) : Graph :=
   let one := Expr.mk (.int 1) ⟨129, 130⟩
@@ -572,6 +585,9 @@ private def checkRanges (label : String) (g : Graph) (otherLo : Int) : IO Unit :
     let expected := if field == "x" || otherLo == 1 then [TypedTLA.Val.int 1] else [.int 0,.int 1]
     unless xs == expected do
       throw <| IO.userError s!"{label} {decl.name} wrong domain {repr xs}"
+    let .range lo hi := t | throw <| IO.userError s!"{label} missing range"
+    unless boundValue cx lo == some (if field == "x" then 1 else otherLo) && boundValue cx hi == some 1 do
+      throw <| IO.userError s!"{label} {decl.name} scanner and generated domain disagree"
 
 #eval show IO Unit from do
   let state := rangeField (rangeLit 1 45) (rangeLit 1 49)
@@ -584,8 +600,12 @@ private def checkRanges (label : String) (g : Graph) (otherLo : Int) : IO Unit :
 #eval show IO Unit from do
   let state := rangeField (rangeIndex 1 610) (rangeLit 1 625)
   let other := rangeField (rangeIndex 0 640) (rangeLit 1 655)
+  let equal := rangeField (rangeIndex 1 640) (rangeLit 1 655)
+  let exclusive := rangeField (rangeLit 0 635) (rangeIndex 2 640) false
   for first in [true,false] do
     checkRanges s!"different ends, unused first = {first}" (twoRanges state other first false) 0
+    checkRanges s!"equal indexed bounds, unused first = {first}" (twoRanges state equal first false) 1
+    checkRanges s!"exclusive index, unused first = {first}" (twoRanges state exclusive first false) 0
 
 #eval show IO Unit from do
   let state := rangeField (rangeIndex 1 610) (rangeLit 1 625)

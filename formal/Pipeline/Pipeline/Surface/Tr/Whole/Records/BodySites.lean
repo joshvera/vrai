@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Cx
+import Pipeline.Surface.Tr.Whole.Records.BodyKeys
 import Pipeline.Surface.Tr.Whole.Records.BodySpans
 
 /-! F0019, #440. Source observations for the experimental body scan.
@@ -121,7 +122,9 @@ private def recordedRoots (st : Check.St) : Except Problem (RequestRoots st) := 
 of the recorded roots. No side table can attest to an absent write. -/
 def roots (st : Check.St) : Except Problem (RequestRoots st) :=
   match checkSpans st with
-  | .ok () => recordedRoots st
+  | .ok () =>
+    if Declaration.check st then recordedRoots st
+    else .error ⟨.limit .siteConflict, 0, "", default, "ambiguous declaration key"⟩
   | .error (.alias u (role,lo,hi)) =>
     .error ⟨.limit .siteConflict, u, "", ⟨lo,hi⟩, s!"repeated {repr role} span"⟩
   | .error (.depth u) =>
@@ -132,6 +135,14 @@ theorem roots_spanInjective {st : Check.St} {rs : RequestRoots st}
   apply (checkSpans_iff st).mp
   unfold roots at selected
   split at selected <;> simp_all
+
+theorem roots_distinctDeclarations {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) : Declaration.Distinct st := by
+  apply (Declaration.check_iff st).mp
+  unfold roots at selected
+  split at selected
+  · split at selected <;> simp_all
+  all_goals contradiction
 
 def ctors (c : Cx) : Check.Ty → List Check.Ctor
   | .option t => [⟨"None", []⟩, ⟨"Some", [⟨"0", t⟩]⟩]
