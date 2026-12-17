@@ -636,6 +636,19 @@ pipeline-times run:
       row("wall"; .createdAt; .updatedAt)'
     gh api 'repos/{owner}/{repo}/actions/runs/'{{quote(run)}}'/artifacts' --jq '[.artifacts[].name]'
 
+# Hosted build step seconds, cache outcomes and Lake's per-target timings.
+pipeline-build-times run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    job=$(gh run view {{quote(run)}} --json jobs --jq '.jobs[] | select(.name == "build") | .databaseId')
+    test -n "$job"
+    gh api "repos/{owner}/{repo}/actions/jobs/$job" --jq '
+      .html_url, (.steps[] | [.name, .conclusion, (if .conclusion == "skipped" then "-"
+        else ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) end)] | @tsv)'
+    gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" |
+      LC_ALL=C tr -cd '\11\12\15\40-\176' |
+      grep -E 'Cache (not found|restored from key|saved with key)|info: downloading|\] (Built|Building|Failed) |Build completed|error: .*\.lean:|Z spock [0-9]'
+
 # Diff each original step in its original shell and working directory, ignoring job order.
 [positional-arguments]
 pipeline-diff base:
