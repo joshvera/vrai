@@ -254,6 +254,25 @@ A read-only `pipeline trcensus` against exported `5a7939af` graphs found 264 acc
 
 CI success means complete accounting and agreement with reviewed expectations across both tiers. Reviewed partial results may pass this regression check. Print unresolved counts and both outcomes separately. A subset cannot certify full accounting.
 
+### Pinned redb and raft-rs requests ([#191](https://github.com/vrai-lang/vrai/issues/191))
+
+The pinned property inventory workflow reads the C8 and C9 models and revisions
+from `docs/review/items.toml`. It expands the two historical short revisions
+to full SHAs. Use full SHAs for new pins. The workflow builds the locked
+Spock CLI at `57e2bbf3`, which accepts the legacy effect syntax, and exports
+each bound model with `--ir-json`. Each inherited invariant counts once per
+model. A refinement counts once under its target file, after matching its
+generated initial and step properties. Unmatched properties or fairness fail
+the check. Export alone leaves both Lean and Rust omitted.
+
+With the workflow's `legacy`, `C8` and `C9` checkouts, use the `write` recipe
+in `ci/experimental/pinned-requests/justfile` to regenerate the testbed section
+of `ci/props_expected.txt` and the headline snapshot in `ci/props_inventory.txt`.
+Review both diffs. The `control` recipe checks both files, deletes an inherited
+invariant in scratch, updates the counts, and requires the check to reject
+that exact omission. Regeneration must then restore both files byte for byte.
+The existing base comparison still requires explanations for losses.
+
 ### Temporal inventory on pull requests ([#175](https://github.com/vrai-lang/vrai/issues/175))
 
 The property inventory workflow runs `just temporal-inventory` with the release
@@ -326,5 +345,4 @@ Accepted by Josh on 2026-12-13.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it.
 
-- [#191](https://github.com/vrai-lang/vrai/issues/191): the nine C8 and C9 requests from the pinned redb and raft-rs testbed models are inventoried by hand as omitted, because their legacy effect syntax does not parse at the pins.
 - [#259](https://github.com/vrai-lang/vrai/issues/259) tracks the deferred C8 review. The packet still pins the historical redb store and eviction-enabled `cert`. When the pins move to the corrected store, reconcile the inventory against `cert_noevict`, `cert5` and `cert_strict`, including inherited settings.
