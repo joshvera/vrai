@@ -48,7 +48,8 @@ private def earlier (x y : BoundRow) : Bool :=
 
 def layout (g : Graph) (st : Check.St) : List Work :=
   fields g st ++ (st.boundExprs.toList.mergeSort earlier).zipIdx.map fun ((k,e,u,_),i) =>
-    { part := .expr e, pos := ⟨"bound:" ++ k,i,0,[]⟩, unit := u, fuel := 998 }
+    { part := .expr e, pos := ⟨"bound:" ++ k,i,0,[]⟩, unit := u,
+      inst := some (st.boundOwner k), fuel := 998 }
 
 def seeds (g : Graph) (st : Check.St) := entries st ++ layout g st
 
