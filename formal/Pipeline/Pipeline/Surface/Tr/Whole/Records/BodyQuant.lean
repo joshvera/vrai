@@ -1,9 +1,7 @@
-import Pipeline.Surface.Tr.FragmentBlocks
 import Pipeline.Surface.Tr.Whole.Records.BodySlot
-import Pipeline.Surface.Tr.Whole.Records.JointTrace
 
 /-! F0019, #440. Induction inside a checked binder scope. Keep checker
-depth, translator fuel and the joint trace's work allowance separate. -/
+depth and translator fuel separate. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
@@ -12,15 +10,6 @@ variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k d : Nat}
   {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
   {ss : List SStmt} {tail : SExpr} {bs : List SBinder}
   {st before after : St} {rs : BodyLimits.RequestRoots st}
-
-/-- A domain in the pending queue has no single-visit certificate.
-In particular a zero candidate here does not establish BodyFuel. -/
-theorem domainInconclusive {w : Joint.Work} {b : SBinder} (site : w.part = .domain b) :
-    Joint.problem st w = some (.inconclusive w.pos) ∧
-      ∀ ws n xs, ¬ Joint.Visits st (w :: ws) n xs := by
-  have hazard : Joint.singleVisit st w = false := by
-    simp [Joint.singleVisit, site]
-  exact ⟨by simp [Joint.problem, hazard], fun _ _ _ h => h.noUnsafe (.here hazard)⟩
 
 /-- The cut is checked before entering the binder. -/
 theorem binderBudget (sp : Span) (n : Nat) :
@@ -198,20 +187,11 @@ theorem scopeBinders {α : Type} {a : α} {seq : Bool}
         {before with body := {before.body with scopes := [] :: before.body.scopes}} = .ok (r,m) ∧
       (body r).run m = .ok (a,z) ∧
       after = {z with body := {z.body with scopes := z.body.scopes.tail}} := by
-  rw [arm_scope, StateT.run_bind] at run
-  cases h : (Check.bindersAt d bs seq).run
-      {before with body := {before.body with scopes := [] :: before.body.scopes}} with
-  | error err => rw [h] at run; contradiction
-  | ok pair =>
-    obtain ⟨r,m⟩ := pair
-    rw [h,bindOk] at run
-    cases h' : (body r).run m with
-    | error err => rw [h'] at run; contradiction
-    | ok pair =>
-      obtain ⟨v,z⟩ := pair
-      rw [h'] at run
-      cases run
-      exact ⟨r,m,z,rfl,h',rfl⟩
+  obtain ⟨s,z,enter,inside,leave⟩ := BodyHistory.scopeRun run
+  obtain ⟨r,m,check,last⟩ := BodyHistory.bindRun inside
+  cases enter
+  cases leave
+  exact ⟨r,m,z,check,last,rfl⟩
 
 /- The suffix of bindersAt has two live accumulators. Rechecking a tail
 with bindersAt itself would forget which tuple projections are forbidden

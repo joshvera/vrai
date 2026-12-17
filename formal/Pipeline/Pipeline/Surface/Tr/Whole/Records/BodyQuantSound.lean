@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.JointTrace
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
@@ -12,6 +13,15 @@ open BodyStmt (Separate)
 open BodyLimits (RequestRoots)
 
 variable {st : St} {rs : RequestRoots st} {S : Ty}
+
+/-- A domain in the pending queue has no single-visit certificate.
+In particular a zero candidate here does not establish BodyFuel. -/
+theorem domainInconclusive {w : Joint.Work} {b : SBinder} (site : w.part = .domain b) :
+    Joint.problem st w = some (.inconclusive w.pos) ∧
+      ∀ ws n xs, ¬ Joint.Visits st (w :: ws) n xs := by
+  have hazard : Joint.singleVisit st w = false := by
+    simp [Joint.singleVisit, site]
+  exact ⟨by simp [Joint.problem, hazard], fun _ _ _ h => h.noUnsafe (.here hazard)⟩
 
 structure RandomInputs (d l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (state : Check.Ty)
     (before after : St) (x : _root_.Surface.Ident) (set : SExpr)
