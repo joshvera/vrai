@@ -237,36 +237,6 @@ theorem valueCases {want τ} (selected : BodyLimits.roots st = .ok rs)
   toValueBindings := valueBindings selected laws rhs (ResultStorage.read value.result)
   tailIH _ _ _ _ here run := value.term here run (here.site.scannedTail selected)
 
-/-- Recover the step edge and ordered writes for the very call seen
-by the probe. A draw cannot enter this branch. -/
-theorem StmtReached.boundWrites {call}
-    (selected : BodyLimits.roots st = .ok rs)
-    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
-    (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m))
-    (plain : ¬ Draw p e) (source : Probe d b ann e w (some call) z) :
-    ∃ a u ws, (ann.mapM (Check.tyAt d)).run b = .ok (w,a) ∧
-      (Check.addStep call.key).run z = .ok ((),u) ∧
-      BodyBindings.Introduced d p e w a true u ws ∧ m = ws.foldl BodyBindings.push u := by
-  obtain ⟨a,read,probe⟩ := source
-  cases actionHead head with
-  | step check intro post =>
-    obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj (check.symm.trans read))
-    cases intro with
-    | value neg _ _ =>
-      rw [probe] at neg
-      cases neg
-    | choice draw one _ _ _ =>
-      obtain ⟨_,eq⟩ := draw
-      exact False.elim (here.notChoice selected plain _ _ _ _ eq one)
-    | action found edge eq =>
-      rw [probe] at found
-      cases found
-      exact ⟨_,_,_,read,edge,.action probe edge eq,post⟩
-    | destruct found edge miss tuple order =>
-      rw [probe] at found
-      cases found
-      exact ⟨_,_,_,read,edge,.destruct probe edge miss tuple order,post⟩
-
 theorem Frame.afterStep {key} (frame : Frame z Γ c)
     (edge : (Check.addStep key).run z = .ok ((),u)) : Frame u Γ c := by
   simp only [Check.addStep,Check.addRef,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,

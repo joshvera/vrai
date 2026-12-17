@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtOccurrence
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTypes
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
@@ -119,6 +120,120 @@ theorem BeforeRhs.effect (start : BeforeRhs (p := p) step d b ann e w z) :
   · exact annotationEffect (ann := ann) (d := d) (w := w) start
   · exact probeEffect start.2
 
+namespace Calls
+
+private theorem afterHead {ss stmt start finish state}
+    (prev : Before d start ss b (stmt :: xs))
+    (run : (steps d state ss tail).run start = .ok ((),finish)) :
+    ∃ a, (Check.stepStmtAt d stmt).run b = .ok ((),a) ∧ Link a finish := by
+  have rest {u ys} (h : Before d start ss u ys) :
+      (steps d state ys tail).run u = .ok ((),finish) := by
+    induction h with
+    | here => exact run
+    | next _ head ih =>
+      obtain ⟨_,hit,next⟩ := stepsCons ih
+      rw [head] at hit; cases hit; exact next
+  obtain ⟨a,head,last⟩ := stepsCons (rest prev)
+  refine ⟨a,head,?_⟩
+  clear prev head
+  induction xs generalizing a with
+  | nil =>
+    simp only [steps,List.forIn_nil,pure_bind] at last
+    exact .ofEffect (((Pass.step d).stepAt _ _).run last)
+  | cons _ _ ih =>
+    obtain ⟨_,one,more⟩ := stepsCons last
+    exact Link.trans (.ofEffect (((Pass.step d).stepStmtAt _).run one)) (ih _ more)
+
+theorem writesLink (ws : List BodyBindings.Write) (b : St) :
+    Link b (ws.foldl BodyBindings.push b) := by
+  induction ws generalizing b with
+  | nil => exact .same rfl rfl rfl
+  | cons w _ ih =>
+    refine Link.trans ?_ (ih (BodyBindings.push b w))
+    exact .same rfl rfl rfl
+
+end Calls
+
+/-- Recover the step edge and ordered writes for the very call seen
+by the probe. A draw cannot enter this branch. -/
+theorem StmtReached.boundWrites {call}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m))
+    (plain : ¬ Draw p e) (source : Probe d b ann e w (some call) z) :
+    ∃ a u ws, (ann.mapM (Check.tyAt d)).run b = .ok (w,a) ∧
+      (Check.addStep call.key).run z = .ok ((),u) ∧
+      BodyBindings.Introduced d p e w a true u ws ∧ m = ws.foldl BodyBindings.push u := by
+  obtain ⟨a,read,probe⟩ := source
+  cases actionHead head with
+  | step check intro post =>
+    obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj (check.symm.trans read))
+    cases intro with
+    | value neg _ _ =>
+      rw [probe] at neg
+      cases neg
+    | choice draw one _ _ _ =>
+      obtain ⟨_,eq⟩ := draw
+      exact False.elim (here.notChoice selected plain _ _ _ _ eq one)
+    | action found edge eq =>
+      rw [probe] at found
+      cases found
+      exact ⟨_,_,_,read,edge,.action probe edge eq,post⟩
+    | destruct found edge miss tuple order =>
+      rw [probe] at found
+      cases found
+      exact ⟨_,_,_,read,edge,.destruct probe edge miss tuple order,post⟩
+
+/-- A signature obtained inside the reached head survives its remaining
+checks and the rest of this committed action. -/
+theorem StmtReached.headSignature {stmt}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true d b (stmt :: xs) tail n Γ c) :
+    ∃ m, (Check.stepStmtAt d stmt).run b = .ok ((),m) ∧
+      ∀ {a : St}, Calls.Link b a → Calls.Link a m → ∀ {k sig},
+        signature (a.callables.get? k) = some sig →
+        signature (c.st.callables.get? k) = some sig := by
+  obtain ⟨g,model,hc⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  obtain ⟨rfl,i,q,ss,site,start,atBlock,action,body,entered,prev⟩ :=
+    here.path.actionOccurrence history selected rfl
+  obtain ⟨finish,block,same⟩ := Calls.blockSignature selected atBlock action
+  rw [body,Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at block
+  obtain ⟨_,_,entry,run,leave⟩ := scopeRun block
+  rw [entered] at entry; cases entry
+  obtain ⟨m,head,after⟩ := Calls.afterHead prev run
+  refine ⟨m,head,?_⟩
+  intro a left right k sig hit
+  rw [here.finalState]
+  have before := Calls.Link.ofEffect ((Pass.Safe.enter.run entered).trans prev.progress.toEffect)
+  exact same (before.trans left)
+    (right.trans (after.trans (.ofEffect (Pass.Safe.leave.run leave)))) hit
+
+/-- The action probe can allocate before the signature read and again
+inside the arguments. Use both intervals at the actual read, including
+the step edge and ordered writes that follow the probe. -/
+theorem StmtReached.boundSignature {call}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w (some call) z) :
+    c.st.callables.get? call.key = some (.action call.params call.state) := by
+  obtain ⟨m,head,retain⟩ := here.headSignature selected
+  obtain ⟨_,u,ws,_,edge,_,post⟩ := here.boundWrites selected head plain probe
+  obtain ⟨_,read,run⟩ := probe
+  obtain ⟨_,_,_,a,_,_,pre,after,hit,_⟩ := Calls.probeWrite run
+  have first := (Calls.Link.ofEffect (annotationEffect read)).trans pre
+  have last := after.trans ((Calls.Link.ofEffect ((Pass.Safe.addStep _).run edge)).trans
+    (Calls.writesLink ws u))
+  rw [← post] at last
+  have final := retain first last (k := call.key) (sig := ⟨call.params,true,call.state⟩)
+    (by rw [hit]; rfl)
+  cases h : c.st.callables.get? call.key with
+  | none => rw [h] at final; contradiction
+  | some item =>
+    rw [h] at final
+    cases item <;> cases final
+    rfl
+
 /-- These are occurrence lookup laws. The declaration law is needed
 only at an annotation, and the action law only at a syntactic call.
 They contain no statement translations. -/
@@ -138,7 +253,6 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     ((z.inMono || z.synthetic) = true → z.within = some c.key) ∧
     (Calls.Written z c.key c.unit sp call.key → Calls.Clear c sp →
       c.resAtRec c.unit sp = some (.fn call.key)) ∧
-    c.st.callables.get? call.key = some (.action call.params call.state) ∧
     c.st.fxOps.lookup call.key = none
   rhsSlot : ∀ {step d b p ann e s xs tail n Γ c w z v u},
     StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c →
@@ -185,7 +299,8 @@ theorem LetLookups.positive {call} (selected : BodyLimits.roots st = .ok rs)
       c.st.fnDefs.get? call.key = some (f,home) := by
   have ⟨_,_,run⟩ := probe
   obtain ⟨sp,recv,args,_,_,site,_,_,_,note⟩ := Calls.probeWrite run
-  obtain ⟨owner,keep,sig,fx⟩ := laws.boundCall here plain probe site
+  obtain ⟨owner,keep,fx⟩ := laws.boundCall here plain probe site
+  have sig := here.boundSignature selected plain probe
   obtain ⟨k,hit⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
     (here.notChoice selected plain)
   obtain ⟨key,clear⟩ := Calls.keyRead site hit

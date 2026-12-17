@@ -956,8 +956,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``LetLookups.rawCompatible,
     ``bindingEffect, ``tailRecording, ``ResultStorage.read, ``GuardStorage.read, ``clashBlocksRead,
     ``Calls.pairedSetup, ``Calls.Link.same, ``Calls.Link.trans, ``Calls.Link.ofEffect,
-    ``Calls.visitLinks, ``Calls.blockLinks, ``Calls.blockSignature,
-    ``pairSignature, ``changedResult,
+    ``Calls.visitLinks, ``Calls.blockLinks, ``Calls.blockSignature, ``Calls.writesLink,
+    ``StmtReached.headSignature, ``StmtReached.boundSignature, ``pairSignature, ``changedResult,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
