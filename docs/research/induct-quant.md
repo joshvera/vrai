@@ -1,5 +1,39 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 10, membership and expression composition
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+combines the probe order and the scanner's operand visits.
+`scannedMembership` derives the two dispatch charges and a positive
+operand budget. `probeBits_eq` proves that testing both recorded layouts
+selects the same branch as the translator's first available bit width.
+
+* A range supplies separate scans for the lower and upper endpoints.
+  Agreement that the two recorded operands select the ordinary branch
+  remains a lookup obligation.
+* With a fixed bit width, a nonempty set is translated directly from
+  indexed elements. `bitSetTerm` recovers positive element fuel and
+  supplies unsuffixed integers and their negations. `literalChildren`
+  removes the right operand premise entirely for a literal set of such
+  integers. Empty sets still go through ordinary expected translation.
+* Other membership checks use a common element layout and the actual
+  scan of the set. The checker may have evaluated either side first.
+
+[BodyQuantSound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
+now derives `BodySound.Expressions` from `ExpressionInputs`.
+`ValueInputs.cases` discharges plain set literals, map literals and
+membership inside `BodyExpr.Cases.remaining` using the reached parent,
+lookup and scan facts and the child premises. Changed expectations,
+the other pending expressions, observation laws and action probes remain
+inputs. The selected result is conditional on these and the remaining
+statement and layout premises.
+
+The focused combined check through `lane_lean.py` passed 181 axiom
+reports, 56 scanner controls, the three set-inference checks and the
+two tuple-map regressions. It used all 12 quantifier modules and the
+audit script with cached checker and scanner dependencies. The hosted
+build checks full imports.
+
 ## Checkpoint 9, set and map literals
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)

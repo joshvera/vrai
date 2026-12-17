@@ -812,4 +812,81 @@ theorem setVisits {xs : List Expr} (plain : c.wantAtRec c.unit sp = none)
     contradiction
 
 
+def probeBits (c : Cx) (a b : Expr) : Bool :=
+  [a,b].any fun v =>
+    (typed c v.sp >>= Front.lay c.st Front.layDepth) matches some (.bv ..)
+
+def BitSetScan (d : Nat) (c : Cx) (n : Nat) (b : Expr) : Prop :=
+  match b.k with
+  | .set (x::xs) => site c b.sp = .ok () ∧ (x::xs).length < n-1 ∧
+      ∀ i e, (x::xs)[i]? = some e → AtTypeScan d c (n-2-i) e
+  | _ => AtTypeScan d c n b
+
+def ProbeScans (d : Nat) (c : Cx) (n : Nat) (a b : Expr) : Prop :=
+  AtTypeScan d c n a ∧
+  match b.k with
+  | .range lo hi _ => AtTypeScan d c n lo ∧ AtTypeScan d c n hi
+  | _ => if probeBits c a b then BitSetScan d c n b else Scanned d c n (.value b)
+
+/-- The range shortcut scans both endpoints. Otherwise a bit-vector
+operand selects the set override, which scans each literal directly. -/
+theorem membershipScan {a b : Expr} (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c (n+1) (.value (.mk (.binary .in_ a b) sp))) :
+    1 < n ∧ ProbeScans d c (n-1) a b := by
+  unfold Scanned at scan
+  obtain ⟨_,_,more⟩ := bindSuccess scan
+  obtain ⟨_,_,more⟩ := bindSuccess more
+  have paidOff : n+1 - (if (c.wantAtRec c.unit sp).isSome then 1 else 0) - 1 = n := by
+    rw [plain]; rfl
+  obtain ⟨_,left,right⟩ := bindSuccess more
+  erw [paidOff] at left right
+  have term : AtTypeScan d c (n-1) a := left
+  refine ⟨?_,term,?_⟩
+  · unfold AtTypeScan at term
+    obtain ⟨_,positive,_⟩ := bindSuccess term
+    have nonzero : n-1 ≠ 0 := by
+      intro eq
+      rw [eq] at positive
+      contradiction
+    omega
+  · split at right
+    · rename_i lo hi inc eq
+      rw [eq]
+      obtain ⟨_,first,last⟩ := bindSuccess right
+      exact ⟨first,last⟩
+    · rename_i no
+      split
+      · rename_i l h inc eq
+        exact False.elim (no l h inc eq)
+      · split at right
+        · rename_i bit
+          rw [ite_eq_left (show probeBits c a b = true from bit)]
+          generalize b = e at right ⊢
+          obtain ⟨kind,pos⟩ := e
+          cases kind <;> try exact right
+          case set xs =>
+            cases xs with
+            | nil => exact right
+            | cons x xs =>
+              obtain ⟨_,_,more⟩ := bindSuccess right
+              obtain ⟨_,checked,tail⟩ := bindSuccess more
+              obtain ⟨_,loop,last⟩ := bindSuccess tail
+              obtain ⟨_,each⟩ := loopSuccess loop
+                (fun item => AtTypeScan d c (n-1-2-item.2) item.1) (by
+                  rintro ⟨e,i⟩ z run
+                  obtain ⟨_,value,done⟩ := bindSuccess run
+                  cases done
+                  exact ⟨value,rfl⟩)
+              refine ⟨checked,?_,fun i e hit => each (e,i) (List.mem_zipIdx_iff_getElem?.mpr hit)⟩
+              have paid : budget c pos (n-1-1-(x::xs).length) "literal list" = .ok () := last
+              apply Nat.lt_of_sub_pos
+              apply Nat.pos_of_ne_zero
+              intro eq
+              rw [eq] at paid
+              contradiction
+        · rename_i bit
+          rw [ite_eq_right (show probeBits c a b ≠ true from bit)]
+          exact right
+
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

@@ -181,6 +181,28 @@ private def braces (type : Check.Ty) (n : Nat) : BodyLimits.Result :=
     | throw (IO.userError "prechecked set element did not supply the empty element type")
   IO.println "Verified set inference past empty braces"
 
+private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) : Bool :=
+  let a : SExpr := .mk (if bits then .bitVec "1u8" else .int 1) ⟨30,33⟩
+  let b : SExpr := .mk kind ⟨34,48⟩
+  let t : Check.Ty := if bits then .bv false 8 else .int
+  let c := { ctx with st.tyAt := Std.HashMap.ofList [
+    ((0,30,33),t),((0,34,48),.set t),((0,36,37),t)] }
+  @decide (BodyLimits.Scanned 8 c n (.value (.mk (.binary .in_ a b) ⟨30,48⟩)))
+    (by unfold BodyLimits.Scanned; exact success _)
+
+#eval show IO Unit from do
+  let one : SExpr := .mk (.int 1) ⟨36,37⟩
+  let two : SExpr := .mk (.int 2) ⟨41,42⟩
+  let pair := _root_.Surface.ExprKind.set [one,one]
+  unless !memberFits 5 true pair && memberFits 6 true pair &&
+      !memberFits 6 false pair && memberFits 7 false pair do
+    throw (IO.userError "membership lost the direct bit-vector set path")
+  unless !memberFits 4 true (.set []) && memberFits 5 true (.set []) do
+    throw (IO.userError "empty bit-vector set bypassed ordinary translation")
+  unless !memberFits 3 false (.range one two false) && memberFits 4 false (.range one two false) do
+    throw (IO.userError "range membership lost the endpoint allowance")
+  IO.println "Verified membership scan branches"
+
 end ScanExample
 
 /-- The old child premise could demand this impossible post-frame.
@@ -542,6 +564,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
+    ``scannedMembership, ``ValueInputs.cases, ``expressionChildren,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
     ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,

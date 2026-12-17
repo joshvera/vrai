@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 
 /-! F0019, #440. Membership has three checking orders. A literal set
 may use the inner probe directly. An inferred set gets the left type.
@@ -157,5 +158,152 @@ theorem declaredContains {method : _root_.Surface.Ident} {args : List SArg}
   rw [tr,plain,trMethod.eq_def]
   simp only [receiver,allowed,Bind.bind,Except.bind,pure,Except.pure]
   split <;> simp only [skip,Bool.false_eq_true,↓reduceIte,term,resolve,hit] <;> rfl
+
+/-- The scanner inspects both recorded layouts. The translator chooses
+the first bit width, if one was found. -/
+theorem probeBits_eq (cx : Cx) (l r : SExpr) :
+    probeBits cx l r = (bvAt cx l.sp <|> bvAt cx r.sp).isSome := by
+  have flag (e : SExpr) :
+      ((BodyLimits.typed cx e.sp >>= Front.lay cx.st Front.layDepth) matches some (.bv ..)) =
+        (bvAt cx e.sp).isSome := by
+    unfold bvAt BodyLimits.typed
+    cases cx.tyAtRec cx.unit e.sp >>= Front.lay cx.st Front.layDepth with
+    | none => rfl
+    | some t => cases t <;> rfl
+  simp only [probeBits,List.any_cons,List.any_nil,flag,Bool.or_false]
+  cases bvAt cx l.sp <;> rfl
+
+private theorem untypedBits {x : SExpr} {s w} (hit : Check.untypedLiteral x = true) :
+    BodyExpr.BVLiteral (.bv s w) x := by
+  rw [Check.untypedLiteral.eq_def] at hit
+  split at hit
+  · exact .pos
+  · exact .neg
+  · contradiction
+
+/-- A nonempty set under a bit-vector expectation bypasses the outer
+set translation. Only elements that need a recursive translation are
+premises. The caller never owes a term for an untyped integer. -/
+def BitChildren (j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (t : Ty) (r : SExpr) : Prop :=
+  match r.k with
+  | .set (x::xs) => ∀ i e, (x::xs)[i]? = some e → Check.untypedLiteral e ≠ true →
+      BodyLimits.AtTypeScan j cx (k-2-i) e → ∃ a, trAt (k-2-i) Φ Γ cx t e = .ok a
+  | _ => BodyLimits.AtTypeScan j cx k r → ∃ a, trAt k Φ Γ cx (.set t) r = .ok a
+
+theorem bitSetTerm {j s w}
+    (scan : BitSetScan j cx k r)
+    (children : BitChildren j k Φ Γ cx (.bv s w) r) :
+    ∃ a, trAt k Φ Γ cx (.set (.bv s w)) r = .ok a := by
+  obtain ⟨kind,pos⟩ := r
+  cases kind <;> try exact children scan
+  case set xs =>
+    cases xs with
+    | nil => exact children scan
+    | cons x xs =>
+      obtain ⟨_,room,each⟩ := scan
+      cases k with
+      | zero => contradiction
+      | succ k =>
+        have enough : (x::xs).length < k := room
+        have items : Elements k Φ Γ cx (.bv s w) (x::xs) := by
+          intro i e hit
+          by_cases direct : Check.untypedLiteral e = true
+          · obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp hit
+            obtain ⟨m,eq⟩ := Nat.exists_eq_succ_of_ne_zero (show k-1-i ≠ 0 by omega)
+            rw [eq]
+            exact BodyExpr.BVLiteral.argument (untypedBits direct)
+          · exact children i e hit direct (each i e hit)
+        obtain ⟨ts,run,_⟩ := elements enough items
+        simp [trAt.eq_def,run,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]
+
+theorem literalChildren {j} (lit : Check.literalSet r = true) :
+    BitChildren j k Φ Γ cx τ r := by
+  rw [Check.literalSet.eq_def] at lit
+  split at lit
+  · rename_i xs pos
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      have all : (x::xs).all Check.untypedLiteral = true := (Bool.and_eq_true _ _).mp lit |>.2
+      intro i e hit other
+      have mem := List.mem_of_getElem? hit
+      exact False.elim (other (List.all_eq_true.mp all e mem))
+  · contradiction
+
+/-- For a range, read agreement excludes the bit-vector branch.
+For other probes the scanner follows exactly the recorded bit width. -/
+def ProbeChildren (j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (l r : SExpr) : Prop :=
+  match r with
+  | .mk (.range lo hi _) _ =>
+      (bvAt cx l.sp <|> bvAt cx r.sp) = none ∧
+      (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx .int l = .ok u) ∧
+      (BodyLimits.AtTypeScan j cx k lo → ∃ u, trAt k Φ Γ cx .int lo = .ok u) ∧
+      (BodyLimits.AtTypeScan j cx k hi → ∃ u, trAt k Φ Γ cx .int hi = .ok u)
+  | _ =>
+    match bvAt cx l.sp <|> bvAt cx r.sp with
+    | some (s,w) =>
+        (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx (.bv s w) l = .ok u) ∧
+        (Check.literalSet r ≠ true → BitChildren j k Φ Γ cx (.bv s w) r)
+    | none => ∃ σ,
+        (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx σ l = .ok u) ∧
+        (BodyLimits.Scanned j cx k (.value r) → ∃ u, tr k Φ Γ cx r = .ok ⟨.set σ,u⟩)
+
+theorem probeChildren {j} (scan : ProbeScans j cx k l r)
+    (children : ProbeChildren j k Φ Γ cx l r) : ProbeTerms k Φ Γ cx l r := by
+  obtain ⟨left,right⟩ := scan
+  unfold ProbeChildren at children
+  unfold ProbeTerms
+  split at children
+  · obtain ⟨bits,lhs,lo,hi⟩ := children
+    rw [bits]
+    exact ⟨lhs left,lo right.1,hi right.2⟩
+  · rename_i ordinary
+    split at right
+    · rename_i lo hi inc eq
+      obtain ⟨kind,pos⟩ := r
+      change kind = _ at eq
+      subst kind
+      exact False.elim (ordinary _ _ _ _ rfl)
+    · rw [probeBits_eq] at right
+      cases hit : (bvAt cx l.sp <|> bvAt cx r.sp) with
+      | some pair =>
+        obtain ⟨s,w⟩ := pair
+        rw [hit] at children right
+        refine ⟨children.1 left,bitSetTerm right ?_⟩
+        by_cases literal : Check.literalSet r = true
+        · exact literalChildren literal
+        · exact children.2 literal
+      | none =>
+        rw [hit] at children right
+        obtain ⟨σ,lhs,rhs⟩ := children
+        change PlainProbe k Φ Γ cx l r
+        unfold PlainProbe
+        split
+        · exact False.elim (ordinary _ _ _ _ rfl)
+        · exact ⟨σ,lhs left,rhs right⟩
+
+/-- Invert the binary dispatch and its fuel charges before selecting the
+operands of the actual probe order. -/
+theorem scannedMembership {j : Nat} {v : V} {z : St}
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.binary .in_ l r) sp)
+      want raw after v z (k+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : BodyLimits.Scanned (j+1) cx (k+1) (.value (.mk (.binary .in_ l r) sp)))
+    (children : ∀ i, d = i+1 → ProbeRun i before l r after →
+      ProbeChildren j (k-1) Φ Γ cx l r) :
+    BodyExpr.Ready (k+1) Φ Γ cx (.mk (.binary .in_ l r) sp) τ := by
+  obtain ⟨room,visits⟩ := membershipScan plain scan
+  cases d with
+  | zero =>
+    have checked := here.body
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k,Check.binaryAt.eq_1] at checked
+    contradiction
+  | succ i =>
+    cases k with
+    | zero => contradiction
+    | succ n =>
+      apply membership here plain
+      exact fun run => probeChildren visits (children i rfl run)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
