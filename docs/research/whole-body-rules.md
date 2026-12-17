@@ -1,7 +1,9 @@
 # Checker rules for [checkedCases](whole-bodies.md#statement-for-review)
 
-This is the case split for #440 with the specialized action recording repair in `4258bee5`. It covers the ordinary
-[recording checker](../../formal/Surface/Surface/Check/Model.lean#L1378)
+This is the case split for #440, including the specialized action recording
+repair in `4258bee5` and [ordered bindings and tests](whole-bodies.md#ordered-bindings-and-tests-icr-7-509)
+from ICR #7. It covers the ordinary
+[recording checker](../../formal/Surface/Surface/Check/Model.lean#L1420)
 on graphs, including inputs the parser would never build. The unit of
 coverage is a successful typing branch of a reached body, including helper
 calls, constants and range bounds. The [limits](whole-bodies.md#closed-limits)
@@ -14,6 +16,10 @@ are source predicates. The cases below describe proposed proof obligations.
 * **Reject** means derive a contradiction from a successful ordinary check
   at this position. Preserve that checker error on rejected inputs. **Static**
   means the branch requires `staticOnly` or a type available only there.
+* A **limit** applies after successful checking. For example, a checked
+  guarded value match can translate and still fall outside the proof.
+  [The ICR #7 controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L502-L620)
+  distinguish these outcomes from checker errors and covered bindings.
 * Before following any recorded edge, root selection establishes
   [`SpanInjective`](whole-bodies.md#occurrence-identity) for the checker's
   units and [`Declaration.Distinct`](whole-bodies.md#checker-write-coverage)
@@ -31,13 +37,30 @@ are source predicates. The cases below describe proposed proof obligations.
 
 ## Entry and type rules
 
-[run](../../formal/Surface/Surface/Check/Model.lean#L1285) sequences
+[run](../../formal/Surface/Surface/Check/Model.lean#L1327) sequences
 `declareTypes`, `declareConsts`, `checkGivens`, `defineTypes`,
 `declareCallables`, `declareDerived` and `declareSpecs`. Recover checked
 symbols and type layouts. Invert `defineConsts` for the assigned value,
 `defineCallables` and `defineCallable` for the receiver and ordered parameters.
 `defineMono` and `drainPending` give the same split under substitution.
-`.fn` checks a value block against its result and `.action` a step block.
+An action checks a step block. A function checks its body against the
+declared result through [`fnBlock`](../../formal/Surface/Surface/Check/Model.lean#L527-L553).
+For a nominal result, `resultBlock` selects its scoped loop when
+`hasTryLet` finds a top-level propagating let. All other functions use
+the ordinary `block` trace.
+
+In the scoped loop, `resultParts` requires a built-in Result return type.
+Follow `resultStmt` in order at `checkDepth`. For an unannotated
+`let x = e?` with a single identifier, check `e` without an expectation.
+Require a Result operand with the same error type as the return type.
+Bind its success type to `x` and continue from that state. The checker
+records the operand and leaves the wrapper without a type write. The scanner reports `ResultTry` at the wrapper
+for either `Ok` or `Err`. A different error type fails checking. Ordinary
+lets in this loop use their optional annotation and `letPatternAt` at
+`checkDepth`. Reject guards and check the tail against the declared result.
+[`ResultSuffixes`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyResultTrace.lean#L14-L41)
+carries this continuation.
+
 Use both successful error checks, including the drain after `lowerModel`,
 and show `markRecursion` preserves the needed facts.
 
@@ -58,7 +81,8 @@ specify the successful branches of those judgments.
 | Checker rule | Case or limit |
 | --- | --- |
 | `tyAt` on `.tuple`, `.range` | Layout of the ordered product or integer interval. Follow both bounds and preserve inclusivity. |
-| `tyAt` on `.path`, `.anyTrait`, `.fnType` | Layout after substitution, `Self`, a local selected implementation, a qualified name or generic instantiation. Built-ins are Bool, Int, Nat, the eight fixed widths below, Set, Seq, Option and Map with arities 0, 1 or 2 as appropriate. Reject a function type, unselected trait or Temporal/Fairness as a value type. |
+| `tyAt` on `.path`, `.anyTrait`, `.fnType` | Layout after substitution, `Self`, a local selected implementation, a qualified name or generic instantiation. Built-ins are Bool, Int, Nat, the eight fixed widths below, Set, Seq, Option, Map and Result with arities 0, 1 or 2 as appropriate. Reject a function type, unselected trait or Temporal/Fairness as a value type. |
+| `resultTy`, `resultParts` | For the unshadowed built-in `Result<T,E>`, intern the nominal variant under `("$Result", [T,E])` with payloads `Ok(T)` and `Err(E)`. Recover both types from the recorded origin. Constructor names alone do not identify a Result. |
 | `namedTypeAt`, `bareAliasStepAt`, `typeNamedAt` | Check local and imported names, cached definitions, alias chains and expansion. Layout of atoms, structs and variants by declaration. Apply `RecursiveLayout`, `OpaqueLayout`, `LayoutDepth`, `TypeCheckDepth`. Static types use the static rows below. |
 | `boundConstAt`, `constTyAt` | Use [`recordBound_preserves` and `recordBound_lower`](whole-bodies.md#range-bound-identity) for the effective endpoint. Check the cached or freshly checked declaration type. Follow assigned values by value induction. Reject a type dependency cycle. A value cycle is `ConstantCycle`. |
 | `instGenericAt`, `instTysAt` | Layout by checked actual types. Reuse a cached instance or follow the newly allocated struct or variant definition. |
@@ -93,22 +117,25 @@ step dispatch below.
 | `.block`, `blockAt` | Value by scoped let list then checked tail. Preserve the checker's loss of literal status after a statement. |
 | `.quant` | Value by the four quantifier rows below. |
 | `.any`, `.random` | Reject in value position. Use step rules at an action tail. |
-| `.hole`, `.guardedMatch`, `.try_`, `.within`, `.closure`, `.lambda` | Reject in ordinary bodies, including both lambda styles. |
+| `.guardedMatch`, `checkMatch` | Reject in an action context. In a value context, check each optional Bool guard and its arm body with the same pattern locals. Only unguarded arms witness exhaustiveness. Apply `GuardedMatch` at the match expression. |
+| `.try_` | Apply `ResultTry` at the `e?` wrapper in the `resultStmt` case above. Reject a standalone `.try_` or any other use through `exprBodyAt`. |
+| `.hole`, `.within`, `.closure`, `.lambda` | Reject in ordinary bodies, including both lambda styles. |
 
 ## Patterns, domains and steps
 
 | Rule or form | Case or limit |
 | --- | --- |
-| `patternAt` on `.wild`, `.path`, `.int`, `.bool`, `.bitVec` | Pattern by wildcard, binding, nullary constructor or literal test. Unsuffixed integers checked at a fixed width have an equality case. Explicit fixed-width patterns incur `BitPattern`. |
-| `.positional`, `.named`, `.tuple`, `.or` | Pattern by payload or tuple projections, shorthand names and omitted rest fields. Expand arm alternatives in order, checking equal bindings. `NestedAlternative` outside expansion, including in a guard. |
+| `patternAt` on `.wild`, `.path`, `.int`, `.bool`, `.bitVec` | Guards and arms use `matchPat .testing` recursively. Wildcards introduce no local. Resolve a constructor at the checked type and unit before treating a path as a binder. Test literals directly. Unsuffixed integers checked at a fixed width have an equality case. Explicit fixed-width patterns incur `BitPattern`. |
+| `.named`, `structPattern` | For a struct, check the fields and bind shorthand names in the arm scope. Apply `StructPattern` at the pattern. For a named variant payload, resolve the constructor and check field projections, shorthand names and omitted rest fields. |
+| `.positional`, `.tuple`, `.or` | Pattern by payload or tuple projections. Expand arm alternatives in order, checking equal bindings. `NestedAlternative` outside expansion, including in a guard. |
 | `heads`, `uncoveredAt`, `missing`, `exhaustive` | Check Bool, tuple, variant/Option or open head space. Split wildcard rows and constructor specializations, including alternative flattening. Require coverage for matches and a missing case for a pattern guard. |
-| `letPatternAt` | Bind a simple name or the local `_` for a wildcard, recursively through tuples. Match and guard wildcards leave the scope unchanged. Recheck annotations under the effective unit with the bare struct `Self` recovery for values, or apply `AnnotationScope`. Reject other pure lets. Apply `RefutableBinding` where a destructuring projection would interpret a binding as a constructor test. |
+| `letPatternAt` | Bind a single name even when it spells a constructor. Ordinary destructuring uses `matchBinding false`. Write `_` for a wildcard and `(tuple)` before the children of each tuple, including an empty tuple. A nested `Wrap` shadows the previous local and the next arm still tests the constructor. Recheck annotations under the effective unit with the bare struct `Self` recovery for values, or apply `AnnotationScope`. Ordinary recording has `structLets = false` and rejects struct lets. Experimental struct bindings recurse in field order and incur `StructPattern`. Reject other pure lets. |
 | `domainWantAt`, `valueDomainAt` | `.in_` checks a set, allowing sequences only for sums and sequence comprehensions. `.type` requires a finite type, rejecting full fixed-width domains. Enumerate Bool, intervals and atoms directly, products and variants (including Option) by rows, sets by powerset and maps by subsets of keys. Apply `UnenumerableType`, `ProductSize` or `OpenEnumeration` only where required. |
-| `bindersAt`, `namesAt` | Check left-to-right extension by a name or tuple, recorded pattern types and restrictions on dependent tuple parts. The names-only wrapper checks the parts list. |
+| `bindersAt`, `namesAt` | Check left-to-right extension by a name or tuple, recorded pattern types and restrictions on dependent tuple parts. Destructured domain bindings use `matchBinding false`. The names-only wrapper checks the parts list. |
 | `.all`, `.exists_` | Value from Boolean block under set or type binders. The empty list returns the block. |
 | `.choose`, `.sum` | Choice returns the bound type under a Bool predicate. Sum returns Nat on Nat, Int on Int or range. Apply `QuantifierBinder`, then `SequenceSum` on a sequence domain. Set sums may use symbolic recursion. |
 | `actionCallAt` | Call by checked receiver, plain path or specialized member. A specialized action records the instantiated function key at the base path span after argument checking. Preserve argument order, callee scope and result. Apply `ReceiverForm`, `ActionCycle` and `NatActionResult`. A miss falls through to value checking. |
-| `stepBlockAt`, `stepStmtAt` on `.let_` | Step by ordered scoped extension. Split choice, bound action returning a name or destructured tuple, and ordinary value binding. Check `ChoiceName`, `NatChoice`, `RefutableBinding` and `AnnotationScope` at the applicable branches. |
+| `stepBlockAt`, `stepStmtAt` on `.let_` | Step by ordered scoped extension. Split choice, bound action with a name or pattern, and ordinary value binding. For any non-path action result use `matchBinding true`, writing `(step)` before the pattern. Ordinary value destructuring uses `matchBinding false`. Carry all writes into the suffix. Check `ChoiceName`, `NatChoice` and `AnnotationScope` where applicable. |
 | `.require`, `.requireLet` | Step by Bool guard or refutable pattern with bindings visible to the suffix. Reject both in value blocks. |
 | `stepBranchAt`, `stepAt` | Step block directly, else dispatch to random, any, if with mandatory else, exhaustive match, action call or value at the state type. Reject `.all` and `.exists_` as steps. |
 | `.random`, `.any` | Step by a set draw with a value block, or ordered binders followed by `.arms` (list of step branches) or `.block` (step block). Include empty lists and the maps choice optimization. |
