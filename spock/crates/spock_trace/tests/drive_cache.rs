@@ -205,8 +205,7 @@ impl Adapter for Reordered<'_> {
     }
 }
 
-#[test]
-fn regenerating_a_seed_can_pass_without_replaying_the_failed_inputs() {
+fn original_failure() -> Box<Failed> {
     let original = Drive::new(SPEC, Some("hook"))
         .seeds(0..10)
         .steps(12)
@@ -219,6 +218,12 @@ fn regenerating_a_seed_can_pass_without_replaying_the_failed_inputs() {
     assert_eq!(original.failure, Failure::Conformance);
     assert_eq!(original.inputs.last().unwrap().action, "State::flush");
 
+    original
+}
+
+#[test]
+fn regenerating_a_seed_can_pass_without_replaying_the_failed_inputs() {
+    let original = original_failure();
     let calls = std::cell::RefCell::default();
     let regenerated = Drive::new(SPEC, Some("hook"))
         .seeds(original.seed..original.seed + 1)
@@ -233,4 +238,119 @@ fn regenerating_a_seed_can_pass_without_replaying_the_failed_inputs() {
         "seed {}, {} calls, first input differs: recorded {}, regenerated {}",
         original.seed, original.step, original.inputs[0], actual[0]
     );
+}
+
+#[test]
+fn recorded_order_reproduces_the_flush_and_checks_every_call_on_the_fix() {
+    let original = original_failure();
+    let drive = Drive::new(SPEC, Some("hook")).steps(original.step);
+    for fault in [Some(Fault::FlushSkipsLast), None] {
+        let calls = std::cell::RefCell::default();
+        let result = drive.experimental_run_recorded(original.seed, &original.inputs, || {
+            let mut cache = Cache::on_flush();
+            cache.fault = fault;
+            Ok(Reordered { cache: Hook(OnRequest(cache)), calls: &calls })
+        });
+        assert_eq!(calls.into_inner(), original.inputs);
+        if fault.is_some() {
+            let failed = result.expect_err("replay must reach the original bad flush");
+            assert_eq!(failed.failure, Failure::Conformance);
+            assert_eq!(failed.seed, original.seed);
+            assert_eq!(failed.step, original.step);
+            assert_eq!(failed.trace, original.trace);
+        } else {
+            let report = result.expect("all recorded calls conform on the fixed cache");
+            assert_eq!(report.seeds_run, 1);
+            assert_eq!(report.steps, original.inputs.len() as u64);
+        }
+    }
+}
+
+#[test]
+fn recorded_order_requires_the_full_count_even_when_the_prefix_matches() {
+    let original = original_failure();
+    let short = &original.inputs[..original.inputs.len() - 1];
+    let failed = Drive::new(SPEC, Some("hook"))
+        .steps(original.step)
+        .experimental_run_recorded(original.seed, short, || -> Result<Hook, DriverError> {
+            panic!("a truncated schedule should never start the adapter")
+        })
+        .unwrap_err();
+    assert!(matches!(failed.failure, Failure::Runtime(_)));
+    assert_eq!(failed.step, 0);
+}
+
+#[test]
+fn recorded_order_requires_exact_arguments_without_resampling() {
+    let calls = std::cell::RefCell::default();
+    let missing = Input { action: "State::put".into(), args: json!(["c", "unknown"]) };
+    let failed = Drive::new(SPEC, Some("hook"))
+        .steps(1)
+        .experimental_run_recorded(17, &[missing], || {
+            Ok(Reordered { cache: Hook(OnRequest(Cache::on_flush())), calls: &calls })
+        })
+        .unwrap_err();
+    assert!(matches!(failed.failure, Failure::Runtime(_)));
+    assert_eq!(failed.step, 1);
+    assert!(calls.into_inner().is_empty());
+}
+
+#[test]
+fn recorded_order_keeps_repeated_calls_even_under_a_seed_override() {
+    let put = hook::Action::Put { k: hook::Key::C, v: hook::Val::X };
+    let inputs = [put.clone(), put, hook::Action::Flush]
+        .map(|a| Input { action: a.name().into(), args: a.args() });
+    let calls = std::cell::RefCell::default();
+    let report = Drive::new(SPEC, Some("hook"))
+        .steps(3)
+        .experimental_run_recorded(17, &inputs, || {
+            Ok(Reordered { cache: Hook(OnRequest(Cache::on_flush())), calls: &calls })
+        })
+        .unwrap();
+    assert_eq!(report.steps, 3);
+    assert_eq!(calls.into_inner(), inputs);
+}
+
+#[test]
+fn recorded_order_rejects_in_call_observations() {
+    let put = hook::Action::Put { k: hook::Key::C, v: hook::Val::X };
+    let input = Input { action: put.name().into(), args: put.args() };
+    let failed = Drive::new(SPEC, Some("hook"))
+        .steps(1)
+        .experimental_run_recorded(17, &[input], || {
+            Ok(Retracts { hook: Hook(OnRequest(Cache::on_flush())), seen: Vec::new() })
+        })
+        .unwrap_err();
+    assert!(matches!(failed.failure, Failure::Runtime(_)));
+    assert_eq!(failed.step, 1);
+}
+
+#[test]
+fn an_unsupported_last_call_cannot_turn_a_prefix_into_a_pass() {
+    struct NoFlush(Hook);
+    impl Adapter for NoFlush {
+        fn inputs(&self) -> Vec<Input> {
+            self.0.inputs()
+        }
+
+        fn apply(&mut self, input: &Input) -> Result<Applied, DriverError> {
+            if input.action == "State::flush" {
+                return Ok(Applied::Unsupported("flush unavailable".into()));
+            }
+            self.0.apply(input)
+        }
+
+        fn observe(&self) -> Result<Value, DriverError> {
+            self.0.observe()
+        }
+    }
+    let inputs = [hook::Action::Put { k: hook::Key::C, v: hook::Val::X }, hook::Action::Flush]
+        .map(|a| Input { action: a.name().into(), args: a.args() });
+    let failed = Drive::new(SPEC, Some("hook"))
+        .steps(2)
+        .experimental_run_recorded(17, &inputs, || Ok(NoFlush(Hook(OnRequest(Cache::on_flush())))))
+        .unwrap_err();
+    assert!(matches!(failed.failure, Failure::Runtime(_)));
+    assert_eq!(failed.step, 2);
+    assert_eq!(failed.inputs, inputs);
 }
