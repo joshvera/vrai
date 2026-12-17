@@ -4,6 +4,104 @@ Count aggregate hosted Linux job time for pilot workflows, including setup,
 log scans, failed attempts and cancellations. Independent checks triggered by
 repository pushes are outside this ledger. Times below are seconds.
 
+## V2 clean checkpoint
+
+Josh approved 30 additional hosted Linux runner-minutes for V2 on
+2026-12-17 at 07:13Z. The aggregate cap is now **37,800 seconds (10h30m)**.
+With 33,581 seconds spent, V2 opened with **4,219 seconds (70m19s)**
+(40m19s plus 30m). Count failed attempts, setup, artifacts and log scans.
+Check the sum of all eligible job ceilings against the remaining balance
+before each dispatch. Stop on a clean failure or insufficient budget.
+
+Reserve **2,880 seconds (48m)** for the three sequential clean dispatches.
+Charge actual job durations after each run. Each dispatch builds on the
+same revision with no cross-run cache.
+
+| Dispatch | Registration | Build | Contract | Log scan | Ceiling | Remaining at ceiling |
+|---|---:|---:|---:|---:|---:|---:|
+| Clean 1 | 60 | 240 | 540 | 120 | 960 | 3,259 |
+| Clean 2 | 60 | 240 | 540 | 120 | 960 | 2,299 |
+| Clean 3 | 60 | 240 | 540 | 120 | 960 | 1,339 |
+
+The [V1 log](https://github.com/vrai-lang/vrai/actions/runs/49983117560/job/154069390542)
+shows 73.86s for both clean builds and 9.84s for 12 drives. Scaling by
+482 versus 24 deliveries and allowing one V1 drive per matrix and reference
+call gives about 300s of execution. With 25% planning margin rounded up
+to whole minutes, the build step gets 120s and the contract step 420s.
+Each job also allows 120s for setup and artifacts.
+
+Use `clean` once and `repeat` twice. Both repeats must match the first
+clean `v2.json` via `v2_baseline` (`sha:normalized_sha256`). Stop for review
+after the clean repetitions. A later warm pair needs at least 1,380s
+remaining for control (420s) followed by contract (960s). Recheck the
+balance before each dispatch. No retries are planned.
+
+### Actual V2 runner charges
+
+Tested revision `f0207aa42deab92288467ddf76d595a1f44676e1` on
+`codex/vrai-in-vrai-v2`. Times are completed job durations, excluding queue
+waits and skipped jobs. The baseline normalized SHA-256 is
+`b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac`.
+
+| Run | Registration | Build | Contract | Log scan | Total | Balance | Result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| [Clean 1](https://github.com/vrai-lang/vrai/actions/runs/50002676229) | 8 | 151 | 188 | 5 | 352 | 3,867 | Passed, baseline |
+| [Clean 2](https://github.com/vrai-lang/vrai/actions/runs/50004423756) | 12 | 152 | 292 | 5 | 461 | 3,406 | Passed, matched baseline |
+| [Clean 3](https://github.com/vrai-lang/vrai/actions/runs/50006736826) | 11 | 160 | 174 | 14 | 359 | 3,047 | Passed, matched baseline |
+
+The three runs used **1,172 seconds (19m32s)**. Aggregate usage reached
+**34,753 of 37,800 seconds** at the clean checkpoint, leaving **3,047
+seconds (50m47s)** before the warm pair. The combined 1,380s ceiling fit
+that balance.
+
+Each run passed all 84 schedules and 12 obligations, with 312 deliveries,
+134 insertions, 134 published rows, 70 changed winners, 64 concrete changes
+and 54 witness schedules. All 64 development seeds and 100 matrix cells
+matched. The matrix covered 25 cases on VM and JIT with one and four workers.
+All three negative checks passed in each run. The archives include 100
+barrier logs per run, separate from the problem-prefix counts.
+
+The four clean history groups (pr55 and c2 through c4) and both MEET
+races passed. The c2 constraint, c3 step property and c4 enabled branch
+refused at byte ranges 683–705, 675–697 and 380–402 respectively.
+MEET reached 1,002 distinct states at depth three. These clean controls
+earn no historical detection credit.
+
+### Preliminary warm pair
+
+Opening balance **3,047 seconds (50m47s)**. The warm control ceiling is
+420s and the warm contract ceiling is 960s. GitHub rejected the initial
+control dispatch by raw SHA at 08:24Z on 2026-12-17 (HTTP 422, no such
+ref). No run was created and the charge was zero.
+
+The named ref `codex/vrai-in-vrai-v2-warm` pins the clean revision
+`f0207aa42deab92288467ddf76d595a1f44676e1`. Wall time runs from workflow
+creation to completion, including queues. Only active job durations are
+charged to the ledger.
+
+| Arm | Registration | Build | Contract | Log scan | Charged | Wall | Balance |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [Control](https://github.com/vrai-lang/vrai/actions/runs/50010545332) | 13 | 124 | 0 | 5 | 142 | 203 | 2,905 |
+| [Contract](https://github.com/vrai-lang/vrai/actions/runs/50011416550) | 9 | 156 | 290 | 10 | 465 | 681 | 2,440 |
+
+The control passed, leaving **2,905 seconds (48m25s)** before the contract.
+This covered its full 960s ceiling. The contract passed and matched the
+clean normalized digest, including coverage. Both arms built on hosted
+Ubuntu 24.04 with a 12 GiB container limit and no cross-run cache. Their
+candidate and driver SHA-256 values matched. The contract used its own
+prebuilt binaries.
+
+**Preliminary wall-time delta +478s (7m58s)**, 178s above the five-minute
+target. The control ran from 08:29:21Z to 08:32:44Z and the contract arm
+from 08:34:25Z to 08:45:46Z on 2026-12-17. Active jobs added 323s and
+the intervals outside active jobs added 155s (216s versus 61s). This
+single pair is preliminary. The registered five warm pairs and one cold
+pair remain outstanding.
+
+The warm pair used **607s (10m07s)**. V2 used **1,779s (29m39s)** across
+all five dispatches. Total pilot charges are **35,360 of 37,800 seconds**,
+leaving **2,440s (40m40s)** at V2 review.
+
 ## M1, independent V1 acceptance
 
 The [#458 follow-up ledger](https://github.com/vrai-lang/vrai/blob/ea378830b4478ea17ecba1b851fca04e777a5dff/research/vrai-symmetry/RUNNER-LEDGER.md)
