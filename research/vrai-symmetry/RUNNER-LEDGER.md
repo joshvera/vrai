@@ -4,6 +4,50 @@ Count aggregate hosted Linux job time for pilot workflows, including setup,
 log scans, failed attempts and cancellations. Independent checks triggered by
 repository pushes are outside this ledger. Times below are seconds.
 
+## M1, independent V1 acceptance
+
+The [#458 follow-up ledger](https://github.com/vrai-lang/vrai/blob/ea378830b4478ea17ecba1b851fca04e777a5dff/research/vrai-symmetry/RUNNER-LEDGER.md)
+records 33,113 seconds through D3 and the four bounded follow-up dispatches.
+
+| Run | Seconds | Outcome |
+|---|---:|---|
+| [49979827060](https://github.com/vrai-lang/vrai/actions/runs/49979827060) | 114 | BothGood probe observed successful reevaluation |
+| [49982356158](https://github.com/vrai-lang/vrai/actions/runs/49982356158) | 184 | Harness error at `97963637`, no credit. The M2 comparison changed an earlier input through a shared row in the expected table. |
+| [49983117560](https://github.com/vrai-lang/vrai/actions/runs/49983117560) | 170 | V1 passed at `2e1f39ad` |
+
+The passing dispatch used 10 seconds for registration, 150 for the contract
+and 10 for log scanning. The three runs add 468 seconds for a total of
+**33,581 seconds (9h19m41s)**, leaving 2,419 seconds (40m19s) under ten hours.
+
+Independent Codex reviewer `v1_acceptance` returned **READY** on
+`2e1f39ad835158cfcc25dd8f2e2621c6b89130ed` against main `6c73e604` after
+reviewing the [contract job](https://github.com/vrai-lang/vrai/actions/runs/49983117560/job/154069390542)
+and [evidence bundle](https://github.com/vrai-lang/vrai/actions/runs/49983117560/artifacts/17084580208).
+The frozen driver used M0 `b18fba7a`. The corrected verifier checks the
+two changed fields against the untouched hand answers and requires the
+frozen engine to report divergence on replay.
+
+All 12 controlled VM deliveries matched through inspection with zero
+stutters, unsupported actions or refusals. BothBad and BothGood used pure
+symmetry with the Tag swap and least key `[2,0]`. Drop and Find used a view.
+
+| Pair | Frontier in both orders | Witness |
+|---|---|---|
+| BothBad | KA at 3 | P → KA |
+| BothGood | KA at 3 | None |
+| Drop | KA at 3 | None |
+| Find | KA at 3 | P → KA |
+| Separate | KA at 3, LB at 9 | Q → LB |
+| Seen | LB at 9, prior KB unchanged | None |
+
+Isolated M2 on BothBad reached position 3 in order 9,3 but retained KB.
+The first difference on line 5 was
+`finish_level.batch.result.frontier[0].item.rep` (expected A, observed B).
+The witness also retained B. The rejected prefix reproduced byte for byte.
+Order 3,9 matched. This checkpoint covers controlled VM delivery only.
+
+## M0 and D3 history
+
 | Run | Seconds | Outcome |
 |---|---:|---|
 | [49849060909](https://github.com/vrai-lang/vrai/actions/runs/49849060909) | 549 | M0 passed |
