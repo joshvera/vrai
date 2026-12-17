@@ -57,6 +57,13 @@ experimental-obligations-recheck graph model saved:
 experimental-obligations-test:
     python3 -B ci/obligations_test.py
 
+# Experimental model fairness on ordinary, unconstrained property checks.
+experimental-fairness-views graph model:
+    formal/Pipeline/.lake/build/bin/pipeline props --experimental-fairness-views {{quote(graph)}} {{quote(model)}}
+
+experimental-fairness-views-test:
+    python3 -B ci/fairness_views_test.py
+
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
     cd formal/Pipeline && lake build Pipeline.Proofs.ConstrainedRefine
