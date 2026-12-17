@@ -1,8 +1,8 @@
-# F0019, #440. Statement induction, checkpoint 1
+# F0019, #440. Statement induction, checkpoint 2
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 58 named
+The `experimental-whole-batch` recipe builds it and checks all 106 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -91,20 +91,81 @@ their own lookup laws in the mutual proof.
   the separate conversion case. Record children need field owner and
   layout agreement for explicit and inherited fields.
 
+## Deriving statement visits
+
+[BodyHistory](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyHistory.lean)
+starts from `Check.checkModel g model true = .ok st`.
+`checkedHistory` factors the resolved recording input, the run and the
+final effects update. A successful check cannot have collected any
+errors in either pass. The proof follows the ordinary unit and item
+loops, the first pending instance queue, model lowering and the second
+queue. Each visit records the state on both sides of its actual check.
+A failed body whose writes were rolled back cannot supply a visit.
+
+[BodyVisits](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyVisits.lean)
+uses the position in that schedule, including for repeated keys.
+`checkedAt` splits the actual signature lookup. It produces a successful
+function or action block whenever the signature has a body.
+`At.installed` derives the receiver and parameter scope in checker
+order. `atUnique` fixes the full state at each position.
+`checkedEntries` proves the graph-indexed `CommittedEntry` for the first
+dispatch of each key. `entryUnique` and `noOtherReplay` use the same
+recording input on both sides. The expression and statement families
+can import [BodyEntry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEntry.lean)
+for the common entry and scope definitions. `initScope` proves the empty
+scope. `stateScope` uses the checked state layout and target state
+variable for a receiver or a single named parameter.
+
+[BodyProvenance](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean)
+proves `checkedStatements` from the successful recording check alone.
+For every dispatched body it derives the scope brackets, each checked
+head, every suffix through the empty suffix and the tail check. The
+checker depth, expected return type, result and final state stay fixed
+across a suffix transition. A matching guard retains its actual pattern
+result and the successful refutability check. `predicateResult` recovers
+the Boolean result of a predicate from the checker itself.
+
+[BodyBindings](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyBindings.lean)
+derives the typed writes for ordinary and action lets. A negative
+action probe can change the state. A positive probe records an edge
+and may install a step slot. The dedicated choice case retains the
+set check and element type. `patternTrace` proves the order of nested
+tuple slots and source names. `patternVisible` identifies the last
+write even when the name is also a slot spelling. Given a successful
+binding translation, `valueReads` and `actionReads` prove the same
+origin order and lookup coverage at independent fuel levels.
+`writeScope` and `nameScope` transport a typed scope given the new
+layout and preservation of the receiver and unshadowed targets.
+
+The [graph controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+compare selected init, next and test entries with prior recordings,
+exercise a parameter named `(tuple)` and check the substitution and
+recording point of `G<Int>::make`. The old prefix projection returned
+an earlier init even when a later predicate failed. The new projection
+rejects that run with the checker diagnostic.
+
 ## Proof boundary
 
 The inductions use `BodyLimits.roots st = .ok rs` to recover occurrence
-uniqueness. `StmtReached` is a local projection of the
+uniqueness. `StmtReached` remains a local projection of the
 [proposed shared judgment](whole-cache-coherence.md#shared-reachability-judgment).
-`Entry` identifies init, next or an indexed test. `CommittedEntry`
-requires the complete pre-block state to equal the state at the selected
-callable key in the recording prefix. The prefix starts with the resolved
-units, model and plain bindings, executes preceding declarations and
-pending instances, and installs the receiver, parameters and substitution.
-`entryUnique` rules out changes to any part of this state. In particular
-`noOtherReplay` excludes replacing Cell by Other even though either
-receiver has an enabled field. The shared trace still has to derive this
-entry equation from the committed model check.
+The new derivation covers actual checker visits. Two bridges remain
+open for the state-only path from the earlier checkpoint.
+
+* **Selected declaration lookup.** `checkedRoot` turns `Requested` and
+  `RootLookup` into the graph-indexed `Entry`. For each selected key
+  prove membership in the schedule and agreement of the installed
+  item, unit and signature with the visit. `roots_callable` relates
+  two final tables. It does not establish when a key was dispatched.
+* **Recording input preservation.** `stateEntry` specializes that proof
+  to the earlier state-only interface if the resolved input equals
+  `recordingStart st`. Proving this equality requires preservation of
+  units, model and plain substitutions through the checker. The
+  graph-indexed evidence uses the resolved input directly.
+
+Neither bridge is a hypothesis of `checkedStatements`. Extending
+the source trace to target frames still requires the layout,
+freshness, lookup and fuel facts of the joint induction.
 
 `StmtPath.suffix` consumes the actual head check. `Move` counts the block
 wrappers and specifies the target environment. A guard, choice, matching

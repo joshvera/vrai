@@ -200,4 +200,121 @@ theorem nameScope {Γ Δ : TyEnv} {c : Cx} {name : String} {t info τ}
     Scope z (Δ.extend (c.name name) τ) (c.bind name) :=
   writeScope scope post layout (by simp [TyEnv.extend]) receiver keep
 
+private theorem expectBoolean {t sp}
+    (ok : (Check.expectTy t .bool sp).run s = .ok ((),z)) : t = .bool := by
+  unfold Check.expectTy at ok
+  split at ok
+  · cases t <;> first | rfl | contradiction
+  · obtain ⟨_,_,_,rest⟩ := bindRun ok
+    obtain ⟨_,_,_,bad⟩ := bindRun rest
+    contradiction
+
+private theorem expectedBoolean {e v r}
+    (ok : (Check.expectedV e v (some .bool)).run s = .ok (r,z)) : r.ty = .bool := by
+  have narrow : Check.narrowsToNat v.ty .bool = false := by cases v.ty <;> rfl
+  have coerce : Check.needsCoerce v.ty .bool = false := by cases v.ty <;> rfl
+  simp only [Check.expectedV,show (Check.Ty.bool == .nat) = false from rfl,
+    narrow,coerce,Bool.false_and,Bool.false_eq_true,↓reduceIte,Check.coerce,
+    Bool.not_false] at ok
+  split at ok
+  split at ok
+  · obtain ⟨_,_,_,rest⟩ := bindRun ok
+    obtain ⟨_,_,_,bad⟩ := bindRun rest
+    contradiction
+  all_goals
+    obtain ⟨_,_,h,rest⟩ := bindRun ok
+    have ty := expectBoolean h
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+    repeat' first | solve | cases rest; exact ty
+                  | split at rest
+
+/-- A successful check with a Boolean expectation returns Bool, including
+after the literal flag is discarded on a nonempty block. -/
+theorem predicateResult {body result}
+    (ok : (Check.block body (some .bool)).run s = .ok (result,z)) :
+    result.ty = .bool := by
+  obtain ⟨xs,e,sp⟩ := body
+  rw [Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at ok
+  obtain ⟨_,_,_,run,_⟩ := scopeRun ok
+  obtain ⟨v,u,loop,last⟩ := bindRun run
+  have ending {d : Nat} {b : St} {ss : List SStmt}
+      (h : (values d (some .bool) ss e).run b = .ok (v,u)) : v.ty = .bool := by
+    induction ss generalizing b with
+    | cons _ _ ih =>
+      obtain ⟨_,_,rest⟩ := valuesCons h
+      exact ih rest
+    | nil =>
+      simp only [values,List.forIn_nil,pure_bind] at h
+      cases d with
+      | zero => rw [Check.exprAt] at h; contradiction
+      | succ d =>
+        rw [Check.exprAt] at h
+        obtain ⟨_,_,_,finish⟩ := bindRun h
+        exact expectedBoolean finish
+  have ty := ending loop
+  cases last
+  split <;> exact ty
+
+variable {g : Graph} {model : String} {st : St} {rs : BodyLimits.RequestRoots st}
+  {r : BodyLimits.Root} {c : Cx} {step : Bool}
+
+/-- The remaining declaration lookup law, stated independently of any
+entry, scope, block or translation hypothesis. The signature of a
+selected test must be the signature used at its visit. -/
+structure RootLookup (w : BodyHistory.History g model st)
+    (rs : BodyLimits.RequestRoots st) (step : Bool) (r : BodyLimits.Root) : Prop where
+  installed : st.fnDefs.get? r.key = some (r.fn,r.unit)
+  hit : ∃ v ∈ w.visits, BodyHistory.dispatched r.key v = true
+  agree : ∀ i p, BodyHistory.At w i p → p.key = r.key →
+    p.item = r.fn ∧ p.start.cur = r.unit ∧ p.sig.action = step ∧
+    p.sig.result = (if step then rs.state else .bool) ∧
+    (p.item.selfParam.isSome = true → p.sig.params = [rs.state])
+
+/-- The local state-only path is the specialization where reconstructing
+the resolved input from the final units, model and plain bindings agrees
+with the input of checkModel. -/
+theorem stateEntry {b : St} (w : BodyHistory.History g model st)
+    (same : w.source = BodyEntry.recordingStart st)
+    (entry : BodyEntry.Entry rs step r b c (.graph g model)) :
+    BodyEntry.Entry rs step r b c := by
+  obtain ⟨start,finish,committed,rest⟩ := entry.block
+  refine ⟨entry.requested,entry.installed,start,finish,?_,rest⟩
+  refine ⟨⟨_,w.info,w.final,rfl,?_,w.output⟩,?_⟩
+  · rw [← same]; exact w.run
+  · have h := committed.atEntry
+    rw [BodyEntry.entryAt,BodyEntry.Recording.input,w.input,BodyHistory.okBind] at h
+    rw [BodyEntry.entryAt,BodyEntry.Recording.input,BodyHistory.okBind,← same]
+    exact h
+
+/-- Connect the graph derivation to the entry used by the family
+inductions. The open correspondence is between a final request and
+the declaration visit. It cannot supply a body run or a receiver. -/
+theorem checkedRoot (hc : Check.checkModel g model true = .ok st) :
+    ∃ w : BodyHistory.History g model st, ∀ {rs : BodyLimits.RequestRoots st} {step r c},
+      BodyEntry.Requested rs step r c → RootLookup w rs step r →
+      ∃ b, BodyEntry.Entry rs step r b c (.graph g model) ∧
+        (w.source = BodyEntry.recordingStart st → BodyEntry.Entry rs step r b c) := by
+  obtain ⟨w,entries⟩ := BodyEntry.checkedEntries hc
+  refine ⟨w,?_⟩
+  intro rs step r c requested link
+  obtain ⟨i,p,visit,key,committed⟩ := entries r.key link.hit
+  obtain ⟨item,unit,mode,result,params⟩ := link.agree i p visit key
+  have installed := visit.installed
+  have self := installed.self.trans (by rw [item])
+  have receiver : p.start.body.hasSelf = true → p.start.body.selfTy = rs.state := by
+    intro has
+    rw [installed.receiver has,params (installed.self.symm.trans has)]; rfl
+  obtain ⟨_,_,_,b,_,_,_,_,entered,_⟩ := traceBlock visit.checked
+  suffices entry : BodyEntry.Entry rs step r b c (.graph g model) from
+    ⟨b,entry,fun same => stateEntry w same entry⟩
+  obtain ⟨finish,checked⟩ := visit.checked
+  refine ⟨requested,link.installed,p.start,finish,committed,unit,
+    visit.owner.trans (by rw [key]),self,receiver,entered,?_⟩
+  rw [mode,result,item] at checked
+  cases step with
+  | true => exact checked
+  | false =>
+    obtain ⟨v,run⟩ := checked
+    exact ⟨v,run,predicateResult run⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

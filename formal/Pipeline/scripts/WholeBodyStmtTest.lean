@@ -382,7 +382,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyBindings.targetOrigins, ``BodyBindings.introducedOrigins, ``BodyBindings.planRun,
     ``BodyBindings.planReads, ``BodyBindings.valueReads, ``BodyBindings.actionReads,
     ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
-    ``checkedStatements, ``writeScope, ``nameScope]
+    ``checkedStatements, ``writeScope, ``nameScope, ``predicateResult, ``stateEntry, ``checkedRoot]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

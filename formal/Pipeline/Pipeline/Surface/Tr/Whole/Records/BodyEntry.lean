@@ -108,20 +108,25 @@ theorem stateScope {state τ} (visit : BodyHistory.At w i p) (args : p.sig.param
       simp only [Cx.bindState,recv,params]
       exact ⟨"self",τ,.inl (by simp [Cx.bindVar]),layout,bound⟩
 
+/-- The request occurrence and its target calling convention. -/
+abbrev Requested (rs : BodyLimits.RequestRoots st) (step : Bool) (r : BodyLimits.Root)
+    (c : Cx) : Prop :=
+  if step then
+    (r = rs.initial ∧ st.callables.get? r.key = some (.action [] rs.state) ∧
+      c = Cx.forCall st r.unit r.key r.fn.name.text) ∨
+    (r = rs.next ∧ st.callables.get? r.key = some (.action [rs.state] rs.state) ∧
+      c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn)
+  else (∃ i : Nat, ∃ p, rs.tests[i]? = some p ∧ r = p.val) ∧
+    c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+
 /-- At a request root the checker enters a scope before the first statement.
 Keep the actual predicate occurrence, including its BooleanAt witness. -/
 structure Entry (rs : BodyLimits.RequestRoots st) (step : Bool) (r : BodyLimits.Root)
-    (b : St) (c : Cx) : Prop where
-  requested : if step then
-      (r = rs.initial ∧ st.callables.get? r.key = some (.action [] rs.state) ∧
-        c = Cx.forCall st r.unit r.key r.fn.name.text) ∨
-      (r = rs.next ∧ st.callables.get? r.key = some (.action [rs.state] rs.state) ∧
-        c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn)
-    else (∃ i : Nat, ∃ p, rs.tests[i]? = some p ∧ r = p.val) ∧
-      c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+    (b : St) (c : Cx) (source : Recording := .fromState) : Prop where
+  requested : Requested rs step r c
   installed : st.fnDefs.get? r.key = some (r.fn,r.unit)
   block : ∃ start finish : St,
-    CommittedEntry st r.key start ∧
+    CommittedEntry st r.key start source ∧
     start.cur = r.unit ∧ start.within = some r.key ∧
     start.body.hasSelf = r.fn.selfParam.isSome ∧
     (start.body.hasSelf = true → start.body.selfTy = rs.state) ∧
