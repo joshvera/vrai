@@ -153,6 +153,9 @@ private theorem paramsRead (f : FnItem) (a : Signature) (o : Option Check.Ty) :
       · apply pureRead
     · intro c; apply pureRead
 
+theorem parametersUnchanged {f a o body} (run : (parameters f a o).run s = .ok (body,t)) :
+    t = s := paramsRead f a o run
+
 private theorem recursionRead : ReadOnly Check.markRecursion := by
   unfold Check.markRecursion
   apply bindRead getRead

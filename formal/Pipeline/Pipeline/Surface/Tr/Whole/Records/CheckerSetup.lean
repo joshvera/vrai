@@ -26,7 +26,7 @@ theorem entered {j k a p} (ok : enter j k a s = .ok p) :
   cases last
   cases j <;> exact ⟨rfl,rfl,two.cur.trans one.cur,rfl,two.flags.trans one.flags⟩
 
-private theorem ordinaryLookup {v : Visit} {j : Slot}
+theorem ordinaryLookup {v : Visit} {j : Slot}
     (pre : Effect true s v.before) (d : Unique v.before)
     (valid : Valid s j) (job : v.job = .ordinary j.1 j.2) :
     lookup v = .ok (key s j.1 j.2,signature (s.callables.get? (key s j.1 j.2)),
@@ -116,7 +116,7 @@ theorem setupRun (ok : declarations.run s = .ok ([],t)) :
 
 variable {g : Graph} {m : String} {w : History g m st}
 
-private theorem emptyStart (st : St) : Account (BodyEntry.recordingStart st) [] := by
+theorem emptyStart (st : St) : Account (BodyEntry.recordingStart st) [] := by
   constructor
   · intro k a h
     have miss : (BodyEntry.recordingStart st).callables.get? k = none := by
