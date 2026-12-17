@@ -127,7 +127,9 @@ theorem match_action (n : Nat) (h : ActionInputs x id eid st) (apart : x ≠ "$s
   rw [trMatchA, check]
   simp only [Bind.bind, Except.bind, tr_tag (n+5) h, cs, pts, List.zipIdx_cons, List.zipIdx_nil,
     List.mapM_cons, List.mapM_nil, arms, ctorArm, List.findSome?_cons, patBinds, path, ident,
-    List.getLast?_singleton, Option.map_some, beq_self_eq_true, List.isEmpty_nil,
+    List.map_cons, List.map_nil, flatNames, List.all_cons, List.all_nil, flatPattern,
+    List.contains_cons, beq_self_eq_true, Bool.true_or, Bool.true_and, Bool.not_true,
+    List.getLast?_singleton, Option.map_some, List.isEmpty_nil,
     show (some "A" == some "B") = false by decide, Bool.false_eq_true, Option.map_none,
     ↓reduceIte, pure, Except.pure]
   erw [tr_copy n h apart, tr_fallback (n+1) h]

@@ -134,6 +134,8 @@ jobs:
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
+      - name: Distinguish whole-value binders and nested constructors in expressions and actions
+        run: python3 -B -OO ci/variant_binder_test.py
       # Preserve the two input sets. In particular, the diff must never see
       # the extra examples, while props checks for stray graphs among them.
       - name: save the corpus before adding the non-corpus examples
@@ -206,6 +208,8 @@ jobs:
       - name: Compare projected fairness labels, closure and trigger evidence (#255, #163)
         run: |
           SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/obligations_test.py
+      - name: Translate projected fairness on controls and all matching corpus models (#255)
+        run: SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/fairness_views_test.py graphs.jsonl
 
   mutants:
     needs: build
@@ -247,6 +251,8 @@ jobs:
       - uses: actions/checkout@v5
       - *download
       - *corpus
+      - name: compare duplicate map keys and explicit updates with Spock and its IR
+        run: python3 -B -OO ci/map_literal_test.py
       - name: census of the models the typed translator accepts, none that spock refuses
         run: |
           formal/Pipeline/.lake/build/bin/pipeline trcensus graphs.jsonl > /dev/null

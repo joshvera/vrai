@@ -77,7 +77,9 @@ theorem Sites.matchStep (h : Sites st) :
   have l1 : ctorArm "L1" [] (k+13) (arms free) = .ok ([],Lock.acquire free) := rfl
   have cs : ctorArm "Cs" [] (k+13) (arms free) = .ok ([],changeState 784 803 "L2" none) := rfl
   have l2 : ctorArm "L2" [] (k+13) (arms free) = .ok ([],changeState 846 874 "L0" (some 1)) := rfl
-  simp only [info,pts,List.zipIdx_cons,List.zipIdx_nil,List.mapM_cons,List.mapM_nil,List.map_nil,
+  have known : flatNames ["L0","L1","Cs","L2"] (arms free) = true := rfl
+  simp only [info,List.map_cons,known,Bool.not_true,Bool.false_eq_true,pts,
+    List.zipIdx_cons,List.zipIdx_nil,List.mapM_cons,List.mapM_nil,List.map_nil,
     l0,l1,cs,l2,List.isEmpty_nil,↓reduceIte,Bind.bind,Except.bind,pure,Except.pure]
   erw [a,b,d,e]; rfl
 

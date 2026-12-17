@@ -118,8 +118,8 @@ theorem arms (r : Rest) (t : Tables st) :
   · exact a
   · exact b
 
-theorem covered (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Tables st) :
-    Covered (job r) := by
+private theorem input (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Tables st) :
+    UnitInput (job r) st 0 0 (fun _ => .int) ["phase"] := by
   have selection : Selected (job r) st 0 := by
     refine ⟨⟨file r,model,rfl,?_,rfl,rfl,t.entries⟩,.head _,run,t.plain,.direct t.entries,
       ⟨⟨file r,ident "State" 178,rfl,.head _,rfl,rfl⟩,rfl,t.initRef,t.init⟩,
@@ -130,7 +130,7 @@ theorem covered (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Ta
       rw [t.root]; rfl
     · change schema record [] = some plan.layout
       rfl
-  refine ⟨st,0,0,(fun _ => .int),["phase"],selection,t.state,t.unit,
+  refine ⟨selection,t.state,t.unit,
     ⟨by simp,rfl,t.slot,?_,by decide,fun _ _ => trivial⟩,?_,?_⟩
   · change st.opaqueTys.contains 0 = false
     rw [t.plain.clear]; rfl
@@ -145,8 +145,116 @@ theorem covered (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Ta
     change "next.$s" ≠ "self"
     decide
 
+theorem covered (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Tables st) :
+    Covered (job r) :=
+  ⟨st,0,0,(fun _ => .int),["phase"],input run t⟩
+
+open TypedTLA
+
+/- Hand expansion of fair_recovery.spock. The single field is the state.
+   Each move binds dest before returning it. The wildcard is reached only
+   after both tests fail. No sibling's fairness or property is requested. -/
+def moveTo (n : Int) : Action :=
+  .letAct "State::move_to.dest" (.intLit n) (.ret (.var "State::move_to.dest"))
+
+def phaseCase (n : Int) (yes no : Action) : Action :=
+  let test := TypedTLA.Expr.eq (.var "next.$s") (.intLit n)
+  .any [.req test yes,.req (.not test) no]
+
+def target : Pipeline.Model :=
+  { init := .ret (.intLit 0)
+    next := .letAct "next.$s" (.var "self")
+      (phaseCase 0 (.any [moveTo 1,moveTo 2]) (phaseCase 2 (moveTo 3) (.ret (.var "self"))))
+    deadlock := false, cfg := elabCfg, fairness := [], assumes := [], invs := [],
+    constraints := [], stepConstraints := [], stepProps := [], terminal := none }
+
+def expected (ok : target.Typed .int) : TFull :=
+  { model := ⟨target,.int,ok⟩, state := "State", assumptionsOnly := false,
+    invNames := [], stabs := [], props := [], propErrs := [], ignored := [], leads := [],
+    constraintNames := [], stepConstraintNames := [], stepPropNames := [], terminalName := none,
+    inductiveInv := some [], rankings := .ok [] }
+
+private abbrev env := (Pipeline.Model.selfTy .int).extend "next.$s" .int
+private abbrev dest (n : Int) := assigned env "State::move_to.dest" n
+
+private theorem moveHit (r : Rest) (t : Tables st) (lo k : Nat) {lit}
+    (site : InlineResolution.Found (caller st) (ident "move_to" lo).span helper.key)
+    (num : (caller st).tyAtRec 0 lit = some .int) (recv outer : Span) (n : Int) :
+    stepTr env (caller st) (k+13) (call (ident "move_to" lo) recv lit outer n) = .ok (dest n) := by
+  obtain ⟨x,ty,sp,params,hit⟩ := invokeExact (Δ := env) (setter r t lo site num)
+    ⟨t.plain,t.slot⟩ rfl rfl k recv outer n
+  change [_root_.Surface.Param.mk (ident "dest" 261) (Witness.ty "Int" 267) ⟨261,270⟩] =
+    [.mk x ty sp] at params
+  cases params
+  exact hit
+
+private theorem stepsHit (r : Rest) (t : Tables st) :
+    ∃ n, stepActOf st .int plan.next.resolved (Pipeline.Model.selfTy .int) true = .ok n ∧
+      n.a = target.next := by
+  have a : stepTr env (caller st) 994 one = .ok (dest 1) :=
+    moveHit r t 395 981 t.first t.a ⟨390,394⟩ ⟨390,405⟩ 1
+  have b : stepTr env (caller st) 994 two = .ok (dest 2) :=
+    moveHit r t 412 981 t.second t.b ⟨407,411⟩ ⟨407,422⟩ 2
+  have c := moveHit r t 448 982 t.last t.c ⟨443,447⟩ ⟨443,458⟩ 3
+  have both : [one,two].mapM (stepTr env (caller st) 994) = .ok [dest 1,dest 2] := by
+    rw [List.mapM_cons,List.mapM_cons,a,b]
+    rfl
+  have choices := IntLayout.okOfWp (choicesWP (k := 994) ⟨384,424⟩ both)
+  have stay : stepTr env (caller st) 994 (.mk .selfValue ⟨477,481⟩) =
+      .ok (Ta.ret ⟨.var "self",.var rfl⟩) := by
+    unfold stepTr
+    rw [trA.eq_def]
+    dsimp only
+    erw [selfTerm (cx := caller st) (Δ := env) 992 ⟨477,481⟩ t.plain rfl rfl]
+    rfl
+  have temp : env (caller st).matchVar = some .int := rfl
+  have fallback := lastExact (k := 993) ⟨472,473⟩ ⟨472,481⟩ stay
+  have second := moreExact (k := 994) 2 ⟨438,439⟩ ⟨438,458⟩ temp c fallback
+  have first := moreExact (k := 995) 0 ⟨379,380⟩ ⟨379,424⟩ temp choices second
+  have layout : Witness.Action.FieldLayout 0 (caller st) "State" "phase" := ⟨t.plain,t.slot⟩
+  have hit := matchedExact (k := 994) (Δ := Pipeline.Model.selfTy .int) (field := ident "phase" 359)
+    (base := ⟨354,358⟩) (proj := ⟨354,364⟩) layout rfl rfl rfl t.base t.proj first ⟨348,492⟩
+  have checked : (plan.next.cx st).checkedState step = .ok (caller st) := by
+    simp only [Ref.cx,Cx.checkedState,t.plain.effects,Cx.bindState,step]
+    rfl
+  obtain ⟨n,run,raw⟩ : ∃ n, stepTr (Pipeline.Model.selfTy .int) (caller st) 999
+      (.mk (.match_ (scrutinee (ident "phase" 359) ⟨354,358⟩ ⟨354,364⟩) branches) ⟨348,492⟩) =
+        .ok n ∧ n.a = target.next := ⟨_,hit,rfl⟩
+  refine ⟨n,?_,raw⟩
+  change stepActOf st .int (step,0,"State::next") _ true = _
+  rw [ChoiceBridge.stepActOf_receiver_block .int (Pipeline.Model.selfTy .int) (st := st) (f := step) (u := 0)
+    (key := "State::next") (bound := caller st) checked
+    (show step.body = .mk [] (.mk (.match_ (scrutinee (ident "phase" 359) ⟨354,358⟩ ⟨354,364⟩)
+      branches) ⟨348,492⟩) ⟨338,498⟩ from rfl),trBlockA.eq_def]
+  exact run
+
+-- Abstract the reference as well as the fuel so reduction never needs
+-- to run the translator on a concrete initializer (cf. Whole.Lock).
+private theorem initBlock (st : Check.St) (ref : Ref) (e : SExpr) (sp : Span)
+    (body : ref.decl.body = .mk [] e sp) :
+    stepActOf st .int ref.resolved (fun _ => none) false =
+      trBlockA 1000 .empty (fun _ => none) (ref.cx st) _ (Alg.act .empty .int) (Out.top .int) [] e := by
+  unfold stepActOf stepIn Ref.resolved
+  generalize (1000 : Nat) = fuel
+  simp only [Bool.false_eq_true,↓reduceIte,pure,Except.pure,Bind.bind,Except.bind,body]
+  rfl
+
+private theorem initHit (t : Tables st) :
+    stepActOf st .int plan.init.resolved (fun _ => none) false = .ok (Ta.ret (Tm.intLit 0)) := by
+  have layout : Witness.Action.FieldLayout 0 (plan.init.cx st) "State" "phase" := ⟨t.plain,t.slot⟩
+  rw [initBlock st plan.init (setPhase 215 233 (.mk (.int 0) ⟨230,231⟩)) ⟨213,235⟩ rfl]
+  exact Witness.Action.return_field (Γ := fun _ => none) 994 (path "State" 215) (field := ident "phase" 223)
+    (sp := ⟨215,233⟩) layout rfl t.startTy
+    (Witness.Action.literal (cx := plan.init.cx st) (sp := ⟨230,231⟩) 993 0 t.plain t.zero)
+
 theorem admitted (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Tables st) :
-    ∃ out, Job.Exact Kept (job r) out :=
-  selected _ (covered run t)
+    ∃ ok, Job.Exact Kept (job r) (expected ok) := by
+  have h := input run t
+  obtain ⟨⟨a,typed⟩,stepEq,raw⟩ := stepsHit r t
+  change a = target.next at raw
+  subst a
+  obtain ⟨ok,exactJob⟩ := h.toSelected.assembleExact (S := .int) (state h.layout h.state)
+    (noBounds h.layout h.home) (initHit t) stepEq
+  exact ⟨ok,exactJob⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole2.Plant

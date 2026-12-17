@@ -97,6 +97,10 @@ jobs:
             audit2_5_remainder_by_minus_one_is_defined_for_every_int
           cargo +1.97 test --locked -p spock_smt --test prove_and_symbolic -- --exact \
             audit12_const_errors_short_circuit_runtime_errors_and_seq_update
+      - name: Reduced search keeps every error that exact search reports
+        working-directory: spock
+        run: |
+          cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
       - uses: extractions/setup-just@v3
       - name: Check triage progress across pinned Z3 versions
         run: just triage-progress
@@ -130,15 +134,7 @@ jobs:
       - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
         run: |
           SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
-      - &proof-z3
-        name: Install the pinned proof solver
-        working-directory: spock
-        run: |
-          # Ubuntu Z3 4.13.3 returns unknown for the quantified array witnesses in NV0.
-          python3 -m pip download -q --no-deps -d /tmp/z3w z3-solver==5.5.0.0
-          python3 -c "import zipfile,glob; zipfile.ZipFile(glob.glob('/tmp/z3w/*.whl')[0]).extract('z3_solver-5.5.0.0.data/data/bin/z3', '/tmp/z3w')"
-          sudo install -m 755 /tmp/z3w/z3_solver-5.5.0.0.data/data/bin/z3 /usr/local/bin/z3
-          z3 --version
+      - uses: ./.github/actions/proof-z3
       - name: Check initial witnesses and initialization failures
         working-directory: spock
         run: |
@@ -165,6 +161,9 @@ jobs:
       - name: Check proof verdicts and timing boundaries
         if: github.event_name == 'workflow_dispatch'
         run: just proof-timing-test
+      - name: Compare experimental abstract sends with the acknowledgement oracle
+        if: github.event_name == 'workflow_dispatch'
+        run: just spock-abstract-sends
       - name: Strict CLI lint
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -185,7 +184,7 @@ jobs:
       - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
-      - *proof-z3
+      - uses: ./.github/actions/proof-z3
       - name: prove ewd998 and kill the mutants
         run: ci/proof_certs.sh
   # Determinism (the Diffo audit): every corpus file whose check takes under 2 s (134 of 151

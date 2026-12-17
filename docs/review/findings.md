@@ -28,8 +28,8 @@ pin, unconstrained `crash(a,b)` let the lossy `torn.spock` refine the store.
 Conformance-testbed PR 44 names the pending write. The
 [corrected runs](redb-reproduction.md#counterexamples) report refinement
 violations for `torn.spock` and the missing-page control, and compiled Lean
-certificate checks for the three configurations in C8. The old excerpts
-remain pinned under [#259](https://github.com/vrai-lang/vrai/issues/259).
+certificate checks for the three configurations in C8. The corrected packet
+awaits Josh's review under [#259](https://github.com/vrai-lang/vrai/issues/259).
 Testbed PR 48 and a certificate for eviction-enabled Reorder are pending.
 
 ## State and transition counts

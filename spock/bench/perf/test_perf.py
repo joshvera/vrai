@@ -92,10 +92,6 @@ class Kinds(unittest.TestCase):
         self.assertNotIn("--no-cache", perf.warpspec_command(warm, model, 4))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class EngineRoot(unittest.TestCase):
     MODEL = {"name": "m", "spec": "/shared/specs/a.spock", "rel": "specs/a.spock",
              "model": "x", "args": []}
@@ -107,3 +103,34 @@ class EngineRoot(unittest.TestCase):
     def test_an_engine_root_reroots_the_spec(self):
         engine = {"name": "head", "bin": "/b", "env": {}, "root": "/new"}
         self.assertEqual(perf.spock_command(engine, self.MODEL, 1)[-1], "/new/specs/a.spock")
+
+    def test_exact_is_explicit_for_both_new_engines_and_opt_in_for_the_harness(self):
+        for name in ("upstream", "head", "head-unpacked"):
+            engine = perf.parse_engine(f"{name}=bin/spock")
+            self.assertNotIn("--exact", perf.spock_command(engine, self.MODEL, 4))
+            engine["exact"] = True
+            cmd = perf.spock_command(engine, self.MODEL, 4)
+            for flag in ("--exact", "--local", "--no-cache", "--no-config", "--ignore-expect"):
+                self.assertEqual(cmd.count(flag), 1)
+            self.assertEqual(cmd[cmd.index("--workers") + 1], "4")
+
+    def test_only_pre_import_vrai_uses_implicit_exact_search(self):
+        engine = dict(perf.parse_engine("before=bin/spock"), exact=True, vrai_015=True)
+        cmd = perf.spock_command(engine, self.MODEL, 1)
+        self.assertIn("--no-config", cmd)
+        self.assertIn("--ignore-expect", cmd)
+        self.assertFalse({"--exact", "--local", "--reduce", "--por", "--coi"}.intersection(cmd))
+
+    def test_missing_counts_or_a_different_request_cannot_agree_by_accident(self):
+        good = dict(spec=self.MODEL["spec"], model="x", outcome={"kind": "ok"},
+                    distinct=4, generated=9, depth=3, trace=[], unchecked=[])
+        self.assertTrue(perf.complete_exact(good, self.MODEL["spec"], "x"))
+        for bad in (None, {}, dict(good, model="y"), dict(good, spec="other.spock"),
+                    dict(good, generated=None), dict(good, depth=True), dict(good, distinct=0),
+                    dict(good, unchecked=["inv"]), dict(good, trace=None),
+                    dict(good, outcome={"kind": "error"})):
+            self.assertFalse(perf.complete_exact(bad, self.MODEL["spec"], "x"), bad)
+
+
+if __name__ == "__main__":
+    unittest.main()
