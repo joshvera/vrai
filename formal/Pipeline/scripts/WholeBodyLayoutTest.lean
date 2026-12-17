@@ -1,0 +1,114 @@
+import Lean.CoreM
+import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
+
+/-! F0019, #440. Exercise the layout construction with no expression
+translation hypothesis for literal bounds. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+
+theorem nestedRange {c : BodyLimits.ScanCx} {lo hi : String} :
+    Path c 4 (.map .bool (.map .int (.option (.range lo hi)))) 1 (.range lo hi) :=
+  .child (.child (.child .here rfl .value) rfl .value) rfl .option
+
+theorem literalResult {p : Input} {rs : BodyLimits.RequestRoots p.st}
+    (request : BodySound.Selected p rs)
+    (shape : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (endpoints : ForEndpoints (BodyLimits.stateScope p.st rs.initial.unit) 400 rs.state IntLiteral) :
+    ∃ gen, LayoutResult p gen :=
+  result request shape (literals endpoints)
+
+/-- One unit reaches the range. A missing lower endpoint must stop
+before visiting the upper endpoint or consuming another depth unit. -/
+theorem missingLower {c : BodyLimits.ScanCx} {s : _root_.Surface.Span} {lo hi : String}
+    (visit : BodyLimits.ValueVisit) (missing : c.st.boundExprs.get? lo = none) :
+    ∃ p, BodyLimits.bounds visit c s 1 (.range lo hi) = .error p ∧
+      p.kind = .missingRecord ∧ BoundFailure visit c s 1 (.range lo hi) p := by
+  let p : BodyLimits.Problem := ⟨.missingRecord,c.unit,c.key,s,s!"range bound {lo}"⟩
+  have failed : BodyLimits.bounds visit c s 1 (.range lo hi) = .error p := by
+    rw [BodyLimits.bounds]
+    let probe (k : String) : Except BodyLimits.Problem (ForInStep PUnit) := do
+      let some (e,u,_) := c.st.boundExprs.get? k | BodyLimits.missing c s s!"range bound {k}"
+      visit (endpoint c k u) (1000-2) e
+      pure (.yield PUnit.unit)
+    change (forIn [lo,hi] PUnit.unit (fun k _ => probe k) >>= fun _ => pure ()) = .error p
+    rw [List.forIn_cons]
+    have absent : probe lo = .error p := by unfold probe; rw [missing]; rfl
+    rw [absent]
+    rfl
+  exact ⟨p,failed,rfl,Path.failure .here failed⟩
+
+/-- In the second field the type visit runs at zero. One more unit
+suffices for both the visit and the empty tail. -/
+theorem tupleBoundary (st : _root_.Surface.Check.St) :
+    Front.lay st 3 (.tuple [.int,.bool]) = none ∧
+    (∃ S, Front.lay st 4 (.tuple [.int,.bool]) = some S) := by
+  have short : Exhausted st 3 (.type (.tuple [.int,.bool])) :=
+    .tuple (.nextField (.field .zero))
+  exact ⟨short.missing,_,rfl⟩
+
+/-- A fieldless row still spends a step. The payload of the next row
+must count that step as well as its own field list. -/
+theorem rowBoundary (st : _root_.Surface.Check.St) :
+    let cs : List _root_.Surface.Check.Ctor := [⟨"A",[]⟩,⟨"B",[⟨"x",.int⟩]⟩]
+    Front.layCtors st 3 cs = none ∧
+      (∃ ts, Front.layCtors st 4 cs = some ts) := by
+  intro cs
+  have short : Exhausted st 3 (.rows cs) := .nextRow (.payload (.field .zero))
+  exact ⟨short.missing,_,rfl⟩
+
+theorem widthPolicy (st : _root_.Surface.Check.St) :
+    Diagnosis st (.bv true 64) (.limit .bitWidth) { widths := [8,16,32] } :=
+  .inl (.width (by decide))
+
+-- Direct source layouts exercise impossible recordings too. Keep the
+-- site, unit and specialization on every rejection, including defects.
+#eval show IO Unit from do
+  let st : _root_.Surface.Check.St :=
+   { units := #[default,default], model := default,
+     types := #[⟨"Node",.struct [⟨"next",.option (.def_ 0)⟩]⟩,
+      ⟨"Handle",.abstract⟩,⟨"Cell",.struct [⟨"id",.int⟩]⟩,
+      ⟨"Leaf",.variant [⟨"A",[]⟩,⟨"B",[⟨"x",.bv false 7⟩]⟩]⟩] }
+  let c : Cx := { st, unit := 1, fn := "test", key := "test<Int>" }
+  let check (t : Front.CTy) (expected : Option BodyLimits.Kind) : IO Unit := do
+    let actual ← match BodyLimits.layout c ⟨10,20⟩ t with
+      | .ok () => pure none
+      | .error ⟨kind,1,"test<Int>",⟨10,20⟩,_⟩ => pure (some kind)
+      | .error p => throw <| IO.userError s!"wrong layout location {repr p}"
+    unless actual == expected do
+      throw <| IO.userError s!"expected {repr expected}, got {repr actual}"
+  check (.def_ 0) (some (.limit .recursiveLayout))
+  check (.def_ 1) (some (.limit .opaqueLayout))
+  check (.tuple [.def_ 2,.def_ 2]) none
+  check (.def_ 3) (some (.limit .bitWidth))
+  check (.def_ 4) (some .missingRecord)
+  check (.map .int (.seq .char)) (some (.limit .staticScalar))
+  for w in [8,16,32,64] do check (.bv false w) none
+  check (.tuple (List.replicate 998 .bool)) none
+  check (.tuple (List.replicate 999 .bool)) (some (.limit .layoutDepth))
+  IO.println "Checked layout depths, cycles, siblings, abstract types, widths and missing declarations"
+
+
+#eval show Lean.CoreM Unit from do
+  let names := [
+    ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
+    ``Below.key, ``Below.outer, ``Stable.bound, ``Stable.payload,
+    ``Reads.project, ``conjunction, ``batch, ``fields,
+    ``product, ``natural, ``seqElements, ``distinctSeqNames,
+    ``full, ``atSelf, ``setCheck, ``optionCheck,
+    ``sequenceCheck, ``mapCheck, ``buildRows, ``branch,
+    ``variant, ``FieldOf.scanned, ``Path.scanned, ``Path.structFields,
+    ``Path.positive, ``Path.bound, ``Path.builds, ``Stable.state,
+    ``generatedCheck, ``IntLiteral.value, ``Remaining.values, ``literals,
+    ``Path.term, ``Path.range, ``construct, ``casesOfScan,
+    ``result, ``families, ``nestedRange, ``literalResult,
+    ``Path.failure, ``BoundFailure.depthPath, ``scanFailure, ``missingLower,
+    ``members, ``failedBind, ``failedList, ``failedEach,
+    ``Exhausted.missing, ``exhaustedOfWalk, ``layoutFailure, ``Diagnosis.kinds,
+    ``classify, ``tupleBoundary, ``rowBoundary, ``widthPolicy]
+  for name in names do
+    for ax in ← Lean.collectAxioms name do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{name} depends on {ax}"
+  IO.println s!"Verified {names.length} generated layout axiom reports"
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
