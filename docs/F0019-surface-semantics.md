@@ -1492,6 +1492,17 @@ The scanner checks this separate path for closed types. It charges one
 unit for Bool or atoms and two per enclosing set. The final binder,
 Boolean quantifiers and `any` skip this enumeration.
 
+For a type binder, the scanner follows the calls that build the domain.
+`typeDom` dispatches to `tyDom` for sets and maps. Each element, key or
+value starts again at `typeDom` with the same remaining budget as its
+siblings. A `Set<Set<Bool>>` therefore needs six units at `typeDom`.
+In the two-binder `experimental-whole-batch` fixture it fits after 986
+guards. At 987 the scanner reports `BodyFuel` on the first binder.
+Tuples and records visit fields through `tyVals`. Options and variants
+also enter `variantVals` before visiting payloads. Range bounds inherit
+the binder budget through `trBound` and `trAt`. The generated state check
+still starts each `trBound` with 1,000 units.
+
 `Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
 for every success and every refusal except exhaustion. This includes the `blockTr` action
 specialization. For a recorded `Body` with its `Layout`, `Body.uniform` gives one action for

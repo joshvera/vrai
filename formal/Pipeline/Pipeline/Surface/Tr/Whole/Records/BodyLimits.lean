@@ -535,7 +535,7 @@ def scan (st : Check.St) : Result := do
   let c : ScanCx := { st, unit := rs.initial.unit, fn := "type_ok", key := "",
                       source := Thunk.mk fun _ => some st }
   layout c rs.initial.site rs.state
-  bounds (value (walk 1001)) c rs.initial.site (some c.unit) 400 rs.state
+  bounds (value (walk 1001)) c rs.initial.site 400 rs.state
   scanRoot st true rs.initial
   scanRoot st true rs.next
   for p in rs.tests do scanRoot st false p.val
