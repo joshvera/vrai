@@ -5,10 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tarfile
 
-from provenance import canonical, require, unique
+from provenance import REPO, canonical, require, unique
 from rebuild import digest
 
 IMAGE = "ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf"
@@ -64,7 +65,11 @@ def inventory(directory: Path, commit: str) -> dict[str, str]:
     return hashes
 
 
-def compare(commit: str, first: Path, second: Path, report: Path | None = None) -> int:
+def subjects(directory: Path, hashes: dict[str, str]) -> dict[str, str]:
+    return hashes | {name: digest(directory / name) for name in ("SHA256SUMS", "comparison.json")}
+
+
+def compare(commit: str, first: Path, second: Path, *, stage: bool = False) -> int:
     require(not first.samefile(second), "need two builds")
     a, b = inventory(first, commit), inventory(second, commit)
     print(f"{first}\n{sums(a).decode()}{second}\n{sums(b).decode()}", flush=True)
@@ -72,17 +77,43 @@ def compare(commit: str, first: Path, second: Path, report: Path | None = None) 
     if changed:
         print("not reproducible: " + ", ".join(changed), file=sys.stderr)
         return 1
-    if report is not None:
-        report.write_bytes(canonical(dict(identity(commit), first=a, second=b)) + b"\n")
+    if stage:
+        report = dict(identity(commit), first=a, second=b)
+        (first / "comparison.json").write_bytes(canonical(report) + b"\n")
+        (first / "subjects.sha256").write_bytes(sums(subjects(first, a)))
     print(f"reproduced {ARCHIVE} at {commit}")
     return 0
 
 
+def verify(commit: str, directory: Path, ref: str) -> None:
+    identity(commit)
+    # Take policy from this reviewed checkout and the caller, never the download.
+    raw = subprocess.check_output([
+        "gh", "attestation", "verify", directory / ARCHIVE, "-R", REPO, "--format", "json",
+        "--bundle", directory / "provenance.json", "--deny-self-hosted-runners",
+        "--signer-workflow", f"{REPO}/.github/workflows/release-repro.yml",
+        "--signer-digest", commit, "--source-digest", commit, "--source-ref", ref,
+    ])
+    result, = json.loads(raw)
+    signed = result["verificationResult"]["statement"]["subject"]
+    hashes = inventory(directory, commit)
+    expected = subjects(directory, hashes)
+    require(len(signed) == len(expected) and
+            {s["name"]: s["digest"] for s in signed} == {k: {"sha256": v} for k, v in expected.items()},
+            "signed subjects differ from archive or evidence")
+    report = json.loads((directory / "comparison.json").read_bytes(), object_pairs_hook=unique)
+    require(report == dict(identity(commit), first=hashes, second=hashes), "comparison mismatch")
+    print(f"verified {len(expected)} subjects at {commit} on {ref}\n{sums(expected).decode()}")
+
+
 if __name__ == "__main__":
     try:
-        _, command, revision, *paths = sys.argv
-        require(command == "compare" and len(paths) in (2, 3), "expected compare SHA FIRST SECOND [REPORT]")
-        sys.exit(compare(revision, *map(Path, paths)))
+        _, command, revision, path, other = sys.argv
+        if command == "verify":
+            verify(revision, Path(path), other)
+        else:
+            require(command in ("compare", "stage"), "expected compare, stage or verify")
+            sys.exit(compare(revision, Path(path), Path(other), stage=command == "stage"))
     except (OSError, ValueError, tarfile.TarError) as exc:
         print(f"invalid release: {exc}", file=sys.stderr)
         sys.exit(2)

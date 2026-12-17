@@ -42,8 +42,17 @@ release commit out *options:
 
 # Check every archived tool and the unsigned archive against a second build.
 [positional-arguments]
-compare-release commit first second *report:
+compare-release commit first second:
     python3 -EsB ../../../ci/experimental/invocation/bundle.py compare "$@"
+
+# Generate signing inputs only after checking two fresh downloads.
+[positional-arguments]
+stage-release commit first second:
+    python3 -EsB ../../../ci/experimental/invocation/bundle.py stage "$@"
+
+[positional-arguments]
+verify-release commit directory ref:
+    python3 -EsB ../../../ci/experimental/invocation/bundle.py verify "$@"
 
 test-release:
     python3 -IB -m unittest discover -s ../../../ci/experimental/invocation -p test_bundle.py -v
