@@ -179,15 +179,16 @@ private theorem loopSuccess {α β : Type} {xs : List α} {start final : β}
     {f : α → β → Except Problem (ForInStep β)}
     (ok : forIn xs start f = .ok final)
     (P : α → Prop)
-    (step : ∀ x b y, f x b = .ok y → P x ∧ ∃ u, y = .yield u) :
-    ∀ x ∈ xs, P x := by
-  induction xs generalizing start with
-  | nil => simp
+    (step : ∀ x y, f x start = .ok y → P x ∧ y = .yield start) :
+    final = start ∧ ∀ x ∈ xs, P x := by
+  induction xs with
+  | nil => cases ok; exact ⟨rfl,by simp⟩
   | cons x xs ih =>
     rw [List.forIn_cons] at ok
     obtain ⟨y,head,rest⟩ := bindSuccess ok
-    obtain ⟨h,u,rfl⟩ := step _ _ _ head
-    exact List.forall_mem_cons.mpr ⟨h,ih rest⟩
+    obtain ⟨h,rfl⟩ := step _ _ head
+    obtain ⟨eq,tail⟩ := ih rest
+    exact ⟨eq,List.forall_mem_cons.mpr ⟨h,tail⟩⟩
 
 /-- The suffix index is significant even for equal binders. For a
 non-sequence domain there is no successful early exit from the loop. -/
@@ -201,13 +202,17 @@ def BinderScan (a : ScanCx) (visit : ValueVisit) (n : Nat) (b : Binder) : Prop :
     ∀ te, dom = .type te → 4 ≤ n
 
 set_option maxHeartbeats 1400000 in
-theorem domainScans {done : Bool} (other : (mode == .sequence) = false)
+private theorem scanLoop {done : Bool} (other : (mode == .sequence) = false)
     (scan : domains visit a fuel mode bs = .ok done) :
-    ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 := by
+    done = true ∧ ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 := by
   unfold domains at scan
-  obtain ⟨last,loop,_⟩ := bindSuccess scan
+  obtain ⟨last,loop,result⟩ := bindSuccess scan
+  suffices h : last = (none,()) ∧ ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 by
+    obtain ⟨rfl,entries⟩ := h
+    cases result
+    exact ⟨rfl,entries⟩
   refine loopSuccess loop _ ?_
-  rintro ⟨⟨p,d,s⟩,j⟩ b y head
+  rintro ⟨⟨p,d,s⟩,j⟩ y head
   simp only [other,Bool.false_and,Bool.false_eq_true,↓reduceIte] at head
   obtain ⟨_,room,more⟩ := bindSuccess head
   obtain ⟨_,site,more⟩ := bindSuccess more
@@ -245,10 +250,15 @@ theorem domainScans {done : Bool} (other : (mode == .sequence) = false)
       all_goals repeat' first | contradiction | split at more
       all_goals
         cases more
-        refine ⟨⟨?_,typed⟩,_,rfl⟩
+        refine ⟨⟨?_,typed⟩,rfl⟩
         intro e eq
         cases eq <;> assumption
   · contradiction
+
+theorem domainScans {done : Bool} (other : (mode == .sequence) = false)
+    (scan : domains visit a fuel mode bs = .ok done) :
+    ∀ pair ∈ bs.zipIdx, BinderScan a visit (fuel-pair.2) pair.1 :=
+  (scanLoop other scan).2
 
 /-- Recover the entry at the end of a checked prefix, with the fuel
 at that position. The scan starts one step above the binder loop. -/
@@ -342,5 +352,115 @@ theorem booleanScan (all : Bool) (plain : c.wantAtRec c.unit sp = none)
     obtain ⟨_,_,more⟩ := bindSuccess more
     obtain ⟨_,dom,tail⟩ := bindSuccess more
     exact scanResult plain dom rfl (fun _ _ h => h) tail
+
+variable {value : Expr} {filter : Option Expr}
+
+/-- A union scan always visits its projection. Sequence comprehensions
+can exit early and are excluded from this rule. -/
+structure UnionScan (c : Cx) (n d : Nat) (bs : List Binder) (value : Expr) : Prop where
+  room : bs.length < n
+  project : AtTypeScan d c (n-bs.length) value
+  entries : ∃ (a : ScanCx) (v : ValueVisit), a.toCx = c ∧
+    domains v a n .union bs = .ok true ∧
+    ∀ j e, v a j e = .ok () → Scanned d c j (.value e)
+
+private theorem unionResult {done : Bool}
+    (plain : c.wantAtRec c.unit sp = none)
+    (run : domains visit a ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1)
+      .union bs = .ok done)
+    (same : a.toCx = c)
+    (child : ∀ j e, visit a j e = .ok () → Scanned d c j (.value e))
+    (project : AtTypeScan d c ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1-bs.length)
+      value) : UnionScan c (n-1) d bs value := by
+  simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at run project
+  have reached := (scanLoop (mode := .union) rfl run).1
+  subst done
+  refine ⟨?_,project,_,_,same,run,child⟩
+  have pos : n-1-bs.length ≠ 0 := by
+    intro low
+    rw [low] at project
+    unfold AtTypeScan at project
+    cases project
+  omega
+
+theorem setScan (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c n (.value (.mk (.setOf value bs filter) sp))) :
+    bs ≠ [] ∧ UnionScan c (n-1) d bs value ∧
+      ∀ f, filter = some f → AtTypeScan d c (n-1-bs.length) f := by
+  unfold Scanned at scan
+  obtain ⟨_,_,more⟩ := bindSuccess scan
+  obtain ⟨_,_,more⟩ := bindSuccess more
+  cases bs with
+  | nil => contradiction
+  | cons b bs =>
+    obtain ⟨done,run,tail⟩ := bindSuccess more
+    have reached := (scanLoop (mode := .union) rfl run).1
+    subst done
+    obtain ⟨_,project,rest⟩ := bindSuccess tail
+    refine ⟨by simp,unionResult plain run rfl (fun _ _ h => h) project,?_⟩
+    intro f eq
+    subst filter
+    have paid : AtTypeScan d c ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1-
+        (b :: bs).length) f := rest
+    simpa only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] using paid
+
+theorem tupleMapScan {keys : List Expr} {key : Span}
+    (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c n (.value (.mk
+      (.mapOf (.mk (.tuple keys) key) value bs) sp))) :
+    keyMatches (.mk (.tuple keys) key) bs = true ∧
+    UnionScan c (n-1) d bs (.mk (.tuple keys) key) ∧
+    AtTypeScan d c (n-1-bs.length-1) value := by
+  unfold Scanned at scan
+  obtain ⟨_,_,more⟩ := bindSuccess scan
+  obtain ⟨_,_,more⟩ := bindSuccess more
+  dsimp only [Expr.k,Expr.sp] at more
+  split at more
+  · rename_i eq
+    obtain ⟨_,run,tail⟩ := bindSuccess more
+    obtain ⟨_,project,rest⟩ := bindSuccess tail
+    refine ⟨eq,unionResult plain run rfl (fun _ _ h => h) project,?_⟩
+    have paid : AtTypeScan d c ((n - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1-
+        bs.length-1) value := rest
+    simpa only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] using paid
+  · contradiction
+
+private theorem singleResult {item : Binder} {done : Bool}
+    (plain : c.wantAtRec c.unit sp = none)
+    (run : domains visit a ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1+1)
+      .set [item] = .ok done)
+    (same : a.toCx = c)
+    (child : ∀ j e, visit a j e = .ok () → Scanned d c j (.value e))
+    (tail : AtTypeScan d c ((n+2 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1) value) :
+    AtTypeScan d c (n+1) value ∧
+    ∃ (a : ScanCx) (v : ValueVisit), a.toCx = c ∧ BinderScan a v (n+2) item ∧
+      ∀ j e, v a j e = .ok () → Scanned d c j (.value e) := by
+  simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] at run tail
+  exact ⟨tail,a,visit,same,domainScans (mode := .set) rfl run (item,0)
+    (by rw [List.zipIdx_cons]; exact .head _),child⟩
+
+/-- A single-name key is checked against the binder name. Its domain
+receives one extra dispatch relative to the tuple-key union route. -/
+theorem nameMapScan {x y : Ident} {path kp key pos binder : Span} {dom : Domain}
+    (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c (n+2) (.value (.mk
+      (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
+        [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp))) :
+    y.text = x.text ∧ AtTypeScan d c (n+1) value ∧
+    ∃ (a : ScanCx) (v : ValueVisit), a.toCx = c ∧
+      BinderScan a v (n+2) (.mk (.mk (.path ⟨[x],path⟩) pos) dom binder) ∧
+      ∀ j e, v a j e = .ok () → Scanned d c j (.value e) := by
+  unfold Scanned at scan
+  obtain ⟨_,_,more⟩ := bindSuccess scan
+  obtain ⟨_,_,more⟩ := bindSuccess more
+  dsimp only [Expr.k,Expr.sp] at more
+  split at more
+  · rename_i eq
+    change ([x.text] == [y.text]) = true at eq
+    obtain ⟨_,run,tail⟩ := bindSuccess more
+    exact ⟨(List.cons.inj (eq_of_beq eq)).1.symm,
+      singleResult plain run rfl (fun _ _ h => h) tail⟩
+  · contradiction
+
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

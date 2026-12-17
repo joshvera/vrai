@@ -34,6 +34,52 @@ theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
 private def boolBinder (x : _root_.Surface.Ident) (pos : Span) : SBinder :=
   .mk (.mk (.path ⟨[x],pos⟩) pos) (.type (.mk (.path ⟨[⟨"Bool",pos⟩],pos⟩ []) pos)) pos
 
+namespace ScanExample
+
+private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
+private def y : _root_.Surface.Ident := ⟨"y",12,13⟩
+private def first := boolBinder x x.span
+private def second := boolBinder y y.span
+private def truth : SExpr := .mk (.bool true) ⟨20,21⟩
+private def test : SExpr := .mk (.unary .not truth) ⟨19,21⟩
+private def key : SExpr := .mk (.path ⟨[x],14,15⟩) ⟨14,15⟩
+private def keys : SExpr := .mk
+  (.tuple [key,.mk (.path ⟨[y],16,17⟩) ⟨16,17⟩]) ⟨13,18⟩
+private def ctx : Cx :=
+  let state : Check.St := {
+    units := #[], model := default
+    patTy := Std.HashMap.ofList [((0,10,11),.bool),((0,12,13),.bool)]
+    resAt := Std.HashMap.ofList [((0,14,15),.local_ "x"),((0,16,17),.local_ "y")] }
+  { st := state, unit := 0, fn := "f", key := "f", stack := ["f"] }
+
+private def success (run : BodyLimits.Result) : Decidable (run = .ok ()) :=
+  match run with
+  | .ok () => .isTrue rfl
+  | .error _ => .isFalse nofun
+
+private def fits (n : Nat) (kind : _root_.Surface.ExprKind) : Bool :=
+  @decide (BodyLimits.Scanned 6 ctx n (.value (.mk kind ⟨9,22⟩)))
+    (by unfold BodyLimits.Scanned; exact success _)
+
+#eval show IO Unit from do
+  let bs := [first,second]
+  -- At six the projection fits but the filter still needs one more unit.
+  unless fits 6 (.setOf truth bs none) && !fits 6 (.setOf truth bs (some test)) &&
+      fits 7 (.setOf truth bs (some test)) do
+    throw <| IO.userError "unexpected set filter allowance"
+  -- Only the set goes through trUnion for a single name.
+  unless !fits 3 (.mapOf key truth [first]) && fits 4 (.mapOf key truth [first]) &&
+      !fits 4 (.setOf truth [first] none) && fits 5 (.setOf truth [first] none) do
+    throw <| IO.userError "unexpected name-key domain allowance"
+  -- The key fits at nine. The value loses one unit to the empty projection suffix.
+  let deep : SExpr := .mk (.unary .not test) ⟨18,21⟩
+  unless fits 9 (.mapOf keys test bs) && !fits 9 (.mapOf keys deep bs) &&
+      fits 10 (.mapOf keys deep bs) do
+    throw <| IO.userError "unexpected tuple-map value allowance"
+  IO.println "Verified set filter and map key fuel boundaries"
+
+end ScanExample
+
 /-- The old child premise could demand this impossible post-frame.
 The receiver is Int before the Boolean write, even at an empty prefix. -/
 theorem anyRejectsCapture {Γ Δ : TyEnv} {c parent : Cx} {s m : Check.St}
@@ -393,6 +439,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``setScan, ``nameMapScan, ``tupleMapScan,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
