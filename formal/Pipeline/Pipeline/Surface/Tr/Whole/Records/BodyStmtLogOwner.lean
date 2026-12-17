@@ -71,26 +71,37 @@ theorem sameVisit (selected : BodyLimits.roots st = .ok rs)
   rw [eq,gen,unit] at a
   exact paidOnce (bounded p (BodyLimits.roots_spanInjective selected) uniq) hv hu a b
 
-theorem noShadow {i} (selected : BodyLimits.roots st = .ok rs) (atQ : At w i q)
-    (plain : owner q.start = none) (address : Nat × Nat × Nat) :
-    st.monoRes.get? (q.key,address) = none := by
+/-- No specialized entry at this key can predate the committed
+block or be introduced by a later visit or by model lowering. -/
+theorem blockBoundary {i z} (selected : BodyLimits.roots st = .ok rs) (atQ : At w i q)
+    (run : (checkBlock q.sig q.item).run q.start = .ok ((),z)) :
+    (∀ a, q.start.monoRes.get? (q.key,a) = none) ∧ Unchanged q.key z st := by
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp atQ.position
+  have mem := List.mem_of_getElem? pos
   obtain ⟨p⟩ := phases w
   have pre := initial p
   have idle : owner (BodyEntry.recordingStart st) = none := rfl
-  have off := pre.mode.trans idle
-  have same : Unchanged q.key p.declared st := by
-    apply (sequence p).quiet w.completed off
+  have only : ∀ u ∈ w.visits, ∀ r, blockAt u = some r → owner r.start = some q.key → u = v := by
     intro u hu r y active
     obtain ⟨j,uj⟩ := List.mem_iff_getElem?.mp hu
-    have eq : q.key = r.key := by
-      unfold owner at active
-      rw [(position uj y).owner] at active
-      split at active <;> first | exact (Option.some.inj active).symm | contradiction
-    cases sameVisit selected (List.mem_of_getElem? pos) hu hit y eq
-    cases Option.some.inj (hit.symm.trans y)
-    rw [plain] at active; contradiction
-  rw [same,pre.other q.key (by rw [idle]; simp)]
+    apply sameVisit selected hu mem y hit
+    unfold owner at active
+    rw [(position uj y).owner] at active
+    split at active <;> first | exact Option.some.inj active | contradiction
+  obtain ⟨off,left,right⟩ := (sequence p).boundary w.completed (pre.mode.trans idle) mem only
+  obtain ⟨_,_,_,block,_,_,front,back⟩ := (visitLog (w.completed v mem)).block _ hit
+  rw [run] at block; cases block
+  refine ⟨?_,(back q.key).trans right⟩
+  intro a
+  rw [front off q.key,left,pre.other q.key (by rw [idle]; simp)]
   simp [BodyEntry.recordingStart]
+
+theorem noShadow {i} (selected : BodyLimits.roots st = .ok rs) (atQ : At w i q)
+    (plain : owner q.start = none) (address : Nat × Nat × Nat) :
+    st.monoRes.get? (q.key,address) = none := by
+  obtain ⟨_,run,_⟩ := afterBlock atQ
+  obtain ⟨empty,last⟩ := blockBoundary selected atQ run
+  have keep := (show Safe (checkBlock q.sig q.item) by unfold checkBlock; check_log).run run
+  rw [last,keep.other q.key (by rw [plain]; simp),empty]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Log

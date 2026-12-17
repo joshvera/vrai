@@ -34,7 +34,9 @@ structure VisitLog (v : Visit) : Prop extends History true v.before v.after wher
     Unchanged k v.before v.after
   block : ∀ q, blockAt v = some q →
     q.start.cur = Slots.home v.job ∧ (Slots.generated v.job = true → owner q.start = some q.key) ∧
-    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z v.after ∧ Pass.Tables z v.after
+    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z v.after ∧ Pass.Tables z v.after ∧
+      (owner v.before = none → ∀ j, Unchanged j v.before q.start) ∧
+      ∀ j, Unchanged j z v.after
 
 private theorem localEnd (h : Completed v) :
     ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧ Between z v.after ∧
@@ -126,7 +128,8 @@ theorem visitLog (h : Completed v) : VisitLog v := by
       cases Option.some.inj (hp.symm.trans hit)
       refine ⟨(Pass.entered (j := v.job) (k := k) (a := sig) (s := b) (p := q)
         (by simp only [enter,own,okBind,pars]; rfl)).2.2.1.trans home,?_,d,actual,after,
-        cleanup.trans exitTables⟩
+        cleanup.trans exitTables,fun off j => (before.quiet off j).trans (mark.2 j),
+        fun j => (last j).trans (same j)⟩
       unfold q
       cases v.job <;> simp [Slots.generated,Job.mark,owner]
 

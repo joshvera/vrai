@@ -87,6 +87,65 @@ theorem atHead {stmt} (selected : BodyLimits.roots st = .ok rs)
     rw [here.finalState,key]
     exact noShadow selected atBlock (mode.symm.trans plain) i
 
+/-- Split the effective read by the table that supplied it. A special
+entry has to appear between entry and exit of this exact action. -/
+inductive Origin (b : St) (xs : List SStmt) (tail : SExpr) (c : Cx) (sp : Span) (k : String) : Prop where
+  | ordinary
+      (miss : c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none)
+      (hit : c.st.resAt.get? (c.unit,sp.lo,sp.hi) = some (.fn k))
+  | specialized {g model st} {w : BodyHistory.History g model st} {i q ss loc start finish}
+      (finalState : c.st = st)
+      (atBlock : At w i q) (key : q.key = c.key) (action : q.sig.action = true)
+      (body : q.item.body = .mk ss tail loc)
+      (entered : Check.enter.run q.start = .ok ((),start))
+      (prev : Before (checkDepth-1) start ss b xs)
+      (run : (checkBlock q.sig q.item).run q.start = .ok ((),finish))
+      (mode : owner q.start = some q.key)
+      (empty : q.start.monoRes.get? (q.key,c.unit,sp.lo,sp.hi) = none)
+      (hit : finish.monoRes.get? (q.key,c.unit,sp.lo,sp.hi) = some (.fn k))
+      (post : Unchanged q.key finish st)
+
+theorem Origin.read {sp k} (h : Origin b xs tail c sp k) :
+    c.resAtRec c.unit sp = some (.fn k) := by
+  unfold Cx.resAtRec
+  cases h with
+  | ordinary miss hit => rw [miss]; exact hit
+  | specialized finalState _ key _ _ _ _ _ _ _ hit post =>
+    rw [finalState,← key,post,hit]; rfl
+
+theorem origin {sp k} (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true d b xs tail n Γ c)
+    (read : c.resAtRec c.unit sp = some (.fn k)) :
+    Origin b xs tail c sp k := by
+  unfold Cx.resAtRec at read
+  cases hit : c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) with
+  | none =>
+    rw [hit] at read
+    exact .ordinary hit read
+  | some r =>
+    rw [hit] at read
+    cases read
+    obtain ⟨g,model,hc⟩ := here.checked
+    obtain ⟨w⟩ := checkedHistory hc
+    obtain ⟨_,i,q,ss,loc,start,atBlock,action,body,entered,prev⟩ :=
+      here.path.actionOccurrence w selected rfl
+    obtain ⟨finish,run,_⟩ := afterBlock atBlock
+    have key : q.key = c.key := by
+      have caller := (prefixRun prev).2
+      cases entered
+      exact Option.some.inj ((caller.trans atBlock.owner).symm.trans here.frame.owner)
+    obtain ⟨empty,post⟩ := blockBoundary selected atBlock run
+    rw [here.finalState,← key] at hit
+    have mode : owner q.start = some q.key := by
+      unfold owner
+      split
+      · exact atBlock.owner
+      · rename_i off
+        rw [noShadow selected atBlock (by simp [owner,off])] at hit
+        contradiction
+    rw [post] at hit
+    exact .specialized here.finalState atBlock key action body entered prev run mode (empty _) hit post
+
 theorem Retained.dispatch {sp tag} (h : Retained c z)
     (written : Calls.Written z c.key c.unit sp tag) (clear : Calls.Clear c sp) :
     (c.resAtRec c.unit sp).bind target = target tag := by

@@ -102,6 +102,31 @@ theorem Chain.quiet {k} (chain : Chain s t xs) (done : ∀ v ∈ xs, Completed v
     exact (keep.quiet off k).trans ((one.quiet start k (skip _ (.head _))).trans
       (ih (fun _ h => done _ (.tail _ h)) (one.idle start) (fun _ h => skip _ (.tail _ h))))
 
+/-- Cut at the first and last appearance of the selected visit. Even
+if equal visits occur twice, their before and after states coincide. -/
+theorem Chain.boundary {k} (chain : Chain s t xs) (done : ∀ u ∈ xs, Completed u)
+    (off : owner s = none) (mem : v ∈ xs)
+    (only : ∀ u ∈ xs, ∀ q, blockAt u = some q → owner q.start = some k → u = v) :
+    owner v.before = none ∧ Unchanged k s v.before ∧ Unchanged k v.after t := by
+  induction chain with
+  | stop => contradiction
+  | @next s t u xs gap rest ih =>
+    have active := gap.idle off
+    have log := visitLog (done u (.head _))
+    have later : ∀ a ∈ xs, Completed a := fun _ h => done _ (.tail _ h)
+    have unique := fun a (h : a ∈ xs) => only a (.tail _ h)
+    have tail := ih later (log.idle active) (only := unique)
+    by_cases same : u = v
+    · subst u
+      refine ⟨active,gap.quiet off k,?_⟩
+      by_cases again : v ∈ xs
+      · exact (tail again).2.2
+      · exact rest.quiet later (log.idle active) fun a h b hit on =>
+          again ((unique a h b hit on) ▸ h)
+    · obtain ⟨start,left,right⟩ := tail ((List.mem_cons.mp mem).resolve_left (Ne.symm same))
+      have unchanged := log.quiet active k fun b hit on => same (only u (.head _) b hit on)
+      exact ⟨start,(gap.quiet off k).trans (unchanged.trans left),right⟩
+
 theorem initial (p : Phases w) : Progress false (BodyEntry.recordingStart st) p.declared := by
   have h := Safe.declarations _ (.refl _) p.setup
   rwa [recordingStartOfStable (w := w) (resolvedInputStability w)] at h
@@ -113,7 +138,7 @@ theorem noOperations (w : BodyHistory.History g m st) : st.fxOps = [] := by
 theorem afterBlock {i} (visit : At w i q) :
     ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z st ∧ Pass.Tables z st := by
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
-  obtain ⟨_,_,z,run,after,tables⟩ := (visitLog (w.completed v (List.mem_of_getElem? pos))).block q hit
+  obtain ⟨_,_,z,run,after,tables,_⟩ := (visitLog (w.completed v (List.mem_of_getElem? pos))).block q hit
   obtain ⟨p⟩ := phases w
   have later := ((Pass.intervals p).cut v (List.mem_of_getElem? pos)).2.toTables
   have all := w.completed

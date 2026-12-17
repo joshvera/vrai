@@ -608,7 +608,8 @@ structure LetLookups (rs : RequestRoots st) : Prop where
   valueCall : ∀ {d b p ann e s xs tail n Γ c w z sp recv args k v u},
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
     ¬ Draw p e → Probe d b ann e w none z → Calls.CallSite e sp recv args →
-    (Check.exprAt d e w).run z = .ok (v,u) → c.resAtRec c.unit sp = some (.fn k) →
+    (Check.exprAt d e w).run z = .ok (v,u) →
+    Log.Origin b (.let_ p ann e s :: xs) tail c sp k →
     Sites.InSource st c.unit p ann e s xs tail sp recv args →
     Calls.MaySkip d z w e → ¬ Calls.Veto e → (¬ ∃ ps t, u.callables.get? k = some (.fn ps t)) →
     ∃ ps t, c.st.callables.get? k = some (.fn ps t)
@@ -678,7 +679,8 @@ theorem LetLookups.noCall (selected : BodyLimits.roots st = .ok rs)
       · obtain ⟨ps,t,localFn⟩ := hit
         exact ⟨ps,t,keep localFn⟩
       · by_cases skip : Calls.MaySkip d z w e
-        · exact laws.valueCall here plain probe site expr found (here.callSites selected site)
+        · exact laws.valueCall here plain probe site expr
+            (Log.origin selected here found) (here.callSites selected site)
             skip (Calls.notVeto site hitScan found) hit
         · exact here.valueDispatch selected plain probe site skip (Calls.keyRead site hitScan).2 found
     obtain ⟨pureKey,miss⟩ := site.value here.checked selected here.finalState pureCall

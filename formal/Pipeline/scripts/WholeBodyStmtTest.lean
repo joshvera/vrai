@@ -960,20 +960,20 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
 
 #eval show IO Unit from do
   let key : Span := ⟨10,14⟩
-  let stmt (child : Span) :=
-    let inner : SExpr := .mk (.call (.mk (.path ⟨[⟨"read",child⟩],child⟩) key) []) ⟨15,21⟩
+  let stmt (child : Span) (name : String) :=
+    let inner : SExpr := .mk (.call (.mk (.path ⟨[⟨name,child⟩],child⟩) key) []) ⟨15,21⟩
     let outer : SExpr := .mk (.path ⟨[⟨"Some",key⟩],key⟩) ⟨9,15⟩
     _root_.Surface.Stmt.let_ (.mk (.path ⟨[⟨"x",⟨4,5⟩⟩],⟨4,5⟩⟩) ⟨4,5⟩) none
       (.mk (.call outer [.mk none inner]) ⟨9,22⟩) ⟨0,23⟩
   let file (child : Span) : File :=
     ⟨[.fn { (default : FnItem) with
       kind := .action
-      body := .mk [stmt child] (.mk (.bool true) ⟨24,28⟩) ⟨0,28⟩ }]⟩
+      body := .mk [stmt child "read"] (.mk (.bool true) ⟨24,28⟩) ⟨0,28⟩ }]⟩
   let base := { start with
     body := { ctx := .action }
     callables := start.callables.insert "read" (.fn [] .bool) }
   let separate : Span := ⟨15,19⟩
-  let .ok ((),good) := (Check.stepStmtAt 18 (stmt separate)).run base
+  let .ok ((),good) := (Check.stepStmtAt 18 (stmt separate "read")).run base
     | throw (IO.userError "nested call with distinct resolution spans failed")
   let .ok () := BodyLimits.Occurrence.check [file separate] 0
     | throw (IO.userError "expression span displaced a distinct resolution role")
@@ -981,7 +981,21 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "the argument lost its resolution")
   unless (good.resAt.get? (0,key.lo,key.hi)).isNone do
     throw (IO.userError "the argument supplied the outer resolution")
-  let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key)).run base
+  let other := { base with inMono := true, within := some "other"
+                           callables := base.callables.insert "otherRead" (.fn [] .bool) }
+  let .ok ((),prior) := (Check.stepStmtAt 18 (stmt separate "otherRead")).run other
+    | throw (IO.userError "first specialized call failed")
+  let slot := (0,separate.lo,separate.hi)
+  unless (prior.monoRes.get? ("test",slot)).isNone do
+    throw (IO.userError "first owner populated a different instance")
+  let current := { base with inMono := true, monoRes := prior.monoRes }
+  let .ok ((),post) := (Check.stepStmtAt 18 (stmt separate "read")).run current
+    | throw (IO.userError "second specialized call failed")
+  let some (.fn "read") := post.monoRes.get? ("test",slot)
+    | throw (IO.userError "second owner lost its dispatch write")
+  let some (.fn "otherRead") := post.monoRes.get? ("other",slot)
+    | throw (IO.userError "second owner displaced the earlier target")
+  let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
     | throw (IO.userError "alias failed to put a target at the inferred Some site")
@@ -1476,6 +1490,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
     ``Log.Progress.insert, ``Log.resultRun, ``Log.instanceRun,
     ``Log.write, ``Log.step, ``Log.visitLog, ``Log.sequence, ``Log.noOperations,
+    ``Log.Chain.boundary, ``Log.blockBoundary, ``Log.origin, ``Log.Origin.read,
     ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
     ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.ordinaryScalar, ``Calls.directWrite,
     ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
