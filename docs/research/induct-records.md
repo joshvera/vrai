@@ -265,6 +265,49 @@ checkpoint 2 remain.
 `experimental-whole-batch` builds twelve records modules and audits 80
 public results.
 
+## Checkpoint 5
+
+[Value-arm layouts](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordValueArms.lean)
+follow the checker's sibling join through nested products and the
+outer expected-value conversion. `BeforeRow` records every scoped
+check before a source index in inference order. It fixes both the
+state and the expected type at the next arm, even when identical
+expressions occur at different indices.
+
+[Ordered translation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordOrdered.lean)
+follows the queue from the original arms. Each expansion spends a
+step and keeps the source pattern's post-state for the body. A
+conditional test can reach the suffix. An unconditional test ends
+the proof there. `orderedValues` builds `Families.Matching.Ordered`
+from the fuel, pattern and child proofs for visited arms. The child
+gets the lets and context returned by that test. A gate example
+expands two nested alternatives and retains the original suffix.
+
+[Value-arm sites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordValueSites.lean)
+use the checker's allocation and recording bounds at the enclosing
+expression, then follow the scrutinee, context probes and earlier
+arms to the pattern. The body, later arms and exhaustiveness check
+supply the other side of the table comparison. `ValuePath.room`
+accounts for the recording wrappers along the expression path.
+`valueArmPlan` transfers the frame with the scrutinee temporary
+through scope entry and the actual pattern lets.
+
+Both value and [step sites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordArmSites.lean)
+use `Guard.orderedFacts` for the original source pattern. On success,
+`ArmScan.lookups` gives constructor agreement at the scanned fuel.
+On failure, `ArmScan.failure` gives a named limit and the site of
+the failing subpattern. A missing constructor recording is excluded.
+
+The enclosing value visit still needs the index and table bounds,
+the recorded scrutinee type and the frame before each arm. The
+remaining ordered cases need scan and fuel evidence for the visited
+prefix, including expanded alternatives, and the child induction
+under the resulting bindings. Flat value dispatch and the other
+open checkpoint 2 cases remain.
+
+`experimental-whole-batch` includes fourteen records modules and
+checks the axiom reports for 90 public results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
