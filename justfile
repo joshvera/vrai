@@ -110,6 +110,31 @@ proof-timing-test:
         fi
     done
 
+# Exercise the same progress test with the recommended, reported and CI versions of Z3.
+triage-progress:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    test_name=triage_reports_each_failure_and_every_depth_it_searches
+    status=0
+    for version in 5.3.3 5.4.2 5.5.0; do
+        dir="$tmp/$version"
+        python3 -m pip download -q --only-binary=:all: --no-deps -d "$dir" "z3-solver==$version.0"
+        python3 -m zipfile -e "$dir"/*.whl "$dir"
+        bin="$dir/z3_solver-$version.0.data/data/bin"
+        chmod +x "$bin/z3"
+        "$bin/z3" --version | grep -F "Z3 version $version "
+        if ! PATH="$bin:$PATH" cargo +1.97 test --locked -p spock_smt --test progress -- \
+            --exact "$test_name" --format pretty --color never | tee "$dir/result" ||
+            ! grep -Fxq "test $test_name ... ok" "$dir/result"; then
+            echo "triage progress failed or did not run on Z3 $version" >&2
+            status=1
+        fi
+    done
+    exit "$status"
+
 spock-cli-lint:
     cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
 
@@ -625,3 +650,86 @@ history-cli:
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test history -- --nocapture
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test check
     cd spock && cargo +1.97 test --locked -p spock-cli --test check
+
+# Dispatch the checked-in workflow on a pushed branch. All builds run on GitHub.
+pipeline-run branch:
+    gh workflow run pipeline.yml --ref {{quote(branch)}}
+
+# Report elapsed seconds. Wall time includes queueing between jobs.
+pipeline-times run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    gh run view {{quote(run)}} --json url,headSha,createdAt,updatedAt,status,conclusion,jobs --jq '
+      def row($name; $start; $end):
+        [$name, .conclusion, (if .conclusion == "skipped" then "-" elif .status == "completed" then
+          (($end | fromdateiso8601) - ($start | fromdateiso8601)) else .status end)] | @tsv;
+      .url, .headSha, (.jobs[] | row(.name; .startedAt; .completedAt)),
+      row("wall"; .createdAt; .updatedAt)'
+    gh api 'repos/{owner}/{repo}/actions/runs/'{{quote(run)}}'/artifacts' --jq '[.artifacts[].name]'
+
+# Diff each original step in its original shell and working directory, ignoring job order.
+[positional-arguments]
+pipeline-diff base:
+    #!/usr/bin/env python3
+    import difflib, json, re, subprocess, sys
+    from collections import Counter
+    from pathlib import Path
+
+    path = ".github/workflows/pipeline.yml"
+    def steps(text):
+        parser = 'puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true)["jobs"])'
+        jobs = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", parser], input=text))
+        result = []
+        for job in jobs.values():
+            for step in job.get("steps", []):
+                if "run" not in step:
+                    continue
+                # Compare relocated release builds separately from their original check.
+                builds = re.match(r"(?:\(cd spock && cargo [^\n]+\)\n)+", step["run"])
+                if builds:
+                    result.append(dict(step, name="release builds", run=builds.group()))
+                    step = dict(step, run=step["run"][builds.end():])
+                if step["run"]:
+                    result.append(step)
+        return result
+
+    original = subprocess.check_output(["git", "show", sys.argv[1] + ":" + path])
+    current = Path(path).read_bytes()
+    before, after = steps(original), steps(current)
+
+    def lines(items):
+        return json.dumps(items, sort_keys=True, indent=2).splitlines(True)
+
+    failed = False
+    for step in before:
+        if step in after:
+            after.remove(step)
+            continue
+        key = step.get("name", step.get("id"))
+        matches = [s for s in after if s.get("name", s.get("id")) == key]
+        print("".join(difflib.unified_diff(lines([step]), lines(matches), sys.argv[1], path)))
+        failed = True
+    if failed:
+        sys.exit(1)
+    print(f"{len(before)} matching shell steps, including relocated release builds")
+    subprocess.run(["git", "diff", "--no-ext-diff", "--exit-code", sys.argv[1], "--",
+                    ".github/actions/pipeline-build", ".github/actions/lean"], check=True)
+
+    # Compare full ShellCheck diagnostics without the workflow line offsets.
+    def lint(text):
+        result = subprocess.run(["actionlint", "-oneline", "-"], input=text, stdout=subprocess.PIPE)
+        if result.returncode and not result.stdout:
+            result.check_returncode()
+        return Counter(line.split(":", 3)[-1] for line in result.stdout.decode().splitlines())
+
+    added = lint(current) - lint(original)
+    if added:
+        sys.exit("\n".join(added.elements()))
+    print("No new actionlint or ShellCheck diagnostics")
+
+pipeline-check:
+    actionlint -shellcheck='' .github/workflows/pipeline.yml
+    python3 -B -m unittest discover -s ci -p 'test_pipeline.py'
+    python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
+    python3 -B -m unittest discover -s ci -p 'test_memo.py'
+    python3 -B -m unittest discover -s ci -p 'test_release_evidence.py'
