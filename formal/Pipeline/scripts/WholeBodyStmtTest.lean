@@ -974,15 +974,14 @@ theorem substitutedName {env : Annotation.Context}
     Annotation.Scoped env pathAnn :=
   .localName (a := .bool) hit
 
-theorem genericShadowsScalar {env : Annotation.Context} {name : String}
-    (miss : env.subst.lookup name = none) (hit : env.generic name = true) :
-    ¬ Annotation.Scoped env (simpleAnn name) := by
-  intro h
-  cases h with
-  | closed no => exact no .path
-  | localName found => change env.subst.lookup name = _ at found; rw [miss] at found; contradiction
-  | declared known => exact Bool.false_ne_true (known.off.symm.trans hit)
-  | scalar _ off => change env.generic name = false at off; rw [hit] at off; contradiction
+/-- A generic index hit prevents scalar fallback. The original run
+must have succeeded at the generic instantiation itself. -/
+theorem genericShadowsScalar {s u : St} {name : String} {d a}
+    (miss : s.tySubst.lookup name = none) (hit : Annotation.generic s name = true)
+    (run : (Check.tyAt d (simpleAnn name)).run s = .ok (a,u)) :
+    (Check.instGenericAt (d-1) (s.units[s.cur]!.pre ++ name) [] default).run s = .ok (a,u) :=
+  Annotation.genericRun (home := s.cur) (x := ⟨name,default⟩)
+    (p := ⟨[⟨name,default⟩],default⟩) ⟨by simp [Annotation.context,Check.scopedPath.go],fun _ _ => miss,hit⟩ run
 
 private def importedRange : TypeExpr :=
   let bound (i : Nat) : SExpr :=
@@ -1010,12 +1009,21 @@ theorem resultScope {env : Annotation.Context} (hit : env.subst.lookup "T" = som
   let input := { start with
     genericStructs := start.genericStructs.insert "Box" (box,0)
     genericTypes := generics, tySubst := [("T",.int)] }
+  let shadow : TypeItem := ⟨⟨"Bool",default⟩,[param],.alias pathAnn,default⟩
+  let masked := { input with genericTypes := generics.insert "Bool" (shadow,0) }
+  let .error _ := (Check.tyAt 16 (simpleAnn "Bool")).run masked
+    | throw (IO.userError "generic Bool fell through to the scalar")
+  let .ok (.int,_) := (Check.tyAt 16 (appliedAnn "Bool" [pathAnn])).run masked
+    | throw (IO.userError "generic Bool did not use its substituted argument")
   let .error _ := (Check.instTysAt 1 "Wrapped" [.int] default).run input
     | throw (IO.userError "cold generic alias succeeded without fuel for its target")
   let .ok (wrapped,filled) := (Check.instTysAt 20 "Wrapped" [.int] default).run input
     | throw (IO.userError "generic alias with nested Result failed")
   let .ok (choice,after) := (Check.instTysAt 20 "Choice" [.nat] default).run filled
     | throw (IO.userError "generic variant with a second Result failed")
+  let .ok (viaPath,_) := (Check.tyAt 4 (appliedAnn "Wrapped" [pathAnn])).run after
+    | throw (IO.userError "generic path did not replay at cached depth")
+  unless viaPath == wrapped do throw (IO.userError "generic replay changed the struct id")
   let .ok (again,warm) := (Check.instTysAt 1 "Wrapped" [.int] default).run after
     | throw (IO.userError "generic alias was lost after a variant allocation")
   let .ok (r,final) := (Check.tyAt 2 outcome).run warm
@@ -1329,7 +1337,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Annotation.contextAfter, ``Annotation.localName, ``Annotation.scalarName,
     ``Annotation.Caches.trans, ``Annotation.Caches.checked, ``Annotation.Caches.typeRun,
     ``Annotation.Caches.listRun, ``Annotation.resultCheck, ``Annotation.resultCached, ``resultScope,
-    ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
+    ``Annotation.argsAgree, ``Annotation.genericRun, ``Annotation.instanceArgs,
+    ``Annotation.instanceCached, ``Annotation.filledInstance, ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
     ``Annotation.contextEq, ``Annotation.boundIdentity, ``Annotation.boundAfter, ``Annotation.boundAgree, ``Annotation.rangeAgree, ``importedScope,
     ``Annotation.unaryRun, ``Annotation.mapRun, ``Annotation.namedReplay,
     ``Annotation.missingName, ``Annotation.namedAgree, ``Annotation.localPathRun, ``Annotation.importedRun, ``Annotation.importedAgree,

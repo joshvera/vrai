@@ -155,6 +155,12 @@ structure Imported (env : Context) (p : _root_.Surface.Path) (home : Nat) (x : I
   foreignUnit : home ≠ env.cur
   off : env.genericKey (env.units[home]!.pre ++ x.text) = false
 
+structure Instantiates (env : Context) (p : _root_.Surface.Path) (args : List TypeExpr)
+    (home : Nat) (x : Ident) : Prop where
+  path : env.resolve p.segments = (home,[x])
+  free : home = env.cur → args = [] → env.subst.lookup x.text = none
+  hit : env.genericKey (env.units[home]!.pre ++ x.text) = true
+
 /-- Check the shared generic index before treating a name
 as a builtin. Type parameters take precedence even over Self. -/
 inductive Scoped (env : Context) : TypeExpr → Prop where
@@ -166,6 +172,8 @@ inductive Scoped (env : Context) : TypeExpr → Prop where
       (path : env.resolve (a :: b :: rest) = (env.cur,[x]))
       (child : Scoped env (.mk (.path ⟨[x],pos⟩ args) sp)) :
       Scoped env (.mk (.path ⟨a :: b :: rest,pos⟩ args) sp)
+  | inst {p args sp home x} (known : Instantiates env p args home x)
+      (children : ∀ y ∈ args, Scoped env y) : Scoped env (.mk (.path p args) sp)
   | imported {a b rest pos sp home x}
       (known : Imported env ⟨a :: b :: rest,pos⟩ home x) :
       Scoped env (.mk (.path ⟨a :: b :: rest,pos⟩ []) sp)
@@ -522,6 +530,87 @@ theorem resultCached {s : St} {k v a} (hit : s.monoTypes.lookup ("$Result",[k,v]
   rw [StateT.run_bind,StateT.run_get,pure_bind,hit]
   rfl
 
+theorem argsAgree {env : Context} {xs : List TypeExpr} {s t u v : St} {d f as bs}
+    (ih : ∀ x ∈ xs, ∀ {d f} {s t : St} {u v a b},
+      context s = env → context t = env →
+      (Check.tyAt d x).run s = .ok (a,u) →
+      (Check.tyAt f x).run t = .ok (b,v) → Caches u t → a = b)
+    (ls : context s = env) (rs : context t = env)
+    (l : (xs.mapM (Check.tyAt d)).run s = .ok (as,u))
+    (r : (xs.mapM (Check.tyAt f)).run t = .ok (bs,v))
+    (later : Caches u t) : as = bs := by
+  induction xs generalizing s t u v as bs with
+  | nil => cases l; cases r; rfl
+  | cons x xs rest =>
+    rw [List.mapM_cons] at l r
+    obtain ⟨_,_,a,l⟩ := bindRun l
+    obtain ⟨_,_,b,r⟩ := bindRun r
+    obtain ⟨_,_,more,lt⟩ := bindRun l
+    obtain ⟨_,_,other,rt⟩ := bindRun r
+    cases lt; cases rt
+    have one := ih x (.head _) ls rs a b ((Caches.listRun more).trans later)
+    have next := rest (fun y m => ih y (.tail _ m))
+      ((contextAfter a).trans ls) ((contextAfter b).trans rs) more other
+      (later.trans (Caches.typeRun b))
+    rw [one,next]
+
+theorem genericRun {s u : St} {p : _root_.Surface.Path} {args sp d a home x}
+    (known : Instantiates (context s) p args home x)
+    (run : (Check.tyAt d (.mk (.path p args) sp)).run s = .ok (a,u)) :
+    (Check.instGenericAt (d-1) (s.units[home]!.pre ++ x.text) args sp).run s = .ok (a,u) := by
+  obtain ⟨resolved,free,hit⟩ := known
+  have path : (Check.scopedPath p).run s = .ok ((home,[x]),s) := by
+    change Except.ok (Check.scopedPath.go s s.cur p.segments,s) = _
+    rw [show Check.scopedPath.go s s.cur p.segments = _ from resolved]
+  simp only [context,genericKey] at free hit
+  cases d with
+  | zero => rw [Check.tyAt.eq_def] at run; contradiction
+  | succ d =>
+    rw [Check.tyAt.eq_def] at run
+    by_cases sub : (home == s.cur && args.isEmpty) = true
+    · have both := Bool.and_eq_true_iff.mp sub
+      have miss := free (eq_of_beq both.1) (by simpa using both.2)
+      simp only [StateT.run_bind,path,okBind,StateT.run_get,pure_bind,List.length_cons,
+        List.length_nil,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,head,sub,miss,hit] at run
+      exact run
+    · simp only [StateT.run_bind,path,okBind,StateT.run_get,pure_bind,List.length_cons,
+        List.length_nil,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,head,
+        Bool.eq_false_iff.mpr sub,hit] at run
+      exact run
+
+theorem instanceArgs {s t : St} {d key args sp v}
+    (run : (Check.instGenericAt d key args sp).run s = .ok (v,t)) :
+    ∃ tys m, (args.mapM (Check.tyAt (d-1))).run s = .ok (tys,m) ∧
+      (Check.instTysAt (d-1) key tys sp).run m = .ok (v,t) := by
+  cases d with
+  | zero => rw [Check.instGenericAt.eq_def] at run; contradiction
+  | succ d =>
+    rw [Check.instGenericAt.eq_def,StateT.run_bind,StateT.run_get,pure_bind] at run
+    dsimp only at run
+    split at run <;> obtain ⟨_,_,item,more⟩ := bindRun run
+    all_goals try contradiction
+    all_goals
+      cases item
+      split at more
+      · obtain ⟨_,_,bad,_⟩ := bindRun more; contradiction
+      exact bindRun more
+
+theorem instanceCached {s t : St} {d k xs sp a b}
+    (hit : s.monoTypes.lookup (k,xs) = some a)
+    (run : (Check.instTysAt d k xs sp).run s = .ok (b,t)) : a = b := by
+  cases d with
+  | zero => rw [Check.instTysAt.eq_def] at run; contradiction
+  | succ d =>
+    rw [Check.instTysAt.eq_def,StateT.run_bind,StateT.run_get,pure_bind,hit] at run
+    cases run; rfl
+
+theorem filledInstance {s t : St} {d k xs sp a}
+    (run : (Check.instTysAt d k xs sp).run s = .ok (a,t)) :
+    t.monoTypes.lookup (k,xs) = some a := by
+  cases d with
+  | zero => rw [Check.instTysAt.eq_def] at run; contradiction
+  | succ d => exact (Log.instanceRun (locked := true) (Log.step d) run).2
+
 theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {u v a b}
     (ls : context s = env) (rs : context t = env)
     (left : (Check.tyAt d te).run s = .ok (a,u))
@@ -537,6 +626,19 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
     rw [localPathRun (x := x) (by rw [ls]; exact path)] at left
     rw [localPathRun (x := x) (by rw [rs]; exact path)] at right
     exact ih ls rs left right later
+  | @inst p args sp home x known _ ih =>
+    have l := genericRun (home := home) (x := x) (by rw [ls]; exact known) left
+    have r := genericRun (home := home) (x := x) (by rw [rs]; exact known) right
+    have units : s.units = t.units := congrArg Context.units (ls.trans rs.symm)
+    rw [← units] at r
+    obtain ⟨_,_,as,create⟩ := instanceArgs l
+    obtain ⟨_,_,bs,replay⟩ := instanceArgs r
+    have progress := Caches.checked ((Pass.step _).instTysAt _ _ _)
+      ((Log.step _).instTysAt _ _ _) create
+    have eq := argsAgree ih ls rs as bs (progress.trans later)
+    have hit := (later.trans (Caches.listRun bs)).instances _ _ (filledInstance create)
+    rw [eq] at hit
+    exact instanceCached hit replay
   | @imported a b rest pos sp home x known =>
     exact importedAgree (home := home) (x := x) (by rw [ls]; exact known)
       (ls.trans rs.symm) left right later.tables
@@ -593,22 +695,6 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
         obtain ⟨bs,_,r,rt⟩ := bindRun right
         cases lt; cases rt
         apply congrArg Check.Ty.tuple
-        clear children left right
-        induction xs generalizing s t u v as bs with
-        | nil => cases l; cases r; rfl
-        | cons x xs rest =>
-          rw [List.mapM_cons] at l r
-          obtain ⟨_,_,a,l⟩ := bindRun l
-          obtain ⟨_,_,b,r⟩ := bindRun r
-          obtain ⟨_,_,more,lt⟩ := bindRun l
-          obtain ⟨_,_,other,rt⟩ := bindRun r
-          cases lt; cases rt
-          have post := Caches.listRun more
-          have pre := Caches.typeRun b
-          have one := ih x (.head _) ls rs a b (post.trans later)
-          have next := rest (fun y m => ih y (.tail _ m))
-            ((contextAfter a).trans ls)
-            ((contextAfter b).trans rs) (later := later.trans pre) _ _ more other
-          rw [one,next]
+        exact argsAgree ih ls rs l r later
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Annotation
