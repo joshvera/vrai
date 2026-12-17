@@ -1,0 +1,118 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerQueries
+
+/-! Registration is a pair of writes separated only by the return
+from declareMonoAt. Its type checks may themselves register methods. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory
+open _root_.Surface
+open _root_.Surface.Check (St M Diag Ty)
+namespace Pass
+
+variable {s t z : St} {b : Bool}
+
+def paramTypes (ty : TypeExpr → M Check.Ty) (xs : List Param) (init : List Check.Ty) : M (List Check.Ty) :=
+  forIn xs init fun (p : Param) ps => do
+    let .mk _ pt _ := p
+    return .yield (ps ++ [← ty pt])
+
+theorem params {ty : TypeExpr → M Check.Ty} (safe : ∀ a, Safe (ty a)) {xs init ps}
+    (ok : (paramTypes ty xs init).run s = .ok (ps,t)) :
+    Effect b s t ∧ ps.length = xs.length + init.length := by
+  unfold paramTypes at ok
+  induction xs generalizing init s with
+  | nil => rw [List.forIn_nil] at ok; cases ok; exact ⟨.refl _,by simp⟩
+  | cons p xs ih =>
+    cases p with
+    | mk n pt sp =>
+      rw [List.forIn_cons] at ok
+      obtain ⟨v,a,one,rest⟩ := bindRun ok
+      obtain ⟨x,y,run,last⟩ := bindRun one
+      cases last
+      obtain ⟨eff,len⟩ := ih rest
+      refine ⟨((safe _).run run).trans eff,?_⟩
+      simp only [len,List.length_append,List.length_nil,List.length_cons]
+      omega
+
+theorem absent {k : String} (miss : ¬ s.callables.contains k = true) :
+    s.callables.get? k = none := by
+  exact Std.HashMap.getElem?_eq_none (by simpa using miss)
+
+private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signature}
+    (absent : s.callables.get? mb.key = none) (prior : Effect b s z)
+    (sig : signature (some c) = some a)
+    (kind : mb.item.kind = (if a.action then .action else .fn))
+    (arity : a.params.length = mb.item.params.length + mb.item.selfParam.toList.length)
+    (items : t.fnDefs = z.fnDefs.insert mb.key (mb.item,mb.unit))
+    (calls : t.callables = z.callables.insert mb.key c)
+    (queue : t.pending = z.pending ++ [mb])
+    (order : t.callableOrder = mb.key :: z.callableOrder)
+    (input : Stable z t) (cur : t.cur = z.cur)
+    (names : t.names = z.names) (generic : t.genericStructs = z.genericStructs) :
+    Effect b s t := by
+  apply prior.trans
+  refine ⟨input,cur,fun _ => ⟨names,generic⟩,by rw [order]; exact List.suffix_cons _ _,?_,?_⟩
+  · intro k hk
+    have ne : mb.key ≠ k := by intro e; apply hk; rw [order,e]; exact .head _
+    rw [calls,items,Std.HashMap.get?_insert,Std.HashMap.get?_insert,
+      ite_eq_right (by simpa using ne),ite_eq_right (by simpa using ne)]
+    exact ⟨rfl,rfl⟩
+  · intro nd
+    rw [order] at nd
+    have fresh := (prior.outside mb.key (List.nodup_cons.mp nd).1).1.trans absent
+    exact Growth.register fresh sig kind arity items calls queue
+
+private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
+    (cur : s.cur = u) (miss : s.callables.get? k = none)
+    (ok : (Check.declareMonoAt (n+1) k o f).run s = .ok ((),t)) :
+    Effect b s {t with pending := t.pending ++ [⟨u,o,k,f,sub⟩]} := by
+  rw [Check.declareMonoAt.eq_def] at ok
+  dsimp only at ok
+  let mb : Check.Pending := ⟨u,o,k,f,sub⟩
+  cases he : f.selfParam <;> simp only [he,Option.isSome_none,Option.isSome_some,
+    Bool.false_eq_true,↓reduceIte] at ok
+  all_goals
+    obtain ⟨ps,y,run,ok⟩ := bindRun ok
+    obtain ⟨ret,a,ty,ok⟩ := bindRun ok
+    cases ok
+    have h : Effect b s y ∧ ps.length = f.params.length + f.selfParam.toList.length := by
+      rw [he]
+      first | exact params (xs := f.params) (init := []) safe run
+            | exact params (xs := f.params) (init := [o]) safe run
+    have pre := h.1.trans ((safe _).run ty)
+    have eq : a.cur = mb.unit := pre.cur.trans cur
+    refine register (mb := mb) (a := ⟨ps,f.kind == .action,ret⟩)
+      (c := match f.kind with | .fn => .fn ps ret | .action => .action ps ret)
+      miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl
+    · cases f.kind <;> rfl
+    · dsimp only [mb]; cases f.kind <;> rfl
+    · dsimp only [mb] at *
+      rw [eq]
+
+theorem stamp {n} (safe : ∀ d, n = d+1 → ∀ a, Safe (Check.tyAt d a)) u imp o sub :
+    Safe (Check.stampImplAt (n+1) u imp o sub) := by
+  rw [Check.stampImplAt.eq_def]
+  dsimp only
+  intro b r
+  apply seq (Safe.showTy _ _ _)
+  intro name
+  apply Safe.inDeclaration
+  intro y hy
+  apply Safe.withSelfTy
+  apply seq
+  · apply loop
+    intro f acc a pre v t ok
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at ok
+    dsimp only at ok
+    split at ok
+    · obtain ⟨_,_,bad,_⟩ := bindRun ok
+      contradiction
+    · rename_i miss
+      obtain ⟨⟨⟩,z,one,rest⟩ := bindRun ok
+      cases rest
+      apply pre.trans
+      cases n with
+      | zero => rw [Check.declareMonoAt.eq_def] at one; contradiction
+      | succ n => exact install (safe n rfl) (pre.cur.trans hy) (absent miss) one
+  · intro; apply ret
+
+end Pass
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory

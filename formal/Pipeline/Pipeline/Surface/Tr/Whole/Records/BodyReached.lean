@@ -6,8 +6,8 @@ import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
 
 The expression, statement and record proofs use the same successful recording
 history. A change to this interface needs a separate diff, counterexample and
-review round. Import this module for the proved interface. The drafts in
-`CheckerLemmas` are deliberately outside its imports.
+review round. Import this module for the proved interface. The proof that
+links these visits to selected requests is in `BodyDispatch`.
 
 ## Reading a visit
 
@@ -56,9 +56,9 @@ theorem checkedReached (hc : Check.checkModel g m true = .ok st) :
   exact ⟨w, fun i v => ⟨fun pos => ⟨pos, visits i v pos⟩, fun h => h.1⟩⟩
 
 /-!
-## Open obligations
+## Checker effects and remaining obligations
 
-The three private admissions in `CheckerLemmas.lean` are the following.
+`CheckerLemmas.lean` proves the three effects used for selected requests.
 
 * `setupEffects` preserves the resolved input and accounts for declared
   functions and actions through ordinary jobs and pending instances.
@@ -67,11 +67,10 @@ The three private admissions in `CheckerLemmas.lean` are the following.
 * `loweringEffects` does the same across model and spec lowering, before
   the second drain. A selected generic initializer can still be pending here.
 
-All three public results `BodyHistory.callableCoverage`,
-`BodyHistory.declarationPreservation` and `BodyHistory.resolvedInputStability`
-depend on those admissions. The first two need successful selection. Apply
-them with the selected declaration lookups to establish `RootLookup`.
-`recordingStartOfStable` converts the third into the state-only replay equation.
+`BodySound.rootLookup` applies `BodyHistory.callableCoverage` and
+`BodyHistory.declarationPreservation` to successful selection and the
+selected declaration lookups. `BodySound.start` uses `recordingStartOfStable`
+with `BodyHistory.resolvedInputStability` for the state-only replay equation.
 
 The family proofs still owe descent from these checker equations to nested
 occurrences, target scope and layout, lookup agreement, continuation and fuel

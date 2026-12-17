@@ -74,7 +74,10 @@ position `i` and the committed entry for its key. Only the latter picks
 the first dispatch. Use the [declaration correspondence](induct-stmt.md#proof-boundary)
 to connect that entry to an actual request. Selection can see a generic
 initializer before the second drain. Only a completed history can supply
-its visit. The [checker proofs](checker-lemmas.md) still have three admissions.
+its visit. The [checker proofs](checker-lemmas.md) establish coverage,
+declaration preservation and stability of the resolved input.
+[BodyDispatch](whole-bodies.md#from-reached-visits-to-the-model-translators)
+applies them to selected requests.
 
 Derive child checks from the enclosing head or tail equations. A let
 visits its annotation, right-hand side and pattern in order. Its suffix
