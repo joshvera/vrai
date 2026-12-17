@@ -199,10 +199,10 @@ private def userStmt (name : String) : SStmt :=
 private def project (name : String) : SExpr :=
   .mk (.component (useName name ⟨28,35⟩) 0 ⟨36,37⟩) ⟨28,37⟩
 
-private def checkTail (head : SStmt) (tail : SExpr) : IO Unit := do
-  let .ok (_,st) := (values 16 (some .bool) [head] tail).run start
+private def checkTail (heads : List SStmt) (tail : SExpr) : IO Unit := do
+  let .ok (_,st) := (values 16 (some .bool) heads tail).run start
     | throw (IO.userError "value block rejected by checker")
-  match trBlock 16 noFns emptyΓ (ctx st) [head] tail with
+  match trBlock 16 noFns emptyΓ (ctx st) heads tail with
   | .ok ⟨.bool,_⟩ => pure ()
   | .error msg => throw (IO.userError msg)
   | _ => throw (IO.userError "expected a Boolean block")
@@ -223,11 +223,18 @@ private def checkBound (tail : SExpr) : IO Unit := do
 private def checkShadowing : IO Unit := do
   -- A component can shadow the checker's preceding slot.
   let shadow : Pattern := .mk (.tuple [userPat "(tuple)",.mk .wild ⟨12,13⟩]) ⟨3,14⟩
-  checkTail (.let_ shadow none pairExpr ⟨0,27⟩) (useName "(tuple)" ⟨28,35⟩)
+  checkTail [.let_ shadow none pairExpr ⟨0,27⟩] (useName "(tuple)" ⟨28,35⟩)
   -- The latest subtuple is (Bool, Bool). Its parent has a tuple in position zero.
   let nested : Pattern := .mk (.tuple [pairPat,.mk .wild ⟨11,12⟩]) ⟨3,13⟩
   let rhs : SExpr := .mk (.tuple [pairExpr,.mk (.bool false) ⟨40,45⟩]) ⟨12,46⟩
-  checkTail (.let_ nested none rhs ⟨0,47⟩) (project "(tuple)")
+  checkTail [.let_ nested none rhs ⟨0,47⟩] (project "(tuple)")
+
+private def checkSlotOverSource : IO Unit := do
+  -- Projecting requires the new tuple slot. The earlier source local is a Bool.
+  let sp : Span := ⟨0,1⟩
+  let source : Pattern := .mk (.path ⟨[⟨"(tuple)",sp⟩],sp⟩) sp
+  checkTail [.let_ source none (.mk (.bool false) ⟨2,3⟩) ⟨0,3⟩,
+             .let_ pairPat none pairExpr ⟨3,27⟩] (project "(tuple)")
 
 private def checkMapKey : IO Unit := do
   let binder (x : String) (i : Nat) : Binder :=
@@ -299,11 +306,12 @@ theorem missingSlot (st : St) (step : Bool) :
 /- Exercise actual recorded checks as well as the local proof fixtures. -/
 #eval show IO Unit from do
   for x in ["(tuple)","(step)","(key)"] do
-    checkTail (userStmt x) (useName x ⟨28,35⟩)
-  checkTail (pairStmt false) (project "(tuple)")
+    checkTail [userStmt x] (useName x ⟨28,35⟩)
+  checkTail [pairStmt false] (project "(tuple)")
   checkBound (project "(tuple)")
   checkBound (project "(step)")
   checkShadowing
+  checkSlotOverSource
   checkMapKey
   for step in [false,true] do
     let .ok (_,m) := checkPair step | throw (IO.userError "tuple head rejected")
