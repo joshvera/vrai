@@ -1,0 +1,23 @@
+// Only the second field crosses its upper bound. The sum keeps the
+// exclusive bound on the expression path rather than the literal path.
+struct State {
+    first: 0..=1,
+    second: 0..(1 + 2),
+}
+
+impl State {
+    action init() -> State {
+        State { first: 0, second: 2 }
+    }
+
+    action next(self) -> State {
+        State { first: 0, second: 3 }
+    }
+}
+
+model upper_bound {
+    init = State::init;
+    next = State::next;
+    expect = invariant;
+    deadlock = false;
+}

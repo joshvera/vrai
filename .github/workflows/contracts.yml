@@ -43,3 +43,11 @@ jobs:
           if [[ -e ../../contract-results/summary.md ]]; then
             cat ../../contract-results/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/contracts.yml@')
+    needs: [corpus]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

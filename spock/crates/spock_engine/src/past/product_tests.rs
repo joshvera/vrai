@@ -15,6 +15,7 @@ fn model() -> Model {
         assumptions: vec![],
         assumptions_only: false,
         invariants: vec![],
+        covers: vec![],
         inductive: vec![],
         step_properties: vec![],
         constraints: vec![],

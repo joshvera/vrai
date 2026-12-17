@@ -15,7 +15,7 @@ jobs:
   # Excluded: tlc/ (only the separate TLC jobs use it) and formal/Discipline and
   # formal/Interop, which Pipeline's lakefile does not require and no step reads.
   memo:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -23,6 +23,43 @@ jobs:
       hit: ${{ steps.memo.outputs.hit }}
       artifact: ${{ steps.memo.outputs.artifact }}
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 2
@@ -70,9 +107,10 @@ jobs:
     # effect test cases.
     # 16 GB: Proofs.ElabWider OOMs at 8 GB;
     # Its Lake cache, saved on main, is the one lean-full.yml restores.
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/pipeline-build
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
@@ -95,6 +133,11 @@ jobs:
           ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
           cd ..
           python3 ci/elabdiff.py graphs graphs.jsonl src
+      - name: Compare projected fairness labels, closure and trigger evidence (#255, #163)
+        run: |
+          (cd spock && cargo +1.97 build -q --release -p spock-cli)
+          (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
+          SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/obligations_test.py
       - name: census of the models the typed translator accepts, none that spock refuses
         run: |
           formal/Pipeline/.lake/build/bin/pipeline trcensus graphs.jsonl > /dev/null
@@ -184,7 +227,6 @@ jobs:
         run: python3 ci/elabdiff.py discipline formal/Pipeline/.lake/build/bin/pipeline spock/target/release/examples/surface_ast_dump spock ci/discipline_expected.txt
       - name: reconcile headline coverage with the corpus and both temporal checkers
         run: |
-          (cd spock && cargo +1.97 build -q --release -p spock-cli)
           python3 ci/props_test.py
           python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump
       - name: remember that these inputs passed (ci/memo.py)
@@ -194,3 +236,11 @@ jobs:
           name: ${{ needs.memo.outputs.artifact }}
           path: memo.txt
           retention-days: 90
+
+  scan-logs:
+    if: always()
+    needs: [memo, build]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

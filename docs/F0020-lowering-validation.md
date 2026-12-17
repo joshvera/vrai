@@ -27,6 +27,12 @@ uses the recognized scalar export and #273 coverage to prove the named source
 invariant for one request. The recipe checks the captured IR outside the kernel
 and trusts binary execution. The scalar admission proof is specific to this family.
 
+The [experimental certified run](certified-run.md) for #273 requires the
+proved lowering check for both pass and violation reports. The opt-in build
+checks the cover or replays the named violation on the accepted model.
+The ordinary build stays unchanged. The theorem and trust list explain
+the roles of the recording frontend, compiler and invocation collector.
+
 ## Why not compare the two IRs
 
 The proved lowering `IR.lowerModel` (F0018 M3) maps Typed TLA to `spock_ir`, so a first idea is
@@ -181,17 +187,15 @@ lift writes the same (`SimRange`).
 overflow; `InTy` still bounds a sequence's length below `2^62`, a bound no state in memory
 reaches.
 
-## Shortcuts
+## Experimental lowering fixtures
 
-- [#285](https://github.com/vrai-lang/vrai/issues/285). The experimental lowering-six replay
-  uses pinned Lean artifacts and covers the eight compared models. A fresh full Pipeline
-  build of the reviewed revision, including `Pipeline.Proofs.Big`, generated proof modules
-  and the axiom audit, and a fresh lowering sweep of all 264 accepted models are deferred.
-  The cached replay cannot detect build, audit or corpus regressions beyond the inputs it
-  exercises. Close this after recording
-  the fresh build and audit and checking a sweep from pinned exports against the corrected
-  inventory's proved and exploratory dispositions. Record the exact revision, SHA-256 tool
-  pins, model counts and exit statuses, and resolve any differences.
+The [hosted regression](../research/lowering-six/README.md#hosted-regeneration)
+builds the historical and current Pipeline from scratch against the same 264
+pinned exports. It checks the six alias cases and two structural differences,
+then checks the proved and exploratory results by model. The historical
+comparison rejects all eight. The current comparison must accept the six
+alias cases and still reject the two structural differences. These are
+observations of the checker. They do not discharge `IRSafe`.
 
 ## Coordination
 

@@ -1,18 +1,58 @@
 name: Spec freeze
 on:
   workflow_call:
+    secrets:
+      JOG_TOKEN:
+        required: false
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   check:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
       BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
     steps:
+      - name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.SOURCE }}
@@ -23,6 +63,12 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Authenticate the host for the pinned freeze image
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Check the experimental F0024 freeze against the PR base
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"

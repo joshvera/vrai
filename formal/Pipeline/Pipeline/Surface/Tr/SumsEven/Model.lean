@@ -43,7 +43,7 @@ theorem assembleStateless {xs : Tests} (mode : stateless st = true)
 
 def Inputs.tests (p : Inputs) : Tests := [p.lower,p.universal]
 
-private theorem closedAssumption {f : SFn} {e r : SExpr} {name : String} {sp : Span}
+theorem closedAssumption {f : SFn} {e r : SExpr} {name : String} {sp : Span}
     {t : RangeState.T RangeState.Closed .bool}
     (found : refFn st r = .ok (f,0,name)) (free : f.selfParam = none)
     (params : f.params = []) (id : f.name.text = name) (body : f.body = .mk [] e sp)

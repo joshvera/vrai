@@ -2,7 +2,7 @@
 # and the weekly perf corpus (spock/bench/perf/models.txt), on the JIT and the VM, one worker.
 # For engine changes such as laying out struct fields of the state as their fields.
 name: engine-perf
-# Started by hand only (workflow_dispatch), on Jog runners by default.
+# Started by hand only (workflow_dispatch), on GitHub-hosted runners, never Jog.
 on:
   workflow_dispatch:
     inputs:
@@ -12,20 +12,60 @@ on:
       repeats:
         description: measured runs per variant
         default: "5"
+      paired_head:
+        description: Full candidate SHA for paired measurements (requires a full base SHA)
+        default: ""
       lower70:
         description: Run only the pinned PR 70 lowering experiment (ignores base and repeats)
         type: boolean
         default: false
 jobs:
   perf:
-    if: ${{ !inputs.lower70 }}
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    if: ${{ !inputs.lower70 && !inputs.paired_head }}
+    runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         backend: [jit, vm]
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -87,15 +127,71 @@ jobs:
             spock/rq1-${{ matrix.backend }}
             spock/perf-${{ matrix.backend }}.*
 
+  paired:
+    if: ${{ !inputs.lower70 && inputs.paired_head != '' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    container:
+      image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+      options: --memory=12g --memory-swap=12g
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [jit, vm]
+    env:
+      BASE: ${{ inputs.base }}
+      HEAD_SHA: ${{ inputs.paired_head }}
+      REPEATS: ${{ inputs.repeats }}
+      BACKEND: ${{ matrix.backend }}
+    steps:
+      - name: Prepare hosted runner
+        run: |
+          [[ $BASE =~ ^[0-9a-f]{40}$ && $HEAD_SHA =~ ^[0-9a-f]{40}$ && $REPEATS =~ ^[1-9][0-9]*$ ]]
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.base }}
+          path: before
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.paired_head }}
+          path: after
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Build both pins and measure paired repeats
+        run: just paired-engine-perf
+      - name: Publish paired ranges and median absolute deviations
+        if: always()
+        run: cat paired-results/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-perf-${{ matrix.backend }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: paired-results/
+          if-no-files-found: error
+
   lower70:
     if: inputs.lower70
     env:
       GIT_NO_REPLACE_OBJECTS: "1"
     permissions:
       contents: read
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 345
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -116,3 +212,11 @@ jobs:
           name: lower70-${{ github.run_id }}-${{ github.run_attempt }}
           path: lower70-results/
           if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [perf, paired, lower70]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

@@ -1,6 +1,11 @@
 name: Experimental symmetry reference
 on:
   workflow_dispatch:
+    inputs:
+      d3:
+        description: Compare the D3 extraction with its pinned parent
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,28 +22,27 @@ jobs:
       - run: just --justfile research/vrai-symmetry/justfile registration-digest
 
   keep-reference:
+    if: ${{ !inputs.d3 }}
     needs: registration-digest
+    permissions:
+      contents: read
+      packages: read
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     container:
-      image: ubuntu:24.04
+      image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       options: --memory=12g --memory-swap=12g
     defaults:
       run:
         shell: bash
         working-directory: research/vrai-symmetry
     steps:
-      - name: Prepare hosted runner
-        working-directory: /
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@v3
       - name: Build the checked-out Spock CLI
         run: just build
       - name: Check frozen model, then verify reference controls and schedules
@@ -50,3 +54,96 @@ jobs:
           name: keep-reference-${{ github.run_id }}-${{ github.run_attempt }}
           path: research/vrai-symmetry/results/
           if-no-files-found: error
+
+  d3-build:
+    if: inputs.d3
+    needs: registration-digest
+    runs-on: ubuntu-24.04
+    # Eight minutes for setup, 22 for compilation and two for archiving.
+    timeout-minutes: 32
+    container:
+      image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+      options: --memory=12g --memory-swap=12g
+    defaults:
+      run:
+        shell: bash
+        working-directory: research/vrai-symmetry
+    steps:
+      - name: Prepare hosted runner
+        timeout-minutes: 5
+        working-directory: /
+        run: |
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3 z3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+        timeout-minutes: 1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        timeout-minutes: 1
+        with:
+          ref: 2877d8fb1fcbf30f08e14b1a3279df08bf6a1030
+          path: before
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+        timeout-minutes: 1
+      - name: Build independent release binaries
+        timeout-minutes: 22
+        run: just d3-build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d3-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+          if-no-files-found: error
+
+  d3-corpus:
+    needs: d3-build
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [jit4, vm1]
+        shard: [0, 1]
+    runs-on: ubuntu-24.04
+    # Allow three minutes for setup, 23 for comparison and one for evidence.
+    timeout-minutes: 27
+    container:
+      image: ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+      options: --memory=12g --memory-swap=12g
+    defaults:
+      run:
+        shell: bash
+        working-directory: research/vrai-symmetry
+    steps:
+      - name: Prepare comparison runner
+        working-directory: /
+        run: |
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git python3 z3
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: actions/download-artifact@v4
+        with:
+          name: d3-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/binaries/
+      - name: Verify binaries and compare the assigned models
+        timeout-minutes: 23
+        run: just d3-compare ${{ matrix.backend }} ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d3-${{ matrix.backend }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+          if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [registration-digest, keep-reference, d3-build, d3-corpus]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

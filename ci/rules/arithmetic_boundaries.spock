@@ -1,0 +1,60 @@
+// The differential check also evaluates these predicates on sampled states.
+// At x = -1 both conversions must fail. At zero both must succeed.
+struct State {
+    x: Int,
+    values: Set<Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 2, values: {2} }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn lengths(self) -> Bool {
+        (2..=3).len() == 2 && (2..=2).len() == 1 && (3..=2).len() == 0
+    }
+
+    fn membership(self) -> Bool {
+        (2 in 0..3) && !(3 in 0..3) && !(self.x in 0..self.x)
+    }
+
+    fn negation(self) -> Bool {
+        -self.x == -2
+    }
+
+    fn total(self) -> Bool {
+        (
+            sum v in self.values {
+                v
+            }
+        ) == 2
+    }
+
+    fn scalar(self) -> Bool {
+        self.x.to_nat() >= 0
+    }
+
+    fn payload(self) -> Bool {
+        let raw: Option<Int> = Some(self.x);
+        let checked: Option<Nat> = raw;
+        checked != None
+    }
+}
+
+model boundaries {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::lengths,
+        State::membership,
+        State::negation,
+        State::total,
+        State::scalar,
+        State::payload,
+    ];
+    deadlock = false;
+}

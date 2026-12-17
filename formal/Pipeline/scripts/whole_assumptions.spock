@@ -1,0 +1,75 @@
+const N: Int;
+fn always_true() -> Bool { true }
+fn one() -> Bool { N == 1 }
+fn alias_one() -> Bool { N == 1 }
+fn boom() -> Bool { 1 / N == 1 }
+fn shadow() -> Bool { let N = true; N }
+fn helper() -> Bool { one() }
+struct State { v: Int }
+impl State {
+    action start() -> State { State { v: 0 } }
+    action stay(self) -> State { self }
+    fn good(self) -> Bool { self.v == 0 }
+    fn bad(self) -> Int { 0 }
+}
+model absent {
+    const N = 1;
+    init = State::start;
+    next = State::stay;
+}
+model empty {
+    const N = 1;
+    init = State::start;
+    next = State::stay;
+    assumptions = [];
+}
+model single {
+    const N = 1;
+    init = State::start;
+    next = State::stay;
+    assumptions = one;
+}
+model singleton {
+    const N = 0;
+    init = State::start;
+    next = State::stay;
+    assumptions = [one];
+}
+model repeated {
+    const N = 1;
+    init = State::start;
+    next = State::stay;
+    assumptions = [one, alias_one, one];
+}
+model false_first {
+    const N = 0;
+    init = State::start;
+    next = State::stay;
+    assumptions = [always_true, one, boom];
+}
+model fault_first {
+    const N = 0;
+    init = State::start;
+    next = State::stay;
+    assumptions = [always_true, boom, one];
+}
+model scopes {
+    const N = 1;
+    init = State::start;
+    next = State::stay;
+    assumptions = [shadow, helper];
+}
+model check_invariants {
+    const N = 1;
+    init = State::start;
+    next = State::stay;
+    assumptions = [one];
+    invariants = [State::good, State::bad, State::good];
+}
+model check_constraints {
+    const N = 1;
+    init = State::start;
+    next = State::stay;
+    assumptions = [one];
+    constraints = [State::good, State::bad, State::good];
+}

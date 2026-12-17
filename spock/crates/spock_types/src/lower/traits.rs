@@ -1792,7 +1792,7 @@ impl<'a> Lowerer<'a> {
 
     /// Only explicit effects contribute field tags, handler types, reads and operations.
     /// Keep the original carrier tables intact for upstream opacity, linearity and commit.
-    pub(super) fn trait_effects(&self) -> R<TraitEffects> {
+    pub(super) fn trait_effects(&self, resolved: &crate::effects::Resolved<'_>) -> R<TraitEffects> {
         let mut out = TraitEffects::default();
         for (st, fields) in &self.carrier_fields {
             for (idx, _, tr) in fields {
@@ -1833,6 +1833,22 @@ impl<'a> Lowerer<'a> {
                         out.reads.insert(self.program.fns[id.index()].name.clone());
                     }
                     _ => {}
+                }
+            }
+        }
+        // Add local lifted effects to the same inventory as generic/imported ones.
+        for (name, site) in &resolved.ops {
+            if let Some(Callable::Action { id, .. }) = self.callables.get(name) {
+                out.ops.push((*id, site.clone()));
+            }
+        }
+        for (st, field, iface) in &resolved.fields {
+            for (id, def) in self.program.types.iter().enumerate() {
+                if let TypeDefKind::Struct(fs) = &def.kind
+                    && def.name == *st
+                    && let Some(i) = fs.iter().position(|f| f.name == *field)
+                {
+                    out.fields.push((TypeId(id as u32), i as u32, iface.clone()));
                 }
             }
         }
@@ -2147,6 +2163,7 @@ impl<'a> Lowerer<'a> {
                 let recv_mode =
                     self.action_self_mode.get(action).copied().unwrap_or(SelfMode::Move);
                 let commits = self.trait_actions.contains(action)
+                    && !self.ghost_ops.contains(action)
                     && recv_mode == SelfMode::Move
                     && args.first().is_some_and(|a| self.expr_opaque(body, a).is_opaque());
                 let commit_span = args.first().map(|a| a.span).unwrap_or_default();

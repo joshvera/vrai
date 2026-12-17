@@ -17,9 +17,7 @@ mod fmt_cmd;
 mod generate;
 mod init_cmd;
 mod inputs;
-mod lint_arms;
 mod lint_cmd;
-mod lint_guard;
 mod mcp_cmd;
 mod migrate_cmd;
 mod proof_progress;
@@ -170,6 +168,10 @@ enum Cover {
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
+    /// Experimental: check one local file and model, then certify the actual result with Lean.
+    #[cfg(feature = "experimental-certified-run")]
+    #[arg(long)]
+    experimental_certified_run: bool,
     /// Enumerate admitted byte inputs for one model instead of searching states.
     #[arg(long, alias = "experimental-contract-feasibility",
         conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
@@ -519,7 +521,29 @@ fn load_mode_with_color(
     Err(NotLoaded { text, message: first.message.clone(), location })
 }
 
+#[cfg(feature = "experimental-certified-run")]
+fn certified_run() -> ExitCode {
+    let result = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new("python3")
+            .args(["-I", "-B", "-c", include_str!("certified_run.py")])
+            .arg(exe)
+            .args(std::env::args_os().skip(1))
+            .status()
+    });
+    if let Ok(status) = &result
+        && let Some(code) = status.code().and_then(|n| u8::try_from(n).ok())
+    {
+        return ExitCode::from(code);
+    }
+    eprintln!("uncertified: collector failed {result:?}");
+    ExitCode::FAILURE
+}
+
 fn check(args: CheckArgs) -> ExitCode {
+    #[cfg(feature = "experimental-certified-run")]
+    if args.experimental_certified_run {
+        return certified_run();
+    }
     if args.cover.contains(&Cover::NegatedGuards) {
         if !args.experimental_negated_guards {
             eprintln!("error: --cover negated-guards requires --experimental-negated-guards");
@@ -788,7 +812,6 @@ fn check_cover(
     cases: Option<&std::path::Path>,
     suite: &suite::SuiteArgs,
 ) -> ExitCode {
-    use spock_engine::cover::Family;
     let families = families(cover);
     let started = std::time::Instant::now();
     let negated = cover.contains(&Cover::NegatedGuards);
@@ -815,14 +838,7 @@ fn check_cover(
     };
     let mut written = None;
     if let (Some(dir), Some(c)) = (cases, &covered) {
-        let mut names: Vec<&str> = families
-            .iter()
-            .map(|f| match f {
-                Family::Actions => "action",
-                Family::Guards => "guard",
-                Family::Writes => "write",
-            })
-            .collect();
+        let mut names: Vec<&str> = families.iter().map(|f| f.case_name()).collect();
         if negated {
             names.push("negated_guard");
         }
@@ -970,7 +986,7 @@ fn cover_value(
         let unsupported: Vec<serde_json::Value> = c
             .unsupported
             .iter()
-            .map(|(f, why)| serde_json::json!({"family": family_key(*f), "reason": why.as_str()}))
+            .map(|(f, why)| serde_json::json!({"family": f.report_key(), "reason": why.as_str()}))
             .collect();
         cov.insert("unsupported".into(), unsupported.into());
     }
@@ -1008,21 +1024,11 @@ fn cover_text(
                 text,
                 "coverage: {} unsupported under step constraints: a taken input's step \
                  isn't checked against them yet (F0005)",
-                family_key(*f)
+                f.report_key()
             );
         }
     }
     text
-}
-
-/// A family's key in a coverage report.
-fn family_key(f: spock_engine::cover::Family) -> &'static str {
-    use spock_engine::cover::Family;
-    match f {
-        Family::Actions => "actions",
-        Family::Guards => "guards",
-        Family::Writes => "writes",
-    }
 }
 
 /// How many goals of every family in a coverage report have `status`, with the actions

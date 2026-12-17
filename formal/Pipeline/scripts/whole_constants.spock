@@ -1,0 +1,30 @@
+type Color;
+type Peer;
+const LIMIT: Int;
+const HUES: Set<Color>;
+fn colors() -> Set<Color> { HUES }
+struct Cell { value: Int }
+impl Cell {
+    action start() -> Cell { Cell { value: LIMIT } }
+    action keep(self) -> Cell { self }
+    fn allowed(self) -> Bool { HUES == colors() }
+    fn shadow(self) -> Bool { let LIMIT = true; LIMIT }
+}
+model small {
+    type Peer = {shared, other};
+    const LIMIT = 1;
+    init = Cell::start;
+    type Color = {red, shared};
+    const HUES = {shared, red};
+    next = Cell::keep;
+    invariants = [Cell::allowed, Cell::shadow];
+}
+model large {
+    type Peer = {shared, other};
+    const LIMIT = 2;
+    init = Cell::start;
+    type Color = {red, shared};
+    const HUES = {shared, red};
+    next = Cell::keep;
+    invariants = [Cell::allowed, Cell::shadow];
+}

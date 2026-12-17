@@ -325,6 +325,47 @@ fn dump_smt_skips_the_fast_paths_and_still_reports_each_obligation() {
     );
 }
 
+fn check_empty_init_progress(model: &str, evaluation_error: bool) {
+    let source = include_str!("../../spock/tests/fixtures/init_nonempty/mixed.spock");
+    let program = load_inline(source, model);
+    for dump_smt in [false, true] {
+        let options =
+            ProveOptions { workers: 2, no_cache: true, dump_smt, ..ProveOptions::default() };
+        let (report, events) = prove_recorded(&program, &options);
+        let stream = check_stream(&events);
+        check_against_report(&stream, &report);
+        let nv0: Vec<_> = stream
+            .obligations
+            .values()
+            .filter(|o| o.kind == Some(ObligationKind::InitNonEmpty))
+            .collect();
+        let [empty] = nv0.as_slice() else { panic!("expected one NV0 event pair: {stream:#?}") };
+        assert_eq!(empty.outcome, Some(ObligationOutcome::Failed));
+        assert!(!empty.decoded_cti);
+        let ProveOutcome::Failed { failures } = &report.outcome else { panic!("{report:#?}") };
+        assert_eq!(failures.len(), report.failed);
+        assert_eq!(failures.iter().filter(|f| f.kind == ObligationKind::InitNonEmpty).count(), 1);
+        assert_eq!(
+            failures.iter().any(|f| f.kind == ObligationKind::WellDefined),
+            evaluation_error,
+            "{report:#?}"
+        );
+        if !evaluation_error {
+            assert_eq!(report.failed, 1);
+        }
+    }
+}
+
+#[test]
+fn empty_init_progress_counts_the_only_failure_after_short_circuiting() {
+    check_empty_init_progress("short_circuit", false);
+}
+
+#[test]
+fn empty_init_progress_counts_nv0_alongside_an_evaluation_error() {
+    check_empty_init_progress("mixed", true);
+}
+
 #[test]
 fn early_exits_end_before_any_plan() {
     let vacuous = r#"

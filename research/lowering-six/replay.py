@@ -33,6 +33,7 @@ class Expected(NamedTuple):
     comparisons: list[JsonObject]
     extracts: dict[tuple[str, str], list[JsonObject]]
     fixtures: list[JsonObject]
+    pairs_digest: str
 
 
 def digest(path: Path) -> str:
@@ -135,7 +136,7 @@ def validate_rows(rows: list[JsonObject], wanted: list[JsonObject], label: str) 
     match_observation(rows, wanted, label)
 
 
-def load_expected() -> Expected:
+def load_expected(pairs: bytes | None = None) -> Expected:
     inventory = load_json((HERE / "expected.json").read_bytes(), "expected.json")
     comparisons = inventory["comparisons"]
     for row in comparisons:
@@ -143,18 +144,18 @@ def load_expected() -> Expected:
             expect(row["verdict"][field], "@elapsed-ms", f"expected.json timing rule {field}")
             row["verdict"][field] = ELAPSED_MS
     extracts: dict[tuple[str, str], list[JsonObject]] = {}
-    for row in decode((HERE / "pairs.jsonl").read_bytes(), "pairs.jsonl"):
+    if pairs is None:
+        pairs = (HERE / "pairs.jsonl").read_bytes()
+    for row in decode(pairs, "pairs.jsonl"):
         extracts.setdefault((row["spec"], row["model"]), []).append(
             {key: value for key, value in row.items() if key not in ("id", "spec", "model")})
-    return Expected(comparisons, extracts, inventory["fixtures"])
+    return Expected(comparisons, extracts, inventory["fixtures"], hashlib.sha256(pairs).hexdigest())
 
 
 PINS = load_json((HERE / "inputs.json").read_bytes(), "inputs.json")
 
 
-def cases() -> dict[tuple[str, str], dict[str, str]]:
-    data = checked(run(["git", "--no-replace-objects", "show",
-                        f"{INVENTORY}:research/translation-gaps/inventory.jsonl"], REPO))
+def inventory(data: bytes) -> tuple[JsonObject, list[JsonObject]]:
     expect(hashlib.sha256(data).hexdigest(), PINS["inventory"], "inventory SHA-256")
     summary, *rows = decode(data, "pinned translation inventory")
     expect(len(rows), 264, "corrected inventory population")
@@ -163,6 +164,14 @@ def cases() -> dict[tuple[str, str], dict[str, str]]:
         expect(row["accepted"], True, "accepted")
         expect(row["ir"], True, "IR present")
         expect(type(row["proved"]) is bool, True, "typed proved verdict")
+    return summary, rows
+
+
+def cases(data: bytes | None = None) -> dict[tuple[str, str], dict[str, str]]:
+    if data is None:
+        data = checked(run(["git", "--no-replace-objects", "show",
+                            f"{INVENTORY}:research/translation-gaps/inventory.jsonl"], REPO))
+    summary, rows = inventory(data)
     unresolved = [r for r in rows if not r["proved"]]
     refused = [r for r in unresolved if r["refusedPart"]]
     compared = [r for r in unresolved if not r["refusedPart"]]
@@ -362,16 +371,9 @@ def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path,
 
 
 def replay(directory: Path, formal: Path, seed: str) -> None:
-    dump = directory / "pairs.jsonl"
-    fixture_log = directory / "fixtures.jsonl"
-    whole_log = directory / "whole-models.jsonl"
-    dump.unlink(missing_ok=True)
-    fixture_log.unlink(missing_ok=True)
-    whole_log.unlink(missing_ok=True)
+    for name in ("pairs.jsonl", "fixtures.jsonl", "whole-models.jsonl"):
+        (directory / name).unlink(missing_ok=True)
     models = cases()
-    graph_digest = verify_exports(directory, models)
-    expect(set(PINS["wholeModelParts"]), {ir_name(*key) for key in models},
-           "whole-model count pins")
     pipeline, env = checked_cache(formal)
     default_lean = Path.home() / ".elan/toolchains/leanprover--lean4---v4.36.0/bin/lean"
     lean = Path(os.environ.get("LOWERING_LEAN", default_lean)).resolve(strict=True)
@@ -382,10 +384,20 @@ def replay(directory: Path, formal: Path, seed: str) -> None:
     for name, binary in (("lean", lean), ("pipeline", pipeline)):
         expect(digest(binary), PINS[name], f"{name} SHA-256")
         record_tool(binary, *(["--version"] if name == "lean" else []))
+    check_fixtures(directory, pipeline, lean, env, models, load_expected(), seed)
 
+
+def check_fixtures(directory: Path, pipeline: Path, lean: Path, env: dict[str, str],
+                   models: dict[tuple[str, str], dict[str, str]], expected: Expected,
+                   seed: str = "none") -> None:
+    dump = directory / "pairs.jsonl"
+    fixture_log = directory / "fixtures.jsonl"
+    whole_log = directory / "whole-models.jsonl"
+    graph_digest = verify_exports(directory, models)
+    expect(set(PINS["wholeModelParts"]), {ir_name(*key) for key in models},
+           "whole-model count pins")
     driver = [lean, "--run", HERE / "Fixtures.lean"]
     graphs = directory / "graphs.jsonl"
-    expected = load_expected()
     normalisation = {key: sorted(diffs) for key, diffs in sorted(models.items())
                      if all(diagnostic == "normalisation" for diagnostic in diffs.values())}
     expect([(r["entry"], r["model"], r["exit"], r["verdict"]["parts"])
@@ -432,7 +444,7 @@ def replay(directory: Path, formal: Path, seed: str) -> None:
     expect(len(expected_ids), 8, "nonempty extracted comparison gaps")
     pair_bytes = serialize_rows(originals)
     pair_digest = hashlib.sha256(pair_bytes).hexdigest()
-    expect(pair_digest, digest(HERE / "pairs.jsonl"), "extracted pairs SHA-256")
+    expect(pair_digest, expected.pairs_digest, "extracted pairs SHA-256")
 
     fixture_seed = ["fixture"] if seed == "fixture" else []
     raw = checked(run([*driver, "--experimental-fixtures", *fixture_seed], env=env))
