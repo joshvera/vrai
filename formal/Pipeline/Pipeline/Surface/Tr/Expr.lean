@@ -656,7 +656,8 @@ def trBound : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → E (T
   | fuel + 1, Φ, Γ, cx, key => do
     let some (e, u, minusOne) := cx.st.boundExprs.get? key
       | throw s!"translator: no bound {key}"
-    return (← trAt fuel Φ Γ { cx with unit := u, locals := [], self := none } .int e, minusOne)
+    return (← trAt fuel Φ Γ { cx with
+      unit := u, key := cx.st.boundOwner key, locals := [], self := none } .int e, minusOne)
 
 /-- The values of a type a binder ranges over (`Elab.tyDom`). -/
 def tyDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm Φ Γ)

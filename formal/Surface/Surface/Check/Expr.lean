@@ -493,9 +493,9 @@ def typeNamedAt (depth : Nat) (key : String) (name : Ident) : M Ty :=
             err curName.span s!"type {curName.text} is defined in terms of itself"
           modify fun s => { s with aliasStack := curKey :: s.aliasStack }
           visited := curKey :: visited
-          match ← inUnit u (bareAliasStep target) with
+          match ← inDeclaration u [] (bareAliasStep target) with
           | some (k, n) => curKey := k; curName := n
-          | none => result := some (← inUnit u (ty target)); loopDone := true; break
+          | none => result := some (← inDeclaration u [] (ty target)); loopDone := true; break
         | none =>
           -- Scalar spellings are a fallback only for unqualified names in
           -- this unit. Built-ins, declarations and aliases keep their lookup.
@@ -609,7 +609,7 @@ def constTyAt (depth : Nat) (key : String) (span : Span) : M Ty :=
       if (← get).constStack.contains key then err span s!"constant {key}'s type depends on itself"
       let some d := (← get).consts.get? key | err span s!"internal: no constant {key}"
       modify fun s => { s with constStack := key :: s.constStack }
-      let t ← inUnit d.unit (ty d.item.ty)
+      let t ← inDeclaration d.unit [] (ty d.item.ty)
       modify fun s => { s with constStack := s.constStack.tail, constTys := s.constTys.insert key t }
       return t
 
@@ -2977,7 +2977,7 @@ def instTysAt (depth : Nat) (key : String) (tys : List Ty) (span : Span) : M Ty 
     if let some (item, u) := (← get).genericStructs.get? key then
       let sub := (item.typeParams.map (·.text)).zip tys
       let id ← newDef u (.struct [])
-      let fs ← inUnit u (withSubst sub (fieldsOf item.fields))
+      let fs ← inDeclaration u sub (fieldsOf item.fields)
       setKind id (.struct fs)
       return .def_ id
     let some (item, u) := (← get).genericTypes.get? key | err span s!"there's no type {key}"
@@ -2987,14 +2987,14 @@ def instTysAt (depth : Nat) (key : String) (tys : List Ty) (span : Span) : M Ty 
       if (← get).monoStack.contains (key, tys) then
         err span s!"type {item.name.text} is defined in terms of itself"
       modify fun s => { s with monoStack := (key, tys) :: s.monoStack }
-      let t ← inUnit u (withSubst sub (tyAt depth target))
+      let t ← inDeclaration u sub (tyAt depth target)
       modify fun s => { s with
         monoStack := s.monoStack.erase (key, tys)
         monoTypes := ((key, tys), t) :: s.monoTypes }
       return t
     | .variant decls =>
       let id ← newDef u (.variant [])
-      let ctors ← inUnit u <| withSubst sub do
+      let ctors ← inDeclaration u sub do
         let mut ctors : List Ctor := []
         for d in decls do
           if ctors.any (·.name == d.name.text) then
@@ -3070,7 +3070,7 @@ def stampImplAt (depth : Nat) (u : Nat) (imp : ImplItem) (owner : Ty) (sub : Lis
   | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
   | depth + 1 => do
     let ownerName ← showTy owner
-    inUnit u <| withSubst sub <| withSelfTy (some owner) do
+    inDeclaration u sub <| withSelfTy (some owner) do
       for f in imp.items do
         let key := s!"{ownerName}::{f.name.text}"
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"

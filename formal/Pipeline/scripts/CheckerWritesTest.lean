@@ -335,7 +335,7 @@ private def testBound (label : String) (direct poison : Bool) : IO Unit := do
   let .ok ("1",out) := result | throw <| IO.userError s!"{label} missing effective endpoint"
   let some (.mk (.int 1) sp,0,false) := out.boundExprs.get? "1"
     | throw <| IO.userError s!"{label} retained unadjusted endpoint"
-  unless sp == key && out.boundNames.get? "1" == some "1" do
+  unless sp == key && (out.boundNames.get? "1").map (·.display) == some "1" do
     throw <| IO.userError s!"{label} lost endpoint name or site"
   let .ok ("1",again) := (Check.boundConst (.mk (.int 1) ⟨40,41⟩) false).run out
     | throw <| IO.userError s!"{label} refused an equivalent bound"
@@ -442,6 +442,18 @@ private def testDeclarations : IO Unit := do
     unless tableFields.contains f || otherFields.contains f do
       throwError "unclassified checker field {f}"
   if let .error e := verifyKeys actual keyPolicies then throwError "{e}"
+  -- Membership here means the field is covered by the same lookup theorem.
+  -- Check the actual inventory consumed by selection, including monoTypes.
+  let recordings := [`tyAt,`resAt,`patTy,`wantAt,`monoTy,`monoRes,`monoPat,`monoWant,
+    `monoClash,`resClash,`typeClash]
+  let semantic := Cache.maps.map fun i => Lean.Name.mkSimple i.name
+  let covered := recordings ++ semantic
+  unless covered.length == actual.length && actual.all (fun (f,_) => covered.count f == 1) do
+    throwError "checker fields must be partitioned between occurrences and semantic caches"
+  let used := Cache.inventory.map (·.name)
+  for name in "monoTypes" :: semantic.map toString do
+    unless used.count name == 1 do throwError "no unique coherence obligation for {name}"
+  IO.println s!"Checked {recordings.length} recording tables and {semantic.length} semantic maps"
   for p in keyPolicies do
     unless (verifyKeys actual (keyPolicies.erase p)).toOption.isNone do
       throwError "unclassified key accepted for {p.1}"

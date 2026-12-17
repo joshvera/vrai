@@ -111,7 +111,7 @@ def bounds (visit : ValueVisit) (c : Cx) (s : Span) (main : Option Nat) :
     | .range lo hi =>
       for key in [lo,hi] do
         let some (e,u,_) := c.st.boundExprs.get? key | missing c s s!"range bound {key}"
-        visit { c with unit := u } (if main.isSome then 998 else n-2) e
+        visit { c with unit := u, key := c.st.boundOwner key } (if main.isSome then 998 else n-2) e
     | .tuple ts => ts.forM go
     | .map a b => go a; go b
     | .seq a | .option a | .set a => go a
