@@ -63,7 +63,7 @@ structure FromTemporal (ds : List Atoms.Binding) (r : Requests) (g : Graph)
 namespace Requests
 variable {ds : List Atoms.Binding} {r : Requests} {g : Graph} {m : String} {p : Input}
 
-private theorem project (es : Whole2.Entries) (k : String) (keep : Atoms.Entry → Bool)
+theorem project (es : Whole2.Entries) (k : String) (keep : Atoms.Entry → Bool)
     (yes : ∀ n e sp, n.text = k → keep (.set n e sp) = true) :
     settingIn es k = settingIn (es.filter keep) k := by
   unfold settingIn
