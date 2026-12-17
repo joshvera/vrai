@@ -37,11 +37,11 @@ pub(crate) struct SuiteArgs {
     #[arg(long, conflicts_with = "quiet")]
     pub(crate) json: bool,
     #[cfg(feature = "experimental-diagnostics")]
-    /// Explain invariant failures and proof overflow bounds on stderr.
+    /// Experimental. Explain invariant failures and proof overflow bounds on stderr.
     #[arg(long)]
     pub(crate) diagnostics: bool,
     #[cfg(feature = "experimental-diagnostics")]
-    /// Write the same diagnostics as JSON Lines to a new file in suite order.
+    /// Experimental. Write the same diagnostics as JSON Lines to a new file in suite order.
     #[arg(long, value_name = "FILE")]
     pub(crate) diagnostics_json: Option<PathBuf>,
     /// Print completion dots/E, then unexpected details and the summary. Does not change grading.

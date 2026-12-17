@@ -129,7 +129,7 @@ experimental-whole-model:
     grep -Fq 'Checked atom choices and rejected' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.ConstantExample
     lake env lean -j1 scripts/WholeConstantsTest.lean | tee "$log"
-    grep -Fxq 'Verified 35 constant axiom reports' "$log"
+    grep -Fxq 'Verified 39 constant axiom reports' "$log"
     grep -Fxq 'Checked both constant siblings, 3 reads each, shadow, callee, active key and fuel 4/5' "$log"
     grep -Fxq 'Rejected missing, duplicate, crossed, provenance, value, type, resolution, label, omission and request mutations' "$log"
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
@@ -243,13 +243,23 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Verified 26 atom axiom reports' "$tmp/atoms"
     grep -Fq 'Checked atom choices and rejected' "$tmp/atoms"
     grep -Fxq '61/264 reached record checks (47 named + 6 inline + 8 atoms), 0/8 match the atom choice layout' "$tmp/atoms"
+    lake build Pipeline.Surface.Tr.Whole.Records.TemporalAssembly
+    sed -E '/(action advance|fn ok|fn edge)\(/ { s/\(self/(s: State/; s/self\./s./g; }' scripts/whole_temporal.spock > "$tmp/named.spock"
+    "$dump" scripts/whole_temporal.spock > "$tmp/receiver"
+    (cd "$tmp" && "$dump" named.spock) > "$tmp/named"
+    lake env lean -j1 --run scripts/WholeTemporalTest.lean "$tmp/graphs" "$tmp/receiver" "$tmp/named" | tee "$tmp/temporal"
+    grep -Fxq 'Checked four temporal receiver pairs, Boolean result, mixed requests and mutations' "$tmp/temporal"
+    grep -Fxq '67/264 reached record checks (61 prior + 6 temporal), no new whole-model proofs counted' "$tmp/temporal"
     lake build Pipeline.Surface.Tr.Whole.Records.ConstantExample
     "$dump" scripts/whole_constants.spock > "$tmp/constant-example"
-    lake env lean -j1 --run scripts/WholeConstantsTest.lean "$tmp/graphs" "$tmp/constant-example" | tee "$tmp/constants"
-    grep -Fxq 'Verified 35 constant axiom reports' "$tmp/constants"
+    "$dump" scripts/whole_bounds.spock > "$tmp/bounds"
+    lake env lean -j1 --run scripts/WholeConstantsTest.lean "$tmp/graphs" "$tmp/constant-example" "$tmp/bounds" | tee "$tmp/constants"
+    grep -Fxq 'Checked explicit, shorthand and shadowed field bounds against checker resolutions' "$tmp/constants"
+    grep -Fxq 'Checked initialized constant through two helpers, shadow, instance key, recursion and truncation' "$tmp/constants"
+    grep -Fxq 'Verified 39 constant axiom reports' "$tmp/constants"
     grep -Fxq 'Checked both constant siblings, 3 reads each, shadow, callee, active key and fuel 4/5' "$tmp/constants"
     grep -Fxq 'Rejected missing, duplicate, crossed, provenance, value, type, resolution, label, omission and request mutations' "$tmp/constants"
-    grep -Fxq 'Constants 119/264 (64 first + 55 after atoms), 1 reached shape, 0 layout, 0 body, 0 new admissions' "$tmp/constants"
+    grep -Fxq 'Constants 119/264 (64 first + 55 after atoms), 2 reached shape, 0 layout, 0 body, 0 new admissions' "$tmp/constants"
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
     lake build Pipeline.Surface.Tr.Families.RecordMatchModel Pipeline.Surface.Tr.Families.Flat Pipeline.Surface.Tr.Whole.Example

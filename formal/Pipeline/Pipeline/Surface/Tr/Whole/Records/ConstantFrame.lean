@@ -107,21 +107,20 @@ theorem Predicate.reads {body} (w : Predicate ds cs cx body xs) (plain : NamedLt
   | tail h => exact h.reads plain tables slots
   | bind a b => exact append (a.reads plain tables slots) (b.reads plain tables slots)
 
-theorem collect {g m} (v : Valid (FromConstants ds cs) g m p)
+theorem collect (plain : NamedLt.Plain p.st) (tables : Atoms.Tables p.st ds)
+    (slots : ∀ b ∈ cs, Slot p.st b)
     (coverage : ValueCoverage p ds cs xs) : ConstantReads p.st cs xs := by
   obtain ⟨defs,first,later,tests,values,⟨_,_,_,i⟩,⟨_,_,_,n⟩,preds,rfl⟩ := coverage
-  have t := v.frameEvidence.tables
-  have s := v.frameEvidence.slots
   have scope (r : Ref) : (receiverCx p r).st = p.st := by
     unfold receiverCx Cx.bindState
     split <;> rfl
   have atSite (r : Ref) : NamedLt.Plain (receiverCx p r).st ∧ Atoms.Tables (receiverCx p r).st ds ∧
-      ∀ b ∈ cs, Slot (receiverCx p r).st b := by rw [scope]; exact ⟨v.plain,t,s⟩
-  refine append (append (append ?_ (i.reads v.plain t s)) ?_) ?_
+      ∀ b ∈ cs, Slot (receiverCx p r).st b := by rw [scope]; exact ⟨plain,tables,slots⟩
+  refine append (append (append ?_ (i.reads plain tables slots)) ?_) ?_
   · intro site mem
     obtain ⟨b,hb,hit⟩ := List.mem_flatMap.mp mem
     obtain ⟨_,_,_,src⟩ := values b hb
-    exact (src.sound v.plain t s).2 site hit
+    exact (src.sound plain tables slots).2 site hit
   · obtain ⟨a,b,c⟩ := atSite p.next
     simpa only [scope] using n.reads a b c
   · intro site mem
@@ -141,6 +140,6 @@ theorem constantsComplete {ds cs g m p uses} {grammar : Grammar}
   obtain ⟨t,front,tr,ok,layout,typed,kept⟩ :=
     completeOfReadings rules v h (readings f) (ignored f)
   exact ⟨t,front,tr,ok,layout,typed,kept,⟨f.tables,fun _ mem => f.tables.meaning v.plain mem⟩,
-    collect v coverage⟩
+    collect v.plain f.tables f.slots coverage⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records

@@ -1,0 +1,121 @@
+// Projecting away the bit changes both enabledness and the edges that count.
+type Hour = 0..=2;
+struct State { n: Hour, b: Bool }
+
+impl State {
+    action init() -> State { State { n: 0, b: false } }
+    action tick(self) -> State { State { ..self, n: (self.n + 1) % 3 } }
+    action flip(self) -> State { State { ..self, b: !self.b } }
+    action both(self) -> State { any { self.tick(), self.flip() } }
+    action visible(self) -> State { require !self.b; self.tick() }
+    action intermittent(self) -> State { any { self.visible(), self.flip() } }
+    action wrap(self) -> State { require self.n == 2; self.tick() }
+    action other(self) -> State { State { n: (self.n + 1) % 3, b: !self.b } }
+    action to(self, k: Hour) -> State { require (self.n + 1) % 3 == k; self.tick() }
+    fn same(self) -> State { self }
+    fn one(self) -> Bool { self.n == 1 }
+    fn low(self) -> Bool { !self.b }
+    fn progress() -> Temporal { eventually(State::one) }
+    fn recurring() -> Temporal { always(eventually(State::low)) ==> eventually(State::one) }
+}
+
+model identity { init = State::init; next = State::both;
+    fairness = [weakly_fair(State::both)]; properties = [State::progress]; }
+model projected { init = State::init; next = State::both;
+    fairness = [weakly_fair(State::both, changes: fn(s: State) { s.n })];
+    properties = [State::progress]; }
+model disabled { init = State::init; next = State::flip;
+    fairness = [weakly_fair(State::flip, changes: fn(s: State) { s.n })];
+    properties = [State::progress]; }
+model weak { init = State::init; next = State::intermittent;
+    fairness = [weakly_fair(State::intermittent, changes: fn(s: State) { s.n })];
+    properties = [State::recurring]; }
+model strong { init = State::init; next = State::intermittent;
+    fairness = [strongly_fair(State::intermittent, changes: fn(s: State) { s.n })];
+    properties = [State::recurring]; }
+model closing { init = State::init; next = State::tick;
+    fairness = [strongly_fair(State::wrap, changes: fn(s: State) { s.n })]; }
+model identity_sf { init = State::init; next = State::both;
+    fairness = [strongly_fair(State::both)]; properties = [State::progress]; }
+model projected_sf { init = State::init; next = State::both;
+    fairness = [strongly_fair(State::both, changes: fn(s: State) { s.n })];
+    properties = [State::progress]; }
+model disabled_sf { init = State::init; next = State::flip;
+    fairness = [strongly_fair(State::flip, changes: fn(s: State) { s.n })];
+    properties = [State::progress]; }
+model different_pair { init = State::init; next = State::tick;
+    fairness = [weakly_fair(State::other, changes: fn(s: State) { s.n })]; }
+model bound_rules { init = State::init; next = State::both;
+    fairness = [
+        weakly_fair(State::both, changes: fn(s: State) { s.n }),
+        all k: Hour { strongly_fair(fn(s: State) { s.to(k) }, changes: fn(s: State) { s.n }) },
+        weakly_fair(State::both, changes: fn(s: State) { s.n }),
+    ]; }
+spec plain { init = State::init; next = State::both; }
+spec viewed { init = State::init; next = State::both;
+    fairness = [weakly_fair(State::both, changes: fn(s: State) { s.n })]; }
+model projected_model { init = State::init; next = State::both;
+    fairness = [weakly_fair(State::both, changes: fn(s: State) { s.n })];
+    refines = [plain via State::same]; }
+model projected_spec { init = State::init; next = State::both;
+    refines = [viewed via State::same]; }
+
+struct Phase { n: Int }
+impl Phase {
+    action init() -> Phase { Phase { n: 0 } }
+    action idle(self) -> Phase { self }
+    action leave(self) -> Phase { require self.n == 0; Phase { n: 1 } }
+    action trap(self) -> Phase { require self.n == 0; Phase { n: 2 } }
+    action escape(self) -> Phase { require self.n == 2; Phase { n: 1 } }
+    action back(self) -> Phase { require self.n == 1; Phase { n: 0 } }
+    action fork(self) -> Phase { any { self.idle(), self.leave(), self.trap() } }
+    action open(self) -> Phase { any { self.fork(), self.escape() } }
+    action path(self) -> Phase { any { self.idle(), self.leave() } }
+    action toggle(self) -> Phase { any { self.path(), self.back() } }
+    action fault(self) -> Phase { any { self.leave(), Phase { n: 1 / self.n } } }
+    fn keep(self, next: Phase) -> Bool { next.n == 0 }
+    fn rule() -> Fairness { weakly_fair(Phase::back) }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn good(self) -> Bool { self.n == 1 }
+    fn stuck(self) -> Bool { self.n == 2 }
+    fn return_to_good() -> Temporal { leads_to(Phase::stuck, Phase::good) }
+    fn visit_trap() -> Temporal { leads_to(Phase::good, Phase::stuck) }
+    fn returns() -> Temporal { all i: Hour { leads_to(fn(s: Phase) { s.n == i }, Phase::zero) } }
+    fn initial() -> Temporal { Phase::good ==> Phase::zero }
+    fn invariant() -> Temporal { always(Phase::good ==> Phase::zero) }
+}
+model trapped { init = Phase::init; next = Phase::fork; fairness = [weakly_fair(Phase::escape)];
+    properties = [Phase::return_to_good, Phase::visit_trap]; }
+model escaped { init = Phase::init; next = Phase::open; fairness = [weakly_fair(Phase::escape)];
+    properties = [Phase::return_to_good]; }
+model transient { init = Phase::init; next = Phase::path; fairness = [weakly_fair(Phase::trap)]; }
+model pruned { init = Phase::init; next = Phase::path; constraints = [Phase::zero];
+    fairness = [weakly_fair(Phase::path)]; }
+model excluded { init = Phase::init; next = Phase::path; constraints = [Phase::good]; }
+model idle { init = Phase::init; next = Phase::idle; fairness = [weakly_fair(Phase::back)];
+    properties = [Phase::returns]; }
+model toggle { init = Phase::init; next = Phase::toggle; fairness = [weakly_fair(Phase::back)];
+    properties = [Phase::returns, Phase::initial, Phase::invariant, Phase::returns]; }
+model unfair { init = Phase::init; next = Phase::toggle; properties = [Phase::returns]; }
+model prune_step { init = Phase::init; next = Phase::path; step_constraints = [Phase::keep];
+    fairness = [weakly_fair(Phase::path)]; }
+model fault_action { init = Phase::init; next = Phase::idle;
+    fairness = [weakly_fair(Phase::fault)]; }
+model fault_view { init = Phase::init; next = Phase::idle;
+    fairness = [weakly_fair(Phase::path, changes: fn(s: Phase) { 1 / (1 - s.n) })]; }
+model empty { init = Phase::init; next = Phase::idle;
+    fairness = [all k in 1..=0 { weakly_fair(Phase::idle) }];
+    properties = [all k in 1..=0 { leads_to(Phase::good, Phase::zero) }]; }
+model inline_trigger { init = Phase::init; next = Phase::path;
+    properties = [leads_to(Phase::good, Phase::zero), leads_to(Phase::good, Phase::zero)]; }
+model unsupported { init = Phase::init; next = Phase::toggle;
+    fairness = [weakly_fair(Phase::path), Phase::rule()]; }
+model no_fair_run { init = Phase::init; next = Phase::idle;
+    fairness = [weakly_fair(Phase::leave)]; properties = [Phase::returns]; }
+model named_empty { init = Phase::init; next = Phase::toggle;
+    fairness = [Phase::rule, all k in 1..=0 { weakly_fair(Phase::idle) }]; }
+model mixed_conjuncts { init = Phase::init; next = Phase::path;
+    properties = [
+        leads_to(Phase::good, Phase::zero) && leads_to(fn(s: Phase) { 1 / s.n == 0 }, Phase::zero),
+        leads_to(fn(s: Phase) { 1 / s.n == 0 }, Phase::zero) && leads_to(Phase::good, Phase::zero),
+    ]; }

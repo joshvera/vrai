@@ -13,6 +13,10 @@ listed in `native`, the one axiom `native_decide` adds for that theorem (and, fo
 def std : List Lean.Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound,
+  ``Pipeline.Obligations.counts_iff, ``Pipeline.Obligations.enabled_iff,
+  ``Pipeline.Obligations.closure_iff, ``Pipeline.Obligations.ordinary_iff,
+  ``Pipeline.Obligations.hit_iff, ``Pipeline.Obligations.validates_sound,
+  ``Pipeline.Obligations.Evidence.closed_iff, ``Pipeline.Obligations.Evidence.findHit_iff,
   ``Pipeline.verifyK_sound, ``Pipeline.verifyN_sound, ``Pipeline.replay_refutes,
   ``Pipeline.refuteB_sound, ``Pipeline.Proofs.tokenRing33, ``Pipeline.Proofs.tokenRing44,
   ``Pipeline.Proofs.paxosOne, ``Pipeline.Proofs.lostUpdateOne, ``Pipeline.Proofs.lostUpdateTwo,
@@ -28,6 +32,18 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.refine_typed_of_tr, ``Pipeline.Surface.Tr.trFx_typed,
   ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.fxTyped_of_tr_alpha, ``Pipeline.Surface.Tr.refineFx_typed_of_tr,
   ``Pipeline.Surface.Tr.trRefineFx,
+  -- F0019 / #248: checked temporal requests, independent of liveness verdicts
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.needsSelf,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.needsOne,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.needsBool,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.Bound.rejectsCapture,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.Site.rejectsStale,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.Site.rejectsSibling,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.enumeration,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.rejectsSwap,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.Clause.translate,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.FormulaTree.translate,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.temporalComplete,
   -- F0019 / #248: the tide ferry's guarded actions, fairness and terminal predicate
   ``Pipeline.Surface.Tr.TideFerry.nextBlock,
   ``Pipeline.Surface.Tr.TideFerry.fairness,
