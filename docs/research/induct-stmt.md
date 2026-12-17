@@ -1,4 +1,4 @@
-# F0019, #440. Statement induction, checkpoint 3
+# F0019, #440. Statement induction
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
@@ -7,6 +7,94 @@ theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 4 interface change request for #440
+
+At `b1d187a7` (whole-bodies `5fe8f019`), a successful recording check,
+selection and scan still allow an action translation to fail. A generic
+parameter shadows a module alias of the same name. Both resolutions
+succeed, but they give different types.
+
+### Reproducer and control
+
+Use the [graph helpers](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L12)
+in `WholeBodyLimits`. The model is `demo`, with `State { x: Int }`,
+identity next and no predicates. The initializer either names
+`G::<Bool>::make` directly or uses `State::init` with a bound call to it.
+In both forms the body of `make` is `let a: T = true; State { x: 1 }`.
+
+```lean
+private def annotationGraph (outer : String) (direct : Bool) : Graph :=
+  let alias := Item.type ⟨ident "T" 375, [], .alias (ty outer 379), ⟨370,385⟩⟩
+  let head := Stmt.let_ (.mk (.path (path "a" 442)) ⟨442,443⟩) (some (ty "T" 445))
+    (.mk (.bool true) ⟨449,453⟩) ⟨438,454⟩
+  let make : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
+    .mk [head] (.mk (.struct (path "State" 460) [] [(ident "x" 469, some (.mk (.int 1) ⟨472,473⟩))]
+      none) ⟨460,475⟩) ⟨437,477⟩, ⟨413,477⟩, []⟩
+  let setting := ModelEntry.set (ident "init" 232)
+    (.mk (.genericPath (path "G" 240) [ty "Bool" 244] (some (ident "make" 251))) ⟨240,255⟩) ⟨232,256⟩
+  let fn := Expr.mk (.genericPath (path "G" 113) [ty "Bool" 117] (some (ident "make" 124))) ⟨113,128⟩
+  let call := Stmt.let_ (.mk (.path (path "v" 106)) ⟨106,107⟩) none
+    (.mk (.call fn []) ⟨113,130⟩) ⟨102,131⟩
+  let body : Block := .mk [call] (ref "v" 134) ⟨99,174⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [
+    .struct ⟨ident "G" 350,[ident "T" 352],[⟨ident "a" 357,ty "T" 360,⟨357,361⟩⟩],[],⟨343,363⟩⟩,
+    alias,
+    .impl { ty := ident "G" 400, typeParams := [ident "T" 397], traitPath := none, traitArgs := [],
+            tyArgs := [ty "T" 402], span := ⟨392,480⟩, items := [make] }]
+    (initBody := if direct then none else some body)
+    (initial := if direct then setting else entry "init" 232)
+```
+
+A focused Lean run through `lane_lean.py` checked all four combinations.
+`Check.checkModel g "demo" true`, `roots`, `scan`, the committed entry,
+the head check and `stateOf` succeeded in each. The effect list was empty.
+
+| Module alias | Initial root | Checked annotation | Replayed annotation | `stepActOf` |
+| --- | --- | --- | --- | --- |
+| `T = Bool` | `G<Bool>::make` | Bool | Bool | success |
+| `T = Nat` | `G<Bool>::make` | Bool | Nat | wrong type |
+| `T = Bool` | `State::init` | Bool | Bool | success |
+| `T = Nat` | `State::init` | Bool | Nat | wrong type |
+
+### Failed obligations
+
+At `BodyEntry.entryAt st "G<Bool>::make" (.graph g "demo")` recording is
+on. After `Check.enter`, `tySubst.lookup "T" = some .bool`.
+[The checker](../../formal/Surface/Surface/Check/Expr.lean#L313) uses that
+substitution at `445..446`. The recorded RHS at `449..453` is also Bool.
+The final state has no substitution for `T`.
+[The scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L230)
+rechecks the annotation with only the unit restored. It accepts the
+successful lookup of the outer alias. [`Cx.letAnnotation`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L171)
+does the same.
+
+* Directly, [`StepReads.value`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean#L906)
+  needs `Replay` at `some .bool` but gets `.ok (some .nat)`.
+  [`trLetValue 998`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L637)
+  then asks for an integer term for `true`.
+* In the ordinary initializer, `calledAction` resolves the bound call to
+  `G<Bool>::make` with no receiver or arguments. [`InlineChild`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean#L806)
+  in `StepChild.bound` fails even for `Out.top S`, which accepts every
+  term at the state layout `S`. With the empty environment, `inlineA 998`
+  and the enclosing `stepActOf` both return
+  `translator: an expression has the wrong type`.
+
+### Requested change and impact
+
+Implement the [existing AnnotationScope comparison](whole-bodies.md#closed-limits)
+in the shared scan. Recover the checked annotation at the same occurrence
+under the callable's substitution and `Self` context. Compare it with the
+unit-only replay, including the existing bare struct `Self` recovery.
+Report `annotationScope` at the annotation for failed or disagreeing replay.
+Use the annotation itself because coercion can change the RHS type.
+
+The two Nat cases should then stop at `G<Bool>::make`, unit 0, `445..446`.
+Both Bool cases should remain covered. This affects ordinary annotated
+lets in root and inlined bodies and the scan-to-replay proof. It needs
+no new limit tag or restriction on graph names. The committed entry and
+checker correspondence hold in the reproducer. No interface or scanner
+change is made here.
 
 ## Enumeration
 
