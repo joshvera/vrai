@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 203 corpus models, listed in `ci/lowercheck_proved.txt`. Since the elab
+check") passes for 204 corpus models, listed in `ci/lowercheck_proved.txt`. Since the elab
 cutover, `E` is the typed translator's model (`Tr.Frontend.tr`, over the source graphs that
 `surface_ast_dump` writes); the text below names `elabModel` where the encodings are the ones
 the translator inherited from it.
@@ -172,9 +172,10 @@ and `ewd998_chan` trace. Of the models only the translator accepts, the rest are
 lift (`random`, bit vectors, `toNat`, nested patterns). `braf` now differs in a step property:
 the translator substitutes a tuple `let` that the lift keeps.
 
-**Coverage today.** 203 of the 273 models the translator accepts pass. This includes the
-original 188, seven new ddmin models, two new DST models and the six alias cases. Two
-models lift but differ (`bosco/four` and `sliding_puzzles/klotski`), and 68 are refused
+**Coverage today.** The [proved check](https://github.com/vrai-lang/vrai/actions/runs/49957713951/job/153985048840)
+passes for 204 of the 274 models the translator accepts. These include the original 188,
+seven ddmin models, two DST models, six alias cases and `history_read_index/flat`.
+Two models lift but differ (`bosco/four` and `sliding_puzzles/klotski`), and 68 are refused
 by the lift. The refused
 code uses, most often: `enabled` with forms the restricted lift refuses, a sequence's
 `elements`, `sum`, comprehensions over several binders whose outer binder is not a type,
