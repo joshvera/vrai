@@ -68,6 +68,7 @@ def measure(group, name, model, text, cert):
 
 def main():
     archive = OUT / "archive"
+    require(len(set(E)) == len(E) == 2, "expected two distinct E controls")
     errors = []
     for group, cases in [("H", [(n, "live") for n in H]), ("E", E)]:
         with (archive / f"post_nv0_fix/{group}.tsv").open() as f:

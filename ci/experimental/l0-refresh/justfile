@@ -41,3 +41,7 @@ measure:
       sha256sum spock/target/release/spock "$Z3_BIN"
     } | tee l0-refresh/provenance.txt
     python3 -Bu ci/experimental/l0-refresh/measure.py
+
+[working-directory: '../../..']
+controls:
+    python3 -Bu ci/experimental/l0-refresh/controls.py
