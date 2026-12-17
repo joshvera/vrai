@@ -1,5 +1,71 @@
 # F0019 expression induction, #440 checkpoint 24
 
+## Interface change request for #440, recorded option conversions
+
+At `9d8aa505` with whole-bodies `110278b4`, the `effectiveMeet`
+obligation has a counterexample. A recorded coercion can exhaust
+`natParts` even when the destination contains no `Nat`. The expression
+lane is blocked on the shared scan.
+
+### Reproducer
+
+Use the [WholeBodyLimitsTest graph helper](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+with one `Int` field initialized to 1, the ordinary receiver action
+`State::next` and no predicates. Use the following body, where
+`Oⁿ<T>` means exactly `n` nested applications of `Option` to `T`.
+Expand the applications in the graph, without aliases.
+
+```text
+let ok = {
+    let a: Oⁿ<Nat> = None;
+    let b: Oⁿ<Int> = a;
+    true
+};
+self
+```
+
+For the two inner lets use offsets `p = 500` and `1300`. Put the binder
+at `p+4`, the successive `Option` paths at `p+8+8*i` for `0 ≤ i < n`,
+the leaf at `p+8+8*n` and the RHS at `p+700`. Use the helper's `applied`
+and `ty` constructors. The second RHS is the local read at unit 0,
+span `[2000,2001)`. The nested block spans `[490,2013)` and the
+successor ends at 2022. Place the model after the impl.
+
+A focused Lean probe through `lane_lean.py` ran the recording checker,
+selection, scanner and translator on each graph. `Check.checkModel g
+"demo" true`, `BodyLimits.roots`, `site` and `scan` all succeeded in
+each row. The selected key was `State::next`. At the read,
+`tyAtRec = some Oⁿ<Nat>` and `wantAtRec = some Oⁿ<Int>`.
+
+| Option layers | Explicit `conversion` at 64 | `tr` at 1000, `stepActOf` and `trModel` |
+| --- | --- | --- |
+| 1, 63 | success | success |
+| 64, 65 | `.limit .natDepth` at the read | `translator: out of fuel` |
+
+Translating just the same local at 999 with `met = some (0,2000,2001)`
+succeeded in all four cases. The failure occurs when the outer call
+builds the conversion. It occurs before evaluation, even for `None`.
+
+### Proposed change and impact
+
+[Check.needsCoerce](../../formal/Surface/Surface/Check/Base.lean#L612)
+accepts distinct compatible option types for coercion. On a fresh
+recorded meet, [tr](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L258)
+uses `toNat` for the scalar `.nat` destination and `natMeet` for every
+other destination. [BodyLimits.site](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L350)
+checks `conversion` only when `natNested w` is true. Here it is false.
+Each option consumes a level and the leaf needs one more.
+
+Please have #440 check `conversion c s 64 t w` for recorded destinations
+`w != .nat` in `site`, keeping the scalar shortcut. Keep the separate
+unrecorded `trDest` check aligned with its own `natNested` branch.
+Reuse `.natDepth` and add the 63/64 pair to the shared scan controls.
+This would classify the failing graphs before translation and supply
+the depth evidence for `natMeetTerm` in the expression proof. It
+changes which recorded conversions the scan admits. No change to
+`checkedCases`, `checkedSound`, selection or the depth constant is
+requested.
+
 ## From a successful recording to an expression
 
 [BodyExprRuns](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRuns.lean)
