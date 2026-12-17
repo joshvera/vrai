@@ -89,46 +89,76 @@ jobs:
           ref: ${{ env.UPSTREAM_REF }}
           fetch-depth: 0
           path: spock
-      # Upstream is a fixed commit, so its binary is cached by UPSTREAM_REF and built only when
-      # the ref, the toolchain or the runner changes. Head builds every run.
-      - id: upstream-bin
+      # Stock must be built from the pinned checkout even on a cache hit.
+      - name: Cache stock crate downloads only
         if: matrix.build == 'upstream'
         uses: actions/cache@v4
         with:
-          path: |
-            spock/target/release/spock
-            spock/target/release/PROVENANCE
-          key: spock-perf-upstream-bin-${{ env.UPSTREAM_REF }}-rust1.97-${{ vars.CI_RUNNER || 'ubuntu-latest' }}-${{ runner.os }}-${{ runner.arch }}
+          path: ~/.cargo/registry/cache
+          key: spock-perf-crates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('spock/Cargo.lock') }}
       - uses: Swatinem/rust-cache@v2
-        if: steps.upstream-bin.outputs.cache-hit != 'true'
+        if: matrix.build != 'upstream'
         with:
           workspaces: spock
           key: spock-perf-${{ matrix.build }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - working-directory: spock
-        if: steps.upstream-bin.outputs.cache-hit != 'true'
+      - name: Build the pinned CLI and record its digest
+        id: compile
+        working-directory: spock
         run: |
+          target="$PWD/target"
+          if [[ "${{ matrix.build }}" == upstream ]]; then
+            test "$(git rev-parse HEAD)" = "$UPSTREAM_REF"
+            target=$(mktemp -d "$RUNNER_TEMP/stock.XXXXXXXX")
+          fi
           rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release --locked -p spock-cli --bin spock
+          cargo +1.97 build -q --release --locked -p spock-cli --bin spock --target-dir "$target"
+          digest=$(sha256sum < "$target/release/spock" | cut -d' ' -f1)
+          echo "release=$target/release" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             git rev-parse HEAD
             rustc +1.97 -Vv
             sha256sum Cargo.lock
-            (cd target/release && sha256sum spock)
-          } > target/release/PROVENANCE
-      - name: Check revision and binary on cache hits and fresh builds
+            printf '%s  spock\n' "$digest"
+          } > "$target/release/PROVENANCE"
+      - name: Verify the upload against the build and reject a substituted cache pair
         working-directory: spock
+        env:
+          RELEASE: ${{ steps.compile.outputs.release }}
+          BUILT_SHA256: ${{ steps.compile.outputs.digest }}
         run: |
-          test "$(head -1 target/release/PROVENANCE)" = "$(git rev-parse HEAD)"
-          grep '  Cargo.lock$' target/release/PROVENANCE | sha256sum -c -
-          cd target/release
-          grep '  spock$' PROVENANCE | sha256sum -c -
+          check_manifest() {
+            test "$(head -1 "$1/PROVENANCE")" = "$(git rev-parse HEAD)" &&
+              grep '  Cargo.lock$' "$1/PROVENANCE" | sha256sum -c - &&
+              (cd "$1" && grep '  spock$' PROVENANCE | sha256sum -c -)
+          }
+          check_build() {
+            check_manifest "$1" &&
+              test "$(sha256sum < "$1/spock" | cut -d' ' -f1)" = "$BUILT_SHA256"
+          }
+          [[ "$BUILT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          check_build "$RELEASE"
+          if [[ "${{ matrix.build }}" == upstream ]]; then
+            # Simulate the old cache hit with the real revision and lockfile,
+            # but another executable and its matching checksum.
+            hit=$(mktemp -d "$RUNNER_TEMP/cache-hit.XXXXXXXX")
+            cp /bin/true "$hit/spock"
+            sed '$d' "$RELEASE/PROVENANCE" > "$hit/PROVENANCE"
+            (cd "$hit" && sha256sum spock >> PROVENANCE)
+            check_manifest "$hit"
+            if check_build "$hit"; then
+              echo "accepted a substituted stock executable" >&2
+              exit 1
+            fi
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: spock-perf-bin-${{ matrix.build }}
           path: |
-            spock/target/release/spock
-            spock/target/release/PROVENANCE
+            ${{ steps.compile.outputs.release }}/spock
+            ${{ steps.compile.outputs.release }}/PROVENANCE
+          if-no-files-found: error
           retention-days: 7
   perf:
     needs: build
