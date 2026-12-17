@@ -1,0 +1,6 @@
+struct S { n: Int }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action next(self) -> S { match self.n { x if x == 0 => S { n: 1 }, _ => self } }
+}
+model step_guard { init = S::init; next = S::next; }

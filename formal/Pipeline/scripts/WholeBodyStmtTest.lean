@@ -121,7 +121,7 @@ theorem pairReads (st : St) (name : String) :
       (BodyBindings.origins pairPat) name := by
   have pat : (Check.letPatternAt 7 pairPat pair .none).run start = .ok ((),afterPair false) :=
     tupleCheck false
-  exact BodyBindings.valueReads pat (tuplePlan st false).1.matched name
+  exact BodyBindings.valueReads (s := start) rfl pat (tuplePlan st false).1.matched name
 
 private def pairRecord (step : Bool) : St :=
   if step then { actionStart with resAt := start.resAt.insert (0,13,17) (.fn "take") }
@@ -246,6 +246,51 @@ private def checkSlotOverSource : IO Unit := do
   checkTail [.let_ source none (.mk (.bool false) ⟨2,3⟩) ⟨0,3⟩,
              .let_ pairPat none pairExpr ⟨3,27⟩] (project "(tuple)")
 
+/-- Check source writes in order and the target locals and lets that survive
+into the continuation. An existing Wrap must lose to the nested tuple write. -/
+private def checkBindingModes : IO Unit := do
+  checkTail [wildStmt] (useName "_" ⟨28,29⟩)
+  checkBound (useName "a" ⟨28,29⟩)
+  let st := { start with
+    types := #[⟨"V",.variant [⟨"Wrap",[]⟩,⟨"Empty",[]⟩]⟩,⟨"Box",.struct [⟨"pair",pair⟩]⟩]
+    typeUnits := #[0,0]
+    names := start.names.insert "Box" (.def_ 1)
+    ctors := start.ctors.insert "Wrap" [(0,0)] }
+  let c := (ctx st).bindVar "Wrap" "previous"
+  let root := c.temp "l"
+  let check (s : St) (p : Pattern) (t : Check.Ty) (locals : List String)
+      (lets : List Var) : IO (PRes noFns) := do
+    let .ok (_,after) := (Check.letPatternAt 12 p t .none).run s
+      | throw (IO.userError "checker rejected the binding")
+    let .ok ty := c.lay t | throw (IO.userError "binding has no layout")
+    let .ok r := matchBinding (Φ := noFns) 12 c false root p t ty
+      | throw (IO.userError "translator rejected the binding")
+    unless after.body.scopes.map (·.map Prod.fst) == [locals] &&
+        r.cx.locals.map Prod.fst == locals ++ ["Wrap"] && r.lets.map (·.x) == lets do
+      throw (IO.userError s!"wrong binding order for {locals}")
+    return r
+  let empty ← check st (.mk (.tuple []) default) (.tuple []) ["(tuple)"] []
+  unless empty.cx.locals.lookup "(tuple)" == some root do
+    throw (IO.userError "empty tuple lost the root slot")
+  let nested : Pattern := .mk (.tuple [.mk (.tuple [userPat "Wrap",wild]) default,wild]) default
+  let t : Check.Ty := .tuple [.tuple [.def_ 0,.bool],.bool]
+  let r ← check st nested t ["_","_","Wrap","(tuple)","(tuple)"]
+    [c.temp "tuple",c.name "Wrap",c.name "_",c.name "_"]
+  unless r.cx.locals.lookup "Wrap" == some (c.name "Wrap") do
+    throw (IO.userError "old Wrap survived the nested binding")
+  let .ok ty := c.lay (.def_ 0) | throw (IO.userError "missing variant layout")
+  let .ok test := matchPat (Φ := noFns) .testing 12 r.cx (userPat "Wrap") (.def_ 0) ty
+      (fun _ => varAt (c.name "Wrap") ty) | throw (IO.userError "Wrap guard rejected")
+  unless !test.isTrue && test.lets.isEmpty && test.cx.locals == r.cx.locals do
+    throw (IO.userError "guard rebound Wrap instead of testing the constructor")
+  let box : Pattern := .mk (.named ⟨[⟨"Box",default⟩],default⟩
+    [(⟨"pair",default⟩,some pairPat)] false) default
+  let .error _ := (Check.letPatternAt 12 box (.def_ 1) .none).run st
+    | throw (IO.userError "ordinary recording enabled struct lets")
+  let _ ← check { st with structLets := true } box (.def_ 1) ["b","a","(tuple)"]
+    [c.temp "tuple",c.name "a",c.name "b"]
+  IO.println "Checked wildcard, empty tuple, Wrap shadowing and nested struct bindings"
+
 private def checkMapKey : IO Unit := do
   let binder (x : String) (i : Nat) : Binder :=
     let sp : Span := ⟨i,i+1⟩
@@ -338,6 +383,7 @@ theorem repeatedEntry {g m} {st : St} {rs : BodyLimits.RequestRoots st} {r r' c 
   checkBound (project "(tuple)")
   checkBound (project "(step)")
   checkShadowing
+  checkBindingModes
   checkSlotOverSource
   checkMapKey
   for step in [false,true] do
@@ -716,14 +762,14 @@ theorem someBareConstructor :
   let c := ctx m
   let some σ := Front.lay m Front.layDepth ty | throw (IO.userError "no nested option layout")
   let v : Open noFns σ := fun _ => varAt (c.temp "l") σ
-  let .error msg := matchPat 5 c.deeper p ty σ v
+  let .error msg := matchPat .testing 5 c.deeper p ty σ v
     | throw (IO.userError "Some(None) unexpectedly translated at five")
   unless msg == exhausted do throw (IO.userError s!"unexpected pattern rejection {msg}")
   let .error { kind := .limit .bodyFuel, .. } := BodyLimits.pattern (scanCx c) false 5 ty p
     | throw (IO.userError "expected a bodyFuel limit for Some(None) at five")
   let .ok () := BodyLimits.pattern (scanCx c) false 6 ty p
     | throw (IO.userError "scanner rejected Some(None) at six")
-  let r ← IO.ofExcept (matchPat 6 c.deeper p ty σ v)
+  let r ← IO.ofExcept (matchPat .testing 6 c.deeper p ty σ v)
   unless r.lets.isEmpty && !r.isTrue do throw (IO.userError "expected a test without bindings")
   let _ ← IO.ofExcept (r.cond (emptyΓ.extend (c.temp "l") σ))
   IO.println "Checked Some(None) translation at five and six fuel"
@@ -754,6 +800,166 @@ theorem coercedPair (step : Bool) :
       List.zipIdx_cons,List.zipIdx_nil,List.forIn_cons]
     rfl
 
+private def memberSite : SExpr :=
+  .mk (.method literal ⟨"take",⟨13,17⟩⟩ []) ⟨5,20⟩
+private def genericSite : SExpr :=
+  .mk (.call (.mk (.genericPath ⟨[⟨"G",⟨13,17⟩⟩],⟨13,17⟩⟩ []
+    (some ⟨"take",⟨26,30⟩⟩)) ⟨13,30⟩) []) ⟨13,32⟩
+
+/-- Keep the member receiver and the generic owner span. A direct call
+falls back to the ordinary table when only a different instance wrote. -/
+theorem dispatchSites :
+    let c := ctx { (pairRecord true) with
+      monoRes := start.monoRes.insert ("other",0,13,17) (.fn "ordinary") }
+    Calls.classify c.st (c.resAtRec c.unit ⟨13,17⟩) = some "take" ∧
+    calledAction c callExpr = some ("take",none,[]) ∧
+    calledAction c memberSite = some ("take",some literal,[]) ∧
+    calledAction c genericSite = some ("take",none,[]) := by
+  dsimp only
+  simp [Calls.classify,calledAction,callExpr,memberSite,genericSite,ctx,Cx.forCall,
+    Cx.resAtRec,pairRecord,start,actionStart,takeFn]
+  rfl
+
+private def instanceWrite : St :=
+  { (pairRecord true) with
+    inMono := true
+    monoRes := start.monoRes.insert ("test",0,13,17) (.fn "ordinary")
+    callables := actionStart.callables.insert "ordinary" (.fn [] pair)
+    fnDefs := actionStart.fnDefs.insert "ordinary" ({ takeFn with kind := .fn },0) }
+
+/-- The instance wins over the ordinary action. A subsequent write
+of that action at the same instance slot is a conflict, even though
+the read still returns the old pure function. -/
+theorem dispatchConflict :
+    let c := ctx instanceWrite
+    Calls.classify c.st (c.resAtRec c.unit ⟨13,17⟩) = none ∧ calledAction c callExpr = none ∧
+    ∃ z, (Check.noteRes ⟨13,17⟩ (.fn "take")).run instanceWrite = .ok ((),z) ∧
+      Calls.Written z "test" 0 ⟨13,17⟩ "take" ∧
+      (ctx z).resAtRec 0 ⟨13,17⟩ = some (.fn "ordinary") ∧
+      ∀ k, ¬ BodyLimits.ActionKeyAt (ctx z) callExpr k := by
+  dsimp only
+  refine ⟨?_,?_,_,rfl,?_,?_,?_⟩
+  · simp [Calls.classify,ctx,Cx.forCall,Cx.resAtRec,instanceWrite,start]
+  · simp [calledAction,callExpr,ctx,Cx.forCall,Cx.resAtRec,instanceWrite,start]
+    rfl
+  · exact Calls.written (m := instanceWrite) rfl rfl rfl (fun _ => rfl)
+  · simp [ctx,Cx.forCall,Cx.resAtRec,instanceWrite,pairRecord,actionStart,start,
+      Std.HashMap.getElem_insertIfNew]
+  · intro k h
+    have clear := (Calls.keyRead .direct h).2
+    have neq : (Check.Res.fn "ordinary" != .fn "take") = true := rfl
+    simp [Calls.Clear,ctx,Cx.forCall,instanceWrite,pairRecord,actionStart,start,
+      St.afterRes,neq] at clear
+
+/-- A clash in the instance table invalidates transport even if the
+ordinary table would supply exactly the type wanted by a reader. -/
+theorem clashBlocksRead {z : St} {c : Cx} {sp : Span}
+    (mono : z.inMono = true)
+    (hit : z.monoClash.contains (c.key,z.cur,sp.lo,sp.hi) = true) :
+    ¬ TypeWrite.Survives c z sp := by
+  intro keep
+  have ok := (keep.1 (by simp [mono])).2
+  rw [hit] at ok
+  contradiction
+
+#eval show IO Unit from do
+  let sp : Span := ⟨70,71⟩
+  let source := Check.Ty.tuple [.int,.bool]
+  let target := Check.Ty.tuple [.nat,.bool]
+  for mono in [false,true] do
+    let b := { start with inMono := mono, body := { ctx := .fn, scopes := [[("p",source,.none)]] } }
+    let .ok (v,z) := (Check.exprAt 10 (useName "p" sp) (some target)).run b
+      | throw (IO.userError "tuple coercion rejected")
+    unless v.ty == target && TypeWrite.slot z "test" sp == some source &&
+        (ctx z).tyAtRec 0 sp == some source && (ctx z).wantAtRec 0 sp == some target do
+      throw (IO.userError "tuple coercion lost the original projection types")
+    let .ok (n,a) := (Check.exprAt 10 (.mk (.int 7) sp) (some .nat)).run b
+      | throw (IO.userError "nonnegative literal rejected")
+    unless n.ty == .nat && TypeWrite.slot a "test" sp == some .nat &&
+        (ctx a).tyAtRec 0 sp == some .nat && (ctx a).wantAtRec 0 sp == none do
+      throw (IO.userError "literal did not narrow in place")
+  let bad := { start with inMono := true, monoTy := start.monoTy.insert ("test",0,70,71) .bool }
+  let .ok (_,a) := (Check.exprAt 10 (.mk (.int 7) sp) none).run bad
+    | throw (IO.userError "expected the instance checker to flag a conflict")
+  unless a.monoClash.contains ("test",0,70,71) do
+    throw (IO.userError "conflicting instance type was not marked")
+  let .error _ := BodyLimits.site (ctx a) sp
+    | throw (IO.userError "accepted conflicting instance type")
+  IO.println "Checked tuple coercions, literal narrowing and instance type conflicts"
+
+/-- A change in the result type is visible even when the key, item,
+arity and action kind stay the same. -/
+theorem pairSignature {z : St} (kept : Calls.Link actionStart z)
+    (unique : z.callableOrder.Nodup) :
+    BodyHistory.signature (z.callables.get? "take") = some ⟨[],true,pair⟩ := by
+  have decl : BodyHistory.Declaration actionStart "take" takeFn 0 ⟨[],true,pair⟩ := by
+    refine ⟨?_,?_,rfl,rfl⟩
+    · simp [actionStart]
+    · simp [actionStart,BodyHistory.signature]
+  exact (kept.keep unique decl).callable
+
+theorem changedResult :
+    Calls.Link actionStart (pairRecord true) ∧
+    ¬ Calls.Link actionStart { (pairRecord true) with
+      callables := actionStart.callables.insert "take" (.action [] .bool) } := by
+  refine ⟨.same rfl rfl rfl,?_⟩
+  intro substituted
+  have hit := pairSignature substituted (by simp [pairRecord,actionStart,start])
+  simp [BodyHistory.signature,pair] at hit
+
+private def seven : SExpr := .mk (.int 7) ⟨608,609⟩
+
+/-- Replay a single site with a new expected type. The second call
+satisfies Progress and passes the site check while changing the raw read.
+It is outside the committed statement trace. -/
+theorem slotReplay :
+    ∃ v post w later,
+      (Check.exprAt 4 seven none).run start = .ok (v,post) ∧
+      (Check.exprAt 4 seven (some .nat)).run post = .ok (w,later) ∧
+      BodyHistory.Pass.Progress true post later ∧
+      v.ty = .int ∧ w.ty = .nat ∧
+      TypeWrite.slot post "test" seven.sp = some .int ∧
+      (ctx later).tyAtRec 0 seven.sp = some .nat ∧
+      TypeWrite.Survives (ctx post) post seven.sp ∧
+      BodyLimits.site (ctx later) seven.sp = .ok () ∧
+      ¬ TypeWrite.Survives (ctx later) post seven.sp := by
+  let post := { start with typed := #[("",seven.sp,.int)], tyAt := start.tyAt.insert (0,608,609) .int }
+  let inner := { post with tyAt := post.tyAt.insert (0,608,609) .int }
+  let later := { inner with
+    typed := #[("",seven.sp,.int),("",seven.sp,.nat)]
+    tyAt := inner.tyAt.insert (0,608,609) .nat
+    typeClash := inner.afterType .expression none seven.sp .int }
+  have first : (Check.exprAt 4 seven none).run start =
+      .ok ({ ty := .int, lit := some 7 },post) := by
+    rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
+    have body : (Check.exprBodyAt 2 seven none).run start =
+        .ok ({ ty := .int, lit := some 7 },start) := by rfl
+    rw [body,BodyHistory.okBind]
+    simp [Check.unit,StateT.run_bind,StateT.run_get,StateT.run_set,
+      post,start,seven,Expr.sp]
+    rfl
+  have again : (Check.exprAt 4 seven (some .nat)).run post =
+      .ok ({ ty := .nat, lit := some 7 },later) := by
+    rw [Check.exprAt,StateT.run_bind,Check.exprInnerAt,StateT.run_bind]
+    have body : (Check.exprBodyAt 2 seven (some .nat)).run post =
+        .ok ({ ty := .int, lit := some 7 },post) := by rfl
+    rw [body,BodyHistory.okBind]
+    simp [Check.unit,StateT.run_bind,StateT.run_get,StateT.run_set,
+      post,start,seven,Expr.sp]
+    rfl
+  refine ⟨_,_,_,_,first,again,((BodyHistory.Pass.step 4).exprAt _ _).progress again,
+    rfl,rfl,?_,?_,⟨by intro h; contradiction,?_⟩,?_,?_⟩
+  · simp [TypeWrite.slot,seven,Expr.sp,post,start]
+  · simp [ctx,Cx.tyAtRec,Cx.forCall,seven,Expr.sp,later,inner,post,start]
+  · simp [TypeWrite.slot,ctx,Cx.tyAtRec,Cx.forCall,post,start]
+  · simp [BodyLimits.site,BodyLimits.typeSite,BodyLimits.typed,BodyLimits.layout,
+      Bind.bind,Except.bind,Cx.tyAtRec,Cx.wantAtRec,ctx,Cx.forCall,seven,Expr.sp,
+      later,inner,post,start,St.afterType]
+    rfl
+  · intro kept
+    have h := kept.2
+    simp [TypeWrite.slot,ctx,Cx.tyAtRec,Cx.forCall,seven,later,inner,post,start,Expr.sp] at h
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -783,6 +989,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyBindings.targetOrigins, ``BodyBindings.introducedOrigins, ``BodyBindings.planRun,
     ``BodyBindings.planReads, ``BodyBindings.valueReads, ``BodyBindings.actionReads,
     ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
+    ``traceResult, ``BlockTrace.ordinary, ``plainAt, ``StmtReached.plain,
+    ``BodyLimits.Scanned.notGuarded, ``BodyLimits.Scanned.notTry,
     ``checkedStatements, ``checkedReached, ``writeScope, ``nameScope, ``predicateResult,
     ``selectedKeyUnique, ``stateEntry, ``checkedRoot, ``BodyLimits.roots_installed,
     ``BodySound.recordingAtEntry, ``BodySound.selectedTables, ``checkedRootLookup,
@@ -842,6 +1050,19 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyHistory.Pass.intervals, ``BodyHistory.Pass.noOpaque, ``BodyHistory.Pass.registry,
     ``BodyHistory.guardInterval, ``Guard.orderedPrefixes, ``BodyHistory.committedConstructorTables,
     ``StmtPath.actionOccurrence, ``constructorFacts,
+    ``Calls.scannedKey, ``Calls.keyRead, ``Calls.declarationAt, ``Calls.probeWrite,
+    ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
+    ``LetLookups.positive, ``dispatchSites, ``dispatchConflict,
+    ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,
+    ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``StmtReached.rawCompatible,
+    ``bindingEffect, ``tailRecording, ``ResultStorage.read, ``GuardStorage.read, ``clashBlocksRead,
+    ``Calls.pairedSetup, ``Calls.Link.same, ``Calls.Link.trans, ``Calls.Link.ofEffect,
+    ``Calls.visitLinks, ``Calls.blockLinks, ``Calls.blockSignature, ``Calls.writesLink,
+    ``StmtReached.headSignature, ``StmtReached.boundSignature, ``pairSignature, ``changedResult,
+    ``slotReplay, ``slotInBlock, ``StmtPath.slot, ``SlotInSuffix.returned,
+    ``BodyHistory.Slots.fromSlot, ``BodyHistory.Slots.committed, ``BodyHistory.Slots.Committed.survives,
+    ``BodyHistory.committedExpressionSlot, ``StmtReached.survives, ``StmtReached.rhsSlot,
+    ``guardStorage, ``resultStorage, ``BodySound.requestedContext,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

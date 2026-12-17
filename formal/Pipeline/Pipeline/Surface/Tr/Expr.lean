@@ -386,6 +386,13 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
         let (d', _, _) ← binderDom fuel Φ' Γ cx.deeper psp dom
         let start ← Tm.call f (Tm.pair (Tm.intLit 0) (← d'.at (.set τ) "a sum's domain")) .int
         return ⟨.int, Tm.letRec f a step start⟩
+    | .guardedMatch scrut arms =>
+      let τ ← cx.tyAt sp
+      let c ← cx.checkTy scrut.sp
+      let s ← tr fuel Φ Γ cx scrut
+      let sv := cx.temp "ms"
+      let b ← trGuarded fuel Φ (Γ.extend sv s.ty) cx.deeper τ c s.ty (fun _ => varAt sv s.ty) arms
+      return ⟨τ, Tm.letIn sv s.tm b⟩
     | .match_ scrut arms =>
       let τ ← cx.tyAt sp
       let c ← cx.checkTy scrut.sp
@@ -653,6 +660,38 @@ def trBinary : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → _root_.Surface
       | _ => throw "translator: ++ on a non-sequence"
     | .xor | .shl | .shr => throw "translator: a bit-vector operator"
 
+/-- A Result function's try-lets. The continuation runs only for Ok. For Err,
+reinject the very same error at the return type, whose Ok type may differ. -/
+def trResultBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStmt → SExpr → E (STm Φ Γ)
+  | 0, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, stmts, tail => do
+    match stmts with
+    | .let_ (.mk (.path ⟨[x], _⟩) _) none (.mk (.try_ inner) _) _ :: rest =>
+      let v ← tr fuel Φ Γ cx inner
+      let .sum ok failure := v.ty | throw "translator: expected Result before `?`"
+      let name := cx.name x.text
+      let b ← trResultBlock fuel Φ (Γ.extend name ok) (cx.bind x.text) rest tail
+      let .sum out _ := b.ty | throw "translator: expected Result after `?`"
+      let y := cx.temp "err"
+      let e ← varAt (Φ := Φ) (Γ := Γ.extend y failure) y failure
+      return ⟨.sum out failure, Tm.matchSum (← v.at (.sum ok failure) "a Result") name
+        (← b.at (.sum out failure) "a Result continuation") y (Tm.inr out e)⟩
+    | .let_ (.mk (.path ⟨[x], _⟩) _) ann v _ :: rest =>
+      let v ← trLetValue fuel Φ Γ cx ann v
+      let b ← trResultBlock fuel Φ (Γ.extend (cx.name x.text) v.ty) (cx.bind x.text) rest tail
+      return ⟨b.ty, Tm.letIn (cx.name x.text) v.tm b.tm⟩
+    | .let_ pat ann v _ :: rest =>
+      let tmp := cx.temp "l"
+      let c ← cx.checkTy v.sp
+      let v ← trLetValue fuel Φ Γ cx ann v
+      let r ← matchBinding (Φ := Φ) fuel cx.deeper false tmp pat c v.ty
+      if !r.isTrue then throw "translator: a let with a pattern that may not match"
+      let τ ← cx.tyAt tail.sp
+      let b ← wrapLets r.lets (Γ.extend tmp v.ty) fun Γ' => do
+        (← trResultBlock fuel Φ Γ' r.cx rest tail).at τ "a Result continuation"
+      return ⟨τ, Tm.letIn tmp v.tm b⟩
+    | _ => trBlock fuel Φ Γ cx stmts tail
+
 /-- A block of an expression: `let`s, then the tail. -/
 def trBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStmt → SExpr → E (STm Φ Γ)
   | 0, _, _, _, _, _ => fuelErr
@@ -860,10 +899,44 @@ def trArmsSeq : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) →
     | .mk (.mk (.or alts) _) body asp :: rest =>
       trArmsSeq fuel Φ Γ cx τ c sty v (alts.map (_root_.Surface.Arm.mk · body asp) ++ rest)
     | .mk pat body _ :: rest =>
-      let r ← matchPat fuel cx pat c sty v
+      let r ← matchPat .testing fuel cx pat c sty v
       let b ← wrapLets r.lets Γ fun Γ' => trAt fuel Φ Γ' r.cx τ body
       if r.isTrue then return b
       return Tm.ite (← r.cond Γ) b (← trArmsSeq fuel Φ Γ cx τ c sty v rest)
+
+/-- Select an arm in source order. Keep the suffix outside the arm's bindings:
+a false guard resumes in the enclosing scope, an undefined guard fails. -/
+def trGuarded : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → CTy → (sty : Ty) →
+    Open Φ sty → List (_root_.Surface.Arm × Option SExpr) → E (Tm Φ Γ τ)
+  | 0, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, τ, c, sty, v, arms => do
+    match arms with
+    | [] => return Tm.unreachable τ
+    | (.mk pat body _, test) :: rest =>
+      let branch ← trAlternatives fuel Φ Γ cx τ c sty v [pat] test body
+      return Tm.ite branch.1 branch.2 (← trGuarded fuel Φ Γ cx τ c sty v rest)
+
+/-- The guard and result of the first matching alternative. A guard runs only
+after its pattern matches. In particular, a false guard on an or-pattern
+skips the entire arm, even if another alternative would bind different values. -/
+def trAlternatives : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → CTy → (sty : Ty) →
+    Open Φ sty → List _root_.Surface.Pattern → Option SExpr → SExpr → E (Tm Φ Γ .bool × Tm Φ Γ τ)
+  | 0, _, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, τ, c, sty, v, pats, test, body => do
+    match pats with
+    | [] => return (Tm.boolLit false, Tm.unreachable τ)
+    | .mk (.or alts) _ :: rest =>
+      trAlternatives fuel Φ Γ cx τ c sty v (alts ++ rest) test body
+    | pat :: rest =>
+      let r ← matchPat .testing fuel cx pat c sty v
+      let g ← match test with
+        | none => pure (Tm.boolLit true)
+        | some e => wrapLets r.lets Γ fun Δ => trAt fuel Φ Δ r.cx .bool e
+      let b ← wrapLets r.lets Γ fun Δ => trAt fuel Φ Δ r.cx τ body
+      if r.isTrue then return (g, b)
+      let cond ← r.cond Γ
+      let next ← trAlternatives fuel Φ Γ cx τ c sty v rest test body
+      return (Tm.ite cond g next.1, Tm.ite cond b next.2)
 
 /-- A tuple-keyed map comprehension under its bound fields: `let v = fld i n pv` for each, in order. -/
 def trBinds : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (ts : List Ty) → Var →
@@ -1239,6 +1312,8 @@ def unpack : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (ts : List Ty) �
     match names with
     | [] =>
       let .mk stmts tail _ := body
+      if _root_.Surface.Check.hasTryLet stmts then
+        return ← (← trResultBlock fuel Φ Γ cx stmts tail).at ret "a Result function"
       trBlockAt fuel Φ Γ cx ret stmts tail
     | (y, src) :: rest =>
       let f ← Tm.field ts i (← varAt (Φ := Φ) (Γ := Γ) xa (Front.tupTy ts))
@@ -1256,7 +1331,8 @@ def bindParams : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Cx → List 
     match params, pcs, ptys, args with
     | [], [], [], [] =>
       let .mk stmts tail _ := body
-      trBlock fuel Φ Γ callee stmts tail
+      if _root_.Surface.Check.hasTryLet stmts then trResultBlock fuel Φ Γ callee stmts tail
+      else trBlock fuel Φ Γ callee stmts tail
     | .mk p _ _ :: ps, c :: cs, t :: ts, .mk _ a :: as =>
       let v ← trDest fuel Φ Γ cx c t a
       let x := callee.name p.text
@@ -1329,7 +1405,7 @@ def trBlockA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
       let c ← cx.checkTy v.sp
       let e ← tr fuel Φ Γ cx v
       let tmp := cx.temp "l"
-      let r ← matchPat fuel cx.deeper pat c e.ty (fun _ => varAt tmp e.ty)
+      let r ← matchPat .testing fuel cx.deeper pat c e.ty (fun _ => varAt tmp e.ty)
       let Γt := Γ.extend tmp e.ty
       return alg.letAct tmp e.tm (alg.req (← r.cond Γt)
         (← wrapLetsA alg r.lets Γt fun Γ' => trBlockA fuel Φ Γ' r.cx F alg out rest tail))
@@ -1485,7 +1561,7 @@ def trArmsSeqA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv �
     | .mk (.mk (.or alts) _) body asp :: rest =>
       trArmsSeqA fuel Φ Γ cx F alg out c sty v (alts.map (_root_.Surface.Arm.mk · body asp) ++ rest)
     | .mk pat body _ :: rest =>
-      let r ← matchPat fuel cx pat c sty v
+      let r ← matchPat .testing fuel cx pat c sty v
       let b ← wrapLetsA alg r.lets Γ fun Γ' => trA fuel Φ Γ' r.cx F alg out body
       if r.isTrue then return b
       let cond ← r.cond Γ

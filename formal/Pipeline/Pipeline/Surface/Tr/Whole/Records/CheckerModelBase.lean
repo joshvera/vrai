@@ -22,7 +22,7 @@ theorem Safe.pushType a : Safe (Check.pushType a) := by
   intro b r s pre v t h
   cases h
   apply pre.trans
-  refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,id,
+  refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,id,
     fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩⟩
   · simp
   · intro i h
@@ -90,6 +90,15 @@ theorem Safe.callableKey a b c : Safe (Check.callableKey a b c) := by
 
 theorem Safe.declareDerived : Safe (Check.declareDerived) := by
   unfold Check.declareDerived
+  checker_effect
+
+theorem Safe.resultParts a : Safe (Check.resultParts a) := by
+  unfold Check.resultParts
+  checker_effect
+
+theorem Safe.fnBlock a b : Safe (Check.fnBlock a b) := by
+  have step := Pass.step checkDepth
+  unfold Check.fnBlock Check.resultBlock Check.resultStmt
   checker_effect
 
 theorem Safe.defineCallable a b c : Safe (Check.defineCallable a b c) := by

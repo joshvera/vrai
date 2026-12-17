@@ -14,6 +14,7 @@ variable {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
+  | .guardedMatch .. => False
   | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
       c.checkTy x.sp = .ok t → ArmScan c t k arms
   | .binary .in_ _ (.mk (.set (x::xs)) _) => (x::xs).length + 1 < n-2
@@ -268,6 +269,7 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     cases xs
     · exact True.intro
     · exact memberRoom ok
+  case guardedMatch => exact ok.notGuarded.elim
   case bitVec => exact digits ok
   case seq => exact seqRoom ok
   case set => exact setRoom ok

@@ -88,7 +88,7 @@ theorem returnStruct {b z : St} {d n : Nat} {S : Ty} {p args fields base sp}
   let names := [
     ``requestedArity, ``BodyRecords.committedVisit, ``BodyExpr.Trace.intrinsicLayout,
     ``BodyExpr.Descent.storedTerm, ``BodyExpr.orderedFields, ``BodyExpr.rowTerm, ``BodyExpr.flatOfWrites,
-    ``BodyExpr.pathTerm, ``BodyExpr.Cases.translate, ``BodyExpr.Cases.atVisit,
+    ``BodyExpr.guardedMatchRun, ``BodyExpr.pathTerm, ``BodyExpr.Cases.translate, ``BodyExpr.Cases.atVisit,
     ``Modes.onPath, ``Modes.expressionFrame, ``plainProbe, ``predicateTail, ``guardType, ``guardTerm,
     ``resumeValue, ``actionTail, ``guardPattern, ``actionBindings, ``familyChildren, ``familySound,
     ``explicitRow, ``inheritAll, ``booleanGuard, ``returnStruct]

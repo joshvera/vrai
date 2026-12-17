@@ -114,10 +114,10 @@ theorem Valid.joined (first : Valid x ξ b u c a) (next : Valid x ξ u z a.cx r)
 
 variable {pts : List Ty} {i k : Nat}
 
-private def ArmOK (arm : (y : Var) × ((p : Ty) → (Δ : TyEnv) → E (Tm Φ (Δ.extend y p) τ)))
+def ArmOK (arm : (y : Var) × ((p : Ty) → (Δ : TyEnv) → E (Tm Φ (Δ.extend y p) τ)))
     (t : Ty) (Δ : TyEnv) := ∃ a, arm.2 t Δ = .ok a
 
-private theorem chainOk {tmp : Var}
+theorem chainOk {tmp : Var}
     (branch : Nat → (y : Var) × ((p : Ty) → (Δ : TyEnv) → E (Tm Φ (Δ.extend y p) τ)))
     (nonempty : pts ≠ []) (term : Tm Φ Γ (Front.sumTy pts))
     (arms : ∀ j t, pts[j]? = some t → ∀ Δ, ArmOK (branch (k+j)) t Δ) :

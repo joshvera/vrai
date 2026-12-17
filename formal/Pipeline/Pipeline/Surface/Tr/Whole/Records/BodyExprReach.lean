@@ -55,7 +55,8 @@ inductive RootSite (rs : BodyLimits.RequestRoots st) (r : BodyLimits.Root) (b : 
 
 private theorem rootSuffix (entry : Entry rs step r b c (.graph g model)) {ss e s}
     (body : r.fn.body = .mk ss e s) :
-    ∃ a v, BodyStmt.Suffixes (checkDepth-1) (if step then rs.state else .bool) e a step v b ss := by
+    if step then ∃ a, (BodyStmt.steps (checkDepth-1) rs.state ss e).run b = .ok ((),a)
+    else ∃ a v, (BodyStmt.values (checkDepth-1) (some .bool) ss e).run b = .ok (v,a) := by
   obtain ⟨start,finish,_,_,_,_,_,entered,run⟩ := entry.block
   cases step with
   | false =>
@@ -65,14 +66,14 @@ private theorem rootSuffix (entry : Entry rs step r b c (.graph g model)) {ss e 
     rw [entered] at first
     cases first
     obtain ⟨_,_,values,_⟩ := bindRun loop
-    exact ⟨_,_,BodyStmt.valueSuffixes values⟩
+    exact ⟨_,_,values⟩
   | true =>
     change (Check.stepBlock r.fn.body rs.state).run start = .ok ((),finish) at run
     rw [body,Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at run
     obtain ⟨_,_,first,loop,_⟩ := scopeRun run
     rw [entered] at first
     cases first
-    exact ⟨_,_,BodyStmt.actionSuffixes loop⟩
+    exact ⟨_,loop⟩
 
 theorem rootTrace (entry : Entry rs step r b c (.graph g model))
     (pos : RootSite rs r b step d u x w fuel) :
@@ -80,28 +81,25 @@ theorem rootTrace (entry : Entry rs step r b c (.graph g model))
   cases pos with
   | predicate body =>
     obtain ⟨_,_,suffix⟩ := rootSuffix entry body
-    cases suffix with
-    | value run => exact ⟨_,_,traceExpr run⟩
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at suffix
+    exact ⟨_,_,traceExpr suffix⟩
   | returned body form probe =>
-    obtain ⟨_,_,suffix⟩ := rootSuffix entry body
-    cases suffix with
-    | action run =>
-      rcases stepValue (d := checkDepth-2) run form with ⟨_,_,h⟩ | ⟨_,_,h,checked⟩
-      · rw [probe] at h; cases h
-      · rw [probe] at h; cases h; exact ⟨_,_,checked⟩
+    obtain ⟨_,run⟩ := rootSuffix entry body
+    simp only [BodyStmt.steps,List.forIn_nil,pure_bind] at run
+    rcases stepValue (d := checkDepth-2) run form with ⟨_,_,h⟩ | ⟨_,_,h,checked⟩
+    · rw [probe] at h; cases h
+    · rw [probe] at h; cases h; exact ⟨_,_,checked⟩
   | @guard x sp _ _ _ body =>
-    obtain ⟨_,_,suffix⟩ := rootSuffix entry body
-    cases suffix with
-    | cons head =>
-      obtain ⟨_,test⟩ := BodyStmt.guardRun (sp := sp) (d := checkDepth-2) head
-      exact ⟨_,_,traceExpr test⟩
+    obtain ⟨_,suffix⟩ := rootSuffix entry body
+    obtain ⟨_,head,_⟩ := BodyStmt.stepsCons suffix
+    obtain ⟨_,test⟩ := BodyStmt.guardRun (sp := sp) (d := checkDepth-2) head
+    exact ⟨_,_,traceExpr test⟩
   | @firstLet x _ sp _ _ _ body =>
     obtain ⟨_,_,suffix⟩ := rootSuffix entry body
-    cases suffix with
-    | cons head =>
-      obtain ⟨_,_,⟨_,_,_,ann,run,_⟩⟩ := BodyStmt.rhsRun (sp := sp) head
-      cases ann
-      exact ⟨_,_,traceExpr run⟩
+    obtain ⟨_,head,_⟩ := BodyStmt.valuesCons suffix
+    obtain ⟨_,_,⟨_,_,_,ann,run,_⟩⟩ := BodyStmt.rhsRun (sp := sp) head
+    cases ann
+    exact ⟨_,_,traceExpr run⟩
 
 structure Frame (st b : St) (Γ : TyEnv) (c : Cx) : Prop where
   scope : Scope b Γ c
@@ -139,7 +137,7 @@ theorem entryFrame (h : BodyHistory.History g model st)
       · exact .inr cx
   cases entered
   exact ⟨scope,identity.1,unit.trans identity.2.1.symm,
-    owner.trans (congrArg some identity.2.2.symm),congrArg Prod.fst flags,congrArg Prod.snd flags⟩
+    owner.trans (congrArg some identity.2.2.symm),congrArg Prod.fst flags,congrArg (·.2.1) flags⟩
 
 theorem Frame.transport (frame : Frame st b Γ c) (keep : Preserves b u) : Frame st u Γ c := by
   obtain ⟨body,unit,owner,recFlag,stat⟩ := keep
@@ -660,7 +658,7 @@ theorem ArmHistory.prepare (h : ArmHistory c d arms input target b w)
     (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
     (layout : Front.lay c.st Front.layDepth input = some σ)
     (scan : BodyLimits.pattern c false fuel t q = .ok ()) :
-    ∃ r : PRes Φ, matchPat fuel c.deeper q t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
+    ∃ r : PRes Φ, matchPat .testing fuel c.deeper q t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
       (∃ test, r.cond (Γ.extend (c.temp "ms") σ) = .ok test) ∧
       BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) ∧
       Frame st u (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx := by

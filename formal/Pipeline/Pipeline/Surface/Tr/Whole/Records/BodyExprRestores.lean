@@ -127,6 +127,15 @@ theorem Safe.derivedField a b : Safe (Check.derivedField a b) := by
 theorem Safe.expectedV a b c : Safe (Check.expectedV a b c) := by
   unfold Check.expectedV; lexical_effect
 
+theorem Safe.discard {α : Type} {f : M α} {b r} (h : From b r f) :
+    From b r (discard f) := seq h (fun _ => ret)
+
+theorem Safe.structPattern a b c d e f : Safe (Check.structPattern a b c d e f) := by
+  unfold Check.structPattern; lexical_effect
+
+theorem Safe.resultTy a b : Safe (Check.resultTy a b) := by
+  unfold Check.resultTy; lexical_effect
+
 theorem Safe.pairCheckedV a b c : Safe (Check.pairCheckedV a b c) := by
   unfold Check.pairCheckedV; lexical_effect
 

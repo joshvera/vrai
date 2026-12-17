@@ -18,6 +18,14 @@ theorem Env.valid (e : Env s t) : Valid t j ↔ Valid s j := by
 theorem Unique.outside (d : Unique s) (v : Valid s j) :
     key s j.1 j.2 ∉ s.callableOrder := d.separate _ v.1 _ v.2
 
+/-- The syntactic classification used in declareCallables. Only an
+ordinary signature can schedule its block in the direct pass. -/
+def formulaClass (f : FnItem) : Option Bool := match f.ret with
+  | .mk (.path p []) _ => match p.segments with
+    | [n] => if n.text == "Temporal" then some false else if n.text == "Fairness" then some true else none
+    | _ => none
+  | _ => none
+
 structure Book (s : St) (xs : List Slot) : Prop where
   coverage : ∀ k a, signature (s.callables.get? k) = some a →
     (∃ j ∈ xs, key s j.1 j.2 = k) ∨ ∃ mb ∈ s.pending, mb.key = k
@@ -25,9 +33,11 @@ structure Book (s : St) (xs : List Slot) : Prop where
     ∀ a, signature (s.callables.get? (key s j.1 j.2)) = some a →
       Declaration s (key s j.1 j.2) j.2.2.2 j.1 a
   pending : ∀ mb ∈ s.pending, Queued s mb
+  regular : ∀ j ∈ xs, ∀ a, signature (s.callables.get? (key s j.1 j.2)) = some a →
+    formulaClass j.2.2.2 = none
 
 theorem Book.start (a : Account s []) : Book s [] := by
-  refine ⟨?_,by simp,a.pending⟩
+  refine ⟨?_,by simp,a.pending,by simp⟩
   intro k b sig
   exact .inr ((a.coverage k b sig).resolve_left (by simp))
 
@@ -54,6 +64,9 @@ theorem Book.grow (h : Book s xs) (e : Env s t) (g : Growth s t)
     · obtain ⟨a,d⟩ := h.pending mb old
       exact ⟨a,g.retain d⟩
     · exact news mb new
+  · intro j hj a hit
+    rw [e.keyEq,keep _ (h.listed j hj).1] at hit
+    exact h.regular j hj a hit
 
 theorem Book.effect (h : Book s xs) (e : Effect true s t) (d : Unique t) : Book t xs := by
   apply h.grow e.env (e.growth d.order)
@@ -81,7 +94,7 @@ def putCall (s : St) (k : String) (c : Check.Callable) : St :=
 def Shape (f : FnItem) (c : Check.Callable) : Prop :=
   ∀ a, signature (some c) = some a →
     f.kind = (if a.action then .action else .fn) ∧
-    a.params.length = f.params.length + f.selfParam.toList.length
+    a.params.length = f.params.length + f.selfParam.toList.length ∧ formulaClass f = none
 
 theorem Book.putCall {k c} (h : Book s xs) (v : Valid s j) (eq : key s j.1 j.2 = k)
     (fresh : s.callables.get? k = none) (item : s.fnDefs.get? k = some (j.2.2.2,j.1))
@@ -114,7 +127,7 @@ theorem Book.putCall {k c} (h : Book s xs) (v : Valid s j) (eq : key s j.1 j.2 =
       rw [eq,new]
       refine ⟨env.valid.mpr v,by simp,?_⟩
       intro a sig
-      exact ⟨item,by rw [new]; exact sig,(shape a sig).1,(shape a sig).2⟩
+      exact ⟨item,by rw [new]; exact sig,(shape a sig).1,(shape a sig).2.1⟩
   · intro mb mem
     obtain ⟨a,d⟩ := h.pending mb mem
     have ne : k ≠ mb.key := by
@@ -122,25 +135,36 @@ theorem Book.putCall {k c} (h : Book s xs) (v : Valid s j) (eq : key s j.1 j.2 =
       have hit := d.callable
       rw [← e,fresh] at hit; contradiction
     exact ⟨a,d.item,by rw [keep _ ne]; exact d.callable,d.kind,d.arity⟩
+  · intro i mem a hit
+    rw [env.keyEq] at hit
+    rcases List.mem_append.mp mem with old | last
+    · have ne : k ≠ key s i.1 i.2 := by
+        intro same; apply (h.listed i old).2.1; rwa [← same]
+      rw [keep _ ne] at hit
+      exact h.regular i old a hit
+    · cases List.mem_singleton.mp last
+      rw [eq,new] at hit
+      exact (shape a hit).2.2
 
 structure Stage (s t : St) (js : List Slot) : Prop where
   trail : Trail s t
   cur : t.cur = s.cur
   flags : modeBits t = modeBits s
   clear : t.opaqueTys = s.opaqueTys
+  ledger : Ledger s t
   located : Located s → Located t
   tables : Tables s t
   run : Unique t → ∀ {xs}, Book s xs → Book t (xs ++ js)
 
 theorem Stage.append (a : Stage s t xs) (b : Stage t z ys) : Stage s z (xs ++ ys) := by
   refine ⟨a.trail.trans b.trail,b.cur.trans a.cur,b.flags.trans a.flags,
-    b.clear.trans a.clear,b.located ∘ a.located,a.tables.trans b.tables,?_⟩
+    b.clear.trans a.clear,a.ledger.trans b.ledger,b.located ∘ a.located,a.tables.trans b.tables,?_⟩
   intro d prev h
   rw [← List.append_assoc]
   exact b.run d (a.run (b.trail.unique d) h)
 
 theorem Progress.stage (e : Progress true s t) : Stage s t [] :=
-  ⟨e.toEffect.trail,e.cur,e.flags,e.clear,e.located,e.tables rfl,
+  ⟨e.toEffect.trail,e.cur,e.flags,e.clear,e.ledger,e.located,e.tables rfl,
     fun d _ h => by rw [List.append_nil]; exact h.effect e.toEffect d⟩
 
 theorem Stage.before (e : Progress true s t) (a : Stage t z xs) : Stage s z xs :=
@@ -152,7 +176,7 @@ theorem Stage.after (a : Stage s t xs) (e : Progress true t z) : Stage s z xs :=
 theorem Stage.localUnit {i} (a : Stage {s with cur := i} t xs) :
     Stage s {t with cur := s.cur} xs := by
   refine ⟨⟨⟨a.trail.env.input,a.trail.env.names,a.trail.env.generic⟩,a.trail.order⟩,rfl,a.flags,
-    a.clear,a.located,?_,?_⟩
+    a.clear,a.ledger,a.located,?_,?_⟩
   · exact (Tables.same (s := s) (t := {s with cur := i}) rfl rfl rfl rfl rfl rfl rfl).trans
       (a.tables.trans (.same rfl rfl rfl rfl rfl rfl rfl))
   intro d prev h
@@ -167,7 +191,7 @@ theorem Stage.register {k c} (v : Valid s j) (eq : key s j.1 j.2 = k)
     (fresh : s.callables.get? k = none) (e : Progress true (putItem s k j) z)
     (shape : Shape j.2.2.2 c) : Stage s (putCall z k c) [j] := by
   have env : Env s z := ⟨e.input,(e.names rfl).1,(e.names rfl).2⟩
-  refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.flags,e.clear,e.located,?_,?_⟩
+  refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.flags,e.clear,e.ledger,e.located,?_,?_⟩
   · exact (Tables.same (s := s) (t := putItem s k j) rfl rfl rfl rfl rfl rfl rfl).trans
       ((e.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl))
   intro d prev h

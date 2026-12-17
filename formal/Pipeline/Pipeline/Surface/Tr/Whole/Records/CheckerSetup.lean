@@ -26,7 +26,7 @@ theorem entered {j k a p} (ok : enter j k a s = .ok p) :
   cases last
   cases j <;> exact ⟨rfl,rfl,two.cur.trans one.cur,rfl,two.flags.trans one.flags⟩
 
-private theorem ordinaryLookup {v : Visit} {j : Slot}
+theorem ordinaryLookup {v : Visit} {j : Slot}
     (pre : Effect true s v.before) (d : Unique v.before)
     (valid : Valid s j) (job : v.job = .ordinary j.1 j.2) :
     lookup v = .ok (key s j.1 j.2,signature (s.callables.get? (key s j.1 j.2)),
@@ -85,8 +85,8 @@ theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
 
 /-- Before declareTypes finishes, header resolution can still change.
 Start the ordinary book only once the type names are available. -/
-theorem setupRun (ok : declarations.run s = .ok ([],t)) :
-    Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
+theorem setupWithLedger (ok : declarations.run s = .ok ([],t)) :
+    Ledger s t ∧ Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
     (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
   obtain ⟨_,a,types,h⟩ := bindRun ok
@@ -103,16 +103,20 @@ theorem setupRun (ok : declarations.run s = .ok ([],t)) :
     (((Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)).trans
       (Safe.defineConsts.progress finish))
   have middle := (declare calls).after post
-  refine ⟨Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
+  refine ⟨pre.ledger.trans middle.ledger,Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
     middle.clear.trans pre.clear,middle.located ∘ pre.located,?_⟩
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
   have h := Book.start (empty.grow (pre.growth (middle.trail.unique unique).order))
   exact middle.run unique h
 
+theorem setupRun (ok : declarations.run s = .ok ([],t)) :
+    Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
+    (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := (setupWithLedger ok).2
+
 variable {g : Graph} {m : String} {w : History g m st}
 
-private theorem emptyStart (st : St) : Account (BodyEntry.recordingStart st) [] := by
+theorem emptyStart (st : St) : Account (BodyEntry.recordingStart st) [] := by
   constructor
   · intro k a h
     have miss : (BodyEntry.recordingStart st).callables.get? k = none := by
@@ -137,9 +141,9 @@ theorem setup (p : Phases w) :
   intro v hv
   exact w.completed v (by rw [p.visits]; exact List.mem_append_left _ (List.mem_append_left _ hv))
 
-/-- Popping a pending instance changes the queue alone. Keep both modes
+/-- Popping a pending instance changes the queue alone. Keep all modes
 at every visit, including jobs appended during the drain. -/
-private theorem queueModes {n} {flags : Bool × Bool} (run : (queue n).run s = .ok (xs,t))
+private theorem queueModes {n} {flags : Bool × Bool × Bool} (run : (queue n).run s = .ok (xs,t))
     (on : modeBits s = flags) (writes : ∀ v ∈ xs, modeBits v.after = modeBits v.before) :
     modeBits t = flags ∧ ∀ v ∈ xs, modeBits v.before = flags := by
   refine (drain (xs := []) (P := fun u vs =>

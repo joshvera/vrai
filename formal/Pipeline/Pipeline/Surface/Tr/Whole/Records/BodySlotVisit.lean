@@ -1,0 +1,135 @@
+import Pipeline.Surface.Tr.Whole.Records.BodySlotRoot
+import Pipeline.Surface.Tr.Whole.Records.BodySlotCharge
+
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
+open _root_.Surface
+open BodyLimits.Occurrence
+
+open _root_.Surface.Check (St M)
+variable {s t z st : St} {g : Graph} {m : String} {w : History g m st}
+  {xs ys : List Visit} {v : Visit} {q : Block} {sp : Span}
+
+variable {r out : Address} {j : Job} {fact : Prop}
+
+def quiet (r : Address) (u := 0) : Focus := ⟨r,u,none,false,false⟩
+abbrev Rest (r : Address) := State (quiet r)
+
+private theorem localInput (h : Rest r s) (j : Job) :
+    State (quiet r (home j)) (j.localState s) := by
+  cases j
+  · exact h.atUnit _
+  · exact h.restore (by
+      simp [Mode.ofState,Job.localState,home,h.within,h.instance_,h.synthetic,quiet]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+private theorem localOutput (h : Rest r v.before) (run : Completed v) :
+    ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧
+      (∀ out, State (quiet out (home v.job)) z → Rest out v.after) := by
+  obtain ⟨j,b,t⟩ := v
+  cases j with
+  | ordinary u hdr =>
+    obtain ⟨o,i,f⟩ := hdr
+    obtain ⟨z,ok,rfl⟩ := Pass.inUnitEffect (i := u) (f := Check.defineCallable o i f)
+      (s := b) (t := t) (a := ()) run
+    refine ⟨z,ok,?_⟩
+    intro out keep
+    exact keep.restore (by
+      change { Mode.ofState z with cur := b.cur } = _
+      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  | instanceOf mb =>
+    obtain ⟨z,eq,rfl⟩ := Pass.inUnitEffect (i := mb.unit)
+      (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := t) (a := ()) run
+    simp only [Check.withSubst,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+      StateT.run_pure] at eq
+    obtain ⟨⟨_,y⟩,good,last⟩ := bindResult eq
+    cases last
+    refine ⟨y,Pass.uncatch good (fun _ => ⟨_,rfl⟩),?_⟩
+    intro out keep
+    exact keep.restore (by
+      change { Mode.ofState y with cur := b.cur } = _
+      rw [keep.mode,h.cur]; rfl) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+private theorem marked {b o key} (h : State (quiet r (home j)) s) :
+    State ⟨r,localMode j key⟩ {j.mark key s with selfTy? := o,body := b} := by
+  cases j
+  · exact h.restore (by
+      simp [Mode.ofState,Job.mark,localMode,h.cur,h.instance_,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  · exact h.restore (by
+      simp [Mode.ofState,Job.mark,localMode,h.cur,quiet,home]) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+
+private theorem unmark {key} (h : State ⟨out,localMode j key⟩ s)
+    (clear : j.clear.run s = .ok ((),t)) : State (quiet out (home j)) t := by
+  cases j <;> cases clear
+  · exact h.restore (by simp [Mode.ofState,h.cur,h.instance_,localMode,home])
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  · exact h.restore (by simp [Mode.ofState,h.cur])
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+/-- The body is the only phase allowed to switch the protected type.
+An owner lookup can instantiate generic declarations before scope entry. -/
+theorem transfer (h : Rest r v.before) (run : Completed v)
+    (skip : blockAt v = none → r = out ∧ fact)
+    (body : ∀ q, blockAt v = some q → State ⟨r,localMode v.job q.key⟩ q.start →
+      ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
+        State ⟨out,localMode v.job q.key⟩ z ∧ fact) : Rest out v.after ∧ fact := by
+  obtain ⟨z,run,outside⟩ := localOutput h run
+  rw [dispatch_eq,dispatch] at run
+  obtain ⟨key,b,read,callRun⟩ := bindRun run
+  have ks : Safe (quiet r (home v.job)) v.job.key := by
+    cases v.job <;> unfold Job.key <;> checker_slots
+  have entered := (ks (localInput h _) read).1
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at callRun
+  dsimp only at callRun
+  have lookupAt : lookup v = .ok (key,signature (b.callables.get? key),b) := by
+    rw [lookup,read,okBind]; rfl
+  cases hs : signature (b.callables.get? key) with
+  | none =>
+    rw [hs] at callRun lookupAt
+    obtain ⟨rfl,extra⟩ := skip (by rw [blockAt,lookupAt]; rfl)
+    cases callRun
+    exact ⟨outside _ entered,extra⟩
+  | some sig =>
+    rw [hs] at callRun lookupAt
+    unfold call at callRun
+    obtain ⟨o,y,owner,h₁⟩ := bindRun callRun
+    obtain ⟨args,u,pars,h₂⟩ := bindRun h₁
+    cases parametersUnchanged pars
+    have getOwner : Safe (quiet r (home v.job)) v.job.owner := by
+      cases v.job <;> unfold Job.owner <;> checker_slots
+    have before := (getOwner entered owner).1
+    let q : Block := ⟨key,v.job.item,sig,{v.job.mark key y with selfTy? := o,body := args}⟩
+    have hit : blockAt v = some q := by
+      rw [blockAt,lookupAt]
+      change (enter v.job key sig b).toOption = _
+      simp only [enter,owner,okBind,pars]; rfl
+    rw [StateT.run_bind,StateT.run_modify,pure_bind] at h₂
+    obtain ⟨⟨⟩,a,inside,clear⟩ := bindRun h₂
+    simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,
+      pure_bind,StateT.run_pure] at inside
+    obtain ⟨⟨_,b'⟩,called,reset⟩ := bindResult inside
+    cases reset
+    have nested := Pass.uncatch called (fun _ => ⟨_,rfl⟩)
+    simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,
+      pure_bind,StateT.run_pure] at nested
+    obtain ⟨⟨_,d⟩,done,reset⟩ := bindResult nested
+    cases reset
+    have actual := Pass.uncatch done (fun _ => ⟨_,rfl⟩)
+    obtain ⟨kept,extra⟩ := body q hit (marked before) d actual
+    refine ⟨outside _ (unmark (key := q.key) ?_ clear),extra⟩
+    exact kept.restore kept.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+
+theorem preserve {a : Target} (addr : Tracks a st r) (row : Line st v)
+    (free : a.charge v.job = 0) (run : Completed v)
+    (h : Rest r v.before) : Rest r v.after := by
+  refine (transfer (out := r) (fact := True) h run (fun _ => ⟨rfl,trivial⟩) ?_).1
+  intro q hit before z done
+  have good := addr.later row hit free
+  have clean : Safe ⟨r,localMode v.job q.key⟩ (checkBlock q.sig q.item) := by
+    unfold checkBlock
+    split
+    · exact Safe.stepBlock _ _ good
+    · exact seq (Safe.fnBlock _ _ good) (fun _ _ => ret trivial)
+  exact ⟨(clean before done).1,trivial⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

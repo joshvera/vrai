@@ -186,12 +186,63 @@ Its cached type survives to the final state, where the translator can
 replay the lookup at its fixed depth.
 
 Both statement compositions derive `ConstructorFacts` from selection and
-the reached visit. `GuardTypeAt` still relates the recorded scrutinee to
-its uncoerced checker type. The `experimental-whole-batch` recipe checks
-the changed registry in [the original counterexample](induct-stmt.md)
+the reached visit. ICR #6 supplies the exact scrutinee type.
+The `experimental-whole-batch` recipe checks the changed registry in [the original counterexample](induct-stmt.md)
 and exercises a selected guard with an imported alias, shorthand and a
 later allocation. It tests changes to owner, index, ambiguity, payload,
 generic origin and alias target.
+
+### Expression slots at committed statements (ICR #6)
+
+[BodyHistory.committedExpressionSlot](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotCommitted.lean)
+derives the effective type lookup from the selected visit. A nonnegative
+integer literal can narrow to Nat during its own check. The proof saves
+the slot **after** `expectedV`, before checking the pattern or suffix.
+[SlotInBlock](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlot.lean)
+selects an ordinary let RHS, an action let RHS after a negative probe,
+a matching scrutinee or a predicate tail. It follows the ordered checker
+equations without assuming a final lookup.
+
+The [occurrence count](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotCharge.lean)
+separates later visits by unit, both span endpoints and recording owner.
+The [history proof](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotChain.lean)
+carries the saved value through both pending queues and model lowering.
+For an ordinary write it also excludes a specialized entry that could
+shadow the fallback. Both statement compositions now derive the three
+[storage facts](induct-stmt.md) from the same selected checker run.
+The expression induction still needs its own facts for nested visits.
+
+### Ordered bindings and tests (ICR #7, #509)
+
+For an ordinary destructuring let, a destructured domain binder or a
+destructuring let inside a Result block, [matchBinding](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean)
+uses `false`. Bound action results use `true`. The ordered writes preserve
+`_`, each preorder `(tuple)` slot and the leading `(step)` slot for a
+non-path action result. A nested `Wrap` shadows its previous binding.
+Guards and arms use `matchPat .testing` through payloads and alternatives,
+so a subsequent constructor test still tests `Wrap`. Struct destructuring
+recurses in source field order when enabled. Ordinary recording derives
+`structLets = false` at the visit and carries that fact to each binding.
+
+#### Companion amendment for Result and guarded matches
+
+[BlockTrace](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean)
+follows the loop chosen by `Check.fnBlock`. The ordinary trace retains its
+depth and ordered suffixes. For a Result function with `let x = e?`,
+[ResultSuffixes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyResultTrace.lean)
+checks the operand at `checkDepth`, identifies the same error type as the
+enclosing return type, binds the success type to `x` and continues from
+that post-state. The wrapper has no expression write. The checker allocates
+`$Result` as a nominal type with two arguments in its recording.
+`checkedReached` still follows from the successful checker run alone.
+Selected actions and Boolean predicates recover the ordinary trace.
+
+`BodyExpr.guardedMatchRun` recovers the value context and the actual
+scrutinee check. The scan excludes guarded matches, struct patterns and
+propagation at their own spans. These are limits of the current proof.
+`experimental-whole-batch` checks recording, selection, the precise
+refusals and successful translation, plus a mismatched error type.
+`result-patterns-test` and `match-guards-test` cover the binary behavior.
 
 ## Recover typing and induct on it
 
@@ -284,7 +335,8 @@ succeeds would reintroduce the premise we need to prove.
 | `EmptySetOf`, `EmptyLiteralType` | A set comprehension has zero binders, or an empty sequence or set literal has an incompatible checked layout as defined below. |
 | `OptionStruct` | The node is `.struct` and its recorded type is `.option _`. This includes an empty field list. Paths and calls have separate rules. |
 | `ConstantShorthand`, `AtomShorthand`, `NestedNatShorthand` | An omitted field value resolves to a constant or model atom, or resolves to a local at a nested Nat destination. For the last case `valueOf` checks a synthesized path directly, so the field name gets resolution but no expression-type write. Exclude an independent effective type write at that site. |
-| `BitPattern`, `NestedAlternative`, `RefutableBinding` | Explicit bit-vector pattern, an or-pattern outside arm expansion, or a plain let or binder read as a constructor test. A binding with the same spelling as a constructor needs a separate lookup check. |
+| `BitPattern`, `NestedAlternative` | Explicit bit-vector pattern or an or-pattern outside arm expansion. A constructor spelling in an ordinary binding is a local. |
+| `GuardedMatch`, `ResultTry`, `StructPattern` | Guarded value match, propagating Result let, or struct destructuring. A named variant payload still uses constructor resolution. |
 | `BitDigits`, `BitNot`, `InferredQualifiedSome` | Missing numeric prefix of a fixed-width literal, logical negation on a fixed-width operand, or the inference branch for `Option::Some` with no expected option. |
 | `UnclassifiedIntrinsic` | A call lacks both a declaration and a recognized intrinsic rule. For methods check receiver type, name and arity. This guards against drift in the checker. |
 | `ReceiverForm`, `ForeignMethod` | Call syntax supplies a receiver to a static declaration or omits a declared receiver, or a cross-unit pure receiver function takes arguments or has a result layout other than Bool or Int. |
@@ -438,7 +490,7 @@ also have the following checks.
 | 12 declaration indexes and caches | `Declaration.check_iff` establishes uniqueness from unit declarations, constant order, specialized method history and instance allocations. Keys include the owner for fields. Resolve each cached alias and constant signature again in its own declaration scope. |
 | 5 ordered multimaps | `append_preserves` retains all entries in order. The gate checks the read and insert use the same map and key for atoms, constructors, generic implementations, references and steps. |
 
-The gate inventories 17 declaration updates including the list indexes
+The gate inventories 18 declaration updates including the list indexes
 and five ordered appends. It checks the key used at each declaration map
 insert and distinguishes two test initializers. For spans and bounds,
 15 record updates and 25 calls to `noteRes`, `notePat`, `expectedV` and

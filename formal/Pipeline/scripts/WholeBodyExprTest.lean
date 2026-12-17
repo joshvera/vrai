@@ -55,7 +55,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
     ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
-    ``Descent.subsetLeft, ``Descent.lessTerm, ``contextIndexRun, ``armOrder.perm, ``matchRun,
+    ``Descent.subsetLeft, ``Descent.lessTerm, ``contextIndexRun, ``armOrder.perm, ``plainArmAt, ``guardedMatchRun, ``matchRun,
     ``ArmSteps.rowIndices, ``sourceRows, ``sourceRows_indices, ``ArmSchedule.atIndex,
     ``ArmPlan.translate, ``Descent.matchTerm, ``BoolArms.ordered, ``ArmWork.plan,
     ``ArmSchedule.atArm, ``Stops.always, ``boundLets, ``QueueScan.ordered, ``narrowPattern,

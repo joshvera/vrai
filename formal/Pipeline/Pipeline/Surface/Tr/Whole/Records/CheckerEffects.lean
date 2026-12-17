@@ -8,9 +8,9 @@ open _root_.Surface
 open _root_.Surface.Check (St M Diag Ty)
 namespace Pass
 
-/-- The checker chooses both modes at entry. A subcomputation may
-change the current unit or receiver while retaining these two bits. -/
-def modeBits (s : St) : Bool × Bool := (s.record, s.staticOnly)
+/-- The checker chooses all modes at entry. A subcomputation may
+change the current unit or receiver while retaining all three bits. -/
+def modeBits (s : St) : Bool × Bool × Bool := (s.record, s.staticOnly, s.structLets)
 
 structure Effect (locked : Bool) (s t : St) : Prop where
   input : Stable s t
@@ -28,7 +28,10 @@ theorem Effect.record (h : Effect b s t) : t.record = s.record :=
   congrArg Prod.fst h.flags
 
 theorem Effect.staticOnly (h : Effect b s t) : t.staticOnly = s.staticOnly :=
-  congrArg Prod.snd h.flags
+  congrArg (fun f => f.2.1) h.flags
+
+theorem Effect.structLets (h : Effect b s t) : t.structLets = s.structLets :=
+  congrArg (fun f => f.2.2) h.flags
 
 theorem Effect.same (input : Stable s t) (cur : t.cur = s.cur) (flags : modeBits t = modeBits s)
     (names : b = true → t.names = s.names ∧ t.genericStructs = s.genericStructs)
@@ -77,24 +80,46 @@ theorem Tables.trans (x : Tables s t) (y : Tables t u) : Tables s u :=
     fun i h => (y.origin i (Nat.lt_of_lt_of_le h x.size)).trans (x.origin i h),
     fun k a h => y.cache k a (x.cache k a h)⟩
 
+/-- Every queued definition comes from an impl in the recorded unit. -/
+def HasImpl (units : Array Check.SrcUnit) (u : Nat) (j : ImplItem) : Prop :=
+  u < units.size ∧ Item.impl j ∈ units[u]!.file.items
+
+def HasMethod (units : Array Check.SrcUnit) (u : Nat) (f : FnItem) : Prop :=
+  u < units.size ∧ ∃ j, Item.impl j ∈ units[u]!.file.items ∧ f ∈ j.items
+
+/-- The queue is the unconsumed suffix of the registration order. A
+successful subcomputation preserves the already consumed prefix. -/
+def Ledger (s t : St) : Prop :=
+  ∀ xs, s.callableOrder.reverse = xs ++ s.pending.map (·.key) →
+    t.callableOrder.reverse = xs ++ t.pending.map (·.key)
+
+theorem Ledger.same (order : t.callableOrder = s.callableOrder)
+    (queue : t.pending = s.pending) : Ledger s t := by
+  unfold Ledger; rw [order,queue]; exact fun _ h => h
+
+theorem Ledger.trans (x : Ledger s t) (y : Ledger t u) : Ledger s u :=
+  fun xs => y xs ∘ x xs
+
 /-- Pending jobs inherit their unit from a registered impl. No current
 unit, receiver or block-local field appears in this predicate. -/
 def Located (s : St) : Prop :=
-  (∀ k is, s.genericImpls.get? k = some is → ∀ u j, (u,j) ∈ is → u < s.units.size) ∧
-  (∀ u j, (u,j) ∈ s.builtinImpls → u < s.units.size) ∧
-  (∀ mb ∈ s.pending, mb.unit < s.units.size)
+  (∀ k is, s.genericImpls.get? k = some is → ∀ u j, (u,j) ∈ is → HasImpl s.units u j) ∧
+  (∀ u j, (u,j) ∈ s.builtinImpls → HasImpl s.units u j) ∧
+  (∀ mb ∈ s.pending, HasMethod s.units mb.unit mb.item)
 
 /-- Keep the original effect projection available to callers which only
 need the callable log. Its fields alone do not imply table stability. -/
 structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t where
   clear : t.opaqueTys = s.opaqueTys
+  ledger : Ledger s t
   located : Located s → Located t
   tables : locked = true → Tables s t
 
-theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,id,fun _ => .refl _⟩
+theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,fun _ => .refl _⟩
 
 theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
-  ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,y.located ∘ x.located,fun h => (x.tables h).trans (y.tables h)⟩
+  ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,x.ledger.trans y.ledger,
+    y.located ∘ x.located,fun h => (x.tables h).trans (y.tables h)⟩
 
 /-- Keeping an arbitrary earlier state allows a recording write to use
 a snapshot obtained from get, including inside a conditional. -/
@@ -166,6 +191,18 @@ theorem loop {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
     · apply ret
     · apply ih
 
+theorem forMembers {b r} {α β : Type} {xs : List α} {init : β}
+    {f : α → β → M (ForInStep β)}
+    (h : ∀ a ∈ xs, ∀ c, From b r (f a c)) : From b r (forIn xs init f) := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil]; exact ret
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    apply seq (h x (.head _) init)
+    intro n; cases n
+    · exact ret
+    · exact ih (fun a ha => h a (.tail _ ha))
+
 theorem rangeLoop {xs : Std.Legacy.Range} {init : β} {step : Nat → β → M (ForInStep β)}
     (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by
   rw [Std.Legacy.Range.forIn_eq_forIn_range']
@@ -218,7 +255,7 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
-  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.located,?_⟩
+  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))

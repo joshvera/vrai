@@ -71,6 +71,24 @@ private theorem bindingFree {root : Option Var} {p t σ f ws} {v : Var}
   | succ n ih =>
     obtain ⟨kind,sp⟩ := p
     cases kind <;> rw [bindingWrites.eq_def] at ok <;> dsimp only at ok <;> try contradiction
+    case named =>
+      split at ok <;> try contradiction
+      split at ok <;> try contradiction
+      rename_i fs _
+      cases lay : fs.mapM (c.lay ·.ty) with
+      | error _ => rw [lay] at ok; contradiction
+      | ok ts =>
+        rw [lay] at ok
+        simp only [Bind.bind,Except.bind] at ok
+        split at ok <;> try contradiction
+        rename_i ys parts
+        cases ok
+        intro w mem
+        obtain ⟨us,hit,first⟩ := List.mem_flatten.mp mem
+        obtain ⟨⟨x,q⟩,run⟩ := mapMember parts hit
+        dsimp only at run
+        split at run <;> try contradiction
+        exact ih (by simp) run _ first
     case tuple ps =>
       split at ok <;> try contradiction
       split at ok <;> try contradiction
@@ -126,8 +144,8 @@ private theorem Room.binding {p t σ bound} {r : PRes Φ} (h : Room c)
   · exact good
 
 private theorem Room.pattern (Φ : FnTyEnv) (n : Nat) :
-    (∀ c p t σ v (r : PRes Φ), matchPat n c p t σ v = .ok r → Room c → Room r.cx) ∧
-    (∀ c ts v ps (a r : PRes Φ), subPats n c ts v ps a = .ok r → Room a.cx → Room r.cx) ∧
+    (∀ c p t σ v (r : PRes Φ), matchPat .testing n c p t σ v = .ok r → Room c → Room r.cx) ∧
+    (∀ c ts v ps (a r : PRes Φ), subPats .testing n c ts v ps a = .ok r → Room a.cx → Room r.cx) ∧
     (∀ c x ts i fs ps σ v (r : PRes Φ), payload n c x ts i fs ps σ v = .ok r → Room c → Room r.cx) := by
   induction n with
   | zero =>

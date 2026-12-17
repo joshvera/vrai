@@ -194,10 +194,14 @@ experimental-whole-batch:
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
+    grep -Fxq 'Verified 29 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
+    grep -Fxq 'Checked wildcard, empty tuple, Wrap shadowing and nested struct bindings' "$log"
     grep -Fxq 'Checked Some(None) translation at five and six fuel' "$log"
-    grep -Fxq 'Verified 306 statement axiom reports' "$log"
+    grep -Fxq 'Verified 361 statement axiom reports' "$log"
+    grep -Fxq 'Checked tuple coercions, literal narrowing and instance type conflicts' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
     grep -Fxq 'Verified 30 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
@@ -212,7 +216,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shadowing and retained writes across tuple lets, match arms and an action probe' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprTyped Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 220 expression axiom reports' "$log"
+    grep -Fxq 'Verified 222 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
     grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
     grep -Fxq 'Checked typed chains with inferred and expected containers and skipped bit-vector prefixes' "$log"
@@ -235,12 +239,16 @@ experimental-whole-batch:
     grep -Fxq 'Checked flat shadowing and ordered retry after a successful constructor' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
     lake env lean -j1 scripts/WholeBodyFamiliesTest.lean | tee "$log"
-    grep -Fxq 'Verified 26 expression and record composition axiom reports' "$log"
+    grep -Fxq 'Verified 27 expression and record composition axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     # A panic can return a default value and leave the evaluation successful.
     if grep -q '^PANIC ' "$log"; then exit 1; fi
+    grep -Fxq 'Checked constructor shadowing and arm tests in predicates and actions' "$log"
+    grep -Fxq 'Checked struct and guarded matches, Result continuation and incompatible error type' "$log"
     grep -Fxq 'Checked bare and qualified constructor fuel in require let' "$log"
     grep -Fxq 'Checked ordinary and static recording after an annotated binding' "$log"
+    grep -Fxq 'Checked committed guard, disjoint write, same-site replay and duplicate syntax' "$log"
+    grep -Fxq 'Checked ordinary and instance narrowing across units, end offsets and late visits' "$log"
     grep -Fxq 'Verified ordered constructor probes and six registry mutations' "$log"
     grep -Fxq 'Checked zero and one segment pattern bindings in guard suffixes' "$log"
     grep -Fxq 'Rejected an unresolved qualified pattern path' "$log"
@@ -312,7 +320,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked generic alias substitutions in both orders' "$log"
     lake env lean -j1 scripts/CheckerWritesTest.lean | tee "$log"
     grep -Fxq 'Checked 11 recording tables and 19 semantic maps' "$log"
-    grep -Fxq 'Checked 30 key policies, 17 declaration updates and 5 ordered appends' "$log"
+    grep -Fxq 'Checked 30 key policies, 18 declaration updates and 5 ordered appends' "$log"
     grep -Eq '^Checked [1-9][0-9]* checker write sites with clean and conflicting inputs$' "$log"
 
 # Experimental #248. Audit both stateless proofs and check the sums_even mutations.

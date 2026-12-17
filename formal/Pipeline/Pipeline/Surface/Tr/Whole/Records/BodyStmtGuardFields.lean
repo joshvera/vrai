@@ -18,7 +18,7 @@ def Translates (a : Cx) (b : St) (p : Pattern) (t : CTy) (z : St) : Prop :=
   ∀ {Φ : FnTyEnv} {c : Cx} {x : Var} {ξ τ : Ty} {v : Open Φ τ} {n : Nat},
     c.st = a.st → c.unit = a.unit → lay a.st layDepth t = some τ → Protected c x → Reads x ξ v →
     BodyLimits.pattern a false n t p = .ok () →
-    ∃ r, matchPat n c p t τ v = .ok r ∧ Valid x ξ b z c r
+    ∃ r, matchPat .testing n c p t τ v = .ok r ∧ Valid x ξ b z c r
 
 /-- Only matching checked children in traversal order. The index need
 not increase, since a named pattern may permute or omit fields. -/
@@ -90,7 +90,7 @@ theorem Fields.run {v : Open Φ (Front.tupTy ts)} {acc : PRes Φ} {start : St} {
     (fields : Fields a ts b qs rs z) (room : FieldBudget a n qs)
     (same : c.st = a.st) (unit : c.unit = a.unit) (safe : Protected c x) (read : Reads x ξ v)
     (prior : Valid x ξ start b c acc) :
-    ∃ r, subPats n cx ts v rs acc = .ok r ∧ Valid x ξ start z c r := by
+    ∃ r, subPats .testing n cx ts v rs acc = .ok r ∧ Valid x ξ start z c r := by
   induction fields generalizing n acc with
   | nil =>
     cases n

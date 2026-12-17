@@ -166,6 +166,16 @@ applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
+The ICR #7 merge separates pattern testing from binding. Ordered arms
+use `matchPat .testing` and let statements use `matchBinding`. The proof
+that temporary names remain free follows named struct fields as well as
+tuple components. The checker now sends ordinary matches through the
+guarded arm loop with every guard absent. `plainArmAt` recovers the
+original arm and shows that the coverage filter retains every row.
+`guardedMatchRun` exposes the scrutinee check in a value context. The
+selected scan rules out that expression via `Scanned.notGuarded`.
+The checker records Result continuations separately in `ResultTrace`.
+
 Checkpoint 20 narrows `nestedBlock` to blocks with a nonempty statement
 prefix. The count stays at 22 named obligations. For a block with only a
 tail, `emptyBlockRun` recovers the checker input after scope entry, the
@@ -522,8 +532,10 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 220 named results for dependencies outside `propext`,
-`Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+It checks 222 named results for dependencies outside `propext`,
+`Classical.choice` and `Quot.sound`. The unfinished
+[expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
+is separate from the gated modules.
 [WholeBodyExprFramesTest](../../formal/Pipeline/scripts/WholeBodyExprFramesTest.lean)
 checks ten frame and context results separately. It verifies that a bare
 atom resolves in a model constant and is rejected after a let in a function
@@ -724,7 +736,7 @@ relating the two traversals and their active signatures.
 ## Constructor enumeration
 
 Comparing [`ExprKind`](../../formal/Surface/Surface/Syntax.lean#L58)
-with the outer alternatives of [`exprBodyAt`](../../formal/Surface/Surface/Check/Expr.lean#L725)
+with the outer alternatives of [`exprBodyAt`](../../formal/Surface/Surface/Check/Expr.lean#L776)
 gives the same 37 constructors. Repeated `any` and `quant` alternatives
 count once each. The table is a source audit, not a proof.
 
@@ -734,7 +746,8 @@ count once each. The table is a source audit, not a proof.
 | Reads and projections | `path`, `genericPath`, `selfValue`, `field`, `component`, `index` |
 | Operations and calls | `unary`, `binary`, `range`, `call`, `method` |
 | Static literals rejected in ordinary bodies | `floatLit`, `charLit`, `strLit` |
-| Rejected as values | `hole`, `guardedMatch`, `try_`, `within`, `any`, `random`, `closure`, `lambda` |
+| Excluded by the value scan | `guardedMatch` |
+| Rejected by the ordinary value checker | `hole`, `try_`, `within`, `any`, `random`, `closure`, `lambda` |
 | Products, collections and binders | `tuple`, `set`, `setOf`, `map`, `mapOf`, `seq`, `seqOf`, `quant` |
 | Record, branch and block interfaces | `struct`, `if_`, `match_`, `block` |
 

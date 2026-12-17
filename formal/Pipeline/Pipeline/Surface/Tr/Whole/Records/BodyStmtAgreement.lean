@@ -27,9 +27,23 @@ def Prefixes (a : Cx) : Nat → St → Pattern → CTy → Prop
     | .tuple ps => ∀ cs, t = .tuple cs → Each d (Prefixes a d) b (ps.zip cs)
     | .positional path ps => Prefix a d b path t ∧ WithFields d b path t fun u fs =>
       Each d (Prefixes a d) u (ps.zip (fs.map (·.ty)))
-    | .named path xs _ => Prefix a d b path t ∧ WithFields d b path t fun u fs =>
+    | .named path xs _ => variants a.st t ≠ none →
+      (Check.structFields t).run b = .ok (none,b) ∧
+      Prefix a d b path t ∧ WithFields d b path t fun u fs =>
       Each d (Prefixes a d) u (namedSites fs xs)
     | _ => True
+
+theorem namedVariant {fs} (hit : BodyLimits.constructorFields a t p = some fs) :
+    variants a.st t ≠ none := by
+  intro empty
+  unfold BodyLimits.constructorFields at hit
+  cases h : a.lookupCtor t p with
+  | none => rw [h] at hit; contradiction
+  | some row =>
+    obtain ⟨i,name,fields⟩ := row
+    obtain ⟨_,ok,_⟩ := lookupIndex h
+    rw [ctorInfo,empty] at ok
+    contradiction
 
 private theorem siblings
     (ih : ∀ {b n q t}, n < d → BodyLimits.pattern a false n t q = .ok () →
@@ -83,7 +97,14 @@ theorem Prefixes.lookups (unit : a.unit < a.st.units.size) (clear : a.st.opaqueT
         exact siblings @ih (n := n+1-2) (by omega)
           (fieldBudget (s := s) (n := n) (cost := 2) scan) (facts.2 hit rows)
       case named path xs other =>
+        have tagged : variants a.st t ≠ none := by
+          rw [BodyLimits.pattern.eq_def] at scan
+          cases h : BodyLimits.constructorFields a t path with
+          | some fs => exact namedVariant h
+          | none => simp only [h,Bool.false_eq_true,↓reduceIte] at scan; contradiction
+        obtain ⟨noStruct,facts⟩ := facts tagged
         rw [Lookups.eq_def]
+        refine ⟨noStruct,?_⟩
         intro i m cs u hit rows
         obtain ⟨lex,table⟩ := facts.1.table unit clear hit rows
         refine ⟨lex,table,?_⟩

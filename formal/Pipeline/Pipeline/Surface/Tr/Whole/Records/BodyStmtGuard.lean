@@ -34,14 +34,15 @@ private theorem loopQuery {xs : List α} {init : β} {step : α → β → M (Fo
     · apply ih
 
 private theorem headsQuery (t : Check.Ty) : Query (Check.heads t) := by
-  cases t <;> unfold Check.heads <;> dsimp only <;> try apply retQuery
+  intro s v u run
+  cases t <;> unfold Check.heads at run <;>
+    simp only [Check.structFields,Check.variantCtors,Check.defOf,StateT.run_bind,
+      StateT.run_get,pure_bind,StateT.run_pure] at run
   all_goals
-    apply seqQuery
-    · intro s x u h
-      simp only [Check.variantCtors, Check.defOf, StateT.run_bind, StateT.run_get,
-        pure_bind, StateT.run_pure] at h
-      repeat' first | split at h | cases h | rfl
-    · intro x; cases x <;> apply retQuery
+    repeat' first
+      | (cases run; rfl)
+      | split at run
+      | simp only [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
 
 private theorem uncoveredQuery (n : Nat) ts rows : Query (Check.uncoveredAt n ts rows) := by
   induction n generalizing ts rows with
@@ -74,7 +75,7 @@ In particular the empty path and a singleton empty identifier agree. -/
 theorem guardName {c : Cx} {p : _root_.Surface.Path} {t : Check.Ty} {s : Span}
     {Φ : FnTyEnv} {τ : Ty} {v : Open Φ τ} {n : Nat}
     (miss : ctorOf c t p = .ok none) (short : p.segments.length ≤ 1) :
-    matchPat (n+1) c (.mk (.path p) s) t τ v = .ok
+    matchPat .testing (n+1) c (.mk (.path p) s) t τ v = .ok
       ⟨trueO,true,[⟨c.name (Check.pathText p),τ,v⟩],c.bind (Check.pathText p)⟩ := by
   rw [matchPat.eq_def]
   simp only [miss,Bind.bind,Except.bind]

@@ -20,20 +20,6 @@ theorem recordingAtEntry : RecordingAtEntry := by
   rw [BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)]
   rfl
 
-/-- The selector supplies the table even before a model frame is built.
-Use the predicate at its requested index, including repeated keys. -/
-theorem selectedTables (selected : roots st = .ok rs) : Tables rs := by
-  obtain ⟨initial,next,tests⟩ := BodyLimits.roots_installed selected
-  intro step r c req
-  cases step with
-  | true =>
-    rcases req with ⟨rfl,_,_⟩ | ⟨rfl,_,_⟩
-    · exact initial
-    · exact next
-  | false =>
-    obtain ⟨⟨i,p,hit,rfl⟩,_⟩ := req
-    exact tests p (List.mem_of_getElem? hit)
-
 end BodySound
 
 namespace BodyStmt
@@ -79,20 +65,6 @@ theorem committedRecording {key start} (w : History g m st)
     simp only [BodyEntry.entryAt,BodyEntry.Recording.input,← replayInput w,BodyHistory.pick,
       run,BodyHistory.okBind,missing] at read
     contradiction
-
-/-- Both kinds of statement head preserve the two checker modes.
-For a value binding the annotation, RHS and pattern run in order. -/
-theorem headEffect {step : Bool} {d stmt b u}
-    (head : (if step then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),u)) :
-    BodyHistory.Pass.Effect true b u := by
-  cases step with
-  | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).run head
-  | false =>
-    cases valueHead head with
-    | value read expr pat _ _ =>
-      have safe := BodyHistory.Pass.step d
-      exact ((annotationEffect read).trans ((safe.exprAt _ _).run expr)).trans
-        ((safe.letPatternAt _ _ _).run pat)
 
 /-- No recording hypothesis on any intermediate frame. Even the
 unframed path starts at the committed block and uses checked heads. -/

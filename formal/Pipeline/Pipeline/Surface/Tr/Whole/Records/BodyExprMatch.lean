@@ -67,9 +67,12 @@ private def armLoop (d : Nat) (arms : List Arm) (input : Check.Ty) (sp : Span)
   let mut first := first
   let mut out := out
   for i in indices do
-    let .mk pat body _ := arms[i]!
+    -- Keep the checker's pair elimination until armCons exposes this arm.
+    let (.mk pat body _, guardExpr) := (arms[i]!, (none : Option SExpr))
     let (pv, bvv) ← Check.scope do
       let pv ← Check.patternAt d pat input none
+      if let some g := guardExpr then
+        discard <| Check.exprAt d g (some .bool)
       let bvv ← Check.exprAt d body t
       return (pv, bvv)
     if t.isNone then
@@ -148,11 +151,21 @@ private theorem checkedArms
       exact layout
     · simpa only [List.append_assoc,List.singleton_append] using And.intro cover plain
 
+/-- The checker shares the arm loop with guarded matches. For an ordinary
+match each lookup has no guard, including the default at an invalid index. -/
+theorem plainArmAt (arms : List Arm) (i : Nat) :
+    (arms.map (fun a => (a,(none : Option SExpr))))[i]! = (arms[i]!,none) := by
+  rw [List.getElem!_eq_getElem?_getD,List.getElem!_eq_getElem?_getD,List.getElem?_map]
+  cases arms[i]? <;> rfl
+
 theorem matchRun {x : SExpr}
     (run : (Check.exprBodyAt (d+1) (.mk (.match_ x arms) sp) w).run b = .ok (v,z)) :
     ∃ y a, (Check.exprAt d x none).run b = .ok (y,a) ∧ ArmSchedule d arms y.ty sp a w v z := by
   rw [Check.exprBodyAt.eq_def] at run
-  simp only [_root_.Surface.Expr.k] at run
+  have unguarded (xs : List ArmRow) : xs.filter (fun _ => true) = xs :=
+    List.filter_eq_self.mpr (fun _ _ => rfl)
+  simp only [_root_.Surface.Expr.k,List.length_map,plainArmAt,Option.isNone_none,
+    unguarded] at run
   obtain ⟨y,a,scrut,rest⟩ := bindRun run
   refine ⟨y,a,scrut,?_⟩
   have schedule {indices} (order : armOrder arms a w indices)
@@ -412,7 +425,7 @@ inductive QueueScan (c : Cx) (t : Check.Ty) : Nat → List Arm → Prop where
       QueueScan c t (n+1) (.mk p e asp :: rest)
 
 theorem Stops.always {p n} {r : PRes Φ} {v : Open Φ σ}
-    (stop : Stops c t p) (test : matchPat n c.deeper p t σ v = .ok r) : r.isTrue = true := by
+    (stop : Stops c t p) (test : matchPat .testing n c.deeper p t σ v = .ok r) : r.isTrue = true := by
   cases n with
   | zero => rw [matchPat.eq_def] at test; contradiction
   | succ n =>
@@ -443,7 +456,7 @@ def HeadReady (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
     (arms : List Arm) : Prop :=
   ∀ {p e n j}, FromArms arms p e → (∀ ps sp, p ≠ Pattern.mk (.or ps) sp) →
     BodyLimits.pattern c false n t p = .ok () → BodyLimits.AtTypeScan j c n e →
-    ∃ r : PRes Φ, matchPat n c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
+    ∃ r : PRes Φ, matchPat .testing n c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
       (∃ a, r.cond (Γ.extend (c.temp "ms") σ) = .ok a) ∧
       ∃ b, Matching.Bound (fun Δ => trAt n Φ Δ r.cx τ e) r.lets (Γ.extend (c.temp "ms") σ) b
 
@@ -482,7 +495,7 @@ theorem QueueScan.ordered (scan : QueueScan c t k arms)
 a tuple layout. Pattern dispatch is otherwise independent of this type. -/
 theorem narrowPattern {p : Pattern} {n : Nat} {v : Open Φ σ}
     (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat)) :
-    matchPat n c p t σ v = matchPat n c p input σ v ∧
+    matchPat .testing n c p t σ v = matchPat .testing n c p input σ v ∧
     BodyLimits.pattern c false n t p = BodyLimits.pattern c false n input p := by
   rcases origin with rfl | ⟨narrows,rfl⟩
   · exact ⟨rfl,rfl⟩
@@ -503,7 +516,7 @@ ordered matcher never hands the body an arbitrary pattern result. -/
 inductive ArmContext (c : Cx) (t : Check.Ty) (σ : Ty) (arms : List Arm)
     (original : Pattern) (e : SExpr) (n : Nat) : Cx → Prop where
   | ordered {p} {Φ : FnTyEnv} {r : PRes Φ} (choice : Alternative original p)
-      (test : matchPat n c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r) :
+      (test : matchPat .testing n c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r) :
       ArmContext c t σ arms original e n r.cx
   | flat {ctors ctor binds}
       (names : c.ctorInfo t = .ok ctors) (inTable : ctor ∈ ctors)

@@ -1,0 +1,132 @@
+import Pipeline.Surface.Tr.Whole.Records.BodySlotVisit
+
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
+open _root_.Surface
+open BodyLimits.Occurrence
+
+open _root_.Surface.Check (St M)
+variable {s t z st : St} {g : Graph} {m : String} {w : History g m st}
+  {xs ys : List Visit} {v : Visit} {q : Block} {sp : Span}
+
+/-- The links between visits include pop, the model pass and the
+restoration of the effects field. All preserve an arbitrary slot. -/
+def Link (s t : St) : Prop := ∀ r, Rest r s → Rest r t
+
+theorem Link.refl (s) : Link s s := fun _ => id
+theorem Link.trans (a : Link s t) (b : Link t z) : Link s z := fun r => b r ∘ a r
+
+inductive Chain : St → St → List Visit → Prop where
+  | stop {s t : St} : Link s t → Chain s t []
+  | next {s t : St} {v : Visit} {xs : List Visit} : Link s v.before → Chain v.after t xs → Chain s t (v :: xs)
+
+theorem Chain.prepend (a : Link s t) (b : Chain t z xs) : Chain s z xs := by
+  cases b with
+  | stop h => exact .stop (a.trans h)
+  | next h rest => exact .next (a.trans h) rest
+
+theorem Chain.append (a : Chain s t xs) (b : Chain t z ys) : Chain s z (xs ++ ys) := by
+  induction a with
+  | stop h => exact Chain.prepend h b
+  | next h _ ih => exact .next h (ih b)
+
+theorem Chain.cut (h : Chain s t (xs ++ v :: ys)) :
+    Chain s v.before xs ∧ Chain v.after t ys := by
+  induction xs generalizing s with
+  | nil =>
+    cases h with
+    | next l r => exact ⟨.stop l,r⟩
+  | cons x xs ih =>
+    cases h with
+    | next l rest =>
+      obtain ⟨p,q⟩ := ih rest
+      exact ⟨.next l p,q⟩
+
+private theorem chainHeaders {u hs} (run : (headers u hs).run s = .ok (xs,t)) : Chain s t xs := by
+  unfold headers at run
+  induction hs generalizing s xs with
+  | nil => rw [List.mapM_nil] at run; cases run; exact .stop (.refl _)
+  | cons h hs ih =>
+    rw [List.mapM_cons] at run
+    obtain ⟨v,b,one,rest⟩ := bindRun run
+    obtain ⟨vs,c,more,last⟩ := bindRun rest
+    cases last
+    unfold BodyHistory.visit at one
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at one
+    obtain ⟨⟨⟩,z,_,last⟩ := bindRun one
+    cases last
+    exact .next (.refl _) (ih more)
+
+private theorem chainDirect {us} (run : (ordinary us).run s = .ok (xs,t)) : Chain s t xs := by
+  induction us generalizing s xs with
+  | nil => rw [ordinary] at run; cases run; exact .stop (.refl _)
+  | cons u us ih =>
+    rw [ordinary,StateT.run_bind,Pass.localItems,okBind] at run
+    obtain ⟨vs,c,one,h⟩ := bindRun run
+    obtain ⟨more,d,rest,last⟩ := bindRun h
+    cases last
+    exact (chainHeaders one).append (ih rest)
+
+theorem chainQueue {n} (run : (queue n).run s = .ok (xs,t)) : Chain s t xs := by
+  suffices Chain s t ([] ++ xs) from this
+  refine (drain (P := Chain s) (Q := fun _ => True) ?_ run (.stop (.refl _)) (by simp)).2
+  intro b prev mb ms z _ pre _
+  refine pre.append (.next ?_ (.stop (.refl _)))
+  intro r h
+  exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+
+theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
+  have model : Link p.defined p.lowered := fun r h => (Safe.model (quiet r) h p.model).1
+  have last : Link p.drained st := by
+    have eq := w.output
+    rw [p.finished] at eq
+    apply (show ∀ a : St, a = {p.drained with effects := st.effects} → Link p.drained a from ?_) st eq
+    rintro a rfl r h
+    exact h.restore h.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  rw [p.visits]
+  exact ((chainDirect p.calls).append (chainQueue p.first)).append
+    (.prepend model (by simpa using (chainQueue p.second).append (.stop last)))
+
+
+variable {a : Target} {r : Address}
+
+theorem Chain.run (h : Chain s t xs) (addr : Tracks a st r)
+    (jobs : ∀ v ∈ xs, Line st v ∧ Completed v) (none : a.total xs = 0)
+    (input : Rest r s) : Rest r t := by
+  induction h with
+  | stop link => exact link _ input
+  | @next b c v vs link _ ih =>
+    change a.total ([v] ++ vs) = 0 at none
+    rw [Target.add,Target.single,Nat.add_eq_zero_iff] at none
+    obtain ⟨row,done⟩ := jobs _ (.head _)
+    exact ih (fun x i => jobs x (.tail _ i)) none.2 (preserve addr row none.1 done (link _ input))
+
+theorem through {before after : Address} {fact : Prop} (p : Phases w)
+    (inj : BodyLimits.SpanInjective st) (uniq : Pass.Unique st)
+    (mem : v ∈ w.visits) (one : a.charge v.job = 1)
+    (pre : Tracks a st before) (post : Tracks a st after)
+    (fresh : before.expected = none)
+    (spent : before.owner = none → 1 ≤ weight before.span (sourceFns st before.unit))
+    (atSite : Rest before v.before → Rest after v.after ∧ fact) :
+    after.stored st ∧ fact := by
+  obtain ⟨front,back,eq⟩ := List.append_of_mem mem
+  have chain := sequence p
+  have total := bounded (a := a) p inj uniq
+  have all : ∀ v ∈ w.visits, Line st v ∧ Completed v :=
+    fun v hv => ⟨lines p uniq hv,w.completed v hv⟩
+  rw [eq] at chain total all
+  change a.total (front ++ ([v] ++ back)) ≤ 1 at total
+  rw [Target.add,Target.add,Target.single,one] at total
+  obtain ⟨left,right⟩ := chain.cut
+  obtain ⟨leftJobs,rightJobs⟩ := List.forall_mem_append.mp all
+  have source : Rest before w.source := by
+    apply startAt (k := quiet before) w.input fresh
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact inj
+    · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+      exact spent
+  have beginPass := ((Safe.declarations (quiet before)) source p.setup).1
+  obtain ⟨written,result⟩ := atSite (left.run pre leftJobs (by omega) beginPass)
+  have endPass := right.run post (fun x i => rightJobs x (.tail _ i)) (by omega) written
+  exact ⟨endPass.stored,result⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
