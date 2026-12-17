@@ -14,7 +14,7 @@ variable {g : Graph} {m : String} {st : St} {rs : RequestRoots st}
 
 /-- Use the dispatched occurrence selected by the recording replay.
 Coverage alone would only give some visit with the requested key. -/
-private theorem actionEntry (w : History g m st) (selected : BodyLimits.roots st = .ok rs)
+theorem actionEntry (w : History g m st) (selected : BodyLimits.roots st = .ok rs)
     {r} (entry : BodyEntry.Entry rs true r b c) :
     ∃ i q, At w i q ∧ q.sig.action = true ∧ q.item = r.fn ∧
       Check.enter.run q.start = .ok ((),b) := by
