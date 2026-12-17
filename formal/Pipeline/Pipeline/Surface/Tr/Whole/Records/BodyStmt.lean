@@ -1,5 +1,5 @@
-import Pipeline.Surface.Tr.Whole.Records.BodySites
-import Pipeline.Surface.Tr.Expr
+import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Model
 
 /-! F0019, #440. Induct on successful checker runs inside a lexical scope.
 The checker's loop keeps its depth across statements. Translation spends
@@ -293,38 +293,176 @@ theorem guardRun {e : SExpr}
     exact ⟨w,rfl⟩
 
 
-/- Checkpoint instantiations. Keep these local until the environment and
-budget invariant and the mutual child hypotheses are available from #440.
-Live indexes a reached suffix by its checker state, remaining translation
-fuel and target context. A guard preserves that context. A binding must
-supply the suffix invariant in the extended context, not at block entry.
-The fuel index k denotes k+1 available units at the block.
+/- Temporary local projection of #440 Reached. Only the source path and
+typing facts are evidence here. In particular no read of an annotation,
+coercion or resolution table is assumed to agree with a fresh check. -/
+variable {st : St} {rs : BodyLimits.RequestRoots st}
 
-Open laws for round 8 (see docs/research/induct-stmt.md). Annotation
+/-- A fresh extension can add variables but cannot change an existing one. -/
+def Extends (Γ Δ : TyEnv) : Prop := ∀ x τ, Γ x = some τ → Δ x = some τ
+
+structure Scope (b : St) (Γ : TyEnv) (c : Cx) : Prop where
+  receiver : b.body.hasSelf = true → ∃ x τ, c.self = some x ∧
+    Front.lay c.st Front.layDepth b.body.selfTy = some τ ∧ Γ x = some τ
+  visible : ∀ name t info,
+    (b.body.scopes.findSome? fun sc => sc.lookup name) = some (t,info) →
+    ∃ x τ, (c.locals.lookup name = some x ∨
+      (c.locals.lookup name = none ∧ name = "self" ∧ c.self = some x)) ∧
+      Front.lay c.st Front.layDepth t = some τ ∧ Γ x = some τ
+
+theorem scopeExtend {Δ : TyEnv} (h : Scope before Γ cx) (ext : Extends Γ Δ) :
+    Scope before Δ cx := by
+  constructor
+  · intro has
+    obtain ⟨x,τ,name,ty,bound⟩ := h.receiver has
+    exact ⟨x,τ,name,ty,ext x τ bound⟩
+  · intro name t info seen
+    obtain ⟨x,τ,read,ty,bound⟩ := h.visible name t info seen
+    exact ⟨x,τ,read,ty,ext x τ bound⟩
+
+/-- At a request root the checker enters a scope before the first statement.
+Keep the actual predicate occurrence, including its BooleanAt witness. -/
+structure Entry (rs : BodyLimits.RequestRoots st) (step : Bool) (r : BodyLimits.Root)
+    (b : St) (c : Cx) : Prop where
+  requested : if step then
+      (r = rs.initial ∧ st.callables.get? r.key = some (.action [] rs.state) ∧
+        c = Cx.forCall st r.unit r.key r.fn.name.text) ∨
+      (r = rs.next ∧ st.callables.get? r.key = some (.action [rs.state] rs.state) ∧
+        c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn)
+    else (∃ i : Nat, ∃ p, rs.tests[i]? = some p ∧ r = p.val) ∧
+      c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+  installed : st.fnDefs.get? r.key = some (r.fn,r.unit)
+  block : ∃ start finish : St,
+    start.cur = r.unit ∧ start.within = some r.key ∧
+    start.body.hasSelf = r.fn.selfParam.isSome ∧
+    Check.enter.run start = .ok ((),b) ∧
+    (if step then (Check.stepBlock r.fn.body rs.state).run start = .ok ((),finish)
+     else ∃ result, (Check.block r.fn.body (some .bool)).run start = .ok (result,finish) ∧
+       result.ty = .bool)
+
+/-- Source path to the current suffix. The two recursive edges are the
+ones used below. Each stores the child check at its own depth and the
+actual intermediate state. The index n counts fuel after block entry. -/
+inductive StmtPath (rs : BodyLimits.RequestRoots st) (tail : SExpr) :
+    Bool → Nat → St → List SStmt → Nat → TyEnv → Cx → Prop where
+  | root {step r b c xs sp Γ} (entry : Entry rs step r b c)
+      (body : r.fn.body = .mk xs tail sp) :
+      StmtPath rs tail step (checkDepth-1) b xs (if step then 999 else 998) Γ c
+  | guard {d b m e s rest j Γ c w}
+      (parent : StmtPath rs tail true (d+1) b (.require e s :: rest) (j+1) Γ c)
+      (checked : (Check.exprAt d e (some .bool)).run b = .ok (w,m))
+      (ty : w.ty = .bool) :
+      StmtPath rs tail true (d+1) m rest j Γ c
+  | name {d b m mid x path pat e s rest j Γ c w σ}
+      (parent : StmtPath rs tail false d b
+        (.let_ (.mk (.path ⟨[x],path⟩) pat) none e s :: rest) (j+1) Γ c)
+      (checked : (Check.exprAt d e none).run b = .ok (w,mid))
+      (pattern : (Check.letPatternAt d (.mk (.path ⟨[x],path⟩) pat) w.ty w.plain).run mid =
+        .ok ((),m))
+      (ty : Front.lay st Front.layDepth w.ty = some σ) :
+      StmtPath rs tail false d m rest j (Γ.extend (c.name x.text) σ) (c.bind x.text)
+
+/-- The recording context survives a guard. Only a binder changes its scope. -/
+structure Frame (b : St) (Γ : TyEnv) (c : Cx) : Prop where
+  unit : b.cur = c.unit
+  owner : b.within = some c.key
+  recording : b.record = true
+  scope : Scope b Γ c
+
+structure StmtReached (rs : BodyLimits.RequestRoots st) (step : Bool) (d : Nat)
+    (b : St) (xs : List SStmt) (tail : SExpr) (n : Nat) (Γ : TyEnv) (c : Cx) : Prop where
+  checked : ∃ g model, Check.checkModel g model true = .ok st
+  scan : BodyLimits.scan st = .ok ()
+  path : StmtPath rs tail step d b xs n Γ c
+  finalState : c.st = st
+  frame : Frame b Γ c
+  budget : xs.length < n
+
+/-- The returned V already includes expectedV. It stays fixed as the
+statement prefix shrinks, including before any binder is consumed. -/
+structure ValueReached (rs : BodyLimits.RequestRoots st) (d : Nat) (want : Option Check.Ty)
+    (b : St) (xs : List SStmt) (tail : SExpr) (v : V) (z : St)
+    (n : Nat) (Γ : TyEnv) (c : Cx) (τ : Ty) : Prop where
+  site : StmtReached rs false d b xs tail n Γ c
+  run : (values d want xs tail).run b = .ok (v,z)
+  expected : want = some .bool
+  result : Front.lay st Front.layDepth v.ty = some τ
+  destination : ∀ t, want = some t → Front.lay st Front.layDepth t = some τ
+
+/-- Only the top return context is installed along root and guard edges.
+Bound actions and Boolean observations need their own source edges. -/
+inductive Handles (Φ : FnTyEnv) (τ : Ty) :
+    (F : TyEnv → Type) → Alg Φ F → Out Φ F → Prop where
+  | top : Handles Φ τ _ (Alg.act Φ τ) (Out.top τ)
+
+/-- At top level even a change of environment is harmless. -/
+theorem handlesTerm {τ : Ty} (h : Handles Φ τ F alg out) (t : Tm Φ Γ τ) :
+    ∃ a, out.k Γ ⟨τ,t⟩ = .ok a := by
+  cases h
+  exact ⟨Ta.ret t, by simp [Out.top,Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]⟩
+
+/-- The same continuation accepts the checked state after any fresh
+extension. The checker returns Unit for a step, so use its state index. -/
+structure ActionReached (rs : BodyLimits.RequestRoots st) (d : Nat) (state : Check.Ty)
+    (b : St) (xs : List SStmt) (tail : SExpr) (z : St)
+    (n : Nat) (Γ : TyEnv) (c : Cx) (alg : Alg Φ F) (out : Out Φ F) : Prop where
+  site : StmtReached rs true d b xs tail n Γ c
+  run : (steps d state xs tail).run b = .ok ((),z)
+  expected : state = rs.state
+  continuation : ∃ τ, Front.lay st Front.layDepth state = some τ ∧
+    Handles Φ τ F alg out
+
+/- Review regressions. These contradictions use the local facts alone,
+without a lookup law, a translation hypothesis or the root signature. -/
+theorem noBoolAsInt
+    (h : ValueReached rs d want before ss tail v after k Γ cx .int) :
+    v.ty ≠ .bool := by
+  intro bool
+  have result := h.result
+  rw [bool] at result
+  change some Ty.bool = some Ty.int at result
+  contradiction
+
+theorem noBoolToIntReturn
+    (h : ActionReached rs d .bool before ss tail after k Γ cx
+      (Alg.act Φ .int) (Out.top .int)) : False := by
+  obtain ⟨τ,result,handler⟩ := h.continuation
+  change some Ty.bool = some τ at result
+  cases result
+  obtain ⟨a,ok⟩ := handlesTerm (Γ := Γ) handler (Tm.boolLit true)
+  contradiction
+
+theorem receiverPresent {step : Bool} {Δ : TyEnv}
+    (h : StmtReached rs step d before ss tail k Γ cx)
+    (has : before.body.hasSelf = true) (ext : Extends Γ Δ) :
+    ∃ x τ, cx.self = some x ∧ Front.lay st Front.layDepth before.body.selfTy = some τ ∧
+      Δ x = some τ := by
+  obtain ⟨x,τ,self,ty,bound⟩ := (scopeExtend h.frame.scope ext).receiver has
+  rw [h.finalState] at ty
+  exact ⟨x,τ,self,ty,bound⟩
+
+/- Open laws for round 8 (see docs/research/induct-stmt.md). Annotation
 replay needs aliasTys and constTys hits to agree with fresh checks under
 the active substitution, including range equality and the declaration
-owner of each constant endpoint. Neither occurrence uniqueness nor a
-matching cache key establishes these laws. -/
-variable {st : St} {rs : BodyLimits.RequestRoots st}
-  (Live : St → List SStmt → Nat → TyEnv → Cx → Prop)
-
+owner of each constant endpoint. -/
 example (selected : BodyLimits.roots st = .ok rs)
     (run : (steps (d+1) state ss tail).run before = .ok ((),after))
-    (tailIH : ∀ b n Δ c, Live b [] n Δ c → c.st = st →
+    (tailIH : ∀ b n Δ c, ActionReached rs (d+1) state b [] tail after n Δ c alg out →
       (Check.stepAt (d+1) tail state).run b = .ok ((),after) →
       ∃ a, trA n Φ Δ c F alg out tail = .ok a)
     (guardIH : ∀ b m e s rest n Δ c w,
-      Live b (.require e s :: rest) n Δ c → c.st = st →
+      ActionReached rs (d+1) state b (.require e s :: rest) tail after n Δ c alg out →
       (Check.exprAt d e (some .bool)).run b = .ok (w,m) →
-      ∃ j t, n = j+1 ∧ trAt n Φ Δ c .bool e = .ok t ∧ Live m rest j Δ c) :
-    ∀ n Δ c, Live before ss n Δ c → c.st = st →
+      w.ty = .bool ∧ Frame m Δ c ∧ ∃ t, trAt n Φ Δ c .bool e = .ok t) :
+    ∀ n Δ c, ActionReached rs (d+1) state before ss tail after n Δ c alg out →
       ∃ a, trBlockA (n+1) Φ Δ c F alg out ss tail = .ok a := by
-  refine stepsInduction selected run (fun b xs => ∀ n Δ c, Live b xs n Δ c → c.st = st →
+  refine stepsInduction selected run (fun b xs => ∀ n Δ c,
+    ActionReached rs (d+1) state b xs tail after n Δ c alg out →
     ∃ a, trBlockA (n+1) Φ Δ c F alg out xs tail = .ok a) ?_ ?_ ?_ ?_
-  · intro b checked n Δ c live eq
-    obtain ⟨a,h⟩ := tailIH b n Δ c live eq checked
-    exact ⟨a,actionNil h⟩
-  · intro b m p ann e s rest head next spans ih n Δ c live eq
+  · intro b checked n Δ c h
+    obtain ⟨a,done⟩ := tailIH b n Δ c h checked
+    exact ⟨a,actionNil done⟩
+  · intro b m p ann e s rest head next spans ih n Δ c h
     by_cases choice : ∃ path sp args, e.k = .call (.mk (.path path) sp) args ∧
         Check.pathText path = "one_of"
     · by_cases maps : ∃ f a i u v r t z, e.k = .call f [.mk a
@@ -340,34 +478,43 @@ example (selected : BodyLimits.roots st = .ok rs)
       · by_cases name : ∃ x path pos, p = .mk (.path ⟨[x],path⟩) pos
         · sorry -- value name: negative action lookup and annotation replay
         · sorry -- value pattern: negative action lookup, pattern lookup and annotation replay
-  · intro b m e s rest head next ih n Δ c live eq
+  · intro b m e s rest head next ih n Δ c h
     obtain ⟨w,read⟩ := guardRun head
-    obtain ⟨j,t,rfl,test,more⟩ := guardIH b m e s rest n Δ c w live eq read
-    obtain ⟨a,h⟩ := ih j Δ c more eq
-    exact ⟨_,guardCons s test h⟩
-  · intro b m p e s rest head next spans ih n Δ c live eq
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero
+      (Nat.ne_of_gt (Nat.zero_lt_of_lt h.site.budget))
+    obtain ⟨ty,frame,t,test⟩ := guardIH b m e s rest (j+1) Δ c w h read
+    have site := h.site
+    have budget : rest.length < j := Nat.lt_of_succ_lt_succ site.budget
+    obtain ⟨a,done⟩ := ih j Δ c
+      ⟨⟨site.checked,site.scan,.guard site.path read ty,site.finalState,frame,budget⟩,
+        next,h.expected,h.continuation⟩
+    exact ⟨_,guardCons s test done⟩
+  · intro b m p e s rest head next spans ih n Δ c h
     sorry -- require let: scrutinee and pattern lookup in the effective instance
 
 example (selected : BodyLimits.roots st = .ok rs)
     (run : (values d want ss tail).run before = .ok (v,after))
     (τ : Ty)
-    (tailIH : ∀ b n Δ c, Live b [] n Δ c → c.st = st →
+    (tailIH : ∀ b n Δ c, ValueReached rs d want b [] tail v after n Δ c τ →
       (Check.exprAt d tail want).run b = .ok (v,after) →
       ∃ t, tr n Φ Δ c tail = .ok ⟨τ,t⟩)
-    (nameIH : ∀ b m (x : Ident) path pat e s rest n Δ c (w : V) mid,
-      Live b (.let_ (.mk (.path ⟨[x],path⟩) pat) none e s :: rest) n Δ c → c.st = st →
+    (nameIH : ∀ b m (x : Ident) path pat e s rest j Δ c (w : V) mid,
+      ValueReached rs d want b (.let_ (.mk (.path ⟨[x],path⟩) pat) none e s :: rest)
+        tail v after (j+1) Δ c τ →
       (Check.exprAt d e none).run b = .ok (w,mid) →
       (Check.letPatternAt d (.mk (.path ⟨[x],path⟩) pat) w.ty w.plain).run mid = .ok ((),m) →
-      ∃ j u, n = j+1 ∧ tr j Φ Δ c e = .ok u ∧
-        Live m rest j (Δ.extend (c.name x.text) u.ty) (c.bind x.text)) :
-    ∀ n Δ c, Live before ss n Δ c → c.st = st →
+      ∃ σ, Front.lay st Front.layDepth w.ty = some σ ∧
+        Frame m (Δ.extend (c.name x.text) σ) (c.bind x.text) ∧
+        ∃ t, tr j Φ Δ c e = .ok ⟨σ,t⟩) :
+    ∀ n Δ c, ValueReached rs d want before ss tail v after n Δ c τ →
       ∃ t, trBlock (n+1) Φ Δ c ss tail = .ok ⟨τ,t⟩ := by
-  refine valuesInduction selected run (fun b xs => ∀ n Δ c, Live b xs n Δ c → c.st = st →
+  refine valuesInduction selected run (fun b xs => ∀ n Δ c,
+    ValueReached rs d want b xs tail v after n Δ c τ →
     ∃ t, trBlock (n+1) Φ Δ c xs tail = .ok ⟨τ,t⟩) ?_ ?_
-  · intro b checked n Δ c live eq
-    obtain ⟨t,h⟩ := tailIH b n Δ c live eq checked
-    exact ⟨t,valueNil h⟩
-  · intro b m p ann e s rest head next spans ih n Δ c live eq
+  · intro b checked n Δ c h
+    obtain ⟨t,done⟩ := tailIH b n Δ c h checked
+    exact ⟨t,valueNil done⟩
+  · intro b m p ann e s rest head next spans ih n Δ c h
     by_cases simple : ∃ x path pat, p = .mk (.path ⟨[x],path⟩) pat
     · obtain ⟨x,path,pat,rfl⟩ := simple
       cases ann with
@@ -375,12 +522,18 @@ example (selected : BodyLimits.roots st = .ok rs)
         sorry -- annotation replay, including Self owner and substitution cache agreement
       | none =>
         obtain ⟨w,mid,checked,pattern⟩ := unannotatedRun head
-        obtain ⟨j,u,rfl,rhs,more⟩ := nameIH b m x path pat e s rest n Δ c w mid live eq checked pattern
-        obtain ⟨r,h⟩ := ih j _ _ more eq
-        have read : trLetValue (j+1) Φ Δ c none e = .ok u := by
+        obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero
+          (Nat.ne_of_gt (Nat.zero_lt_of_lt h.site.budget))
+        obtain ⟨σ,ty,frame,t,rhs⟩ := nameIH b m x path pat e s rest j Δ c w mid h checked pattern
+        have site := h.site
+        have budget : rest.length < j := Nat.lt_of_succ_lt_succ site.budget
+        obtain ⟨r,done⟩ := ih j (Δ.extend (c.name x.text) σ) (c.bind x.text)
+          ⟨⟨site.checked,site.scan,.name site.path checked pattern ty,site.finalState,
+            frame,budget⟩,next,h.expected,h.result,h.destination⟩
+        have read : trLetValue (j+1) Φ Δ c none e = .ok ⟨σ,t⟩ := by
           rw [trLetValue.eq_def]
           exact rhs
-        exact ⟨_,valueName path pat s read h⟩
+        exact ⟨_,valueName path pat s read done⟩
     · sorry -- pattern and tail type lookup, annotation replay if present
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

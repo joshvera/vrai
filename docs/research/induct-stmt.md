@@ -87,12 +87,35 @@ needed equations and make no claim that a corresponding lemma exists.
 ## Proof boundary
 
 The inductions use `BodyLimits.roots st = .ok rs` to recover occurrence
-uniqueness. Selection alone cannot relate an arbitrary
-intermediate checker run to a selected declaration. The examples leave
-that relation, environment alignment and the remaining budget abstract
-as `Live`. Its binding and pattern extension laws must come from the
-mutual proof. The examples cannot be promoted to theorems for arbitrary
-`Live`. Child hypotheses are for composition inside the induction only.
+uniqueness. The examples use `StmtReached`, a local projection of the
+[proposed shared judgment](whole-cache-coherence.md#shared-reachability-judgment).
+`Entry` identifies init, next or an indexed test and witnesses block entry.
+`StmtPath` starts with the root allowance and follows the two structural
+edges proved here. A guard preserves the target context. A simple value
+let checks the RHS before the pattern and extends the context at the
+RHS layout. The child hypotheses supply the expression translation and
+post-check frame. The induction constructs the suffix premise from the
+intermediate checker state, the remaining run and the inherited result.
+
+The old premise could hold only at the full block in
+`let _ = true; true`. Neither the empty suffix nor the name case had
+to apply. Three Lean regressions check the replacement.
+
+* `noBoolAsInt` uses the effective result of `values` at **every** suffix,
+  including the whole nonempty block.
+* `noBoolToIntReturn` rules out `Out.top .int` for a Boolean step.
+  `Handles` identifies the top handler by layout. `handlesTerm` proves
+  that it accepts every term of that type in any target environment.
+* `receiverPresent` recovers the receiver and its checked layout even
+  after a fresh extension. A missing or unbound receiver is impossible.
+
+The local path covers request blocks and their guard and simple value
+let prefixes. The shared derivation must still identify the committed
+visit inside `checkModel`, extend paths through the open cases and nested
+bodies, and handle saved callers and Boolean observations. The examples
+assume a successful scan. The list length gives a lower bound on fuel
+usage. The full cost proof and the derivation of the frame and child
+hypotheses from the trace remain open.
 
 Follow the [rule inventory](whole-body-rules.md#patterns-domains-and-steps)
 for `AnnotationScope`, `ChoiceName`, `NatChoice`, `RefutableBinding` and
