@@ -1,5 +1,40 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 9, set and map literals
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+connects the checker loops to the literal proofs. Both parents start
+from `ExprReached`, a plain expectation, the surviving type write and a
+successful scan at the same occurrence.
+
+* `scannedSetLiteral` uses the recorded layout to distinguish an empty
+  set from an empty map. An unsupported empty type goes to the
+  scanner's `emptyLiteralType` limit. For nonempty sets, `elementVisit`
+  identifies the actual checker call. With no expected element type,
+  `sameTypeAt` can check a later element first and reuse it by index.
+  `ElementCheck.reused` retains that call and the unchanged state at the
+  skipped iteration. `fresh` retains the call with the expectation after
+  the preceding elements.
+* `scannedMapLiteral` uses `pairVisit` to split the checker at the
+  source index. The key runs after the exact preceding pairs. The
+  value runs in the key's output state. Translation can require the
+  value either in the caller or under the generated entry binding.
+* `setVisits` and `mapVisits` recover the list terminator charge and
+  the allowance at each index. Repeated entries receive distinct
+  allowances even when both spans and expressions agree.
+
+The remaining child proofs must provide the terms at the final element,
+key and value layouts, including sibling coercions and the guarded map
+value. These parents do not assume a translation of the whole literal.
+
+The focused combined check through `lane_lean.py` passed 173 axiom
+reports, 48 scanner controls and both tuple-map regressions. A separate
+focused checker test verified that empty braces alone need context,
+the search chooses the first typed element after them and all three
+elements check as Boolean sets. The combined check used the cached
+checker and scanner with the current quantifier sources. Hosted CI
+checks the full imports.
+
 ## Checkpoint 8, selected action composition
 
 [BodyQuantSound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)

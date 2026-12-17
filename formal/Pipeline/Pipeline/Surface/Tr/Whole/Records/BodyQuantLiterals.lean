@@ -1,0 +1,342 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
+
+/-! F0019, #440. Recover literal operands from their checker iterations
+and match those occurrences with the scanner's indexed allowances. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory (bindRun)
+
+variable {d n l : Nat} {sp : Span} {w : Option Check.Ty}
+  {before after z : St} {raw v : V} {pairs : List (SExpr × SExpr)} {xs : List SExpr}
+
+private theorem splitIndex {α : Type} {xs : List α} {i : Nat} {x : α}
+    (hit : xs[i]? = some x) : ∃ pre rest, xs = pre ++ x :: rest ∧ pre.length = i := by
+  induction xs generalizing i with
+  | nil => simp at hit
+  | cons y ys ih =>
+    cases i with
+    | zero =>
+      simp at hit
+      subst y
+      exact ⟨[],ys,rfl,rfl⟩
+    | succ j =>
+      obtain ⟨pre,rest,eq,len⟩ := ih (i := j) hit
+      exact ⟨y :: pre,rest,by simp [eq],by simp [len]⟩
+
+abbrev PairHistory := Option Check.Ty × Option Check.Ty × List (V × V)
+
+def firstPair (w : Option Check.Ty) : PairHistory :=
+  ((mapWants w).1,(mapWants w).2,[])
+
+def advancePair (a : PairHistory) (k v : V) : PairHistory :=
+  (a.1.orElse fun _ => some (Check.siblingTy k.ty),
+   a.2.1.orElse fun _ => some (Check.siblingTy v.ty),a.2.2 ++ [(k,v)])
+
+def pairLoop (d : Nat) (xs : List (SExpr × SExpr)) (a : PairHistory) : Check.M PairHistory :=
+  forIn xs a fun p h => do
+    let k ← Check.exprAt d p.1 h.1
+    let v ← Check.exprAt d p.2 h.2.1
+    return .yield (advancePair h k v)
+
+theorem mapPairsRun
+    (run : (Check.exprBodyAt (d+1) (.mk (.map pairs) sp) w).run before = .ok (raw,after)) :
+    ∃ a b r, raw.ty = .map a b ∧
+      (pairLoop d pairs (firstPair w)).run before = .ok (r,after) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  obtain ⟨res,s,loop,last⟩ := bindRun run
+  split at last
+  · cases last
+    exact ⟨_,_,res,rfl,loop⟩
+  · split at last
+    · cases last
+      exact ⟨_,_,res,rfl,loop⟩
+    · contradiction
+
+private theorem pairCons {x y : SExpr} {a r : PairHistory} :
+    (pairLoop d ((x,y)::pairs) a).run before = .ok (r,after) ↔
+    ∃ k m v u, (Check.exprAt d x a.1).run before = .ok (k,m) ∧
+      (Check.exprAt d y a.2.1).run m = .ok (v,u) ∧
+      (pairLoop d pairs (advancePair a k v)).run u = .ok (r,after) := by
+  simp only [pairLoop,List.forIn_cons,bind_assoc,pure_bind]
+  constructor
+  · intro run
+    obtain ⟨k,m,left,rest⟩ := bindRun run
+    obtain ⟨v,u,right,done⟩ := bindRun rest
+    exact ⟨k,m,v,u,left,right,done⟩
+  · rintro ⟨k,m,v,u,left,right,done⟩
+    simp only [StateT.run_bind,left,right,BodyHistory.okBind]
+    exact done
+
+/-- Keep the actual expectations and both intermediate states, even
+when an identical pair was already checked at a different index. -/
+theorem pairVisit {x y : SExpr} {a r : PairHistory}
+    (pre rest : List (SExpr × SExpr))
+    (run : (pairLoop d (pre ++ (x,y)::rest) a).run before = .ok (r,after)) :
+    ∃ h b k m v u, (pairLoop d pre a).run before = .ok (h,b) ∧
+      (Check.exprAt d x h.1).run b = .ok (k,m) ∧
+      (Check.exprAt d y h.2.1).run m = .ok (v,u) ∧
+      (pairLoop d rest (advancePair h k v)).run u = .ok (r,after) := by
+  induction pre generalizing a before with
+  | nil => exact ⟨a,before,by
+      obtain ⟨k,m,v,u,left,right,last⟩ := pairCons.mp run
+      exact ⟨k,m,v,u,rfl,left,right,last⟩⟩
+  | cons pair pre ih =>
+    obtain ⟨l,r⟩ := pair
+    obtain ⟨t,b,p,u,left,right,tail⟩ := pairCons.mp run
+    obtain ⟨h,s,k,m,v,endPair,prior,checked⟩ := ih tail
+    exact ⟨h,s,k,m,v,endPair,pairCons.mpr ⟨t,b,p,u,left,right,prior⟩,checked⟩
+
+variable {st : St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv} {Γ : TyEnv}
+  {cx : Cx} {τ : Ty}
+
+open BodyLimits (Scanned AtTypeScan)
+
+/-- Map children use the checker state after exactly the preceding pairs.
+Both possible translations of the value use this key's post-state. -/
+def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (before after : St) (pairs : List (SExpr × SExpr)) (w : Option Check.Ty) (raw : V) : Prop :=
+  ∀ a b σ ξ r, raw.ty = .map a b →
+    Front.lay st Front.layDepth a = some σ → Front.lay st Front.layDepth b = some ξ →
+    (pairLoop d pairs (firstPair w)).run before = .ok (r,after) →
+    ∀ i x y pre rest h s k m v u, pairs = pre ++ (x,y)::rest → pre.length = i →
+      (pairLoop d pre (firstPair w)).run before = .ok (h,s) →
+      (Check.exprAt d x h.1).run s = .ok (k,m) →
+      (Check.exprAt d y h.2.1).run m = .ok (v,u) →
+      (pairLoop d rest (advancePair h k v)).run u = .ok (r,after) →
+      AtTypeScan l cx (n-1-i) x → AtTypeScan l cx (n-1-i) y →
+      (∃ key, trAt (n-1-i) Φ Γ cx σ x = .ok key) ∧
+      (∃ value, trAt (n-1-i) Φ Γ cx ξ y = .ok value) ∧
+      (∃ value, trAt (n-1-i) Φ (Γ.extend (cx.temp "entry") (.pair (.map σ ξ) σ))
+        cx.deeper ξ y = .ok value)
+
+theorem scannedMapLiteral
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.map pairs) sp) w raw after v z
+      (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (scan : Scanned (l+1) cx (n+1) (.value (.mk (.map pairs) sp)))
+    (children : MapChildren st d l n Φ Γ cx before after pairs w raw) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.map pairs) sp) τ := by
+  have read := reachedLayout here keep
+  obtain ⟨a,b,r,kind,loop⟩ := mapPairsRun here.body
+  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  rw [kind] at layout
+  obtain ⟨σ,ξ,rfl,kl,vl⟩ := mapLayout layout
+  obtain ⟨enough,each⟩ := mapVisits plain scan
+  apply mapLiteral plain read enough
+  intro i x y hit
+  obtain ⟨pre,rest,eq,len⟩ := splitIndex hit
+  obtain ⟨key,value⟩ := each i x y hit
+  specialize children a b σ ξ r kind kl vl loop
+  rw [eq] at loop
+  obtain ⟨h,s,k,m,v,u,prior,left,right,last⟩ := pairVisit pre rest loop
+  exact children i x y pre rest h s k m v u eq len prior left right last key value
+
+theorem nonemptySetRun (items : xs ≠ [])
+    (run : (Check.exprBodyAt (d+1) (.mk (.set xs) sp) w).run before = .ok (raw,after)) :
+    ∃ vs t, (Check.sameTypeAt d xs (elementWant w)).run before = .ok ((vs,t),after) ∧
+      raw.ty = .set t := by
+  cases xs with
+  | nil => contradiction
+  | cons a xs =>
+    rw [Check.exprBodyAt.eq_def] at run
+    simp only [_root_.Surface.Expr.k,List.isEmpty_cons,Bool.false_eq_true,↓reduceIte] at run
+    obtain ⟨⟨vs,t⟩,s,items,last⟩ := bindRun run
+    cases last
+    exact ⟨vs,t,items,rfl⟩
+
+abbrev SetHistory := Option Check.Ty × List V
+abbrev Pivot := Option (Nat × V)
+
+def findPivot (xs : List SExpr) : Check.M (Option Nat) :=
+  (List.range xs.length).findM? fun i => do return !(← Check.needsContext xs[i]!)
+
+/-- A context-free element may be checked before the ordinary loop.
+The index, state and result all come from this run. -/
+inductive SetStart (d : Nat) (xs : List SExpr) (before : St) :
+    Option Check.Ty → Pivot → St → Prop where
+  | expected (t : Check.Ty) : SetStart d xs before (some t) none before
+  | absent {s} (find : (findPivot xs).run before = .ok (none,s)) :
+      SetStart d xs before none none s
+  | found {i a v b} (find : (findPivot xs).run before = .ok (some i,a))
+      (check : (Check.exprAt d xs[i]! none).run a = .ok (v,b)) :
+      SetStart d xs before none (some (i,v)) b
+
+def setSeed (w : Option Check.Ty) (p : Pivot) : SetHistory :=
+  (match p with | none => w | some (_,v) => some (Check.siblingTy v.ty),[])
+
+def advanceSet (a : SetHistory) (v : V) : SetHistory :=
+  (a.1.orElse fun _ => some v.ty,a.2 ++ [v])
+
+def readElement (d : Nat) (xs : List SExpr) (p : Pivot) (i : Nat) (w : Option Check.Ty) : Check.M V :=
+  match p with
+  | some (j,v) => if j == i then pure v else Check.exprAt d xs[i]! w
+  | none => Check.exprAt d xs[i]! w
+
+private def setStep (d : Nat) (xs : List SExpr) (p : Pivot) (i : Nat)
+    (h : SetHistory) : Check.M (ForInStep SetHistory) := do
+  let v ← match p with
+    | some (j,v) => if j == i then pure v else Check.exprAt d xs[i]! h.1
+    | none => Check.exprAt d xs[i]! h.1
+  return .yield (advanceSet h v)
+
+private theorem stepRead (i : Nat) (h : SetHistory) (p : Pivot) :
+    setStep d xs p i h = (do
+      let v ← readElement d xs p i h.1
+      return .yield (advanceSet h v)) := by
+  rcases p with _ | ⟨j,v⟩
+  · rfl
+  · by_cases eq : j = i <;> simp [setStep,readElement,eq]
+
+def setLoop (d : Nat) (xs : List SExpr) (p : Pivot) (is_ : List Nat)
+    (a : SetHistory) : Check.M SetHistory :=
+  forIn is_ a (setStep d xs p)
+
+def finishSet (p : Pivot) (a : SetHistory) : List V × Check.Ty :=
+  match p with
+  | some (_,v) =>
+    let t := Check.joinSiblings v.ty (a.2.map (·.ty))
+    (a.2.map (Check.coerce · t), t)
+  | none => (a.2,a.1.get!)
+
+theorem setLoopRun {vs : List V} {t : Check.Ty}
+    (run : (Check.sameTypeAt (d+1) xs w).run before = .ok ((vs,t),after)) :
+    ∃ p s r, SetStart d xs before w p s ∧
+      (setLoop d xs p (List.range xs.length) (setSeed w p)).run s = .ok (r,after) ∧
+      finishSet p r = (vs,t) := by
+  rw [Check.sameTypeAt.eq_def] at run
+  cases w with
+  | some t =>
+    obtain ⟨h,m,loop,last⟩ := bindRun run
+    cases last
+    exact ⟨none,before,h,.expected t,loop,rfl⟩
+  | none =>
+    obtain ⟨o,s,find,body⟩ := bindRun run
+    cases o with
+    | none =>
+      obtain ⟨h,m,loop,last⟩ := bindRun body
+      cases last
+      exact ⟨none,s,h,.absent find,loop,rfl⟩
+    | some i =>
+      obtain ⟨v,u,check,tail⟩ := bindRun body
+      obtain ⟨h,m,loop,last⟩ := bindRun tail
+      cases last
+      exact ⟨some (i,v),u,h,.found find check,loop,rfl⟩
+
+private theorem setCons {i : Nat} {is_ : List Nat} {a r : SetHistory} {p : Pivot} :
+    (setLoop d xs p (i::is_) a).run before = .ok (r,after) ↔
+    ∃ v u, (readElement d xs p i a.1).run before = .ok (v,u) ∧
+      (setLoop d xs p is_ (advanceSet a v)).run u = .ok (r,after) := by
+  simp only [setLoop,List.forIn_cons,stepRead,bind_assoc,pure_bind]
+  constructor
+  · intro run
+    obtain ⟨v,u,read,done⟩ := bindRun run
+    exact ⟨v,u,read,done⟩
+  · rintro ⟨v,u,read,done⟩
+    simp only [StateT.run_bind,read,BodyHistory.okBind]
+    exact done
+
+private theorem splitSetLoop {i : Nat} {a r : SetHistory} {p : Pivot}
+    (pre rest : List Nat)
+    (run : (setLoop d xs p (pre ++ i::rest) a).run before = .ok (r,after)) :
+    ∃ h b v u, (setLoop d xs p pre a).run before = .ok (h,b) ∧
+      (readElement d xs p i h.1).run b = .ok (v,u) ∧
+      (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) := by
+  induction pre generalizing a before with
+  | nil =>
+    obtain ⟨v,u,read,done⟩ := setCons.mp run
+    exact ⟨a,before,v,u,rfl,read,done⟩
+  | cons j pre ih =>
+    obtain ⟨a',u,read,tail⟩ := setCons.mp run
+    obtain ⟨h,s,v,b,prior,checked⟩ := ih tail
+    exact ⟨h,s,v,b,setCons.mpr ⟨a',u,read,prior⟩,checked⟩
+
+/-- Identify the checker call behind an element, which can be the
+preliminary check or an iteration after that check. -/
+inductive ElementCheck (d : Nat) (xs : List SExpr) (before start : St) (p : Pivot) (i : Nat) (x : SExpr)
+    (b : St) (target : Option Check.Ty) (v : V) (u : St) : Prop where
+  | reused {a} (pivot : p = some (i,v)) (skip : u = b)
+      (find : (findPivot xs).run before = .ok (some i,a))
+      (check : (Check.exprAt d x none).run a = .ok (v,start)) :
+      ElementCheck d xs before start p i x b target v u
+  | fresh (other : ∀ j a, p = some (j,a) → j ≠ i)
+      (check : (Check.exprAt d x target).run b = .ok (v,u)) :
+      ElementCheck d xs before start p i x b target v u
+
+theorem elementVisit {i : Nat} {x : SExpr} {p : Pivot} {s : St} {r : SetHistory}
+    (hit : xs[i]? = some x)
+    (init : SetStart d xs before w p s)
+    (loop : (setLoop d xs p (List.range xs.length) (setSeed w p)).run s = .ok (r,after)) :
+    ∃ pre rest h b v u, List.range xs.length = pre ++ i::rest ∧ pre.length = i ∧
+      (setLoop d xs p pre (setSeed w p)).run s = .ok (h,b) ∧
+      ElementCheck d xs before s p i x b h.1 v u ∧
+      (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) := by
+  obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp hit
+  obtain ⟨pre,rest,eq,len⟩ := splitIndex (List.getElem?_range lt)
+  rw [eq] at loop
+  obtain ⟨h,b,v,u,prior,read,last⟩ := splitSetLoop pre rest loop
+  refine ⟨pre,rest,h,b,v,u,eq,len,prior,?_,last⟩
+  have item := List.getElem!_of_getElem? hit
+  rcases p with _ | ⟨j,a⟩
+  · exact .fresh (by simp) (by simpa only [readElement,item] using read)
+  · by_cases same : j = i
+    · subst j
+      cases init with
+      | found find check =>
+        simp only [readElement,beq_self_eq_true,↓reduceIte] at read
+        cases read
+        exact .reused rfl rfl find (by rw [← item]; exact check)
+    · exact .fresh (by rintro j a eq; cases eq; exact same) (by simpa [readElement,item,same] using read)
+
+def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (before after : St) (xs : List SExpr) (w : Option Check.Ty) (raw : V) : Prop :=
+  ∀ vs t σ p s r, raw.ty = .set t → Front.lay st Front.layDepth t = some σ →
+    (Check.sameTypeAt (d+1) xs (elementWant w)).run before = .ok ((vs,t),after) →
+    SetStart d xs before (elementWant w) p s →
+    (setLoop d xs p (List.range xs.length) (setSeed (elementWant w) p)).run s = .ok (r,after) →
+    finishSet p r = (vs,t) →
+    ∀ i x pre rest h b v u, xs[i]? = some x → List.range xs.length = pre ++ i::rest →
+      pre.length = i → (setLoop d xs p pre (setSeed (elementWant w) p)).run s = .ok (h,b) →
+      ElementCheck d xs before s p i x b h.1 v u →
+      (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) →
+      AtTypeScan l cx (n-1-i) x → ∃ a, trAt (n-1-i) Φ Γ cx σ x = .ok a
+
+/-- Empty braces use the recorded layout directly. Only a nonempty
+literal enters sameTypeAt and can reuse a preliminary element check. -/
+theorem scannedSetLiteral
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.set xs) sp) w raw after v z
+      (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (scan : Scanned (l+1) cx (n+1) (.value (.mk (.set xs) sp)))
+    (children : ∀ j, d = j+1 → xs ≠ [] → SetChildren st j l n Φ Γ cx before after xs w raw) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.set xs) sp) τ := by
+  have read : cx.tyAt sp = .ok τ := reachedLayout here keep
+  obtain ⟨enough,each,empty⟩ := setVisits plain scan
+  by_cases nil : xs = []
+  · subst xs
+    rcases empty rfl with ⟨σ,hit⟩ | ⟨k,v,hit⟩
+    · rw [hit] at read
+      cases read
+      exact setLiteral plain hit enough (by simp [Elements])
+    · rw [hit] at read
+      cases read
+      exact emptyBracesMap plain hit
+  obtain ⟨vs,t,run,kind⟩ := nonemptySetRun nil here.body
+  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  rw [kind] at layout
+  obtain ⟨σ,rfl,lay⟩ := setLayout layout
+  cases d with
+  | zero => rw [Check.sameTypeAt] at run; contradiction
+  | succ j =>
+    obtain ⟨p,s,r,init,loop,done⟩ := setLoopRun run
+    apply setLiteral plain read enough
+    intro i x hit
+    obtain ⟨pre,rest,h,b,v,u,eq,len,prior,check,last⟩ := elementVisit hit init loop
+    exact children j rfl nil vs t σ p s r kind lay run init loop done
+      i x pre rest h b v u hit eq len prior check last (each i x hit)
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

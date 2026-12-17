@@ -2,6 +2,7 @@ import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -145,6 +146,40 @@ private def actionFits (n : Nat) (bs : List SBinder) (body : _root_.Surface.AnyB
       !actionFits 11 [draw false] (.arms []) && actionFits 12 [draw false] (.arms []) do
     throw <| IO.userError "unexpected allowance for closed maps picks"
   IO.println "Verified any arm and closed map allowances"
+
+private def braces (type : Check.Ty) (n : Nat) : BodyLimits.Result :=
+  let c := { ctx with st.tyAt := ctx.st.tyAt.insert (0,9,22) type }
+  BodyLimits.boundVisit { c with source := Thunk.mk fun _ => none } n (.mk (.set []) ⟨9,22⟩)
+
+#eval show IO Unit from do
+  let .error { kind := .limit .bodyFuel, .. } := braces (.set .bool) 1
+    | throw (IO.userError "empty braces lost the list terminator charge")
+  let .ok () := braces (.set .bool) 2 | throw (IO.userError "empty set rejected")
+  let .ok () := braces (.map .bool .bool) 2 | throw (IO.userError "empty map rejected")
+  let .error { kind := .limit .emptyLiteralType, .. } := braces .int 2
+    | throw (IO.userError "empty braces at Int missed emptyLiteralType")
+  unless fits 6 (.set [test,truth]) && !fits 6 (.set [truth,test]) &&
+      !fits 6 (.set [test,test]) && fits 7 (.set [test,test]) do
+    throw (IO.userError "set elements lost their position-dependent fuel")
+  let pair := (truth,test)
+  let simple := (truth,truth)
+  unless fits 6 (.map [(test,truth),simple]) && !fits 6 (.map [simple,(test,truth)]) &&
+      fits 6 (.map [pair,simple]) && !fits 6 (.map [simple,pair]) &&
+      !fits 6 (.map [pair,pair]) && fits 7 (.map [pair,pair]) do
+    throw (IO.userError "map keys or values lost their position-dependent fuel")
+  IO.println "Verified empty braces and literal entry allowances"
+
+#eval show IO Unit from do
+  let empty : SExpr := .mk (.set []) ⟨23,25⟩
+  let full : SExpr := .mk (.set [truth]) ⟨26,32⟩
+  let xs := [empty,full,full]
+  let .error _ := (Check.exprAt 24 empty none).run ctx.st
+    | throw (IO.userError "empty braces unexpectedly inferred a type")
+  let .ok (some 1,_) := (findPivot xs).run ctx.st
+    | throw (IO.userError "set checker did not select the first typed element")
+  let .ok (([_,_,_],.set .bool),_) := (Check.sameTypeAt 25 xs none).run ctx.st
+    | throw (IO.userError "prechecked set element did not supply the empty element type")
+  IO.println "Verified set inference past empty braces"
 
 end ScanExample
 
@@ -507,6 +542,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
+    ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
     ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,

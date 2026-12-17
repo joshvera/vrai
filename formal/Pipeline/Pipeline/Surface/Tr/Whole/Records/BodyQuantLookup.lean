@@ -732,4 +732,84 @@ theorem drawVisits {keys vals : Expr} (scan : PicksScan c n keys vals) :
   simp only [nonempty,↓reduceIte] at checked
   exact checked
 
+
+/-- Literal loops charge an additional unit at each source index.
+Repeated expressions or pairs still have different positions. -/
+theorem mapVisits {pairs : List (Expr × Expr)} (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c (n+1) (.value (.mk (.map pairs) sp))) :
+    pairs.length < n ∧ ∀ i x y, pairs[i]? = some (x,y) →
+      AtTypeScan d c (n-1-i) x ∧ AtTypeScan d c (n-1-i) y := by
+  unfold Scanned at scan
+  obtain ⟨_,_,more⟩ := bindSuccess scan
+  obtain ⟨_,_,more⟩ := bindSuccess more
+  obtain ⟨_,loop,last⟩ := bindSuccess more
+  have paidOff : n+1 - (if (c.wantAtRec c.unit sp).isSome then 1 else 0) - 1 = n := by
+    rw [plain]; rfl
+  erw [paidOff] at loop last
+  obtain ⟨_,each⟩ := loopSuccess loop
+    (fun item => AtTypeScan d c (n-1-item.2) item.1.1 ∧ AtTypeScan d c (n-1-item.2) item.1.2) (by
+      rintro ⟨⟨x,y⟩,i⟩ z run
+      obtain ⟨_,key,more⟩ := bindSuccess run
+      obtain ⟨_,value,done⟩ := bindSuccess more
+      cases done
+      exact ⟨⟨key,value⟩,rfl⟩)
+  refine ⟨?_,fun i x y hit => each ((x,y),i) (List.mem_zipIdx_iff_getElem?.mpr hit)⟩
+  have paid : budget c sp (n-pairs.length) "map entries" = .ok () := last
+  apply Nat.lt_of_sub_pos
+  apply Nat.pos_of_ne_zero
+  intro eq
+  rw [eq] at paid
+  contradiction
+
+
+/-- An empty brace literal may denote a map. Recover the actual recorded
+layout from the scan, including the check for a supported empty type. -/
+
+theorem setVisits {xs : List Expr} (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c (n+1) (.value (.mk (.set xs) sp))) :
+    xs.length < n ∧ (∀ i x, xs[i]? = some x → AtTypeScan d c (n-1-i) x) ∧
+    (xs = [] → (∃ σ, c.tyAt sp = .ok (.set σ)) ∨ (∃ k v, c.tyAt sp = .ok (.map k v))) := by
+  unfold Scanned at scan
+  obtain ⟨_,_,more⟩ := bindSuccess scan
+  obtain ⟨_,_,more⟩ := bindSuccess more
+  simp only [Expr.k] at more
+  have paidOff : n+1 - (if (c.wantAtRec c.unit sp).isSome then 1 else 0) - 1 = n := by
+    rw [plain]; rfl
+  erw [paidOff] at more
+  cases xs with
+  | nil =>
+    obtain ⟨_,empty,tail⟩ := bindSuccess more
+    obtain ⟨_,_,paid⟩ := bindSuccess tail
+    refine ⟨?_,by simp,fun _ => ?_⟩
+    · cases n <;> first | contradiction | simp
+    · change (do
+        let some t := typed c sp | missing c sp "empty literal"
+        match false, Front.lay c.st Front.layDepth t with
+        | true, some (.seq _) | false, some (.set _) | false, some (.map ..) => pure ()
+        | _, _ => stop c sp .emptyLiteralType (if false then "[]" else "{}") : Result) = _ at empty
+      split at empty
+      · rename_i t hit
+        split at empty <;> try contradiction
+        all_goals
+          rename_i eq
+          simp only [typed] at hit
+          simp only [Cx.tyAt,Cx.checkTy,hit,Cx.lay,Bind.bind,Except.bind,pure,Except.pure,eq]
+          first | exact .inl ⟨_,rfl⟩ | exact .inr ⟨_,_,rfl⟩
+      · contradiction
+  | cons a as_ =>
+    obtain ⟨_,loop,last⟩ := bindSuccess more
+    obtain ⟨_,each⟩ := loopSuccess loop (fun item => AtTypeScan d c (n-1-item.2) item.1) (by
+      rintro ⟨x,i⟩ z run
+      obtain ⟨_,value,done⟩ := bindSuccess run
+      cases done
+      exact ⟨value,rfl⟩)
+    refine ⟨?_,fun i x hit => each (x,i) (List.mem_zipIdx_iff_getElem?.mpr hit),nofun⟩
+    have paid : budget c sp (n-(a::as_).length) "literal list" = .ok () := last
+    apply Nat.lt_of_sub_pos
+    apply Nat.pos_of_ne_zero
+    intro eq
+    rw [eq] at paid
+    contradiction
+
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
