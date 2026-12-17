@@ -12,8 +12,8 @@ open BodyStmt (StmtPath StmtReached ValueReached ActionReached)
 variable {st b m z : St} {rs : RequestRoots st} {S : Ty} {Γ : TyEnv} {c : Cx}
   {step : Bool} {d n : Nat} {v : V} {e tail : SExpr} {ss : List SStmt} {s : Span}
 
-/-- The checker still owes the two mode bits at dispatch and
-preservation of the static flag by the head of a successful suffix. -/
+/-- The checker modes used by the induction. BodyStmtFamily proves
+these facts from the recording run and the successful statement heads. -/
 structure Modes : Prop where
   recording : RecordingAtEntry
   ordinary : ∀ {g m st} {w : BodyHistory.History g m st} {i p},

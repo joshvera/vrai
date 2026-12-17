@@ -8,10 +8,14 @@ open _root_.Surface
 open _root_.Surface.Check (St M Diag Ty)
 namespace Pass
 
+/-- The checker chooses both modes at entry. A subcomputation may
+change the current unit or receiver while retaining these two bits. -/
+def modeBits (s : St) : Bool × Bool := (s.record, s.staticOnly)
+
 structure Effect (locked : Bool) (s t : St) : Prop where
   input : Stable s t
   cur : t.cur = s.cur
-  record : t.record = s.record
+  flags : modeBits t = modeBits s
   names : locked = true → t.names = s.names ∧ t.genericStructs = s.genericStructs
   order : s.callableOrder <:+ t.callableOrder
   outside : ∀ k ∉ t.callableOrder, t.callables.get? k = s.callables.get? k ∧
@@ -20,18 +24,24 @@ structure Effect (locked : Bool) (s t : St) : Prop where
 
 variable {s t u : St} {b : Bool} {α β : Type}
 
-theorem Effect.same (input : Stable s t) (cur : t.cur = s.cur) (record : t.record = s.record)
+theorem Effect.record (h : Effect b s t) : t.record = s.record :=
+  congrArg Prod.fst h.flags
+
+theorem Effect.staticOnly (h : Effect b s t) : t.staticOnly = s.staticOnly :=
+  congrArg Prod.snd h.flags
+
+theorem Effect.same (input : Stable s t) (cur : t.cur = s.cur) (flags : modeBits t = modeBits s)
     (names : b = true → t.names = s.names ∧ t.genericStructs = s.genericStructs)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
     (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending) : Effect b s t :=
-  ⟨input,cur,record,names,by rw [order]; exact List.suffix_refl _,fun _ _ => by rw [calls,defs]; exact ⟨rfl,rfl⟩,
+  ⟨input,cur,flags,names,by rw [order]; exact List.suffix_refl _,fun _ _ => by rw [calls,defs]; exact ⟨rfl,rfl⟩,
     fun _ => Growth.unchanged defs calls queue⟩
 
 theorem Effect.refl (s : St) : Effect b s s :=
   .same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl
 
 theorem Effect.trans (x : Effect b s t) (y : Effect b t u) : Effect b s u := by
-  refine ⟨Eq.trans y.input x.input,y.cur.trans x.cur,y.record.trans x.record,fun h =>
+  refine ⟨Eq.trans y.input x.input,y.cur.trans x.cur,y.flags.trans x.flags,fun h =>
     ⟨(y.names h).1.trans (x.names h).1,(y.names h).2.trans (x.names h).2⟩,
     x.order.trans y.order,?_,fun nd => (x.growth (y.order.sublist.nodup nd)).trans (y.growth nd)⟩
   intro k hk
@@ -208,7 +218,7 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
-  refine ⟨⟨e.input,rfl,e.record,e.names,e.order,e.outside,?_⟩,e.clear,e.located,?_⟩
+  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.located,?_⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))
