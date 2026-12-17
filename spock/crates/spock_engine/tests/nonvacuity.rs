@@ -110,3 +110,22 @@ fn partial_graph_and_fault_after_counting_alternative_are_inconclusive() {
         assert!(matches!(analysis, Analysis::Unknown { .. }), "{analysis:?}");
     }
 }
+
+#[test]
+fn empty_family_and_unknown_position_do_not_pass_silently() {
+    let empty = MACHINE.replace("1..=3", "1..1");
+    let nested = MACHINE.replace(
+        "all i in 1..=3 { leads_to(fn(s: State) { s.n == i }, State::one) }",
+        "eventually(State::one ==> State::two)",
+    );
+    for (source, expected) in [(empty, Activation::EmptyDomain), (nested, Activation::Unsupported)]
+    {
+        let analysis = check(&common::load(&source, "family"), 1, 100);
+        let Analysis::Complete { machine_closed: true, triggers, .. } = &analysis else {
+            panic!("{analysis:?}")
+        };
+        assert_eq!(triggers.len(), 1);
+        assert_eq!(triggers[0].status, expected);
+        assert!(!analysis.passes());
+    }
+}
