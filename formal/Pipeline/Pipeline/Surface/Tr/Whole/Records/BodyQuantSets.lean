@@ -77,16 +77,14 @@ def Projection (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
   (∀ f, filter = some f → ∃ u, trAt n Φ Γ c .bool f = .ok u) ∧
   ∃ a, trAt n Φ Γ c τ value = .ok a
 
-theorem finalBinder {t : Check.Ty} {σ : Ty}
-    (domain : DomainChild k Φ Γ cx p.sp dom t σ)
-    (binding : Binding (k+1) Φ Γ cx p t σ after)
-    (child : ∀ Δ next, BodyStmt.Frame after Δ next →
-      next.st = cx.st → next.key = cx.key → next.recs = cx.recs →
-      Projection (k+1) Φ Δ next τ value filter) :
-    ∃ u, trUnion (k+2) Φ Γ cx τ [.mk p dom pos] value filter = .ok u := by
-  obtain ⟨_,_,read⟩ := domain.term
-  obtain ⟨x,ls,next,bind,ready,frame,same,key,recs⟩ := binding
-  obtain ⟨guard,project⟩ := child _ _ frame same key recs
+theorem finalBinder {t : Check.Ty} {σ : Ty} {typed : Bool}
+    {u : Tm Φ Γ (.set σ)} {x : Var} {ls : List (PLet Φ)} {next : Cx}
+    (read : binderDom (k+1) Φ Γ cx p.sp dom = .ok (⟨.set σ,u⟩,t,typed))
+    (bind : bindPat (Φ := Φ) (k+1) cx p t σ = .ok (x,ls,next))
+    (ready : BodyStmt.Ready ls (Γ.extend x σ))
+    (child : Projection (k+1) Φ (BodyStmt.letEnv ls (Γ.extend x σ)) next τ value filter) :
+    ∃ v, trUnion (k+2) Φ Γ cx τ [.mk p dom pos] value filter = .ok v := by
+  obtain ⟨guard,project⟩ := child
   obtain ⟨_,body⟩ := BodyStmt.wrapValue (body := fun Δ => trAt (k+1) Φ Δ next τ value)
     ready project
   rw [trUnion.eq_def]
@@ -102,44 +100,6 @@ theorem finalBinder {t : Check.Ty} {σ : Ty}
       (body := fun Δ => trAt (k+1) Φ Δ next .bool f) ready (guard f rfl)
     simp only [test,body,STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure]
     exact ⟨_,rfl⟩
-
-/-- At a single binder the last child is reached by one checked write.
-The selected occurrence fixes the projected type, including when it
-comes from the expected set type. -/
-theorem singleSet {v : V} {z : St}
-    (here : BodyExpr.ExprReached rs (d+2) before
-      (.mk (.setOf value [.mk p dom pos] filter) sp) want raw after v z (k+3) Φ Γ cx τ)
-    (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
-    (active : cx.active = [cx.key])
-    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
-    (binder : ∀ s r m, Check.enter.run before = .ok ((),s) →
-      (Check.bindersAt (d+1) [.mk p dom pos] false).run s = .ok (r,m) →
-      ∃ t σ, DomainChild k Φ Γ cx p.sp dom t σ ∧ Binding (k+1) Φ Γ cx p t σ m)
-    (children : ∀ s r m u a b σ Δ next,
-      Check.enter.run before = .ok ((),s) →
-      LocalBinders rs d s [.mk p dom pos] (k+1) Δ cx m r [] k Φ Δ next →
-      FilterRun (d+1) m u filter →
-      (Check.exprAt (d+1) value (elementWant want)).run u = .ok (a,b) →
-      Front.lay st Front.layDepth a.ty = some σ → Check.leave.run b = .ok ((),after) →
-      Projection (k+1) Φ Δ next σ value filter) :
-    BodyExpr.Ready (k+3) Φ Γ cx (.mk (.setOf value [.mk p dom pos] filter) sp) τ := by
-  obtain ⟨s,r,m,u,a,b,enter,run,test,project,result,leave⟩ := setRun here.body
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
-  rw [result] at layout
-  obtain ⟨σ,rfl,element⟩ := setLayout layout
-  have frame : BodyStmt.Frame before Γ cx := ⟨here.unit,here.owner,active,here.recording,here.scope⟩
-  have initial := LocalBinders.enter (whole := [.mk p dom pos]) (budget := k+1) (d := d)
-    here.selected here.scan frame here.finalState recursive (by simp) enter
-  obtain ⟨t,ξ,domain,binding⟩ := binder s r m enter run
-  rw [bindersRun] at run
-  obtain ⟨v,term⟩ := finalBinder (τ := σ) (pos := pos) (value := value) (filter := filter)
-    domain binding (fun Δ next ready same key recs =>
-      children s r m u a b σ Δ next enter (initial.advance run ready same key recs)
-        test project element leave)
-  apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
-  refine ⟨v,?_⟩
-  rw [tr,plain]
-  simp only [read,Bind.bind,Except.bind,term] <;> rfl
 
 /-- Cost of tyDom on a closed expression element type. Each powerset
 visits typeDom before returning to tyDom on its element. -/
@@ -311,14 +271,18 @@ theorem unionNameBinding {x : _root_.Surface.Ident} {path : Span}
       (.mk (.path ⟨[x],path⟩) sp) t σ after :=
   separatedNameBinding sep (nameBinding (frame.preserve keep) sep write layout)
 
+def ProbeBudget (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
+    (typed : Bool) : Prop :=
+  if typed then tyDom n Φ Γ c t ≠ .error exhausted
+  else c.closedValues t = true → closedCost t ≤ n
+
 /-- One checked nonfinal binder. Use the suffix once in the environment
 chosen by the probe, including the binder's own writes and lets. -/
 theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
     {u : Tm Φ Γ (.set σ)} {x : Var} {ls : List (PLet Φ)} {next : Cx}
     (read : binderDom (k+1) Φ Γ cx p.sp dom = .ok (⟨.set σ,u⟩,t,typed))
     (bind : bindPat (Φ := Φ) (k+1) cx p t σ = .ok (x,ls,next))
-    (paid : if typed then tyDom (k+1) Φ Γ cx t ≠ .error exhausted
-            else cx.closedValues t = true → closedCost t ≤ k+1)
+    (paid : ProbeBudget (k+1) Φ Γ cx t typed)
     (child : let Δ := (unionEnv (k+1) Φ Γ cx t σ typed).extend x σ
              BodyStmt.Ready ls Δ ∧
                ∃ v, trUnion (k+1) Φ (BodyStmt.letEnv ls Δ) next τ (b :: bs) value filter = .ok v) :
@@ -369,5 +333,108 @@ theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
         obtain ⟨_,inner⟩ := suffix Γ (by simp [unionEnv,closed,result])
         simp only [outerElems,Bind.bind,Except.bind] at result
         simp [tryTranslation,result,ne,inner]
+
+variable {whole : List SBinder} {budget : Nat} {start : St} {result : History}
+
+/-- The checker prefix in LocalBinders and the translator prefix here
+end at the same suffix. Each step chooses its environment before the
+binder writes. Only a nonfinal expression binder can add mapDomain. -/
+inductive UnionPrefix (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (whole : List SBinder)
+    (budget : Nat) : Nat → TyEnv → Cx → List SBinder → Prop where
+  | start (sep : BodyStmt.Separate cx) : UnionPrefix Φ Γ cx whole budget budget Γ cx whole
+  | step {n Δ c p dom pos rest t σ typed x ls next} {u : Tm Φ Δ (.set σ)}
+      (prior : UnionPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest))
+      (read : binderDom (n+1) Φ Δ c p.sp dom = .ok (⟨.set σ,u⟩,t,typed))
+      (paid : rest ≠ [] → ProbeBudget (n+1) Φ Δ c t typed)
+      (bind : bindPat (Φ := Φ) (n+1) c p t σ = .ok (x,ls,next))
+      (ready : BodyStmt.Ready ls ((unionBase (n+1) Φ Δ c t σ typed rest).extend x σ))
+      (sep : BodyStmt.Separate next) :
+      UnionPrefix Φ Γ cx whole budget n
+        (BodyStmt.letEnv ls ((unionBase (n+1) Φ Δ c t σ typed rest).extend x σ)) next rest
+
+theorem UnionPrefix.separate {n Δ c rest}
+    (path : UnionPrefix Φ Γ cx whole budget n Δ c rest) : BodyStmt.Separate c := by
+  cases path with
+  | start sep => exact sep
+  | step _ _ _ _ _ sep => exact sep
+
+/-- A checked domain, the cost of the extra probe if present, and
+the actual binder transition. Lookup and domain induction are local
+to the reached prefix. -/
+def UnionChildren (rs : BodyLimits.RequestRoots st) (d : Nat) (start : St)
+    (whole : List SBinder) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) : Prop :=
+  ∀ s m a r p dom pos rest n Δ c,
+    LocalBinders rs d start whole budget Δ cx s a (.mk p dom pos :: rest) (n+1) Φ Δ c →
+    UnionPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest) →
+    (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,m) →
+    ∃ (t : Check.Ty) (σ : Ty) (u : Tm Φ Δ (.set σ)) (typed : Bool),
+      binderDom (n+1) Φ Δ c p.sp dom = .ok (⟨.set σ,u⟩,t,typed) ∧
+      (rest ≠ [] → ProbeBudget (n+1) Φ Δ c t typed) ∧
+      SeparatedBinding (n+1) Φ (unionBase (n+1) Φ Δ c t σ typed rest) c p t σ m
+
+/-- With no binders left the translator is still inside the last
+comprehension. Its filter and value each get the last binder's fuel. -/
+def UnionTail (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
+    (value : SExpr) (filter : Option SExpr) : List SBinder → Prop
+  | [] => Projection (n+1) Φ Γ c τ value filter
+  | b :: rest => ∃ u, trUnion (n+1) Φ Γ c τ (b :: rest) value filter = .ok u
+
+theorem unionBinders
+    (run : (Check.bindersAt (d+1) whole false).run start = .ok (result,after))
+    (initial : LocalBinders rs d start whole budget Γ cx start ([],[]) whole budget Φ Γ cx)
+    (sep : BodyStmt.Separate cx)
+    (children : UnionChildren rs d start whole budget Φ Γ cx)
+    (body : ∀ n Δ c, LocalBinders rs d start whole budget Δ cx after result [] n Φ Δ c →
+      UnionPrefix Φ Γ cx whole budget n Δ c [] → Projection (n+1) Φ Δ c τ value filter) :
+    UnionTail budget Φ Γ cx τ value filter whole := by
+  refine walkBinders run initial (fun n Δ c xs =>
+    UnionPrefix Φ Γ cx whole budget n Δ c xs → UnionTail n Φ Δ c τ value filter xs)
+    body ?_ (.start sep)
+  intro s m a r p dom pos rest n Δ c here head _ ih path
+  obtain ⟨t,σ,u,typed,read,paid,⟨x,ls,next,bind,ready,frame,same,key,recs⟩,keep⟩ :=
+    children _ _ _ _ _ _ _ _ _ _ _ here path head
+  have suffix := ih _ _ frame same key recs (.step path read paid bind ready (keep _ _ _ bind))
+  cases rest with
+  | nil =>
+    exact finalBinder (k := n) (p := p) (pos := pos) (τ := τ) (value := value)
+      (filter := filter) read bind ready suffix
+  | cons b rest =>
+    exact outerBinder (k := n) (p := p) (pos := pos) (τ := τ) (b := b) (bs := rest)
+      (value := value) (filter := filter) read bind (paid (by simp)) ⟨ready,suffix⟩
+
+/-- A successful scoped set check supplies the precise filter and
+projection visits. The scan rejects the zero-binder form as emptySetOf. -/
+theorem setComprehension {v : V} {z : St} {b : SBinder}
+    (here : BodyExpr.ExprReached rs (d+2) before
+      (.mk (.setOf value (b :: bs) filter) sp) want raw after v z (budget+2) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
+    (active : cx.active = [cx.key]) (sep : BodyStmt.Separate cx)
+    (enough : (b :: bs).length ≤ budget)
+    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
+    (children : ∀ s, Check.enter.run before = .ok ((),s) →
+      UnionChildren rs d s (b :: bs) budget Φ Γ cx)
+    (body : ∀ s r m u a w σ, Check.enter.run before = .ok ((),s) →
+      (Check.bindersAt (d+1) (b :: bs) false).run s = .ok (r,m) →
+      FilterRun (d+1) m u filter →
+      (Check.exprAt (d+1) value (elementWant want)).run u = .ok (a,w) →
+      Front.lay st Front.layDepth a.ty = some σ → Check.leave.run w = .ok ((),after) →
+      ∀ n Δ c, LocalBinders rs d s (b :: bs) budget Δ cx m r [] n Φ Δ c →
+      UnionPrefix Φ Γ cx (b :: bs) budget n Δ c [] → Projection (n+1) Φ Δ c σ value filter) :
+    BodyExpr.Ready (budget+2) Φ Γ cx (.mk (.setOf value (b :: bs) filter) sp) τ := by
+  obtain ⟨s,r,m,u,a,w,enter,run,test,project,result,leave⟩ := setRun here.body
+  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  rw [result] at layout
+  obtain ⟨σ,rfl,element⟩ := setLayout layout
+  have frame : BodyStmt.Frame before Γ cx := ⟨here.unit,here.owner,active,here.recording,here.scope⟩
+  have initial := LocalBinders.enter (d := d) here.selected here.scan frame here.finalState
+    recursive enough enter
+  have built := unionBinders (τ := σ) (value := value) (filter := filter) run initial sep
+    (children s enter) (body s r m u a w σ enter run test project element leave)
+  rw [UnionTail] at built
+  obtain ⟨v,term⟩ := built
+  apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+  refine ⟨v,?_⟩
+  rw [tr,plain]
+  simp only [read,Bind.bind,Except.bind,term] <;> rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

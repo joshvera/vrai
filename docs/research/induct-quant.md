@@ -13,7 +13,7 @@ Removing the examples discharges no obligation.
 | --- | --- | --- |
 | Boolean quantifiers and binder lists | [BodyQuantBinders](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantBinders.lean) uses `LocalBinders.enter`, `walkBinders` and `boolean`. The initial frame comes from the reached expression. Each step changes the bound environment before resuming. | `PatternRead` must transport the actual `notePat` write to `patTyRec`. `BinderChildren` needs the domain induction hypothesis at each prefix. A tuple pattern still needs the shared constructor and projection laws. |
 | `any`, `random`, `one_of` and map draws | [BodyQuantActions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean) carries the reached continuation through `anyStep`, `random` and `oneOf`. `picks` follows all indexed choices before folding the updates. | `AnyChildren`, the annotation and element layout in `ActionLetChildren.draw`, and the value block after the random draw need their child proofs. `ClosedPicks` needs the initial count to fit, fresh slots and a value-set proof at **each** remaining budget. |
-| Final set binder and wrapper | [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean) extracts the optional filter and projection from the scoped check. `singleSet` uses the checked element layout and follows the pattern lets twice. | The final occurrence needs a coherent `tyAt` read and `Projection` at the updated frame. Nonfinal `trUnion` still needs the round 18 enumeration proof and the symbolic fallback. |
+| Set comprehensions | [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean) extracts the optional filter and projection from the scoped check. `setComprehension` uses the checked element layout and follows the pattern lets twice. `unionBinders` handles all nonempty binder lists. | The final occurrence needs a coherent `tyAt` read and `Projection` at the updated frame. `UnionChildren` needs domain translation, a separated binding and the outer probe budget for each nonfinal binder. |
 | Map comprehensions | `mapOfName` handles one matching name. [BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean) follows the second scope for a tuple **key**. `keyBody` installs the key alias and projects the fields in the order of the checker writes. | Derive the two scopes, arity, layout and freshness from `mapOfAt` and connect the first scope to `trUnion`. The names in the second scope do not use a tuple **pattern**. |
 | Literals, `maps` and range values | [BodyQuantValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantValues.lean) indexes each element or entry by position, including repeated keys. `interval` uses expression descent. | `Elements` and `Entries` require sibling joins and narrowed children. `mapsValue` needs intrinsic resolution to remain absent. The effective literal layout and coercion records must survive later checks. |
 | Membership and methods | [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean) distinguishes the literal probe, left-driven inference and right-driven probe. `membership` selects a bit-vector, ordinary set or direct range. `declaredContains` dispatches before `containsKey`. | Supply `ProbeTerms` from those child runs and coherent width records. A declared method needs its `resAtRec` and invocation proof. A builtin needs the absence of that resolution. |
@@ -59,6 +59,14 @@ takes the actual domain and pattern results. It consumes the induction
 hypothesis at one suffix. Typed binders and symbolic fallback use the
 caller environment. Successful enumeration of an expression domain adds
 `mapDomain` before the binder write and the ordered pattern lets.
+
+The induction in `unionBinders` pairs each singleton checker run with
+the actual translator writes in `UnionPrefix`. A nonfinal step needs
+the budget for its probe before advancing. The suffix after the last
+binder asks for the filter and value at the same allowance, without
+another call to `trUnion`. `twoBinderProjection` checks both writes
+and the final allowance. The scan excludes a comprehension with no
+binders under `emptySetOf`.
 
 `unionBase` also covers the last binder, which skips the outer probe.
 `unionPreserves` needs freshness only when the temporary is installed.

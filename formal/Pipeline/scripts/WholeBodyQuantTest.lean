@@ -108,6 +108,28 @@ theorem outerBoolName {Γ : TyEnv} {c : Cx} {τ : Ty} {b : SBinder} {bs : List S
     rw [tyDom.eq_def] at bad
     contradiction
 
+/-- With two typed binders, both writes are visible at the projection.
+The second binder and the projection both receive k+3. -/
+theorem twoBinderProjection {Γ : TyEnv} {c : Cx} {τ : Ty} {value : SExpr}
+    {filter : Option SExpr} (x y : _root_.Surface.Ident) (p q : Span) (k : Nat)
+    (left : c.patTyRec c.unit p = some .bool)
+    (right : (c.bind x.text).patTyRec (c.bind x.text).unit q = some .bool)
+    (project : Projection (k+3) .empty
+      ((Γ.extend (c.name x.text) .bool).extend ((c.bind x.text).name y.text) .bool)
+      ((c.bind x.text).bind y.text) τ value filter) :
+    ∃ a, trUnion (k+5) .empty Γ c τ [boolBinder x p,boolBinder y q] value filter = .ok a := by
+  refine outerBoolName x p (k+1) left ?_
+  unfold boolBinder
+  refine finalBinder (k := k+2) (typed := true) (t := .bool) (σ := .bool)
+    (u := setLit .bool [Tm.boolLit false, Tm.boolLit true])
+    (x := (c.bind x.text).name y.text) (ls := []) (next := (c.bind x.text).bind y.text)
+    ?_ rfl True.intro project
+  rw [binderDom]
+  change (c.bind x.text).patTyRec (c.bind x.text).unit
+    (.mk (.path ⟨[y],q⟩) q : _root_.Surface.Pattern).sp = some .bool at right
+  rw [right]
+  simp only [boolDomain] <;> rfl
+
 /-- Only an enumerated, nonfinal expression binder installs mapDomain.
 The slot survives shadowing at the source name, and the corresponding
 typed and final binders leave the old environment untouched. -/
@@ -136,8 +158,8 @@ theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
   have closed : c.closedValues (.set (.set .bool)) = true := rfl
   have low := closedDomain (Φ := .empty) (Γ := Γ) (k := 4) closed
   have high := closedDomain (Φ := .empty) (Γ := Γ) (k := 5) closed
-  rw [if_neg (show ¬ closedCost (.set (.set .bool)) ≤ 4 by decide)] at low
-  rw [if_pos (show closedCost (.set (.set .bool)) ≤ 5 by decide)] at high
+  rw [ite_eq_right (show ¬ closedCost (.set (.set .bool)) ≤ 4 by decide)] at low
+  rw [ite_eq_left (show closedCost (.set (.set .bool)) ≤ 5 by decide)] at high
   exact ⟨low,high⟩
 
 #eval show Lean.CoreM Unit from do
@@ -161,8 +183,9 @@ theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
     ``emptyLeaf, ``random, ``picks, ``mapsChild,
     ``AnyPrefix.separate, ``separatedNameBinding, ``anyRejectsCapture, ``anyReachesShadow,
     ``oneOf, ``anyBinders, ``anyStep, ``setRun,
-    ``setLayout, ``finalBinder, ``singleSet, ``keyFields,
+    ``setLayout, ``finalBinder, ``setComprehension, ``keyFields,
     ``closedDomain, ``closedBudget, ``nestedProbeBudget,
+    ``UnionPrefix.separate, ``unionBinders, ``twoBinderProjection,
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
