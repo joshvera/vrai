@@ -1,0 +1,28 @@
+[working-directory: '../../..']
+build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir evidence
+    diff -qr base/spock/specs candidate/spock/specs
+    diff -qr base/spock/examples candidate/spock/examples
+    testfile=spock/crates/spock_engine/tests/fairness_scope.rs
+    test ! -e "base/$testfile"
+    head -108 "candidate/$testfile" > "base/$testfile"
+    test "$(git hash-object "base/$testfile")" = 92feefdab872f36dc2baa77b717650ddcf8da5b5
+    for side in base candidate; do
+      git -C "$side" rev-parse HEAD | tee "evidence/$side.sha"
+      (
+        cd "$side/spock"
+        cargo +1.97 build --locked --profile gate -p spock-cli --bin spock
+        cargo +1.97 build --locked --profile gate -p spock_types --example ast_dump
+        rc=0
+        cargo +1.97 test --locked --profile gate -p spock_engine --test fairness_scope -- --test-threads=1 > "../../evidence/$side.tests" || rc=$?
+        grep -E '^test ' "../../evidence/$side.tests" || true
+        echo "$rc" > "../../evidence/$side.status"
+        sha256sum target/gate/spock target/gate/examples/ast_dump > "../../evidence/$side.sha256"
+      )
+    done
+
+[working-directory: '../../..']
+compare:
+    python3 -u ci/experimental/fairness502/compare.py
