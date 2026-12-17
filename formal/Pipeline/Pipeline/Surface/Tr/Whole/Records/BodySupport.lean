@@ -52,9 +52,10 @@ def Disjoint (k : Focus) (node : Node) :=
 
 instance : Support Expr := ⟨fun k e => e.k = .hole ∨ Disjoint k (.expr e)⟩
 /-- pureMethodAt assembles an impl head from its type arguments. -/
-inductive AllowedType (k : Focus) : TypeExpr → Prop where
-  | source {t} : Disjoint k (.ty t) → AllowedType k t
-  | head {p ts s} : (∀ t ∈ ts, AllowedType k t) → AllowedType k (.mk (.path p ts) s)
+inductive AllowedAt (live : Prop) (sp : Span) : TypeExpr → Prop where
+  | source {t} : (live → ∃ d, Apart sp (visit (d+1) (.ty t))) → AllowedAt live sp t
+  | head {p ts s} : (∀ t ∈ ts, AllowedAt live sp t) → AllowedAt live sp (.mk (.path p ts) s)
+abbrev AllowedType (k : Focus) := AllowedAt k.live k.key.span
 instance : Support TypeExpr := ⟨AllowedType⟩
 instance : Support Block := ⟨fun k b => Disjoint k (.block b) ∨ b = default⟩
 instance : Support Arm := ⟨fun k a => match a with | .mk _ e _ => Good k e⟩
@@ -211,27 +212,37 @@ macro "site_growth" : tactic => `(tactic|
                 | apply Grows.seq | apply yieldSeq | apply growsList | apply growsOpt
                 | apply growsFor | split | intro x)
 
+/-- The selected node can spend one occurrence at its own key.
+All writes in its children must still be disjoint. -/
+def Inside (k : Focus) (e : Expr) (n : Nat) :=
+  k.live → ∃ x y, (visit (n+1) (.expr e)).run x = some ((),y) ∧
+    y.count (pin k.key.span) ≤ (pin e.sp :: x).count (pin k.key.span)
+
+private theorem insideRest {s} {body : Collect} (g : Grows k.key.span body)
+    (h : k.live → ∃ x y, ((add .expression s) >>= fun _ => body).run x = some ((),y) ∧
+      y.count (pin k.key.span) ≤ (pin s :: x).count (pin k.key.span)) : child k body := by
+  intro on
+  obtain ⟨x,y,r,l⟩ := h on
+  change body.run (pin s :: x) = some ((),y) at r
+  exact ⟨_,_,r,Nat.le_antisymm l (g _ _ r)⟩
+
 set_option maxHeartbeats 750000 in
-theorem Good.decompose {e : Expr} (h : Good k e) : (e.k ≠ .hole → k.clear e.sp) ∧ Good k e.k := by
-  rcases h with eq|good
-  · exact ⟨fun h => False.elim (h eq),by rw [eq]; trivial⟩
-  obtain ⟨n,h⟩ := good.childOf
+theorem Inside.kind {e : Expr} {n} (h : Inside k e n) : Good k e.k := by
   obtain ⟨kind,s⟩ := e
+  unfold Inside at h
   rw [visit.eq_def] at h
   dsimp only at h
-  have hs := h.split growsAdd (by
+  have hs := insideRest (k := k) (s := s) (by
     have g : ∀ n node, Grows k.key.span (visit n node) := fun _ _ => growsVisit
-    count_sites)
-  refine ⟨fun _ live => (hs.1 live).add,?_⟩
-  replace hs := hs.2
+    count_sites) h
   change kindSupport k kind
-  clear h good
+  clear h
   cases kind <;> simp only [kindSupport] <;> try trivial
-  case inr.map =>
+  case map =>
     dsimp only at hs
     have y := hs.split (by site_growth) growsPure
     exact mapItems (d := n) y.1
-  case inr.any bs t =>
+  case any bs t =>
     cases t <;> dsimp only at hs
     · have pair := hs.split (by site_growth) (by site_growth)
       exact ⟨binds pair.1,many pair.2⟩
@@ -263,6 +274,24 @@ theorem Good.decompose {e : Expr} (h : Good k e) : (e.k ≠ .hole → k.clear e.
           | have last := r.2.split (by site_growth) (by site_growth)
             exact ⟨types r.1,fields last.1,maybe last.2⟩
 
+set_option maxHeartbeats 750000 in
+theorem Good.decompose {e : Expr} (h : Good k e) : (e.k ≠ .hole → k.clear e.sp) ∧ Good k e.k := by
+  rcases h with eq|good
+  · exact ⟨fun h => False.elim (h eq),by rw [eq]; trivial⟩
+  obtain ⟨n,h⟩ := good.childOf
+  obtain ⟨kind,s⟩ := e
+  rw [visit.eq_def] at h
+  dsimp only at h
+  have hs := h.split growsAdd (by
+    have g : ∀ n node, Grows k.key.span (visit n node) := fun _ _ => growsVisit
+    count_sites)
+  refine ⟨fun _ live => (hs.1 live).add,?_⟩
+  apply Inside.kind (n := n)
+  intro live
+  obtain ⟨x,y,r,l⟩ := (show child k (visit (n+1) (.expr (.mk kind s))) from by
+    rw [visit.eq_def]; exact h) live
+  exact ⟨_,_,r,by rw [l,List.count_cons]; omega⟩
+
 theorem Good.span {e : Expr} (h : Good k e) : e.k ≠ .hole → k.clear e.sp := h.decompose.1
 
 theorem Good.ofExpr {e : Expr} (h : Good k e) : Good k e.k := h.decompose.2
@@ -271,14 +300,14 @@ theorem Good.tpath {p ts s} (h : Good k (TypeExpr.mk (.path p ts) s)) : Good k t
   cases (show AllowedType _ _ from h)
   case head hs => exact hs
   rename_i h
-  obtain ⟨d,run⟩ := h.childOf
+  obtain ⟨d,run⟩ := Disjoint.childOf (k := k) h
   rw [visit] at run
   exact types run
 
 theorem Good.ttuple {ts s} (h : Good k (TypeExpr.mk (.tuple ts) s)) : Good k ts := by
   cases (show AllowedType _ _ from h)
   rename_i h
-  obtain ⟨d,run⟩ := h.childOf
+  obtain ⟨d,run⟩ := Disjoint.childOf (k := k) h
   rw [visit] at run
   exact types run
 
@@ -286,10 +315,9 @@ theorem Good.trange {l r b s} (h : Good k (TypeExpr.mk (.range l r b) s)) :
     Good k l ∧ Good k r := by
   cases (show AllowedType _ _ from h)
   rename_i h
-  obtain ⟨d,run⟩ := h.childOf
+  obtain ⟨d,run⟩ := Disjoint.childOf (k := k) h
   rw [visit] at run
   have both := run.split growsVisit growsVisit
   exact ⟨both.1.expr,both.2.expr⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
-

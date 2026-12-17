@@ -138,7 +138,7 @@ theorem hole : Good n (default : Expr) := .inl rfl
 theorem blockDefault : Good n (default : _root_.Surface.Block) := .inr rfl
 theorem emptyTy : Good n (default : TypeExpr) :=
   .source (fun _ => ⟨0,[],[],rfl,rfl⟩)
-theorem headTy {p ts s} (h : Good n ts) : Good n (TypeExpr.mk (.path p ts) s) := AllowedType.head h
+theorem headTy {p ts s} (h : Good n ts) : Good n (TypeExpr.mk (.path p ts) s) := AllowedAt.head h
 theorem emptyArm : Good n (default : Arm) := hole
 theorem emptyBinder : Good n (default : Binder) := hole
 
