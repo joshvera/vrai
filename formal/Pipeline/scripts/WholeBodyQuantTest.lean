@@ -1,5 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote
@@ -227,8 +228,34 @@ theorem tupleValueBoundary (d : Nat) (Γ : TyEnv) (c : Cx)
     change trAt 0 .empty Γ c τ value = .error exhausted
     rw [trAt.eq_def] <;> rfl
 
+/-- Even restoring the first pattern type cannot repair a conflict.
+This uses three actual specialized writes, where the first value wins. -/
+theorem patternRestored {s first second : Check.St} {c : Cx} {p : Span}
+    (one : (Check.notePat p .int).run s = .ok ((),first))
+    (two : (Check.notePat p .bool).run first = .ok ((),second))
+    (three : (Check.notePat p .int).run second = .ok ((),c.st))
+    (record : first.record = true) (owner : first.within = some c.key)
+    (unit : first.cur = c.unit) (special : (first.inMono || first.synthetic) = true) :
+    BodyLimits.typeSite c p .pattern ≠ .ok () := by
+  intro ok
+  have left := patternLookup one record unit owner (.trans (.note two) (.note three))
+    (by simp [special]) ok
+  have flags : second.record = true ∧ second.cur = c.unit ∧ second.within = some c.key ∧
+      (second.inMono || second.synthetic) = true := by
+    unfold Check.notePat at two
+    simp only [StateT.run_bind,StateT.run_get,pure_bind,record,Bool.not_true,
+      Bool.false_eq_true,↓reduceIte,special,owner] at two
+    cases two
+    exact ⟨rfl,unit,rfl,special⟩
+  have right := patternLookup two flags.1 flags.2.1 flags.2.2.1 (.note three)
+    (by simp [flags.2.2.2]) ok
+  rw [left] at right
+  cases right
+
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
+    ``BinderScan.checked, ``patternRestored,
     ``domainInconclusive, ``binderBudget, ``boolDomain, ``rangeValue,
     ``quantNil, ``anyBlock, ``anyEmpty, ``noUnion,
     ``noQuantFuel, ``noAnyFuel, ``noPickFuel, ``emptySetElements,
