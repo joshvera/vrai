@@ -613,4 +613,97 @@ private def checkRanges (label : String) (g : Graph) (otherLo : Int) : IO Unit :
   checkRanges "same positions in different units" (twoRanges state other false true) 0
   IO.println "Checked generated range invariants and binder domains across declaration orders and units"
 
+-- A bound can be interned by a specialization the model never calls.
+private def scopedSum (o : Nat) : Expr :=
+  let dom := rangeField (rangeLit 0 (o+8)) (ref "N" (o+12))
+  let b := Binder.mk (.mk (.path (path "i" (o+4))) ⟨o+4,o+5⟩) (.type dom) ⟨o+4,o+13⟩
+  .mk (.quant .sum [b] (.mk [] (ref "i" (o+16)) ⟨o+14,o+19⟩)) ⟨o,o+19⟩
+
+private def twoMethods (first : Bool) : Graph :=
+  let n := Item.const ⟨ident "N" 6, ty "Int" 9, some (rangeLit 1 15), ⟨0,17⟩⟩
+  let g := specialized (scopedSum 600) [n]
+  let other : FnItem := ⟨false,.action,ident "first" 510,none,[],ty "State" 520,
+    .mk [] (.mk (.struct (path "State" 530) [] [(ident "x" 539, some (scopedSum 550))]
+      none) ⟨530,571⟩) ⟨528,573⟩, ⟨500,574⟩, []⟩
+  { g with files := g.files.map fun file => { file with ast := ⟨file.ast.items.map fun
+    | .impl i => if i.ty.text == "G" then
+        .impl {i with items := if first then other :: i.items else i.items ++ [other]}
+      else .impl i
+    | item => item⟩ } }
+
+#eval show IO Unit from do
+  for first in [false,true] do
+    let g := twoMethods first
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    unless st.monoRes.get? ("G<Int>::first",0,562,563) == some (.const "N") &&
+        st.monoRes.get? ("G<Int>::make",0,612,613) == some (.const "N") &&
+        !st.resAt.contains (0,562,563) && !st.resAt.contains (0,612,613) do
+      throw <| IO.userError "expected two different specialized recordings of N"
+    let scanned := scan st
+    let translated := Pipeline.Surface.Tr.trModel st
+    unless scanned.isOk && translated.isOk do
+      throw <| IO.userError s!"first = {first}: bound owner lost, scan {repr scanned}, translation {translated.toOption.isSome}"
+  IO.println "Checked shared bounds under both specialized recording owners"
+
+private def applied (name : String) (p : Nat) (t : TypeExpr) : TypeExpr :=
+  .mk (.path (path name p) [t]) ⟨p,t.sp.hi+1⟩
+
+private def cell (p : Nat) (rhs : Int) : TypeExpr :=
+  let hi := Expr.mk (.binary .add (rangeLit 1 (p+9)) (rangeLit rhs (p+13))) ⟨p+9,p+14⟩
+  applied "Cell" p (rangeField (rangeLit 0 (p+5)) hi)
+
+private def keep (reverse : Bool) (rhs : Int) : Graph :=
+  let decl := Item.struct ⟨ident "Cell" 408,[ident "T" 413],
+    [⟨ident "v" 420,ty "T" 423,⟨420,424⟩⟩],[],⟨400,426⟩⟩
+  let (src,dst) := if reverse then (480,450) else (450,480)
+  let f : FnItem := ⟨false,.fn,ident "keep" 442,none,
+    [.mk (ident "x" 447) (cell src 1) ⟨447,466⟩], cell dst rhs,
+    .mk [] (ref "x" 500) ⟨498,503⟩,⟨430,503⟩,[]⟩
+  graph (ty "Int" 45) (some (rangeLit 1 115)) [decl,.fn f]
+
+#eval show IO Unit from do
+  for reverse in [false,true] do
+    observe "equal Cell<0..=1 + 1>" (keep reverse 1) fun st =>
+      match st.callables.get? "keep", st.monoTypes with
+      | some (.fn [.def_ a] (.def_ b)), [(("Cell",[_]),.def_ c)] => a == b && b == c
+      | _, _ => false
+    let .error d := Check.checkModel (keep reverse 2) "demo" true
+      | throw <| IO.userError "different computed ranges collapsed"
+    unless d.span == ⟨500,501⟩ do throw <| IO.userError s!"unexpected Cell failure {d.msg}"
+  IO.println "Checked computed range equality at generic instantiation"
+
+private def shadow (constant first : Bool) (x : String) : Graph :=
+  let outer := Item.type ⟨ident "X" 410,[],.alias (ty x 414),⟨405,420⟩⟩
+  let bound := fun o => rangeField (rangeLit 0 o) (ref "N" (o+4))
+  let gen := Item.struct ⟨ident "G" 430,[ident "X" 432],
+    [⟨ident "tag" 438,ty "X" 443,⟨438,444⟩⟩,
+     ⟨ident "v" 446,if constant then bound 449 else ty "A" 449,⟨446,455⟩⟩],[],⟨424,457⟩⟩
+  let force := Item.struct ⟨ident "Force" 470,[],
+    [⟨ident "g" 478,applied "G" 481 (ty "Int" 483),⟨478,488⟩⟩],[],⟨463,490⟩⟩
+  let plain := if constant then Item.struct ⟨ident "Use" 510,[],
+      [⟨ident "y" 518,bound 521,⟨518,527⟩⟩],[],⟨503,529⟩⟩
+    else Item.type ⟨ident "A" 508,[],.alias (applied "Set" 512 (ty "X" 516)),⟨503,520⟩⟩
+  let n := Item.const ⟨ident "N" 550,ty "X" 553,some (rangeLit 1 557),⟨544,559⟩⟩
+  graph (ty "Int" 45) (some (rangeLit 1 115)) ([outer,gen] ++
+    (if first then [force,plain] else [plain,force]) ++ (if constant then [n] else []))
+
+#eval show IO Unit from do
+  for first in [false,true] do
+    observe s!"G<Int> before alias = {first}" (shadow false first "Bool") fun st =>
+      st.aliasTys.get? "A" == some (.set .bool) && st.types.any fun t =>
+        match t.kind with
+        | .struct [⟨"tag",.int⟩, ⟨"v",.set .bool⟩] => true
+        | _ => false
+  IO.println "Checked declaration scope for alias cache in both orders"
+
+#eval show IO Unit from do
+  for first in [false,true] do
+    observe s!"G<Int> before constant = {first}" (shadow true first "Nat") fun st =>
+      st.constTys.get? "N" == some .nat
+    let .error d := Check.checkModel (shadow true first "Bool") "demo" true
+      | throw <| IO.userError "G<Int> made a Bool constant into an Int"
+    unless d.span == ⟨449,454⟩ || d.span == ⟨453,454⟩ || d.span == ⟨525,526⟩ do
+      throw <| IO.userError s!"unexpected constant failure at {repr d.span}: {d.msg}"
+  IO.println "Checked declaration scope for constant cache in both orders"
+
 end WholeBodyLimits
