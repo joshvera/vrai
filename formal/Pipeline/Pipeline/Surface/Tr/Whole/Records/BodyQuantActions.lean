@@ -281,7 +281,7 @@ def AnyChildren (rs : BodyLimits.RequestRoots st) (d : Nat) (start : St)
     (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,m) →
     match mapsBinder (.mk p dom pos) with
     | none => ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ AnyBinding (n+1) Φ Δ c p t σ m
-    | some (x,l,r) => ∃ kt vt (u : Tm Φ Δ (.set kt)) (v : Tm Φ Δ (.set vt)),
+    | some (x,l,r) => ∃ (kt vt : Ty) (u : Tm Φ Δ (.set kt)) (v : Tm Φ Δ (.set vt)),
         tr n Φ Δ c l = .ok ⟨.set kt,u⟩ ∧ tr n Φ Δ c r = .ok ⟨.set vt,v⟩ ∧
         (∀ ks : List (Tm Φ Δ kt), closedElems "maps" kt u.e = .ok ks →
           ClosedPicks Φ Δ c n ks.length vt r) ∧
