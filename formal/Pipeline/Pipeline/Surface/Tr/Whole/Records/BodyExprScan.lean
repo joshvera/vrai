@@ -129,6 +129,20 @@ private theorem splitOK {α β : Type} {x : Except Problem α} {f : α → Excep
   | error _ => contradiction
   | ok _ => exact ⟨_,rfl,h⟩
 
+/-- ICR #8 charges every recorded destination that goes through natMeet,
+including an Option destination with no Nat below it. -/
+theorem recordedConversion {src dst : Check.Ty}
+    (ok : site c s = .ok ()) (source : c.tyAtRec c.unit s = some src)
+    (want : c.wantAtRec c.unit s = some dst) (other : ¬ (dst == .nat) = true) :
+    conversion c s 64 src dst = .ok () := by
+  have diff : (dst != .nat) = true := by simp [bne,other]
+  have clash := siteNoClash ok
+  unfold site at ok
+  obtain ⟨_,_,tail⟩ := splitOK ok
+  obtain ⟨_,_,tail⟩ := splitOK tail
+  simp only [typed,source,want,diff,clash,Bool.false_eq_true,↓reduceIte] at tail
+  exact (splitOK tail).choose_spec.2
+
 private theorem enough {what} (h : budget c s n what = .ok ()) : 0 < n := by
   cases n with
   | zero => contradiction

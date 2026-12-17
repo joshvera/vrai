@@ -184,9 +184,9 @@ structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
 induction hypothesis. Rows supply children only, including the base
 and the scoped field children for a computed spread. -/
 structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c where
-  meet : ∀ {i b e w r u v z n Φ Γ τ},
+  meet : ∀ {i b e w r u v z n Φ Γ τ dst},
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
-    Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp ≠ none → Ready (n+1) Φ Γ c e τ
+    Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = some dst → MeetInputs n Φ Γ c e τ dst
   remaining : ∀ {i b e w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
@@ -297,13 +297,15 @@ theorem Cases.translate (casesAt : Cases rs c)
     exact ⟨here.selected,here.scan,here.functions,rules.scans.budgetAt,
       fun j le b x w a m y z n t h => ih j le b x w a m h.finish.body y z n Δ cx t inScope h⟩
   have go := step under Γ
-  by_cases plain : c.wantAtRec c.unit sp = none
-  case neg => exact laws.meet here go plain
-  by_cases pending : Pending c raw.ty kind
-  · exact laws.remaining here go plain pending
   have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   have recording : LayoutRecording rs c := TypeHistory.layouts laws.history go.budget
   have read : RecordedLayout c sp target := here.directRead recording layout
+  by_cases plain : c.wantAtRec c.unit sp = none
+  case neg =>
+    obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain
+    exact (laws.meet here go want).ready here.path.unmet here.site read want
+  by_cases pending : Pending c raw.ty kind
+  · exact laws.remaining here go plain pending
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
     exact go.setTerm plain here.toFrame here.path checked layout (collectionRead read)

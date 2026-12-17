@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 29
+# F0019 expression induction, #440 checkpoint 30
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,34 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 30 applies ICR #8 to the expression induction.
+`VisitPath.unmet` proves that the source path starts with an empty
+conversion marker and preserves it across changes of scope.
+`ScanTrace.recordedConversion` recovers the depth check from the
+actual site for every recorded destination except scalar `Nat`.
+`MeetInputs.value` uses that check for `natMeetTerm` and takes
+the scalar `toNatTerm` branch separately.
+
+`NoMeetLayout.reject` proves that `needsCoerce` cannot target a
+Boolean, bit-vector or bit-vector set layout. It follows singleton
+tuples down to their member. In particular, a genuine coercion
+write excludes the direct nonempty bit-vector set path of `trAt`.
+`MeetInputs.ready` therefore needs no separate list translation.
+
+`changedWant` follows a successful `expectedV` that changes the
+effective lookup for a fixed unit, key and span. It recovers the
+destination, compatibility and `needsCoerce` from that check, including
+the case where a specialized entry can mask an ordinary write.
+`MeetInputs.ofWrite` uses the writer's source layout to get the
+destination layout. Locating such a writer in the recording run is
+still required.
+
+The local `Rules.meet` now asks for the recorded destination layout,
+a witness that some source needed this coercion, and the recursive
+translation with the current span marked and one less fuel unit.
+Those facts remain open in `effectiveMeet`. The proof of conversion
+success is conditional on them. There are 22 named obligations.
 
 Checkpoint 29 pairs a literal domain's checker and scanner visits.
 `seqLiteralDomainRun` recovers the sequence check, its element type
@@ -745,7 +773,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 254 named results for dependencies outside `propext`,
+It checks 261 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.

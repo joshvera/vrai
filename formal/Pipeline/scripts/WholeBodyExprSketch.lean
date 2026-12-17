@@ -33,14 +33,18 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     ⟨reached.selected,reached.scan,reached.functions,budgets cx,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
   have go := atScope c Γ
-  by_cases plain : c.wantAtRec c.unit s = none
-  case neg =>
-    sorry -- [effectiveMeet] effective coercion write, met re-entry, conversion and NatDepth
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
   have histories : ∀ scope, TypeHistory rs scope := by
     sorry -- [typeHistory] write mode, owner, conflict persistence and slot stability through narrowing and substitution
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts budget
+  have read : RecordedLayout c s target := reached.directRead recording rawLayout
+  by_cases plain : c.wantAtRec c.unit s = none
+  case neg =>
+    obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain
+    have inputs : MeetInputs n Φ Γ c (.mk kind s) target dst := by
+      sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
+    exact inputs.ready reached.path.unmet reached.site read want
   have flat : FlatArithmetic rs c := by
     intro i b op l r sp w n path kind
     obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
@@ -52,7 +56,6 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
     sorry -- [ctorPayload] plain index bound and row stability through aliases and generic substitution
-  have read : RecordedLayout c s target := reached.directRead recording rawLayout
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
     exact go.setTerm plain reached.toFrame reached.path checked rawLayout (collectionRead read)

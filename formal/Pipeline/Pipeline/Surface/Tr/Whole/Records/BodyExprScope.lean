@@ -30,16 +30,17 @@ private theorem Scratch.slot {v role} (h : Scratch v) (kind : role = "tuple" ∨
     simp only [Cx.temp,generated,String.toList_append] at first <;> cases first
 
 private structure Room (c : Cx) : Prop where
+  unmet : c.met = none
   active : c.active = [c.key]
   separate : BodyStmt.Separate c
   spare : BodyStmt.Spare c
   free : ∀ v, Scratch v → v ∉ c.live
 
 private theorem Room.deeper (h : Room c) : Room c.deeper :=
-  ⟨h.active,h.separate,h.spare.deeper,h.free⟩
+  ⟨h.unmet,h.active,h.separate,h.spare.deeper,h.free⟩
 
 private theorem Room.bind (h : Room c) (x : String) : Room (c.bind x) := by
-  refine ⟨h.active,h.separate.bind x,h.spare.bind x,?_⟩
+  refine ⟨h.unmet,h.active,h.separate.bind x,h.spare.bind x,?_⟩
   intro v scratch
   change v ∉ c.name x :: c.live
   exact fun mem => (List.mem_cons.mp mem).elim (scratch.name x) (h.free v scratch)
@@ -114,9 +115,10 @@ private theorem bindingFree {root : Option Var} {p t σ f ws} {v : Var}
 
 private theorem Room.binding {p t σ bound} {r : PRes Φ} (h : Room c)
     (hit : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : Room r.cx := by
-  refine ⟨?_,h.separate.binding hit,h.spare.binding hit,?_⟩
-  · obtain ⟨_,_,eq,_⟩ := BodyBindings.planRun hit
-    rw [eq]; exact h.active
+  obtain ⟨_,_,eq,_⟩ := BodyBindings.planRun hit
+  refine ⟨?_,?_,h.separate.binding hit,h.spare.binding hit,?_⟩
+  · rw [eq]; exact h.unmet
+  · rw [eq]; exact h.active
   intro v scratch
   have install {ls : List (BindingWrite Φ)} (safe : ∀ w ∈ ls, v ≠ w.localEntry.2) :
       v ∉ ({ c.deeper with locals := ls.foldl (fun a (w : BindingWrite Φ) => w.localEntry :: a) c.locals }).live := by
@@ -192,7 +194,7 @@ private theorem Room.state {u k fn f} : Room ((Cx.forCall st u k fn).bindState f
     exact (by decide : '.' ∉ "self".toList) dot
   unfold Cx.bindState
   split
-  · refine ⟨rfl,⟨by simp [Cx.bindVar],?_⟩,?_,?_⟩
+  · refine ⟨rfl,rfl,⟨by simp [Cx.bindVar],?_⟩,?_,?_⟩
     · intro y x mem
       exact False.elim (state _ _ (congrArg Prod.snd (List.mem_singleton.mp mem)).symm)
     · intro role _ j _
@@ -200,7 +202,7 @@ private theorem Room.state {u k fn f} : Room ((Cx.forCall st u k fn).bindState f
       intro y mem
       exact (generated_ne_state _ _).1 (congrArg Prod.snd (List.mem_singleton.mp mem))
     · intro v h; exact fun mem => h.state (List.mem_singleton.mp mem)
-  · refine ⟨rfl,⟨fun x eq => state _ x (Option.some.inj eq),by simp⟩,?_,?_⟩
+  · refine ⟨rfl,rfl,⟨fun x eq => state _ x (Option.some.inj eq),by simp⟩,?_,?_⟩
     · intro role _ j _
       exact ⟨fun eq => (generated_ne_state _ _).1 (Option.some.inj eq.symm),by simp⟩
     · intro v h; exact fun mem => h.state (List.mem_singleton.mp mem)
@@ -209,7 +211,7 @@ private theorem Room.root {step r} (req : BodyEntry.Requested rs step r c) : Roo
   unfold BodyEntry.Requested at req
   split at req
   · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
-    · exact ⟨rfl,⟨by simp,by simp⟩,fun _ _ _ _ => ⟨by simp,by simp⟩,fun _ _ => by simp [Cx.live]⟩
+    · exact ⟨rfl,rfl,⟨by simp,by simp⟩,fun _ _ _ _ => ⟨by simp,by simp⟩,fun _ _ => by simp [Cx.live]⟩
     · exact .state
   · rw [req.2]; exact .state
 
@@ -265,6 +267,11 @@ theorem VisitPath.noOpaque {actual i b e w} (path : VisitPath rs c actual i b e 
   | root checked _ _ => exact ⟨_,_,checked⟩
   | predicate site | returned site _ _ | guard site | guardLet site => exact site.checked
   | _ => assumption
+
+/-- These paths follow source children. The translator marks a span
+only during its recursive call on that same expression. -/
+theorem VisitPath.unmet {actual i b e w} (path : VisitPath rs c actual i b e w n) :
+    c.met = none := (roomAt path).unmet
 
 theorem VisitPath.entrySpace {actual i b e w} (path : VisitPath rs c actual i b e w n) :
     EntrySpace c :=

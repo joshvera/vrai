@@ -10,6 +10,17 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- A one-field tuple can hide the direct bit-vector set layout.
+open Surface Pipeline.Surface.Tr in
+example (a : Check.Ty) (c : Cx) (s w)
+    (layout : Pipeline.Surface.Front.lay c.st 999 a = some (TypedTLA.Ty.set (.bv s w)))
+    (src : Check.Ty) : Check.needsCoerce src (.tuple [a]) ≠ true := by
+  intro need
+  refine NoMeetLayout.reject (st := c.st) (n := 1001) (τ := .set (.bv s w)) .bitSet ?_ need
+  rw [Pipeline.Surface.Front.lay,Pipeline.Surface.Front.layAll,layout,
+    Pipeline.Surface.Front.layAll]
+  rfl
+
 open Surface in
 example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     Ordinary (.mk (.quant q bs b) sp) ↔ q = .choose ∨ q = .sum := by
@@ -57,6 +68,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
+    ``changedWant, ``MeetInputs.ofWrite,
+    ``NoMeetLayout.reject, ``VisitPath.unmet, ``ScanTrace.recordedConversion, ``MeetInputs.value, ``MeetInputs.ready,
     ``toNatTerm, ``natMeetSame, ``natPartsTerm, ``natMeetTerm, ``NatStep.term, ``NameRoute.term,
     ``annotationPreserves, ``ScanTrace.blockReads, ``DirectAnn.term,
     ``Frame.namedLet, ``NamedLets.translate, ``Descent.namedBlock, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,

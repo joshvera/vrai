@@ -158,6 +158,42 @@ private theorem errKeep {sp msg} : Keeps p (Check.err (α := α) sp msg) := by
 
 end
 
+/-- A new effective destination comes from this expected-value check.
+Reading the state twice with the same key also covers insertIfNew,
+where an older specialized entry can win over an ordinary write. -/
+theorem changedWant {c : Cx} {dst : Check.Ty}
+    (run : (Check.expectedV x v w).run b = .ok (y,z))
+    (old : ({ c with st := b } : Cx).wantAtRec c.unit sp ≠ some dst)
+    (hit : ({ c with st := z } : Cx).wantAtRec c.unit sp = some dst) :
+    w = some dst ∧ Check.compatible v.ty dst = true ∧ Check.needsCoerce v.ty dst = true := by
+  cases w with
+  | none => cases run; contradiction
+  | some t =>
+    have ok := (expectedResult run).1 t rfl
+    let p := fun (s : St) => ({ c with st := s } : Cx).wantAtRec c.unit sp = some dst →
+      some t = some dst ∧ Check.compatible v.ty dst = true ∧ Check.needsCoerce v.ty dst = true
+    suffices Keeps p (Check.expectedV x v (some t)) from this (fun h => (old h).elim) run hit
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+    repeat' first | with_reducible exact retKeep
+                  | with_reducible exact errKeep
+                  | with_reducible exact unitKeep
+                  | with_reducible apply readKeep; intro s hs
+                  | with_reducible apply setKeep
+                  | with_reducible refine thenKeep ?_ fun _ => ?_
+                  | with_reducible exact expectKeep
+                  | with_reducible exact badKeep
+                  | with_reducible apply modifyKeep; intro s hs
+                  | dsimp only
+                  | split
+    all_goals try exact hs
+    all_goals
+      simp only [p,Cx.wantAtRec,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,
+        Std.HashMap.getElem?_insertIfNew] at hs ⊢
+      split <;> try exact hs
+      all_goals
+        simp only [Option.orElse] at hs ⊢
+        split at hs <;> simp_all <;> rintro rfl <;> exact ⟨by assumption,by assumption⟩
+
 set_option maxHeartbeats 1000000 in
 /-- From the state immediately after the intrinsic body, the only raw
 type or coercion slots either wrapper can change belong to this expression.

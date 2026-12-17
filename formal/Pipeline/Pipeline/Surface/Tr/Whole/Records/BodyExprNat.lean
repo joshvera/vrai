@@ -12,6 +12,73 @@ variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k : Nat} {sp : Span}
 open Front (lay layDepth)
 open BodyLimits (conversion)
 
+/-- None of these layouts can be the destination of a checker coercion.
+The tuple case matters because a singleton has its member's layout. -/
+inductive NoMeetLayout : Ty → Prop where
+  | boolean : NoMeetLayout .bool
+  | bits {s w} : NoMeetLayout (.bv s w)
+  | bitSet {s w} : NoMeetLayout (.set (.bv s w))
+
+private theorem tupleMeet {st : Check.St} {n : Nat} {xs ys : List Check.Ty} {τ : Ty}
+    (lay : Front.layAll st n ys = some (τ :: []))
+    (need : Check.needsCoerceAny xs ys = true) :
+    ∃ i a b, i < n ∧ Front.lay st i b = some τ ∧ Check.needsCoerce a b = true := by
+  cases n with
+  | zero => rw [Front.layAll] at lay; contradiction
+  | succ i =>
+    cases xs <;> cases ys <;> rw [Check.needsCoerceAny] at need <;> try contradiction
+    rename_i a as_ b bs
+    rw [Front.layAll] at lay
+    simp only [Option.bind_eq_some_iff,Bind.bind,pure,Option.some.injEq,
+      List.cons.injEq] at lay
+    obtain ⟨σ,elem,ts,tail,rfl,rfl⟩ := lay
+    cases bs with
+    | nil =>
+      simp only [Check.needsCoerceAny,Bool.or_false] at need
+      exact ⟨i,a,b,Nat.lt_succ_self _,elem,need⟩
+    | cons y ys =>
+      cases i <;> rw [Front.layAll] at tail <;>
+        simp [Bind.bind,pure,Option.bind_eq_some_iff] at tail
+
+theorem NoMeetLayout.reject {st : Check.St} {n : Nat} {a b : Check.Ty} {τ : Ty}
+    (shape : NoMeetLayout τ) (layout : lay st n b = some τ)
+    (need : Check.needsCoerce a b = true) : False := by
+  induction n using Nat.strongRecOn generalizing a b τ with
+  | ind n ih =>
+    cases n with
+    | zero => rw [lay] at layout; contradiction
+    | succ n =>
+      rw [Check.needsCoerce.eq_def] at need
+      split at need
+      · contradiction
+      split at need
+      · rename_i nat
+        have eq := eq_of_beq (Bool.and_eq_true_iff.mp nat).2
+        subst b
+        rw [lay] at layout
+        cases layout
+        cases shape
+      split at need <;> try contradiction
+      all_goals rw [lay] at layout
+      all_goals simp only [Bind.bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at layout
+      · obtain ⟨_,_,rfl⟩ := layout; cases shape
+      · obtain ⟨_,child,rfl⟩ := layout
+        cases shape
+        exact ih _ (Nat.lt_succ_self _) .bits child need
+      · obtain ⟨_,_,rfl⟩ := layout; cases shape
+      · obtain ⟨_,_,_,_,rfl⟩ := layout; cases shape
+      · obtain ⟨ts,items,rfl⟩ := layout
+        have any := (Bool.and_eq_true_iff.mp need).2
+        match ts with
+        | [] =>
+          rename_i xs ys _ _
+          cases xs <;> cases ys <;> rw [Check.needsCoerceAny] at any <;> try contradiction
+          cases n <;> rw [Front.layAll] at items <;> simp [Bind.bind,pure,Option.bind_eq_some_iff] at items
+        | [t] =>
+          obtain ⟨i,u,v,lt,elem,coerce⟩ := tupleMeet items any
+          exact ih i (by omega) shape elem coerce
+        | _::_::_ => cases shape
+
 private theorem valueSlot (c : Cx) (n : Nat) :
     c.temp s!"natValue{n}" ≠ c.temp s!"natElement{n}" := by
   intro eq

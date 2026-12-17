@@ -2112,6 +2112,65 @@ theorem setReady {xs : List SExpr}
       simp [empty,terms,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
   · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
+/-- The remaining facts at a recorded coercion. The writer's source
+type need not be the final source read. -/
+structure MeetInputs (k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (e : SExpr) (τ : Ty) (dst : Check.Ty) : Prop where
+  layout : Front.lay c.st Front.layDepth dst = some τ
+  raw : ∃ a, tr k Φ Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) } e = .ok ⟨τ,a⟩
+  needed : ∃ src, Check.needsCoerce src dst = true
+
+/-- Once the effective writer is located, use its own source type for
+compatibility. A separate final read supplies natMeet's source type. -/
+theorem MeetInputs.ofWrite {dst : Check.Ty} {x : SExpr}
+    (run : (Check.expectedV x v want).run before = .ok (result,after))
+    (old : ({ cx with st := before } : Cx).wantAtRec cx.unit e.sp ≠ some dst)
+    (hit : ({ cx with st := after } : Cx).wantAtRec cx.unit e.sp = some dst)
+    (layout : Front.lay cx.st Front.layDepth v.ty = some τ)
+    (raw : ∃ a, tr k Φ Γ { cx with met := some (cx.unit,e.sp.lo,e.sp.hi) } e = .ok ⟨τ,a⟩) :
+    MeetInputs k Φ Γ cx e τ dst := by
+  obtain ⟨_,compat,need⟩ := changedWant run old hit
+  exact ⟨(compatibleLayout compat).symm.trans layout,raw,_,need⟩
+
+theorem MeetInputs.value {kind dst} (inputs : MeetInputs k Φ Γ cx (.mk kind sp) τ dst)
+    (fresh : cx.met = none) (site : BodyLimits.site cx sp = .ok ())
+    (read : RecordedLayout cx sp τ) (want : cx.wantAtRec cx.unit sp = some dst) :
+    ∃ a, tr (k+1) Φ Γ cx (.mk kind sp) = .ok ⟨τ,a⟩ := by
+  obtain ⟨layout,⟨a,raw⟩,_⟩ := inputs
+  cases source : cx.tyAtRec cx.unit sp with
+  | none => simp [RecordedLayout,source] at read
+  | some src =>
+    have mark : (cx.met != some (cx.unit,sp.lo,sp.hi)) = true := by rw [fresh]; rfl
+    rw [tr.eq_def]
+    simp only [want,mark,source,↓reduceIte]
+    simp only [_root_.Surface.Expr.sp] at raw
+    by_cases scalar : dst == .nat
+    · have eq := eq_of_beq scalar
+      subst dst
+      change some Ty.int = some τ at layout
+      cases layout
+      obtain ⟨b,converted⟩ := toNatTerm (cx.temp "n") a
+      exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,
+        pure,Except.pure]⟩
+    · have depth := ScanTrace.recordedConversion site source want scalar
+      obtain ⟨b,converted⟩ := natMeetTerm depth layout a
+      exact ⟨b,by simp only [Bool.false_eq_true,↓reduceIte,raw,scalar,
+        converted,Bind.bind,Except.bind,pure,Except.pure]⟩
+
+theorem MeetInputs.ready {kind dst} (inputs : MeetInputs k Φ Γ cx (.mk kind sp) τ dst)
+    (fresh : cx.met = none) (site : BodyLimits.site cx sp = .ok ())
+    (read : RecordedLayout cx sp τ) (want : cx.wantAtRec cx.unit sp = some dst) :
+    Ready (k+1) Φ Γ cx (.mk kind sp) τ := by
+  have value := inputs.value fresh site read want
+  by_cases form : ∃ es, kind = .set es
+  · obtain ⟨es,rfl⟩ := form
+    obtain ⟨_,need⟩ := inputs.needed
+    refine setReady value ?_
+    intro s w eq _
+    subst τ
+    exact False.elim (NoMeetLayout.bitSet.reject inputs.layout need)
+  exact readyOfValue form value
+
 /-- The last comprehension step extends the target with the
 accumulator. There is no source binder for that temporary. -/
 theorem Descent.seqLeaf {x filter} (go : Descent rs d Φ Γ cx)
