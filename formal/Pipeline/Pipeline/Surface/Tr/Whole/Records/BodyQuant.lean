@@ -314,8 +314,7 @@ theorem selectedTrace {g : Graph} {m : String}
   obtain ⟨w,visits⟩ := checkedReached hc
   refine ⟨w,?_⟩
   intro tables step r c sig requested found
-  have lookup := BodySound.rootLookup w selected tables
-  have link := lookup selected requested found
+  have link := BodySound.rootLookup w selected tables selected requested found
   obtain ⟨v,mem,hit⟩ := link.hit
   obtain ⟨i,pos⟩ := List.getElem?_of_mem mem
   obtain ⟨_,key,actual,a,read,trace⟩ := (visits i v).mp pos
