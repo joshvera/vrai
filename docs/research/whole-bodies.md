@@ -221,16 +221,24 @@ predicate, swaps two failing predicates, then repairs one and finally both.
 [BodyLayout.endpointWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutBounds.lean)
 recovers the check in a fresh constant body and its write. Rendering
 the name preserves the checker state. Every successful write retains
-earlier payloads, even for equal keys. At the return of `tyAt` for a
-range, the upper key exists. If either key were absent there,
-`intervalMissing` locates the loss of the distinct lower key within
-the upper expression check. Persistence through arbitrary expression
-checks and from type construction to the final recording remains open.
+earlier payloads, even for equal keys.
 
-Three obligations remain here for `checkedCases`. A missing range key
-needs a recording proof. Failed endpoint visits and failed root scans
-need classification in their respective expression and body contexts.
-None of these cases by itself establishes a source limit.
+[BodyLayout.intervalPresent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutRetention.lean)
+proves that both keys exist when `tyAt` returns a checked interval.
+The checker induction preserves every prior endpoint and its saved
+scope through arbitrary expressions, including the upper endpoint.
+`definitionFrame` recovers the definition pass from a successful model
+check and transports its recordings to the final state. `visitFrame`
+does the same from any completed visit. The executable control checks
+a range annotation inside the upper expression, then reuses its keys
+in another unit with a different substitution and receiver type.
+
+Three obligations remain here for `checkedCases`. For a range reached
+through a layout path, we still need to trace its keys to their
+construction. Given that trace, `intervalRecorded` rules out a missing
+key. Failed endpoint visits and failed root scans need classification
+in their respective expression and body contexts. None of these cases
+by itself establishes a source limit.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
