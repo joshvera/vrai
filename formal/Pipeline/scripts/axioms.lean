@@ -6,6 +6,9 @@ import Pipeline.Surface.Tr.FxAlpha
 import Pipeline.Surface.Tr.FxRefine
 open Lean Core
 
+-- F0024. Check #440 against the full Pipeline import as well as the fragment gate.
+#eval StatementAudit.reviewGate
+
 /-! Fails unless every theorem uses only Lean's three axioms, plus, for the compiled verdicts
 listed in `native`, the one axiom `native_decide` adds for that theorem (and, for a theorem in
 `derived`, the axiom of the compiled verdict it follows from). -/

@@ -184,8 +184,25 @@ whole-model-census exporter: experimental-whole-model
     just whole-model-graphs "$dump" > "$tmp/graphs"
     lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/example"
 
+# F0024. The strict check fails until all three #440 statements are present.
+experimental-statement-audit:
+    lake build Pipeline Pipeline.Surface.Tr.Whole.Records.BodyLimits
+    lake env lean -j1 scripts/StatementAudit.lean
+
+experimental-statement-controls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.StatementAudit Pipeline.StatementAuditFixture Pipeline.Surface.Tr.Accept \
+        Pipeline.Surface.Tr.Whole.Records.AtomFrame Pipeline.Surface.Tr.Whole.Records.BodyLimits
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/StatementAuditTest.lean | tee "$log"
+    grep -Fxq 'Checked accept_typed and a proof-only helper' "$log"
+    grep -Fxq 'Checked direct, transitive, missing and non-theorem statement refusals' "$log"
+    grep -Exq 'PENDING #440 statement audit|Verified all three #440 statement dependency closures' "$log"
+
 # Exercise the original theorem and the independently selected graph units.
-experimental-whole-batch:
+experimental-whole-batch: experimental-statement-controls
     #!/usr/bin/env bash
     set -euo pipefail
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Surface.Json
