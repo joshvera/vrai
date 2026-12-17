@@ -182,14 +182,16 @@ theorem wildcard : Matched Γ cx (k+1) (.mk .wild sp) t u := by
   rw [matchPat]
   rfl
 
-theorem namePattern {x : Ident} {s : Span}
-    (free : ctorOf cx t ⟨[x],s⟩ = .ok none) (read : ∃ a, u Γ = .ok a) :
-    Matched Γ cx (k+1) (.mk (.path ⟨[x],s⟩) sp) t u := by
-  refine ⟨⟨trueO,true,[⟨cx.name x.text,σ,u⟩],cx.bind x.text⟩,?_,
+theorem namePattern {q : _root_.Surface.Path}
+    (free : ctorOf cx t q = .ok none)
+    (shape : (∃ pos, q = ⟨[],pos⟩) ∨ ∃ x pos, q = ⟨[x],pos⟩)
+    (read : ∃ a, u Γ = .ok a) :
+    Matched Γ cx (k+1) (.mk (.path q) sp) t u := by
+  let name := Check.pathText q
+  refine ⟨⟨trueO,true,[⟨cx.name name,σ,u⟩],cx.bind name⟩,?_,
     ⟨read,True.intro⟩,Tm.boolLit true,rfl⟩
-  rw [matchPat]
-  simp only [free]
-  rfl
+  rcases shape with ⟨pos,rfl⟩ | ⟨x,pos,rfl⟩ <;>
+    rw [matchPat] <;> simp only [free] <;> rfl
 
 theorem boolPattern {input : Open Φ .bool} {x : Tm Φ Γ .bool}
     (read : input Γ = .ok x) (b : Bool) :
@@ -507,10 +509,8 @@ example (selected : BodyLimits.roots st = .ok rs)
       cases ctor with
       | some info => sorry -- nullary constructor test
       | none =>
-        have one : ∃ id pos, q = ⟨[id],pos⟩ := by
-          sorry -- single-segment binding after failed constructor resolution
-        obtain ⟨id,pos,rfl⟩ := one
-        exact namePattern h input
+        refine namePattern h ?_ input
+        sorry -- rule out an unresolved qualified path using patternAt
   | positional => sorry -- ordered payload projection under the temporary
   | named => sorry -- declaration indices, shorthand and omitted rest
   | tuple => sorry -- apply ih to each checked prefix, compose with subCons

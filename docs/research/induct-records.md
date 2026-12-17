@@ -106,7 +106,7 @@ enter `patternAt`. Use each actual result's context and ordered lets.
 
 | Pattern | Cases |
 | --- | --- |
-| `.wild`, `.path` | Unchanged scope, name binding or nullary constructor. Distinguish a first binding from a repeated alternative lookup. |
+| `.wild`, `.path` | Unchanged scope or nullary constructor. After constructor lookup fails, bind the path text for zero or one segment. Reject unresolved qualified paths. Distinguish a first binding from a repeated alternative lookup. |
 | `.int`, `.bool`, `.bitVec` | Integer or contextual fixed-width test, Boolean test, explicit `BitPattern`. |
 | `.positional`, `.named`, `.tuple` | Empty and nonempty projection lists, recursive subpatterns, explicit fields, shorthand and omitted rest fields. A repeated field in a named pattern is a checker rejection. |
 | `.or` | Ordered expansion at arm heads, including the binding obligation above. `NestedAlternative` outside expansion. |
