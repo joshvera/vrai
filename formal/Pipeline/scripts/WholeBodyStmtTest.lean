@@ -1157,6 +1157,23 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
       | throw (IO.userError "single instance method failed occurrence selection")
     let .error (.alias ..) := BodyLimits.Occurrence.check [⟨[.impl imp,.impl concrete]⟩] 0
       | throw (IO.userError "same action body selected under instance and direct owners")
+  let ret : TypeExpr := .mk (.path ⟨[⟨"Bool",⟨585,589⟩⟩],⟨585,589⟩⟩ []) ⟨585,589⟩
+  let inst := { builtin with items := [{ method with name := ⟨"bind",⟨580,584⟩⟩, ret }] }
+  let .ok ((),registered) := Check.declareCallables.run (withImpl inst)
+    | throw (IO.userError "failed to register the queued action")
+  let .ok (some owner,queued) := (Check.pureMethodAt 30 .int "bind").run registered
+    | throw (IO.userError "builtin lookup did not stamp the registered action")
+  let .error _ := (BodyHistory.queue 1).run queued
+    | throw (IO.userError "a nonempty queue finished with only the final pop budget")
+  let .ok ([visit],drained) := (BodyHistory.queue 2).run queued
+    | throw (IO.userError "queued action did not produce a single visit")
+  let .instanceOf pending := visit.job
+    | throw (IO.userError "queued method was checked as a direct header")
+  unless pending.unit == 0 && pending.key == owner && pending.item.name.text == "bind" &&
+      drained.pending.isEmpty && (drained.resAt.get? slot).isNone do
+    throw (IO.userError "drain lost the registered owner or polluted the ordinary table")
+  let some (.fn "read") := drained.monoRes.get? (owner,slot)
+    | throw (IO.userError "queued action lost its nested argument resolution")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1735,6 +1752,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Sites.Outside.function, ``Sites.otherSource, ``Sites.distinctDirect, ``Sites.otherDirect, ``Sites.directNeighbors,
     ``Sites.uniqueOwner, ``Sites.directOwner, ``Sites.directHeader, ``Sites.instanceSeparate,
     ``Sites.instanceNeighbor, ``Sites.instanceSource,
+    ``Registry.Keep.same, ``Registry.Keep.trans, ``Registry.Sources.start, ``Registry.Sources.addBuiltin,
+    ``Registry.Sources.addGeneric, ``Registry.Sources.push, ``Registry.Sources.drain, ``Registry.Sources.visits,
+    ``Sites.queuedSource, ``Sites.neighbors,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

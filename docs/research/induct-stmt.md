@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 614 named
+The `experimental-whole-batch` recipe builds it and checks all 624 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -85,8 +85,15 @@ The positive filter result survives from either registration branch
 to the final environment. A direct occurrence would need a negative
 result at the same impl, since a second owner would duplicate the
 resolution. The gate contrasts concrete, generic and built-in impls.
-The remaining queue proof must carry this classification through
-registration, stamping and both drains.
+The remaining proof must establish this classification during
+setup and show that stamping preserves it in visits and lowering.
+
+[`Registry.Sources.visits`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRegistry.lean)
+transports a method property through the direct pass and both drains,
+given its establishment in setup and preservation by visits and lowering.
+`Sites.neighbors` uses this for the impl filter. The gate stamps a
+built-in action, checks the queue depth boundary and reads its nested
+call from the instance table after the visit.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a
