@@ -1,0 +1,42 @@
+name: Symmetry verdicts
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/symmetry-ci-431]
+  pull_request:
+    paths:
+      - .github/workflows/symmetry-verdict.yml
+      - justfile
+      - ci/symmetry_verdict.py
+      - research/vrai-symmetry/**
+      - spock/crates/spock_engine/**
+      - spock/examples/museum_capacity.spock
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Supply pending test hooks from #479
+        if: hashFiles('spock/crates/spock_engine/src/search/keep_bridge.rs') == ''
+        uses: actions/checkout@v5
+        with:
+          ref: 4bae23a6e9a0e0d89908f1cfc5d8861dc8991527
+          path: bridge
+          fetch-depth: 16
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just symmetry-verdict
+
+  scan-logs:
+    if: always()
+    needs: [compare]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

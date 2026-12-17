@@ -1410,11 +1410,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have go : Descent rs depth Φ Γ c :=
     ⟨reached.selected,reached.scan,reached.functions,budget,stable.1,stable.2,
       fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Γ c τ h⟩
-  by_cases direct : c.wantAtRec c.unit s = none ∧
-      Front.lay st Front.layDepth r.ty = some target
+  by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
-    sorry -- [effectiveMeet] effective coercion write or absence, met re-entry, conversion and NatDepth
-  obtain ⟨plain,rawLayout⟩ := direct
+    sorry -- [effectiveMeet] effective coercion write, met re-entry, conversion and NatDepth
+  have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
   have history : TypeHistory rs c := by
     sorry -- [typeHistory] write mode, owner, conflict persistence and slot stability through narrowing and substitution
   have recording : LayoutRecording rs c := history.layouts budget

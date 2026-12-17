@@ -229,9 +229,14 @@ rules, including for choices and bound actions.
 
 The [shared reachability interface](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
 for #440 is frozen at round 9. `checkedReached` derives the visits and
-statement suffixes from a successful recording check. Connecting these
-visits to selected declarations still depends on three open checker proofs.
-General checker-to-translation soundness remains a proposed statement.
+statement suffixes from a successful recording check. The
+[checker lemmas](research/checker-lemmas.md) connect selected declarations
+to completed visits. [BodySound.familySound](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyFamilySound.lean)
+uses the expression and statement inductions to prove `Records.Sound`
+conditionally. They now share the proofs for predicate results, guards
+and ordinary action returns. The [remaining obligations](research/whole-bodies.md#from-reached-visits-to-the-model-translators)
+include mode and lookup facts, binding and expression cases, and a general
+layout rule. This step admits no additional models.
 
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The

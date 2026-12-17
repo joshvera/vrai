@@ -149,6 +149,23 @@ Checkpoint 9 derives the tuple-base and negation results from the type
 write, a shared history law and the scan checks. The overloaded `le`
 remains open because its subset branch extends the target environment.
 
+### Expression proofs used by the family composition
+
+[BodyExprCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean)
+enters `Cases.translate` with `ExprReached` and uses `BodyUse` inside
+the induction. This retains the actual sibling join on the right of a
+left-first pair. Both continuations supply `Finish.layout`, so direct
+translation only needs to split on the effective coercion lookup.
+
+The composition uses the same `TypeHistory`, scan and collection frame
+premises as the local proof. It derives the tuple and negation reads and
+calls the checked rules for equality, inequality, sequences, sets and
+maps. [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
+checks that none of those five direct cases can invoke `Cases.remaining`.
+The map result concerns translation success only, as discussed under
+#493 below. The composition still assumes path and field observations,
+and generic paths with a member remain pending there.
+
 ### What remains for value paths
 
 `ResolutionAt.read` proves the effect of a terminal `noteRes` on the
@@ -266,8 +283,9 @@ while checking other declarations and instances.
 Other shared obligations include `scanPathBudget`, `operandFrame`,
 `booleanMeet`, `effectiveMeet`, `typeHistory`, `bitDigits` and `pathRecorded`.
 The remaining constructor cases name their own obligations.
-The selected paths still need extension through
-later suffixes, nested bodies and calls with active signatures. The example
+The merged visit paths include predicate tails, ordinary action returns,
+guards and pattern guards at reached statement suffixes. Nested bodies
+and calls with active signatures still need coverage. The local example
 exports no soundness theorem. The three whole models remain regression
 targets for the general proof.
 
