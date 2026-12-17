@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutDiagnosis
 
 /-! F0019, #440. Locate a pattern failure at the source subpattern.
 A missing constructor is kept separate from any named limit. -/
@@ -163,5 +163,84 @@ theorem PatternIssue.kinds {kind} (why : PatternIssue a b n t x z kind) :
   | positional => exact .inl rfl
   | named => split <;> first | exact .inl rfl | exact .inr ⟨_,rfl⟩
   | _ => exact .inr ⟨_,rfl⟩
+
+section Keys
+/-- A path through this pattern cannot end at a missing constructor,
+at any budget. This says nothing about named pattern limits. -/
+def PatternKnown (a : Cx) (q : Pattern) (t : Check.Ty) : Prop :=
+  ∀ {n loc kind}, PatternIssue a false n t q loc kind → kind ≠ .missingRecord
+
+def FieldsKnown (a : Cx) (xs : List (Pattern × Check.Ty)) : Prop :=
+  ∀ child ∈ xs, PatternKnown a child.1 child.2
+
+variable {a : Cx} {q : Pattern} {t : Check.Ty} {xs : List (Pattern × Check.Ty)}
+  {s : Span} {path : _root_.Surface.Path} {fs : List Check.Field}
+
+theorem FieldsKnown.cons (head : PatternKnown a q t) (tail : FieldsKnown a xs) :
+    FieldsKnown a ((q,t)::xs) := by
+  intro child mem
+  rcases List.mem_cons.mp mem with rfl | later
+  · exact head
+  exact tail _ later
+
+theorem FieldsKnown.child (children : FieldsKnown a xs) {i : Nat}
+    (hit : ((q,t),i) ∈ xs.zipIdx) : PatternKnown a q t := by
+  obtain ⟨j,hj,eq⟩ := List.getElem_of_mem hit
+  rw [List.getElem_zipIdx] at eq
+  exact children (q,t) (by rw [← (Prod.mk.inj eq).1]; exact List.getElem_mem _)
+
+theorem PatternKnown.simple {k : PatternKind}
+    (basic : (match k with | .tuple .. | .positional .. | .named .. => false | _ => true) = true) :
+    PatternKnown a (.mk k s) t := by
+  intro n loc reason why eq
+  cases why <;> try contradiction
+  case child _ fields _ => cases fields <;> contradiction
+
+theorem PatternKnown.tuple {ps : List Pattern}
+    (children : ∀ ts, t = .tuple ts → FieldsKnown a (ps.zip ts)) :
+    PatternKnown a (.mk (.tuple ps) s) t := by
+  intro n loc reason why eq
+  cases why <;> try contradiction
+  case child hit fields bad =>
+    cases fields
+    exact (children _ rfl).child hit bad eq
+
+theorem PatternKnown.positional {ps : List Pattern}
+    (read : BodyLimits.constructorFields a t path = some fs)
+    (children : FieldsKnown a (ps.zip (fs.map (·.ty)))) :
+    PatternKnown a (.mk (.positional path ps) s) t := by
+  intro n loc reason why eq
+  cases why <;> try contradiction
+  case positional miss => rw [read] at miss; contradiction
+  case child hit fields bad =>
+    cases fields with
+    | positional same =>
+      cases Option.some.inj (read.symm.trans same)
+      exact children.child hit bad eq
+
+theorem PatternKnown.named {ps rest}
+    (read : BodyLimits.constructorFields a t path = some fs)
+    (children : FieldsKnown a (supplied ps fs)) :
+    PatternKnown a (.mk (.named path ps rest) s) t := by
+  intro n loc reason why eq
+  cases why <;> try contradiction
+  case named _ miss => rw [read] at miss; contradiction
+  case child hit fields bad =>
+    cases fields with
+    | named same =>
+      cases Option.some.inj (read.symm.trans same)
+      exact children.child hit bad eq
+
+theorem PatternKnown.struct {ps rest}
+    (read : BodyLimits.constructorFields a t path = none) (row : (a.structFields t).isOk = true) :
+    PatternKnown a (.mk (.named path ps rest) s) t := by
+  intro n loc reason why eq
+  cases why <;> try contradiction
+  case named => rw [ite_eq_left row] at eq; contradiction
+  case child _ fields _ =>
+    cases fields with
+    | named same => rw [read] at same; contradiction
+
+end Keys
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
