@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
@@ -1169,16 +1170,71 @@ theorem collectionRead (read : RecordedLayout cx sp τ) : cx.tyAt sp = .ok τ :=
     rw [Cx.lay,read]
     rfl
 
+private theorem boundAt {x : Var} (hit : Γ x = some τ) :
+    varAt (Φ := Φ) (Γ := Γ) x τ = .ok ⟨.var x,.var hit⟩ := by
+  rw [varAt,variableRead hit]
+  simp [Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast] <;> rfl
+
+theorem ArmWork.plan {t : Check.Ty} {σ : Ty} {arms} {s : Tm Φ Γ σ}
+    (work : ArmWork Φ Γ cx t τ k arms s) (layout : Front.lay cx.st Front.layDepth t = some σ) :
+    ArmPlan Φ Γ cx t τ k arms s := by
+  unfold ArmWork at work
+  split at work
+  · change some Ty.bool = some σ at layout
+    cases layout
+    have hit : Γ.extend (cx.temp "ms") .bool (cx.temp "ms") = some .bool := by simp [TyEnv.extend]
+    exact .ordered rfl (work.ordered (ino := fun _ => varAt (cx.temp "ms") .bool) (boundAt hit))
+  · exact work
+
+/-- The arm proof receives the original checker schedule and the exact
+term of the scrutinee. Only a recorded narrowing to Nat may change
+the checked type, and the common layout is retained either way. -/
+def MatchBranches (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
+    (b : St) (x : SExpr) (arms : List Arm) (sp : Span) (w : Option Check.Ty) (v : V) (z : St) :
+    Prop :=
+  ∀ {k y a t σ} {s : Tm Φ Γ σ}, n = k+1 →
+    (Check.exprAt d x none).run b = .ok (y,a) → ArmSchedule d arms y.ty sp a w v z →
+    (t = y.ty ∨ (Check.narrowsToNat y.ty .nat = true ∧ t = .nat)) →
+    c.checkTy x.sp = .ok t → Front.lay c.st Front.layDepth t = some σ →
+    tr (k+1) Φ Γ c x = .ok ⟨σ,s⟩ → ArmWork Φ Γ c t τ k arms s
+
+theorem Descent.matchTerm {x : SExpr} {arms : List Arm}
+    (go : Descent rs d Φ Γ cx) (history : TypeHistory rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.match_ x arms) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.match_ x arms) sp) want).run before = .ok (v,after))
+    (read : RecordedLayout cx sp τ)
+    (branches : MatchBranches d n Φ Γ cx τ before x arms sp want v after) :
+    ∃ t, tr (n+1) Φ Γ cx (.mk (.match_ x arms) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨y,a,checked,schedule⟩ := matchRun run
+  have p := VisitPath.scrutinee path plain
+  obtain ⟨site,pos,_⟩ := go.budget p
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by omega⟩
+  obtain ⟨j,raw,mid,rfl,trace⟩ := traceExpr checked
+  obtain ⟨_,inner,_⟩ := trace.continuation
+  have slot := innerSlot inner
+  have written := history p inner
+  obtain ⟨t,hit,same⟩ := written.layout (st := st) site slot
+  have origin : t = y.ty ∨ (Check.narrowsToNat y.ty .nat = true ∧ t = .nat) := by
+    rw [trace.resultEq]
+    rcases written.read site slot with direct | ⟨narrow,changed⟩
+    · exact .inl (Option.some.inj (hit.symm.trans direct))
+    · exact .inr ⟨narrow,Option.some.inj (hit.symm.trans changed)⟩
+  obtain ⟨σ,layout⟩ := siteLayout site hit
+  have checkTy : cx.checkTy x.sp = .ok t := by rw [Cx.checkTy,hit]; rfl
+  obtain ⟨s,child⟩ := go.child (Nat.le_refl _) p frame checked (τ := σ) (by
+    intro _ _ _ _
+    rw [trace.resultEq]
+    rw [frame.finalState,same] at layout
+    exact layout)
+  have work := branches rfl checked schedule origin checkTy layout child
+  exact (work.plan layout).translate plain (collectionRead read) checkTy child
+
 /-- Only the subset branch re-enters the left operand at greater
 temporary depth, under the binding for the evaluated right set. -/
 def SubsetLeft (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (l : SExpr) : Prop :=
   ∀ t, Compared n Φ Γ c l (.set t) →
     ∃ a, trAt (n+1) Φ (Γ.extend (c.temp "subsetS") (.set t)) c.deeper (.set t) l = .ok a
-
-private theorem boundAt {x : Var} (hit : Γ x = some τ) :
-    varAt (Φ := Φ) (Γ := Γ) x τ = .ok ⟨.var x,.var hit⟩ := by
-  rw [varAt,variableRead hit]
-  simp [Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast] <;> rfl
 
 /-- Both generated reads are well typed in the body of the universal.
 The bound element cannot shadow the temporary holding the right set. -/
@@ -1703,7 +1759,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | struct => sorry -- [recordFields] row induction, including shorthand and spread
   | if_ => sorry -- [branchJoin] branch induction and sibling join
   | block => sorry -- [nestedBlock] scoped statement induction
-  | match_ => sorry -- [matchArms] ordered arm and pattern induction
+  | match_ x arms =>
+    refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
+    intro k y a t σ scrut fuel child schedule origin recorded layout translated
+    sorry -- [matchBranches] scoped bodies at scanned fuel and non-Boolean pattern coverage or retry
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,

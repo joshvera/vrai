@@ -49,7 +49,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
     ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
     ``Descent.lessTerm, ``contextIndexRun, ``armOrder.perm, ``matchRun,
-    ``ArmSteps.rowIndices, ``sourceRows_indices, ``ArmSchedule.atIndex]
+    ``ArmSteps.rowIndices, ``sourceRows, ``ArmSchedule.atIndex, ``ArmPlan.translate,
+    ``Descent.matchTerm, ``BoolArms.ordered, ``ArmWork.plan]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -632,6 +633,13 @@ private def matchSeq (flag : Bool) (later : Expr) : Expr :=
   let other := Arm.mk (.mk (.bool true) ⟨20,24⟩) (.mk (.bool true) ⟨28,32⟩) ⟨20,32⟩
   let test := fun arms => Expr.mk (.match_ (.mk (.bool true) ⟨1,5⟩) arms) ⟨0,33⟩
   checkFuelBoundary (test [early,other]) (some .bool) .bool .bool 4 (some false)
+  let name := Pattern.mk (.path ⟨[⟨"x",⟨8,9⟩⟩],⟨8,9⟩⟩) ⟨8,9⟩
+  let ref := Expr.mk (.path ⟨[⟨"x",⟨13,14⟩⟩],⟨13,14⟩⟩) ⟨13,14⟩
+  checkFuelBoundary (test [.mk name ref ⟨8,14⟩]) none .bool .bool 5 (some true)
+  let nested := Pattern.mk (.or [.mk (.bool false) ⟨15,20⟩,.mk (.bool true) ⟨21,25⟩]) ⟨14,26⟩
+  let outer := Pattern.mk (.or [.mk (.bool false) ⟨8,13⟩,nested]) ⟨7,27⟩
+  let multi := Arm.mk outer (.mk (.bool false) ⟨28,32⟩) ⟨7,32⟩
+  checkFuelBoundary (test [multi]) none .bool .bool 8 (some false)
   let number := Arm.mk (.mk (.bool true) ⟨8,12⟩) (.mk (.int 1) ⟨16,17⟩) ⟨8,17⟩
   let flag := Arm.mk (.mk .wild ⟨20,21⟩) (.mk (.bool true) ⟨28,32⟩) ⟨20,32⟩
   for bad in [test [other],test [number,flag]] do

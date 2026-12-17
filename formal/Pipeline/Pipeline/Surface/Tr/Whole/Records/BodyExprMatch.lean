@@ -1,4 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
+import Pipeline.Surface.Tr.Families.Flat
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuard
 
 /-! F0019, #440. A match may check an arm out of order. Keep its index
 and the scopes in checker order, then restore source order for coverage. -/
@@ -224,5 +226,113 @@ theorem ArmSchedule.atIndex (h : ArmSchedule d arms input sp b w v z) (bound : i
     rcases List.mem_cons.mp mem with rfl | rest
     · exact ⟨_,_,_,_,_,_,_,_,entered,test,checked,left,layout⟩
     · exact ih rest
+
+open Families
+
+/-- An ordered match reads the scrutinee through the translator's
+temporary. The body and pattern bindings see this extended environment. -/
+def OrderedArms (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (n : Nat) (arms : List Arm) : Prop :=
+  ∃ b, Matching.Ordered c.deeper t (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+    (Γ.extend (c.temp "ms") σ) τ n arms b
+
+/-- The arm obligations at the actual scrutinee. When flat matching
+runs but refuses, its error must be distinct from fuel exhaustion. -/
+inductive ArmPlan (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
+    (k : Nat) (arms : List Arm) : {σ : Ty} → Tm Φ Γ σ → Prop where
+  | ordered {σ} {s : Tm Φ Γ σ} {msg}
+      (absent : c.ctorInfo t = .error msg)
+      (branches : OrderedArms Φ Γ c t σ τ (k+1) arms) : ArmPlan Φ Γ c t τ k arms s
+  | flat {ctors : List Matching.Constructor} {pts : List Ty} {s : Tm Φ Γ (Matching.sum (ctors.zip pts))}
+      (names : c.ctorInfo t = .ok ctors) (payloads : c.payloadTys t = .ok pts)
+      (aligned : ctors.length = pts.length) (known : flatNames c t arms = true)
+      (covered : Matching.Covered Φ c τ k arms Γ (ctors.zip pts)) :
+      ArmPlan Φ Γ c t τ k arms s
+  | retry {ctors : List Matching.Constructor} {pts : List Ty} {s : Tm Φ Γ (Matching.sum (ctors.zip pts))}
+      (names : c.ctorInfo t = .ok ctors) (payloads : c.payloadTys t = .ok pts)
+      (aligned : ctors.length = pts.length)
+      (declined : flatNames c t arms = false ∨ ∃ msg, msg ≠ exhausted ∧
+        trArms (k+1) Φ Γ c t τ (generated "m") (generated "p") arms (ctors.zip pts) s =
+          .error msg)
+      (branches : OrderedArms Φ Γ c t (Matching.sum (ctors.zip pts)) τ (k+1) arms) :
+      ArmPlan Φ Γ c t τ k arms s
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {k : Nat} {t : Check.Ty} {σ τ : Ty}
+  {s : Tm Φ Γ σ}
+
+private theorem refusal {msg} (h : c.ctorInfo t = .error msg) : msg ≠ exhausted := by
+  unfold Cx.ctorInfo at h
+  repeat' first | split at h | contradiction | solve | cases h; decide
+
+theorem ArmPlan.translate {x : SExpr} (h : ArmPlan Φ Γ c t τ k arms s)
+    (plain : c.wantAtRec c.unit sp = none) (result : c.tyAt sp = .ok τ)
+    (recorded : c.checkTy x.sp = .ok t) (child : tr (k+1) Φ Γ c x = .ok ⟨σ,s⟩) :
+    ∃ r, tr (k+2) Φ Γ c (.mk (.match_ x arms) sp) = .ok ⟨τ,r⟩ := by
+  cases h with
+  | ordered absent branches =>
+    obtain ⟨_,order⟩ := branches
+    exact ⟨_,Matching.sequential plain result recorded child absent (refusal absent) order⟩
+  | flat names payloads aligned known covered =>
+    exact Matching.flat plain result recorded names payloads aligned child known covered
+  | retry names payloads aligned declined branches =>
+    obtain ⟨_,order⟩ := branches
+    rcases declined with skipped | ⟨msg,finished,refused⟩
+    · refine ⟨_,Matching.retry plain result recorded names payloads aligned child
+        (msg := "translator: pattern requires ordered matching") ?_ (by decide) order⟩
+      rw [trArms,skipped]
+      rfl
+    · exact ⟨_,Matching.retry plain result recorded names payloads aligned child refused finished order⟩
+
+/-- Only bodies are needed for a Boolean match. Tests consume the next
+arm, alternatives consume an expansion step, and a wildcard or name
+stops without asking for any translation of its suffix. -/
+inductive BoolArms (Φ : FnTyEnv) (Δ : TyEnv) (c : Cx) (τ : Ty) :
+    Nat → List Arm → Prop where
+  | empty {n} : BoolArms Φ Δ c τ (n+1) []
+  | alternatives {n sp e asp rest} {ps : List _root_.Surface.Pattern} :
+      BoolArms Φ Δ c τ n (ps.map (Arm.mk · e asp) ++ rest) →
+      BoolArms Φ Δ c τ (n+1) (.mk (.mk (.or ps) sp) e asp :: rest)
+  | wild {n sp e asp rest a} (body : trAt (n+1) Φ Δ c τ e = .ok a) :
+      BoolArms Φ Δ c τ (n+2) (.mk (.mk .wild sp) e asp :: rest)
+  | name {n sp e asp rest} {p : _root_.Surface.Path} {a}
+      (short : p.segments.length ≤ 1)
+      (body : trAt (n+1) Φ (Δ.extend (c.name (Check.pathText p)) .bool)
+        (c.bind (Check.pathText p)) τ e = .ok a) :
+      BoolArms Φ Δ c τ (n+2) (.mk (.mk (.path p) sp) e asp :: rest)
+  | test {n b sp e asp rest a} (body : trAt (n+1) Φ Δ c τ e = .ok a)
+      (later : BoolArms Φ Δ c τ (n+1) rest) :
+      BoolArms Φ Δ c τ (n+2) (.mk (.mk (.bool b) sp) e asp :: rest)
+
+theorem BoolArms.ordered {ino : Open Φ .bool} {x : Tm Φ Γ .bool}
+    (read : ino Γ = .ok x) (h : BoolArms Φ Γ c τ k arms) :
+    ∃ b, Matching.Ordered c .bool ino Γ τ k arms b := by
+  induction h with
+  | empty => exact ⟨_,.empty⟩
+  | alternatives _ ih =>
+    obtain ⟨_,more⟩ := ih
+    exact ⟨_,.alternatives more⟩
+  | wild body => exact ⟨_,Matching.wildcard body _ _⟩
+  | @name n sp e asp rest p a short body =>
+    have pat := BodyStmt.guardName (c := c) (v := ino) (s := sp) (n := n) (t := .bool) rfl short
+    exact ⟨_,.stop (by intros; simp) pat (.bind read (.done body)) rfl⟩
+  | @test n b sp e asp rest a body later ih =>
+    obtain ⟨_,tail⟩ := ih
+    let cond : Open Φ .bool := fun env => do
+      return Tm.eq (← (← ino env).at? .bool "a boolean") (Tm.boolLit b)
+    refine ⟨_,.test (r := ⟨cond,false,[],c⟩) (a := Tm.eq x (Tm.boolLit b))
+      (by intros; simp) ?_ (.done body) rfl ?_ tail⟩
+    · rw [matchPat]; rfl
+    · change cond Γ = _
+      unfold cond
+      rw [read]
+      rfl
+
+/-- On a Boolean scrutinee the checker cannot select a constructor.
+Keep the general constructor plan for other recorded types. -/
+def ArmWork (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
+    (k : Nat) (arms : List Arm) {σ : Ty} (s : Tm Φ Γ σ) : Prop :=
+  match t with
+  | .bool => BoolArms Φ (Γ.extend (c.temp "ms") .bool) c.deeper τ (k+1) arms
+  | _ => ArmPlan Φ Γ c t τ k arms s
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

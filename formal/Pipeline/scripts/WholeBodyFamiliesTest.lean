@@ -28,6 +28,19 @@ example {n : Nat} {Φ : FnTyEnv} {l : SExpr}
   intro t left
   exact False.elim (nonset t (BodyExpr.collectionRead left.1))
 
+/-- Value matches always use the checked scrutinee and the arm schedule. -/
+example (t : Check.Ty) (x : SExpr) (arms : List Arm) :
+    ¬ BodyExpr.Pending c t (.match_ x arms) := by
+  simp [BodyExpr.Pending]
+
+/-- Even with an arbitrary suffix, a Boolean wildcard needs only
+its own body under the match temporary. -/
+example {Φ : FnTyEnv} {k : Nat} {τ : Ty} {e : SExpr} {sp asp : Span}
+    {rest : List Arm} {s : Tm Φ Γ .bool} {a}
+    (body : trAt (k+1) Φ (Γ.extend (c.temp "ms") .bool) c.deeper τ e = .ok a) :
+    BodyExpr.ArmWork Φ Γ c .bool τ (k+1) (.mk (.mk .wild sp) e asp :: rest) s :=
+  BodyExpr.BoolArms.wild body
+
 /-- An explicit row of a declared struct cannot be delegated to a
 variant or shorthand obligation. This includes computed spreads. -/
 theorem explicitRow {id name fs} {gs : Families.Records.Entries}

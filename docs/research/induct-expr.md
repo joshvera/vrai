@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 11
+# F0019 expression induction, #440 checkpoint 12
 
 ## From a successful recording to an expression
 
@@ -157,7 +157,38 @@ of the lexical frame and the applicable recording observations.
   `Descent.steps` obtains a translation for each original index
   with its own fuel. `listAtOfIndices` assembles these in source order.
 
+* [BodyExprMatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprMatch.lean)
+  derives the scrutinee check and `ArmSchedule` from a successful value
+  match. Without an expected type the checker may move a later arm to
+  the front. `contextIndexRun` proves this search preserves state and
+  `armOrder.perm` proves each source index occurs exactly once.
+  `ArmSteps` follows the fresh scope, pattern, body and scope exit at
+  each index. The body layout agrees with the final result even when
+  the checker joins sibling types. `sourceRows_indices` recovers source
+  order for exhaustiveness and the first arm's `plain` metadata.
+
 The local induction example still has 28 named `sorry` sites.
+Checkpoint 12 replaces `matchArms` with `matchBranches`. For an
+uncoerced value match, `Descent.matchTerm` translates the scrutinee by
+induction with one less unit of fuel. `TypeHistory` identifies the
+recorded type up to the permitted narrowing of Int or a range to Nat.
+The branch proof receives the actual scrutinee term, the effective
+type and its layout, and the schedule from this checker run.
+
+For Bool, `BoolArms.ordered` constructs the tests and bindings from
+scoped body translations. Alternatives expand in place. A wildcard or
+a name ends the search, so no suffix translation is required. A name
+uses the shared `BodyStmt.guardName` rule. Other types use `ArmPlan`
+to apply the [flat](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Flat.lean)
+or [ordered](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Match.lean)
+rules. A flat attempt that runs out of fuel cannot retry.
+
+The remaining obligation is to derive the scoped body translations
+and their budgets from the checked arms and scan. For non-Boolean
+scrutinees it also includes the ordered pattern evidence or constructor
+and payload alignment, flat coverage or a completed refusal followed
+by ordered matching. Action matches are outside this value rule.
+
 Checkpoint 11 replaces `lessOrSubset` with `subsetLeft`. For an
 uncoerced `<=`, `lessRun` derives Bool and classifies the checked pair.
 Given the common layout and the induction premises, `Descent.lessTerm`
@@ -197,11 +228,13 @@ translation only needs to split on the effective coercion lookup.
 
 The composition uses the same `TypeHistory`, scan and collection frame
 premises as the local proof. It derives the tuple and negation reads and
-calls the checked rules for `eq`, `ne`, `le`, sequences, sets and maps.
+calls the checked rules for `eq`, `ne`, `le`, sequences, sets, maps and
+value matches. `Cases.branches` supplies the remaining arm evidence.
 `Cases.subset` supplies only the scoped left operand of a subset test.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
-checks that none of those six direct cases can invoke `Cases.remaining`.
-It also proves `SubsetLeft` for any non-set read.
+checks that none of those seven direct cases can invoke `Cases.remaining`.
+It also proves `SubsetLeft` for any non-set read and checks that a
+leading Boolean wildcard can ignore an arbitrary suffix.
 The map result concerns translation success only, as discussed under
 #493 below. Both proofs use `FieldRecording` and derive the projection.
 The composition still assumes path observations, and generic paths with
@@ -330,10 +363,19 @@ and calls with active signatures still need coverage. The local example
 exports no soundness theorem. The three whole models remain regression
 targets for the general proof.
 
-`experimental-whole-batch` builds `BodyExpr` and runs
+`experimental-whole-batch` builds `BodyExpr` and `BodyExprMatch` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 155 named results for dependencies outside `propext`,
+It checks 165 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+The match controls evaluate both outcomes of a Boolean match whose
+first arm is an empty sequence typed by a later wildcard. A separate
+control puts interface metadata only on the later arm and checks that
+the match keeps the first arm's metadata. The fuel boundaries are eight
+for the sequence match, four for an early wildcard, five for a bound
+name and eight for nested alternatives. Each control checks exhaustion
+one unit below the boundary. Missing coverage and incompatible bodies
+exercise checker rejection.
+
 The digit controls cover signed and separated magnitudes, unary minus
 and suffixes with no leading digit. They use checked ASTs, including
 spellings the source lexer need not produce.
@@ -403,14 +445,14 @@ fuel and the required layout and lookup facts, the translator returns
 a term of the indicated map type. These results make no claim about
 agreement with Spock on the value or evaluation errors of map literals.
 
-[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1259)
+[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1315)
 names a separate, unproved evaluation obligation. If keys at two
 different row positions evaluate to the same value, evaluating the
 translated literal must fail. This concerns computed keys too. The
 translation proof neither assumes this property nor requires distinct
 keys.
 
-The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L208)
+The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L211)
 uses `{1 -> 10, 1 -> 20}` with a separate span for each occurrence.
 The surface checker accepts both rows. [Translation](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L487)
 builds successive updates, so the [typed evaluator](../../formal/TypedTLA/TypedTLA/Mode.lean#L293)

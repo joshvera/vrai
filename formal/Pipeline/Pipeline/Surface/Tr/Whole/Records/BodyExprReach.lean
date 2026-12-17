@@ -217,6 +217,10 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (parent : VisitPath rs c true (i+3) b (.mk (.component x j js) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) :
       VisitPath rs c true i b x none (n-1)
+  | scrutinee {i b w n x arms s}
+      (parent : VisitPath rs c true (i+3) b (.mk (.match_ x arms) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none) :
+      VisitPath rs c true i b x none n
   | indexed {i b w n x key s}
       (parent : VisitPath rs c true (i+3) b (.mk (.index x key) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) :

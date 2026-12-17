@@ -134,7 +134,7 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
     ∃ f, (f,none) ∈ gs
   | .call .. | .method .. | .setOf .. | .mapOf .. | .seqOf ..
-  | .quant .. | .if_ .. | .block .. | .match_ .. => True
+  | .quant .. | .if_ .. | .block .. => True
   | _ => False
 
 /-- At a skipped arithmetic node the accumulator itself preserves
@@ -180,6 +180,10 @@ structure Cases (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
   subset : ∀ {i b l r s w raw u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.binary .le l r) s) w raw u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → SubsetLeft (n+1-3) Φ Γ c l
+  branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
+    BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
+    Descent rs i Φ Γ c → c.wantAtRec c.unit s = none →
+    MatchBranches i n Φ Γ c τ b x arms s w raw u
   row : ∀ {i b p args gs base s w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
@@ -327,7 +331,9 @@ theorem Cases.translate (laws : Cases rs c)
   | set xs => exact False.elim (setForm ⟨xs,rfl⟩)
   | map => exact go.mapTerm plain here.toFrame here.path checked layout (collectionRead read)
   | seq => exact go.seqTerm plain here.toFrame here.path checked layout (collectionRead read)
-  | call | method | setOf | mapOf | seqOf | quant | if_ | block | match_ =>
+  | match_ =>
+    exact go.matchTerm laws.history plain here.toFrame here.path checked read (laws.branches here go plain)
+  | call | method | setOf | mapOf | seqOf | quant | if_ | block =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>
     rw [Check.exprBodyAt.eq_def] at checked
