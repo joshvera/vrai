@@ -120,7 +120,8 @@ theorem intervalRun {lo hi : SExpr} {inclusive : Bool}
     v.ty = .set .int ∧ ∃ a mid b,
       (Check.exprAt d lo (some .int)).run before = .ok (a,mid) ∧
       (Check.exprAt d hi (some .int)).run mid = .ok (b,after) := by
-  rw [Check.exprBodyAt] at run
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
   obtain ⟨a,mid,left,rest⟩ := headRun run
   obtain ⟨b,last,right,doneEq⟩ := headRun rest
   change Except.ok (ε := Check.Diag) (({ ty := .set .int } : V),last) = .ok (v,after) at doneEq
@@ -159,7 +160,8 @@ theorem checkedBool {b : Bool}
     (plain : cx.wantAtRec cx.unit sp = none) :
     before = after ∧ v.ty = .bool ∧
     tr (k+1) Φ Γ cx (.mk (.bool b) sp) = .ok ⟨.bool,Tm.boolLit b⟩ := by
-  rw [Check.exprBodyAt] at run
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
   change Except.ok (ε := Check.Diag) (({ ty := .bool } : V),before) = .ok (v,after) at run
   cases run
   exact ⟨rfl,rfl,boolValue b plain⟩
@@ -171,7 +173,8 @@ theorem checkedInt {i : Int}
     (plain : cx.wantAtRec cx.unit sp = none) (ordinary : bvAt cx sp = none) :
     before = after ∧ v.ty = .int ∧ v.lit = some i ∧
     tr (k+1) Φ Γ cx (.mk (.int i) sp) = .ok ⟨.int,Tm.intLit i⟩ := by
-  rw [Check.exprBodyAt] at run
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
   change Except.ok (ε := Check.Diag) (({ ty := .int, lit := some i } : V),before) =
     .ok (v,after) at run
   cases run
@@ -318,9 +321,11 @@ example (selected : BodyLimits.roots st = .ok rs)
   | floatLit _ | charLit _ | strLit _ =>
     sorry -- ordinary checker preserves staticOnly = false
   | hole | guardedMatch | try_ | within | random | closure | lambda =>
-    rw [Check.exprBodyAt] at checked
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k] at checked
     contradiction
   | any bs _ =>
-    cases bs <;> rw [Check.exprBodyAt] at checked <;> contradiction
+    cases bs <;> rw [Check.exprBodyAt.eq_def] at checked <;>
+      simp only [_root_.Surface.Expr.k] at checked <;> contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
