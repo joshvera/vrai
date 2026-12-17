@@ -17,6 +17,8 @@ private def ident (x : String) (lo : Nat) : Ident := ⟨x, lo, lo + x.utf8ByteSi
 private def path (x : String) (lo : Nat) : Path := ⟨[ident x lo], (ident x lo).span⟩
 private def ty (x : String) (lo : Nat) : TypeExpr :=
   .mk (.path (path x lo) []) (ident x lo).span
+private def applied (name : String) (p : Nat) (t : TypeExpr) : TypeExpr :=
+  .mk (.path (path name p) [t]) ⟨p,t.sp.hi+1⟩
 private def ref (x : String) (lo : Nat) : Expr :=
   .mk (.path (path x lo)) (ident x lo).span
 
@@ -100,6 +102,80 @@ private def checkPatternFuel (label : String) (g : Graph) (expected : Option Spa
     checkNextFuel s!"empty any after {count} guards" g (if count == 998 then some tail.sp else none)
       fun st => st.tyAt.get? (0,last+8,last+12) == some .bool
   IO.println "Checked empty any at one and two fuel"
+
+private def outerBinders : List Binder :=
+  [.mk (.mk (.path (path "i" 17030)) ⟨17030,17031⟩) (.in_ (ref "xs" 17035)) ⟨17030,17037⟩,
+   .mk (.mk (.path (path "j" 17040)) ⟨17040,17041⟩) (.in_ (ref "xs" 17045)) ⟨17040,17047⟩]
+
+private def bindSets (xs : Expr) (ann : Option TypeExpr := none) : Stmt :=
+  .let_ (.mk (.path (path "xs" 510)) ⟨510,512⟩) ann xs ⟨506,580⟩
+
+private def outerBody (count : Nat) (xs : Expr) (kind : ExprKind)
+    (ann : Option TypeExpr := none) : Block :=
+  let save := Stmt.let_ (.mk (.path (path "out" 17008)) ⟨17008,17011⟩) none
+    (.mk kind ⟨17020,17070⟩) ⟨17004,17071⟩
+  .mk (bindSets xs ann :: guardStmts count ++ [save]) (.mk .selfValue ⟨17120,17124⟩) ⟨500,17126⟩
+
+private def outerTypes (t : Check.Ty) (st : Check.St) : Bool :=
+  st.patTy.get? (0,17030,17031) == some t && st.patTy.get? (0,17040,17041) == some t
+
+private def nestedSets (leaf : ExprKind) : Expr :=
+  let a := Expr.mk (.set [.mk leaf ⟨530,534⟩]) ⟨529,535⟩
+  .mk (.set [.mk (.set [a]) ⟨528,536⟩]) ⟨527,537⟩
+
+#eval show IO Unit from do
+  let comp := ExprKind.setOf (.mk (.bool true) ⟨17021,17025⟩) outerBinders none
+  for count in [988,989] do
+    let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+      (nextBody := some (outerBody count (nestedSets (.bool true)) comp))
+    let site := if count == 989 then some (⟨17030,17037⟩ : Span) else none
+    checkNextFuel s!"outer sets after {count} guards" g site (outerTypes (.set (.set .bool)))
+  IO.println "Checked outer set enumeration after 988 and 989 guards"
+
+#eval show IO Unit from do
+  let k := Binder.mk (.mk (.path (path "k" 17050)) ⟨17050,17051⟩)
+    (.in_ (ref "xs" 17055)) ⟨17050,17057⟩
+  let comp := ExprKind.setOf (.mk (.bool true) ⟨17021,17025⟩) (outerBinders ++ [k]) none
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+    (nextBody := some (outerBody 988 (nestedSets (.bool true)) comp))
+  checkNextFuel "second outer binder" g (some ⟨17040,17047⟩) (outerTypes (.set (.set .bool)))
+  IO.println "Located enumeration exhaustion at the second outer binder"
+
+-- A tuple key also enters trUnion. Four set layers put the enumeration
+-- boundary above the cost of translating the key. Keep the atom base empty.
+#eval show IO Unit from do
+  let decl := Item.type ⟨ident "Tag" 10, [], .atoms, ⟨5,14⟩⟩
+  let tags := ModelEntry.atoms (ident "Tag" 403) [] ⟨398,410⟩
+  let ann := [524,528,532,536,540].foldr (applied "Set") (ty "Tag" 544)
+  let key := Expr.mk (.tuple [ref "i" 17022,ref "j" 17024]) ⟨17021,17026⟩
+  let comp := ExprKind.mapOf key (.mk (.bool true) ⟨17060,17064⟩) outerBinders
+  for count in [984,985] do
+    let body := outerBody count (.mk (.set []) ⟨560,562⟩) comp (some ann)
+    let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) [decl]
+      (settings := [tags]) (nextBody := some body)
+    let site := if count == 985 then some (⟨17030,17037⟩ : Span) else none
+    checkNextFuel s!"tuple key after {count} guards" g site
+      (outerTypes (.set (.set (.set (.set (.def_ 0))))))
+  IO.println "Checked tuple key enumeration after 984 and 985 guards"
+
+#eval show IO Unit from do
+  let value := Expr.mk (.bool true) ⟨17021,17025⟩
+  let run (count : Nat) (xs : Expr) (kind : ExprKind) :=
+    graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) (nextBody := some (outerBody count xs kind))
+  checkNextFuel "symbolic union" (run 989 (nestedSets (.int 1)) (.setOf value outerBinders none))
+    none (outerTypes (.set (.set .int)))
+  let xs := nestedSets (.bool true)
+  checkNextFuel "last binder" (run 989 xs (.setOf value outerBinders.tail none)) none
+    fun st => st.patTy.get? (0,17040,17041) == some (.set (.set .bool))
+  let deeper := Expr.mk (.set [xs]) ⟨526,538⟩
+  checkNextFuel "universal quantifier"
+    (run 987 deeper (.quant .all outerBinders (.mk [] value ⟨17020,17026⟩)))
+    none (outerTypes (.set (.set (.set .bool))))
+  let anyTail := Expr.mk (.any outerBinders (.arms [])) ⟨17020,17070⟩
+  let body := Block.mk (bindSets xs :: guardStmts 991) anyTail ⟨500,17126⟩
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) (nextBody := some body)
+  checkNextFuel "any" g none (outerTypes (.set (.set .bool)))
+  IO.println "Skipped outer enumeration for symbolic, last, quantified and any binders"
 
 #eval show IO Unit from do
   let ann := TypeExpr.mk (.path (path "Option" 520) [optionBool]) ⟨520,543⟩
@@ -1164,9 +1240,6 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     unless scanned.isOk && translated.isOk do
       throw <| IO.userError s!"first = {first}: bound owner lost, scan {repr scanned}, translation {translated.toOption.isSome}"
   IO.println "Checked shared bounds under both specialized recording owners"
-
-private def applied (name : String) (p : Nat) (t : TypeExpr) : TypeExpr :=
-  .mk (.path (path name p) [t]) ⟨p,t.sp.hi+1⟩
 
 private def cell (p : Nat) (rhs : Int) : TypeExpr :=
   let hi := Expr.mk (.binary .add (rangeLit 1 (p+9)) (rangeLit rhs (p+13))) ⟨p+9,p+14⟩

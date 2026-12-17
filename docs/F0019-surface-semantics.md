@@ -1486,6 +1486,12 @@ An empty `any` action spends one unit entering `trA` and one entering
 `trAny`, even with no binders or arms. At the production budget it fits
 after 997 guards. After 998 the scanner reports `BodyFuel` at the action.
 
+In a set comprehension or a tuple-keyed map, `trUnion` can enumerate an
+outer expression binder's type in addition to translating its domain.
+The scanner checks this separate path for closed types. It charges one
+unit for Bool or atoms and two per enclosing set. The final binder,
+Boolean quantifiers and `any` skip this enumeration.
+
 `Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
 for every success and every refusal except exhaustion. This includes the `blockTr` action
 specialization. For a recorded `Body` with its `Layout`, `Body.uniform` gives one action for

@@ -141,12 +141,19 @@ def bounds (visit : ValueVisit) (c : ScanCx) (s : Span) (main : Option Nat) :
     | _ => pure ()
 
 inductive Mode where
-  | set | sequence | sum | choose
+  | set | union | sequence | sum | choose
   deriving BEq
+
+/-- For a closed element type, tyDom spends one unit on Bool or atoms.
+Each set layer enters typeDom and then tyDom again. -/
+private def outerEnumeration (c : Cx) (s : Span) : CTy → Nat → Result
+  | .set t, n => outerEnumeration c s t (n-2)
+  | _, n => budget c s n "outer set enumeration"
 
 /-- An empty sequence fold never visits the remaining binders or projection. -/
 def domains (visit : ValueVisit) (c : ScanCx) (fuel : Nat) (mode : Mode) (bs : List Binder) :
     Except Problem Bool := do
+  let count := bs.length
   for (.mk p d s, i) in bs.zipIdx do
     let n := fuel - i
     budget c s n "binder"
@@ -169,6 +176,10 @@ def domains (visit : ValueVisit) (c : ScanCx) (fuel : Nat) (mode : Mode) (bs : L
           for x in xs do visit c (n-2) x
           continue
       visit c (n-2) e
+      -- trUnion probes the type separately from translating the domain.
+      -- Exhaustion propagates even when the symbolic union would fit.
+      if mode == .union && i+1 < count && c.toCx.closedValues t then
+        outerEnumeration c s t (n-1)
       if mode == .sequence then
         match enumeration c e with
         | .error msg | .ok (.fallback msg) => stop c e.sp .openEnumeration msg
