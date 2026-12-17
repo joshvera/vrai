@@ -11,10 +11,10 @@ open Whole2 (Ref)
 open BodyLimits (RequestRoots)
 
 /-- The mixed and counter layout proofs already supply the first projection. -/
-theorem withLayouts (laws : Laws)
+theorem withLayouts (recording : RecordingAtEntry)
     (children : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs → Children rs p.S) :
     Sound (checkedBodies Layout) :=
-  checkedSoundOf laws Layout.sound children
+  checkedSoundOf recording Layout.sound children
 
 /-- Changing only a path span must fail, even for two occurrences of the
 same declaration. A key lookup or unordered membership would lose this. -/
@@ -36,7 +36,7 @@ theorem rejectMissingTest {p : Input} {rs : RequestRoots p.st} {r : Ref} {i : Na
   contradiction
 
 private def audited : List Lean.Name := [
-  ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
+  ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
   ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
 

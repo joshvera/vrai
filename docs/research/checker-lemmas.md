@@ -1,9 +1,7 @@
-# F0019, #440. Checker lemmas, checkpoint 1
+# F0019, #440. Checker proofs for the round 9 interface
 
-[CheckerLemmas](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerLemmas.lean)
-contains three **drafts**. Each still depends on the three private
-admissions below. The first two use declaration uniqueness from existing
-selection. All three refer to the same successful recording history.
+Import [CheckerLemmas](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerLemmas.lean)
+for three theorems about the same successful recording history.
 
 * `callableCoverage` gives a visit position for every function or action
   signature in the final table. Formulas have no such signature.
@@ -11,23 +9,29 @@ selection. All three refer to the same successful recording history.
   unit, kind, parameter types, receiver-inclusive arity and result.
 * `resolvedInputStability` preserves units, model and plain substitutions.
   `recordingStartOfStable` then gives the original input for replay.
-  Neither requires selection.
 
-[CheckerSchedule](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerSchedule.lean)
-proves the following reductions. It uses the unchanged `BodyHistory`
-and `BodyVisits` modules from statement checkpoint 2.
+The first two use the declaration uniqueness already implied by successful
+root selection. Input stability and recovery of the recording start require
+no selection.
 
-| Checker phase | Proved | Open |
-| --- | --- | --- |
-| Declarations through `defineConsts` | Resolve the canonical input and recover the clean setup run. | `setupEffects` must match declared headers to ordinary jobs, account for pending instances and preserve the input. |
-| Ordinary units and headers | Fold the actual jobs in order. Header enumeration and parameter installation preserve state. | `visitEffects` must preserve the input and earlier declarations through each ordinary or specialized body and account for new jobs. |
-| First and second drains | Zero fuel fails. An empty queue finishes. Popping a job transfers its declaration to a visit. Continue with the queue left by its body. | Both use the same `visitEffects`. |
-| Model lowering between drains | Compose earlier visits with new registrations and the second drain. | `loweringEffects` must preserve the input and declarations and account for instances added by model or spec references. |
-| Recursion check and effects | The check preserves state. Updating effects preserves the lookups and input fields. | None. |
+## Why the final table agrees with the visits
 
-The `experimental-whole-batch` gate audits 15 proved schedule results.
-The [generic initializer control](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L154)
+During setup, `declareCallables` writes the item before checking the
+signature. Checking a type can register another method. `CheckerDistinct`
+separates ordinary header keys from the final instance log, and
+`Stage.register` in `CheckerBook` protects the item and the vacant callable
+slot through that interval. `CheckerSetup` matches the source headers to
+the actual ordinary visits, including each visit's unit and lookup.
+
+`CheckerTrace` proves that each completed body's instance log and the log
+after model lowering are suffixes of the final log. Its uniqueness rules
+out a second registration of the same key even during a nested type check.
+The mutual induction on checker depth accounts for all newly queued
+methods. `CheckerSchedule` transfers pending declarations to visits at
+each pop and proves that the second drain leaves no pending jobs.
+
+The `experimental-whole-batch` gate audits 18 results, including the three
+theorems above. The [generic initializer control](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L154)
 selects `G<Int>::make` while it is pending. The second drain supplies
 the visit. A Boolean in its Int field instead makes the check and
-history fail at the same span. The prefix shows why the proof needs
-the completed run. It gives no reason to strengthen selection.
+history fail at the same span.

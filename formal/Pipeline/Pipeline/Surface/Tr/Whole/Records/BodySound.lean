@@ -121,7 +121,7 @@ private theorem stateLayout (h : InputFor p rs) {gen} (result : LayoutResult p g
 
 /-- Reduce the predicate wrapper without unfolding a single layer of
 the translator. In particular the receiver check precedes the body. -/
-private theorem predicateWith {α : Type} {xs e sp} {f : FnItem} {cx bound : Cx}
+private theorem predicateWith {α : Type} {xs e sp} {f : SFn} {cx bound : Cx}
     (run : Cx → List SStmt → SExpr → E α)
     (count : f.selfParam.toList.length + f.params.length = 1)
     (body : f.body = .mk xs e sp) (ok : cx.checkedState f = .ok bound) :
@@ -135,9 +135,9 @@ private theorem predicateWith {α : Type} {xs e sp} {f : FnItem} {cx bound : Cx}
 
 section
 
-variable (laws : Laws) (h : Selected p rs)
+variable (recording : RecordingAtEntry) (h : Selected p rs)
   (lay : Front.lay p.st Front.layDepth rs.state = some p.S) (fam : Children rs p.S)
-include laws h lay fam
+include recording h lay fam
 
 theorem initial : ∃ a, First p a := by
   obtain ⟨g,m,hc⟩ := h.checked
@@ -145,7 +145,7 @@ theorem initial : ∃ a, First p a := by
     .inl ⟨h.input.initial.symm,h.input.initSig,rfl⟩
   cases body : p.init.decl.body with
   | mk xs tail sp =>
-    obtain ⟨_,_,here⟩ := actionStart laws hc h.selected h.scan h.installed req _
+    obtain ⟨_,_,here⟩ := actionStart recording hc h.selected h.scan h.installed req _
       (closed p rs) lay (xs := xs) (e := tail) (sp := sp) body
     obtain ⟨a,done⟩ := actionBlock fam h.selected here
     refine ⟨a,?_⟩
@@ -159,7 +159,7 @@ theorem next : ∃ b, Later p b := by
     .inr ⟨h.input.next.symm,h.input.nextSig,rfl⟩
   cases body : p.next.decl.body with
   | mk xs tail sp =>
-    obtain ⟨_,_,here⟩ := actionStart laws hc h.selected h.scan h.installed req (Model.selfTy p.S)
+    obtain ⟨_,_,here⟩ := actionStart recording hc h.selected h.scan h.installed req (Model.selfTy p.S)
       (fun _ => ⟨_,lay,rfl⟩) lay (xs := xs) (e := tail) (sp := sp) body
     obtain ⟨b,done⟩ := actionBlock fam h.selected here
     refine ⟨b,?_⟩
@@ -175,10 +175,10 @@ theorem test (mem : r ∈ p.predicates) :
   have req : Requested rs false (rootOf r) ((call p.st r).bindState r.decl) :=
     ⟨⟨i,h.input.occurrence pos⟩,rfl⟩
   have count : r.decl.selfParam.toList.length + r.decl.params.length = 1 :=
-    predicateArity laws hc h.selected h.installed req
+    predicateArity hc h.selected h.installed req
   cases body : r.decl.body with
   | mk xs tail sp =>
-    obtain ⟨_,_,_,here⟩ := valueStart laws hc h.selected h.scan h.installed req (Model.selfTy p.S)
+    obtain ⟨_,_,_,here⟩ := valueStart recording hc h.selected h.scan h.installed req (Model.selfTy p.S)
       (fun _ => ⟨_,lay,rfl⟩) (xs := xs) (e := tail) (sp := sp) body
     obtain ⟨t,done⟩ := predicateBlock fam h.selected here
     have eq := predicateWith
@@ -189,9 +189,9 @@ theorem test (mem : r ∈ p.predicates) :
 end
 
 /-- The composition step. To instantiate the general result, prove the
-schedule, recording and budget laws, supply a proved layout rule, and
+recording flag invariant, supply a proved layout rule, and
 discharge the nine child cases. No root translator equation is a premise. -/
-theorem checkedSoundOf (laws : Laws)
+theorem checkedSoundOf (recording : RecordingAtEntry)
     (layouts : ∀ {p}, layout p → ∃ gen, LayoutResult p gen)
     (children : ∀ {p : Input} {rs : RequestRoots p.st}, layout p → Selected p rs → Children rs p.S) :
     Sound (checkedBodies layout) := by
@@ -204,18 +204,18 @@ theorem checkedSoundOf (laws : Laws)
   refine ⟨layouts,?_,?_,?_⟩
   · intro p ok
     obtain ⟨_,h,lay,fam⟩ := startAt ok
-    exact initial laws h lay fam
+    exact initial recording h lay fam
   · intro p ok
     obtain ⟨_,h,lay,fam⟩ := startAt ok
-    exact next laws h lay fam
+    exact next recording h lay fam
   · intro p r ok
     obtain ⟨_,h,lay,fam⟩ := startAt ok.1
-    exact test laws h lay fam ok.2
+    exact test recording h lay fam ok.2
 
 /-- Apply the existing frame and layout results to the combined proof.
 This conclusion starts with a selected Input. It does not construct
 the layout or characterize the set of diagnostics. -/
-theorem translationOrProblem (laws : Laws)
+theorem translationOrProblem (recording : RecordingAtEntry)
     (children : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs → Children rs p.S)
     (f : FrameSound frame) (v : Valid frame g m p) (h : InputFor p rs)
     (selected : roots p.st = .ok rs) (lay : Layout p) :
@@ -223,7 +223,7 @@ theorem translationOrProblem (laws : Laws)
       t.model.S = p.S ∧ t.model.M.Typed t.model.S ∧ Retains p t) ∨
     ∃ problem, BodyLimits.scan p.st = .error problem := by
   rcases casesOfInput v h selected lay with covered | problem
-  · exact .inl (complete f (checkedSoundOf laws Layout.sound children) v covered)
+  · exact .inl (complete f (checkedSoundOf recording Layout.sound children) v covered)
   · exact .inr problem
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodySound

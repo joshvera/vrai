@@ -1,14 +1,15 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
+import Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
 
-/-! Audit only proved schedule facts. The three draft results remain separate. -/
+/-! Audit the schedule and the three results consumed by the family proofs. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory
 
 private def audited : List Lean.Name := [
   ``Growth.unchanged, ``Growth.trans, ``Growth.register, ``Account.grow, ``Account.pop,
   ``drain, ``queueAccount, ``queueStable, ``phases, ``ordinaryFold, ``Phases.finishAccount,
-  ``coverageOfAccount, ``declarationOfAccount, ``Phases.stable, ``recordingStartOfStable]
+  ``coverageOfAccount, ``declarationOfAccount, ``Phases.stable, ``recordingStartOfStable,
+  ``callableCoverage, ``declarationPreservation, ``resolvedInputStability]
 
 #eval show Lean.CoreM Unit from do
   for name in audited do
