@@ -498,34 +498,14 @@ inductive PatternPath (rs : BodyLimits.RequestRoots st) :
       (earlier : (pre.mapM fun x => Check.patternAt i x.1 x.2 none).run b = .ok (ps,m)) :
       PatternPath rs i m q a
 
-/-- Compare the bindings of each alternative checked independently from
-the very same arm entry. A wildcard cannot inherit a preceding name.
-Permutation allows different projection orders. -/
-def newBindings (b z : St) : List (String × CTy) :=
-  let prior := (b.body.scopes.head?.getD []).length
-  let scope := z.body.scopes.head?.getD []
-  (scope.take (scope.length - prior)).map fun (x,a,_) => (x,a)
-
-def SameBindings (d : Nat) (b : St) (t : CTy) (alts : List Pattern) : Prop :=
-  alts ≠ [] ∧ ∃ names : List (String × CTy), ∀ p ∈ alts, ∃ r z,
-    (Check.patternAt d p t none).run b = .ok (r,z) ∧ (newBindings b z).Perm names
-
-/-- Temporary #440 premise. It says nothing about translation or target names. -/
-def AlternativesBindSameNames (rs : BodyLimits.RequestRoots st) : Prop :=
-  ∀ d b ps s t, PatternPath rs (d+1) b (.mk (.or ps) s) t →
-    SameBindings d b t ps
-
-/-- The checker agreement is needed for transporting the body to each
-alternative. Expansion itself is an equation of the two translators. -/
-theorem expandAt {ps : List Pattern} {e : SExpr} {a : Span}
-    (same : AlternativesBindSameNames rs)
-    (path : PatternPath rs (d+1) before (.mk (.or ps) sp) t) :
-    SameBindings d before t ps ∧
+/-- Both queues expand in source order. Binding agreement for the
+body must come from inversion of patternAt at the recorded arm. -/
+theorem expandAt {ps : List Pattern} {e : SExpr} {a : Span} :
     trArmsSeq (k+1) Φ Γ cx τ t σ u (.mk (.mk (.or ps) sp) e a :: arms) =
       trArmsSeq k Φ Γ cx τ t σ u (ps.map (_root_.Surface.Arm.mk · e a) ++ arms) ∧
     trArmsSeqA (k+1) Φ Γ cx F alg out t σ u (.mk (.mk (.or ps) sp) e a :: arms) =
       trArmsSeqA k Φ Γ cx F alg out t σ u (ps.map (_root_.Surface.Arm.mk · e a) ++ arms) := by
-  refine ⟨same _ _ _ _ _ path,?_,?_⟩
+  constructor
   · rw [trArmsSeq]
   · rw [trArmsSeqA]
 
@@ -665,7 +645,7 @@ theorem bodyInduction (selected : BodyLimits.roots st = .ok rs)
         exact ih i (Nat.lt_succ_of_le smaller) checked
 
 set_option maxHeartbeats 1500000 in
-example (selected : BodyLimits.roots st = .ok rs) (same : AlternativesBindSameNames rs)
+example (selected : BodyLimits.roots st = .ok rs)
     (form : Form cx e.k)
     (visit : Visit rs d before e want v after value z (k+1) Γ cx τ) :
     ∃ a, tr (k+1) Φ Γ cx e = .ok ⟨τ,a⟩ := by
@@ -771,7 +751,7 @@ example {root : BodyLimits.Root} {ss : List SStmt} {tail : SExpr} {bs : Span}
 smaller depth. The continuation must accept every returned state. -/
 example {root : BodyLimits.Root} {bs : Span}
     (selected : BodyLimits.roots st = .ok rs) (clear : BodyLimits.scan st = .ok ())
-    (same : AlternativesBindSameNames rs) (entry : Entry rs true root before cx)
+    (entry : Entry rs true root before cx)
     (body : root.fn.body = .mk [] (.mk (.match_ e arms) sp) bs)
     (step : (Check.stepAt (checkDepth-1) (.mk (.match_ e arms) sp) rs.state).run before =
       .ok ((),after))

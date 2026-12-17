@@ -1,6 +1,6 @@
 # F0019 records and matches, #440 review
 
-## A selected arm can lose a binding
+## Regression for a missing arm binding
 
 At `14db5ca1`, consider a single-field state with an identity successor,
 no predicates and this initializer, shown as source for the graph fixture.
@@ -11,7 +11,7 @@ State { x: match (false, 7) { (true, y) | (false, _) => y } }
 
 The control changes just the wildcard to `y`. The
 [paired graph test](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L44)
-in `experimental-whole-batch` checks both recording runs, selection of
+in `experimental-whole-batch` checks rejection of the wildcard. For the control it checks selection of
 `State::init` and `State::next`, the local resolution of `y` at 159–160,
 the limit scan and state layout. It tests the exact initializer call in
 [`First`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L27).
@@ -24,6 +24,8 @@ The same run later failed in `whole-model-refusals` with
 `missing bound explicit_end`, also seen on the
 [base](https://github.com/vrai-lang/vrai/actions/runs/49977494178).
 The subsequent merge includes the upstream bound lookup repair `97ee08b1`.
+
+Before the fix, the two checkers and translator behaved as follows.
 
 1. [`patternAt`](../../formal/Surface/Surface/Check/Expr.lean#L2535)
    binds the first alternative's names in the arm scope. Later alternatives
@@ -45,11 +47,11 @@ The subsequent merge includes the upstream bound lookup repair `97ee08b1`.
    Choosing the first pattern's context for that body would hide the error.
 
 The [rule inventory](whole-body-rules.md#patterns-domains-and-steps)
-requires equal bindings. Until the #440 checker repair lands, this lane
-uses the local premise `AlternativesBindSameNames`. Each alternative
-starts at the same arm entry and must produce the same typed bindings up to
-permutation. The premise makes no claim about translation. It leaves the
-shared statement, selection and limits unchanged.
+requires equal bindings. The checker repair in `d82fcd4d` checks later
+alternatives in fresh scopes and requires each name exactly once with
+its original type. The induction no longer assumes binding agreement.
+Recovering it from the checker equation for the expanded bodies remains
+part of the match cases.
 
 ## Checkpoint 1
 

@@ -95,7 +95,7 @@ class MemoTest(unittest.TestCase):
         # that touches Lean leaves its key, and so its memo, as it was.
         self.check_keys("gate", "spock", [
             "spock/crates/spock_engine/src/lib.rs", "ci/determinism.py", ".github/workflows/spock.yml",
-            "README.md", "docs/readme/lost_update_run.jsonl", "tools/spock/ir_dump.rs",
+            "README.md", "docs/readme/lost_update_run.jsonl", "tools/spock/ir_dump.rs", "justfile",
         ], ["formal/Pipeline/Pipeline.lean", "ci/elabdiff.py", "docs/STATUS.md"])
 
     def test_proof_cert_inputs(self):

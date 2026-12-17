@@ -2,8 +2,8 @@ import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
-/-! Graph-level controls for #440. Demand a successful recording check even
-for the negative cases. The messages pin current behavior, not the definition
+/-! Graph-level controls for #440. Demand a successful recording check
+for the limit cases. The messages pin current behavior, not the definition
 of a source limit. -/
 namespace WholeBodyLimits
 open Surface
@@ -42,7 +42,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
 -- #440 review witness. Only the second tuple's last pattern changes.
--- Once the checker enforces equal bindings, expect rejection of the wildcard.
+-- The wildcard must fail before selection. The control must translate.
 private def tupleAlternatives (both : Bool) : Graph :=
   let s := Expr.mk (.tuple [.mk (.bool false) ⟨121,126⟩, .mk (.int 7) ⟨128,129⟩]) ⟨120,130⟩
   let a := Pattern.mk (.tuple [.mk (.bool true) ⟨134,138⟩,
@@ -54,23 +54,22 @@ private def tupleAlternatives (both : Bool) : Graph :=
   graph (ty "Int" 45) (some (.mk (.match_ s [arm]) ⟨114,162⟩))
 
 #eval show IO Unit from do
-  for both in [true, false] do
-    let g := tupleAlternatives both
-    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
-    let .ok rs := roots st | throw <| IO.userError "tuple alternatives failed selection"
-    unless rs.initial.key == "State::init" && rs.next.key == "State::next" && rs.tests.isEmpty do
-      throw <| IO.userError "unexpected tuple match roots"
-    let some (.local_ "y") := st.resAt.get? (0,159,160)
-      | throw <| IO.userError "missing match body resolution"
-    let .ok () := scan st | throw <| IO.userError "tuple alternatives failed the limit scan"
-    let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
-    let init := (rs.initial.fn, rs.initial.unit, rs.initial.key)
-    match both, Pipeline.Surface.Tr.stepActOf st layout init (fun _ => none) false with
-    | true, .ok _ => pure ()
-    | false, .error "translator: no local y" => pure ()
-    | _, .error msg => throw <| IO.userError s!"unexpected initializer failure: {msg}"
-    | false, .ok _ => throw <| IO.userError "missing binder translated"
-  IO.println "Reproduced selected match with missing alternative binding and checked its control"
+  match Check.checkModel (tupleAlternatives false) "demo" true with
+  | .ok _ => throw <| IO.userError "accepted a missing alternative binding"
+  | .error d =>
+    unless d.msg == "every alternative must bind y, with one type" do
+      throw <| IO.userError s!"unexpected tuple pattern diagnostic: {d.msg}"
+  let st ← IO.ofExcept ((Check.checkModel (tupleAlternatives true) "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "tuple alternatives failed selection"
+  unless rs.initial.key == "State::init" && rs.next.key == "State::next" && rs.tests.isEmpty do
+    throw <| IO.userError "unexpected tuple match roots"
+  let some (.local_ "y") := st.resAt.get? (0,159,160)
+    | throw <| IO.userError "missing match body resolution"
+  let .ok () := scan st | throw <| IO.userError "tuple alternatives failed the limit scan"
+  let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+  let init := (rs.initial.fn, rs.initial.unit, rs.initial.key)
+  let _ ← IO.ofExcept (Pipeline.Surface.Tr.stepActOf st layout init (fun _ => none) false)
+  IO.println "Rejected missing alternative binding and translated its control"
 
 private def binder (seq : Bool) : Binder :=
   let xs : List Expr := [.mk (.int 1) ⟨132, 133⟩]
