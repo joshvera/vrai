@@ -29,6 +29,9 @@ experimental-rule-mutation shard report:
     python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
 # F0023. Use the release ast_dump and ir_dump built by the spock-bins action.
+experimental-temporal-search-controls:
+    python3 -B ci/temporal_search_test.py -v
+
 experimental-temporal-search output:
     python3 -B ci/temporal_search.py --experimental {{quote(output)}}
 

@@ -85,6 +85,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: extractions/setup-just@v3
       - uses: ./.github/actions/spock-bins
+      - run: just experimental-temporal-search-controls
       - run: just experimental-temporal-search temporal-search
       - uses: actions/upload-artifact@v4
         if: always()
