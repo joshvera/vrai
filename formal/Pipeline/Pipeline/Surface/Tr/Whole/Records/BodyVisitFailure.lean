@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
 import Pipeline.Surface.Tr.Whole.Records.BodyPatternFailure
 
 /-! F0019, #440. Isolate a failed visit in the selected request. The
@@ -344,8 +345,8 @@ theorem GuardLimit.rejects (why : GuardLimit c n x s tag) :
     simp only [read] at checked
     exact why.rejects checked
 
-/-- The remaining guard obligations are recursive value visits or
-missing checker facts. Preserve the scrutinee and the pattern path. -/
+/-- After recovering the checked pattern, only recursive values and
+ordinary bindings need further analysis. -/
 inductive GuardRest (d : Nat) (c : ScanCx) (fuel : Nat) (p : Problem) : Stmt → Prop where
   | expected {y : Expr} (room : fuel-1 = j+1) (slow : immediate c y = false)
       (more : ValueRest c j y) (bad : visit d c j (.value y) = .error p) :
@@ -353,17 +354,12 @@ inductive GuardRest (d : Nat) (c : ScanCx) (fuel : Nat) (p : Problem) : Stmt →
   | scrutinee {y : Expr} (more : ValueRest c (fuel-1) y)
       (bad : visit d c (fuel-1) (.value y) = .error p) :
       GuardRest d c fuel p (.requireLet q y sp)
-  | constructor {y : Expr} (ok : visit d c (fuel-1) (.value y) = .ok ())
-      (read : BodyLimits.typed c y.sp = some ty)
-      (whereAt : Located c loc p) (kind : p.kind = .missingRecord)
-      (why : PatternIssue c false (fuel-1) ty q loc .missingRecord) :
-      GuardRest d c fuel p (.requireLet q y sp)
   | binding : GuardRest d c fuel p (.let_ q ann y sp)
 
 /-- This is a premise of the local inversion only. At selected roots
 the actual committed slot supplies the scrutinee type before scanning. -/
 def GuardRead (a : Cx) : Stmt → Prop
-  | .requireLet _ y _ => ∃ ty, BodyLimits.typed a y.sp = some ty
+  | .requireLet q y _ => ∃ ty, BodyLimits.typed a y.sp = some ty ∧ PatternKnown a q ty
   | _ => True
 
 def GuardReads (rs : RequestRoots st) : Prop :=
@@ -383,16 +379,15 @@ theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
   | requireLet q y sp =>
     have bad := stop.matchGuard hc
     unfold tested at bad
-    rcases failedBind bad with fail | ⟨_,pass,rest⟩
+    rcases failedBind bad with fail | ⟨_,_,rest⟩
     · rcases valueFailure hc fail with ⟨loc,t,eq,why⟩ | more
       · exact .inl ⟨_,t,loc,eq,.scrutinee why⟩
       exact .inr (.scrutinee more fail)
-    obtain ⟨ty,read⟩ := present
+    obtain ⟨ty,read,known⟩ := present
     simp only [read] at rest
     obtain ⟨loc,whereAt,why⟩ := patternFailure rest
     rcases why.kinds with miss | ⟨t,eq⟩
-    · rw [miss] at why
-      exact .inr (.constructor pass read whereAt miss why)
+    · exact False.elim (known why miss)
     rw [eq] at why
     exact .inl ⟨loc,t,whereAt,eq,.pattern read why⟩
 

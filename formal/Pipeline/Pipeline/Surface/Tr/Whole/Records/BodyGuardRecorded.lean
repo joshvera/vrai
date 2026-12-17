@@ -72,7 +72,8 @@ theorem RootAt.recordedGuard
       BodyLimits.typed (rootCx st r) e.sp = some v.ty ∧
       (Check.patternAt (checkDepth-2) pat v.ty none).run u = .ok (ip,z) ∧
       r.unit < st.units.size ∧ st.opaqueTys = [] ∧
-      BodyStmt.Guard.Prefixes (rootCx st r) (checkDepth-2) u pat v.ty := by
+      BodyStmt.Guard.Prefixes (rootCx st r) (checkDepth-2) u pat v.ty ∧
+      PatternKnown (rootCx st r) pat v.ty := by
   obtain ⟨w⟩ := BodyHistory.checkedHistory hc
   obtain ⟨c,args,req,sig⟩ := member.request init next
   have link := BodySound.rootLookup w selected (BodySound.selectedTables selected) selected req sig
@@ -96,7 +97,7 @@ theorem RootAt.recordedGuard
   obtain ⟨t,read,_,same⟩ := BodyStmt.TypeWrite.agreement rhs active stable
   rw [same rfl] at read
   refine ⟨act.symm.trans action,u,val,ip,last,read,checked,?_⟩
-  exact BodyHistory.committedConstructorTables w selected visit action
+  exact BodyHistory.committedPattern w selected visit action
     ((congrArg (·.body) item).trans body) enter prev rhs checked
     (a := (rootCx st r).toCx) rfl unit.symm
 
@@ -107,7 +108,7 @@ theorem guardReads (hc : Check.checkModel g m true = .ok st)
   cases stmt with
   | require | let_ => trivial
   | requireLet =>
-    obtain ⟨_,_,v,_,_,read,_⟩ := member.recordedGuard init next hc selected body
-    exact ⟨v.ty,read⟩
+    obtain ⟨_,_,v,_,_,read,_,_,_,_,known⟩ := member.recordedGuard init next hc selected body
+    exact ⟨v.ty,read,known⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
