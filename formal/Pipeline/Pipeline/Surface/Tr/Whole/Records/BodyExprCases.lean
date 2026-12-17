@@ -151,6 +151,47 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .block (.mk ss _ _) => ¬ NamedLets c ss
   | _ => False
 
+/-- No field translation is required for an empty declaration without
+a spread. Otherwise the remaining input concerns only the children. -/
+def RowWork (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (s : Span)
+    (raw : Check.Ty) (τ : Ty) (gs : Families.Records.Entries) (base : Option SExpr) : Prop :=
+  ∀ {k id name fs ts}, n = k+1 → raw = .def_ id → τ = Front.tupTy ts →
+    Families.Records.Layout c s id name fs ts → (fs ≠ [] ∨ base ≠ none) →
+    RowChildren Φ Γ c k fs ts gs base
+
+theorem BodyUse.recordTerm {p args gs base}
+    (here : BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ)
+    (budget : PathBudget rs c) (history : TypeHistory rs c)
+    (plain : c.wantAtRec c.unit s = none) (ordinary : ¬ Pending c r.ty (.struct p args gs base))
+    (kids : RowWork n Φ Γ c s r.ty τ gs base) :
+    ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨room,id,name,read,kind⟩ := (budget here.path).2.2.2
+  change c.tyAtRec c.unit s = some (.def_ id) at read
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by omega⟩
+  obtain ⟨_,inner⟩ := here.finish.inner
+  have ty : r.ty = .def_ id := by
+    rcases (history here.path inner).read here.site (innerSlot inner) with hit | ⟨_,hit⟩
+    · exact Option.some.inj (hit.symm.trans read)
+    · have bad : some Check.Ty.nat = some (.def_ id) := hit.symm.trans read
+      cases bad
+  rcases kind with ⟨fs,decl⟩ | ⟨cs,decl⟩
+  case inr => exact False.elim (ordinary (.inl ⟨id,name,cs,ty,decl⟩))
+  have visible : c.st.opaqueTys.contains id = false := by
+    rw [here.finalState,here.path.noOpaque]; rfl
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  rw [ty,← here.finalState] at layout
+  obtain ⟨ts,rfl,types⟩ := recordTuple visible decl layout
+  have row : Families.Records.Layout c s id name fs ts :=
+    ⟨plain,by rw [Cx.checkTy,read]; rfl,by unfold Cx.lay; rw [layout]; rfl,decl,types⟩
+  refine rowTerm row ?_ p args
+  by_cases empty : fs = []
+  case neg => exact kids rfl ty rfl row (.inl empty)
+  by_cases absent : base = none
+  case neg => exact kids rfl ty rfl row (.inr absent)
+  subst fs base
+  intro f mem
+  cases mem
+
 /-- At a skipped arithmetic node the accumulator itself preserves
 absence. Only observations on either side and the operand bodies remain. -/
 def SkippedWrites (rs : RequestRoots st) (c : Cx) : Prop :=
@@ -202,8 +243,7 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
   row : ∀ {i b p args gs base s w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
-    ∃ k id name fs ts, n = k+1 ∧ τ = Front.tupTy ts ∧
-      Families.Records.Layout c s id name fs ts ∧ RowChildren Φ Γ c k fs ts gs base
+    RowWork n Φ Γ c s r.ty τ gs base
 
 /-- The induction extends its starting context only at visited pattern
 bodies, named lets, sequence accumulators, guarded map values and subset tests. -/
@@ -355,8 +395,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     cases lay
     exact term
   | struct p args gs base =>
-    obtain ⟨j,id,name,fs,ts,rfl,rfl,decl,row⟩ := laws.row here go plain pending
-    exact rowTerm decl row p args
+    exact here.recordTerm go.budget laws.history plain pending (laws.row here go plain pending)
   | component =>
     obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases laws.history go.budget) plain here.toFrame here.path checked
     rw [layout] at lay

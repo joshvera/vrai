@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 37
+# F0019 expression induction, #440 checkpoint 38
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,22 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 38 recovers the declaration and field budget for record
+literals from the selected scan. `ScanTrace.recordRoom` uses the actual
+field lookup. A successful constructor lookup outside `Option` requires
+a variant declaration. For a struct, `BodyUse.recordTerm` pairs the
+effective owner with the intrinsic checker write through `TypeHistory`
+and uses the visible declaration to derive the entire tuple layout.
+This works even when there is no field to project.
+
+`RowWork` now asks for child translations only when the declaration
+has fields or the expression has a spread. The empty, spread-free row
+needs none. Controls check the recorded owner and the Boolean layout
+at fuel two for an empty record, then the integer layout at fuel five
+for a singleton, with exhaustion one unit below each boundary.
+`recordFields` still covers variants, shorthand, nonempty field
+children and spreads. There are 22 named obligations.
+
 Checkpoint 37 handles a terminal else wrapped in a block with no
 statements and no recorded expectation at the wrapper. `strippedElse`
 identifies the only rewrite of a terminal expression. The checker
@@ -252,8 +268,7 @@ actual early or late checker state.
 The control checks that the tail alone receives a type recording,
 selects the wrapped Boolean at fuel five and checks exhaustion at
 four. The remaining parts of `branchJoin` are destructuring, flattened
-else-if rows and a recorded expectation at a stripped wrapper. There
-are 22 named obligations.
+else-if rows and a recorded expectation at a stripped wrapper.
 
 Checkpoint 36 derives the translation of a direct final else.
 `IfChain.final` excludes a later row when the else is not another

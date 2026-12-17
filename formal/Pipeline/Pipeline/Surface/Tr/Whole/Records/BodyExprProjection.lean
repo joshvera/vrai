@@ -212,6 +212,24 @@ theorem projectionLayout {c : Cx} {cs : List Check.Ty}
     obtain ⟨σ,hit,lay⟩ := items i t item
     exact ⟨ts,σ,rfl,mapped,hit,lay⟩
 
+/-- Recover the complete tuple, including zero-field records where
+there is no projection to witness a field index. -/
+theorem recordTuple {c : Cx} {id name fs}
+    (visible : c.st.opaqueTys.contains id = false)
+    (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (layout : lay c.st layDepth (.def_ id) = some τ) :
+    ∃ ts, τ = Front.tupTy ts ∧ fs.mapM (c.lay ·.ty) = .ok ts := by
+  rw [show layDepth = (layDepth-1)+1 from rfl,lay] at layout
+  simp only [visible,Bool.false_eq_true,↓reduceIte,decl,Bind.bind,Option.bind] at layout
+  cases h : layAll c.st (layDepth-1) (fs.map (·.ty)) with
+  | none => rw [h] at layout; contradiction
+  | some ts =>
+    rw [h] at layout
+    cases layout
+    have mapped := (layoutList (Nat.sub_le ..) h).1
+    rw [List.mapM_map] at mapped
+    exact ⟨ts,rfl,mapped⟩
+
 /-- A visible struct has the tuple layout of its fields in declaration
 order. The index used by the translator selects the same first hit as
 the checker's find?, even in a singleton record. -/

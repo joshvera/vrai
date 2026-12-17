@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExpr
+import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
@@ -224,7 +224,15 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         sorry -- [sequenceBinder] initial domain, scoped children and reads for each visited suffix
       exact ⟨_,rawLayout,inputs.translate plain (collectionRead read)⟩
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
-  | struct => sorry -- [recordFields] row induction, including shorthand and spread
+  | struct p args gs base =>
+    have work : (Pending c r.ty (.struct p args gs base) →
+        ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨target,a⟩) ∧
+        (¬ Pending c r.ty (.struct p args gs base) → RowWork n Φ Γ c s r.ty target gs base) := by
+      sorry -- [recordFields] variants, shorthand, nonempty field children and spreads
+    refine ⟨target,rawLayout,?_⟩
+    by_cases pending : Pending c r.ty (.struct p args gs base)
+    · exact work.1 pending
+    exact reached.recordTerm budget history plain pending (work.2 pending)
   | if_ test yes tail =>
     obtain ⟨other,rfl,visits⟩ := (budget reached.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain

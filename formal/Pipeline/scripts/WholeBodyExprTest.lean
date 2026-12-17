@@ -112,6 +112,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
+    ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
     ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
     ``Descent.subsetLeft, ``Descent.lessTerm, ``contextIndexRun, ``armOrder.perm, ``plainArmAt, ``guardedMatchRun, ``matchRun,
@@ -1012,6 +1013,30 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
   if let .ok _ := (Check.expr readX none).run { initial with derived := [] } then
     throw <| IO.userError "accepted a field without a stored or derived declaration"
   IO.println "Checked stored field priority, projection layouts, fuel and derived resolution"
+
+#eval show IO Unit from do
+  let p : Path := ⟨[⟨"Self",0,4⟩],⟨0,4⟩⟩
+  let field : Ident := ⟨"x",7,8⟩
+  let input := Expr.mk (.int 3) ⟨10,11⟩
+  for singleton in [false,true] do
+    let fs : List Check.Field := if singleton then [⟨"x",.int⟩] else []
+    let gs := if singleton then [(field,some input)] else []
+    let initial : Check.St := { start with
+      types := #[⟨"UnitOrInt",.struct fs⟩], typeUnits := #[0]
+      body := { ctx := .fn, owner := some (.def_ 0) } }
+    let e := Expr.mk (.struct p [] gs none) ⟨0,13⟩
+    let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "construct" }
+    unless v.ty == .def_ 0 && cx.tyAtRec 0 e.sp == some (.def_ 0) do
+      throw <| IO.userError "missing record owner at the literal site"
+    let fuel := if singleton then 5 else 2
+    let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
+    unless term.ty == (if singleton then .int else .bool) do
+      throw <| IO.userError "unexpected record layout"
+    let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
+      | throw <| IO.userError "record translated below its field fuel boundary"
+    unless msg == exhausted do throw <| IO.userError s!"unexpected record failure {msg}"
+  IO.println "Checked an empty record and a singleton record at their field fuel boundaries"
 
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.

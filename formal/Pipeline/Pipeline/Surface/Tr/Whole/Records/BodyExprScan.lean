@@ -67,12 +67,20 @@ structure IfScan (d : Nat) (c : Cx) (n : Nat) (test : SExpr) (yes : Block) (othe
   branch : BodyLimits.Scanned d c (n-1) (.block false yes)
   tail : BodyLimits.AtTypeScan d c n other
 
+/-- Both record syntaxes require trFields fuel, even with no fields.
+The effective type names either a struct or a variant declaration. -/
+def RecordScan (c : Cx) (s : Span) (n : Nat) : Prop :=
+  1 < n ∧ ∃ id name, c.tyAtRec c.unit s = some (.def_ id) ∧
+    ((∃ fs, c.st.types[id]? = some ⟨name,.struct fs⟩) ∨
+     ∃ cs, c.st.types[id]? = some ⟨name,.variant cs⟩)
+
 /-- The constructor-specific tests in the selected expression scan.
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
   | .if_ test yes tail => ∃ other, tail = some other ∧
       (c.wantAtRec c.unit sp = none → ∃ d, IfScan d c (n-1) test yes other)
+  | .struct .. => RecordScan c sp n
   | .guardedMatch .. => False
   | .setOf _ bs _ => bs ≠ []
   | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
@@ -157,6 +165,73 @@ private theorem enough {what} (h : budget c s n what = .ok ()) : 0 < n := by
   cases n with
   | zero => contradiction
   | succ n => exact Nat.succ_pos _
+
+private theorem literalOwner {t recd j decl}
+    (ordinary : ∀ u, t ≠ Check.Ty.option u)
+    (hit : c.literalCtor t recd = some (j,decl)) :
+    ∃ id name cs, t = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩ := by
+  have found : ∃ cs, c.ctorInfo t = .ok cs := by
+    unfold Cx.literalCtor at hit
+    split at hit <;> try contradiction
+    cases ok : c.ctorInfo t with
+    | ok => exact ⟨_,rfl⟩
+    | error =>
+      rename_i owner _ _
+      rw [ok] at hit
+      cases h : (owner == t) <;> rw [h] at hit <;> contradiction
+  obtain ⟨cs,ok⟩ := found
+  unfold Cx.ctorInfo at ok
+  split at ok
+  · split at ok
+    · exact ⟨_,_,_,rfl,by assumption⟩
+    · contradiction
+  · exact False.elim (ordinary _ rfl)
+  · contradiction
+
+private theorem fieldsOwner {t p decl}
+    (ordinary : ∀ u, t ≠ Check.Ty.option u)
+    (checked : fields c t p = .ok decl) :
+    ∃ id name, t = .def_ id ∧
+      (c.st.types[id]? = some ⟨name,.struct decl⟩ ∨
+       ∃ cs, c.st.types[id]? = some ⟨name,.variant cs⟩) := by
+  unfold fields at checked
+  split at checked
+  case' h_1 =>
+    split at checked
+    · cases checked
+      exact ⟨_,_,rfl,.inl (by assumption)⟩
+  all_goals
+    obtain ⟨_,_,ctor⟩ := splitOK checked
+    split at ctor <;> try contradiction
+    rename_i hit
+    obtain ⟨id,name,cs,ty,kind⟩ := literalOwner ordinary hit
+    exact ⟨id,name,ty,.inr ⟨cs,kind⟩⟩
+
+theorem recordRoom {p args fs base}
+    (ok : Scanned (d+1) c n (.value (.mk (.struct p args fs base) s))) :
+    RecordScan c s n := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at ok
+  obtain ⟨_,_,flow⟩ := splitOK ok
+  obtain ⟨_,_,body⟩ := splitOK flow
+  change (do
+    let some t := typed c s | missing c s "record type"
+    if let .option _ := t then stop c s .optionStruct (Check.pathText p)
+    let decl ← fields c t p
+    budget c s (left c s n - 1) "record fields"
+    (_ : Result)) = .ok () at body
+  split at body
+  · rename_i t h
+    dsimp only at body
+    split at body
+    · contradiction
+    · rename_i other
+      obtain ⟨decl,checked,rest⟩ := splitOK body
+      obtain ⟨_,cost,_⟩ := splitOK rest
+      have pos := enough cost
+      unfold left at pos
+      obtain ⟨id,name,rfl,kind⟩ := fieldsOwner other checked
+      exact ⟨by omega,id,name,h,kind.imp_left (fun eq => ⟨_,eq⟩)⟩
+  · contradiction
 
 theorem valueBranches {test yes tail}
     (ok : Scanned (d+1) c n (.value (.mk (.if_ test yes tail) s))) :
@@ -624,6 +699,7 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
   case if_ =>
     obtain ⟨other,found,visits⟩ := valueBranches ok
     exact ⟨other,found,fun plain => ⟨d,visits plain⟩⟩
+  case struct => exact recordRoom ok
   case guardedMatch => exact ok.notGuarded.elim
   case setOf => exact setBinders ok
   case mapOf => exact mapBinders ok
