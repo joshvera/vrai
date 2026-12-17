@@ -243,7 +243,7 @@ Even additive default fields would change exact golden comparisons. Preserve the
 
 ## 6. CI and inventory
 
-The expected file omits slow models and contains 25 translation failures across 20 rows plus four unsupported shapes (`ci/props_expected.txt:3–88`). The differential iterates expected rows and can miss absent Rust results (`ci/elabdiff.py:325–367`).
+At the original design baseline, the expected file omitted slow models and contained 25 translation failures across 20 rows plus four unsupported shapes (`ci/props_expected.txt:3–88`). The differential iterates expected rows and can miss absent Rust results (`ci/elabdiff.py:325–367`).
 
 A read-only `pipeline trcensus` against exported `5a7939af` graphs found 264 accepted models, including all 83 expected rows, and zero ignored fairness settings. The existing binary came from `24563fb9`, whose Pipeline and Surface translator sources matched the base. No row change is indicated by the fairness guard. Census does not check closure (`S/Tr/Census.lean:45–56`). Verify remaining verdict changes with the post-#127 differential at `.github/workflows/pipeline.yml:202–205` before updating expectations.
 
@@ -253,6 +253,29 @@ A read-only `pipeline trcensus` against exported `5a7939af` graphs found 264 acc
 4. Require exact identity equality between inventory, expectations and observations. Fail on duplicates, missing graphs, missing required Rust reports, stale rows, unexpected status changes or conflicting decisive answers. Compare actual Rust outcomes with `--ignore-expect --no-cache`. Unvalidated contradictions still fail the differential pending investigation.
 
 CI success means complete accounting and agreement with reviewed expectations across both tiers. Reviewed partial results may pass this regression check. Print unresolved counts and both outcomes separately. A subset cannot certify full accounting.
+
+### Temporal inventory on pull requests ([#175](https://github.com/vrai-lang/vrai/issues/175))
+
+The property inventory workflow runs `just temporal-inventory` with the release
+dumpers from `spock-bins`. It enumerates `spock/specs` and `spock/examples`,
+checks inherited source requests against Rust lowering, and matches every model
+to `ci/props_expected.txt`. A lowering refusal needs a matching reason and a
+source model with no possible temporal requests. The check rejects missing,
+duplicate or stale entries in `ci/temporal_inventory.txt`. Run
+`just temporal-inventory-controls` to exercise the failure cases. After reviewing
+a corpus or ledger change, use `just temporal-inventory-write` and inspect the diff.
+
+The first snapshot covers 294 models across 166 files. Of 155 explicit C2
+requests, 106 have policy `run`, 25 have `slow` and 24 have `blocked`.
+Another 60 predicates come from C3 refinements (37 initial-state checks and
+23 fairness checks). Each carries its parent's disposition outside the temporal
+comparison. Only the exact generated names and multiplicities qualify.
+
+The snapshot records the operator tree and branch bounds, omitting predicate
+bodies and domains. Both result columns come from the reviewed ledger. This
+check performs no search and establishes no new verdicts. The 25 in
+[#176](https://github.com/vrai-lang/vrai/issues/176) refer to an earlier corpus.
+For the current C2 totals by evidence tier, see `ci/props_inventory.txt`.
 
 ## 7. Split of work
 
