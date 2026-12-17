@@ -1,0 +1,312 @@
+import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
+
+/-! F0019, #440. Isolate a failed visit in the selected request. The
+positive witnesses use source syntax, recorded facts and budgets only.
+Keep the unclassified recursive calls separate, with their actual error. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open BodyLimits (Problem ScanCx site RequestRoots Root roots scan scanRoot stmtCost directValue
+  stateScope boundVisit)
+open BodyLimits.Failure (visit suffix rootCx charge rootRun)
+
+variable {g : Graph} {m : String} {p : Problem} {c : ScanCx} {n d : Nat}
+  {e : Expr} {tag : BodyLimits.Tag} {step : Bool} {st : Check.St} {rs : RequestRoots st}
+
+inductive ValueLimit (a : Cx) (fuel : Nat) (x : Expr) : BodyLimits.Tag → Prop where
+  | recorded (why : SiteLimit a x.sp 64 t) : ValueLimit a fuel x t
+  | spent (le : fuel ≤ charge a x.sp) : ValueLimit a fuel x .bodyFuel
+  | terminal (leaf : BodyLimits.Failure.Leaf x.k (some t)) : ValueLimit a fuel x t
+
+theorem ValueLimit.rejects (why : ValueLimit c n e tag) :
+    visit (d+1) c n (.value e) ≠ .ok () := by
+  intro ok
+  obtain ⟨clean,room⟩ := BodyLimits.Failure.valueSite ok
+  cases why with
+  | recorded bad => exact bad.rejects clean
+  | spent le => exact Nat.not_le_of_lt room le
+  | terminal leaf =>
+    obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := d) leaf clean room
+    exact nomatch (ok.symm.trans bad)
+
+structure ValueRest (a : Cx) (fuel : Nat) (x : Expr) : Prop where
+  clean : site a x.sp = .ok ()
+  room : charge a x.sp < fuel
+  more : ∀ t, ¬ BodyLimits.Failure.Leaf x.k t
+
+theorem valueFailure (hc : Check.checkModel g m true = .ok c.st)
+    (bad : visit (d+1) c n (.value e) = .error p) :
+    (Located c e.sp p ∧ ∃ t, p.kind = .limit t ∧ ValueLimit c n e t) ∨ ValueRest c n e := by
+  rcases BodyLimits.Failure.valueStart bad with fail | ⟨clean,short | room⟩
+  · obtain ⟨loc,t,eq,why⟩ := siteFailure hc fail
+    exact .inl ⟨loc,t,eq,.recorded why⟩
+  · obtain ⟨le,_,rfl⟩ := short
+    exact .inl ⟨⟨rfl,rfl,rfl⟩,_,rfl,.spent le⟩
+  by_cases simple : ∃ t, BodyLimits.Failure.Leaf e.k t
+  · obtain ⟨t,leaf⟩ := simple
+    have run := BodyLimits.Failure.leafRun (d := d) leaf clean room
+    cases t with
+    | none =>
+      change visit (d+1) c n (.value e) = .ok () at run
+      exact nomatch (run.symm.trans bad)
+    | some t =>
+      obtain ⟨_,run⟩ := run
+      cases Except.error.inj (bad.symm.trans run)
+      exact .inl ⟨⟨rfl,rfl,rfl⟩,t,rfl,.terminal leaf⟩
+  exact .inr ⟨clean,room,fun t ht => simple ⟨t,ht⟩⟩
+
+inductive TailLimit (a : Cx) (x : Expr) : Bool → Nat → BodyLimits.Tag → Prop where
+  | predicate (why : ValueLimit a k x t) : TailLimit a x false k t
+  | empty : TailLimit a x true 0 .bodyFuel
+  | returned (plain : directValue x.k = true) (why : ValueLimit a k x t) :
+      TailLimit a x true (k+1) t
+
+theorem TailLimit.rejects (why : TailLimit c e step n tag) :
+    visit (d+2) c n (if step then .action e else .value e) ≠ .ok () := by
+  cases why with
+  | predicate bad => exact bad.rejects
+  | empty =>
+    obtain ⟨_,bad⟩ := BodyLimits.Failure.actionZero (c := c) (d := d+1) (e := e)
+    exact fun ok => nomatch (ok.symm.trans bad)
+  | returned plain bad =>
+    rw [ite_eq_left rfl,BodyLimits.Failure.direct plain]
+    exact bad.rejects
+
+inductive TailRest (a : Cx) (x : Expr) : Bool → Nat → Prop where
+  | predicate (more : ValueRest a k x) : TailRest a x false k
+  | returned (plain : directValue x.k = true) (more : ValueRest a k x) : TailRest a x true (k+1)
+  | action (other : directValue x.k = false) : TailRest a x true (k+1)
+
+theorem tailFailure (hc : Check.checkModel g m true = .ok c.st)
+    (bad : visit (d+2) c n (if step then .action e else .value e) = .error p) :
+    (Located c e.sp p ∧ ∃ t, p.kind = .limit t ∧ TailLimit c e step n t) ∨ TailRest c e step n := by
+  cases step with
+  | false =>
+    rcases valueFailure (d := d+1) (e := e) hc bad with ⟨loc,t,eq,why⟩ | more
+    · exact .inl ⟨loc,t,eq,.predicate why⟩
+    exact .inr (.predicate more)
+  | true =>
+    cases n with
+    | zero =>
+      obtain ⟨_,run⟩ := BodyLimits.Failure.actionZero (c := c) (d := d+1) (e := e)
+      cases Except.error.inj (bad.symm.trans run)
+      exact .inl ⟨⟨rfl,rfl,rfl⟩,_,rfl,.empty⟩
+    | succ k =>
+      cases plain : directValue e.k with
+      | false => exact .inr (.action plain)
+      | true =>
+        rw [ite_eq_left rfl,BodyLimits.Failure.direct plain] at bad
+        rcases valueFailure hc bad with ⟨loc,t,eq,why⟩ | more
+        · exact .inl ⟨loc,t,eq,.returned plain why⟩
+        exact .inr (.returned plain more)
+
+/-- A cleared prefix can be removed before *any* continuation. -/
+def Cleared (d : Nat) (c : ScanCx) (n : Nat) (step : Bool) (xs : List Stmt) : Prop :=
+  ∀ ys tail, suffix d c n step (xs ++ ys) tail =
+    suffix d c (n - (xs.map (stmtCost step)).sum) step ys tail
+
+def Stops (d : Nat) (c : ScanCx) (n : Nat) (step : Bool) (x : Stmt) (p : Problem) : Prop :=
+  ∀ ys tail, suffix d c n step (x :: ys) tail = .error p
+
+variable {xs : List Stmt} {x : Stmt}
+
+private theorem Cleared.cons
+    (pass : ∀ ys tail, suffix d c n step (x :: ys) tail =
+      suffix d c (n - stmtCost step x) step ys tail)
+    (rest : Cleared d c (n - stmtCost step x) step xs) :
+    Cleared d c n step (x :: xs) := by
+  intro ys tail
+  simp only [List.cons_append,List.map_cons,List.sum_cons,← Nat.sub_sub,pass]
+  exact rest ys tail
+
+theorem splitSuffix (bad : suffix d c n step xs e = .error p) :
+    (∃ before x after, xs = before ++ x :: after ∧ Cleared d c n step before ∧
+      Stops d c (n - (before.map (stmtCost step)).sum) step x p) ∨
+    (Cleared d c n step xs ∧ visit d c (n - (xs.map (stmtCost step)).sum - 1)
+      (if step then .action e else .value e) = .error p) := by
+  induction xs generalizing n with
+  | nil =>
+    rw [BodyLimits.Failure.empty] at bad
+    exact .inr ⟨fun _ _ => rfl,bad⟩
+  | cons x xs ih =>
+    rcases BodyLimits.Failure.head (d := d) (c := c) (n := n) (step := step) x with
+        pass | ⟨q,stop⟩
+    · rw [pass] at bad
+      rcases ih bad with ⟨ys,y,zs,rfl,prior,fail⟩ | ⟨prior,fail⟩
+      · refine .inl ⟨x :: ys,y,zs,rfl,.cons pass prior,?_⟩
+        simpa only [List.map_cons,List.sum_cons,← Nat.sub_sub] using fail
+      · refine .inr ⟨.cons pass prior,?_⟩
+        simpa only [List.map_cons,List.sum_cons,← Nat.sub_sub] using fail
+    cases Except.error.inj (bad.symm.trans (stop xs e))
+    exact .inl ⟨[],x,xs,rfl,fun _ _ => rfl,stop⟩
+
+theorem suffixTail (ok : suffix d c n step xs e = .ok ()) :
+    visit d c (n - (xs.map (stmtCost step)).sum - 1)
+      (if step then .action e else .value e) = .ok () := by
+  induction xs generalizing n with
+  | nil => rw [BodyLimits.Failure.empty] at ok; exact ok
+  | cons x xs ih =>
+    rcases BodyLimits.Failure.head (d := d) (c := c) (n := n) (step := step) x with
+        pass | ⟨_,stop⟩
+    · rw [pass] at ok
+      simpa only [List.map_cons,List.sum_cons,← Nat.sub_sub] using ih ok
+    exact nomatch (ok.symm.trans (stop xs e))
+
+/-- Positions in the request order, including repeated predicates. -/
+inductive RootAt (rs : RequestRoots st) : Nat → Bool → Root → Prop where
+  | initial : RootAt rs 0 true rs.initial
+  | next : RootAt rs 1 true rs.next
+  | predicate {i : Nat} {q} (hit : rs.tests[i]? = some q) : RootAt rs (i+2) false q.val
+
+variable {r : Root} {i : Nat}
+
+structure FirstRoot (rs : RequestRoots st) (i : Nat) (step : Bool) (r : Root) (p : Problem) : Prop where
+  member : RootAt rs i step r
+  prior : ∀ {j b a}, j < i → RootAt rs j b a → scanRoot st b a = .ok ()
+  failed : scanRoot st step r = .error p
+
+theorem RootFailure.first (failure : RootFailure rs p) : ∃ i b a, FirstRoot rs i b a p := by
+  cases failure with
+  | initial bad =>
+    exact ⟨_,_,_,.initial,fun lt _ => False.elim (Nat.not_lt_zero _ lt),bad⟩
+  | next init bad =>
+    refine ⟨_,_,_,.next,?_,bad⟩
+    intro j b a lt hit
+    cases hit <;> first | exact init | omega
+  | predicate init next failure =>
+    obtain ⟨k,q,hit,bad,early⟩ := failure.position
+    refine ⟨_,_,_,.predicate hit,?_,bad⟩
+    intro j b a lt pos
+    cases pos with
+    | initial => exact init
+    | next => exact next
+    | predicate found => exact early _ (by omega) _ found
+
+theorem RootAt.scanned (member : RootAt rs i step r) (selected : roots st = .ok rs)
+    (ok : scan st = .ok ()) : scanRoot st step r = .ok () := by
+  unfold scan at ok
+  obtain ⟨_,sel,h⟩ := BodyLimits.splitRun ok
+  obtain rfl := Except.ok.inj (sel.symm.trans selected)
+  obtain ⟨_,_,h⟩ := BodyLimits.splitRun h
+  obtain ⟨_,_,h⟩ := BodyLimits.splitRun h
+  obtain ⟨_,initial,h⟩ := BodyLimits.splitRun h
+  obtain ⟨_,next,h⟩ := BodyLimits.splitRun h
+  obtain ⟨_,tests,_⟩ := BodyLimits.splitRun h
+  cases member with
+  | initial => exact initial
+  | next => exact next
+  | predicate hit => exact BodyLimits.eachScan tests _ (List.mem_of_getElem? hit)
+
+def afterPrefix (step : Bool) (xs : List Stmt) : Nat :=
+  (if step then 1000 else 999) - (xs.map (stmtCost step)).sum
+
+theorem RootAt.tail (member : RootAt rs i step r) (selected : roots st = .ok rs)
+    (ok : scan st = .ok ()) {sp} (body : r.fn.body = .mk xs e sp) :
+    visit 1000 (rootCx st r) (afterPrefix step xs - 1)
+      (if step then .action e else .value e) = .ok () := by
+  have pass := member.scanned selected ok
+  rw [rootRun body] at pass
+  exact suffixTail pass
+
+/-- A statement that stops every continuation cannot have passed even
+when all actual tails run out of fuel. Use a fresh diagnostic span. -/
+theorem Stops.notCleared (hc : Check.checkModel g m true = .ok c.st)
+    (stop : Stops (d+2) c n step x p) : ¬ Cleared (d+2) c n step [x] := by
+  intro pass
+  let s : Span := ⟨p.span.lo+1,p.span.lo+1⟩
+  let y : Expr := .mk (.bool true) s
+  have fail := stop [] y
+  change suffix (d+2) c n step ([x] ++ []) y = .error p at fail
+  rw [pass,BodyLimits.Failure.empty] at fail
+  generalize n - _ - 1 = k at fail
+  rcases tailFailure hc fail with ⟨loc,_⟩ | more
+  · have eq : p.span.lo = p.span.lo+1 := congrArg Span.lo loc.site
+    omega
+  cases more with
+  | predicate rest | returned _ rest => exact rest.more _ .boolean
+  | action other => contradiction
+
+theorem ValueRest.nonliteral {a : Cx} (more : ValueRest a n e) :
+    ∀ i sp, e ≠ .mk (.int i) sp := by
+  rintro i sp rfl
+  exact more.more _ .integer
+
+/-- Source of a bound visit. The budget and key come from the same
+generated state check, even for an adjusted or shared endpoint. -/
+structure BoundAt (rs : RequestRoots st) (k : String) (x : Expr) (u : Nat) (adjust : Bool) : Prop where
+  reached : ∃ j lo hi, Path (stateScope st rs.initial.unit) 400 rs.state (j+1) (.range lo hi) ∧
+    k ∈ [lo,hi]
+  hit : st.boundExprs.get? k = some (x,u,adjust)
+
+/-- No scan equation occurs in these source witnesses. -/
+inductive RequestLimit (rs : RequestRoots st) : Cx → Span → BodyLimits.Tag → Prop where
+  | state (why : StateLimit (stateScope st rs.initial.unit) rs.state {} t) :
+      RequestLimit rs (stateScope st rs.initial.unit) rs.initial.site t
+  | bound {x : Expr} (source : BoundAt rs k x u adjust)
+      (why : ValueLimit (endpoint (stateScope st rs.initial.unit) k u) (1000-2) x t) :
+      RequestLimit rs (endpoint (stateScope st rs.initial.unit) k u) x.sp t
+  | tail {r : Root} {x : Expr} (member : RootAt rs j b r) (body : r.fn.body = .mk ys x sp)
+      (why : TailLimit (rootCx st r) x b (afterPrefix b ys - 1) t) :
+      RequestLimit rs (rootCx st r) x.sp t
+
+theorem RequestLimit.rejects {a s} (why : RequestLimit rs a s tag)
+    (selected : roots st = .ok rs) : scan st ≠ .ok () := by
+  intro ok
+  obtain ⟨⟨S,lay⟩,seen⟩ := BodyLimits.scanLayout selected ok
+  cases why with
+  | state why =>
+    cases why with
+    | shape fault => exact nomatch (lay.symm.trans fault.missing)
+    | generated path => exact Nat.lt_irrefl _ (path.positive seen)
+  | bound source why =>
+    obtain ⟨⟨_,_,_,path,side⟩,hit⟩ := source
+    obtain ⟨_,_,_,same,pass⟩ := path.bound seen side
+    cases Option.some.inj (hit.symm.trans same)
+    rw [BodyLimits.Failure.boundRun] at pass
+    exact why.rejects pass
+  | tail member body why => exact why.rejects (d := 998) (member.tail selected ok body)
+
+def Named (rs : RequestRoots st) (p : Problem) : Prop :=
+  ∃ a s t, Located a s p ∧ p.kind = .limit t ∧ RequestLimit rs a s t
+
+/-- Remaining calls retain the checker source or the exact first root,
+a removable statement prefix and the failed continuation. -/
+inductive OpenVisit (rs : RequestRoots st) (p : Problem) : Prop where
+  | bound {x : Expr} (source : BoundAt rs k x u adjust)
+      (writer : EndpointSource st k x u adjust)
+      (more : ValueRest (endpoint (stateScope st rs.initial.unit) k u) (1000-2) x)
+      (bad : boundVisit (endpoint (stateScope st rs.initial.unit) k u) (1000-2) x = .error p)
+  | statement {x : Stmt} {r : Root} (first : FirstRoot rs j b r p)
+      (body : r.fn.body = .mk (before ++ x :: after) y sp)
+      (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b before)
+      (bad : Stops 1000 (rootCx st r) (afterPrefix b before) b x p)
+  | tail {r : Root} (first : FirstRoot rs j b r p) (body : r.fn.body = .mk ys y sp)
+      (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b ys)
+      (more : TailRest (rootCx st r) y b (afterPrefix b ys - 1))
+      (bad : visit 1000 (rootCx st r) (afterPrefix b ys - 1)
+        (if b then .action y else .value y) = .error p)
+
+theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
+    (initial : st.callables.get? key = some (.action [] rs.state))
+    (selected : roots st = .ok rs) (bad : scan st = .error p) :
+    Named rs p ∨ OpenVisit rs p := by
+  refine checkedFailure hc initial selected bad ?_ ?_ ?_
+  · exact fun t loc eq why => .inl ⟨_,_,t,loc,eq,.state why⟩
+  · intro j lo hi k y u adj path side hit writer fail
+    have src : BoundAt rs k y u adj := ⟨⟨j,lo,hi,path,side⟩,hit⟩
+    rw [BodyLimits.Failure.boundRun] at fail
+    rcases valueFailure hc fail with ⟨loc,t,eq,why⟩ | more
+    · exact .inl ⟨_,_,t,loc,eq,.bound src why⟩
+    exact .inr (.bound src writer more fail)
+  intro _ _ _ failure
+  obtain ⟨j,b,a,first⟩ := failure.first
+  have fail := first.failed
+  cases body : a.fn.body with
+  | mk ys y sp =>
+    rw [rootRun body] at fail
+    rcases splitSuffix fail with ⟨before,x,after,rfl,prior,stop⟩ | ⟨prior,last⟩
+    · exact .inr (.statement first body prior stop)
+    rcases tailFailure (d := 998) (step := b) (e := y) hc last with ⟨loc,t,eq,why⟩ | more
+    · exact .inl ⟨_,_,t,loc,eq,.tail first.member body why⟩
+    exact .inr (.tail first body prior more last)
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

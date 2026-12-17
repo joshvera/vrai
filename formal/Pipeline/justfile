@@ -219,13 +219,13 @@ experimental-whole-batch:
     lake build Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
     lake env lean -j1 scripts/WholeBodyFamiliesTest.lean | tee "$log"
     grep -Fxq 'Verified 27 expression and record composition axiom reports' "$log"
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound Pipeline.Surface.Tr.Whole.Records.BodySiteFailure Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound Pipeline.Surface.Tr.Whole.Records.BodyVisitFailure Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
     lake env lean -j1 scripts/WholeBodyLayoutTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked layout depths, cycles, siblings, abstract types, widths and missing declarations' "$log"
     grep -Fxq 'Checked distinct, shared and exclusive endpoint recordings' "$log"
     grep -Fxq 'Checked nested endpoint writes and retained specialization scopes' "$log"
-    grep -Fxq 'Verified 98 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 124 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked first failing predicate after duplicate requests' "$log"
     grep -Fxq 'Checked both map keys, variant payload bounds and generated check depth' "$log"
