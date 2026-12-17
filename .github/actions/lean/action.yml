@@ -9,7 +9,7 @@ inputs:
     description: names this job's cache; jobs that build different packages need different keys
     required: true
   save:
-    description: "'false' restores the cache but never saves it (lane branches: their entries would evict the gate's)"
+    description: "'false' restores the cache but never saves it, 'off' skips both restore and save"
     default: "true"
 runs:
   using: composite
@@ -26,7 +26,7 @@ runs:
           formal/Interop/*/.lake
         key: lake-${{ inputs.key }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
         restore-keys: lake-${{ inputs.key }}-
-    - if: inputs.save != 'true'
+    - if: inputs.save != 'true' && inputs.save != 'off'
       uses: actions/cache/restore@v4
       with:
         path: |

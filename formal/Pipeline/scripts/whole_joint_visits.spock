@@ -1,0 +1,47 @@
+type Switch = | A | B
+const Flag: Bool;
+const N: Int;
+struct Cell { value: Int, active: Bool = match true { true => Flag, false => false } }
+impl Cell {
+    action start() -> Cell { Cell { value: 0 } }
+    action keep(self) -> Cell { self }
+    action pick(self) -> Cell {
+        let m = one_of(maps({1, 2}, {N}));
+        Cell { value: m[1] }
+    }
+    fn ok(self) -> Bool { match A { A => true, B => Flag } }
+    fn nested(self) -> Bool { self.active }
+    fn plain(self) -> Bool { Flag }
+}
+
+model constructors {
+    const Flag = true;
+    const N = 7;
+    init = Cell::start;
+    next = Cell::keep;
+    invariants = [Cell::ok];
+}
+
+model choices {
+    const Flag = true;
+    const N = 7;
+    init = Cell::start;
+    next = Cell::pick;
+    invariants = [Cell::plain];
+}
+
+model nested {
+    const Flag = true;
+    const N = 7;
+    init = Cell::start;
+    next = Cell::keep;
+    invariants = [Cell::nested];
+}
+
+model direct {
+    const Flag = true;
+    const N = 7;
+    init = Cell::start;
+    next = Cell::keep;
+    invariants = [Cell::plain];
+}

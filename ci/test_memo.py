@@ -102,7 +102,7 @@ class MemoTest(unittest.TestCase):
         # proof_certs.sh runs from spock/. Include sibling modules imported by
         # the dynamically selected ranking specs, not just literal filenames.
         script = Path("ci/proof_certs.sh")
-        inputs = {str(script)}
+        inputs = {str(script), "ci/rank/timing.sh"}
         for directory in re.findall(r"\.\./(ci/[\w/-]+)/[^\s]*\.spock", script.read_text()):
             inputs.update(str(path) for path in Path(directory).glob("*.spock"))
         self.assertIn("ci/rank/sfr.spock", inputs)
