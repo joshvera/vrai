@@ -18,7 +18,7 @@ theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.c
     (clear : t.opaqueTys = s.opaqueTys) (kinds : t.genericTypes = s.genericTypes)
     (globals : t.ctors = s.ctors) (types : t.types = s.types)
     (origin : t.monoOrigin = s.monoOrigin) (cache : t.aliasTys = s.aliasTys) : Progress b s t :=
-  ⟨.same input cur flags (fun _ => ⟨names,generic⟩) order calls defs queue,clear,
+  ⟨.same input cur flags (fun _ => ⟨names,generic⟩) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,
     fun _ => .same (congrArg BodyLimits.Cache.Source.units input) names kinds globals types origin cache⟩
 
@@ -33,7 +33,7 @@ theorem beforeHeaders {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
     (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending)
     (impls : t.genericImpls = s.genericImpls) (builtin : t.builtinImpls = s.builtinImpls)
     (clear : t.opaqueTys = s.opaqueTys) : Progress false s t :=
-  ⟨.same input cur flags (by simp) order calls defs queue,clear,
+  ⟨.same input cur flags (by simp) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,by simp⟩
 
 theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}

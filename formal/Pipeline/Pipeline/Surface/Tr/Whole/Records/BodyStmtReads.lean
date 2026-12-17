@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtOccurrence
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtCalls
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtTypes
+import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Read the annotation compared by the round 11 scan.
@@ -317,20 +317,29 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     (Calls.Written z c.key c.unit sp call.key → Calls.Clear c sp →
       c.resAtRec c.unit sp = some (.fn call.key)) ∧
     c.st.fxOps.lookup call.key = none
-  rhsSlot : ∀ {step d b p ann e s xs tail n Γ c w z v u},
-    StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c →
-    BeforeRhs (p := p) step d b ann e w z →
-    (Check.exprAt d e w).run z = .ok (v,u) → ¬ Simple p →
-    TypeWrite.Survives c u e.sp
 
-theorem LetLookups.rawCompatible {v u raw} (laws : LetLookups rs)
+/-- The negative action probe belongs to the committed prefix. A choice
+or a successful probe has no ordinary expression check at this site. -/
+theorem StmtReached.rhsSlot {v u} (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
     (start : BeforeRhs (p := p) step d b ann e w z)
-    (expr : (Check.exprAt d e w).run z = .ok (v,u)) (complex : ¬ Simple p)
+    (expr : (Check.exprAt d e w).run z = .ok (v,u)) :
+    TypeWrite.Survives c u e.sp := by
+  apply here.survives selected
+  cases step with
+  | false => exact .value start expr
+  | true =>
+    obtain ⟨plain,_,ann,probe⟩ := start
+    exact .step (here.notChoice selected plain) ann probe expr
+
+theorem StmtReached.rawCompatible {v u raw} (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (start : BeforeRhs (p := p) step d b ann e w z)
+    (expr : (Check.exprAt d e w).run z = .ok (v,u))
     (read : c.checkTy e.sp = .ok raw) :
     Check.compatible raw v.ty = true := by
   exact (TypeWrite.read expr (start.effect.record.trans here.frame.recording)
-    (laws.rhsSlot here start expr complex) read).1
+    (here.rhsSlot selected start expr) read).1
 
 theorem NonCall.noKey (h : NonCall e) (c : Cx) : ActionKeyAt c e none := by
   obtain ⟨k,_⟩ := e
@@ -430,7 +439,7 @@ theorem LetLookups.stepReads (selected : BodyLimits.roots st = .ok rs)
     refine ⟨(laws.noCall selected here plain probe).2,read,?_⟩
     intro complex
     obtain ⟨raw,lookup,_⟩ := pat complex
-    exact ⟨raw,lookup,BodyExpr.compatibleLayout (laws.rawCompatible (d := d) here start expr complex lookup)⟩
+    exact ⟨raw,lookup,BodyExpr.compatibleLayout (here.rawCompatible (d := d) selected start expr lookup)⟩
   · intro plain w call z probe
     obtain ⟨j,rfl,_⟩ := here.letRoom selected plain
     obtain ⟨key,fx,sig,recv,args,f,home,found,item⟩ := laws.positive selected here plain probe
@@ -455,7 +464,7 @@ theorem LetLookups.valueReads {want v after τ} (selected : BodyLimits.roots st 
   intro complex
   obtain ⟨raw,lookup,_⟩ := pat complex
   refine ⟨⟨raw,lookup,BodyExpr.compatibleLayout
-    (laws.rawCompatible (d := d) (w := w) here.site start expr complex lookup)⟩,?_⟩
+    (here.site.rawCompatible (d := d) (w := w) selected start expr lookup)⟩,?_⟩
   obtain ⟨_,found,layout⟩ := result complex
   simp only [Cx.tyAt,Cx.checkTy,found,Bind.bind,Except.bind,pure,Except.pure,
     Cx.lay,here.site.finalState,layout,here.result]

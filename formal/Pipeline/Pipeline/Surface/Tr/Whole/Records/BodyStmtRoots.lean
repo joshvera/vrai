@@ -20,20 +20,6 @@ theorem recordingAtEntry : RecordingAtEntry := by
   rw [BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)]
   rfl
 
-/-- The selector supplies the table even before a model frame is built.
-Use the predicate at its requested index, including repeated keys. -/
-theorem selectedTables (selected : roots st = .ok rs) : Tables rs := by
-  obtain ⟨initial,next,tests⟩ := BodyLimits.roots_installed selected
-  intro step r c req
-  cases step with
-  | true =>
-    rcases req with ⟨rfl,_,_⟩ | ⟨rfl,_,_⟩
-    · exact initial
-    · exact next
-  | false =>
-    obtain ⟨⟨i,p,hit,rfl⟩,_⟩ := req
-    exact tests p (List.mem_of_getElem? hit)
-
 end BodySound
 
 namespace BodyStmt

@@ -37,7 +37,7 @@ private theorem branch {p : Prop} [Decidable p] {a b : M α} {r}
 open Check (err namedType withSelfTy ty structFields) in
 /-- The shared continuation of declareCallables after the optional
 opaque-return update. The match on the return annotation only selects
-a branch, so the proof works for any formula classification. -/
+a branch, so the proof retains the chosen classification. -/
 private def installHeader (u : Nat) (owner : Option Ident) (f : FnItem) (k : String)
     (formula : Option Bool) : M (ForInStep PUnit) := do
   modify fun s => { s with fnDefs := s.fnDefs.insert k (f,u) }
@@ -69,6 +69,7 @@ private def installHeader (u : Nat) (owner : Option Ident) (f : FnItem) (k : Str
 private theorem installed {u o i f k formula r}
     (v : Valid s (u,o,i,f)) (eq : key s u (o,i,f) = k)
     (fresh : s.callables.get? k = none)
+    (classify : formulaClass f = formula)
     (run : (installHeader u o f k formula).run s = .ok (r,t)) :
     r = .yield PUnit.unit ∧ Stage s t [(u,o,i,f)] := by
   unfold installHeader at run
@@ -110,7 +111,7 @@ private theorem installed {u o i f k formula r}
       case fn =>
         cases write
         refine ⟨rfl,Stage.register (c := .fn ps rt) v eq fresh pre ?_⟩
-        intro a sig; cases sig; exact ⟨kind,hp.2⟩
+        intro a sig; cases sig; exact ⟨kind,hp.2,classify⟩
       case action =>
         rw [StateT.run_bind,StateT.run_get,pure_bind] at write
         obtain ⟨fields,last,query,check⟩ := bindRun write
@@ -119,7 +120,7 @@ private theorem installed {u o i f k formula r}
         cases done
         refine ⟨rfl,Stage.register (c := .action ps rt) v eq fresh
           (pre.trans ((Safe.structFields _).progress query)) ?_⟩
-        intro a sig; cases sig; exact ⟨kind,hp.2⟩
+        intro a sig; cases sig; exact ⟨kind,hp.2,classify⟩
 
 set_option maxHeartbeats 1500000 in
 theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
@@ -146,10 +147,13 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
       rw [ex.toEffect.env.units]
       exact List.mem_range.mp hu
     refine (show From true x _ from ?_) (.refl _) prep
-    apply loop
-    intro item acc
+    apply forMembers
+    intro item member acc
     cases item <;> dsimp only <;> try checker_effect
     case impl i =>
+      have src : HasImpl x.units u i := by
+        cases unit
+        exact ⟨valid,member⟩
       apply seq
       · checker_effect
       intro builtin
@@ -158,7 +162,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
         · intro s prior v t ok
           cases ok
           apply prior.trans
-          refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,?_,
+          refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,?_,
             fun _ => .same rfl rfl rfl rfl rfl rfl rfl⟩
           intro h
           refine ⟨h.1,?_,h.2.2⟩
@@ -166,7 +170,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
           rcases List.mem_append.mp mem with old | new
           · exact h.2.1 _ _ old
           · cases List.mem_singleton.mp new
-            exact (show u < s.units.size by rwa [prior.toEffect.env.units])
+            exact (show HasImpl s.units u i by rwa [prior.toEffect.env.units])
         · checker_effect
       · apply seq
         · checker_effect
@@ -179,7 +183,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
           · intro s prior v t ok
             cases ok
             apply prior.trans
-            refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,?_,
+            refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,?_,
               fun _ => .same rfl rfl rfl rfl rfl rfl rfl⟩
             intro h
             refine ⟨?_,h.2⟩
@@ -193,7 +197,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
                 · contradiction
                 · exact h.1 key _ decl _ _ old
               · cases List.mem_singleton.mp new
-                exact (show u < s.units.size by rwa [prior.toEffect.env.units])
+                exact (show HasImpl s.units u i by rwa [prior.toEffect.env.units])
             · exact h.1 _ _ hit _ _ mem
           · checker_effect
         · checker_effect
@@ -241,7 +245,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
   split at record
   · split at record
     · split at record
-      · exact installed (formula := form) v eq fresh record
+      · exact installed (formula := form) v eq fresh rfl record
       · obtain ⟨⟨⟩,z,plain,body⟩ := bindRun record
         have eff : Progress true a z := by
           refine Safe.progress ?_ plain
@@ -249,10 +253,10 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
         have same : z.callables = a.callables := by cases plain; rfl
         have vz := eff.toEffect.env.valid.mpr v
         have ez := (eff.toEffect.env.keyEq _ _).trans eq
-        have done := installed (formula := form) vz ez (by rw [same]; exact fresh) body
+        have done := installed (formula := form) vz ez (by rw [same]; exact fresh) rfl body
         exact ⟨done.1,Stage.before eff done.2⟩
-    · exact installed (formula := form) v eq fresh record
-  · exact installed (formula := form) v eq fresh record
+    · exact installed (formula := form) v eq fresh rfl record
+  · exact installed (formula := form) v eq fresh rfl record
 
 end Pass
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory

@@ -93,7 +93,7 @@ private theorem queueHomes {n} (run : (queue n).run s = .ok (xs,t))
     (Safe.job (.instanceOf mb)).progress job
   refine ⟨effect.located good,List.forall_mem_append.mpr ⟨before.2,?_⟩⟩
   intro v mem; cases List.mem_singleton.mp mem
-  exact before.1.2.2 mb (by rw [pop]; exact .head _)
+  exact (before.1.2.2 mb (by rw [pop]; exact .head _)).1
 
 private theorem homes (w : History g m st) : ∀ v ∈ w.visits, Home v := by
   obtain ⟨p⟩ := phases w

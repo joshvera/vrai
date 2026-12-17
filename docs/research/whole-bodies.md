@@ -186,12 +186,31 @@ Its cached type survives to the final state, where the translator can
 replay the lookup at its fixed depth.
 
 Both statement compositions derive `ConstructorFacts` from selection and
-the reached visit. `GuardTypeAt` still relates the recorded scrutinee to
-its uncoerced checker type. The `experimental-whole-batch` recipe checks
-the changed registry in [the original counterexample](induct-stmt.md)
+the reached visit. ICR #6 supplies the exact scrutinee type.
+The `experimental-whole-batch` recipe checks the changed registry in [the original counterexample](induct-stmt.md)
 and exercises a selected guard with an imported alias, shorthand and a
 later allocation. It tests changes to owner, index, ambiguity, payload,
 generic origin and alias target.
+
+### Expression slots at committed statements (ICR #6)
+
+[BodyHistory.committedExpressionSlot](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotCommitted.lean)
+derives the effective type lookup from the selected visit. A nonnegative
+integer literal can narrow to Nat during its own check. The proof saves
+the slot **after** `expectedV`, before checking the pattern or suffix.
+[SlotInBlock](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlot.lean)
+selects an ordinary let RHS, an action let RHS after a negative probe,
+a matching scrutinee or a predicate tail. It follows the ordered checker
+equations without assuming a final lookup.
+
+The [occurrence count](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotCharge.lean)
+separates later visits by unit, both span endpoints and recording owner.
+The [history proof](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySlotChain.lean)
+carries the saved value through both pending queues and model lowering.
+For an ordinary write it also excludes a specialized entry that could
+shadow the fallback. Both statement compositions now derive the three
+[storage facts](induct-stmt.md) from the same selected checker run.
+The expression induction still needs its own facts for nested visits.
 
 ## Recover typing and induct on it
 

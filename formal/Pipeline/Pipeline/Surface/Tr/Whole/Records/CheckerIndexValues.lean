@@ -295,7 +295,7 @@ theorem push {d : Check.TypeDef} {k : Nat → M β}
   have start : State (s.types.size+1)
       {s with types := s.types.push d, typeUnits := s.typeUnits.push s.cur} :=
     ⟨Good.arrayPush old.types (Bound.more le val),old.names,old.ctors,old.atoms,old.aliases,old.consts,
-      old.callables,old.derived,old.body,old.self,old.subst,old.monoTypes,old.origin,old.pending⟩
+      old.callables,old.derived,old.body,old.self,old.subst,old.monoTypes,old.origin,old.pending,old.homes.push⟩
   obtain ⟨large,post⟩ := rest _ _ le (Nominal.single (Nat.lt_succ_self _))
     (by simp only [Array.size_push]; exact Nat.le_refl _)
     (by simp only [Array.size_push]; exact start) last
