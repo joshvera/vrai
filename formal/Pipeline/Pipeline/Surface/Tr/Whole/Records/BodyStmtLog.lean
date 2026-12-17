@@ -1,0 +1,104 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerAliases
+
+/-! F0019, #440. A call resolution is stored at the callee, not at
+the expression's type slot. Track the ordinary and specialized writes
+separately, including the conflict bit of the table actually read. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Log
+open _root_.Surface
+open _root_.Surface.Check (St M Res)
+open BodyHistory
+
+variable {s t u : St}
+
+def target : Res → Option String
+  | .fn k => some k
+  | _ => none
+
+/-- Ordinary writes may replace a resolution. On a clean history an
+existing resolution keeps its dispatch target. Instance writes retain
+the first entry even if there is a later conflict. -/
+structure History (s t : St) : Prop where
+  ops : t.fxOps = s.fxOps
+  clean : ∀ i, t.resClash.contains i = false → s.resClash.contains i = false
+  mono : ∀ i r, s.monoRes.get? i = some r → t.monoRes.get? i = some r
+  ordinary : ∀ i r, s.resAt.get? i = some r → t.resClash.contains (none,i) = false →
+    ∃ v, t.resAt.get? i = some v ∧ target v = target r
+
+theorem History.trans (a : History s t) (b : History t u) : History s u := by
+  refine ⟨b.ops.trans a.ops,fun i h => a.clean i (b.clean i h),
+    fun i r h => b.mono i r (a.mono i r h),?_⟩
+  intro i r h clear
+  obtain ⟨v,hit,eq⟩ := a.ordinary i r h (b.clean _ clear)
+  obtain ⟨y,found,last⟩ := b.ordinary i v hit clear
+  exact ⟨y,found,last.trans eq⟩
+
+def owner (s : St) : Option String :=
+  if s.inMono || s.synthetic then s.within else none
+
+/-- An ordinary visit cannot create a more specific shadow. Scope is
+restored even when a subcomputation crosses a declaration boundary. -/
+structure Progress (s t : St) : Prop extends History s t where
+  mode : owner t = owner s
+  subst : t.tySubst = s.tySubst
+  self : t.selfTy? = s.selfTy?
+  other : ∀ k, owner s ≠ some k → ∀ i, t.monoRes.get? (k,i) = s.monoRes.get? (k,i)
+
+theorem Progress.trans (a : Progress s t) (b : Progress t u) : Progress s u :=
+  ⟨a.toHistory.trans b.toHistory,b.mode.trans a.mode,b.subst.trans a.subst,b.self.trans a.self,
+   fun k off i => (b.other k (a.mode.symm ▸ off) i).trans (a.other k off i)⟩
+
+theorem sameFields (ops : t.fxOps = s.fxOps) (clash : t.resClash = s.resClash)
+    (mono : t.monoRes = s.monoRes) (plain : t.resAt = s.resAt) (mode : owner t = owner s)
+    (subst : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?) : Progress s t :=
+  ⟨⟨ops,by rw [clash]; exact fun _ => id,by rw [mono]; exact fun _ _ => id,
+    fun _ _ h _ => ⟨_,by rw [plain,h],rfl⟩⟩,mode,subst,self,by rw [mono]; intros; rfl⟩
+
+theorem Progress.refl (s) : Progress s s := sameFields rfl rfl rfl rfl rfl rfl rfl
+
+private theorem cleanBefore {o a b c r i}
+    (h : (s.afterRes o a b c r).contains i = false) : s.resClash.contains i = false := by
+  cases o <;> simp only [St.afterRes] at h <;> split at h <;> simp_all
+
+private theorem unchanged {x y : Res} (h : ¬ (some x).any (· != y) = true) :
+    target y = target x := by
+  cases x <;> cases y <;> try rfl
+  all_goals try solve | exact (h rfl).elim
+  rename_i a b
+  change ¬ (!(a == b)) = true at h
+  simp at h
+  rw [h]
+
+theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress s t := by
+  unfold Check.noteRes at run
+  obtain ⟨_,_,get,run⟩ := bindRun run
+  cases get
+  split at run
+  · cases run; exact .refl _
+  split at run
+  · rename_i active
+    split at run
+    · rename_i k found
+      cases run
+      refine ⟨⟨rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_⟩
+      · intro i v h
+        simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at h ⊢
+        split
+        · rename_i ins
+          have miss := Std.HashMap.getElem?_eq_none ins.2
+          rw [eq_of_beq ins.1,h] at miss; contradiction
+        · exact h
+      · intro j off i
+        have ne : k ≠ j := by rintro rfl; exact off (by simp [owner,active,found])
+        simp [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew,ne]
+    · cases run; exact .refl _
+  · cases run
+    refine ⟨⟨rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,?_⟩,rfl,rfl,rfl,fun _ _ _ => rfl⟩
+    intro i v hit clear
+    by_cases e : (s.cur,sp.lo,sp.hi) = i
+    · subst i
+      refine ⟨r,by simp,unchanged ?_⟩
+      intro bad
+      simp only [St.afterRes,hit,bad,↓reduceIte] at clear; simp at clear
+    · exact ⟨v,by rw [Std.HashMap.get?_insert,ite_eq_right (by simpa using e),hit],rfl⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Log

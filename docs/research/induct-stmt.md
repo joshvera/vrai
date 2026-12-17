@@ -2,13 +2,27 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 376 named
+The `experimental-whole-batch` recipe builds it and checks all 387 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
 ## Checkpoint 6, expression slots at committed visits (ICR #6)
+
+[StmtReached.positive](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+derives bound-action dispatch without a lookup premise. The checker
+induction in `Log.step` tracks resolution writes separately from expression
+types. A specialized table keeps its first entry. An ordinary write can
+replace an entry, but a change of target sets a permanent conflict bit.
+`Log.sameVisit` uses declaration preservation and the occurrence budget
+of the body tail to exclude a second visit under the same key.
+`Log.noShadow` then rules out a specialized entry masking an ordinary
+write. `Log.atHead` follows the actual suffix, both queues and model
+lowering to the final state. Scanner clearance applies to the table
+that supplies the read. The same history proves `fxOps` stays empty.
+The gate exercises repeated writes, a target changed and restored,
+and a conflicting instance write with ordinary fallback available.
 
 [Annotation.same](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAnnotation.lean)
 proves that two successful checks of a tuple of any depth or a range
@@ -659,10 +673,8 @@ and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
 * `LetLookups` covers declaration stability for lookup-dependent annotations
-  and the remaining checker facts at calls. A value call resolving to a
-  function needs its pure signature. A bound action needs its instance
-  owner, preservation of the written resolution through later checks
-  at a conflict-free site and absence of an effect operation. Other expressions need no action lookup law.
+  and the origin of a value-call resolution without a matching local
+  function. Bound actions use `StmtReached.positive` directly.
 * `RhsChildren` covers the expression. `complexBinding` inverts the
   checked pattern. `TupleLet.checked` follows the left-to-right checker
   traversal, matching raw and coerced components by compatibility.

@@ -902,6 +902,23 @@ theorem dispatchConflict :
     simp [Calls.Clear,ctx,Cx.forCall,instanceWrite,pairRecord,actionStart,start,
       St.afterRes,neq] at clear
 
+/- Ordinary writes replace the entry. Restoring the target cannot
+erase an intervening disagreement. Repeating a clean write is safe. -/
+#eval show IO Unit from do
+  let sp : Span := ⟨13,17⟩
+  let .ok (_,same) := (Check.noteRes sp (.fn "take")).run (pairRecord true)
+    | throw (IO.userError "repeat dispatch failed")
+  let false := same.resClash.contains (none,0,13,17)
+    | throw (IO.userError "identical dispatch was rejected")
+  let .ok (_,conflict) := (Check.noteRes sp (.fn "other")).run same
+    | throw (IO.userError "conflict dispatch failed")
+  let .ok (_,back) := (Check.noteRes sp (.fn "take")).run conflict
+    | throw (IO.userError "restore dispatch failed")
+  let some (.fn "take") := (ctx back).resAtRec 0 sp
+    | throw (IO.userError "ordinary dispatch did not restore the target")
+  unless (ctx back).st.resClash.contains (none,0,13,17) do
+    throw (IO.userError "restored target hid a dispatch conflict")
+
 /-- A clash in the instance table invalidates transport even if the
 ordinary table would supply exactly the type wanted by a reader. -/
 theorem clashBlocksRead {z : St} {c : Cx} {sp : Span}
@@ -1157,7 +1174,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``StmtPath.actionOccurrence, ``constructorFacts,
     ``Calls.scannedKey, ``Calls.keyRead, ``Calls.declarationAt, ``Calls.probeWrite,
     ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
-    ``LetLookups.positive, ``dispatchSites, ``dispatchConflict,
+    ``Log.write, ``Log.step, ``Log.visitLog, ``Log.sequence, ``Log.noOperations,
+    ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
+    ``Log.Retained.resolve, ``stepStmtOwner, ``StmtReached.positive, ``dispatchSites, ``dispatchConflict,
     ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,
     ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``StmtReached.rawCompatible,
     ``bindingEffect, ``tailRecording, ``ResultStorage.read, ``GuardStorage.read, ``clashBlocksRead,

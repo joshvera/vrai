@@ -277,7 +277,7 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨σ,child,name,pattern⟩ := rhs.translate (j := j) selected laws here start expr pat
     exact .value plain ⟨a,v,u,probe,expr,rfl,pat⟩ room child name pattern
   · rintro j w call z rfl room plain source
-    obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := laws.positive selected here plain source
+    obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := here.positive selected plain source
     obtain ⟨_,seen,scan⟩ := (here.path.scanned selected here.scan).bound
       (here.notChoice selected plain) key sig
     obtain ⟨σ,lay,scope,invoke⟩ := ih.invoke here plain source called scan

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAnnotation
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMode
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
@@ -316,12 +317,6 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     (Check.exprAt d e w).run z = .ok (v,u) → c.resAtRec c.unit sp = some (.fn k) →
     (¬ ∃ ps t, u.callables.get? k = some (.fn ps t)) →
     ∃ ps t, c.st.callables.get? k = some (.fn ps t)
-  boundCall : ∀ {d b p ann e s xs tail n Γ c w call z sp recv args},
-    StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
-    ¬ Draw p e → Probe d b ann e w (some call) z → Calls.CallSite e sp recv args →
-    (Calls.Written z c.key c.unit sp call.key → Calls.Clear c sp →
-      c.resAtRec c.unit sp = some (.fn call.key)) ∧
-    c.st.fxOps.lookup call.key = none
 
 /-- Recover the annotation read before the RHS or its action probe.
 Structural annotations replay independently of the caller's state. -/
@@ -394,8 +389,7 @@ theorem LetLookups.noCall (selected : BodyLimits.roots st = .ok rs)
     exact ⟨hit,miss⟩
   · exact Calls.noSite site _ _
 
-theorem LetLookups.positive {call} (selected : BodyLimits.roots st = .ok rs)
-    (laws : LetLookups rs)
+theorem StmtReached.positive {call} (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
     (plain : ¬ Draw p e) (probe : Probe d b ann e w (some call) z) :
     ActionKeyAt (scanCx c) e (some call.key) ∧ c.st.fxOps.lookup call.key = none ∧
@@ -404,7 +398,14 @@ theorem LetLookups.positive {call} (selected : BodyLimits.roots st = .ok rs)
       c.st.fnDefs.get? call.key = some (f,home) := by
   have ⟨_,_,run⟩ := probe
   obtain ⟨sp,recv,args,_,_,site,_,_,_,note⟩ := Calls.probeWrite run
-  obtain ⟨keep,fx⟩ := laws.boundCall here plain probe site
+  obtain ⟨m,head,kept⟩ := Log.atHead selected here
+  obtain ⟨_,u,ws,_,edge,_,post⟩ := here.boundWrites selected head plain probe
+  rw [post] at kept
+  have keep := kept.before (((Log.Safe.addStep _).run edge).trans (Log.writes ws u))
+  have fx : c.st.fxOps.lookup call.key = none := by
+    obtain ⟨_,_,ok⟩ := here.checked
+    obtain ⟨history⟩ := checkedHistory ok
+    rw [here.finalState,Log.noOperations history]; rfl
   have sig := here.boundSignature selected plain probe
   obtain ⟨k,hit⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
     (here.notChoice selected plain)
@@ -413,7 +414,7 @@ theorem LetLookups.positive {call} (selected : BodyLimits.roots st = .ok rs)
   have localWrite := Calls.written note (eff.record.trans here.frame.recording)
     (eff.cur.trans here.frame.unit) (fun _ => (probeOwner probe).trans here.frame.owner)
   obtain ⟨action,item⟩ := site.bound here.checked selected here.finalState
-    (keep localWrite clear) sig
+    (keep.resolve localWrite clear) sig
   rw [key.trans action] at hit
   exact ⟨hit,fx,sig,recv,args,item⟩
 
@@ -468,7 +469,7 @@ theorem LetLookups.stepReads (selected : BodyLimits.roots st = .ok rs)
     exact ⟨raw,lookup,BodyExpr.compatibleLayout (here.rawCompatible (d := d) selected start expr lookup)⟩
   · intro plain w call z probe
     obtain ⟨j,rfl,_⟩ := here.letRoom selected plain
-    obtain ⟨key,fx,sig,recv,args,f,home,found,item⟩ := laws.positive selected here plain probe
+    obtain ⟨key,fx,sig,recv,args,f,home,found,item⟩ := here.positive selected plain probe
     have seen := (here.path.scanned selected here.scan).bound
       (here.notChoice selected plain) key sig
     refine ⟨seen.1,fx,recv,args,f,home,found,?_⟩

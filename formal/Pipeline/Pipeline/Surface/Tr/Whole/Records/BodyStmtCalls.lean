@@ -110,8 +110,8 @@ theorem declarationAt {k sig} (ok : ∃ g m, Check.checkModel g m true = .ok st)
 resolution and records a conflicting write in the history. -/
 def Written (z : St) (owner : String) (u : Nat) (sp : Span) (k : String) : Prop :=
   if z.inMono || z.synthetic then
-    z.monoRes.get? (owner,u,sp.lo,sp.hi) = some (.fn k) ∨
-    z.resClash.contains (some owner,u,sp.lo,sp.hi) = true
+    ∃ r, z.monoRes.get? (owner,u,sp.lo,sp.hi) = some r ∧ (r = .fn k ∨
+    z.resClash.contains (some owner,u,sp.lo,sp.hi) = true)
   else z.resAt.get? (u,sp.lo,sp.hi) = some (.fn k)
 
 theorem written {z m : St} {owner : String} {u : Nat} {sp : Span} {k : String}
@@ -136,10 +136,11 @@ theorem written {z m : St} {owner : String} {u : Nat} {sp : Span} {k : String}
       simp only [Written,mono,↓reduceIte,St.afterRes,Std.HashMap.get?_eq_getElem?,
         Std.HashMap.getElem?_insertIfNew,beq_iff_eq,true_and]
       split
-      · exact .inl rfl
+      · exact ⟨_,rfl,.inl rfl⟩
       · rename_i old
         have mem := Decidable.of_not_not old
         simp only [Std.HashMap.getElem?_eq_some_getElem mem]
+        refine ⟨_,rfl,?_⟩
         split
         · right; simp
         · rename_i keep
@@ -151,7 +152,7 @@ theorem written {z m : St} {owner : String} {u : Nat} {sp : Span} {k : String}
             change ¬ (!(f == k)) = true at same
             simp at same
             rw [same]
-          exact congrArg some (eq keep)
+          exact eq keep
     · rename_i missing
       cases note
       exact False.elim (missing _ (within mono))

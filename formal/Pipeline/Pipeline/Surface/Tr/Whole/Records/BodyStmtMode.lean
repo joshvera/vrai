@@ -109,6 +109,11 @@ theorem actionCallOwner {call} (run : (Check.actionCallAt d e).run s = .ok (call
     t.within = s.within :=
   ownerOf (fun off => (step d).actionCallAt e (.inr fun live => (off live).elim)) run
 
+theorem stepStmtOwner {stmt} (run : (Check.stepStmtAt d stmt).run s = .ok ((),t)) :
+    t.within = s.within :=
+  ownerOf (fun off => (step d).stepStmtAt stmt
+    (child.stmt (d := d) fun live => (off live).elim)) run
+
 theorem exprOwner {v} (run : (Check.exprAt d e w).run s = .ok (v,t)) :
     t.within = s.within :=
   ownerOf (fun off => (step d).exprAt e w (.inr fun live => (off live).elim)) run
