@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRows
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordFlat
 
 /-! F0019, #440. Audit the records lemmas and both induction principles. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
@@ -43,7 +44,7 @@ example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
     ``LiteralTree.lookups, ``GuardReads.cases, ``stepMatch, ``ArmRuns.origins,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``noComponents, ``predicatePlan,
-    ``Short.slot, ``suppliedRow]
+    ``Short.slot, ``suppliedRow, ``flatStep]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
