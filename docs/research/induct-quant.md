@@ -1,6 +1,6 @@
 # Quantifiers and sets, #440
 
-## Checkpoint 2 in progress
+## Checkpoint 2 structural proofs
 
 The conditional lemmas below cover the composition of checked children.
 They do not establish `checkedSound`. The parent induction must still
@@ -35,7 +35,11 @@ later rejects a duplicate key.
 The gate recipe `experimental-whole-batch` builds each module and runs
 [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
 The audit rejects dependencies outside the three standard axioms.
-A source inventory alone cannot establish that the modules elaborate.
+At `df838cfb`, hosted `experimental-fragment` run `50062778882` built all
+eight family modules and verified 82 reports, including `anyShadowsInt`.
+That run then failed in the separate Plant fixture. The compatibility
+fix from `8074b681` aligns its match temporary and the mutation control
+with the translator. No model-specific result is used in the induction.
 
 ## Accepted request for outer set binders
 
