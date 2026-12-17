@@ -1,0 +1,130 @@
+// F0027 monitored version of specs/history_read_index.spock. The original leader never hears about the remote election.
+// A follower can echo its probes only before voting. An echo already in flight
+// can still release a later read if the leader coalesces requests by context.
+type Context = 0..3;
+type Phase = | Stable | Candidate | Voted | Elected | Proposed | Replicated | Committed;
+type Packet = | Probe(Context) | Echo(Context);
+struct Read { ctx: Context, term: Int, reused: Bool }
+
+effect Reads {
+    action new() -> Self;
+    action observe(self, q: Seq<Read>, term: Int, answered: Bool) -> (Self, Int);
+    spec fn pending(&self) -> Bool;
+    spec fn stale(&self) -> Bool;
+    spec fn reused(&self) -> Bool;
+    spec fn answered(&self) -> Bool;
+}
+struct Journal { q: Seq<Read>, term: Int, answered: Bool }
+impl Reads for Journal {
+    action new() -> Journal { Journal { q: [], term: 1, answered: false } }
+    action observe(self, q: Seq<Read>, term: Int, answered: Bool) -> (Journal, Int) {
+        (Journal { q: q, term: term, answered: answered }, 0)
+    }
+    spec fn pending(&self) -> Bool { self.q.len() > 0 }
+    spec fn stale(&self) -> Bool { self.q.len() > 0 && self.q.head().term < self.term }
+    spec fn reused(&self) -> Bool { self.q.len() > 0 && self.q.head().reused }
+    spec fn answered(&self) -> Bool { self.answered }
+}
+struct State {
+    #reads: any Reads,
+    phase: Phase,
+    term: Int,
+    queue: Seq<Read>,
+    net: Set<Packet>,
+    ready: Bool,
+    answered: Bool,
+}
+
+impl State {
+    action init() -> State {
+        let h = Reads::new();
+        State { #reads: h, phase: Stable, term: 1, queue: [], net: {}, ready: false, answered: false }
+    }
+
+    action request(self, c: Context) -> State {
+        require self.queue.len() < 2;
+        require all i in 0..self.queue.len() { self.queue[i].ctx != c };
+        let r = Read { ctx: c, term: 1, reused: false };
+        let q = self.queue.push(r);
+        let (h, _) = self.#reads.observe(q, self.term, self.answered);
+        State { ..self, queue: q, #reads: h }
+    }
+
+    action send(self) -> State {
+        require self.queue.len() > 0;
+        State { ..self, net: self.net | {Probe(self.queue.head().ctx)} }
+    }
+
+    action echo(self, c: Context) -> State {
+        require self.phase == Stable || self.phase == Candidate;
+        require Probe(c) in self.net;
+        State { ..self, net: (self.net - {Probe(c)}) | {Echo(c)} }
+    }
+
+    action timeout(self) -> State {
+        require self.phase == Stable;
+        State { ..self, phase: Candidate }
+    }
+    action vote(self) -> State {
+        require self.phase == Candidate;
+        State { ..self, phase: Voted }
+    }
+    action elect(self) -> State {
+        require self.phase == Voted;
+        let (h, _) = self.#reads.observe(self.queue, self.term + 1, self.answered);
+        State { ..self, phase: Elected, term: self.term + 1, #reads: h }
+    }
+    action propose(self) -> State {
+        require self.phase == Elected;
+        State { ..self, phase: Proposed }
+    }
+    action replicate(self) -> State {
+        require self.phase == Proposed;
+        State { ..self, phase: Replicated }
+    }
+    action commit(self) -> State {
+        require self.phase == Replicated;
+        State { ..self, phase: Committed }
+    }
+
+    // A client reads after its write commits elsewhere. Bug: keep the old ticket.
+    action reuse(self, c: Context) -> State {
+        require self.phase == Committed;
+        require self.queue.len() > 0 && !self.ready;
+        let r = self.queue.head();
+        require r.ctx == c;
+        let q = [Read { ..r, reused: true }] ++ self.queue.tail();
+        let (h, _) = self.#reads.observe(q, self.term, self.answered);
+        State { ..self, queue: q, #reads: h }
+    }
+
+    action receive(self, c: Context) -> State {
+        require self.queue.len() > 0 && !self.ready;
+        require self.queue.head().ctx == c && Echo(c) in self.net;
+        State { ..self, ready: true, net: self.net - {Echo(c)} }
+    }
+
+    action publish(self) -> State {
+        require self.ready;
+        let r = self.queue.head();
+        let a = self.answered || (r.reused && r.term < self.term);
+        let (h, _) = self.#reads.observe(self.queue.tail(), self.term, a);
+        State { ..self, ready: false, queue: self.queue.tail(), answered: a, #reads: h }
+    }
+
+    action next(self) -> State {
+        any {
+            any c: Context { self.request(c), self.echo(c), self.reuse(c), self.receive(c) },
+            self.send(), self.timeout(), self.vote(), self.elect(),
+            self.propose(), self.replicate(), self.commit(), self.publish()
+        }
+    }
+}
+
+model m {
+    type Reads = Journal;
+    covers = [Reads::pending, Reads::stale, Reads::reused, Reads::answered];
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}

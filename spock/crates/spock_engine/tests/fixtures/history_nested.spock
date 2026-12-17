@@ -1,0 +1,26 @@
+effect Reads {
+    action new() -> Self;
+    spec fn active(&self) -> Bool;
+}
+struct Book { #n: Int }
+impl Reads for Book {
+    action new() -> Book { Book { #n: 0 } }
+    spec fn active(&self) -> Bool { self.#n == 0 }
+}
+struct Aux { n: Int, #tag: Int }
+struct State { aux: Aux, #reads: any Reads }
+impl State {
+    action init() -> State {
+        let h = Reads::new();
+        State { aux: Aux { n: 0, #tag: 0 }, #reads: h }
+    }
+    action flip(self) -> State {
+        State { ..self, aux: Aux { ..self.aux, #tag: 1 - self.aux.#tag } }
+    }
+    action next(self) -> State { self.flip() }
+}
+model m {
+    type Reads = Book;
+    init = State::init; next = State::next; deadlock = false;
+    covers = [Reads::active];
+}
