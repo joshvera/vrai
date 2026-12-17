@@ -50,7 +50,8 @@ def domain : X := .rangeSet (.intLit 1) (.intLit 2)
 def self : X := .var "self"
 def pcs : X := .fst self
 def checkKeys (field : X) : X :=
-  .forallIn "type_ok.398" (.mapDom field) (.mem (.var "type_ok.398") domain)
+  let k := Pipeline.Surface.Tr.generated "type" "398"
+  .forallIn k (.mapDom field) (.mem (.var k) domain)
 
 def tag : Nat → Nat → X
   | 0, _ => .boolLit false
