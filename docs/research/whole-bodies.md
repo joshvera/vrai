@@ -121,8 +121,10 @@ and audits the proofs.
 the existing mixed and counter layouts. It starts at a valid, selected
 `Input` with the matching action signatures. It concludes either typed
 translation with retained requests or an actual scanner diagnostic.
-This is conditional. `Laws.schedule` takes the three checker results from
-the statement lane as parameters. `Laws.recording` still needs preservation
+
+The [checker proofs](checker-lemmas.md) discharge callable coverage,
+declaration preservation and resolved-input stability directly. The result
+remains conditional. `Laws.recording` still needs preservation
 of the recording flag at body entry, and `Laws.budget` needs the strict
 statement-count bound from a successful scan. The child cases, construction
 of a general layout from the checker, and the independent classification of

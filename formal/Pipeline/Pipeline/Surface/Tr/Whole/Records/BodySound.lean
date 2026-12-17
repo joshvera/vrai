@@ -175,7 +175,7 @@ theorem test (mem : r ∈ p.predicates) :
   have req : Requested rs false (rootOf r) ((call p.st r).bindState r.decl) :=
     ⟨⟨i,h.input.occurrence pos⟩,rfl⟩
   have count : r.decl.selfParam.toList.length + r.decl.params.length = 1 :=
-    predicateArity laws hc h.selected h.installed req
+    predicateArity hc h.selected h.installed req
   cases body : r.decl.body with
   | mk xs tail sp =>
     obtain ⟨_,_,_,here⟩ := valueStart laws hc h.selected h.scan h.installed req (Model.selfTy p.S)
@@ -189,7 +189,7 @@ theorem test (mem : r ∈ p.predicates) :
 end
 
 /-- The composition step. To instantiate the general result, prove the
-schedule, recording and budget laws, supply a proved layout rule, and
+recording and budget laws, supply a proved layout rule, and
 discharge the nine child cases. No root translator equation is a premise. -/
 theorem checkedSoundOf (laws : Laws)
     (layouts : ∀ {p}, layout p → ∃ gen, LayoutResult p gen)
