@@ -17,11 +17,13 @@ explicitly. `intervalRun` recovers the state between the two endpoints.
 
 ## Temporary premise for the expression induction
 
-The shared statement still proposes `RequestFrame` and `InputFor`.
+The [shared family signatures](whole-cache-coherence.md#family-signatures)
+are proposed in the statement. Their Lean definitions are pending.
 [BodyExpr.ExprReached](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean)
-names the facts needed from the forthcoming shared `Reached` judgment.
-The local example takes the successful body equation and the selection
-equation. The induction motive retains the exact checker depth.
+combines the expression projections of `Reached` and `At` for now.
+The selection equation fixes the ordered roots. The induction retains
+the raw value and post-state, the effective result and final state,
+and the exact checker depth and remaining translation fuel.
 
 * `Entry` identifies the selected initializer, successor or indexed Boolean
   predicate, its installed declaration and signature, the target entry
@@ -32,7 +34,9 @@ equation. The induction motive retains the exact checker depth.
   scan and site check, and the same intrinsic value in the recording
   wrapper. The value continuation is `expectedV`. Its input must be
   compatible with the destination. Its result has the checked type after
-  coercion and is the result of the enclosing `exprAt`.
+  coercion and is the result of the enclosing `exprAt`. That type fixes
+  the target layout before induction. The direct branch uses the raw
+  layout only when it agrees. Coercion and lookup agreement remain open.
 * `Scope` relates visible bindings and the receiver to their layouts
   under every environment extension preserving existing variables.
   `selfRun` recovers the receiver guard and type from the checker.
@@ -44,7 +48,9 @@ entry and subsequent sites from the same model run, extend the paths
 through statement suffixes, nested expressions and calls, and account
 for limits independently of the scanner. The present paths cover direct
 predicate and action value tails, a leading guard or unannotated predicate
-let, and range endpoints. They do not establish coverage. The local
+let, and range endpoints. All start with the empty function environment.
+The shared call edges will need the active recursive signatures in that
+environment. These local paths do not establish coverage. The local
 example exports no soundness theorem. The three whole-model fixtures
 remain regression targets for the general proof.
 
@@ -69,7 +75,8 @@ showed an acyclic call from `State::init` to free `init()` entering the
 recursive branch. For a Nat result this reported `NatRecursion`. For
 a malformed u8 literal the scan missed `BitDigits`.
 
-The #440 repair at `57f99a53` starts the stack with the resolved key.
+The #440 repair through `d47b900f` uses `Cx.active` to preserve the
+resolved declaration across changes of recording owner and display label.
 The shared [controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L616)
 now cover the original four graphs, genuine recursion and a same-named
 predicate helper. The expression call case remains open for the proof

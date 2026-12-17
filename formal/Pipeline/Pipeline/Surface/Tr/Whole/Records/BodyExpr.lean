@@ -261,15 +261,16 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
         (x = hi ∧ ∃ a, (Check.exprAt i lo (some .int)).run b = .ok (a,u))) :
       ValuePath rs c i u x (some .int) n
 
-/-- Local projection until #440 supplies Reached. For a value occurrence
-the immediate continuation is expectedV. Its result can differ from the
-intrinsic value (e.g. Int to Nat). No target term or final lookup law is
-part of the evidence. -/
+/-- Temporary expression projection of Reached and At (#440). Keep both
+sides of the recording boundary. The continuation expectedV may change
+the intrinsic type. Its result fixes the layout requested of tr. -/
 structure ExprReached (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (x : SExpr)
-    (w : Option Check.Ty) (v : V) (n : Nat) (Γ : TyEnv) (c : Cx) : Prop where
+    (w : Option Check.Ty) (raw : V) (mid : St) (result : V) (out : St)
+    (fuel : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty) : Prop where
   checked : ∃ g m, Check.checkModel g m true = .ok st
   scan : BodyLimits.scan st = .ok ()
-  path : ValuePath rs c (d+2) b x w (n+1)
+  path : ValuePath rs c (d+2) b x w fuel
+  functions : Φ = FnTyEnv.empty
   under : ∀ Δ, Extends Γ Δ → Scope b Δ c
   finalState : c.st = st
   unit : b.cur = c.unit
@@ -277,34 +278,37 @@ structure ExprReached (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (x : 
   recording : b.record = true
   ordinary : b.staticOnly = false
   site : BodyLimits.site c x.sp = .ok ()
-  accepts : ∀ t, w = some t → Check.compatible v.ty t = true
-  continuation : ∃ recorded result out,
-    (Check.exprInnerAt (d+1) x w).run b = .ok (v,recorded) ∧
-    (Check.expectedV x v w).run recorded = .ok (result,out) ∧
-    (Check.exprAt (d+2) x w).run b = .ok (result,out) ∧
-    result.ty = (match w with | none => v | some t => Check.coerce v t).ty
+  body : (Check.exprBodyAt d x w).run b = .ok (raw,mid)
+  accepts : ∀ t, w = some t → Check.compatible raw.ty t = true
+  continuation : ∃ recorded,
+    (Check.exprInnerAt (d+1) x w).run b = .ok (raw,recorded) ∧
+    (Check.expectedV x raw w).run recorded = .ok (result,out) ∧
+    (Check.exprAt (d+2) x w).run b = .ok (result,out)
+  resultType : result.ty = (match w with | none => raw | some t => Check.coerce raw t).ty
+  layout : Front.lay st Front.layDepth result.ty = some τ
+
+variable {result : V} {out : St} {τ : Ty}
 
 /-- The review counterexample cannot lose self even under a fresh extension. -/
 theorem ExprReached.selfPresent {Δ : TyEnv}
-    (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v k Γ cx)
-    (run : (Check.exprBodyAt (d+1) (.mk .selfValue sp) want).run before = .ok (v,after))
+    (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v after result out k Φ Γ cx τ)
     (ext : Extends Γ Δ) :
     ∃ x τ, cx.self = some x ∧ Front.lay st Front.layDepth v.ty = some τ ∧ Δ x = some τ := by
-  obtain ⟨present,ty⟩ := selfRun run
+  obtain ⟨present,ty⟩ := selfRun h.body
   obtain ⟨x,τ,name,layout,bound⟩ := (h.under Δ ext).selfBound present
   rw [h.finalState] at layout
   exact ⟨x,τ,name,by rw [ty]; exact layout,bound⟩
 
-example (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v k Γ cx)
-    (run : (Check.exprBodyAt (d+1) (.mk .selfValue sp) want).run before = .ok (v,after)) :
+example (h : ExprReached rs (d+1) before (.mk .selfValue sp) want v after result out k Φ Γ cx τ) :
     cx.self ≠ none := by
-  obtain ⟨_,_,name,_,_⟩ := h.selfPresent (Δ := Γ) run (fun _ _ bound => bound)
+  obtain ⟨_,_,name,_,_⟩ := h.selfPresent (Δ := Γ) (fun _ _ bound => bound)
   rw [name]
   exact nofun
 
 /-- A Bool body cannot feed an Int continuation, even if the intrinsic
 body check ignored the expected type. -/
-example (h : ExprReached rs d before e (some .int) v k Γ cx) : v.ty ≠ .bool := by
+example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx τ) :
+    v.ty ≠ .bool := by
   intro ty
   have ok := h.accepts .int rfl
   rw [ty] at ok
@@ -313,18 +317,23 @@ example (h : ExprReached rs d before e (some .int) v k Γ cx) : v.ty ≠ .bool :
 
 set_option maxHeartbeats 1000000 in
 example (selected : BodyLimits.roots st = .ok rs)
-    (run : (Check.exprBodyAt d e want).run before = .ok (v,after)) :
-    ∀ n (Φ : FnTyEnv) Γ c, ExprReached rs d before e want v n Γ c →
-      ∃ τ, Front.lay st Front.layDepth v.ty = some τ ∧
-        ∃ t, tr (n+1) Φ Γ c e = .ok ⟨τ,t⟩ := by
-  refine bodyInduction selected run (fun i b x w r _ => ∀ n (Φ : FnTyEnv) Γ c,
-    ExprReached rs i b x w r n Γ c →
-    ∃ τ, Front.lay st Front.layDepth r.ty = some τ ∧
-      ∃ t, tr (n+1) Φ Γ c x = .ok ⟨τ,t⟩) ?_
-  intro depth b kind s w r z checked spans ih n Φ Γ c reached
-  by_cases plain : c.wantAtRec c.unit s = none
+    (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
+    ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
+  refine bodyInduction selected visit.body (fun i b x w r z => ∀ y q n f g c t,
+    ExprReached rs i b x w r z y q (n+1) f g c t →
+    ∃ a, tr (n+1) f g c x = .ok ⟨t,a⟩) ?_ result out k Φ Γ cx τ visit
+  intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
+  by_cases direct : c.wantAtRec c.unit s = none ∧
+      Front.lay st Front.layDepth r.ty = some target
   case neg =>
-    sorry -- effective coercion write, met re-entry, nested conversion and NatDepth
+    sorry -- effective coercion write or absence, met re-entry, conversion and NatDepth
+  obtain ⟨plain,rawLayout⟩ := direct
+  suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
+      ∃ t, tr (n+1) Φ Γ c (.mk kind s) = .ok ⟨σ,t⟩ by
+    obtain ⟨σ,layout,translated⟩ := this
+    rw [rawLayout] at layout
+    cases layout
+    exact translated
   cases kind with
   | bool value =>
     obtain ⟨_,ty,h⟩ := checkedBool (Φ := Φ) (Γ := Γ) (k := n) checked plain
@@ -352,7 +361,7 @@ example (selected : BodyLimits.roots st = .ok rs)
     exact ⟨_,layout,_,suffixedValue plain recorded digits⟩
   | selfValue =>
     obtain ⟨x,τ,name,layout,bound⟩ :=
-      reached.selfPresent (Δ := Γ) checked (fun _ _ bound => bound)
+      reached.selfPresent (Δ := Γ) (fun _ _ bound => bound)
     exact ⟨τ,layout,_,receiver plain name bound⟩
   | path p =>
     cases resolution : c.resAtRec c.unit p.span with
@@ -411,14 +420,10 @@ example (selected : BodyLimits.roots st = .ok rs)
         ∃ t, trAt n Φ Γ c .int x = .ok t := by
       intro u x y q child position
       have site : ∃ j m raw out, j ≤ depth ∧ n = m+2 ∧
-          (Check.exprBodyAt j x (some .int)).run u = .ok (raw,out) ∧
-          Front.lay st Front.layDepth raw.ty = some .int ∧
-          ExprReached rs j u x (some .int) raw m Γ c := by
+          ExprReached rs j u x (some .int) raw out y q (m+1) Φ Γ c .int := by
         sorry -- expectedRun, child budgets and Int layout under range type equality
-      obtain ⟨j,m,raw,out,smaller,fuel,body,layout,childSite⟩ := site
-      obtain ⟨τ,eq,t,h⟩ := ih j smaller u x _ raw out body m Φ Γ c childSite
-      rw [layout] at eq
-      cases eq
+      obtain ⟨j,m,raw,mid,smaller,fuel,childSite⟩ := site
+      obtain ⟨t,h⟩ := ih j smaller u x _ raw mid childSite.body y q m Φ Γ c .int childSite
       rw [fuel]
       exact ⟨_,intAt h⟩
     obtain ⟨x,hx⟩ := endpoint b lo a mid left (.inl ⟨rfl,rfl,rfl⟩)
