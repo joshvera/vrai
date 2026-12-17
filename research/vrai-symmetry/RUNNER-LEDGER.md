@@ -234,3 +234,45 @@ Registration took 7 seconds, comparisons 79 and log scanning 5, totaling 91.
 The four #458 dispatches used **627 seconds (10m27s)** of one hour.
 Aggregate pilot spend is **33,113 seconds (9h11m53s)**, leaving 2,887 seconds
 (48m07s) under ten hours.
+
+### Bounded coverage of the remaining SIGKILL case (#458)
+
+[Dispatch 50025900128](https://github.com/vrai-lang/vrai/actions/runs/50025900128)
+at `e2d9c655` ran `d3-gap bounded` on the archived binaries from 49936302366.
+The [artifact](https://github.com/vrai-lang/vrai/actions/runs/50025900128/artifacts/17102239531)
+records 22 bounded matches. The 40 reports for the
+[ten timeout models](#bounded-results-on-codexd3-bounded)
+also matched their counterparts in 49944530169 after removing only top-level
+`seconds`. The new row completes the set of supported models.
+
+| Model | Threshold | Distinct | Generated | Depth | JIT (4 workers) | VM (1 worker) |
+|---|---:|---:|---:|---:|---|---|
+| mc_reachability.graph_7 | 100,000 | 148,514 | 219,640 | 33 | Bounded match | Bounded match |
+
+All 44 invocations returned exit 20 with cause `budget` and an empty trace.
+Each side finished the first level over the same threshold. For `graph_7`,
+level 32 had 95,871 distinct states. The budget stop left `State::termination`
+and `State::live` unchecked. Peak RSS was 118,024/117,968 KiB on JIT and
+109,032/108,936 KiB on VM (base/candidate). No bounded invocation incremented
+`oom_kill`.
+
+The [full-budget diagnostics](#full-budget-diagnostics) reproduced all three
+killed pairs on the same binaries under the original 12 GiB limit. Each of
+the six processes incremented `oom_kill` by one. The original shards had no
+per-process memory counters. This rerun used only bounded searches.
+
+| Engine | Full matches | Additional bounded matches | Unsupported | Total |
+|---|---:|---:|---:|---:|
+| JIT | 280 | 7 | 6 | 293 |
+| VM | 276 | 11 | 6 | 293 |
+
+Each engine now has evidence for 287 of the original 293 models. The four
+oracle cases that timed out only on VM already had full JIT matches.
+The six exit-150 models remain excluded. No full result changed.
+
+The [V2 ledger](https://github.com/vrai-lang/vrai/blob/729ef223ced0737d8e98e2cdf2cfec9390b5ad9a/research/vrai-symmetry/RUNNER-LEDGER.md)
+left 2,440 seconds. The bounded dispatch ceiling was 1,800 seconds (3 minutes
+for registration, 12 for the comparison job and 15 for scanning). Actual
+charges were 8, 58 and 4 seconds respectively, totaling 70 seconds. This
+brings #458 to 697 seconds of its hour and the pilot to **35,430 of 37,800
+seconds**, leaving **2,370 seconds (39m30s)**.
