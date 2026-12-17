@@ -247,6 +247,17 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
   | guardLet {c : Cx} {i b p x s ss tail n Γ}
       (site : BodyStmt.StmtReached rs true (i+1) b (.requireLet p x s :: ss) tail n Γ c) :
       VisitPath rs c true i b x none n
+  | seqFilter {c : Cx} {i b w k x f s a}
+      (parent : VisitPath rs c true (i+3) b (.mk (.seqOf x [] (some f)) s) w (k+3))
+      (plain : c.wantAtRec c.unit s = none) (enter : Check.enter.run b = .ok ((),a)) :
+      VisitPath rs c.deeper true i a f (some .bool) k
+  | seqValue {c : Cx} {i b w k x filter s a u y m σ}
+      (parent : VisitPath rs c true (i+3) b (.mk (.seqOf x [] filter) s) w (k+3))
+      (plain : c.wantAtRec c.unit s = none) (enter : Check.enter.run b = .ok ((),a))
+      (guard : FilterRun i a filter u)
+      (checked : (Check.exprAt i x (seqWant w)).run u = .ok (y,m))
+      (layout : Front.lay st Front.layDepth y.ty = some σ) (visit : ¬ BVLiteral σ x) :
+      VisitPath rs c.deeper true i u x (seqWant w) k
   | blockChild {c : Cx} {i b w n ss tail p s a cx u y t k}
       (parent : VisitPath rs c true (i+4) b (.mk (.block (.mk ss tail p)) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)

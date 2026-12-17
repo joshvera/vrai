@@ -177,6 +177,39 @@ def setWant : Option Check.Ty → Option Check.Ty
   | some (.set t) => some t
   | _ => none
 
+/-- A comprehension checks its filter first. Its writes are visible
+when the checker visits the value, even though translation builds
+the value term first. -/
+inductive FilterRun (d : Nat) (b : St) : Option SExpr → St → Prop where
+  | absent : FilterRun d b none b
+  | present {f v m} (run : (Check.exprAt d f (some .bool)).run b = .ok (v,m)) :
+      FilterRun d b (some f) m
+
+theorem seqLeafRun {x filter}
+    (run : (Check.exprBodyAt (d+1) (.mk (.seqOf x [] filter) sp) w).run b = .ok (v,z)) :
+    ∃ a u y m, Check.enter.run b = .ok ((),a) ∧ FilterRun d a filter u ∧
+      (Check.exprAt d x (seqWant w)).run u = .ok (y,m) ∧ v.ty = .seq y.ty ∧
+      Check.leave.run m = .ok ((),z) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  obtain ⟨a,m,enter,body,leave⟩ := BodyHistory.scopeRun run
+  obtain ⟨_,u,binders,rest⟩ := bindRun body
+  have eq : u = a := by
+    cases d with
+    | zero => rw [Check.bindersAt] at binders; contradiction
+    | succ => rw [Check.bindersAt.eq_def] at binders; cases binders; rfl
+  subst u
+  cases filter with
+  | none =>
+    obtain ⟨y,t,value,ret⟩ := bindRun rest
+    cases ret
+    exact ⟨a,a,y,m,enter,.absent,value,rfl,leave⟩
+  | some f =>
+    obtain ⟨_,u,guard,tail⟩ := bindRun rest
+    obtain ⟨y,t,value,ret⟩ := bindRun tail
+    cases ret
+    exact ⟨a,u,y,m,enter,.present guard,value,rfl,leave⟩
+
 theorem seqRun {x : SExpr}
     (run : (Check.exprBodyAt (d+1) (.mk (.seq (x::xs)) sp) w).run b = .ok (v,z)) :
     ∃ i ty, d = i+1 ∧ v.ty = .seq ty ∧ Schedule i (x::xs) b ty z (seqWant w) := by

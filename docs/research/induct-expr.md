@@ -1,11 +1,11 @@
-# F0019 expression induction, #440 checkpoint 24
+# F0019 expression induction, #440 checkpoint 25
 
 ## Interface change request for #440, recorded option conversions
 
 At `9d8aa505` with whole-bodies `110278b4`, the `effectiveMeet`
 obligation has a counterexample. A recorded coercion can exhaust
-`natParts` even when the destination contains no `Nat`. The expression
-lane is blocked on the shared scan.
+`natParts` even when the destination contains no `Nat`. The recorded conversion proof
+is blocked on the shared scan.
 
 ### Reproducer
 
@@ -235,6 +235,21 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 25 proves translation of sequence comprehensions with
+no binders. `seqLeafRun` recovers the checker states in order, including
+the optional Boolean filter before the projected value. `VisitPath.seqSpace`
+keeps the translator's accumulator separate from source names, tuple
+slots and the receiver. `Descent.seqLeaf` uses the resulting frame for
+both children and handles a literal checked at a bit-vector type directly.
+The scanner pays for entry, the final fold step and the expected type.
+An ordinary child needs its own translation budget as well.
+
+`ScanTrace.setBinders` excludes a set comprehension without binders.
+`ScanTrace.mapBinders` recovers the exact key check and rules out a map
+comprehension without binders, even with an empty tuple key. The sketch
+still has 22 named obligations. The three comprehension obligations now
+require nonempty binder lists, and `mapBinder` requires matching keys.
 
 Checkpoint 24 removes the source-type restriction on nested `Nat`
 destinations. For single-name lets it suffices that the replayed
@@ -664,7 +679,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 235 named results for dependencies outside `propext`,
+It checks 241 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
@@ -675,6 +690,14 @@ or action. A tuple let, a match arm and
 a negative action probe exercise a Bool shadow of an outer Int. The
 outer Int must return, the inner Bool recording must survive and neither
 the second tuple name nor the internal tuple slot may escape.
+
+The sequence comprehension controls evaluate a singleton with no
+filter and with a true filter, and an empty result with a false filter.
+All three need four units of fuel. With an expected `u8` element, a
+literal needs three units without a filter and four with one. Each
+control checks failure one unit below the boundary. The checker rejects
+an integer filter. Proof controls exclude empty binder lists and
+mismatched map keys from the remaining cases.
 
 The block controls check the result of one and two nested Boolean blocks
 at three and five units of fuel. An empty sequence inside a block uses

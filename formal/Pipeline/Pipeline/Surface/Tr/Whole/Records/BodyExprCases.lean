@@ -144,8 +144,9 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .struct _ _ gs _ =>
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
     ∃ f, (f,none) ∈ gs
-  | .call .. | .method .. | .setOf .. | .mapOf .. | .seqOf ..
-  | .quant .. | .if_ .. => True
+  | .setOf _ bs _ | .seqOf _ bs _ => bs ≠ []
+  | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
+  | .call .. | .method .. | .quant .. | .if_ .. => True
   | .block (.mk ss _ _) => ¬ NamedLets c ss
   | _ => False
 
@@ -199,7 +200,7 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
       Families.Records.Layout c s id name fs ts ∧ RowChildren Φ Γ c k fs ts gs base
 
 /-- The induction extends its starting context only at visited pattern
-bodies, named lets, guarded map values and the left operand of a subset test. -/
+bodies, named lets, sequence accumulators, guarded map values and subset tests. -/
 inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
   | here : NestedScopes rs root root
   | named {parent d b ss tail p sp w n i a cx u e t k}
@@ -208,6 +209,10 @@ inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
       (depth : d = i+1) (enter : Check.enter.run b = .ok ((),a))
       (pos : NameVisit i tail w parent a ss n cx u e t k)
       (visit : ValuePath rs cx i u e t k) : NestedScopes rs root cx
+  | sequence {parent d b x filter sp w n a e t k}
+      (prev : NestedScopes rs root parent)
+      (leaf : ValuePath rs parent (d+3) b (.mk (.seqOf x [] filter) sp) w n)
+      (visit : ValuePath rs parent.deeper d a e t k) : NestedScopes rs root parent.deeper
   | guarded {parent d b xs sp w n a e t k}
       (prev : NestedScopes rs root parent)
       (map : ValuePath rs parent (d+3) b (.mk (.map xs) sp) w n)
@@ -407,7 +412,13 @@ theorem Cases.translate (casesAt : Cases rs c)
     intro i a cx u e t n depth enter pos visit
     have nested := NestedScopes.named under here.path depth enter pos visit
     exact ⟨TypeHistory.layouts (atScope nested).history (step nested Γ).budget,step nested⟩
-  | call | method | setOf | mapOf | seqOf | quant | if_ =>
+  | seqOf x bs filter =>
+    have empty : bs = [] := Classical.byContradiction pending
+    subst bs
+    exact go.seqLeaf plain here.toFrame here.path checked layout (collectionRead read)
+      (fun visit => step (.sequence under here.path visit))
+  | setOf | mapOf => exact False.elim (pending (go.budget here.path).2.2.2)
+  | call | method | quant | if_ =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>
     rw [Check.exprBodyAt.eq_def] at checked

@@ -190,9 +190,22 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | seq =>
     exact ⟨target,rawLayout,go.seqTerm plain reached.toFrame reached.path checked rawLayout
       (collectionRead read)⟩
-  | setOf => sorry -- [setBinder] set binder induction
-  | mapOf => sorry -- [mapBinder] map binder induction
-  | seqOf => sorry -- [sequenceBinder] sequence binder induction
+  | setOf x bs filter =>
+    have nonempty : bs ≠ [] := (budget reached.path).2.2.2
+    cases bs with
+    | nil => exact False.elim (nonempty rfl)
+    | cons => sorry -- [setBinder] nonempty binder list, pattern and filtered value induction
+  | mapOf key x bs =>
+    have shape : bs ≠ [] ∧ BodyLimits.keyMatches key bs = true := (budget reached.path).2.2.2
+    cases bs with
+    | nil => exact False.elim (shape.1 rfl)
+    | cons => sorry -- [mapBinder] binder and value induction for matching keys
+  | seqOf x bs filter =>
+    cases bs with
+    | nil =>
+      exact ⟨target,rawLayout,go.seqLeaf plain reached.toFrame reached.path checked rawLayout
+        (collectionRead read) (fun _ => atScope _)⟩
+    | cons => sorry -- [sequenceBinder] fold over one or more binders, type reads and scope extension
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
   | struct => sorry -- [recordFields] row induction, including shorthand and spread
   | if_ => sorry -- [branchJoin] branch induction and sibling join

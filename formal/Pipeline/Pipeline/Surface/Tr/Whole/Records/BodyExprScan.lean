@@ -29,6 +29,9 @@ The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
   | .guardedMatch .. => False
+  | .setOf _ bs _ => bs ≠ []
+  | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
+  | .seqOf _ [] _ => 2 < n
   | .block (.mk ss _ _) => NamedLets c ss → NameReads c ss
   | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
       c.checkTy x.sp = .ok t → ArmScan c t k arms
@@ -345,6 +348,56 @@ theorem blockReads {ss tail p}
       · obtain ⟨_,bad,_⟩ := splitOK read
         contradiction
 
+theorem setBinders {x bs filter}
+    (h : Scanned (d+1) c n (.value (.mk (.setOf x bs filter) s))) : bs ≠ [] := by
+  rintro rfl
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  simp only [_root_.Surface.Expr.k,List.isEmpty_nil,Bool.not_false,Bool.true_and,↓reduceIte] at tail
+  obtain ⟨_,bad,_⟩ := splitOK tail
+  contradiction
+
+theorem keyBinders (key : SExpr) : keyMatches key [] = false := by
+  obtain ⟨kind,s⟩ := key
+  cases kind <;> try rfl
+  case path p =>
+    obtain ⟨xs,_⟩ := p
+    cases xs with
+    | nil => rfl
+    | cons _ xs => cases xs <;> rfl
+
+theorem mapBinders {key x bs}
+    (h : Scanned (d+1) c n (.value (.mk (.mapOf key x bs) s))) :
+    bs ≠ [] ∧ keyMatches key bs = true := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  cases eq : keyMatches key bs
+  · simp only [_root_.Surface.Expr.k,eq] at tail
+    obtain ⟨_,bad,_⟩ := splitOK tail
+    contradiction
+  · refine ⟨?_,rfl⟩
+    rintro rfl
+    rw [keyBinders] at eq
+    contradiction
+
+private theorem seqLeafRoom {x filter}
+    (h : Scanned (d+1) c n (.value (.mk (.seqOf x [] filter) s))) : 2 < n := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,tail⟩ := splitOK flow
+  simp only [_root_.Surface.Expr.k,List.isEmpty_nil,Bool.not_true,Bool.false_and,
+    Bool.false_eq_true,↓reduceIte] at tail
+  obtain ⟨_,reached,body⟩ := splitOK tail
+  cases reached
+  change ((budget c x.sp (left c s n - 1 - 1) "expected type" >>= _) >>= _) = Except.ok () at body
+  obtain ⟨_,check,_⟩ := splitOK body
+  obtain ⟨_,cost,_⟩ := splitOK check
+  have pos := enough cost
+  unfold left at pos
+  omega
+
 private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     (reach : VisitPath rs c actual i b (.mk kind s) w n)
     (ok : Scanned (d+1) c n (.value (.mk kind s))) : NodeChecks c s n kind := by
@@ -358,6 +411,12 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     · exact True.intro
     · exact memberRoom ok
   case guardedMatch => exact ok.notGuarded.elim
+  case setOf => exact setBinders ok
+  case mapOf => exact mapBinders ok
+  case seqOf _ bs _ =>
+    cases bs
+    · exact seqLeafRoom ok
+    · exact True.intro
   case block b => cases b; exact blockReads ok
   case bitVec => exact digits ok
   case seq => exact seqRoom ok

@@ -10,7 +10,7 @@ open _root_.Surface.Check (St)
 variable {c : Cx} {st : St} {rs : BodyLimits.RequestRoots st} {n : Nat} {Φ : FnTyEnv}
 
 private def Scratch (v : Var) : Prop :=
-  ∃ role suffix, role ∈ ["entry","subsetS","ms","m","ignore","p"] ∧ v = generated role suffix
+  ∃ role suffix, role ∈ ["entry","subsetS","ms","q","m","ignore","p"] ∧ v = generated role suffix
 
 private theorem Scratch.name {v} (h : Scratch v) (x : String) : v ≠ c.name x := by
   obtain ⟨role,suffix,_,rfl⟩ := h
@@ -26,7 +26,7 @@ private theorem Scratch.slot {v role} (h : Scratch v) (kind : role = "tuple" ∨
   intro eq
   have first := congrArg (fun v : String => v.toList[1]?) eq
   simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
-  rcases mem with rfl|rfl|rfl|rfl|rfl|rfl <;> rcases kind with rfl|rfl <;>
+  rcases mem with rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> rcases kind with rfl|rfl <;>
     simp only [Cx.temp,generated,String.toList_append] at first <;> cases first
 
 private structure Room (c : Cx) : Prop where
@@ -246,6 +246,7 @@ private theorem roomAt {actual i b e w} (path : VisitPath rs c actual i b e w n)
   induction path with
   | root _ entry _ => exact .root entry.requested
   | predicate site | returned site _ _ | guard site | guardLet site => exact .statement site.path
+  | seqFilter _ _ _ room | seqValue _ _ _ _ _ _ _ room => exact room.deeper
   | blockChild _ _ _ pos room => exact room.nameVisit pos
   | guarded _ _ _ _ _ _ room => exact room.deeper
   | subset _ _ _ _ _ _ room => exact room.deeper
@@ -268,6 +269,10 @@ theorem VisitPath.noOpaque {actual i b e w} (path : VisitPath rs c actual i b e 
 theorem VisitPath.entrySpace {actual i b e w} (path : VisitPath rs c actual i b e w n) :
     EntrySpace c :=
   (roomAt path).free _ ⟨"entry",_,by simp,rfl⟩
+
+theorem VisitPath.seqSpace {actual i b e w} (path : VisitPath rs c actual i b e w n) :
+    c.temp "q" ∉ c.live :=
+  (roomAt path).free _ ⟨"q",_,by simp,rfl⟩
 
 theorem VisitPath.subsetSpace {actual i b e w} (path : VisitPath rs c actual i b e w n) :
     c.temp "subsetS" ∉ c.live :=

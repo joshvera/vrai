@@ -48,6 +48,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``VisitPath.noOpaque, ``VisitPath.entrySpace, ``VisitPath.subsetSpace, ``VisitPath.matchScope, ``Frame.temporary,
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
+    ``ScanTrace.setBinders, ``ScanTrace.keyBinders, ``ScanTrace.mapBinders,
+    ``seqLeafRun, ``VisitPath.seqSpace, ``Descent.seqLeaf,
     ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
     ``Finish.inner, ``Finish.layout, ``joinedLayout, ``equalityRun, ``Frame.selfPresent,
     ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.comparisonPair,
@@ -207,6 +209,26 @@ example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExp
       change some TypedTLA.Ty.int = some TypedTLA.Ty.bool at layout
       contradiction
 
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) :
+    ¬ Pending c t (.setOf x [] filter) := fun pending => pending rfl
+
+example (c : Cx) (t : Check.Ty) (key x : Expr) :
+    ¬ Pending c t (.mapOf key x []) := fun pending => pending.1 rfl
+
+example (c : Cx) (t : Check.Ty) (key x : Expr) (bs : List Binder)
+    (bad : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.keyMatches key bs = false) :
+    ¬ Pending c t (.mapOf key x bs) := by
+  intro pending
+  exact Bool.noConfusion (bad.symm.trans pending.2)
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) :
+    ¬ Pending c t (.seqOf x [] filter) := fun pending => pending rfl
+
+example (c : Cx) (t : Check.Ty) (x : Expr) (filter : Option Expr) (b : Binder) (bs : List Binder) :
+    Pending c t (.seqOf x (b :: bs) filter) := by
+  intro empty
+  contradiction
+
 private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
     (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do
   let left := pair op empty singleton
@@ -306,6 +328,29 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
     | throw <| IO.userError "translated below the expected fuel boundary"
   unless msg == exhausted do throw <| IO.userError s!"unexpected failure below the fuel boundary {msg}"
+
+#eval show IO Unit from do
+  let leaf (x : Expr) (f : Option Expr) := Expr.mk (.seqOf x [] f) ⟨1,16⟩
+  let one := Expr.mk (.int 1) ⟨2,3⟩
+  let cond (b : Bool) := Expr.mk (.bool b) ⟨9,14⟩
+  for include? in [none,some true,some false] do
+    let e := leaf one (include?.map cond)
+    checkFuelBoundary e none (.seq .int) (.seq .int) 4
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "comprehension" }
+    let term ← IO.ofExcept (tr 4 .empty (fun _ => none) cx e)
+    let result := TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+    let expected := if include? == some false then [] else [TypedTLA.Val.int 1]
+    unless result == .ok (.seq expected) do
+      throw <| IO.userError "wrong sequence for a binder-free comprehension"
+  let byte := Check.Ty.bv false 8
+  checkFuelBoundary (leaf one none) (some (.seq byte)) (.seq byte) (.seq (.bv .unsigned .w8)) 3
+  checkFuelBoundary (leaf one (some (cond true))) (some (.seq byte))
+    (.seq byte) (.seq (.bv .unsigned .w8)) 4
+  let bad := leaf one (some (.mk (.int 0) ⟨9,10⟩))
+  if let .ok _ := (Check.expr bad none).run start then
+    throw <| IO.userError "accepted an integer comprehension filter"
+  IO.println "Checked binder-free sequence comprehensions, filters and literal fuel"
 
 #eval show IO Unit from do
   let inner := Expr.mk (.block (.mk [] (.mk (.bool true) ⟨3,4⟩) ⟨2,5⟩)) ⟨2,5⟩

@@ -2111,6 +2111,49 @@ theorem setReady {xs : List SExpr}
       simp [empty,terms,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
   · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
+/-- The last comprehension step extends the target with the
+accumulator. There is no source binder for that temporary. -/
+theorem Descent.seqLeaf {x filter} (go : Descent rs d Φ Γ cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.seqOf x [] filter) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.seqOf x [] filter) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) (read : cx.tyAt sp = .ok τ)
+    (under : ∀ {b e w k}, ValuePath rs cx.deeper d b e w k → ∀ Δ, Descent rs d Φ Δ cx.deeper) :
+    ∃ t, tr (n+1) Φ Γ cx (.mk (.seqOf x [] filter) sp) = .ok ⟨τ,t⟩ := by
+  have room : 2 < n+1 := (go.budget path).2.2.2
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  obtain ⟨a,u,y,m,enter,guard,value,ty,_⟩ := seqLeafRun run
+  rw [ty] at layout
+  obtain ⟨σ,rfl,elem⟩ := seqLayout layout
+  let Δ := Γ.extend (cx.temp "q") (.seq σ)
+  have first : Frame st a Δ cx.deeper := (frame.entered enter).temporary path.seqSpace
+  have next : Frame st u Δ cx.deeper := by
+    cases guard with
+    | absent => exact first
+    | present checked => exact first.transport (exprPreserves checked)
+  have term : ∃ t, trAt (k+1) Φ Δ cx.deeper σ x = .ok t := by
+    by_cases lit : BVLiteral σ x
+    · exact lit.argument
+    have visit := VisitPath.seqValue path plain enter guard value elem lit
+    exact ((under visit Δ).ready (Nat.le_refl _) visit next value (fun _ _ _ _ => elem)).2
+  obtain ⟨_,ok⟩ := term
+  obtain ⟨_,acc⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Δ)
+    (x := cx.temp "q") (ξ := .seq σ) (by simp [Δ,TyEnv.extend])
+  dsimp only [Δ] at ok acc
+  cases guard with
+  | absent =>
+    rw [tr,plain]
+    simp only [read,trSeqOf.eq_def,acc,ok,Bind.bind,Except.bind,pure,Except.pure]
+    exact ⟨_,rfl⟩
+  | present checked =>
+    have visit := VisitPath.seqFilter path plain enter
+    obtain ⟨_,test⟩ := ((under visit Δ).ready (τ := .bool) (Nat.le_refl _) visit first checked
+      (fun _ _ _ trace => trace.boolLayout)).2
+    dsimp only [Δ] at test
+    rw [tr,plain]
+    simp only [read,trSeqOf.eq_def,acc,ok,test,Bind.bind,Except.bind,pure,Except.pure]
+    exact ⟨_,rfl⟩
+
 section Membership
 variable {l r : SExpr} {s : Signedness} {w : IntWidth}
 
