@@ -15,7 +15,8 @@ def own (st : Check.St) : Cx :=
 
 abbrev Choice := Env.extend "next.p" .int
 abbrev Step := Choice.extend "State::step.p" .int
-abbrev Branch := Step.extend "State::step.$s" Pc
+abbrev scrutinee := Pipeline.Surface.Tr.generated "s"
+abbrev Branch := Step.extend scrutinee Pc
 def base : Tm .empty Branch State := ⟨.var "self",.var rfl⟩
 def pid : Tm .empty Branch .int := ⟨.var "State::step.p",.var rfl⟩
 def updated (i : Nat) := Tm.mapUpdate (Tm.fst base) pid (phase i)
