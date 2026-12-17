@@ -11,10 +11,8 @@ def headlines : List Name := [
   `Pipeline.Surface.Tr.Fragment.Whole.Records.checkedSound,
   `Pipeline.Surface.Tr.Fragment.Whole.Records.checkedComplete]
 
-/-- Only the pinned toolchain's prelude and standard library are families.
-All project entries are exact module names. -/
-def trusted (m : Name) : Bool :=
-  Name.isPrefixOf `Init m || Name.isPrefixOf `Std m || ([
+/-- All project entries are exact defining modules. -/
+def projectModules : List Name := [
     -- Source syntax, effect declarations and pure-expression classification.
     `Surface.Syntax, `Surface.Effects, `Surface.Pure,
     -- Bound syntax, recording state, expression checking and checkModel.
@@ -37,6 +35,10 @@ def trusted (m : Name) : Bool :=
     -- Target terms, value order, evaluation, actions, integer mode and typing rules.
     `TypedTLA.Syntax, `TypedTLA.Order, `TypedTLA.Eval, `TypedTLA.Inductive,
     `TypedTLA.Actions, `TypedTLA.Mode, `TypedTLA.TypingM
-  ] : List Name).contains m
+  ]
+
+/-- Only the pinned toolchain's prelude and standard library are families. -/
+def trusted (m : Name) : Bool :=
+  Name.isPrefixOf `Init m || Name.isPrefixOf `Std m || projectModules.contains m
 
 end StatementAudit
