@@ -228,21 +228,32 @@ private theorem stepsHit (r : Rest) (t : Tables st) :
       branches) ⟨348,492⟩) ⟨338,498⟩ from rfl),trBlockA.eq_def]
   exact run
 
+-- Keep the recursive block translator opaque during kernel reduction,
+-- as in ChoiceBridge.stepActOf_receiver_block for next.
+private theorem initBlock (st : Check.St) :
+    stepActOf st .int plan.init.resolved (fun _ => none) false =
+      trBlockA 1000 .empty (fun _ => none) (plan.init.cx st) _ (Alg.act .empty .int)
+        (Out.top .int) [] (setPhase 215 233 (.mk (.int 0) ⟨230,231⟩)) := by
+  unfold stepActOf stepIn
+  generalize (1000 : Nat) = fuel
+  rfl
+
+private theorem initHit (t : Tables st) :
+    stepActOf st .int plan.init.resolved (fun _ => none) false = .ok (Ta.ret (Tm.intLit 0)) := by
+  have layout : Witness.Action.FieldLayout 0 (plan.init.cx st) "State" "phase" := ⟨t.plain,t.slot⟩
+  rw [initBlock]
+  exact Witness.Action.return_field (Γ := fun _ => none) 994 (path "State" 215) (field := ident "phase" 223)
+    (sp := ⟨215,233⟩) layout rfl t.startTy
+    (Witness.Action.literal (cx := plan.init.cx st) (sp := ⟨230,231⟩) 993 0 t.plain t.zero)
+
 theorem admitted (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Tables st) :
     ∃ ok, Job.Exact Kept (job r) (expected ok) := by
   have h := input run t
-  have layout : Witness.Action.FieldLayout 0 (plan.init.cx st) "State" "phase" := ⟨t.plain,t.slot⟩
-  have init : stepActOf st .int plan.init.resolved (fun _ => none) false =
-      .ok (Ta.ret (Tm.intLit 0)) := by
-    exact Witness.Action.return_field (Γ := fun _ => none) 994 (path "State" 215) (field := ident "phase" 223)
-      (sp := ⟨215,233⟩) layout rfl t.startTy
-      (Witness.Action.literal (cx := plan.init.cx st) (sp := ⟨230,231⟩) 993 0 t.plain t.zero)
-  obtain ⟨n,stepEq,raw⟩ := stepsHit r t
-  obtain ⟨ok,exactJob⟩ := h.toSelected.assembleExact (state h.layout h.state)
-    (noBounds h.layout h.home) init stepEq
-  obtain ⟨a,typed⟩ := n
+  obtain ⟨⟨a,typed⟩,stepEq,raw⟩ := stepsHit r t
   change a = target.next at raw
   subst a
+  obtain ⟨ok,exactJob⟩ := h.toSelected.assembleExact (S := .int) (state h.layout h.state)
+    (noBounds h.layout h.home) (initHit t) stepEq
   exact ⟨ok,exactJob⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole2.Plant
