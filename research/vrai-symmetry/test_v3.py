@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from evaluation import CANDIDATE, REFERENCE
+from faults import replay_evidence
 from freeze import artifact_hashes, sha
 from timing import COLD, pair
 from v1 import save
@@ -30,6 +31,22 @@ class Evidence(unittest.TestCase):
                  "memory": "12g", "cache": COLD})
         save(self.right / "v2.json", {"sha": CANDIDATE, "normalized_sha256": REFERENCE,
                                      "baseline": CANDIDATE + ":" + REFERENCE})
+
+    def test_replay_preserves_counts_and_observations_but_ignores_elapsed_seconds(self) -> None:
+        # Hosted development run 50062904520, M2 at the fifth input line.
+        first = ("keep_protocol: a behavior matches 4 of 5 states of the trace "
+                 "(at most 1 candidate state, 14 generated in 0.43 s)")
+        second = first.replace("0.43", "0.42")
+        raw = {"drive": {"message": first, "replay": second, "step": 4}, "engine": [1]}
+        repeat = {"drive": {"message": second, "replay": first, "step": 4}, "engine": [1]}
+        self.assertNotEqual(raw, repeat)
+        self.assertEqual(replay_evidence(raw), replay_evidence(repeat))
+        self.assertEqual(raw["drive"]["message"], first)
+        for key, value in (("message", second.replace("14 generated", "15 generated")),
+                           ("replay", first.replace("4 of 5", "3 of 5")), ("step", 5)):
+            changed = {**repeat, "drive": {**repeat["drive"], key: value}}
+            self.assertNotEqual(replay_evidence(raw), replay_evidence(changed))
+        self.assertNotEqual(replay_evidence(raw), replay_evidence({**repeat, "engine": [2]}))
 
     def test_inclusive_limit_uses_whole_workflow(self) -> None:
         measured = pair(self.left, self.right)

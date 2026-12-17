@@ -5,6 +5,7 @@ from dataclasses import asdict
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -148,6 +149,19 @@ def discrepancy(name: str, clean: Json, data: Json) -> str:
     return differences(expected[-2], finish, "finish")[0]
 
 
+def replay_evidence(data: Json) -> Json:
+    """Compare every observation and the full diagnostics except elapsed seconds."""
+    if "drive" not in data:
+        return data
+    report = data["drive"].copy()
+    for field in ("message", "replay"):
+        report[field] = re.sub(
+            r"(?m)^(keep_protocol: a behavior matches \d+ of \d+ states of the trace "
+            r"\(at most \d+ candidate states?, \d+ generated in )\d+(?:\.\d+)?( s\))$",
+            r"\g<1><elapsed>\g<2>", report[field])
+    return {**data, "drive": report}
+
+
 def development(name: str, binary: Path, clean: Json) -> str:
     order = PANELS[name][1]
     observed = observe(binary, name, order, "fault")
@@ -159,7 +173,7 @@ def development(name: str, binary: Path, clean: Json) -> str:
         equal(reverse["engine"], clean["39"]["engine"], "3,9 control")
     again = observe(binary, name, order, "replay")
     equal(discrepancy(name, clean[order], again), detail, "semantic replay")
-    equal(again, observed, "independent process")
+    equal(replay_evidence(again), replay_evidence(observed), "independent process")
     return detail
 
 

@@ -27,6 +27,10 @@ registration and log scan, in job start order. Balance starts at 39,570s.
 | Run | Arm | Ceiling | Jobs | Charge | Wall | Balance | Result |
 |---|---|---:|---|---:|---:|---:|---|
 | [50051365314](https://github.com/vrai-lang/vrai/actions/runs/50051365314) | clean | 960 | 14 + 164 + 179 + 6 | 363 | 497 | 39207 | Cancelled on review hold, no credit |
+| [50056821996](https://github.com/vrai-lang/vrai/actions/runs/50056821996) | clean | 960 | 8 + 159 + 283 + 8 | 458 | 676 | 38749 | Matched V2 digest |
+| [50058928016](https://github.com/vrai-lang/vrai/actions/runs/50058928016) | repeat | 960 | 8 + 157 + 291 + 7 | 463 | 518 | 38286 | Matched V2 digest |
+| [50060975155](https://github.com/vrai-lang/vrai/actions/runs/50060975155) | repeat | 960 | 7 + 168 + 192 + 9 | 376 | 390 | 37910 | Matched V2 digest |
+| [50062904520](https://github.com/vrai-lang/vrai/actions/runs/50062904520) | dev1 | 1800 | 11 + 187 + 7 | 205 | 219 | 37705 | M2/M3 diagnostic time differed, no credit |
 
 The pre-review run on the pinned V2 branch started at 12:20:02Z.
 Cancellation was requested at 12:27:23Z on the review hold. The final
