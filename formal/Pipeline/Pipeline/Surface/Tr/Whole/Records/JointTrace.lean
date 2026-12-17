@@ -223,10 +223,7 @@ theorem Visits.measured (h : Visits st ws n xs) {x : Use} (mem : x ∈ xs)
         | some site =>
           have hit : Budget.measure st w.pos (w.inst.getD "") site = some k := by
             simpa only [budget,e,q,Option.bind_some] using b
-          refine ⟨site,q,?_⟩
-          change Budget.Witness st w.pos (w.inst.getD "") site ((budget st w).getD 0)
-          rw [b]
-          exact Budget.measured hit
+          exact ⟨site,rfl,Budget.measured hit⟩
     · exact ih later
 
 theorem visited_root {w : Work} (hw : w ∈ ordered g st) :
