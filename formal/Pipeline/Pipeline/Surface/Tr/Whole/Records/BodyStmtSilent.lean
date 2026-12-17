@@ -230,7 +230,7 @@ private theorem ret {a : α} : Quiet (pure a) := by intro s t a h i; cases h; rf
 private theorem change {f : St → St} (ok : ∀ s, (f s).monoRes = s.monoRes) :
     Quiet (modify f : M Unit) := by intro s t a h i; cases h; simp only [ok]
 
-private theorem declaration {f : M α} {i sub} (h : Log.Safe f) :
+theorem declaration {f : M α} {i sub} (h : Log.Safe f) :
     Quiet (Check.inDeclaration i sub f) := by
   intro s t a run addr
   simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,

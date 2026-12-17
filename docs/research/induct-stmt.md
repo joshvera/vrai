@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 547 named
+The `experimental-whole-batch` recipe builds it and checks all 570 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -31,6 +31,16 @@ follows the checker fuel for steps, blocks and branches. The loop for
 The control checks both conditions, both then blocks, the domain of
 an `any` binder and both alternatives. `Sites.Change` now requires an
 actual value expression run with a missing resolution site.
+
+[`Sites.bodyWrite`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+uses induction on checker fuel to locate a first possible write in
+an expression body. It derives both child hypotheses at lower fuel.
+[`Apart.simple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApartExpr.lean)
+rules out literals, paths, fields, indexing, projections, unary
+operations, ranges, tuples, sets, sequences, map literals, set and
+sequence comprehensions, blocks and quantifiers. The sequence control
+checks that a later call supplies the element type for an earlier
+`None`, with separate constructor and function resolutions.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

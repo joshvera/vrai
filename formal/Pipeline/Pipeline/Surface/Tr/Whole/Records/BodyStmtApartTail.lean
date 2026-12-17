@@ -71,7 +71,7 @@ theorem ifParts {e c t o sp} (clear : Clear sp (.expr e)) (eq : e.k = .if_ c t o
     rintro other rfl
     exact ⟨n,no⟩
 
-private theorem advance (values : Values r) (blocks : Blocks r d) (arms : Branches r d) :
+private theorem advance (values : Values r d) (blocks : Blocks r d) (arms : Branches r d) :
     Steps r (d+1) := by
   intro e state clear
   rw [Check.stepAt.eq_def]
@@ -125,7 +125,7 @@ private theorem advance (values : Values r) (blocks : Blocks r d) (arms : Branch
         obtain ⟨_,_,block,run⟩ := bindRun run
         split at run
         · cases run
-          exact ⟨fun hit => values _ _ _ cond expr (blocks _ _ yes block hit),no _ rfl⟩
+          exact ⟨fun hit => values.here _ _ cond expr (blocks _ _ yes block hit),no _ rfl⟩
         · contradiction
       · cases run; exact ⟨id,room⟩
     · intro b h
@@ -142,7 +142,7 @@ private theorem advance (values : Values r) (blocks : Blocks r d) (arms : Branch
       dsimp only at h
       obtain ⟨lhs,items⟩ := (h.split mark (AtLeast.seq node (many fun _ => node))).2.split
         node (many fun _ => node)
-      apply seq (values _ _ _ ⟨n,lhs⟩)
+      apply seq (values.here _ _ ⟨n,lhs⟩)
       intro v
       apply seq _ (fun _ => Safe.exhaustive _ _ _)
       apply eachStep
@@ -158,12 +158,12 @@ private theorem advance (values : Values r) (blocks : Blocks r d) (arms : Branch
   case h_7 b eq => exact blocks _ _ (clearBlock clear eq)
   case h_8 =>
     have probe := action (d := d) values clear
-    have expr := values d e (some state) clear
+    have expr := values.here e (some state) clear
     check_apart
 
 /-- A step can write at its own action callee, or descend to a value.
 The occurrence bound excludes the former on every recursive branch. -/
-theorem tail (values : Values r) (d : Nat) : Steps r d ∧ Blocks r d ∧ Branches r d := by
+theorem tail (d : Nat) (values : Values r d) : Steps r d ∧ Blocks r d ∧ Branches r d := by
   induction d with
   | zero =>
     refine ⟨?_,?_,?_⟩
@@ -171,7 +171,7 @@ theorem tail (values : Values r) (d : Nat) : Steps r d ∧ Blocks r d ∧ Branch
     · intro b state _; rw [Check.stepBlockAt.eq_def]; exact failure
     · intro e state _; rw [Check.stepBranchAt.eq_def]; exact failure
   | succ d ih =>
-    obtain ⟨steps,blocks,arms⟩ := ih
-    exact ⟨advance values blocks arms,fun _ _ => stepBlock values steps,stepBranch steps blocks⟩
+    obtain ⟨steps,blocks,arms⟩ := ih values.prev
+    exact ⟨advance values.prev blocks arms,fun _ _ => stepBlock values.prev steps,stepBranch steps blocks⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Apart

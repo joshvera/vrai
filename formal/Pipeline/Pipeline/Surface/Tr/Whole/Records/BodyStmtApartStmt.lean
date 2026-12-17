@@ -84,11 +84,7 @@ theorem Safe.patternAt (d p ty bound) : Safe r (Check.patternAt d p ty bound) :=
     dsimp only
     check_apart
 
-theorem Safe.positional args : Safe r (Check.positional args) := by
-  unfold Check.positional
-  check_apart
-
-theorem annotation {n d ann} (values : Values r)
+theorem annotation {n d ann} (values : Values r d)
     (room : AtMost (resolution r.sp) (Option.forM ann (fun a => visit n (.ty a))) 0) :
     Safe r (Option.mapM (Check.tyAt d) ann) := by
   cases ann with
@@ -97,7 +93,7 @@ theorem annotation {n d ann} (values : Values r)
     rw [Option.mapM_some,← bind_pure_comp]
     exact seq (ty values (n := n) room) fun _ => ret
 
-theorem statement {n d stmt} (values : Values r)
+theorem statement {n d stmt} (values : Values r d)
     (room : AtMost (resolution r.sp) (BodyHistory.Slots.statements n stmt) 0) :
     Safe r (Check.stepStmtAt d stmt) := by
   cases d with
@@ -106,12 +102,12 @@ theorem statement {n d stmt} (values : Values r)
     rw [Check.stepStmtAt.eq_def]
     cases stmt with
     | require x sp =>
-      have expr := values d x (some .bool) ⟨n,room⟩
+      have expr := values.prev.here x (some .bool) ⟨n,room⟩
       dsimp only
       check_apart
     | requireLet p x sp =>
       rw [BodyHistory.Slots.statements] at room
-      have expr := values d x none ⟨n,(room.split node node).2⟩
+      have expr := values.prev.here x none ⟨n,(room.split node node).2⟩
       dsimp only
       check_apart
     | let_ p ann x sp =>
@@ -119,11 +115,11 @@ theorem statement {n d stmt} (values : Values r)
       have rest := (room.split node (AtLeast.seq (optional fun _ => node) node)).2
       obtain ⟨first,last⟩ := rest.split (optional fun _ => node) node
       have rhs : Clear r.sp (.expr x) := ⟨n,last⟩
-      have probe := action (d := d) values rhs
+      have probe := action (d := d) values.prev rhs
       dsimp only
-      apply seq (annotation values first)
+      apply seq (annotation values.prev first)
       intro want
-      have expr := values d x want rhs
+      have expr := values.prev.here x want rhs
       split
       case h_2 => check_apart
       case h_1 c loc args shape =>
@@ -136,7 +132,7 @@ theorem statement {n d stmt} (values : Values r)
         case h_1 _ name setE =>
           obtain ⟨kind,pos⟩ := x
           cases shape
-          have draw := values d setE (want.map .set) ((callParts rhs).2 name setE (.head _))
+          have draw := values.prev.here setE (want.map .set) ((callParts rhs).2 name setE (.head _))
           check_apart
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Apart

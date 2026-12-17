@@ -32,7 +32,7 @@ theorem blockParts {xs e pos sp} (room : Clear sp (.block (.mk xs e pos))) :
     obtain ⟨l,t⟩ := h.split (many fun _ => stmt) node
     exact ⟨fun x m => ⟨n,l.each (fun _ => stmt) x m⟩,⟨n,t⟩⟩
 
-theorem valueBlock {b want} (values : Values r) (room : Clear r.sp (.block b)) :
+theorem valueBlock {b want} (values : Values r d) (room : Clear r.sp (.block b)) :
     Safe r (Check.blockAt d b want) := by
   cases d with
   | zero => rw [Check.blockAt.eq_def]; exact failure
@@ -52,18 +52,18 @@ theorem valueBlock {b want} (values : Values r) (room : Clear r.sp (.block b)) :
         rw [statements] at h
         have rest := (h.split node (AtLeast.seq (optional fun _ => node) node)).2
         obtain ⟨first,last⟩ := rest.split (optional fun _ => node) node
-        apply seq (annotation values first)
+        apply seq (annotation values.prev first)
         intro w
-        apply seq (values d x w ⟨n,last⟩)
+        apply seq (values.prev.here x w ⟨n,last⟩)
         intro v
         check_apart
     · intro u
-      exact seq (values d e want tail) fun _ => ret
+      exact seq (values.prev.here e want tail) fun _ => ret
 
 def Steps (r : Slot) (d : Nat) :=
   ∀ e state, Clear r.sp (.expr e) → Safe r (Check.stepAt d e state)
 
-theorem stepBlock {b state} (values : Values r) (steps : Steps r d)
+theorem stepBlock {b state} (values : Values r d) (steps : Steps r d)
     (room : Clear r.sp (.block b)) : Safe r (Check.stepBlockAt (d+1) b state) := by
   obtain ⟨xs,e,pos⟩ := b
   obtain ⟨items,tail⟩ := blockParts room
@@ -103,18 +103,18 @@ theorem Safe.exhaustive t ps sp : Safe r (Check.exhaustive t ps sp) := by
   unfold Check.exhaustive
   check_apart
 
-theorem valueDomain {x w flag} (values : Values r) (room : Clear r.sp (.expr x)) :
+theorem valueDomain {x w flag} (values : Values r d) (room : Clear r.sp (.expr x)) :
     Safe r (Check.valueDomainAt d x w flag) := by
   cases d with
   | zero => rw [Check.valueDomainAt.eq_def]; exact failure
   | succ d =>
     rw [Check.valueDomainAt.eq_def]
     dsimp only
-    apply seq (values d x _ room)
+    apply seq (values.prev.here x _ room)
     intro v
     check_apart
 
-theorem typeDomain {x w} (values : Values r) (room : Clear r.sp (.ty x)) :
+theorem typeDomain {x w} (values : Values r d) (room : Clear r.sp (.ty x)) :
     Safe r (Check.domainWantAt d (.type x) w) := by
   cases d with
   | zero => rw [Check.domainWantAt.eq_def]; exact failure
@@ -122,11 +122,11 @@ theorem typeDomain {x w} (values : Values r) (room : Clear r.sp (.ty x)) :
     rw [Check.domainWantAt.eq_def]
     dsimp only
     obtain ⟨n,h⟩ := room
-    apply seq (ty values h)
+    apply seq (ty values.prev h)
     intro v
     check_apart
 
-theorem binders {bs flag} (values : Values r)
+theorem binders {bs flag} (values : Values r d)
     (items : ∀ a ∈ bs, Clear r.sp (.binder a)) :
     Safe r (Check.bindersAt d bs flag) := by
   cases d with
@@ -145,13 +145,13 @@ theorem binders {bs flag} (values : Values r)
       | in_ x =>
         rw [visit.eq_def] at h
         dsimp only at h ⊢
-        apply seq (valueDomain values ⟨n,(h.split node node).2⟩)
+        apply seq (valueDomain values.prev ⟨n,(h.split node node).2⟩)
         intro t
         check_apart
       | type x =>
         rw [visit.eq_def] at h
         dsimp only at h ⊢
-        apply seq (typeDomain values ⟨n,(h.split node node).2⟩)
+        apply seq (typeDomain values.prev ⟨n,(h.split node node).2⟩)
         intro t
         check_apart
 

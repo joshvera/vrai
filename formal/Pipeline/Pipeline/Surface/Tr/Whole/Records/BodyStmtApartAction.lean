@@ -8,7 +8,6 @@ open _root_.Surface.Check (St M)
 open BodyHistory (bindRun)
 open BodyLimits.Occurrence
 open Sites
-open Calls (CallSite Children)
 
 variable {r : Slot} {d n : Nat} {args : List Arg} {e : Expr}
 
@@ -37,19 +36,24 @@ theorem note {sp} {v : Check.Res} (off : resolution sp ≠ resolution r.sp ∨ v
 def Args (sp : Span) (args : List Arg) :=
   ∀ name e, Arg.mk name e ∈ args → Clear sp (.expr e)
 
-theorem actuals {ps name sp} (values : Values r) (room : Args r.sp args) :
+theorem Safe.positional args : Safe r (Check.positional args) := by
+  unfold Check.positional
+  check_apart
+
+theorem actuals {ps name sp} (values : Values r d) (room : Args r.sp args) :
     Safe r (Check.callArgsAt d args ps name sp) := by
-  intro s t a run hit
-  have go : ∀ {u v}, Children none args u v → r.hit v → r.hit u := by
-    intro u v h
-    generalize eq : (none : Option Expr) = recv at h
-    induction h with
-    | refl => exact id
-    | receiver some => cases eq; contradiction
-    | argument arg run => exact values _ _ _ (room _ _ arg) run
-    | ensure run => exact quiet (Calls.Setup.ensure _ _) run
-    | trans _ _ l h => exact fun a => l (h a)
-  exact go (Calls.arguments run) hit
+  cases d with
+  | zero => rw [Check.callArgsAt.eq_def]; exact failure
+  | succ d =>
+    rw [Check.callArgsAt.eq_def]
+    dsimp only
+    apply seq (Safe.positional _)
+    intro u
+    split
+    · exact failure
+    apply listMap
+    rintro ⟨⟨label,x⟩,t⟩ mem
+    exact values.prev.here x _ (room label x (List.of_mem_zip mem).1)
 
 theorem different {sp target} (room : AtMost (resolution target) (add .resolution sp) 0) :
     resolution sp ≠ resolution target := by
@@ -131,7 +135,7 @@ local macro "action_safe" ne:ident args:ident : tactic => `(tactic|
     | exact failure
     | split | intro a)
 
-theorem action (values : Values r) (room : Clear r.sp (.expr e)) :
+theorem action (values : Values r d) (room : Clear r.sp (.expr e)) :
     Safe r (Check.actionCallAt d e) := by
   cases d with
   | zero => rw [Check.actionCallAt.eq_def]; exact failure
@@ -146,27 +150,27 @@ theorem action (values : Values r) (room : Clear r.sp (.expr e)) :
       cases shape
     case h_1 x m args =>
       obtain ⟨recv,ne,a⟩ := methodParts room
-      have recvRun := values d x none recv
+      have recvRun := values.prev.here x none recv
       have actual : ∀ ps name sp, Safe r (Check.callArgsAt d args ps name sp) :=
-        fun _ _ _ => actuals values a
+        fun _ _ _ => actuals values.prev a
       action_safe ne actual
     case h_2 p loc args =>
       obtain ⟨fn,a⟩ := callParts room
       have ne := pathSpan fn
       have actual : ∀ ps name sp, Safe r (Check.callArgsAt d args ps name sp) :=
-        fun _ _ _ => actuals values a
+        fun _ _ _ => actuals values.prev a
       action_safe ne actual
     case h_3 p ts mem loc args =>
       obtain ⟨fn,a⟩ := callParts room
       obtain ⟨ne,items⟩ := genericParts fn
       have actual : ∀ ps name sp, Safe r (Check.callArgsAt d args ps name sp) :=
-        fun _ _ _ => actuals values a
+        fun _ _ _ => actuals values.prev a
       have inst : ∀ key, Safe r (Check.instGenericAt d key ts loc) := by
         intro key
         apply generic
-        intro x m n
+        intro x m n le
         obtain ⟨_,h⟩ := items x m
-        exact ty values h
+        exact ty (values.prev.down le) h
       apply seq (quiet (Calls.Setup.qualify _))
       intro base
       have check := inst base

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartTail
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
@@ -140,15 +140,7 @@ theorem wrapperTables {raw v u}
     u.resAt = m.resAt ∧ u.monoRes = m.monoRes := by
   obtain ⟨a,inner,expected,_⟩ := trace.continuation
   have first : a.resAt = m.resAt ∧ a.monoRes = m.monoRes := by
-    rw [Check.exprInnerAt,StateT.run_bind,trace.body,okBind] at inner
-    cases mono : m.inMono <;> cases syn : m.synthetic <;> cases recFlag : m.record
-    all_goals
-      repeat' first
-        | solve | cases inner <;> exact ⟨rfl,rfl⟩
-        | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
-            pure_bind,Check.unit,mono,syn,recFlag,Bool.not_false,Bool.not_true,
-            Bool.true_or,Bool.false_or,Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte] at inner
-        | split at inner
+    exact Apart.innerTables trace.body inner
   rw [← first.1,← first.2]
   cases w with
   | none => cases expected; exact ⟨rfl,rfl⟩
@@ -684,9 +676,9 @@ theorem children {k} (sep : Separate sp n pre ann recv args xs tail)
     · exact left before middle
     · exact right middle after
 
-private theorem valuesOfNoChange {k} (no : ¬ Change sp (Hit c sp k)) :
-    Apart.Values ⟨c.key,c.unit,sp,k⟩ := by
-  rintro depth x want ⟨fuel,room⟩ u v a run late
+private theorem valuesOfNoChange {k limit} (no : ¬ Change sp (Hit c sp k)) :
+    Apart.Values ⟨c.key,c.unit,sp,k⟩ limit := by
+  rintro depth _ x want ⟨fuel,room⟩ u v a run late
   apply Classical.byContradiction
   intro early
   exact no ⟨x,depth,want,u,a,v,⟨fuel,room⟩,run,early,late⟩
@@ -720,7 +712,7 @@ theorem later {state k} (room : AtMost (resolution sp) (suffix n xs tail) 0)
     simp only [steps,List.forIn_nil,pure_bind] at run
     apply Classical.byContradiction
     intro no
-    exact before ((Apart.tail (valuesOfNoChange no) d).1 tail state ⟨n,room⟩ run after)
+    exact before ((Apart.tail d (valuesOfNoChange no)).1 tail state ⟨n,room⟩ run after)
   | cons x xs ih =>
     obtain ⟨a,head,rest⟩ := stepsCons run
     obtain ⟨first,last⟩ := room.suffixCons
@@ -758,10 +750,51 @@ theorem headChange {k}
       exact before (Apart.ty (valuesOfNoChange no) (sep.annotation _ rfl) h mid)
   · exact children sep path mid after
 
+/-- The least fuel of a counterexample supplies the recursive hypotheses
+for both ordinary expression checks and uncoerced probes. -/
+theorem bodyWrite {k} (change : Change sp (Hit c sp k)) :
+    Apart.BodyWrite ⟨c.key,c.unit,sp,k⟩ := by
+  apply Classical.byContradiction
+  intro no
+  let r : Apart.Slot := ⟨c.key,c.unit,sp,k⟩
+  have step : ∀ d, Apart.Bodies r d := by
+    intro d
+    induction d with
+    | zero => intro j lt; omega
+    | succ d ih =>
+      intro j lt
+      by_cases smaller : j < d
+      · exact ih j smaller
+      have eq : j = d := by omega
+      subst j
+      have values : Apart.Values r d := by
+        intro depth le x w clear s t v run hit
+        obtain ⟨i,raw,u,rfl,trace⟩ := BodyExpr.traceExpr run
+        apply ih i (by omega) x w clear trace.body
+        unfold Apart.Slot.hit at hit
+        rw [(Calls.wrapperTables trace).2] at hit
+        exact hit
+      intro x w clear a b raw run late
+      apply Classical.byContradiction
+      intro early
+      cases d with
+      | zero => rw [Check.exprBodyAt.eq_def] at run; contradiction
+      | succ d =>
+        by_cases remaining : Apart.Remaining x.k
+        · exact no ⟨x,d,w,a,raw,b,clear,values.prev,ih,remaining,run,early,late⟩
+        · exact early (Apart.simple values.prev clear remaining run late)
+  obtain ⟨x,d,w,a,v,b,clear,run,early,late⟩ := change
+  obtain ⟨i,raw,u,rfl,trace⟩ := BodyExpr.traceExpr run
+  apply early
+  apply step (i+1) i (Nat.lt_succ_self _) x w clear trace.body
+  unfold Hit at late
+  rw [(Calls.wrapperTables trace).2] at late
+  exact late
+
 def Inherited (c : Cx) (sp : Span) (k : String) : Prop :=
     (c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none ∧
       c.st.resAt.get? (c.unit,sp.lo,sp.hi) = some (.fn k)) ∨
-    Change sp (Hit c sp k)
+    Apart.BodyWrite ⟨c.key,c.unit,sp,k⟩
 
 end Sites
 
@@ -780,6 +813,7 @@ theorem StmtReached.inherited {sp recv args k}
   | @specialized g model final history i q ss loc start finish same atBlock key action
       body entered prev block _ empty hit _ =>
     right
+    apply Sites.bodyWrite
     have eq := same.symm.trans here.finalState
     clear same
     subst final

@@ -64,16 +64,27 @@ theorem body {f : M α} {x} (h : Safe r f) : Safe r (Check.withBody x f) := by
 def Clear (sp : Span) (x : Node) :=
   ∃ n, Sites.AtMost (Sites.resolution sp) (visit n x) 0
 
-def Values (r : Slot) := ∀ d e w, Clear r.sp (.expr e) → Safe r (Check.exprAt d e w)
+/-- Restrict recursive expression checks to the fuel already covered by
+the induction. The occurrence walk has an independent depth. -/
+def Values (r : Slot) (limit : Nat) :=
+  ∀ d, d ≤ limit → ∀ e w, Clear r.sp (.expr e) → Safe r (Check.exprAt d e w)
 
-theorem endpoint {x dec} (v : Values r) (clear : Clear r.sp (.expr x)) :
+theorem Values.down {m} (v : Values r d) (h : m ≤ d) : Values r m :=
+  fun _ le => v _ (Nat.le_trans le h)
+
+theorem Values.prev (v : Values r (d+1)) : Values r d := v.down (Nat.le_succ _)
+
+theorem Values.here (v : Values r d) : ∀ e w, Clear r.sp (.expr e) → Safe r (Check.exprAt d e w) :=
+  v _ (Nat.le_refl _)
+
+theorem endpoint {x dec} (v : Values r d) (clear : Clear r.sp (.expr x)) :
     Safe r (Check.boundConstAt d x dec) := by
   intro s t key run hit
   cases d with
   | zero => rw [Check.boundConstAt.eq_def] at run; contradiction
   | succ d =>
     obtain ⟨_,z,name,check,write⟩ := BodyLayout.endpointWrite run
-    apply body (v _ _ _ clear) check
+    apply body (v.prev.here _ _ clear) check
     unfold Check.recordBound at write
     dsimp only at write
     repeat' first | split at write | contradiction | (cases write; exact hit)
@@ -172,35 +183,35 @@ elab "check_apart" : tactic => do
   replaceMainGoal []
 
 theorem generic {key sp} {args : List TypeExpr}
-    (items : ∀ t ∈ args, ∀ d, Safe r (Check.tyAt d t)) :
+    (items : ∀ t ∈ args, ∀ j ≤ d, Safe r (Check.tyAt j t)) :
     Safe r (Check.instGenericAt d key args sp) := by
   cases d with
   | zero => rw [Check.instGenericAt.eq_def]; exact failure
   | succ d =>
-    have all : Safe r (args.mapM (Check.tyAt d)) := listMap fun x m => items x m _
+    have all : Safe r (args.mapM (Check.tyAt d)) := listMap fun x m => items x m _ (Nat.le_succ _)
     rw [Check.instGenericAt.eq_def]
     dsimp only
     check_apart
 
 private theorem path {p sp} {args : List TypeExpr}
-    (items : ∀ t ∈ args, ∀ d, Safe r (Check.tyAt d t)) :
+    (items : ∀ t ∈ args, ∀ j ≤ d, Safe r (Check.tyAt j t)) :
     Safe r (Check.tyAt (d+1) (.mk (.path p args) sp)) := by
   have head : Safe r (Check.tyAt d args.head!) := by
     cases args
     · exact emptyTuple _
-    · exact items _ (.head _) _
+    · exact items _ (.head _) _ (Nat.le_refl _)
   have index : ∀ i : Nat, Safe r (Check.tyAt d args[i]!) := by
     intro i
     rw [getElem!_def]
     cases h : args[i]? with
     | none => exact emptyTuple _
-    | some t => exact items _ (List.mem_of_getElem? h) _
+    | some t => exact items _ (List.mem_of_getElem? h) _ (Nat.le_refl _)
   have inst : ∀ key, Safe r (Check.instGenericAt d key args sp) := fun _ => generic items
   rw [Check.tyAt.eq_def]
   dsimp only
   check_apart
 
-theorem ty {x} (values : Values r)
+theorem ty {x} (values : Values r d)
     (room : Sites.AtMost (Sites.resolution r.sp) (visit n (.ty x)) 0) :
     Safe r (Check.tyAt d x) := by
   induction n generalizing d x with
@@ -215,7 +226,7 @@ theorem ty {x} (values : Values r)
         rw [visit.eq_def] at room
         dsimp only at room
         rw [Check.tyAt.eq_def]
-        exact seq (listMap fun x m => ih (room.each (fun _ => Sites.node) x m)) fun _ => ret
+        exact seq (listMap fun x m => ih values.prev (room.each (fun _ => Sites.node) x m)) fun _ => ret
       | fnType => rw [Check.tyAt.eq_def]; exact failure
       | anyTrait =>
         rw [Check.tyAt.eq_def]
@@ -226,10 +237,10 @@ theorem ty {x} (values : Values r)
         dsimp only at room
         obtain ⟨l,h⟩ := room.split Sites.node Sites.node
         rw [Check.tyAt.eq_def]
-        exact seq (endpoint values ⟨_,l⟩) fun _ => seq (endpoint values ⟨_,h⟩) fun _ => ret
+        exact seq (endpoint values.prev ⟨_,l⟩) fun _ => seq (endpoint values.prev ⟨_,h⟩) fun _ => ret
       | path p ts =>
         rw [visit.eq_def] at room
         dsimp only at room
-        exact path fun x m _ => ih (room.each (fun _ => Sites.node) x m)
+        exact path fun x m _ le => ih (values.prev.down le) (room.each (fun _ => Sites.node) x m)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Apart

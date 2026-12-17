@@ -1033,6 +1033,17 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "the binder domain lost its specialized call")
   unless (finish.monoRes.get? ("test",0,key.lo,key.hi)).isNone do
     throw (IO.userError "a tail branch wrote to an absent path")
+  let nonePath : SExpr := .mk (.path ⟨[⟨"None",⟨203,207⟩⟩],⟨203,207⟩⟩) ⟨203,207⟩
+  let collection : SExpr := .mk (.seq [nonePath,probe "pick" 211 []]) ⟨202,218⟩
+  let later := { act with callables := act.callables.insert "pick" (.fn [] (.option .bool)) }
+  let .ok (inferred,observed) := (Check.exprAt 28 collection none).run later
+    | throw (IO.userError "sequence type inference from the later call failed")
+  let some (.fn "pick") := observed.monoRes.get? ("test",0,211,215)
+    | throw (IO.userError "the first context-free element lost its function target")
+  let some (.ctor (.option .bool) 0) := observed.monoRes.get? ("test",0,203,207)
+    | throw (IO.userError "an earlier None did not use the inferred Option constructor")
+  unless inferred.ty == .seq (.option .bool) && (observed.monoRes.get? ("test",0,202,218)).isNone do
+    throw (IO.userError "sequence inference changed the result type or wrote at the parent")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1594,6 +1605,12 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.Safe.allM, ``Apart.Safe.go, ``Apart.Safe.finite, ``Apart.Safe.notePat,
     ``Apart.Safe.exhaustive, ``Apart.valueDomain, ``Apart.typeDomain, ``Apart.binders,
     ``Apart.clearBlock, ``Apart.stepBranch, ``Apart.ifParts, ``Apart.tail,
+    ``Calls.Setup.declaration, ``Apart.Values.down, ``Apart.Values.prev, ``Apart.Values.here,
+    ``Apart.Safe.unit, ``Apart.Safe.q, ``Apart.Safe.lookup, ``Apart.Safe.usedCtor,
+    ``Apart.Safe.usedCtorPath, ``Apart.Safe.needsContextAt, ``Apart.Safe.needsContext,
+    ``Apart.Safe.scalarType?, ``Apart.Safe.derivedField, ``Apart.Safe.constTyAt,
+    ``Apart.Safe.pathExprAt, ``Apart.innerTables, ``Apart.inner, ``Apart.Safe.findM?,
+    ``Apart.defaultClear, ``Apart.sameType, ``Apart.mapParts, ``Apart.simple, ``Sites.bodyWrite,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
