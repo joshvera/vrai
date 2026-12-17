@@ -40,9 +40,9 @@ jobs:
       - name: Require the original recursion failure and the corrected TLC result
         run: just --justfile ci/experimental/tlc116/justfile controls
 
-      - name: Replay direct PBT draws against the historical manifest
+      - name: Recover and replay all 17 manifest entries
         if: success() || failure() && steps.prepare.outcome == 'success'
-        run: just --justfile ci/experimental/tlc116/justfile direct
+        run: just --justfile ci/experimental/tlc116/justfile replay
 
   scan-logs:
     needs: [controls]
