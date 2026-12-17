@@ -8,8 +8,7 @@ the domain scan and the ordered checker writes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
-open BodyStmt (TupleTargets Separate Frame)
-open BodyStmt.TupleLet (Input)
+open BodyStmt (TupleTargets Separate)
 open BodyHistory (bindRun)
 
 variable {Φ : FnTyEnv} {Γ : TyEnv} {c cx : Cx} {d n k : Nat} {sp pos : Span}
@@ -60,7 +59,7 @@ private theorem binderSafe (c : Cx) : BodyStmt.TupleLet.Safe c.deeper (c.temp "b
 /-- The binder loop pushes "(tuple)" before letPatternAt pushes it
 again. Use the statement induction for all nested projections. They
 read the original scrutinee, even when a later tuple hides the slot. -/
-theorem tupleBinding {a : Cx} (frame : Frame b Γ c)
+theorem tupleBinding {a : Cx} (frame : BodyStmt.Frame b Γ c)
     (sep : Separate c) (slots : TupleTargets c) (free : c.temp "b" ∉ c.live)
     (write : (Check.bind "(tuple)" t).run b = .ok ((),m))
     (run : (Check.letPatternAt d (.mk (.tuple ps) sp) t .none).run m = .ok ((),z))
@@ -75,7 +74,7 @@ theorem tupleBinding {a : Cx} (frame : Frame b Γ c)
     have ne : y ≠ x := fun eq => free (by rw [eq] at mem; exact mem)
     simp [Δ,TyEnv.extend,ne]
   have prior := frame.preserve keep
-  have input : Input c.deeper x τ b Δ c.locals :=
+  have input : BodyStmt.TupleLet.Input c.deeper x τ b Δ c.locals :=
     ⟨⟨prior.unit,prior.owner,prior.active,prior.recording,prior.scope.receiver,prior.scope.visible⟩,
       sep,slots,by simp [Δ,TyEnv.extend]⟩
   cases write
@@ -93,7 +92,7 @@ theorem tupleBinding {a : Cx} (frame : Frame b Γ c)
     unfold x at ok
     simp only [bindPat,matchBinding,ok,Bind.bind,Except.bind,pure,Except.pure]
     rfl
-  have scope : Frame z (BodyStmt.letEnv ls Δ) next := by
+  have scope : BodyStmt.Frame z (BodyStmt.letEnv ls Δ) next := by
     refine ⟨post.frame.unit,post.frame.owner,post.frame.active,post.frame.recording,
       post.frame.scope.receiver,?_⟩
     intro y u info seen
@@ -227,8 +226,8 @@ theorem mapDomainValue {e : SExpr} {w : Option Check.Ty}
     obtain ⟨i,v,rfl,expr,ty⟩ := valueDomainRun (w := w) (d := j) (e := e) run
     exact ⟨i,v,rfl,expr,ty⟩
 
-private theorem afterNote (frame : Frame b Γ c)
-    (note : (Check.notePat sp t).run b = .ok ((),m)) : Frame m Γ c := by
+private theorem afterNote (frame : BodyStmt.Frame b Γ c)
+    (note : (Check.notePat sp t).run b = .ok ((),m)) : BodyStmt.Frame m Γ c := by
   unfold Check.notePat at note
   simp only [StateT.run_bind,StateT.run_get,pure_bind,frame.recording,Bool.not_true,
     Bool.false_eq_true,↓reduceIte,frame.owner] at note
@@ -264,7 +263,7 @@ def BinderInputs (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c target : Cx) (s
     (p : _root_.Surface.Pattern) (dom : _root_.Surface.Domain) : Prop :=
   ∀ t b u, (checkDomain d dom).run s = .ok (t,b) →
     (Check.notePat p.sp t).run b = .ok ((),u) → BinderWrite d t u m p →
-    Frame b Γ c ∧ PatternHistory u c p.sp ∧ DomainIH l d n Φ Γ cx c s b dom t ∧
+    BodyStmt.Frame b Γ c ∧ PatternHistory u c p.sp ∧ DomainIH l d n Φ Γ cx c s b dom t ∧
     (∀ ps sp, p = .mk (.tuple ps) sp → TupleTargets target ∧ target.temp "b" ∉ target.live)
 
 /-- Both prefixes are required. A domain may depend on an earlier
@@ -301,7 +300,7 @@ theorem BinderScan.domain
     (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
     (checked : (checkDomain d dom).run s = .ok (t,b))
     (note : (Check.notePat p.sp t).run b = .ok ((),m))
-    (frame : Frame m Γ c) (hist : PatternHistory m c p.sp)
+    (frame : BodyStmt.Frame m Γ c) (hist : PatternHistory m c p.sp)
     (domain : DomainIH l d n Φ Γ cx c s b dom t) :
     ∃ σ, DomainChild n Φ Γ c p.sp dom t σ ∧ Front.lay c.st Front.layDepth t = some σ ∧
       (BodyLimits.simple p = none → BodyLimits.pattern a true (n+1) t p = .ok ()) := by
@@ -338,7 +337,7 @@ theorem scannedChildren
   | name write => exact quantNameBinding frame write layout
   | @tuple u ps sp write parts =>
     obtain ⟨targets,free⟩ := slots ps sp rfl
-    have scope : Frame _ Δ (c.quantScope (.mk (.tuple ps) sp)) :=
+    have scope : BodyStmt.Frame _ Δ (c.quantScope (.mk (.tuple ps) sp)) :=
       ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
     exact (tupleBinding (Φ := Φ) scope (tupleSeparate c) targets free write parts
       layout (pattern rfl) (Nat.le_refl _)).1
@@ -590,7 +589,7 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) →
       Front.lay st Front.layDepth t = some σ →
-      Frame b Γ cx ∧ PatternHistory m cx pos ∧
+      BodyStmt.Frame b Γ cx ∧ PatternHistory m cx pos ∧
       match dom with
       | .in_ e => ∀ i a, d = i+2 →
           (Check.exprAt i e ((mapWants w).1.map .set)).run s = .ok (a,b) →
@@ -603,7 +602,7 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
       (Check.exprAt d value (mapWants w).2).run u = .ok (a,y) →
       Check.leave.run y = .ok ((),after) →
       Front.lay st Front.layDepth t = some σ → Front.lay st Front.layDepth a.ty = some ξ →
-      Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
+      BodyStmt.Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
       Separate (cx.bind x.text) → BodyLimits.AtTypeScan l cx (k+1) value →
       ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r) :
     BodyExpr.Ready (k+2) Φ Γ cx (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
@@ -713,7 +712,7 @@ private theorem namedBinding {mode : BodyLimits.Mode} {u : St}
     (inputs : BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u
       (.mk (.path ⟨[x],path⟩) pos) dom) :
     ∃ σ, DomainChild k Φ Γ cx pos dom t σ ∧ Front.lay cx.st Front.layDepth t = some σ ∧
-      Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) := by
+      BodyStmt.Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) := by
   obtain ⟨post,hist,domain,_⟩ := inputs t b m run note (.name write)
   have frame := afterNote post note
   obtain ⟨a,visit,same,entries,child⟩ := scan.entry
@@ -752,7 +751,7 @@ theorem scannedChoose
         .ok (([t],[]),u) →
       (Check.blockAt (d+1) (.mk ss tail bsp) (some .bool)).run u = .ok (a,y) →
       Check.leave.run y = .ok ((),after) → Front.lay cx.st Front.layDepth t = some τ →
-      Frame u (Γ.extend ((cx.quantVar x.text).name x.text) τ) ((cx.quantVar x.text).bind x.text) →
+      BodyStmt.Frame u (Γ.extend ((cx.quantVar x.text).name x.text) τ) ((cx.quantVar x.text).bind x.text) →
       Separate ((cx.quantVar x.text).bind x.text) →
       BodyLimits.Scanned l cx k (.block false (.mk ss tail bsp)) →
       ∃ r, trBlockAt (k+1) Φ (Γ.extend ((cx.quantVar x.text).name x.text) τ)
@@ -832,10 +831,10 @@ private theorem sumAsSet {u : St}
 
 private theorem sumFrame {σ : Ty} {u : St}
     (free : cx.temp "sa" ∉ cx.live)
-    (frame : Frame m Γ cx)
+    (frame : BodyStmt.Frame m Γ cx)
     (write : (Check.bind x.text t).run m = .ok ((),u))
     (layout : Front.lay cx.st Front.layDepth t = some σ) :
-    Frame u ((Γ.extend (cx.temp "sa") (.pair .int (.set σ))).extend
+    BodyStmt.Frame u ((Γ.extend (cx.temp "sa") (.pair .int (.set σ))).extend
       ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).deeper.bind x.text) := by
   have keep : BodyStmt.Preserves cx Γ (Γ.extend (cx.temp "sa") (.pair .int (.set σ))) := by
     intro y h
@@ -885,8 +884,8 @@ theorem scannedSum
       (Check.blockAt (d+1) (.mk ss tail bsp) none).run u = .ok (a,y) →
       Check.isInt a.ty = true → Check.leave.run y = .ok ((),after) →
       Front.lay cx.st Front.layDepth t = some σ →
-      Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) →
-      Frame u ((Γ.extend (cx.temp "sa") (.pair .int (.set σ))).extend
+      BodyStmt.Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) →
+      BodyStmt.Frame u ((Γ.extend (cx.temp "sa") (.pair .int (.set σ))).extend
         ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).deeper.bind x.text) →
       Separate ((cx.quantVar x.text).bind x.text) →
       BodyLimits.Scanned l cx k (.block false (.mk ss tail bsp)) →
@@ -935,7 +934,7 @@ theorem scannedRandom
     (sep : Separate cx)
     (domain : ∀ i a m t, d = i+1 → (Check.exprAt i set none).run before = .ok (a,m) →
       a.ty = .set t → BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.value set) →
-      Frame m Γ cx ∧ ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
+      BodyStmt.Frame m Γ cx ∧ ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
         tr k Φ Γ cx set = .ok ⟨.set σ,u⟩)
     (body : ∀ t σ m s u a y,
       (Check.valueDomainAt d set none false).run before = .ok (t,m) →
@@ -943,7 +942,7 @@ theorem scannedRandom
       (Check.bind x.text t).run s = .ok ((),u) →
       (Check.blockAt d (.mk ss tail bsp) (some state)).run u = .ok (a,y) →
       Check.leave.run y = .ok ((),after) →
-      Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
+      BodyStmt.Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
       Separate (cx.bind x.text) →
       BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.block false (.mk ss tail bsp)) →
       ∃ r, trBlock k Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ss tail = .ok ⟨τ,r⟩) :
@@ -961,7 +960,7 @@ theorem scannedRandom
   cases done
   obtain ⟨i,p,depth,expr,setTy⟩ := domainValue (d := d) (e := set) source
   obtain ⟨frame,σ,v,layout,read⟩ := domain i p m t depth expr setTy paid
-  have entered : Frame s Γ cx := by
+  have entered : BodyStmt.Frame s Γ cx := by
     cases entry
     exact ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
   have post := entered.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write layout
