@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtCommitted
 import Pipeline.Surface.Tr.Whole.Records.BodyCases
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
@@ -416,15 +417,6 @@ theorem StmtPath.guardDepth (path : StmtPath rs tail step d b xs n Γ c) : n+1 <
   | root => cases step <;> decide
   | suffix _ _ _ ih => omega
 
-/-- The remaining prefix data are checker facts only. The scanner,
-translator and layout equations follow from them. -/
-def ConstructorFacts (rs : RequestRoots st) : Prop :=
-  ∀ {d b p e s xs tail n Γ c v u pat a},
-    StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
-    (Check.exprAt d e none).run b = .ok (v,u) →
-    (Check.patternAt d p v.ty none).run u = .ok (pat,a) →
-    c.unit < c.st.units.size ∧ c.st.opaqueTys = [] ∧ Guard.Prefixes (scanCx c) d u p v.ty
-
 def ConstructorsAt (rs : RequestRoots st) : Prop :=
   ∀ {d b p e s xs tail n Γ c v u pat a},
     StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
@@ -433,9 +425,9 @@ def ConstructorsAt (rs : RequestRoots st) : Prop :=
     Guard.Lookups (scanCx c) d u p v.ty
 
 theorem constructorReads (selected : BodyLimits.roots st = .ok rs)
-    (read : GuardTypeAt rs) (history : ConstructorFacts rs) : ConstructorsAt rs := by
+    (read : GuardTypeAt rs) : ConstructorsAt rs := by
   intro d b p e s xs tail n Γ c v u pat a here expr checked
-  obtain ⟨unit,clear,facts⟩ := history here expr checked
+  obtain ⟨unit,clear,facts⟩ := constructorFacts selected here expr checked
   obtain ⟨_,raw,hit,scan⟩ := here.matchRead selected
   rw [read here expr hit] at scan
   exact facts.lookups unit clear (Nat.lt_of_succ_lt_succ here.path.guardDepth) scan
@@ -455,9 +447,6 @@ structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F
     (Check.exprAt d e none).run b = .ok (v,u) → Scanned 1000 (scanCx c) n (.value e) →
     ∃ σ t, Front.lay st Front.layDepth v.ty = some σ ∧ tr n Φ Γ c e = .ok ⟨σ,t⟩ ∧
       u.within = b.within ∧ BodyEntry.Scope u Γ c
-  /-- Only the table reads at the successfully checked pattern prefixes.
-  The pattern translation, test, ordered lets and suffix frame are derived. -/
-  constructors : ConstructorFacts rs
   tail : ∀ {d state b e z n Γ c σ},
     ActionReached rs (d+1) state b [] e z n Γ c alg out →
     Front.lay st Front.layDepth state = some σ → TailChildren Γ c alg out state σ d n b z e
@@ -497,7 +486,7 @@ theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
       rw [← here.site.finalState] at layout
       obtain ⟨r,run,test,ready,owner',scope'⟩ := Guard.matching (Φ := Φ) (a := scanCx c)
         frame here.site.path.separate here.site.path.spare rfl rfl
-        (constructorReads selected (GuardStorage.read ih.lookup) ih.constructors here.site expr pat) pat miss layout seen
+        (constructorReads selected (GuardStorage.read ih.lookup) here.site expr pat) pat miss layout seen
       exact ⟨_,_,σ,t,r,expr,lay,term,run,test,ready,patternPost here.site.finalState
         ((patternCaller Φ n).1 _ _ _ _ _ _ run) here.site.frame
         (((Pass.step (d+1)).stepStmtAt _).run head) (owner'.trans owner) scope'⟩

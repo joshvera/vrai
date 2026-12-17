@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.CheckerRegistration
+import Pipeline.Surface.Tr.Whole.Records.CheckerAliases
 /-! Strong induction on checker depth. Each step uses the same smaller
 depth for all mutually recursive calls. Stamping a method consumes
 another level before checking its parameter and result types. -/
@@ -51,14 +51,14 @@ structure Step (n : Nat) : Prop where
   instGenericAt : ∀ a b c, Safe (Check.instGenericAt n a b c)
   instTysAt : ∀ a b c, Safe (Check.instTysAt n a b c)
   matchPatAt : ∀ a b c d e, Safe (Check.matchPatAt n a b c d e)
-  stampImplAt : ∀ a b c d, Safe (Check.stampImplAt n a b c d)
+  stampImplAt : ∀ u i o sub b r, (Located r → u < r.units.size) → From b r (Check.stampImplAt n u i o sub)
   ensureMonoAt : ∀ a, Safe (Check.ensureMonoAt n a)
   pureMethodAt : ∀ a b, Safe (Check.pureMethodAt n a b)
   selfCallAt : ∀ a b c d e, Safe (Check.selfCallAt n a b c d e)
 
 private theorem boundWrite {b s y k z p name}
     (hit : (liftM (Check.recordBound s p name) : M _).run s = .ok ((k,z),y)) :
-    Effect b s z := by
+    Progress b s z := by
   cases h : Check.recordBound s p name with
   | error d => rw [h] at hit; contradiction
   | ok val =>
@@ -101,10 +101,9 @@ theorem advance_bareAliasStepAt {n} (_ih : Step n) a : Safe (Check.bareAliasStep
   dsimp -zeta only
   checker_effect
 
-theorem advance_typeNamedAt {n} (_ih : Step n) a b : Safe (Check.typeNamedAt (n+1) a b) := by
-  rw [Check.typeNamedAt.eq_def]
-  dsimp -zeta only
-  checker_effect
+theorem advance_typeNamedAt {n} (ih : Step n) a b : Safe (Check.typeNamedAt (n+1) a b) := by
+  intro on r s pre v t run
+  exact pre.trans (aliasRun ih.bareAliasStepAt ih.tyAt run).1.weaken
 
 theorem advance_constTyAt {n} (_ih : Step n) a b : Safe (Check.constTyAt (n+1) a b) := by
   rw [Check.constTyAt.eq_def]

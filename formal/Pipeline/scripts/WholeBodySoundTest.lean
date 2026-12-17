@@ -30,14 +30,14 @@ theorem withFamilyLayouts (modes : Modes)
       Expressions rs ∧ BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
       (∀ e v z, BodyStmt.ResultStorage rs (checkDepth-1) (some .bool) e v z .bool) ∧
       BodyStmt.ActionLetChildren rs (Alg.act .empty p.S) ∧ BodyStmt.GuardStorage rs ∧
-      BodyStmt.ConstructorFacts rs ∧ BodyStmt.PendingChildren rs p.S) :
+      BodyStmt.PendingChildren rs p.S) :
     Sound (checkedBodies Layout) := by
   apply familySound modes Layout.sound
   intro p rs layout selected
-  obtain ⟨expr,laws,rhs,result,binding,read,ctors,step⟩ := families layout selected
+  obtain ⟨expr,laws,rhs,result,binding,read,step⟩ := families layout selected
   exact ⟨expr,BodyStmt.remainder modes selected.selected expr laws rhs
     (fun e v z => BodyStmt.ResultStorage.read (result e v z))
-    binding (BodyStmt.GuardStorage.read read) ctors step⟩
+    binding (BodyStmt.GuardStorage.read read) step⟩
 
 /-- Changing only a path span must fail, even for two occurrences of the
 same declaration. A key lookup or unordered membership would lose this. -/

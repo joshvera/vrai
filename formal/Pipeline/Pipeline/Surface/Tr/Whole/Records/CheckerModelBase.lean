@@ -19,8 +19,14 @@ theorem Safe.declareTypeName a b : ∀ r, From false r (Check.declareTypeName a 
   checker_effect
 
 theorem Safe.pushType a : Safe (Check.pushType a) := by
-  unfold Check.pushType
-  checker_effect
+  intro b r s pre v t h
+  cases h
+  apply pre.trans
+  refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,id,
+    fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,fun _ _ => rfl,fun _ _ h => h⟩⟩
+  · simp
+  · intro i h
+    exact (Array.getElem?_push_lt h).trans (Array.getElem?_eq_getElem h).symm
 
 theorem Safe.givenType a : Safe (Check.givenType a) := by
   unfold Check.givenType
@@ -50,11 +56,11 @@ theorem Safe.fields a : Safe (Check.fields a) := by
   unfold Check.fields
   checker_effect
 
-theorem Safe.setKind a b : Safe (Check.setKind a b) := by
+theorem Safe.setKind a b : ∀ r, From false r (Check.setKind a b) := by
   unfold Check.setKind
   checker_effect
 
-theorem Safe.defineTypes : Safe (Check.defineTypes) := by
+theorem Safe.defineTypes : ∀ r, From false r (Check.defineTypes) := by
   unfold Check.defineTypes
   checker_effect
 

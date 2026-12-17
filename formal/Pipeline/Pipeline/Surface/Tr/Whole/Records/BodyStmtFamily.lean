@@ -17,7 +17,7 @@ variable {st : St} {rs : RequestRoots st} {S : Ty}
 uncoerced scrutinee type is a recording obligation. -/
 theorem guardCases (selected : BodyLimits.roots st = .ok rs)
     (modes : Modes) (expr : Expressions rs)
-    (read : GuardTypeAt rs) (ctors : ConstructorFacts rs) : GuardCases rs where
+    (read : GuardTypeAt rs) : GuardCases rs where
   recorded := by
     intro d b p e s xs tail n Γ c v u here run
     obtain ⟨_,raw,hit,_⟩ := here.matchRead selected
@@ -39,7 +39,7 @@ theorem guardCases (selected : BodyLimits.roots st = .ok rs)
     rw [← here.finalState] at layout
     obtain ⟨r,matched,test,ready,owner,scope⟩ :=
       Guard.matching (Φ := .empty) (a := scanCx c) frame here.path.separate
-        here.path.spare rfl rfl (constructorReads selected read ctors here run checked) checked miss layout scan
+        here.path.spare rfl rfl (constructorReads selected read here run checked) checked miss layout scan
     refine ⟨fun _ => ⟨r,matched,ready,test⟩,?_⟩
     intro other translated
     have eq := Except.ok.inj (translated.symm.trans matched)
@@ -59,11 +59,11 @@ theorem remainder (modes : Modes) (selected : BodyLimits.roots st = .ok rs)
     (expr : Expressions rs) (laws : LetLookups rs) (rhs : RhsChildren rs .empty)
     (result : ∀ e v z, ResultRead rs (checkDepth-1) (some .bool) e v z .bool)
     (binding : ActionLetChildren rs (Alg.act .empty S))
-    (read : GuardTypeAt rs) (ctors : ConstructorFacts rs) (step : PendingChildren rs S) :
+    (read : GuardTypeAt rs) (step : PendingChildren rs S) :
     Remainder rs S where
   values e v z := valueBindings selected laws rhs (result e v z)
   actions _ _ := actionLets selected laws rhs binding
-  guards := guardCases selected modes expr read ctors
+  guards := guardCases selected modes expr read
   step := by
     intro b e z n Γ c here pending
     exact here.translateTail (d := checkDepth-2) selected (fun _ layout => step here pending layout)

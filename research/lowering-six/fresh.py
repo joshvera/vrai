@@ -172,6 +172,26 @@ def current_pairs() -> bytes:
     return r.serialize_rows(rows)
 
 
+def current_expected() -> r.Expected:
+    """Pin the current nested-let diagnostic without modifying a measured difference."""
+    expected = r.load_expected(current_pairs())
+    # bindingWrites emits a slot for each subtuple. The first differing
+    # projection is now in v5, so both 120-character windows move.
+    diagnostic = (
+        "lifted: …v3 = <v1, v2>; let v4 = v3.1; let v5 = v4.1; let v6 = v4.2; "
+        "let v7 = v3.2; let v8 = v7.1; let v9 = v7.2; let v10 = <(v5 …\n"
+        "      elab: …v3 = <v1, v2>; let v4 = v3.1; let v5 = v3.1.1; let v6 = v3.1.2; "
+        "let v7 = v3.2; let v8 = v3.2.1; let v9 = v3.2.2; let v10…"
+    )
+    [verdict] = [row["verdict"] for row in expected.comparisons
+                 if (row["entry"], row["model"]) == ("specs/sliding_puzzles.spock", "klotski")]
+    for route in (verdict, verdict["proved"]):
+        [diff] = route["diffs"]
+        r.expect(diff["part"], "next", "klotski nested tuple")
+        diff["diff"] = diagnostic
+    return expected
+
+
 def main(current: bool, out: Path) -> None:
     base = r.REPO / "pinned"
     subject = r.REPO if current else base
@@ -187,7 +207,7 @@ def main(current: bool, out: Path) -> None:
     r.record_tool(pipeline)
     data = (r.HERE.parent / "translation-gaps/inventory.jsonl").read_bytes()
     models = r.cases(data)
-    expected = r.load_expected(current_pairs() if current else None)
+    expected = current_expected() if current else r.load_expected()
     improved = set()
     # 23ea2065 changed only the whole-model comparison on these six entries.
     # Fixtures.lean still probes raw aeqA on the same eight action pairs.

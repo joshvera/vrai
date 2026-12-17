@@ -92,25 +92,142 @@ private theorem advance_instGenericAt {n} (_ih : Step n) a b c : Safe (Check.ins
   dsimp -zeta only
   checker_effect
 
+/-- Reserve the next id, elaborate the fields (which may allocate
+further instances), then fill the reserved slot. Both writes are
+outside the old array, and all old generic origins survive. -/
+private theorem allocate {α : Type} {lock r} {key : String} {tys : List Check.Ty}
+    {name unit initial} {f : M α} (kind : α → Check.DefKind) (safe : Safe f) :
+    From lock r (do
+      let reserve : M Nat := do
+        let id := (← get).types.size
+        modify fun s => {s with
+          types := s.types.push ⟨name,initial⟩
+          typeUnits := s.typeUnits.push unit
+          monoTypes := ((key,tys),.def_ id) :: s.monoTypes
+          monoOrigin := s.monoOrigin.insert id (key,tys) }
+        pure id
+      let id ← reserve
+      let fields ← f
+      modify fun s => {s with types := s.types.modify id fun d => {d with kind := kind fields}}
+      return Check.Ty.def_ id) := by
+  intro s pre v t ok
+  obtain ⟨id,m,first,rest⟩ := bindRun ok
+  obtain ⟨fields,z,body,last⟩ := bindRun rest
+  cases first
+  cases last
+  have h : Progress true _ _ := safe.progress body
+  have keep := h.tables rfl
+  apply pre.trans
+  refine Progress.weaken ⟨⟨h.input,h.cur,h.record,h.names,h.order,h.outside,?_⟩,h.clear,h.located,fun _ =>
+    ⟨keep.units,keep.names,keep.generic,keep.globals,?_,?_,?_,keep.cache⟩⟩
+  · intro nd
+    refine (Growth.unchanged (s := s) (t := _) ?_ ?_ ?_).trans ((h.growth nd).trans
+      (Growth.unchanged rfl rfl rfl)) <;> rfl
+  · simpa only [Array.size_modify] using Nat.le_trans (Nat.le_succ s.types.size)
+      (by simpa only [Array.size_push] using keep.size : s.types.size+1 ≤ z.types.size)
+  · intro j lt
+    rw [Array.getElem?_modify,ite_eq_right (Nat.ne_of_lt lt).symm,keep.rows j
+      (by simp only [Array.size_push]; omega)]
+    exact (Array.getElem?_push_lt lt).trans (Array.getElem?_eq_getElem lt).symm
+  · intro j lt
+    rw [keep.origin j (by simp only [Array.size_push]; omega)]
+    exact (Std.HashMap.get?_insert).trans (ite_eq_right (by simpa using (Nat.ne_of_lt lt).symm))
+
 private theorem advance_instTysAt {n} (_ih : Step n) a b c : Safe (Check.instTysAt (n+1) a b c) := by
   rw [Check.instTysAt.eq_def]
-  dsimp -zeta only
-  checker_effect
+  dsimp only
+  intro lock r
+  apply read
+  intro s pre
+  split
+  · apply ret
+  apply seq
+  · checker_effect
+  intro shown
+  apply read
+  intro u stage
+  split
+  · apply allocate Check.DefKind.struct
+    checker_effect
+  apply read
+  intro w previous
+  split
+  · split
+    · checker_effect
+    · apply allocate Check.DefKind.variant
+      checker_effect
+    · checker_effect
+  · checker_effect
 
 private theorem advance_matchPatAt {n} (_ih : Step n) a b c d e : Safe (Check.matchPatAt (n+1) a b c d e) := by
   rw [Check.matchPatAt.eq_def]
   dsimp -zeta only
   checker_effect
 
+private theorem forMembers {b r} {α β : Type} {xs : List α} {init : β}
+    {f : α → β → M (ForInStep β)}
+    (h : ∀ a ∈ xs, ∀ c, From b r (f a c)) : From b r (forIn xs init f) := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil]; exact ret
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    apply seq (h x (.head _) init)
+    intro n; cases n
+    · exact ret
+    · exact ih (fun a ha => h a (.tail _ ha))
+
 private theorem advance_ensureMonoAt {n} (_ih : Step n) a : Safe (Check.ensureMonoAt (n+1) a) := by
   rw [Check.ensureMonoAt.eq_def]
-  dsimp -zeta only
-  checker_effect
+  dsimp only
+  intro b r
+  apply read
+  intro s pre
+  split
+  · exact ret
+  apply seq
+  · checker_effect
+  intro _
+  apply read
+  intro _ _
+  split
+  · apply read
+    intro t before
+    split
+    · rename_i impls find
+      apply seq
+      · apply forMembers
+        rintro ⟨u,imp⟩ mem acc
+        have valid : Located r → u < r.units.size := by
+          intro h
+          rw [← show t.units = r.units from congrArg BodyLimits.Cache.Source.units before.input]
+          exact (before.located h).1 _ _ find _ _ mem
+        checker_effect
+      · checker_effect
+    · checker_effect
+  · checker_effect
 
 private theorem advance_pureMethodAt {n} (_ih : Step n) a b : Safe (Check.pureMethodAt (n+1) a b) := by
   rw [Check.pureMethodAt.eq_def]
-  dsimp -zeta only
-  checker_effect
+  dsimp only
+  intro b r
+  apply seq (Safe.showTy _ _ _)
+  intro _
+  apply read
+  intro _ _
+  split
+  · exact ret
+  apply read
+  intro t before
+  apply seq
+  · apply forMembers
+    rintro ⟨u,imp⟩ mem acc
+    have valid : Located r → u < r.units.size := by
+      intro h
+      rw [← show t.units = r.units from congrArg BodyLimits.Cache.Source.units before.input]
+      exact (before.located h).2.1 _ _ mem
+    dsimp only
+    checker_effect
+  · checker_effect
 
 private theorem advance_selfCallAt {n} (_ih : Step n) a b c d e : Safe (Check.selfCallAt (n+1) a b c d e) := by
   rw [Check.selfCallAt.eq_def]
@@ -158,7 +275,7 @@ private theorem zero : Step 0 := by
   · intros; rw [Check.instGenericAt.eq_1]; checker_effect
   · intros; rw [Check.instTysAt.eq_1]; checker_effect
   · intros; rw [Check.matchPatAt.eq_1]; checker_effect
-  · intros; rw [Check.stampImplAt.eq_1]; checker_effect
+  · intro u imp o sub b r _; rw [Check.stampImplAt.eq_1]; checker_effect
   · intros; rw [Check.ensureMonoAt.eq_1]; checker_effect
   · intros; rw [Check.pureMethodAt.eq_1]; checker_effect
   · intros; rw [Check.selfCallAt.eq_1]; checker_effect

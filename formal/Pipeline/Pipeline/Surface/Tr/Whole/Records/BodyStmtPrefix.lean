@@ -11,18 +11,29 @@ open Front (CTy)
 variable {a : Cx} {b m u z : St} {d i : Nat} {p : _root_.Surface.Path} {t : CTy}
   {cs : List Check.Ctor} {sp : Span}
 
+/-- A generic owner with variant rows handles the query before the
+ordinary declaration lookup. Preserve that precedence on replay. -/
+def GenericHit (b : St) (key : String) (t : CTy) : Prop :=
+  b.genericTypes.contains key = true ∧ ∃ id, t = .def_ id ∧
+    (b.monoOrigin.get? id).map Prod.fst = some key ∧ (variants b t).isSome = true
+
 /-- Facts about a checker prefix at a particular checked type.
 Only an alias actually used as that type needs to be replayed. -/
-structure Prefix (a : Cx) (b : St) (t : CTy) : Prop extends ShortTables a b t where
+structure Prefix (a : Cx) (d : Nat) (b : St) (p : _root_.Surface.Path) (t : CTy) :
+    Prop extends ShortTables a b t where
   names : b.names = a.st.names
   generic : b.genericTypes = a.st.genericTypes
   origin : ∀ id, t = .def_ id → b.monoOrigin.get? id = a.st.monoOrigin.get? id
   globalIndex : ∀ key id i, t = .def_ id → b.ctors.get? key = some [(id,i)] →
     ∃ cs k, variants b t = some cs ∧ cs[i]? = some k
-  alias : ∀ key x target home n m, b.names.get? key = some (.alias target home) →
-    (Check.typeNamedAt n key x).run b = .ok (t,m) →
+  alias : ∀ j y x key target home i m,
+    Check.scopedPath.go b b.cur p.segments = (j,[y,x]) →
+    b.units[j]!.pre ++ y.text = key → ¬ GenericHit b key t →
+    b.names.get? key = some (.alias target home) →
+    (Check.resolveCtorAt d p (some t)).run b = .ok (some (t,i),m) →
+    (Check.typeNamedAt (d-1) key y).run b = .ok (t,m) →
     Lexical b m ∧ variants m t = variants a.st t ∧
-      ∃ z, (Check.typeNamedAt (checkDepth-1) key x).run (replay a) = .ok (t,z) ∧
+      ∃ z, (Check.typeNamedAt (checkDepth-1) key y).run (replay a) = .ok (t,z) ∧
         variants z t = variants a.st t
 
 theorem scopeEq (units : b.units = m.units) (u : Nat) (xs : List Ident) :
@@ -63,7 +74,10 @@ private def declared (n : Nat) (key : String) (y x : Ident) : M (Option (CTy × 
   | some i => return some (vt,i)
   | none => Check.err x.span s!"{y.text} has no constructor {x.text}"
 
-private theorem declaredHit (same : Prefix a b t) {key : String} {y x : Ident}
+private theorem declaredHit (same : Prefix a (d+1) b p t) {key : String} {y x : Ident} {j : Nat}
+    (actual : (Check.resolveCtorAt (d+1) p (some t)).run b = .ok (some (t,i),m))
+    (pathScope : Check.scopedPath.go b b.cur p.segments = (j,[y,x]))
+    (keyAt : b.units[j]!.pre ++ y.text = key) (ordinary : ¬ GenericHit b key t)
     (hit : (declared d key y x).run b = .ok (some (t,i),m)) :
     Kept a b m t i (declared (checkDepth-1) key y x) := by
   unfold Kept
@@ -91,7 +105,8 @@ private theorem declaredHit (same : Prefix a b t) {key : String} {y x : Ident}
       split at after
       · rename_i k index
         cases after
-        obtain ⟨lex,tags,v,recheck,view⟩ := same.alias _ _ _ _ _ _ keyEq aliasRun
+        obtain ⟨lex,tags,v,recheck,view⟩ := same.alias _ _ _ _ _ _ _ _ pathScope keyAt
+          ordinary keyEq actual aliasRun
         obtain ⟨c,slot⟩ := foundIndex index
         refine ⟨lex,tags,⟨cs,c,rows,slot⟩,v,?_⟩
         simp only [StateT.run_bind,recheck,variantRun,BodyHistory.okBind,view,← tags,rows,index]
@@ -100,17 +115,18 @@ private theorem declaredHit (same : Prefix a b t) {key : String} {y x : Ident}
     · cases after
   · cases hit
 
-theorem Prefix.resolve (same : Prefix a b t)
+theorem Prefix.resolve (same : Prefix a (d+1) b p t)
     (hit : (Check.resolveCtorAt (d+1) p (some t)).run b = .ok (some (t,i),m)) :
     Kept a b m t i (Check.resolveCtor p (some t)) := by
   have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
   have final : (Check.scopedPath p).run (replay a) = .ok (Check.scopedPath.go b b.cur p.segments,replay a) := by
     rw [scopeEq (m := replay a) same.units, same.unit]; rfl
   unfold Kept
+  have actual := hit
   rw [Check.resolveCtorAt.eq_def] at hit
   rw [Check.resolveCtor,show checkDepth = (checkDepth-1)+1 from rfl,Check.resolveCtorAt.eq_def]
   simp only [StateT.run_bind,scope,final,BodyHistory.okBind,StateT.run_get,pure_bind] at hit ⊢
-  generalize Check.scopedPath.go b b.cur p.segments = pair at hit ⊢
+  generalize pathScope : Check.scopedPath.go b b.cur p.segments = pair at hit ⊢
   obtain ⟨j,xs⟩ := pair
   match xs with
   | [] | _::_::_::_ => dsimp only at hit; cases hit
@@ -137,8 +153,8 @@ theorem Prefix.resolve (same : Prefix a b t)
       · cases hit
   | [y,x] =>
     simp only [StateT.run_bind,StateT.run_get,pure_bind,← same.units,← same.generic] at hit ⊢
-    generalize b.units[j]!.pre ++ y.text = key at hit ⊢
-    have fallback := @declaredHit a b m d i t same key y x
+    generalize keyAt : b.units[j]!.pre ++ y.text = key at hit ⊢
+    have fallback := declaredHit same actual pathScope keyAt
     split <;> rename_i gen
     · rw [ite_eq_left gen] at hit
       split at hit
@@ -149,7 +165,9 @@ theorem Prefix.resolve (same : Prefix a b t)
         · rw [ite_eq_left owner] at hit
           simp only [StateT.run_bind,variantRun,BodyHistory.okBind,(replayVariants a (.def_ id)).trans same.tags.symm] at hit ⊢
           cases rows : variants b (.def_ id) <;> rw [rows] at hit
-          · exact fallback hit
+          · refine fallback ?_ hit
+            rintro ⟨_,j,eq,_,present⟩
+            rw [rows] at present; contradiction
           · rename_i cs
             dsimp only at hit ⊢
             split at hit
@@ -160,14 +178,20 @@ theorem Prefix.resolve (same : Prefix a b t)
             · obtain ⟨_,_,bad,_⟩ := bindRun hit
               contradiction
         · rw [ite_eq_right owner] at hit
-          exact fallback hit
-      · exact fallback hit
+          refine fallback ?_ hit
+          rintro ⟨_,j,eq,origin,_⟩
+          cases eq
+          exact owner (beq_iff_eq.mpr origin)
+      · refine fallback ?_ hit
+        rename_i miss
+        rintro ⟨_,j,rfl,_,_⟩
+        exact miss _ rfl
     · rw [ite_eq_right gen] at hit
-      exact fallback hit
+      exact fallback (fun h => gen h.1) hit
 
 /-- Both the scanner's fields and the eventual payload come from
 the checked declaration at this index. -/
-theorem Prefix.table (same : Prefix a b t)
+theorem Prefix.table (same : Prefix a d b p t)
     (unit : a.unit < a.st.units.size) (clear : a.st.opaqueTys = [])
     {opt : Option (List Check.Ctor)}
     (hit : (Check.resolveCtorAt d p (some t)).run b = .ok (some (t,i),m))
@@ -183,7 +207,7 @@ theorem Prefix.table (same : Prefix a b t)
     rw [show (some cs).getD [] = cs from rfl,getElem!_pos cs i present.choose,present.choose_spec]
     exact ⟨lex,tableOfResolution clear unit (tags.symm.trans decl) final slot⟩
 
-theorem Prefix.path (same : Prefix a b t)
+theorem Prefix.path (same : Prefix a (d+1) b p t)
     (unit : a.unit < a.st.units.size) (clear : a.st.opaqueTys = []) :
     Lookups a (d+2) b (.mk (.path p) sp) t := by
   rw [Lookups]

@@ -1,8 +1,11 @@
+import Lean.CoreM
+import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.BodyEntry
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRuns
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
@@ -17,6 +20,8 @@ private def ident (x : String) (lo : Nat) : Ident := ⟨x, lo, lo + x.utf8ByteSi
 private def path (x : String) (lo : Nat) : Path := ⟨[ident x lo], (ident x lo).span⟩
 private def ty (x : String) (lo : Nat) : TypeExpr :=
   .mk (.path (path x lo) []) (ident x lo).span
+private def applied (name : String) (p : Nat) (t : TypeExpr) : TypeExpr :=
+  .mk (.path (path name p) [t]) ⟨p,t.sp.hi+1⟩
 private def ref (x : String) (lo : Nat) : Expr :=
   .mk (.path (path x lo)) (ident x lo).span
 
@@ -70,7 +75,7 @@ private def optionBool : TypeExpr :=
   .mk (.path (path "Option" 530) [ty "Bool" 537]) ⟨530,542⟩
 
 private def checkNextFuel (label : String) (g : Graph) (expected : Option Span)
-    (recorded : Check.St → Bool) : IO Unit := do
+    (recorded : Check.St → Bool) (owner := "State::next") : IO Unit := do
   let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
   let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
   let r := rs.next
@@ -83,7 +88,9 @@ private def checkNextFuel (label : String) (g : Graph) (expected : Option Span)
   let err := match step with | .ok _ => none | .error msg => some msg
   let site ← match report with
     | .ok () => pure none
-    | .error ⟨.limit .bodyFuel, 0, "State::next", sp, _⟩ => pure (some sp)
+    | .error ⟨.limit .bodyFuel, 0, key, sp, _⟩ => do
+      unless key == owner do throw <| IO.userError s!"{label} fuel owner {repr key}, expected {repr owner}"
+      pure (some sp)
     | .error issue => throw <| IO.userError s!"{label} unexpected problem {repr issue}"
   unless site == expected && err == expected.map (fun _ => Pipeline.Surface.Tr.exhausted) do
     throw <| IO.userError s!"{label} expected fuel site {repr expected}, scan {repr site}, translation {repr err}"
@@ -100,6 +107,166 @@ private def checkPatternFuel (label : String) (g : Graph) (expected : Option Spa
     checkNextFuel s!"empty any after {count} guards" g (if count == 998 then some tail.sp else none)
       fun st => st.tyAt.get? (0,last+8,last+12) == some .bool
   IO.println "Checked empty any at one and two fuel"
+
+private def outerBinders : List Binder :=
+  [.mk (.mk (.path (path "i" 17030)) ⟨17030,17031⟩) (.in_ (ref "xs" 17035)) ⟨17030,17037⟩,
+   .mk (.mk (.path (path "j" 17040)) ⟨17040,17041⟩) (.in_ (ref "xs" 17045)) ⟨17040,17047⟩]
+
+private def bindSets (xs : Expr) (ann : Option TypeExpr := none) : Stmt :=
+  .let_ (.mk (.path (path "xs" 510)) ⟨510,512⟩) ann xs ⟨506,580⟩
+
+private def outerBody (count : Nat) (xs : Expr) (kind : ExprKind)
+    (ann : Option TypeExpr := none) : Block :=
+  let save := Stmt.let_ (.mk (.path (path "out" 17008)) ⟨17008,17011⟩) none
+    (.mk kind ⟨17020,17070⟩) ⟨17004,17071⟩
+  .mk (bindSets xs ann :: guardStmts count ++ [save]) (.mk .selfValue ⟨17120,17124⟩) ⟨500,17126⟩
+
+private def outerTypes (t : Check.Ty) (st : Check.St) : Bool :=
+  st.patTy.get? (0,17030,17031) == some t && st.patTy.get? (0,17040,17041) == some t
+
+private def nestedSets (leaf : ExprKind) : Expr :=
+  let a := Expr.mk (.set [.mk leaf ⟨530,534⟩]) ⟨529,535⟩
+  .mk (.set [.mk (.set [a]) ⟨528,536⟩]) ⟨527,537⟩
+
+#eval show IO Unit from do
+  let comp := ExprKind.setOf (.mk (.bool true) ⟨17021,17025⟩) outerBinders none
+  for count in [988,989] do
+    let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+      (nextBody := some (outerBody count (nestedSets (.bool true)) comp))
+    let site := if count == 989 then some (⟨17030,17037⟩ : Span) else none
+    checkNextFuel s!"outer sets after {count} guards" g site (outerTypes (.set (.set .bool)))
+  IO.println "Checked outer set enumeration after 988 and 989 guards"
+
+private def typedBinder (dom : TypeExpr) : Binder :=
+  .mk (.mk (.path (path "i" 17030)) ⟨17030,17031⟩) (.type dom) ⟨17030,dom.sp.hi⟩
+
+-- Type binders enter typeDom before the optional outer enumeration.
+-- Use the same projection and inner expression binder on both sides of
+-- each boundary, so a change of strategy cannot mask an exhausted call.
+private def checkTypeDomain (label : String) (dom : TypeExpr) (fits : Nat)
+    (recorded : Check.Ty → Bool) (decls : List Item := [])
+    (failure : Option (String × Span) := none) : IO Unit := do
+  let bs : List Binder := [typedBinder dom,
+    .mk (.mk (.path (path "j" 17060)) ⟨17060,17061⟩) (.in_ (ref "xs" 17065)) ⟨17060,17067⟩]
+  let comp := ExprKind.setOf (.mk (.bool true) ⟨17021,17025⟩) bs none
+  for count in [fits,fits+1] do
+    let body := outerBody count (nestedSets (.bool true)) comp
+    let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) decls (nextBody := some body)
+    let (owner,sp) := failure.getD ("State::next", ⟨17030,dom.sp.hi⟩)
+    let expected := if count == fits then none else some sp
+    checkNextFuel s!"{label} after {count} guards" g expected (owner := owner) fun st =>
+      (st.patTy.get? (0,17030,17031)).any recorded &&
+      st.patTy.get? (0,17060,17061) == some (.set (.set .bool))
+
+private def nestedSetType := applied "Set" 17033 (applied "Set" 17037 (ty "Bool" 17041))
+
+#eval show IO Unit from do
+  checkTypeDomain "Set<Set<Bool>>" nestedSetType 986 (· == .set (.set .bool))
+  IO.println "Checked nested set type binder after 986 and 987 guards"
+
+-- A single name in mapOf, choose and sum goes straight to binderDom.
+-- The other consumers spend one unit on their own recursive dispatch.
+#eval show IO Unit from do
+  let bs := [typedBinder nestedSetType]
+  let v := Expr.mk (.bool true) ⟨17060,17064⟩
+  let p := Block.mk [] v ⟨17058,17066⟩
+  let run (label : String) (fits : Nat) (body : Nat → Block)
+      (dom := nestedSetType) (t : Check.Ty := .set (.set .bool)) : IO Unit := do
+    for count in [fits,fits+1] do
+      let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) (nextBody := some (body count))
+      let site := if count == fits then none else some (⟨17030,dom.sp.hi⟩ : Span)
+      checkNextFuel s!"typed {label} after {count} guards" g site fun st =>
+        st.patTy.get? (0,17030,17031) == some t
+  let save (k : ExprKind) (n : Nat) := outerBody n (nestedSets (.bool true)) k
+  let leaf := ty "Bool" 17033
+  run "Bool" 990 (save (.setOf v [typedBinder leaf] none)) leaf .bool
+  run "final binder" 986 (save (.setOf v bs none))
+  run "sequence" 986 (save (.seqOf v bs none))
+  run "all" 986 (save (.quant .all bs p))
+  run "exists" 986 (save (.quant .exists_ bs p))
+  run "map" 987 (save (.mapOf (ref "i" 17021) v bs))
+  run "choose" 987 (save (.quant .choose bs p))
+  run "sum" 987 (save (.quant .sum bs (.mk [] (.mk (.int 1) ⟨17055,17056⟩) ⟨17053,17061⟩)))
+  run "any" 990 fun n => .mk (guardStmts n) (.mk (.any bs (.arms [])) ⟨17020,17070⟩) ⟨500,17126⟩
+  -- The option dispatch puts the boundary above the cost of the tuple key.
+  let opts := applied "Set" 17033 (applied "Option" 17037 (ty "Bool" 17044))
+  let key := Expr.mk (.tuple [ref "i" 17022,ref "j" 17024]) ⟨17021,17026⟩
+  let j := Binder.mk (.mk (.path (path "j" 17052)) ⟨17052,17053⟩)
+    (.in_ (ref "xs" 17057)) ⟨17052,17059⟩
+  run "tuple map" 985 (save (.mapOf key v [typedBinder opts,j])) opts (.set (.option .bool))
+  IO.println "Checked type domains in final set, sequence, quantifiers, map and any"
+
+#eval show IO Unit from do
+  let map (k v : TypeExpr) := TypeExpr.mk (.path (path "Map" 17033) [k,v]) ⟨17033,v.sp.hi+1⟩
+  let sets (i : Nat) := applied "Set" i (ty "Bool" (i+4))
+  checkTypeDomain "map keys" (map (sets 17037) (ty "Bool" 17048)) 986 (· == .map (.set .bool) .bool)
+  checkTypeDomain "map values" (map (ty "Bool" 17037) (sets 17043)) 986 (· == .map .bool (.set .bool))
+  IO.println "Checked type binder fuel on both map branches"
+
+#eval show IO Unit from do
+  let pair := TypeExpr.mk (.tuple [ty "Bool" 17034,ty "Bool" 17040]) ⟨17033,17045⟩
+  checkTypeDomain "tuple" pair 988 (· == .tuple [.bool,.bool])
+  let box := Item.struct ⟨ident "Box" 410, [],
+    [⟨ident "x" 416,applied "Option" 420 (ty "Bool" 427),⟨416,432⟩⟩], [], ⟨402,434⟩⟩
+  checkTypeDomain "record with option" (ty "Box" 17033) 986 (· == .def_ 0) [box]
+  let tag := Item.type ⟨ident "Tag" 410, [], .variant [
+    ⟨ident "A" 420,.none,⟨420,421⟩⟩,
+    ⟨ident "B" 425,.named [⟨ident "v" 430,ty "Bool" 435,⟨430,439⟩⟩],⟨425,441⟩⟩],⟨405,442⟩⟩
+  checkTypeDomain "variant" (ty "Tag" 17033) 987 (· == .def_ 0) [tag]
+  IO.println "Checked type binder fuel through products and variant payloads"
+
+#eval show IO Unit from do
+  let lo := Expr.mk (.int 0) ⟨17037,17038⟩
+  let hi := Expr.mk (.int 1) ⟨17041,17042⟩
+  let dom := applied "Set" 17033 (.mk (.range lo hi true) ⟨17037,17042⟩)
+  -- The checker records ordinary range bounds under the empty owner.
+  checkTypeDomain "set of ranges" dom 985 (· matches .set (.range ..)) (failure := some ("",lo.sp))
+  IO.println "Checked inherited range bound fuel in a type binder"
+
+#eval show IO Unit from do
+  let k := Binder.mk (.mk (.path (path "k" 17050)) ⟨17050,17051⟩)
+    (.in_ (ref "xs" 17055)) ⟨17050,17057⟩
+  let comp := ExprKind.setOf (.mk (.bool true) ⟨17021,17025⟩) (outerBinders ++ [k]) none
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+    (nextBody := some (outerBody 988 (nestedSets (.bool true)) comp))
+  checkNextFuel "second outer binder" g (some ⟨17040,17047⟩) (outerTypes (.set (.set .bool)))
+  IO.println "Located enumeration exhaustion at the second outer binder"
+
+-- A tuple key also enters trUnion. Four set layers put the enumeration
+-- boundary above the cost of translating the key. Keep the atom base empty.
+#eval show IO Unit from do
+  let decl := Item.type ⟨ident "Tag" 10, [], .atoms, ⟨5,14⟩⟩
+  let tags := ModelEntry.atoms (ident "Tag" 403) [] ⟨398,410⟩
+  let ann := [524,528,532,536,540].foldr (applied "Set") (ty "Tag" 544)
+  let key := Expr.mk (.tuple [ref "i" 17022,ref "j" 17024]) ⟨17021,17026⟩
+  let comp := ExprKind.mapOf key (.mk (.bool true) ⟨17060,17064⟩) outerBinders
+  for count in [984,985] do
+    let body := outerBody count (.mk (.set []) ⟨560,562⟩) comp (some ann)
+    let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) [decl]
+      (settings := [tags]) (nextBody := some body)
+    let site := if count == 985 then some (⟨17030,17037⟩ : Span) else none
+    checkNextFuel s!"tuple key after {count} guards" g site
+      (outerTypes (.set (.set (.set (.set (.def_ 0))))))
+  IO.println "Checked tuple key enumeration after 984 and 985 guards"
+
+#eval show IO Unit from do
+  let value := Expr.mk (.bool true) ⟨17021,17025⟩
+  let run (count : Nat) (xs : Expr) (kind : ExprKind) :=
+    graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) (nextBody := some (outerBody count xs kind))
+  checkNextFuel "symbolic union" (run 989 (nestedSets (.int 1)) (.setOf value outerBinders none))
+    none (outerTypes (.set (.set .int)))
+  let xs := nestedSets (.bool true)
+  checkNextFuel "last binder" (run 989 xs (.setOf value outerBinders.tail none)) none
+    fun st => st.patTy.get? (0,17040,17041) == some (.set (.set .bool))
+  let deeper := Expr.mk (.set [xs]) ⟨526,538⟩
+  checkNextFuel "universal quantifier"
+    (run 987 deeper (.quant .all outerBinders (.mk [] value ⟨17020,17026⟩)))
+    none (outerTypes (.set (.set (.set .bool))))
+  let anyTail := Expr.mk (.any outerBinders (.arms [])) ⟨17020,17070⟩
+  let body := Block.mk (bindSets xs :: guardStmts 991) anyTail ⟨500,17126⟩
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) (nextBody := some body)
+  checkNextFuel "any" g none (outerTypes (.set (.set .bool)))
+  IO.println "Skipped outer enumeration for symbolic, last, quantified and any binders"
 
 #eval show IO Unit from do
   let ann := TypeExpr.mk (.path (path "Option" 520) [optionBool]) ⟨520,543⟩
@@ -1160,9 +1327,6 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
       throw <| IO.userError s!"first = {first}: bound owner lost, scan {repr scanned}, translation {translated.toOption.isSome}"
   IO.println "Checked shared bounds under both specialized recording owners"
 
-private def applied (name : String) (p : Nat) (t : TypeExpr) : TypeExpr :=
-  .mk (.path (path name p) [t]) ⟨p,t.sp.hi+1⟩
-
 private def cell (p : Nat) (rhs : Int) : TypeExpr :=
   let hi := Expr.mk (.binary .add (rangeLit 1 (p+9)) (rangeLit rhs (p+13))) ⟨p+9,p+14⟩
   applied "Cell" p (rangeField (rangeLit 0 (p+5)) hi)
@@ -1620,6 +1784,163 @@ private def withLeaf (g : Graph) (extra : List Item := [])
   let variant := Item.type ⟨ident "V" 5, [], .variant [
     ⟨ident "A" 9,.none,⟨9,10⟩⟩,second],⟨0,second.span.hi⟩⟩
   { g with files := g.files ++ [⟨"leaf.spock",some "leaf",⟨variant :: extra⟩⟩] }
+
+-- A tuple binder precedes the generic constructor. Its first field binds
+-- by shorthand, the second forces an alias in the imported unit. The
+-- following let allocates a second, unrelated instance.
+private def wrapPath : Path :=
+  ⟨[ident "leaf" 17013,ident "Box" 17019,ident "Wrap" 17024],⟨17013,17028⟩⟩
+
+private def aliasPath : Path :=
+  ⟨[ident "leaf" 17038,ident "Alias" 17044,ident "A" 17051],⟨17038,17052⟩⟩
+
+private def orderedGraph : Graph :=
+  let alias := Item.type ⟨ident "Alias" 21, [], .alias (ty "V" 30), ⟨16,31⟩⟩
+  let box := Item.type ⟨ident "Box" 40,[ident "T" 44],.variant [
+    ⟨ident "Empty" 47,.none,⟨47,52⟩⟩,
+    ⟨ident "Wrap" 55,.named [⟨ident "y" 62,ty "Bool" 65,⟨62,69⟩⟩,
+      ⟨ident "z" 71,ty "T" 74,⟨71,75⟩⟩],⟨55,77⟩⟩],⟨34,78⟩⟩
+  let boxTy (n : Nat) (arg : TypeExpr) := TypeExpr.mk
+    (.path ⟨[ident "leaf" n,ident "Box" (n+6)],⟨n,n+9⟩⟩ [arg]) ⟨n,arg.sp.hi+1⟩
+  let ann := boxTy 521 (.mk (.path (leafPath "V" 532) []) ⟨532,539⟩)
+  let named := Pattern.mk (.named wrapPath [(ident "y" 17031,none),
+    (ident "z" 17034,some (.mk (.path aliasPath) aliasPath.span))] false) ⟨17013,17054⟩
+  let pat := Pattern.mk (.tuple [.mk (.path (path "a" 17010)) ⟨17010,17011⟩,named]) ⟨17009,17055⟩
+  let arg := Expr.mk (.tuple [.mk (.bool true) ⟨17060,17064⟩,ref "x" 17066]) ⟨17059,17068⟩
+  let last := Stmt.let_ (.mk (.path (path "later" 17076)) ⟨17076,17081⟩)
+    (some (boxTy 17083 (ty "Bool" 17093))) (ref "Empty" 17104) ⟨17072,17110⟩
+  withLeaf (guardedNext 0 ann [.requireLet pat arg ⟨17002,17069⟩,last] (decls := [useLeaf])
+    (initial := ref "Empty" 550)) [alias,box]
+
+open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private theorem checkedSecond {g : Graph} {st start entered b u z : Check.St}
+    {rs : RequestRoots st} {head p e sp xs tail blockSpan v pat}
+    (hc : Check.checkModel g "demo" true = .ok st) (selected : roots st = .ok rs)
+    (sig : st.callables.get? rs.next.key = some (.action [rs.state] rs.state))
+    (body : rs.next.fn.body = .mk (head :: .requireLet p e sp :: xs) tail blockSpan)
+    (entry : entryAt st rs.next.key = .ok start)
+    (enter : Check.enter.run start = .ok ((),entered))
+    (prev : (Check.stepStmtAt (checkDepth-1) head).run entered = .ok ((),b))
+    (expr : (Check.exprAt (checkDepth-2) e none).run b = .ok (v,u))
+    (checked : (Check.patternAt (checkDepth-2) p v.ty none).run u = .ok (pat,z)) :
+    BodyStmt.Guard.Prefixes (Cx.forCall st rs.next.unit rs.next.key rs.next.fn.name.text)
+      (checkDepth-2) u p v.ty := by
+  let a := Cx.forCall st rs.next.unit rs.next.key rs.next.fn.name.text
+  have request : BodyEntry.Requested rs true rs.next (a.bindState rs.next.fn) :=
+    Or.inr ⟨rfl,sig,rfl⟩
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨s,_,replay,_⟩ := BodyStmt.selectedEntries hc selected request
+  obtain ⟨_,q,pos,act,item,beg⟩ := BodyStmt.actionEntry w selected replay
+  rw [← item] at body
+  obtain ⟨r,_,commit,cur,_,_,_,enter',_⟩ := replay.block
+  have same := Except.ok.inj (entry.symm.trans commit.atEntry)
+  subst r
+  have eq := (Prod.mk.inj (Except.ok.inj (enter.symm.trans enter'))).2
+  subst s
+  have unit : a.unit = q.start.cur := by
+    have s₁ : entered.cur = start.cur := by cases enter; rfl
+    have s₂ : entered.cur = q.start.cur := by cases beg; rfl
+    exact cur.symm.trans (s₁.symm.trans s₂)
+  exact (BodyHistory.committedConstructorTables (a := a) w selected pos act
+    body beg (.next .here prev) expr checked rfl unit).2.2
+
+run_elab
+  for ax in ← Lean.collectAxioms ``checkedSecond do
+    unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      throwError "checkedSecond depends on {ax}"
+
+open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private structure GuardRun where
+  final : Check.St
+  home : Nat
+  key : String
+  name : String
+  before : Check.St
+  after : Check.St
+  pat : Pattern
+  checkedType : Check.Ty
+  prefixes : BodyStmt.Guard.Prefixes (Cx.forCall final home key name)
+    (checkDepth-2) before pat checkedType
+
+open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private def checkOrdered (g : Graph) : Except String GuardRun :=
+  match hc : Check.checkModel g "demo" true with
+  | .error d => .error d.msg
+  | .ok st =>
+    match selected : roots st with
+    | .error issue => .error s!"selection {repr issue}"
+    | .ok rs => do
+      let .ok () := scan st | throw "ordered guard did not scan"
+      match sig : st.callables.get? rs.next.key with
+      | some (.action [t] r) =>
+        if same : (t == rs.state && r == rs.state) = true then
+          have eq := Bool.and_eq_true_iff.mp same
+          match body : rs.next.fn.body, entry : entryAt st rs.next.key with
+          | .mk (head :: .requireLet p e sp :: xs) tail site, .ok start =>
+            match enter : Check.enter.run start with
+            | .ok ((),before) =>
+              match prev : (Check.stepStmtAt (checkDepth-1) head).run before with
+              | .ok ((),b) =>
+                match expr : (Check.exprAt (checkDepth-2) e none).run b with
+                | .ok (v,u) =>
+                  match checked : (Check.patternAt (checkDepth-2) p v.ty none).run u with
+                  | .ok (_,z) =>
+                    have probes := checkedSecond hc selected (by rw [sig,beq_iff_eq.mp eq.1,beq_iff_eq.mp eq.2])
+                      body entry enter prev expr checked
+                    return ⟨st,rs.next.unit,rs.next.key,rs.next.fn.name.text,u,z,p,v.ty,probes⟩
+                  | .error d => throw d.msg
+                | .error d => throw d.msg
+              | .error d => throw d.msg
+            | .error d => throw d.msg
+          | _, _ => throw "expected a committed guard after the binding"
+        else throw "wrong state type"
+      | _ => throw "expected a self action"
+
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  let run ← IO.ofExcept (checkOrdered orderedGraph)
+  let st := run.final
+  let lookup (s : Check.St) (t : Check.Ty) (p : Path) :=
+    ((Cx.forCall s run.home run.key run.name).lookupCtor t p).map fun (i,name,fs) =>
+      (i,name,fs.map fun f => (f.name,f.ty))
+  let row := some (1,"Wrap",[("y",Check.Ty.bool),("z",.def_ 1)])
+  let hit := some (0,"A",([] : List (String × Check.Ty)))
+  let joined := path "leaf::A" 518
+  let binds (x : String) :=
+    match (Check.lookup x).run run.after with
+    | .ok (some (.bool,_),_) => true
+    | _ => false
+  unless run.checkedType == .tuple [.bool,.def_ 2] && binds "a" && binds "y" &&
+      run.before.types.size == 3 && run.after.types.size == 3 && st.types.size == 4 &&
+      st.monoOrigin.get? 3 == some ("leaf::Box",[.bool]) &&
+      run.before.aliasTys.get? "leaf::Alias" == some (.def_ 1) &&
+      run.after.aliasTys.get? "leaf::Alias" == some (.def_ 1) do
+    throw <| IO.userError "missing sibling binding, alias target or later generic allocation"
+  -- Force a cold resolution as well. Only unit 1 has an unqualified V.
+  let cold := { run.before with aliasTys := {} }
+  let .ok (some (.def_ 1,0),warm) :=
+      (Check.resolveCtorAt checkDepth aliasPath (some (.def_ 1))).run cold
+    | throw <| IO.userError "could not resolve the alias in its declaration unit"
+  unless warm.cur == run.home && warm.aliasTys.get? "leaf::Alias" == some (.def_ 1) do
+    throw <| IO.userError "alias replay lost the caller or the checked type"
+  for s in [cold,run.before,run.after,st] do
+    unless lookup s (.def_ 2) wrapPath == row && lookup s (.def_ 1) aliasPath == hit &&
+        lookup s (.def_ 1) joined == hit && lookup s (.def_ 1) (leafPath "A" 518) == hit &&
+        (lookup s (.def_ 1) (path "y" 17031)).isNone do
+      throw <| IO.userError "constructor observations changed across the ordered guard"
+  for (label,ids) in [("owner",[(0,0)]),("index",[(1,1)]),("ambiguous",[(1,0),(1,1)])] do
+    let other := { st with ctors := st.ctors.insert "leaf::A" ids }
+    let actual := lookup other (.def_ 1) joined
+    let expected := if label == "index" then some (1,"B",[]) else none
+    unless actual == expected do throw <| IO.userError s!"ignored {label} mutation"
+  let changed := Check.DefKind.variant [⟨"Empty",[]⟩,⟨"Wrap",[⟨"y",.bool⟩,⟨"z",.bool⟩]⟩]
+  let fields := { st with types := st.types.modify 2 fun d => {d with kind := changed} }
+  let origin := { st with monoOrigin := st.monoOrigin.insert 2 ("other",[.def_ 1]) }
+  let target := { cold with names := cold.names.insert "leaf::Alias" (.alias (ty "Bool" 30) 1) }
+  unless lookup fields (.def_ 2) wrapPath == some (1,"Wrap",[("y",.bool),("z",.bool)]) &&
+      (lookup origin (.def_ 2) wrapPath).isNone && (lookup target (.def_ 1) aliasPath).isNone do
+    throw <| IO.userError "ignored payload, generic origin or alias target mutation"
+  IO.println "Verified ordered constructor probes and six registry mutations"
 
 private def qualifiedGuard (p : Path) (bare := false) (tag := "A") (literal := false) : Graph :=
   let scrutinee := Expr.mk (if literal then .struct (path "leaf::A" 540) [] [] none
