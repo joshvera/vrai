@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
 import Pipeline.Surface.Tr.Families.Boolean
+import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 
 /-! F0019, #440. The expression body returns its intrinsic type. The
 surrounding exprInnerAt records it and exprAt applies expectedV. Keep
@@ -1050,6 +1051,59 @@ theorem Descent.componentTerm {x : SExpr} {j : Nat} {js}
   rw [show n-1+1 = n by omega] at term
   exact ⟨σ,field,componentValue plain read mapped atIndex term⟩
 
+/-- Only the declaration and recording history remain open. On a hit,
+the checked owner must still describe the same visible struct. A miss
+records a derived call at the field name, not at the expression span. -/
+def FieldRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b x f s w n raw z base m owner fs},
+    ValuePath rs c (i+3) b (.mk (.field x f) s) w (n+1) →
+    (Check.exprBodyAt (i+1) (.mk (.field x f) s) w).run b = .ok (raw,z) →
+    (Check.exprAt i x none).run b = .ok (base,m) →
+    base.ty = .def_ owner → m.types[owner]!.kind = .struct fs →
+    if (fs.find? (·.name == f.text)).isSome then
+      c.st.opaqueTys.contains owner = false ∧ ∃ name, c.st.types[owner]? = some ⟨name,.struct fs⟩
+    else ResolutionAt c f.span z
+
+/-- Recover the first declared slot and its layout from the base check
+and the field lookup. An absent effective resolution excludes a derived
+call because that branch writes the function key. -/
+theorem Descent.storedTerm {x : SExpr} {f : Ident}
+    (go : Descent rs d Φ Γ cx) (history : TypeHistory rs cx) (fields : FieldRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (stored : cx.resAtRec cx.unit f.span = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.field x f) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.field x f) sp) want).run before = .ok (v,after)) :
+    ∃ σ, Front.lay st Front.layDepth v.ty = some σ ∧
+      ∃ a, tr (n+1) Φ Γ cx (.mk (.field x f) sp) = .ok ⟨σ,a⟩ := by
+  obtain ⟨base,m,owner,fs,child,ty,kind,finish⟩ := fieldRun run
+  have record := fields path run child ty kind
+  cases finish with
+  | derived miss lookup write =>
+    simp only [miss,Option.isSome_none,Bool.false_eq_true,↓reduceIte] at record
+    have resolved := record.read write
+    rw [stored] at resolved
+    contradiction
+  | stored hit result _ =>
+    simp only [hit,Option.isSome_some,↓reduceIte] at record
+    obtain ⟨visible,name,decl⟩ := record
+    have edge := VisitPath.stored path plain stored
+    have read := history.unhinted go.budget edge child (by rw [ty]; intro can; contradiction)
+    obtain ⟨site,room,_⟩ := go.budget edge
+    obtain ⟨ρ,layout⟩ := siteLayout site read
+    rw [ty] at read layout
+    obtain ⟨ts,σ,i,rfl,mapped,index,item,field⟩ := storedLayout visible decl layout hit
+    rw [frame.finalState] at layout field
+    obtain ⟨term,baseTr⟩ := (go.ready (Nat.le_refl _) edge frame child (τ := Front.tupTy ts)
+      (fun _ _ _ _ => ty.symm ▸ layout)).2
+    rw [show n-1+1 = n by omega] at baseTr
+    obtain ⟨_,slot⟩ := fieldAt item term
+    have checked : cx.checkTy x.sp = .ok (.def_ owner) := by rw [Cx.checkTy,read]; rfl
+    have ordinary : readsHandler cx (.def_ owner) = .ok () := by
+      simp only [readsHandler,visible,Bool.false_eq_true,↓reduceIte]; rfl
+    have shape : cx.structFields (.def_ owner) = .ok fs := by rw [Cx.structFields,decl]; rfl
+    exact ⟨σ,by rw [result]; exact field,_,BodyRecords.storedField plain checked ordinary
+      shape mapped index baseTr slot⟩
+
 theorem indexValue {x key : SExpr} {σ κ} {a : Tm Φ Γ σ} {b : Tm Φ Γ κ}
     (plain : cx.wantAtRec cx.unit sp = none) (dom : Target τ σ κ)
     (base : tr n Φ Γ cx x = .ok ⟨σ,a⟩) (arg : trAt n Φ Γ cx κ key = .ok b) :
@@ -1489,7 +1543,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       have bound := (List.findIdx?_eq_some_iff_findIdx_eq.mp hit).1
       exact ⟨target,rawLayout,ctorTerm .member budget writes ctors plain reached.path checked
         (reached.finalState.symm ▸ rawLayout) decl (.inr bound) empty write⟩
-  | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
+  | field x f =>
+    by_cases stored : c.resAtRec c.unit f.span = none
+    · have fields : FieldRecording rs c := by
+        sorry -- [fieldOwner] visible declaration at the checked owner, or effective resolution of the derived write
+      exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
+    · sorry -- [derivedField] selected derived key, receiver and inline function body
   | component => exact go.componentTerm (history.bases budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩

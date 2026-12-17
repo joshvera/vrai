@@ -32,33 +32,6 @@ def PathInfo (b : St) (c : Cx) (p : _root_.Surface.Path) (raw : Check.Ty) (τ : 
   | some (.const _) => True
   | _ => False
 
-def Projection (st : St) (c : Cx) (x : SExpr) (f : Ident) (base : Check.Ty) (τ : Ty) : Prop :=
-  ∃ fs ts j, c.checkTy x.sp = .ok base ∧ readsHandler c base = .ok () ∧
-    c.structFields base = .ok fs ∧ fs.mapM (c.lay ·.ty) = .ok ts ∧
-    fs.findIdx? (·.name == f.text) = some j ∧ ts[j]? = some τ ∧
-    Front.lay st Front.layDepth base = some (Front.tupTy ts)
-
-/-- The base is an actual child of the checked field expression. Read
-its declared slot only after recursively proving the base at that layout. -/
-theorem Descent.storedTerm {x : SExpr} {f : Ident}
-    (go : Descent rs i Φ Γ c) (plain : c.wantAtRec c.unit s = none)
-    (stored : c.resAtRec c.unit f.span = none)
-    (frame : Frame st b Γ c)
-    (path : ValuePath rs c (i+3) b (.mk (.field x f) s) w (n+1))
-    (run : (Check.exprBodyAt (i+1) (.mk (.field x f) s) w).run b = .ok (r,u))
-    (lookup : ∀ a m, (Check.exprAt i x none).run b = .ok (a,m) → Projection st c x f a.ty τ) :
-    ∃ a, tr (n+1) Φ Γ c (.mk (.field x f) s) = .ok ⟨τ,a⟩ := by
-  rw [Check.exprBodyAt.eq_def] at run
-  simp only [_root_.Surface.Expr.k] at run
-  obtain ⟨a,m,child,_⟩ := BodyHistory.bindRun run
-  obtain ⟨fs,ts,j,read,ordinary,decl,mapped,index,item,layout⟩ := lookup a m child
-  have edge := VisitPath.stored path plain stored
-  have room := (go.budget edge).2.1
-  obtain ⟨term,base⟩ := (go.ready (Nat.le_refl _) edge frame child (fun _ _ _ _ => layout)).2
-  rw [show n-1+1 = n by omega] at base
-  obtain ⟨_,hit⟩ := fieldAt item term
-  exact ⟨_,BodyRecords.storedField plain read ordinary decl mapped index base hit⟩
-
 /-- Check the expression supplied for each field. An omission is legal
 only with a spread. Shorthand belongs to a different case. -/
 def FieldChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
@@ -192,10 +165,7 @@ structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   names : ∀ {i b p s w r u v z n Φ Γ τ},
     BodyUse rs i b (.mk (.path p) s) w r u v z n Φ Γ c τ →
     c.wantAtRec c.unit s = none → PathInfo b c p r.ty τ
-  field : ∀ {i b x f s w r u v z n Φ Γ τ},
-    BodyUse rs (i+1) b (.mk (.field x f) s) w r u v z n Φ Γ c τ →
-    c.wantAtRec c.unit s = none → c.resAtRec c.unit f.span = none →
-    ∀ a m, (Check.exprAt i x none).run b = .ok (a,m) → Projection st c x f a.ty τ
+  field : FieldRecording rs c
 
 /-- Each remaining expression rule gets the same strictly smaller
 induction hypothesis. Rows supply children only, including the base
@@ -300,7 +270,10 @@ theorem Cases.translate (laws : Cases rs c)
     | some => exact False.elim (pending trivial)
   | field x f =>
     have stored : c.resAtRec c.unit f.span = none := Classical.byContradiction pending
-    exact go.storedTerm plain stored here.toFrame here.path checked (laws.field here plain stored)
+    obtain ⟨_,lay,term⟩ := go.storedTerm laws.history laws.field plain stored here.toFrame here.path checked
+    rw [layout] at lay
+    cases lay
+    exact term
   | struct p args gs base =>
     obtain ⟨j,id,name,fs,ts,rfl,rfl,decl,row⟩ := laws.row here go plain pending
     exact rowTerm decl row p args

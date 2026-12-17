@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprTuple
 
-/-! F0019, #440. Checked tuple components and collection indices. -/
+/-! F0019, #440. Checked fields, tuple components and collection indices. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
@@ -9,6 +9,60 @@ open Front (lay layAll layDepth)
 
 variable {st b z : St} {d n i : Nat} {v y : V} {x key : SExpr} {w : Option Check.Ty}
   {sp isp : Span} {t : Check.Ty} {τ : Ty}
+
+variable {f : Ident}
+
+/-- The checker prefers the first stored field. Only a miss can call
+derivedField and record a function at the field name. -/
+inductive FieldEnd (m : St) (owner : Nat) (fs : List Check.Field) (f : Ident)
+    (ty : Check.Ty) (z : St) : Prop where
+  | stored {fd} (hit : fs.find? (·.name == f.text) = some fd)
+      (result : ty = fd.ty) (last : z = m)
+  | derived {key : String} (miss : fs.find? (·.name == f.text) = none)
+      (lookup : (Check.derivedField owner f.text).run m = .ok (some (key,ty),m))
+      (write : (Check.noteRes f.span (.fn key)).run m = .ok ((),z))
+
+theorem fieldRun
+    (run : (Check.exprBodyAt (d+1) (.mk (.field x f) sp) w).run b = .ok (v,z)) :
+    ∃ base m owner fs, (Check.exprAt d x none).run b = .ok (base,m) ∧
+      base.ty = .def_ owner ∧ m.types[owner]!.kind = .struct fs ∧
+      FieldEnd m owner fs f v.ty z := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  obtain ⟨base,m,child,fieldsRun⟩ := bindRun run
+  obtain ⟨fields,u,decl,rest⟩ := bindRun fieldsRun
+  clear run fieldsRun
+  split at rest
+  · rename_i owner fs
+    have shape : base.ty = .def_ owner ∧ m.types[owner]!.kind = .struct fs ∧ u = m := by
+      cases t : base.ty <;> rw [t] at decl <;> try cases decl
+      rename_i id
+      simp only [Check.structFields,Check.defOf,StateT.run_bind,StateT.run_get,
+        StateT.run_pure,pure_bind] at decl
+      cases h : m.types[id]!.kind <;> rw [h] at decl <;> cases decl
+      exact ⟨rfl,h,rfl⟩
+    obtain ⟨ty,kind,eq⟩ := shape
+    subst u
+    refine ⟨base,_,owner,fs,child,ty,kind,?_⟩
+    split at rest
+    · obtain ⟨_,_,get₁,last⟩ := bindRun rest
+      cases get₁
+      cases last
+      exact .stored (by assumption) rfl rfl
+    · obtain ⟨_,next,lookup,tail⟩ := bindRun rest
+      split at tail
+      · rename_i key t
+        obtain ⟨_,_,write,last⟩ := bindRun tail
+        cases last
+        have same {q r} (h : (Check.derivedField owner f.text).run m = .ok (q,r)) : r = m := by
+          cases h; rfl
+        have eq := same lookup
+        subst next
+        exact .derived (key := key) (by assumption) lookup write
+      · obtain ⟨_,_,_,bad⟩ := bindRun tail
+        contradiction
+  · obtain ⟨_,_,_,bad⟩ := bindRun rest
+    contradiction
 
 theorem componentRun
     (run : (Check.exprBodyAt (d+1) (.mk (.component x i isp) sp) w).run b = .ok (v,z)) :
@@ -153,6 +207,33 @@ theorem projectionLayout {c : Cx} {cs : List Check.Ty}
     obtain ⟨mapped,items⟩ := layoutList (Nat.sub_le ..) h
     obtain ⟨σ,hit,lay⟩ := items i t item
     exact ⟨ts,σ,rfl,mapped,hit,lay⟩
+
+/-- A visible struct has the tuple layout of its fields in declaration
+order. The index used by the translator selects the same first hit as
+the checker's find?, even in a singleton record. -/
+theorem storedLayout {c : Cx} {owner : Nat} {name : String} {fs : List Check.Field}
+    {fd : Check.Field} {f : Ident}
+    (visible : c.st.opaqueTys.contains owner = false)
+    (decl : c.st.types[owner]? = some ⟨name,.struct fs⟩)
+    (layout : lay c.st layDepth (.def_ owner) = some τ)
+    (hit : fs.find? (·.name == f.text) = some fd) :
+    ∃ ts σ i, τ = Front.tupTy ts ∧ fs.mapM (c.lay ·.ty) = .ok ts ∧
+      fs.findIdx? (·.name == f.text) = some i ∧ ts[i]? = some σ ∧
+      lay c.st layDepth fd.ty = some σ := by
+  have tuple : lay c.st layDepth (.tuple (fs.map (·.ty))) = some τ := by
+    rw [show layDepth = (layDepth-1)+1 from rfl,lay] at layout
+    simp only [visible,Bool.false_eq_true,↓reduceIte,decl,Bind.bind,Option.bind] at layout
+    exact layout
+  rw [List.find?_eq_bind_findIdx?_getElem?] at hit
+  cases index : fs.findIdx? (·.name == f.text) with
+  | none => rw [index] at hit; contradiction
+  | some i =>
+    rw [index] at hit
+    have item : (fs.map (·.ty))[i]? = some fd.ty := by
+      rw [List.getElem?_map,show fs[i]? = some fd from hit]; rfl
+    obtain ⟨ts,σ,rfl,mapped,slot,ty⟩ := projectionLayout tuple item
+    rw [List.mapM_map] at mapped
+    exact ⟨ts,σ,i,rfl,mapped,rfl,slot,ty⟩
 
 theorem fieldAt {Φ Γ} {ts : List Ty} (item : ts[i]? = some τ)
     (term : Tm Φ Γ (Front.tupTy ts)) : ∃ a, Tm.field ts i term = .ok ⟨τ,a⟩ := by

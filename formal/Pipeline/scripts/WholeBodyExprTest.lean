@@ -43,7 +43,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``equalityBinary, ``Descent.equalityTerm, ``BodyUse.directRead, ``pathRun,
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
-    ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases]
+    ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
+    ``fieldRun, ``storedLayout]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -506,5 +507,44 @@ private def checkIntrinsic (mono synthetic : Bool) : IO Unit := do
   checkIntrinsic true false
   checkIntrinsic false true
   IO.println "Checked intrinsic types, literal narrowing and same-span conflicts in all recording modes"
+
+-- A stored hit wins even if a derived key is present. A miss
+-- records that key on the field identifier alone.
+private def readX := Expr.mk (.field (.mk .selfValue ⟨1,5⟩) ⟨"x",6,7⟩) ⟨1,7⟩
+
+private def fieldStart (fs : List Check.Field) : Check.St := { start with
+  types := #[⟨"State",.struct fs⟩], typeUnits := #[0], derived := [(0,"x","getX",.int)]
+  body := { ctx := .fn, hasSelf := true, selfTy := .def_ 0 } }
+
+private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Unit := do
+  let (v,st) ← IO.ofExcept (((Check.expr readX none).run (fieldStart fs)).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "test", self := some "s" }
+  unless v.ty == .bool && cx.tyAtRec 0 ⟨1,5⟩ == some (.def_ 0) &&
+      (cx.resAtRec 0 ⟨6,7⟩).isNone do
+    throw <| IO.userError "stored field lost priority to a derived key"
+  let env : TypedTLA.TyEnv := fun x => if x == "s" then some (Pipeline.Surface.Front.tupTy ts) else none
+  let term ← IO.ofExcept (tr 3 .empty env cx readX)
+  unless term.ty == .bool do throw <| IO.userError "wrong layout for stored field"
+  let .error msg := tr 2 .empty env cx readX
+    | throw <| IO.userError "stored field succeeded below its fuel boundary"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected field failure {msg}"
+
+#eval show IO Unit from do
+  let x : Check.Field := ⟨"x",.bool⟩
+  let y : Check.Field := ⟨"y",.int⟩
+  let z : Check.Field := ⟨"z",.bv false 8⟩
+  checkStored [x] [.bool]
+  checkStored [x,y] [.bool,.int]
+  checkStored [y,x,z] [.int,.bool,.bv .unsigned .w8]
+  checkStored [z,y,x] [.bv .unsigned .w8,.int,.bool]
+  let initial := fieldStart [y]
+  let (v,st) ← IO.ofExcept (((Check.expr readX none).run initial).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "test", self := some "s" }
+  unless v.ty == .int && cx.resAtRec 0 ⟨6,7⟩ == some (.fn "getX") &&
+      (cx.resAtRec 0 readX.sp).isNone do
+    throw <| IO.userError "missing derived resolution at the field name"
+  if let .ok _ := (Check.expr readX none).run { initial with derived := [] } then
+    throw <| IO.userError "accepted a field without a stored or derived declaration"
+  IO.println "Checked stored field priority, projection layouts, fuel and derived resolution"
 
 end ScalarPairs

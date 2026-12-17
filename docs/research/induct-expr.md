@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 9
+# F0019 expression induction, #440 checkpoint 10
 
 ## From a successful recording to an expression
 
@@ -121,8 +121,12 @@ of the lexical frame and the applicable recording observations.
   translation, charging three fuel units per binary edge. Only checked
   operands use the smaller-depth induction hypothesis.
 * [BodyExprProjection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprProjection.lean)
-  recovers the tuple slot, map key type or sequence offset from the
-  successful check. `projectionLayout` and `fieldAt` follow the checked
+  recovers the stored field, tuple slot, map key type or sequence offset
+  from the successful check. `fieldRun` separates a stored hit from a
+  derived lookup followed by a function write. `storedLayout` follows
+  the first hit through the declaration in order, deriving the index
+  and its translated type even for a single field.
+  `projectionLayout` and `fieldAt` follow the checked
   index through the right-nested tuple, including its singleton tail.
   `compatibleLayout` proves that compatible types have the same layout
   at every depth. `Trace.expectedLayout` applies this through coercion
@@ -144,7 +148,14 @@ of the lexical frame and the applicable recording observations.
   `Descent.steps` obtains a translation for each original index
   with its own fuel. `listAtOfIndices` assembles these in source order.
 
-The local induction example has 28 named `sorry` sites, down from 30.
+The local induction example has 29 named `sorry` sites. Checkpoint 10
+splits field reads into two obligations. `fieldOwner` needs the same
+visible struct at the final owner on a hit, or agreement of the
+effective resolution with the terminal write on a miss. `derivedField`
+still needs the selected method, receiver and inline body. Given the
+recording laws, `Descent.storedTerm` derives the base translation by
+induction and projects the checked slot.
+
 Checkpoint 9 derives the tuple-base and negation results from the type
 write, a shared history law and the scan checks. The overloaded `le`
 remains open because its subset branch extends the target environment.
@@ -163,8 +174,9 @@ calls the checked rules for equality, inequality, sequences, sets and
 maps. [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 checks that none of those five direct cases can invoke `Cases.remaining`.
 The map result concerns translation success only, as discussed under
-#493 below. The composition still assumes path and field observations,
-and generic paths with a member remain pending there.
+#493 below. Both proofs use `FieldRecording` and derive the projection.
+The composition still assumes path observations, and generic paths with
+a member remain pending there.
 
 ### What remains for value paths
 
@@ -291,8 +303,12 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 144 named results for dependencies outside `propext`,
+It checks 146 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+The field controls exercise single, first, middle and last slots at the
+fuel boundary. A stored Bool takes priority over a derived Int of the
+same name. Removing the slot makes the checker record the function on
+the field identifier alone. Removing both declarations fails checking.
 The intrinsic controls check Int to Nat narrowing, singleton tuple reads
 and a conflicting u8 write after Bool in ordinary, instance and synthetic
 modes. The graph controls in `WholeBodyLimitsTest` compare Boolean and
