@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyCases
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtPattern
 
 /-! F0019, #440. Supply the two statement inductions with children of
 the actual checker calls. Each child gets the scan at its own fuel.
@@ -283,6 +284,8 @@ structure ActionChildren (rs : RequestRoots st) (alg : Alg Φ F) (out : Out Φ F
     (Check.exprAt d e none).run b = .ok (v,u) → Scanned 1000 (scanCx c) n (.value e) →
     ∃ σ t, Front.lay st Front.layDepth v.ty = some σ ∧ tr n Φ Γ c e = .ok ⟨σ,t⟩ ∧
       u.within = b.within ∧ BodyEntry.Scope u Γ c
+  /-- Open under #440 limits change request #2. At five units the round 11
+  scan admits `Some(None)`, leaving only two for the bare constructor. -/
   matching : ∀ {d b p e s xs tail n Γ c v u pat a missing m σ},
     StmtReached rs true (d+1) b (.requireLet p e s :: xs) tail n Γ c →
     (Check.exprAt d e none).run b = .ok (v,u) → Frame u Γ c →

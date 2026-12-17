@@ -436,6 +436,29 @@ theorem noQuantifiedGuardStep {d b z bs body sp state q}
     False := by
   rcases kind with rfl | rfl <;> rw [Check.stepAt.eq_def] at run <;> contradiction
 
+-- The last child of Some(None) gets two units at five, three at six.
+-- Check the refutable guard and execute its condition in the real let environment.
+#eval show IO Unit from do
+  let bare : Pattern := .mk (.path ⟨[⟨"None",⟨5,9⟩⟩],⟨5,9⟩⟩) ⟨5,9⟩
+  let p : Pattern := .mk (.positional ⟨[⟨"Some",⟨0,4⟩⟩],⟨0,4⟩⟩ [bare]) ⟨0,10⟩
+  let ty := Check.Ty.option (.option .bool)
+  let .ok (pat,a) := (Check.patternAt 10 p ty none).run start
+    | throw (IO.userError "checker rejected Some(None)")
+  let .ok (some _,m) := (Check.missing ty [pat]).run a
+    | throw (IO.userError "Some(None) must be refutable")
+  let c := ctx m
+  let some σ := Front.lay m Front.layDepth ty | throw (IO.userError "no nested option layout")
+  let v : Open noFns σ := fun _ => varAt (c.temp "l") σ
+  let .error msg := matchPat 5 c.deeper p ty σ v
+    | throw (IO.userError "Some(None) unexpectedly translated at five")
+  unless msg == exhausted do throw (IO.userError s!"unexpected pattern rejection {msg}")
+  let .ok () := BodyLimits.pattern (scanCx c) false 6 ty p
+    | throw (IO.userError "scanner rejected Some(None) at six")
+  let r ← IO.ofExcept (matchPat 6 c.deeper p ty σ v)
+  unless r.lets.isEmpty && !r.isTrue do throw (IO.userError "expected a test without bindings")
+  let _ ← IO.ofExcept (r.cond (emptyΓ.extend (c.temp "l") σ))
+  IO.println "Checked Some(None) translation at five and six fuel"
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -492,6 +515,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``StmtPath.recording, ``noLostRecording,
     ``BodyLimits.Scanned.stateValue, ``directRun, ``directReturn, ``callReturn, ``stepReturn,
     ``tailValueCall, ``noQuantifiedGuardStep,
+    ``bareConstructorShort, ``ctorPayloadsNonempty, ``bareConstructorReady,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
