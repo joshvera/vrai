@@ -556,6 +556,20 @@ fn readers(extra: &str) -> Program {
     spock_types::load("race.spock", &source, Some("race")).expect("readers")
 }
 
+// Measure only matches with at least two active logs. Rejections may
+// restart, and the final report alone would undercount that work.
+fn matched_cuts(program: &Program, logs: &Logs) -> (usize, usize) {
+    let cuts = |search| {
+        let r = spock_engine::validate_logs_stats(program, logs, &Options::default(), search);
+        assert!(matches!(r.report.outcome, Outcome::Matches { .. }));
+        r.stats.unwrap().cuts
+    };
+    let full = cuts(Search::Breadth);
+    let movers = cuts(Search::ExperimentalMovers);
+    assert!(movers < full);
+    (full, movers)
+}
+
 #[test]
 fn movers_agree_on_every_three_reader_combination() {
     let program = readers("");
@@ -569,6 +583,7 @@ fn movers_agree_on_every_three_reader_combination() {
         &[(true, None), (true, None)],
     ];
     let (mut accepted, mut rejected, mut narrower) = (0, 0, 0);
+    let (mut full_cuts, mut mover_cuts) = (0, 0);
     for a in choices {
         for b in choices {
             for c in choices {
@@ -593,6 +608,11 @@ fn movers_agree_on_every_three_reader_combination() {
                 }
                 if expected == total {
                     accepted += 1;
+                    if steps.iter().filter(|log| !log.is_empty()).count() >= 2 {
+                        let (before, after) = matched_cuts(&program, &logs);
+                        full_cuts += before;
+                        mover_cuts += after;
+                    }
                     narrower += usize::from(reduced.report.most < full.report.most);
                 } else {
                     rejected += 1;
@@ -602,7 +622,10 @@ fn movers_agree_on_every_three_reader_combination() {
             }
         }
     }
-    println!("reader oracle: {accepted} match, {rejected} diverge, {narrower} narrower");
+    println!(
+        "reader oracle: {accepted} match, {rejected} diverge, {narrower} narrower, cuts on 20 independent matches {full_cuts} -> {mover_cuts}"
+    );
+    assert_eq!((full_cuts, mover_cuts), (92, 48));
     assert_eq!((accepted, rejected, narrower), (27, 98, 20));
 }
 
@@ -663,6 +686,19 @@ fn movers_respect_edges_observations_and_the_full_layer_budget() {
     assert_eq!(full.report.outcome, actual.report.outcome);
     assert_eq!(full.report.generated, actual.report.generated);
 
+    // A and B commute, but a later event on B's log observes A's write.
+    // Looking only at the ready heads would skip the cut with B first.
+    let mut later = logs.logs[1].trace.events[1].clone();
+    later.line = 3;
+    logs.logs[1].trace.events[1] = logs.logs[2].trace.events[1].clone();
+    logs.logs[1].trace.events.push(later);
+    logs.logs.pop();
+    let full = check(&p, &logs, Search::Breadth);
+    let actual = check(&p, &logs, Search::ExperimentalMovers);
+    assert_eq!(order(&full).len(), 5);
+    assert_eq!(full.report.most, 2);
+    assert_eq!(actual.report.most, full.report.most);
+
     // Equal unnamed heads can have many successors. The product of log
     // lengths alone fits the limit, but the full first layer does not.
     let mut logs = Logs::default();
@@ -688,6 +724,7 @@ fn equal_events_keep_every_nondeterministic_successor() {
     // Identical partial observations can stand for different actions or
     // stutters. Compare every one with the original, unrestricted race.
     let mut narrower = 0;
+    let (mut full_cuts, mut mover_cuts) = (0, 0);
     for n in 2..=3 {
         for x in [None, Some(0), Some(1), Some(2)] {
             let mut logs = Logs::default();
@@ -709,11 +746,19 @@ fn equal_events_keep_every_nondeterministic_successor() {
                     assert!(matches!(r.report.outcome, Outcome::Diverges { .. }));
                 }
             }
+            if expected == 2 * n {
+                let (before, after) = matched_cuts(&p, &logs);
+                full_cuts += before;
+                mover_cuts += after;
+            }
             assert_eq!(full.frontier, reduced.frontier);
             narrower += usize::from(reduced.report.most < full.report.most);
         }
     }
-    println!("equal-event oracle: 8 verdicts, {narrower} narrower");
+    println!(
+        "equal-event oracle: 8 verdicts, {narrower} narrower, cuts on 4 matches {full_cuts} -> {mover_cuts}"
+    );
+    assert_eq!((full_cuts, mover_cuts), (20, 10));
     // With two fully unknown events the final set of ten states is already the widest.
     assert_eq!(narrower, 3);
 }
