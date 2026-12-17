@@ -29,7 +29,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     (initBody : Option Block := none) (predicate : Option FnItem := none)
     (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := [])
     (settings : List ModelEntry := []) (namedNext := false)
-    (initial : ModelEntry := entry "init" 232) : Graph :=
+    (initial : ModelEntry := entry "init" 232) (nextBody : Option Block := none) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
@@ -38,7 +38,7 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
   let next := if namedNext then
     { next with selfParam := none, params := [.mk (ident "s" 191) (ty "State" 193) ⟨191,198⟩],
                 body := .mk [] (ref "s" 210) ⟨208,216⟩ }
-    else next
+    else { next with body := nextBody.getD next.body }
   let init := { init with body := initBody.getD init.body }
   let requests := predicate.toList.map fun _ =>
     let p : Path := ⟨[ident "State" 315, ident "test" 322], ⟨315, 326⟩⟩
@@ -51,6 +51,74 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .model ⟨ident "demo" 225, none, ([initial, entry "next" 260] ++ requests ++ settings),
       ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
+
+-- Spend the production budget one guard at a time after binding x.
+private def guardedNext (guards : Nat) (ann : TypeExpr) (last : List Stmt)
+    (tail : Expr := .mk .selfValue ⟨17120,17124⟩) (decls : List Item := []) : Graph :=
+  let bind := Stmt.let_ (.mk (.path (path "x" 510)) ⟨510,511⟩) (some ann)
+    (ref "None" 555) ⟨506,559⟩
+  let checks := (List.range guards).map fun i =>
+    let n := 600 + 16*i
+    Stmt.require (.mk (.bool true) ⟨n+8,n+12⟩) ⟨n,n+13⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) decls
+    (nextBody := some (.mk (bind :: checks ++ last) tail ⟨500,17126⟩))
+
+private def optionBool : TypeExpr :=
+  .mk (.path (path "Option" 530) [ty "Bool" 537]) ⟨530,542⟩
+
+private def checkPatternFuel (label : String) (g : Graph) (expected : Option Span) : IO Unit := do
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
+  let r := rs.next
+  unless r.key == "State::next" && r.unit == 0 && st.resAt.get? (0,17050,17051) == some (.local_ "x") do
+    throw <| IO.userError s!"{label} missing next or its local x"
+  let report := scan st
+  let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+  let step := Pipeline.Surface.Tr.stepActOf st layout (r.fn, r.unit, r.key)
+    (Pipeline.Model.selfTy layout) true
+  let err := match step with | .ok _ => none | .error msg => some msg
+  let site ← match report with
+    | .ok () => pure none
+    | .error ⟨.limit .bodyFuel, 0, "State::next", sp, _⟩ => pure (some sp)
+    | .error issue => throw <| IO.userError s!"{label} unexpected problem {repr issue}"
+  unless site == expected && err == expected.map (fun _ => Pipeline.Surface.Tr.exhausted) do
+    throw <| IO.userError s!"{label} expected fuel site {repr expected}, scan {repr site}, translation {repr err}"
+
+#eval show IO Unit from do
+  let ann := TypeExpr.mk (.path (path "Option" 520) [optionBool]) ⟨520,543⟩
+  let aliasTy := TypeExpr.mk (.path (path "Option" 410) [ty "Bool" 417]) ⟨410,422⟩
+  let aliasItem := Item.type ⟨ident "Maybe" 401, [], .alias aliasTy, ⟨396,423⟩⟩
+  let qualified : Path := ⟨[ident "Maybe" 17024, ident "None" 17031], ⟨17024,17035⟩⟩
+  let run (p : Path) (n : Nat) :=
+    let pat := Pattern.mk (.positional (path "Some" 17019) [.mk (.path p) p.span]) ⟨17019,p.span.hi+1⟩
+    let last := Stmt.requireLet pat (ref "x" 17050) ⟨17002,17052⟩
+    guardedNext n ann [last] (decls := [aliasItem])
+  checkPatternFuel "Some(y), five fuel" (run (path "y" 17024) 992) none
+  for p in [path "None" 17024, qualified] do
+    checkPatternFuel s!"Some({Check.pathText p}), six fuel" (run p 991) none
+    checkPatternFuel s!"Some({Check.pathText p}), five fuel" (run p 992) (some p.span)
+  IO.println "Checked bare and qualified constructor fuel in require let"
+
+-- A retry would stop at y and hide the exhaustion of the flat probe.
+private def nestedOr (guards : Nat) (action : Bool) : Graph :=
+  let nonePat := Pattern.mk (.path (path "None" 17080)) ⟨17080,17084⟩
+  let somePat := Pattern.mk (.positional (path "Some" 17090) [.mk .wild ⟨17095,17096⟩]) ⟨17090,17097⟩
+  let inner := Pattern.mk (.or [nonePat,somePat]) ⟨17079,17098⟩
+  let outer := Pattern.mk (.or [inner,.mk .wild ⟨17101,17102⟩]) ⟨17078,17103⟩
+  let body (n : Nat) := Expr.mk (if action then .selfValue else .bool true) ⟨n,n+4⟩
+  let first := Arm.mk (.mk (.path (path "y" 17061)) ⟨17061,17062⟩) (body 17066) ⟨17061,17070⟩
+  let last := Arm.mk outer (body 17107) ⟨17078,17111⟩
+  let e := Expr.mk (.match_ (ref "x" 17050) [first,last]) ⟨17044,17113⟩
+  if action then guardedNext guards optionBool [] e
+  else guardedNext guards optionBool [.require e ⟨17036,17114⟩]
+
+#eval show IO Unit from do
+  let site := some (Span.mk 17080 17084)
+  checkPatternFuel "value, three probe steps" (nestedOr 991 false) none
+  checkPatternFuel "value, two probe steps" (nestedOr 992 false) site
+  checkPatternFuel "action, three probe steps" (nestedOr 992 true) none
+  checkPatternFuel "action, two probe steps" (nestedOr 993 true) site
+  IO.println "Checked nested or-pattern fuel for value and action matches"
 
 -- Only the last pattern of (true, y) | (false, y) => y changes.
 private def tupleAlternatives (both : Bool) : Graph :=
