@@ -171,15 +171,18 @@ theorem nameRun {x : _root_.Surface.Ident} {path : Span}
   have one : Check.pathText ⟨[x],path⟩ = x.text := by simp [Check.pathText]
   cases dom with
   | in_ e =>
-    by_cases blocked : (Check.namesIn e).any acc.2.contains = true
-    · simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc,pure_bind,
+    cases blocked : (Check.namesIn e).any acc.2.contains with
+    | true =>
+      simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc,
         blocked,↓reduceIte] at head
       obtain ⟨_,_,_,rest⟩ := BodyHistory.bindRun head
       obtain ⟨_,_,_,rest⟩ := BodyHistory.bindRun rest
       obtain ⟨_,_,bad,_⟩ := BodyHistory.bindRun rest
       contradiction
-    · simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc,pure_bind,
-        blocked,↓reduceIte,List.length_cons,List.length_nil,beq_self_eq_true,one] at head
+    | false =>
+      simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc,pure_bind,
+        blocked,Bool.false_eq_true,↓reduceIte,List.length_cons,List.length_nil,
+        beq_self_eq_true,one] at head
       obtain ⟨t,b,domain,rest⟩ := BodyHistory.bindRun head
       obtain ⟨_,m,note,rest⟩ := BodyHistory.bindRun rest
       obtain ⟨_,z,write,done⟩ := BodyHistory.bindRun rest
@@ -220,7 +223,8 @@ theorem checkedName {x : _root_.Surface.Ident} {path : Span} (rename : Bool)
         (.mk (.path ⟨[x],path⟩) sp) t σ after := by
   obtain ⟨t,b,m,run,note,write,_⟩ := nameRun head
   obtain ⟨σ,frame,layout,term⟩ := child t b m run note
-  refine ⟨t,σ,⟨read t b m run note,term⟩,?_⟩
+  refine ⟨t,σ,⟨read t b m run note,?_⟩,?_⟩
+  · cases dom <;> exact term
   cases rename with
   | false => exact nameBinding frame (sep rfl) write layout
   | true => exact quantNameBinding frame write layout

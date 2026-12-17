@@ -1,14 +1,14 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardFields
 
 /-! F0019, #440. Tuple map keys made of individual names. These are
 the projections in the second mapOf scope, after checking the key.
 They never dispatch a tuple pattern or enumerate a domain. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface TypedTLA
-open _root_.Surface.Check (St V)
+open _root_.Surface.Check (St)
 
-variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k d : Nat} {sp : Span}
-  {kt vt τ : Ty} {st before after : St} {rs : BodyLimits.RequestRoots st}
+variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k : Nat}
+  {kt vt : Ty} {before after : St}
 
 variable {value : SExpr} {names : List String} {cs : List Check.Ty}
   {ts : List Ty} {base : Cx}
