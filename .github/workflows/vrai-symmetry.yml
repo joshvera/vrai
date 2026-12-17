@@ -2,6 +2,10 @@ name: Experimental symmetry reference
 on:
   workflow_dispatch:
     inputs:
+      d3_bounded:
+        description: Compare just the ten bounded models on both engines
+        type: boolean
+        default: false
       d3_gap:
         description: Recheck the unresolved D3 models using the archived corpus binaries
         type: boolean
@@ -26,7 +30,7 @@ jobs:
       - run: just --justfile research/vrai-symmetry/justfile registration-digest
 
   keep-reference:
-    if: ${{ !inputs.d3 && !inputs.d3_gap }}
+    if: ${{ !inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded }}
     needs: registration-digest
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -62,7 +66,7 @@ jobs:
           if-no-files-found: error
 
   d3-build:
-    if: ${{ inputs.d3 && !inputs.d3_gap }}
+    if: ${{ inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded }}
     needs: registration-digest
     runs-on: ubuntu-24.04
     # Eight minutes for setup, 22 for compilation and two for archiving.
@@ -147,15 +151,15 @@ jobs:
           if-no-files-found: error
 
   d3-gap:
-    if: inputs.d3_gap
+    if: inputs.d3_gap || inputs.d3_bounded
     needs: registration-digest
     permissions:
       actions: read
       contents: read
     runs-on: ubuntu-24.04
-    # 36 minutes for serial comparisons, three for setup and one for upload.
-    # With registration (3) and log scanning (15), the ceiling is 58 runner-minutes.
-    timeout-minutes: 40
+    # Reserve three minutes for setup and one for upload. The bounded run
+    # takes at most 46 runner-minutes including registration (3) and log scanning (15).
+    timeout-minutes: ${{ inputs.d3_bounded && 28 || 40 }}
     container:
       image: ubuntu:24.04
       options: --memory=12g --memory-swap=12g
@@ -177,9 +181,9 @@ jobs:
           run-id: 49936302366
           name: d3-build-49936302366-1
           path: research/vrai-symmetry/binaries/
-      - name: Check the pinned binaries and compare all 23 pairs
-        timeout-minutes: 36
-        run: just --justfile research/vrai-symmetry/justfile d3-gap
+      - name: Check the pinned binaries and compare every requested pair
+        timeout-minutes: ${{ inputs.d3_bounded && 24 || 36 }}
+        run: just --justfile research/vrai-symmetry/justfile d3-gap ${{ inputs.d3_bounded && 'bounded' || 'diagnostic' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

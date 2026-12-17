@@ -114,3 +114,26 @@ except top-level seconds. Missing reports, unexpected exits and wall timeouts
 
 The six exit-150 models listed above for ghost fields, generic functions
 and struct patterns are outside the equivalence claim on both engines.
+
+### Full-budget diagnostics
+
+[Dispatch 49944530169](https://github.com/vrai-lang/vrai/actions/runs/49944530169)
+on `0f27cada` failed closed. Each of the six full-budget processes returned
+137 with empty stdout and stderr. For each invocation the container's
+`memory.events` recorded one additional `oom_kill` at a 12 GiB memory limit.
+The [raw artifact](https://github.com/vrai-lang/vrai/actions/runs/49944530169/artifacts/17067441830)
+includes host memory snapshots, cgroup counters and GNU time peak RSS.
+These results identify memory exhaustion on the rerun. No full model report
+was available for any of these three pairs.
+
+| Model | Engine | Base peak RSS (KiB) | Head peak RSS (KiB) | Result |
+|---|---|---:|---:|---|
+| mc_reachability.graph_7 | JIT | 12,531,256 | 12,534,292 | Both OOM-killed |
+| mc_reachability.graph_7 | VM | 12,539,660 | 12,540,464 | Both OOM-killed |
+| ewd998_chan.trace | JIT | 12,542,884 | 12,543,956 | Both OOM-killed |
+
+All 20 bounded comparisons matched in this dispatch. Registration took 6
+seconds, comparisons 406 and log scanning 14, totaling 426 seconds (7m06s).
+The bounded-only dispatch on `codex/d3-bounded` repeats those 20 pairs
+without repeating the OOM cases. Its maximum including setup and scanning is
+46 runner-minutes, within both the follow-up allowance and the campaign cap.

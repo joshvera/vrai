@@ -75,7 +75,7 @@ d3-tests:
 d3-gap-tests:
     cd ../.. && python3 -B -m unittest discover -s ci -p d3_gap_test.py
 
-d3-gap: d3-gap-tests
+d3-gap mode: d3-gap-tests
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir results
@@ -93,5 +93,5 @@ d3-gap: d3-gap-tests
     cd ../../../spock
     echo "driver=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" > "$out/environment.txt"
     python3 --version >> "$out/environment.txt"
-    python3 -B ../ci/d3_gap.py "$binaries" "$out" | tee "$out/comparison.log"
+    python3 -B ../ci/d3_gap.py "$binaries" "$out" {{quote(mode)}} | tee "$out/comparison.log"
     test -s "$out/comparisons.json"

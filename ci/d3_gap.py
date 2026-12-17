@@ -24,7 +24,7 @@ BOUNDED = (
 FULL = (("jit4", "mc_reachability", "graph_7", None),
         ("vm1", "mc_reachability", "graph_7", None),
         ("jit4", "ewd998_chan", "trace", None))
-CASES = FULL + tuple((engine, *case) for case in BOUNDED for engine in ("jit4", "vm1"))
+BOUNDED_PAIRS = tuple((engine, *case) for case in BOUNDED for engine in ("jit4", "vm1"))
 
 
 def memory() -> dict[str, str]:
@@ -85,11 +85,15 @@ def compare(folder: Path, spec: str, model: str, bound: int | None) -> str:
     return "bounded match" if bound is not None else "full match"
 
 
-def main(binaries: Path, out: Path) -> int:
-    if len(set(CASES)) != 23 or len(CASES) != 23:
+def main(binaries: Path, out: Path, mode: str) -> int:
+    if mode not in ("bounded", "diagnostic"):
+        raise ValueError("expected bounded or diagnostic")
+    if len(set(BOUNDED_PAIRS)) != 20 or len(set(FULL)) != 3:
         raise ValueError("expected three full and twenty bounded pairs")
+    cases = BOUNDED_PAIRS if mode == "bounded" else FULL + BOUNDED_PAIRS
+    expected = 20 if mode == "bounded" else 23
     results = []
-    for engine, stem, model, bound in CASES:
+    for engine, stem, model, bound in cases:
         spec = f"specs/{stem}.spock"
         folder = out / engine / stem / model / str(bound or "full")
         print(engine, spec, model, bound, flush=True)
@@ -103,9 +107,9 @@ def main(binaries: Path, out: Path) -> int:
         results.append(dict(engine=engine, spec=spec, model=model, bound=bound, result=result))
         (out / "comparisons.json").write_text(json.dumps(results, indent=2) + "\n")
         print(result, flush=True)
-    return int(len(results) != 23 or any(r["result"] not in ("bounded match", "full match")
+    return int(len(results) != expected or any(r["result"] not in ("bounded match", "full match")
                                          for r in results))
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()))
+    sys.exit(main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]))
