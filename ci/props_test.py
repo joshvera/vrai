@@ -98,13 +98,14 @@ class PropertyComparison(unittest.TestCase):
         source = (ROOT / "spock/examples/escrow_ghost.spock").read_text().split("model leaked_fee")[0]
         ghost.write_text(source)
         self.graphs()
-        model = ("specs/ghost.spock conserved_escrow | model | unlowered constrained | unsupported:a `let` binds "
-                 "a name or a tuple of names; use `match` for the rest | unsupported:unsupported ghost fields")
+        lean = "unsupported:unsupported struct patterns in let bindings"
+        rust = "unsupported:unsupported ghost fields"
+        model = f"specs/ghost.spock conserved_escrow | model | unlowered constrained | {lean} | {rust}"
         claim = ("specs/ghost.spock conserved_escrow | invariant State::conserved | inventory"
                  + " | unchecked:no concrete IR" * 2)
         self.compare(extra=[model, claim])
         self.compare(extra=[model], error="invariant State::conserved")
-        for old in ("unsupported:a `let`", "unsupported:unsupported ghost fields"):
+        for old in (lean, rust):
             self.compare(extra=[model.replace(old, "ok"), claim], error="property regression")
         self.compare(extra=[model.replace("unlowered", "run"), claim], error="no concrete IR")
         ghost.write_text(source.replace("invariants =", "properties = [eventually(State::conserved)]; invariants ="))
