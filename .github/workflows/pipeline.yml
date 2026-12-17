@@ -5,9 +5,31 @@ on:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      fuzz:
+        description: "also run the differential fuzzer (ci/fuzz); the nightly run always does"
+        type: boolean
+        default: false
+      only_fuzz:
+        description: "run only the fuzzer, none of the corpus jobs"
+        type: boolean
+        default: false
+      seeds:
+        description: "fuzz seeds FIRST:LAST (default: 500 seeds that rotate daily)"
+        type: string
+        default: ""
+      lean_ref:
+        description: "fuzz against the formal/ tree of this branch or sha instead of this one"
+        type: string
+        default: ""
+      revert:
+        description: "fuzz with this commit's formal/ changes reverted (to show the fuzzer finds its bug)"
+        type: string
+        default: ""
 
 concurrency:
-  group: pipeline-${{ github.ref }}
+  # A fuzz-only dispatch has a group of its own, so fuzz variants on one branch do not cancel each other.
+  group: pipeline-${{ github.ref }}${{ inputs.only_fuzz && format('-fuzz-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -15,6 +37,7 @@ jobs:
   # Excluded: tlc/ (only the separate TLC jobs use it) and formal/Discipline and
   # formal/Interop, which Pipeline's lakefile does not require and no step reads.
   memo:
+    if: ${{ !inputs.only_fuzz }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -341,11 +364,70 @@ jobs:
           python3 ci/props_test.py
           python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump
 
+  # Differential fuzzer (ci/fuzz): seeded programs through spock's checker, the Lean checker,
+  # the Lean translator and spock's IR and verdicts. Not required, never red for a finding:
+  # the findings are the artifact and the step summary. lean_ref and revert run it against
+  # another formal/ tree, to show it finds a bug a fix removed.
+  fuzz:
+    if: ${{ github.event_name == 'schedule' || inputs.fuzz || inputs.only_fuzz }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    continue-on-error: true
+    env:
+      FUZZ_SEEDS: ${{ inputs.seeds }}
+      FUZZ_LEAN_REF: ${{ inputs.lean_ref }}
+      FUZZ_REVERT: ${{ inputs.revert }}
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: use the formal/ tree of lean_ref
+        if: ${{ inputs.lean_ref != '' }}
+        run: |
+          git fetch origin "$FUZZ_LEAN_REF"
+          git checkout FETCH_HEAD -- formal
+      - name: revert the formal/ changes of one commit
+        if: ${{ inputs.revert != '' }}
+        run: git show "$FUZZ_REVERT" --format= -- formal | git apply -R
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: "false"
+      - name: build the Lean translator and checker executables
+        run: |
+          (cd formal/Pipeline && lake build pipeline)
+          (cd formal/Surface && lake build surface)
+      - uses: ./.github/actions/spock-bins
+      - name: build the graph exporter
+        working-directory: spock
+        run: cargo +1.97 build -q --release --locked -p spock_types --example surface_ast_dump
+      - name: fuzz
+        shell: bash
+        run: |
+          seeds="$FUZZ_SEEDS"
+          if [[ -z $seeds ]]; then
+            base=$((10#$(date +%j) * 500))
+            seeds="$base:$((base + 500))"
+          fi
+          python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release run --seeds "$seeds" \
+            --out fuzz-out --jobs 4 --shrink --max-shrink 8 | tee fuzz.log
+          { echo '### fuzz'; echo "seeds $seeds; lean_ref '${FUZZ_LEAN_REF}'; revert '${FUZZ_REVERT}'"
+            echo '```'; cat fuzz.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuzz-out
+          path: |
+            fuzz-out
+            fuzz.log
+          retention-days: 14
+
   # Gate's branch protection check is named "required". This workflow is
   # independent. A memo hit skips the whole suite, including its writer.
   pipeline-required:
     needs: [memo, build, pointwise, fairness, mutants, lowering, translator, export, props]
-    if: ${{ (!cancelled() || contains(needs.*.result, 'cancelled')) && needs.memo.outputs.hit != 'true' }}
+    if: ${{ !inputs.only_fuzz && (!cancelled() || contains(needs.*.result, 'cancelled')) && needs.memo.outputs.hit != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -366,7 +448,7 @@ jobs:
           if-no-files-found: error
 
   scan-logs:
-    if: ${{ !cancelled() || contains(needs.*.result, 'cancelled') }}
+    if: ${{ !inputs.only_fuzz && (!cancelled() || contains(needs.*.result, 'cancelled')) }}
     needs: [memo, build, pointwise, fairness, mutants, lowering, translator, export, props, pipeline-required]
     permissions:
       actions: read

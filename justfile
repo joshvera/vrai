@@ -833,3 +833,21 @@ symmetry-verdict:
         git -C "$pilot" diff --no-ext-diff 6c73e604976c1d5ab7ab63bd2adb9a96496f4f82 HEAD -- spock/crates/spock_engine | git apply -
     fi
     PYTHONPATH="$pilot/research/vrai-symmetry" python3 -B "$root/ci/symmetry_verdict.py"
+
+# Differential fuzzer unit tests (#440 support): generator determinism and coverage, shrinker. No Lean.
+fuzz-test:
+    python3 -B ci/fuzz/test_fuzz.py
+
+# Differential fuzzer (ci/fuzz): seeded spock programs through spock's checker, the Lean checker
+# and translator, spock's IR and verdicts. Needs spock's examples and the Lean executables built;
+# long campaigns run in hosted CI (`gh workflow run pipeline.yml -f only_fuzz=true`).
+# usage: just fuzz 1:200 [extra fuzz.py run arguments]
+fuzz seeds="1:200" *args:
+    python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release run --seeds {{seeds}} --out work-fuzz --shrink {{args}}
+
+# Classify one program, or minimise a disagreement: `just fuzz-one x.spock`, `just fuzz-shrink x.spock`.
+fuzz-one file:
+    python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release one {{quote(file)}}
+
+fuzz-shrink file:
+    python3 -B ci/fuzz/fuzz.py --bin-dir spock/target/release shrink {{quote(file)}}
