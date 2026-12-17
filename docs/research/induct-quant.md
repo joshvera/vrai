@@ -1,6 +1,106 @@
 # Quantifiers and sets, #440
 
-## Checkpoint 2 interface change request for #440
+## Checkpoint 2 interface change request for outer set binders
+
+At `0c62d74a` (whole-bodies `d4d62457`), a nonfinal expression binder in
+a set comprehension can exhaust the type enumeration inside `trUnion`.
+The scan pays for the domain expression but misses this second computation.
+The case uses ordinary names, distinct spans and no constructors.
+
+### Counterexample
+
+Bind `xs = {{{true}}}` in `State::next`, spend 989 guards, then bind
+`out = {true for i in xs, j in xs}` and return `self`. The first binder's
+type is `Set (Set Bool)`. The [checker](../../formal/Surface/Surface/Check/Expr.lean#L843)
+checks both domains, recording the element type of each. The
+[domain scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean#L148)
+visits each local path at its own allowance. Both succeed.
+
+The following trace is by reduction of the definitions. The graph check
+has not run. The local guard denied the slot file before Lean started.
+
+| Guards | Fuel before final let | `tr` | `trUnion` | Outer `tyDom` | Current scan | Translation |
+| ---: | ---: | ---: | ---: | ---: | --- | --- |
+| 988 | 10 | 7 | 6 | 5 | success | success |
+| 989 | 9 | 6 | 5 | 4 | success | `exhausted` |
+
+* [Step translation](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L303)
+  starts at 1000. The first ordinary action let spends two units on the
+  suffix. Each guard spends one. At 989 guards the final let runs
+  `trBlockA 9 → trLet 8 → trLetValue 7 → tr 6 → trUnion 5`.
+* The [set comprehension scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L476)
+  gives the two local reads 3 and 2 units respectively. Each needs two
+  for `tr` and `trPath`. The projection gets `trAt 3`. The statement
+  suffix still has 7 units. All three value visits and the tail fit.
+* [`closedValues`](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L257)
+  returns true through both set layers. For the outer expression binder,
+  [`trUnion`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L918)
+  tries to enumerate the type before guarding each instance by domain
+  membership. The chain is `tyDom 4 (Set (Set Bool)) → typeDom 3 (Set Bool)
+  → tyDom 2 (Set Bool) → typeDom 1 Bool → tyDom 0 Bool`.
+  [`tryTranslation`](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L272)
+  propagates exhaustion. Only an ordinary refusal can select the symbolic
+  union. With 988 guards the same chain reaches `tyDom 1 Bool`.
+
+This fixture uses the existing [graph and guard helpers](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L28)
+in `WholeBodyLimitsTest`. Run the two cases with `checkNextFuel` in
+`experimental-whole-batch`. With the proposed scan the 989-guard case
+should report `BodyFuel` at the first binder. On the current scan the
+expected failure is a missing fuel site paired with translation exhaustion.
+
+```lean
+private def outerSets (count : Nat) : Graph :=
+  let yes := Expr.mk (.bool true) ⟨530,534⟩
+  let a := Expr.mk (.set [yes]) ⟨529,535⟩
+  let b := Expr.mk (.set [a]) ⟨528,536⟩
+  let xs := Expr.mk (.set [b]) ⟨527,537⟩
+  let put := Stmt.let_ (.mk (.path (path "xs" 510)) ⟨510,512⟩) none xs ⟨506,538⟩
+  let first := Binder.mk (.mk (.path (path "i" 17030)) ⟨17030,17031⟩)
+    (.in_ (ref "xs" 17035)) ⟨17030,17037⟩
+  let last := Binder.mk (.mk (.path (path "j" 17040)) ⟨17040,17041⟩)
+    (.in_ (ref "xs" 17045)) ⟨17040,17047⟩
+  let value := Expr.mk (.bool true) ⟨17021,17025⟩
+  let comp := Expr.mk (.setOf value [first,last] none) ⟨17020,17048⟩
+  let save := Stmt.let_ (.mk (.path (path "out" 17008)) ⟨17008,17011⟩)
+    none comp ⟨17004,17049⟩
+  let stmts := put :: guardStmts count ++ [save]
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩))
+    (nextBody := some (.mk stmts (.mk .selfValue ⟨17120,17124⟩) ⟨500,17126⟩))
+
+#eval show IO Unit from do
+  for count in [988,989] do
+    let site := if count == 989 then some (⟨17030,17037⟩ : Span) else none
+    checkNextFuel s!"outer sets after {count} guards" (outerSets count) site fun st =>
+      st.patTy.get? (0,17030,17031) == some (.set (.set .bool)) &&
+      st.patTy.get? (0,17040,17041) == some (.set (.set .bool))
+```
+
+### Proposed change and impact
+
+Charge the [outer enumeration](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L930)
+only where the scanner follows `trUnion`, including tuple-keyed `mapOf`.
+For a nonfinal `in_` binder with `closedValues t = true`, let `n` be
+the allowance at that binder before dispatch. Check `n - 1` for
+[`tyDom`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L666).
+The closed types end at Bool or atoms and need one unit there, plus two
+per enclosing set through [`typeDom`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L745).
+Report the existing `BodyFuel` at the binder if that allowance falls short.
+
+The last binder only builds a comprehension. Boolean quantifiers and
+`any` also use the shared domain scanner but do not run this enumeration.
+Keep those budgets unchanged. No change to the translator, selection,
+checker, judgments or conservative joint visit rule is needed.
+
+The check blocks the recursive union case. The lane stopped before
+checkpoint 2 acceptance. The new conditional proofs and 66-name audit
+list are on the branch for CI. The original standalone open cases remain
+outside the gate.
+
+## Resolved request for empty any dispatch
+
+The shared change in `6568cd91` charges the final dispatch for empty arms
+and adds the two graph controls. The following report describes the
+earlier scan.
 
 At `2e7661e1` (whole-bodies `43fd9ebc`), an empty `any` can pass the
 action scan with one unit left. Translation needs two. This blocks the
