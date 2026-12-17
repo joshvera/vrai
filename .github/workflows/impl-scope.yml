@@ -64,3 +64,11 @@ jobs:
           if-no-files-found: error
       - run: rustup toolchain install 1.97 --profile minimal
       - run: just --justfile ci/experimental/impl-scope/justfile oracle
+
+  scan-logs:
+    if: always()
+    needs: [regressions, baseline, corpus]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
