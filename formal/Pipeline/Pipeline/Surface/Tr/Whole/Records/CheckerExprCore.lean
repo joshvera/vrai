@@ -67,7 +67,17 @@ private theorem boundWrite {b s y k z p name}
     cases hit
     unfold Check.recordBound at h
     dsimp only at h
-    repeat' first | split at h | contradiction | (cases h; apply sameFields <;> rfl)
+    split at h
+    · contradiction
+    split at h
+    · split at h <;> first | contradiction | (cases h; exact .refl _)
+    · rename_i absent
+      cases h
+      refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
+        .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),?_⟩
+      intro j v old
+      have ne : (Check.boundId s p).key ≠ j := by rintro rfl; rw [absent] at old; contradiction
+      simp only [Std.HashMap.get?_insert,beq_iff_eq,ite_eq_right ne,old,and_self]
 
 theorem advance_boundConstAt {n} (ih : Step n) e dec :
     Safe (Check.boundConstAt (n+1) e dec) := by
@@ -100,7 +110,7 @@ theorem Safe.resultTy a b : Safe (Check.resultTy a b) := by
   cases run
   apply kept.trans
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,
-    fun h => h,fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,?_,fun _ _ h => h⟩⟩
+    fun h => h,(fun _ => ⟨rfl,rfl,rfl,rfl,?_,?_,?_,fun _ _ h => h⟩),.same rfl rfl⟩
   · simp
   · intro i lt
     exact (Array.getElem?_push_lt lt).trans (Array.getElem?_eq_getElem lt).symm
