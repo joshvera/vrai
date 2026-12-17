@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardTerms
 
 /-! F0019, #440. Both one_of and any may pick a map. The symbolic
@@ -66,19 +67,18 @@ private theorem updates {xs : List (Tm Φ Γ kt × Nat)} (acc : Tm Φ Γ (.map k
     simp only [read,Bind.bind,Except.bind,pure,Except.pure]
     exact ih (Tm.mapUpdate acc a u) (fun b j h => reads b j (.tail _ h))
 
-/-- Facts used only when closedElems returned a concrete list. The
-enumeration law fixes the count in the environment of the final fold.
-Reads of the value set are separate visits at decreasing allowances. -/
+/-- Facts used only when closedElems returned a concrete list. Reads
+of the value set are separate visits at decreasing allowances. -/
 structure ClosedPicks (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (n count : Nat)
-    (dom : TypedTLA.Expr) (kt vt : Ty) (values : SExpr) : Prop where
+    (vt : Ty) (values : SExpr) : Prop where
   enough : count < n
   fresh : ∀ i, i < count → c.temp s!"pick{i}" ∉ c.live
-  enumerate : ∀ Δ, Preserves c Γ Δ →
-    ∃ ks : List (Tm Φ Δ kt), closedElems "maps" kt dom = .ok ks ∧ ks.length = count
   value : ∀ Δ, Preserves c Γ Δ → ∀ j, n-count ≤ j → j < n →
     ∃ u, trAt j Φ Δ c (.set vt) values = .ok u
 
-theorem picks (input : ClosedPicks Φ Γ cx k count dom kt vt values)
+theorem picks (initial : ∃ ks : List (Tm Φ Γ kt),
+    closedElems "maps" kt dom = .ok ks ∧ ks.length = count)
+    (input : ClosedPicks Φ Γ cx k count vt values)
     (resume : ∀ Δ, Preserves cx Γ Δ →
       ∃ a, rest (Δ.extend (cx.name x) (.map kt vt)) (cx.bind x) = .ok a) :
     ∃ a, trPicks k Φ Γ cx F alg x dom kt vt values (List.range count) rest = .ok a := by
@@ -93,7 +93,8 @@ theorem picks (input : ClosedPicks Φ Γ cx k count dom kt vt values)
       cases n with
       | zero => simp at spent; omega
       | succ n =>
-        obtain ⟨ks,enumerate,len⟩ := input.enumerate Δ preserve
+        obtain ⟨keys,hit,num⟩ := initial
+        obtain ⟨ks,enumerate,len⟩ := closedCount hit Δ
         obtain ⟨m,write⟩ := updates (cx := cx) (xs := ks.zipIdx) (Tm.mapEmpty kt vt) (by
           intro a i pos
           have h := (List.mem_zipIdx pos).2.1
@@ -137,7 +138,7 @@ theorem mapsChild {u : Tm Φ Γ (.set kt)} {v : Tm Φ Γ (.set vt)}
     (left : tr k Φ Γ cx keys = .ok ⟨.set kt,u⟩)
     (right : tr k Φ Γ cx values = .ok ⟨.set vt,v⟩)
     (closed : ∀ ks : List (Tm Φ Γ kt), closedElems "maps" kt u.e = .ok ks →
-      ClosedPicks Φ Γ cx k ks.length u.e kt vt values) :
+      ClosedPicks Φ Γ cx k ks.length vt values) :
     MapsChild Φ Γ cx (k+1) alg x keys values (.map kt vt) := by
   intro body resume
   rw [trOneOfMaps.eq_def]
@@ -147,7 +148,7 @@ theorem mapsChild {u : Tm Φ Γ (.set kt)} {v : Tm Φ Γ (.set vt)}
     obtain ⟨a,done⟩ := resume Γ (fun _ _ => rfl)
     simp only [done,STm.at,Tm.at?,↓reduceDIte,Bind.bind,Except.bind,pure,Except.pure]
     exact ⟨_,rfl⟩
-  | ok ks => exact picks (closed ks h) resume
+  | ok ks => exact picks ⟨ks,h,rfl⟩ (closed ks h) resume
 
 /-- Annotation and argument checks precede the choice. The statement
 suffix starts after the checked write, once for each possible extension

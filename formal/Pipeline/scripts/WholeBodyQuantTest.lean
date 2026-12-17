@@ -2,6 +2,7 @@ import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantActions
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantSets
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys
@@ -45,12 +46,12 @@ theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
     ``mapsValue, ``DomainChild.term, ``recordedBound, ``rangeDomain,
     ``LocalBinders.enter, ``walkBinders, ``nameBinding, ``quantNameBinding,
     ``nameRun, ``checkedName, ``quantify, ``boolean,
-    ``choose, ``mapOfName, ``sum, ``emptyLeaf,
-    ``random, ``picks, ``mapsChild, ``oneOf,
-    ``anyBinders, ``anyStep, ``setRun, ``setLayout,
-    ``finalBinder, ``singleSet, ``keyFields, ``keyFrame,
-    ``keyBody, ``literalProbe, ``probeRun, ``membership,
-    ``declaredContains]
+    ``choose, ``mapOfName, ``sum, ``closedCount,
+    ``emptyLeaf, ``random, ``picks, ``mapsChild,
+    ``oneOf, ``anyBinders, ``anyStep, ``setRun,
+    ``setLayout, ``finalBinder, ``singleSet, ``keyFields,
+    ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
+    ``membership, ``declaredContains]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
