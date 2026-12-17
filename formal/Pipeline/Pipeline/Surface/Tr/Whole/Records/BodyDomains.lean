@@ -96,11 +96,19 @@ private def sizeOfDomain (c : Cx) (s : Span) :
       return total
     | _ => stop c s .unenumerableType "no finite domain rule"
 
-abbrev ValueVisit := Cx → Nat → Expr → Result
+/-- The recording key can outlive a declaration boundary (constant
+values), or refer to an earlier one (retained bounds). Keep the source
+type scope separate from the final state used for annotation replay. -/
+structure ScanCx extends Cx where
+  source : Thunk (Option Check.St)
+
+instance : Coe ScanCx Cx := ⟨ScanCx.toCx⟩
+
+abbrev ValueVisit := ScanCx → Nat → Expr → Result
 
 /-- Walk the bounds in the unit of each canonical expression. The generated
 check starts each expression at a new budget. A binder inherits its budget. -/
-def bounds (visit : ValueVisit) (c : Cx) (s : Span) (main : Option Nat) :
+def bounds (visit : ValueVisit) (c : ScanCx) (s : Span) (main : Option Nat) :
     Nat → CTy → Result
   | 0, _ => if main.isSome then stop c s .typeCheckDepth "generated check depth 400"
             else stop c s .bodyFuel "type binder"
@@ -111,7 +119,9 @@ def bounds (visit : ValueVisit) (c : Cx) (s : Span) (main : Option Nat) :
     | .range lo hi =>
       for key in [lo,hi] do
         let some (e,u,_) := c.st.boundExprs.get? key | missing c s s!"range bound {key}"
-        visit { c with unit := u, key := c.st.boundOwner key } (if main.isSome then 998 else n-2) e
+        let scope := c.st.boundContext key
+        visit { c with unit := u, key := c.st.boundOwner key, source := Thunk.mk fun _ => some scope }
+          (if main.isSome then 998 else n-2) e
     | .tuple ts => ts.forM go
     | .map a b => go a; go b
     | .seq a | .option a | .set a => go a
@@ -129,7 +139,7 @@ inductive Mode where
   deriving BEq
 
 /-- An empty sequence fold never visits the remaining binders or projection. -/
-def domains (visit : ValueVisit) (c : Cx) (fuel : Nat) (mode : Mode) (bs : List Binder) :
+def domains (visit : ValueVisit) (c : ScanCx) (fuel : Nat) (mode : Mode) (bs : List Binder) :
     Except Problem Bool := do
   for (.mk p d s, i) in bs.zipIdx do
     let n := fuel - i

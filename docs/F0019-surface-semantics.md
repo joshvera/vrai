@@ -195,6 +195,14 @@ and requires clean and conflicting fixtures for span and bound writes.
 `whole-model-refusals` checks occurrences on parser exports and checker
 units, then declaration keys and cache coherence on the recording result.
 
+The scan resolves each reached let annotation with the checker's type
+arguments and `Self` binding. It compares the full annotation type with
+the translator's replay because the recorded right-hand side may precede
+coercion. A plain value let can recover bare `Self` from a recorded struct.
+If [replay fails or disagrees](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1156),
+the scan reports `AnnotationScope` at the annotation before applying Nat
+rules, including for choices and bound actions.
+
 The [shared reachability interface](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
 for #440 is frozen at round 9. `checkedReached` derives the visits and
 statement suffixes from a successful recording check. Connecting these
