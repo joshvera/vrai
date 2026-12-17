@@ -53,6 +53,7 @@ jobs:
       discipline: ${{ steps.filter.outputs.discipline }}
       invocation-cover: ${{ steps.filter.outputs.invocation-cover }}
       lean: ${{ steps.filter.outputs.lean }}
+      lean-queue: ${{ steps.filter.outputs.lean-queue }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
       spec-freeze: ${{ steps.freeze.outputs.changed }}
@@ -213,6 +214,15 @@ jobs:
               - "ci/lean_axioms.py"
               - ".github/workflows/lean.yml"
               - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
+            # The trimmed formal/Pipeline build in the merge queue. The Lean build reads only
+            # formal/ (sources, lakefiles, lean-toolchain, the checked-in generated modules);
+            # no file outside formal/ is an input of `lake build`.
+            lean-queue:
+              - "formal/**"
+              - ".github/actions/lean/**"
+              - ".github/actions/pipeline-build/**"
+              - ".github/workflows/lean-queue.yml"
               - ".github/workflows/gate.yml"
             parser-roundtrip:
               - "spock/crates/spock_syntax/**"
@@ -389,6 +399,16 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
+  # The queue's own build of formal/Pipeline, without the nightly-only proofs (see
+  # .github/actions/pipeline-build). A pull request's lane already ran lean-full.yml.
+  lean-queue:
+    needs: changes
+    if: github.event_name == 'merge_group' && needs.changes.outputs.lean-queue == 'true'
+    permissions: *scan-permissions
+    uses: ./.github/workflows/lean-queue.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+
   parser-roundtrip:
     needs: changes
     if: needs.changes.outputs.parser-roundtrip == 'true' && needs.changes.outputs.parser-roundtrip-hit != 'true'
@@ -486,22 +506,25 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
       - name: fragment passed at this head and every other suite passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
           EXPECTED: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e --arg head "$EXPECTED" '
+          echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" '
             ($head | test("^[0-9a-f]{40}$")) and
             .fragment.result == "success" and .fragment.outputs.checked == $head and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
             .changes.result == "success" and
+            ($event != "merge_group" or .changes.outputs["lean-queue"] != "true" or
+              .["lean-queue"].result == "success") and
             (.changes.outputs["spec-freeze"] == "false" or
               (.changes.outputs["spec-freeze"] == "true" and .["spec-freeze"].result == "success")) and
             all(.[]; .result == "success" or .result == "skipped")
@@ -573,7 +596,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, review, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
     permissions:
       actions: read
       contents: read
