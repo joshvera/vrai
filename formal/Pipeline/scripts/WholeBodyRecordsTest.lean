@@ -3,6 +3,7 @@ import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -39,6 +40,26 @@ example (s : Span) (body : SExpr) (name : String) (fields : List PatternField) :
       ctorArm name fields 2 arms = .ok ([],body) := by
   exact ⟨rfl,rfl⟩
 
+-- An ordinary refusal in an earlier alternative stops this probe,
+-- even if later alternatives and arms would supply a body.
+example (s : Span) (left right : SExpr) (name : String) (fields : List PatternField) :
+    ctorArm name fields 2
+      [.mk (.mk (.or [.mk (.bool true) s, .mk .wild s]) s) left s,
+       .mk (.mk .wild s) right s] =
+      .error "translator: not yet a match on a literal or tuple pattern" := rfl
+
+-- Alternative-local order differs from the first arm's exports.
+example (key : String) :
+    ([("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)].lookup key).map Prod.fst =
+      [("x",Check.Ty.int),("y",.bool)].lookup key := by
+  apply exportLookup
+  · intro x h
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at h
+    rcases h with rfl | rfl <;> decide
+  · intro x h
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at h
+    rcases h with rfl | rfl <;> rfl
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``committedVisit, ``emptyTuple, ``tupleCons, ``emptyRecord,
@@ -54,7 +75,8 @@ example (s : Span) (body : SExpr) (name : String) (fields : List PatternField) :
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
     ``Short.slot, ``suppliedRow, ``flatStep, ``flatFailure, ``retryStep,
-    ``checkedAlternatives, ``AlternativeRuns.present]
+    ``checkedAlternatives, ``AlternativeRuns.present,
+    ``ProbeAt.mem, ``probeCases, ``selectedProbe, ``exportLookup]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
