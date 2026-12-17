@@ -260,6 +260,15 @@ Estimate: 1 to 2 weeks [guess]. The encodings exist; the prototype's obligations
 
 ## 7. Liveness obligations and machine closure
 
+An experimental finite check also works without a ranking. It replays a legal
+prefix to every indexed state, checks initial and successor coverage, and
+computes the states with fair continuations. [Obligations.lean](../formal/Pipeline/Pipeline/Obligations.lean)
+proves the equivalence with extension of every legal prefix. With the ordinary
+unprojected rules, the constrained result is `MachineClosedC`. A failed
+sub-action test need not refute closure. The exact check can still succeed
+if a finite prefix leads out of the enabled region. See the
+[experimental evidence rows](F0019-surface-semantics.md#experimental-temporal-obligations).
+
 Rev 5 §6's VCs stand, on the constrained system. Enabledness is of the state-changing step **into the model**.
 
 A ranking for one fairness condition `b` of the spec is a depth `d`, a length `len(s)` in `1..d`, and per position a rank term and a tag (a helper of the model, or `none`). The VCs are the fields of `ExitRep M.NextC M.FairnessC`, each under `Inv s`; for weak `b` also under `Q s := Enabled b (f s)`.
