@@ -1297,6 +1297,296 @@ theorem matchRun {pat s ys tail} :
       simp only [Bind.bind,Except.bind]
       cases pattern c false (n-1) t pat <;> rfl
 
+/-- Dispatch sites are path or method spans, which can differ from
+the expression span. A draw takes precedence over action dispatch. -/
+def draw? (e : Expr) : Option Expr :=
+  match e.k with
+  | .call (.mk (.path path) _) [.mk _ dom] =>
+    if Check.pathText path == "one_of" then some dom else none
+  | _ => none
+
+def keySite (e : Expr) : Option Span :=
+  match e.k with
+  | .method _ m _ => some m.span
+  | .call (.mk (.path p) _) _ | .call (.mk (.genericPath p _ (some _)) _) _ => some p.span
+  | _ => none
+
+def inherited (a : Cx) (e : Expr) : Bool :=
+  match e.k with
+  | .method x m args => (typed a x.sp).any (intrinsic · m.text args.length)
+  | .call (.mk (.path p) _) _ => ["maps","enabled","steps_to"].contains (Check.pathText p)
+  | _ => false
+
+def resolutionClash (a : Cx) (s : Span) : Bool :=
+  let owner := if a.st.monoRes.contains (a.key,a.unit,s.lo,s.hi) then some a.key else none
+  a.st.resClash.contains (owner,a.unit,s.lo,s.hi)
+
+def boundKey (a : Cx) (e : Expr) : Option String := do
+  let some (.fn k) := resolved a (← keySite e) | none
+  let some (.action ..) := a.st.callables.get? k | none
+  return k
+
+def Collision (a : Cx) (e : Expr) (s : Span) : Prop :=
+  keySite e = some s ∧
+    (resolutionClash a s = true ∨ ((resolved a s).isSome = true ∧ inherited a e = true))
+
+variable {a : Cx} {s : Span}
+
+private theorem dispatchRun (hit : keySite e = some s) :
+    dispatch a e s =
+      if resolutionClash a s then stop a s .siteConflict "conflicting name resolutions"
+      else if (resolved a s).isSome && inherited a e then
+        stop a s .siteConflict "intrinsic or field inherited a resolution"
+      else .ok (resolved a s) := by
+  have res : resolution a s = if resolutionClash a s then
+      stop a s .siteConflict "conflicting name resolutions" else .ok (resolved a s) := by
+    unfold resolution
+    change (do
+      if resolutionClash a s then stop a s .siteConflict "conflicting name resolutions"
+      return resolved a s) = _
+    split <;> rfl
+  unfold dispatch
+  rw [res]
+  split
+  · rfl
+  unfold keySite at hit
+  split at hit <;> try contradiction
+  all_goals
+    rename_i eq
+    simp only [inherited,eq,Bind.bind,Except.bind,stop,Bool.and_eq_true]
+    split <;> simp_all <;> try rfl
+
+private theorem keyRun (hit : keySite e = some s) :
+    actionKey a e = (do
+      let some (.fn k) ← dispatch a e s | return none
+      let some (.action ..) := a.st.callables.get? k | return none
+      return some k) := by
+  unfold keySite at hit
+  unfold actionKey
+  split at hit <;> try contradiction
+  all_goals
+    cases hit
+    rfl
+
+private theorem keyCases (a : Cx) (e : Expr) :
+    ((∀ s, ¬ Collision a e s) ∧ actionKey a e = .ok (boundKey a e)) ∨
+    ∃ s msg, Collision a e s ∧ actionKey a e = stop a s .siteConflict msg := by
+  unfold boundKey
+  cases hit : keySite e with
+  | none =>
+    refine .inl ⟨fun _ h => (by have := hit.symm.trans h.1; contradiction),?_⟩
+    unfold keySite at hit
+    unfold actionKey
+    split <;> try rfl
+    all_goals rename_i eq; rw [eq] at hit; contradiction
+  | some s =>
+    rw [keyRun hit,dispatchRun hit]
+    split
+    · exact .inr ⟨s,"conflicting name resolutions",⟨hit,.inl (by assumption)⟩,rfl⟩
+    split
+    · rename_i conflict
+      exact .inr ⟨s,"intrinsic or field inherited a resolution",
+        ⟨hit,.inr (Bool.and_eq_true _ _ |>.mp conflict)⟩,rfl⟩
+    rename_i h₁ h₂
+    refine .inl ⟨?_,?_⟩
+    · rintro s' ⟨eq,why⟩
+      cases hit.symm.trans eq
+      exact why.elim h₁ (fun h => h₂ (Bool.and_eq_true _ _ |>.mpr h))
+    simp only [Bind.bind,Option.bind,Except.bind]
+    cases resolved a s with
+    | none => rfl
+    | some r =>
+      cases r <;> try rfl
+      rename_i k
+      dsimp only
+      split <;> rfl
+
+/-- The checked annotation and the effective replay agree on the
+whole type. The recorded RHS may still be before a coercion. -/
+def Fits (c : ScanCx) (b : Bool) (te : TypeExpr) (e : Expr) (t : CTy) : Prop :=
+  ∃ src z, c.source.get = some src ∧
+    (Check.ty te).run { src with cur := c.unit } = .ok (t,z) ∧ replay c b te e = some t
+
+inductive AnnotationIssue (c : ScanCx) (e : Expr) : Bool → TypeExpr → Tag → Prop where
+  | scope (miss : ∀ t, ¬ Fits c b te e t) : AnnotationIssue c e b te .annotationScope
+  | nat (same : Fits c true te e t) (nested : mentionsNat t = true) :
+      AnnotationIssue c e true te .natChoice
+
+def Accepted (c : ScanCx) (e : Expr) (b : Bool) (ann : Option TypeExpr) (w : Option CTy) : Prop :=
+  Option.Rel (fun te t => Fits c b te e t ∧ (b = true → mentionsNat t = false)) ann w
+
+variable {ann : Option TypeExpr}
+
+private theorem annotationCases (c : ScanCx) (e : Expr) (b : Bool) (ann : Option TypeExpr) :
+    (∃ w, Accepted c e b ann w ∧ annotation c b ann e = .ok w) ∨
+    (∃ te tag msg, ann = some te ∧ AnnotationIssue c e b te tag ∧
+      annotation c b ann e = stop c te.sp tag msg) := by
+  cases ann with
+  | none => exact .inl ⟨none,.none,rfl⟩
+  | some te =>
+    unfold annotation
+    cases source : c.source.get with
+    | none =>
+      refine .inr ⟨te,.annotationScope,"missing declaration scope",rfl,.scope ?_,rfl⟩
+      rintro _ ⟨_,_,found,_⟩; rw [source] at found; contradiction
+    | some src =>
+      dsimp only
+      cases checked : (Check.ty te).run {src with cur := c.unit} with
+      | error err =>
+        refine .inr ⟨te,.annotationScope,"cannot recover checked annotation",rfl,.scope ?_,rfl⟩
+        rintro _ ⟨_,_,found,read,_⟩; cases source.symm.trans found
+        rw [checked] at read; contradiction
+      | ok pair =>
+        obtain ⟨t,z⟩ := pair
+        dsimp only
+        split
+        · rename_i agree
+          have same : Fits c b te e t := ⟨_,_,source,checked,eq_of_beq agree⟩
+          split
+          · rename_i nat
+            obtain ⟨rfl,yes⟩ := (Bool.and_eq_true _ _).mp nat
+            exact .inr ⟨te,.natChoice,"choice or bound step annotation",rfl,.nat same yes,rfl⟩
+          · rename_i ok
+            exact .inl ⟨some t,.some ⟨same,by simpa using ok⟩,rfl⟩
+        · rename_i ne
+          refine .inr ⟨te,.annotationScope,"annotation needs its declaration scope",rfl,.scope ?_,rfl⟩
+          rintro _ ⟨_,_,found,read,hit⟩
+          cases source.symm.trans found
+          cases checked.symm.trans read
+          exact ne (beq_of_eq hit)
+
+def restricted (a : Cx) (step : Bool) (e : Expr) : Bool :=
+  step && ((draw? e).isSome || (boundKey a e).isSome)
+
+structure Eligible (a : Cx) (step : Bool) (q : Pattern) (e : Expr) : Prop where
+  name : step = true → (draw? e).isSome = true → (simple q).isNone = false
+  key : step = true → draw? e = none → ∀ s, ¬ Collision a e s
+
+inductive BindingIssue (c : ScanCx) (step : Bool) (q : Pattern) (ann : Option TypeExpr)
+    (e : Expr) : Span → Tag → Prop where
+  | name (action : step = true) (draw : (draw? e).isSome = true)
+      (bad : (simple q).isNone = true) : BindingIssue c step q ann e q.sp .choiceName
+  | key {s : Span} (action : step = true) (plain : draw? e = none) (why : Collision c e s) :
+      BindingIssue c step q ann e s .siteConflict
+  | annotation (active : Eligible c step q e) (atType : ann = some te)
+      (why : AnnotationIssue c e (restricted c step e) te tag) :
+      BindingIssue c step q ann e te.sp tag
+
+def BindingReady (c : ScanCx) (step : Bool) (q : Pattern) (ann : Option TypeExpr)
+    (e : Expr) : Prop :=
+  Eligible c step q e ∧ ∃ w, Accepted c e (restricted c step e) ann w
+
+variable {q : Pattern} {sp loc : Span} {tag : Tag}
+
+theorem BindingIssue.excludes (why : BindingIssue c step q ann e loc tag) :
+    ¬ BindingReady c step q ann e := by
+  rintro ⟨ok,w,pass⟩
+  cases why with
+  | name act draw bad => exact Bool.noConfusion (bad.symm.trans (ok.name act draw))
+  | key act plain why => exact ok.key act plain _ why
+  | annotation _ atType why =>
+    subst ann
+    cases pass with
+    | some fit =>
+      obtain ⟨same,nat⟩ := fit
+      generalize restricted c step e = mode at same nat why
+      cases why with
+      | scope miss => exact miss _ same
+      | nat valid yes =>
+        obtain ⟨_,_,_,_,read⟩ := same
+        obtain ⟨_,_,_,_,hit⟩ := valid
+        cases read.symm.trans hit
+        exact Bool.noConfusion (yes.symm.trans (nat rfl))
+
+private theorem annotationStops (ok : Eligible c step q e)
+    (bad : annotation c (restricted c step e) ann e = .error p) {ys tail} :
+    suffix d c n step (.let_ q ann e sp :: ys) tail = .error p := by
+  simp only [suffix,block,List.forIn_cons]
+  unfold restricted at bad
+  cases step with
+  | false =>
+    simp only [Bool.false_eq_true,↓reduceIte,Bool.false_and] at bad ⊢
+    rw [bad]; rfl
+  | true =>
+    simp only [↓reduceIte,Bool.true_and] at bad ⊢
+    split
+    case' h_1 path fn a dom same =>
+      split
+      case isTrue draw =>
+        have good := ok.name rfl (by simp [draw?,same,draw])
+        simp [draw?,same,draw] at bad
+        simp only [good,Bool.false_eq_true,↓reduceIte,bad]
+        rfl
+      case' isFalse no =>
+        have plain : draw? e = none := by simp [draw?,same,no]
+    case' h_2 no =>
+      have plain : draw? e = none := by
+        unfold draw?
+        split
+        · rename_i eq; exact False.elim (no _ _ _ _ eq)
+        rfl
+    all_goals
+      rcases keyCases c e with ⟨_,key⟩ | ⟨_,_,clash,_⟩
+      · simp only [plain,Option.isSome_none,Bool.false_or] at bad
+        rw [key]
+        cases h : boundKey c e <;> rw [h] at bad <;>
+          simp only [Bind.bind,Except.bind,Option.isSome_none,Option.isSome_some] at bad ⊢ <;>
+          rw [bad] <;> rfl
+      exact False.elim (ok.key rfl plain _ clash)
+
+private theorem eligibleCases (c : ScanCx) (step : Bool) (q : Pattern)
+    (ann : Option TypeExpr) (e : Expr) :
+    Eligible c step q e ∨ ∃ loc tag msg, BindingIssue c step q ann e loc tag ∧
+      ∀ d n sp ys tail, suffix d c n step (.let_ q ann e sp :: ys) tail = stop c loc tag msg := by
+  cases step
+  · exact .inl ⟨by simp,by simp⟩
+  cases draw : draw? e with
+  | some dom =>
+    cases name : (simple q).isNone with
+    | false => exact .inl ⟨fun _ _ => name,by simp [draw]⟩
+    | true =>
+      refine .inr ⟨_,_,"one_of binder",.name rfl (by simp [draw]) name,?_⟩
+      intro d n sp ys tail
+      unfold draw? at draw
+      split at draw <;> try contradiction
+      rename_i eq
+      split at draw <;> try contradiction
+      rename_i yes
+      simp only [suffix,block,List.forIn_cons,eq,yes,name,↓reduceIte]
+      rfl
+  | none =>
+    rcases keyCases c e with ⟨clean,_⟩ | ⟨s,msg,clash,bad⟩
+    · exact .inl ⟨by simp [draw],fun _ _ => clean⟩
+    refine .inr ⟨_,_,msg,.key rfl draw clash,?_⟩
+    intro d n sp ys tail
+    simp only [suffix,block,List.forIn_cons,↓reduceIte]
+    split <;> try rfl
+    · rename_i eq
+      simp [draw?,eq] at draw
+      simp [draw,bad,stop]
+      rfl
+    · rw [bad]; rfl
+
+/-- A binding either reaches its operands or stops at a name, a call
+site or an annotation, independently of the suffix and both budgets. -/
+theorem bindingCases (c : ScanCx) (step : Bool) (q : Pattern)
+    (ann : Option TypeExpr) (e : Expr) :
+    BindingReady c step q ann e ∨ ∃ loc tag msg, BindingIssue c step q ann e loc tag ∧
+      ∀ d n sp ys tail, suffix d c n step (.let_ q ann e sp :: ys) tail = stop c loc tag msg := by
+  rcases eligibleCases c step q ann e with ok | fail
+  · rcases annotationCases c e (restricted c step e) ann with ⟨w,fit,_⟩ | ⟨te,t,msg,atType,why,err⟩
+    · exact .inl ⟨ok,w,fit⟩
+    exact .inr ⟨_,_,msg,.annotation ok atType why,fun _ _ _ _ _ => annotationStops ok err⟩
+  exact .inr fail
+
+theorem BindingIssue.rejects {ys tail} (why : BindingIssue c step q ann e loc tag) :
+    suffix d c n step (.let_ q ann e sp :: ys) tail ≠ .ok () := by
+  intro pass
+  rcases bindingCases c step q ann e with ok | ⟨_,_,_,_,fail⟩
+  · exact why.excludes ok
+  rw [fail] at pass
+  contradiction
+
 end Failure
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
