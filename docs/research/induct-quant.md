@@ -1,0 +1,110 @@
+# Quantifiers and sets, #440 checkpoint 1
+
+[BodyQuant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean)
+works inside the [F0019 checked-body proof](whole-bodies.md). The
+`experimental-whole-batch` recipe in `formal/Pipeline` builds the module.
+The starting points are successful runs of the checker and
+`BodyLimits.roots st = .ok rs`. Selection supplies occurrence and declaration
+uniqueness. It does not identify the observations made by an arbitrary
+intermediate checker state.
+
+## Enumeration from the checker
+
+The 37 distinct outer alternatives of
+[exprBodyAt](../../formal/Surface/Surface/Check/Expr.lean#L725) include
+`set`, `map`, `setOf`, `mapOf`, `range`, `quant`, `any` and `random`.
+Membership, method calls and choices also enter through `binary`, `method`,
+`call` and the action statement checker. The relevant nested
+[constructors](../../formal/Surface/Surface/Syntax.lean#L38) are
+`Quant.{all,exists_,choose,sum}`, `Binder.mk`,
+`Domain.{in_,type}`, `AnyBody.{arms,block}`, `BinaryOp.in_`,
+`TypeExprKind.range` and `Stmt.let_`. There is no separate `contains`
+or `one_of` constructor.
+
+The last column counts individual open branches in the local Lean examples.
+The rows separate the recursive helpers from their callers.
+
+| Checker entry | Cases and obligations | Open |
+| --- | --- | ---: |
+| [bindersAt](../../formal/Surface/Surface/Check/Expr.lean#L2303), Boolean quantification | Empty list passes the block through. For `in_` and `type`, recover the pattern type, extend the quantifier scope and instantiate the suffix at the new environment. | 2 |
+| [stepAt](../../formal/Surface/Surface/Check/Expr.lean#L2894), `any` | Empty binders lead to a block or ordered arms, including zero arms. Cons splits expression domains into ordinary draws and `maps` draws. Type binders use finite domains. | 3 |
+| [setOf](../../formal/Surface/Surface/Check/Expr.lean#L843), `trUnion` | Zero binders give `EmptySetOf`. Split each domain constructor at the last binder. There the optional Boolean filter and value share scope. Earlier binders use closed expansion, guarded expansion or symbolic union. | 4 |
+| [set and map literals](../../formal/Surface/Surface/Check/Expr.lean#L809) | Empty braces admit set and map layouts, subject to `EmptyLiteralType`. Empty pairs require a map. Nonempty sets infer a common element. Maps join keys and values independently in entry order. | 4 |
+| [callExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1403), `maps` | Two positional sets produce a set of maps. Check intrinsic dispatch before using the result as a domain. | 1 |
+| [exprBodyAt](../../formal/Surface/Surface/Check/Expr.lean#L928), `quant` | `all` and `exists_` check a Boolean block. `choose` returns the binder type. `sum` returns Nat on Nat and Int on Int or an interval. The last two require one name (`QuantifierBinder`). A checked sequence sum hits `SequenceSum`. Set sums have closed and symbolic paths. | 4 |
+| `setOf` wrapper | Recover the checked set layout and any conversion at the expression span. | 1 |
+| [mapOfAt](../../formal/Surface/Surface/Check/Expr.lean#L2418) | One matching name uses `domainWantAt`. An ordered tuple of at least two matching names checks the key and value in separate scopes. A failed `keyMatches` gives the `MapKey` condition. | 2 |
+| [binaryAt](../../formal/Surface/Surface/Check/Expr.lean#L1683), `in_` | Literal set with a fixed-width or Int probe, left-driven inference, right-driven direct range, right-driven ordinary set. Keep Nat probe erasure separate from the domain type. | 4 |
+| [methodExprAt](../../formal/Surface/Surface/Check/Expr.lean#L1543) | `contains` needs a declared or pure method or the checker rejects it. Only `contains_key` has the intrinsic map rule. Preserve declaration precedence in both cases. | 2 |
+| [range value](../../formal/Surface/Surface/Check/Expr.lean#L894) and [range type](../../formal/Surface/Surface/Check/Expr.lean#L307) | Value endpoints share the same Int budget. Type endpoints use the stored unit and effective upper adjustment. The lower adjustment must be false. | 2 |
+| [random](../../formal/Surface/Surface/Check/Expr.lean#L2889) | Draw from a set, check the value block at the state type, then resume the continuation. | 1 |
+| [stepStmtAt](../../formal/Surface/Surface/Check/Expr.lean#L2779), `one_of` | One positional set and one name. Split ordinary draws from `one_of(maps(d,r))`. Check `ChoiceName`, `AnnotationScope` and `NatChoice` before resuming the suffix. | 2 |
+| **Total** | **15 local examples** | **32** |
+
+The checker rejects `any`, `random` and `one_of` in value position and
+rejects `all` and `exists_` as steps. The shared binder loop accepts a
+single name or a tuple, records the pattern and forbids a later expression
+domain from reading an earlier tuple part. The projection proof must
+exclude `RefutableBinding`. Only the sequence comprehension and sum
+paths pass the sequence flag. Sequence construction belongs to the
+[sequence rule](whole-body-rules.md#expression-rules).
+
+## Structural results
+
+`bindersRun` equates the generalized loop at empty accumulators with
+`Check.bindersAt`. `bindersCons` recovers the intermediate checker state,
+types and tuple parts. `bindersInduction` uses both domain constructors
+and keeps checker depth fixed. `scopeBinders` exposes the state entering
+the continuation and the scope restoration. `booleanRun`, `armsRun` and
+`anyBlockRun` identify the corresponding scoped checks.
+
+`anyArms` uses the actual branch checks in order. Its child hypothesis
+works for any action algebra, including the predicate interpretation.
+`quantNil`, `anyBlock`, `anyEmpty`, `boolDomain`, `emptySetElements` and
+`emptyMapEntries` cover the translation bases. `noUnion` gives the
+translator equation on zero binders. `rangeValue` composes two already
+translated endpoints when the outer site has no conversion. The checked
+occurrence still needs its own conversion proof.
+
+## Budgets and open laws
+
+For an allowance of `n+1` at the named
+[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L873),
+the following are the child arguments. Each child must pass its own
+positive-fuel check. Sibling budgets are independent.
+
+| Parent | Child allowance |
+| --- | --- |
+| `trQuant` or ordinary `trAny`, cons | `n` for the domain, pattern and suffix. A value domain enters `tr` one step below `binderDom`. A type domain enters `typeDom` there. |
+| `trQuant` or `trAny`, nil | `n` for `trBlockAt`, `trBlockA` or every `trA` arm. An empty arm list needs no child. |
+| `trUnion` | `n` for the domain, binding and inner union or final filter and value. An enumeration probe can fall back to the symbolic union. |
+| `tr` on an uncoerced range, choice or sum | `n` for both endpoint checks, or for the domain and body independently. A type range descends through `typeDom`, `tyDom`, `trBound`, then `trAt` in the defining unit with locals and receiver cleared. |
+| `trOneOfMaps` | `n` for keys, values and the first `trPicks`. With `j` closed keys, the final empty pick needs `n > j`. For positive `j` the tightest value-set check receives `n-j`. The continuation retains the enclosing caller's allowance. |
+
+[JointTrace](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/JointTrace.lean)
+at `040c2a70` uses `Visits.noUnsafe` and `TraceCovered.confirmed`.
+`domainInconclusive` rules out a successful visit at a queued domain,
+including at zero fuel. A retry, repeated value read or shared bound
+cannot supply a single-visit certificate. Inconclusive is not a body limit.
+The source proof still has to account for each applicable route, including
+`BodyFuel`, `UnenumerableType`, `ProductSize` and `OpenEnumeration`.
+
+Round 8 leaves the following laws open.
+
+* Effective expression, pattern, coercion and resolution observations
+  survive subsequent writes with independent ordinary and instance fallback.
+  Absent intrinsic writes must stay absent. Conflicts use `SiteConflict`.
+* A stored constant bound has the resolved declaration owner, including
+  imported aliases. Range type equality preserves both effective endpoints
+  and the exclusive adjustment.
+* Alias and constant cache hits under substitution agree with fresh
+  resolution in the original context. This includes binder types and
+  choice annotations.
+* Closed values and cardinalities agree with the applicable enumeration
+  strategy, including symbolic fallback and fresh environments.
+
+`Live`, `InScope` and `Ready` in examples mark where the mutual induction
+must supply reachability, environment and budget facts. They cannot be
+arbitrary in the completed proof. No example exports a soundness theorem.
+Deriving those facts from model checking, establishing the full limit split
+and reproducing the three admitted models via `checkedSound` remain open.
