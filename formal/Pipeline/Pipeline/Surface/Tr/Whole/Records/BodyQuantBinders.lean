@@ -155,6 +155,77 @@ theorem quantNameBinding {x : _root_.Surface.Ident} {t : Check.Ty}
       exact List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_,mem,eq⟩))
     simp [TyEnv.extend,ne]
 
+def checkDomain (d : Nat) : _root_.Surface.Domain → Check.M Check.Ty
+  | .in_ e => Check.valueDomainAt d e none false
+  | .type t => Check.domainWantAt d (.type t) none
+
+/-- A name binder writes the domain's actual type twice, first to the
+pattern recording and then to the lexical scope. No constructor lookup
+is used for a name in this loop. -/
+theorem nameRun {x : _root_.Surface.Ident} {path : Span}
+    (head : (bindersFrom d false acc [.mk (.mk (.path ⟨[x],path⟩) sp) dom pos]).run before =
+      .ok (result,after)) :
+    ∃ t b m, (checkDomain d dom).run before = .ok (t,b) ∧
+      (Check.notePat sp t).run b = .ok ((),m) ∧
+      (Check.bind x.text t).run m = .ok ((),after) ∧
+      result = (acc.1 ++ [t],acc.2) := by
+  have one : Check.pathText ⟨[x],path⟩ = x.text := by simp [Check.pathText]
+  cases dom with
+  | in_ e =>
+    by_cases blocked : (Check.namesIn e).any acc.2.contains = true
+    · simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc,pure_bind,
+        blocked,↓reduceIte] at head
+      obtain ⟨_,_,_,rest⟩ := BodyHistory.bindRun head
+      obtain ⟨_,_,_,rest⟩ := BodyHistory.bindRun rest
+      obtain ⟨_,_,bad,_⟩ := BodyHistory.bindRun rest
+      contradiction
+    · simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc,pure_bind,
+        blocked,↓reduceIte,List.length_cons,List.length_nil,beq_self_eq_true,one] at head
+      obtain ⟨t,b,domain,rest⟩ := BodyHistory.bindRun head
+      obtain ⟨_,m,note,rest⟩ := BodyHistory.bindRun rest
+      obtain ⟨_,z,write,done⟩ := BodyHistory.bindRun rest
+      cases done
+      exact ⟨t,b,m,domain,note,write,rfl⟩
+  | type ty =>
+    simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc,pure_bind,
+      ↓reduceIte,List.length_cons,List.length_nil,beq_self_eq_true,one] at head
+    obtain ⟨t,b,domain,rest⟩ := BodyHistory.bindRun head
+    obtain ⟨_,m,note,rest⟩ := BodyHistory.bindRun rest
+    obtain ⟨_,z,write,done⟩ := BodyHistory.bindRun rest
+    cases done
+    exact ⟨t,b,m,domain,note,write,rfl⟩
+
+/-- The remaining observation at a name binder. The domain check and
+notePat refer to the same visit. The read is in the final context. -/
+def PatternRead (d : Nat) (s : St) (c : Cx) (sp : Span)
+    (dom : _root_.Surface.Domain) : Prop :=
+  ∀ t b m, (checkDomain d dom).run s = .ok (t,b) →
+    (Check.notePat sp t).run b = .ok ((),m) → c.patTyRec c.unit sp = some t
+
+/-- For a checked name the child obligation is just the domain, its
+layout and the frame before the lexical write. PatternRead is kept
+explicit until the final recording law is available. -/
+theorem checkedName {x : _root_.Surface.Ident} {path : Span} (rename : Bool)
+    (head : (bindersFrom d false acc [.mk (.mk (.path ⟨[x],path⟩) sp) dom pos]).run before =
+      .ok (result,after))
+    (read : PatternRead d before cx sp dom)
+    (sep : rename = false → BodyStmt.Separate cx)
+    (child : ∀ t b m, (checkDomain d dom).run before = .ok (t,b) →
+      (Check.notePat sp t).run b = .ok ((),m) →
+      ∃ σ, Frame m Γ cx ∧ Front.lay cx.st Front.layDepth t = some σ ∧
+        match dom with
+        | .in_ e => ∃ a, tr k Φ Γ cx e = .ok ⟨.set σ,a⟩
+        | .type _ => ∃ a, typeDom k Φ Γ cx t = .ok ⟨.set σ,a⟩) :
+    ∃ t σ, DomainChild k Φ Γ cx sp dom t σ ∧
+      Binding (k+1) Φ Γ (if rename then cx.quantVar x.text else cx)
+        (.mk (.path ⟨[x],path⟩) sp) t σ after := by
+  obtain ⟨t,b,m,run,note,write,_⟩ := nameRun head
+  obtain ⟨σ,frame,layout,term⟩ := child t b m run note
+  refine ⟨t,σ,⟨read t b m run note,term⟩,?_⟩
+  cases rename with
+  | false => exact nameBinding frame (sep rfl) write layout
+  | true => exact quantNameBinding frame write layout
+
 def BinderChildren (rs : BodyLimits.RequestRoots st) (d : Nat) (start : St)
     (whole : List SBinder) (budget : Nat) (parent : Cx) (Φ : FnTyEnv)
     (scope : Cx → _root_.Surface.Pattern → Cx) : Prop :=
