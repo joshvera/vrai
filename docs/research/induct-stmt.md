@@ -2,8 +2,11 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it. The two local examples
-show the translation goals. They export no claim of soundness.
+The `experimental-whole-batch` recipe builds it and checks all 43 named
+theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
+Theorems `valueInduction` and `actionInduction` prove
+statement composition conditional on the indicated child hypotheses and
+lookup equations. Neither asserts whole-model soundness.
 
 ## Enumeration
 
@@ -11,25 +14,26 @@ show the translation goals. They export no claim of soundness.
 constructor, `mk stmts tail span`, and three statement constructors.
 Both inductions eliminate `Stmt` without a default case. The following
 rows split them by the [checker](../../formal/Surface/Surface/Check/Expr.lean#L2088).
-Each open row has one explicit `sorry` in the examples.
+Every row is handled by the inductions. The remaining read equations are
+explicit premises of the theorems. There are no admissions in the module.
 
 | Checker branch | Translation step or rejection |
 | --- | --- |
 | `blockAt`, empty list | `valueNil` passes the checked tail term through unchanged. |
 | `blockAt`, `let_`, single name without annotation | `valueName` consumes the expression child before extending the environment. |
-| `blockAt`, `let_`, annotated name | Open. Replay the annotation in the final unit, including the bare `Self` exception. |
-| `blockAt`, `let_`, wildcard or tuple | Open. Bind `_` as a name, descend through nested tuples and use `trBlockAt` for the suffix. |
+| `blockAt`, `let_`, annotated name | `letTerm` uses annotation replay and the value or destination child. `annotatedTail` reaches the empty suffix. |
+| `blockAt`, `let_`, wildcard or tuple | `valuePattern` consumes the pattern child, wraps its lets in order and checks the suffix at the tail layout. |
 | `blockAt`, `require` | Impossible by `valuesInduction`. |
 | `blockAt`, `requireLet` | Impossible by `valuesInduction`. |
 | [stepBlockAt](../../formal/Surface/Surface/Check/Expr.lean#L2680), empty list | `actionNil` preserves the tail at the same continuation. |
-| `stepStmtAt`, `let_`, `one_of(maps(d,r))` | Open. Closed picks or symbolic fallback. |
-| `stepStmtAt`, `let_`, other `one_of` | Open. Set draw with a name. |
-| `stepStmtAt`, `let_`, bound action with a path | Open. Resume under the result binding. |
-| `stepStmtAt`, `let_`, bound action without a path | Open. Bind the step tuple before destructuring. |
-| `stepStmtAt`, `let_`, ordinary value with a simple name | Open. Translate the RHS and bind the name. |
-| `stepStmtAt`, `let_`, other ordinary pattern | Open. Wrap bindings in pattern order. |
+| `stepStmtAt`, `let_`, `one_of(maps(d,r))` | `stepDraw` supplies the suffix to the maps child under the pick temporaries or directly for symbolic keys. |
+| `stepStmtAt`, `let_`, other `one_of` | `stepDraw` binds the element of the translated set. `binaryDraw` checks a two-argument call other than `maps`. |
+| `stepStmtAt`, `let_`, bound action with a path | `stepBound` supplies the callee with the continuation under the result binding. |
+| `stepStmtAt`, `let_`, bound action without a path | `stepBound` binds the step tuple and `wrapAction` introduces the ordered pattern bindings. |
+| `stepStmtAt`, `let_`, ordinary value with a simple name | `stepName` uses the negative action lookup, translates the RHS and binds the name. |
+| `stepStmtAt`, `let_`, other ordinary pattern | `stepPattern` consumes the pattern child and wraps the bindings in order. |
 | `stepStmtAt`, `require` | `guardRun` recovers the Boolean check and its post-state. `guardCons` guards the translated suffix. |
-| `stepStmtAt`, `requireLet` | Open. The checker rejects an exhaustive pattern. Only the matching suffix receives the bindings. |
+| `stepStmtAt`, `requireLet` | `stepMatch` guards the suffix with the pattern condition. Only that suffix receives the bindings. |
 
 `blockRun` retains the loss of literal status for nonempty value blocks.
 `stepBlockRun` keeps the action scope around the whole loop. `stepsCons`
@@ -57,8 +61,11 @@ checker depth constant and quantify over independent translation fuel.
 
 ## Open lookup laws, round 8
 
-These are obligations on reached sites. The names below describe the
-needed equations and make no claim that a corresponding lemma exists.
+`ValueReads`, `StepReads` and `matchRead` state the outstanding local
+lookup obligations. The checker returns an effective type after coercion.
+`PatternRead` asks for the recorded type with the same layout, allowing
+the source types to differ. The maps and pattern children still need
+their own lookup laws in the mutual proof.
 
 * **Annotation replay.** Compare `Check.tyAt` at the original site with
   `Cx.letAnnotation` for ordinary lets and `Cx.annTy` for bound actions
@@ -87,39 +94,42 @@ needed equations and make no claim that a corresponding lemma exists.
 ## Proof boundary
 
 The inductions use `BodyLimits.roots st = .ok rs` to recover occurrence
-uniqueness. The examples use `StmtReached`, a local projection of the
+uniqueness. `StmtReached` is a local projection of the
 [proposed shared judgment](whole-cache-coherence.md#shared-reachability-judgment).
-`Entry` identifies init, next or an indexed test and witnesses block entry.
-`StmtPath` starts with the root allowance and follows the two structural
-edges proved here. A guard preserves the target context. A simple value
-let checks the RHS before the pattern and extends the context at the
-RHS layout. The child hypotheses supply the expression translation and
-post-check frame. The induction constructs the suffix premise from the
-intermediate checker state, the remaining run and the inherited result.
+`Entry` identifies init, next or an indexed test. `CommittedEntry`
+requires the complete pre-block state to equal the state at the selected
+callable key in the recording prefix. The prefix starts with the resolved
+units, model and plain bindings, executes preceding declarations and
+pending instances, and installs the receiver, parameters and substitution.
+`entryUnique` rules out changes to any part of this state. In particular
+`noOtherReplay` excludes replacing Cell by Other even though either
+receiver has an enabled field. The shared trace still has to derive this
+entry equation from the committed model check.
 
-The old premise could hold only at the full block in
-`let _ = true; true`. Neither the empty suffix nor the name case had
-to apply. Three Lean regressions check the replacement.
+`StmtPath.suffix` consumes the actual head check. `Move` counts the block
+wrappers and specifies the target environment. A guard, choice, matching
+guard or simple value binding spends one unit. Destructuring a value
+block binding and ordinary action lets spend two. `valueSuffix` and
+`actionSuffix` preserve the final result and continuation. `Ready` checks
+each pattern binding in the environment left by the preceding ones.
+`InlineChild` and `MapsChild` quantify over continuations. Their callers
+prove the suffix under extensions that preserve live caller variables.
 
-* `noBoolAsInt` uses the effective result of `values` at **every** suffix,
-  including the whole nonempty block.
-* `noBoolToIntReturn` rules out `Out.top .int` for a Boolean step.
-  `Handles` identifies the top handler by layout. `handlesTerm` proves
-  that it accepts every term of that type in any target environment.
-* `receiverPresent` recovers the receiver and its checked layout even
-  after a fresh extension. A missing or unbound receiver is impossible.
+The original unrestricted premise allowed `let _ = true; true` to have
+an integer layout without reaching its tail. `noBoolAsInt` excludes
+that mismatch at every prefix. `noBoolToIntReturn` excludes a Boolean
+action with `Out.top .int`. `receiverPresent` recovers the receiver and
+layout under fresh extensions. `annotatedTail` checks the previously
+missing edge from a single annotated name to the empty value suffix.
 
-The local path covers request blocks and their guard and simple value
-let prefixes. The shared derivation must still identify the committed
-visit inside `checkModel`, extend paths through the open cases and nested
-bodies, and handle saved callers and Boolean observations. The examples
-assume a successful scan. The list length gives a lower bound on fuel
-usage. The full cost proof and the derivation of the frame and child
-hypotheses from the trace remain open.
+The translation of `one_of(choices(a,b))` used to fall through to an
+ordinary let because the maps optimization matched any binary call.
+The special pattern now requires the literal name `maps`, in agreement
+with the checker and scan. The `binaryDraw` regression checks the whole
+dispatch equation independently of the child translations.
 
-Follow the [rule inventory](whole-body-rules.md#patterns-domains-and-steps)
-for `AnnotationScope`, `ChoiceName`, `NatChoice`, `RefutableBinding` and
-the applicable pattern, call, record and fuel limits. No new refusal is
-introduced here. Deriving the hypotheses from model checking, proving
-the limit split and recovering the admitted models from the general
-result remain outside this checkpoint.
+The conditional theorems still need the mutual child proofs, including
+the frame and budget facts, the limit split and the lookup laws above.
+The local path starts at request blocks. Following nested bodies and
+assembling the three whole-model regressions belong to the shared proof.
+The statement, selection and limit inventory are unchanged.
