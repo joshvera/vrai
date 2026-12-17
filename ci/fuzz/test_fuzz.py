@@ -55,7 +55,7 @@ class Generator(unittest.TestCase):
 class Readers(unittest.TestCase):
     """Synthetic output in the formats of Census.lean and trirdiff."""
 
-    SUMMARY = '{"models":0,"accepted":0,"spock_refuses":1,"accepted_spock_refuses":%d}'
+    SUMMARY = '{"accepted":0,"accepted_spock_refuses":%d,"models":0,"spock_refuses":1}'
 
     def test_translator_accepting_a_model_spock_refuses_is_found(self):
         # Census prints this line and no per-model row for a model spock refuses.
@@ -69,7 +69,7 @@ class Readers(unittest.TestCase):
         self.assertEqual(fuzz.census_outcome("", "crash", False, "bad")[0], "tool-error")
 
     def test_rows_of_models_spock_accepts(self):
-        ok = '{"model":"m","ok":true,"spec":"p","ignored":[]}\n'
+        ok = '{"ignored":[],"model":"m","ok":true,"spec":"p"}\n'
         no = '{"model":"m","ok":false,"spec":"p","error":"translator: x"}\n'
         self.assertEqual(fuzz.census_outcome(ok, "", True, None)[0], "ok")
         self.assertEqual(fuzz.census_outcome(no, "", True, None), ("tr-refused", "translator: x"))
@@ -123,17 +123,17 @@ def run_classify(responses, lowered):
 class Differential(unittest.TestCase):
     def test_translator_accepting_a_model_spock_refuses_is_a_disagreement(self):
         census = ("accepted, and spock refuses it: p.spock m: bad\n"
-                  '{"models":0,"accepted":0,"spock_refuses":1,"accepted_spock_refuses":1}\n')
+                  '{"accepted":0,"accepted_spock_refuses":1,"models":0,"spock_refuses":1}\n')
         res = run_classify({"trcensus": (census, 0)}, {"m": "bad"})
         self.assertEqual(res["class"], "tr-wider")
 
     def test_translator_refusing_too_is_not_a_disagreement(self):
-        census = '{"models":0,"accepted":0,"spock_refuses":1,"accepted_spock_refuses":0}\n'
+        census = '{"accepted":0,"accepted_spock_refuses":0,"models":0,"spock_refuses":1}\n'
         res = run_classify({"trcensus": (census, 0)}, {"m": "bad"})
         self.assertEqual(res["class"], "rust-reject")
 
     def test_rejected_ir_comparison_is_not_agreement(self):
-        row = '{"model":"m","ok":true,"spec":"p"}\n'
+        row = '{"ignored":[],"model":"m","ok":true,"spec":"p"}\n'
         res = run_classify({"trcensus": (row, 0), "trirdiff": ('{"rejected":"unsupported"}\n', 2),
                             "verdict": ('{"verdict":"safe"}\n', 0)}, {"m": None})
         self.assertNotEqual(res["class"], "agree")

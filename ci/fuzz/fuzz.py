@@ -97,8 +97,9 @@ def census_outcome(stdout, stderr, rust_ok, rust_err):
     the summary's accepted_spock_refuses, with no per-model row), rust-reject, tr-refused,
     tool-error, or ok."""
     lines = stdout.splitlines()
+    # Lean's JSON printer sorts keys, so the summary does not begin with "models".
     summary = next((json.loads(l) for l in reversed(lines)
-                    if l.startswith('{"models"')), None)
+                    if l.startswith("{") and '"accepted_spock_refuses"' in l), None)
     wider = any(l.startswith("accepted, and spock refuses it:") for l in lines) or \
         bool(summary and summary.get("accepted_spock_refuses"))
     if not rust_ok:
