@@ -5,6 +5,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantActions
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantSets
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
 
 /-! F0019, #440. Audit the completed quantifier proofs independently of
 the open induction in WholeBodyQuantOpen. -/
@@ -47,7 +48,8 @@ theorem anyShadowsInt {Γ Δ : TyEnv} {c : Cx} (x : _root_.Surface.Ident)
     ``sum, ``emptyLeaf, ``random, ``picks,
     ``mapsChild, ``oneOf, ``anyBinders, ``anyStep,
     ``setRun, ``setLayout, ``finalBinder, ``singleSet,
-    ``keyFields, ``keyFrame, ``keyBody]
+    ``keyFields, ``keyFrame, ``keyBody, ``literalProbe,
+    ``probeRun, ``membership, ``declaredContains]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
