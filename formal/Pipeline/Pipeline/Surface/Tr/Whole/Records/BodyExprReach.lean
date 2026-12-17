@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
 import Pipeline.Surface.Tr.Whole.Records.BodyExprTuple
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
@@ -167,6 +168,11 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (evaluated : (Check.exprAt i e none).run b = .ok (a,u))
       (nonliteral : ∀ k, e.k ≠ .int k) :
       VisitPath rs c true i b e none (n - minusCost e)
+  | operand {i b w n op l r s cmp ty u e t}
+      (parent : VisitPath rs c true (i+6) b (.mk (.binary op l r) s) w n)
+      (kind : ScalarOp op cmp) (plain : c.wantAtRec c.unit s = none)
+      (checked : CheckedPair i b l r ty) (pos : PairPosition i b l r u e t) :
+      VisitPath rs c true i u e t (n-3)
   | logicLeft {actual i j b w n l r s op a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
