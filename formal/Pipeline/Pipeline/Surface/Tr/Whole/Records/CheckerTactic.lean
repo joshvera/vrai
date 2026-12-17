@@ -13,8 +13,12 @@ theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.c
     (record : t.record = s.record)
     (names : t.names = s.names) (generic : t.genericStructs = s.genericStructs)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
-    (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending) : Effect b s t :=
-  .same input cur record (fun _ => ⟨names,generic⟩) order calls defs queue
+    (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending)
+    (clear : t.opaqueTys = s.opaqueTys) (kinds : t.genericTypes = s.genericTypes)
+    (globals : t.ctors = s.ctors) (types : t.types = s.types)
+    (origin : t.monoOrigin = s.monoOrigin) (cache : t.aliasTys = s.aliasTys) : Progress b s t :=
+  ⟨.same input cur record (fun _ => ⟨names,generic⟩) order calls defs queue,clear,
+    fun _ => .same (congrArg BodyLimits.Cache.Source.units input) names kinds globals types origin cache⟩
 
 theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
     (h : ∀ a, From b r (step a)) : From b r (xs.mapM step) := by
@@ -24,8 +28,9 @@ theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
 theorem beforeHeaders {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
     (record : t.record = s.record)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
-    (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending) : Effect false s t :=
-  .same input cur record (by simp) order calls defs queue
+    (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending)
+    (clear : t.opaqueTys = s.opaqueTys) : Progress false s t :=
+  ⟨.same input cur record (by simp) order calls defs queue,clear,by simp⟩
 
 theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
     (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by
@@ -37,12 +42,12 @@ private def writeProof (g : MVarId) : TacticM Unit := do
   let t ← instantiateMVars (← g.getType)
   for decl in (← getLCtx) do
     let ty ← instantiateMVars decl.type
-    unless ty.isAppOf ``Effect do continue
+    unless ty.isAppOf ``Progress do continue
     if ← isDefEq ty.appFn! t.appFn! then
       try
-        let m ← mkFreshExprMVar (← mkAppM ``Effect
+        let m ← mkFreshExprMVar (← mkAppM ``Progress
           #[t.getAppArgs[0]!,ty.appArg!,t.appArg!])
-        let proof ← mkAppM ``Effect.trans #[decl.toExpr,m]
+        let proof ← mkAppM ``Progress.trans #[decl.toExpr,m]
         for goal in ← m.mvarId!.applyConst ``sameFields do goal.refl
         g.assign proof
         return
@@ -66,7 +71,7 @@ private partial def proveEffect (g : MVarId) : TacticM Unit := g.withContext do
   if t.isForall then
     let (_,g) ← g.intro1
     return ← proveEffect g
-  if t.isAppOf ``Effect then return ← writeProof g
+  if t.isAppOf ``Progress then return ← writeProof g
   if t.isAppOf ``Safe then
     let (_,g) ← g.introN 2
     return ← proveEffect g

@@ -92,10 +92,72 @@ private theorem advance_instGenericAt {n} (_ih : Step n) a b c : Safe (Check.ins
   dsimp -zeta only
   checker_effect
 
+/-- Reserve the next id, elaborate the fields (which may allocate
+further instances), then fill the reserved slot. Both writes are
+outside the old array, and all old generic origins survive. -/
+private theorem allocate {α : Type} {lock r} {key : String} {tys : List Check.Ty}
+    {name unit initial} {f : M α} (kind : α → Check.DefKind) (safe : Safe f) :
+    From lock r (do
+      let reserve : M Nat := do
+        let id := (← get).types.size
+        modify fun s => {s with
+          types := s.types.push ⟨name,initial⟩
+          typeUnits := s.typeUnits.push unit
+          monoTypes := ((key,tys),.def_ id) :: s.monoTypes
+          monoOrigin := s.monoOrigin.insert id (key,tys) }
+        pure id
+      let id ← reserve
+      let fields ← f
+      modify fun s => {s with types := s.types.modify id fun d => {d with kind := kind fields}}
+      return Check.Ty.def_ id) := by
+  intro s pre v t ok
+  obtain ⟨id,m,first,rest⟩ := bindRun ok
+  obtain ⟨fields,z,body,last⟩ := bindRun rest
+  cases first
+  cases last
+  have h : Progress true _ _ := safe.progress body
+  have keep := h.tables rfl
+  apply pre.trans
+  refine Progress.weaken ⟨⟨h.input,h.cur,h.record,h.names,h.order,h.outside,?_⟩,h.clear,fun _ =>
+    ⟨keep.units,keep.names,keep.generic,keep.globals,?_,?_,?_,keep.cache⟩⟩
+  · intro nd
+    refine (Growth.unchanged (s := s) (t := _) ?_ ?_ ?_).trans ((h.growth nd).trans
+      (Growth.unchanged rfl rfl rfl)) <;> rfl
+  · simpa only [Array.size_modify] using Nat.le_trans (Nat.le_succ s.types.size)
+      (by simpa only [Array.size_push] using keep.size : s.types.size+1 ≤ z.types.size)
+  · intro j lt
+    rw [Array.getElem?_modify,ite_eq_right (Nat.ne_of_lt lt).symm,keep.rows j
+      (by simp only [Array.size_push]; omega)]
+    exact (Array.getElem?_push_lt lt).trans (Array.getElem?_eq_getElem lt).symm
+  · intro j lt
+    rw [keep.origin j (by simp only [Array.size_push]; omega)]
+    exact (Std.HashMap.get?_insert).trans (ite_eq_right (by simpa using (Nat.ne_of_lt lt).symm))
+
 private theorem advance_instTysAt {n} (_ih : Step n) a b c : Safe (Check.instTysAt (n+1) a b c) := by
   rw [Check.instTysAt.eq_def]
-  dsimp -zeta only
-  checker_effect
+  dsimp only
+  intro lock r
+  apply read
+  intro s pre
+  split
+  · apply ret
+  apply seq
+  · checker_effect
+  intro shown
+  apply read
+  intro u stage
+  split
+  · apply allocate Check.DefKind.struct
+    checker_effect
+  apply read
+  intro w previous
+  split
+  · split
+    · checker_effect
+    · apply allocate Check.DefKind.variant
+      checker_effect
+    · checker_effect
+  · checker_effect
 
 private theorem advance_matchPatAt {n} (_ih : Step n) a b c d e : Safe (Check.matchPatAt (n+1) a b c d e) := by
   rw [Check.matchPatAt.eq_def]

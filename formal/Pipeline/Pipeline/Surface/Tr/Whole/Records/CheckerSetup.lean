@@ -97,8 +97,8 @@ private theorem setupRun (ok : declarations.run s = .ok ([],t)) :
   obtain ⟨_,f,derived,h⟩ := bindRun h
   obtain ⟨_,g,specs,finish⟩ := bindRun h
   have init := Safe.declareTypes _ (.refl _) types
-  have pre := ((init.trans ((Safe.declareConsts _).run consts)).trans
-    (Safe.checkGivens.run givens)).trans (Safe.defineTypes.run defs)
+  have pre := ((init.toEffect.trans ((Safe.declareConsts _).run consts)).trans
+    (Safe.checkGivens.run givens)).trans (Safe.defineTypes _ (.refl _) defs).toEffect
   have post : Effect true e t :=
     (((Safe.declareDerived.run derived).trans (Safe.declareSpecs.run specs)).trans
       (Safe.defineConsts.run finish))

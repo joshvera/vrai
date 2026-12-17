@@ -99,12 +99,12 @@ private theorem installed {u o i f k formula r}
       case none => contradiction
     all_goals
       obtain ⟨ps,y,par,ret⟩ := bindRun rest
-      have hp : Effect true x y ∧ ps.length = f.params.length + f.selfParam.toList.length := by
+      have hp : Progress true x y ∧ ps.length = f.params.length + f.selfParam.toList.length := by
         rw [self]
         first | exact params (xs := f.params) (init := []) (types _) par
               | exact params (xs := f.params) (init := [_]) (types _) par
       obtain ⟨rt,w,rtRun,write⟩ := bindRun ret
-      have pre := (ownerEffect.trans hp.1).trans ((types _ _).run rtRun)
+      have pre := (ownerEffect.trans hp.1.toEffect).trans ((types _ _).run rtRun)
       clear rest ret
       cases kind : f.kind <;> simp only [kind] at write
       case fn =>
