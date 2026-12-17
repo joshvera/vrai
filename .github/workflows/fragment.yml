@@ -2,8 +2,8 @@
 # consumed by the experimental Lean harness.
 name: experimental-fragment
 on:
-  push:
-    branches: ["codex/**", "claude/**"]
+  # By hand for debugging. Gate calls it for pull requests and the merge queue.
+  workflow_dispatch:
   workflow_call:
     secrets:
       JOG_TOKEN:
@@ -41,7 +41,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
       options: --memory=12g --memory-swap=12g
     env:
-      SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+      SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
       GIT_NO_REPLACE_OBJECTS: "1"
       LEAN_NUM_THREADS: "2"
       CARGO_BUILD_JOBS: "2"

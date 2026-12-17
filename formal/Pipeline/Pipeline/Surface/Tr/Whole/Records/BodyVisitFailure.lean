@@ -399,6 +399,85 @@ theorem drawValue (draw : draw? e = some dom) (plain : ¬ ∃ k v, Maps dom k v)
   · exact run
   exact False.elim (plain ⟨k,v,shape⟩)
 
+section Picks
+open BodyLimits (budget enumeration)
+open BodyLimits.Failure (picksRun)
+
+/-- Both sets are visited at the original budget. Only a nonempty
+closed domain visits the value set again after paying for each key. -/
+inductive PickLimit (a : Cx) (fuel : Nat) (keys vals : Expr) : Span → BodyLimits.Tag → Prop where
+  | keys (why : ValueLimit a (fuel-1) keys reason) : PickLimit a fuel keys vals keys.sp reason
+  | vals (why : ValueLimit a (fuel-1) vals reason) : PickLimit a fuel keys vals vals.sp reason
+  | unknown (miss : enumeration a keys = .error msg) :
+      PickLimit a fuel keys vals keys.sp .openEnumeration
+  | spent (size : enumeration a keys = .ok (.closed count)) (short : fuel-1 ≤ count) :
+      PickLimit a fuel keys vals keys.sp .bodyFuel
+  | last (size : enumeration a keys = .ok (.closed count)) (many : count > 0)
+      (why : ExpectedLimit a vals (fuel-1-count) reason) :
+      PickLimit a fuel keys vals vals.sp reason
+
+variable {keys vals : Expr}
+
+theorem PickLimit.rejects (why : PickLimit c n keys vals s tag) :
+    mapPicks (d+1) c n keys vals ≠ .ok () := by
+  intro pass
+  rw [picksRun] at pass
+  obtain ⟨_,dom,rest⟩ := BodyLimits.splitRun pass
+  obtain ⟨_,ran,done⟩ := BodyLimits.splitRun rest
+  cases why with
+  | keys why => exact why.rejects dom
+  | vals why => exact why.rejects ran
+  | unknown miss => rw [miss] at done; contradiction
+  | spent size short =>
+    simp only [size,Nat.sub_eq_zero_of_le short] at done
+    obtain ⟨_,bad,_⟩ := BodyLimits.splitRun done
+    contradiction
+  | last size many why =>
+    simp only [size,many,↓reduceIte] at done
+    exact why.rejects (BodyLimits.splitRun done).choose_spec.2
+
+inductive PickRest (depth : Nat) (a : ScanCx) (fuel : Nat) (keys vals : Expr)
+    (err : Problem) : Prop where
+  | keys (bad : PendingValue depth a (fuel-1) keys err)
+  | vals (bad : PendingValue depth a (fuel-1) vals err)
+  | last (size : enumeration a keys = .ok (.closed count)) (many : count > 0)
+      (cost : fuel-1-count = k+1) (slow : immediate a vals = false)
+      (bad : PendingValue depth a k vals err)
+
+theorem picksFailure (hc : Check.checkModel g m true = .ok c.st)
+    (bad : mapPicks (d+1) c n keys vals = .error p) :
+    (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ PickLimit c n keys vals loc t) ∨
+    PickRest (d+1) c n keys vals p := by
+  rw [picksRun] at bad
+  rcases failedBind bad with fail | ⟨_,_,rest⟩
+  · rcases valueFailure hc fail with ⟨whereAt,t,kind,why⟩ | more
+    · exact .inl ⟨_,_,whereAt,kind,.keys why⟩
+    exact .inr (.keys ⟨more,fail⟩)
+  rcases failedBind rest with fail | ⟨_,_,done⟩
+  · rcases valueFailure hc fail with ⟨whereAt,t,kind,why⟩ | more
+    · exact .inl ⟨_,_,whereAt,kind,.vals why⟩
+    exact .inr (.vals ⟨more,fail⟩)
+  split at done
+  · rename_i hit
+    cases done
+    exact .inl ⟨_,_,⟨rfl,rfl,rfl⟩,rfl,.unknown hit⟩
+  · contradiction
+  rename_i count hit
+  rcases failedBind done with short | ⟨_,_,last⟩
+  · unfold budget at short
+    split at short <;> try contradiction
+    rename_i zero
+    have empty := eq_of_beq zero
+    cases short
+    exact .inl ⟨_,_,⟨rfl,rfl,rfl⟩,rfl,.spent hit (by omega)⟩
+  split at last <;> try contradiction
+  rename_i many
+  rcases expectedFailure hc last with ⟨whereAt,t,kind,why⟩ | ⟨k,cost,slow,more,fail⟩
+  · exact .inl ⟨_,_,whereAt,kind,.last hit many why⟩
+  exact .inr (.last hit many cost slow ⟨more,fail⟩)
+
+end Picks
+
 inductive OperandLimit (a : ScanCx) (fuel : Nat) (mode : Bool)
     (pat : Pattern) (want : Option Check.Ty) (x : Expr) : Span → BodyLimits.Tag → Prop where
   | rhs (plain : Ordinary a mode x)
@@ -411,6 +490,9 @@ inductive OperandLimit (a : ScanCx) (fuel : Nat) (mode : Bool)
   | draw {y : Expr} (act : mode = true) (hit : draw? x = some y)
       (plain : ¬ ∃ k v, Maps y k v) (why : ValueLimit a (fuel-1) y reason) :
       OperandLimit a fuel mode pat want x y.sp reason
+  | maps (act : mode = true) (hit : draw? x = some y) (shape : Maps y k v)
+      (why : PickLimit a (fuel-1) k v atSite reason) :
+      OperandLimit a fuel mode pat want x atSite reason
   | bound (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
       (sig : a.st.callables.get? k = some (.action args out))
       (why : PatternIssue a true (fuel-2) out pat atSite (.limit reason)) :
@@ -438,6 +520,10 @@ theorem OperandLimit.rejects (why : OperandLimit c n step q w e loc tag) :
     subst step
     rw [drawValue hit plain] at pass
     exact why.rejects pass
+  | maps act hit shape why =>
+    subst step
+    simp only [operands,↓reduceIte,hit,shape.run] at pass
+    exact why.rejects pass
   | bound act plain hit sig why =>
     subst step
     rw [boundRun plain hit sig] at pass
@@ -463,7 +549,7 @@ inductive OperandRest (depth : Nat) (a : ScanCx) (fuel : Nat) (mode : Bool)
   | draw (act : mode = true) (hit : draw? x = some y) (plain : ¬ ∃ k v, Maps y k v)
       (more : PendingValue depth a (fuel-1) y err)
   | maps (act : mode = true) (hit : draw? x = some y) (shape : Maps y k v)
-      (bad : mapPicks depth a (fuel-1) k v = .error err)
+      (more : PickRest depth a (fuel-1) k v err)
   | bound (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
       (sig : a.st.callables.get? k = some (.action args out))
       (whereAt : Located a atSite err) (kind : err.kind = .missingRecord)
@@ -509,7 +595,9 @@ theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
       · exact .inl ⟨_,_,whereAt,kind,.draw rfl draw simpleDom why⟩
       exact .inr (.draw rfl draw simpleDom ⟨more,bad⟩)
     rw [run] at bad
-    exact .inr (.maps rfl draw shape bad)
+    rcases picksFailure hc bad with ⟨_,_,whereAt,kind,why⟩ | more
+    · exact .inl ⟨_,_,whereAt,kind,.maps rfl draw shape why⟩
+    exact .inr (.maps rfl draw shape more)
   | none =>
     cases hit : boundKey c e with
     | none => exact False.elim (plain fun _ => ⟨draw,hit⟩)
