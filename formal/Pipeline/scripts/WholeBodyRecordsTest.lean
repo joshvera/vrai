@@ -62,10 +62,17 @@ example (s : Span) (left right : SExpr) (name : String) (fields : List PatternFi
        .mk (.mk .wild s) right s] =
       .error "translator: not yet a match on a literal or tuple pattern" := rfl
 
--- Alternative-local order differs from the first arm's exports.
-example (key : String) :
-    ([("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)].lookup key).map Prod.fst =
-      [("x",Check.Ty.int),("y",.bool)].lookup key := by
+-- Permuted bindings must preserve shadowed and inherited reads on exit.
+example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String) :
+    let scopes := [("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)] ::
+      [("x",.int,.none),("y",.bool,.none)] :: outer
+    (scopes.findSome? (·.lookup key)).map Prod.fst =
+      (scopes.tail.findSome? (·.lookup key)).map Prod.fst := by
+  intro scopes
+  apply leaveLookup (scopes := scopes)
+  intro k
+  change ([("y",Check.Ty.bool,Check.Opaque.none),("x",.int,.none)].lookup k).map Prod.fst =
+    [("x",Check.Ty.int),("y",.bool)].lookup k
   apply exportLookup
   · intro x h
     simp only [List.mem_cons,List.not_mem_nil,or_false] at h
@@ -90,9 +97,9 @@ example (key : String) :
     ``checkedBounds, ``scannedRange, ``predicatePlan,
     ``Short.slot, ``suppliedRow, ``flatLayouts, ``flatStep, ``flatFailure, ``retryStep,
     ``checkedAlternatives, ``AlternativeRuns.present,
-    ``ProbeAt.mem, ``probeCases, ``selectedProbe, ``exportLookup,
+    ``ProbeAt.mem, ``probeCases, ``selectedProbe, ``exportLookup, ``leaveLookup,
     ``checkedBoundName, ``AlternativeRuns.boundName, ``AlternativeRuns.product,
-    ``AlternativeRuns.productArm,
+    ``AlternativeRuns.restore, ``AlternativeRuns.bodyReads, ``AlternativeRuns.productArm,
     ``CheckedHead.expand, ``Origin.checked, ``ArmRuns.selected, ``flatDispatch]
   for name in names do
     for ax in ← Lean.collectAxioms name do

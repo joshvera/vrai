@@ -197,7 +197,12 @@ wildcards, Boolean and integer tests, and binding paths. `ProductSites`
 requires a checker and translator constructor miss for each such path,
 at the prefix produced by the preceding children. With the layout and
 scan, `AlternativeRuns.productArm` applies the ordinary arm proof.
-Constructor tests and their payload fields still need the corresponding
+For a suffix of these alternatives, `AlternativeRuns.restore` shows
+that every scope exit restores the state after the first alternative.
+`AlternativeRuns.bodyReads` relates the head of that suffix to the
+body state by visible type lookup, including names inherited from
+outer scopes. The gate tests permuted bindings over arbitrary outer
+locals. Constructor tests and their payload fields still need the corresponding
 replay and lookup facts.
 
 `ArmRuns.selected` follows a successful `ctorArm` through nested

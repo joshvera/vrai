@@ -147,6 +147,14 @@ theorem AlternativeRuns.present {p : Pattern} {rest : List Pattern} {results : L
 
 open BodyStmt.Guard (bare probeThen)
 
+private theorem leavePush (b : St) (w : BodyBindings.Write) :
+    Check.leave.run (BodyBindings.push b w) = Check.leave.run b := by
+  have eq : (BodyBindings.push b w).body.scopes.tail = b.body.scopes.tail := by
+    unfold BodyBindings.push
+    cases b.body.scopes <;> rfl
+  exact congrArg (fun scopes =>
+    (Except.ok ((),{ b with body := { b.body with scopes } }) : Except Check.Diag (Unit × St))) eq
+
 /-- The binding branch of a later path checks its type against the
 exported lookup before writing the name. The miss is at this visit. -/
 theorem checkedBoundName {path : _root_.Surface.Path}
@@ -154,7 +162,8 @@ theorem checkedBoundName {path : _root_.Surface.Path}
     (miss : (bare d path t).run b = .ok (none,b)) :
     pat = .bind ∧ names.lookup (Check.pathText path) = some t ∧
       top z = (Check.pathText path,t,.none) :: top b ∧
-      (Check.patternAt (d+1) (.mk (.path path) s) t none).run b = .ok (pat,z) := by
+      (Check.patternAt (d+1) (.mk (.path path) s) t none).run b = .ok (pat,z) ∧
+      Check.leave.run z = Check.leave.run b := by
   rw [Check.patternAt.eq_def] at run
   obtain ⟨cs,u,read,flow⟩ := bindRun run
   clear run
@@ -182,7 +191,7 @@ theorem checkedBoundName {path : _root_.Surface.Path}
       have same : ty = t := eq_of_beq equal
       subst ty
       cases rest
-      refine ⟨rfl,rfl,?_,?_⟩
+      refine ⟨rfl,rfl,?_,?_,leavePush b ⟨.source (Check.pathText path),t,.none⟩⟩
       · change top (BodyBindings.push b ⟨.source (Check.pathText path),t,.none⟩) = _
         unfold top BodyBindings.push
         cases b.body.scopes <;> rfl
@@ -237,16 +246,16 @@ private def ReplayAt (c : Cx) (d : Nat) (names : Exports) : Prop :=
   ∀ {b p t pat z}, (Check.patternAt d p t (some names)).run b = .ok (pat,z) →
     ProductSites c d b p t → TypedLocals names b →
     (Check.patternAt d p t none).run b = .ok (pat,z) ∧
-      Lookups c d b p t ∧ TypedLocals names z
+      Lookups c d b p t ∧ TypedLocals names z ∧ Check.leave.run z = Check.leave.run b
 
 private theorem replayFields {pairs : List (Pattern × Check.Ty)} {pats : List IPat}
     (ih : ReplayAt c d names)
     (run : (pairs.mapM fun (q,t) => Check.patternAt d q t (some names)).run b = .ok (pats,z))
     (sites : Each d (ProductSites c d) b pairs) (typed : TypedLocals names b) :
     (pairs.mapM fun (q,t) => Check.patternAt d q t none).run b = .ok (pats,z) ∧
-      Each d (Lookups c d) b pairs ∧ TypedLocals names z := by
+      Each d (Lookups c d) b pairs ∧ TypedLocals names z ∧ Check.leave.run z = Check.leave.run b := by
   induction pairs generalizing b pats with
-  | nil => cases run; exact ⟨rfl,True.intro,typed⟩
+  | nil => cases run; exact ⟨rfl,True.intro,typed,rfl⟩
   | cons pair pairs more =>
     obtain ⟨q,t⟩ := pair
     rw [List.mapM_cons] at run ⊢
@@ -254,9 +263,9 @@ private theorem replayFields {pairs : List (Pattern × Check.Ty)} {pats : List I
     obtain ⟨r,m,one,rest⟩ := bindRun run
     obtain ⟨rs,u,tail,last⟩ := bindRun rest
     cases last
-    obtain ⟨head,lookup,after⟩ := ih one sites.1 typed
-    obtain ⟨later,lookups,final⟩ := more tail (sites.2 r m head) after
-    refine ⟨?_,⟨lookup,?_⟩,final⟩
+    obtain ⟨head,lookup,after,firstDrop⟩ := ih one sites.1 typed
+    obtain ⟨later,lookups,final,lastDrop⟩ := more tail (sites.2 r m head) after
+    refine ⟨?_,⟨lookup,?_⟩,final,lastDrop.trans firstDrop⟩
     · rw [StateT.run_bind,head,BodyHistory.okBind,StateT.run_bind,later,BodyHistory.okBind] <;> rfl
     · intro other next check
       rw [head] at check
@@ -274,7 +283,7 @@ private theorem replayProduct (c : Cx) (names : Exports) (d : Nat) : ReplayAt c 
     | wild =>
       rw [Check.patternAt.eq_def] at run ⊢
       cases run
-      exact ⟨rfl,True.intro,typed⟩
+      exact ⟨rfl,True.intro,typed,rfl⟩
     | bool value =>
       rw [Check.patternAt.eq_def] at run ⊢
       refine ⟨run,True.intro,?_⟩
@@ -282,7 +291,7 @@ private theorem replayProduct (c : Cx) (names : Exports) (d : Nat) : ReplayAt c 
       cases last
       unfold Check.expectTy at check
       split at check
-      · cases check; exact typed
+      · cases check; exact ⟨typed,rfl⟩
       obtain ⟨_,_,_,rest⟩ := bindRun check
       obtain ⟨_,_,_,bad⟩ := bindRun rest
       contradiction
@@ -293,19 +302,19 @@ private theorem replayProduct (c : Cx) (names : Exports) (d : Nat) : ReplayAt c 
       unfold Check.bvWant at probe
       split at probe
       · split at probe
-        · cases probe; cases rest; exact typed
+        · cases probe; cases rest; exact ⟨typed,rfl⟩
         obtain ⟨_,_,_,bad⟩ := bindRun probe
         contradiction
       cases probe
       simp only [Option.isSome_none,Bool.false_eq_true,↓reduceIte] at rest
       split at rest
-      · cases rest; exact typed
+      · cases rest; exact ⟨typed,rfl⟩
       obtain ⟨_,_,_,bad⟩ := bindRun rest
       contradiction
     | path path =>
       obtain ⟨miss,target⟩ := sites
-      obtain ⟨_,found,write,replay⟩ := checkedBoundName run miss
-      refine ⟨replay,?_,?_⟩
+      obtain ⟨_,found,write,replay,drop⟩ := checkedBoundName run miss
+      refine ⟨replay,?_,?_,drop⟩
       · rw [Lookups]
         constructor
         · intro m _ hit
@@ -335,6 +344,20 @@ private theorem replayProduct (c : Cx) (names : Exports) (d : Nat) : ReplayAt c 
         exact lookups
     | bitVec | positional | named | or => exact False.elim sites
 
+private theorem replayEntered {a u : St}
+    (enter : Check.enter.run b = .ok ((),a))
+    (check : (Check.patternAt d p t (some names)).run a = .ok (pat,u))
+    (sites : ProductSites c d a p t) :
+    (Check.patternAt d p t none).run a = .ok (pat,u) ∧ Lookups c d a p t ∧
+      TypedLocals names u ∧ Check.leave.run u = .ok ((),b) := by
+  have fresh : TypedLocals names a := by
+    cases enter
+    intro y mem
+    change y ∈ ([] : List (String × Check.Ty × Check.Opaque)) at mem
+    cases mem
+  obtain ⟨replay,lookup,typed,drop⟩ := replayProduct c names d check sites fresh
+  exact ⟨replay,lookup,typed,drop.trans (by cases enter; rfl)⟩
+
 /-- Use the ordinary pattern induction at exactly the state returned by
 the later alternative, retaining its agreement with the arm's exports. -/
 theorem AlternativeRuns.product {rest : List Pattern} {results : List IPat}
@@ -343,17 +366,52 @@ theorem AlternativeRuns.product {rest : List Pattern} {results : List IPat}
     ∃ a u, Check.enter.run b = .ok ((),a) ∧
       (Check.patternAt d p t (some names)).run a = .ok (pat,u) ∧
       (Check.patternAt d p t none).run a = .ok (pat,u) ∧ Lookups c d a p t ∧
+      Check.leave.run u = .ok ((),b) ∧
       ∀ key, ((top u).lookup key).map Prod.fst = names.lookup key := by
   cases runs with
   | cons enter check once leave later =>
-    have fresh : ∀ a, Check.enter.run b = .ok ((),a) → TypedLocals names a := by
-      intro a hit
-      cases hit
-      intro y mem
-      change y ∈ ([] : List (String × Check.Ty × Check.Opaque)) at mem
-      cases mem
-    obtain ⟨replay,lookup,typed⟩ := replayProduct c names d check (sites _ enter) (fresh _ enter)
-    exact ⟨_,_,enter,check,replay,lookup,exportLookup once typed⟩
+    obtain ⟨replay,lookup,typed,back⟩ := replayEntered enter check (sites _ enter)
+    exact ⟨_,_,enter,check,replay,lookup,back,exportLookup once typed⟩
+
+/-- Product alternatives change only the innermost scope. After all
+temporary scopes are popped the checker resumes at the first export. -/
+theorem AlternativeRuns.restore {results : List IPat}
+    (runs : AlternativeRuns d t names b ps results z)
+    (sites : ∀ p ∈ ps, ∀ a, Check.enter.run b = .ok ((),a) → ProductSites c d a p t) :
+    z = b := by
+  induction runs with
+  | done => rfl
+  | @cons b a u next z p result rest results enter check once leave later ih =>
+    obtain ⟨_,_,_,back⟩ := replayEntered enter check (sites p (.head _) a enter)
+    have eq : next = b := (Prod.mk.inj (Except.ok.inj (leave.symm.trans back))).2
+    subst next
+    exact ih (fun q mem => sites q (List.mem_cons_of_mem _ mem))
+
+private theorem visibleAfterLeave {initial u : St}
+    (empty : top initial = [])
+    (back : Check.leave.run u = .ok ((),b))
+    (agree : ∀ key, ((top u).lookup key).map Prod.fst = (exported initial b).lookup key) :
+    ∀ key, (BodyBindings.visible u key).map Prod.fst =
+      (BodyBindings.visible b key).map Prod.fst := by
+  cases back
+  unfold exported at agree
+  simp only [empty,List.length_nil,Nat.sub_zero,List.take_length] at agree
+  exact leaveLookup (scopes := u.body.scopes) agree
+
+/-- Restore the state for the original body, including local reads
+that fall through both the temporary scope and the arm's exports. -/
+theorem AlternativeRuns.bodyReads {initial : St} {rest : List Pattern} {results : List IPat}
+    (empty : top initial = [])
+    (runs : AlternativeRuns d t (exported initial b) b (p::rest) (pat::results) z)
+    (sites : ∀ q ∈ p::rest, ∀ a, Check.enter.run b = .ok ((),a) → ProductSites c d a q t) :
+    ∃ a u, Check.enter.run b = .ok ((),a) ∧
+      (Check.patternAt d p t (some (exported initial b))).run a = .ok (pat,u) ∧
+      Check.leave.run u = .ok ((),z) ∧
+      ∀ key, (BodyBindings.visible u key).map Prod.fst =
+        (BodyBindings.visible z key).map Prod.fst := by
+  obtain ⟨a,u,enter,check,_,_,back,agree⟩ := runs.product (sites p (.head _))
+  rw [runs.restore sites]
+  exact ⟨a,u,enter,check,back,visibleAfterLeave empty back agree⟩
 
 /-- The ordinary arm proof now applies to this later alternative. The
 lookup equality still concerns the fresh scope of that same visit. -/
@@ -367,7 +425,7 @@ theorem AlternativeRuns.productArm {rest : List Pattern} {results : List IPat}
     ∃ a u, Check.enter.run b = .ok ((),a) ∧
       (Check.patternAt d p t (some names)).run a = .ok (pat,u) ∧
       ∀ key, ((top u).lookup key).map Prod.fst = names.lookup key := by
-  obtain ⟨a,u,enter,check,replay,lookup,agree⟩ := runs.product sites
+  obtain ⟨a,u,enter,check,replay,lookup,_,agree⟩ := runs.product sites
   exact ⟨armPattern replay lookup lay scan,a,u,enter,check,agree⟩
 
 private theorem memberRun {p : Pattern} {results : List IPat}
