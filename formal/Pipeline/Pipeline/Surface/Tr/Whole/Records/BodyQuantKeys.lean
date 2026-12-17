@@ -503,7 +503,9 @@ theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check
       rw [← eq] at fuel
       have same : n = k := Nat.add_right_cancel fuel
       subst n
-      exact ⟨by intro f h; cases h,project Δ c reached path⟩)
+      refine ⟨?_,project Δ c reached path⟩
+      intro f absent
+      cases absent)
   refine tupleMap plain read check keyRead (restore.frame outer) sep free count.symm
     (by rw [here.finalState]; exact keyTy) slot fields ?_ child
   cases bs with
