@@ -114,6 +114,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
     ``FieldsBuilt.concrete, ``FieldsBuilt.unique, ``FieldsBuilt.lookup, ``FieldsBuilt.reads,
     ``bitLayoutNoNat, ``LayoutRecording.argument,
+    ``Initializers.tables, ``Initializers.declaration,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.overrides,
     ``spreadRun, ``spreadPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
@@ -1165,6 +1166,34 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
     unless diag.msg == "field y is declared twice" && diag.span == repeated.name.span do
       throw <| IO.userError diag.msg
   IO.println "Checked declaration lookup order and duplicate name rejection"
+  let item : StructItem := ⟨⟨"G",3,4⟩,[⟨"T",5,6⟩],[],[],⟨3,10⟩⟩
+  let owner : List Check.Field := [⟨"x",.int⟩,⟨"y",.bool⟩]
+  let initial : Check.St := { start with
+    genericStructs := .ofList [("G",(item,0))]
+    types := #[⟨"R",.struct owner⟩], typeUnits := #[0]
+    body := { ctx := .fn, owner := some (.def_ 0), hasSelf := true, selfTy := .def_ 0 } }
+  let marker (l : Nat) : Expr :=
+    let t := TypeExpr.mk (.path ⟨[⟨"Int",l+4,l+7⟩],⟨l+4,l+7⟩⟩ []) ⟨l+4,l+7⟩
+    .mk (.struct ⟨[⟨"G",l,l+1⟩],⟨l,l+1⟩⟩ [t] [] none) ⟨l,l+11⟩
+  let flag := Expr.mk (.binary .eq (marker 32) (marker 47)) ⟨32,58⟩
+  let gs : List (Ident × Option Expr) := [(⟨"y",29,30⟩,some flag)]
+  let p : Path := ⟨[⟨"Self",22,26⟩],⟨22,26⟩⟩
+  let update := Expr.mk (.struct p [] gs (some (.mk .selfValue ⟨62,66⟩))) ⟨22,68⟩
+  let ((_,before),after) ← IO.ofExcept (((spreadStart (checkDepth-4) p [] gs none update.sp).run
+    initial).mapError (·.msg))
+  let (_,st) ← IO.ofExcept (((Check.expr update none).run initial).mapError (·.msg))
+  let some (Check.TypeDef.mk "R" (.struct fs)) := st.types[0]? | throw <| IO.userError "spread owner disappeared"
+  unless before.types.size == 1 && after.types.size == 2 && st.types.size == 2 &&
+      fs.map (·.name) == ["x","y"] && fs.map (·.ty) == [.int,.bool] do
+    throw <| IO.userError "initializer did not append a specialization beside the owner"
+  let cx : Cx := { st, unit := 0, fn := "generic", self := some "s" }
+  let env : TypedTLA.TyEnv := fun x => if x == "s" then some (.pair .int .bool) else none
+  let tm ← IO.ofExcept (tr 16 .empty env cx update)
+  let source := TypedTLA.Val.pair (.int 4) (.bool false)
+  let inputs := fun (x : String) => if x == "s" then some source else none
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs tm.tm.e == .ok (.pair (.int 4) (.bool true)) do
+    throw <| IO.userError "spread lost an inherited field across generic allocation"
+  IO.println "Checked a spread across generic allocation in an override"
 
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.

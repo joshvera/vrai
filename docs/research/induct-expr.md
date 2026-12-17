@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 44
+# F0019 expression induction, #440 checkpoint 45
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 45 retains the owner and the actual result of `defOf` at
+the start of the initializer loop. `Initializers.tables` composes the
+checker effects in source order. `Initializers.declaration` includes
+the base check and uses `RetainsType` for the continuation after the
+record body. This derives agreement with the final row even when
+another type is allocated during the expression.
+
+The control instantiates a generic struct twice in an equality
+override, checks the table grows by one row, and evaluates the update
+with an inherited integer. The remaining spread premises are the
+origin of the declaration and stability from the body result to the
+final state. There are 22 named obligations.
 
 Checkpoint 44 derives the first matching field from declaration
 construction. `FieldsBuilt.concrete` takes a successful `Check.fields`

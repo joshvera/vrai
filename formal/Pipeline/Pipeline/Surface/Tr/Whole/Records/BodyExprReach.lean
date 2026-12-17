@@ -141,11 +141,25 @@ def spreadStart (depth : Nat) (p : Path) (targs : List TypeExpr)
       return (decls,before)
   err span "no spread"
 
+theorem Initializers.tables {i fs b gs z} (steps : Initializers i fs b gs z) :
+    BodyHistory.Pass.Tables b z := by
+  induction steps with
+  | nil => exact .refl _
+  | cons _ checked _ ih =>
+    exact (((BodyHistory.Pass.step i).exprAt _ _).tables checked).trans ih
+
 private def EndsWith (gs : List (Ident × Option SExpr)) (x : Check.M V) (pre : Check.M (List Check.Field × St)) (b : St)
     (i : Nat) (base : SExpr) (v : V) (z : St) : Prop :=
   x.run b = .ok (v,z) → ∃ fs first a y, pre.run b = .ok ((fs,first),a) ∧
+    (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
     ((∀ x, (x,none) ∉ gs) → Initializers i fs first gs a) ∧
     (Check.exprAt i base (some v.ty)).run a = .ok (y,z)
+
+private theorem EndsWith.definition {k : Check.TypeDef → Check.M V}
+    {h : Check.TypeDef → Check.M (List Check.Field × St)} {gs b i base v z id}
+    (next : ∀ ty, b.types[id]! = ty → EndsWith gs (k ty) (h ty) b i base v z) :
+    EndsWith gs (Check.defOf id >>= k) (Check.defOf id >>= h) b i base v z :=
+  next _ rfl
 
 private theorem EndsWith.bind {α} {m : Check.M α} {k : α → Check.M V} {h : α → Check.M (List Check.Field × St)}
     {gs b i base v z} (next : ∀ t a, EndsWith gs (k t) (h t) a i base v z) :
@@ -161,6 +175,7 @@ constructor with a spread fails before checking its arguments. -/
 theorem spreadRun {i p args gs base s w b v z}
     (run : (Check.exprBodyAt (i+1) (.mk (.struct p args gs (some base)) s) w).run b = .ok (v,z)) :
     ∃ j, i = j+1 ∧ ∃ fs first a y, (spreadStart j p args gs w s).run b = .ok ((fs,first),a) ∧
+      (∃ id, v.ty = .def_ id ∧ first.types[id]!.kind = .struct fs) ∧
       ((∀ x, (x,none) ∉ gs) → Initializers j fs first gs a) ∧
       (Check.exprAt j base (some v.ty)).run a = .ok (y,z) := by
   rw [Check.exprBodyAt.eq_def] at run
@@ -184,16 +199,16 @@ theorem spreadRun {i p args gs base s w b v z}
         split at bad <;> contradiction
       split
       · rename_i id name
-        apply EndsWith.bind
-        intro ty a
-        cases ty.kind <;> try exact fun h => False.elim (impossible _ h)
+        apply EndsWith.definition
+        intro ty eq
+        cases kind : ty.kind <;> try exact fun h => False.elim (impossible _ h)
         · rename_i decls
           intro run
           obtain ⟨acc,m,loop,last⟩ := bindRun run
           obtain ⟨y,u,term,ret⟩ := bindRun last
           cases ret
           change (forIn gs ([] : List String) (initializerStep j id name decls)).run a = .ok (acc,m) at loop
-          refine ⟨decls,a,m,y,?_,fun full => initializerLoop full loop,term⟩
+          refine ⟨decls,a,m,y,?_,⟨id,rfl,by rw [eq,kind]⟩,fun full => initializerLoop full loop,term⟩
           rw [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_bind]
           rw [loop]; rfl
       · exact fun h => False.elim (impossible _ h)
