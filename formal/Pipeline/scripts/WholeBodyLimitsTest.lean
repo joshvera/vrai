@@ -99,14 +99,15 @@ private def checkPatternFuel (label : String) (g : Graph) (expected : Option Spa
     checkPatternFuel s!"Some({Check.pathText p}), five fuel" (run p 992) (some p.span)
   IO.println "Checked bare and qualified constructor fuel in require let"
 
--- A retry would stop at y and hide the exhaustion of the flat probe.
-private def nestedOr (guards : Nat) (action : Bool) : Graph :=
+-- None leaves the nested alternative for the Some probe. A whole-value
+-- binder here would now select ordered matching before the probe.
+private def nestedOr (guards : Nat) (action : Bool) (p := path "None" 17061) : Graph :=
   let nonePat := Pattern.mk (.path (path "None" 17080)) ⟨17080,17084⟩
   let somePat := Pattern.mk (.positional (path "Some" 17090) [.mk .wild ⟨17095,17096⟩]) ⟨17090,17097⟩
   let inner := Pattern.mk (.or [nonePat,somePat]) ⟨17079,17098⟩
   let outer := Pattern.mk (.or [inner,.mk .wild ⟨17101,17102⟩]) ⟨17078,17103⟩
   let body (n : Nat) := Expr.mk (if action then .selfValue else .bool true) ⟨n,n+4⟩
-  let first := Arm.mk (.mk (.path (path "y" 17061)) ⟨17061,17062⟩) (body 17066) ⟨17061,17070⟩
+  let first := Arm.mk (.mk (.path p) p.span) (body 17066) ⟨17061,17070⟩
   let last := Arm.mk outer (body 17107) ⟨17078,17111⟩
   let e := Expr.mk (.match_ (ref "x" 17050) [first,last]) ⟨17044,17113⟩
   if action then guardedNext guards optionBool [] e
@@ -118,6 +119,13 @@ private def nestedOr (guards : Nat) (action : Bool) : Graph :=
   checkPatternFuel "value, two probe steps" (nestedOr 992 false) site
   checkPatternFuel "action, three probe steps" (nestedOr 992 true) none
   checkPatternFuel "action, two probe steps" (nestedOr 993 true) site
+  -- The ordered path needs three units for the first arm and its body.
+  -- At two, exhaustion belongs to that body, never the later alternative.
+  let body := some (Span.mk 17066 17070)
+  for binder in [path "y" 17061, ⟨[],⟨17061,17062⟩⟩] do
+    for action in [false,true] do
+      checkPatternFuel "whole binder, three steps" (nestedOr 992 action binder) none
+      checkPatternFuel "whole binder, two steps" (nestedOr 993 action binder) body
   IO.println "Checked nested or-pattern fuel for value and action matches"
 
 -- Only the last pattern of (true, y) | (false, y) => y changes.
@@ -1580,5 +1588,67 @@ private def recordEquality (op : BinaryOp) (field : String) (count : Nat) : IO U
       unless holds == (i < 3) && step == (if enabled then [.int (i+1)] else [], false) do
         throw <| IO.userError s!"pattern {pat}, x = {i}, predicate {holds}, step {repr step}"
   IO.println "Checked both guard outcomes before a record update"
+
+private inductive PayloadForm where
+  | positional | named | shorthand
+  deriving BEq, Repr
+
+-- With an Option payload, None is a test and the body reads the outer
+-- Boolean. With a Bool payload it binds the field and covers the last arm.
+private def payloadMatch (form : PayloadForm) (action nested bad : Bool) : Graph :=
+  let named := form != .positional
+  let i := if named then 480 else 530
+  let field := if nested then TypeExpr.mk (.path (path "Option" i) [ty "Bool" (i+7)]) ⟨i,i+12⟩
+    else ty "Bool" i
+  let box := Item.type ⟨ident "Box" 440, [], .variant [
+    ⟨ident "Empty" 450, .none, ⟨450,455⟩⟩,
+    ⟨ident "Wrap" 460, .named [⟨ident "None" 470,field,⟨470,493⟩⟩], ⟨460,494⟩⟩], ⟨435,495⟩⟩
+  let ann := if named then ty "Box" 520 else TypeExpr.mk (.path (path "Option" 520) [field]) ⟨520,543⟩
+  let empty := if named then "Empty" else "None"
+  let opt := Stmt.let_ (.mk (.path (path "opt" 510)) ⟨510,513⟩) (some ann) (ref empty 550) ⟨506,556⟩
+  let localNone := Stmt.let_ (.mk (.path (path "None" 561)) ⟨561,565⟩) none
+    (.mk (.bool true) ⟨568,572⟩) ⟨557,573⟩
+  let result (i : Nat) (e : Expr) := if action then
+    Expr.mk (.struct (path "State" i) [] [(ident "x" (i+7),some e)] none) ⟨i,e.sp.hi+1⟩ else e
+  let child := Pattern.mk (.path (path "None" 622)) ⟨622,626⟩
+  let wrap (i : Nat) (p : Pattern) := Pattern.mk (match form,p with
+    | .positional,_ => .positional (path "Some" i) [p]
+    | .shorthand,.mk (.path _) _ => .named (path "Wrap" i) [(ident "None" (i+5),none)] false
+    | _,_ => .named (path "Wrap" i) [(ident "None" (i+5),some p)] false) ⟨i,p.sp.hi+1⟩
+  let last := Expr.mk (if bad then .set [] else .bool false) ⟨680,685⟩
+  let arms := [Arm.mk (.mk (.path (path empty 586)) (ident empty 586).span)
+      (result 594 (.mk (.bool true) ⟨604,608⟩)) ⟨586,610⟩,
+    .mk (wrap 611 child) (result 631 (ref "None" 641)) ⟨611,647⟩,
+    .mk (wrap 650 (.mk .wild ⟨661,662⟩)) (result 670 last) ⟨650,687⟩]
+  let body := Block.mk [opt,localNone] (.mk (.match_ (ref "opt" 580) arms) ⟨574,688⟩) ⟨505,689⟩
+  graph (ty "Bool" 45) (some (.mk (.bool true) ⟨115,119⟩)) (if named then [box] else [])
+    (predicate := if action then none else some (testPredicate body))
+    (nextBody := if action then some body else none)
+
+private def checkPayload (action : Bool) : IO Unit := do
+  let key := if action then "State::next" else "State::test"
+  for form in [PayloadForm.positional,.named,.shorthand] do
+    for (nested,bad) in [(false,true),(true,false),(true,true)] do
+      let label := s!"{key}, {repr form}, nested={nested}, empty={bad}"
+      let g := payloadMatch form action nested bad
+      let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError fun d => s!"{label}: {d.msg}")
+      let .ok rs := roots st | throw <| IO.userError s!"{label} failed selection"
+      unless (if action then rs.next.key == key else rs.tests.map (·.val.key) == [key]) &&
+          st.resAt.get? (0,641,645) == some (.local_ "None") &&
+          typeAt 641 645 .bool st && typeAt 680 685 .bool st do
+        throw <| IO.userError s!"{label} missing selected root or arm recordings"
+      let report := scan st
+      let result := Pipeline.Surface.Tr.trModel st
+      match nested && bad, report, result with
+      | true, .error ⟨.limit .emptyLiteralType,0,owner,⟨680,685⟩,_⟩,
+          .error "translator: a set literal not of a set type" => if owner == key then continue
+      | false, .ok (), .ok _ => continue
+      | _, _, _ => pure ()
+      let reason := match result with | .ok _ => none | .error msg => some msg
+      throw <| IO.userError s!"{label}, scan {repr report}, translation {repr reason}"
+  IO.println s!"Checked constructor tests and payload bindings in {key}"
+
+#eval checkPayload false
+#eval checkPayload true
 
 end WholeBodyLimits
