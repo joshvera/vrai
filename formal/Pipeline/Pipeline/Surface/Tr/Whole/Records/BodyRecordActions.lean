@@ -59,11 +59,12 @@ private theorem runs {seen : List IPat}
     exact .cons enter check body leave (ih tail)
 
 set_option maxHeartbeats 1000000 in
-theorem stepMatch (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+theorem stepMatch (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
     (.mk (.match_ e arms) sp) z n Γ c alg out) :
     ∃ v u, (Check.exprAt d e none).run b = .ok (v,u) ∧
       ArmRuns d v.ty rs.state sp u [] arms z := by
-  cases BodyStmt.actionSuffixes reached.run with
+  cases BodyStmt.actionSuffixes (reached.site.plain selected) reached.run with
   | action step =>
     rw [Check.stepAt.eq_def] at step
     simp only [_root_.Surface.Expr.k] at step
@@ -133,9 +134,9 @@ inductive OrderedSteps (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (alg : Alg Φ F)
       (single : ∀ ps s, p ≠ Pattern.mk (.or ps) s)
       (plan : Origin d t state b src (.mk p body pos) → Matched Γ c n p t v)
       (child : ∀ r, Origin d t state b src (.mk p body pos) →
-        matchPat n c p t σ v = .ok r → Ready r.lets Γ →
+        matchPat .testing n c p t σ v = .ok r → Ready r.lets Γ →
         ∃ a, trA n Φ (letEnv r.lets Γ) r.cx F alg out body = .ok a)
-      (more : ∀ r, matchPat n c p t σ v = .ok r → r.isTrue = false →
+      (more : ∀ r, matchPat .testing n c p t σ v = .ok r → r.isTrue = false →
         OrderedSteps Φ Γ c alg out d t state b src σ v n rest) :
       OrderedSteps Φ Γ c alg out d t state b src σ v (n+1) (.mk p body pos :: rest)
 
@@ -170,6 +171,7 @@ set_option maxHeartbeats 2000000 in
 /-- Constructor lookup failure and a whole-value name both bypass
 flat dispatch. In particular, a fuel error cannot count as a refusal. -/
 theorem sequentialStep {a : Tm Φ Γ σ}
+    (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
       (.mk (.match_ e arms) sp) z (n+2) Γ c alg out)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
@@ -181,7 +183,7 @@ theorem sequentialStep {a : Tm Φ Γ σ}
       OrderedSteps Φ (Γ.extend c.matchVar σ) c alg out d t rs.state u arms σ
         (fun _ => varAt c.matchVar σ) n arms) :
     ∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e arms) sp) = .ok result := by
-  obtain ⟨v,u,check,runs⟩ := stepMatch reached
+  obtain ⟨v,u,check,runs⟩ := stepMatch selected reached
   rw [recorded check] at runs
   obtain ⟨body,hit⟩ := orderedActions runs (branches u runs)
   refine ⟨alg.letAct c.matchVar a body,?_⟩

@@ -59,7 +59,7 @@ private def tableFields := [`typed,`monoTypes,`derived,`callableOrder,`constOrde
 -- transient scope/recursion state or scalar settings.
 private def otherFields := [`units,`cur,`model,`types,`typeUnits,`atomBases,`effects,
   `opaqueTys,`fxOps,`refined,`aliasStack,`constStack,`plain,`body,`selfTy?,`within,
-  `record,`staticOnly,`stateTy,`expect,`tySubst,`builtinImpls,`monoStack,`monoDone,
+  `record,`staticOnly,`structLets,`stateTy,`expect,`tySubst,`builtinImpls,`monoStack,`monoDone,
   `pending,`inMono,`synthetic]
 
 -- The ordered multimap law append_preserves applies precisely to this
@@ -406,7 +406,7 @@ private def declarationSites := #[
   "Model.declareCallables.callables.1", "Model.declareCallables.callables.2",
   "Model.declareCallables.callables.3", "Model.declareDerived.derived",
   "Expr.typeNamedAt.aliasTys", "Expr.constTyAt.constTys",
-  "Expr.instTysAt.monoTypes+monoOrigin", "Expr.instTysAt.monoTypes",
+  "Expr.resultTy.monoTypes+monoOrigin", "Expr.instTysAt.monoTypes+monoOrigin", "Expr.instTysAt.monoTypes",
   "Expr.declareMonoAt.callables+fnDefs+callableOrder"]
 
 private def appendSites := #["Model.declareTypes.atoms", "Model.defineTypes.ctors",
@@ -416,6 +416,16 @@ private def appendSites := #["Model.declareTypes.atoms", "Model.defineTypes.ctor
 private def fixtureSites := #["RangeNamesTest.initial.consts+constTys", "StaticTest.names"]
 
 private def testDeclarations : IO Unit := do
+  let .ok (a,first) := (Check.resultTy .bool .int).run initial
+    | throw <| IO.userError "cannot allocate Result<Bool,Int>"
+  let .ok (b,both) := (Check.resultTy .int .bool).run first
+    | throw <| IO.userError "cannot allocate Result<Int,Bool>"
+  let .ok (again,done) := (Check.resultTy .bool .int).run both
+    | throw <| IO.userError "cannot reuse Result<Bool,Int>"
+  unless a != b && a == again && done.types.size == initial.types.size + 2 &&
+      ((Check.resultParts a).run done).toOption.map Prod.fst == some (some (.bool,.int)) &&
+      ((Check.resultParts b).run done).toOption.map Prod.fst == some (some (.int,.bool)) do
+    throw <| IO.userError "Result instantiation lost its ordered success and error types"
   let field : FieldDecl := ⟨ident "x", int, key⟩
   let struct := fun fs => Item.struct ⟨ident "R",[],fs,[],key⟩
   let genericR := Item.struct ⟨ident "R",[ident "T"],[],[],key⟩

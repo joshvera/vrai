@@ -173,7 +173,7 @@ abbrev Arms := List _root_.Surface.Arm
 condition. The arm sees exactly the result of those lets. -/
 def Matched (Γ : TyEnv) (c : Cx) (n : Nat) (p : Pattern) (t : CTy)
     (u : Open Φ σ) : Prop :=
-  ∃ r, matchPat n c p t σ u = .ok r ∧ Ready r.lets Γ ∧ ∃ a, r.cond Γ = .ok a
+  ∃ r, matchPat .testing n c p t σ u = .ok r ∧ Ready r.lets Γ ∧ ∃ a, r.cond Γ = .ok a
 
 variable {u : Open Φ σ} {t : CTy} {p : Pattern} {arms : Arms}
 
@@ -229,7 +229,7 @@ theorem fixedPattern {s w} {input : Open Φ (.bv s w)} {x : Tm Φ Γ (.bv s w)}
     simp only [read,Bind.bind,Except.bind,Tm.at?,dite_eq_left rfl,pure,Except.pure] <;> rfl
 
 theorem noFields {ts : List Ty} {input : Open Φ (Front.tupTy ts)} (r : PRes Φ) :
-    subPats (k+1) cx ts input [] r = .ok r := by
+    subPats .testing (k+1) cx ts input [] r = .ok r := by
   rw [subPats]; rfl
 
 theorem binderWild :
@@ -253,7 +253,7 @@ theorem actionEnd :
 in r.cx and only the failure branch goes back to the outer scope. -/
 theorem actionCons {r : PRes Φ} {body : SExpr} {a : Tm Φ Γ .bool}
     (single : ∀ ps s, p ≠ Pattern.mk (.or ps) s)
-    (pattern : matchPat k cx p t σ u = .ok r)
+    (pattern : matchPat .testing k cx p t σ u = .ok r)
     (ready : Ready r.lets Γ)
     (child : ∃ b, trA k Φ (letEnv r.lets Γ) r.cx F alg out body = .ok b)
     (test : r.cond Γ = .ok a)
@@ -275,7 +275,7 @@ theorem actionCons {r : PRes Φ} {body : SExpr} {a : Tm Φ Γ .bool}
 theorem guardPattern {r : PRes Φ} {e tail : SExpr} {ss : List SStmt}
     {a : Tm Φ Γ σ} {cond : Tm Φ (Γ.extend (cx.temp "l") σ) .bool}
     (read : cx.checkTy e.sp = .ok t) (rhs : tr k Φ Γ cx e = .ok ⟨σ,a⟩)
-    (pat : matchPat (Φ := Φ) k cx.deeper p t σ (fun _ => varAt (cx.temp "l") σ) = .ok r)
+    (pat : matchPat (Φ := Φ) .testing k cx.deeper p t σ (fun _ => varAt (cx.temp "l") σ) = .ok r)
     (test : r.cond (Γ.extend (cx.temp "l") σ) = .ok cond)
     (ready : Ready r.lets (Γ.extend (cx.temp "l") σ))
     (child : ∃ b, trBlockA k Φ (letEnv r.lets (Γ.extend (cx.temp "l") σ))
@@ -430,12 +430,12 @@ theorem expandAt {ps : List Pattern} {e : SExpr} {a : Span} :
 /-- Each projection starts in the previous pattern's actual context. -/
 theorem subCons {ts : List Ty} {input : Open Φ (Front.tupTy ts)}
     {j : Nat} {rest : List (Nat × Pattern × CTy)} {acc r last : PRes Φ}
-    (first : matchPat k acc.cx p t (ts.getD j .bool)
+    (first : matchPat .testing k acc.cx p t (ts.getD j .bool)
       (fieldO ts j input (ts.getD j .bool)) = .ok r)
-    (later : subPats k cx ts input rest
+    (later : subPats .testing k cx ts input rest
       ⟨(andAlso acc.cond acc.isTrue r.cond r.isTrue).1,
        (andAlso acc.cond acc.isTrue r.cond r.isTrue).2,acc.lets ++ r.lets,r.cx⟩ = .ok last) :
-    subPats (k+1) cx ts input ((j,p,t)::rest) acc = .ok last := by
+    subPats .testing (k+1) cx ts input ((j,p,t)::rest) acc = .ok last := by
   rw [subPats]
   simp only [first,Bind.bind,Except.bind]
   exact later

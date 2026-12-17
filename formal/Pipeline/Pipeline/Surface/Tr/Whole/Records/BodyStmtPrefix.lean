@@ -150,7 +150,7 @@ theorem Prefix.resolve (same : Prefix a (d+1) b p t)
         cases hit
         exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rows,same.globalIndex _ _ _ rfl key,_,rfl⟩
       · contradiction
-      · cases hit
+      · split at hit <;> cases hit
   | [y,x] =>
     simp only [StateT.run_bind,StateT.run_get,pure_bind,← same.units,← same.generic] at hit ⊢
     generalize keyAt : b.units[j]!.pre ++ y.text = key at hit ⊢

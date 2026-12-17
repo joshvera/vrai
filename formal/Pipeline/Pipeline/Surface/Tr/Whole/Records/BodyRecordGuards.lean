@@ -52,7 +52,7 @@ theorem guardPlan {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b u a m : St}
     (checked : (Check.patternAt d p v.ty none).run u = .ok (pat,a))
     (miss : (Check.missing v.ty [pat]).run a = .ok (some missing,m))
     (layout : Front.lay st Front.layDepth v.ty = some σ) :
-    ∃ r : PRes Φ, matchPat (n+1) c.deeper p v.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
+    ∃ r : PRes Φ, matchPat .testing (n+1) c.deeper p v.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
       (∃ test, r.cond (Γ.extend (c.temp "l") σ) = .ok test) ∧
       BodyStmt.Ready r.lets (Γ.extend (c.temp "l") σ) ∧
       BodyStmt.Post st m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx := by

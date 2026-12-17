@@ -15,6 +15,11 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
 
 open _root_.Surface
 
+-- A checked guarded value arm is excluded by the selected scan.
+example {d n : Nat} {c : Cx} {x arms s}
+    (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
+  covered.notGuarded
+
 -- Neither a nested tuple nor its literals require a constructor table.
 example (c : Cx) (d : Nat) (b : Check.St) (s : Span) (t : Check.Ty) :
     BodyStmt.Guard.Lookups c d b

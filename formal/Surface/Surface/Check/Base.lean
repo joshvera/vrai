@@ -370,6 +370,8 @@ structure St where
   /-- Conflicting resolutions are sticky, including when the original value is
   restored. Ordinary writes use none, instance writes use their exact key. -/
   resClash : Std.HashSet (Option String × Nat × Nat × Nat) := {}
+  /-- Only for comparisons with Spock built with experimental-upstream. -/
+  structLets : Bool := false
   /-- A conflicting type, pattern or destination survives restoring the old value.
   Keep this separate from the resolution history at the same span. -/
   typeClash : Std.HashSet (TypeSite × Option String × Nat × Nat × Nat) := {}

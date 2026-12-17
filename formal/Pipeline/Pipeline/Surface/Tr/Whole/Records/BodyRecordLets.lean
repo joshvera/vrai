@@ -36,6 +36,7 @@ theorem predicatePlan (selected : BodyLimits.roots st = .ok rs)
   obtain ⟨_,_,seen⟩ := laws.ordinary (step := false) (d := d) (j := k) selected site start
   obtain ⟨raw,read,_⟩ := seen simple
   obtain ⟨r,plan,ready,post⟩ := pattern simple raw read
-  exact .inr ⟨raw,r,read,plan,ready,post,BodyBindings.valueReads binding plan.matched⟩
+  have plain := (BodyStmt.rhsEffect start expr).structLets.trans (site.plain selected)
+  exact .inr ⟨raw,r,read,plan,ready,post,BodyBindings.valueReads plain binding plan.matched⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

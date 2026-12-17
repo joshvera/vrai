@@ -348,8 +348,8 @@ def caller (c : Cx) : Cx := { c with locals := [], tempDepth := 0 }
 /-- Follow all three mutually recursive pattern operations. Subpatterns
 start in the accumulator's context, including bindings of earlier fields. -/
 theorem patternCaller (Φ : FnTyEnv) (n : Nat) :
-    (∀ c p t σ v (r : PRes Φ), matchPat n c p t σ v = .ok r → caller r.cx = caller c) ∧
-    (∀ c ts v ps (a r : PRes Φ), subPats n c ts v ps a = .ok r →
+    (∀ c p t σ v (r : PRes Φ), matchPat .testing n c p t σ v = .ok r → caller r.cx = caller c) ∧
+    (∀ c ts v ps (a r : PRes Φ), subPats .testing n c ts v ps a = .ok r →
       caller r.cx = caller a.cx) ∧
     (∀ c x ts i fs ps σ v (r : PRes Φ), payload n c x ts i fs ps σ v = .ok r →
       caller r.cx = caller c) := by
@@ -418,7 +418,7 @@ inductive Move (Γ : TyEnv) (c : Cx) (j : Nat) (m : St) : Bool → SStmt → Nat
       Move Γ c j m true (.let_ p ann e s) 2 (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx
   | matching {p e s σ Φ t} {r : PRes Φ}
       (read : c.checkTy e.sp = .ok t) (layout : Front.lay c.st Front.layDepth t = some σ)
-      (matched : matchPat (j+1) c.deeper p t σ (fun _ => varAt (c.temp "l") σ) = .ok r) :
+      (matched : matchPat .testing (j+1) c.deeper p t σ (fun _ => varAt (c.temp "l") σ) = .ok r) :
       Move Γ c j m true (.requireLet p e s) 1 (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx
   | choice {x path pat ann e s σ Δ}
       (draw : Draw (.mk (.path ⟨[x],path⟩) pat) e) (ext : Preserves c Γ Δ)
@@ -788,7 +788,7 @@ theorem stepPattern {p ann e s t σ} {r : PRes Φ} {u : Tm Φ Γ σ}
 theorem stepMatch {p e s t σ} {r : PRes Φ} {u : Tm Φ Γ σ}
     (read : cx.checkTy e.sp = .ok t)
     (rhs : tr k Φ Γ cx e = .ok ⟨σ,u⟩)
-    (pat : matchPat k cx.deeper p t σ (fun _ => varAt (cx.temp "l") σ) = .ok r)
+    (pat : matchPat .testing k cx.deeper p t σ (fun _ => varAt (cx.temp "l") σ) = .ok r)
     (test : ∃ t, r.cond (Γ.extend (cx.temp "l") σ) = .ok t)
     (ready : Ready r.lets (Γ.extend (cx.temp "l") σ))
     (child : ∃ a, trBlockA k Φ (letEnv r.lets (Γ.extend (cx.temp "l") σ)) r.cx
@@ -974,7 +974,7 @@ theorem actionInduction (selected : BodyLimits.roots st = .ok rs)
       (Check.stepStmtAt (d+1) (.requireLet p e s)).run b = .ok ((),m) →
       ∃ w u σ t, ∃ r : PRes Φ, (Check.exprAt d e none).run b = .ok (w,u) ∧
         Front.lay st Front.layDepth w.ty = some σ ∧ tr n Φ Δ c e = .ok ⟨σ,t⟩ ∧
-        matchPat n c.deeper p w.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
+        matchPat .testing n c.deeper p w.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
         (∃ test, r.cond (Δ.extend (c.temp "l") σ) = .ok test) ∧
         Ready r.lets (Δ.extend (c.temp "l") σ) ∧
         Post st m (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx) :

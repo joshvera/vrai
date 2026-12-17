@@ -58,7 +58,7 @@ structure ActionBindings (rs : RequestRoots st) (d : Nat) (state : Check.Ty)
     (Check.stepStmtAt (d+1) (.requireLet p e s)).run b = .ok ((),m) →
     ∃ w u σ t, ∃ r : PRes Φ, (Check.exprAt d e none).run b = .ok (w,u) ∧
       Front.lay st Front.layDepth w.ty = some σ ∧ tr n Φ Δ c e = .ok ⟨σ,t⟩ ∧
-      matchPat n c.deeper p w.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
+      matchPat .testing n c.deeper p w.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r ∧
       (∃ test, r.cond (Δ.extend (c.temp "l") σ) = .ok test) ∧
       Ready r.lets (Δ.extend (c.temp "l") σ) ∧
       Post st m (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx

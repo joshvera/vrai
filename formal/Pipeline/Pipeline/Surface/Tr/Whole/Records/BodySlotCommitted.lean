@@ -73,7 +73,19 @@ theorem committedExpressionSlot
   rw [owner] at keep
   have table := BodySound.selectedTables selected requested
   have home := (Prod.mk.inj (Option.some.inj (keep.item.symm.trans table))).2
-  obtain ⟨cost,localRun⟩ := Slots.fromSlot occurrence
+  have mode : q.sig.action = true ∨ q.sig.result = .bool := by
+    cases act : q.sig.action with
+    | true => exact .inl rfl
+    | false =>
+      rw [act] at requested
+      obtain ⟨⟨_,test,_,rfl⟩,_⟩ := requested
+      have sig := test.property
+      unfold BodyLimits.BooleanAt at sig
+      have call := keep.callable
+      rw [sig] at call
+      right
+      rw [← Option.some.inj call]
+  obtain ⟨cost,localRun⟩ := Slots.fromSlot (BodyStmt.plainAt visit) mode occurrence
   have h := Slots.committed selected visit cost localRun
   obtain ⟨state,unit,key,_⟩ := BodySound.requestedContext requested
   have same := h.unit.trans home

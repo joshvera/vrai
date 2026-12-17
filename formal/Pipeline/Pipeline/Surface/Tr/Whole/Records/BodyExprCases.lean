@@ -146,6 +146,21 @@ theorem rowTerm {id name fs ts gs base}
         layout.types rfl (computed nonvar)
       exact ⟨_,Families.Records.computed layout child nonvar bound written p args⟩
 
+/-- A checked guarded match is a value expression. The checker rejects
+the action context before it visits the scrutinee. The coverage test uses
+only unguarded arms, so this is distinct from an ordinary match. -/
+theorem guardedMatchRun {x arms}
+    (run : (Check.exprBodyAt (i+1) (.mk (.guardedMatch x arms) s) w).run b = .ok (r,u)) :
+    b.body.ctx ≠ .action ∧ ∃ v a, (Check.exprAt i x none).run b = .ok (v,a) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind] at run
+  split at run
+  · contradiction
+  · rename_i value
+    refine ⟨fun h => value (by rw [h]; rfl),?_⟩
+    obtain ⟨v,a,child,_⟩ := BodyHistory.bindRun run
+    exact ⟨v,a,child⟩
+
 /-- Remaining direct expression cases. A changed expectation is handled
 separately, so an ordinary projection or arithmetic operation cannot use
 this premise. This is an index of open proofs, never a scanner decision. -/
@@ -161,7 +176,7 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
     ∃ f, (f,none) ∈ gs
   | .call .. | .method .. | .set .. | .map .. | .seq .. | .setOf .. | .mapOf ..
-  | .seqOf .. | .quant .. | .if_ .. | .block .. | .match_ .. => True
+  | .seqOf .. | .quant .. | .if_ .. | .block .. | .match_ .. | .guardedMatch .. => True
   | _ => False
 
 /-- At a skipped arithmetic node the accumulator itself preserves
@@ -345,13 +360,13 @@ theorem Cases.translate (laws : Cases rs c)
       exact go.arithmeticTerm (by constructor) laws.scalar (flatOfWrites laws.skipped) plain
         here.toFrame here.path checked layout
     | eq | ne | le | in_ | union | intersect | sub | concat => exact False.elim (pending trivial)
-  | call | method | set | map | seq | setOf | mapOf | seqOf | quant | if_ | block | match_ =>
+  | call | method | set | map | seq | setOf | mapOf | seqOf | quant | if_ | block | match_ | guardedMatch =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,here.ordinary] at checked
     contradiction
-  | hole | guardedMatch | try_ | within | random | closure | lambda =>
+  | hole | try_ | within | random | closure | lambda =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k] at checked
     contradiction

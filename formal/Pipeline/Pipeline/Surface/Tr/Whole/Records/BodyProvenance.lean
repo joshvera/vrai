@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmt
-import Pipeline.Surface.Tr.Whole.Records.BodyBindings
+import Pipeline.Surface.Tr.Whole.Records.BodyResultTrace
 
 /-! F0019, #440. Statement visits in a successful recording run.
 The source derivation uses neither a translation nor a fuel hypothesis. -/
@@ -36,22 +36,41 @@ inductive Head (s z : St) : Bool → Nat → SStmt → Prop where
       (refutable : (Check.missing v.ty [pat]).run b = .ok (some missing,z)) :
       Head s z true (d+1) (.requireLet p e sp)
 
-theorem valueHead {stmt} (h : (binding d stmt).run s = .ok ((),z)) :
+theorem bindingEffect {stmt} (head : (binding d stmt).run s = .ok ((),z)) :
+    BodyHistory.Pass.Effect true s z := by
+  cases stmt with
+  | require | requireLet => contradiction
+  | let_ =>
+    obtain ⟨_,_,⟨_,_,_,read,expr,_,pat⟩⟩ := rhsRun head
+    have safe := BodyHistory.Pass.step d
+    exact ((BodyBindings.annotationPass read).trans ((safe.exprAt _ _).run expr)).trans
+      ((safe.letPatternAt _ _ _).run pat)
+
+theorem headEffect {step : Bool} {d stmt b u}
+    (head : (if step then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),u)) :
+    BodyHistory.Pass.Effect true b u := by
+  cases step with
+  | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).run head
+  | false => exact bindingEffect head
+
+theorem valueHead {stmt} (plain : s.structLets = false) (h : (binding d stmt).run s = .ok ((),z)) :
     Head s z false d stmt := by
   cases stmt with
   | require | requireLet => contradiction
   | let_ =>
     obtain ⟨w,t,⟨u,v,a,ann,rhs,_,pat⟩⟩ := rhsRun h
-    exact .value ann rhs pat (patternTrace pat).1 (patternTrace pat).2
+    have flag := (BodyBindings.annotationPass ann).structLets.trans plain
+    have ordinary := (((BodyHistory.Pass.step d).exprAt _ _).run (b := true) rhs).structLets.trans flag
+    exact .value ann rhs pat (patternTrace ordinary pat).1 (patternTrace ordinary pat).2
 
-theorem actionHead {stmt} (h : (Check.stepStmtAt d stmt).run s = .ok ((),z)) :
+theorem actionHead {stmt} (plain : s.structLets = false) (h : (Check.stepStmtAt d stmt).run s = .ok ((),z)) :
     Head s z true d stmt := by
   cases d with
   | zero => rw [Check.stepStmtAt] at h; contradiction
   | succ d =>
     cases stmt with
     | let_ =>
-      obtain ⟨_,_,_,_,_,ann,intro,post⟩ := stepRun h
+      obtain ⟨_,_,_,_,_,ann,intro,post⟩ := stepRun plain h
       exact .step ann intro post
     | require =>
       obtain ⟨_,test⟩ := guardRun h
@@ -79,7 +98,7 @@ inductive Suffixes (d : Nat) (ret : Check.Ty) (tail : SExpr) (z : St) :
       (suffix : Suffixes d ret tail z step v a rest) :
       Suffixes d ret tail z step v s (stmt :: rest)
 
-theorem valueSuffixes {v} (run : (values d (some ret) ss tail).run s = .ok (v,z)) :
+theorem valueSuffixes {v} (plain : s.structLets = false) (run : (values d (some ret) ss tail).run s = .ok (v,z)) :
     Suffixes d ret tail z false (some v) s ss := by
   induction ss generalizing s with
   | nil =>
@@ -87,9 +106,9 @@ theorem valueSuffixes {v} (run : (values d (some ret) ss tail).run s = .ok (v,z)
     exact .value run
   | cons _ _ ih =>
     obtain ⟨_,head,rest⟩ := valuesCons run
-    exact .cons head (valueHead head) (ih rest)
+    exact .cons head (valueHead plain head) (ih ((bindingEffect head).structLets.trans plain) rest)
 
-theorem actionSuffixes (run : (steps d ret ss tail).run s = .ok ((),z)) :
+theorem actionSuffixes (plain : s.structLets = false) (run : (steps d ret ss tail).run s = .ok ((),z)) :
     Suffixes d ret tail z true none s ss := by
   induction ss generalizing s with
   | nil =>
@@ -97,19 +116,31 @@ theorem actionSuffixes (run : (steps d ret ss tail).run s = .ok ((),z)) :
     exact .action run
   | cons _ _ ih =>
     obtain ⟨_,head,rest⟩ := stepsCons run
-    exact .cons head (actionHead head) (ih rest)
+    exact .cons head (actionHead plain head)
+      (ih ((((BodyHistory.Pass.step d).stepStmtAt _).run (b := true) head).structLets.trans plain) rest)
 
 /-- The scope brackets enclose the whole visit. The state after the
 last head is the one in which the checker checks the return expression. -/
-def BlockTrace (p : BodyHistory.Block) : Prop :=
+def OrdinaryTrace (p : BodyHistory.Block) : Prop :=
   ∃ xs e sp b a v t, p.item.body = .mk xs e sp ∧
     Check.enter.run p.start = .ok ((),b) ∧
     Suffixes (checkDepth-1) p.sig.result e a p.sig.action v b xs ∧
     Check.leave.run a = .ok ((),t)
 
-theorem traceBlock {p : BodyHistory.Block} (ok : BodyHistory.CheckedBlock p) :
-    BlockTrace p := by
-  obtain ⟨t,run⟩ := ok
+/-- Only nominal return types with a propagating let use the separate
+Result loop. All ordinary suffixes retain their original depth. -/
+def BlockTrace (p : BodyHistory.Block) : Prop := OrdinaryTrace p ∨ ResultTrace p
+
+theorem plainAt {g : Graph} {model : String} {st : St} {w : BodyHistory.History g model st}
+    {i p} (pos : BodyHistory.At w i p) : p.start.structLets = false := by
+  have eq := BodyHistory.Pass.modesAt pos
+  rw [BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)] at eq
+  exact congrArg (fun f => f.2.2) eq
+
+theorem traceBlock {g : Graph} {model : String} {st : St} {w : BodyHistory.History g model st}
+    {i p} (pos : BodyHistory.At w i p) : BlockTrace p := by
+  have plain := plainAt pos
+  obtain ⟨t,run⟩ := pos.checked
   cases body : p.item.body with
   | mk xs e sp =>
     rw [body] at run
@@ -117,18 +148,35 @@ theorem traceBlock {p : BodyHistory.Block} (ok : BodyHistory.CheckedBlock p) :
     · rename_i action
       rw [Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at run
       obtain ⟨b,a,entered,loop,left⟩ := scopeRun run
-      refine ⟨xs,e,sp,b,a,none,t,body,entered,?_,left⟩
+      refine .inl ⟨xs,e,sp,b,a,none,t,body,entered,?_,left⟩
       rw [action]
-      exact actionSuffixes loop
+      exact actionSuffixes (by cases entered; exact plain) loop
     · rename_i value
       obtain ⟨result,run⟩ := run
-      rw [Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at run
-      obtain ⟨b,a,entered,run,left⟩ := scopeRun run
-      obtain ⟨v,u,loop,last⟩ := bindRun run
-      cases last
-      refine ⟨xs,e,sp,b,_,some v,t,body,entered,?_,left⟩
-      rw [Bool.eq_false_iff.mpr value]
-      exact valueSuffixes loop
+      have ordinary (check : (Check.block (.mk xs e sp) (some p.sig.result)).run p.start =
+          .ok (result,t)) : BlockTrace p := by
+        rw [Check.block,show checkDepth = (checkDepth-1)+1 from rfl,blockRun] at check
+        obtain ⟨b,a,entered,check,left⟩ := scopeRun check
+        obtain ⟨v,u,loop,last⟩ := bindRun check
+        cases last
+        refine .inl ⟨xs,e,sp,b,_,some v,t,body,entered,?_,left⟩
+        rw [Bool.eq_false_iff.mpr value]
+        exact valueSuffixes (by cases entered; exact plain) loop
+      unfold Check.fnBlock at run
+      split at run
+      · rename_i id nominal
+        cases has : Check.hasTryLet xs with
+        | true => exact .inr (traceResult plain (Bool.eq_false_iff.mpr value) nominal body has run)
+        | false =>
+          apply ordinary
+          simpa only [Check.resultBlock,has,Bool.false_eq_true,↓reduceIte,bind_pure] using run
+      · exact ordinary run
+
+theorem BlockTrace.ordinary {p} (trace : BlockTrace p)
+    (mode : p.sig.action = true ∨ p.sig.result = .bool) : OrdinaryTrace p := by
+  rcases trace with ok | ⟨act,_,nom,_⟩
+  · exact ok
+  · simp [act,nom] at mode
 
 /-- Account for each position, even when several visits have the same
 spelling. A non-body visit must supply the actual absent signature.
@@ -156,8 +204,8 @@ theorem checkedStatements {g : Graph} {m : String} {st : St}
     obtain ⟨p,here,key,item,fn⟩ := visit
     obtain ⟨j,q,first,eq,committed⟩ := entries k
       ⟨v,List.mem_of_getElem? pos,by simp [BodyHistory.dispatched,read]⟩
-    exact ⟨⟨p,here,key,item,fn,traceBlock here.checked⟩,
-      ⟨j,q,first,eq,committed,traceBlock first.checked⟩⟩
+    exact ⟨⟨p,here,key,item,fn,traceBlock here⟩,
+      ⟨j,q,first,eq,committed,traceBlock first⟩⟩
 
 open TypedTLA
 open BodyEntry (Scope)
@@ -372,7 +420,8 @@ theorem checkedRoot (hc : Check.checkModel g model true = .ok st)
   dsimp only at mode result params
   have installed := visit.installed
   have self := installed.self.trans (by rw [item])
-  obtain ⟨_,_,_,b,_,_,_,_,entered,_⟩ := traceBlock visit.checked
+  obtain ⟨_,_,_,b,_,_,_,_,entered,_⟩ := (traceBlock visit).ordinary (by
+    rw [mode,result]; cases step <;> simp)
   have receiver : p.start.body.hasSelf = true → p.start.body.selfTy = rs.state := by
     intro has
     rcases calling with ⟨rfl,_⟩ | ⟨rfl,_⟩

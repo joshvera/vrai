@@ -160,6 +160,10 @@ theorem Safe.methodKey a b c : Safe (Check.methodKey a b c) := by
   unfold Check.methodKey
   checker_effect
 
+theorem Safe.structPattern a b c d e f : Safe (Check.structPattern a b c d e f) := by
+  unfold Check.structPattern
+  checker_effect
+
 theorem Safe.heads a : Safe (Check.heads a) := by
   unfold Check.heads
   checker_effect

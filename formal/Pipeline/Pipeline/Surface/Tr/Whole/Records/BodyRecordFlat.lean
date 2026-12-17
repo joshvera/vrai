@@ -228,6 +228,7 @@ theorem flatFailure {a : Tm Φ Γ (Front.sumTy pts)} {msg : String}
 including constructors whose flat probes already succeeded. -/
 theorem retryStep {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d : Nat}
     {a : Tm Φ Γ (Front.sumTy pts)} {msg : String}
+    (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
       (.mk (.match_ e arms) sp) z (k+2) Γ c alg out)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
@@ -240,7 +241,7 @@ theorem retryStep {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d : Nat
       OrderedSteps Φ (Γ.extend c.matchVar (Front.sumTy pts)) c alg out d t rs.state u arms
         (Front.sumTy pts) (fun _ => varAt c.matchVar (Front.sumTy pts)) k arms) :
     ∃ result, trA (k+2) Φ Γ c F alg out (.mk (.match_ e arms) sp) = .ok result := by
-  obtain ⟨v,u,check,runs⟩ := stepMatch reached
+  obtain ⟨v,u,check,runs⟩ := stepMatch selected reached
   rw [recorded check] at runs
   obtain ⟨body,hit⟩ := orderedActions runs (branches u runs)
   refine ⟨alg.letAct c.matchVar a body,?_⟩
@@ -254,6 +255,7 @@ set_option maxHeartbeats 2000000 in
 successful probe at a visited position calls the body induction. The
 ordered induction is needed only at the first refusal. -/
 theorem flatDispatch {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d : Nat} {σ : Ty}
+    (selected : BodyLimits.roots st = .ok rs)
     (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
       (.mk (.match_ e arms) sp) z (k+2) Γ c alg out)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
@@ -280,7 +282,7 @@ theorem flatDispatch {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d : 
     ∃ result, trA (k+2) Φ Γ c F alg out (.mk (.match_ e arms) sp) = .ok result := by
   obtain ⟨pts,rfl,types,slots⟩ := flatLayouts clear ctors layout
   obtain ⟨a,term⟩ := child
-  obtain ⟨v,u,scrutinee,runs⟩ := stepMatch reached
+  obtain ⟨v,u,scrutinee,runs⟩ := stepMatch selected reached
   rw [recorded scrutinee] at runs
   let P := fun pair : Constructor × Nat =>
     FlatChild (Γ.extend c.matchVar (Front.sumTy pts)) c alg out k arms pts pair.1 pair.2
@@ -298,6 +300,6 @@ theorem flatDispatch {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d : 
   have failure : FirstRefusal (Γ.extend c.matchVar (Front.sumTy pts)) c alg out k arms pts cs msg :=
     ⟨pre,name,fs,i,rest,eq,fun ctor j mem => prior (ctor,j) mem,hit⟩
   obtain ⟨finished,ordered⟩ := retry pts types msg failure
-  exact retryStep reached recorded read term ctors flat types failure finished ordered
+  exact retryStep selected reached recorded read term ctors flat types failure finished ordered
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

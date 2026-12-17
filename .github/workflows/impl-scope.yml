@@ -1,0 +1,72 @@
+name: Impl scope comparison
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just --justfile ci/experimental/impl-scope/justfile regressions
+      - run: just --justfile ci/experimental/impl-scope/justfile related-tests
+
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 8f9978f38285508aa2b52484e9f3c35f2555a516
+          persist-credentials: false
+      - uses: ./.github/actions/spock-bins
+      - uses: actions/upload-artifact@v4
+        with:
+          name: base-bin
+          path: |
+            spock/target/release/spock
+            spock/target/release/examples/ir_dump
+          if-no-files-found: error
+          retention-days: 2
+
+  corpus:
+    needs: [baseline, regressions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/spock-bins
+      - uses: actions/download-artifact@v4
+        with:
+          name: base-bin
+          path: base-bin
+      - run: just --justfile ci/experimental/impl-scope/justfile compare
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: impl-scope-comparison
+          path: comparison/
+          if-no-files-found: error
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just --justfile ci/experimental/impl-scope/justfile oracle
+
+  scan-logs:
+    if: always()
+    needs: [regressions, baseline, corpus]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
