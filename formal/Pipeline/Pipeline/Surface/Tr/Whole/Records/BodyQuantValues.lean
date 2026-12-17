@@ -56,7 +56,8 @@ theorem setLiteral {xs : List SExpr} (plain : cx.wantAtRec cx.unit sp = none)
     (read : cx.tyAt sp = .ok (.set τ)) (enough : xs.length < k)
     (items : Elements k Φ Γ cx τ xs) :
     Ready (k+1) Φ Γ cx (.mk (.set xs) sp) (.set τ) := by
-  obtain ⟨ts,h,_⟩ := elements enough items
+  obtain ⟨ts,h,len⟩ := elements enough items
+  clear len
   have term : tr (k+1) Φ Γ cx (.mk (.set xs) sp) = .ok ⟨.set τ,setLit τ ts⟩ := by
     rw [tr,plain]
     simp only [read,Bind.bind,Except.bind,h] <;> rfl
@@ -147,8 +148,13 @@ theorem bitMembership {s w} (plain : cx.wantAtRec cx.unit sp = none)
   obtain ⟨b,right⟩ := domain
   apply readyOfValue (by rintro ⟨_,h⟩; cases h)
   refine ⟨Tm.mem a b,?_⟩
-  rw [tr,plain,trBinary]
-  simp only [bits,left,right] <;> rfl
+  by_cases direct : ∃ lo hi inc pos, r = .mk (.range lo hi inc) pos
+  · obtain ⟨lo,hi,inc,pos,rfl⟩ := direct
+    rw [tr,plain,trBinary]
+    simp only [bits,left,right] <;> rfl
+  · rw [tr,plain,trBinary]
+    · simp only [bits,left,right] <;> rfl
+    · exact fun lo hi inc pos eq => direct ⟨lo,hi,inc,pos,eq⟩
 
 theorem setMembership (plain : cx.wantAtRec cx.unit sp = none)
     (ordinary : (bvAt cx l.sp <|> bvAt cx r.sp) = none)
@@ -161,11 +167,9 @@ theorem setMembership (plain : cx.wantAtRec cx.unit sp = none)
   apply readyOfValue (by rintro ⟨_,h⟩; cases h)
   refine ⟨Tm.mem a b,?_⟩
   rw [tr,plain,trBinary]
-  simp only [ordinary]
-  split
-  · exact False.elim (indirect ⟨_,_,_,_,rfl⟩)
-  · simp only [right,left,Bind.bind,Except.bind,STm.at,Tm.at?,↓reduceDIte,
+  · simp only [ordinary,right,left,Bind.bind,Except.bind,STm.at,Tm.at?,↓reduceDIte,
       Tm.cast,pure,Except.pure] <;> rfl
+  · exact fun lo hi inc pos eq => indirect ⟨lo,hi,inc,pos,eq⟩
 
 theorem rangeMembership {lo hi : SExpr} {pos : Span} {inc : Bool}
     (plain : cx.wantAtRec cx.unit sp = none)
@@ -205,11 +209,9 @@ theorem containsKey {key : SExpr} {label : Option _root_.Surface.Ident}
   apply readyOfValue (by rintro ⟨_,h⟩; cases h)
   refine ⟨Tm.mem u (Tm.mapDom t),?_⟩
   rw [tr,plain,trMethod]
-  simp only [receiver,readsHandler,Bind.bind,Except.bind,pure,Except.pure]
-  split
-  · exact False.elim (ordinary ⟨_,_,_,_,rfl⟩)
-  · simp only [recv,builtin,Bind.bind,Except.bind,castMethod,List.getElem?_cons_zero,arg,
-      STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure] <;> rfl
+  · simp only [receiver,readsHandler,Bind.bind,Except.bind,pure,Except.pure,
+      recv,builtin,castMethod,List.getElem?_cons_zero,arg,STm.at,Tm.at?,↓reduceDIte,Tm.cast] <;> rfl
+  · exact fun lo hi inc pos eq => ordinary ⟨lo,hi,inc,pos,eq⟩
 
 theorem mapsValue {id path call : Span} {a b : Option _root_.Surface.Ident}
     (plain : cx.wantAtRec cx.unit sp = none) (builtin : cx.resAtRec cx.unit path = none)
