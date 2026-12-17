@@ -4,27 +4,6 @@ review-render:
 ci-concurrency:
     python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
 
-ci-attempt-check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "$GITHUB_RUN_ATTEMPT $GROUP_KEY $CANCEL"
-    if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
-      [[ "$GROUP_KEY" == *-first && "$CANCEL" == true ]]
-    else
-      [[ "$GROUP_KEY" == *-"$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" && "$CANCEL" == false ]]
-    fi
-    git worktree add --detach "$RUNNER_TEMP/before" HEAD~2
-    if (cd "$RUNNER_TEMP/before" && python3 -B -m unittest discover -s "$GITHUB_WORKSPACE/ci" -p test_workflow_env.py -k supersede) > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
-    grep 'FAILED (failures=25)' "$RUNNER_TEMP/red"
-    git worktree add --detach "$RUNNER_TEMP/after" HEAD^
-    cd "$RUNNER_TEMP/after"
-    just ci-concurrency
-    go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-    "$(go env GOPATH)/bin/actionlint" -shellcheck='' -pyflakes='' .github/workflows/*.yml
-
-ci-attempt-rerun run:
-    gh run rerun {{quote(run)}}
-
 scope-counts exporter:
     python3 -B docs/research/scope_counts.py {{quote(exporter)}}
 
