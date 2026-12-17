@@ -199,4 +199,117 @@ theorem builtinChildren {sp} (site : CallSite e sp recv args)
     cases defKey _ _ defn
     exact .trans (.receiver rfl receiver) (arguments check)
 
+namespace Setup
+open BodyHistory
+variable {α β : Type}
+
+/-- A declaration may resolve names in its home unit, but has no
+specialized owner while the nested computation runs. -/
+def Quiet (f : M α) := ∀ ⦃s t a⦄, f.run s = .ok (a,t) →
+  ∀ i, t.monoRes.get? i = s.monoRes.get? i
+
+private theorem seq {x : M α} {f : α → M β}
+    (h : Quiet x) (k : ∀ a, Quiet (f a)) : Quiet (x >>= f) := by
+  intro s t b run i
+  obtain ⟨a,u,r,tail⟩ := bindRun run
+  exact (k a tail i).trans (h r i)
+
+private theorem loop {xs : List α} {init : β} {f : α → β → M (ForInStep β)}
+    (h : ∀ a c, Quiet (f a c)) : Quiet (forIn xs init f) := by
+  induction xs generalizing init with
+  | nil => intro s t b run i; cases run; rfl
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    apply seq (h _ _)
+    intro n; cases n
+    · intro s t b run i; cases run; rfl
+    · apply ih
+
+private theorem getState : Quiet (get : M St) := by intro s t a h i; cases h; rfl
+private theorem ret {a : α} : Quiet (pure a) := by intro s t a h i; cases h; rfl
+private theorem change {f : St → St} (ok : ∀ s, (f s).monoRes = s.monoRes) :
+    Quiet (modify f : M Unit) := by intro s t a h i; cases h; simp only [ok]
+
+private theorem declaration {f : M α} {i sub} (h : Log.Safe f) :
+    Quiet (Check.inDeclaration i sub f) := by
+  intro s t a run addr
+  simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,
+    pure_bind,StateT.run_pure] at run
+  obtain ⟨⟨_,z⟩,good,last⟩ := bindResult run
+  cases last
+  have inside : Log.Safe (Check.inUnit i (Check.withSubst sub (Check.withSelfTy none
+      (Check.withBody (Check.freshBody .fn) f)))) :=
+    fun b _ => Log.Safe.inUnit fun _ => Log.Safe.withSubst fun _ => Log.Safe.withSelfTy
+      fun _ => Log.Safe.withBody (h b _)
+  have p := inside.run (Pass.uncatch good (fun _ => ⟨_,rfl⟩))
+  exact p.other addr.1 (by simp [Log.owner]) addr.2
+
+private theorem atHome {i name} : Quiet (Check.inUnit i (Check.q name)) := by
+  intro s t a run addr
+  obtain ⟨_,h,rfl⟩ := Pass.inUnitEffect run
+  cases h; rfl
+
+private theorem branch {p : Prop} [Decidable p] {f g : M α} (l : Quiet f) (r : Quiet g) :
+    Quiet (if p then f else g) := by split <;> assumption
+
+local macro "setup_quiet" h:ident h':ident : tactic => `(tactic|
+  repeat' first
+    | with_reducible exact ret
+    | with_reducible exact getState
+    | with_reducible exact atHome
+    | with_reducible apply branch
+    | with_reducible apply loop
+    | with_reducible apply seq
+    | with_reducible apply change; intro; rfl
+    | with_reducible apply $h
+    | with_reducible apply $h'
+    | split | intro x)
+
+theorem matching (n : Nat) (i params pat ty sub) :
+    Quiet (Check.matchPatAt n i params pat ty sub) := by
+  induction n generalizing i params pat ty sub with
+  | zero => intro s t a h; rw [Check.matchPatAt.eq_def] at h; contradiction
+  | succ n ih =>
+    have home : ∀ i sub t, Quiet (Check.inDeclaration i sub (Check.tyAt n t)) :=
+      fun _ _ _ => declaration ((Log.step n).tyAt _)
+    rw [Check.matchPatAt.eq_def]
+    dsimp only
+    setup_quiet ih home
+
+private theorem displayQuiet (t : Check.Ty) : Quiet (Check.showTy t) := by
+  intro s u v h i
+  cases display _ h
+  rfl
+
+theorem stamp (n i imp ty sub) : Quiet (Check.stampImplAt n i imp ty sub) := by
+  cases n with
+  | zero => intro s t a h; rw [Check.stampImplAt.eq_def] at h; contradiction
+  | succ n =>
+    have ih := Log.step n
+    rw [Check.stampImplAt.eq_def]
+    apply seq (displayQuiet _)
+    intro name
+    apply declaration
+    check_log
+
+theorem ensure (n id) : Quiet (Check.ensureMonoAt n id) := by
+  cases n with
+  | zero => intro s t a h; rw [Check.ensureMonoAt.eq_def] at h; contradiction
+  | succ n =>
+    rw [Check.ensureMonoAt.eq_def]
+    dsimp only
+    setup_quiet matching stamp
+
+theorem pureMethod (n t name) : Quiet (Check.pureMethodAt n t name) := by
+  cases n with
+  | zero => intro s t a h; rw [Check.pureMethodAt.eq_def] at h; contradiction
+  | succ n =>
+    rw [Check.pureMethodAt.eq_def]
+    apply seq (displayQuiet _)
+    intro key
+    dsimp only
+    setup_quiet matching stamp
+
+end Setup
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Calls

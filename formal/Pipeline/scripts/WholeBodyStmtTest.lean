@@ -1197,6 +1197,23 @@ theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importe
   let item : ConstItem := ⟨⟨"K",default⟩,simpleAnn "Int",none,default⟩
   let constant : Check.ConstDef := ⟨item,1,some (.mk (.int 4) default),1,false⟩
   let b := { start with units := #[root,home], consts := start.consts.insert "leaf::K" constant }
+  let param : Ident := ⟨"T",default⟩
+  let box : StructItem := ⟨⟨"Box",default⟩,[param],[],[],default⟩
+  let fn := { (default : FnItem) with name := ⟨"interval",default⟩, ret := importedRange }
+  let imp : ImplItem := { typeParams := [param], traitPath := none, traitArgs := []
+                          ty := box.name, tyArgs := [pathAnn], items := [fn], span := default }
+  let active := { b with inMono := true
+                         genericStructs := b.genericStructs.insert "Box" (box,0)
+                         genericImpls := b.genericImpls.insert "Box" [(0,imp)] }
+  let .ok (.def_ id,allocated) := (Check.instTysAt 20 "Box" [.int] default).run active
+    | throw (IO.userError "generic owner allocation failed")
+  let .ok ((),stamped) := (Check.ensureMonoAt 32 id).run allocated
+    | throw (IO.userError "instance signature with imported bounds failed")
+  let some (.const "leaf::K") := stamped.resAt.get? (0,91,97)
+    | throw (IO.userError "instance setup skipped the declaration's ordinary resolution")
+  unless stamped.pending.length == 1 && stamped.inMono && stamped.within == some "test" &&
+      (stamped.monoRes.get? ("test",0,91,97)).isNone do
+    throw (IO.userError "instance setup wrote the caller slot or lost its owner")
   let .ok (a,mid) := (Check.tyAt 18 importedRange).run b
     | throw (IO.userError "imported constant bound failed")
   let .ok (t,_) := (Check.tyAt 22 importedRange).run mid
@@ -1508,6 +1525,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Log.Chain.boundary, ``Log.blockBoundary, ``Log.origin, ``Log.Origin.read,
     ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
     ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.ordinaryScalar, ``Calls.directWrite,
+    ``Calls.Setup.matching, ``Calls.Setup.stamp, ``Calls.Setup.ensure, ``Calls.Setup.pureMethod,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

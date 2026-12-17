@@ -657,7 +657,7 @@ namespace Sites
 open BodyLimits.Occurrence
 
 /-- A checker operation whose own syntax does not contain the callee
-resolution. Instance setup leaves the body to check declarations. -/
+resolution. -/
 inductive Outside (sp : Span) : St → St → Prop where
   | value {s t x w v d n}
       (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.expr x)) 0)
@@ -665,8 +665,6 @@ inductive Outside (sp : Span) : St → St → Prop where
   | annotation {s t x v d n}
       (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.ty x)) 0)
       (run : (Check.tyAt d x).run s = .ok (v,t)) : Outside sp s t
-  | setup {s t d id}
-      (run : (Check.ensureMonoAt d id).run s = .ok ((),t)) : Outside sp s t
   | statement {s t x d n}
       (apart : AtMost (resolution sp) (Slots.statements n x) 0)
       (run : (Check.stepStmtAt d x).run s = .ok ((),t)) : Outside sp s t
@@ -678,15 +676,22 @@ def Change (sp : Span) (P : St → Prop) := ∃ a b, Outside sp a b ∧ ¬ P a �
 
 variable {P : St → Prop} {sp : Span} {recv : Option SExpr} {args : List Arg} {pre : List SStmt}
 
-theorem children (sep : Separate sp n pre ann recv args xs tail)
-    (path : Calls.Children recv args b m) (before : ¬ P b) (after : P m) : Change sp P := by
+def Hit (c : Cx) (sp : Span) (k : String) (a : St) :=
+  a.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = some (.fn k)
+
+theorem children {k} (sep : Separate sp n pre ann recv args xs tail)
+    (path : Calls.Children recv args b m)
+    (before : ¬ Hit c sp k b) (after : Hit c sp k m) : Change sp (Hit c sp k) := by
   induction path with
   | refl => contradiction
   | receiver loc run => exact ⟨_,_,.value (sep.receiver _ loc) run,before,after⟩
   | argument arg run => exact ⟨_,_,.value (sep.arguments _ arg) run,before,after⟩
-  | ensure run => exact ⟨_,_,.setup run,before,after⟩
+  | ensure run =>
+    unfold Hit at after
+    rw [Calls.Setup.ensure _ _ run] at after
+    exact (before after).elim
   | @trans a u z _ _ left right =>
-    by_cases middle : P u
+    by_cases middle : Hit c sp k u
     · exact left before middle
     · exact right middle after
 
@@ -722,9 +727,6 @@ private theorem pushed (ws : List BodyBindings.Write) (a : St) :
   induction ws generalizing a with
   | nil => rfl
   | cons x _ ih => exact ih (BodyBindings.push a x)
-
-def Hit (c : Cx) (sp : Span) (k : String) (a : St) :=
-  a.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = some (.fn k)
 
 theorem headChange {k}
     (selected : BodyLimits.roots st = .ok rs)

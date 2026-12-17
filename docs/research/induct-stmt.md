@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 468 named
+The `experimental-whole-batch` recipe builds it and checks all 472 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -14,9 +14,14 @@ lookup equations. Neither asserts whole-model soundness.
 cuts the committed action at the let. A specialized hit must come
 from an earlier statement, a child check, a later statement or the
 tail. Each source subtree has zero occurrences of this resolution
-key. The other possible operation is instance setup in the probe,
-which checks declarations. The remaining proof must exclude these
-writes and separately account for ordinary fallback.
+key. The remaining proof must exclude writes from disjoint syntax
+and separately account for ordinary fallback.
+
+`Calls.Setup.ensure` excludes instance setup. A declaration checks
+its signature outside the caller's specialized recording context.
+The `Box<Int>` control forces an implementation with an imported
+range bound. Its signature records the ordinary constant resolution,
+queues the method and leaves the caller's specialized slot empty.
 
 [Calls.probeChildren and Calls.builtinChildren](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSilent.lean)
 follow the two receiver runs separately. In the control for
