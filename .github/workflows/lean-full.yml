@@ -5,15 +5,15 @@
 # the gate: one job per dispatch, so it holds at most one of the account's concurrent jobs. Review a lane's run before merging its pull request; pipeline.yml runs the same
 # build, and the differential checks after it, nightly on main.
 #
-# Runs by hand on any branch. Lanes dispatch it once per checkpoint, when they hand the
-# checkpoint to a reviewer. A newer dispatch to the same branch cancels the older run, and a
+# Runs by hand on any branch, for debugging. Lanes build their changed modules locally; the
+# full build runs in the merge queue for groups that touch proof inputs, and nightly. A newer dispatch to the same branch cancels the older run, and a
 # tree whose files already passed skips the build (ci/memo.py, keyed on every file but those
 # the build cannot read: spock/, ci/, tlc/, tools/, and the Lake packages Pipeline does not require). Lake restores main's nightly build (pipeline.yml)
 # and rebuilds only what the branch changed.
 name: lean-full
 
 on:
-  # Lanes dispatch this once per checkpoint, when they hand it to a reviewer.
+  # By hand only, for debugging. Lane pushes no longer start it.
   # Pull requests and the merge queue run only the fragment build through Gate.
   # The nightly pipeline runs the full build on main.
   workflow_dispatch:
