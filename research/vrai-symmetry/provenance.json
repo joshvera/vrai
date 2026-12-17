@@ -1,0 +1,12 @@
+{
+  "cache": "none",
+  "candidate": "f0207aa42deab92288467ddf76d595a1f44676e1",
+  "clean_run": "50056821996",
+  "controller": "f1a720a626b15de36fb374c531bef33d2541162f",
+  "history_run": "50068026319",
+  "memory": "12g",
+  "original_sha256": "06414217baf8801a062ef88c47fbabb4ea87b4a7ed8137c5a13bde07d6b66e3d",
+  "recorded_port_sha256": "1d359b6d6a0e8da54186bf2570a23c8df0635789622ac2cb67ca2ade3a458324",
+  "reference": "b18fba7a1bb736e42f23f5a0e7fe0fd8beeb8b01",
+  "runner": "ubuntu-24.04"
+}
