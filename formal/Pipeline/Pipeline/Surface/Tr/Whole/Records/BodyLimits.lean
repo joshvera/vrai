@@ -490,11 +490,33 @@ private theorem splitRun {α β : Type} {x : Except Problem α} {f : α → Exce
   | error _ => contradiction
   | ok _ => exact ⟨_,rfl,h⟩
 
-private theorem suffixRoom {xs : List Stmt} {fuel left : Nat}
+/-- Number of block wrappers spent before the suffix. The early draw
+branch skips trLet. A destructured predicate needs trBlockAt as well. -/
+def stmtCost (step : Bool) : Stmt → Nat
+  | .let_ p _ e _ =>
+    if step then
+      match e.k with
+      | .call (.mk (.path path) _) [.mk _ _] =>
+        if Check.pathText path == "one_of" then (if (simple p).isNone then 2 else 1) else 2
+      | _ => 2
+    else if (simple p).isNone then 2 else 1
+  | .require .. | .requireLet .. => 1
+
+theorem length_le_cost (step : Bool) (xs : List Stmt) :
+    xs.length ≤ (xs.map (stmtCost step)).sum := by
+  induction xs with
+  | nil => exact Nat.le_refl _
+  | cons s xs ih =>
+    have one : 1 ≤ stmtCost step s := by
+      cases s <;> simp only [stmtCost] <;> repeat' first | decide | split
+    rw [List.length_cons,List.map_cons,List.sum_cons]
+    omega
+
+private theorem suffixRoom (step : Bool) {xs : List Stmt} {fuel left : Nat}
     {f : Stmt → Nat → Except Problem (ForInStep Nat)}
     (loop : forIn xs fuel f = .ok left) (last : 0 < left - 1)
-    (cost : ∀ x n a, f x n = .ok a → ∃ j, a = .yield j ∧ j ≤ n - 1) :
-    xs.length < fuel - 1 := by
+    (cost : ∀ x n a, f x n = .ok a → ∃ j, a = .yield j ∧ j ≤ n - stmtCost step x) :
+    (xs.map (stmtCost step)).sum < fuel - 1 := by
   induction xs generalizing fuel with
   | nil =>
     rw [List.forIn_nil] at loop
@@ -505,7 +527,7 @@ private theorem suffixRoom {xs : List Stmt} {fuel left : Nat}
     obtain ⟨a,run,rest⟩ := splitRun loop
     obtain ⟨j,rfl,bound⟩ := cost x fuel a run
     have lt := ih (fuel := j) rest
-    rw [List.length_cons]
+    rw [List.map_cons,List.sum_cons]
     omega
 
 private theorem tailRoom {d n : Nat} {c : Cx} {step : Bool} {e : Expr}
@@ -526,20 +548,18 @@ private theorem tailRoom {d n : Nat} {c : Cx} {step : Bool} {e : Expr}
 
 private theorem blockRoom {d fuel : Nat} {c : Cx} {step : Bool} {xs : List Stmt} {e : Expr} {sp}
     (h : block (walk (d+1)) c fuel step (.mk xs e sp) = .ok ()) :
-    xs.length < fuel - 1 := by
+    (xs.map (stmtCost step)).sum < fuel - 1 := by
   unfold block at h
   obtain ⟨z,loop,last⟩ := splitRun h
-  refine suffixRoom loop (tailRoom (d := d) (step := step) (e := e) last) ?_
+  refine suffixRoom step loop (tailRoom (d := d) (step := step) (e := e) last) ?_
   intro x n a hx
-  cases x <;> dsimp only at hx
-  -- Follow the statement's successful branches. Even the early
-  -- continuations for a draw or bound action spend at least one unit.
+  cases x <;> cases step <;> simp only [stmtCost,Bool.false_eq_true,↓reduceIte] at hx ⊢
   all_goals
     repeat' first
       | contradiction
       | obtain ⟨_,_,hx⟩ := splitRun hx
       | split at hx
-      | (cases hx; exact ⟨_,rfl,by omega⟩)
+      | (cases hx; refine ⟨_,rfl,?_⟩; repeat' first | omega | contradiction | split)
 
 private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUnit}
     (h : forIn xs PUnit.unit (fun x _ => do f x; pure (.yield PUnit.unit)) = .ok u) :
@@ -553,15 +573,14 @@ private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUn
     cases done
     exact List.forall_mem_cons.mpr ⟨result,ih rest⟩
 
-/-- Every statement spends at least one unit. The scanner must also be
-able to enter the tail after the block wrapper. This is the strict bound
-used at the start of both statement inductions. -/
-theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
+/-- Keep enough room for every suffix and the final tail, including
+after any number of two-unit bindings. -/
+theorem scanCost {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
     {xs : List Stmt} {e : Expr} {sp}
     (selected : roots st = .ok rs) (ok : scan st = .ok ())
     (member : if step then r = rs.initial ∨ r = rs.next else ∃ p ∈ rs.tests, r = p.val)
     (body : r.fn.body = .mk xs e sp) :
-    xs.length < (if step then 999 else 998) := by
+    (xs.map (stmtCost step)).sum < (if step then 999 else 998) := by
   unfold scan at ok
   obtain ⟨_,sel,h⟩ := splitRun ok
   obtain rfl := Except.ok.inj (sel.symm.trans selected)
@@ -581,5 +600,13 @@ theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
   obtain ⟨_,_,blockOk⟩ := splitRun root
   have room := blockRoom (d := 999) (step := step) (xs := xs) (e := e) (sp := sp) blockOk
   cases step <;> exact room
+
+theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
+    {xs : List Stmt} {e : Expr} {sp}
+    (selected : roots st = .ok rs) (ok : scan st = .ok ())
+    (member : if step then r = rs.initial ∨ r = rs.next else ∃ p ∈ rs.tests, r = p.val)
+    (body : r.fn.body = .mk xs e sp) :
+    xs.length < (if step then 999 else 998) :=
+  Nat.lt_of_le_of_lt (length_le_cost step xs) (scanCost selected ok member body)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits

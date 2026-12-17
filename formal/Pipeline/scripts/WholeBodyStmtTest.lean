@@ -370,6 +370,18 @@ theorem repeatedEntry {g m} {st : St} {rs : BodyLimits.RequestRoots st} {r r' c 
     | throw (IO.userError "fabricated constant stack failed to reproduce the cycle")
   IO.println "Verified tuple, bound action and constant suffix controls"
 
+
+/-- The unweighted count allows one ordinary action let with two units.
+Its continuation still needs to translate the empty suffix. -/
+theorem tightLet {st : St} {rs : BodyLimits.RequestRoots st} {d b p ann sp tail Γ c}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true d b [.let_ p ann literal sp] tail 2 Γ c) : False := by
+  have ordinary : ¬ Draw p literal := by
+    rintro ⟨_,_,_,_,_,_,_,bad,_⟩
+    cases bad
+  obtain ⟨j,h,room⟩ := here.letRoom selected ordinary
+  omega
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -402,6 +414,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``checkedStatements, ``checkedReached, ``writeScope, ``nameScope, ``predicateResult,
     ``selectedKeyUnique, ``stateEntry, ``checkedRoot, ``BodyLimits.roots_installed,
     ``BodySound.recordingAtEntry, ``BodySound.selectedTables, ``checkedRootLookup,
+    ``BodyLimits.length_le_cost, ``BodyLimits.scanCost, ``oneOfPath, ``patternCost,
+    ``actionLetCost, ``Move.cost, ``StmtPath.room, ``StmtReached.letRoom, ``tightLet,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 115 named
+The `experimental-whole-batch` recipe builds it and checks all 124 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -329,7 +329,11 @@ The example satisfies the desired correspondence at the end of the run.
 wrappers and specifies the target environment. A guard, choice, matching
 guard or simple value binding spends one unit. Destructuring a value
 block binding and ordinary action lets spend two. `valueSuffix` and
-`actionSuffix` preserve the final result and continuation. `Ready` checks
+`actionSuffix` preserve the final result and continuation.
+[BodyStmtCost](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCost.lean)
+proves that the scan pays for exactly the wrappers counted by `Move`.
+`StmtPath.room` gives a strict bound at every suffix. `tightLet` excludes
+an ordinary action let with fuel two, even though its list has length one. `Ready` checks
 each pattern binding in the environment left by the preceding ones.
 `InlineChild` and `MapsChild` quantify over continuations. Their callers
 prove the suffix under extensions that preserve live caller variables.
