@@ -180,3 +180,57 @@ fn a_state_after_the_call_that_does_not_follow_from_those_seen_during_it_fails()
     assert_eq!(failed.failure, Failure::Conformance);
     assert!(failed.message.contains("doesn't follow from those seen during"), "{failed}");
 }
+
+/// Same cache, same inputs, different enumeration order. Record actual calls,
+/// since a successful DriveReport only counts actions, not their arguments.
+struct Reordered<'a> {
+    cache: Hook,
+    calls: &'a std::cell::RefCell<Vec<Input>>,
+}
+
+impl Adapter for Reordered<'_> {
+    fn inputs(&self) -> Vec<Input> {
+        let mut inputs = self.cache.inputs();
+        inputs.rotate_left(1);
+        inputs
+    }
+
+    fn apply(&mut self, input: &Input) -> Result<Applied, DriverError> {
+        self.calls.borrow_mut().push(input.clone());
+        self.cache.apply(input)
+    }
+
+    fn observe(&self) -> Result<Value, DriverError> {
+        self.cache.observe()
+    }
+}
+
+#[test]
+fn regenerating_a_seed_can_pass_without_replaying_the_failed_inputs() {
+    let original = Drive::new(SPEC, Some("hook"))
+        .seeds(0..10)
+        .steps(12)
+        .run(|| {
+            let mut cache = Cache::on_flush();
+            cache.fault = Some(Fault::FlushSkipsLast);
+            Ok(Hook(OnRequest(cache)))
+        })
+        .expect_err("the original cache misses a flush");
+    assert_eq!(original.failure, Failure::Conformance);
+    assert_eq!(original.inputs.last().unwrap().action, "State::flush");
+
+    let calls = std::cell::RefCell::default();
+    let regenerated = Drive::new(SPEC, Some("hook"))
+        .seeds(original.seed..original.seed + 1)
+        .steps(original.step)
+        .run(|| Ok(Reordered { cache: Hook(OnRequest(Cache::on_flush())), calls: &calls }))
+        .expect("the corrected cache conforms");
+    assert_eq!(regenerated.steps, original.inputs.len() as u64);
+    let actual = calls.into_inner();
+    assert_eq!(actual.len(), original.inputs.len());
+    assert_ne!(actual[0], original.inputs[0]);
+    eprintln!(
+        "seed {}, {} calls, first input differs: recorded {}, regenerated {}",
+        original.seed, original.step, original.inputs[0], actual[0]
+    );
+}

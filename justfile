@@ -202,6 +202,10 @@ diagnostics-m0 base:
         done
     done
 
+# F0024. Compare the cache's actual calls with the failed drive's inputs.
+replay-order:
+    cd spock && env -u SPOCK_DRIVE_SEED -u SPOCK_DRIVE_DUMP cargo +1.97 test --locked -p spock_trace --test drive_cache -- --nocapture
+
 # F0024 M1. Runs the cache adapter and checker as separate processes.
 replay-m1:
     cd spock && cargo +1.97 test --locked -p spock-cli --test replay
