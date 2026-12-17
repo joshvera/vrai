@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 3
+# F0019 expression induction, #440 checkpoint 4
 
 ## From a successful recording to an expression
 
@@ -87,17 +87,30 @@ of the lexical frame and the applicable recording observations.
   that the omitted `expectedV` step would preserve both value and state.
   `Descent.scalarPair` passes the first operand's final frame to the second
   in checker order. `Descent.scalarTerm` translates in source order.
+* [BodyExprArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprArithmetic.lean)
+  separates single operations from left chains of `add`, `mul`, `div`
+  and `rem`. A single operation reuses `Descent.scalarPair`. In a chain
+  the first operand fixes the expectation for the remaining operands.
+  `arithmeticValues` preserves the scalar class and checker state at
+  every accumulator step. `Descent.arithmeticSpine` rebuilds the nested
+  translation, charging three fuel units per binary edge. Only checked
+  operands use the smaller-depth induction hypothesis.
 
-The six scalar cases use the shared scan and frame obligations plus
-`numericRecording`. That open lookup law now covers scalar operands as
+These ten operators use the shared scan and frame obligations plus
+`numericRecording`. That open lookup law covers scalar operands as
 well as literals and unary minus. It requires the effective recorded type
 to preserve the scalar class, including signedness and width. Int, Nat
 and integer ranges share one layout. `siteLayout` recovers layout success
 from the scan at a recorded site. The proofs use no draft checker lemma.
 The overloaded `le` remains open because it also handles subsets.
 
-The local induction example has 42 named `sorry` sites, down from 48.
-These include shared facts such as `scanPathBudget`, `operandFrame`,
+The local induction example has 39 named `sorry` sites, down from 42.
+Four arithmetic branches closed. The new `flatArithmeticRecording`
+obligation concerns skipped intermediate nodes. No effective coercion
+or bit width should appear at those spans after later writes. This lets
+`trBinary` use the recorded right operand for fixed-width dispatch.
+
+Other shared obligations include `scanPathBudget`, `operandFrame`,
 `booleanMeet`, `effectiveMeet`, `numericRecording`, `bitDigits`,
 `localResolution` and `bitNotRecording`. The remaining constructor cases
 name their own obligations. The selected paths still need extension through
@@ -107,12 +120,15 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 69 named results for dependencies outside `propext`,
+It checks 75 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The same script runs integer comparisons and checks both operand orders
 for a u8 literal paired with an unsuffixed integer. It checks the recorded
 operand and result types, the translated type and rejection of mismatched
-signedness or width.
+signedness or width. For each arithmetic operator the script also checks
+four-operand Int and i16 chains. Both intermediate spans lack type and
+coercion recordings. Translation succeeds with fuel 10 and exhausts
+fuel at 9.
 
 ## Receiver lookup sweep
 

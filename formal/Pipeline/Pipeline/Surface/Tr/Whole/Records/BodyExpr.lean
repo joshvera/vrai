@@ -552,6 +552,101 @@ theorem Descent.scalarTerm (go : Descent rs d Φ Γ cx)
   have term := scalarBinary kind plain source output lay target rl rr lhs rhs
   rwa [show n-3+3 = n by omega] at term
 
+/-- Only the left intermediate nodes skipped by the checker need this
+lookup fact. The right operand still supplies the fixed width to trBinary. -/
+def FlatArithmetic (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b op l r sp w n}, VisitPath rs c false i b (.mk (.binary op l r) sp) w n →
+    Arithmetic op → c.wantAtRec c.unit sp = none ∧ bvAt c sp = none
+
+set_option maxHeartbeats 1200000 in
+theorem arithmeticBinary {a b : Tm Φ Γ τ} (kind : Arithmetic op)
+    (plain : cx.wantAtRec cx.unit sp = none) (source : ∃ u, scalar u = some t)
+    (layout : Front.lay st Front.layDepth t = some τ)
+    (left : NumericRead cx l.sp τ ∨ bvAt cx l.sp = none) (right : NumericRead cx r.sp τ)
+    (lhs : tr k Φ Γ cx l = .ok ⟨τ,a⟩) (rhs : tr k Φ Γ cx r = .ok ⟨τ,b⟩) :
+    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  unfold NumericRead at left right
+  rcases scalarShape source layout with ⟨_,rfl⟩ | ⟨s,w,rfl⟩
+  · have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by
+      rcases left with read | skip
+      · rw [bvAt,bvAt,read,right]; rfl
+      · rw [skip,bvAt,right]; rfl
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [no,intAt lhs,intAt rhs] <;> exact ⟨_,rfl⟩
+  · obtain ⟨_,la⟩ := bvArgument lhs
+    obtain ⟨_,ra⟩ := bvArgument rhs
+    have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by
+      rcases left with read | skip
+      · rw [bvAt,read]; rfl
+      · rw [skip,bvAt,right]; rfl
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [bits,la,ra] <;> exact ⟨_,rfl⟩
+
+/-- Translate the flattened part by induction on the checker accumulator.
+Only a real expression visit can use the smaller-depth hypothesis. -/
+theorem Descent.arithmeticSpine {j actual} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (kind : Arithmetic op) (recording : ScalarRecording rs cx) (flat : FlatArithmetic rs cx)
+    (tree : ArithSpine op i t j before e v after)
+    (path : VisitPath rs cx actual j before e want n) (frame : Frame st before Γ cx)
+    (layout : Front.lay st Front.layDepth t = some τ)
+    (atLeaf : j = i → want = none ∧ actual = true)
+    (root : j ≠ i → actual = true → ∀ l r s, e = .mk (.binary op l r) s →
+      sameLeft op l = true ∧ cx.wantAtRec cx.unit s = none) :
+    Frame st after Γ cx ∧ (actual = false → bvAt cx e.sp = none) ∧
+      (j = i → NumericRead cx e.sp τ) ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ := by
+  induction tree generalizing want n actual with
+  | leaf _ run ty =>
+    obtain ⟨rfl,rfl⟩ := atLeaf rfl
+    obtain ⟨last,_,lay,read,term⟩ := go.scalarChild le recording path frame run ty
+    rw [layout] at lay
+    cases lay
+    exact ⟨last,nofun,fun _ => read,term⟩
+  | @branch j b a z l r p y v s left right ty _ ih =>
+    have chain := fun h => root (by omega) h l r s rfl
+    have plain : cx.wantAtRec cx.unit s = none := by
+      cases actual
+      · exact (flat path kind).1
+      · exact (chain rfl).2
+    have lp := VisitPath.arithLeft path kind (fun h => (chain h).1) plain left
+    have rp := VisitPath.arithRight path kind (fun h => (chain h).1) plain left
+    obtain ⟨mid,skip,read,_,lhs⟩ := ih lp frame (fun eq => ⟨rfl,beq_iff_eq.mpr eq⟩)
+      (fun ne hit => False.elim (ne (beq_iff_eq.mp hit)))
+    obtain ⟨last,_,lay,rr,_,rhs⟩ := go.scalarChild le recording rp mid right ty
+    rw [layout] at lay
+    cases lay
+    have rl : NumericRead cx l.sp τ ∨ bvAt cx l.sp = none := by
+      by_cases eq : j = i
+      · exact .inl (read eq)
+      · exact .inr (skip (beq_eq_false_iff_ne.mpr eq))
+    refine ⟨last,?_,fun h => by omega,?_⟩
+    · intro eq; subst actual; exact (flat path kind).2
+    · have pos := (go.budget lp).2.1
+      have term := arithmeticBinary kind plain ⟨_,ty⟩ layout rl rr lhs rhs
+      rwa [show n-3+3 = n by omega] at term
+
+theorem Descent.arithmeticTerm (go : Descent rs d Φ Γ cx)
+    (kind : Arithmetic op) (recording : ScalarRecording rs cx) (flat : FlatArithmetic rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after))
+    (layout : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ z, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  obtain ⟨t,ty,check⟩ := arithmeticRun kind run
+  rw [scalarLayout ty] at layout
+  rcases check with ⟨single,i,rfl,pair⟩ | ⟨chain,i,rfl,tree⟩
+  · obtain ⟨pos,source,⟨_,lay,rl,_,lhs⟩,⟨_,lay',rr,_,rhs⟩⟩ :=
+      go.scalarPair (by omega) (.inr ⟨kind,single⟩) recording plain frame path pair
+    rw [layout] at lay lay'
+    cases lay
+    cases lay'
+    have term := arithmeticBinary kind plain source layout (.inl rl) rr lhs rhs
+    rwa [show n-3+3 = n by omega] at term
+  · refine (go.arithmeticSpine (by omega) kind recording flat tree path frame layout
+      (fun h => by omega) ?_).2.2.2
+    intro _ _ l r s eq
+    cases eq
+    exact ⟨chain,plain⟩
+
 end
 
 theorem Descent.negativeTerm {x : SExpr}
@@ -693,6 +788,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   obtain ⟨plain,rawLayout⟩ := direct
   have recording : ScalarRecording rs c := by
     sorry -- [numericRecording] effective scalar class and width survive ordinary and instance writes
+  have flat : FlatArithmetic rs c := by
+    sorry -- [flatArithmeticRecording] no effective coercion or bit width at skipped arithmetic nodes
   have numeric : NumericSite kind → NumericRead c s target := by
     intro num
     obtain ⟨t,ty⟩ := numericScalar num checked
@@ -784,12 +881,20 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨target,rawLayout,go.scalarTerm .shl recording plain reached.toFrame reached.path checked rawLayout⟩
     | shr =>
       exact ⟨target,rawLayout,go.scalarTerm .shr recording plain reached.toFrame reached.path checked rawLayout⟩
-    | add => sorry -- [additionChain] flattened arithmetic accumulator and effective width
+    | add =>
+      exact ⟨target,rawLayout,go.arithmeticTerm .add recording flat plain reached.toFrame
+        reached.path checked rawLayout⟩
     | sub => sorry -- [subtractionChain] typed chain, difference or checked subtraction
     | concat => sorry -- [concatChain] sequence sibling join through the typed chain
-    | mul => sorry -- [multiplicationChain] flattened arithmetic accumulator and effective width
-    | div => sorry -- [divisionChain] flattened arithmetic accumulator and effective width
-    | rem => sorry -- [remainderChain] flattened arithmetic accumulator and effective width
+    | mul =>
+      exact ⟨target,rawLayout,go.arithmeticTerm .mul recording flat plain reached.toFrame
+        reached.path checked rawLayout⟩
+    | div =>
+      exact ⟨target,rawLayout,go.arithmeticTerm .div recording flat plain reached.toFrame
+        reached.path checked rawLayout⟩
+    | rem =>
+      exact ⟨target,rawLayout,go.arithmeticTerm .rem recording flat plain reached.toFrame
+        reached.path checked rawLayout⟩
   | range lo hi inclusive =>
     obtain ⟨ty,term⟩ := go.intervalTerm plain reached.toFrame reached.path checked
     exact ⟨.set .int,by rw [ty]; rfl,term⟩
