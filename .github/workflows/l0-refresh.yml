@@ -19,8 +19,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: extractions/setup-just@v3
+      - run: just --justfile ci/experimental/l0-refresh/justfile prepare
       - uses: ./.github/actions/spock-bins
       - run: just --justfile ci/experimental/l0-refresh/justfile measure
+      - run: just --justfile ci/experimental/l0-refresh/justfile references
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
