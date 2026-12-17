@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 294 named
+The `experimental-whole-batch` recipe builds it and checks all 305 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -33,6 +33,18 @@ follows the checked siblings in order. The scan and
 `StmtPath.guardDepth` rule out a resolution failure caused by zero
 checker fuel at a nested binding. Both statement compositions now use
 `constructorReads` to derive `ConstructorsAt`.
+
+[Calls.probeWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCalls.lean)
+inverts a successful action probe for methods, direct calls and generic
+members. `Calls.written` proves the immediate resolution write, including
+the conflict bit when an earlier instance write wins. `Calls.keyRead`
+extracts the scanner's actual lookup and clearance of that bit.
+`Calls.declarationAt` uses a committed visit to recover the declaration
+and its kind from the final signature. The two branches in
+[BodyStmtReads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+now derive the scanner key and `calledAction`, including the receiver
+and arguments. `dispatchSites` and `dispatchConflict` check ordinary
+fallback, instance precedence and rejection after a conflicting write.
 
 ### Interface change request #5, constructor tables at committed prefixes
 
@@ -518,10 +530,12 @@ and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
 * `LetLookups` covers declaration stability at annotated ordinary lets,
-  call resolution and signature tables, the absence of an effect
-  operation on a bound call, and compatibility of the recorded RHS type
-  with the checked type after coercion.
-  A non-call expression needs no action lookup law.
+  compatibility of the recorded RHS type with the coerced result and
+  the remaining checker facts at calls. A value call resolving to a
+  function needs its pure signature. A bound action needs its instance
+  owner, preservation of the written resolution through later checks
+  at a conflict-free site, the final action signature and absence of
+  an effect operation. Other expressions need no action lookup law.
 * `RhsChildren` covers the expression. `complexBinding` inverts the
   checked pattern. `TupleLet.checked` follows the left-to-right checker
   traversal, matching raw and coerced components by compatibility.

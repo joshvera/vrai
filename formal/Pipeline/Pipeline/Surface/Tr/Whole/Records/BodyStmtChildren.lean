@@ -21,23 +21,6 @@ variable {st : St} {rs : RequestRoots st} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
 
 open BodyHistory
 
-/-- Carry the unit and recording flag through each RHS, including
-the post-state of a negative action probe. Only the lexical context
-(owner and variable scope) comes from the child. -/
-theorem annotationEffect {a}
-    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Pass.Effect true b a := by
-  cases ann with
-  | none => cases read; exact .refl _
-  | some te =>
-    rw [Option.mapM_some,← bind_pure_comp] at read
-    obtain ⟨_,_,ty,ret⟩ := BodyHistory.bindRun read
-    cases ret
-    exact ((Pass.step d).tyAt te).run ty
-
-theorem probeEffect {call} (probe : Probe d b ann e w call z) : Pass.Effect true b z := by
-  obtain ⟨_,read,hit⟩ := probe
-  exact (annotationEffect read).trans (((Pass.step d).actionCallAt e).run hit)
-
 theorem rhsEffect (start : BeforeRhs (p := p) step d b ann e w z)
     (expr : (Check.exprAt d e w).run z = .ok (v,u)) : Pass.Effect true b u := by
   have eff : Pass.Effect true b z := by
@@ -295,7 +278,7 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨σ,child,name,pattern⟩ := rhs.translate (j := j) selected laws here start expr pat
     exact .value plain ⟨a,v,u,probe,expr,rfl,pat⟩ room child name pattern
   · rintro j w call z rfl room plain source
-    obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := laws.positive here plain source
+    obtain ⟨key,_,sig,recv,args,_,_,called,_⟩ := laws.positive selected here plain source
     obtain ⟨_,seen,scan⟩ := (here.path.scanned selected here.scan).bound
       (here.notChoice selected plain) key sig
     obtain ⟨σ,lay,owner,scope,invoke⟩ := ih.invoke here plain source called scan

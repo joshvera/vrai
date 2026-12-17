@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Read the annotation compared by the round 11 scan.
@@ -92,6 +93,25 @@ def BeforeRhs {p : Pattern} (step : Bool) (d : Nat) (b : St) (ann : Ann) (e : SE
   if step then ¬ Draw p e ∧ Probe d b ann e w none z
   else (ann.mapM (Check.tyAt d)).run b = .ok (w,z)
 
+open BodyHistory
+
+/-- Carry the unit and recording flag through each RHS, including
+the post-state of a negative action probe. Only the lexical context
+(owner and variable scope) comes from the child. -/
+theorem annotationEffect {a}
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a)) : Pass.Effect true b a := by
+  cases ann with
+  | none => cases read; exact .refl _
+  | some te =>
+    rw [Option.mapM_some,← bind_pure_comp] at read
+    obtain ⟨_,_,ty,ret⟩ := BodyHistory.bindRun read
+    cases ret
+    exact ((Pass.step d).tyAt te).run ty
+
+theorem probeEffect {call} (probe : Probe d b ann e w call z) : Pass.Effect true b z := by
+  obtain ⟨_,read,hit⟩ := probe
+  exact (annotationEffect read).trans (((Pass.step d).actionCallAt e).run hit)
+
 /-- These are occurrence lookup laws. The declaration law is needed
 only at an annotation, and the action law only at a syntactic call.
 They contain no statement translations. -/
@@ -100,17 +120,19 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c →
     BeforeRhs (p := p) step d b (some te) e w z →
     AtDeclaration (scanCx c) te t → w = some t
-  negative : ∀ {d b p ann e s xs tail n Γ c w z},
+  valueCall : ∀ {d b p ann e s xs tail n Γ c w z sp recv args k},
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
-    ¬ Draw p e → ¬ NonCall e → Probe d b ann e w none z →
-    ActionKeyAt (scanCx c) e none ∧ calledAction c e = none
-  positive : ∀ {d b p ann e s xs tail n Γ c w call z},
+    ¬ Draw p e → Probe d b ann e w none z → Calls.CallSite e sp recv args →
+    c.resAtRec c.unit sp = some (.fn k) →
+    ∃ ps t, c.st.callables.get? k = some (.fn ps t)
+  boundCall : ∀ {d b p ann e s xs tail n Γ c w call z sp recv args},
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
-    ¬ Draw p e → Probe d b ann e w (some call) z →
-    ActionKeyAt (scanCx c) e (some call.key) ∧ c.st.fxOps.lookup call.key = none ∧
+    ¬ Draw p e → Probe d b ann e w (some call) z → Calls.CallSite e sp recv args →
+    ((z.inMono || z.synthetic) = true → z.within = some c.key) ∧
+    (Calls.Written z c.key c.unit sp call.key → Calls.Clear c sp →
+      c.resAtRec c.unit sp = some (.fn call.key)) ∧
     c.st.callables.get? call.key = some (.action call.params call.state) ∧
-    ∃ recv args f home, calledAction c e = some (call.key,recv,args) ∧
-      c.st.fnDefs.get? call.key = some (f,home)
+    c.st.fxOps.lookup call.key = none
   rawCompatible : ∀ {step d b p ann e s xs tail n Γ c w z v u raw},
     StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c →
     BeforeRhs (p := p) step d b ann e w z →
@@ -122,13 +144,43 @@ theorem NonCall.noKey (h : NonCall e) (c : Cx) : ActionKeyAt c e none := by
   obtain ⟨k,_⟩ := e
   cases k <;> first | rfl | exact False.elim h
 
-theorem LetLookups.noCall (laws : LetLookups rs)
+theorem LetLookups.noCall (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs)
     (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
     (plain : ¬ Draw p e) (probe : Probe d b ann e w none z) :
     ActionKeyAt (scanCx c) e none ∧ calledAction c e = none := by
-  by_cases h : NonCall e
-  · exact ⟨h.noKey _,h.negative _⟩
-  · exact laws.negative here plain h probe
+  by_cases site : ∃ sp recv args, Calls.CallSite e sp recv args
+  · obtain ⟨sp,recv,args,site⟩ := site
+    obtain ⟨k,hit⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
+      (here.notChoice selected plain)
+    obtain ⟨pureKey,miss⟩ := site.value here.checked selected here.finalState
+      (fun _ => laws.valueCall here plain probe site)
+    have eq := (Calls.keyRead site hit).1.trans pureKey
+    subst k
+    exact ⟨hit,miss⟩
+  · exact Calls.noSite site _ _
+
+theorem LetLookups.positive {call} (selected : BodyLimits.roots st = .ok rs)
+    (laws : LetLookups rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w (some call) z) :
+    ActionKeyAt (scanCx c) e (some call.key) ∧ c.st.fxOps.lookup call.key = none ∧
+    c.st.callables.get? call.key = some (.action call.params call.state) ∧
+    ∃ recv args f home, calledAction c e = some (call.key,recv,args) ∧
+      c.st.fnDefs.get? call.key = some (f,home) := by
+  have ⟨_,_,run⟩ := probe
+  obtain ⟨sp,recv,args,_,_,site,_,note⟩ := Calls.probeWrite run
+  obtain ⟨owner,keep,sig,fx⟩ := laws.boundCall here plain probe site
+  obtain ⟨k,hit⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
+    (here.notChoice selected plain)
+  obtain ⟨key,clear⟩ := Calls.keyRead site hit
+  have eff := probeEffect probe
+  have localWrite := Calls.written note (eff.record.trans here.frame.recording)
+    (eff.cur.trans here.frame.unit) owner
+  obtain ⟨action,item⟩ := site.bound here.checked selected here.finalState
+    (keep localWrite clear) sig
+  rw [key.trans action] at hit
+  exact ⟨hit,fx,sig,recv,args,item⟩
 
 theorem LetLookups.ordinary (selected : BodyLimits.roots st = .ok rs)
     (laws : LetLookups rs)
@@ -141,7 +193,7 @@ theorem LetLookups.ordinary (selected : BodyLimits.roots st = .ok rs)
   have seen := here.path.scanned selected here.scan
   obtain ⟨a,read,rhs,pat⟩ := seen.ordinary (j := j)
     (by rintro rfl; exact here.notChoice selected start.1)
-    (by rintro rfl; exact (laws.noCall here start.1 start.2).1)
+    (by rintro rfl; exact (laws.noCall selected here start.1 start.2).1)
   have same : w = a ∧ Replay c ann e a := by
     cases read with
     | none =>
@@ -175,13 +227,13 @@ theorem LetLookups.stepReads (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨j,rfl,_⟩ := here.letRoom selected plain
     have start : BeforeRhs (p := p) true d b ann e w z := ⟨plain,probe⟩
     obtain ⟨read,_,pat⟩ := laws.ordinary (d := d) (j := j) selected here start
-    refine ⟨(laws.noCall here plain probe).2,read,?_⟩
+    refine ⟨(laws.noCall selected here plain probe).2,read,?_⟩
     intro complex
     obtain ⟨raw,lookup,_⟩ := pat complex
     exact ⟨raw,lookup,BodyExpr.compatibleLayout (laws.rawCompatible (d := d) here start expr complex lookup)⟩
   · intro plain w call z probe
     obtain ⟨j,rfl,_⟩ := here.letRoom selected plain
-    obtain ⟨key,fx,sig,recv,args,f,home,found,item⟩ := laws.positive here plain probe
+    obtain ⟨key,fx,sig,recv,args,f,home,found,item⟩ := laws.positive selected here plain probe
     have seen := (here.path.scanned selected here.scan).bound
       (here.notChoice selected plain) key sig
     refine ⟨seen.1,fx,recv,args,f,home,found,?_⟩

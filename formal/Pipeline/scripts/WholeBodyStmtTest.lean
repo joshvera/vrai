@@ -748,6 +748,57 @@ theorem coercedPair (step : Bool) :
       List.zipIdx_cons,List.zipIdx_nil,List.forIn_cons]
     rfl
 
+private def memberSite : SExpr :=
+  .mk (.method literal ⟨"take",⟨13,17⟩⟩ []) ⟨5,20⟩
+private def genericSite : SExpr :=
+  .mk (.call (.mk (.genericPath ⟨[⟨"G",⟨13,17⟩⟩],⟨13,17⟩⟩ []
+    (some ⟨"take",⟨26,30⟩⟩)) ⟨13,30⟩) []) ⟨13,32⟩
+
+/-- Keep the member receiver and the generic owner span. A direct call
+falls back to the ordinary table when only a different instance wrote. -/
+theorem dispatchSites :
+    let c := ctx { (pairRecord true) with
+      monoRes := start.monoRes.insert ("other",0,13,17) (.fn "ordinary") }
+    Calls.classify c.st (c.resAtRec c.unit ⟨13,17⟩) = some "take" ∧
+    calledAction c callExpr = some ("take",none,[]) ∧
+    calledAction c memberSite = some ("take",some literal,[]) ∧
+    calledAction c genericSite = some ("take",none,[]) := by
+  dsimp only
+  simp [Calls.classify,calledAction,callExpr,memberSite,genericSite,ctx,Cx.forCall,
+    Cx.resAtRec,pairRecord,start,actionStart,takeFn]
+  rfl
+
+private def instanceWrite : St :=
+  { (pairRecord true) with
+    inMono := true
+    monoRes := start.monoRes.insert ("test",0,13,17) (.fn "ordinary")
+    callables := actionStart.callables.insert "ordinary" (.fn [] pair)
+    fnDefs := actionStart.fnDefs.insert "ordinary" ({ takeFn with kind := .fn },0) }
+
+/-- The instance wins over the ordinary action. A subsequent write
+of that action at the same instance slot is a conflict, even though
+the read still returns the old pure function. -/
+theorem dispatchConflict :
+    let c := ctx instanceWrite
+    Calls.classify c.st (c.resAtRec c.unit ⟨13,17⟩) = none ∧ calledAction c callExpr = none ∧
+    ∃ z, (Check.noteRes ⟨13,17⟩ (.fn "take")).run instanceWrite = .ok ((),z) ∧
+      Calls.Written z "test" 0 ⟨13,17⟩ "take" ∧
+      (ctx z).resAtRec 0 ⟨13,17⟩ = some (.fn "ordinary") ∧
+      ∀ k, ¬ BodyLimits.ActionKeyAt (ctx z) callExpr k := by
+  dsimp only
+  refine ⟨?_,?_,_,rfl,?_,?_,?_⟩
+  · simp [Calls.classify,ctx,Cx.forCall,Cx.resAtRec,instanceWrite,start]
+  · simp [calledAction,callExpr,ctx,Cx.forCall,Cx.resAtRec,instanceWrite,start]
+    rfl
+  · exact Calls.written (m := instanceWrite) rfl rfl rfl (fun _ => rfl)
+  · simp [ctx,Cx.forCall,Cx.resAtRec,instanceWrite,pairRecord,actionStart,start,
+      Std.HashMap.getElem_insertIfNew]
+  · intro k h
+    have clear := (Calls.keyRead .direct h).2
+    have neq : (Check.Res.fn "ordinary" != .fn "take") = true := rfl
+    simp [Calls.Clear,ctx,Cx.forCall,instanceWrite,pairRecord,actionStart,start,
+      St.afterRes,neq] at clear
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -832,6 +883,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.scopeEq, ``Guard.foundIndex, ``Guard.Prefix.resolve, ``Guard.Prefix.table,
     ``Guard.Prefix.path, ``Guard.Prefixes.lookups, ``StmtPath.guardDepth, ``constructorReads,
     ``importedPrefix, ``importedLookups, ``nestedLookups, ``effectAlone,
+    ``Calls.scannedKey, ``Calls.keyRead, ``Calls.declarationAt, ``Calls.probeWrite,
+    ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
+    ``LetLookups.positive, ``dispatchSites, ``dispatchConflict,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
