@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprTyped
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
@@ -139,12 +140,6 @@ theorem entryFrame (h : BodyHistory.History g model st)
   cases entered
   exact ⟨scope,identity.1,unit.trans identity.2.1.symm,
     owner.trans (congrArg some identity.2.2.symm),congrArg Prod.fst flags,congrArg Prod.snd flags⟩
-
-/-- A negative probe need only preserve the scope and its owner. It
-may have changed caches and other fields of the recording state. -/
-def Preserves (a z : St) : Prop :=
-  z.body = a.body ∧ z.cur = a.cur ∧ z.within = a.within ∧
-    z.record = a.record ∧ z.staticOnly = a.staticOnly
 
 /-- Only the local bindings and owner remain to be restored. The
 shared checker effect supplies the current unit and both mode bits. -/
