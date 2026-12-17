@@ -8,7 +8,95 @@ Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
-## Checkpoint 4, limits change request #2 (open)
+## Checkpoint 4, interface change request #3 for #440 (open)
+
+`ActionChildren.matching` is false for a checked guard with a zero-segment
+path inside `Some`. Reproduced on round 12 (`899e6965`) and after the
+equality update (`6a7c77c6`). The graph contract admits this path.
+The failure occurs with 997 units remaining.
+
+### Selected action and controls
+
+Use [the round 12 fixtures](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L56)
+in `WholeBodyLimits`. This gives `next(self)` a binding
+`let x: Option<Bool> = None;`, a single refutable guard and the tail `self`.
+
+```lean
+private def pathGuard (p : Path) : Graph :=
+  let pat := Pattern.mk (.positional (path "Some" 17019) [.mk (.path p) p.span]) ⟨17019,17026⟩
+  guardedNext 0 optionBool [.requireLet pat (ref "x" 17050) ⟨17002,17052⟩]
+```
+
+With `sp := Span.mk 17024 17025`, the three inputs below all passed
+`Check.checkModel g "demo" true`, `roots`, `entryAt`, `stateOf` and `scan`.
+The recorded scrutinee at `(0,17050,17051)` resolves to local `x` with
+type `Option<Bool>` in `State::next`.
+
+| Argument to `pathGuard` | `stepActOf` on the selected next action |
+| --- | --- |
+| `path "y" 17024` | Success |
+| `⟨[⟨"",sp⟩],sp⟩` | Success |
+| `⟨[],sp⟩` | `translator: pattern: unknown constructor` |
+
+[The checker](../../formal/Surface/Surface/Check/Expr.lean#L2554) binds
+`Check.pathText p` on a Boolean when the segment count is zero. In the
+executable check, `List.getLast!` emits a panic and evaluation continues
+with the default identifier. The outer `Some` leaves `None` uncovered,
+so the guard passes `Check.missing`. These kernel checks establish the
+disagreement independently of the panic fallback in the executable.
+
+```lean
+import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Pattern
+namespace EmptyGuard
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records TypedTLA
+
+private def child : Pattern := .mk (.path ⟨[],⟨17024,17025⟩⟩) ⟨17024,17025⟩
+
+theorem childBinding (d : Nat) (a : Check.St) :
+    (Check.patternAt (d+1) child .bool none).run a =
+      ((Check.bind "" .bool) *> pure Check.IPat.bind).run a := by
+  rw [Check.patternAt.eq_def]
+  rfl
+
+theorem childScan (n : Nat) (c : Cx) :
+    BodyLimits.pattern c false (n+1) .bool child = .ok () := by
+  rw [BodyLimits.pattern.eq_def]
+  rfl
+
+theorem childRejected (n : Nat) (c : Cx) (Φ : FnTyEnv) (v : Open Φ .bool) :
+    matchPat (n+1) c child .bool .bool v = .error "translator: pattern: unknown constructor" := by
+  rw [matchPat.eq_def]
+  rfl
+
+def pat : Pattern := .mk (.positional
+  ⟨[⟨"Some",⟨17019,17023⟩⟩],⟨17019,17023⟩⟩ [child]) ⟨17019,17026⟩
+
+theorem wholeRejected (c : Cx) (Φ : FnTyEnv) (v : Open Φ (.sum .bool .bool)) :
+    matchPat 997 c.deeper pat (.option .bool) (.sum .bool .bool) v =
+      .error "translator: pattern: unknown constructor" := by rfl
+
+end EmptyGuard
+```
+
+### Proposed change and impact
+
+Have #440 handle the zero-segment, non-constructor case of
+[`matchPat`](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean#L118)
+as a binding of `Check.pathText p`, with the same let and context update
+as the singleton case. Use `getLast?` in the checker for the uppercase
+test so the native run needs no panic fallback. Preserve qualified
+constructor lookup and rejection of unresolved multi-segment paths.
+This keeps selection, the graph contract and fuel unchanged. Check the
+three cases above and reuse the empty name in the suffix to verify scope.
+
+If this shape is outside the intended translation coverage, a reviewed
+`BodyLimit` at the zero-segment match path would also expose the failure
+before translation. It must distinguish `[]` from a singleton whose text
+is empty. Adding a nonempty-path premise to the statement family would
+leave a selected action uncovered.
+
+## Checkpoint 4, limits change request #2 (accepted)
 
 `ActionChildren.matching` remains an explicit obligation. In a selected
 `next(self)`, use `let x: Option<Option<Bool>> = None;`, 992 separate
@@ -22,9 +110,10 @@ six units and the same action translates.
 proves the three-unit minimum for a resolved fieldless constructor.
 At that budget a readable sum gives a condition and no lets.
 `WholeBodyStmtTest` runs both translations and evaluates the condition
-at six. Request #2 asks #440 to charge the empty payload traversal so
-that the five-unit case reports `bodyFuel` at the scan. The statement
-proof continues to pass the actual scan to the pattern child.
+at six. Round 12 (`899e6965`) charges the empty payload traversal. The
+five-unit case now reports `bodyFuel` at the inner constructor. The
+six-unit case still scans and translates. The remaining obstruction to
+`ActionChildren.matching` is request #3 above.
 
 ## Checkpoint 4 annotation reads
 
