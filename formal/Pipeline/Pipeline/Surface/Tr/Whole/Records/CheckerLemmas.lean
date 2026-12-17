@@ -1,6 +1,6 @@
-import Pipeline.Surface.Tr.Whole.Records.CheckerTrace
+import Pipeline.Surface.Tr.Whole.Records.CheckerSetup
 
-/-! F0019, #440. Declaration setup remains open. -/
+/-! F0019, #440. Checker invariants for a successful recording run. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory
 open _root_.Surface
 open _root_.Surface.Check (St)
@@ -14,7 +14,7 @@ run. Specializations created during setup must still be in pending. -/
 private theorem setupEffects (p : Phases w) :
     Stable w.source p.declared ∧
     (BodyLimits.Declaration.Distinct st → Account p.declared p.direct) := by
-  sorry
+  exact Pass.setup p
 
 /-- Both defineCallable and defineMono can instantiate more methods.
 Use the completed job at this position. The queue pop is outside the job.

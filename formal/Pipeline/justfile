@@ -200,7 +200,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
     lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
-    grep -Fxq 'Verified 15 checker schedule axiom reports' "$log"
+    grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
     grep -Fxq 'Checked committed entries, named parameters and queued instances' "$log"
     grep -Fxq 'Checked selected generic initializer across the second drain' "$log"
