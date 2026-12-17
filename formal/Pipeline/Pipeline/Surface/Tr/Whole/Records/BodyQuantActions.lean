@@ -359,7 +359,7 @@ theorem anyStep
         BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
         ∃ a, trA n Φ Δ c F alg out e = .ok a) :
     ∃ a, trBlockA (budget+3) Φ Γ cx F alg out [] (.mk (.any whole b) sp) = .ok a := by
-  obtain ⟨s,a,m,z,enter,run,checked,leave⟩ := anyVisit here
+  obtain ⟨s,a,m,z,enter,run,checked,leave⟩ := anyVisit selected here
   obtain ⟨σ,layout,handles⟩ := here.continuation
   have initial := LocalBinders.enter (d := d) selected here.site.scan here.site.frame
     here.site.finalState recursive enough enter

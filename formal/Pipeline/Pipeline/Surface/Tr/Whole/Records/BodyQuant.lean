@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.FragmentBlocks
-import Pipeline.Surface.Tr.Whole.Records.BodyDispatch
+import Pipeline.Surface.Tr.Whole.Records.BodySlot
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
 
 /-! F0019, #440. Induction inside a checked binder scope. Keep checker
@@ -397,17 +397,20 @@ inductive Operand (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
 /-- A Boolean quantifier in a guard consumes the guard check. The
 remainder starts at exactly its post-state, even for an empty suffix. -/
 theorem guardOperand {e : SExpr} {z : St}
+    (selected : BodyLimits.roots st = .ok rs)
     (h : ActionReached rs (d+1) state before (.require e sp :: ss) tail z (k+1) Γ cx alg out) :
     Operand rs Γ cx d before e (some .bool) k ∧
       ∃ v m, (Check.exprAt d e (some .bool)).run before = .ok (v,m) ∧
         BodyStmt.Suffixes (d+1) state tail z true none m ss := by
   obtain ⟨m,head,rest⟩ := BodyStmt.stepsCons h.run
   obtain ⟨v,check⟩ := BodyStmt.guardRun head
-  exact ⟨.guard h,v,m,check,BodyStmt.actionSuffixes rest⟩
+  have mode := (((BodyHistory.Pass.step (d+1)).stepStmtAt _).run (b := true) head).structLets
+  exact ⟨.guard h,v,m,check,BodyStmt.actionSuffixes (mode.trans (h.site.plain selected)) rest⟩
 
 /-- Unpack the last step of the reached suffix before opening the
 quantifier scope. Either body starts at the final binder state. -/
 theorem anyVisit {b : _root_.Surface.AnyBody} {z : St}
+    (selected : BodyLimits.roots st = .ok rs)
     (h : ActionReached rs (d+1) state before [] (.mk (.any bs b) sp) z k Γ cx alg out) :
     ∃ s r a t, Check.enter.run before = .ok ((),s) ∧
       (Check.bindersAt d bs false).run s = .ok (r,a) ∧
@@ -415,7 +418,7 @@ theorem anyVisit {b : _root_.Surface.AnyBody} {z : St}
        | .block body => (Check.stepBlockAt d body state).run a = .ok ((),t)
        | .arms es => (branches d state es).run a = .ok ((),t)) ∧
       Check.leave.run t = .ok ((),z) := by
-  have suffix := BodyStmt.actionSuffixes h.run
+  have suffix := BodyStmt.actionSuffixes (h.site.plain selected) h.run
   cases suffix with
   | action run =>
     cases b with

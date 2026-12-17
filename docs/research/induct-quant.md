@@ -407,6 +407,8 @@ frame, scope and continuation. They use the following projections.
 * `guardOperand` recovers the expression check and the checked suffix
   at its post-state. `anyVisit` derives scope entry, the binder run,
   the block or arm checks and scope exit from a reached action tail.
+  Both use `StmtReached.plain` under selection. The guard case also
+  uses the head effect to carry `structLets = false` into the suffix.
   `choiceSuffix` applies `Move.choice` and `actionSuffix` under the
   post-frame and live-variable preservation required for the draw.
 * `LocalValue` keeps the raw and effective values, recording boundary,
