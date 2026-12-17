@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyExprScope
+import Pipeline.Surface.Tr.Whole.Records.BodyExprSequence
 import Pipeline.Surface.Tr.Families.Boolean
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
 
@@ -2136,23 +2137,15 @@ theorem Descent.seqLeaf {x filter} (go : Descent rs d Φ Γ cx)
     · exact lit.argument
     have visit := VisitPath.seqValue path plain enter guard value elem lit
     exact ((under visit Δ).ready (Nat.le_refl _) visit next value (fun _ _ _ _ => elem)).2
-  obtain ⟨_,ok⟩ := term
-  obtain ⟨_,acc⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Δ)
-    (x := cx.temp "q") (ξ := .seq σ) (by simp [Δ,TyEnv.extend])
-  dsimp only [Δ] at ok acc
+  refine SeqInputs.translate ?_ plain read
+  refine .leaf term ?_
+  intro f someFilter
+  subst filter
   cases guard with
-  | absent =>
-    rw [tr,plain]
-    simp only [read,trSeqOf.eq_def,acc,ok,Bind.bind,Except.bind,pure,Except.pure]
-    exact ⟨_,rfl⟩
   | present checked =>
     have visit := VisitPath.seqFilter path plain enter
-    obtain ⟨_,test⟩ := ((under visit Δ).ready (τ := .bool) (Nat.le_refl _) visit first checked
+    exact ((under visit Δ).ready (τ := .bool) (Nat.le_refl _) visit first checked
       (fun _ _ _ trace => trace.boolLayout)).2
-    dsimp only [Δ] at test
-    rw [tr,plain]
-    simp only [read,trSeqOf.eq_def,acc,ok,test,Bind.bind,Except.bind,pure,Except.pure]
-    exact ⟨_,rfl⟩
 
 section Membership
 variable {l r : SExpr} {s : Signedness} {w : IntWidth}

@@ -205,7 +205,14 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | nil =>
       exact ⟨target,rawLayout,go.seqLeaf plain reached.toFrame reached.path checked rawLayout
         (collectionRead read) (fun _ => atScope _)⟩
-    | cons => sorry -- [sequenceBinder] fold over one or more binders, type reads and scope extension
+    | cons b bs =>
+      obtain ⟨a,info,h,u,y,m,enter,binders,guard,value,ty,leave⟩ := seqBodyRun checked
+      have layout := rawLayout
+      rw [ty] at layout
+      obtain ⟨σ,rfl,elem⟩ := seqLayout layout
+      have inputs : SeqInputs Φ σ x filter n Γ c (b :: bs) := by
+        sorry -- [sequenceBinder] derive binder reads, enumeration and scoped children from binders and scan
+      exact ⟨_,rawLayout,inputs.translate plain (collectionRead read)⟩
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
   | struct => sorry -- [recordFields] row induction, including shorthand and spread
   | if_ => sorry -- [branchJoin] branch induction and sibling join

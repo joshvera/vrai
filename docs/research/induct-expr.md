@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 25
+# F0019 expression induction, #440 checkpoint 26
 
 ## Interface change request for #440, recorded option conversions
 
@@ -235,6 +235,24 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 26 proves the sequence fold given the reads and child
+translations at each visited binder. [BodyExprSequence](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprSequence.lean)
+uses the same `foldTerm` for literal sequences and enumerated domains.
+The latter first enumerate in the outer environment, then read each
+element in the accumulator's scope. `closedLength` proves that quoting
+there still succeeds with the same length. This suffices for every
+index in the fold. It makes no claim about evaluation of the result.
+
+`SeqInputs.term` extends the environment with the accumulator and then
+the source binder. Its recursive premise applies only to nonempty
+inputs. `SeqInputs.translate` starts the fold with the empty sequence.
+The binder-free proof now supplies the leaf of this induction.
+`seqBodyRun` recovers the actual binder, filter and body checks in
+order for any number of binders. The sketch has 22 named obligations.
+For nonempty binder lists, `sequenceBinder` still needs to derive
+`SeqInputs` from those checks and the scan, including binder recordings,
+initial domain enumeration and child translations under extended scopes.
 
 Checkpoint 25 proves translation of sequence comprehensions with
 no binders. `seqLeafRun` recovers the checker states in order, including
@@ -679,7 +697,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 241 named results for dependencies outside `propext`,
+It checks 246 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
@@ -690,6 +708,11 @@ or action. A tuple let, a match arm and
 a negative action probe exercise a Bool shadow of an outer Int. The
 outer Int must return, the inner Bool recording must survive and neither
 the second tuple name nor the internal tuple slot may escape.
+
+The sequence fold controls preserve the order and duplicates in
+`[2, 1, 2]`, enumerate a closed set as `[1, 2]` and produce `[]` for an
+empty inclusive range. The observed fuel boundaries are six, eight
+and six units respectively.
 
 The sequence comprehension controls evaluate a singleton with no
 filter and with a true filter, and an empty result with a false filter.

@@ -49,6 +49,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
     ``ScanTrace.setBinders, ``ScanTrace.keyBinders, ``ScanTrace.mapBinders,
+    ``seqBodyRun, ``closedLength, ``foldTerm, ``SeqInputs.term, ``SeqInputs.translate,
     ``seqLeafRun, ``VisitPath.seqSpace, ``Descent.seqLeaf,
     ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
     ``Finish.inner, ``Finish.layout, ``joinedLayout, ``equalityRun, ``Frame.selfPresent,
@@ -328,6 +329,26 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
     | throw <| IO.userError "translated below the expected fuel boundary"
   unless msg == exhausted do throw <| IO.userError s!"unexpected failure below the fuel boundary {msg}"
+
+#eval show IO Unit from do
+  let name := Pattern.mk (.path ⟨[⟨"x",⟨8,9⟩⟩],⟨8,9⟩⟩) ⟨8,9⟩
+  let ref := Expr.mk (.path ⟨[⟨"x",⟨2,3⟩⟩],⟨2,3⟩⟩) ⟨2,3⟩
+  let two := Expr.mk (.int 2) ⟨14,15⟩
+  let one := Expr.mk (.int 1) ⟨17,18⟩
+  let literal := ExprKind.seq [two,one,.mk (.int 2) ⟨20,21⟩]
+  let closed := ExprKind.set [one,two]
+  let empty := ExprKind.range two one true
+  for (kind,fuel,values) in [(literal,6,[2,1,2]),(closed,8,[1,2]),(empty,6,[])] do
+    let binder := Binder.mk name (.in_ (.mk kind ⟨13,22⟩)) ⟨8,22⟩
+    let e := Expr.mk (.seqOf ref [binder] none) ⟨1,23⟩
+    checkFuelBoundary e none (.seq .int) (.seq .int) fuel
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "fold" }
+    let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
+    let result := TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+    unless result == .ok (.seq (values.map TypedTLA.Val.int)) do
+      throw <| IO.userError s!"wrong comprehension result at fuel {fuel}, expected {values}"
+  IO.println "Checked sequence fold order, repeated elements, closed sets and empty ranges"
 
 #eval show IO Unit from do
   let leaf (x : Expr) (f : Option Expr) := Expr.mk (.seqOf x [] f) ⟨1,16⟩

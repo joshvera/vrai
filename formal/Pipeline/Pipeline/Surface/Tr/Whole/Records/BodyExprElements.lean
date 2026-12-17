@@ -185,30 +185,39 @@ inductive FilterRun (d : Nat) (b : St) : Option SExpr → St → Prop where
   | present {f v m} (run : (Check.exprAt d f (some .bool)).run b = .ok (v,m)) :
       FilterRun d b (some f) m
 
-theorem seqLeafRun {x filter}
-    (run : (Check.exprBodyAt (d+1) (.mk (.seqOf x [] filter) sp) w).run b = .ok (v,z)) :
-    ∃ a u y m, Check.enter.run b = .ok ((),a) ∧ FilterRun d a filter u ∧
+theorem seqBodyRun {x bs filter}
+    (run : (Check.exprBodyAt (d+1) (.mk (.seqOf x bs filter) sp) w).run b = .ok (v,z)) :
+    ∃ a info h u y m, Check.enter.run b = .ok ((),a) ∧
+      (Check.bindersAt d bs true).run a = .ok (info,h) ∧ FilterRun d h filter u ∧
       (Check.exprAt d x (seqWant w)).run u = .ok (y,m) ∧ v.ty = .seq y.ty ∧
       Check.leave.run m = .ok ((),z) := by
   rw [Check.exprBodyAt.eq_def] at run
   simp only [_root_.Surface.Expr.k] at run
   obtain ⟨a,m,enter,body,leave⟩ := BodyHistory.scopeRun run
-  obtain ⟨_,u,binders,rest⟩ := bindRun body
-  have eq : u = a := by
-    cases d with
-    | zero => rw [Check.bindersAt] at binders; contradiction
-    | succ => rw [Check.bindersAt.eq_def] at binders; cases binders; rfl
-  subst u
+  obtain ⟨info,h,binders,rest⟩ := bindRun body
   cases filter with
   | none =>
     obtain ⟨y,t,value,ret⟩ := bindRun rest
     cases ret
-    exact ⟨a,a,y,m,enter,.absent,value,rfl,leave⟩
+    exact ⟨a,info,h,h,y,m,enter,binders,.absent,value,rfl,leave⟩
   | some f =>
     obtain ⟨_,u,guard,tail⟩ := bindRun rest
     obtain ⟨y,t,value,ret⟩ := bindRun tail
     cases ret
-    exact ⟨a,u,y,m,enter,.present guard,value,rfl,leave⟩
+    exact ⟨a,info,h,u,y,m,enter,binders,.present guard,value,rfl,leave⟩
+
+theorem seqLeafRun {x filter}
+    (run : (Check.exprBodyAt (d+1) (.mk (.seqOf x [] filter) sp) w).run b = .ok (v,z)) :
+    ∃ a u y m, Check.enter.run b = .ok ((),a) ∧ FilterRun d a filter u ∧
+      (Check.exprAt d x (seqWant w)).run u = .ok (y,m) ∧ v.ty = .seq y.ty ∧
+      Check.leave.run m = .ok ((),z) := by
+  obtain ⟨a,_,h,u,y,m,enter,binders,guard,value,ty,leave⟩ := seqBodyRun run
+  have eq : h = a := by
+    cases d with
+    | zero => rw [Check.bindersAt] at binders; contradiction
+    | succ => rw [Check.bindersAt.eq_def] at binders; cases binders; rfl
+  subst h
+  exact ⟨a,u,y,m,enter,guard,value,ty,leave⟩
 
 theorem seqRun {x : SExpr}
     (run : (Check.exprBodyAt (d+1) (.mk (.seq (x::xs)) sp) w).run b = .ok (v,z)) :
