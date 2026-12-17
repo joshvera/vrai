@@ -1,6 +1,5 @@
 import Pipeline.Surface.Tr.FragmentBlocks
-import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
-import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
+import Pipeline.Surface.Tr.Whole.Records.BodyReached
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
 
 /-! F0019, #440. Induction inside a checked binder scope. Keep checker
@@ -315,13 +314,13 @@ theorem selectedTrace {g : Graph} {m : String}
         ∃ j p, BodyHistory.At w j p ∧ p.key = r.key ∧ p.item = r.fn ∧
           p.start.cur = r.unit ∧ p.sig = sig ∧
           BodyEntry.CommittedEntry st r.key p.start (.graph g m) ∧ BodyStmt.BlockTrace p := by
-  obtain ⟨w,visits⟩ := BodyStmt.checkedStatements hc
+  obtain ⟨w,visits⟩ := checkedReached hc
   refine ⟨w,?_⟩
   intro lookup preserve step r c sig requested found
   have link := lookup selected requested found
   obtain ⟨v,mem,hit⟩ := link.hit
   obtain ⟨i,pos⟩ := List.getElem?_of_mem mem
-  obtain ⟨key,actual,a,read,trace⟩ := visits i v pos
+  obtain ⟨_,key,actual,a,read,trace⟩ := (visits i v).mp pos
   unfold BodyHistory.dispatched at hit
   rw [read] at hit
   cases actual with
