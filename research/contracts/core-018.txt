@@ -1,5 +1,5 @@
-examples/escrow_ghost.spock conserved_escrow | unsupported ghost fields | a `let` binds a name or a tuple of names; use `match` for the rest
-examples/escrow_ghost.spock leaked_fee | unsupported ghost fields | a `let` binds a name or a tuple of names; use `match` for the rest
+examples/escrow_ghost.spock conserved_escrow | unsupported ghost fields | unsupported struct patterns in let bindings
+examples/escrow_ghost.spock leaked_fee | unsupported ghost fields | unsupported struct patterns in let bindings
 examples/fee_split_rational.spock exact_split | ok | there's no type Rational
 examples/fee_split_rational.spock rounding_dust | ok | there's no type Rational
 examples/fp_drift_vs_rational.spock exact_rational_sum | ok | there's no type Rational

@@ -1343,7 +1343,7 @@ private def checkContractHandler (file : File) (decl : InterfaceItem) (handler :
 /-- Whether `lower.rs` accepts `model` of the graph's entry, every constant bound: `ok`, or the
 first error `check` finds. -/
 def checkModelInfo (g : Graph) (model : String) (record experimental : Bool)
-    (staticOnly : Bool := false) : Except Diag (ModelInfo × St) := do
+    (staticOnly : Bool := false) (structLets : Bool := false) : Except Diag (ModelInfo × St) := do
   let some entry := g.files.head? | throw { span := default, msg := "no entry file" }
   let diag := fun (d : Effects.Diag) => ({ file := d.file, span := d.span, msg := d.msg } : Diag)
   -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
@@ -1363,7 +1363,7 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool)
   let (resolved, plain) ← (Effects.resolvePlain bound model named).mapError diag
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
-  let (info, st) ← (run experimental).run { units, model := rm, record, plain, staticOnly }
+  let (info, st) ← (run experimental).run { units, model := rm, record, plain, staticOnly, structLets }
   if !record && !experimental then return (info, st)
   -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
   -- Their operations: a read (`&self`) or `spec fn` leaves the handler as it is.

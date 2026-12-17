@@ -127,6 +127,15 @@ def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ 
       if pats.length != fs.length then throw "translator: pattern: wrong number of fields"
       payload fuel cx tmp pts i fs (pats.zipIdx.map fun (q, j) => (j, q)) τ v
     | .named p fields _ =>
+      if let .def_ id := c then
+        if let some { kind := .struct fs, .. } := cx.st.types[id]? then
+          let ts ← fs.mapM (cx.lay ·.ty)
+          let v' : Open Φ (Front.tupTy ts) := fun Γ => do (← v Γ).at? (Front.tupTy ts) "a struct"
+          let subs ← fields.mapM fun (f, q) => do
+            let some (fd, j) := fs.zipIdx.find? (·.1.name == f.text)
+              | throw s!"translator: pattern: no field {f.text}"
+            pure (j, q.getD (.mk (.path ⟨[f], f.span⟩) f.span), fd.ty)
+          return ← subPats fuel cx ts v' subs { cond := trueO, isTrue := true, lets := [], cx }
       let some (i, fs, pts) ← ctorOf cx c p | throw "translator: pattern: unknown constructor"
       let subs ← fields.mapM fun (f, q) => do
         let some (_, j) := fs.zipIdx.find? (·.1.name == f.text)

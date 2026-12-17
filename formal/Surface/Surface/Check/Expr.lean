@@ -96,6 +96,8 @@ def bvModifier (name : String) : Option Unit :=
 
 /-- `lower.rs` `heads`. -/
 def heads (t : Ty) : M (Option (List Head)) := do
+  if let some (id, fs) ← structFields t then
+    return some [⟨.tuple, (← defOf id).name, fs.map fun f => (f.name, f.ty)⟩]
   match t with
   | .bool => return some [⟨.bool false, "false", []⟩, ⟨.bool true, "true", []⟩]
   | .tuple ts => return some [⟨.tuple, "", (List.range ts.length).zip ts |>.map fun (i, t) => (toString i, t)⟩]
@@ -243,6 +245,36 @@ def pairCheckedV (l r : V) (rhsSp : Span) : M (V × V) := do
     let common := erase l.ty
     return (coerce l common, coerce r common)
   return (l, r)
+
+/-- Resolve a struct pattern nominally. Bind in source order, but retain
+the field indices for coverage and the layout of the value. -/
+def structPattern (id : Nat) (fs : List Field) (path : Path)
+    (fields : List (Ident × Option Pattern)) (rest : Bool) (span : Span) :
+    M (List (Nat × Pattern × Ty)) := do
+  let key ← qualify path
+  let s ← get
+  let name := (← defOf id).name
+  let actual ← if pathText path == "Self" then do
+      let some (.def_ owner) := s.selfTy? | err path.span "`Self` is only available inside an `impl` or `trait`"
+      pure owner
+    else if (s.monoOrigin.get? id).map (·.1) == some key then pure id
+    else do
+      let some (.def_ owner) := s.names.get? key | err path.span s!"there's no struct {pathText path}"
+      pure owner
+  if actual != id then err span s!"{pathText path} isn't a {name}"
+  unless s.plain.isEmpty do bad span "unsupported struct pattern with plain trait selections"
+  let mut out := #[]
+  let mut seen := fs.toArray.map fun _ => false
+  for (f, sub) in fields do
+    let some j := fs.findIdx? (·.name == f.text) | err f.span s!"{name} has no field {f.text}"
+    if seen[j]! then err f.span s!"field {f.text} is matched twice"
+    if f.text.startsWith "#" then err f.span "unsupported ghost fields"
+    seen := seen.set! j true
+    out := out.push (j, sub.getD (.mk (.path ⟨[f], f.span⟩) f.span), fs[j]!.ty)
+  if !rest then
+    if let some j := (List.range seen.size).find? (!seen[·]!) then
+      err span s!"this pattern doesn't say field {fs[j]!.name}; add it or `..`"
+  return out.toList
 
 mutual
 
@@ -2198,6 +2230,12 @@ def letPatternAt (depth : Nat) (p : Pattern) (t : Ty) (plain : Opaque) : M Unit 
         bind "(tuple)" t
         for (i, it) in items.zip ts, idx in [:items.length] do
           letPattern i it (plain.component idx)
+      | .mk (.named path fields rest) sp =>
+        unless (← get).structLets do bad sp "unsupported struct patterns in let bindings"
+        let .none := plain | err sp "cannot destructure an opaque value"
+        let some (id, fs) ← structFields t | err sp "expected a struct in a struct let pattern"
+        for (_, sub, ft) in ← structPattern id fs path fields rest sp do
+          letPattern sub ft .none
       | _ => bad p.sp "a `let` binds a name or a tuple of names; use `match` for the rest"
 
 /-- `domain_want`: a binder's domain, as its elements' type. -/
@@ -2577,6 +2615,11 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         let subs ← (items.zip c.fields).mapM fun (it, f) => pattern it f.ty bound
         return .ctor i subs
       | .mk (.named path fields rest) _ =>
+        if let some (id, fs) ← structFields t then
+          let mut parts := fs.toArray.map fun _ => IPat.wild
+          for (j, sub, ft) in ← structPattern id fs path fields rest span do
+            parts := parts.set! j (← pattern sub ft bound)
+          return .tuple parts.toList
         let some (vt, i) ← resolveCtor path (some t) | err span s!"there's no constructor {pathText path}"
         if vt != t then err span s!"{pathText path} isn't a {← showQ t}"
         let c := ((← variantCtors t).getD [])[i]!
