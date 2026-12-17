@@ -80,8 +80,7 @@ def trOp (st : _root_.Surface.Check.St) (H : Ty) (b : Bound) (o : String) : E (T
   let cx0 : Cx := { st, unit := 0, fn := o }
   let (f, u, params, retC) ← actionOf cx0 key
   let fname := f.name.text
-  let cx : Cx := { st, unit := u, fn := fname, stack := [fname]
-                   self := if f.selfParam.isSome then some hV else none }
+  let cx := Cx.forCall st u key fname (self := if f.selfParam.isSome then some hV else none)
   let pts ← (if f.selfParam.isSome then params.drop 1 else params).mapM cx.lay
   let a := Front.tupTy pts
   let r ← match retC with

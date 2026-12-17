@@ -97,7 +97,7 @@ private theorem setter (r : Rest) (t : Tables st) (lo : Nat) {lit}
   refine ⟨⟨file r,ident "State" 178,rfl,?_,rfl,rfl⟩,⟨t.setter,rfl⟩,site,t.sig,t.ordinary,
     ?_,num,⟨⟨255,259⟩,rfl⟩,?_⟩
   · exact .tail _ (.head _)
-  · change ["next"].contains "State::move_to" = false
+  · change ["State::next"].contains "State::move_to" = false
     decide
   · exact ⟨ident "dest" 261,ty "Int" 267,⟨261,270⟩,path "State" 283,ident "phase" 291,
       ident "dest" 298,⟨298,302⟩,⟨298,302⟩,⟨283,304⟩,⟨281,306⟩,rfl,rfl,rfl,rfl,t.writes,t.localRead⟩

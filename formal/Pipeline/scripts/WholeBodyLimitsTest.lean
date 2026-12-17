@@ -613,6 +613,71 @@ private def checkRanges (label : String) (g : Graph) (otherLo : Int) : IO Unit :
   checkRanges "same positions in different units" (twoRanges state other false true) 0
   IO.println "Checked generated range invariants and binder domains across declaration orders and units"
 
+-- An unqualified helper can share its spelling with a method. Check the
+-- resolved edges before comparing the scan with the selected action.
+private def freeHelper (name result : String) (body : Expr) : FnItem :=
+  ⟨false, .fn, ident name 510, none, [], ty result 520, .mk [] body ⟨528,538⟩, ⟨506,538⟩, []⟩
+
+private def helperAtInit (name result : String) (body : Expr)
+    (expected : Option (Tag × String) := none) : IO Unit := do
+  let f := freeHelper name result body
+  let call := Expr.mk (.call (ref name 135) []) ⟨135,141⟩
+  let g := graph (ty result 45) (some call) [.fn f]
+  let .ok st := Check.checkModel g "demo" true
+    | throw <| IO.userError s!"{name} rejected by checker"
+  let .ok rs := roots st | throw <| IO.userError s!"{name} failed selection"
+  let root := rs.initial
+  let recursive := expected.map Prod.fst == some .natRecursion
+  unless root.key == "State::init" && st.resAt.get? (0,135,139) == some (.fn name) &&
+      st.refs.getD root.key [] == [name] && st.refs.getD name [] == (if recursive then [name] else []) &&
+      (!recursive || st.resAt.get? (0,531,535) == some (.fn name)) do
+    throw <| IO.userError s!"wrong call graph for State::init → {name}"
+  let observed ← match scan st with
+    | .ok () => pure none
+    | .error {kind := .limit t, key, span, ..} => pure (some (t, key, span))
+    | .error issue => throw <| IO.userError s!"unexpected problem {repr issue}"
+  let .ok (_, S) := Pipeline.Surface.Tr.stateOf st
+    | throw <| IO.userError "no state layout"
+  let init := Pipeline.Surface.Tr.stepActOf st S (root.fn, root.unit, root.key) (fun _ => none) false
+  let reason := match init with | .ok _ => none | .error msg => some msg
+  let site := if recursive then (ref name 531).sp else body.sp
+  let want := expected.map fun (t, _) => (t, name, site)
+  unless observed == want && reason == expected.map Prod.snd do
+    throw <| IO.userError s!"{name}() → {result}, got {repr (observed,reason)}, expected {repr (want,expected.map Prod.snd)}"
+
+#eval helperAtInit "seed" "Nat" (rangeLit 1 531)
+#eval helperAtInit "init" "Nat" (rangeLit 1 531)
+#eval helperAtInit "seed" "u8" (.mk (.bitVec "u8") ⟨531,533⟩)
+  (some (.bitDigits, "translator: the literal u8"))
+#eval helperAtInit "init" "u8" (.mk (.bitVec "u8") ⟨531,533⟩)
+  (some (.bitDigits, "translator: the literal u8"))
+#eval helperAtInit "init" "Nat" (.mk (.call (ref "init" 531) []) ⟨531,537⟩)
+  (some (.natRecursion, "translator: not yet the recursive function init over Nat"))
+
+#eval show IO Unit from do
+  let call := Expr.mk (.call (ref "test" 380) []) ⟨380,386⟩
+  let cond := Expr.mk (.binary .eq call (rangeLit 1 390)) ⟨380,391⟩
+  let pred : FnItem := ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
+    .mk [] cond ⟨378,393⟩, ⟨347,393⟩, []⟩
+  let helper := freeHelper "test" "Nat" (rangeLit 1 531)
+  let g := graph (ty "Int" 45) (some (rangeLit 1 115)) [.fn helper] (predicate := some pred)
+  observe "predicate and free helper" g fun st =>
+    st.refs.getD "State::test" [] == ["test"] && st.resAt.get? (0,380,384) == some (.fn "test")
+
+#eval show IO Unit from do
+  let x := Expr.mk (.call (ref "make" 452) []) ⟨452,458⟩
+  let maker : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
+    .mk [] (.mk (.struct (path "State" 440) [] [(ident "x" 449, some x)] none)
+      ⟨440,460⟩) ⟨438,462⟩, ⟨413,462⟩, []⟩
+  let p : Path := ⟨[ident "State" 115, ident "make" 122], ⟨115,126⟩⟩
+  let call := Expr.mk (.call (.mk (.path p) p.span) []) ⟨115,128⟩
+  let helper := freeHelper "make" "Nat" (rangeLit 1 531)
+  let g := graph (ty "Nat" 45) none [.fn helper] (some (.mk [] call ⟨99,174⟩)) (extra := [maker])
+  observe "nested action and free helper" g fun st =>
+    st.refs.getD "State::init" [] == ["State::make"] && st.refs.getD "State::make" [] == ["make"] &&
+      st.resAt.get? (0,452,456) == some (.fn "make")
+  IO.println "Checked active declaration keys at roots, nested actions and recursive calls"
+
 -- A bound can be interned by a specialization the model never calls.
 private def scopedSum (o : Nat) : Expr :=
   let dom := rangeField (rangeLit 0 (o+8)) (ref "N" (o+12))

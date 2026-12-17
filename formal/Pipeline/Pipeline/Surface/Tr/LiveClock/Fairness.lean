@@ -9,7 +9,7 @@ open _root_.Surface TypedTLA RangeState RangeState.Clock
 def fairCx (st : Check.St) : Cx := { st, unit := 0, fn := "fair", self := some "self" }
 def inner (st : Check.St) : Cx :=
   { st, unit := 0, fn := "State::next", key := "State::next", self := some "self",
-    stack := ["State::next","next"] }
+    stack := ["State::next"] }
 
 variable {st : Check.St}
 

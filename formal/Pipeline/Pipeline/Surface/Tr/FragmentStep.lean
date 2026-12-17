@@ -7,7 +7,7 @@ namespace Capture
 open _root_.Surface _root_.Surface.Check Witness TypedTLA
 
 def stepCx (st : St) : Cx :=
-  { st, unit := 0, key := "S::step", fn := "step", stack := ["step"], self := some "self" }
+  Cx.forCall st 0 "S::step" "step" (self := some "self")
 
 def localCx (x : String) (st : St) : Cx := (stepCx st).bind x
 
@@ -213,7 +213,7 @@ theorem step_act (h : ActionInputs x id eid st) (apart : x ≠ "$s") :
   have fname : (Witness.step x).name.text = "step" := rfl
   have fb : (Witness.step x).body = .mk [binding x] (choice x) ⟨112,233⟩ := rfl
   have receiver : Cx.checkedState
-      {st, unit := 0, key := "S::step", fn := "step", stack := ["step"]} (Witness.step x) =
+      (Cx.forCall st 0 "S::step" "step") (Witness.step x) =
       .ok (stepCx st) := by
     simp only [Cx.checkedState, h.effects]
     rfl
