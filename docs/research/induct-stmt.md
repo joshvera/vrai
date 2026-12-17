@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 411 named
+The `experimental-whole-batch` recipe builds it and checks all 414 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -22,6 +22,12 @@ proves range replay for arbitrary endpoints. It compares each key in
 the state that returned it and transports the environment through the
 lower check before comparing the upper key. The gate checks an imported
 constant on fresh and cached runs with an exclusive upper bound.
+
+The same induction covers fixed-width integers and the builtin
+`Set`, `Seq`, `Option` and `Map` paths when no generic declaration
+takes precedence. `Annotation.mapRun` recovers the intermediate
+checker state between key and value. The gate nests all three unary
+constructors around `u16` in a map whose key checks the imported range.
 
 ## Checkpoint 6, expression slots at committed visits (ICR #6)
 

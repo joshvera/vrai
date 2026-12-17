@@ -974,18 +974,36 @@ theorem substitutedName {env : Annotation.Context}
     Annotation.Scoped env pathAnn :=
   .localName (a := .bool) hit
 
-theorem genericShadowsScalar {env : Annotation.Context}
-    (miss : env.subst.lookup "Bool" = none) (hit : env.generic "Bool" = true) :
-    ¬ Annotation.Scoped env (simpleAnn "Bool") := by
+theorem genericShadowsScalar {env : Annotation.Context} {name : String}
+    (miss : env.subst.lookup name = none) (hit : env.generic name = true) :
+    ¬ Annotation.Scoped env (simpleAnn name) := by
   intro h
   cases h with
   | closed no => exact no .path
-  | localName found => change env.subst.lookup "Bool" = _ at found; rw [miss] at found; contradiction
-  | scalar _ off => change env.generic "Bool" = false at off; rw [hit] at off; contradiction
+  | localName found => change env.subst.lookup name = _ at found; rw [miss] at found; contradiction
+  | scalar _ off => change env.generic name = false at off; rw [hit] at off; contradiction
 
 private def importedRange : TypeExpr :=
-  let bound : SExpr := .mk (.path ⟨[⟨"lib",default⟩,⟨"K",default⟩],default⟩) ⟨91,97⟩
-  .mk (.range bound bound false) default
+  let bound (i : Nat) : SExpr :=
+    .mk (.path ⟨[⟨"lib",⟨i,i+3⟩⟩,⟨"K",⟨i+5,i+6⟩⟩],⟨i,i+6⟩⟩) ⟨i,i+6⟩
+  .mk (.range (bound 91) (bound 99) false) ⟨91,105⟩
+
+private def appliedAnn (name : String) (args : List TypeExpr) : TypeExpr :=
+  .mk (.path ⟨[⟨name,default⟩],default⟩ args) default
+
+private def mapAnn :=
+  appliedAnn "Map" [importedRange,appliedAnn "Seq" [appliedAnn "Option" [
+    appliedAnn "Set" [simpleAnn "u16"]]]]
+
+theorem mapScope : Annotation.Scoped (Annotation.context start) mapAnn := by
+  have width : ("u16".drop 1).copy = "16" := by
+    apply String.toList_injective
+    rw [String.toList_copy_drop]; rfl
+  have fixed : Check.bvType? "u16" = some (.bv false 16) := by simp [Check.bvType?,width]
+  have off (name) : (Annotation.context start).generic name = false := by
+    simp [Annotation.context,Annotation.generic,start]
+  exact .map (off _) .range (.unary .seq (off _) (.unary .option (off _)
+    (.unary .set (off _) (.scalar (.fixed fixed) (off _)))))
 
 theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importedRange := .range
 
@@ -1001,7 +1019,13 @@ theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importe
     | throw (IO.userError "cached imported bound failed")
   unless a == .range "leaf::K" "(leaf::K - 1)" && a == t do
     throw (IO.userError "range replay lost the constant home or upper adjustment")
-  IO.println "Checked fresh and cached imported constant bounds"
+  let .ok (m,after) := (Check.tyAt 22 mapAnn).run b
+    | throw (IO.userError "map with imported range key failed")
+  let .ok (n,_) := (Check.tyAt 24 mapAnn).run after
+    | throw (IO.userError "cached map replay failed")
+  unless m == .map a (.seq (.option (.set (.bv false 16)))) && m == n do
+    throw (IO.userError "nested container replay changed a bound or a fixed width")
+  IO.println "Checked fresh and cached imported bounds and nested container types"
 
 #eval show IO Unit from do
   let b := { start with tySubst := [("T",.bool),("Bool",.nat)], selfTy? := some .int }
@@ -1198,6 +1222,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Annotation.contextAfter, ``Annotation.localName, ``Annotation.scalarName,
     ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
     ``Annotation.contextEq, ``Annotation.boundIdentity, ``Annotation.boundAfter, ``Annotation.boundAgree, ``Annotation.rangeAgree, ``importedScope,
+    ``Annotation.unaryRun, ``Annotation.mapRun, ``mapScope,
     ``substitutedName, ``genericShadowsScalar,
     ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``LetLookups.annotation, ``nestedClosed, ``nestedOpen,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,

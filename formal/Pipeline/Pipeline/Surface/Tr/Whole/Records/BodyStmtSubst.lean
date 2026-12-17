@@ -80,13 +80,20 @@ inductive Atomic : String → Prop where
   | int : Atomic "Int"
   | nat : Atomic "Nat"
   | self : Atomic "Self"
+  | fixed {name t} (hit : Check.bvType? name = some t) : Atomic name
 
-def primitive (s : Option Check.Ty) : String → Option Check.Ty
+def primitive (s : Option Check.Ty) (name : String) : Option Check.Ty :=
+  Check.bvType? name <|> match name with
   | "Bool" => some .bool
   | "Int" => some .int
   | "Nat" => some .nat
   | "Self" => s
   | _ => none
+
+inductive Wrapper : String → (Check.Ty → Check.Ty) → Prop where
+  | set : Wrapper "Set" .set
+  | seq : Wrapper "Seq" .seq
+  | option : Wrapper "Option" .option
 
 /-- Check the shared generic index before treating a name
 as a builtin. Type parameters take precedence even over Self. -/
@@ -97,9 +104,21 @@ inductive Scoped (env : Context) : TypeExpr → Prop where
   | scalar {x : Ident} {sp pos} (name : Atomic x.text)
       (off : env.generic x.text = false) :
       Scoped env (.mk (.path ⟨[x],pos⟩ []) sp)
+  | unary {name loc pos sp wrap x} (kind : Wrapper name wrap)
+      (off : env.generic name = false) (child : Scoped env x) :
+      Scoped env (.mk (.path ⟨[⟨name,loc⟩],pos⟩ [x]) sp)
+  | map {loc pos sp x y} (off : env.generic "Map" = false)
+      (key : Scoped env x) (value : Scoped env y) :
+      Scoped env (.mk (.path ⟨[⟨"Map",loc⟩],pos⟩ [x,y]) sp)
   | range {lo hi incl sp} : Scoped env (.mk (.range lo hi incl) sp)
   | tuple {xs sp} (children : ∀ x ∈ xs, Scoped env x) :
       Scoped env (.mk (.tuple xs) sp)
+
+private theorem single (s : St) (x : Ident) (pos : Span) :
+    (Check.scopedPath ⟨[x],pos⟩).run s = .ok ((s.cur,[x]),s) := by
+  simp [Check.scopedPath,Check.scopedPath.go]; rfl
+
+private theorem head {α} [Inhabited α] (x : α) (xs : List α) : (x :: xs).head! = x := rfl
 
 theorem localName {s u : St} {x : Ident} {d pos sp a b}
     (hit : s.tySubst.lookup x.text = some a)
@@ -108,11 +127,9 @@ theorem localName {s u : St} {x : Ident} {d pos sp a b}
   | zero => rw [Check.tyAt.eq_def] at run; contradiction
   | succ d =>
     rw [Check.tyAt.eq_def] at run
-    have path : (Check.scopedPath ⟨[x],pos⟩).run s = .ok ((s.cur,[x]),s) := by
-      clear run; simp [Check.scopedPath,Check.scopedPath.go]; rfl
-    simp only [StateT.run_bind,path,okBind,StateT.run_get,pure_bind,List.length_cons,
+    simp only [StateT.run_bind,single,okBind,StateT.run_get,pure_bind,List.length_cons,
       List.length_nil,beq_self_eq_true,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
-      List.isEmpty_nil,Bool.and_self,show [x].head! = x from rfl,hit] at run
+      List.isEmpty_nil,Bool.and_self,head,hit] at run
     cases run
     rfl
 
@@ -127,23 +144,68 @@ theorem scalarName {s u : St} {x : Ident} {d pos sp b}
     | zero => rw [Check.tyAt.eq_def] at run; contradiction
     | succ d =>
       rw [Check.tyAt.eq_def] at run
-      have path : (Check.scopedPath ⟨[x],pos⟩).run s = .ok ((s.cur,[x]),s) := by
-        clear run; simp [Check.scopedPath,Check.scopedPath.go]; rfl
       unfold generic at off
       dsimp only at off
-      simp only [StateT.run_bind,path,okBind,StateT.run_get,pure_bind,List.length_cons,
+      simp only [StateT.run_bind,single,okBind,StateT.run_get,pure_bind,List.length_cons,
         List.length_nil,beq_self_eq_true,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
-        List.isEmpty_nil,Bool.and_self,show [x].head! = x from rfl,hit,off] at run
+        List.isEmpty_nil,Bool.and_self,head,hit,off] at run
       obtain ⟨text,loc⟩ := x
       dsimp only at name
       cases name
+      case fixed t bv =>
+        have ne : text ≠ "Self" := by
+          rintro rfl
+          have miss : Check.bvType? "Self" = none := by simp [Check.bvType?]
+          rw [miss] at bv; contradiction
+        simp [bv,ne] at run
+        cases run
+        simp [primitive,bv]
       case self =>
         cases eq : s.selfTy? with
         | none => simp [eq] at run; contradiction
-        | some t => simp [eq] at run; cases run; rfl
+        | some t => simp [eq] at run; cases run; simp [primitive,Check.bvType?]
       all_goals
         simp [Check.bvType?] at run
-        cases run; rfl
+        cases run; simp [primitive,Check.bvType?]
+
+theorem unaryRun {s u : St} {name loc pos sp wrap x d a} (kind : Wrapper name wrap)
+    (off : generic s name = false)
+    (run : (Check.tyAt d (.mk (.path ⟨[⟨name,loc⟩],pos⟩ [x]) sp)).run s = .ok (a,u)) :
+    ∃ t, (Check.tyAt (d-1) x).run s = .ok (t,u) ∧ a = wrap t := by
+  cases d with
+  | zero => rw [Check.tyAt.eq_def] at run; contradiction
+  | succ d =>
+    rw [Check.tyAt.eq_def] at run
+    unfold generic at off
+    dsimp only at off
+    cases kind <;> simp only [StateT.run_bind,single,okBind,StateT.run_get,
+      pure_bind,List.length_cons,List.length_nil,beq_self_eq_true,bne_self_eq_false,
+      Bool.false_eq_true,↓reduceIte,List.isEmpty_cons,Bool.and_false,head,off] at run
+    all_goals
+      simp [Check.bvType?,-bind_pure_comp] at run
+      obtain ⟨⟨t,_⟩,child,last⟩ := bindResult run
+      cases last
+      exact ⟨t,child,rfl⟩
+
+theorem mapRun {s u : St} {loc pos sp x y d a}
+    (off : generic s "Map" = false)
+    (run : (Check.tyAt d (.mk (.path ⟨[⟨"Map",loc⟩],pos⟩ [x,y]) sp)).run s = .ok (a,u)) :
+    ∃ k v m, (Check.tyAt (d-1) x).run s = .ok (k,m) ∧
+      (Check.tyAt (d-1) y).run m = .ok (v,u) ∧ a = .map k v := by
+  cases d with
+  | zero => rw [Check.tyAt.eq_def] at run; contradiction
+  | succ d =>
+    rw [Check.tyAt.eq_def] at run
+    unfold generic at off
+    dsimp only at off
+    simp only [StateT.run_bind,single,okBind,StateT.run_get,
+      pure_bind,List.length_cons,List.length_nil,beq_self_eq_true,bne_self_eq_false,
+      Bool.false_eq_true,↓reduceIte,List.isEmpty_cons,Bool.and_false,head,off] at run
+    simp [Check.bvType?,-bind_pure_comp] at run
+    obtain ⟨⟨k,m⟩,key,next⟩ := bindResult run
+    obtain ⟨⟨v,_⟩,value,last⟩ := bindResult next
+    cases last
+    exact ⟨k,v,m,key,value,rfl⟩
 
 theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {u v a b}
     (ls : context s = env) (rs : context t = env)
@@ -163,6 +225,14 @@ theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {
     rw [ls.1,ls.2.1] at l
     rw [rs.1,rs.2.1] at r
     exact Option.some.inj (l.trans r.symm)
+  | unary kind off _ ih =>
+    obtain ⟨_,l,rfl⟩ := unaryRun kind (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
+    obtain ⟨_,r,rfl⟩ := unaryRun kind (by rw [show generic t = _ from congrArg Context.generic rs]; exact off) right
+    rw [ih ls rs l r]
+  | map off _ _ keys values =>
+    obtain ⟨_,_,_,kl,vl,rfl⟩ := mapRun (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
+    obtain ⟨_,_,_,kr,vr,rfl⟩ := mapRun (by rw [show generic t = _ from congrArg Context.generic rs]; exact off) right
+    rw [keys ls rs kl kr,values ((contextAfter kl).trans ls) ((contextAfter kr).trans rs) vl vr]
   | @tuple xs sp children ih =>
     cases d with
     | zero => rw [Check.tyAt.eq_def] at left; contradiction
