@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import baseline as b
 from baseline import require, sha
-from seeds import SEEDS
+from seeds import SEEDS, verify_failure
 
 # Run 49047515451, extracted file manifest recorded in RESULTS.md.
 PUBLISHED_HEAD = "79a044ad5587372aece2cd863c34480da06d7087"
@@ -48,6 +48,7 @@ def replay(artifact: Path, mode: str, scratch: Path) -> None:
 
         def read_sample(request, env, timeout):
             require(request[:-1] == cmd[:-1], ("command", label))
+            require(row["wall"] <= timeout, ("wall cap", label, row["wall"], timeout))
             return row
 
         with patch.object(b.perf, "run", read_sample):
@@ -66,28 +67,58 @@ def main(artifact: Path) -> None:
     meta = json.loads((artifact / "panel/metadata.json").read_text())
     require(meta == json.loads((artifact / "sanity/metadata.json").read_text()), "metadata mismatch")
     require(
-        machine.splitlines()[0] == meta["head"] and artifact.name == "factored-step0-" + meta["head"],
+        machine.splitlines()[0] == meta["head"] == PUBLISHED_HEAD
+        and artifact.name == "factored-step0-" + PUBLISHED_HEAD,
         "revision",
     )
     source = Path(b.__file__).read_text()
-    if meta["head"] == PUBLISHED_HEAD:
-        # Run 49047515451 predates the strict completion guard. Reconstruct
-        # only those two lines for hashing, never for execution. The entire
-        # measured source and each mutant must still match the recorded hashes.
-        source = source.replace("from completion import completed\n", "", 1).replace(
-            "require(completed(result, code),", 'require(result.get("code") == code,', 1
-        )
+    # Reconstruct the published checks only for hashing. Replay always
+    # executes the strict completion and typed comparisons.
+    for current, published in [
+        ("from completion import completed, same_json\n", ""),
+        ("completed(result, code)", 'result.get("code") == code'),
+        ("same_json(r[key], expected[key])", "r[key] == expected[key]"),
+        ("same_json(actual, expected)", "json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)"),
+        ("same_json([n for n, _ in holders], [0, 1, 2])", "[n for n, _ in holders] == [0, 1, 2]"),
+        ('("holders", holders)', "holders"),
+    ]:
+        source = source.replace(current, published)
     require(hashlib.sha256(source.encode()).hexdigest() == meta["harness_sha256"], "harness changed")
     require(sha(Path(b.perf.__file__)) == meta["perf_sha256"], "timer changed")
     # Each seed used a disposable copy with exactly one known source change.
     log = (artifact / "seeds.log").read_text().splitlines()
-    require(len(SEEDS) == 17, "seed count")
-    for name, old, new, rejection in SEEDS + [("ambient", "", "", None)]:
-        lines = (artifact / "seeds" / f"{name}.log").read_text().splitlines()
+    seeds = SEEDS + [("ambient", "", "", None)]
+    names = {name for name, *_ in seeds}
+    require(len(seeds) == len(names) == 18, "seed count")
+    folder = artifact / "seeds"
+    require({p.name for p in folder.iterdir()} == {f"{name}.log" for name in names}, "seed files")
+    statuses = []
+    for name, old, new, rejection in seeds:
+        lines = (folder / f"{name}.log").read_text().splitlines()
+        require(len(lines) >= 2, ("seed metadata", name))
+        if rejection:
+            require(source.count(old) == 1 and old != new, ("seed anchor", name))
         changed = hashlib.sha256(source.replace(old, new).encode()).hexdigest()
         require(ast.literal_eval(lines[1]) == dict(meta, harness_sha256=changed), ("seed metadata", name))
         status = f"{name} exit 1 {rejection}" if rejection else "ambient exit 0 isolated"
-        require(log.count(status) == 1, ("seed result", name))
+        statuses.append(status)
+        failures = [line for line in lines if line.startswith("Rejected:")]
+        if rejection:
+            require(
+                len(failures) == 1 and lines[-1].endswith("with exit code 1"),
+                ("seed rejection", name),
+            )
+            try:
+                failure = ast.literal_eval(failures[0].removeprefix("Rejected:").strip())
+                if not isinstance(failure, tuple) or len(failure) < 2 or failure[0] != rejection:
+                    raise ValueError("unexpected rejection")
+                verify_failure(name, failure)
+            except (ValueError, SyntaxError, KeyError, TypeError, IndexError) as error:
+                raise b.Rejected(("seed rejection", name)) from error
+        else:
+            require(not failures and lines[-1].startswith("mixed exit 150 "), ("seed rejection", name))
+    # Decision controls share seeds.log, but only seed results have exit statuses.
+    require(sorted(line for line in log if " exit " in line) == sorted(statuses), "seed result")
     digest = meta["binary_sha256"]
     (binary,) = re.findall(rf"^{re.escape(digest)}  (/.*/release/spock)$", machine, re.M)
     (workers,) = re.findall(r"^CPU\(s\):\s+(\d+)$", machine, re.M)
@@ -109,8 +140,7 @@ def main(artifact: Path) -> None:
     files = sorted(p for p in artifact.rglob("*") if p.is_file())
     manifest = "".join(f"{sha(p)}  {p.relative_to(artifact)}\n" for p in files)
     manifest_sha256 = hashlib.sha256(manifest.encode()).hexdigest()
-    if meta["head"] == PUBLISHED_HEAD:
-        require(manifest_sha256 == PUBLISHED_MANIFEST, ("published manifest mismatch", manifest_sha256))
+    require(manifest_sha256 == PUBLISHED_MANIFEST, ("published manifest mismatch", manifest_sha256))
     print(summary)
     print(len(files), "files, manifest SHA-256", manifest_sha256)
     for name in ("machine.txt", "panel/metadata.json", "panel/summary.md", "sanity.log", "seeds.log"):
