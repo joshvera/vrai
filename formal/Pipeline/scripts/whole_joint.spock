@@ -1,0 +1,122 @@
+type Peer;
+const N: Int;
+fn good() -> Bool { N / 1 == 1 }
+fn let_good() -> Bool { let x = N; x == 1 }
+fn other() -> Bool { N == 2 }
+fn unused() -> Bool { N == 3 }
+struct Cell { value: Int, quota: Int = N }
+action init() -> Cell { Cell { value: N } }
+impl Cell {
+    action start() -> Cell { Cell { value: N } }
+    action keep(self) -> Cell { self }
+    fn ok(self) -> Bool { self.value == N }
+    fn from_quota(self) -> Bool { self.quota == 1 }
+    fn hidden(self) -> Bool { let N = true; N }
+    fn bad(self) -> Int { N }
+    fn edge(self, t: Cell) -> Bool { t.value == N }
+    fn count(self, t: Cell) -> Int { t.value }
+    fn named(s: Cell, t: Cell) -> Bool { t.value == s.value }
+    action refresh(self) -> Cell { Cell { value: N } }
+    action pick(self) -> Cell { let x = one_of({N}); Cell { value: x } }
+    fn ranged() -> Temporal { always(fn(s: Cell) { s.value in 0..=N }) }
+    fn member() -> Temporal { always(fn(s: Cell) { {1 -> 1}.contains_key(N) }) }
+    fn captured() -> Temporal { always(fn(s: Cell) { N == 1 }) }
+    fn goal() -> Temporal { eventually(always(Cell::ok)) }
+    fn live() -> Temporal { leads_to(Cell::ok, Cell::ok) }
+}
+struct Count { n: Nat }
+impl Count {
+    action start() -> Count { Count { n: 0 } }
+    action keep(self) -> Count { self }
+}
+
+model joint {
+    type Peer = {a, b};
+    init = Cell::start;
+    const N = 1;
+    next = Cell::keep;
+    properties = [Cell::goal, Cell::live, Cell::goal];
+    assumptions = [good, other, good];
+    constraints = [Cell::ok];
+    fairness = [weakly_fair(Cell::keep)];
+    invariants = [Cell::ok, Cell::ok];
+    deadlock = false;
+    step_properties = [Cell::edge];
+}
+model plain {
+    type Peer = {a, b};
+    init = Cell::start;
+    const N = 2;
+    next = Cell::keep;
+    properties = [Cell::goal, Cell::live, Cell::goal];
+    assumptions = [good, other, good];
+    fairness = [weakly_fair(Cell::keep)];
+    invariants = [Cell::ok, Cell::ok];
+    deadlock = false;
+}
+model permuted {
+    type Peer = {a, b};
+    invariants = [Cell::ok, Cell::ok];
+    const N = 1;
+    next = Cell::keep;
+    properties = [Cell::goal, Cell::live, Cell::goal];
+    assumptions = [good, other, good];
+    constraints = Cell::ok;
+    fairness = [weakly_fair(Cell::keep)];
+    init = Cell::start;
+    step_constraints = Cell::edge;
+    terminal = Cell::ok;
+    step_properties = Cell::edge;
+}
+model shadow {
+    const N = 1;
+    type Peer = {a, b};
+    init = Cell::start;
+    next = Cell::pick;
+    constraints = Cell::from_quota;
+    invariants = [Cell::hidden, Cell::ok, Cell::hidden];
+    assumptions = [good, let_good];
+    properties = [Cell::captured, Cell::ranged, Cell::member];
+    fairness = [weakly_fair(Cell::refresh)];
+}
+model typed {
+    const N = 1;
+    type Peer = {a, b};
+    init = Count::start;
+    next = Count::keep;
+}
+model free {
+    const N = 1;
+    type Peer = {a, b};
+    init = init;
+    next = Cell::keep;
+}
+model named {
+    const N = 1;
+    type Peer = {a, b};
+    init = Cell::start;
+    next = Cell::keep;
+    step_properties = Cell::named;
+}
+model bad_constraint {
+    const N = 1;
+    type Peer = {a, b};
+    init = Cell::start;
+    next = Cell::keep;
+    constraints = [Cell::ok, Cell::bad, Cell::ok];
+    properties = [Cell::goal];
+}
+model bad_invariant {
+    const N = 1;
+    type Peer = {a, b};
+    init = Cell::start;
+    next = Cell::keep;
+    invariants = [Cell::ok, Cell::bad, Cell::ok];
+}
+model bad_edge {
+    const N = 1;
+    type Peer = {a, b};
+    init = Cell::start;
+    next = Cell::keep;
+    step_properties = [Cell::edge, Cell::count, Cell::edge];
+}

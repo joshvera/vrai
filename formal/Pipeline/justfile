@@ -277,6 +277,14 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Verified 25 assumption axiom reports' "$tmp/assumptions"
     grep -Fxq 'Checked ordered assumptions, outcomes, mutations and 8 predicate signatures' "$tmp/assumptions"
     grep -Fxq 'Assumptions 75/119 (39 first + 36 after atoms), 3 atom only, 0 new admissions' "$tmp/assumptions"
+    lake build Pipeline.Surface.Tr.Whole.Records.JointLocal
+    "$dump" scripts/whole_joint.spock > "$tmp/joint.graph"
+    "$dump" scripts/whole_joint_visits.spock > "$tmp/visits.graph"
+    lake env lean -j1 --run scripts/WholeJointTest.lean "$tmp/joint.graph" "$tmp/visits.graph" | tee "$tmp/joint"
+    grep -Fxq 'Verified 30 joint axiom reports' "$tmp/joint"
+    grep -Fxq 'Checked 3 inconclusive visit traces and 1 direct sibling' "$tmp/joint"
+    grep -Fxq 'Matched 60 constant read budgets against local rules across 10 models' "$tmp/joint"
+    grep -Fxq 'Checked joint split, clash priority, occurrence traces and retention controls on 10 models' "$tmp/joint"
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
     lake build Pipeline.Surface.Tr.Families.RecordMatchModel Pipeline.Surface.Tr.Families.Flat Pipeline.Surface.Tr.Whole.Example
