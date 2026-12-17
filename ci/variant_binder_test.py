@@ -45,7 +45,26 @@ def compare(work: Path, spec: Path, expected: set[str]) -> None:
         print(name, rust["outcome"], lean, report)
 
 
+def reject_repeated_field(work: Path) -> None:
+    spec = Path("ci/repeated_variant.spock")
+    model = "repeated_field"
+    reason = "field flag is matched twice"
+    data = json.loads(subprocess.check_output([BIN / "examples/surface_ast_dump", spec]))
+    if data["lowered"] != {model: reason}:
+        raise SystemExit(f"{model}: expected Rust to reject the repeated field, got {data['lowered']}")
+
+    # Lean must find the duplicate even if the exporter reports success.
+    data["lowered"][model] = None
+    graph = work / f"{spec.stem}.json"
+    graph.write_text(json.dumps(data))
+    lean = json.loads(subprocess.check_output([PIPELINE, "verdict", graph, model]))
+    if lean.get("rejected") != reason:
+        raise SystemExit(f"{model}: expected Lean to reject the repeated field, got {lean}")
+    print(model, "both checkers rejected", reason)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
+        reject_repeated_field(Path(tmp))
         for path, models in CASES.items():
             compare(Path(tmp), path, models)

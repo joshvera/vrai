@@ -77,11 +77,11 @@ theorem return_struct (n : Nat) (owner : _root_.Surface.Path) {field : Ident} {s
   return_field n owner (id := id) (ownerName := "S") (key := "n")
     ⟨layout.plain, layout.slot⟩ label ty value
 
-theorem local_value (n : Nat) (Γ : TyEnv) {x : Ident} {p : Span} (sp : Span)
+theorem local_value_exact (n : Nat) (Γ : TyEnv) {x : Ident} {p : Span} (sp : Span)
     (plain : NamedLt.Plain cx.st) (hit : cx.resAtRec cx.unit p = some (.local_ x.text)) :
-    ∃ t : Tm .empty (Γ.extend (cx.name x.text) .int) .int,
-      tr (n+2) .empty (Γ.extend (cx.name x.text) .int) (cx.bind x.text)
-        (.mk (.path ⟨[x],p⟩) sp) = .ok ⟨.int, t⟩ := by
+    tr (n+2) .empty (Γ.extend (cx.name x.text) .int) (cx.bind x.text)
+      (.mk (.path ⟨[x],p⟩) sp) =
+        .ok ⟨.int, ⟨.var (cx.name x.text), .var (by simp [TyEnv.extend])⟩⟩ := by
   let env' := Γ.extend (cx.name x.text) .int
   have found : env' (cx.name x.text) = some .int := by simp [env', TyEnv.extend]
   let t : Tm .empty env' .int := ⟨.var (cx.name x.text), .var found⟩
@@ -94,12 +94,18 @@ theorem local_value (n : Nat) (Γ : TyEnv) {x : Ident} {p : Span} (sp : Span)
   have resolved : (cx.bind x.text).res p = .ok (.local_ x.text) := by
     have read : (cx.bind x.text).resAtRec (cx.bind x.text).unit p = some (.local_ x.text) := hit
     rw [Cx.res, read]; rfl
-  refine ⟨t, ?_⟩
   rw [tr, no.want]
   simp only [trPath, Bind.bind, Except.bind, resolved]
   simp only [Cx.bind, Cx.bindVar, List.lookup,
     beq_self_eq_true]
   exact v
+
+theorem local_value (n : Nat) (Γ : TyEnv) {x : Ident} {p : Span} (sp : Span)
+    (plain : NamedLt.Plain cx.st) (hit : cx.resAtRec cx.unit p = some (.local_ x.text)) :
+    ∃ t : Tm .empty (Γ.extend (cx.name x.text) .int) .int,
+      tr (n+2) .empty (Γ.extend (cx.name x.text) .int) (cx.bind x.text)
+        (.mk (.path ⟨[x],p⟩) sp) = .ok ⟨.int, t⟩ :=
+  ⟨_,local_value_exact n Γ (x := x) sp plain hit⟩
 
 /-- Common continuation of literal and projection bindings. The body
 sees the new local even when it shadows the state parameter. -/

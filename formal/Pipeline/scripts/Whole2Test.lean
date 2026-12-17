@@ -75,6 +75,26 @@ private def recording (g : Graph) : Except String Unit := do
   let some (d,0) := st.fnDefs.get? helper.key | throw "no move_to"
   unless encBlock d.body == encBlock move.body do throw "wrong move_to body"
 
+-- Compare the full untyped model (including order, guards and fairness)
+-- and every request in Plant.expected. Typing proofs are erased at runtime.
+private def noRequests (t : TFull) : Bool := Id.run do
+  let .int := t.model.S | return false
+  let some [] := t.inductiveInv | return false
+  let .ok [] := t.rankings | return false
+  return t.state == "State" && !t.assumptionsOnly &&
+    t.invNames.isEmpty && t.stabs.isEmpty && t.props.isEmpty && t.propErrs.isEmpty &&
+    t.ignored.isEmpty && t.leads.isEmpty && t.constraintNames.isEmpty &&
+    t.stepConstraintNames.isEmpty && t.stepPropNames.isEmpty && t.terminalName.isNone
+
+private def retained (t : TFull) (want : Pipeline.Model := target) : Bool :=
+  decide (t.model.M = want) && noRequests t
+
+private def reject (label : String) (g : Graph) (changed : Pipeline.Model) : IO Unit := do
+  let out ← IO.ofExcept (accept g "plant")
+  unless retained out changed do throw <| IO.userError s!"unexpected translation of {label}"
+  if retained out then throw <| IO.userError s!"retained {label}"
+  IO.println s!"Rejected translated plant mutation: {label}"
+
 private def mutations (g : Graph) : IO Unit := do
   let [f] := g.files | throw <| IO.userError "plant file"
   let recItem :: .impl impl :: .model m :: siblings := f.ast.items
@@ -97,6 +117,60 @@ private def mutations (g : Graph) : IO Unit := do
       unless msg == reason do throw <| IO.userError s!"expected {reason}, got {msg}"
       IO.println s!"Rejected plant mutation: {reason}"
 
+  -- Run through real acceptance before comparing terms. The earlier
+  -- recording and source-graph checks cannot account for these rejections.
+  reject "deadlock default" dropped {target with deadlock := true}
+  let moveZero := fun (n : Int) =>
+    TypedTLA.Action.letAct "State::move_to.dest" (.intLit n) (.ret (.intLit 0))
+  let changed := fun (a b : Int) (x y z tail : TypedTLA.Action) =>
+    let choices := phaseCase a (.any [x,y]) (phaseCase b z tail)
+    {target with next := .letAct "next.$s" (.var "self") choices}
+  let stay := TypedTLA.Action.ret (.var "self")
+  reject "setter ignores dest" substituted (changed 0 2 (moveZero 1) (moveZero 2) (moveZero 3) stay)
+  let beginAtFour := {init with body := .mk [] (setPhase 215 233 (.mk (.int 4) ⟨230,231⟩)) ⟨213,235⟩}
+  reject "initial phase" (variant (beginAtFour :: setter :: rest) m) {target with init := .ret (.intLit 4)}
+
+  let nextFn :: others := rest | throw <| IO.userError "plant next"
+  let .mk [] (.mk (.match_ read [.mk _ _ s0,.mk _ _ s2,.mk wild fallback sw]) site) outer :=
+    nextFn.body | throw <| IO.userError "plant match"
+  let dispatch := fun (a b : Int) (x y z tail : SExpr) =>
+    let arms : List _root_.Surface.Arm := [
+      .mk (.mk (.int a) ⟨379,380⟩) (.mk (.any [] (.arms [x,y])) ⟨384,424⟩) s0,
+      .mk (.mk (.int b) ⟨438,439⟩) z s2, .mk wild tail sw]
+    let body := _root_.Surface.Block.mk [] (.mk (.match_ read arms) site) outer
+    variant (init :: setter :: {nextFn with body} :: others) m
+  let x := moveTo 1
+  let y := moveTo 2
+  let z := moveTo 3
+  reject "first guard" (dispatch 4 2 Plant.one Plant.two Plant.three fallback) (changed 4 2 x y z stay)
+  reject "second guard" (dispatch 0 4 Plant.one Plant.two Plant.three fallback) (changed 0 4 x y z stay)
+  -- The old recording check accepts this input. Even the set of
+  -- destinations agrees. Only ordered term retention distinguishes it.
+  let swapped := dispatch 0 2 Plant.two Plant.one Plant.three fallback
+  IO.ofExcept (recording swapped)
+  reject "choice order" swapped (changed 0 2 y x z stay)
+  let four := call (Witness.ident "move_to" 448) ⟨443,447⟩ ⟨456,457⟩ ⟨443,458⟩ 4
+  reject "last destination" (dispatch 0 2 Plant.one Plant.two four fallback) (changed 0 2 x y (moveTo 4) stay)
+  let park := setPhase 477 481 (.mk (.int 4) ⟨478,479⟩)
+  reject "wildcard" (dispatch 0 2 Plant.one Plant.two Plant.three park) (changed 0 2 x y z (.ret (.intLit 4)))
+
+  let .model ordinary :: .model fair :: _ := siblings | throw <| IO.userError "plant siblings"
+  let requests := fair.entries.filter fun
+    | .set key _ _ => key.text == "fairness"
+    | _ => false
+  let [request] := requests | throw <| IO.userError "fairness setting"
+  let withFair := variant impl.items {m with entries := m.entries ++ [request]}
+  let out ← IO.ofExcept (accept withFair "plant")
+  unless out.model.M.fairness.map (·.strong) == [false,false] && noRequests out &&
+      decide ({out.model.M with fairness := []} = target) && !retained out do
+    throw <| IO.userError "plant fairness retention"
+  IO.println "Rejected translated plant mutation: sibling fairness"
+  -- The ordinary sibling inherits the same actions and adds only can_park.
+  let out ← IO.ofExcept (accept g ordinary.name.text)
+  unless decide (out.model.M = target) && (out.props.map Prod.fst ++ out.propErrs.map Prod.fst) ==
+      ["can_park"] && !retained out do throw <| IO.userError "plant request retention"
+  IO.println "Rejected translated plant mutation: sibling property"
+
 def plant (g : Graph) : IO Unit := do
   IO.ofExcept (recording g)
   let [f] := g.files | throw <| IO.userError "plant file"
@@ -104,6 +178,7 @@ def plant (g : Graph) : IO Unit := do
   let r : Rest := ⟨impl.items.drop 3,siblings,g.lowered⟩
   unless encGraph g == encGraph (graph r) do throw <| IO.userError "plant differs from theorem"
   let st ← common (job r) model 0
+  unless retained (← IO.ofExcept (accept g "plant")) do throw <| IO.userError "plant expected output"
   let some ⟨"State",.struct [⟨"phase",.int⟩]⟩ := st.types[0]? | throw <| IO.userError "layout"
   let some (d,0) := st.fnDefs.get? helper.key | throw <| IO.userError "no move_to"
   unless st.units[0]!.pre == "" && encFnItem d == encFnItem move &&
