@@ -69,7 +69,7 @@ private def record (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path)
     (fs : List (Ident × Option Expr)) (base : Option Expr) : Result := do
   let some t := typed c s | missing c s "record type"
   if let .option _ := t then stop c s .optionStruct (Check.pathText p)
-  let some decl := fields c t p | missing c s "record or constructor"
+  let decl ← fields c t p
   budget c s n "record fields"
   for (x,v) in fs do
     let some f := decl.find? (·.name == x.text) | missing c x.span x.text

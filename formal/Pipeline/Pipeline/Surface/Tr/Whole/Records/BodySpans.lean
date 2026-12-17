@@ -83,7 +83,8 @@ private def visit : Nat → Node → Collect
       | .setOf v bs guard | .seqOf v bs guard => expr v; binders bs; guard.forM expr
       | .map entries => for (k,v) in entries do expr k; expr v
       | .mapOf k v bs => expr k; expr v; binders bs
-      | .struct _ ts fields base =>
+      | .struct p ts fields base =>
+        add .resolution p.span
         ts.forM ty
         for (id, value) in fields do
           match value with
