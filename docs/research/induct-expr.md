@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 15
+# F0019 expression induction, #440 checkpoint 16
 
 ## From a successful recording to an expression
 
@@ -34,17 +34,17 @@ the committed entry, scope, expression run and result from the same graph.
 It uses the [shared derivation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean)
 and keeps the following premises visible.
 
-* Selection and scan succeed. `BodyStmt.RootLookup` links the final
-  signature to the committed declaration. `RecordingModes` requires a
-  recording, non-static start at each first dispatch. The shared
-  [BodyDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDispatch.lean)
-  now proves `BodySound.rootLookup` from selection and the selected
-  declaration table lookups.
+* Selection and scan succeed. The shared
+  [selectedEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoots.lean)
+  supplies the committed declaration. `entryFrame` uses `entryUnique`
+  to identify the committed start and `Pass.modesAt` to recover both
+  mode bits there. A later dispatch of the same key cannot supply them.
 * `Requested` fixes the root and context. `BodyStmt.StateBinding` supplies
   the target state binding when the call binds a receiver.
 * The site check and layout apply to the actual occurrence and result.
-  A negative action probe must preserve the lexical frame, owner and mode
-  bits. It may update caches.
+  A negative action probe must restore the lexical body and owner.
+  The checker effect supplies the current unit and both mode bits.
+  The probe may update caches.
 
 `ExprReached` combines this evidence with `ValuePath` and the empty
 function environment. `ExprReached.selfPresent` and the two controls in
@@ -167,8 +167,13 @@ of the lexical frame and the applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
-Checkpoint 15 discharges `subsetLeft`. The local example has 27 named
-`sorry` sites. `Descent.subsetLeft` recovers the left operand's checker
+Checkpoint 16 removes `RootLookup` and `RecordingModes` from
+`checkedReached`. `OperandBindings.frames` uses the same effect law
+for both ordinary operands and direct collection slots. `operandBindings`
+still needs restoration of the lexical body and owner. The local example
+has 27 named `sorry` sites.
+
+Checkpoint 15 discharged `subsetLeft`. `Descent.subsetLeft` recovers the left operand's checker
 input in all three cases of `PairOrder`. When the right operand runs
 first, its lexical effect transports the frame. The sibling join
 preserves the left layout. `VisitPath.subset` keeps that checked visit
@@ -422,7 +427,7 @@ and bit width from three facts still needed about the recording history.
 the run to its source occurrence remains open, including writes made
 while checking other declarations and instances.
 
-Other shared obligations include `scanVisits`, `operandFrame`,
+Other shared obligations include `scanVisits`, `operandBindings`,
 `booleanMeet`, `effectiveMeet`, `typeHistory` and `pathRecorded`.
 The remaining constructor cases name their own obligations.
 The merged visit paths include predicate tails, ordinary action returns,
@@ -433,7 +438,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 204 named results for dependencies outside `propext`,
+It checks 206 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate

@@ -227,6 +227,20 @@ def PathStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b x w n y z}, ValuePath rs c i b x w n →
     (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
 
+/-- A direct bit-vector literal in a collection may skip the value
+walk. Its checker effects still matter to the next entry. -/
+def OperandBindings (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b x w n y z}, ValuePath rs c i b x w n ∨ SlotPath rs c i b x w n →
+    (Check.exprAt i x w).run b = .ok (y,z) → Restores b z
+
+theorem OperandBindings.frames (lex : OperandBindings rs cx) :
+    PathStable rs cx ∧ SlotStable rs cx := by
+  constructor
+  · intro i b x w n y z path run
+    exact (lex (.inl path) run).preserves (((BodyHistory.Pass.step i).exprAt x w).run run)
+  · intro i b x w n y z slot run
+    exact (lex (.inr slot) run).preserves (((BodyHistory.Pass.step i).exprAt x w).run run)
+
 def LogicPlain (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {actual i b op l r sp w n}, VisitPath rs c actual i b (.mk (.binary op l r) sp) w n →
     Logical op → c.wantAtRec c.unit sp = none
@@ -1761,8 +1775,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     sorry -- [scanVisits] project the selected walk to each visit (including #440 round 13) and align flat probes and ordered retries
   have budgets : ∀ scope, PathBudget rs scope := fun scope => (scans scope).budgetAt
   have budget : PathBudget rs c := budgets c
-  have frames : ∀ scope, PathStable rs scope ∧ SlotStable rs scope := by
-    sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
+  have bindings : ∀ scope, OperandBindings rs scope := by
+    sorry -- [operandBindings] restore the lexical body and owner after a successful operand
+  have frames := fun scope => OperandBindings.frames (bindings scope)
   have clean : LogicPlain rs c := by
     sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
   have atScope : ∀ cx Δ, Descent rs depth Φ Δ cx := fun cx Δ =>

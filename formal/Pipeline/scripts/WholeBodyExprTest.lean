@@ -22,6 +22,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``narrowedValue, ``suffixedValue, ``receiver, ``localRead, ``negation, ``intAt,
     ``interval, ``intervalRun, ``bodyInduction, ``checkedBool, ``checkedInt, ``selfRun,
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
+    ``Restores.preserves, ``OperandBindings.frames,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
     ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead, ``intRun, ``bitRun,

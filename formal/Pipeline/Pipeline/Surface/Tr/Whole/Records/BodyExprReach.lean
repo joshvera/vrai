@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.BodyExprElements
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
@@ -9,7 +10,6 @@ open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
 open BodyEntry (Entry Requested Scope)
 open BodyHistory (bindRun scopeRun)
-open BodyStmt (RootLookup)
 
 /-- A checked child passed through trAt. Its final index is the
 budget for trAt, before any shortcut for a fixed-width literal. -/
@@ -103,46 +103,49 @@ structure Frame (st b : St) (Γ : TyEnv) (c : Cx) : Prop where
   recording : b.record = true
   ordinary : b.staticOnly = false
 
-/-- The two mode bits at the first committed dispatch. This is a
-checker invariant, independent of signature lookup or translation. -/
-def RecordingModes (h : BodyHistory.History g model st) : Prop :=
-  ∀ k p, BodyHistory.pick h.source k = .ok p →
-    p.start.record = true ∧ p.start.staticOnly = false
-
-theorem entryFrame {h : BodyHistory.History g model st}
-    (modes : RecordingModes h) (entry : Entry rs step r b c (.graph g model))
+/-- Use the committed visit for this exact graph. Coverage alone may
+identify a later invocation of the same key. -/
+theorem entryFrame (h : BodyHistory.History g model st)
+    (selected : BodyLimits.roots st = .ok rs) (entry : Entry rs step r b c (.graph g model))
     (scope : Scope b Γ c) : Frame st b Γ c := by
   obtain ⟨start,_,committed,unit,owner,_,_,entered,_⟩ := entry.block
-  have eq := committed.atEntry
-  rw [BodyEntry.entryAt,BodyEntry.Recording.input,h.input,BodyHistory.okBind] at eq
-  cases pick : BodyHistory.pick h.source r.key with
-  | error err => rw [pick] at eq; contradiction
-  | ok p =>
-    rw [pick,BodyHistory.okBind] at eq
-    cases eq
-    obtain ⟨recording,ordinary⟩ := modes _ _ pick
-    have identity : c.st = st ∧ c.unit = r.unit ∧ c.key = r.key := by
-      have req := entry.requested
-      suffices c = Cx.forCall st r.unit r.key r.fn.name.text ∨
-          c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn by
-        rcases this with rfl | rfl
-        · exact ⟨rfl,rfl,rfl⟩
-        · unfold Cx.bindState; split <;> exact ⟨rfl,rfl,rfl⟩
-      cases step with
-      | false => exact .inr req.2
-      | true =>
-        rcases req with ⟨_,_,cx⟩ | ⟨_,_,cx⟩
-        · exact .inl cx
-        · exact .inr cx
-    cases entered
-    exact ⟨scope,identity.1,unit.trans identity.2.1.symm,
-      owner.trans (congrArg some identity.2.2.symm),recording,ordinary⟩
+  obtain ⟨_,found,_⟩ := BodySound.requestedArity entry.requested
+  obtain ⟨_,_,pos,key⟩ := BodyHistory.callableCoverage h selected found
+  obtain ⟨_,_,visit,_,first,_⟩ := (BodySound.dispatch pos).2
+  rw [key] at first
+  rw [BodyEntry.entryUnique committed first] at entered unit owner
+  have flags := BodyHistory.Pass.modesAt visit
+  rw [BodyStmt.replayInput h] at flags
+  have identity : c.st = st ∧ c.unit = r.unit ∧ c.key = r.key := by
+    have req := entry.requested
+    suffices c = Cx.forCall st r.unit r.key r.fn.name.text ∨
+        c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn by
+      rcases this with rfl | rfl
+      · exact ⟨rfl,rfl,rfl⟩
+      · unfold Cx.bindState; split <;> exact ⟨rfl,rfl,rfl⟩
+    cases step with
+    | false => exact .inr req.2
+    | true =>
+      rcases req with ⟨_,_,cx⟩ | ⟨_,_,cx⟩
+      · exact .inl cx
+      · exact .inr cx
+  cases entered
+  exact ⟨scope,identity.1,unit.trans identity.2.1.symm,
+    owner.trans (congrArg some identity.2.2.symm),congrArg Prod.fst flags,congrArg Prod.snd flags⟩
 
 /-- A negative probe need only preserve the scope and its owner. It
 may have changed caches and other fields of the recording state. -/
 def Preserves (a z : St) : Prop :=
   z.body = a.body ∧ z.cur = a.cur ∧ z.within = a.within ∧
     z.record = a.record ∧ z.staticOnly = a.staticOnly
+
+/-- Only the local bindings and owner remain to be restored. The
+shared checker effect supplies the current unit and both mode bits. -/
+def Restores (a z : St) : Prop := z.body = a.body ∧ z.within = a.within
+
+theorem Restores.preserves (lex : Restores b u) (eff : BodyHistory.Pass.Effect true b u) :
+    Preserves b u :=
+  ⟨lex.1,eff.cur,lex.2,eff.record,eff.staticOnly⟩
 
 theorem Frame.transport (frame : Frame st b Γ c) (keep : Preserves b u) : Frame st u Γ c := by
   obtain ⟨body,unit,owner,recFlag,stat⟩ := keep
@@ -421,21 +424,19 @@ expression result nor its checker run, receiver or scope is assumed.
 The site and result layout are the target side of the induction. -/
 theorem checkedReached (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ()) :
-    ∃ h : BodyHistory.History g model st, RootLookup h → RecordingModes h →
-      ∀ {step r c Γ}, Requested rs step r c → BodyStmt.StateBinding rs r c Γ →
+    ∀ {step r c Γ}, Requested rs step r c → BodyStmt.StateBinding rs r c Γ →
       ∃ b, Entry rs step r b c (.graph g model) ∧ Frame st b Γ c ∧
         ∀ {d u x w fuel}, RootSite rs r b step d u x w fuel →
         ∃ i raw mid v a, d = i+2 ∧ Trace i u x w raw mid v a ∧
           (∀ τ, BodyLimits.site c x.sp = .ok () →
             Front.lay st Front.layDepth v.ty = some τ →
             (step = true → Ordinary x →
-              (Check.actionCallAt (checkDepth-2) x).run b = .ok (none,u) → Preserves b u) →
+              (Check.actionCallAt (checkDepth-2) x).run b = .ok (none,u) → Restores b u) →
             ExprReached rs i u x w raw mid v a fuel FnTyEnv.empty Γ c τ) := by
-  obtain ⟨h,roots⟩ := BodyStmt.checkedRoot hc selected
-  refine ⟨h,?_⟩
-  intro lookup modes step r c Γ request binding
-  obtain ⟨b,entry,_,scope⟩ := roots lookup request
-  have frame := entryFrame modes entry (scope Γ binding)
+  obtain ⟨h⟩ := BodyHistory.checkedHistory hc
+  intro step r c Γ request binding
+  obtain ⟨b,entry,_,scope⟩ := BodyStmt.selectedEntries hc selected request
+  have frame := entryFrame h selected entry (scope Γ binding)
   refine ⟨b,entry,frame,?_⟩
   intro d u x w fuel pos
   obtain ⟨v,a,i,raw,mid,rfl,trace⟩ := rootTrace entry pos
@@ -444,7 +445,9 @@ theorem checkedReached (hc : Check.checkModel g model true = .ok st)
   refine ⟨trace,?_,selected,scan,.root hc entry pos,rfl,site,result⟩
   generalize i + 2 = n at pos
   cases pos with
-  | returned _ form miss => exact frame.transport (probe rfl form miss)
+  | returned _ form miss =>
+    have effect := ((BodyHistory.Pass.step (checkDepth-2)).actionCallAt x).run (b := true) miss
+    exact frame.transport ((probe rfl form miss).preserves effect)
   | predicate | guard | firstLet => exact frame
 
 /-- The ordered matcher allocates ms, distinct from the l and p slots
