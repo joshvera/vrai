@@ -1,7 +1,7 @@
 name: Experimental Spock 0.18 parity
 on:
   push:
-    branches: [codex/upstream-parity-018-r2]
+    branches: [codex/upstream-check-319]
     paths: [.github/workflows/upstream-parity-018.yml, research/upstream-parity/hosted.just]
 
 permissions:
@@ -54,7 +54,7 @@ jobs:
           fi
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 2
+          ref: fb638564d0c7d8eb401512a5c859f1d03d7f4a1e
           persist-credentials: false
       - uses: extractions/setup-just@v3
       - uses: actions/setup-node@v4
@@ -81,11 +81,16 @@ jobs:
           python3 --version
           node --version
           ruby --version
-      - name: Run the six checks on the repair commit
+      - name: Run the six checks on the pinned main commit
         shell: bash
         run: |
           packet=(just --justfile "$GITHUB_WORKSPACE/research/upstream-parity/hosted.just" --working-directory "$GITHUB_WORKSPACE")
-          "${packet[@]}" pin
+          # The original pin names the historical repair commit's parent and vendor tree.
+          # This run uses the unchanged recipes from the exact main checkout.
+          test "$(git rev-parse HEAD)" = fb638564d0c7d8eb401512a5c859f1d03d7f4a1e
+          test "$(git rev-parse HEAD:spock)" = 79c93a62f0b3884bedf96da2bc079c455613c978
+          git diff --no-ext-diff --exit-code HEAD -- spock research/upstream-parity
+          test -z "$(git ls-files -u)"
           git rev-parse HEAD HEAD:spock
           git show -s --format="Parents %P" HEAD
           sha256sum "$GITHUB_WORKSPACE/spock/Cargo.lock"
