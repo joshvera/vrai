@@ -419,6 +419,49 @@ structure Entry (rs : BodyLimits.RequestRoots st) (step : Bool) (r : BodyLimits.
      else ∃ result, (Check.block r.fn.body (some .bool)).run start = .ok (result,finish) ∧
        result.ty = .bool)
 
+/-- Pattern lets are evaluated in order. The final environment, including
+the temporary, is the one in which the suffix must be proved. -/
+def letEnv : List (PLet Φ) → TyEnv → TyEnv
+  | [], Δ => Δ
+  | l :: ls, Δ => letEnv ls (Δ.extend l.x l.ty)
+
+def Ready : List (PLet Φ) → TyEnv → Prop
+  | [], _ => True
+  | l :: ls, Δ => (∃ t, l.v Δ = .ok t) ∧ Ready ls (Δ.extend l.x l.ty)
+
+theorem wrapValue {ls : List (PLet Φ)} {τ : Ty} {body : Open Φ τ}
+    (ready : Ready ls Γ) (child : ∃ t, body (letEnv ls Γ) = .ok t) :
+    ∃ t, wrapLets ls Γ body = .ok t := by
+  induction ls generalizing Γ with
+  | nil => exact child
+  | cons l ls ih =>
+    obtain ⟨⟨u,val⟩,rest⟩ := ready
+    obtain ⟨v,done⟩ := ih rest child
+    rw [wrapLets,val,done]
+    exact ⟨_,rfl⟩
+
+theorem wrapAction {ls : List (PLet Φ)} {body : (Δ : TyEnv) → E (F Δ)}
+    (ready : Ready ls Γ) (child : ∃ a, body (letEnv ls Γ) = .ok a) :
+    ∃ a, wrapLetsA alg ls Γ body = .ok a := by
+  induction ls generalizing Γ with
+  | nil => exact child
+  | cons l ls ih =>
+    obtain ⟨⟨u,val⟩,rest⟩ := ready
+    obtain ⟨v,done⟩ := ih rest child
+    rw [wrapLetsA,val,done]
+    exact ⟨_,rfl⟩
+
+/-- Inlined calls and closed map picks may reuse dead temporary slots.
+Only target variables visible to the suspended caller must survive. -/
+def Preserves (c : Cx) (Γ Δ : TyEnv) : Prop :=
+  ∀ x, x ∈ c.live → Δ x = Γ x
+
+def Simple (p : Pattern) : Prop := ∃ x path pat, p = .mk (.path ⟨[x],path⟩) pat
+
+def Draw (p : Pattern) (e : SExpr) : Prop :=
+  Simple p ∧ ∃ one path fn a arg sp, e = .mk (.call (.mk (.path ⟨[one],path⟩) fn)
+    [.mk a arg]) sp ∧ one.text = "one_of"
+
 /-- Source path to the current suffix. The two recursive edges are the
 ones used below. Each stores the child check at its own depth and the
 actual intermediate state. The index n counts fuel after block entry. -/
@@ -615,6 +658,226 @@ example (selected : BodyLimits.roots st = .ok rs)
         exact ⟨_,valueName path pat s read done⟩
     · sorry -- pattern and tail type lookup, annotation replay if present
 
+abbrev Ann := Option _root_.Surface.TypeExpr
+
+/-- Factor the actual annotation, value and pattern checks in order. -/
+structure Rhs (d : Nat) (b m : St) (p : Pattern) (ann : Ann) (e : SExpr)
+    (w : Option Check.Ty) (t : Check.Ty) : Prop where
+  checked : ∃ u a z, (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧
+    (Check.exprAt d e w).run u = .ok (a,z) ∧ a.ty = t ∧
+    (Check.letPatternAt d p a.ty a.plain).run z = .ok ((),m)
+
+theorem rhsRun {p ann e} (h : (binding d (.let_ p ann e sp)).run before = .ok ((),after)) :
+    ∃ w t, Rhs d before after p ann e w t := by
+  rw [binding,StateT.run_bind] at h
+  cases ha : (ann.mapM (Check.tyAt d)).run before with
+  | error err => rw [ha] at h; contradiction
+  | ok pair =>
+    obtain ⟨w,u⟩ := pair
+    rw [ha,bindOk,StateT.run_bind] at h
+    cases hv : (Check.exprAt d e w).run u with
+    | error err => rw [hv] at h; contradiction
+    | ok pair =>
+      obtain ⟨a,z⟩ := pair
+      rw [hv,bindOk] at h
+      exact ⟨w,a.ty,⟨u,a,z,ha,hv,rfl,h⟩⟩
+
+/-- The child at an annotation uses the checked destination. Lookup of
+that destination is a separate obligation, including the Self case. -/
+def Replay (c : Cx) (ann : Ann) (e : SExpr) (w : Option Check.Ty) : Prop :=
+  (ann.mapM fun te => c.letAnnotation te e.sp) = .ok w
+
+/-- The recorded RHS may precede expectedV coercion. A lookup law
+preserves the layout without equating raw and effective source types. -/
+def PatternRead (c : Cx) (e : SExpr) (t : Check.Ty) : Prop :=
+  ∃ raw, c.checkTy e.sp = .ok raw ∧
+    Front.lay c.st Front.layDepth raw = Front.lay c.st Front.layDepth t
+
+structure ValueReads (c : Cx) (p : Pattern) (ann : Ann) (e tail : SExpr)
+    (w : Option Check.Ty) (t : Check.Ty) (τ : Ty) : Prop where
+  annotation : Replay c ann e w
+  pattern : ¬ Simple p → PatternRead c e t ∧ c.tyAt tail.sp = .ok τ
+
+/-- RHS and pattern child hypotheses never mention a suffix translation. -/
+def RhsTerm (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat) (e : SExpr)
+    (σ : Ty) : Option Check.Ty → Prop
+  | none => ∃ t, tr k Φ Γ c e = .ok ⟨σ,t⟩
+  | some w =>
+    if natNested w then c.lay w = .ok σ ∧ ∃ t, trDest k Φ Γ c w σ e = .ok t
+    else if w == .nat then σ = .int ∧ ∃ t, trDest k Φ Γ c w .int e = .ok t
+    else ∃ t, tr k Φ Γ c e = .ok ⟨σ,t⟩
+
+structure LetChild (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (n : Nat)
+    (e : SExpr) (w : Option Check.Ty) (t : Check.Ty) (σ : Ty) : Prop where
+  layout : Front.lay c.st Front.layDepth t = some σ
+  expr : ∃ k, n = k+1 ∧ RhsTerm Φ Γ c k e σ w
+
+theorem letTerm {ann e w t σ}
+    (child : LetChild Φ Γ cx k e w t σ) (read : Replay cx ann e w) :
+    ∃ u, trLetValue k Φ Γ cx ann e = .ok ⟨σ,u⟩ := by
+  obtain ⟨j,rfl,rhs⟩ := child.expr
+  unfold Replay at read
+  rw [trLetValue.eq_def]
+  cases ann with
+  | none =>
+    change Except.ok (ε := String) none = .ok w at read
+    cases read
+    exact rhs
+  | some te =>
+    simp only [Option.mapM_some] at read
+    cases eq : cx.letAnnotation te e.sp with
+    | error error => rw [eq] at read; contradiction
+    | ok a =>
+      rw [eq] at read
+      change Except.ok (ε := String) (some a) = .ok w at read
+      cases read
+      simp only [RhsTerm] at rhs
+      by_cases nested : natNested a = true
+      · rw [ite_eq_left nested] at rhs
+        obtain ⟨layout,u,done⟩ := rhs
+        simp only [eq,Bind.bind,Except.bind,nested,↓reduceIte,layout,done]
+        exact ⟨_,rfl⟩
+      · rw [ite_eq_right nested] at rhs
+        cases nat : a == .nat with
+        | true =>
+          rw [ite_eq_left nat] at rhs
+          obtain ⟨rfl,u,done⟩ := rhs
+          simp only [eq,Bind.bind,Except.bind,nested,↓reduceIte,natDest,nat,pure,Except.pure,
+            Bool.not_true,Bool.false_eq_true,done]
+          exact ⟨_,rfl⟩
+        | false =>
+          rw [ite_eq_right (by rw [nat]; decide)] at rhs
+          obtain ⟨u,done⟩ := rhs
+          simp only [eq,Bind.bind,Except.bind,nested,↓reduceIte,natDest,nat,pure,Except.pure,
+            Bool.not_false,done]
+          exact ⟨_,rfl⟩
+
+structure PatternChild (Φ : FnTyEnv) (c : Cx) (n : Nat) (p : Pattern)
+    (t : Check.Ty) (σ : Ty) (r : PRes Φ) : Prop where
+  matched : matchPat n c.deeper (bindingPattern p) t σ
+    (fun _ => varAt (c.temp "l") σ) = .ok r
+  total : r.isTrue = true
+
+theorem valuePattern {p ann e s t σ τ} {r : PRes Φ} {u : Tm Φ Γ σ}
+    (complex : ¬ Simple p)
+    (read : cx.checkTy e.sp = .ok t)
+    (rhs : trLetValue (k+1) Φ Γ cx ann e = .ok ⟨σ,u⟩)
+    (pat : PatternChild Φ cx (k+1) p t σ r)
+    (ty : cx.tyAt tail.sp = .ok τ)
+    (ready : Ready r.lets (Γ.extend (cx.temp "l") σ))
+    (child : ∃ v, trBlock k Φ (letEnv r.lets (Γ.extend (cx.temp "l") σ)) r.cx ss tail =
+      .ok ⟨τ,v⟩) :
+    ∃ v, trBlock (k+2) Φ Γ cx (.let_ p ann e s :: ss) tail = .ok ⟨τ,v⟩ := by
+  obtain ⟨v,done⟩ := child
+  obtain ⟨a,wrapped⟩ := wrapValue (body := fun Δ => trBlockAt (k+1) Φ Δ r.cx τ ss tail)
+    ready (by
+      rw [trBlockAt.eq_def]
+      simp only [done]
+      exact ⟨v,by simp [Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast,pure,Except.pure]⟩)
+  rw [trBlock.eq_def]
+  simp only
+  split <;> rename_i heq <;> cases heq
+  · exact False.elim (complex ⟨_,_,_,rfl⟩)
+  · simp only [read,rhs,Bind.bind,Except.bind,pat.matched,pat.total,Bool.not_true,
+      Bool.false_eq_true,↓reduceIte,ty,wrapped,pure,Except.pure]
+    exact ⟨_,rfl⟩
+  · rename_i impossible
+    exact False.elim (impossible p ann e s rfl)
+
+theorem ordinary {p ann e s} (plain : ¬ Draw p e) :
+    trBlockA (k+1) Φ Γ cx F alg out (.let_ p ann e s :: ss) tail =
+      trLet k Φ Γ cx F alg out (.let_ p ann e s :: ss) tail := by
+  rw [trBlockA.eq_def]
+  simp only
+  split <;> rename_i heq <;> cases heq
+  · split
+    · rename_i yes
+      exact False.elim (plain ⟨⟨_,_,_,rfl⟩,_,_,_,_,_,_,rfl,
+        eq_of_beq yes⟩)
+    · rfl
+  · split
+    · rename_i yes
+      exact False.elim (plain ⟨⟨_,_,_,rfl⟩,_,_,_,_,_,_,rfl,eq_of_beq yes⟩)
+    · rfl
+  · rfl
+
+theorem stepName {x : Ident} {path pat ann e s σ} {u : Tm Φ Γ σ}
+    (plain : ¬ Draw (.mk (.path ⟨[x],path⟩) pat) e)
+    (negative : calledAction cx e = none)
+    (rhs : trLetValue k Φ Γ cx ann e = .ok ⟨σ,u⟩)
+    (child : ∃ a, trBlockA k Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text)
+      F alg out ss tail = .ok a) :
+    ∃ a, trBlockA (k+2) Φ Γ cx F alg out
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e s :: ss) tail = .ok a := by
+  obtain ⟨a,done⟩ := child
+  rw [ordinary plain,trLet.eq_def]
+  simp only [negative,Bind.bind,Except.bind,rhs,done]
+  exact ⟨_,rfl⟩
+
+theorem stepPattern {p ann e s t σ} {r : PRes Φ} {u : Tm Φ Γ σ}
+    (complex : ¬ Simple p) (negative : calledAction cx e = none)
+    (read : cx.checkTy e.sp = .ok t)
+    (rhs : trLetValue k Φ Γ cx ann e = .ok ⟨σ,u⟩)
+    (pat : PatternChild Φ cx k p t σ r)
+    (ready : Ready r.lets (Γ.extend (cx.temp "l") σ))
+    (child : ∃ a, trBlockA k Φ (letEnv r.lets (Γ.extend (cx.temp "l") σ)) r.cx
+      F alg out ss tail = .ok a) :
+    ∃ a, trBlockA (k+2) Φ Γ cx F alg out (.let_ p ann e s :: ss) tail = .ok a := by
+  obtain ⟨a,wrapped⟩ := wrapAction (alg := alg)
+    (body := fun Δ => trBlockA k Φ Δ r.cx F alg out ss tail) ready child
+  rw [ordinary (fun h => complex h.1),trLet.eq_def]
+  simp only [negative,Bind.bind,Except.bind,rhs]
+  split
+  · exact False.elim (complex ⟨_,_,_,rfl⟩)
+  · simp only [read,pat.matched,pat.total,Bool.not_true,
+      Bool.false_eq_true,↓reduceIte,wrapped,pure,Except.pure]
+    exact ⟨_,rfl⟩
+
+theorem stepMatch {p e s t σ} {r : PRes Φ} {u : Tm Φ Γ σ}
+    (read : cx.checkTy e.sp = .ok t)
+    (rhs : tr k Φ Γ cx e = .ok ⟨σ,u⟩)
+    (pat : matchPat k cx.deeper p t σ (fun _ => varAt (cx.temp "l") σ) = .ok r)
+    (test : ∃ t, r.cond (Γ.extend (cx.temp "l") σ) = .ok t)
+    (ready : Ready r.lets (Γ.extend (cx.temp "l") σ))
+    (child : ∃ a, trBlockA k Φ (letEnv r.lets (Γ.extend (cx.temp "l") σ)) r.cx
+      F alg out ss tail = .ok a) :
+    ∃ a, trBlockA (k+1) Φ Γ cx F alg out (.requireLet p e s :: ss) tail = .ok a := by
+  obtain ⟨t,cond⟩ := test
+  obtain ⟨a,wrapped⟩ := wrapAction (alg := alg)
+    (body := fun Δ => trBlockA k Φ Δ r.cx F alg out ss tail) ready child
+  rw [trBlockA.eq_def]
+  simp only [read,rhs,Bind.bind,Except.bind,pat,cond,wrapped]
+  exact ⟨_,rfl⟩
+
+/-- A called step receives the actual typed continuation. The caller
+must establish it at every fresh extension, including temporary slots. -/
+def InlineChild (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
+    (alg : Alg Φ F) (key : String) (recv : Option SExpr) (args : List SArg) (σ : Ty) : Prop :=
+  ∀ ret : Out Φ F, (∀ Δ, Preserves c Γ Δ → ∀ t : Tm Φ Δ σ, ∃ a, ret.k Δ ⟨σ,t⟩ = .ok a) →
+    ∃ a, inlineA k Φ Γ c F alg key recv args ret = .ok a
+
+theorem stepBound {p ann e s key recv args f home params t σ} {r : PRes Φ}
+    (plain : ¬ Draw p e) (called : calledAction cx e = some (key,recv,args))
+    (annotation : cx.annNoNat ann = .ok ())
+    (signature : actionOf cx key = .ok (f,home,params,t))
+    (regular : cx.st.fxOps.lookup key = none) (layout : cx.lay t = .ok σ)
+    (pat : PatternChild Φ cx k p t σ r)
+    (invoke : InlineChild Φ Γ cx k alg key recv args σ)
+    (resume : ∀ Δ, Preserves cx Γ Δ → Ready r.lets (Δ.extend (cx.temp "l") σ) ∧
+      ∃ a, trBlockA k Φ (letEnv r.lets (Δ.extend (cx.temp "l") σ)) r.cx
+        F alg out ss tail = .ok a) :
+    ∃ a, trBlockA (k+2) Φ Γ cx F alg out (.let_ p ann e s :: ss) tail = .ok a := by
+  rw [ordinary plain,trLet.eq_def]
+  simp only [called,annotation,signature,layout,pat.matched,pat.total,regular,
+    Bind.bind,Except.bind,Bool.not_true,Bool.false_eq_true,↓reduceIte]
+  apply invoke
+  intro Δ ext t
+  obtain ⟨ready,child⟩ := resume Δ ext
+  obtain ⟨a,wrapped⟩ := wrapAction (alg := alg)
+    (body := fun Δ => trBlockA k Φ Δ r.cx F alg out ss tail) ready child
+  simp only [STm.at,Tm.at?,↓reduceDIte,wrapped,pure,Except.pure]
+  exact ⟨_,rfl⟩
+
 private def drawProbe (sp : Span) (d r : SExpr) : SStmt :=
   .let_ (.mk (.path ⟨[⟨"x",sp⟩],sp⟩) sp) none
     (.mk (.call (.mk (.path ⟨[⟨"one_of",sp⟩],sp⟩) sp)
@@ -634,5 +897,43 @@ theorem binaryDraw (sp : Span) (d r : SExpr) :
   dsimp only
   rw [trBlockA.eq_def]
   rfl
+
+def Maps (e : SExpr) (d r : SExpr) : Prop :=
+  ∃ pos path fn a b sp, e = .mk (.call (.mk (.path ⟨[⟨"maps",pos⟩],path⟩) fn)
+    [.mk a d,.mk b r]) sp
+
+/-- Closed picks can introduce temporaries before binding the map.
+Symbolic maps call the same continuation without those temporaries. -/
+def MapsChild (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
+    (alg : Alg Φ F) (x : String) (d r : SExpr) (σ : Ty) : Prop :=
+  ∀ body : (Δ : TyEnv) → Cx → E (F Δ),
+    (∀ Δ, Preserves c Γ Δ → ∃ a, body (Δ.extend (c.name x) σ) (c.bind x) = .ok a) →
+    ∃ a, trOneOfMaps k Φ Γ c F alg x d r body = .ok a
+
+theorem stepDraw {x one : Ident} {path pat ann e s pos fn a sp σ}
+    (name : one.text = "one_of") (annotation : cx.annNoNat ann = .ok ())
+    (set : (¬ ∃ d r, Maps e d r) → ∃ u, tr k Φ Γ cx e = .ok ⟨.set σ,u⟩)
+    (maps : ∀ d r, Maps e d r → MapsChild Φ Γ cx k alg x.text d r σ)
+    (resume : ∀ Δ, Preserves cx Γ Δ → ∃ b, trBlockA k Φ
+      (Δ.extend (cx.name x.text) σ) (cx.bind x.text) F alg out ss tail = .ok b) :
+    ∃ b, trBlockA (k+1) Φ Γ cx F alg out
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
+        (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk a e]) sp) s :: ss) tail = .ok b := by
+  rw [trBlockA.eq_def]
+  simp only
+  split <;> rename_i heq <;> cases heq
+  · simp only [name,beq_self_eq_true,↓reduceIte,annotation,Bind.bind,Except.bind]
+    exact maps _ _ ⟨_,_,_,_,_,_,rfl⟩ _ resume
+  · rename_i notMaps
+    obtain ⟨u,term⟩ := set (by
+      rintro ⟨d,r,i,j,l,m,n,o,rfl⟩
+      apply notMaps <;> first | rfl | assumption)
+    obtain ⟨b,done⟩ := resume Γ (fun _ _ => rfl)
+    simp only [name,beq_self_eq_true,↓reduceIte,annotation,Bind.bind,Except.bind,term,
+      setElem,STm.at,Tm.at?,↓reduceDIte,pure,Except.pure,done]
+    exact ⟨_,rfl⟩
+  · rename_i impossible
+    apply False.elim
+    apply impossible <;> rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
