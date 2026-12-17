@@ -40,7 +40,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
     ``Finish.inner, ``Finish.layout, ``joinedLayout, ``equalityRun, ``Frame.selfPresent,
     ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.equalityPair,
-    ``equalityBinary, ``Descent.equalityTerm]
+    ``equalityBinary, ``Descent.equalityTerm, ``BodyUse.directRead]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -343,5 +343,25 @@ private def checkRecordEquality (op : BinaryOp) (field : Check.Ty)
     checkRecordEquality op (.bv false 8) (.bv .unsigned .w8) 9
     checkRecordEquality op .bool .bool 8
   IO.println "Checked single-field record comparisons at the bit-vector and Boolean fuel boundaries"
+
+#eval show IO Unit from do
+  let item := Expr.mk (.int 1) ⟨1,2⟩
+  let xs := Expr.mk (.seq [item]) ⟨0,3⟩
+  checkFuelBoundary xs (some (.seq .nat)) (.seq .nat) (.seq .int) 4
+  let (_,st) ← IO.ofExcept (((Check.expr xs (some (.seq .nat))).run start).mapError (·.msg))
+  unless st.tyAt.get? (0,1,2) == some .nat do
+    throw <| IO.userError "expected the element's Int recording to narrow to Nat"
+  let initial := { start with body := { ctx := .fn, scopes := [[("m",.map .nat .nat,.none)]] } }
+  let base := Expr.mk (.path ⟨[⟨"m",⟨0,1⟩⟩],⟨0,1⟩⟩) ⟨0,1⟩
+  let key := Expr.mk (.int 1) ⟨2,3⟩
+  let e := Expr.mk (.index base key) ⟨0,4⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let cx := (Cx.forCall st 0 "index" "index").bind "m"
+  unless v.ty == .nat && cx.tyAtRec 0 key.sp == some .nat do
+    throw <| IO.userError "expected a Nat key and result"
+  let env : TypedTLA.TyEnv := fun _ => none
+  let term ← IO.ofExcept (tr 3 .empty (env.extend (cx.name "m") (.map .int .int)) cx e)
+  unless term.ty == .int do throw <| IO.userError "Nat map indexing lost its Int layout"
+  IO.println "Checked Nat recordings with Int layouts in sequences and map indexing"
 
 end ScalarPairs

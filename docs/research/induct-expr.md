@@ -138,7 +138,7 @@ of the lexical frame and the applicable recording observations.
   `Descent.steps` obtains a translation for each original index
   with its own fuel. `listAtOfIndices` assembles these in source order.
 
-The local induction example has 34 named `sorry` sites, down from 36.
+The local induction example has 33 named `sorry` sites, down from 36.
 The two conditional translation proofs replace `equalPair` and
 `unequalPair`. They share the scan and frame obligations with the
 ten scalar and arithmetic operators. The overloaded `le` remains
@@ -152,12 +152,14 @@ It still requires lookup stability under substitution, including for
 ranges. `finishRead` combines this law with `siteLayout` from the
 selected scan. The proofs use no draft checker lemma.
 
-`Descent.mapTerm`, `Descent.seqTerm` and `Descent.setTerm` replace
-`mapEntries`, `sequenceElements` and `setElements`. The three use
-a single open lookup law, `literalRecording`. On a direct visit the
-effective type table must still contain the intrinsic literal type.
-The separate `baseRecording` law for projections concerns bases
-checked without an expectation, including bases that are calls or reads.
+`BodyUse.directRead` and `collectionRead` remove the separate
+`literalRecording` obligation. On a direct visit, `layoutRecording`
+suffices to recover the exact `tyAt` result used by the map, sequence
+and set translators. `Descent.indexTerm` also uses this law to recover
+the layout of a checked sequence or map base. The `baseRecording` law
+is now limited to tuple components. Their translator reads the source
+field list through `checkTy`. A singleton tuple and its element can
+have the same layout.
 
 `scanPathBudget` now also asks for the list fuel checks and the
 `EmptyLiteralType` check in the selected scan. The empty sequence
@@ -180,9 +182,17 @@ The old scan gave it four and accepted the expression.
 The expression control checks both operators with a recorded receiver.
 For a u8 field translation exhausts fuel at eight and succeeds at nine.
 For a Bool field it exhausts fuel at seven and succeeds at eight.
-The #440 lane owns the scan change and its graph-level control. The
-review reproducer puts the comparison after 986 Boolean literals in
-a sequence bound by the first unannotated predicate let.
+
+Round 13 (`6a7c77c6`) makes the scan consult the operand layouts.
+The [graph controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1439)
+place the comparison after 986 Boolean literals in a sequence bound
+by the first unannotated predicate let. For both operators the u8
+case must hit `bodyFuel` at the last tuple element. With 985 literals
+the scan and translation must succeed. An Int field also fits at
+986. Running these graph controls against the scanner at `899e6965`
+reproduced the two eight-unit failures. All six cases passed with
+the scanner at `6a7c77c6`. The general proof that the scan supplies
+the budget at every visited position remains open.
 
 ### Recursive translation budgets
 
@@ -220,7 +230,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 127 named results for dependencies outside `propext`,
+It checks 128 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The same script runs integer comparisons and checks both operand orders
 for a u8 literal paired with an unsuffixed integer. It checks the recorded
@@ -245,7 +255,10 @@ type with no coercion write. Both comparisons translate to Bool.
 The checker rejects Bool against Int and i8 against u8.
 
 The collection controls check exact translation fuel and one unit less.
-They cover typed empty collections, independent u8 keys and i16 values,
+A sequence with a Nat expectation records a narrowed element and
+translates to a sequence of Int. A separate index control uses a
+Nat key and a Nat result with an Int layout for each.
+Other controls cover typed empty collections, independent u8 keys and i16 values,
 a nested sequence whose second element supplies the first element's type,
 and both translation paths for a set of u8 values. Missing context and
 incompatible siblings exercise checker rejection. For `[[], true]` the
@@ -261,7 +274,7 @@ fuel and the required layout and lookup facts, the translator returns
 a term of the indicated map type. These results make no claim about
 agreement with Spock on the value or evaluation errors of map literals.
 
-[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1025)
+[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1030)
 names a separate, unproved evaluation obligation. If keys at two
 different row positions evaluate to the same value, evaluating the
 translated literal must fail. This concerns computed keys too. The

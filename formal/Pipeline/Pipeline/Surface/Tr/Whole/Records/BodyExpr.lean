@@ -911,12 +911,12 @@ theorem Descent.negativeTerm {x : SExpr}
       rw [show n+1-2+1 = n by omega] at term
       simp only [term]; exact ⟨_,rfl⟩
 
-/-- Only projection bases need this observation. Both are checked with
-no expectation. The selected site then supplies layout success. -/
+/-- A component reads the tuple's field list through checkTy. A
+layout alone cannot distinguish a singleton tuple from its element. -/
 def BaseRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b x n y z}, ValuePath rs c i b x none n →
     (Check.exprAt i x none).run b = .ok (y,z) →
-    ((∃ cs, y.ty = .tuple cs) ∨ ∃ t k, Domain t y.ty k) →
+    (∃ cs, y.ty = .tuple cs) →
     c.tyAtRec c.unit x.sp = some y.ty
 
 theorem componentValue {x : SExpr} {j : Nat} {js cs ts} {base : Tm Φ Γ (Front.tupTy ts)}
@@ -939,7 +939,7 @@ theorem Descent.componentTerm {x : SExpr} {j : Nat} {js}
       ∃ a, tr (n+1) Φ Γ cx (.mk (.component x j js) sp) = .ok ⟨σ,a⟩ := by
   obtain ⟨base,cs,child,ty,item⟩ := componentRun run
   have p := VisitPath.component path plain
-  have read := recording p child (.inl ⟨cs,ty⟩)
+  have read := recording p child ⟨cs,ty⟩
   obtain ⟨site,pos,_⟩ := go.budget p
   obtain ⟨ρ,layout⟩ := siteLayout site read
   rw [ty] at read layout
@@ -959,7 +959,7 @@ theorem indexValue {x key : SExpr} {σ κ} {a : Tm Φ Γ σ} {b : Tm Φ Γ κ}
   cases dom <;> simp [base,arg,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
 theorem Descent.indexTerm {x key : SExpr}
-    (go : Descent rs d Φ Γ cx) (recording : BaseRecording rs cx)
+    (go : Descent rs d Φ Γ cx) (recording : LayoutRecording rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.index x key) sp) want (n+1))
     (run : (Check.exprBodyAt (d+1) (.mk (.index x key) sp) want).run before = .ok (v,after))
@@ -967,12 +967,10 @@ theorem Descent.indexTerm {x key : SExpr}
     ∃ z, tr (n+1) Φ Γ cx (.mk (.index x key) sp) = .ok ⟨τ,z⟩ := by
   obtain ⟨base,a,k,arg,child,dom,check⟩ := indexRun run
   have p := VisitPath.indexed path plain
-  have read := recording p child (.inr ⟨_,_,dom⟩)
-  obtain ⟨site,pos,_⟩ := go.budget p
-  obtain ⟨σ,layout⟩ := siteLayout site read
-  rw [frame.finalState] at layout
+  obtain ⟨j,_,_,rfl,trace⟩ := traceExpr child
+  obtain ⟨σ,layout,_,⟨_,term⟩,_⟩ := go.compared (by omega) recording p frame (.full trace)
   obtain ⟨κ,keyType,kind⟩ := dom.layout layout target
-  obtain ⟨_,term⟩ := go.child (Nat.le_refl _) p frame child (fun _ _ _ _ => layout)
+  have pos := (go.budget p).2.1
   cases n with
   | zero => contradiction
   | succ n =>
@@ -986,22 +984,29 @@ theorem Descent.indexTerm {x key : SExpr}
     obtain ⟨_,argTerm⟩ := argument
     exact indexValue plain kind term argTerm
 
-/-- Direct literals read their own effective type, including a map
-whose key and value types came from separate sibling joins. -/
-def CollectionSite : ExprKind → Prop
-  | .map _ | .seq _ | .set _ => True
-  | _ => False
+/-- A direct occurrence has the intrinsic layout even when the
+effective type entry changed during the rest of the checker run. -/
+theorem BodyUse.directRead (h : BodyUse rs d before e want v after result out n Φ Γ cx τ)
+    (recording : LayoutRecording rs cx) (layout : Front.lay st Front.layDepth v.ty = some τ) :
+    RecordedLayout cx e.sp τ := by
+  obtain ⟨σ,lay,read⟩ := finishRead recording h.path h.finish h.finalState h.site
+  rw [layout] at lay
+  cases lay
+  exact read
 
-theorem collectionRead (state : cx.st = st)
-    (read : cx.tyAtRec cx.unit sp = some v.ty)
-    (layout : Front.lay st Front.layDepth v.ty = some τ) :
-    cx.tyAt sp = .ok τ := by
+/-- The collection rules read the layout through tyAt. They never
+inspect the source type that produced it. -/
+theorem collectionRead (read : RecordedLayout cx sp τ) : cx.tyAt sp = .ok τ := by
+  unfold RecordedLayout at read
   unfold Cx.tyAt Cx.checkTy
-  rw [read]
-  change cx.lay v.ty = _
-  unfold Cx.lay
-  rw [state,layout]
-  rfl
+  cases eq : cx.tyAtRec cx.unit sp with
+  | none => rw [eq] at read; contradiction
+  | some t =>
+    rw [eq] at read
+    change Front.lay cx.st Front.layDepth t = some τ at read
+    change cx.lay t = _
+    rw [Cx.lay,read]
+    rfl
 
 theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (pos : SlotPath rs cx i before e want n) (frame : Frame st before Γ cx)
@@ -1319,24 +1324,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     apply flatAt tree
     sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
   have bases : BaseRecording rs c := by
-    sorry -- [baseRecording] effective tuple, map or sequence type at a base checked without expectation
-  have literal : CollectionSite kind → c.tyAt s = .ok target := by
-    intro form
-    refine collectionRead reached.finalState ?_ rawLayout
-    sorry -- [literalRecording] intrinsic type of a collection literal survives effective lookup
-  have numeric : NumericSite kind → RecordedLayout c s target := by
-    intro num
-    obtain ⟨t,ty⟩ := numericScalar num checked
-    obtain ⟨σ,lay,read⟩ := scalarRead recording reached.path reached.finish reached.finalState
-      reached.site ty
-    rw [scalarLayout ty,lay] at rawLayout
-    cases rawLayout
-    exact read
+    sorry -- [baseRecording] effective tuple field list at a component base checked without expectation
+  have read : RecordedLayout c s target := reached.directRead recording rawLayout
   have digits : Digits rs c := by
     sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
-    exact go.setTerm plain reached.toFrame reached.path checked rawLayout (literal trivial)
+    exact go.setTerm plain reached.toFrame reached.path checked rawLayout (collectionRead read)
   apply readyOfValue (e := .mk kind s) setForm
   suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
       ∃ t, tr (n+1) Φ Γ c (.mk kind s) = .ok ⟨σ,t⟩ by
@@ -1349,9 +1343,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     obtain ⟨_,ty,h⟩ := checkedBool (Φ := Φ) (Γ := Γ) (k := n) checked plain
     exact ⟨.bool,by rw [ty] <;> rfl,_,h⟩
   | int _ =>
-    exact ⟨target,rawLayout,integerTerm checked rawLayout (numeric trivial) plain⟩
+    exact ⟨target,rawLayout,integerTerm checked rawLayout read plain⟩
   | bitVec _ =>
-    exact ⟨target,rawLayout,suffixTerm checked rawLayout (numeric trivial) plain (digits reached.path)⟩
+    exact ⟨target,rawLayout,suffixTerm checked rawLayout read plain (digits reached.path)⟩
   | selfValue =>
     obtain ⟨x,τ,name,layout,bound⟩ :=
       reached.toFrame.selfPresent (Δ := Γ) checked (fun _ _ bound => bound)
@@ -1385,7 +1379,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
   | component => exact go.componentTerm bases plain reached.toFrame reached.path checked
   | index =>
-    exact ⟨target,rawLayout,go.indexTerm bases plain reached.toFrame reached.path checked rawLayout⟩
+    exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩
   | unary op x =>
     cases op with
     | not =>
@@ -1396,7 +1390,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | neg =>
       exact ⟨target,rawLayout,go.negativeTerm plain reached.toFrame reached.path checked
-        rawLayout (numeric trivial) digits⟩
+        rawLayout read digits⟩
   | binary op l h =>
     cases op with
     | implies | or | and =>
@@ -1451,10 +1445,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | set es => exact False.elim (setForm ⟨es,rfl⟩)
   | map =>
     exact ⟨target,rawLayout,go.mapTerm plain reached.toFrame reached.path checked rawLayout
-      (literal trivial)⟩
+      (collectionRead read)⟩
   | seq =>
     exact ⟨target,rawLayout,go.seqTerm plain reached.toFrame reached.path checked rawLayout
-      (literal trivial)⟩
+      (collectionRead read)⟩
   | setOf => sorry -- [setBinder] set binder induction
   | mapOf => sorry -- [mapBinder] map binder induction
   | seqOf => sorry -- [sequenceBinder] sequence binder induction
