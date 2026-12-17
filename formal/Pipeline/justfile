@@ -190,12 +190,14 @@ experimental-whole-batch:
     set -euo pipefail
     lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyReached
+    lake build Pipeline.Surface.Tr.Whole.Records.BodySound
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Verified 108 statement axiom reports' "$log"
+    lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
+    grep -Fxq 'Verified 20 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
@@ -205,6 +207,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked committed entries, named parameters and queued instances' "$log"
     grep -Fxq 'Checked selected generic initializer across the second drain' "$log"
     grep -Fxq 'Checked four whole-body translation limits' "$log"
+    grep -Fxq 'Checked two ordered predicate sites against one committed dispatch' "$log"
     grep -Fxq 'Checked recording, subset hygiene, Option syntax and predicate signatures' "$log"
     grep -Fxq 'Checked declaration key conflicts before root selection' "$log"
     grep -Fxq 'Checked reached bodies and the production budget' "$log"
