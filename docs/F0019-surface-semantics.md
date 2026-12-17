@@ -162,7 +162,7 @@ for every semantic index. Ordinary aliases and constants resolve in their
 own unit with an empty substitution. Generic declarations bind their own
 parameters. Concrete impl patterns resolve in the declaring unit with
 only the bindings already matched for that impl. Replaying calls in the
-same order can repeat a wrong choice. The [first-use control](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L912)
+same order can repeat a wrong choice. The [first-use control](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1186)
 checks both the selected declaration and the evaluated initial state.
 
 At `8f9978f3`, Rust [lowering](../spock/crates/spock_types/src/lower/generics.rs#L443)
@@ -181,6 +181,16 @@ the helper even when it returns `Nat`. On the first recursive call the
 scanner charges for translating the receiver again, unpacking the formals
 and rebuilding the body under `letRec`. Only an installed signature lets
 a recursive call skip the body. Exhaustion reports `BodyFuel`.
+
+The [pattern controls](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L69)
+check both sides of the fuel boundary. In `require let Some(None) = x`,
+even the nullary `None` visits its payload and the empty list of
+subpatterns. Six units suffice for the pattern. At five,
+the scan reports `BodyFuel` at `None`. A flat value match spends one unit
+entering `trArms` before probing alternatives. An action match has already
+paid that cost in `trMatchA`. Exhausting a probe stops the match even when
+sequential matching could succeed.
+
 An alias or a conflict at a request path prevents selection. Each body
 lookup uses the relevant unit, instance and span. Resolution uses a
 path's span and typing uses the
@@ -199,7 +209,7 @@ The scan resolves each reached let annotation with the checker's type
 arguments and `Self` binding. It compares the full annotation type with
 the translator's replay because the recorded right-hand side may precede
 coercion. A plain value let can recover bare `Self` from a recorded struct.
-If [replay fails or disagrees](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1156),
+If [replay fails or disagrees](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1392),
 the scan reports `AnnotationScope` at the annotation before applying Nat
 rules, including for choices and bound actions.
 

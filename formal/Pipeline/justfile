@@ -213,6 +213,8 @@ experimental-whole-batch:
     grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"
     grep -Fxq 'Checked skipped arithmetic spans in instance and synthetic recordings' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
+    grep -Fxq 'Checked bare and qualified constructor fuel in require let' "$log"
+    grep -Fxq 'Checked nested or-pattern fuel for value and action matches' "$log"
     grep -Fxq 'Rejected the missing or-pattern binding and translated the selected tuple initializer' "$log"
     grep -Fxq 'Checked annotation scope at generic roots and bound calls' "$log"
     grep -Fxq 'Checked explicit, shadowed and shorthand receiver fields' "$log"

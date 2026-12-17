@@ -194,19 +194,26 @@ private def flatChild (p : Pattern) : Bool :=
   | .mk .wild _ => true
   | _ => (simple p).isSome
 
-/-- none skips an unrelated constructor. Some false selects sequential
-matching. The selected branch must not be confused with a failed probe. -/
-private def flatPattern (name : String) : Nat → Pattern → Option Bool
-  | 0, _ => some false
+private inductive FlatProbe where
+  | selected
+  | retry
+  | exhausted (site : Span)
+
+/-- None skips an unrelated constructor. Only a refused flat strategy
+can retry sequentially. Running out of fuel ends the whole match. -/
+private def flatPattern (name : String) : Nat → Pattern → Option FlatProbe
+  | 0, p => some (.exhausted p.sp)
   | n+1, .mk k _ =>
     let hit (p : Path) := p.segments.getLast?.any (·.text == name)
     match k with
-    | .wild => some true
-    | .path p => if hit p then some true else none
-    | .positional p ps => if hit p then some (ps.all flatChild) else none
-    | .named p fs _ => if hit p then some (fs.all fun (_,p) => p.all flatChild) else none
+    | .wild => some .selected
+    | .path p => if hit p then some .selected else none
+    | .positional p ps =>
+      if hit p then some (if ps.all flatChild then .selected else .retry) else none
+    | .named p fs _ =>
+      if hit p then some (if fs.all (fun (_,p) => p.all flatChild) then .selected else .retry) else none
     | .or alts => alts.findSome? (flatPattern name n)
-    | _ => some false
+    | _ => some .retry
 
 private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : CTy) :
     Nat → List Arm → Result
@@ -229,15 +236,18 @@ private def matching (go : Visit) (c : ScanCx) (n : Nat) (step : Bool) (x : Expr
   value go c n x
   let some t := typed c x.sp | missing c x.sp "scrutinee"
   let cs := ctors c t
-  let selected := cs.mapM fun k => do
-    let (true,e) ← arms.findSome? fun (.mk p e _) => (flatPattern k.name n p).map (·,e) | none
-    return e
-  if let some es := selected then
-    if !es.isEmpty then
-      for e in es do
-        if step then go c n (.action e) else atType go c (n-1) e
-      return
-  sequential go c x.sp step t n arms
+  let retry := fun () => sequential go c x.sp step t n arms
+  if cs.isEmpty then return ← retry ()
+  -- trArms spends one step before ctorArm. trMatchA has already spent it.
+  let fuel := if step then n else n-1
+  for k in cs do
+    let probe : Option (FlatProbe × Expr) :=
+      arms.findSome? fun (.mk p e _) => (flatPattern k.name fuel p).map (·,e)
+    match probe with
+    | none | some (.retry, _) => return ← retry ()
+    | some (.exhausted sp, _) => stop c sp .bodyFuel "flat pattern"
+    | some (.selected, e) =>
+      if step then go c fuel (.action e) else atType go c fuel e
 
 /-- Only a plain value let can recover bare Self from a recorded struct.
 Choices and bound actions use unit-only replay even for that spelling. -/
