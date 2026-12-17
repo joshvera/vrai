@@ -135,6 +135,7 @@ def domains (visit : ValueVisit) (c : Cx) (fuel : Nat) (mode : Mode) (bs : List 
     let n := fuel - i
     budget c s n "binder"
     if mode == .sequence && (simple p).isNone then stop c s .sequenceBinder "expected a name"
+    typeSite c p.sp .pattern
     let some t := c.patTyRec c.unit p.sp | missing c p.sp "binder type"
     layout c p.sp t
     if (simple p).isNone then pattern c true (n-1) t p

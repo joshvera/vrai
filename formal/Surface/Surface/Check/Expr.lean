@@ -224,15 +224,21 @@ def expectedV (e : Expr) (v : V) (want : Option Ty) : M V := do
   if s.inMono || s.synthetic then
     if let some k := s.within then
       let key := (k, s.cur, e.sp.lo, e.sp.hi)
-      if lit then set { s with monoTy := s.monoTy.insert key .nat }
-      else if needsCoerce v.ty w then set { s with monoWant := s.monoWant.insertIfNew key w }
+      if lit then
+        set { s with monoTy := s.monoTy.insert key .nat,
+                     typeClash := s.afterType .expression (some k) e.sp v.ty }
+      else if needsCoerce v.ty w then
+        set { s with monoWant := s.monoWant.insertIfNew key w,
+                     typeClash := s.afterType .coercion (some k) e.sp w }
   else if lit then
     let path := (← unit).path
     modify fun s =>
       let t := if (s.typed.back?.map (·.2.1 == e.sp)).getD false then s.typed.pop else s.typed
-      { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat }
+      { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat,
+               typeClash := s.afterType .expression none e.sp v.ty }
   else if needsCoerce v.ty w then
-    modify fun s => { s with wantAt := s.wantAt.insert (s.cur, e.sp.lo, e.sp.hi) w }
+    set { s with wantAt := s.wantAt.insert (s.cur, e.sp.lo, e.sp.hi) w,
+                 typeClash := s.afterType .coercion none e.sp w }
   return coerce v w
 
 /-- `pair_checked`: a lowered pair's right operand against its left's type, both coerced. -/
@@ -2076,7 +2082,14 @@ def ifExprAt (depth : Nat) (root : Expr) (want : Option Ty) : M V :=
         if b.ty != outTy && isInt outTy && isInt b.ty then outTy := .int
       if (← get).record then
         for sp in nested do
-          modify fun s => { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy }
+          let s ← get
+          if s.inMono || s.synthetic then
+            if let some k := s.within then
+              set { s with monoTy := s.monoTy.insertIfNew (k, s.cur, sp.lo, sp.hi) outTy,
+                           typeClash := s.afterType .expression (some k) sp outTy }
+          else
+            set { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy,
+                         typeClash := s.afterType .expression none sp outTy }
       return { ty := outTy, plain := vs.head!.plain }
 
 /-- `block`: a block as an expression, in its own scope. -/

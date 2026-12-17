@@ -245,6 +245,11 @@ structure RefineRec where
   map : String
   deriving Inhabited
 
+/-- Independent recording tables may legitimately use the same source span. -/
+inductive TypeSite where
+  | expression | pattern | coercion
+  deriving BEq, Hashable
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
@@ -356,6 +361,23 @@ structure St where
   /-- Conflicting resolutions are sticky, including when the original value is
   restored. Ordinary writes use none, instance writes use their exact key. -/
   resClash : Std.HashSet (Option String × Nat × Nat × Nat) := {}
+  /-- A conflicting type, pattern or destination survives restoring the old value.
+  Keep this separate from the resolution history at the same span. -/
+  typeClash : Std.HashSet (TypeSite × Option String × Nat × Nat × Nat) := {}
+
+/-- Compare before insertion, in the table that actually receives the write.
+A nonnegative literal narrows in place, so the expected predecessor there
+is its own inferred type. Everywhere else it is the new value. -/
+def St.afterType (s : St) (table : TypeSite) (owner : Option String) (sp : Span) (expected : Ty) :=
+  let k := (s.cur, sp.lo, sp.hi)
+  let old := match table, owner with
+    | .expression, none => s.tyAt.get? k
+    | .expression, some f => s.monoTy.get? (f, k)
+    | .pattern, none => s.patTy.get? k
+    | .pattern, some f => s.monoPat.get? (f, k)
+    | .coercion, none => s.wantAt.get? k
+    | .coercion, some f => s.monoWant.get? (f, k)
+  if old.any (· != expected) then s.typeClash.insert (table, owner, k) else s.typeClash
 
 /-- Keep this reducible so scope and type updates commute with recording
 by projection. Only the two resolution tables and their history matter. -/
@@ -393,8 +415,10 @@ def notePat (sp : Span) (t : Ty) : M Unit := do
   if !s.record then return
   if s.inMono || s.synthetic then
     if let some k := s.within then
-      set { s with monoPat := s.monoPat.insertIfNew (k, s.cur, sp.lo, sp.hi) t }
-  else set { s with patTy := s.patTy.insert (s.cur, sp.lo, sp.hi) t }
+      set { s with monoPat := s.monoPat.insertIfNew (k, s.cur, sp.lo, sp.hi) t,
+                   typeClash := s.afterType .pattern (some k) sp t }
+  else set { s with patTy := s.patTy.insert (s.cur, sp.lo, sp.hi) t,
+                    typeClash := s.afterType .pattern none sp t }
 
 def q (name : String) : M String := return (← unit).pre ++ name
 

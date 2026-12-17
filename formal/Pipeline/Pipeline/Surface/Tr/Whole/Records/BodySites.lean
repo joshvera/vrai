@@ -167,7 +167,21 @@ def conversion (c : Cx) (s : Span) : Nat → Check.Ty → Check.Ty → Result
     | .tuple xs, .tuple ys => for (x,y) in xs.zip ys do conversion c s n x y
     | _, _ => pure ()
 
+/-- Each lookup falls back independently. A specialized resolution at
+this span does not imply a specialized type, coercion or pattern. -/
+def typeSite (c : Cx) (s : Span) (table : Check.TypeSite) : Result := do
+  let k := (c.key, c.unit, s.lo, s.hi)
+  let specific := match table with
+    | .expression => c.st.monoTy.contains k
+    | .pattern => c.st.monoPat.contains k
+    | .coercion => c.st.monoWant.contains k
+  let owner := if specific then some c.key else none
+  if c.st.typeClash.contains (table, owner, c.unit, s.lo, s.hi) then
+    stop c s .siteConflict "conflicting checker types"
+
 def site (c : Cx) (s : Span) : Result := do
+  typeSite c s .expression
+  typeSite c s .coercion
   if c.st.monoClash.contains (c.key, c.unit, s.lo, s.hi) then
     stop c s .siteConflict "conflicting instance writes"
   if let some t := typed c s then

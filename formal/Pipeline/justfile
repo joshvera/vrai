@@ -187,6 +187,8 @@ experimental-whole-batch:
     grep -Fxq 'Checked instance resolution collisions' "$log"
     grep -Fxq 'Checked intrinsic classification' "$log"
     grep -Fxq 'Checked 45 generated binder roles' "$log"
+    lake env lean -j1 scripts/CheckerWritesTest.lean | tee "$log"
+    grep -Eq '^Checked [1-9][0-9]* checker write sites with clean and conflicting inputs$' "$log"
 
 # Experimental #248. Audit both stateless proofs and check the sums_even mutations.
 experimental-sums-even:
