@@ -390,12 +390,24 @@ fn prove_smt_body(
 
     // 1. Nonvacuity is a prerequisite, like the constant checks above.
     let assumptions = assumptions_smt(&enc);
+    let mut failures = Vec::new();
     if options.check_vacuity {
         progress.phase(ProvePhase::Vacuity);
-        if let Some(report) = nonvacuity::check(&enc, &assumptions, options, started) {
-            return report;
+        if let Some(mut report) = nonvacuity::check(&enc, &assumptions, options, started) {
+            // NV0 asks whether a witness exists. It cannot show that computing the
+            // candidates and testing their constraints was well-defined. Keep the
+            // failed NV0 and check initiation before reporting an empty initial set.
+            if let ProveOutcome::Failed { failures: found } = &mut report.outcome
+                && let [failure] = found.as_slice()
+                && failure.kind == ObligationKind::InitNonEmpty
+            {
+                failures.append(found);
+            } else {
+                return report;
+            }
         }
     }
+    let scope = if failures.is_empty() { Scope::Full } else { Scope::Initiation };
 
     let vc_cache = (!options.dump_smt && !options.no_cache)
         .then(|| {
@@ -413,10 +425,13 @@ fn prove_smt_body(
 
     // 2. Automatically prove total-map domain invariants for `State` map fields (soundness:
     //    only kept if Z3 proves both `Init => dom_f` and `TypeOK /\ dom_f /\ Next => dom_f'`).
-    if !enc.total_map_candidates.is_empty() {
-        progress.phase(ProvePhase::TotalMaps);
-    }
-    let (proved_dom_fns, proved_total_maps) =
+    let (proved_dom_fns, proved_total_maps) = if scope == Scope::Initiation {
+        // No inductive domain facts are available when NV0 fails.
+        (Vec::new(), Vec::new())
+    } else {
+        if !enc.total_map_candidates.is_empty() {
+            progress.phase(ProvePhase::TotalMaps);
+        }
         match prove_total_maps(&enc, &assumptions, vc_cache.as_ref(), options) {
             Ok(res) => res,
             Err(message) => {
@@ -433,12 +448,13 @@ fn prove_smt_body(
                     outcome: ProveOutcome::Error { message, span: None },
                 };
             }
-        };
+        }
+    };
 
-    // 3. Build all proof obligations (with static frame/identity pruning).
+    // 3. Build proof obligations (with static frame/identity pruning).
     progress.phase(ProvePhase::Planning);
-    let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns);
-    let total = required + statically_proved;
+    let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns, scope);
+    let total = required + statically_proved + failures.len();
     progress.planned(ObligationPlan { statically_proved, queued: tasks.len() });
 
     // 4. Execute remaining obligations in parallel.
@@ -449,7 +465,7 @@ fn prove_smt_body(
                 return ProveReport {
                     obligations: total,
                     proved: statically_proved,
-                    failed: 0,
+                    failed: failures.len(),
                     unknown: 0,
                     unknowns: Vec::new(),
                     proved_total_maps,
@@ -463,7 +479,6 @@ fn prove_smt_body(
     commit_cache(vc_cache.as_ref(), progress);
 
     let mut proved = statically_proved;
-    let mut failures = Vec::new();
     let mut unknowns = Vec::new();
     let mut results = results;
     // The tasks after the required ones are asked and reported; no verdict counts them.
@@ -505,7 +520,12 @@ fn prove_smt_body(
     } else {
         ProveOutcome::Proved
     };
-    let liveness = LivenessReport::of(&enc, outcome == ProveOutcome::Proved, &agree).map(Box::new);
+    let liveness = match scope {
+        Scope::Full => {
+            LivenessReport::of(&enc, outcome == ProveOutcome::Proved, &agree).map(Box::new)
+        }
+        Scope::Initiation => None,
+    };
 
     ProveReport {
         obligations: total,
@@ -872,7 +892,13 @@ struct Plan {
     required: usize,
 }
 
-fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Initiation,
+    Full,
+}
+
+fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Plan {
     let mut tasks = Vec::new();
     let mut statically_proved = 0usize;
     let state_def_id = enc.program.state.0 as usize;
@@ -1305,6 +1331,10 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
                 uncertain_order: false,
             });
         }
+    }
+
+    if scope == Scope::Initiation {
+        return Plan { required: tasks.len(), tasks, statically_proved };
     }
 
     // 2. Consecution: for each `next` branch, check choose witnesses, per-field TypeOK, each
@@ -2531,7 +2561,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let options = ProveOptions { workers: 1, no_cache: true, ..ProveOptions::default() };
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
-        let Plan { mut tasks, .. } = build_tasks(&enc, &[]);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &[], Scope::Full);
         assert!(!tasks.is_empty());
         // A query naming an undeclared constant: z3 answers it with an error, not a verdict.
         tasks.insert(

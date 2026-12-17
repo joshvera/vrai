@@ -107,7 +107,10 @@ A vacuity failure is not safety proof success.
 
 A stateful model can use `expect = empty_init;` without a target. With no unchecked
 requirements, this matches an explicit search with no admitted initial state or a
-proof whose sole failure is `init_nonempty`. The explicit report keeps `kind = error`
+proof whose sole failure is `init_nonempty`. A missing witness still requires checking
+initialization. An evaluation failure there makes the suite exit 150 even when a
+constraint excludes every candidate. The raw proof retains both failures and exits
+10. The explicit report keeps `kind = error`
 and uses `cause = empty_init` for both a raw empty initializer and an initial set
 excluded by constraints. The proof report keeps `kind = failed`. Raw exits remain
 150 and 10 respectively. Failed assumptions use the separate `assumption` expectation.

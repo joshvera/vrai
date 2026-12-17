@@ -357,7 +357,11 @@ fn matches_prove_expect(expect: &Expect, outcome: &ProveOutcome, unchecked: &[St
             .iter()
             .any(|f| f.kind == ObligationKind::Vacuity && named(want, base_target(&f.target))),
         (Expect::Invariant(want), ProveOutcome::Failed { failures }) => {
-            !failures.iter().any(is_evaluation_error)
+            // An invalid or excluded initial state can now appear alongside a failed
+            // NV0. Such a report still cannot establish an expected invariant failure.
+            !failures
+                .iter()
+                .any(|f| is_evaluation_error(f) || f.kind == ObligationKind::InitNonEmpty)
                 && failures
                     .iter()
                     .any(|f| is_initiation(f.kind) && named(want, base_target(&f.target)))
@@ -585,6 +589,10 @@ mod tests {
                 kinds.len(),
             )
         };
+        let invalid = failed(&[ObligationKind::InitNonEmpty, ObligationKind::InitType]);
+        for expect in [&want, &Expect::Invariant(None)] {
+            assert_eq!(proof_verdict(expect, &invalid, &[], true), Verdict::Mismatch);
+        }
         let empty = failed(&[ObligationKind::InitNonEmpty]);
         assert_eq!(proof_verdict(&want, &empty, &[], true), Verdict::Matched);
         assert_eq!(proof_verdict(&want, &empty, &[], false), Verdict::Incomplete);

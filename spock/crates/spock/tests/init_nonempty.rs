@@ -143,3 +143,41 @@ fn empty_init_grades_the_failed_obligation_without_changing_the_proof() {
     assert_eq!(skipped["nonvacuity_checked"], false);
     assert_eq!(skipped["expectation_matched"], false);
 }
+
+#[test]
+fn exclusion_cannot_hide_an_initializer_error() {
+    let path = "tests/fixtures/init_nonempty/mixed.spock";
+    for model in ["mixed", "bad_constraint", "short_circuit"] {
+        let clean = model == "short_circuit";
+        for command in ["check", "prove"] {
+            for raw in [false, true] {
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_spock"));
+                cmd.args([command, "--no-cache", "--model", model]).arg(path);
+                if raw {
+                    cmd.arg("--ignore-expect");
+                }
+                let exit = match (command, raw, clean) {
+                    ("prove", true, _) => 10,
+                    (_, false, true) => 0,
+                    _ => 150,
+                };
+                let report = json(&mut cmd, exit);
+                assert_eq!(report["expected"], "empty_init", "{model}: {report}");
+                assert_eq!(report["expectation_matched"], clean, "{model}: {report}");
+                assert_eq!(report["passed"], clean && !raw, "{model}: {report}");
+                if command == "check" {
+                    let cause = if clean { "empty_init" } else { "undefined" };
+                    assert_eq!(report["outcome"]["cause"], cause, "{model}: {report}");
+                } else {
+                    let failures = report["failures"].as_array().unwrap();
+                    assert!(failures.iter().any(|f| f["kind"] == "init_nonempty"), "{report}");
+                    assert_eq!(
+                        failures.iter().any(|f| f["kind"] == "well_defined"),
+                        !clean,
+                        "{report}"
+                    );
+                }
+            }
+        }
+    }
+}
