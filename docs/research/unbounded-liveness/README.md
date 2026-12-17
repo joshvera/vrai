@@ -31,14 +31,31 @@ The archive describes this goal but lacks `drain_live.spock` and the proof.
 The `drain_safe` certificate covers safety only. A hand-written theorem
 would still leave source elaboration and certificate transfer open.
 
+## Experimental L0 recovery
+
+The [hosted measurement](../../../.github/workflows/infer-l0.yml) runs the
+[`measure` recipe](../../../ci/experimental/infer-l0/justfile) on the two
+data-parametric cases in the return criteria. It regenerates each lift from
+the checked-out specs, freeing one constant at a time from 1 through
+`2^62 - 1` for coffee and `2^62` for the clock. The three coffee models
+become equivalent after lifting. Count them as one file.
+
+`walk-bounds-v1` samples 64 seeded walks of up to six steps per binding.
+Each instance contributes its distinct sampled states. The learner keeps
+pairwise differences and sums relative to the free constant whose upper
+bound is exactly zero at all three bindings. Tier 0 means unconditional
+bounds. Integer fields supply the terms and there are no phase facts.
+These are samples, so a fresh uncached `spock prove` must establish the
+strengthened lift with vacuity checks on and the same unchecked list.
+The artifact includes the walks, lifted sources, certificates and reports.
+
 ## Recovery and shortcuts
 
-- [#161](https://github.com/vrai-lang/vrai/issues/161) tracks stale learner
-  results. The learner is absent. Generate fresh candidates for `coffee_can`
-  and `real_time_hour_clock`. Use the 11 headerless `sf_baseline/lists/UR5.tsv`
-  control identities and regenerate the lifts. The tag lacks the lifted
-  sources. Revalidate witnesses because the later sweep found none for
-  `history_idioms.clean.MAXREV` at the tested values. Keep the 17 later `post_nv0_fix/UR.tsv` rows separately, alongside the 15 hand-written probes and the measurement tests at the pin.
+- [#161](https://github.com/vrai-lang/vrai/issues/161) remains open for L1
+  and full list regeneration. The original `sf13.py` is missing. Its archived
+  measurements remain historical. Keep the 11 original `sf_baseline/lists/UR5.tsv`
+  controls separate from the 17 later `post_nv0_fix/UR.tsv` rows and the
+  15 hand-written probes.
 - [#160](https://github.com/vrai-lang/vrai/issues/160) deferred Z3 5.3.3,
   prover citation updates and inventory regeneration. Recover
   [engine_hot.py](https://github.com/vrai-lang/vrai/blob/22d2153f890944bc1a8c5cd2e0b9ac1be47b6e5d/research/unbounded-liveness/engine_hot.py)
