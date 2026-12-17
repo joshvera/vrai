@@ -1,24 +1,18 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyReached
+import Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
 
 /-! F0019, #440. Connect the frozen recording history to selected calls.
-Use the public schedule laws as parameters until their proofs land.
-No import of the admitted drafts in CheckerLemmas. -/
+Use the checker effect proofs to recover each selected declaration,
+the committed dispatch and its initial scope. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodySound
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St)
 open BodyLimits (Root RequestRoots roots)
-open BodyHistory (History At signature Declaration)
+open BodyHistory (History At signature)
 open BodyEntry (Requested CommittedEntry)
 
 variable {g : Graph} {m : String} {st : St} {rs : RequestRoots st}
   {w : History g m st} {r : Root} {step : Bool} {c : Cx}
-
-/-- The three checker results, specialized to one selected recording run. -/
-structure Schedule (w : History g m st) : Prop where
-  coverage : ∀ {k a}, signature (st.callables.get? k) = some a →
-    ∃ i p, At w i p ∧ p.key = k
-  declarations : ∀ {i p}, At w i p → Declaration st p.key p.item p.start.cur p.sig
-  stable : BodyHistory.Stable w.source w.final
 
 /-- A frame supplies the declaration at each selected occurrence. -/
 def Tables (rs : RequestRoots st) : Prop :=
@@ -82,15 +76,15 @@ private theorem arguments {f : FnItem} {ps : List Check.Ty}
 
 /-- The arity from the checker rules out truncated parameter zips.
 The table lookup also fixes the item and its home, even for repeated keys. -/
-theorem rootLookup (laws : Schedule w) (selected : roots st = .ok rs)
+theorem rootLookup (w : History g m st) (selected : roots st = .ok rs)
     (tables : Tables rs) : BodyStmt.RootLookup w := by
   intro other step r c sig root req call
   obtain rfl := Except.ok.inj (root.symm.trans selected)
   have table := tables req
-  obtain ⟨i,p,atPos,key⟩ := laws.coverage call
+  obtain ⟨i,p,atPos,key⟩ := BodyHistory.callableCoverage w selected call
   refine ⟨table,key ▸ (dispatch atPos).1,?_⟩
   intro j q atOther same
-  have decl := laws.declarations atOther
+  have decl := BodyHistory.declarationPreservation selected atOther
   rw [same] at decl
   obtain ⟨item,unit⟩ := Prod.mk.inj (Option.some.inj (decl.item.symm.trans table))
   obtain rfl := Option.some.inj (decl.callable.symm.trans call)
@@ -101,8 +95,6 @@ theorem rootLookup (laws : Schedule w) (selected : roots st = .ok rs)
 /-- The checker and scanner lemmas still needed by the statement family.
 Each ranges over runs, before any layout or target term is chosen. -/
 structure Laws : Prop where
-  schedule : ∀ {g m st} {rs : RequestRoots st} (w : History g m st),
-    roots st = .ok rs → Schedule w
   recording : ∀ {g m st} {w : History g m st} {i p}, At w i p → p.start.record = true
   budget : ∀ {st} {rs : RequestRoots st} {step r c xs e sp},
     roots st = .ok rs → BodyLimits.scan st = .ok () → Requested rs step r c →
@@ -130,12 +122,12 @@ theorem start (laws : Laws) (hc : Check.checkModel g m true = .ok st)
     (req : Requested rs step r c) (Γ : TyEnv) (state : BodyStmt.StateBinding rs r c Γ) :
     ∃ b, BodyEntry.Entry rs step r b c ∧ BodyStmt.Frame b Γ c := by
   obtain ⟨w,entries⟩ := BodyStmt.checkedRoot hc selected
-  have sched := laws.schedule w selected
-  obtain ⟨b,graph,replay,scope⟩ := entries (rootLookup sched selected tables) req
-  refine ⟨b,replay (BodyHistory.recordingStartOfStable sched.stable),?_⟩
+  obtain ⟨b,graph,replay,scope⟩ := entries (rootLookup w selected tables) req
+  have source := BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)
+  refine ⟨b,replay source,?_⟩
   obtain ⟨s,_,entry,unit,within,_,_,entered,_⟩ := graph.block
   obtain ⟨a,call,_⟩ := requestedArity req
-  obtain ⟨i,p,visit,key⟩ := sched.coverage call
+  obtain ⟨i,p,visit,key⟩ := BodyHistory.callableCoverage w selected call
   obtain ⟨j,q,found,_,committed,_⟩ := (dispatch visit).2
   rw [key] at committed
   have recFlag : s.record = true := by
@@ -206,19 +198,18 @@ theorem valueStart (laws : Laws) (hc : Check.checkModel g m true = .ok st)
   rfl
 
 /-- The callable count also discharges the translator's predicate arity test. -/
-theorem predicateArity (laws : Laws) (hc : Check.checkModel g m true = .ok st)
+theorem predicateArity (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs) (tables : Tables rs) (req : Requested rs false r c) :
     r.fn.selfParam.toList.length + r.fn.params.length = 1 := by
   obtain ⟨w⟩ := BodyHistory.checkedHistory hc
-  have sched := laws.schedule w selected
   have table := tables req
   obtain ⟨⟨_,test,_,rfl⟩,_⟩ := req
   have sig : signature (st.callables.get? test.val.key) = some ⟨[rs.state],false,.bool⟩ := by
     have hit := test.property
     unfold BodyLimits.BooleanAt at hit
     rw [hit]; rfl
-  obtain ⟨_,p,visit,key⟩ := sched.coverage sig
-  have decl := sched.declarations visit
+  obtain ⟨_,p,visit,key⟩ := BodyHistory.callableCoverage w selected sig
+  have decl := BodyHistory.declarationPreservation selected visit
   rw [key] at decl
   have item := (Prod.mk.inj (Option.some.inj (decl.item.symm.trans table))).1
   have typed := Option.some.inj (decl.callable.symm.trans sig)
