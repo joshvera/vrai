@@ -9,13 +9,16 @@ Keep the actual V2 candidate. Josh authorized resolving the pin and funding V3. 
 | Original seal | `13a0872d691d87aeb3d57b13908936df5c2711a0` | `7f3db5cf231e45648897e0d750112e12784630a5` |
 | V3 candidate | `f0207aa42deab92288467ddf76d595a1f44676e1` | `7fa3f3423ab87b110e742c5ceb36b4c9ee8cb9f7` |
 
-**Stopped before dispatch.** Fifteen source files differ. The sealed revision lacks the D3 discovery boundary and V2 test bridge. Adding them would change that tree. Preserve the [original commitment](https://github.com/vrai-lang/vrai/issues/431#issuecomment-7779122315) and its publication date.
+**Resolved by recorded port.** Josh selected the independent sealer's [re-pin published at 12:18:40Z](https://github.com/vrai-lang/vrai/issues/431#issuecomment-7805687806). It binds the V2 candidate above to the [original commitment](https://github.com/vrai-lang/vrai/issues/431#issuecomment-7779122315). Preserve both digests.
 
-Only the independent evaluator can confirm the original eight cases and ordered reserves can bind to the candidate unchanged. Record that confirmation against both pins and the original digest before spending runner time. No adaptation, early unsealing or author access. If incompatible, report the deviation to Josh and keep V3 blocked.
+- Original SHA-256 `06414217baf8801a062ef88c47fbabb4ea87b4a7ed8137c5a13bde07d6b66e3d`
+- Recorded port SHA-256 `1d359b6d6a0e8da54186bf2570a23c8df0635789622ac2cb67ca2ade3a458324`
+
+The sealer confirmed every row applies and compiles at the candidate in the default and `keep-bridge` builds. Qualification and scoring remain private evaluator work after the freeze.
 
 ## Approved budget
 
-The V2 balance of 40m40s plus 620 approved minutes gives **660m40s** available. Reserve **660 aggregate hosted Linux runner-minutes**. The stated 680m ceiling is 19m20s above the funded balance.
+The V2 balance of 40m40s plus 620 approved minutes gives 660m40s available. V3 is capped at **660 aggregate hosted Linux runner-minutes**. The final 40s are outside the V3 allocation.
 
 | Work | Full dispatch ceilings | Minutes |
 |---|---:|---:|

@@ -9,10 +9,14 @@ repository pushes are outside this ledger. Times below are seconds.
 Josh approved 620 additional hosted runner-minutes (37,200s). This raises
 the cumulative cap from 37,800s to 75,000s. After 35,360s through V2,
 **39,640s (660m40s)** remain. The [V3 plan](V3-PLAN.md) reserves 39,600s.
-The 680m figure would require another 1,160s beyond the approved increment.
+V3 starts with a hard cap of **39,600s**. Leave the other 40s unallocated.
+Check the full ceiling of each arm before starting it.
 
-No V3 jobs dispatched or charged. The source-pin check is pending independent
-evaluator confirmation. Check the full ceiling of each arm before starting it.
+Josh approved the sealer's [recorded port](https://github.com/vrai-lang/vrai/issues/431#issuecomment-7805687806)
+to `f0207aa42deab92288467ddf76d595a1f44676e1`, published at 12:18:40Z.
+It links `1d359b6d6a0e8da54186bf2570a23c8df0635789622ac2cb67ca2ade3a458324`
+to the original `06414217baf8801a062ef88c47fbabb4ea87b4a7ed8137c5a13bde07d6b66e3d`.
+The evaluator confirmed both builds compile for every row.
 
 ## V2 clean checkpoint
 

@@ -32,9 +32,9 @@ The frozen registration and comparison criteria remain unchanged.
 Josh authorized resolving the pin. The [V3 plan](V3-PLAN.md) selects the
 tested candidate `f0207aa4`. Its engine source differs from the published
 seal at `13a0872d`. That revision predates the D3 boundary and test bridge.
-The original commitment stands. V3 is paused before any runner spend pending
-independent confirmation that the seal applies unchanged to the selected
-candidate. No claim of equivalence or new seal is made here.
+Josh chose the independent sealer's [recorded port](https://github.com/vrai-lang/vrai/issues/431#issuecomment-7805687806)
+at 12:18:40Z, before V3 dispatch. Both commitments are recorded in the
+plan. The original digest and V0 criteria remain unchanged.
 
 ## D3 exclusions for [#458](https://github.com/vrai-lang/vrai/issues/458)
 
