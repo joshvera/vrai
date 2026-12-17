@@ -40,9 +40,22 @@ def requests() -> tuple[dict, dict]:
     return groups, available
 
 
+# F0017 ML-S covers these instances without building their entire state graphs.
+RANKED = {"four": "State::state_constraint", "five": "State::ring_constraint",
+          "six": "State::ring_constraint"}
+
+
+def ranked(spec: str, model: str) -> bool:
+    return spec == "specs/ewd998.spock" and model in RANKED
+
+
 def invocation(instance: str, policy: str, names: list[str]) -> dict:
     spec, model = instance.split()[:2]
-    cmd = ["target/release/spock", "check", spec, "--model", model, *OPTIONS]
+    if ranked(spec, model):
+        cmd = ["target/release/spock", "prove", spec, "--model", model, "--json", "--ignore-expect",
+               "--no-cache", "--workers", "4", "--timeout", "10", "--solver", "z3"]
+    else:
+        cmd = ["target/release/spock", "check", spec, "--model", model, *OPTIONS]
     return dict(instance=instance, policy=policy, names=names, command=cmd, timeout=SECONDS)
 
 
@@ -71,6 +84,18 @@ def outcomes(record: dict, names: list[str], available: set[str]) -> dict[str, s
             and set(unchecked) <= available, f"invalid unchecked names {unchecked}")
     outcome = report["outcome"]
     kind = outcome["kind"]
+    if ranked(spec, model):
+        total = report["obligations"]
+        require(names == ["State::liveness"] and kind == "proved" and record["exit"] == 0
+                and report["passed"] is True and report.get("nonvacuity_checked", True) is True
+                and type(total) is int and total > 0 and report["proved"] == total
+                and report["failed"] == report["unknown"] == 0
+                and not report.get("failures") and not report.get("unknowns") and not unchecked
+                and report["assumed"] == [RANKED[model]]
+                and report["liveness"]["agree"] == "yes"
+                and report["liveness"]["certified"].count("State::liveness") == 1,
+                f"{model}: incomplete constrained liveness proof")
+        return {"State::liveness": "holds"}
     count = report["distinct"]
     require(type(count) is int and count >= 0, "invalid state count")
     require(report["passed"] is (kind == "ok"), "inconsistent grading")
@@ -103,7 +128,7 @@ def summarize(groups: dict, available: dict, directory: Path) -> str:
     files = [f"{i:02}.json" for i in range(1, len(groups) + 1)]
     exact("model reports", files, [p.name for p in directory.glob("*.json")])
     rows = ["# Rust engine observations only. Violations require independent replay.",
-            "# report | policy | model instance | property | result | distinct"]
+            "# report | policy | model instance | property | result | evidence"]
     counts = Counter()
     for filename, ((instance, policy), names) in zip(files, groups.items(), strict=True):
         record = decode((directory / filename).read_text())
@@ -111,10 +136,12 @@ def summarize(groups: dict, available: dict, directory: Path) -> str:
             require(record[key] == value, f"{filename}: wrong {key}")
         results = outcomes(record, names, available[instance])
         exact(instance, names, results)
-        distinct = record.get("report", {}).get("distinct", "-")
+        report = record.get("report", {})
+        evidence = (f"ranking {report['proved']}/{report['obligations']} under {report['assumed'][0]}"
+                    if "obligations" in report else f"distinct {report.get('distinct', '-')}")
         for name, result in results.items():
             counts[policy, result.partition(":")[0]] += 1
-            rows.append(f"{filename} | {policy} | {instance} | {name} | {result} | {distinct}")
+            rows.append(f"{filename} | {policy} | {instance} | {name} | {result} | {evidence}")
     print(f"{len(rows)-2} temporal requests: {dict(counts)}")
     return "\n".join(rows) + "\n"
 
@@ -129,7 +156,8 @@ def main() -> None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD:spock"], text=True)
     head, tree = revision.splitlines()
     binary = ROOT / "target/release/spock"
-    provenance = [f"commit {head}", f"spock tree {tree}",
+    solver = subprocess.check_output(["z3", "--version"], text=True).strip()
+    provenance = [solver, f"commit {head}", f"spock tree {tree}",
                   f"spock sha256 {sha256(binary.read_bytes()).hexdigest()}",
                   f"inventory sha256 {sha256(SNAPSHOT.read_bytes()).hexdigest()}"]
     (args.output / "provenance.txt").write_text("\n".join(provenance) + "\n")

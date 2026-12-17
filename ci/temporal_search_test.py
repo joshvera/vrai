@@ -45,6 +45,19 @@ class TemporalSearch(unittest.TestCase):
         self.assertEqual(result[NAME], "violated")
         self.assertIn("stopped at " + NAME, result[other])
 
+    def test_ranking_requires_complete_proof_of_the_named_goal(self):
+        names = ["State::liveness"]
+        record = capture("specs/ewd998.spock four", "blocked", names)
+        self.assertEqual(outcomes(record, names, set(names)), {names[0]: "holds"})
+        for patch in (dict(obligations=0, proved=0), dict(assumed=[]), dict(unknown=1),
+                      dict(unchecked=names), dict(nonvacuity_checked=False),
+                      dict(liveness=dict(agree="no", certified=names)),
+                      dict(liveness=dict(agree="yes", certified=["other"]))):
+            broken = deepcopy(record)
+            broken["report"].update(patch)
+            with self.subTest(fields=list(patch)), self.assertRaises(ValueError):
+                outcomes(broken, names, set(names))
+
     def test_timeout_accounts_for_every_request(self):
         names = [NAME, "State::other"]
         record = dict(invocation(HOLDS, "run", names), timed_out=True)
