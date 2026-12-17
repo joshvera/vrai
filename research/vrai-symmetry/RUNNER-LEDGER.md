@@ -4,34 +4,37 @@ Count aggregate hosted Linux job time for pilot workflows, including setup,
 log scans, failed attempts and cancellations. Independent checks triggered by
 repository pushes are outside this ledger. Times below are seconds.
 
-## V2 budget before dispatch
+## V2 clean checkpoint
 
 Josh approved 30 additional hosted Linux runner-minutes for V2 on
 2026-12-17 at 07:13Z. The aggregate cap is now **37,800 seconds (10h30m)**.
-With 33,581 seconds spent, V2 has **4,219 seconds (70m19s)** available
+With 33,581 seconds spent, V2 opened with **4,219 seconds (70m19s)**
 (40m19s plus 30m). Count failed attempts, setup, artifacts and log scans.
 Check the sum of all eligible job ceilings against the remaining balance
 before each dispatch. Stop on a clean failure or insufficient budget.
 
-Reserve all five dispatches at their full job timeouts, in seconds. None
-has run yet. Each arm builds on the same revision with no cross-run cache.
+Reserve **2,880 seconds (48m)** for the three sequential clean dispatches.
+Charge actual job durations after each run. Each dispatch builds on the
+same revision with no cross-run cache.
 
 | Dispatch | Registration | Build | Contract | Log scan | Ceiling | Remaining at ceiling |
 |---|---:|---:|---:|---:|---:|---:|
-| Clean 1 | 60 | 360 | 300 | 120 | 840 | 3,379 |
-| Clean 2 | 60 | 360 | 300 | 120 | 840 | 2,539 |
-| Clean 3 | 60 | 360 | 300 | 120 | 840 | 1,699 |
-| Warm control | 60 | 360 | 0 | 120 | 540 | 1,159 |
-| Warm contract | 60 | 360 | 300 | 120 | 840 | 319 |
+| Clean 1 | 60 | 240 | 540 | 120 | 960 | 3,259 |
+| Clean 2 | 60 | 240 | 540 | 120 | 960 | 2,299 |
+| Clean 3 | 60 | 240 | 540 | 120 | 960 | 1,339 |
 
-The total reservation is **3,900 seconds (65m)**, leaving **319 seconds
-(5m19s)**. No retries are planned. The 240-second build and 180-second
-contract steps each leave 120 seconds in their job for setup and artifacts.
-Registration and the scan include their own checkouts. A timeout stops
-the sequence. Require matching normalized digests and coverage for all
-three clean repetitions before the preliminary warm pair. Use `clean`
-once and `repeat` twice. Both repeats and `warm_contract` must match
-`sha:normalized_sha256` from the first clean `v2.json` via `v2_baseline`.
+The [V1 log](https://github.com/vrai-lang/vrai/actions/runs/49983117560/job/154069390542)
+shows 73.86s for both clean builds and 9.84s for 12 drives. Scaling by
+482 versus 24 deliveries and allowing one V1 drive per matrix and reference
+call gives about 300s of execution. With 25% planning margin rounded up
+to whole minutes, the build step gets 120s and the contract step 420s.
+Each job also allows 120s for setup and artifacts.
+
+Use `clean` once and `repeat` twice. Both repeats must match the first
+clean `v2.json` via `v2_baseline` (`sha:normalized_sha256`). Stop for review
+after the clean repetitions. A later warm pair needs at least 1,380s
+remaining for control (420s) followed by contract (960s). Recheck the
+balance before each dispatch. No retries are planned.
 
 ## M1, independent V1 acceptance
 

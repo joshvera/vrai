@@ -38,14 +38,14 @@ jobs:
       - uses: extractions/setup-just@v3
       - run: just --justfile research/vrai-symmetry/justfile registration-digest
 
-  # V2 reserves 1 + 6 + 5 + 2 = 14 runner-minutes, 9 without contract.
-  # Three clean runs and a matched warm pair cost at most 4 * 14 + 9 = 65.
+  # V2 reserves 1 + 4 + 9 + 2 = 16 runner-minutes, 7 without contract.
+  # Three clean runs reserve 48 minutes. Budget the warm pair separately.
   # Build and contract each leave two minutes for setup and artifacts.
   v2-build:
     if: inputs.v2 == 'clean' || inputs.v2 == 'repeat' || inputs.v2 == 'warm_control' || inputs.v2 == 'warm_contract'
     needs: registration-digest
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 4
     permissions:
       contents: read
       packages: read
@@ -65,7 +65,7 @@ jobs:
           path: reference
           persist-credentials: false
       - name: Build clean candidate and pinned reference
-        timeout-minutes: 4
+        timeout-minutes: 2
         run: just --justfile research/vrai-symmetry/justfile v2-build
       - uses: actions/upload-artifact@v4
         if: always()
@@ -78,7 +78,7 @@ jobs:
     if: inputs.v2 == 'clean' || inputs.v2 == 'repeat' || inputs.v2 == 'warm_contract'
     needs: v2-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 9
     permissions:
       contents: read
       packages: read
@@ -97,7 +97,7 @@ jobs:
           name: keep-build-${{ github.run_id }}-${{ github.run_attempt }}
           path: research/vrai-symmetry/results/
       - name: Drive all schedules, then seeds and clean regressions
-        timeout-minutes: 3
+        timeout-minutes: 7
         env:
           V2_ARM: ${{ inputs.v2 }}
           V2_BASELINE: ${{ inputs.v2_baseline }}
