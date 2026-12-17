@@ -1746,3 +1746,16 @@ fn write_cases_keep_spec_identity() {
 fn negated_guard_cases_keep_spec_identity() {
     regenerate_with_absolute_spec("negated-guards");
 }
+
+#[cfg(not(feature = "experimental-history-goals"))]
+#[test]
+fn ordinary_build_excludes_history_flags_and_family() {
+    for args in [
+        ["check", "--cover", "history", "unused.spock"],
+        ["check", "--experimental-history-goals", "unused.spock", "--json"],
+    ] {
+        let result = spock(&args);
+        assert_eq!(result.code, 2, "{}", result.stderr);
+        assert!(result.stderr.contains("history"), "{}", result.stderr);
+    }
+}

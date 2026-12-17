@@ -156,6 +156,9 @@ pub struct TraceArgs {
     /// otherwise it visits every state, as breadth first does, for the same verdict.
     #[arg(long)]
     depth_first: bool,
+    /// Experimental: reduce independent log orders, falling back to full breadth first.
+    #[arg(long, requires = "log", conflicts_with = "depth_first")]
+    experimental_movers: bool,
     /// Also judge the inputs the system refused, the trace's `{"refused": true, "action": ..,
     /// "args": ..}` lines (RFD0016): in F, the states the run could be in after the lines
     /// before it closed under hidden steps, a refusal fails if the input is enabled in all of
@@ -584,7 +587,7 @@ fn gates(args: &TraceArgs) -> Vec<&'static str> {
 /// `spock trace --log a=a.jsonl --log b=b.jsonl`: several logs of one run, or one trace
 /// searched depth first.
 fn run_logs(args: &TraceArgs) -> ExitCode {
-    use spock_engine::trace::Search;
+    use spock_engine::trace::{MoverSearch, Search};
 
     let spec = args.spec.as_str();
     let model = args.model.as_deref();
@@ -653,7 +656,13 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
     let defaults = Options::default();
     let options =
         Options { max_states: args.max_states.map_or(defaults.max_states, |n| n as usize) };
-    let search = if args.depth_first { Search::Depth } else { Search::Breadth };
+    let search = if args.depth_first {
+        Search::Depth
+    } else if args.experimental_movers {
+        Search::ExperimentalMovers
+    } else {
+        Search::Breadth
+    };
     let report = spock_engine::validate_logs(&program, &logs, &options, search);
     let unchecked = spock_engine::trace::unchecked(&program);
     let strict = args.strict.then(|| {
@@ -731,6 +740,7 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
                 of: &of,
                 edges: &edges,
                 frontier: &report.frontier,
+                movers: report.movers,
                 sends: match sends {
                     spock_types::Sends::Once => "once",
                     spock_types::Sends::AtLeastOnce => "at_least_once",
@@ -767,7 +777,13 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
                 file: TraceFile { path, text, trace: &log.trace },
             })
             .collect();
-        println!("search: {}", search_name(search).replace('_', " "));
+        let name = match report.movers {
+            Some(MoverSearch::Reduced) => "experimental movers",
+            Some(MoverSearch::Fallback) => "breadth first (experimental movers fallback)",
+            None if args.depth_first => "depth first",
+            None => "breadth first",
+        };
+        println!("search: {name}");
         print!("{}", spock_report::logs(&sources, &report_logs, &report, &unchecked));
         if let Some(strict) = &strict {
             print!("{}", strict_text(strict));
@@ -780,14 +796,6 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
         }
         (Outcome::Matches { .. }, Some(st)) if st.too_inconclusive() => Exit::Inconclusive.into(),
         (outcome, _) => Exit::of(outcome, !gate_errors.is_empty()).into(),
-    }
-}
-
-/// The search mode, as JSON names it.
-fn search_name(search: spock_engine::trace::Search) -> &'static str {
-    match search {
-        spock_engine::trace::Search::Breadth => "breadth_first",
-        spock_engine::trace::Search::Depth => "depth_first",
     }
 }
 
