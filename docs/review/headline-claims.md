@@ -747,7 +747,8 @@ asks whether translation preserves source behaviour through the typed model and 
 `x < 10` to `x <= 10` would still type-check but would enable an extra step at `x = 10`.
 
 **Temporal coverage.** A safety verdict can stand even when `propsOf` records an
-unsupported temporal property. Ordinary translation uses `trModelWith` with `fairOf`.
+unsupported temporal property. Ordinary `trFull` passes `trModel st` to `trFullFrom`.
+That model uses `trModelWith` with `fairOf`. The experimental view reader is separate.
 Failure to translate any fairness condition rejects the whole model. `ElabProps` requires
 complete temporal coverage, machine closure and safety. A property can still hold when a sibling is
 unsupported or an invariant fails. For example, `queens_pluscal.four` terminates even
@@ -850,11 +851,22 @@ theorem tr_meaning_of_accept {g : _root_.Surface.Graph} {m : String} {t : TFull}
 <!-- /item -->
 
 <!-- item: trFull -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:150-198`](https://github.com/vrai-lang/vrai/blob/7f63b757/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L150-L198)
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:201-202`](https://github.com/vrai-lang/vrai/blob/d3f7195f/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L201-L202)
 
 ```lean
-def trFull (st : _root_.Surface.Check.St) : E TFull := do
-  let t ← trModel st
+def trFull (st : _root_.Surface.Check.St) : E TFull :=
+  trFullFrom st (trModel st)
+```
+<!-- /item -->
+
+<!-- item: trFullFrom -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:150-199`](https://github.com/vrai-lang/vrai/blob/d3f7195f/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L150-L199)
+
+```lean
+/-- Attach the same requests to either translation. Both routes require
+the entire fairness setting to translate before processing properties. -/
+def trFullFrom (st : _root_.Surface.Check.St) (translated : E TModel) : E TFull := do
+  let t ← translated
   let S := t.S
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   let names (k : String) : E (List String) := (refs k).mapM (refName st)
@@ -888,7 +900,6 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
   let plain := (refs "constraints").isEmpty && (refs "step_constraints").isEmpty &&
     (refs "step_properties").isEmpty && (setting st "terminal").isNone
   let stabs := if plain then stabs else []
-  -- trModel already required the entire fairness setting to translate.
   let leads := propRefs.filterMap fun ref => do
     let body ← propBody st ref
     let [p, q] ← callArgs "leads_to" body | none
