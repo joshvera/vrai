@@ -1,0 +1,33 @@
+name: Experimental L0 inference measurements
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/infer-l0-161]
+    paths: [.github/workflows/infer-l0.yml, 'ci/experimental/infer-l0/**']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/spock-bins
+      - run: just --justfile ci/experimental/infer-l0/justfile measure
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: infer-l0
+          path: infer-l0/
+          if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [measure]
+    uses: ./.github/workflows/cache-log-scan.yml

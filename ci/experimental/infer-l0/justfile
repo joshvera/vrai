@@ -1,0 +1,20 @@
+# Use the current spock-bins action's CLI and walk dumper, and spock.yml's proof solver.
+[working-directory: '../../..']
+measure:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    mkdir infer-l0
+    python3 -m pip download -q --no-deps -d "$RUNNER_TEMP" z3-solver==5.5.0.0
+    python3 -c 'import glob, sys, zipfile; d = sys.argv[1]; zipfile.ZipFile(glob.glob(d + "/z3_solver-5.5.0.0-*.whl")[0]).extract("z3_solver-5.5.0.0.data/data/bin/z3", d)' "$RUNNER_TEMP"
+    export PATH="$RUNNER_TEMP/z3_solver-5.5.0.0.data/data/bin:$PATH"
+    chmod +x "$RUNNER_TEMP/z3_solver-5.5.0.0.data/data/bin/z3"
+    bin=spock/target/release
+    {
+      echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+      git rev-parse HEAD HEAD:spock HEAD:tools/spock
+      "$bin/spock" --version
+      z3 --version
+      sha256sum "$bin/spock" "$bin/examples/walk_dump" "$(command -v z3)"
+    } | tee infer-l0/provenance.txt
+    python3 -Bu ci/experimental/infer-l0/measure.py
