@@ -63,12 +63,53 @@ private def natName : TypeExpr := .mk (.path ⟨[⟨"Nat",7,10⟩],⟨7,10⟩⟩
     | throw <| IO.userError "a named Int draw should reach the tail"
   IO.println "Checked choice name, scope and Nat refusal order"
 
+/-- The draw visits its domain. An ordinary predicate visits the
+entire call instead. A bound action checks its pattern even earlier. -/
+theorem drawOperand {c : BodyLimits.ScanCx} {dom : Expr} (plain : ¬ ∃ k v, Maps dom k v) :
+    OperandLimit c 1 true drawName none (drawLet dom) dom.sp .bodyFuel :=
+  .draw rfl rfl plain (.spent (Nat.zero_le _))
+
+theorem boundPattern {c : BodyLimits.ScanCx} {e : Expr} {key args t sp}
+    (plain : draw? e = none) (hit : boundKey c e = some key)
+    (sig : c.st.callables.get? key = some (.action args t)) :
+    OperandLimit c 2 true (.mk .wild sp) none e sp .bodyFuel :=
+  .bound rfl plain hit sig (.spent (pat := .mk .wild sp))
+
+theorem predicateBinding {c : BodyLimits.ScanCx} {q : Pattern} {e : Expr} :
+    OperandLimit c 2 false q none e e.sp .bodyFuel :=
+  .rhs (by intro bad; contradiction) (.value rfl (.spent (Nat.zero_le _)))
+
+theorem natBinding {c : BodyLimits.ScanCx} {q : Pattern} {e : Expr} :
+    OperandLimit c 3 false q (some .nat) e e.sp .bodyFuel :=
+  .rhs (by intro bad; contradiction) (.expected rfl .spent)
+
+#eval show IO Unit from do
+  let x := Expr.mk (.int 1) ⟨19,20⟩
+  let tail := Expr.mk (.bool true) ⟨27,31⟩
+  for (step,ann,low) in [(false,none,2),(true,none,3),(false,some natName,4),(true,some natName,5)] do
+    let run := fun n => suffix 1000 emptyContext n step [.let_ drawName ann x ⟨1,21⟩] tail
+    let .error ⟨.limit .bodyFuel,0,_,⟨19,20⟩,_⟩ := run low
+      | throw <| IO.userError s!"expected operand exhaustion at {low}, step={step}"
+    if step && ann.isNone then
+      -- At four the operand fits, but the action tail still needs two.
+      let .error ⟨.limit .bodyFuel,0,_,⟨27,31⟩,_⟩ := run (low+1)
+        | throw <| IO.userError "expected the first failure to move to the action tail"
+    let enough := if step && ann.isNone then low+2 else low+1
+    let .ok () := run enough
+      | throw <| IO.userError s!"operand and tail should fit at {enough}, step={step}"
+  IO.println "Checked value and Nat operand boundaries in predicates and actions"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
   let names := [
     ``BodyLimits.Failure.BindingIssue.excludes, ``BodyLimits.Failure.bindingCases,
     ``BodyLimits.Failure.BindingIssue.rejects, ``drawBinder, ``drawScope, ``drawNat, ``inheritedMethod,
+    ``BodyLimits.Failure.AnnotationIssue.excludes, ``BodyLimits.Failure.Accepted.unique,
+    ``BodyLimits.Failure.operandsRun, ``BodyLimits.Failure.destinationRun, ``BodyLimits.Failure.drawRun,
+    ``RhsLimit.rejects, ``rhsFailure, ``Ordinary.run, ``boundSignature, ``boundRun, ``drawValue,
+    ``OperandLimit.rejects, ``operandFailure, ``OperandLimit.stops,
+    ``drawOperand, ``boundPattern, ``predicateBinding, ``natBinding,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
