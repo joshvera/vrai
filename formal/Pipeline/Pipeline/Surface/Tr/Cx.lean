@@ -378,6 +378,7 @@ mutual
 Constructor-by-constructor dispatch would skip it. Use the ordered matcher
 instead, including when the binding occurs inside an alternative. -/
 def flatPattern (tags : List String) : _root_.Surface.Pattern → Bool
+  | .mk (.path ⟨[], _⟩) _ => false
   | .mk (.path ⟨[x], _⟩) _ => tags.contains x.text
   | .mk (.or alts) _ => flatAlts tags alts
   | _ => true
