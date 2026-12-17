@@ -1,4 +1,4 @@
-import Pipeline.Obligations
+import Pipeline.Surface.Tr.FairViews
 import Pipeline.Surface.Tr.Reading
 
 /-! Opt-in evidence on one selected ordinary model. This module never
@@ -9,87 +9,6 @@ open TypedTLA
 open Pipeline.Surface.Tr
 open Lean (Json toJson)
 open LeslieSim (LGraph)
-
-private def loc (unit : Nat) (e : SExpr) := s!"{unit}:{e.sp.lo}-{e.sp.hi}"
-
-/-- Empty nested families retain their position alongside real instances. -/
-private abbrev InstanceRow (Γ : TyEnv) (S : TypedTLA.Ty) :=
-  String × Option (TFair .empty Γ S × Option TypedTLA.Expr)
-
-/-- Traverse the source before expansion loses the occurrence and binder index.
-Use the ordinary typed action translator for each leaf. The view runs on
-a full state in its own environment, outside the action's local bindings. -/
-private def expand (S : TypedTLA.Ty) :
-    Nat → (Γ : TyEnv) → Cx → String → SExpr →
-    E (List (InstanceRow Γ S))
-  | 0, _, _, _, _ => fuelErr
-  | fuel+1, Γ, cx, path, e => do
-    match e with
-    | .mk (.seq []) _ => return [(s!"{path}@{loc cx.unit e}", none)]
-    | .mk (.seq es) _ =>
-      return (← es.zipIdx.mapM fun (a,i) => expand S fuel Γ cx s!"{path}[{i}]" a).flatten
-    | .mk (.block (.mk [] tail _)) _ | .mk (.quant .all [] (.mk [] tail _)) _ =>
-      expand S fuel Γ cx path tail
-    | .mk (.path p) _ =>
-      let key := pathKey cx.st cx.unit p
-      let some (f, u) := cx.st.fnDefs.get? key | throw s!"unresolved fairness {key}"
-      if f.selfParam.isSome || !f.params.isEmpty then throw s!"fairness {key} takes parameters"
-      let .mk [] tail _ := f.body | throw "statements in fairness"
-      expand S fuel Γ { cx with unit := u, key, fn := cx.freshScope f.name.text }
-        s!"{path}@{loc cx.unit e}/{key}" tail
-    | .mk (.quant .all (.mk pat dom _ :: bs) body) sp =>
-      let (d, c, _) ← binderDom 1000 .empty Γ cx pat.sp dom
-      let t ← setElem "fairness" d.ty
-      let (v, lets, cx') ← bindPat (Φ := .empty) 1000 (cx.quantScope pat) pat c t
-      unless lets.isEmpty do throw "pattern in fairness"
-      let elems : List (Tm .empty Γ t) ← closedElems "fairness" t d.tm.e
-      let inner ← expand S fuel (Γ.extend v t) cx' path (.mk (.quant .all bs body) sp)
-      if elems.isEmpty then return [(s!"{path}@{loc cx.unit e}/{v}", none)]
-      return (← elems.zipIdx.mapM fun (x,i) => do
-        let .ok value := evalM Pipeline.Surface.elabCfg .empty (fun _ => none) x.e | throw "fairness literal"
-        return inner.map fun (site, row) =>
-          (s!"{site}/{v}[{i}]={reprStr value}", row.map fun (f, view) =>
-            (⟨f.strong, Ta.letAct v x f.act⟩, view))).flatten
-    | .mk (.call op args) sp =>
-      let (a, rest) ← match args with
-        | .mk none a :: rest => pure (a, rest)
-        | [named, .mk none a] => pure (a, [named])
-        | _ => throw "missing fairness action"
-      let [f] ← trFair S 1000 Γ cx (.mk (.call op [.mk none a]) sp)
-        | throw "expected a single fairness action"
-      let view ← match rest with
-        | [] => pure none
-        | [.mk (some label) (.mk (.closure [.mk x _ _] body) _)] => do
-          unless label.text == "changes" do throw "unknown fairness option"
-          -- Check.Model.fairnessIn gives changes its own fresh formula body.
-          let scope : Cx := { st := cx.st, unit := cx.unit, key := cx.key, fn := "changes" }
-          let term ← tr 1000 .empty (Model.selfTy S) (scope.bindVar x.text "self") body
-          pure (some term.tm.e)
-        | _ => throw "unsupported fairness view"
-      let key := match a with
-        | .mk (.path p) _ => pathKey cx.st cx.unit p
-        | _ => "closure"
-      return [(s!"{path}@{loc cx.unit e}/{key}", some (f, view))]
-    | _ => throw s!"unsupported fairness at {loc cx.unit e}"
-
-/-- Keep the parent even if a binder has zero instances. -/
-def requests (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) :
-    E (List String × List (String × Rule)) := do
-  let some e := setting st "fairness" | return ([], [])
-  if (listOf e).isEmpty then return ([s!"fairness@{e.sp.lo}"], [])
-  let cx : Cx := { st, unit := (← behaviorOf st).unit, fn := "fair", self := some "self" }
-  let mut empty := []
-  let mut rows := []
-  for (ref,i) in (listOf e).zipIdx do
-    let path := s!"fairness[{i}]"
-    let fs ← (expand S 1000 (Model.selfTy S) cx path ref).mapError
-      (fun msg => s!"{path}@{loc cx.unit ref}: {msg}")
-    for (site, row) in fs do
-      match row with
-      | none => empty := site :: empty
-      | some (f, v) =>
-        rows := (site, { strong := f.strong, action := f.act.a, view := v : Rule }) :: rows
-  return (empty.reverse, rows.reverse)
 
 /-- BFS supplies a candidate predecessor for each node. Neither ordering
 nor completeness is trusted by validates. -/
@@ -291,7 +210,7 @@ def rows (e : Evidence) (ρ : ValEnv) (site : String) (φ : Temp) : E (List Json
 def properties (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) : List Json :=
   let refs := ((setting st "properties").map listOf).getD []
   refs.zipIdx.flatMap fun (ref, i) =>
-    let path := s!"properties[{i}]@{loc 0 ref}"
+    let path := s!"properties[{i}]@{FairViews.loc 0 ref}"
     let result : E (List Json) := do
       if let .ok (_, u, key) := refFn st ref then
         let (_, tt) ← trProp st S ref
@@ -328,7 +247,8 @@ def check (g : _root_.Surface.Graph) (name : String) (limit : Nat := 4096) :
   unless st.effects.isEmpty do throw "effect fairness not supported"
   let S := full.model.S
   let M := full.model.M
-  let (empty, fs) ← requests st S
+  let (empty, clauses) ← FairViews.requests st S
+  let fs := clauses.map fun (site,f) => (site, f.rule)
   if fs.any (·.2.view.isSome) && !(M.constraints.isEmpty && M.stepConstraints.isEmpty) then
     throw "projected fairness with constraints not supported"
   let (d, paths) ← discover M limit
@@ -339,8 +259,7 @@ def check (g : _root_.Surface.Graph) (name : String) (limit : Nat := 4096) :
     if (M.evA (Model.env s) M.next).2 then throw s!"next evaluation failed at state {i}"
     unless (succs M M.next s).all (fun u => (M.inModel s u).isSome) do
       throw s!"undefined transition constraint at state {i}"
-    for (site,a) in fs do
-      unless defined M a s do throw s!"fairness evaluation failed at state {i}: {site}"
+  FairViews.validate M clauses d.states
   let proof := Evidence.build M .constrained d paths fs
   let engine := Evidence.build M .engine d paths fs
   let states := d.states.zipIdx.map fun (s,i) => Json.mkObj

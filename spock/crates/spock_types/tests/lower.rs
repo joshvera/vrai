@@ -101,6 +101,38 @@ fn ok(extra: &str, model: &str) {
 }
 
 #[test]
+fn or_patterns_must_bind_the_same_locals() {
+    for body in [
+        "match (false, 7) { (true, y) | (false, _) => y }",
+        "let y = 7; match (false, 7) { (true, y) | (false, _) if y == 7 => y, _ => 0 }",
+        "match (false, 7) { (true, y) | (y, _) => 0 }",
+        "match (false, 7) { (true, y) | (false, y | _) => 0 }",
+    ] {
+        assert_eq!(
+            error(&format!("fn f() -> Int {{ {body} }}"), ""),
+            "every alternative must bind y, with one type",
+            "{body}"
+        );
+    }
+    ok("fn f() -> Int { match (false, 7) { (true, y) | (false, y) => y } }", "");
+    ok("fn f() -> Int { match (1, 2) { (x, y) | (y, x | x) => x - y } }", "");
+}
+
+#[test]
+fn a_repeated_field_cannot_erase_an_alternative_binding() {
+    let read = |fields: &str| {
+        format!(
+            "type V = | A {{ n: Int }} | B {{ n: Int }}
+             fn read(v: V) -> Int {{ match v {{ A {{ n: y }} | B {{ {fields} }} => y }} }}"
+        )
+    };
+    ok(&read("n: y"), "");
+    for fields in ["n: y, n: _", "n: y, n: false"] {
+        assert_eq!(error(&read(fields), ""), "field n is matched twice");
+    }
+}
+
+#[test]
 fn well_typed_constructs_lower() {
     // A match on a tuple covers every value when its arms do, together.
     ok(
