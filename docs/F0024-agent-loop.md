@@ -63,6 +63,30 @@ compiled-module reader, kernel and base checker. It verifies compiled declaratio
 It does not certify compiler provenance, establish that a Lean statement describes
 the deployed program or replace the model and observation checks above.
 
+### Experimental statement audit for #440
+
+A frozen statement could already depend on a proof helper. The
+[statement audit](../formal/Pipeline/Pipeline/StatementAudit.lean) checks
+which modules define the constants in the claim. SpecFreeze pins the terms
+and replays the proofs. Review the [three names and module allowlist](../formal/Pipeline/Pipeline/TrustedStatement.lean)
+separately from the proofs. Only the toolchain's `Init` and `Std` use module
+prefixes. Each project entry names one checker, translation or semantics module.
+
+In `formal/Pipeline`, `just experimental-statement-audit` requires all three
+theorems. It follows types, definition bodies (including opaque definitions),
+constructors and recursor rules. Proof terms may use other modules.
+`just experimental-statement-controls` checks `accept_typed`, a proof-only
+use, direct and hidden dependencies on `BodyLimits.Tag`, an unknown name and
+a definition supplied as a theorem.
+
+The #440 review branch has no declarations for `checkedCases`, `checkedSound`
+or the proposed admission theorem `checkedComplete`. The fragment and full
+Lean gates currently check the exact three missing-name errors as a negative
+control and print `PENDING`. Partial availability or any other error fails.
+When the statements land, import their module in both gates and the strict
+recipe, confirm the admission name and replace `reviewGate` with `run` to
+make even a loss of all three declarations fatal.
+
 ## 2. Sunday's demonstration includes a client failure
 
 **Decided (Josh, 2026-12-12)**
