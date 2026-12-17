@@ -157,7 +157,8 @@ and scanning under the ordinary checker.
 [BodyLayout.casesOfScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
 recovers the state type from the selected recording on a successful scan.
 It replaces only the target type in the input. The error branch retains
-the exact scanner diagnostic. The [layout induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutBuild.lean)
+the exact scanner diagnostic and derives `StateCases` for it.
+The [layout induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutBuild.lean)
 follows the scanned fields, map keys and values, and variant payloads.
 Its generated-check depth is a parameter until the production call at 400.
 It preserves the state variable through nested binders and retains the
@@ -191,6 +192,22 @@ recorded endpoint. The visitor can itself return an error. To infer a
 zero-depth path from the tag alone, `BoundFailure.depthPath` requires
 the endpoint case to rule out that tag. The audit checks that an absent
 lower bound with one unit left reports a missing record.
+
+[BodyLayout.classify](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutDiagnosis.lean)
+recovers the unit, specialization and span for a state limit. Its witness
+uses only the source recording. A cycle requires a nominal ancestor, so
+siblings may share a type. The diagnostic walk can succeed even when
+layout fails because layout spends fuel on each list cell and on the
+empty tail. In that case [exhaustedOfWalk](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutDepth.lean)
+recovers a path to zero fuel. Conversely, `Exhausted.missing` proves
+that any such path forces layout failure. The witnesses take layout depth,
+generated-check depth and supported widths as parameters. The scanner
+uses its existing production values.
+
+`Outstanding` keeps four cases open for `checkedCases`. Missing declarations
+and missing range keys need recording proofs. Failed endpoint visits and
+later body errors need classification in their respective expression and
+body contexts. None of these cases by itself establishes a source limit.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
