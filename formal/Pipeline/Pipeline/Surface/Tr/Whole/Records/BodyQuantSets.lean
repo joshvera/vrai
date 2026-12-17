@@ -1,8 +1,9 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardTerms
 
-/-! F0019, #440. The last set binder builds a comprehension. There is
-no outer enumeration here. A filter runs before the projection in the
-checker, and both translated terms see the same pattern lets. -/
+/-! F0019, #440. Outer set binders can enumerate or use a symbolic
+union. The last binder builds a comprehension, with the same pattern
+lets around its filter and projection. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
@@ -139,5 +140,98 @@ theorem singleSet {v : V} {z : St}
   refine ⟨v,?_⟩
   rw [tr,plain]
   simp only [read,Bind.bind,Except.bind,term] <;> rfl
+
+/-- The outer type probe runs in the original environment. Only
+quotation changes its target environment for an expression domain. -/
+def outerElems (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
+    (σ : Ty) (Δ : TyEnv) : E (List (Tm Φ Δ σ)) := do
+  closedElems "a comprehension's outer binder" σ (← tyDom n Φ Γ c t).tm.e
+
+/-- Failure to quote a value permits a symbolic union. Fuel exhaustion
+can only have come from the preceding tyDom visit. -/
+theorem outerProbe {t : Check.Ty} (σ : Ty) (Δ : TyEnv)
+    (paid : tyDom k Φ Γ cx t ≠ .error exhausted) :
+    outerElems k Φ Γ cx t σ Δ ≠ .error exhausted := by
+  have refuse {msg : String} (h : (Except.error msg : E (List (Tm Φ Δ σ))) = .error exhausted)
+      (ne : msg ≠ exhausted) : False := ne (Except.error.inj h)
+  intro bad
+  unfold outerElems at bad
+  cases result : tyDom k Φ Γ cx t with
+  | error msg =>
+    rw [result] at bad
+    cases bad
+    exact paid result
+  | ok u =>
+    simp only [result,Bind.bind,Except.bind] at bad
+    unfold closedElems at bad
+    split at bad
+    · split at bad
+      · contradiction
+      · exact refuse bad (by decide)
+    · exact refuse bad (by decide)
+
+/-- Only successful enumeration of an expression domain allocates
+mapDomain. All other successful paths start the inner union in Γ. -/
+def unionEnv (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
+    (σ : Ty) (typed : Bool) : TyEnv :=
+  if typed then Γ
+  else if c.closedValues t then
+    let Δ := Γ.extend (c.temp "mapDomain") (.set σ)
+    match outerElems n Φ Γ c t σ Δ with
+    | .ok _ => Δ
+    | .error _ => Γ
+  else Γ
+
+/-- One checked nonfinal binder. Use the suffix once in the environment
+chosen by the probe, including the binder's own writes and lets. -/
+theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
+    {u : Tm Φ Γ (.set σ)} {x : Var} {ls : List (PLet Φ)} {next : Cx}
+    (read : binderDom (k+1) Φ Γ cx p.sp dom = .ok (⟨.set σ,u⟩,t,typed))
+    (bind : bindPat (Φ := Φ) (k+1) cx p t σ = .ok (x,ls,next))
+    (paid : (typed || cx.closedValues t) = true → tyDom (k+1) Φ Γ cx t ≠ .error exhausted)
+    (child : let Δ := (unionEnv (k+1) Φ Γ cx t σ typed).extend x σ
+             BodyStmt.Ready ls Δ ∧
+               ∃ v, trUnion (k+1) Φ (BodyStmt.letEnv ls Δ) next τ (b :: bs) value filter = .ok v) :
+    ∃ v, trUnion (k+2) Φ Γ cx τ (.mk p dom pos :: b :: bs) value filter = .ok v := by
+  obtain ⟨_,inner⟩ := BodyStmt.wrapValue
+    (body := fun Δ => trUnion (k+1) Φ Δ next τ (b :: bs) value filter) child.1 child.2
+  rw [trUnion.eq_def]
+  simp only [read,Bind.bind,Except.bind,pure,Except.pure,setElem,STm.at,Tm.at?,↓reduceDIte,
+    Tm.cast,bind]
+  cases typed with
+  | true =>
+    simp only [unionEnv,↓reduceIte] at inner
+    have safe := outerProbe σ Γ (paid (by simp))
+    cases result : outerElems (k+1) Φ Γ cx t σ Γ with
+    | ok elems =>
+      simp only [outerElems,Bind.bind,Except.bind] at result
+      simp [tryTranslation,result,inner,Bind.bind,Except.bind,pure,Except.pure]
+    | error msg =>
+      have ne : msg ≠ exhausted := fun eq => safe (result.trans (congrArg Except.error eq))
+      simp only [outerElems,Bind.bind,Except.bind] at result
+      simp [tryTranslation,result,ne,inner,Bind.bind,Except.bind,pure,Except.pure]
+  | false =>
+    cases closed : cx.closedValues t with
+    | false =>
+      simp [unionEnv,closed] at inner
+      simp [inner,Bind.bind,Except.bind,pure,Except.pure]
+    | true =>
+      let Δ := Γ.extend (cx.temp "mapDomain") (.set σ)
+      have safe := outerProbe σ Δ (paid (by simp [closed]))
+      cases result : outerElems (k+1) Φ Γ cx t σ Δ with
+      | ok elems =>
+        obtain ⟨_,slot⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Δ)
+          (x := cx.temp "mapDomain") (ξ := .set σ) (by simp [Δ,TyEnv.extend])
+        dsimp [Δ] at result
+        simp [unionEnv,closed,result] at inner
+        simp only [outerElems,Bind.bind,Except.bind] at result
+        dsimp [Δ] at slot
+        simp [tryTranslation,result,inner,slot,Bind.bind,Except.bind,pure,Except.pure]
+      | error msg =>
+        have ne : msg ≠ exhausted := fun eq => safe (result.trans (congrArg Except.error eq))
+        dsimp [Δ] at result
+        simp [unionEnv,closed,result] at inner
+        simp only [outerElems,Bind.bind,Except.bind] at result
+        simp [tryTranslation,result,ne,inner,Bind.bind,Except.bind,pure,Except.pure]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

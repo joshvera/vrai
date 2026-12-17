@@ -78,6 +78,36 @@ theorem anyReachesShadow {Γ : TyEnv} {c : Cx} {s m : Check.St} {y : Var}
   · have ne : y ≠ c.name x.text := fun eq => sep.1 x.text (recv.trans (congrArg some eq))
     simp [TyEnv.extend,ne,slot]
 
+/-- At zero the outer probe must propagate exhaustion, even when the
+fallback would succeed. At one an unsupported type can fall back. -/
+theorem outerRetryBoundary (Γ : TyEnv) (c : Cx) :
+    tryTranslation (outerElems 0 .empty Γ c .int .int Γ)
+      (fun _ => .ok ()) (fun _ => .ok ()) = .error exhausted ∧
+    tryTranslation (outerElems 1 .empty Γ c .int .int Γ)
+      (fun _ => .error "unexpected enumeration") (fun _ => .ok ()) = .ok () := by
+  constructor <;> unfold outerElems <;> rw [tyDom.eq_def] <;> rfl
+
+/-- A typed outer Bool does not install the mapDomain temporary. The
+induction hypothesis is needed only under the ordinary name write. -/
+theorem outerBoolName {Γ : TyEnv} {c : Cx} {τ : Ty} {b : SBinder} {bs : List SBinder}
+    {value : SExpr} {filter : Option SExpr} (x : _root_.Surface.Ident) (pos : Span) (k : Nat)
+    (read : c.patTyRec c.unit pos = some .bool)
+    (child : ∃ a, trUnion (k+3) .empty (Γ.extend (c.name x.text) .bool) (c.bind x.text)
+      τ (b :: bs) value filter = .ok a) :
+    ∃ a, trUnion (k+4) .empty Γ c τ (boolBinder x pos :: b :: bs) value filter = .ok a := by
+  unfold boolBinder
+  refine outerBinder (k := k+2) (typed := true) (t := .bool) (σ := .bool)
+    (u := setLit .bool [Tm.boolLit false, Tm.boolLit true])
+    (x := c.name x.text) (ls := []) (next := c.bind x.text) ?_ rfl ?_ ⟨True.intro,child⟩
+  · rw [binderDom]
+    change c.patTyRec c.unit (.mk (.path ⟨[x],pos⟩) pos : _root_.Surface.Pattern).sp =
+      some .bool at read
+    rw [read]
+    simp only [boolDomain] <;> rfl
+  · intro _ bad
+    rw [tyDom.eq_def] at bad
+    contradiction
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``domainInconclusive, ``binderBudget, ``boolDomain, ``rangeValue,
@@ -100,6 +130,7 @@ theorem anyReachesShadow {Γ : TyEnv} {c : Cx} {s m : Check.St} {y : Var}
     ``AnyPrefix.separate, ``anyNameBinding, ``anyRejectsCapture, ``anyReachesShadow,
     ``oneOf, ``anyBinders, ``anyStep, ``setRun,
     ``setLayout, ``finalBinder, ``singleSet, ``keyFields,
+    ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
     ``membership, ``declaredContains]
   for name in names do

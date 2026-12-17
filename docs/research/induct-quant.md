@@ -43,13 +43,30 @@ later rejects a duplicate key.
 
 The gate recipe `experimental-whole-batch` builds each module and runs
 [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
-The audit lists 86 results and rejects dependencies outside the three
-standard axioms.
+At `321e757f`, hosted `lean-full` run `50084521089` verified all 86
+checkpoint 2 reports, including both receiver regressions. The audit
+rejects dependencies outside the three standard axioms.
 At `df838cfb`, hosted `experimental-fragment` run `50062778882` built all
 eight family modules and verified 82 reports, including `anyShadowsInt`.
 That run then failed in the separate Plant fixture. The compatibility
 fix from `8074b681` aligns its match temporary and the mutation control
 with the translator. No model-specific result is used in the induction.
+
+## Nonfinal set binders after checkpoint 2
+
+`outerBinder` in [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean)
+takes the actual domain and pattern results. It consumes the induction
+hypothesis at one suffix. Typed binders and symbolic fallback use the
+caller environment. Successful enumeration of an expression domain adds
+`mapDomain` before the binder write and the ordered pattern lets.
+
+`outerProbe` proves that quotation cannot introduce a fuel failure.
+The parent still has to show that the separate `tyDom` visit cannot
+exhaust its allowance when the translator attempts enumeration. It
+also has to provide the checked frame for the selected suffix.
+`outerRetryBoundary` tests exhaustion and ordinary refusal with the
+same probe at zero and one. `outerBoolName` applies the composition
+lemma at a typed Boolean binder using just the ordinary name write.
 
 ## Accepted request for outer set binders
 
