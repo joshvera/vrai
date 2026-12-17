@@ -1,48 +1,45 @@
-# F0019 expression induction, #440 checkpoint 1
+# F0019 expression induction, #440 checkpoint 2
 
+## From a successful recording to an expression
+
+[BodyExprRuns](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprRuns.lean)
+proves `checkedExpressions` from `Check.checkModel g model true = .ok st`
+alone. It uses `BodyStmt.checkedStatements` to recover both the block at
+each scheduled visit with a signature and the first committed block for
+its key. The two can differ. For each block, `Visits` follows the states
+through all statement suffixes and the tail. It distinguishes ordinary
+value checks, `one_of` domains, guards, pattern scrutinees and successful
+action dispatches. A negative action probe passes its actual output state
+to the value check.
+
+`Trace` separates the intrinsic body, recording and expected-value checks.
+`innerRun` proves that recording preserves the intrinsic value.
+`expectedResult` recovers compatibility with the destination and the exact
+coerced result. The two wrapper calls consume two levels of checker depth.
+Translation fuel is tracked separately.
+
+[BodyExprReach](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprReach.lean)
+proves `checkedReached` for four selected positions. These are a predicate
+tail or ordinary returned action value in an otherwise empty block, a
+leading guard, and a leading unannotated predicate let. For a returned
+value the position includes the negative action probe. The theorem derives
+the committed entry, scope, expression run and result from the same graph.
+It uses the [shared derivation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean)
+and keeps the following premises visible.
+
+* Selection and scan succeed. `BodyStmt.RootLookup` links the final
+  signature to the committed declaration. `RecordingModes` requires a
+  recording, non-static start at each first dispatch.
+* `Requested` fixes the root and context. `BodyStmt.StateBinding` supplies
+  the target state binding when the call binds a receiver.
+* The site check and layout apply to the actual occurrence and result.
+  A negative action probe must preserve the lexical frame, owner and mode
+  bits. It may update caches.
+
+`ExprReached` combines this evidence with `ValuePath` and the empty
+function environment. `ExprReached.selfPresent` and the two controls in
 [BodyExpr](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean)
-uses the successful `Check.exprBodyAt` equation at a selected recording
-state. The `experimental-whole-batch` recipe builds the module.
-`bodyInduction` generalizes over both checker states, expression,
-expectation and value. The recursive premise accepts any smaller checker
-depth. Translation fuel is a separate index. `expectedRun` exposes the
-successful body, recording and expected-value checks. It leaves agreement
-of the body and recorded values to the recording proof.
-
-The proved rules cover Boolean and context-free integer checker leaves,
-translation of ordinary, narrowed and suffixed literals, receiver and
-lexical reads, Boolean negation and inclusive or exclusive intervals.
-The literal and read rules take the applicable local observations
-explicitly. `intervalRun` recovers the state between the two endpoints.
-
-## Temporary premise for the expression induction
-
-The [shared family signatures](whole-cache-coherence.md#family-signatures)
-are proposed in the statement. Their Lean definitions are pending.
-[BodyExpr.ExprReached](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean)
-combines the expression projections of `Reached` and `At` for now.
-The selection equation fixes the ordered roots. The induction retains
-the raw value and post-state, the effective result and final state,
-and the exact checker depth and remaining translation fuel.
-
-* [BodyEntry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEntry.lean)
-  supplies both families with `Entry` and `CommittedEntry`. The selected
-  initializer, successor or indexed predicate starts in the complete
-  pre-block state replayed from the recording input. `ValuePath` tracks
-  the expression, state, expectation, checker depth and remaining
-  translation fuel from that entry.
-* `ExprReached` requires a recording model check, a successful source
-  scan and site check, and the same intrinsic value in the recording
-  wrapper. The value continuation is `expectedV`. Its input must be
-  compatible with the destination. Its result has the checked type after
-  coercion and is the result of the enclosing `exprAt`. That type fixes
-  the target layout before induction. The direct branch uses the raw
-  layout only when it agrees. Coercion and lookup agreement remain open.
-* `Scope` relates visible bindings and the receiver to their layouts.
-  `scopeExtend` preserves that evidence under fresh extensions.
-  `selfRun` recovers the receiver guard and type from the checker.
-  `ExprReached.selfPresent` and two Lean examples exclude a missing
-  receiver and a Boolean value passed to an Int continuation.
+exclude a missing receiver and a Boolean body passed to an Int continuation.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
 checks two recordings with the same receiver ID and different types for
@@ -52,16 +49,43 @@ zero of `"(tuple)"` inside a nested block. Both families use the ordered
 writes in [Pattern](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean).
 The statement controls exercise shadowing in both directions.
 
-These are local premises. The shared proof must recover the actual block
-entry and subsequent sites from the same model run, extend the paths
-through statement suffixes, nested expressions and calls, and account
-for limits independently of the scanner. The present paths cover direct
-predicate and action value tails, a leading guard or unannotated predicate
-let, and range endpoints. All start with the empty function environment.
-The shared call edges will need the active recursive signatures in that
-environment. These local paths do not establish coverage. The local
-example exports no soundness theorem. The three whole-model fixtures
-remain regression targets for the general proof.
+## Structural induction and open obligations
+
+`bodyInduction` recurses on the checked body depth. `Descent.child` uses
+the smaller body run and its continuation to apply the induction hypothesis.
+The structural proofs take explicit premises for scan coverage, preservation
+of the lexical frame and the applicable recording observations.
+
+* [BodyExprOperands](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprOperands.lean)
+  recovers the Boolean operands in order. For flattened `and` and `or`,
+  `Descent.logic` rebuilds the left branches. A flattened intermediate
+  consumes translation fuel but has no separate checker visit.
+  `flattenedLeft` gives it a false index, while the recursive hypothesis
+  requires a true one. Implication checks both operands separately.
+* The direct rules cover Boolean negation, both range endpoints, ordinary
+  and narrowed integers, suffixed literals and unary minus. The special
+  negative integer case needs no check of the positive magnitude.
+  `lexicalRead` covers the lexical hit and the receiver fallback.
+  Static-only literals and generic paths without a member cannot succeed
+  in the corresponding ordinary value checks.
+* [BodyExprTuple](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprTuple.lean)
+  recovers sequential tuple checks and their expected types. `layoutMore`
+  lifts each element layout to the depth used by the recursive hypothesis.
+  `Descent.items` proves the translated list has the checked layouts.
+
+The local induction example has 48 named `sorry` sites, down from 54.
+These include shared facts such as `scanPathBudget`, `operandFrame`,
+`booleanMeet`, `effectiveMeet`, `numericRecording`, `bitDigits`,
+`localResolution` and `bitNotRecording`. The remaining constructor cases
+name their own obligations. The selected paths still need extension through
+later suffixes, nested bodies and calls with active signatures. The example
+exports no soundness theorem. The three whole models remain regression
+targets for the general proof.
+
+`experimental-whole-batch` builds `BodyExpr` and runs
+[WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
+It checks 57 named results for dependencies outside `propext`,
+`Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 
 ## Receiver lookup sweep
 
@@ -94,7 +118,7 @@ include direct lookups and lookups after extending the local list.
 | `Whole/Records/AssumptionReads.lean:61` | `expressionSites` starts without a receiver and follows only receiver-free helpers. |
 | `Preservation/BodyBuilder.lean:118,157` | `scalar` checks named Int and Bool locals. Its receiver-field case is separate. |
 | `Preservation/Guards.lean:73` | `intTarget` chooses the current or enclosing lexical target for the scalar proof. |
-| `Whole/Records/BodyEntry.lean:23,24`, `Whole/Records/BodyExpr.lean:90,336` | Scope includes the receiver fallback. The expression proof splits on lexical lookup and leaves receiver agreement open. |
+| `Whole/Records/BodyEntry.lean:23,24`, `Whole/Records/BodyExpr.lean` (`lexicalRead`) | Scope covers lexical shadowing and the receiver fallback. Agreement with the recorded local resolution remains open. |
 | `Families/Records.lean:19,23`, `Preservation/MixedFields.lean:28`, `Preservation/RecordSource.lean:50`, `Whole/Records/ConstantFrame.lean:25` | Premises for local, constructor and constant derivations. |
 | `Calls/Composition.lean:35`, `Domains/Universal.lean:31,33,47`, `Preservation/GuardedBindings.lean:16`, `Preservation/Guards.lean:31,49,96,136,354,356,389`, `Preservation/LocalScope.lean:20,33`, `Preservation/ParamReturn.lean:48,53` | Lexical binding and scope extension proofs. |
 | `FragmentBranchRender.lean:24,40,44`, `FragmentDualTailTr.lean:21,33`, `FragmentFlagTr.lean:13,18`, `FragmentScopeTr.lean:20`, `FragmentSeqTr.lean:17,22,30`, `FragmentTypedRender.lean:17,33,47` | Proofs about parameters and bound variables in fragment grammars. |
