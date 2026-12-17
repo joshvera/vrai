@@ -1,0 +1,13 @@
+name: Install the pinned proof solver
+description: Use the same Z3 for initialization and ranking proofs
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: spock
+      run: |
+        # Ubuntu Z3 4.13.3 returns unknown for the quantified array witnesses in NV0.
+        python3 -m pip download -q --no-deps -d /tmp/z3w z3-solver==5.5.0.0
+        python3 -c "import zipfile,glob; zipfile.ZipFile(glob.glob('/tmp/z3w/*.whl')[0]).extract('z3_solver-5.5.0.0.data/data/bin/z3', '/tmp/z3w')"
+        sudo install -m 755 /tmp/z3w/z3_solver-5.5.0.0.data/data/bin/z3 /usr/local/bin/z3
+        z3 --version
