@@ -59,7 +59,7 @@ theorem Built.fairness (built : Built st q u main c x) (r : Readings st q u) :
   rw [fairOf,r.setting]
   cases eq : q "fairness" <;> rw [eq] at h
   · exact congrArg Except.ok h.symm
-  · rw [h]; rfl
+  · simp only [h, Except.mapError]
 
 theorem Built.flag (built : Built st q u main c x) (r : Readings st q u) :
     deadlockOf st = .ok x.deadlock := by
