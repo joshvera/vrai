@@ -121,6 +121,30 @@ private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
     | throw <| IO.userError "expected the sequenceSum limit"
   IO.println "Verified choose and sum binder, fuel and sequence controls"
 
+private def draw (secondKey : Bool) : SBinder :=
+  let fn : SExpr := .mk (.path ⟨[⟨"maps",30,34⟩],30,34⟩) ⟨30,34⟩
+  let d : SExpr := .mk (.set [truth,.mk (.bool secondKey) ⟨35,36⟩]) ⟨34,37⟩
+  let r : SExpr := .mk (.set [test]) ⟨37,41⟩
+  let call : SExpr := .mk (.call fn [.mk none d,.mk none r]) ⟨30,42⟩
+  .mk (.mk (.path ⟨[x],x.span⟩) x.span) (.in_ call) ⟨10,42⟩
+
+private def actionFits (n : Nat) (bs : List SBinder) (body : _root_.Surface.AnyBody) : Bool :=
+  @decide (BodyLimits.Scanned 6 ctx n (.action (.mk (.any bs body) ⟨9,22⟩)))
+    (by unfold BodyLimits.Scanned; exact success _)
+
+#eval show IO Unit from do
+  unless !actionFits 1 [] (.arms []) && actionFits 2 [] (.arms []) &&
+      !actionFits 3 [] (.arms [truth]) && actionFits 4 [] (.arms [truth]) do
+    throw <| IO.userError "unexpected empty any dispatch allowance"
+  unless !actionFits 4 [first] (.arms []) && actionFits 5 [first] (.arms []) &&
+      !actionFits 6 [first] (.arms [test,test]) && actionFits 7 [first] (.arms [test,test]) do
+    throw <| IO.userError "unexpected allowance after a typed binder"
+  -- A duplicate key makes one pick. Distinct keys force a second value-set visit.
+  unless !actionFits 10 [draw true] (.arms []) && actionFits 11 [draw true] (.arms []) &&
+      !actionFits 11 [draw false] (.arms []) && actionFits 12 [draw false] (.arms []) do
+    throw <| IO.userError "unexpected allowance for closed maps picks"
+  IO.println "Verified any arm and closed map allowances"
+
 end ScanExample
 
 /-- The old child premise could demand this impossible post-frame.
@@ -496,7 +520,8 @@ theorem tupleValueContexts :
     ``quantNil, ``anyBlock, ``anyEmpty, ``noUnion,
     ``noQuantFuel, ``noAnyFuel, ``noPickFuel, ``emptySetElements,
     ``emptyMapEntries, ``armsRun, ``anyBlockRun, ``branchesCons,
-    ``ArmPrefix.advance, ``repeatedArm, ``scannedRandom,
+    ``ArmPrefix.advance, ``repeatedArm, ``scannedRandom, ``armScans, ``anyEntries, ``drawVisits,
+    ``scannedPicks, ``scannedDraw, ``scannedAnyChildren, ``scannedAny,
     ``anyArms, ``scopeBinders, ``bindersRun, ``bindersCons,
     ``bindersInduction, ``booleanRun, ``anyNotValue, ``booleanNotStep,
     ``selectedTrace, ``choiceSuffix, ``guardOperand, ``anyVisit,

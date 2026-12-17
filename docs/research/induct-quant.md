@@ -1,5 +1,47 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 7, action scans and map picks
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+recovers the costs of `any` at arbitrary fuel. With `k` units the scan
+requires at least the binder count plus two. After a prefix of length
+`i`, the singleton domain gets `k-1-i`. A map draw gets `k-2-i`.
+Every arm or the step block gets `k-2` minus the binder count. Even
+when there are no arms, the last call to `trAny` must fit.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `scannedAny` at `BodyStmt.TailChildren`. It takes the checker
+entry, continuation and scope exit from the reached action. The
+checker prefix length selects the binder's scan by index. The two
+dispatch tests agree. An ordinary binder uses the scanner's caller
+context and translates in the updated scope. For a map draw the name
+write follows the checked domain and pattern recording. The proof
+constructs the suffix frame after the actual picks.
+
+`scannedDraw` uses the same pick argument for the map branch of
+`one_of`. At a draw with fuel `n+1`, the key and value sets get `n`.
+For `j` concrete keys the scan gives `j < n` and, when nonempty, checks
+the value set at `n-j`. [ClosedPicks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean)
+now requests each translation at exactly `n-1-i` after the first
+`i` temporary writes. It no longer requires all environments preserving
+the live variables. `PickInputs` still requires agreement of the
+source enumeration with successful target enumeration, freshness,
+and a child proof at each actual prefix. A symbolic draw never
+requests a concrete count or a repeated read.
+
+The scanner controls in [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+cover empty arms, one literal arm, a Boolean binder, repeated arms,
+and a map domain with duplicate or distinct Boolean keys. With the
+same value set the last two thresholds are 11 and 12 respectively.
+
+The combined-source check through `lane_lean.py` passed 159 axiom
+reports, 34 scanner controls and both tuple-map regressions. This uses
+the current quantifier modules and cached checker and statement support
+from before the changes through `fed6a707`. The hosted fragment build
+at checkpoint 6 exposed a name collision with `Records.Frame` outside
+that combined source. The parent now names `BodyStmt.Frame` and
+`BodyStmt.TupleLet.Input` explicitly.
+
 ## Checkpoint 6, action children
 
 [BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)

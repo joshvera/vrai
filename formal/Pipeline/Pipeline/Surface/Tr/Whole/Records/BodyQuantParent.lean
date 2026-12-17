@@ -461,15 +461,15 @@ theorem scannedAnyOrdinary {start : St} {Δ : TyEnv} {rest} {done : Bool}
     (here : LocalBinders rs d start whole budget Δ cx s acc (.mk p dom pos :: rest) (n+1) Φ Δ c)
     (path : AnyPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest))
     (head : (bindersFrom d false acc [.mk p dom pos]).run s = .ok (result,z))
-    (same : a.toCx = cx)
+    (same : a.toCx = BodyStmt.scanCx cx)
     (run : BodyLimits.domains visit a (n+2) .set [.mk p dom pos] = .ok done)
-    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
-    (inputs : BinderInputs l d n Φ Δ cx c c s z p dom) :
+    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l (BodyStmt.scanCx cx) j (.value e))
+    (inputs : BinderInputs l d n Φ Δ (BodyStmt.scanCx cx) c c s z p dom) :
     ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ SeparatedBinding (n+1) Φ Δ c p t σ z := by
   have site := scanAtPrefix (mode := .set) (left := []) (n := n+1) (bs := [])
     (b := .mk p dom pos) rfl run rfl
   obtain ⟨t,σ,value,bind⟩ := site.separated same (here.sameState.trans parent.symm)
-    (anyUnit path) here.owner child path.separate head inputs
+    (anyUnit (cx := cx) path) here.owner child path.separate head inputs
   exact ⟨t,σ,value,bind Δ (fun _ _ => rfl)⟩
 
 private theorem unionUnit {bs} {Δ : TyEnv}
@@ -967,5 +967,205 @@ theorem scannedRandom
   obtain ⟨r,term⟩ := body t σ m s u a _ source layout entry write checked leave post
     (sep.bind x.text) final
   exact ⟨σ,v,r,read,term⟩
+
+private theorem anyDispatch (item : SBinder) :
+    drawSite item = (mapsBinder item).map Prod.snd := by
+  unfold mapsBinder
+  split
+  · rename_i x path pat id kp fn name keys arg vals key pos
+    by_cases same : id.text = "maps" <;>
+      simp [drawSite,BodyLimits.simple,drawArgs,_root_.Surface.Expr.k,guard,same] <;> rfl
+  · rename_i miss
+    obtain ⟨p,dom,pos⟩ := item
+    cases dom with
+    | type => rfl
+    | in_ e =>
+      simp only [drawSite]
+      unfold BodyLimits.simple
+      split
+      · obtain ⟨kind,site⟩ := e
+        simp only [Option.isSome_some,↓reduceIte]
+        unfold drawArgs
+        dsimp only [_root_.Surface.Expr.k]
+        split
+        · exact False.elim (miss _ _ _ _ _ _ _ _ _ _ _ _ rfl)
+        · rfl
+      · rfl
+
+/-- Source enumeration must account for every concrete key returned
+by closedElems. A symbolic fallback makes no pick requests. -/
+def PickInputs (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx)
+    {kt : Ty} (vt : Ty) (keys vals : SExpr) (u : Tm Φ Γ (.set kt)) : Prop :=
+  ∀ ks : List (Tm Φ Γ kt), closedElems "maps" kt u.e = .ok ks →
+    BodyLimits.enumeration base keys = .ok (.closed ks.length) ∧
+    (∀ i, i < ks.length → c.temp s!"pick{i}" ∉ c.live) ∧
+    ∀ pre i rest, List.range ks.length = pre ++ i :: rest →
+      BodyStmt.Preserves c Γ (pickEnv c vt Γ pre) →
+      BodyLimits.AtTypeScan l base (n-ks.length) vals →
+      n-ks.length ≤ n-1-pre.length →
+      ∃ v, trAt (n-1-pre.length) Φ (pickEnv c vt Γ pre) c (.set vt) vals = .ok v
+
+theorem scannedPicks {kt vt : Ty} {keys vals : SExpr} {u : Tm Φ Γ (.set kt)}
+    (visits : PickVisits l cx (n+1) keys vals)
+    (child : PickInputs l n Φ Γ cx c vt keys vals u)
+    (ks : List (Tm Φ Γ kt)) (closed : closedElems "maps" kt u.e = .ok ks) :
+    ClosedPicks Φ Γ c n ks.length vt vals := by
+  obtain ⟨count,fresh,reads⟩ := child ks closed
+  obtain ⟨room,last⟩ := visits.paid _ count
+  refine ⟨room,fresh,?_⟩
+  intro pre i rest eq keep
+  have length := congrArg List.length eq
+  simp only [List.length_range,List.length_append,List.length_cons] at length
+  exact reads pre i rest eq keep (last (by omega)) (by omega)
+
+private theorem mapName {name : String} {keys vals : SExpr}
+    (dispatch : mapsBinder (.mk p dom pos) = some (name,keys,vals)) :
+    ∃ id path pat e,
+      p = .mk (.path ⟨[id],path⟩) pat ∧ id.text = name ∧ dom = .in_ e := by
+  generalize h : _root_.Surface.Binder.mk p dom pos = item at dispatch
+  unfold mapsBinder at dispatch
+  split at dispatch
+  · split at dispatch
+    · cases dispatch
+      cases h
+      exact ⟨_,_,_,_,rfl,rfl,rfl⟩
+    · contradiction
+  · contradiction
+
+/-- The draw case requested by ActionLetChildren. The same closed-pick
+argument works at statement depth and at the smaller any binder depth. -/
+theorem scannedDraw {name : String} {keys vals : SExpr}
+    (scan : BodyLimits.PicksScan (BodyStmt.scanCx cx) n keys vals)
+    (children :
+      BodyLimits.Scanned 1000 (BodyStmt.scanCx cx) (n-1) (.value keys) →
+      BodyLimits.Scanned 1000 (BodyStmt.scanCx cx) (n-1) (.value vals) →
+      ∃ (kt vt : Ty) (u : Tm Φ Γ (.set kt)) (w : Tm Φ Γ (.set vt)),
+        τ = .map kt vt ∧ tr (n-1) Φ Γ cx keys = .ok ⟨.set kt,u⟩ ∧
+        tr (n-1) Φ Γ cx vals = .ok ⟨.set vt,w⟩ ∧
+        PickInputs 1000 (n-1) Φ Γ (BodyStmt.scanCx cx) cx vt keys vals u) :
+    BodyStmt.MapsChild Φ Γ cx n alg name keys vals τ := by
+  have visits := drawVisits scan
+  obtain ⟨kt,vt,u,w,rfl,left,right,reads⟩ := children visits.left visits.right
+  cases n with
+  | zero => rw [tr.eq_def] at left; contradiction
+  | succ n => exact mapsChild left right (scannedPicks visits reads)
+
+/-- The map operand checks as one set expression. The translator visits
+its two arguments separately and may revisit the right argument. -/
+def AnyInputs (rs : BodyLimits.RequestRoots st) (l d : Nat) (start : St)
+    (whole : List SBinder) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) : Prop :=
+  ∀ s z a r p dom pos rest n Δ c,
+    LocalBinders rs d start whole budget Δ cx s a (.mk p dom pos :: rest) (n+1) Φ Δ c →
+    AnyPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest) →
+    (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,z) →
+    match mapsBinder (.mk p dom pos) with
+    | none => BinderInputs l d n Φ Δ (BodyStmt.scanCx cx) c c s z p dom
+    | some (name,keys,vals) =>
+      ∀ e t b m i v, dom = .in_ e → d = i+1 →
+        (Check.exprAt i e none).run s = .ok (v,b) → v.ty = .set t →
+        (Check.notePat p.sp t).run b = .ok ((),m) →
+        (Check.bind name t).run m = .ok ((),z) →
+        BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.value keys) →
+        BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.value vals) →
+        BodyStmt.Frame b Δ c ∧
+        ∃ (kt vt : Ty) (u : Tm Φ Δ (.set kt)) (w : Tm Φ Δ (.set vt)),
+          Front.lay c.st Front.layDepth t = some (.map kt vt) ∧
+          tr n Φ Δ c keys = .ok ⟨.set kt,u⟩ ∧ tr n Φ Δ c vals = .ok ⟨.set vt,w⟩ ∧
+          PickInputs l n Φ Δ (BodyStmt.scanCx cx) c vt keys vals u
+
+variable {body : _root_.Surface.AnyBody}
+
+theorem scannedAnyChildren {start : St}
+    (parent : cx.st = st)
+    (scan : BodyLimits.Scanned (l+1) (BodyStmt.scanCx cx) (budget+2)
+      (.action (.mk (.any whole body) sp)))
+    (children : AnyInputs rs l d start whole budget Φ Γ cx) :
+    AnyChildren rs d start whole budget Φ Γ cx := by
+  intro s z a r p dom pos rest n Δ c here path head
+  specialize children s z a r p dom pos rest n Δ c here path head
+  obtain ⟨prior,eq,_,cost⟩ := here.prefixRun
+  have entry := anyEntries (n := budget+1) scan (.mk p dom pos,prior.length) (by
+    rw [eq,List.zipIdx_append,List.zipIdx_cons,Nat.zero_add]
+    exact List.mem_append_right _ (.head _))
+  change AnyEntry l _ (budget+1-prior.length) (.mk p dom pos) at entry
+  rw [show budget+1-prior.length = n+2 by omega,AnyEntry,anyDispatch] at entry
+  cases hit : mapsBinder (.mk p dom pos) with
+  | none =>
+    rw [hit] at children entry
+    obtain ⟨_,_,_,same,run,child⟩ := entry
+    exact scannedAnyOrdinary parent here path head same run child children
+  | some args =>
+    obtain ⟨name,keys,vals⟩ := args
+    rw [hit] at children entry
+    change PickVisits l (BodyStmt.scanCx cx) (n+1) keys vals at entry
+    obtain ⟨id,pathSp,pat,e,rfl,rfl,rfl⟩ := mapName hit
+    obtain ⟨t,b,m,checked,note,write,_⟩ := nameRun head
+    obtain ⟨i,v,depth,operand,ty⟩ := domainValue checked
+    obtain ⟨frame,kt,vt,u,w,layout,left,right,reads⟩ :=
+      children e t b m i v rfl depth operand ty note write entry.left entry.right
+    exact ⟨kt,vt,u,w,left,right,scannedPicks entry reads,
+      fun keep => (afterNote frame note).afterChoice path.separate keep write layout⟩
+
+/-- The body is checked in the final binder scope. For repeated arms the
+prefix and suffix runs identify the particular visit in that scope. -/
+def AnyBodyInputs (rs : BodyLimits.RequestRoots st) (d : Nat) (state : Check.Ty)
+    (before after : St) (whole : List SBinder) (body : _root_.Surface.AnyBody)
+    (budget : Nat) (Γ : TyEnv) (cx : Cx) (alg : Alg Φ F) (out : Out Φ F) : Prop :=
+  ∀ s a m z, Check.enter.run before = .ok ((),s) →
+    (Check.bindersAt (d+1) whole false).run s = .ok (a,m) →
+    Check.leave.run z = .ok ((),after) →
+    ∀ σ, Front.lay st Front.layDepth state = some σ → BodyStmt.Handles Φ σ F alg out →
+    ∀ n Δ c, LocalBinders rs d s whole budget Δ cx m a [] n Φ Δ c →
+    AnyPrefix Φ Γ cx whole budget n Δ c [] →
+    match (generalizing := false) body with
+    | .block (.mk xs e pos) =>
+      (Check.stepBlockAt (d+1) (.mk xs e pos) state).run m = .ok ((),z) →
+      BodyLimits.Scanned 999 (BodyStmt.scanCx cx) n (.block true (.mk xs e pos)) →
+      ∃ a, trBlockA n Φ Δ c F alg out xs e = .ok a
+    | .arms es => ∀ u v e rest, ArmPrefix (d+1) state m es u (e :: rest) →
+      (Check.stepBranchAt (d+1) e state).run u = .ok ((),v) →
+      (branches (d+1) state rest).run v = .ok ((),z) →
+      BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
+      BodyLimits.Scanned 999 (BodyStmt.scanCx cx) n (.action e) →
+      ∃ a, trA n Φ Δ c F alg out e = .ok a
+
+/-- The statement tail pays for action dispatch and the last call to
+trAny. Its residual allowance is shared by the alternative branches. -/
+theorem scannedAny
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+2) state before [] (.mk (.any whole body) sp)
+      after k Γ cx alg out)
+    (children : ∀ s, Check.enter.run before = .ok ((),s) →
+      AnyInputs rs 999 d s whole (k-2) Φ Γ cx)
+    (finish : AnyBodyInputs rs d state before after whole body (k-2) Γ cx alg out) :
+    BodyStmt.TailChildren Γ cx alg out state τ (d+1) k before after
+      (.mk (.any whole body) sp) := by
+  intro _ scan
+  obtain ⟨room,visits⟩ := armScans (d := 999) scan
+  obtain ⟨budget,rfl⟩ : ∃ budget, k = budget+2 := ⟨k-2,by omega⟩
+  obtain ⟨s,a,m,z,enter,run,checked,leave⟩ := anyVisit selected here
+  obtain ⟨σ,layout,handles⟩ := here.continuation
+  have initial := LocalBinders.enter (d := d) (budget := budget) (whole := whole)
+    (Φ := Φ) selected here.site.scan here.site.frame here.site.finalState
+    (by simp [(stmtCaller here.site.path).2]) (by omega) enter
+  have inputs := scannedAnyChildren (l := 999) (budget := budget) here.site.finalState scan
+    (children s enter)
+  refine anyBinders (b := body) (state := state) (alg := alg) (out := out)
+    run initial here.site.path.separate inputs checked ?_
+  intro n Δ c suffix path
+  specialize finish s a m z enter run leave σ layout handles n Δ c suffix path
+  obtain ⟨prior,eq,_,cost⟩ := suffix.prefixRun
+  rw [eq,List.append_nil,show budget+2-2-prior.length = n by omega] at visits
+  cases body with
+  | block block =>
+    obtain ⟨xs,e,pos⟩ := block
+    exact fun checked => finish checked visits
+  | arms es =>
+    intro u v e rest earlierRun head remaining injective distinct
+    apply finish u v e rest earlierRun head remaining injective distinct
+    obtain ⟨earlier,split,_⟩ := earlierRun
+    apply visits e
+    rw [split]
+    exact List.mem_append_right _ (.head _)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

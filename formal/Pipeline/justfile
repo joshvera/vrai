@@ -196,7 +196,8 @@ experimental-whole-batch:
     grep -Fxq 'Verified tuple-map constant and receiver controls' "$log"
     grep -Fxq 'Verified set filter and map key fuel boundaries' "$log"
     grep -Fxq 'Verified choose and sum binder, fuel and sequence controls' "$log"
-    grep -Fxq 'Verified 152 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified any arm and closed map allowances' "$log"
+    grep -Fxq 'Verified 159 quantifier axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
     lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
