@@ -1,14 +1,79 @@
 import Pipeline.Surface.Tr.Whole.Records.JointSites
 import Pipeline.Surface.Tr.Props
 
-/-! F0019 / #449. Measure a constant by replaying its request against a
-persistent copy of the recording. Vary only the cost of the selected
-lookup. Two adjacent probes must straddle the transition from a fixed
-refusal to fuel exhaustion. The translator (including its refusal
-stability theorem) is unchanged. Neither probe can translate the request
-successfully. Reach does not import this module. -/
+/-! F0019 / #449. Restrict the source walk to routes without strategy
+retries or repeated evaluation. Only after the entire walk succeeds may
+a cutoff comparison veto a proposed budget. It never chooses a budget.
+This is a conservative screen, not instrumentation of trFull. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Joint
 open _root_.Surface
+
+/-- trFields iterates over the declared fields and looks each one up
+by name. Require a bijection with explicit values in the source. -/
+private def directFields (cx : Cx) (sp : Span) (fs : List (Ident × Option SExpr)) : Bool :=
+  match cx.tyAtRec cx.unit sp with
+  | none => false
+  | some ty => match cx.structFields ty with
+    | .error _ => false
+    | .ok fields =>
+      let names := fields.map (·.name)
+      let given := fs.map (·.1.text)
+      names.eraseDups == names && given.length == names.length &&
+        names.all given.contains && fs.all (·.2.isSome)
+
+/-- Positive list of expression routes with one descent per source
+child. In particular no match dispatch, expansion of a domain or
+ordinary call can enter through the general expression case. -/
+private def directExpr (st : Check.St) (w : Work) (e : SExpr) : Bool :=
+  let .mk k sp := e
+  let cx := w.cx st
+  match k with
+  | .int _ | .bool _ => true
+  | _ =>
+    if (cx.wantAtRec w.unit sp).isSome then false else
+    match k with
+    | .path p =>
+      match w.mode, resolve st w with
+      | .tr, some (.fn _) => false
+      | .tr, _ => true
+      | _, some (.fn key) => w.unit == 0 && pathKey st 0 p == key
+      | _, _ => false
+    | .call (.mk (.path ⟨[op],_⟩) _) args =>
+      match w.mode,args with
+      | .choice,[.mk _ (.mk (.set _) _)] => op.text == "one_of"
+      | .trTemp,[.mk none _] => op.text == "always" || op.text == "eventually"
+      | .trTemp,[.mk none _,.mk none _] => op.text == "leads_to"
+      | .trFairIn,[.mk none _] => op.text == "weakly_fair" || op.text == "strongly_fair"
+      | _,_ => false
+    | .closure .. => w.mode == .trTemp || w.mode == .trFairIn
+    | .method _ m [_] =>
+      (m.text == "contains" || m.text == "contains_key") &&
+        (match cx.resAtRec w.unit m.span with
+        | some (.fn _) => false
+        | _ => true)
+    | .struct _ [] fs none => directFields cx sp fs
+    | .binary _ a b => (bvAt cx a.sp).isNone && (bvAt cx b.sp).isNone
+    | .selfValue | .tuple .. | .seq .. | .set .. | .map .. | .unary ..
+    | .range .. | .field .. | .component .. | .index .. | .if_ .. | .block .. => true
+    | _ => false
+
+/-- Check every pending node, including silent nodes and the bodies
+reached through constants and derived fields. Re-entering a pure
+function can retry inlining. Other active edges are cycle errors.
+An action-valued let could invoke its continuation several times.
+Generated bounds can be shared by multiple fields. -/
+def singleVisit (st : Check.St) (w : Work) : Bool :=
+  let retry := (target st w).any fun t => t.pureFn && w.active.contains t.name
+  if w.pos.group.startsWith "bound:" || retry then false else
+  match w.part with
+  | .entry (.const ..) | .entry (.atoms ..) => true
+  | .clause (.mk (.call ..) _) => true
+  | .pat (.mk (.path ⟨[_],_⟩) _) | .ty (.mk (.path ..) _) => true
+  | .block (.mk [] _ _) | .block (.mk (.require _ _ :: _) _ _) => true
+  | .block (.mk (.let_ (.mk (.path ⟨[_],_⟩) _) none e _ :: _) _ _) =>
+    (calledAction (w.cx st) e).isNone
+  | .expr e => directExpr st w e
+  | _ => false
 
 namespace Budget
 
@@ -55,14 +120,6 @@ private def redirect (st : Check.St) : Key → Check.St
 /-- Restrict each replay to its own indexed request, even in a model
 with another malformed request. A closed binding starts at Source 1000. -/
 private def run (st : Check.St) (p : Position) : E Unit := do
-  if p.group.startsWith "bound:" then
-    let key := (p.group.drop 6).toString
-    discard (trBound 1000 .empty (fun _ => none) { st, unit := 0, fn := "type_ok" } key)
-    return
-  if p.group == "field" then
-    let (c,S) ← stateOf st
-    discard (typeOkOf st c S 0)
-    return
   let some entry := st.model.entries[p.entry]? | throw "missing entry"
   if let .const n v _ := entry then
     let cx : Cx := { st, unit := 0, fn := "", consts := [n.text] }
@@ -108,13 +165,6 @@ def isolated (st : Check.St) (caller : String) (q : Key) (k n : Nat) : E Unit :=
     let cx : Cx := { st := changed, unit := u, key := caller, fn := "" }
     discard (tr k .empty (fun _ => none) cx (.mk (.path ⟨[],sp⟩) sp))
 
-private def findCut (before : Nat → Bool) : Nat → Nat → Nat → Nat
-  | 0,lo,_ => lo
-  | n+1,lo,hi =>
-    if hi ≤ lo+1 then lo else
-    let mid := (lo+hi)/2
-    if before mid then findCut before n mid hi else findCut before n lo mid
-
 private def reply : E Unit → Option String
   | .ok _ => none
   | .error msg => some msg
@@ -123,31 +173,30 @@ private theorem replied {x : E Unit} {s : String} (h : reply x = some s) :
     x = .error s := by
   cases x <;> simp_all [reply]
 
-/-- First vary the size of the value inside the request, then vary the
-fuel of tr on the isolated path to reproduce that boundary. No fixed
-wrapper cost enters the result. Both searches only propose candidates.
-All five translator outcomes must agree before emitting a budget. -/
-def measure (st : Check.St) (p : Position) (caller : String) (q : Key) : Option Nat :=
+/-- Check the candidate from Work without searching for a replacement.
+From tr on a path, trPath, trDest, trAt and tr on the tuple lead to
+trList with k - 5. The adjacent cases of padding_cut require n + 2 there.
+The five outcomes concern modified requests only. They cannot establish
+that the original request took the same route. -/
+def confirms (st : Check.St) (p : Position) (caller : String) (q : Key) (k : Nat) : Bool :=
   let attempt := replay st p q
   let path := isolated st caller q
-  let n := findCut (fun i => reply (attempt i) == some stop) 10 0 1000
-  let k := findCut (fun j => reply (path j n) == some exhausted) 10 0 1000 + 1
+  let n := k - 7
   if reply (attempt n) = some stop ∧ reply (attempt (n+1)) = some exhausted ∧
       reply (path k n) = some stop ∧ reply (path k (n+1)) = some exhausted ∧
-      reply (path (k-1) n) = some exhausted then some k
-  else none
+      reply (path (k-1) n) = some exhausted then true
+  else false
 
 def Witness (st : Check.St) (p : Position) (caller : String) (q : Key) (k : Nat) : Prop :=
   ∃ n, replay st p q n = .error stop ∧ replay st p q (n+1) = .error exhausted ∧
     isolated st caller q k n = .error stop ∧ isolated st caller q k (n+1) = .error exhausted ∧
     isolated st caller q (k-1) n = .error exhausted
 
-theorem measured {st p caller q k} (hit : measure st p caller q = some k) :
+theorem confirmed {st p caller q k} (hit : confirms st p caller q k = true) :
     Witness st p caller q k := by
-  simp only [measure] at hit
+  simp only [confirms] at hit
   split at hit
   · rename_i ok
-    rw [← Option.some.inj hit]
     exact ⟨_,replied ok.1,replied ok.2.1,replied ok.2.2.1,
       replied ok.2.2.2.1,replied ok.2.2.2.2⟩
   · contradiction

@@ -3,8 +3,8 @@ import Pipeline.Surface.Tr.Whole.Records.JointSplit
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
 /-! F0019 / #449. An occurrence-sensitive trace. Source traversal fixes the
-order and identities. Constant budgets come from the corresponding
-translator lookup. Neither traversal nor measurement calls trFull. -/
+order, identities and candidate fuel. Screen the whole walk before
+checking any candidate. Neither pass calls trFull. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Joint
 open _root_.Surface
 
@@ -58,24 +58,11 @@ private def event (st : Check.St) (w : Work) : Option (Span × Payload) := do
       | _ => return (p.span,.reference k)
     | _ => none
 
-/-- A constant has no fallback to the traversal's estimate. A failure
-to reach the lookup makes the walk inconclusive. -/
-def budget (st : Check.St) (w : Work) : Option Nat :=
-  match event st w with
-  | some (_,.constant ..) => (query st w).bind (Budget.measure st w.pos (w.inst.getD ""))
-  | _ => some w.fuel
-
 def emit (st : Check.St) (w : Work) : List Use :=
   (event st w).toList.map fun (s,payload) =>
     ⟨st.model.name.text,w.pos,w.unit,s,w.inst.getD "",query st w,
      (target st w).map (fun t => (t.work.unit,t.decl)),w.scope,w.active,
-     (budget st w).getD 0,payload,w.restart⟩
-
-/-- Recursive pure calls still emit their site and evaluate their arguments.
-A cycle through a constant or an action is an error instead. -/
-def visitKids (st : Check.St) (w : Work) :=
-  (children st w).filter fun x =>
-    !(x.stamp.any fun stamp => w.active.contains stamp.1)
+     w.fuel,payload,w.restart⟩
 
 inductive Problem where
   | unfinished
@@ -83,6 +70,7 @@ inductive Problem where
   | unresolved (p : Position)
   | cycle (p : Position)
   | exhausted (p : Position)
+  | inconclusive (p : Position)
   | unobserved (p : Position)
   | ambiguous (p : Position)
   deriving Repr, BEq
@@ -101,10 +89,9 @@ private def structuralProblem (st : Check.St) (w : Work) : Option Problem := Id.
   return none
 
 def problem (st : Check.St) (w : Work) : Option Problem :=
-  match budget st w with
-  | none => some (.unobserved w.pos)
-  | some 0 => some (.exhausted w.pos)
-  | some (_+1) => structuralProblem st w
+  if !singleVisit st w then some (.inconclusive w.pos)
+  else if w.fuel == 0 then some (.exhausted w.pos)
+  else structuralProblem st w
 
 def ordered (g : Graph) (st : Check.St) : List Work :=
   let es := entries st
@@ -121,15 +108,15 @@ def walk (st : Check.St) :
   | n+1, w::ws =>
     match problem st w with
     | some err => .error err
-    | none => (walk st n (visitKids st w ++ ws)).map (emit st w ++ ·)
+    | none => (walk st n (children st w ++ ws)).map (emit st w ++ ·)
 
 private def route (x : Use) : Option String × List Nat :=
   match x.restart with
   | some (k,n) => (some k,x.pos.path.drop n)
   | none => (none,x.pos.path)
 
-/-- A replay stops at the first matching lookup. Do not borrow its
-budget for a second path to the same site within that item. Repeated
+/-- A replay stops at the first matching lookup. It cannot check a
+second path to the same site within that item. Repeated
 references to a predicate are safe when they re-enter the same block
 at the same relative path. Each occurrence still has its full position. -/
 def ambiguous (xs : List Use) : Option Position := Id.run do
@@ -143,12 +130,23 @@ def ambiguous (xs : List Use) : Option Position := Id.run do
     seen := seen.insert address (route x)
   return none
 
+def failedCheck (st : Check.St) (x : Use) : Bool :=
+  match x.payload with
+  | .constant .. => match x.lookupKey with
+    | none => true
+    | some q => !Budget.confirms st x.pos x.caller q x.fuel
+  | _ => false
+
+/-- Only compare cutoffs after checking all routes, including branches
+later than the read under test. There is no partial result on refusal. -/
 def trace (g : Graph) (st : Check.St) (steps : Nat) : Except Problem (List Use) :=
   match walk st steps (ordered g st) with
   | .error e => .error e
   | .ok xs => match ambiguous xs with
-    | none => .ok xs
     | some p => .error (.ambiguous p)
+    | none => match xs.find? (failedCheck st) with
+      | some x => .error (.unobserved x.pos)
+      | none => .ok xs
 
 /-- The derivation records the whole work list. Neither a caller-chosen
 subsequence nor a successful trace equation is a constructor. -/
@@ -156,7 +154,7 @@ inductive Visits (st : Check.St) :
     List Work → Nat → List Use → Prop where
   | done : Visits st [] 0 []
   | step {w ws n xs} (ok : problem st w = none)
-      (rest : Visits st (visitKids st w ++ ws) n xs) :
+      (rest : Visits st (children st w ++ ws) n xs) :
       Visits st (w::ws) (n+1) (emit st w ++ xs)
 
 variable {g : Graph} {st : Check.St}
@@ -190,7 +188,7 @@ theorem visits_of_success (ok : walk st n ws = .ok xs) :
       cases h : problem st w with
       | some => simp [h] at ok
       | none =>
-        cases tail : walk st n (visitKids st w ++ ws) with
+        cases tail : walk st n (children st w ++ ws) with
         | error => simp [h,tail,Except.map] at ok
         | ok rest =>
           have eq : emit st w ++ rest = xs := by simpa [h,tail,Except.map] using ok
@@ -198,33 +196,38 @@ theorem visits_of_success (ok : walk st n ws = .ok xs) :
           obtain ⟨k,v⟩ := ih tail
           exact ⟨k+1,.step h v⟩
 
-/-- Every emitted constant on a completed walk is tied to an actual
-cutoff in the indexed request and the same cutoff at the reported
-fuel of tr on that path. This also applies outside the fixtures. -/
-theorem Visits.measured (h : Visits st ws n xs) {x : Use} (mem : x ∈ xs)
-    {key slot number} (read : x.payload = .constant key slot number) :
-    ∃ q, x.lookupKey = some q ∧
-      Budget.Witness st x.pos x.caller q x.fuel := by
+/-- A route outside the single-visit fragment, even if there would
+be no Use for the offending node. -/
+inductive Unsafe (st : Check.St) : List Work → Prop where
+  | here {w ws} (hazard : singleVisit st w = false) : Unsafe st (w::ws)
+  | later {w ws} (rest : Unsafe st (children st w ++ ws)) : Unsafe st (w::ws)
+
+theorem Visits.noUnsafe (h : Visits st ws n xs) : ¬ Unsafe st ws := by
   induction h with
-  | done => cases mem
-  | @step w tail _ _ ok _ ih =>
-    rcases List.mem_append.mp mem with now | later
-    · unfold emit at now
-      obtain ⟨⟨s,p⟩,ev,rfl⟩ := List.mem_map.mp now
-      change p = .constant key slot number at read
-      subst p
-      have e : event st w = some (s,.constant key slot number) := by
-        simpa using ev
-      cases b : budget st w with
-      | none => simp [problem,b] at ok
-      | some k =>
-        cases q : query st w with
-        | none => simp [budget,e,q] at b
-        | some site =>
-          have hit : Budget.measure st w.pos (w.inst.getD "") site = some k := by
-            simpa only [budget,e,q,Option.bind_some] using b
-          exact ⟨site,rfl,Budget.measured hit⟩
-    · exact ih later
+  | done => intro bad; cases bad
+  | step ok _ ih =>
+    intro bad
+    cases bad with
+    | here hazard => simp [problem,hazard] at ok
+    | later rest => exact ih rest
+
+/-- Executable success excludes every unsupported node and every
+failed cutoff check. Neither property assumes TraceCovered. -/
+theorem trace_screened (ok : trace g st n = .ok xs) :
+    ¬ Unsafe st (ordered g st) ∧ xs.find? (failedCheck st) = none := by
+  cases hit : walk st n (ordered g st) with
+  | error => simp [trace,hit] at ok
+  | ok us =>
+    obtain ⟨_,v⟩ := visits_of_success hit
+    refine ⟨v.noUnsafe,?_⟩
+    cases a : ambiguous us with
+    | some => simp [trace,hit,a] at ok
+    | none =>
+      cases c : us.find? (failedCheck st) with
+      | some => simp [trace,hit,a,c] at ok
+      | none =>
+        have eq : us = xs := by simpa only [trace,hit,a,c,Except.ok.injEq] using ok
+        exact eq ▸ c
 
 theorem visited_root {w : Work} (hw : w ∈ ordered g st) :
     Reach st (seeds g st) w := by
@@ -241,10 +244,10 @@ theorem visited_root {w : Work} (hw : w ∈ ordered g st) :
 
 private theorem advance {w : Work}
     (roots : ∀ x ∈ w::ws, Reach st (seeds g st) x) :
-    ∀ x ∈ visitKids st w ++ ws, Reach st (seeds g st) x := by
+    ∀ x ∈ children st w ++ ws, Reach st (seeds g st) x := by
   intro x hx
   rcases List.mem_append.mp hx with kid | sibling
-  · exact .child (roots _ (.head _)) (List.mem_filter.mp kid).1
+  · exact .child (roots _ (.head _)) kid
   · exact roots _ (.tail _ sibling)
 
 /-- A lookup in a prefix of walk, even when the site emits no event
@@ -252,7 +255,7 @@ or the walk stops there. In particular this includes local shadows. -/
 inductive Inspects (st : Check.St) (q : Key) : List Work → Prop where
   | here {w ws} (site : query st w = some q) : Inspects st q (w::ws)
   | later {w ws} (ok : problem st w = none)
-      (rest : Inspects st q (visitKids st w ++ ws)) : Inspects st q (w::ws)
+      (rest : Inspects st q (children st w ++ ws)) : Inspects st q (w::ws)
 
 theorem inspected_reachable {q : Key} (h : Inspects st q (ordered g st)) :
     Reachable g st q := by
@@ -280,6 +283,7 @@ structure TraceCovered (g : Graph) (st : Check.St)
   clear : Clear g st
   visits : ∃ n, Visits st (ordered g st) n xs
   distinctRoutes : ambiguous xs = none
+  checked : xs.find? (failedCheck st) = none
 
 variable {j : Inventory}
 
@@ -287,7 +291,19 @@ theorem TraceCovered.trace_eq (h : TraceCovered g st j xs) :
     ∃ n, ∀ extra, trace g st (extra + n) = .ok xs := by
   obtain ⟨n,v⟩ := h.visits
   refine ⟨n,fun extra => ?_⟩
-  simp only [trace,v.run extra,h.distinctRoutes]
+  simp only [trace,v.run extra,h.distinctRoutes,h.checked]
+
+/-- The evidence is for the five counterfactual outcomes at the
+source budget. It is not a log of the unmodified translator. -/
+theorem TraceCovered.confirmed (h : TraceCovered g st j xs) {x : Use} (mem : x ∈ xs)
+    {key slot number} (read : x.payload = .constant key slot number) :
+    ∃ q, x.lookupKey = some q ∧ Budget.Witness st x.pos x.caller q x.fuel := by
+  have check := List.find?_eq_none.mp h.checked x mem
+  cases q : x.lookupKey with
+  | none => simp [failedCheck,read,q] at check
+  | some site =>
+    refine ⟨site,rfl,Budget.confirmed ?_⟩
+    simpa [failedCheck,read,q] using check
 
 theorem uses_unique (a : TraceCovered g st j xs)
     {other : Inventory} (b : TraceCovered g st other ys) : xs = ys := by

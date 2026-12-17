@@ -12,7 +12,8 @@ open _root_.Surface
     ``IndexedSplit.projected,``IndexedSplit.absent,``Projects.points,``Projects.flag,
     ``Projects.readings,``recorded_effective,``inspected_reachable,
     ``firstConflict_sound,``clear_excludes_hit,``Visits.run,``visits_of_success,
-    ``Budget.padding_cut,``Budget.measured,``Visits.measured,
+    ``Budget.padding_cut,``Budget.confirmed,``Visits.noUnsafe,``trace_screened,
+    ``TraceCovered.confirmed,
     ``Visits.reachable,``TraceCovered.trace_eq,``TraceCovered.lookup,``uses_unique,
     ``Corresponds.length,``LocalRoots.bindings,``LocalRoots.closed,``LocalRoots.fairness]
   for thm in audited do
@@ -432,8 +433,11 @@ private def setContains (g : Graph) (st : Check.St) : Except String Unit := do
   unless read.fuel == 996 do throw "contains argument budget"
   let some q := read.lookupKey | throw "missing argument key"
   -- A different request must not borrow this observation.
-  if (Budget.measure probe { read.pos with item := 1 } read.caller q).isSome then
+  if Budget.confirms probe { read.pos with item := 1 } read.caller q read.fuel then
     throw "accepted a read from a different item"
+  for wrong in [read.fuel - 1,read.fuel + 1] do
+    if Budget.confirms probe read.pos read.caller q wrong then
+      throw s!"accepted wrong candidate {wrong}"
   -- Reuse one recorded site as both operands of equality. trBinary
   -- charges different budgets on the two sides. Replaying the first
   -- hit for both positions would silently give the wrong second answer.
@@ -490,28 +494,25 @@ def differential (g : Graph) : Except String Unit := do
 
 end Budgets
 
-/-- Both requests must translate before the trace can be tested.
-Report both results, so the first mismatch cannot mask the other. -/
-private def visits (g : Graph) (name group : String) : Except String (List Nat) := do
+/-- These are translatable models. Refusing the source or silently
+omitting a read would mask the error in the trace. -/
+private def result (g : Graph) (name : String) : Except String (Except Problem (List Use)) := do
   let st ← Front.run g name
   discard (trFull st)
-  match trace g st 20000 with
-  | .ok xs => return (modelReads group xs).map Use.fuel
-  | .error (.unobserved p) =>
-    unless p.group == group do throw s!"{name}: wrong refusal group"
-    return []
-  | .error why => throw s!"{name}: {repr why}"
+  return trace g st 20000
 
 def inconclusive (g : Graph) : Except String Unit := do
-  let flat ← visits g "constructors" "invariants"
-  let maps ← visits g "choices" "next"
-  unless flat.isEmpty && maps.isEmpty do
-    throw s!"unexpected budgets for constructors {repr flat} and map choices {repr maps}"
-
-def characterize (g : Graph) : Except String String := do
-  let wrong := "unexpected budgets for constructors [994] and map choices [995]"
-  requireError (inconclusive g) wrong
-  return wrong
+  for (name,group) in [("constructors","invariants"),("choices","next"),("nested","invariants")] do
+    match ← result g name with
+    | .error (.inconclusive p) =>
+      unless p.group == group && p.item == 0 && !p.path.isEmpty do
+        throw s!"{name}: wrong refusal site {repr p}"
+    | .error why => throw s!"{name}: wrong refusal {repr why}"
+    | .ok xs => throw s!"{name}: unexpected budgets {repr ((modelReads group xs).map Use.fuel)}"
+  -- The same graph also has a direct read and unreachable retrying declarations.
+  let .ok direct ← result g "direct" | throw "unreachable declarations blocked a direct read"
+  unless (modelReads "invariants" direct).map Use.fuel == [998] do
+    throw "wrong direct sibling budget"
 
 def exercise (g : Graph) : Except String Unit := do
   Budgets.differential g
@@ -537,7 +538,8 @@ def main : List String → IO Unit
     let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile path) >>= Surface.decodeGraph)
     IO.ofExcept (Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls.exercise g)
     let v ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile extra) >>= Surface.decodeGraph)
-    IO.println (← IO.ofExcept (Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls.characterize v))
+    IO.ofExcept (Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls.inconclusive v)
+    IO.println "Checked 3 inconclusive visit traces and 1 direct sibling"
     IO.println "Matched 60 constant read budgets against local rules across 10 models"
     IO.println "Checked joint split, clash priority, occurrence traces and retention controls on 10 models"
   | _ => throw <| IO.userError "expected both exported joint fixtures"

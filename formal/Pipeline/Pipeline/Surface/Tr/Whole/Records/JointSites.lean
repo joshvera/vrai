@@ -45,7 +45,7 @@ action can delegate to tr, whereas an inline action first binds parameters. -/
 inductive Mode where
   | behavior | predicate | property | trTemp | trFairIn
   | tr | trAt | trDest | trLetValue | trBlock | trBlockAt
-  | trA | inlineA | trBlockA | inlineFn
+  | trA | inlineA | trBlockA | inlineFn | choice
   deriving BEq, Hashable
 
 abbrev Stamp := String × Nat × Nat × Nat × Option String × Mode
@@ -119,8 +119,14 @@ private def blockKids (st : Check.St) (w : Work) : SBlock → List Work
     | .require e _ => [w.expression st .trAt fuel e,rest]
     | .let_ p t e loc =>
       let action := w.mode == .trBlockA
-      let k := if action then fuel - 1 else fuel -- trLet
-      let value := if action && (calledAction (w.cx st) e).isSome then
+      -- trBlockA enters the set and the continuation directly for one_of.
+      let choice := action && (match p,e with
+        | .mk (.path ⟨[_],_⟩) _,.mk (.call (.mk (.path ⟨[op],_⟩) _) [_]) _ =>
+          op.text == "one_of"
+        | _,_ => false)
+      let k := if action && !choice then fuel - 1 else fuel -- trLet
+      let value := if choice then w.enter .choice k (.expr e)
+        else if action && (calledAction (w.cx st) e).isSome then
           w.expression st .inlineA k e
         else
           let dest := t.any fun ty => match (w.cx st).letAnnotation ty e.sp with
@@ -159,6 +165,7 @@ private def exprKids (st : Check.St) (w : Work) (e : SExpr) : List Work :=
   let argsAt := fun (args : List SArg) =>
     args.zipIdx.map fun (a,i) =>
       if formula then ex (argExpr a)
+      else if w.mode == .choice then atMode .tr w.fuel (argExpr a)
       else
         let bind := if w.mode == .inlineA then fuel else fuel - 2
         atMode .trDest (bind - i - 1) (argExpr a)
@@ -181,9 +188,12 @@ private def exprKids (st : Check.St) (w : Work) (e : SExpr) : List Work :=
       | .mk (.genericPath _ ts _) _ => ts.map ty
       | _ => [ex c]
     before ++ argsAt args
-  | .method recv _ args =>
+  | .method recv m args =>
     let k := if w.mode == .inlineA then fuel else fuel - 1
-    atMode .tr k recv :: argsAt args
+    let actuals := match (w.cx st).resAtRec w.unit m.span with
+      | some (.fn _) => argsAt args
+      | _ => args.map fun a => atMode .trAt k (argExpr a)
+    atMode .tr k recv :: actuals
   | .field x f =>
     let key := ((w.cx st).tyAtRec w.unit x.sp).bind fun t => (w.cx st).derivedKey t f.text
     [if key.isSome then ex x else typed x]
@@ -198,7 +208,10 @@ private def exprKids (st : Check.St) (w : Work) (e : SExpr) : List Work :=
     let check := atMode .trAt (fuel - 1)
     match op with
     | .eq | .ne | .sub | .union | .intersect | .concat => [infer a,check b]
-    | .in_ => [check a,infer b]
+    | .in_ => match b with
+      -- trBinary checks the endpoints without entering tr on the range.
+      | .mk (.range ..) _ => [check a,atMode .tr fuel b]
+      | _ => [check a,infer b]
     | _ => [check a,check b]
   | .if_ c t o =>
     let yes := if action then bl t else w.enter .trBlock (fuel - 1) (.block t)
