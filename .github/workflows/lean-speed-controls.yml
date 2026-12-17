@@ -19,3 +19,7 @@ jobs:
       - run: just pipeline-build-times 49952657480
         env:
           GH_TOKEN: ${{ github.token }}
+  scan-logs:
+    if: always()
+    needs: [controls]
+    uses: ./.github/workflows/cache-log-scan.yml
