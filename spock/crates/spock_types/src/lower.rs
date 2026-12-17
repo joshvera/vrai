@@ -43,6 +43,7 @@ fn step_predicate(span: Span, around: Around) -> R<()> {
 mod bitvec;
 mod branching;
 mod contracts;
+mod covers;
 mod defunc;
 mod dependencies;
 mod derived;
@@ -1128,7 +1129,7 @@ struct Lowerer<'a> {
     keyed_fields: Vec<(TypeId, u32, String)>,
     /// Receiver move/borrow mode for actions.
     action_self_mode: HashMap<ActionId, ast::SelfMode>,
-    /// Receiver move/borrow mode for trait functions (non-trait fns default to Borrow).
+    /// Receiver mode for trait functions and explicit borrows of inherent spec reads.
     fn_self_mode: HashMap<FnId, ast::SelfMode>,
     /// Effect handler results. Plain trait Self is specific to the dispatch site.
     fn_ret_opaque: HashMap<FnId, Opaque>,
@@ -1384,6 +1385,8 @@ const SETTINGS: &[&str] = &[
     "init",
     "next",
     "assumptions",
+    #[cfg(feature = "experimental-upstream")]
+    "covers",
     "invariants",
     "inductive",
     "step_properties",
@@ -1516,7 +1519,7 @@ impl<'a> Lowerer<'a> {
             return Err(errors);
         }
         if self.model.is_some() {
-            self.in_unit(0, |this| this.lower_model(contracts)).map_err(one)?;
+            self.in_unit(0, |this| this.lower_model(contracts, resolved)).map_err(one)?;
             self.observe_derived().map_err(one)?;
             if !self.pending_mono_bodies.is_empty() {
                 let more = self.drain_pending_mono_bodies();
@@ -2932,6 +2935,11 @@ impl<'a> Lowerer<'a> {
                     });
                     if f.is_spec {
                         self.spec_fns.insert(id);
+                        // Local effects become inherent methods. Keep explicit borrows
+                        // distinct from static functions with a handler argument.
+                        if f.self_param.is_some_and(|p| p.mode == ast::SelfMode::Borrow) {
+                            self.fn_self_mode.insert(id, ast::SelfMode::Borrow);
+                        }
                     }
                     if let Some(tr) = trait_path {
                         if let Some(sp) = f.self_param {
@@ -7615,7 +7623,11 @@ impl<'a> Lowerer<'a> {
         Ok(fairness)
     }
 
-    fn lower_model(&mut self, mut contracts: Option<&mut Vec<crate::Contract>>) -> R<()> {
+    fn lower_model(
+        &mut self,
+        mut contracts: Option<&mut Vec<crate::Contract>>,
+        resolved: &crate::effects::Resolved<'_>,
+    ) -> R<()> {
         let (model_name, model_span, entries) = {
             let model = self.require_model()?;
             (model.name, model.span, model.entries.clone())
@@ -7632,6 +7644,9 @@ impl<'a> Lowerer<'a> {
                         };
                         *requests = self.contracts(value)?;
                         continue;
+                    }
+                    if key.text == "covers" && !cfg!(feature = "experimental-upstream") {
+                        return err(key.span, "`covers` requires the experimental-upstream feature");
                     }
                     if !SETTINGS.contains(&key.text.as_str()) {
                         return err(
@@ -7759,6 +7774,9 @@ impl<'a> Lowerer<'a> {
             unreachable!("actions return structs")
         };
         self.program.state = state;
+        if let Some(value) = settings.get("covers") {
+            m.covers = self.lower_covers(value, &self.trait_effects(resolved)?)?;
+        }
         let predicates = |this: &mut Self, key: &str, states: usize| -> R<Vec<FnId>> {
             let Some(value) = settings.get(key) else { return Ok(Vec::new()) };
             let mut ids = Vec::new();

@@ -260,6 +260,15 @@ Estimate: 1 to 2 weeks [guess]. The encodings exist; the prototype's obligations
 
 ## 7. Liveness obligations and machine closure
 
+An experimental finite check also works without a ranking. It replays a legal
+prefix to every indexed state, checks initial and successor coverage, and
+computes the states with fair continuations. [Obligations.lean](../formal/Pipeline/Pipeline/Obligations.lean)
+proves the equivalence with extension of every legal prefix. With the ordinary
+unprojected rules, the constrained result is `MachineClosedC`. A failed
+sub-action test need not refute closure. The exact check can still succeed
+if a finite prefix leads out of the enabled region. See the
+[experimental evidence rows](F0019-surface-semantics.md#experimental-temporal-obligations).
+
 Rev 5 §6's VCs stand, on the constrained system. Enabledness is of the state-changing step **into the model**.
 
 A ranking for one fairness condition `b` of the spec is a depth `d`, a length `len(s)` in `1..d`, and per position a rank term and a tag (a helper of the model, or `none`). The VCs are the fields of `ExitRep M.NextC M.FairnessC`, each under `Inv s`; for weak `b` also under `Q s := Enabled b (f s)`.
@@ -382,6 +391,20 @@ Estimates are [guess] unless a measurement is cited.
   | `ci/rank/gap` `ok` (`gap4ok`) | | 7/7 | 0.03 s | true |
   | `ci/rank/phantom` `toggles` | | 5/5 | 0.03 s | true |
   | `ci/rank/en` `free` | | 13/13 | 0.06 s | true |
+
+- [measured] In [the failed job](https://github.com/vrai-lang/vrai/actions/runs/48934967339/job/150506112584)
+  and [its rerun](https://github.com/vrai-lang/vrai/actions/runs/48934967339/job/150511606698)
+  on the same commit, all four proofs completed. In table order their final times fell
+  from 3593, 3988, 4806 and 6007 ms to 1442, 1876, 3232 and 3248 ms. The slowdown
+  affected the whole family. The logs do not measure CPU contention directly.
+  In ten more Gate jobs with proof timings (runs 49845642836 through 49902057906),
+  `six` took 2270 to 3506 ms and 1.14 to 1.38 times as long as `five` (rounded outwards).
+- [impl] For [#166](https://github.com/vrai-lang/vrai/issues/166), keep the 5 s target and
+  one retry for a slow, complete proof. Only `six` can exceed the target after retry,
+  up to 1.5 times a passing `five` in that job. Both use the ring constraint. The ratio
+  leaves room above the sample and the original table's 2.4/1.7. The 5 s cap on `five`
+  bounds `six` at 7.5 s. A slowdown shared by both can pass within those bounds.
+  `just proof-timing-test` checks the recorded pair and the cutoffs.
 
 - [measured] Required failures, all killed.
 

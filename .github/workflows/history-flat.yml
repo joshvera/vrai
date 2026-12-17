@@ -2,9 +2,14 @@ name: History cover checks
 on:
   workflow_dispatch:
   push:
-    branches: [codex/history-goals]
+    branches: [codex/history-goals, codex/history-goals-m2]
     paths:
       - justfile
+      - spock/crates/spock_ir/src/**
+      - spock/crates/spock_types/tests/history_goals.rs
+      - spock/crates/spock_types/tests/traits.rs
+      - spock/crates/spock_check/tests/cache.rs
+      - spock/crates/spock_engine/src/past/product_tests.rs
       - spock/crates/spock_types/src/**
       - spock/crates/spock_types/tests/ghost_carriers.rs
       - spock/crates/spock_check/tests/ghost_carriers.rs
@@ -23,6 +28,7 @@ jobs:
           persist-credentials: false
       - uses: extractions/setup-just@v3
       - run: rustup toolchain install 1.97 --profile minimal
+      - run: just history-goals-test
       - run: just history-carriers
       - run: just history-flat
 

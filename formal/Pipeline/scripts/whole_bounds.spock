@@ -1,0 +1,30 @@
+const END: Int = 3;
+
+fn end_value() -> Int { END }
+fn upper() -> Int { let x = end_value(); x + 1 }
+fn shadow() -> Int { let END = 4; END }
+
+struct Box { END: Int }
+fn explicit_end() -> Int { let b = Box { END: END }; b.END }
+fn short_end() -> Int { let b = Box { END }; b.END }
+fn short_upper() -> Int { short_end() }
+fn local_end() -> Int { let END = 4; let b = Box { END }; b.END }
+
+struct Cell { n: Int }
+impl Cell {
+    action start() -> Cell { Cell { n: 0 } }
+    action stay(self) -> Cell { self }
+    fn valid(self) -> Bool {
+        (all i: 0..upper() { self.n <= i }) &&
+        (all i: 0..shadow() { self.n <= i }) &&
+        (all i: 0..explicit_end() { self.n <= i }) &&
+        (all i: 0..short_upper() { self.n <= i }) &&
+        (all i: 0..local_end() { self.n <= i })
+    }
+}
+
+model test {
+    init = Cell::start;
+    next = Cell::stay;
+    invariants = [Cell::valid];
+}

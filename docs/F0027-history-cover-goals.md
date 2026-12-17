@@ -1,7 +1,7 @@
 # F0027 History cover goals
 
-Draft for [#419](https://github.com/vrai-lang/vrai/issues/419), through M1.
-Ghost carriers require the `experimental-upstream` Cargo feature.
+Draft for [#419](https://github.com/vrai-lang/vrai/issues/419), through M2.
+Ghost carriers and the `covers` setting require the `experimental-upstream` Cargo feature.
 The proposed history family is experimental,
 opt-in with `--experimental-history-goals` and `--cover history`. Ordinary
 cover families, case IDs and models without `covers` keep their behavior.
@@ -102,9 +102,24 @@ None establishes unreachability.
   Reject a handler or interface shared across ghost and real carriers while
   operation marks are per action. Run `just history-carriers` for these
   controls and the existing effect corpus.
-- **M2 resolution** Reject ambiguous `I::g` when multiple ghost fields share
-  the interface unless an explicit carrier-selection rule is defined.
-  Key selection within one field does not select a field.
+
+## M2 surface and IR
+
+- **HG1** Resolve each `I::g` in declaration order against the selected
+  model, including inherited settings with a new binding. Accept a borrowed
+  `spec fn g(&self) -> Bool` on the effect or its bound handler. Keep the
+  qualified name, source span, concrete function ID and state field index.
+  A keyed field selects the handler in the map value. M3 will search for keys.
+- **HG2** Require one ghost carrier for the interface in the state. Reject
+  missing bindings, real carriers and ambiguous references to multiple fields.
+  A key selects a handler within a field and cannot disambiguate fields.
+  The IR validator checks the ghost field, carrier shape and predicate types.
+  Lowering checks the spec marker and borrow before erasing them.
+- **HG3** Absent and empty ladders serialize without a `covers` member.
+  `just history-goals-test` checks these rules and pins the cache fixture's
+  program digest from c96e9ae6. Build identity remains a separate cache input.
+
+M2 records metadata only. It adds no search mode, witness claim or CLI option.
 
 ## M0 ghost carrier spike
 

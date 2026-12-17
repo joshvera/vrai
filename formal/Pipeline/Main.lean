@@ -1,4 +1,5 @@
 import Pipeline.LedgerReport
+import Pipeline.ObligationReport
 import Pipeline.Surface.Cli
 import Pipeline.Surface.EraseDiff
 import Pipeline.Surface.Tr.Reading
@@ -18,6 +19,7 @@ def usage : String :=
   "       pipeline leangraph GRAPH NAME SOURCE\n" ++
   "       pipeline refine GRAPH MODEL K\n" ++
   "       pipeline props GRAPH MODEL\n" ++
+  "       pipeline props --experimental-obligations GRAPH MODEL\n" ++
   "       pipeline refdiff GRAPH MODEL K IR MAX_STATES\n" ++
   "       pipeline fxcensus GRAPH\n" ++
   "       pipeline fxcheck GRAPH MODEL\n" ++
@@ -120,6 +122,11 @@ def main (args : List String) : IO UInt32 := do
     let (line, ok) := refineLine (← loadFrontend graph) model k.toNat!
     IO.println line
     return if ok then 0 else 1
+  | ["props", "--experimental-obligations", graph, model] =>
+    let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile graph) >>= Surface.decodeGraph)
+    let (line, closed) := Pipeline.Obligations.line g model
+    IO.println line.compress
+    return if closed then 0 else 1
   | ["props", graph, model] =>
     let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile graph) >>= Surface.decodeGraph)
     let (line, ok) := propsLine (Tr.Frontend.tr g) model (Tr.reportRefusals g model)
