@@ -425,8 +425,9 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
         let dom ← trUnion fuel Φ Γ cx (Front.tupTy ts) binders key none
         let dom ← dom.at? (.set kt) "a map comprehension's keys"
         let pk := cx.temp "mapKey"
-        let body ← trBinds fuel Φ (Γ.extend pk kt) cx vt ts pk (names.zipIdx.map fun (x, i) => (i, x))
-          value
+        let keyCx := cx.deeper.bindVar BindingOrigin.key.name pk
+        let body ← trBinds fuel Φ (Γ.extend pk kt) keyCx vt ts pk
+          (names.zipIdx.map fun (x, i) => (i, x)) value
         return ⟨.map kt vt, Tm.mapOf pk dom body⟩
       | _, _ => throw "translator: a map comprehension whose key is not its binder"
     | .seqOf value binders filter =>
@@ -625,7 +626,7 @@ def trBlock : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List SStmt → 
       let tmp := cx.temp "l"
       let c ← cx.checkTy v.sp
       let v ← trLetValue fuel Φ Γ cx ann v
-      let r ← matchPat fuel cx.deeper (bindingPattern pat) c v.ty (fun _ => varAt tmp v.ty)
+      let r ← matchBinding (Φ := Φ) fuel cx.deeper false tmp pat c v.ty
       if !r.isTrue then throw "translator: a let with a pattern that may not match"
       let τ ← cx.tyAt tail.sp
       let b ← wrapLets r.lets (Γ.extend tmp v.ty) fun Γ' => trBlockAt fuel Φ Γ' r.cx τ rest tail
@@ -1257,9 +1258,9 @@ def trBlockA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
     match stmts with
     | [] => trA fuel Φ Γ cx F alg out tail
     | .let_ (.mk (.path ⟨[x], _⟩) _) ann
-        (.mk (.call (.mk (.path ⟨[oneOf], _⟩) _) [.mk _ (.mk (.call (.mk (.path ⟨[maps], _⟩) _)
+        (.mk (.call (.mk (.path ⟨[oneOf], _⟩) _) [.mk _ (.mk (.call (.mk (.path ⟨[⟨"maps", _⟩], _⟩) _)
           [.mk _ d, .mk _ r]) _)]) _) _ :: rest =>
-      if oneOf.text == "one_of" && maps.text == "maps" then
+      if oneOf.text == "one_of" then
         cx.annNoNat ann
         trOneOfMaps fuel Φ Γ cx F alg x.text d r fun Γ' cx' => trBlockA fuel Φ Γ' cx' F alg out rest tail
       else trLet fuel Φ Γ cx F alg out stmts tail
@@ -1299,7 +1300,7 @@ def trLet : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Ty
       -- Each step of the action, its value bound to the pattern, then the rest of the block.
       let (_, _, _, retC) ← actionOf cx key
       let ret ← cx.lay retC
-      let r ← matchPat fuel cx.deeper (bindingPattern pat) retC ret (fun _ => varAt tmp ret)
+      let r ← matchBinding (Φ := Φ) fuel cx.deeper true tmp pat retC ret
       if !r.isTrue then throw "translator: a let with a pattern that may not match"
       let k : (Γ' : TyEnv) → STm Φ Γ' → E (F Γ') := fun Γ' w => do
         return alg.letAct tmp (← w.at ret "an action's value") (← wrapLetsA alg r.lets (Γ'.extend tmp ret) fun Γ'' =>
@@ -1334,7 +1335,7 @@ def trLet : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Ty
         return alg.letAct xv e.tm (← trBlockA fuel Φ (Γ.extend xv e.ty) (cx.bind x.text) F alg out rest tail)
       | pat =>
         let c ← cx.checkTy v.sp
-        let r ← matchPat fuel cx.deeper (bindingPattern pat) c e.ty (fun _ => varAt tmp e.ty)
+        let r ← matchBinding (Φ := Φ) fuel cx.deeper false tmp pat c e.ty
         if !r.isTrue then throw "translator: a let with a pattern that may not match"
         return alg.letAct tmp e.tm (← wrapLetsA alg r.lets (Γ.extend tmp e.ty) fun Γ' =>
           trBlockA fuel Φ Γ' r.cx F alg out rest tail)
