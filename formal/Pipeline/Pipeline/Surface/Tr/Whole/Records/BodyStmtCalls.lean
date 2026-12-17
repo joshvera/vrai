@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLog
 import Pipeline.Surface.Tr.Expr
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtProbe
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
@@ -89,6 +90,30 @@ theorem keyRead {sp recv args} (site : CallSite e sp recv args)
     subst res
     exact ⟨classified last,clear⟩
 
+/-- A direct intrinsic that consumes an inherited resolution would
+have stopped the scan before the action classification. -/
+def Veto : _root_.Surface.Expr → Prop
+  | .mk (.call (.mk (.path p) _) _) _ =>
+    ["maps","enabled","steps_to"].contains (Check.pathText p) = true
+  | _ => False
+
+theorem notVeto {sp recv args k} (site : CallSite e sp recv args)
+    (h : BodyLimits.ActionKeyAt c e key) (found : c.resAtRec c.unit sp = some (.fn k)) :
+    ¬ Veto e := by
+  cases site with
+  | method | generic => exact id
+  | direct =>
+    intro bad
+    unfold Veto at bad
+    unfold BodyLimits.ActionKeyAt at h
+    obtain ⟨_,one,body⟩ := bindE h
+    cases one
+    obtain ⟨r,dispatch,last⟩ := bindE body
+    obtain ⟨res,read,rest⟩ := bindE dispatch
+    have eq : res = some (.fn k) := (resolutionOk read).1.trans found
+    simp only [_root_.Surface.Expr.k,eq,Option.isSome_some,bad,↓reduceIte] at rest
+    contradiction
+
 variable {st : St} {rs : BodyLimits.RequestRoots st}
 
 /-- Go through a committed visit at this key. The two lookup tables
@@ -108,17 +133,17 @@ theorem declarationAt {k sig} (ok : ∃ g m, Check.checkModel g m true = .ok st)
 
 /-- Ordinary writes replace the slot. An instance keeps its first
 resolution and records a conflicting write in the history. -/
-def Written (z : St) (owner : String) (u : Nat) (sp : Span) (k : String) : Prop :=
+def Written (z : St) (owner : String) (u : Nat) (sp : Span) (tag : Check.Res) : Prop :=
   if z.inMono || z.synthetic then
-    ∃ r, z.monoRes.get? (owner,u,sp.lo,sp.hi) = some r ∧ (r = .fn k ∨
+    ∃ r, z.monoRes.get? (owner,u,sp.lo,sp.hi) = some r ∧ (Log.target r = Log.target tag ∨
     z.resClash.contains (some owner,u,sp.lo,sp.hi) = true)
-  else z.resAt.get? (u,sp.lo,sp.hi) = some (.fn k)
+  else z.resAt.get? (u,sp.lo,sp.hi) = some tag
 
-theorem written {z m : St} {owner : String} {u : Nat} {sp : Span} {k : String}
-    (note : (Check.noteRes sp (.fn k)).run m = .ok ((),z))
+theorem written {z m : St} {owner : String} {u : Nat} {sp : Span} {tag : Check.Res}
+    (note : (Check.noteRes sp tag).run m = .ok ((),z))
     (record : z.record = true) (unit : z.cur = u)
     (within : (z.inMono || z.synthetic) = true → z.within = some owner) :
-    Written z owner u sp k := by
+    Written z owner u sp tag := by
   subst u
   have active : m.record = true := ((Pass.Safe.noteRes _ _).run (b := true) note).record.symm.trans record
   unfold Check.noteRes at note
@@ -145,14 +170,7 @@ theorem written {z m : St} {owner : String} {u : Nat} {sp : Span} {k : String}
         · right; simp
         · rename_i keep
           left
-          have eq {v : Check.Res} (same : ¬ (some v).any (· != Check.Res.fn k) = true) :
-              v = .fn k := by
-            cases v <;> try exact False.elim (same rfl)
-            rename_i f
-            change ¬ (!(f == k)) = true at same
-            simp at same
-            rw [same]
-          exact eq keep
+          exact (Log.unchanged keep).symm
     · rename_i missing
       cases note
       exact False.elim (missing _ (within mono))

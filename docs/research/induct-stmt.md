@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 387 named
+The `experimental-whole-batch` recipe builds it and checks all 404 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -30,20 +30,38 @@ with literal endpoints agree when no component needs lookup. The runs
 may have different budgets, caches and substitutions. Both fresh and
 cached writes return the requested endpoint key, including when the
 exclusive upper bound cannot be decremented in place.
-`LetLookups.annotation` uses this proof before an ordinary RHS or an
-action probe. The remaining declaration law covers paths, trait
-selection, nonliteral bounds and tuples containing them. The gate
-rechecks nested inclusive and exclusive ranges and verifies that a
-path can change type under substitution.
+
+[Annotation.Scoped.agree](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSubst.lean)
+extends replay to substituted names, `Self`, `Bool`, `Int`, `Nat` and
+tuples mixing these with closed annotations. `StmtPath.typeScope`
+follows the committed substitution and receiver through every checked
+prefix. `StmtPath.declaration` identifies them in the scanner's replay.
+Substitution wins even over `Self`. Scalar rules require the generic
+indexes to miss in both contexts. The residual declaration law covers
+other paths, trait selection, nonliteral bounds and tuples containing
+them. The gate checks shadowing and replays nested ranges and a mixed
+tuple at different budgets.
 
 [StmtReached.valueWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
 locates the checked RHS after a negative action probe. The scan rules
 out a draw. Determinism identifies the annotation, probe and ordered
 pattern writes in the committed head. `StmtReached.valueSignature`
 then preserves a function signature from the state after the RHS
-through those writes, the suffix and later visits. `LetLookups.noCall`
-only needs `valueCall` when the final resolution names a key without
-a function signature at that point.
+through those writes, the suffix and later visits.
+
+[Calls.callWrite](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtValue.lean)
+recovers the earlier signature read and the actual resolution write
+for ordinary direct calls, generic members and methods with a named
+receiver type. `StmtReached.valueDispatch` transports the signature
+through argument checks and both recording wrappers. A constructor
+resolution cannot become a function target at a clean site.
+`Calls.notVeto` rules out inherited targets on `maps`, `enabled` and
+`steps_to`. The remaining `valueCall` obligation requires a final
+function target without a local function signature at a site that
+may omit its write. These sites are inferred `Some` or `Option::Some`,
+the two Rational constructors and methods where the receiver check
+yields no definition key. The gate checks an ordinary function write
+and an inferred `Some` with no write.
 
 [BodyStmtMode](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtMode.lean)
 derives preservation of the caller key from the checker slot induction.
@@ -673,8 +691,8 @@ and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
 * `LetLookups` covers declaration stability for lookup-dependent annotations
-  and the origin of a value-call resolution without a matching local
-  function. Bound actions use `StmtReached.positive` directly.
+  and the origin of a possible inherited value-call resolution without
+  a matching local function. Bound actions use `StmtReached.positive` directly.
 * `RhsChildren` covers the expression. `complexBinding` inverts the
   checked pattern. `TupleLet.checked` follows the left-to-right checker
   traversal, matching raw and coerced components by compatibility.

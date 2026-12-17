@@ -114,6 +114,10 @@ theorem stepStmtOwner {stmt} (run : (Check.stepStmtAt d stmt).run s = .ok ((),t)
   ownerOf (fun off => (step d).stepStmtAt stmt
     (child.stmt (d := d) fun live => (off live).elim)) run
 
+theorem exprBodyOwner {v} (run : (Check.exprBodyAt d e w).run s = .ok (v,t)) :
+    t.within = s.within :=
+  ownerOf (fun off => (step d).exprBodyAt e w (.inr fun live => (off live).elim)) run
+
 theorem exprOwner {v} (run : (Check.exprAt d e w).run s = .ok (v,t)) :
     t.within = s.within :=
   ownerOf (fun off => (step d).exprAt e w (.inr fun live => (off live).elim)) run

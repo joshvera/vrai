@@ -1,5 +1,6 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolution
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtAnnotation
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtSubst
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMode
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtOccurrence
@@ -301,31 +302,128 @@ theorem StmtReached.boundSignature {call}
     cases item <;> cases final
     rfl
 
-/-- These are occurrence lookup laws. The declaration law is needed
-only for lookup-dependent annotations, and the action law only at a call.
-They contain no statement translations. -/
+private theorem headLog {stmt}
+    (head : (if step then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),m)) :
+    Log.Progress b m := by
+  cases step with
+  | true => exact ((Log.step d).stepStmtAt _).run head
+  | false =>
+    simp only [Bool.false_eq_true,↓reduceIte] at head
+    cases stmt with
+    | require | requireLet => contradiction
+    | let_ =>
+      obtain ⟨_,_,⟨_,_,_,read,expr,_,pat⟩⟩ := rhsRun head
+      have safe := Log.step d
+      exact ((Log.optMap (fun x => safe.tyAt x b) (.refl b) read).trans
+        ((safe.exprAt _ _).run expr)).trans ((safe.letPatternAt _ _ _).run pat)
+
+/-- Prefixes in both kinds of block keep the type environment of the
+committed visit. The caller key comes from the actual binder moves. -/
+theorem StmtPath.typeScope (path : StmtPath rs tail step d b xs n Γ c) :
+    ∃ entry, BodyEntry.entryAt c.st c.key = .ok entry ∧
+      b.tySubst = entry.tySubst ∧ b.selfTy? = entry.selfTy? := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨a,_,commit,_,_,_,_,entered,_⟩ := entry.block
+    obtain ⟨final,_,key,_⟩ := BodySound.requestedContext entry.requested
+    have keep := Log.Safe.enter.run entered
+    exact ⟨a,by rw [final,key]; exact commit.atEntry,keep.subst,keep.self⟩
+  | suffix _ head move ih =>
+    obtain ⟨a,atEntry,sub,self⟩ := ih
+    have keep := headLog head
+    have eq := moveCaller move
+    refine ⟨a,?_,keep.subst.trans sub,keep.self.trans self⟩
+    have stEq := congrArg Cx.st eq
+    have keyEq := congrArg Cx.key eq
+    simp only [caller] at stEq keyEq
+    rw [stEq,keyEq]; exact atEntry
+
+theorem StmtPath.declaration (path : StmtPath rs tail step d b xs n Γ c)
+    (decl : AtDeclaration (scanCx c) te t) :
+    ∃ source finish : St, Annotation.context source = { Annotation.context b with
+        generic := Annotation.generic {c.st with cur := c.unit} } ∧
+      (Check.ty te).run source = .ok (t,finish) := by
+  obtain ⟨entry,atEntry,sub,self⟩ := path.typeScope
+  obtain ⟨source,finish,src,run⟩ := decl
+  change (do
+    let start ← (BodyEntry.entryAt c.st c.key).toOption
+    guard (start.cur == c.unit && start.within == some c.key)
+    return { c.st with tySubst := start.tySubst, selfTy? := start.selfTy?,
+                       within := start.within, inMono := start.inMono, synthetic := start.synthetic }
+    : Option St) = some source at src
+  rw [atEntry] at src
+  simp only [Except.toOption,Option.bind_eq_bind,Option.bind_some] at src
+  generalize guardEq : (guard (entry.cur == c.unit && entry.within == some c.key) : Option Unit) = test at src
+  refine ⟨{ source with cur := (scanCx c).unit },finish,?_,run⟩
+  cases test <;> cases src
+  simp only [Annotation.context,sub,self]
+  rfl
+
+/-- For every branch that records a dispatch, the final function target
+must be the one read before the arguments. Constructor writes cannot
+produce this target, even through instance fallback. -/
+theorem StmtReached.valueDispatch {sp recv args k}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w none z)
+    (site : Calls.CallSite e sp recv args) (regular : ¬ Calls.MaySkip d z w e)
+    (clear : Calls.Clear c sp) (found : c.resAtRec c.unit sp = some (.fn k)) :
+    ∃ ps t, c.st.callables.get? k = some (.fn ps t) := by
+  obtain ⟨m,head,retain⟩ := here.headSignature selected
+  obtain ⟨m',head',keep⟩ := Log.atHead selected here
+  rw [head] at head'; cases head'
+  obtain ⟨v,u,expr,post⟩ := here.valueWrites selected head plain probe
+  obtain ⟨i,raw,a,body,⟨_,tag,note,read⟩,after,history⟩ := Calls.callWrite site regular expr
+  rw [post] at keep
+  have live := keep.before (history.trans (Log.writes _ u))
+  have effect := (probeEffect probe).trans (((Pass.step i).exprBodyAt _ _).run body)
+  have owner := (exprBodyOwner body).trans ((probeOwner probe).trans here.frame.owner)
+  have write := Calls.written note (effect.record.trans here.frame.recording)
+    (effect.cur.trans here.frame.unit) (fun _ => owner)
+  have target := live.dispatch write clear
+  rw [found] at target
+  have eq : tag = .fn k := by
+    cases tag <;> try contradiction
+    cases target; rfl
+  obtain ⟨mid,ps,t,first,last,hit⟩ := read k eq
+  have before := Calls.Link.ofEffect ((probeEffect probe).trans first)
+  have rest := (Calls.Link.ofEffect (last.trans after)).trans
+    (Calls.writesLink (BodyBindings.writes d p v.ty v.plain) u)
+  rw [← post] at rest
+  have final := retain before rest (k := k) (sig := ⟨ps,false,t⟩) (by rw [hit]; rfl)
+  refine ⟨ps,t,?_⟩
+  cases h : c.st.callables.get? k with
+  | none => rw [h] at final; contradiction
+  | some item =>
+    rw [h] at final
+    cases item <;> cases final
+    rfl
+
+/-- These two residual lookup laws concern declarations outside the
+local type environment and possible inherited dispatches. -/
 structure LetLookups (rs : RequestRoots st) : Prop where
   declaration : ∀ {step d b p te e s xs tail n Γ c w z t},
     StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c →
     BeforeRhs (p := p) step d b (some te) e w z →
-    Annotation.NeedsLookup te → AtDeclaration (scanCx c) te t → w = some t
-  /-- Only a resolution without a matching local function still needs
-  an origin argument. The positive case follows from valueSignature. -/
+    (¬ Annotation.Scoped (Annotation.context b) (Annotation.generic {c.st with cur := c.unit}) te) →
+    AtDeclaration (scanCx c) te t → w = some t
+  /-- A call that may omit its write still needs an origin argument
+  if the scanner permits the read and there is no local signature. -/
   valueCall : ∀ {d b p ann e s xs tail n Γ c w z sp recv args k v u},
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
     ¬ Draw p e → Probe d b ann e w none z → Calls.CallSite e sp recv args →
     (Check.exprAt d e w).run z = .ok (v,u) → c.resAtRec c.unit sp = some (.fn k) →
-    (¬ ∃ ps t, u.callables.get? k = some (.fn ps t)) →
+    Calls.MaySkip d z w e → ¬ Calls.Veto e → (¬ ∃ ps t, u.callables.get? k = some (.fn ps t)) →
     ∃ ps t, c.st.callables.get? k = some (.fn ps t)
 
 /-- Recover the annotation read before the RHS or its action probe.
-Structural annotations replay independently of the caller's state. -/
+Use the committed substitution and receiver for local names. -/
 theorem LetLookups.annotation (laws : LetLookups rs)
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c)
     (start : BeforeRhs (p := p) step d b (some te) e w z)
     (decl : AtDeclaration (scanCx c) te t) : w = some t := by
-  by_cases need : Annotation.NeedsLookup te
-  · exact laws.declaration (d := d) here start need decl
+  by_cases localTy : Annotation.Scoped (Annotation.context b) (Annotation.generic {c.st with cur := c.unit}) te
+  case neg => exact laws.declaration (d := d) here start localTy decl
   have read : ∃ a, ((some te).mapM (Check.tyAt d)).run b = .ok (w,a) := by
     cases step with
     | false => exact ⟨z,start⟩
@@ -336,8 +434,8 @@ theorem LetLookups.annotation (laws : LetLookups rs)
   rw [Option.mapM_some,← bind_pure_comp] at run
   obtain ⟨_,_,ty,ret⟩ := bindRun run
   cases ret
-  obtain ⟨_,_,_,checked⟩ := decl
-  exact congrArg some (Annotation.same (f := checkDepth) need ty checked)
+  obtain ⟨src,_,scope,checked⟩ := here.path.declaration decl
+  exact congrArg some (localTy.agree (f := checkDepth) (s := b) (t := src) rfl scope ty checked)
 
 /-- The negative action probe belongs to the committed prefix. A choice
 or a successful probe has no ordinary expression check at this site. -/
@@ -373,7 +471,7 @@ theorem LetLookups.noCall (selected : BodyLimits.roots st = .ok rs)
     ActionKeyAt (scanCx c) e none ∧ calledAction c e = none := by
   by_cases site : ∃ sp recv args, Calls.CallSite e sp recv args
   · obtain ⟨sp,recv,args,site⟩ := site
-    obtain ⟨k,hit⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
+    obtain ⟨k,hitScan⟩ := Calls.scannedKey (here.path.scanned selected here.scan)
       (here.notChoice selected plain)
     obtain ⟨v,u,expr,keep⟩ := here.valueSignature selected plain probe
     have pureCall : ∀ key, c.resAtRec c.unit sp = some (.fn key) →
@@ -382,11 +480,13 @@ theorem LetLookups.noCall (selected : BodyLimits.roots st = .ok rs)
       by_cases hit : ∃ ps t, u.callables.get? key = some (.fn ps t)
       · obtain ⟨ps,t,localFn⟩ := hit
         exact ⟨ps,t,keep localFn⟩
-      · exact laws.valueCall here plain probe site expr found hit
+      · by_cases skip : Calls.MaySkip d z w e
+        · exact laws.valueCall here plain probe site expr found skip (Calls.notVeto site hitScan found) hit
+        · exact here.valueDispatch selected plain probe site skip (Calls.keyRead site hitScan).2 found
     obtain ⟨pureKey,miss⟩ := site.value here.checked selected here.finalState pureCall
-    have eq := (Calls.keyRead site hit).1.trans pureKey
+    have eq := (Calls.keyRead site hitScan).1.trans pureKey
     subst k
-    exact ⟨hit,miss⟩
+    exact ⟨hitScan,miss⟩
   · exact Calls.noSite site _ _
 
 theorem StmtReached.positive {call} (selected : BodyLimits.roots st = .ok rs)

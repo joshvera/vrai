@@ -885,7 +885,7 @@ theorem dispatchConflict :
     let c := ctx instanceWrite
     Calls.classify c.st (c.resAtRec c.unit ⟨13,17⟩) = none ∧ calledAction c callExpr = none ∧
     ∃ z, (Check.noteRes ⟨13,17⟩ (.fn "take")).run instanceWrite = .ok ((),z) ∧
-      Calls.Written z "test" 0 ⟨13,17⟩ "take" ∧
+      Calls.Written z "test" 0 ⟨13,17⟩ (.fn "take") ∧
       (ctx z).resAtRec 0 ⟨13,17⟩ = some (.fn "ordinary") ∧
       ∀ k, ¬ BodyLimits.ActionKeyAt (ctx z) callExpr k := by
   dsimp only
@@ -962,6 +962,51 @@ private def nestedAnn : TypeExpr :=
   .mk (.tuple [rangeAnn true,.mk (.tuple [rangeAnn false]) default]) default
 
 private def pathAnn : TypeExpr := .mk (.path ⟨[⟨"T",default⟩],default⟩ []) default
+
+private def simpleAnn (x : String) : TypeExpr :=
+  .mk (.path ⟨[⟨x,default⟩],default⟩ []) default
+
+private def mixedAnn : TypeExpr :=
+  .mk (.tuple [pathAnn,simpleAnn "Self",simpleAnn "Bool",nestedAnn]) default
+
+theorem substitutedName {env : Annotation.Context} {final : String → Bool}
+    (hit : env.subst.lookup "T" = some .bool) :
+    Annotation.Scoped env final pathAnn :=
+  .localName (a := .bool) hit
+
+theorem genericShadowsScalar {env : Annotation.Context} {final : String → Bool}
+    (miss : env.subst.lookup "Bool" = none) (hit : final "Bool" = true) :
+    ¬ Annotation.Scoped env final (simpleAnn "Bool") := by
+  intro h
+  cases h with
+  | closed no => exact no .path
+  | localName found => change env.subst.lookup "Bool" = _ at found; rw [miss] at found; contradiction
+  | scalar _ _ off => change final "Bool" = false at off; rw [hit] at off; contradiction
+
+#eval show IO Unit from do
+  let b := { start with tySubst := [("T",.bool),("Bool",.nat)], selfTy? := some .int }
+  let .ok (t,mid) := (Check.tyAt 12 mixedAnn).run b
+    | throw (IO.userError "mixed annotation failed")
+  let .ok (u,_) := (Check.tyAt 14 mixedAnn).run mid
+    | throw (IO.userError "mixed replay failed")
+  unless t == .tuple [.bool,.int,.nat,.tuple [.range "0" "3",.tuple [.range "0" "2"]]] && t == u do
+    throw (IO.userError "tuple lost its substitution or Self")
+  let .ok (.bool,_) := (Check.tyAt 8 (simpleAnn "Self")).run {b with tySubst := [("Self",.bool)]}
+    | throw (IO.userError "Self did not honor substitution precedence")
+  let pureStart := { start with callables := start.callables.insert "take" (.fn [] pair) }
+  let .ok (none,a) := (Check.actionCallAt 12 callExpr).run pureStart
+    | throw (IO.userError "pure function passed the action probe")
+  let .ok (_,z) := (Check.exprAt 12 callExpr none).run a
+    | throw (IO.userError "pure value check failed")
+  let some (.fn "take") := (ctx z).resAtRec 0 ⟨13,17⟩
+    | throw (IO.userError "pure value lost the callee write")
+  let p : _root_.Surface.Path := ⟨[⟨"Some",⟨13,17⟩⟩],⟨13,17⟩⟩
+  let inferred : SExpr := .mk (.call (.mk (.path p) p.span) [.mk none literal]) ⟨13,20⟩
+  let .ok (_,without) := (Check.exprAt 12 inferred none).run start
+    | throw (IO.userError "inferred Some failed")
+  unless ((ctx without).resAtRec 0 p.span).isNone do
+    throw (IO.userError "inferred Some unexpectedly wrote a callee target")
+  IO.println "Checked local type scope, pure dispatch and inferred Some"
 
 theorem nestedClosed : ¬ Annotation.NeedsLookup nestedAnn := by
   have closed (i : Bool) : ¬ Annotation.NeedsLookup (rangeAnn i) := by
@@ -1130,6 +1175,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``replayRead, ``StmtReached.notChoice, ``StmtReached.predicateRead, ``StmtReached.actionRead,
     ``StmtReached.matchRead,
     ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
+    ``Annotation.contextAfter, ``Annotation.localName, ``Annotation.scalarName,
+    ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.declaration,
+    ``substitutedName, ``genericShadowsScalar,
     ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``LetLookups.annotation, ``nestedClosed, ``nestedOpen,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
     ``LetLookups.valueReads, ``pairNoAction,
@@ -1176,7 +1224,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Calls.written, ``Calls.noSite, ``Calls.CallSite.bound, ``Calls.CallSite.value,
     ``Log.write, ``Log.step, ``Log.visitLog, ``Log.sequence, ``Log.noOperations,
     ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
-    ``Log.Retained.resolve, ``stepStmtOwner, ``StmtReached.positive, ``dispatchSites, ``dispatchConflict,
+    ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.directWrite,
+    ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
+    ``StmtReached.valueDispatch, ``Log.Retained.resolve, ``stepStmtOwner, ``StmtReached.positive, ``dispatchSites, ``dispatchConflict,
     ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,
     ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``StmtReached.rawCompatible,
     ``bindingEffect, ``tailRecording, ``ResultStorage.read, ``GuardStorage.read, ``clashBlocksRead,

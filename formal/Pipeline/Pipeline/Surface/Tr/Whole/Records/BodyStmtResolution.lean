@@ -87,9 +87,9 @@ theorem atHead {stmt} (selected : BodyLimits.roots st = .ok rs)
     rw [here.finalState,key]
     exact noShadow selected atBlock (mode.symm.trans plain) i
 
-theorem Retained.resolve {sp k} (h : Retained c z)
-    (written : Calls.Written z c.key c.unit sp k) (clear : Calls.Clear c sp) :
-    c.resAtRec c.unit sp = some (.fn k) := by
+theorem Retained.dispatch {sp tag} (h : Retained c z)
+    (written : Calls.Written z c.key c.unit sp tag) (clear : Calls.Clear c sp) :
+    (c.resAtRec c.unit sp).bind target = target tag := by
   unfold Calls.Clear at clear
   unfold Cx.resAtRec
   unfold Calls.Written at written
@@ -100,8 +100,8 @@ theorem Retained.resolve {sp k} (h : Retained c z)
       rw [Std.HashMap.contains_eq_isSome_getElem?,← Std.HashMap.get?_eq_getElem?,same]; rfl
     simp only [mem,↓reduceIte] at clear
     have ok := h.clean _ clear
-    rcases choice with rfl | bad
-    · rw [same]; rfl
+    rcases choice with eq | bad
+    · rw [same]; exact eq
     · rw [bad] at ok; contradiction
   · rename_i plain
     have miss := h.fallback (by simp [owner,plain]) (c.unit,sp.lo,sp.hi)
@@ -109,9 +109,18 @@ theorem Retained.resolve {sp k} (h : Retained c z)
       rw [Std.HashMap.contains_eq_isSome_getElem?,← Std.HashMap.get?_eq_getElem?,miss]; rfl
     simp only [absent,Bool.false_eq_true,↓reduceIte] at clear
     obtain ⟨r,hit,eq⟩ := h.ordinary _ _ written clear
+    rw [miss,hit]; exact eq
+
+theorem Retained.resolve {sp k} (h : Retained c z)
+    (written : Calls.Written z c.key c.unit sp (.fn k)) (clear : Calls.Clear c sp) :
+    c.resAtRec c.unit sp = some (.fn k) := by
+  have eq := h.dispatch written clear
+  cases read : c.resAtRec c.unit sp with
+  | none => rw [read] at eq; contradiction
+  | some r =>
+    rw [read] at eq
     cases r <;> try contradiction
-    cases eq
-    rw [miss,hit]; rfl
+    cases eq; rfl
 
 end Log
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

@@ -59,7 +59,7 @@ private theorem cleanBefore {o a b c r i}
     (h : (s.afterRes o a b c r).contains i = false) : s.resClash.contains i = false := by
   cases o <;> simp only [St.afterRes] at h <;> split at h <;> simp_all
 
-private theorem unchanged {x y : Res} (h : ¬ (some x).any (· != y) = true) :
+theorem unchanged {x y : Res} (h : ¬ (some x).any (· != y) = true) :
     target y = target x := by
   cases x <;> cases y <;> try rfl
   all_goals try solve | exact (h rfl).elim
