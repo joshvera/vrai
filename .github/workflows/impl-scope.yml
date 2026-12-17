@@ -1,7 +1,5 @@
 name: Impl scope comparison
 on:
-  push:
-    branches: [codex/impl-scope-487]
   workflow_dispatch:
 
 permissions:
