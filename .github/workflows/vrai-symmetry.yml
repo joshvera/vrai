@@ -2,6 +2,11 @@ name: Experimental symmetry reference
 on:
   workflow_dispatch:
     inputs:
+      v2:
+        description: Clean V2 or one arm of the preliminary warm comparison
+        type: choice
+        options: [off_v2, clean, warm_control, warm_contract]
+        default: off_v2
       v1:
         description: Run the six pairs and isolated M2 control
         type: boolean
@@ -29,8 +34,75 @@ jobs:
       - uses: extractions/setup-just@v3
       - run: just --justfile research/vrai-symmetry/justfile registration-digest
 
+  # Aggregate ceilings: registration 3 + build 10 + contract 12 + scan 15
+  # = 40 runner-minutes, or 28 for warm_control. No cross-run cache.
+  v2-build:
+    if: inputs.v2 == 'clean' || inputs.v2 == 'warm_control' || inputs.v2 == 'warm_contract'
+    needs: registration-digest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --memory=12g --memory-swap=12g
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: b18fba7a1bb736e42f23f5a0e7fe0fd8beeb8b01
+          path: reference
+          persist-credentials: false
+      - name: Build clean candidate and pinned reference
+        timeout-minutes: 7
+        run: just --justfile research/vrai-symmetry/justfile v2-build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keep-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+          if-no-files-found: error
+
+  v2-contract:
+    if: inputs.v2 == 'clean' || inputs.v2 == 'warm_contract'
+    needs: v2-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --memory=12g --memory-swap=12g
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: keep-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+      - name: Drive all schedules, then seeds and clean regressions
+        timeout-minutes: 8
+        run: just --justfile research/vrai-symmetry/justfile v2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keep-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+          if-no-files-found: error
+
   contract:
-    if: inputs.v1
+    if: inputs.v1 && inputs.v2 == 'off_v2'
     needs: registration-digest
     permissions:
       contents: read
@@ -63,7 +135,7 @@ jobs:
           if-no-files-found: error
 
   keep-probe:
-    if: ${{ inputs.probe && !inputs.v1 }}
+    if: ${{ inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
     needs: registration-digest
     permissions:
       contents: read
@@ -83,7 +155,7 @@ jobs:
       - run: just --justfile research/vrai-symmetry/justfile keep-probe
 
   keep-reference:
-    if: ${{ !inputs.d3 && !inputs.probe && !inputs.v1 }}
+    if: ${{ !inputs.d3 && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
     needs: registration-digest
     permissions:
       contents: read
@@ -117,7 +189,7 @@ jobs:
           if-no-files-found: error
 
   d3-build:
-    if: ${{ inputs.d3 && !inputs.probe && !inputs.v1 }}
+    if: ${{ inputs.d3 && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
     needs: registration-digest
     runs-on: ubuntu-24.04
     # Eight minutes for setup, 22 for compilation and two for archiving.
@@ -203,7 +275,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [registration-digest, keep-reference, keep-probe, contract, d3-build, d3-corpus]
+    needs: [registration-digest, keep-reference, keep-probe, contract, v2-build, v2-contract, d3-build, d3-corpus]
     permissions:
       actions: read
       contents: read

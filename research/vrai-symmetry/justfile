@@ -105,3 +105,41 @@ d3-baseline:
 d3-tests:
     cd ../../spock && cargo +1.97 test --release --locked -p spock_engine --test symmetry
     cd ../../spock && cargo +1.97 clippy --locked -p spock_engine --all-targets -- -D warnings
+
+# Both timing arms prepare the same clean binaries on this SHA. The control
+# omits only the downstream job that runs the contract with those binaries.
+v2-build: registration-digest
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir results
+    exec > >(tee results/build.log) 2>&1
+    echo "revision=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT runner=ubuntu-24.04 memory=12g cache=none"
+    rustc +1.97 -Vv
+    cargo +1.97 -V
+    python3 --version
+    if grep -F keep-bridge ../../.github/workflows/release.yml; then exit 1; fi
+    cmp keep_protocol.spock ../../reference/research/vrai-symmetry/keep_protocol.spock
+    sha256sum drive.rs *.py keep_protocol.spock PREREGISTRATION.md ../../{reference/,}spock/Cargo.lock
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+    frozen=../../reference/spock
+    examples="$frozen/crates/spock_trace/examples"
+    mkdir -p "$examples"
+    cp drive.rs "$examples/keep_v2.rs"
+    (cd "$frozen" && cargo +1.97 build --locked -p spock_trace --example keep_v2 --config 'profile.dev.package."*".opt-level=0')
+    cp "$frozen/target/debug/examples/keep_v2" results/driver
+    python3 -B -c 'from v1 import build, ROOT; build(ROOT / "spock", "clean")'
+    echo "$GITHUB_SHA" > results/revision
+    (cd results && sha256sum clean driver revision > binaries.sha256)
+
+v2: registration-digest
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec > >(tee results/run.log) 2>&1
+    echo "revision=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT runner=ubuntu-24.04 memory=12g cache=prebuilt"
+    python3 --version
+    if grep -F keep-bridge ../../.github/workflows/release.yml; then exit 1; fi
+    (cd results && sha256sum -c binaries.sha256 && chmod +x driver clean)
+    test "$(cat results/revision)" = "$GITHUB_SHA"
+    PYTHONUNBUFFERED=1 python3 -B v2.py
+    (cd results && sha256sum -c binaries.sha256 && test -s v2.json && test -s normalized.json)
+    (cd results && find . -type f ! -name run.log ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)

@@ -12,7 +12,7 @@ from fixtures import FIXTURES, FOUR
 from four import verify_four
 from matrix import matrix
 from schedules import EXPECTED, OBLIGATIONS, PANELS, POSITIONS, SLOTS, Json, measure, require
-from v1 import DRIVER, M0, OUT, ROOT, build, digest, save
+from v1 import DRIVER, M0, OUT, digest, save
 from verify import equal, verify
 
 BINARY = OUT / "clean"
@@ -93,8 +93,7 @@ def campaign() -> None:
 
 
 if __name__ == "__main__":
-    if not BINARY.exists():
-        build(ROOT / "spock", "clean")
+    require(BINARY.is_file() and DRIVER.is_file(), "missing clean build")
     for name, source in {**FIXTURES, **FOUR}.items():
         (OUT / f"{name}.spock").write_text(source)
     campaign()
