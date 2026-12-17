@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 254 named
+The `experimental-whole-batch` recipe builds it and checks all 266 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -451,20 +451,24 @@ flag. A successful pattern retains the caller's final checker state.
 
 * `LetLookups` covers declaration stability at annotated ordinary lets,
   call resolution and signature tables, the absence of an effect
-  operation on a bound call, and layout agreement for destructuring.
+  operation on a bound call, and compatibility of the recorded RHS type
+  with the checked type after coercion.
   A non-call expression needs no action lookup law.
-* `RhsChildren` covers the expression and tuple destructuring.
-  `complexBinding` inverts the checked pattern. Outside tuples, the
-  statement proof installs the single name or the wildcard write itself.
+* `RhsChildren` covers the expression. `complexBinding` inverts the
+  checked pattern. `TupleLet.checked` follows the left-to-right checker
+  traversal, matching raw and coerced components by compatibility.
+  Each projection reads the original temporary. `StmtPath.tupleTargets`
+  proves a nested tuple slot cannot displace a different live name.
 * `ValueChildren` covers the predicate tail term and the recorded layout
   used by a destructuring wrapper.
-* `ActionLetChildren` covers inline calls, tuple destructuring and
+* `ActionLetChildren` covers inline calls and
   set or map expressions. `boundWrites` recovers the actual step edge
   and ordered checker writes. For a path, `Frame.singleBinding` installs
   the result under the full path text after any extension preserving
   live targets. For non-path results, `destructRun` recovers the actual
   check after the step slot. `Frame.boundWildcard` proves both the slot
-  alias and the wildcard write. Only tuples need a pattern child.
+  alias and the wildcard write. Both paths use `TupleLet.binding` for
+  tuples. The gate applies it to a pair with an Int to Nat coercion.
 * `ActionChildren` covers guard expressions, scrutinee lookup, constructor
   reads and the children of the action tail. `guardBoolean` derives
   the checked guard type. None of the children supplies a translated

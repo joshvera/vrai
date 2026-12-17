@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtAction
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtNames
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardCheck
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
 
 /-! F0019, #440. Supply the two statement inductions with children of
 the actual checker calls. Each child gets the scan at its own fuel.
@@ -135,9 +136,8 @@ theorem complexBinding {t o}
       obtain ⟨x,rfl⟩ := List.length_eq_one_iff.mp (eq_of_beq one : xs.length = 1)
       exact False.elim (complex ⟨x,pos,sp,rfl⟩)
 
-/-- The value and action inductions share the same two child proofs.
-The first starts after the annotation and any negative action probe.
-The second starts in the actual state left by that expression. -/
+/-- The RHS starts after the annotation and any negative action probe.
+The checker run at this child supplies the input to tuple destructuring. -/
 structure RhsChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
   term : ∀ {step d b p ann e s xs tail j Γ c w z v u},
     StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs)
@@ -146,16 +146,6 @@ structure RhsChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
     (Check.exprAt d e w).run z = .ok (v,u) → RhsScan (scanCx c) j e w →
     ∃ σ, Front.lay st Front.layDepth v.ty = some σ ∧ RhsTerm Φ Γ c j e σ w ∧
       u.within = b.within ∧ BodyEntry.Scope u Γ c
-  tuple : ∀ {step d b p ann e s xs tail j Γ c w z v u m raw σ},
-    StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs)
-      tail (if step then j+2 else j+1) Γ c →
-    BeforeRhs (p := p) step d b ann e w z →
-    (Check.exprAt d e w).run z = .ok (v,u) → Frame u Γ c →
-    (Check.letPatternAt d p v.ty v.plain).run u = .ok ((),m) → (∃ ps sp, p = .mk (.tuple ps) sp) →
-    c.checkTy e.sp = .ok raw → Front.lay c.st Front.layDepth raw = some σ →
-    BodyLimits.pattern (scanCx c) true (j+1) raw p = .ok () →
-    ∃ r, PatternChild Φ c (j+1) p raw σ r ∧ Ready r.lets (Γ.extend (c.temp "l") σ) ∧
-      m.within = u.within ∧ BodyEntry.Scope m (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx
 
 theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
     (laws : LetLookups rs) (ih : RhsChildren rs Φ)
@@ -181,16 +171,19 @@ theorem RhsChildren.translate (selected : BodyLimits.roots st = .ok rs)
     obtain ⟨t,found,seen⟩ := pattern complex
     have same := Except.ok.inj (found.symm.trans read)
     subst t
-    have lay := (laws.rawLayout here start expr complex found).trans layout
+    have compat := laws.rawCompatible here start expr complex found
+    have lay := (BodyExpr.compatibleLayout compat).trans layout
     rcases complexBinding pat complex with ⟨sp,rfl,rfl⟩ | tuple
     · obtain ⟨r,ok,resume⟩ := frame.singleBinding (Φ := Φ) (j := j) (raw := raw)
         (o := .none) (p := .mk .wild sp) (bound := false) (name := "_")
         here.path.separate here.path.spare (.inl ⟨rfl,sp,rfl,rfl⟩) layout
       obtain ⟨ready,post⟩ := resume Γ (fun _ _ => rfl)
       exact ⟨r,ok,ready,(congrArg Cx.st (bindingCaller ok.matched)).trans here.finalState,post⟩
-    · obtain ⟨r,ok,ready,owner',scope'⟩ := ih.tuple here start expr frame pat tuple found lay seen
-      exact ⟨r,ok,ready,patternPost here.finalState (bindingCaller ok.matched) frame
-        (((Pass.step d).letPatternAt _ _ _).run pat) owner' scope'⟩
+    · obtain ⟨ps,sp,rfl⟩ := tuple
+      obtain ⟨r,ok,resume⟩ := TupleLet.binding (Φ := Φ) (bound := false) frame
+        here.path.separate here.path.spare here.path.tupleTargets pat compat lay seen
+      obtain ⟨ready,post⟩ := resume Γ (fun _ _ => rfl)
+      exact ⟨r,ok,ready,(congrArg Cx.st (bindingCaller ok.matched)).trans here.finalState,post⟩
 
 /-- The wrapper's read is needed only for the particular predicate
 being translated. Its empty suffix belongs to the expression induction. -/
@@ -278,19 +271,6 @@ structure ActionLetChildren (rs : RequestRoots st) (alg : Alg Φ F) : Prop where
     ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ z.within = b.within ∧
       BodyEntry.Scope z Γ c ∧
       InlineChild Φ Γ c (j+1) alg call.key recv args σ
-  tuple : ∀ {d b p ann e s xs tail j Γ c w call z a u m σ},
-    StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
-    ¬ Draw p e → Probe d b ann e w (some call) z →
-    (ann.mapM (Check.tyAt d)).run b = .ok (w,a) →
-    (Check.addStep call.key).run z = .ok ((),u) → Frame u Γ c →
-    (Check.letPatternAt d p call.state (u.plainReturns.getD call.key .none)).run
-      (BodyBindings.push u ⟨.step,call.state,.none⟩) = .ok ((),m) →
-    (∃ ps pos, p = .mk (.tuple ps) pos) →
-    Front.lay st Front.layDepth call.state = some σ →
-    BodyLimits.pattern (scanCx c) true (j+1) call.state p = .ok () →
-    ∃ r, PatternChild Φ c (j+1) p call.state σ r true ∧
-      ∀ Δ, Preserves c Γ Δ → Ready r.lets (Δ.extend (c.temp "l") σ) ∧
-        m.within = b.within ∧ BodyEntry.Scope m (letEnv r.lets (Δ.extend (c.temp "l") σ)) r.cx
   draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
     StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
       (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) s :: xs) tail n Γ c →
@@ -347,7 +327,17 @@ theorem actionLet (selected : BodyLimits.roots st = .ok rs)
           intro Δ ext
           obtain ⟨ready,done⟩ := resume Δ ext
           exact ⟨ready,after.owner.trans here.frame.owner.symm,done.scope⟩
-        · exact ih.tuple here plain ⟨a,read,found⟩ read edge after run tuple lay seen
+        · obtain ⟨ps,sp,rfl⟩ := tuple
+          rw [← here.finalState] at lay
+          obtain ⟨r,ok,resume⟩ := TupleLet.binding (Φ := Φ) (bound := true) after
+            here.path.separate here.path.spare here.path.tupleTargets run
+            (TupleLet.reflexive call.state) lay seen
+          refine ⟨r,ok,?_⟩
+          intro Δ ext
+          obtain ⟨ready,post⟩ := resume Δ ext
+          have key := congrArg Cx.key (bindingCaller ok.matched)
+          change r.cx.key = c.key at key
+          exact ⟨ready,(post.owner.trans (congrArg some key)).trans here.frame.owner.symm,post.scope⟩
       | @action other a' _ q pos probe _ eq =>
         rw [found] at probe
         cases probe

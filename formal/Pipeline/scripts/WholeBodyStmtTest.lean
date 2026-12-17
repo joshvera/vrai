@@ -631,6 +631,32 @@ theorem someBareConstructor :
   let _ ← IO.ofExcept (r.cond (emptyΓ.extend (c.temp "l") σ))
   IO.println "Checked Some(None) translation at five and six fuel"
 
+/-- A recorded Int projection can feed a checked Nat binding. Apply
+the same proof with and without an earlier step slot. -/
+theorem coercedPair (step : Bool) :
+    let c := ctx start
+    let τ := Front.tupTy [.int,.bool]
+    let t := Check.Ty.tuple [.nat,.bool]
+    let b := TupleLet.start step start t
+    let z := BodyBindings.push (BodyBindings.push (BodyBindings.push b ⟨.tuple,t,.none⟩)
+      ⟨.source "a",.nat,.none⟩) ⟨.source "b",.bool,.none⟩
+    ∃ r, PatternChild noFns c 8 pairPat (.tuple [.int,.bool]) τ r step ∧
+      ∀ Δ, Preserves c emptyΓ Δ → Ready r.lets (Δ.extend (c.temp "l") τ) ∧
+        Frame z (letEnv r.lets (Δ.extend (c.temp "l") τ)) r.cx := by
+  dsimp only
+  apply TupleLet.binding (d := 7) (o := .none) (a := ctx start)
+    (b := start) (t := .tuple [.nat,.bool])
+  · exact ⟨rfl,rfl,rfl,rfl,fun h => by contradiction,fun _ _ _ h => by contradiction⟩
+  · exact ⟨fun _ h => by contradiction,fun _ _ h => by contradiction⟩
+  · exact fun _ _ _ _ => ⟨fun h => by contradiction,fun _ h => by contradiction⟩
+  · exact fun _ => ⟨fun h => by contradiction,fun _ h => by contradiction⟩
+  · simp [Check.letPatternAt]; rfl
+  · rfl
+  · rfl
+  · simp only [BodyLimits.pattern,List.zip_cons_cons,List.zip_nil_left,
+      List.zipIdx_cons,List.zipIdx_nil,List.forIn_cons]
+    rfl
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -704,6 +730,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Frame.singleBinding, ``complexBinding,
     ``destructRun, ``Frame.retarget, ``Frame.preserve, ``Frame.aliasResult, ``Frame.boundWildcard,
     ``leafTable, ``leafGuard,
+    ``TupleTargets.bind, ``TupleTargets.binding, ``StmtPath.tupleTargets, ``Guard.loopSeen,
+    ``TupleLet.Valid.append, ``TupleLet.named, ``TupleLet.aliasSlot, ``TupleLet.nestedSlot,
+    ``TupleLet.reflexive, ``TupleLet.checked, ``TupleLet.binding, ``coercedPair,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
