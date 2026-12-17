@@ -57,6 +57,10 @@ experimental-obligations-recheck graph model saved:
 experimental-obligations-test:
     python3 -B ci/obligations_test.py
 
+# Uses the release binaries and exporters built by the pipeline workflow.
+variant-binder-test:
+    python3 -B -OO ci/variant_binder_test.py
+
 # Experimental model fairness on ordinary, unconstrained property checks.
 experimental-fairness-views graph model:
     formal/Pipeline/.lake/build/bin/pipeline props --experimental-fairness-views {{quote(graph)}} {{quote(model)}}

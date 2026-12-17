@@ -99,14 +99,15 @@ private def checkPatternFuel (label : String) (g : Graph) (expected : Option Spa
     checkPatternFuel s!"Some({Check.pathText p}), five fuel" (run p 992) (some p.span)
   IO.println "Checked bare and qualified constructor fuel in require let"
 
--- A retry would stop at y and hide the exhaustion of the flat probe.
+-- None leaves the nested alternative for the Some probe. A whole-value
+-- binder here would now select ordered matching before the probe.
 private def nestedOr (guards : Nat) (action : Bool) : Graph :=
   let nonePat := Pattern.mk (.path (path "None" 17080)) ⟨17080,17084⟩
   let somePat := Pattern.mk (.positional (path "Some" 17090) [.mk .wild ⟨17095,17096⟩]) ⟨17090,17097⟩
   let inner := Pattern.mk (.or [nonePat,somePat]) ⟨17079,17098⟩
   let outer := Pattern.mk (.or [inner,.mk .wild ⟨17101,17102⟩]) ⟨17078,17103⟩
   let body (n : Nat) := Expr.mk (if action then .selfValue else .bool true) ⟨n,n+4⟩
-  let first := Arm.mk (.mk (.path (path "y" 17061)) ⟨17061,17062⟩) (body 17066) ⟨17061,17070⟩
+  let first := Arm.mk (.mk (.path (path "None" 17061)) ⟨17061,17065⟩) (body 17066) ⟨17061,17070⟩
   let last := Arm.mk outer (body 17107) ⟨17078,17111⟩
   let e := Expr.mk (.match_ (ref "x" 17050) [first,last]) ⟨17044,17113⟩
   if action then guardedNext guards optionBool [] e

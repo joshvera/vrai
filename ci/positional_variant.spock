@@ -1,0 +1,24 @@
+// On must reach the later binder. After the step, Off must take the first arm.
+type Flag = | Off | On
+type Reply = | Success(Int) | Failure(Flag)
+struct State { value: Reply, n: Int }
+impl State {
+    action positional() -> State { State { value: Failure(On), n: 0 } }
+    action next(self) -> State {
+        match self.value {
+            Success(_) => self,
+            Failure(Off) => self,
+            Failure(other) => State { value: Failure(Off), n: self.n + 1 },
+        }
+    }
+    fn stays_zero(self) -> Bool { self.n == 0 }
+    fn accepts(self) -> Bool {
+        match self.value {
+            Success(_) => true,
+            Failure(Off) => true,
+            Failure(other) => false,
+        }
+    }
+}
+model positional_expr { init = State::positional; next = State::next; invariants = [State::accepts]; }
+model positional_action { init = State::positional; next = State::next; invariants = [State::stays_zero]; }
