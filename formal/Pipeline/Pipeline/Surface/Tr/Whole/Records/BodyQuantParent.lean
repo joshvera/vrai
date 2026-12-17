@@ -172,8 +172,8 @@ theorem binderWrite
       cases done
       exact .tuple write parts
 
-private theorem bindUnit {x : Var} {ls : List (PLet Φ)}
-    (ok : bindPat n c p t τ = .ok (x,ls,cx)) : cx.unit = c.unit := by
+private theorem bindCaller {x : Var} {ls : List (PLet Φ)}
+    (ok : bindPat n c p t τ = .ok (x,ls,cx)) : BodyStmt.caller cx = BodyStmt.caller c := by
   unfold bindPat at ok
   split at ok <;> try (cases ok; rfl)
   simp only [Bind.bind,Except.bind] at ok
@@ -184,6 +184,11 @@ private theorem bindUnit {x : Var} {ls : List (PLet Φ)}
   cases hit
   cases ok
   rfl
+
+private theorem bindUnit {x : Var} {ls : List (PLet Φ)}
+    (ok : bindPat n c p t τ = .ok (x,ls,cx)) : cx.unit = c.unit := by
+  have unit := congrArg Cx.unit (bindCaller ok)
+  exact unit
 
 theorem QuantPrefix.unit {bs whole budget} {Δ : TyEnv}
     (path : QuantPrefix Φ Γ cx whole budget n Δ c bs) : c.unit = cx.unit := by
@@ -1106,6 +1111,57 @@ theorem scannedAnyChildren {start : St}
     exact ⟨kt,vt,u,w,left,right,scannedPicks entry reads,
       fun keep => (afterNote frame note).afterChoice path.separate keep write layout⟩
 
+/-- trAny installs names and temporaries without changing the caller
+used by the scan. Unlike trQuant, it keeps the same function prefix. -/
+theorem AnyPrefix.scanContext {bs Δ}
+    (path : AnyPrefix Φ Γ cx whole budget n Δ c bs) :
+    BodyStmt.scanCx c = BodyStmt.scanCx cx := by
+  induction path with
+  | start => rfl
+  | maps _ _ _ _ _ _ ih => exact ih
+  | ordinary _ _ _ bind _ _ ih =>
+    unfold BodyStmt.scanCx
+    rw [bindCaller bind]
+    exact ih
+
+/-- stepBranchAt enters a block directly. Every other branch consumes
+one more level before checking the step, including an if chain. -/
+def ArmChildren (Γ : TyEnv) (cx : Cx) (alg : Alg Φ F) (out : Out Φ F)
+    (state : Check.Ty) (τ : Ty) (d l n : Nat) (s z : St) (e : SExpr) : Prop :=
+  match e.k with
+  | .if_ .. => BodyStmt.ChainChildren Γ cx alg out state τ (d-2) z n l s e
+  | _ => BodyStmt.LeafChildren Γ cx alg out state τ (BodyStmt.branchDepth d e) l n s z e
+
+theorem armReturn {e : SExpr}
+    (run : (Check.stepBranchAt (d+1) e state).run s = .ok ((),z))
+    (scan : BodyLimits.Scanned l (BodyStmt.scanCx cx) n (.action e))
+    (handles : BodyStmt.Handles Φ τ F alg out)
+    (children : ArmChildren Γ cx alg out state τ (d+1) l n s z e) :
+    ∃ a, trA n Φ Γ cx F alg out e = .ok a := by
+  have step : (Check.stepAt (BodyStmt.branchDepth (d+1) e) e state).run s = .ok ((),z) := by
+    rw [Check.stepBranchAt.eq_def] at run
+    dsimp only at run
+    unfold BodyStmt.branchDepth
+    split at run
+    · rename_i block eq
+      rw [eq,Check.stepAt.eq_def]
+      simp only [eq]
+      exact run
+    · rename_i other
+      split
+      · rename_i eq
+        exact False.elim (other _ eq)
+      · exact run
+  obtain ⟨kind,pos⟩ := e
+  simp only [ArmChildren,_root_.Surface.Expr.k] at children
+  split at children
+  · rename_i test yes no
+    change (Check.stepAt d (.mk (.if_ test yes no) pos) state).run s = .ok ((),z) at step
+    cases d with
+    | zero => rw [Check.stepAt.eq_1] at step; contradiction
+    | succ d => exact BodyStmt.actionChain step handles n l scan children
+  · exact BodyStmt.actionLeaf step scan handles children
+
 /-- The body is checked in the final binder scope. For repeated arms the
 prefix and suffix runs identify the particular visit in that scope. -/
 def AnyBodyInputs (rs : BodyLimits.RequestRoots st) (d : Nat) (state : Check.Ty)
@@ -1120,14 +1176,14 @@ def AnyBodyInputs (rs : BodyLimits.RequestRoots st) (d : Nat) (state : Check.Ty)
     match (generalizing := false) body with
     | .block (.mk xs e pos) =>
       (Check.stepBlockAt (d+1) (.mk xs e pos) state).run m = .ok ((),z) →
-      BodyLimits.Scanned 999 (BodyStmt.scanCx cx) n (.block true (.mk xs e pos)) →
+      BodyLimits.Scanned 999 (BodyStmt.scanCx c) n (.block true (.mk xs e pos)) →
       ∃ a, trBlockA n Φ Δ c F alg out xs e = .ok a
     | .arms es => ∀ u v e rest, ArmPrefix (d+1) state m es u (e :: rest) →
       (Check.stepBranchAt (d+1) e state).run u = .ok ((),v) →
       (branches (d+1) state rest).run v = .ok ((),z) →
       BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
-      BodyLimits.Scanned 999 (BodyStmt.scanCx cx) n (.action e) →
-      ∃ a, trA n Φ Δ c F alg out e = .ok a
+      BodyLimits.Scanned 999 (BodyStmt.scanCx c) n (.action e) →
+      ArmChildren Δ c alg out state σ (d+1) 999 n u v e
 
 /-- The statement tail pays for action dispatch and the last call to
 trAny. Its residual allowance is shared by the alternative branches. -/
@@ -1156,16 +1212,18 @@ theorem scannedAny
   specialize finish s a m z enter run leave σ layout handles n Δ c suffix path
   obtain ⟨prior,eq,_,cost⟩ := suffix.prefixRun
   rw [eq,List.append_nil,show budget+2-2-prior.length = n by omega] at visits
+  rw [← path.scanContext] at visits
   cases body with
   | block block =>
     obtain ⟨xs,e,pos⟩ := block
     exact fun checked => finish checked visits
   | arms es =>
     intro u v e rest earlierRun head remaining injective distinct
-    apply finish u v e rest earlierRun head remaining injective distinct
-    obtain ⟨earlier,split,_⟩ := earlierRun
-    apply visits e
-    rw [split]
-    exact List.mem_append_right _ (.head _)
+    have seen := visits e (by
+      obtain ⟨earlier,split,_⟩ := earlierRun
+      rw [split]
+      exact List.mem_append_right _ (.head _))
+    exact armReturn head seen handles
+      (finish u v e rest earlierRun head remaining injective distinct seen)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

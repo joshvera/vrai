@@ -1,0 +1,120 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutSound
+
+/-! F0019, #440. Assemble the quantified action children at the
+statement family's reached tails and draws. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St)
+open BodyStmt (Separate)
+open BodyLimits (RequestRoots)
+
+variable {st : St} {rs : RequestRoots st} {S : Ty}
+
+structure RandomInputs (d l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (state : Check.Ty)
+    (before after : St) (x : _root_.Surface.Ident) (set : SExpr)
+    (ss : List SStmt) (tail : SExpr) (bsp : Span) (τ : Ty) : Prop where
+  domain : ∀ i a m t, d = i+1 → (Check.exprAt i set none).run before = .ok (a,m) →
+    a.ty = .set t → BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.value set) →
+    BodyStmt.Frame m Γ cx ∧ ∃ σ u, Front.lay cx.st Front.layDepth t = some σ ∧
+      tr k Φ Γ cx set = .ok ⟨.set σ,u⟩
+  body : ∀ t σ m s u a y,
+    (Check.valueDomainAt d set none false).run before = .ok (t,m) →
+    Front.lay cx.st Front.layDepth t = some σ → Check.enter.run m = .ok ((),s) →
+    (Check.bind x.text t).run s = .ok ((),u) →
+    (Check.blockAt d (.mk ss tail bsp) (some state)).run u = .ok (a,y) →
+    Check.leave.run y = .ok ((),after) →
+    BodyStmt.Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
+    Separate (cx.bind x.text) →
+    BodyLimits.Scanned l (BodyStmt.scanCx cx) k (.block false (.mk ss tail bsp)) →
+    ∃ r, trBlock k Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ss tail = .ok ⟨τ,r⟩
+
+/-- The unhandled tails exclude both any and random. The selected
+continuation is the one for the action's state type. -/
+def ActionInputs (rs : RequestRoots st) (S : Ty) : Prop :=
+  ∀ {b e z n Γ c σ},
+    BodyStmt.ActionReached rs (checkDepth-1) rs.state b [] e z n Γ c
+      (Alg.act .empty S) (Out.top S) →
+    BodySound.PendingStep (checkDepth-2) b e → Front.lay st Front.layDepth rs.state = some σ →
+    match e with
+    | .mk (.any whole body) _ =>
+      (∀ s, Check.enter.run b = .ok ((),s) →
+        AnyInputs rs 999 (checkDepth-3) s whole (n-2) .empty Γ c) ∧
+      AnyBodyInputs rs (checkDepth-3) rs.state b z whole body (n-2) Γ c
+        (Alg.act .empty S) (Out.top S)
+    | .mk (.random x set (.mk ss tail pos)) _ =>
+      RandomInputs (checkDepth-2) 999 (n-1) .empty Γ c rs.state b z x set ss tail pos σ
+    | _ => BodyStmt.TailChildren Γ c (Alg.act .empty S) (Out.top S) rs.state σ
+        (checkDepth-2) n b z e
+
+theorem actionChildren (selected : BodyLimits.roots st = .ok rs)
+    (children : ActionInputs rs S) : BodyStmt.PendingChildren rs S := by
+  intro b e z n Γ c σ here pending layout
+  have step := children here pending layout
+  split at step
+  · exact scannedAny (d := checkDepth-3) selected here step.1 step.2
+  · have room := (here.site.scannedTail selected).actionRoom
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+    exact scannedRandom (d := checkDepth-2) (l := 999) (k := k)
+      here.site.path.separate step.domain step.body
+  · exact step
+
+open BodyStmt (StmtReached Draw Probe scanCx InlineChild Maps)
+open BodyLimits (Scanned)
+
+/-- For a statement draw the expression supplies its checked post-frame
+and element layout. A maps call supplies its two operands and pick reads.
+The invocation rule belongs to the action-call induction. -/
+structure BindingInputs (rs : RequestRoots st) (S : Ty) : Prop where
+  invoke : ∀ {d b p ann e s xs tail j Γ c w call z recv args},
+    StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail (j+2) Γ c →
+    ¬ Draw p e → Probe d b ann e w (some call) z →
+    calledAction c e = some (call.key,recv,args) →
+    Scanned 1000 (scanCx c) (j+2) (.action e) →
+    ∃ σ, Front.lay st Front.layDepth call.state = some σ ∧ z.within = b.within ∧
+      BodyEntry.Scope z Γ c ∧
+      InlineChild .empty Γ c (j+1) (Alg.act .empty S) call.key recv args σ
+  draw : ∀ {d b ann s xs tail n Γ c w z v u t} {x one : Ident} {path pat pos fn arg sp},
+    StmtReached rs true (d+1) b (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
+      (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) sp) s :: xs) tail n Γ c →
+    one.text = "one_of" → (ann.mapM (Check.tyAt d)).run b = .ok (w,z) →
+    (Check.exprAt d arg (w.map Check.Ty.set)).run z = .ok (v,u) → v.ty = .set t →
+    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ BodyStmt.Frame u Γ c ∧
+      ((¬ ∃ keys vals, Maps arg keys vals) → Scanned 1000 (scanCx c) n (.value arg) →
+        ∃ t, tr n .empty Γ c arg = .ok ⟨.set σ,t⟩) ∧
+      (∀ keys vals, Maps arg keys vals →
+        Scanned 1000 (scanCx c) (n-1) (.value keys) →
+        Scanned 1000 (scanCx c) (n-1) (.value vals) →
+        ∃ (kt vt : Ty) (u : Tm .empty Γ (.set kt)) (w : Tm .empty Γ (.set vt)),
+          σ = .map kt vt ∧ tr (n-1) .empty Γ c keys = .ok ⟨.set kt,u⟩ ∧
+          tr (n-1) .empty Γ c vals = .ok ⟨.set vt,w⟩ ∧
+          PickInputs 1000 (n-1) .empty Γ (scanCx c) c vt keys vals u)
+
+theorem bindingChildren (children : BindingInputs rs S) :
+    BodyStmt.ActionLetChildren rs (Alg.act .empty S) where
+  invoke := children.invoke
+  draw := by
+    intro d b ann s xs tail n Γ c w z v u t x one path pat pos fn arg sp here name read expr set
+    obtain ⟨σ,lay,frame,term,draw⟩ := children.draw here name read expr set
+    refine ⟨σ,lay,frame.owner.trans here.frame.owner.symm,frame.scope,term,?_⟩
+    intro keys vals pair scan
+    exact scannedDraw scan (draw keys vals pair)
+
+/-- The selected state fixes both action continuations. The layout
+induction supplies the state predicate given its computed range bounds.
+The expression and non-quantified statement cases are still premises. -/
+theorem soundOfChildren
+    (bounds : ∀ {p : Input} {rs : RequestRoots p.st}, BodySound.Selected p rs →
+      BodyLayout.Remaining (BodyLimits.stateScope p.st rs.initial.unit) 400 rs.state)
+    (families : ∀ {p : Input} {rs : RequestRoots p.st}, BodySound.Selected p rs →
+      Front.lay p.st Front.layDepth rs.state = some p.S →
+      BodySound.Expressions rs ∧ BodyStmt.LetLookups rs ∧ BodyStmt.RhsChildren rs .empty ∧
+      BindingInputs rs p.S ∧ ActionInputs rs p.S) :
+    Sound (BodySound.checkedBodies BodyLayout.Source) := by
+  apply BodyLayout.families bounds
+  intro p rs selected lay
+  obtain ⟨expr,laws,rhs,bindings,actions⟩ := families selected lay
+  exact ⟨expr,BodyStmt.remainder selected.selected expr laws rhs
+    (bindingChildren bindings) (actionChildren selected.selected actions)⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

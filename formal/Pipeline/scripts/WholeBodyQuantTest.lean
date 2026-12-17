@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -522,6 +523,7 @@ theorem tupleValueContexts :
     ``emptyMapEntries, ``armsRun, ``anyBlockRun, ``branchesCons,
     ``ArmPrefix.advance, ``repeatedArm, ``scannedRandom, ``armScans, ``anyEntries, ``drawVisits,
     ``scannedPicks, ``scannedDraw, ``scannedAnyChildren, ``scannedAny,
+    ``AnyPrefix.scanContext, ``armReturn, ``actionChildren, ``bindingChildren, ``soundOfChildren,
     ``anyArms, ``scopeBinders, ``bindersRun, ``bindersCons,
     ``bindersInduction, ``booleanRun, ``anyNotValue, ``booleanNotStep,
     ``selectedTrace, ``choiceSuffix, ``guardOperand, ``anyVisit,

@@ -1,5 +1,39 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 8, selected action composition
+
+[BodyQuantSound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
+connects the quantifier-side action results to `BodyLayout.families`.
+`soundOfChildren` proves `Sound (checkedBodies BodyLayout.Source)`
+conditionally. It takes the selected input and the state layout from
+the shared proof. The frozen statements and scanner are unchanged.
+
+* `actionChildren` derives the statement family's `PendingChildren`.
+  `any` gets the actual binder and body visits. `random` gets the two
+  checked operands and its receiver separation from the statement path.
+  The other syntax goes to the remaining tail cases.
+* `AnyPrefix.scanContext` proves that ordinary binder writes and map
+  picks preserve the scanner's caller. `armReturn` handles the extra
+  checker level on a non-block branch. The arm premise now supplies
+  `ChainChildren` for a conditional and `LeafChildren` otherwise.
+  Each arm still gets its own prefix and the run to the same exit.
+* `bindingChildren` derives `ActionLetChildren`. The ordinary
+  `one_of` child supplies a set. The maps case uses the scanned key
+  and value operands and the indexed picks. The proof recovers the
+  checker owner from the frame after checking the argument.
+
+The remaining premises include computed endpoints, expression cases,
+let lookups, right-hand sides, action calls and other tails, and the
+local domain, pick and block children. This result alone does not yet
+reproduce the three admitted models.
+
+The focused combined check through `lane_lean.py` passed 164 axiom
+reports, 34 scanner controls and both tuple-map regressions. It included
+all 11 quantifier modules, the selection and layout declarations used by
+the proof and the statement-family composition through `57fff076`.
+The underlying checker and scanner cache predates the latest merged
+changes. Hosted CI checks the full module imports.
+
 ## Checkpoint 7, action scans and map picks
 
 [BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
