@@ -2,8 +2,9 @@
 
 ## Interface change request for #511 and #440
 
-ICR #7 was accepted. Merge `432fb319` brings in the #440 reconciliation
-at `471ff780`, including #511. The reconciliation is under review.
+ICR #7 is READY at `2e376810` (scalar35). Merge `432fb319` brought in
+the #440 reconciliation at `471ff780`, including #511. Merge `4d9a1d56`
+added the reviewed [rule inventory](whole-body-rules.md).
 `stepMatch` derives ordinary mode from the selected site. `predicatePlan`
 carries that mode through the checked right-hand side to `valueReads`.
 The arm and guard proofs use `matchPat .testing`. Destructuring lets
