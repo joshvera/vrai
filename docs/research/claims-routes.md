@@ -143,10 +143,11 @@ P/Ledger.lean:181–204 on that head). Render each row with its run context.
 R/spock/tests/pure_traits.rs:32–51, historical Rust evidence only.
 
 > Garage, two replicas. Engine reported mc OK on 61,952 distinct states.
-> mc_laws checked 433,483 inputs across emitted cases. Four oversized
-> associativity cases unchecked. Params alone needs 54,010,152 inputs
-> against a 1,000,000 per-case cap. No conclusion for those cases or other
-> replica counts. No Lean result supplied by this observation.
+> mc_laws checked 433,483 inputs across emitted cases. Three associativity
+> cases and one commutativity case went unchecked because they exceeded
+> the cap of 1,000,000 inputs per case. Associativity for Params alone needs
+> 54,010,152 inputs. No conclusion for those cases or other replica counts.
+> No Lean result supplied by this observation.
 
 Example projection of the existing evidence value for an omitted case,
 `{"status":"unchecked","reason":"enumeration limit"}`. Join to the parent's
