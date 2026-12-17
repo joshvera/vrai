@@ -1038,6 +1038,21 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "builtin Int.to_nat failed")
   unless v.ty == .bool && w.ty == .nat && (quiet.resAt.get? (0,member.lo,member.hi)).isNone do
     throw (IO.userError "builtin Int.to_nat dispatched to a user implementation")
+  let path : Span := ⟨6,10⟩
+  let recv : SExpr := .mk (.call (.mk (.path ⟨[⟨"read",path⟩],path⟩) path) []) ⟨6,12⟩
+  let rhs : SExpr := .mk (.method recv ⟨"to_nat",member⟩ []) ⟨6,24⟩
+  let instanceStart := { base with inMono := true, callables := defs.insert "read" (.fn [] .int) }
+  let .ok (none,probed) := (Check.actionCallAt 16 rhs).run instanceStart
+    | throw (IO.userError "builtin method on a call failed its action probe")
+  let some (.fn "read") := probed.monoRes.get? ("test",0,path.lo,path.hi)
+    | throw (IO.userError "negative action probe skipped the receiver")
+  let .ok (result,checked) := (Check.exprAt 16 rhs (some .nat)).run probed
+    | throw (IO.userError "builtin method failed after a receiver write")
+  let some (.fn "read") := checked.monoRes.get? ("test",0,path.lo,path.hi)
+    | throw (IO.userError "value checking lost the receiver resolution")
+  unless result.ty == .nat && (checked.monoRes.get? ("test",0,member.lo,member.hi)).isNone &&
+      (checked.resAt.get? (0,member.lo,member.hi)).isNone do
+    throw (IO.userError "the receiver supplied a builtin method resolution")
   IO.println "Checked user and builtin methods on Int"
 
 #eval show IO Unit from do
@@ -1493,7 +1508,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Log.Chain.boundary, ``Log.blockBoundary, ``Log.origin, ``Log.Origin.read,
     ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
     ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.ordinaryScalar, ``Calls.directWrite,
-    ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
+    ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
+    ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
+    ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
     ``Sites.AtLeast.seq, ``Sites.AtMost.split, ``Sites.AtMost.each, ``Sites.node,
     ``Sites.source, ``Sites.callee, ``Sites.separate, ``Sites.excludes, ``StmtReached.callSites,
     ``StmtReached.valueDispatch, ``Log.Retained.resolve, ``stepStmtOwner, ``StmtReached.positive, ``dispatchSites, ``dispatchConflict,

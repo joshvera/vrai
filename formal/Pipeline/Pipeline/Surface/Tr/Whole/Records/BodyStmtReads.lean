@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolution
@@ -130,6 +131,57 @@ theorem BeforeRhs.effect (start : BeforeRhs (p := p) step d b ann e w z) :
   · exact probeEffect start.2
 
 namespace Calls
+
+set_option maxHeartbeats 1600000 in
+/-- The two expression wrappers only write type and coercion information. -/
+theorem wrapperTables {raw v u}
+    (trace : BodyExpr.Trace d b e w raw m v u) :
+    u.resAt = m.resAt ∧ u.monoRes = m.monoRes := by
+  obtain ⟨a,inner,expected,_⟩ := trace.continuation
+  have first : a.resAt = m.resAt ∧ a.monoRes = m.monoRes := by
+    rw [Check.exprInnerAt,StateT.run_bind,trace.body,okBind] at inner
+    cases mono : m.inMono <;> cases syn : m.synthetic <;> cases recFlag : m.record
+    all_goals
+      repeat' first
+        | solve | cases inner <;> exact ⟨rfl,rfl⟩
+        | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+            pure_bind,Check.unit,mono,syn,recFlag,Bool.not_false,Bool.not_true,
+            Bool.true_or,Bool.false_or,Bool.true_and,Bool.false_and,Bool.false_eq_true,↓reduceIte] at inner
+        | split at inner
+  rw [← first.1,← first.2]
+  cases w with
+  | none => cases expected; exact ⟨rfl,rfl⟩
+  | some ty =>
+    have ok := trace.accepts ty rfl
+    simp only [Check.expectedV,ok,Bool.not_true,Bool.false_and,Bool.false_eq_true,↓reduceIte] at expected
+    simp only [Check.expectTy,ok,↓reduceIte,pure_bind] at expected
+    split at expected <;> split at expected <;> (try split at expected)
+    all_goals try solve | cases expected
+    all_goals
+      obtain ⟨_,_,get,final⟩ := bindRun expected
+      cases get
+      repeat' first | solve | cases final; exact ⟨rfl,rfl⟩
+                    | split at final
+
+theorem valueChildren {sp recv args v u} (site : CallSite e sp recv args)
+    (skip : MaySkip d z w e) (allowed : ¬ Veto e)
+    (probe : Probe d b ann e w none z) (expr : (Check.exprAt d e w).run z = .ok (v,u)) :
+    ∃ a m, (ann.mapM (Check.tyAt d)).run b = .ok (w,a) ∧
+      Children recv args a m ∧ u.resAt = m.resAt ∧ u.monoRes = m.monoRes := by
+  obtain ⟨a,read,neg⟩ := probe
+  obtain ⟨i,raw,m,rfl,trace⟩ := BodyExpr.traceExpr expr
+  refine ⟨a,m,read,(probeChildren site skip neg).trans ?_,wrapperTables trace⟩
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases i with
+    | zero =>
+      cases site <;> rw [Check.exprBodyAt.eq_def] at body <;> cases body
+    | succ i =>
+      apply builtinChildren site skip _ body
+      rintro _ _ _ rfl
+      exact allowed
 
 private theorem afterHead {ss stmt start finish state}
     (prev : Before d start ss b (stmt :: xs))
@@ -601,6 +653,159 @@ theorem StmtReached.callSites {sp recv args}
   rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites] at bound
   exact bound
 
+namespace Sites
+open BodyLimits.Occurrence
+
+/-- A checker operation whose own syntax does not contain the callee
+resolution. Instance setup leaves the body to check declarations. -/
+inductive Outside (sp : Span) : St → St → Prop where
+  | value {s t x w v d n}
+      (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.expr x)) 0)
+      (run : (Check.exprAt d x w).run s = .ok (v,t)) : Outside sp s t
+  | annotation {s t x v d n}
+      (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.ty x)) 0)
+      (run : (Check.tyAt d x).run s = .ok (v,t)) : Outside sp s t
+  | setup {s t d id}
+      (run : (Check.ensureMonoAt d id).run s = .ok ((),t)) : Outside sp s t
+  | statement {s t x d n}
+      (apart : AtMost (resolution sp) (Slots.statements n x) 0)
+      (run : (Check.stepStmtAt d x).run s = .ok ((),t)) : Outside sp s t
+  | result {s t x state d n}
+      (apart : AtMost (resolution sp) (BodyLimits.Occurrence.visit n (.expr x)) 0)
+      (run : (Check.stepAt d x state).run s = .ok ((),t)) : Outside sp s t
+
+def Change (sp : Span) (P : St → Prop) := ∃ a b, Outside sp a b ∧ ¬ P a ∧ P b
+
+variable {P : St → Prop} {sp : Span} {recv : Option SExpr} {args : List Arg} {pre : List SStmt}
+
+theorem children (sep : Separate sp n pre ann recv args xs tail)
+    (path : Calls.Children recv args b m) (before : ¬ P b) (after : P m) : Change sp P := by
+  induction path with
+  | refl => contradiction
+  | receiver loc run => exact ⟨_,_,.value (sep.receiver _ loc) run,before,after⟩
+  | argument arg run => exact ⟨_,_,.value (sep.arguments _ arg) run,before,after⟩
+  | ensure run => exact ⟨_,_,.setup run,before,after⟩
+  | @trans a u z _ _ left right =>
+    by_cases middle : P u
+    · exact left before middle
+    · exact right middle after
+
+theorem earlier {ss start} (path : Before d start ss b xs) :
+    ∃ pre, ss = pre ++ xs ∧ (¬ P start → P b →
+      ∀ n, (∀ x ∈ pre, AtMost (resolution sp) (Slots.statements n x) 0) → Change sp P) := by
+  induction path with
+  | here => exact ⟨[],rfl,fun before after => (before after).elim⟩
+  | @next a u x ys _ run ih =>
+    obtain ⟨pre,rfl,left⟩ := ih
+    refine ⟨pre ++ [x],by simp,?_⟩
+    intro before after i apart
+    by_cases mid : P a
+    · exact left before mid i fun y h => apart y (List.mem_append_left _ h)
+    · exact ⟨a,u,.statement (apart x (by simp)) run,mid,after⟩
+
+theorem later {state} (room : AtMost (resolution sp) (suffix n xs tail) 0)
+    (run : (steps d state xs tail).run b = .ok ((),m))
+    (before : ¬ P b) (after : P m) : Change sp P := by
+  induction xs generalizing b with
+  | nil =>
+    simp only [steps,List.forIn_nil,pure_bind] at run
+    exact ⟨_,_,.result room run,before,after⟩
+  | cons x xs ih =>
+    obtain ⟨a,head,rest⟩ := stepsCons run
+    obtain ⟨first,last⟩ := room.suffixCons
+    by_cases mid : P a
+    · exact ⟨b,a,.statement first head,before,mid⟩
+    · exact ih last rest mid
+
+private theorem pushed (ws : List BodyBindings.Write) (a : St) :
+    (ws.foldl BodyBindings.push a).monoRes = a.monoRes := by
+  induction ws generalizing a with
+  | nil => rfl
+  | cons x _ ih => exact ih (BodyBindings.push a x)
+
+def Hit (c : Cx) (sp : Span) (k : String) (a : St) :=
+  a.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = some (.fn k)
+
+theorem headChange {k}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail j Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w none z)
+    (site : Calls.CallSite e sp recv args) (skip : Calls.MaySkip d z w e)
+    (allowed : ¬ Calls.Veto e) (sep : Separate sp n pre ann recv args xs tail)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m))
+    (before : ¬ Hit c sp k b) (after : Hit c sp k m) : Change sp (Hit c sp k) := by
+  obtain ⟨v,u,expr,post⟩ := here.valueWrites selected head plain probe
+  obtain ⟨a,y,read,path,_,same⟩ := Calls.valueChildren site skip allowed probe expr
+  unfold Hit at after
+  rw [post,pushed,same] at after
+  by_cases mid : Hit c sp k a
+  · cases ann with
+    | none => cases read; contradiction
+    | some ty =>
+      rw [Option.mapM_some,← bind_pure_comp] at read
+      obtain ⟨_,_,h,ret⟩ := bindRun read
+      cases ret
+      exact ⟨_,_,.annotation (sep.annotation _ rfl) h,before,mid⟩
+  · exact children sep path mid after
+
+def Inherited (c : Cx) (sp : Span) (k : String) : Prop :=
+    (c.st.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = none ∧
+      c.st.resAt.get? (c.unit,sp.lo,sp.hi) = some (.fn k)) ∨
+    Change sp (Hit c sp k)
+
+end Sites
+
+/-- An inherited specialization would require a write by an operation
+whose resolution sites are disjoint from the callee. -/
+theorem StmtReached.inherited {sp recv args k}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w none z)
+    (site : Calls.CallSite e sp recv args) (skip : Calls.MaySkip d z w e)
+    (allowed : ¬ Calls.Veto e)
+    (origin : Log.Origin b (.let_ p ann e s :: xs) tail c sp k) :
+    Sites.Inherited c sp k := by
+  cases origin with
+  | ordinary miss hit => exact .inl ⟨miss,hit⟩
+  | @specialized g model final history i q ss loc start finish same atBlock key action
+      body entered prev block _ empty hit _ =>
+    right
+    have eq := same.symm.trans here.finalState
+    clear same
+    subst final
+    have depth := (here.path.actionOccurrence history selected rfl).1
+    obtain ⟨v,pos,atQ⟩ := Option.bind_eq_some_iff.mp atBlock.position
+    obtain ⟨ph⟩ := phases history
+    have row := Slots.lines ph (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+      (List.mem_of_getElem? pos)
+    have src := row.source
+    rw [← (row.block _ atQ).2.1] at src
+    have bound := Sites.source (k := Sites.resolution sp)
+      (BodyLimits.roots_spanInjective selected) row.unit src
+    rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites] at bound
+    obtain ⟨pre,cut,left⟩ := Sites.earlier (sp := sp) (P := Sites.Hit c sp k) prev
+    rw [cut] at bound
+    have apart := Sites.separate (p := p) (s := s) (pre := pre) site bound
+    rw [key] at empty hit
+    by_cases first : Sites.Hit c sp k b
+    · apply left _ first _ apart.earlier
+      cases entered
+      unfold Sites.Hit
+      change q.start.monoRes.get? _ ≠ _
+      rw [empty]
+      intro bad; cases bad
+    rw [checkBlock,ite_eq_left action,body,Check.stepBlock,
+      show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at block
+    obtain ⟨_,last,entry,run,leave⟩ := scopeRun block
+    rw [entered] at entry; cases entry
+    obtain ⟨a,head,rest⟩ := stepsCons (prev.rest run)
+    by_cases mid : Sites.Hit c sp k a
+    · rw [← depth] at head
+      exact Sites.headChange selected here plain probe site skip allowed apart head first mid
+    · apply Sites.later apart.later rest mid
+      cases leave
+      exact hit
+
 /-- The remaining lookup obligation concerns inherited dispatch. -/
 structure LetLookups (rs : RequestRoots st) : Prop where
   /-- A call that may omit its write still needs an origin argument
@@ -609,7 +814,7 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
     ¬ Draw p e → Probe d b ann e w none z → Calls.CallSite e sp recv args →
     (Check.exprAt d e w).run z = .ok (v,u) →
-    Log.Origin b (.let_ p ann e s :: xs) tail c sp k →
+    Sites.Inherited c sp k →
     Sites.InSource st c.unit p ann e s xs tail sp recv args →
     Calls.MaySkip d z w e → ¬ Calls.Veto e → (¬ ∃ ps t, u.callables.get? k = some (.fn ps t)) →
     ∃ ps t, c.st.callables.get? k = some (.fn ps t)
@@ -679,9 +884,11 @@ theorem LetLookups.noCall (selected : BodyLimits.roots st = .ok rs)
       · obtain ⟨ps,t,localFn⟩ := hit
         exact ⟨ps,t,keep localFn⟩
       · by_cases skip : Calls.MaySkip d z w e
-        · exact laws.valueCall here plain probe site expr
-            (Log.origin selected here found) (here.callSites selected site)
-            skip (Calls.notVeto site hitScan found) hit
+        · have allowed := Calls.notVeto site hitScan found
+          have inherited := here.inherited selected plain probe site skip allowed
+            (Log.origin selected here found)
+          exact laws.valueCall here plain probe site expr inherited
+            (here.callSites selected site) skip allowed hit
         · exact here.valueDispatch selected plain probe site skip (Calls.keyRead site hitScan).2 found
     obtain ⟨pureKey,miss⟩ := site.value here.checked selected here.finalState pureCall
     have eq := (Calls.keyRead site hitScan).1.trans pureKey

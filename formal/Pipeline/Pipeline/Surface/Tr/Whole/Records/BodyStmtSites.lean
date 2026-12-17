@@ -234,6 +234,11 @@ private theorem cons {x : Stmt} {xs : List Stmt} :
     fun _ => visit n (.expr tail)) = _
   rw [bind_assoc]
 
+theorem AtMost.suffixCons {x xs} (room : AtMost k (suffix n (x :: xs) tail) 0) :
+    AtMost k (statements n x) 0 ∧ AtMost k (suffix n xs tail) 0 := by
+  rw [cons] at room
+  exact room.split stmt siblings
+
 variable {ann : Option TypeExpr} {p : Pattern} {s : Span} {xs : List Stmt}
 
 private theorem head (site : Calls.CallSite e sp recv args) :
