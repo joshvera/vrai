@@ -660,8 +660,10 @@ or for `leads_to`, the antecedent can hold at any reachable position. The state 
 admit a fair suffix. The diagnostic separates unreachable antecedents from those
 reachable only on trapped prefixes, per occurrence and universal binding. It checks
 state antecedents through conjunctions and universal quantifiers. An empty family
-does not pass. Nested contexts without a position rule and step or future triggers
-are unsupported. This scan does not inspect implications inside ordinary Boolean functions.
+does not pass. The diagnostic reports implications in history and branching-time
+formulas (including bounded `leads_to`) as unsupported. The same applies to nested
+contexts without a position rule and step or future triggers. This scan does not
+inspect implications inside ordinary Boolean functions.
 
 The JSON `nonvacuity` field is independent of the SMT `outcome` and `unchecked` list.
 A definite failure rejects the run even under `--ignore-expect` (raw exit 10 after

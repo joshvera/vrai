@@ -1,6 +1,7 @@
 //! F0017, #163. Lower only the extra queries. The proof checks the original
 //! properties independently, so a failed response cannot stop this search.
 use super::*;
+use spock_ir::{BranchFormula, PastFormula};
 
 pub(crate) struct Trigger {
     pub property: usize,
@@ -104,6 +105,21 @@ fn contains_trigger(t: &Temporal) -> bool {
         | Temporal::Not(p)
         | Temporal::All(_, _, p)
         | Temporal::Any(_, _, p) => contains_trigger(p),
-        _ => false,
+        // These closed subtrees have their own implication nodes. Detect them
+        // so the caller emits Unsupported instead of silently dropping them.
+        Temporal::Past(p) => p.nodes().any(|(node, _)| matches!(node, PastFormula::Implies(..))),
+        Temporal::Branch(p) => branch_contains_trigger(p),
+        Temporal::State(..) | Temporal::Step(..) | Temporal::Probability(..) => false,
+    }
+}
+
+fn branch_contains_trigger(p: &BranchFormula) -> bool {
+    use BranchFormula::*;
+    match p {
+        // Bounded leads_to lowers to an implication under a path quantifier.
+        Implies(..) => true,
+        Not(q) | Paths(_, q) => branch_contains_trigger(q),
+        And(a, b) | Or(a, b) => branch_contains_trigger(a) || branch_contains_trigger(b),
+        State(_) => false,
     }
 }

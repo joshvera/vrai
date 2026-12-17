@@ -640,6 +640,10 @@ impl State {
     fn one(self) -> Bool { self.n == 1 }
     fn unreachable() -> Temporal { always(State::one ==> State::zero) }
     fn reachable() -> Temporal { always(State::zero ==> State::zero) }
+    fn history_trigger() -> Temporal { always(State::one ==> once(State::zero)) }
+    fn bounded_trigger() -> Temporal { within(1) { leads_to(State::one, State::zero) } }
+    fn history_only() -> Temporal { always(once(State::zero)) }
+    fn bounded_only() -> Temporal { within(1) { inevitably(State::zero) } }
 }
 model base {
     init = State::init; next = State::stay;
@@ -648,6 +652,9 @@ model base {
 model stuck { ..base; fairness = [weakly_fair(State::escape)]; }
 model vacuous { ..base; properties = [State::unreachable]; }
 model hit { ..base; properties = [State::reachable]; }
+model history_case { ..base; properties = [State::history_trigger]; }
+model bounded_case { ..base; properties = [State::bounded_trigger]; }
+model no_trigger { ..base; properties = [State::history_only, State::bounded_only]; }
 "#,
     );
     let run = |model: &str, flags: &[&str]| {
@@ -658,6 +665,24 @@ model hit { ..base; properties = [State::reachable]; }
             .unwrap()
     };
     let flag = "--experimental-nonvacuity";
+    // History and branching-time lowering move implications out of the linear tree.
+    // Neither may disappear just because the invariant proved and the machine is closed.
+    for model in ["history_case", "bounded_case"] {
+        let out = run(model, &[flag, "--ignore-expect", "--json"]);
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["outcome"]["kind"], "proved", "{model}: {json}");
+        let diag = &json["nonvacuity"];
+        assert_eq!(diag["machine_closed"], true, "{model}: {json}");
+        assert_eq!(diag["triggers"].as_array().unwrap().len(), 1, "{model}: {json}");
+        assert_eq!(diag["triggers"][0]["status"], "unsupported", "{model}: {json}");
+        assert_eq!(json["passed"], false);
+        assert_eq!(out.status.code(), Some(15), "{out:?}");
+    }
+    let plain = run("no_trigger", &[flag, "--ignore-expect", "--json"]);
+    assert!(plain.status.success(), "{plain:?}");
+    let json: Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert!(json["nonvacuity"]["triggers"].as_array().unwrap().is_empty());
+
     for (model, reason) in
         [("vacuous", "vacuous antecedent (unreachable)"), ("stuck", "machine not closed")]
     {
