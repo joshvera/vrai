@@ -1,0 +1,108 @@
+diff --git a/docs/F0024-agent-loop.md b/docs/F0024-agent-loop.md
+index 2c4babb0..b4eb7871 100644
+--- a/docs/F0024-agent-loop.md
++++ b/docs/F0024-agent-loop.md
+@@ -86,11 +86,8 @@ premises and four helpers admitted by the old policy (`Rel`, `Exact`,
+ `FnEnv.Dead` and `WdInvObligations`).
+
+-The #440 review branch has no declarations for `checkedCases`, `checkedSound`
+-or the proposed admission theorem `checkedComplete`. The fragment and full
+-Lean gates currently check the exact three missing-name errors as a negative
+-control and print `PENDING`. Partial availability or any other error fails.
+-When the statements land, import their module in both gates and the strict
+-recipe, confirm the admission name and replace `reviewGate` with `run` to
+-make even a loss of all three declarations fatal.
++The fragment and full Lean gates both run the strict audit. Any missing
++theorem fails, including loss of all three. The controls also reject the
++conditional `BodySound.familySound` because its statement depends on
++proof-side obligations. A headline may use that theorem in its proof.
+
+ ## 2. Sunday's demonstration includes a client failure
+diff --git a/formal/Pipeline/Pipeline/StatementAudit.lean b/formal/Pipeline/Pipeline/StatementAudit.lean
+index a6e5962c..5a9fe3ee 100644
+--- a/formal/Pipeline/Pipeline/StatementAudit.lean
++++ b/formal/Pipeline/Pipeline/StatementAudit.lean
+@@ -1,3 +1,4 @@
+ import Pipeline.TrustedStatement
++import Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
+ import Lean.CoreM
+ import Lean.Util.FoldConsts
+@@ -65,17 +66,3 @@ def run : CoreM Unit := do
+   IO.println "Verified all three #440 statement dependency closures"
+
+-/-- During #440 review, test the precise pre-declaration failure as a red
+-control. Switch both gate callers to run when the statements land. -/
+-def reviewGate : CoreM Unit := do
+-  let baseline := String.intercalate "\n" [
+-    "missing theorem Pipeline.Surface.Tr.Fragment.Whole.Records.checkedCases",
+-    "missing theorem Pipeline.Surface.Tr.Fragment.Whole.Records.checkedSound",
+-    "missing theorem Pipeline.Surface.Tr.Fragment.Whole.Records.checkedComplete"]
+-  if let .error msg := audit (← getEnv) then
+-    if msg == baseline then
+-      IO.println s!"PENDING #440 statement audit\n{msg}"
+-      return
+-    throwError "{msg}"
+-  IO.println "Verified all three #440 statement dependency closures"
+-
+ end StatementAudit
+diff --git a/formal/Pipeline/justfile b/formal/Pipeline/justfile
+index 3696c274..ce0001cc 100644
+--- a/formal/Pipeline/justfile
++++ b/formal/Pipeline/justfile
+@@ -185,7 +185,7 @@ whole-model-census exporter: experimental-whole-model
+     lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/example"
+
+-# F0024. The strict check fails until all three #440 statements are present.
++# F0024. All three #440 statements must pass in both import environments.
+ experimental-statement-audit:
+-    lake build Pipeline Pipeline.Surface.Tr.Whole.Records.BodyLimits
++    lake build Pipeline
+     lake env lean -j1 scripts/StatementAudit.lean
+
+@@ -201,5 +201,6 @@ experimental-statement-controls:
+     grep -Fxq 'Rejected StatementAuditFixture.alphaPremise: forbidden Pipeline.Surface.Tr.Rel from Pipeline.Surface.Tr.Alpha' "$log"
+     grep -Fxq 'Checked direct, transitive, missing and non-theorem statement refusals' "$log"
+-    grep -Exq 'PENDING #440 statement audit|Verified all three #440 statement dependency closures' "$log"
++    grep -Fxq 'Rejected conditional BodySound.familySound' "$log"
++    grep -Fxq 'Verified all three #440 statement dependency closures' "$log"
+
+ # Exercise the original theorem and the independently selected graph units.
+diff --git a/formal/Pipeline/scripts/StatementAudit.lean b/formal/Pipeline/scripts/StatementAudit.lean
+index a9ef89a5..33c1219c 100644
+--- a/formal/Pipeline/scripts/StatementAudit.lean
++++ b/formal/Pipeline/scripts/StatementAudit.lean
+@@ -1,5 +1,3 @@
+ import Pipeline
+-import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+
+--- Strict, including during #440 review. An absent theorem is always an error.
+ #eval StatementAudit.run
+diff --git a/formal/Pipeline/scripts/StatementAuditTest.lean b/formal/Pipeline/scripts/StatementAuditTest.lean
+index d66a12a4..a1afda51 100644
+--- a/formal/Pipeline/scripts/StatementAuditTest.lean
++++ b/formal/Pipeline/scripts/StatementAuditTest.lean
+@@ -50,5 +50,12 @@ open Lean StatementAudit
+       throwError "unexpected rejection: {msg}"
+     IO.println s!"Rejected {n} with proof-side grammar premises"
++  -- Conditional composition is useful in a proof. Its statement still
++  -- quantifies over the proof-side mode, expression and suffix obligations.
++  let family := ``Pipeline.Surface.Tr.Fragment.Whole.Records.BodySound.familySound
++  let .error msg := StatementAudit.check env family allowed | throwError "accepted {family}"
++  unless msg.contains " from Pipeline.Surface.Tr.Whole.Records.BodyFamilySound" do
++    throwError "unexpected rejection: {msg}"
++  IO.println "Rejected conditional BodySound.familySound"
+   IO.println "Checked direct, transitive, missing and non-theorem statement refusals"
+
+-#eval StatementAudit.reviewGate
++#eval StatementAudit.run
+diff --git a/formal/Pipeline/scripts/axioms.lean b/formal/Pipeline/scripts/axioms.lean
+index 13ed7968..d405cc5f 100644
+--- a/formal/Pipeline/scripts/axioms.lean
++++ b/formal/Pipeline/scripts/axioms.lean
+@@ -8,5 +8,5 @@ open Lean Core
+
+ -- F0024. Check #440 against the full Pipeline import as well as the fragment gate.
+-#eval StatementAudit.reviewGate
++#eval StatementAudit.run
+
+ /-! Fails unless every theorem uses only Lean's three axioms, plus, for the compiled verdicts
