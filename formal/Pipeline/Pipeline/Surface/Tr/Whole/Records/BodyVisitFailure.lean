@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
-import Pipeline.Surface.Tr.Whole.Records.BodyPatternFailure
+import Pipeline.Surface.Tr.Whole.Records.BodyBindingKnown
 
 /-! F0019, #440. Isolate a failed visit in the selected request. The
 positive witnesses use source syntax, recorded facts and budgets only.
@@ -543,22 +543,15 @@ inductive OperandRest (depth : Nat) (a : ScanCx) (fuel : Nat) (mode : Bool)
       (more : PendingValue depth a k x err)
   | untyped (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
       (miss : typed a x.sp = none) (whereAt : Located a x.sp err) (kind : err.kind = .missingRecord)
-  | pattern (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
-      (read : typed a x.sp = some raw) (whereAt : Located a atSite err) (kind : err.kind = .missingRecord)
-      (why : PatternIssue a true (bindFuel mode fuel) raw pat atSite .missingRecord)
   | draw (act : mode = true) (hit : draw? x = some y) (plain : ¬ ∃ k v, Maps y k v)
       (more : PendingValue depth a (fuel-1) y err)
   | maps (act : mode = true) (hit : draw? x = some y) (shape : Maps y k v)
       (more : PickRest depth a (fuel-1) k v err)
-  | bound (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
-      (sig : a.st.callables.get? k = some (.action args out))
-      (whereAt : Located a atSite err) (kind : err.kind = .missingRecord)
-      (why : PatternIssue a true (fuel-2) out pat atSite .missingRecord)
   | action (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
       (more : TailRest a x true (fuel-1)) (bad : visit depth a (fuel-1) (.action x) = .error err)
 
 theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
-    (bad : operands (d+2) c n step q w e = .error p) :
+    (known : BindingKnown q) (bad : operands (d+2) c n step q w e = .error p) :
     (∃ s t, Located c s p ∧ p.kind = .limit t ∧ OperandLimit c n step q w e s t) ∨
       OperandRest (d+2) c n step q w e p := by
   by_cases plain : Ordinary c step e
@@ -575,7 +568,7 @@ theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
       obtain ⟨s,whereAt,why⟩ := patternFailure rest
       rcases why.kinds with miss | ⟨t,kind⟩
       · rw [miss] at why
-        exact .inr (.pattern plain unpack read whereAt miss why)
+        exact False.elim (known why)
       rw [kind] at why
       exact .inl ⟨_,_,whereAt,kind,.pattern plain unpack read why⟩
     · rename_i miss
@@ -608,7 +601,7 @@ theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
       · obtain ⟨s,whereAt,why⟩ := patternFailure fail
         rcases why.kinds with miss | ⟨t,kind⟩
         · rw [miss] at why
-          exact .inr (.bound rfl draw hit sig whereAt miss why)
+          exact False.elim (known why)
         rw [kind] at why
         exact .inl ⟨_,_,whereAt,kind,.bound rfl draw hit sig why⟩
       rcases tailFailure (step := true) (e := e) hc rest with ⟨whereAt,t,kind,why⟩ | more
@@ -699,10 +692,11 @@ inductive GuardRest (d : Nat) (c : ScanCx) (step : Bool) (fuel : Nat) (p : Probl
       (more : OperandRest d c fuel step q w y p) : GuardRest d c step fuel p (.let_ q ann y sp)
 
 /-- This is a premise of the local inversion only. At selected roots
-the actual committed slot supplies the scrutinee type before scanning. -/
+the committed visit supplies guard types and checks binding patterns. -/
 def GuardRead (a : Cx) : Stmt → Prop
   | .requireLet q y _ => ∃ ty, BodyLimits.typed a y.sp = some ty ∧ PatternKnown a q ty
-  | _ => True
+  | .let_ q _ _ _ => BindingKnown q
+  | .require .. => True
 
 def GuardReads (rs : RequestRoots st) : Prop :=
   ∀ {j b r before x after y sp}, RootAt rs j b r →
@@ -724,7 +718,7 @@ theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
     rcases bindingCases c step q ann y with ready | ⟨loc,t,msg,why,fail⟩
     · obtain ⟨ok,w,fit⟩ := ready
       have fail := stop.failed hc fun _ _ => operandsRun ok fit
-      rcases operandFailure hc fail with ⟨loc,t,whereAt,eq,why⟩ | more
+      rcases operandFailure hc present fail with ⟨loc,t,whereAt,eq,why⟩ | more
       · exact .inl ⟨_,_,whereAt,eq,.operand ok fit why⟩
       exact .inr (.binding ok fit more)
     have eq := (stop [] y).symm.trans (fail (d+2) n sp [] y)

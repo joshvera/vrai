@@ -326,8 +326,15 @@ charges once per key. A nonempty one revisits the value set with the
 remaining budget. Ten keys at eleven units fail at the key set. At
 twelve units the failure moves to the value set.
 
-`OpenVisit` still carries recursive expressions and actions, and missing
-recordings on destructured bindings.
+`RootAt.knownLet` recovers the checker visit at the failed binding,
+including the earlier statements. A nested tuple can only visit its
+checked components. A positional constructor fails let checking and
+a named field pattern reaches the struct limit before any lookup.
+This rules out missing constructor records for ordinary and bound-action
+lets even if the recorded type precedes a coercion.
+
+`OpenVisit` still carries recursive expressions and actions, and a
+missing RHS type on a destructured value binding.
 Proving named limits or checker impossibility for these cases remains
 necessary for `checkedCases`.
 

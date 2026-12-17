@@ -64,16 +64,15 @@ theorem RootAt.request (member : RootAt rs i step r) :
     exact ⟨_,[rs.state],⟨⟨j,q,hit,rfl⟩,rfl⟩,by rw [sig]; rfl⟩
 
 include init next in
-theorem RootAt.recordedGuard
+theorem RootAt.checkedSuffix {ss}
     (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
-    (selected : roots st = .ok rs)
-    (body : r.fn.body = .mk (before ++ .requireLet pat e s :: after) tail sp) :
-    step = true ∧ ∃ u, ∃ v : Check.V, ∃ ip z,
-      BodyLimits.typed (rootCx st r) e.sp = some v.ty ∧
-      (Check.patternAt (checkDepth-2) pat v.ty none).run u = .ok (ip,z) ∧
-      r.unit < st.units.size ∧ st.opaqueTys = [] ∧
-      BodyStmt.Guard.Prefixes (rootCx st r) (checkDepth-2) u pat v.ty ∧
-      PatternKnown (rootCx st r) pat v.ty := by
+    (selected : roots st = .ok rs) (body : r.fn.body = .mk ss tail sp) :
+    ∃ w : BodyHistory.History g m st, ∃ j q b a v z, BodyHistory.At w j q ∧
+      q.key = r.key ∧ q.item = r.fn ∧ q.start.cur = r.unit ∧ q.sig.action = step ∧
+      (q.sig.action = true ∨ q.sig.result = .bool) ∧
+      Check.enter.run q.start = .ok ((),b) ∧
+      Suffixes (checkDepth-1) q.sig.result tail a q.sig.action v b ss ∧
+      Check.leave.run a = .ok ((),z) := by
   obtain ⟨w⟩ := BodyHistory.checkedHistory hc
   obtain ⟨c,args,req,sig⟩ := member.request init next
   have link := BodySound.rootLookup w selected (BodySound.selectedTables selected) selected req sig
@@ -86,6 +85,21 @@ theorem RootAt.recordedGuard
   obtain ⟨xs,y,site,b,a,v,z,eq,enter,run,leave⟩ := (BodyStmt.traceBlock visit).ordinary mode
   rw [item,body] at eq
   cases eq
+  exact ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩
+
+include init next in
+theorem RootAt.recordedGuard
+    (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok rs)
+    (body : r.fn.body = .mk (before ++ .requireLet pat e s :: after) tail sp) :
+    step = true ∧ ∃ u, ∃ v : Check.V, ∃ ip z,
+      BodyLimits.typed (rootCx st r) e.sp = some v.ty ∧
+      (Check.patternAt (checkDepth-2) pat v.ty none).run u = .ok (ip,z) ∧
+      r.unit < st.units.size ∧ st.opaqueTys = [] ∧
+      BodyStmt.Guard.Prefixes (rootCx st r) (checkDepth-2) u pat v.ty ∧
+      PatternKnown (rootCx st r) pat v.ty := by
+  obtain ⟨w,j,q,b,a,v,z,visit,key,item,unit,act,mode,enter,run,leave⟩ :=
+    member.checkedSuffix init next hc selected body
   obtain ⟨action,cur,u,val,ip,last,slot,prev,rhs,checked⟩ := matchingSlot (d := checkDepth-2) run
   have occ : SlotInBlock q e u := ⟨_,_,_,_,_,_,_,(congrArg (·.body) item).trans body,enter,run,slot,leave⟩
   obtain ⟨cost,localRun⟩ := BodyHistory.Slots.fromSlot (BodyStmt.plainAt visit) mode occ
@@ -102,11 +116,22 @@ theorem RootAt.recordedGuard
     (a := (rootCx st r).toCx) rfl unit.symm
 
 include init next in
+theorem RootAt.knownLet {ann}
+    (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok rs)
+    (body : r.fn.body = .mk (before ++ .let_ pat ann e s :: after) tail sp) :
+    BindingKnown pat := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,run,_⟩ :=
+    member.checkedSuffix init next hc selected body
+  exact suffixKnown (d := checkDepth-2) run
+
+include init next in
 theorem guardReads (hc : Check.checkModel g m true = .ok st)
     (selected : roots st = .ok rs) : GuardReads rs := by
   intro j b root prior stmt rest y site member body
   cases stmt with
-  | require | let_ => trivial
+  | require => trivial
+  | let_ => exact member.knownLet init next hc selected body
   | requireLet =>
     obtain ⟨_,_,v,_,_,read,_,_,_,_,known⟩ := member.recordedGuard init next hc selected body
     exact ⟨v.ty,read,known⟩
