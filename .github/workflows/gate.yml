@@ -222,6 +222,7 @@ jobs:
               - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
+              - "justfile"
               - "README.md"
               - "docs/readme/**"
               - "tools/readme/**"

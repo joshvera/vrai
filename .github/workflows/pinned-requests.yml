@@ -1,0 +1,44 @@
+name: Experimental pinned property inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/pinned-requests-191]
+    paths: [.github/workflows/pinned-requests.yml, 'ci/experimental/pinned-requests/**']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          # Last Vrai revision before the interface-to-trait change.
+          ref: 57e2bbf362c91a6a51e409dd9267d8f4addd4d1f
+          path: legacy
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/conformance-testbed
+          ref: 4fe6f535acebe1cfb04239606b2497d62ad8f519
+          path: C8
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/conformance-testbed
+          ref: 21f8d8cbcc43f923f8b3350bb783e627ced3d92a
+          path: C9
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: just --justfile ci/experimental/pinned-requests/justfile check
+
+  scan-logs:
+    if: always()
+    needs: [export]
+    uses: ./.github/workflows/cache-log-scan.yml
