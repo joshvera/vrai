@@ -28,11 +28,13 @@ on:
 concurrency:
   group: >-
     history-flat-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
     (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
     (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
-    && 'lane' || github.run_id }}
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
   cancel-in-progress: >-
-    ${{ (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
     (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
