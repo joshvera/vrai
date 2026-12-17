@@ -84,12 +84,20 @@ def campaign() -> None:
     equal(len(seeded), 64, "development seed count")
     save(OUT / "seeded.json", seeded)
     reports = matrix(BINARY, OUT / "matrix")
-    save(OUT / "normalized.json", {"inventory": inventory, "seeds": seeded, "reports": reports})
+    save(OUT / "normalized.json", {"inventory": inventory, "seeds": seeded, "reports": reports,
+                                   "counts": counts, "obligations": OBLIGATIONS})
     summary = {"sha": os.environ["GITHUB_SHA"], "counts": counts, "obligations": OBLIGATIONS,
                "seeds": len(seeded), "matrix": len(reports) * 4, "history": ["pr55", "c2", "c3", "c4"],
-               "normalized_sha256": digest(OUT / "normalized.json")}
+               "normalized_sha256": digest(OUT / "normalized.json"),
+               "arm": os.environ["V2_ARM"], "baseline": os.environ["V2_BASELINE"]}
     save(OUT / "v2.json", summary)
     print(json.dumps(summary, sort_keys=True))
+    if summary["arm"] == "clean":
+        equal(summary["baseline"], "", "first clean run")
+    else:
+        require(summary["arm"] in ("repeat", "warm_contract"), "unknown V2 contract arm")
+        equal(f'{summary["sha"]}:{summary["normalized_sha256"]}', summary["baseline"],
+              "revision, normalized evidence and coverage vs first clean run")
 
 
 if __name__ == "__main__":

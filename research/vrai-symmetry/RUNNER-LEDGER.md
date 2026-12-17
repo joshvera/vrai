@@ -13,6 +13,26 @@ With 33,581 seconds spent, V2 has **4,219 seconds (70m19s)** available
 Check the sum of all eligible job ceilings against the remaining balance
 before each dispatch. Stop on a clean failure or insufficient budget.
 
+Reserve all five dispatches at their full job timeouts, in seconds. None
+has run yet. Each arm builds on the same revision with no cross-run cache.
+
+| Dispatch | Registration | Build | Contract | Log scan | Ceiling | Remaining at ceiling |
+|---|---:|---:|---:|---:|---:|---:|
+| Clean 1 | 60 | 360 | 300 | 120 | 840 | 3,379 |
+| Clean 2 | 60 | 360 | 300 | 120 | 840 | 2,539 |
+| Clean 3 | 60 | 360 | 300 | 120 | 840 | 1,699 |
+| Warm control | 60 | 360 | 0 | 120 | 540 | 1,159 |
+| Warm contract | 60 | 360 | 300 | 120 | 840 | 319 |
+
+The total reservation is **3,900 seconds (65m)**, leaving **319 seconds
+(5m19s)**. No retries are planned. The 240-second build and 180-second
+contract steps each leave 120 seconds in their job for setup and artifacts.
+Registration and the scan include their own checkouts. A timeout stops
+the sequence. Require matching normalized digests and coverage for all
+three clean repetitions before the preliminary warm pair. Use `clean`
+once and `repeat` twice. Both repeats and `warm_contract` must match
+`sha:normalized_sha256` from the first clean `v2.json` via `v2_baseline`.
+
 ## M1, independent V1 acceptance
 
 The [#458 follow-up ledger](https://github.com/vrai-lang/vrai/blob/ea378830b4478ea17ecba1b851fca04e777a5dff/research/vrai-symmetry/RUNNER-LEDGER.md)

@@ -5,8 +5,12 @@ on:
       v2:
         description: Clean V2 or one arm of the preliminary warm comparison
         type: choice
-        options: [off_v2, clean, warm_control, warm_contract]
+        options: [off_v2, clean, repeat, warm_control, warm_contract]
         default: off_v2
+      v2_baseline:
+        description: First clean run's revision and normalized SHA-256 joined by ':' for repeat and warm_contract
+        type: string
+        default: ''
       v1:
         description: Run the six pairs and isolated M2 control
         type: boolean
@@ -26,7 +30,7 @@ permissions:
 jobs:
   registration-digest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: ${{ inputs.v2 != 'off_v2' && 1 || 3 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -34,13 +38,14 @@ jobs:
       - uses: extractions/setup-just@v3
       - run: just --justfile research/vrai-symmetry/justfile registration-digest
 
-  # Aggregate ceilings: registration 3 + build 10 + contract 12 + scan 15
-  # = 40 runner-minutes, or 28 for warm_control. No cross-run cache.
+  # V2 reserves 1 + 6 + 5 + 2 = 14 runner-minutes, 9 without contract.
+  # Three clean runs and a matched warm pair cost at most 4 * 14 + 9 = 65.
+  # Build and contract each leave two minutes for setup and artifacts.
   v2-build:
-    if: inputs.v2 == 'clean' || inputs.v2 == 'warm_control' || inputs.v2 == 'warm_contract'
+    if: inputs.v2 == 'clean' || inputs.v2 == 'repeat' || inputs.v2 == 'warm_control' || inputs.v2 == 'warm_contract'
     needs: registration-digest
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 6
     permissions:
       contents: read
       packages: read
@@ -60,7 +65,7 @@ jobs:
           path: reference
           persist-credentials: false
       - name: Build clean candidate and pinned reference
-        timeout-minutes: 7
+        timeout-minutes: 4
         run: just --justfile research/vrai-symmetry/justfile v2-build
       - uses: actions/upload-artifact@v4
         if: always()
@@ -70,10 +75,10 @@ jobs:
           if-no-files-found: error
 
   v2-contract:
-    if: inputs.v2 == 'clean' || inputs.v2 == 'warm_contract'
+    if: inputs.v2 == 'clean' || inputs.v2 == 'repeat' || inputs.v2 == 'warm_contract'
     needs: v2-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 5
     permissions:
       contents: read
       packages: read
@@ -92,7 +97,10 @@ jobs:
           name: keep-build-${{ github.run_id }}-${{ github.run_attempt }}
           path: research/vrai-symmetry/results/
       - name: Drive all schedules, then seeds and clean regressions
-        timeout-minutes: 8
+        timeout-minutes: 3
+        env:
+          V2_ARM: ${{ inputs.v2 }}
+          V2_BASELINE: ${{ inputs.v2_baseline }}
         run: just --justfile research/vrai-symmetry/justfile v2
       - uses: actions/upload-artifact@v4
         if: always()
@@ -280,3 +288,5 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/cache-log-scan.yml
+    with:
+      short_scan: ${{ inputs.v2 != 'off_v2' }}
