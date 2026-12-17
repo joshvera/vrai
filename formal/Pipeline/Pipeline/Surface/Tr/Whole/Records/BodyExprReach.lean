@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprElements
 import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 import Pipeline.Surface.Tr.Whole.Records.BodyExprWrites
@@ -176,36 +177,36 @@ inductive BVLiteral : Ty → SExpr → Prop where
 
 /-- A path starts in an actual recording, with the very graph that
 supplies the selected entry. Child edges retain the parent occurrence. -/
-inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
-    Bool → Nat → St → SExpr → Option Check.Ty → Nat → Prop where
-  | root {g m step r b d u x w fuel}
+inductive VisitPath (rs : BodyLimits.RequestRoots st) :
+    Cx → Bool → Nat → St → SExpr → Option Check.Ty → Nat → Prop where
+  | root {c : Cx} {g m step r b d u x w fuel}
       (checked : Check.checkModel g m true = .ok st)
       (entry : Entry rs step r b c (.graph g m))
       (pos : RootSite rs r b step d u x w fuel) :
       VisitPath rs c true d u x w fuel
   /-- Statement induction also visits these positions after a prefix.
   The suffix fixes both the checker input and the remaining fuel. -/
-  | predicate {i b x n Γ} (site : BodyStmt.StmtReached rs false i b [] x n Γ c) :
+  | predicate {c : Cx} {i b x n Γ} (site : BodyStmt.StmtReached rs false i b [] x n Γ c) :
       VisitPath rs c true i b x (some .bool) n
-  | returned {i b z x n Γ} (site : BodyStmt.StmtReached rs true (i+1) b [] x (n+1) Γ c)
+  | returned {c : Cx} {i b z x n Γ} (site : BodyStmt.StmtReached rs true (i+1) b [] x (n+1) Γ c)
       (ordinary : Ordinary x) (probe : (Check.actionCallAt i x).run b = .ok (none,z)) :
       VisitPath rs c true i z x (some rs.state) n
-  | guard {i b x s ss tail n Γ}
+  | guard {c : Cx} {i b x s ss tail n Γ}
       (site : BodyStmt.StmtReached rs true (i+1) b (.require x s :: ss) tail (n+1) Γ c) :
       VisitPath rs c true i b x (some .bool) n
-  | guardLet {i b p x s ss tail n Γ}
+  | guardLet {c : Cx} {i b p x s ss tail n Γ}
       (site : BodyStmt.StmtReached rs true (i+1) b (.requireLet p x s :: ss) tail n Γ c) :
       VisitPath rs c true i b x none n
-  | stored {i b w n x f s}
+  | stored {c : Cx} {i b w n x f s}
       (parent : VisitPath rs c true (i+3) b (.mk (.field x f) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) (field : c.resAtRec c.unit f.span = none) :
       VisitPath rs c true i b x none (n-1)
-  | item {i b w n xs s u e t m}
+  | item {c : Cx} {i b w n xs s u e t m}
       (parent : VisitPath rs c true (i+3) b (.mk (.tuple xs) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)
       (pos : Element i b xs (tupleWants xs w) n u e t m) :
       VisitPath rs c true i u e t m
-  | argument {i b kind sp w n d a x t m y z τ}
+  | argument {c : Cx} {i b kind sp w n d a x t m y z τ}
       (parent : VisitPath rs c true i b (.mk kind sp) w (n+1))
       (plain : c.wantAtRec c.unit sp = none)
       (pos : Slot i b kind w n d a x t m)
@@ -213,71 +214,84 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (layout : Front.lay st Front.layDepth y.ty = some τ)
       (visit : ¬ BVLiteral τ x) :
       VisitPath rs c true d a x t (m-1)
-  | component {i b w n x j js s}
+  | component {c : Cx} {i b w n x j js s}
       (parent : VisitPath rs c true (i+3) b (.mk (.component x j js) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) :
       VisitPath rs c true i b x none (n-1)
-  | scrutinee {i b w n x arms s}
+  | scrutinee {c : Cx} {i b w n x arms s}
       (parent : VisitPath rs c true (i+3) b (.mk (.match_ x arms) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) :
       VisitPath rs c true i b x none n
-  | indexed {i b w n x key s}
+  | indexed {c : Cx} {i b w n x key s}
       (parent : VisitPath rs c true (i+3) b (.mk (.index x key) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) :
       VisitPath rs c true i b x none n
-  | indexKey {i b w n x key s base a t k κ}
+  | indexKey {c : Cx} {i b w n x key s base a t k κ}
       (parent : VisitPath rs c true (i+3) b (.mk (.index x key) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)
       (checked : (Check.exprAt i x none).run b = .ok (base,a))
       (domain : Domain t base.ty k) (layout : Front.lay st Front.layDepth k = some κ)
       (visit : ¬ BVLiteral κ key) :
       VisitPath rs c true i a key (some k) (n-1)
-  | endpoint {i b w n lo hi incl s u x}
+  | endpoint {c : Cx} {i b w n lo hi incl s u x}
       (parent : VisitPath rs c true (i+3) b (.mk (.range lo hi incl) s) w n)
       (plain : c.wantAtRec c.unit s = none)
       (child : (x = lo ∧ u = b) ∨
         (x = hi ∧ ∃ a, (Check.exprAt i lo (some .int)).run b = .ok (a,u))) :
       VisitPath rs c true i u x (some .int) (n-2)
-  | negated {i b w n e s}
+  | negated {c : Cx} {i b w n e s}
       (parent : VisitPath rs c true (i+3) b (.mk (.unary .not e) s) w n)
       (plain : c.wantAtRec c.unit s = none) :
       VisitPath rs c true i b e none (n-2)
-  | minus {i b w n e s a u}
+  | minus {c : Cx} {i b w n e s a u}
       (parent : VisitPath rs c true (i+3) b (.mk (.unary .neg e) s) w n)
       (plain : c.wantAtRec c.unit s = none)
       (evaluated : (Check.exprAt i e none).run b = .ok (a,u))
       (nonliteral : ∀ k, e.k ≠ .int k) :
       VisitPath rs c true i b e none (n - minusCost e)
-  | operand {i b w n op l r s ty u e t left}
+  | operand {c : Cx} {i b w n op l r s ty u e t left}
       (parent : VisitPath rs c true (i+6) b (.mk (.binary op l r) s) w n)
       (kind : Paired op l) (plain : c.wantAtRec c.unit s = none)
       (checked : CheckedPair i b l r ty) (pos : PairPosition i b l r left u e t) :
       VisitPath rs c true i u e t (n-3)
-  | compared {i b w n op l r s p q a u e t left}
+  | compared {c : Cx} {i b w n op l r s p q a u e t left}
       (parent : VisitPath rs c true (i+6) b (.mk (.binary op l r) s) w n)
       (kind : ComparisonOp op) (plain : c.wantAtRec c.unit s = none)
       (checked : PairOrder i b l r p q a) (pos : PairPosition i b l r left u e t) :
       VisitPath rs c true i u e t (comparisonFuel op c l r n left)
-  | arithLeft {actual i j b w n l r s op t p a}
+  | arithLeft {c : Cx} {actual i j b w n l r s op t p a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
       (plain : c.wantAtRec c.unit s = none) (left : ArithSpine op i t j b l p a) :
       VisitPath rs c (j == i) j b l none (n-3)
-  | arithRight {actual i j b w n l r s op t p a}
+  | arithRight {c : Cx} {actual i j b w n l r s op t p a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
       (plain : c.wantAtRec c.unit s = none) (left : ArithSpine op i t j b l p a) :
       VisitPath rs c true i a r (some t) (n-3)
-  | logicLeft {actual i j b w n l r s op a}
+  | logicLeft {c : Cx} {actual i j b w n l r s op a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
       (ordinary : op = .implies → j = i) (left : Spine op i j b l a) :
       VisitPath rs c (j == i) j b l (some .bool) (n-3)
-  | logicRight {actual i j b w n l r s op a}
+  | logicRight {c : Cx} {actual i j b w n l r s op a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
       (ordinary : op = .implies → j = i) (left : Spine op i j b l a) :
       VisitPath rs c true i a r (some .bool) (n-3)
+
+  | arm {c : Cx} {i b w n x arms s y a v z t σ original e u m hint c' j k r out τ}
+      (parent : VisitPath rs c true (i+3) b (.mk (.match_ x arms) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none)
+      (child : (Check.exprAt i x none).run b = .ok (y,a))
+      (schedule : ArmSchedule i arms y.ty s a w v z)
+      (recorded : c.checkTy x.sp = .ok t) (input : Front.lay c.st Front.layDepth t = some σ)
+      (row : RowAt i arms y.ty v.ty a w original e u m hint)
+      (cx : ArmContext c t σ arms original e (k+1) c')
+      (scanned : BodyLimits.AtTypeScan j c (k+1) e)
+      (checked : (Check.exprAt i e hint).run m = .ok (r,out))
+      (layout : Front.lay st Front.layDepth r.ty = some τ) (visit : ¬ BVLiteral τ e) :
+      VisitPath rs c' true i m e hint k
 
 /-- A flattened left intermediate has index false. The translator
 visits its syntax but only a true index can enter the checker IH. -/
@@ -414,5 +428,221 @@ theorem checkedReached (hc : Check.checkModel g model true = .ok st)
   cases pos with
   | returned _ form miss => exact frame.transport (probe rfl form miss)
   | predicate | guard | firstLet => exact frame
+
+/-- The ordered matcher allocates ms, distinct from the l and p slots
+used by statement guards. No live source lookup may refer to this slot. -/
+structure MatchScope (c : Cx) : Prop where
+  active : c.active = [c.key]
+  separate : BodyStmt.Separate c
+  spare : BodyStmt.Spare c
+  self : c.self ≠ some (c.temp "ms")
+  locals : ∀ x, (x,c.temp "ms") ∉ c.locals
+  flat : ∀ role ∈ ["m","ignore","p"], generated role ∉ c.live
+
+theorem msProtected (c : Cx) : BodyStmt.Guard.Protected c.deeper (c.temp "ms") := by
+  refine ⟨fun x => Cx.temp_ne_name _ _ _ x,?_⟩
+  intro i _ eq
+  have first := congrArg (fun v : String => v.toList[1]?) eq
+  simp only [Cx.temp,BodyStmt.slot,generated,String.toList_append] at first
+  cases first
+
+theorem Frame.entered (frame : Frame st b Γ c) (enter : Check.enter.run b = .ok ((),u)) :
+    Frame st u Γ c := by
+  cases enter
+  exact ⟨⟨frame.scope.receiver,frame.scope.visible⟩,frame.finalState,frame.unit,frame.owner,
+    frame.recording,frame.ordinary⟩
+
+theorem Frame.matchScope {σ : Ty} (frame : Frame st b Γ c) (fresh : MatchScope c) :
+    BodyStmt.Frame b (Γ.extend (c.temp "ms") σ) c.deeper := by
+  have keep {x : Var} (live : c.self = some x ∨ ∃ name, (name,x) ∈ c.locals) :
+      (Γ.extend (c.temp "ms") σ) x = Γ x := by
+    have ne : x ≠ c.temp "ms" := by
+      rintro rfl
+      rcases live with self | ⟨name,mem⟩
+      · exact fresh.self self
+      · exact fresh.locals name mem
+    simp [TyEnv.extend,ne]
+  refine ⟨frame.unit,frame.owner,fresh.active,frame.recording,?_,?_⟩
+  · intro has
+    obtain ⟨x,t,self,lay,get⟩ := frame.scope.receiver has
+    exact ⟨x,t,self,lay,(keep (.inl self)).trans get⟩
+  · intro name t o seen
+    obtain ⟨x,σ,hit,lay,get⟩ := frame.scope.visible name t o seen
+    refine ⟨x,σ,hit,lay,(keep ?_).trans get⟩
+    rcases hit with localHit | ⟨_,_,self⟩
+    · obtain ⟨a,b,eq,_⟩ := List.lookup_eq_some_iff.mp localHit
+      exact .inr ⟨name,by simp [eq]⟩
+    · exact .inl self
+
+/-- Only the visible name and type matter across alternatives.
+The list order and the checker metadata of each binding may differ. -/
+structure Exports (a u : St) : Prop where
+  unit : u.cur = a.cur
+  owner : u.within = a.within
+  record : u.record = a.record
+  receiver : u.body.hasSelf = a.body.hasSelf
+  selfTy : u.body.selfTy = a.body.selfTy
+  names : ∀ x ty info, (u.body.scopes.findSome? fun sc => sc.lookup x) = some (ty,info) →
+    ∃ o, (a.body.scopes.findSome? fun sc => sc.lookup x) = some (ty,o)
+
+theorem Exports.frame (h : Exports b u) (frame : BodyStmt.Frame b Γ c) :
+    BodyStmt.Frame u Γ c := by
+  refine ⟨h.unit.trans frame.unit,h.owner.trans frame.owner,frame.active,
+    h.record.trans frame.recording,?_,?_⟩
+  · rw [h.receiver,h.selfTy]; exact frame.scope.receiver
+  · intro x t o seen
+    obtain ⟨_,old⟩ := h.names x t o seen
+    exact frame.scope.visible _ _ _ old
+
+/-- Checker history still needed at a match. Direct patterns use their
+actual run. Only an expanded alternative needs a separate check with
+the same incoming scope and the first alternative's visible exports. -/
+structure ArmHistory (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
+    (b : St) (w : Option Check.Ty) : Prop where
+  fresh : MatchScope c
+  restore : ∀ {pre i post s hint}, armOrder arms b w (pre ++ i :: post) →
+    Prefix d arms input b pre w s hint → Preserves b s
+  modes : ∀ {p e a u hint}, RowAt d arms input target b w p e a u hint →
+    u.staticOnly = a.staticOnly
+  lookups : ∀ {p e a u hint}, RowAt d arms input target b w p e a u hint →
+    BodyStmt.Guard.Lookups c d a p input
+  alternatives : ∀ {ps sp e a u hint q},
+    RowAt d arms input target b w (.mk (.or ps) sp) e a u hint →
+    Alternative (.mk (.or ps) sp) q → (∀ xs s, q ≠ Pattern.mk (.or xs) s) →
+    ∃ j s pat m, Preserves a s ∧ (Check.patternAt j q input none).run s = .ok (pat,m) ∧
+      BodyStmt.Guard.Lookups c j s q input ∧ Exports m u
+
+theorem Alternative.root {p q} (h : Alternative p q) :
+    p = q ∨ ∃ ps sp, p = Pattern.mk (.or ps) sp := by
+  induction h with
+  | same => exact .inl rfl
+  | pick _ _ ih =>
+    rcases ih with rfl | expanded
+    · exact .inr ⟨_,_,rfl⟩
+    · exact .inr expanded
+
+variable {arms : List Arm} {input target t : Check.Ty} {p q : Pattern} {a : St}
+  {hint : Option Check.Ty} {Φ : FnTyEnv} {σ : Ty}
+
+theorem ArmHistory.prepare (h : ArmHistory c d arms input target b w)
+    (frame : Frame st b Γ c) (row : RowAt d arms input target b w p x a u hint)
+    (choice : Alternative p q) (single : ∀ ps sp, q ≠ Pattern.mk (.or ps) sp)
+    (origin : t = input ∨ (Check.narrowsToNat input .nat = true ∧ t = .nat))
+    (layout : Front.lay c.st Front.layDepth input = some σ)
+    (scan : BodyLimits.pattern c false fuel t q = .ok ()) :
+    ∃ r : PRes Φ, matchPat fuel c.deeper q t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
+      (∃ test, r.cond (Γ.extend (c.temp "ms") σ) = .ok test) ∧
+      BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) ∧
+      Frame st u (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx := by
+  obtain ⟨_,_,_,_,_,order,pre,_,entered⟩ := row.start
+  have start := (frame.transport (h.restore order pre)).entered entered
+  have replay : ∃ j s pat m, Preserves a s ∧ (Check.patternAt j q input none).run s = .ok (pat,m) ∧
+      BodyStmt.Guard.Lookups c j s q input ∧ Exports m u := by
+    rcases choice.root with rfl | ⟨ps,sp,rfl⟩
+    · obtain ⟨pat,test⟩ := row.pattern
+      exact ⟨d,a,pat,u,⟨rfl,rfl,rfl,rfl,rfl⟩,test,h.lookups row,
+        ⟨rfl,rfl,rfl,rfl,rfl,fun _ _ _ hit => ⟨_,hit⟩⟩⟩
+    · exact h.alternatives row choice single
+  obtain ⟨j,s,pat,m,same,test,look,exported⟩ := replay
+  let v : Open Φ σ := fun _ => varAt (c.temp "ms") σ
+  rw [(narrowPattern (σ := σ) (v := v) (c := c) (p := q) (n := fuel) origin).2] at scan
+  obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c j test look (c := c.deeper) (v := v)
+    rfl rfl layout (msProtected c) BodyStmt.Guard.variableRead scan
+  have read : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
+  obtain ⟨post,_⟩ := ok.post ((start.transport same).matchScope (σ := σ) h.fresh)
+    h.fresh.separate h.fresh.spare.deeper
+  have out := exported.frame post
+  refine ⟨r,?_,ok.test read,ok.ready read,out.scope,ok.state.trans frame.finalState,
+    out.unit,out.owner,out.recording,(h.modes row).trans start.ordinary⟩
+  exact (narrowPattern (v := v) (c := c.deeper) (p := q) (n := fuel) origin).1.trans hit
+
+/-- The positions selected by a flat pattern are checked field indices.
+The induced writes describe the locals visible to its body, even if a
+named pattern visits the fields in a different order. -/
+inductive FieldWrites (fs : List Check.Field) : List (Nat × String) → St → St → Prop where
+  | nil {s} : FieldWrites fs [] s s
+  | cons {i name f s z binds} (hit : fs[i]? = some f)
+      (tail : FieldWrites fs binds (BodyBindings.push s ⟨.source name,f.ty,.none⟩) z) :
+      FieldWrites fs ((i,name)::binds) s z
+
+/-- Agreement of the flat constructor probe with the checker's source
+bindings. No target context or translation of the body occurs here. -/
+def FlatHistory (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
+    (b : St) (w : Option Check.Ty) (t : Check.Ty) (k : Nat) : Prop :=
+  ∀ {cs ctor binds e}, c.ctorInfo t = .ok cs → flatNames c t arms = true → ctor ∈ cs →
+    ctorArm ctor.1 (ctor.2.map c.patternField) k arms = .ok (binds,e) →
+    ∃ p a u hint z, RowAt d arms input target b w p e a u hint ∧
+      FieldWrites ctor.2 binds a z ∧ Exports z u
+
+theorem ChainEnv.keep {Δ : TyEnv} (env : ChainEnv Γ Δ) (fresh : MatchScope c)
+    (role : String) (kind : role = "ignore" ∨ role = "p") (ty : Ty) :
+    BodyStmt.Preserves c Γ (Δ.extend (generated role) ty) := by
+  intro x live
+  have ne : ∀ r ∈ ["m","ignore","p"], x ≠ generated r :=
+    fun r mem eq => fresh.flat r mem (eq ▸ live)
+  have same : Δ x = Γ x := by
+    induction env with
+    | root => rfl
+    | next _ ih => rw [TyEnv.extend,ite_eq_right (ne "m" (by simp)),ih]
+  rw [TyEnv.extend,ite_eq_right (ne role (by rcases kind with rfl | rfl <;> simp)),same]
+
+theorem Frame.held {Δ : TyEnv} (frame : Frame st b Γ c) (fresh : MatchScope c)
+    (ext : BodyStmt.Preserves c Γ Δ) : BodyStmt.Frame b Δ c := by
+  refine ⟨frame.unit,frame.owner,fresh.active,frame.recording,?_,?_⟩
+  · intro has
+    obtain ⟨x,ty,self,layout,bound⟩ := frame.scope.receiver has
+    exact ⟨x,ty,self,layout,(ext x (by simp [Cx.live,self])).trans bound⟩
+  · intro x ty info seen
+    obtain ⟨y,t,hit,layout,bound⟩ := frame.scope.visible x ty info seen
+    refine ⟨y,t,hit,layout,(ext y ?_).trans bound⟩
+    rcases hit with read | ⟨_,_,self⟩
+    · obtain ⟨l,r,eq,_⟩ := List.lookup_eq_some_iff.mp read
+      simp [Cx.live,eq]
+    · simp [Cx.live,self]
+
+private theorem fieldLayoutAt {fs : List Check.Field} {ts : List Ty} {i : Nat} {f}
+    (fields : fs.mapM (c.lay ·.ty) = .ok ts) (hit : fs[i]? = some f) :
+    ∃ ty, ts[i]? = some ty ∧ Front.lay c.st Front.layDepth f.ty = some ty := by
+  induction fs generalizing i ts with
+  | nil => simp at hit
+  | cons g fs ih =>
+    rw [List.mapM_cons] at fields
+    cases hd : c.lay g.ty with
+    | error => rw [hd] at fields; contradiction
+    | ok t =>
+      rw [hd] at fields
+      cases tl : fs.mapM (c.lay ·.ty) with
+      | error => rw [tl] at fields; contradiction
+      | ok us =>
+        rw [tl] at fields
+        cases fields
+        cases i with
+        | zero =>
+          cases hit
+          refine ⟨t,rfl,?_⟩
+          unfold Cx.lay at hd
+          split at hd <;> cases hd
+          assumption
+        | succ i => exact ih (i := i) (ts := us) tl hit
+
+theorem FieldWrites.install {fs : List Check.Field} {ts : List Ty} {binds} {role : String}
+    (writes : FieldWrites fs binds a u) (fields : fs.mapM (c.lay ·.ty) = .ok ts)
+    (frame : BodyStmt.Frame a Γ c) (sep : BodyStmt.Separate c)
+    (read : Γ (generated role) = some (Front.tupTy ts)) :
+    let pair := fieldLets (Φ := Φ) c ts (generated role) binds
+    BodyStmt.Ready pair.1 Γ ∧ BodyStmt.Frame u (BodyStmt.letEnv pair.1 Γ) pair.2 ∧
+      pair.2.st = c.st := by
+  induction writes generalizing Γ c with
+  | nil => exact ⟨True.intro,frame,rfl⟩
+  | @cons i name f s z binds hit tail ih =>
+    obtain ⟨ty,index,layout⟩ := fieldLayoutAt fields hit
+    have eq : ts.getD i .bool = ty := by rw [List.getD_eq_getElem?_getD,index]; rfl
+    have keep : (Γ.extend (c.name name) ty) (generated role) = some (Front.tupTy ts) := by
+      rw [TyEnv.extend,Cx.name,ite_eq_right (generated_ne_source role "" c.fn name),read]
+    have next := frame.installName (name := name) (o := .none) sep (fun _ _ => rfl) rfl layout
+    have rest := ih (c := c.bind name) fields next (sep.bind name) keep
+    have projection := BodyStmt.Guard.Reads.field (BodyStmt.Guard.variableRead (Φ := Φ)) index read
+    subst ty
+    exact ⟨⟨projection,rest.1⟩,rest.2⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
