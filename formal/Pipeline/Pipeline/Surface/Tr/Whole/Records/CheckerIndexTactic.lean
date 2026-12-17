@@ -81,6 +81,7 @@ private def valueRule : Name → Name
   | ``ForInStep.done => ``Good.done
   | ``Std.HashMap.get? => ``Good.read
   | ``Std.HashMap.insert => ``Good.insert
+  | ``Std.HashMap.insertIfNew => ``Good.insertIfNew
   | ``Check.V.ty => ``Good.val
   | ``Check.Field.ty => ``Good.field
   | ``Check.Ctor.fields => ``Good.fields
@@ -112,6 +113,8 @@ private def valueRule : Name → Name
 
 private def stateField : Name → Name
   | ``Check.St.types => ``State.types
+  | ``Check.St.tyAt => ``State.tyAt
+  | ``Check.St.monoTy => ``State.monoTy
   | ``Check.St.names => ``State.names
   | ``Check.St.ctors => ``State.ctors
   | ``Check.St.atoms => ``State.atoms
