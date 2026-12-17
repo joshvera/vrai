@@ -12,7 +12,7 @@ variable {s t z st : St} {xs : List Visit} {js : List Slot}
 
 theorem entered {j k a p} (ok : enter j k a s = .ok p) :
     p.key = k ∧ p.item = j.item ∧ p.start.cur = s.cur ∧ p.sig = a ∧
-      p.start.record = s.record := by
+      modeBits p.start = modeBits s := by
   unfold enter at ok
   obtain ⟨⟨owner,y⟩,own,rest⟩ := bindResult ok
   obtain ⟨⟨body,b⟩,args,last⟩ := bindResult rest
@@ -24,7 +24,7 @@ theorem entered {j k a p} (ok : enter j k a s = .ok p) :
     unfold parameters
     checker_effect
   cases last
-  cases j <;> exact ⟨rfl,rfl,two.cur.trans one.cur,rfl,two.record.trans one.record⟩
+  cases j <;> exact ⟨rfl,rfl,two.cur.trans one.cur,rfl,two.flags.trans one.flags⟩
 
 private theorem ordinaryLookup {v : Visit} {j : Slot}
     (pre : Effect true s v.before) (d : Unique v.before)
@@ -86,7 +86,7 @@ theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
 /-- Before declareTypes finishes, header resolution can still change.
 Start the ordinary book only once the type names are available. -/
 theorem setupRun (ok : declarations.run s = .ok ([],t)) :
-    Stable s t ∧ t.record = s.record ∧ t.opaqueTys = s.opaqueTys ∧
+    Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
     (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
   obtain ⟨_,a,types,h⟩ := bindRun ok
@@ -103,7 +103,7 @@ theorem setupRun (ok : declarations.run s = .ok ([],t)) :
     (((Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)).trans
       (Safe.defineConsts.progress finish))
   have middle := (declare calls).after post
-  refine ⟨Eq.trans middle.trail.env.input pre.input,middle.record.trans pre.record,
+  refine ⟨Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
     middle.clear.trans pre.clear,middle.located ∘ pre.located,?_⟩
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
@@ -137,39 +137,42 @@ theorem setup (p : Phases w) :
   intro v hv
   exact w.completed v (by rw [p.visits]; exact List.mem_append_left _ (List.mem_append_left _ hv))
 
-/-- Popping a pending instance changes the queue alone. Keep the flag
+/-- Popping a pending instance changes the queue alone. Keep both modes
 at every visit, including jobs appended during the drain. -/
-private theorem queueRecord {n} (run : (queue n).run s = .ok (xs,t))
-    (on : s.record = true) (writes : ∀ v ∈ xs, v.after.record = v.before.record) :
-    t.record = true ∧ ∀ v ∈ xs, v.before.record = true := by
+private theorem queueModes {n} {flags : Bool × Bool} (run : (queue n).run s = .ok (xs,t))
+    (on : modeBits s = flags) (writes : ∀ v ∈ xs, modeBits v.after = modeBits v.before) :
+    modeBits t = flags ∧ ∀ v ∈ xs, modeBits v.before = flags := by
   refine (drain (xs := []) (P := fun u vs =>
-    u.record = true ∧ ∀ v ∈ vs, v.before.record = true)
-    (Q := fun v => v.after.record = v.before.record) ?_ run ⟨on,by simp⟩ writes).2
+    modeBits u = flags ∧ ∀ v ∈ vs, modeBits v.before = flags)
+    (Q := fun v => modeBits v.after = modeBits v.before) ?_ run ⟨on,by simp⟩ writes).2
   intro b prev mb ms z _ pre keep
   refine ⟨keep.trans pre.1,?_⟩
-  exact List.forall_mem_append.mpr ⟨pre.2,by simpa using pre.1⟩
+  refine List.forall_mem_append.mpr ⟨pre.2,?_⟩
+  intro v mem
+  cases List.mem_singleton.mp mem
+  exact pre.1
 
-private theorem visitRecord (w : History g m st) (on : w.source.record = true) :
-    ∀ v ∈ w.visits, v.before.record = true := by
+private theorem visitModes (w : History g m st) :
+    ∀ v ∈ w.visits, modeBits v.before = modeBits w.source := by
   obtain ⟨p⟩ := phases w
-  have declared := (setupRun p.setup).2.1.trans on
+  have declared := (setupRun p.setup).2.1
   have jobs := direct p.calls
-  have writes : ∀ v ∈ w.visits, v.after.record = v.before.record :=
-    fun v hv => (completed w v hv).record
+  have writes : ∀ v ∈ w.visits, modeBits v.after = modeBits v.before :=
+    fun v hv => (completed w v hv).flags
   rw [p.visits] at writes ⊢
   obtain ⟨pre,late⟩ := List.forall_mem_append.mp writes
-  have early := queueRecord p.first (jobs.effect.record.trans declared)
+  have early := queueModes p.first (jobs.effect.flags.trans declared)
     (List.forall_mem_append.mp pre).2
-  have last := queueRecord p.second ((model p).record.trans early.1) late
+  have last := queueModes p.second ((model p).flags.trans early.1) late
   exact List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr
-    ⟨fun v hv => (jobs.steps v hv).1.record.trans declared,early.2⟩,last.2⟩
+    ⟨fun v hv => (jobs.steps v hv).1.flags.trans declared,early.2⟩,last.2⟩
 
 /-- Follow lookup, owner resolution and parameter installation at the
 actual visit. No uniqueness, selection or layout assumption is needed. -/
-theorem recordAt {i p} (pos : At w i p) (on : w.source.record = true) :
-    p.start.record = true := by
+theorem modesAt {i p} (pos : At w i p) :
+    modeBits p.start = modeBits w.source := by
   obtain ⟨v,atPos,hit⟩ := Option.bind_eq_some_iff.mp pos.position
-  have before := visitRecord w on v (List.mem_of_getElem? atPos)
+  have before := visitModes w v (List.mem_of_getElem? atPos)
   obtain ⟨k,sig,z,read,_⟩ := checkedAt w atPos
   rw [blockAt,read] at hit
   cases sig with
@@ -181,8 +184,8 @@ theorem recordAt {i p} (pos : At w i p) (on : w.source.record = true) :
     | ok q =>
       rw [result] at hit
       cases hit
-      obtain ⟨_,_,_,_,enteredOn⟩ := entered result
-      refine enteredOn.trans (Eq.trans ?_ before)
+      obtain ⟨_,_,_,_,enteredFlags⟩ := entered result
+      refine enteredFlags.trans (Eq.trans ?_ before)
       unfold lookup at read
       obtain ⟨⟨_,u⟩,key,last⟩ := bindResult read
       have state := (Prod.mk.inj (Prod.mk.inj (Except.ok.inj last)).2).2
@@ -190,7 +193,11 @@ theorem recordAt {i p} (pos : At w i p) (on : w.source.record = true) :
       have keep : Effect true (v.job.localState v.before) u := by
         refine Safe.run ?_ key
         cases v.job <;> unfold Job.key <;> checker_effect
-      exact keep.record.trans (by cases v.job <;> rfl)
+      exact keep.flags.trans (by cases v.job <;> rfl)
+
+theorem recordAt {i p} (pos : At w i p) (on : w.source.record = true) :
+    p.start.record = true :=
+  (congrArg Prod.fst (modesAt pos)).trans on
 
 end Pass
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory
