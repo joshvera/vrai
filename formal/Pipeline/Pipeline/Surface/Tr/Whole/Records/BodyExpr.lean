@@ -742,21 +742,24 @@ theorem Descent.compared (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     exact go.recur i le _ _ _ _ _ _ _ k σ
       ⟨frame,finish,go.selected,go.scan,path,go.functions,site,layout⟩
 
-theorem Descent.equalityPair {p q a} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (kind : EqualityOp op) (recording : LayoutRecording rs cx)
+/-- Both operand orders yield the layout of the checked pair's left
+result, even when pairCheckedV erases a nested Nat or range. -/
+theorem Descent.comparisonPair {p q a} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (kind : ComparisonOp op) (recording : LayoutRecording rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (i+6) before (.mk (.binary op l r) sp) want n)
     (checked : PairOrder i before l r p q a) :
-    0 < n-3 ∧ ∃ σ, Compared (equalityFuel cx l r n true) Φ Γ cx l σ ∧
-      Compared (n-3) Φ Γ cx r σ := by
+    0 < n-3 ∧ ∃ σ, Front.lay st Front.layDepth p.ty = some σ ∧
+      Compared (comparisonFuel op cx l r n true) Φ Γ cx l σ ∧ Compared (n-3) Φ Γ cx r σ := by
   have edge {left u x w} (pos : PairPosition i before l r left u x w) :
-      ValuePath rs cx i u x w (equalityFuel cx l r n left) :=
+      ValuePath rs cx i u x w (comparisonFuel op cx l r n left) :=
     .compared path kind plain checked pos
   have rightFirst {y b w x z} (order : RightFirst before l r y w)
       (rhs : (Check.exprAt i r none).run before = .ok (y,b))
       (lhs : (Check.exprAt i l w).run b = .ok (x,z))
-      (same : LayoutEq x.ty y.ty) :
-      0 < n-3 ∧ ∃ σ, Compared (equalityFuel cx l r n true) Φ Γ cx l σ ∧
+      (same : LayoutEq x.ty y.ty) (joined : LayoutEq p.ty x.ty) :
+      0 < n-3 ∧ ∃ σ, Front.lay st Front.layDepth p.ty = some σ ∧
+        Compared (comparisonFuel op cx l r n true) Φ Γ cx l σ ∧
         Compared (n-3) Φ Γ cx r σ := by
     have rp := edge (.rhs order rhs)
     have lp := edge (.inferred order rhs)
@@ -768,14 +771,15 @@ theorem Descent.equalityPair {p q a} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     obtain ⟨τ,lay',lt⟩ := go.compared (by omega) recording lp mid (.full left)
     rw [same,lay] at lay'
     cases lay'
-    exact ⟨(go.budget rp).2.1,σ,lt,rt⟩
+    exact ⟨(go.budget rp).2.1,σ,(joined st _).trans ((same st _).trans lay),lt,rt⟩
   cases checked with
   | inferred order rhs lhs =>
-    apply rightFirst order rhs lhs
+    refine rightFirst order rhs lhs ?_ (fun _ _ => rfl)
     obtain ⟨_,_,_,_,trace⟩ := traceExpr lhs
     exact fun _ _ => trace.expectedLayout
   | literal order rhs lhs join =>
     exact rightFirst order rhs lhs (fun st n => (joinedLayout join st n).symm)
+      (joinedLeftLayout join)
   | left order lhs rhs =>
     have lp := edge (.lhs order)
     have rp := edge (.sibling order lhs)
@@ -789,7 +793,7 @@ theorem Descent.equalityPair {p q a} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
       (.sibling path kind plain order lhs rfl body inner join)
     rw [joinedLayout join,lay] at lay'
     cases lay'
-    exact ⟨(go.budget rp).2.1,σ,lt,rt⟩
+    exact ⟨(go.budget rp).2.1,σ,(joinedLeftLayout join st _).trans lay,lt,rt⟩
 
 set_option maxHeartbeats 800000 in
 theorem equalityBinary {σ : Ty} (kind : EqualityOp op) (plain : cx.wantAtRec cx.unit sp = none)
@@ -825,9 +829,10 @@ theorem Descent.equalityTerm (go : Descent rs d Φ Γ cx)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after)) :
     v.ty = .bool ∧ ∃ t, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,t⟩ := by
   obtain ⟨ty,i,_,_,_,rfl,order⟩ := equalityRun kind run
-  obtain ⟨enough,σ,left,right⟩ := go.equalityPair (by omega) kind recording plain frame path order
+  obtain ⟨enough,σ,_,left,right⟩ :=
+    go.comparisonPair (by omega) (.inl kind) recording plain frame path order
   obtain ⟨k,rfl⟩ : ∃ k, n = k+3 := ⟨n-3,by omega⟩
-  exact ⟨ty,equalityBinary kind plain left right⟩
+  cases kind <;> exact ⟨ty,equalityBinary (by constructor) plain left right⟩
 
 /-- Only the left intermediate nodes skipped by the checker need this
 lookup fact. The right operand still supplies the fixed width to trBinary. -/
@@ -1163,6 +1168,74 @@ theorem collectionRead (read : RecordedLayout cx sp τ) : cx.tyAt sp = .ok τ :=
     change cx.lay t = _
     rw [Cx.lay,read]
     rfl
+
+/-- Only the subset branch re-enters the left operand at greater
+temporary depth, under the binding for the evaluated right set. -/
+def SubsetLeft (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (l : SExpr) : Prop :=
+  ∀ t, Compared n Φ Γ c l (.set t) →
+    ∃ a, trAt (n+1) Φ (Γ.extend (c.temp "subsetS") (.set t)) c.deeper (.set t) l = .ok a
+
+private theorem boundAt {x : Var} (hit : Γ x = some τ) :
+    varAt (Φ := Φ) (Γ := Γ) x τ = .ok ⟨.var x,.var hit⟩ := by
+  rw [varAt,variableRead hit]
+  simp [Bind.bind,Except.bind,STm.at,Tm.at?,Tm.cast] <;> rfl
+
+/-- Both generated reads are well typed in the body of the universal.
+The bound element cannot shadow the temporary holding the right set. -/
+theorem subsetBinary {t : Ty} (plain : cx.wantAtRec cx.unit sp = none)
+    (lhs : Compared k Φ Γ cx l (.set t)) (rhs : Compared k Φ Γ cx r (.set t))
+    (under : SubsetLeft k Φ Γ cx l) :
+    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary .le l r) sp) = .ok ⟨.bool,z⟩ := by
+  obtain ⟨a,left⟩ := under t lhs
+  have lookup := collectionRead lhs.1
+  obtain ⟨rl,_⟩ := lhs
+  obtain ⟨rr,_,b,right⟩ := rhs
+  unfold RecordedLayout at rl rr
+  have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by rw [bvAt,bvAt,rl,rr]; rfl
+  have distinct : cx.temp "subsetS" ≠ cx.temp "subsetX" := by
+    simp [Cx.temp,generated,String.append_left_inj]; decide
+  let inner := (Γ.extend (cx.temp "subsetS") (.set t)).extend (cx.temp "subsetX") t
+  have hx : inner (cx.temp "subsetX") = some t := by simp [inner,TyEnv.extend]
+  have hs : inner (cx.temp "subsetS") = some (.set t) := by simp [inner,TyEnv.extend,distinct]
+  rw [tr,plain,trBinary]
+  simp only [no,lookup,right,left,boundAt hx,boundAt hs,Bind.bind,Except.bind,Pure.pure,Except.pure]
+  exact ⟨_,rfl⟩
+
+theorem lessBinary {σ : Ty} (plain : cx.wantAtRec cx.unit sp = none)
+    (shape : (∃ u, scalar t = some u) ∨ ∃ u, t = .set u)
+    (layout : Front.lay st Front.layDepth t = some σ)
+    (lhs : Compared k Φ Γ cx l σ) (rhs : Compared k Φ Γ cx r σ)
+    (under : SubsetLeft k Φ Γ cx l) :
+    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary .le l r) sp) = .ok ⟨.bool,z⟩ := by
+  rcases shape with ⟨u,h⟩ | ⟨u,rfl⟩
+  · have lookup := collectionRead lhs.1
+    obtain ⟨rl,_,a,left⟩ := lhs
+    obtain ⟨rr,_,b,right⟩ := rhs
+    unfold RecordedLayout at rl rr
+    rw [scalarLayout h] at layout
+    rcases scalarShape ⟨_,h⟩ layout with ⟨_,rfl⟩ | ⟨s,w,rfl⟩
+    · have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by rw [bvAt,bvAt,rl,rr]; rfl
+      rw [tr,plain,trBinary]
+      simp only [no,lookup,left,right,Bind.bind,Except.bind,Pure.pure,Except.pure]
+      exact ⟨_,rfl⟩
+    · have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by rw [bvAt,rl]; rfl
+      rw [tr,plain,trBinary]
+      simp only [bits,left,right,Bind.bind,Except.bind,Pure.pure,Except.pure]
+      exact ⟨_,rfl⟩
+  · obtain ⟨_,rfl,_⟩ := setLayout layout
+    exact subsetBinary plain lhs rhs under
+
+theorem Descent.lessTerm (go : Descent rs d Φ Γ cx) (recording : LayoutRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary .le l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary .le l r) sp) want).run before = .ok (v,after))
+    (under : SubsetLeft (n-3) Φ Γ cx l) :
+    v.ty = .bool ∧ ∃ t, tr n Φ Γ cx (.mk (.binary .le l r) sp) = .ok ⟨.bool,t⟩ := by
+  obtain ⟨ty,i,_,_,_,rfl,order,shape⟩ := lessRun run
+  obtain ⟨enough,σ,layout,left,right⟩ :=
+    go.comparisonPair (by omega) (.inr rfl) recording plain frame path order
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+3 := ⟨n-3,by omega⟩
+  exact ⟨ty,lessBinary (k := k) plain shape layout left right under⟩
 
 theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     (pos : SlotPath rs cx i before e want n) (frame : Frame st before Γ cx)
@@ -1574,7 +1647,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | lt =>
       exact ⟨target,rawLayout,go.scalarTerm .lt recording plain reached.toFrame reached.path checked rawLayout⟩
-    | le => sorry -- [lessOrSubset] effective left layout selects subset or numeric comparison
+    | le =>
+      have under : SubsetLeft (n+1-3) Φ Γ c l := by
+        sorry -- [subsetLeft] lift the left set under subsetS at the next temporary depth
+      obtain ⟨ty,term⟩ := go.lessTerm recording plain reached.toFrame reached.path checked under
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
     | gt =>
       exact ⟨target,rawLayout,go.scalarTerm .gt recording plain reached.toFrame reached.path checked rawLayout⟩
     | ge =>

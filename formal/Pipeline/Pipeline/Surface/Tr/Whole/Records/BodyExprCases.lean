@@ -128,7 +128,7 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .field _ f => c.resAtRec c.unit f.span ≠ none
   | .binary op .. =>
     match op with
-    | .le | .in_ | .union | .intersect | .sub | .concat => True
+    | .in_ | .union | .intersect | .sub | .concat => True
     | _ => False
   | .struct _ _ gs _ =>
     (∃ id name cs, raw = .def_ id ∧ c.st.types[id]? = some ⟨name,.variant cs⟩) ∨
@@ -177,6 +177,9 @@ structure Cases (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
     Ready (n+1) Φ Γ c e τ
+  subset : ∀ {i b l r s w raw u v z n Φ Γ τ},
+    BodyUse rs (i+1) b (.mk (.binary .le l r) s) w raw u v z (n+1) Φ Γ c τ →
+    Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → SubsetLeft (n+1-3) Φ Γ c l
   row : ∀ {i b p args gs base s w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
@@ -314,7 +317,13 @@ theorem Cases.translate (laws : Cases rs c)
       rw [ty] at layout
       cases layout
       exact term
-    | le | in_ | union | intersect | sub | concat => exact False.elim (pending trivial)
+    | le =>
+      obtain ⟨ty,term⟩ := go.lessTerm recording plain here.toFrame here.path checked
+        (laws.subset here go plain)
+      rw [ty] at layout
+      cases layout
+      exact term
+    | in_ | union | intersect | sub | concat => exact False.elim (pending trivial)
   | set xs => exact False.elim (setForm ⟨xs,rfl⟩)
   | map => exact go.mapTerm plain here.toFrame here.path checked layout (collectionRead read)
   | seq => exact go.seqTerm plain here.toFrame here.path checked layout (collectionRead read)

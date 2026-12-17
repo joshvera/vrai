@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 10
+# F0019 expression induction, #440 checkpoint 11
 
 ## From a successful recording to an expression
 
@@ -102,7 +102,7 @@ of the lexical frame and the applicable recording observations.
   that the omitted `expectedV` step would preserve both value and state.
   `Descent.scalarPair` passes the first operand's final frame to the second
   in checker order. `Descent.scalarTerm` translates in source order.
-* For `eq` and `ne`, `pairOrder` keeps the three paths through
+* For `eq`, `ne` and `le`, `pairOrder` keeps the three paths through
   `pairAt`. If the checker starts with the right operand, it can infer
   the left type or check an unsuffixed integer without a width and
   then join the pair. Starting with the left operand gives the right
@@ -115,7 +115,10 @@ of the lexical frame and the applicable recording observations.
   successful left check. Its result and state come from the inner
   check. It also retains the subsequent join. `joinedLayout` uses
   checker compatibility and sibling erasure to prove that the two
-  layouts agree. `Descent.equalityTerm` then proves translation to
+  layouts agree. `joinedLeftLayout` also connects the joined result to
+  the left operand. It uses `eraseLayout` and `coerceLayout` even for
+  nested Nat and range types. `Descent.comparisonPair` supplies both
+  translations at that layout. `Descent.equalityTerm` proves translation to
   Bool. Ordinary equality calls `tr` on the left and `trAt` on the
   right. Fixed-width equality calls `trAt` on both sides.
 * [BodyExprArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprArithmetic.lean)
@@ -155,6 +158,20 @@ of the lexical frame and the applicable recording observations.
   with its own fuel. `listAtOfIndices` assembles these in source order.
 
 The local induction example still has 28 named `sorry` sites.
+Checkpoint 11 replaces `lessOrSubset` with `subsetLeft`. For an
+uncoerced `<=`, `lessRun` derives Bool and classifies the checked pair.
+Given the common layout and the induction premises, `Descent.lessTerm`
+selects integer, bit-vector or subset translation. Both operands get
+a `Ready` budget of `n-3`, so `trAt` gets `n-2`.
+
+For a subset test the translator binds the right set to `subsetS`.
+`subsetBinary` proves that the generated element `subsetX` is distinct,
+checks both variable reads and constructs the quantified membership test.
+`SubsetLeft` still requires translation of the left set under that
+binding at the next temporary depth. Its premise includes the recorded
+set layout and both translations in the original context. A non-set
+layout rules out this premise, so the numeric branches need no lifting.
+
 Checkpoint 10 removes the separate `bitDigits` obligation. Both the
 literal and unary-minus cases use `PathBudget.digits`. The existing
 `scanPathBudget` obligation now includes projecting the scanner's
@@ -168,8 +185,7 @@ recording laws, `Descent.storedTerm` derives the base translation by
 induction and projects the checked slot.
 
 Checkpoint 9 derives the tuple-base and negation results from the type
-write, a shared history law and the scan checks. The overloaded `le`
-remains open because its subset branch extends the target environment.
+write, a shared history law and the scan checks.
 
 ### Expression proofs used by the family composition
 
@@ -181,9 +197,11 @@ translation only needs to split on the effective coercion lookup.
 
 The composition uses the same `TypeHistory`, scan and collection frame
 premises as the local proof. It derives the tuple and negation reads and
-calls the checked rules for equality, inequality, sequences, sets and
-maps. [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
-checks that none of those five direct cases can invoke `Cases.remaining`.
+calls the checked rules for `eq`, `ne`, `le`, sequences, sets and maps.
+`Cases.subset` supplies only the scoped left operand of a subset test.
+[WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
+checks that none of those six direct cases can invoke `Cases.remaining`.
+It also proves `SubsetLeft` for any non-set read.
 The map result concerns translation success only, as discussed under
 #493 below. Both proofs use `FieldRecording` and derive the projection.
 The composition still assumes path observations, and generic paths with
@@ -314,7 +332,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 148 named results for dependencies outside `propext`,
+It checks 155 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The digit controls cover signed and separated magnitudes, unary minus
 and suffixes with no leading digit. They use checked ASTs, including
@@ -359,6 +377,12 @@ a coercion. The same path as the right sibling retains its intrinsic
 type with no coercion write. Both comparisons translate to Bool.
 The checker rejects Bool against Int and i8 against u8.
 
+The `<=` controls check the evaluated Boolean at the fuel boundary
+and exhaustion one unit below it. Integers and mixed u8 comparisons
+in both orders use four units. Singleton sets and an empty set on
+either side use seven. A subset test inside the left set of another
+uses thirteen. The checker rejects Bool operands and mixed u8 and i8.
+
 The collection controls check exact translation fuel and one unit less.
 A sequence with a Nat expectation records a narrowed element and
 translates to a sequence of Int. A separate index control uses a
@@ -379,14 +403,14 @@ fuel and the required layout and lookup facts, the translator returns
 a term of the indicated map type. These results make no claim about
 agreement with Spock on the value or evaluation errors of map literals.
 
-[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1091)
+[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1259)
 names a separate, unproved evaluation obligation. If keys at two
 different row positions evaluate to the same value, evaluating the
 translated literal must fail. This concerns computed keys too. The
 translation proof neither assumes this property nor requires distinct
 keys.
 
-The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L199)
+The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L208)
 uses `{1 -> 10, 1 -> 20}` with a separate span for each occurrence.
 The surface checker accepts both rows. [Translation](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L487)
 builds successive updates, so the [typed evaluator](../../formal/TypedTLA/TypedTLA/Mode.lean#L293)

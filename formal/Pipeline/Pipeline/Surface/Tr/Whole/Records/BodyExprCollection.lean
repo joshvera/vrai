@@ -11,24 +11,30 @@ open Front (lay layAll layDepth)
 variable {st b z : St} {d n i : Nat} {v : V} {w : Option Check.Ty}
   {sp : Span} {xs : List (SExpr × SExpr)}
 
-private theorem siblingBoth (st : St) (n : Nat) :
-    (∀ t, lay st n (Check.siblingTy t) = lay st n t) ∧
-    (∀ ts, layAll st n (ts.map Check.siblingTy) = layAll st n ts) := by
+private theorem normalizeBoth (st : St) (n : Nat) (f : Check.Ty → Check.Ty)
+    (mode : f = Check.siblingTy ∨ f = Check.erase) :
+    (∀ t, lay st n (f t) = lay st n t) ∧
+    (∀ ts, layAll st n (ts.map f) = layAll st n ts) := by
   induction n with
   | zero => exact ⟨fun _ => rfl,fun _ => rfl⟩
   | succ n ih =>
     obtain ⟨single,many⟩ := ih
     constructor
     · intro t
-      cases t <;> try rfl
-      all_goals simp only [Check.siblingTy,lay,single,many]
+      rcases mode with rfl | rfl <;> cases t <;> try rfl
+      all_goals first
+        | solve | simp only [Check.siblingTy,lay,single,many]
+        | simp only [Check.erase,lay,single,many]
     · intro ts
       cases ts with
       | nil => rfl
       | cons => rw [List.map_cons,layAll,layAll,single,many]
 
 theorem siblingLayout {t : Check.Ty} :
-    lay st n (Check.siblingTy t) = lay st n t := (siblingBoth st n).1 _
+    lay st n (Check.siblingTy t) = lay st n t := (normalizeBoth st n _ (.inl rfl)).1 _
+
+theorem eraseLayout {t : Check.Ty} :
+    lay st n (Check.erase t) = lay st n t := (normalizeBoth st n _ (.inr rfl)).1 _
 
 theorem joinLayout {t : Check.Ty} {ts} :
     lay st n (Check.joinSiblings t ts) = lay st n t := by

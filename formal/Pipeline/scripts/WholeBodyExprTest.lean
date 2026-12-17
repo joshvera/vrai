@@ -40,12 +40,14 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
     ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
     ``Finish.inner, ``Finish.layout, ``joinedLayout, ``equalityRun, ``Frame.selfPresent,
-    ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.equalityPair,
+    ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.comparisonPair,
     ``equalityBinary, ``Descent.equalityTerm, ``BodyUse.directRead, ``pathRun,
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
-    ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits]
+    ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
+    ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
+    ``Descent.lessTerm]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -173,13 +175,17 @@ private def checkSkipped (mono synthetic : Bool) : IO Unit := do
   IO.println "Checked skipped arithmetic spans in instance and synthetic recordings"
 
 private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
-    (target : TypedTLA.Ty) (fuel : Nat) : IO Unit := do
+    (target : TypedTLA.Ty) (fuel : Nat) (expected : Option Bool := none) : IO Unit := do
   let (v,st) ← IO.ofExcept (((Check.expr e want).run start).mapError (·.msg))
   let cx : Cx := { st, unit := 0, fn := "literal" }
   unless v.ty == source && cx.tyAtRec 0 e.sp == some source do
     throw <| IO.userError "wrong result or recording at the fuel boundary"
   let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
   unless term.ty == target do throw <| IO.userError "wrong layout at the fuel boundary"
+  if let some answer := expected then
+    unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+        .ok (.bool answer) do
+      throw <| IO.userError s!"wrong result at fuel {fuel}, expected {answer}"
   let .error msg := tr (fuel-1) .empty (fun _ => none) cx e
     | throw <| IO.userError "translated below the expected fuel boundary"
   unless msg == exhausted do throw <| IO.userError s!"unexpected failure below the fuel boundary {msg}"
@@ -567,5 +573,28 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
     unless msg == s!"translator: the literal {raw}" do
       throw <| IO.userError s!"unexpected failure for {raw}: {msg}"
   IO.println "Checked separated and signed magnitudes, unary minus and missing digits"
+
+-- Both sides of <= pay for trAt, including the left set under subsetS.
+private def checkLe (l r : Expr) (fuel : Nat) (expected : Bool) : IO Unit := do
+  let e := Expr.mk (.binary .le l r) ⟨l.sp.lo,r.sp.hi⟩
+  checkFuelBoundary e none .bool .bool fuel (some expected)
+
+#eval show IO Unit from do
+  let one := Expr.mk (.int 1) ⟨1,2⟩
+  let two := Expr.mk (.int 2) ⟨8,9⟩
+  checkLe one two 4 true
+  checkLe one (.mk (.bitVec "1u8") ⟨8,11⟩) 4 true
+  checkLe (.mk (.bitVec "3u8") ⟨1,4⟩) two 4 false
+  let xs := Expr.mk (.set [one]) ⟨0,3⟩
+  let ys := Expr.mk (.set [two]) ⟨7,10⟩
+  checkLe xs ys 7 false
+  checkLe (.mk (.set []) ⟨0,2⟩) ys 7 true
+  checkLe xs (.mk (.set []) ⟨7,9⟩) 7 false
+  let inner := Expr.mk (.binary .le xs ys) ⟨0,10⟩
+  checkLe (.mk (.set [inner]) ⟨0,11⟩) (.mk (.set [.mk (.bool false) ⟨16,21⟩]) ⟨15,22⟩) 13 true
+  for bad in [pair .le (.bool false) (.bool true),pair .le (.bitVec "1u8") (.bitVec "1i8")] do
+    if let .ok _ := (Check.expr bad none).run start then
+      throw <| IO.userError "accepted incompatible <= operands"
+  IO.println "Checked numeric <= and nested subsets in both operand orders at the fuel boundary"
 
 end ScalarPairs

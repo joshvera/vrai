@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCollection
 
-/-! F0019, #440. Scalar operators and equality use pairAt without a chain
+/-! F0019, #440. Scalar operators and comparisons use pairAt without a chain
 or an expected collection type. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 open _root_.Surface
@@ -376,7 +376,10 @@ inductive EqualityOp : BinaryOp → Prop where
   | eq : EqualityOp .eq
   | ne : EqualityOp .ne
 
-private theorem defaultPair (kind : (∃ cmp, ScalarOp op cmp) ∨ EqualityOp op)
+/-- These comparisons use pairAt in both context orientations. -/
+def ComparisonOp (op : BinaryOp) : Prop := EqualityOp op ∨ op = .le
+
+private theorem defaultPair (kind : (∃ cmp, ScalarOp op cmp) ∨ ComparisonOp op)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) w).run s = .ok (v,z)) :
     ∃ i p q a, d = i+3 ∧ (Check.pairAt (i+1) l r).run s = .ok ((p,q),a) ∧
       (Check.binaryValuesAt (i+1) op p q sp).run a = .ok (v,z) := by
@@ -387,14 +390,14 @@ private theorem defaultPair (kind : (∃ cmp, ScalarOp op cmp) ∨ EqualityOp op
   | succ d =>
     have defaultRun : (Check.defaultBinaryAt d op l r w sp).run s = .ok (v,z) := by
       rw [Check.binaryAt.eq_def] at run
-      rcases kind with ⟨_,kind⟩ | kind <;> cases kind <;> exact run
+      rcases kind with ⟨_,kind⟩ | kind | rfl <;> first | exact run | cases kind <;> exact run
     cases d with
     | zero => rw [Check.defaultBinaryAt] at defaultRun; contradiction
     | succ d =>
       rw [Check.defaultBinaryAt.eq_def] at defaultRun
       have both : (Check.pairAt d l r >>= fun pq =>
           Check.binaryValuesAt d op pq.1 pq.2 sp).run s = .ok (v,z) := by
-        rcases kind with ⟨_,kind⟩ | kind <;> cases kind <;> exact defaultRun
+        rcases kind with ⟨_,kind⟩ | kind | rfl <;> first | exact defaultRun | cases kind <;> exact defaultRun
       obtain ⟨⟨p,q⟩,a,pair,next⟩ := bindRun both
       cases d with
       | zero => rw [Check.pairAt] at pair; contradiction
@@ -412,6 +415,43 @@ theorem joinedLayout {u} (h : (Check.pairCheckedV v y sp).run s = .ok ((p,q),u))
   obtain ⟨ok,_⟩ := checkedPair h
   exact fun _ _ => (compatibleLayout ok).trans siblingLayout
 
+/-- The result pair may use an erased common type. It still has
+the layout of the first value supplied to pairCheckedV. -/
+theorem joinedLeftLayout {u} (h : (Check.pairCheckedV v y sp).run s = .ok ((p,q),u)) :
+    LayoutEq p.ty v.ty := by
+  unfold Check.pairCheckedV at h
+  obtain ⟨_,_,_,done⟩ := bindRun h
+  split at done
+  · cases done
+    intro st n
+    exact (coerceLayout (v := v) (t := Check.erase v.ty) eraseLayout.symm).trans eraseLayout
+  · cases done; exact fun _ _ => rfl
+
+private theorem lessValues
+    (run : (Check.binaryValuesAt (d+1) .le p q sp).run s = .ok (v,z)) :
+    v.ty = .bool ∧ ((∃ t, scalar p.ty = some t) ∨ ∃ t, p.ty = .set t) := by
+  rw [Check.binaryValuesAt.eq_def] at run
+  cases ty : p.ty <;> rw [ty] at run
+  all_goals first
+    | solve
+      | cases run
+        exact ⟨rfl,.inl ⟨_,rfl⟩⟩
+      | cases run
+        exact ⟨rfl,.inr ⟨_,rfl⟩⟩
+    | simp only [Check.isBv,Check.isDecimal,Check.isInt,Bool.false_eq_true,
+        Bool.or_self,↓reduceIte] at run
+      obtain ⟨_,_,fail,_⟩ := bindRun run
+      obtain ⟨_,_,_,bad⟩ := bindRun fail
+      contradiction
+
+theorem lessRun
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary .le l r) sp) w).run s = .ok (v,z)) :
+    v.ty = .bool ∧ ∃ i p q a, d = i+3 ∧ PairOrder i s l r p q a ∧
+      ((∃ t, scalar p.ty = some t) ∨ ∃ t, p.ty = .set t) := by
+  obtain ⟨i,p,q,a,rfl,pair,next⟩ := defaultPair (.inr (.inr rfl)) run
+  obtain ⟨out,shape⟩ := lessValues next
+  exact ⟨out,i,p,q,a,rfl,pairOrder pair,shape⟩
+
 private theorem equalityValues (kind : EqualityOp op)
     (run : (Check.binaryValuesAt (d+1) op p q sp).run s = .ok (v,z)) : v.ty = .bool := by
   rw [Check.binaryValuesAt.eq_def] at run
@@ -423,7 +463,7 @@ private theorem equalityValues (kind : EqualityOp op)
 theorem equalityRun (kind : EqualityOp op)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) w).run s = .ok (v,z)) :
     v.ty = .bool ∧ ∃ i p q a, d = i+3 ∧ PairOrder i s l r p q a := by
-  obtain ⟨i,p,q,a,rfl,pair,next⟩ := defaultPair (.inr kind) run
+  obtain ⟨i,p,q,a,rfl,pair,next⟩ := defaultPair (.inr (.inl kind)) run
   exact ⟨equalityValues kind next,i,p,q,a,rfl,pairOrder pair⟩
 
 /-- Only the branch selected by the context probes can supply a path.

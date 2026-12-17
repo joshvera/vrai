@@ -159,6 +159,15 @@ operands pass through trAt, costing one extra unit of fuel. -/
 def equalityFuel (c : Cx) (l r : SExpr) (n : Nat) (left : Bool) : Nat :=
   if left && (bvAt c l.sp <|> bvAt c r.sp).isNone then n-2 else n-3
 
+/-- The two numerical branches of <= and the subset branch all
+translate both children at an expected type. -/
+def comparisonFuel (op : BinaryOp) (c : Cx) (l r : SExpr) (n : Nat) (left : Bool) : Nat :=
+  if left then
+    match op with
+    | .le => n-3
+    | _ => equalityFuel c l r n true
+  else n-3
+
 /-- At an expected bit width trAt can construct a literal directly.
 Such a key need not have fuel for an additional value visit. -/
 inductive BVLiteral : Ty → SExpr → Prop where
@@ -242,9 +251,9 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       VisitPath rs c true i u e t (n-3)
   | compared {i b w n op l r s p q a u e t left}
       (parent : VisitPath rs c true (i+6) b (.mk (.binary op l r) s) w n)
-      (kind : EqualityOp op) (plain : c.wantAtRec c.unit s = none)
+      (kind : ComparisonOp op) (plain : c.wantAtRec c.unit s = none)
       (checked : PairOrder i b l r p q a) (pos : PairPosition i b l r left u e t) :
-      VisitPath rs c true i u e t (equalityFuel c l r n left)
+      VisitPath rs c true i u e t (comparisonFuel op c l r n left)
   | arithLeft {actual i j b w n l r s op t p a}
       (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
       (kind : Arithmetic op) (chain : actual = true → sameLeft op l = true)
@@ -284,7 +293,7 @@ inductive Finish (rs : BodyLimits.RequestRoots st) (c : Cx) (fuel d : Nat) (s : 
       (trace : Trace d s x w v a y z) : Finish rs c fuel d s x w v a y z
   | sibling {l v p q : V} {a u z start : St} {n op e sp want}
       (parent : ValuePath rs c (d+2+6) start (.mk (.binary op e x) sp) want n)
-      (kind : EqualityOp op) (plain : c.wantAtRec c.unit sp = none)
+      (kind : ComparisonOp op) (plain : c.wantAtRec c.unit sp = none)
       (order : LeftFirst start e x) (lhs : (Check.exprAt (d+2) e none).run start = .ok (l,s))
       (paid : fuel = n-3)
       (body : (Check.exprBodyAt d x (some (Check.siblingTy l.ty))).run s = .ok (v,a))

@@ -11,14 +11,22 @@ open _root_.Surface.Check (St)
 
 variable {st : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {Γ : TyEnv}
 
-/-- Direct equality and collection literals must use the proved cases.
+/-- Direct equality, <= and collection literals must use the proved cases.
 The remaining-case hypothesis is unavailable even on empty lists. -/
 example (t : Check.Ty) (l r : SExpr) (xs : List SExpr) (rows : List (SExpr × SExpr)) :
     ¬ BodyExpr.Pending c t (.binary .eq l r) ∧
     ¬ BodyExpr.Pending c t (.binary .ne l r) ∧
+    ¬ BodyExpr.Pending c t (.binary .le l r) ∧
     ¬ BodyExpr.Pending c t (.set xs) ∧ ¬ BodyExpr.Pending c t (.seq xs) ∧
     ¬ BodyExpr.Pending c t (.map rows) := by
   simp [BodyExpr.Pending]
+
+/-- A non-set layout discharges the only extra premise for <=
+without any hypothesis about translating under a fresh binding. -/
+example {n : Nat} {Φ : FnTyEnv} {l : SExpr}
+    (nonset : ∀ t, c.tyAt l.sp ≠ .ok (.set t)) : BodyExpr.SubsetLeft n Φ Γ c l := by
+  intro t left
+  exact False.elim (nonset t (BodyExpr.collectionRead left.1))
 
 /-- An explicit row of a declared struct cannot be delegated to a
 variant or shorthand obligation. This includes computed spreads. -/

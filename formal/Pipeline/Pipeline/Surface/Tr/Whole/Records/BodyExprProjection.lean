@@ -145,10 +145,9 @@ private theorem compatibleBoth (st : St) (n : Nat) :
 theorem compatibleLayout {a b : Check.Ty} (h : Check.compatible a b = true) :
     lay st n a = lay st n b := (compatibleBoth st n).1 _ _ h
 
-theorem Trace.expectedLayout {a u : St} (trace : Trace d b x (some t) v a y u) :
-    lay st n y.ty = lay st n t := by
-  have same : lay st n v.ty = lay st n t := compatibleLayout (trace.accepts t rfl)
-  simp only [trace.resultEq,Check.coerce]
+theorem coerceLayout (same : lay st n v.ty = lay st n t) :
+    lay st n (Check.coerce v t).ty = lay st n t := by
+  unfold Check.coerce
   split
   · exact same
   split
@@ -159,6 +158,11 @@ theorem Trace.expectedLayout {a u : St} (trace : Trace d b x (some t) v a y u) :
     split <;> first | rfl | split <;> rfl
   · simp only [Check.coerceTy]
     repeat' first | rfl | exact same | split | contradiction
+
+theorem Trace.expectedLayout {a u : St} (trace : Trace d b x (some t) v a y u) :
+    lay st n y.ty = lay st n t := by
+  rw [trace.resultEq]
+  exact coerceLayout (compatibleLayout (trace.accepts t rfl))
 
 private theorem layoutList {c : Cx} {cs : List Check.Ty} {ts}
     (le : n ≤ layDepth) (h : layAll c.st n cs = some ts) :
