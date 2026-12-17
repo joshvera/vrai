@@ -190,6 +190,7 @@ experimental-whole-batch:
     set -euo pipefail
     lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
     lake build Pipeline.Surface.Tr.Whole.Records.BodySound
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
@@ -204,6 +205,7 @@ experimental-whole-batch:
     lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
+    grep -Fxq 'Rejected the missing or-pattern binding and translated the selected tuple initializer' "$log"
     grep -Fxq 'Checked annotation scope at generic roots and bound calls' "$log"
     grep -Fxq 'Checked committed entries, named parameters and queued instances' "$log"
     grep -Fxq 'Checked selected generic initializer across the second drain' "$log"
