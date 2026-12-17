@@ -44,6 +44,28 @@ def path_name(path):
     return "::".join(segment["text"] for segment in path["segments"])
 
 
+def refinement_identity(graph: dict, ref: dict) -> tuple[str, str]:
+    """Follow module imports from the entry, independently of ledger paths."""
+    target = path_name(ref["spec"])
+    name = f"refines {target} via {path_name(ref['map'])}"
+    unit = graph["files"][0]
+    *aliases, spec = target.split("::")
+    for alias in aliases:
+        uses = [i["Use"] for i in unit["ast"]["items"] if "Use" in i]
+        matches = [u["module"] for u in uses if u["imports"] == "Path"
+                   and (u["alias"] or u["module"]["file"])["text"] == alias]
+        require(len(matches) == 1, f"{unit['path']}: unresolved module {alias} in {name}")
+        module, = matches
+        path = "::".join(x["text"] for x in [*module["dirs"], module["file"]])
+        files = [f for f in graph["files"] if f["module"] == path]
+        require(len(files) == 1, f"{unit['path']}: unresolved graph module {path}")
+        unit, = files
+    specs = [i["Spec"]["name"]["text"] for i in unit["ast"]["items"] if "Spec" in i]
+    require(specs.count(spec) == 1, f"{unit['path']}: unresolved spec {spec}")
+    prefix = "" if unit["path"] == graph["entry"] else unit["path"] + "::"
+    return name, "refinement " + prefix + name
+
+
 def source_requests(declared, name, raw, interfaces):
     """Read effective requests before lowering. Child overrides keep the parent's slot."""
     chain = []
@@ -61,8 +83,7 @@ def source_requests(declared, name, raw, interfaces):
                 value = data["value"]
                 properties = value["kind"].get("Seq", [value])
             elif kind == "Refines":
-                refinements = [f"refines {path_name(r['spec'])} via {path_name(r['map'])}"
-                               for r in data["refinements"]]
+                refinements = data["refinements"]
             elif kind in ("Const", "Type", "Atoms"):
                 key = (path_name(data["ty"]) if kind == "Type" else
                        data["ty"]["text"] if kind == "Atoms" else data["name"]["text"])
@@ -127,12 +148,13 @@ def export(root, tools):
                     require(names == ir[name][kind], f"{key}: Rust {kind} exports disagree")
                 names, refs, bindings = (source_requests(declared, name, raw, interfaces)
                                          if name in declared else ([], [], None))
-                require(refs == ir[name]["refinement"], f"{key}: source refinements disagree")
+                parents = unique((refinement_identity(graph, r) for r in refs), key)
+                require(list(parents) == ir[name]["refinement"], f"{key}: source refinements disagree")
                 children = dict(generated(model.get("refinements", [])))
                 actual = [(p["name"], p["span"]["lo"]) for p in model["properties"]
                           if p["name"] not in children]
                 require(names == actual, f"{key}: source requests {names}, lowered {actual}")
-                yield key, None, model, bindings
+                yield key, None, model, (bindings, parents)
         exact("IR files", files, [p.name for p in Path(tmp).glob("*.json")])
 
 
@@ -145,20 +167,21 @@ def inventory(exports, ledger):
     exact("corpus models", models, corpus)
     rows = []
     counts = Counter()
-    for key, (error, ir, bindings) in sorted(models.items()):
+    for key, (error, ir, source) in sorted(models.items()):
         claims = corpus[key]
         require("model" in claims, f"{key}: missing model row")
         settings, _, rust = claims["model"]
         policy = settings.split()[0]
         instance = model_instance(key, settings)
         temporal = {k: row for k, row in claims.items() if k.startswith("temporal ")}
-        refs = unique(((k.split(".spock::", 1)[-1].removeprefix("refinement "), k)
-                       for k in claims if k.startswith("refinement ")), key)
+        refs = [k for k in claims if k.startswith("refinement ")]
         if error is not None:
             require(error and policy == "unlowered" and rust == "unsupported:" + error
                     and not temporal and not refs, f"{key}: unaccounted Rust refusal")
             counts["unlowered"] += 1
             continue
+        bindings, parents = source
+        exact(key + " qualified refinements", parents.values(), refs)
         if ir["properties"]:
             fingerprint, pins = bindings
             actual = key + (f" bindings={fingerprint}" if fingerprint else "")
@@ -166,7 +189,7 @@ def inventory(exports, ledger):
             if pins:
                 instance += " pins=" + ",".join(f"{k}={v}" for k, v in sorted(pins.items()))
         refinements = ir.get("refinements", [])
-        exact(key + " refinements", indexed(refinements, "name", key), refs)
+        exact(key + " refinements", indexed(refinements, "name", key), parents)
         children = unique(generated(refinements), key)
         props = indexed(ir["properties"], "name", key)
         direct = {}
@@ -183,7 +206,7 @@ def inventory(exports, ledger):
             rows.append((instance, claim, operators(props[name]["formula"]), *status))
             counts[policy] += 1
         for name, ref in children.items():
-            parent = refs[ref]
+            parent = parents[ref]
             # These are sub-obligations of the refinement, not additional C2 verdicts.
             rows.append((instance, parent + name[len(ref):], operators(props[name]["formula"]),
                          *claims[parent]))

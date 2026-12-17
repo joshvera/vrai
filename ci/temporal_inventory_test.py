@@ -87,6 +87,17 @@ class TemporalInventory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ddmin_unbounded"):
             self.render()
 
+    def test_retargeted_alias_changes_refinement_identity(self):
+        before = self.render()
+        path = self.root / RING
+        shutil.copyfile(path.with_name("ring_spec.spock"), path.with_name("ring_alt.spock"))
+        path.write_text(path.read_text().replace("use ring_spec {", "use ring_alt as ring_spec {"))
+        with self.assertRaisesRegex(ValueError, "ring_alt[.]spock::refines ring_spec::main"):
+            self.render()
+        self.ledger = {(model, claim.replace("ring_spec.spock::", "ring_alt.spock::")): row
+                       for (model, claim), row in self.ledger.items()}
+        self.assertEqual(self.render(), before.replace("ring_spec.spock::", "ring_alt.spock::"))
+
     def test_synthesized_children_are_exact(self):
         rows = list(export(self.root, TOOLS))
         result = inventory(rows, self.ledger)
