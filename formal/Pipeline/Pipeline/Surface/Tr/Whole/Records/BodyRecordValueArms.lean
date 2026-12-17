@@ -237,8 +237,7 @@ private theorem siblingLayouts (st : St) (n : Nat) :
     obtain ⟨single,many⟩ := ih
     constructor
     · intro a
-      cases a <;> rw [Check.siblingTy] <;> try rfl
-      all_goals simp only [lay,single,many]
+      cases a <;> simp only [Check.siblingTy,lay,single,many]
     · intro as_
       cases as_ with
       | nil => rfl
