@@ -196,13 +196,13 @@ experimental-whole-batch:
     grep -Fxq 'Verified 82 quantifier axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
     lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
-    lake build Pipeline.Surface.Tr.Whole.Records.BodySound Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Checked Some(None) translation at five and six fuel' "$log"
-    grep -Fxq 'Verified 245 statement axiom reports' "$log"
+    grep -Fxq 'Verified 306 statement axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
-    grep -Fxq 'Verified 21 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 26 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
@@ -222,6 +222,7 @@ experimental-whole-batch:
     # A panic can return a default value and leave the evaluation successful.
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked bare and qualified constructor fuel in require let' "$log"
+    grep -Fxq 'Verified ordered constructor probes and six registry mutations' "$log"
     grep -Fxq 'Checked zero and one segment pattern bindings in guard suffixes' "$log"
     grep -Fxq 'Rejected an unresolved qualified pattern path' "$log"
     grep -Fxq 'Checked sequential matching stops at a zero segment binder' "$log"

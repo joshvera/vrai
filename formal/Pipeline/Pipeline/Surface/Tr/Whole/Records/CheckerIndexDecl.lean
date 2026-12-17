@@ -1,0 +1,98 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerIndexStep
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
+open _root_.Surface
+open _root_.Surface.Check (St M)
+open BodyHistory (bindRun)
+
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+
+variable {k : Nat}
+
+theorem Safe.modelHasInductive : Safe k (Check.modelHasInductive) := by
+  unfold Check.modelHasInductive
+  checker_index
+
+theorem Safe.declareTypeName a b (_b : Good k b) : Safe k (Check.declareTypeName a b) := by
+  unfold Check.declareTypeName
+  checker_index
+
+theorem Safe.givenType a : Safe k (Check.givenType a) := by
+  unfold Check.givenType
+  checker_index
+
+theorem Safe.givenConst a : Safe k (Check.givenConst a) := by
+  unfold Check.givenConst
+  checker_index
+
+theorem Safe.declareGeneric a b : Safe k (Check.declareGeneric a b) := by
+  unfold Check.declareGeneric
+  checker_index
+
+theorem Safe.declareTypes : Safe k (Check.declareTypes) := by
+  unfold Check.declareTypes
+  checker_index
+
+theorem Safe.checkGivens : Safe k (Check.checkGivens) := by
+  unfold Check.checkGivens
+  checker_index
+
+theorem Safe.declareSpecs : Safe k (Check.declareSpecs) := by
+  unfold Check.declareSpecs
+  checker_index
+
+theorem Safe.fields a : Safe k (Check.fields a) := by
+  unfold Check.fields
+  checker_index
+
+theorem Safe.setKind a b (_b : Good k b) : Safe k (Check.setKind a b) := by
+  unfold Check.setKind
+  apply modifyState
+  intro s h hs
+  exact ⟨Array.size_modify,by checker_index⟩
+
+theorem Safe.defineTypes : Safe k (Check.defineTypes) := by
+  unfold Check.defineTypes
+  checker_index
+
+theorem Safe.declareConsts a : Safe k (Check.declareConsts a) := by
+  unfold Check.declareConsts
+  checker_index
+
+theorem Safe.defineConsts : Safe k (Check.defineConsts) := by
+  unfold Check.defineConsts
+  checker_index
+
+theorem Safe.builtinHead a : Safe k (Check.builtinHead a) := by
+  unfold Check.builtinHead
+  checker_index
+
+theorem Safe.monoImpl a : Safe k (Check.monoImpl a) := by
+  unfold Check.monoImpl
+  checker_index
+
+theorem Safe.fnItems : Safe k (Check.fnItems) := by
+  unfold Check.fnItems
+  checker_index
+
+theorem Safe.callableKey a b c : Safe k (Check.callableKey a b c) := by
+  unfold Check.callableKey
+  checker_index
+
+theorem Safe.declareCallables : Safe k Check.declareCallables := by
+  unfold Check.declareCallables
+  checker_index
+
+theorem Safe.declareDerived : Safe k (Check.declareDerived) := by
+  unfold Check.declareDerived
+  checker_index
+
+theorem Safe.defineCallable a b c : Safe k (Check.defineCallable a b c) := by
+  unfold Check.defineCallable
+  checker_index
+
+theorem Safe.defineMono a (_a : Good k a) : Safe k (Check.defineMono a) := by
+  unfold Check.defineMono
+  checker_index
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

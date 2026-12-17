@@ -131,10 +131,13 @@ of the manifest of both exporter streams and all 264 IR files.
 - `current` runs the branch's Pipeline on the same bytes. Since `23ea2065`,
   the proved whole-model comparison must accept exactly the six additional
   alias models (194 passes). The [rerun](https://github.com/vrai-lang/vrai/actions/runs/49933894901)
-  caught changed translator names. [fresh.py](fresh.py) updates only the
+  caught changed translator names. [fresh.py](fresh.py) updates the
   expected right-hand terms for lexical temporary slots (#361), hygienic
   lets, subset variables, call receivers and map choices (#440), and
-  resolved trait names.
+  resolved trait names. For `sliding_puzzles/klotski`, both routes still report a
+  structural difference in `next`. Each nested tuple now has its own slot.
+  The first difference moves to the projection for `v5`, so the current
+  profile pins the two shifted diagnostic windows.
   The observations still have to match byte for byte, including
   the original lifts, raw `aeqA` probes, and every use of each binder.
   Reduced fixtures and controls must stay identical. The artifact calls this inventory

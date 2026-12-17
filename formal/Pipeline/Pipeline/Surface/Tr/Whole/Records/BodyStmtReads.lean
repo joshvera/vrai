@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
+import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Read the annotation compared by the round 11 scan.
 Keep the check at declaration scope separate from the raw RHS type,
@@ -110,12 +111,12 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     c.st.callables.get? call.key = some (.action call.params call.state) ∧
     ∃ recv args f home, calledAction c e = some (call.key,recv,args) ∧
       c.st.fnDefs.get? call.key = some (f,home)
-  rawLayout : ∀ {step d b p ann e s xs tail n Γ c w z v u raw},
+  rawCompatible : ∀ {step d b p ann e s xs tail n Γ c w z v u raw},
     StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c →
     BeforeRhs (p := p) step d b ann e w z →
     (Check.exprAt d e w).run z = .ok (v,u) → ¬ Simple p →
     c.checkTy e.sp = .ok raw →
-    Front.lay c.st Front.layDepth raw = Front.lay c.st Front.layDepth v.ty
+    Check.compatible raw v.ty = true
 
 theorem NonCall.noKey (h : NonCall e) (c : Cx) : ActionKeyAt c e none := by
   obtain ⟨k,_⟩ := e
@@ -177,7 +178,7 @@ theorem LetLookups.stepReads (selected : BodyLimits.roots st = .ok rs)
     refine ⟨(laws.noCall here plain probe).2,read,?_⟩
     intro complex
     obtain ⟨raw,lookup,_⟩ := pat complex
-    exact ⟨raw,lookup,laws.rawLayout (d := d) here start expr complex lookup⟩
+    exact ⟨raw,lookup,BodyExpr.compatibleLayout (laws.rawCompatible (d := d) here start expr complex lookup)⟩
   · intro plain w call z probe
     obtain ⟨j,rfl,_⟩ := here.letRoom selected plain
     obtain ⟨key,fx,sig,recv,args,f,home,found,item⟩ := laws.positive here plain probe
@@ -201,7 +202,8 @@ theorem LetLookups.valueReads {want v after τ} (selected : BodyLimits.roots st 
   refine ⟨read,?_⟩
   intro complex
   obtain ⟨raw,lookup,_⟩ := pat complex
-  refine ⟨⟨raw,lookup,laws.rawLayout (d := d) (w := w) here.site start expr complex lookup⟩,?_⟩
+  refine ⟨⟨raw,lookup,BodyExpr.compatibleLayout
+    (laws.rawCompatible (d := d) (w := w) here.site start expr complex lookup)⟩,?_⟩
   obtain ⟨_,found,layout⟩ := result complex
   simp only [Cx.tyAt,Cx.checkTy,found,Bind.bind,Except.bind,pure,Except.pure,
     Cx.lay,here.site.finalState,layout,here.result]

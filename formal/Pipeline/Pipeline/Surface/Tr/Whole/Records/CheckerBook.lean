@@ -127,26 +127,34 @@ structure Stage (s t : St) (js : List Slot) : Prop where
   trail : Trail s t
   cur : t.cur = s.cur
   record : t.record = s.record
+  clear : t.opaqueTys = s.opaqueTys
+  located : Located s → Located t
+  tables : Tables s t
   run : Unique t → ∀ {xs}, Book s xs → Book t (xs ++ js)
 
 theorem Stage.append (a : Stage s t xs) (b : Stage t z ys) : Stage s z (xs ++ ys) := by
-  refine ⟨a.trail.trans b.trail,b.cur.trans a.cur,b.record.trans a.record,?_⟩
+  refine ⟨a.trail.trans b.trail,b.cur.trans a.cur,b.record.trans a.record,
+    b.clear.trans a.clear,b.located ∘ a.located,a.tables.trans b.tables,?_⟩
   intro d prev h
   rw [← List.append_assoc]
   exact b.run d (a.run (b.trail.unique d) h)
 
-theorem Effect.stage (e : Effect true s t) : Stage s t [] :=
-  ⟨e.trail,e.cur,e.record,fun d _ h => by rw [List.append_nil]; exact h.effect e d⟩
+theorem Progress.stage (e : Progress true s t) : Stage s t [] :=
+  ⟨e.toEffect.trail,e.cur,e.record,e.clear,e.located,e.tables rfl,
+    fun d _ h => by rw [List.append_nil]; exact h.effect e.toEffect d⟩
 
-theorem Stage.before (e : Effect true s t) (a : Stage t z xs) : Stage s z xs :=
+theorem Stage.before (e : Progress true s t) (a : Stage t z xs) : Stage s z xs :=
   e.stage.append a
 
-theorem Stage.after (a : Stage s t xs) (e : Effect true t z) : Stage s z xs := by
+theorem Stage.after (a : Stage s t xs) (e : Progress true t z) : Stage s z xs := by
   simpa only [List.append_nil] using a.append e.stage
 
 theorem Stage.localUnit {i} (a : Stage {s with cur := i} t xs) :
     Stage s {t with cur := s.cur} xs := by
-  refine ⟨⟨⟨a.trail.env.input,a.trail.env.names,a.trail.env.generic⟩,a.trail.order⟩,rfl,a.record,?_⟩
+  refine ⟨⟨⟨a.trail.env.input,a.trail.env.names,a.trail.env.generic⟩,a.trail.order⟩,rfl,a.record,
+    a.clear,a.located,?_,?_⟩
+  · exact (Tables.same (s := s) (t := {s with cur := i}) rfl rfl rfl rfl rfl rfl rfl).trans
+      (a.tables.trans (.same rfl rfl rfl rfl rfl rfl rfl))
   intro d prev h
   have start : Book {s with cur := i} prev :=
     h.grow ⟨rfl,rfl,rfl⟩ (.unchanged rfl rfl rfl) (fun _ _ => rfl)
@@ -156,16 +164,18 @@ theorem Stage.localUnit {i} (a : Stage {s with cur := i} t xs) :
 /-- The ordinary item write precedes type checking. Distinctness at
 the end protects *both* tables at that key throughout the gap. -/
 theorem Stage.register {k c} (v : Valid s j) (eq : key s j.1 j.2 = k)
-    (fresh : s.callables.get? k = none) (e : Effect true (putItem s k j) z)
+    (fresh : s.callables.get? k = none) (e : Progress true (putItem s k j) z)
     (shape : Shape j.2.2.2 c) : Stage s (putCall z k c) [j] := by
   have env : Env s z := ⟨e.input,(e.names rfl).1,(e.names rfl).2⟩
-  refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.record,?_⟩
+  refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.record,e.clear,e.located,?_,?_⟩
+  · exact (Tables.same (s := s) (t := putItem s k j) rfl rfl rfl rfl rfl rfl rfl).trans
+      ((e.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl))
   intro d prev h
   have dz : Unique z := Trail.unique (t := putCall z k c) ⟨⟨rfl,rfl,rfl⟩,List.suffix_refl _⟩ d
   have vz := env.valid.mpr v
   have kz := (env.keyEq _ _).trans eq
   have holds := e.outside k (by rw [← kz]; exact dz.outside vz)
-  have ready := ((h.putItem (j := j) fresh).effect e dz)
+  have ready := ((h.putItem (j := j) fresh).effect e.toEffect dz)
   exact ready.putCall vz kz (holds.1.trans fresh)
     (holds.2.trans (by simp [putItem])) shape
 
