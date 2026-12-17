@@ -1,0 +1,6 @@
+# Independent evaluator's sealed manifest, published 2026-12-16T17:08:23Z
+# https://github.com/vrai-lang/vrai/issues/431#issuecomment-7779122315
+# Source: spock/crates/spock_engine/src at 13a0872d691d87aeb3d57b13908936df5c2711a0
+# 8 cases: position/replacement 2, initial vs successor 1, key isolation/prior 2,
+# invariant/error 2, parent/trace 1.
+06414217baf8801a062ef88c47fbabb4ea87b4a7ed8137c5a13bde07d6b66e3d

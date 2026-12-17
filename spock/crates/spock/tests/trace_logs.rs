@@ -375,3 +375,71 @@ fn the_json_report_lists_receives_no_log_sends() {
     let unmatched = serde_json::json!([{"log": "o", "line": 2, "id": "d7"}]);
     assert_eq!(report["unmatched_receives"], unmatched, "{}", run.stdout);
 }
+
+#[test]
+fn experimental_movers_reduce_independent_logs_only_when_requested() {
+    let spec = r#"
+struct State { a: Bool, b: Bool }
+impl State {
+    action init() -> State { State { a: false, b: false } }
+    action mark_a(self) -> State { Self { ..self, a: true } }
+    action mark_b(self) -> State { Self { ..self, b: true } }
+    action next(self) -> State { any { self.mark_a(), self.mark_b() } }
+}
+model marks { init = State::init; next = State::next; deadlock = false; }
+"#;
+    let a = "{\"state\":{}}\n{\"action\":\"State::mark_a\"}\n";
+    let b = "{\"state\":{}}\n{\"action\":\"State::mark_b\"}\n";
+    let bad = "{\"state\":{}}\n{\"action\":\"State::mark_b\",\"state\":{\"b\":false}}\n";
+    let d = dir(&[("marks.spock", spec), ("a", a), ("b", b), ("bad", bad)]);
+    let run = |log: &str, extra: &[&str], code| {
+        let base = ["trace", "marks.spock", "--log", "a=a", "--log", log];
+        let text = spock(d.path(), &[&base[..], extra].concat());
+        let data = spock(d.path(), &[&base[..], extra, &["--json"]].concat());
+        for r in [&text, &data] {
+            assert_eq!(r.code, code, "{}{}", r.stdout, r.stderr);
+        }
+        (text.stdout, json(&data))
+    };
+    let (text, full) = run("b=b", &[], 0);
+    assert!(text.starts_with("search: breadth first\n"));
+    assert!(text.contains("at most 2 candidates"));
+    assert_eq!(full["search"], "breadth_first");
+    assert_eq!(full["most"], 2);
+    assert!(full.get("movers").is_none());
+    assert!(full.get("retained_width").is_none());
+
+    // Both first steps are possible. Only one is retained on the selected order.
+    let flag = "--experimental-movers";
+    let (text, reduced) = run("b=b", &[flag], 0);
+    assert!(reduced.get("most").is_none(), "{reduced}");
+    assert_eq!(reduced["search"], "experimental_movers");
+    assert_eq!(reduced["movers"], "reduced");
+    assert_eq!(reduced["matched"], 4);
+    assert_eq!(reduced["retained_width"], 1);
+    assert!(text.starts_with("search: experimental movers\n"), "{text}");
+    assert!(text.contains("peak retained width 1"), "{text}");
+    assert!(!text.contains("candidate"), "{text}");
+
+    // A budget of two fits full BFS but not the four-cut bound. A budget
+    // of one stops BFS. The impossible observation forces a restart.
+    for (log, extra, code) in [
+        ("b=b", &["--max-states", "2"][..], 0),
+        ("b=b", &["--max-states", "1"][..], 150),
+        ("b=bad", &[][..], 14),
+    ] {
+        let (_, reference) = run(log, extra, code);
+        let (text, fallback) = run(log, &[&[flag][..], extra].concat(), code);
+        assert_eq!(fallback["search"], "breadth_first");
+        assert_eq!(fallback["movers"], "fallback");
+        assert_eq!(fallback["most"], reference["most"]);
+        assert_eq!(fallback["outcome"], reference["outcome"]);
+        assert!(fallback.get("retained_width").is_none());
+        assert!(
+            text.starts_with("search: breadth first (experimental movers fallback)\n"),
+            "{text}"
+        );
+        assert!(text.contains("candidate"), "{text}");
+        assert!(!text.contains("retained width"), "{text}");
+    }
+}

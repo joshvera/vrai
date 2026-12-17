@@ -28,7 +28,13 @@ use std::{
 
 use spock_ir::{ActionId, Program};
 
+pub mod nonvacuity;
 mod probability_check;
+
+#[cfg(test)]
+mod keep_probe;
+#[cfg(all(test, feature = "keep-bridge"))]
+mod keep_bridge;
 
 use crate::{
     Backend, branch,
@@ -521,6 +527,10 @@ fn failing_among<'s>(
     for check in checks.iter().filter(|check| changed == Fields::ALL || check.reads.meets(changed))
     {
         let held = vm.holds(heap, &check.entry, cur, next).map_err(|e| e.context(&check.name))?;
+        #[cfg(test)]
+        if let Some(log) = &mut vm.predicate_log {
+            log.push((check.name.clone(), cur.to_vec(), held));
+        }
         if !held {
             return Ok(Some(check.name.clone()));
         }
@@ -675,6 +685,7 @@ pub(crate) fn walk_arms(
 enum Mode<'r> {
     /// Explore every reachable state.
     Check,
+    Nonvacuity(&'r std::sync::OnceLock<nonvacuity::Analysis>),
     /// [`Mode::Check`], then a shortest behavior to a step of each action.
     Cover,
     /// History stage, optionally rooted at a previous stage's witnesses.
@@ -689,7 +700,7 @@ enum Mode<'r> {
     Reach(&'r crate::walk::Reach<'r>),
     /// Explore nothing: replay a case's inputs from the initial states, checking whether the
     /// model takes each one as the case expects ([`crate::walk::Replay`]).
-    Replay(&'r crate::walk::Replay<'r>),
+    Replay(&'r crate::walk::Replay<'r>, Option<(ActionId, &'r [usize])>),
     /// [`Mode::Check`], then a certificate for one of the model's refinements (F0014),
     /// left in the request.
     Certify {
@@ -732,7 +743,26 @@ pub(crate) fn replay(
     backend: Backend,
     replay: &crate::walk::Replay<'_>,
 ) -> Report {
-    checked(program, options, backend, Mode::Replay(replay), None, false).0
+    checked(program, options, backend, Mode::Replay(replay, None), None, false).0
+}
+
+#[cfg(feature = "experimental-history-goals")]
+pub(crate) fn history_replay(
+    program: &Program,
+    options: &Options,
+    replay: &crate::walk::Replay<'_>,
+    entry: ActionId,
+    positions: &[usize],
+) -> Report {
+    checked(
+        program,
+        options,
+        Backend::default(),
+        Mode::Replay(replay, Some((entry, positions))),
+        None,
+        false,
+    )
+    .0
 }
 
 /// The shortest behaviors to the states a replay of `reach`'s inputs goes through.
@@ -1072,7 +1102,10 @@ fn checked_inner(
         let lowered = match program
             .probability_model()
             .map_err(|message| Error::new(message).at(program.model.span))
-            .and_then(|_| {
+            .and_then(|random| {
+                if matches!(mode, Mode::Nonvacuity(_)) {
+                    return properties::nonvacuity(program, random);
+                }
                 let cert = match mode {
                     Mode::Certify { request, .. } => Some(request.refinement),
                     _ => None,
@@ -1766,12 +1799,14 @@ fn run(
             #[cfg(feature = "experimental-history-goals")]
             history: match mode {
                 Mode::CoverFrom(seeds) => seeds.probe,
+                Mode::Replay(_, Some((entry, _))) => Some(entry),
                 _ => None,
             },
             arms: arms.is_some(),
             gates,
             ops: false,
             por: options.por && options.max_distinct.is_none(),
+            exhaustive_from: live.exhaustive_from,
         },
         tiered,
     ) {
@@ -1857,7 +1892,8 @@ fn run(
         done: AtomicBool::new(false),
         budget: crate::memory::Budget::from_max(options.max_memory_bytes),
         oom: AtomicBool::new(false),
-        record: !live.properties.is_empty()
+        record: matches!(mode, Mode::Nonvacuity(_))
+            || !live.properties.is_empty()
             || !branch.formulas.is_empty()
             || past.plan.is_some()
             || lowered.cert.is_some(),
@@ -1925,18 +1961,20 @@ fn run(
                         0,
                     ),
                 },
-                (None, Mode::Replay(replay)) => match search.replayed(replay) {
-                    Ok(()) => (Outcome::Ok, 1),
-                    Err(message) => (
-                        Outcome::Error {
-                            message,
-                            span: None,
-                            trace: Vec::new(),
-                            kind: ErrorKind::Internal,
-                        },
-                        0,
-                    ),
-                },
+                (None, Mode::Replay(replay, probes)) => {
+                    match search.replayed(replay, probes.map(|(_, positions)| positions)) {
+                        Ok(()) => (Outcome::Ok, 1),
+                        Err(message) => (
+                            Outcome::Error {
+                                message,
+                                span: None,
+                                trace: Vec::new(),
+                                kind: ErrorKind::Internal,
+                            },
+                            0,
+                        ),
+                    }
+                }
                 (None, _) => search.levels(),
             };
             if let Mode::Reach(reach) = mode
@@ -1945,7 +1983,7 @@ fn run(
                 // The budget may stop the search at the initial states, before the replay.
                 reach.found.lock().expect("the reach").budget_spent = true;
             }
-            if let Mode::Walk(_) | Mode::Walks(_) | Mode::Reach(_) | Mode::Replay(_) = mode {
+            if let Mode::Walk(_) | Mode::Walks(_) | Mode::Reach(_) | Mode::Replay(..) = mode {
                 // A walk explores one behavior, so no graph check has a graph to check.
                 return (outcome, depth, false, Vec::new());
             }
@@ -1995,6 +2033,16 @@ fn run(
                 if !probability.is_empty() {
                     let (outcome, unchecked) = search.probability(probability);
                     return (outcome, depth, true, unchecked);
+                }
+                if let Mode::Nonvacuity(result) = mode {
+                    let outcome = match search.nonvacuity(live) {
+                        Ok(analysis) => {
+                            let _ = result.set(analysis);
+                            Outcome::Ok
+                        }
+                        Err(err) => temporal_error(err),
+                    };
+                    return (outcome, depth, true, Vec::new());
                 }
                 if shared.record {
                     let cert = lowered.cert.as_ref().map(|plan| (plan, &mut *pending));
@@ -2218,7 +2266,8 @@ impl<'a> Search<'a, '_> {
         // Only a check needs a root. Walks and replays handle their own empty starts.
         // Keep the initial problems above first, even on states the constraints excluded.
         if new.is_empty()
-            && (mode.is_cover() || matches!(mode, Mode::Check | Mode::Certify { .. }))
+            && (mode.is_cover()
+                || matches!(mode, Mode::Check | Mode::Certify { .. } | Mode::Nonvacuity(_)))
             && !shared.program.model.assumptions_only
         {
             let message = if self.generated == 0 {
@@ -3052,16 +3101,19 @@ impl<'a> Search<'a, '_> {
         closure.unfair_state(graph, &mut holds)
     }
 
-    /// The error for a fairness that isn't machine closed: no fair behavior goes through
-    /// graph state `s`, shown by a shortest behavior to it.
-    fn not_machine_closed(&mut self, s: u32) -> Outcome {
+    /// A shortest behavior to graph state `s`.
+    fn graph_prefix(&mut self, s: u32) -> Vec<State> {
         let (mut level, mut at) = (0, s as usize);
         while at >= self.frontiers[level].len() {
             at -= self.frontiers[level].len();
             level += 1;
         }
         let id = self.frontiers[level][at];
-        let trace = self.trace(level, id);
+        self.trace(level, id)
+    }
+
+    fn not_machine_closed(&mut self, s: u32) -> Outcome {
+        let trace = self.graph_prefix(s);
         let span = self.shared.program.model.fairness.first().map(|f| f.span);
         Outcome::Error {
             message: "the fairness is not machine closed: no fair behavior goes through the last \
@@ -3105,7 +3157,7 @@ impl<'a> Search<'a, '_> {
     /// frontier at a budget stop. Each state is distinct and contributes at
     /// most one hit, even when several map keys satisfy the read.
     #[cfg(feature = "experimental-history-goals")]
-    fn history_cover(&mut self, limit: usize) -> Result<Coverage, String> {
+    fn history_cover(&mut self, seeds: &crate::history::Seeds<'_>) -> Result<Coverage, String> {
         let shared = self.shared;
         let compiled = shared.compiled;
         let probe = compiled.history.as_ref().ok_or("missing history probe")?;
@@ -3113,7 +3165,11 @@ impl<'a> Search<'a, '_> {
         let projection = crate::history::Projection::new(shared.program);
         let mut projected = rustc_hash::FxHashSet::default();
         let mut coverage = Coverage::default();
+        // First hits at new depths displace the latest fallback, never an
+        // earlier depth's representative. Keep at most K prefixes in all.
+        let mut fallback = Vec::new();
         for level in 0..self.frontiers.len() {
+            let mut first_at_depth = true;
             let frontier = self.frontiers[level].clone();
             for (index, &id) in frontier.iter().enumerate() {
                 if index.is_multiple_of(4096) && !shared.check_memory(0) {
@@ -3123,7 +3179,10 @@ impl<'a> Search<'a, '_> {
                 let got = unsafe { shared.seen.state(id) };
                 let cur = &as_words(&got)[..compiled.vars];
                 projected.insert(projection.key(shared.program, layout, &mut self.heap, cur)?);
-                if coverage.witnesses.len() == limit {
+                let preferred = !seeds.by_depth || first_at_depth;
+                if coverage.witnesses.len() == seeds.limit
+                    || (!preferred && coverage.witnesses.len() + fallback.len() == seeds.limit)
+                {
                     continue;
                 }
                 let mut hit = None;
@@ -3151,9 +3210,22 @@ impl<'a> Search<'a, '_> {
                 if let Some((action, args)) = hit {
                     let mut trace = self.trace(level, id);
                     trace.push(State { action: Some(action), args, fields: self.fields(cur) });
-                    coverage.witnesses.push((action, trace));
+                    if preferred {
+                        if coverage.witnesses.len() + fallback.len() == seeds.limit {
+                            fallback.pop();
+                        }
+                        coverage.witnesses.push((action, trace));
+                        first_at_depth = false;
+                    } else {
+                        fallback.push((action, trace));
+                    }
                 }
             }
+        }
+        if !fallback.is_empty() {
+            // Stable sort puts each representative before its same-level siblings.
+            coverage.witnesses.extend(fallback);
+            coverage.witnesses.sort_by_key(|(_, trace)| trace.len());
         }
         coverage.projected_distinct = Some(projected.len() as u64);
         Ok(coverage)
@@ -3168,7 +3240,7 @@ impl<'a> Search<'a, '_> {
         if let Mode::CoverFrom(seeds) = _mode
             && seeds.probe.is_some()
         {
-            return self.history_cover(seeds.limit);
+            return self.history_cover(seeds);
         }
         let shared = self.shared;
         let (program, compiled) = (shared.program, shared.compiled);
@@ -3343,13 +3415,17 @@ impl<'a> Search<'a, '_> {
     /// The successors of the state whose slots are `cur`, each with every name its step goes
     /// by (the innermost action, then each action that tail-called it, as `spock trace` takes
     /// any of them), with that action's arguments, and its slots.
-    fn named_successors(&mut self, cur: &[Word]) -> Result<Vec<Named>, String> {
+    fn named_successors(
+        &mut self,
+        cur: &[Word],
+        entry: &crate::code::Entry,
+    ) -> Result<Vec<Named>, String> {
         let shared = self.shared;
         let (program, compiled, store) = (shared.program, shared.compiled, shared.store);
         let vars = compiled.vars;
         let layout = &compiled.code.layout;
         let mut out = Vec::new();
-        let ran = self.walk.run(&mut self.heap, &compiled.next, cur, &mut |_, succ, emitted| {
+        let ran = self.walk.run(&mut self.heap, entry, cur, &mut |_, succ, emitted| {
             let site = &compiled.code.sites[emitted.site as usize];
             let names = site
                 .names()
@@ -3477,7 +3553,11 @@ impl<'a> Search<'a, '_> {
     /// [`Mode::Replay`]: replays the case from every initial state at once, keeping each
     /// state a behavior that agrees with the case so far can be in. A refused input leaves a
     /// state as it was; an input the case takes either way steps where the model takes it.
-    fn replayed(&mut self, replay: &'a crate::walk::Replay<'a>) -> Result<(), String> {
+    fn replayed(
+        &mut self,
+        replay: &'a crate::walk::Replay<'a>,
+        probes: Option<&[usize]>,
+    ) -> Result<(), String> {
         use crate::walk::{Disagreement, Expect};
         let shared = self.shared;
         let vars = shared.compiled.vars;
@@ -3490,13 +3570,31 @@ impl<'a> Search<'a, '_> {
             cur.push(as_words(&got)[..vars].to_vec());
         }
         let mut found = None;
+        let compiled = shared.compiled;
+        let mut checks = probes.map(|_| Vm::new(&compiled.code, compiled.vars));
         for (i, expect) in replay.expect.iter().enumerate() {
+            let observation = probes.is_some_and(|indexes| indexes.binary_search(&i).is_ok());
+            let entry = &compiled.next;
+            #[cfg(feature = "experimental-history-goals")]
+            let entry = if observation {
+                compiled.history.as_ref().ok_or("missing replay observation")?
+            } else {
+                entry
+            };
             let (mut took, mut refused) = (Vec::new(), Vec::new());
             for state in &cur {
                 let mut to: Vec<Vec<Word>> = Vec::new();
-                for (names, slots) in self.named_successors(state)? {
+                for (names, slots) in self.named_successors(state, entry)? {
                     let named =
                         names.iter().any(|(action, args)| (replay.matches)(i, *action, args));
+                    if named
+                        && !observation
+                        && let Some(vm) = &mut checks
+                        && !constrained_in(vm, &mut self.heap, compiled, state, &slots)
+                            .map_err(|e| e.message)?
+                    {
+                        continue;
+                    }
                     if named && !to.contains(&slots) {
                         to.push(slots);
                     }

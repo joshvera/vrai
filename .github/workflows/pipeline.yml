@@ -218,6 +218,8 @@ jobs:
       - name: Compare projected fairness labels, closure and trigger evidence (#255, #163)
         run: |
           SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/obligations_test.py
+      - name: Translate projected fairness on controls and all matching corpus models (#255)
+        run: SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/fairness_views_test.py graphs.jsonl
 
   mutants:
     needs: build

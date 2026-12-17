@@ -243,7 +243,7 @@ Even additive default fields would change exact golden comparisons. Preserve the
 
 ## 6. CI and inventory
 
-The expected file omits slow models and contains 25 translation failures across 20 rows plus four unsupported shapes (`ci/props_expected.txt:3–88`). The differential iterates expected rows and can miss absent Rust results (`ci/elabdiff.py:325–367`).
+At the original design baseline, the expected file omitted slow models and contained 25 translation failures across 20 rows plus four unsupported shapes (`ci/props_expected.txt:3–88`). The differential iterates expected rows and can miss absent Rust results (`ci/elabdiff.py:325–367`).
 
 A read-only `pipeline trcensus` against exported `5a7939af` graphs found 264 accepted models, including all 83 expected rows, and zero ignored fairness settings. The existing binary came from `24563fb9`, whose Pipeline and Surface translator sources matched the base. No row change is indicated by the fairness guard. Census does not check closure (`S/Tr/Census.lean:45–56`). Verify remaining verdict changes with the post-#127 differential at `.github/workflows/pipeline.yml:202–205` before updating expectations.
 
@@ -253,6 +253,109 @@ A read-only `pipeline trcensus` against exported `5a7939af` graphs found 264 acc
 4. Require exact identity equality between inventory, expectations and observations. Fail on duplicates, missing graphs, missing required Rust reports, stale rows, unexpected status changes or conflicting decisive answers. Compare actual Rust outcomes with `--ignore-expect --no-cache`. Unvalidated contradictions still fail the differential pending investigation.
 
 CI success means complete accounting and agreement with reviewed expectations across both tiers. Reviewed partial results may pass this regression check. Print unresolved counts and both outcomes separately. A subset cannot certify full accounting.
+
+### Temporal inventory on pull requests ([#175](https://github.com/vrai-lang/vrai/issues/175))
+
+The property inventory workflow runs `just temporal-inventory` with the release
+dumpers from `spock-bins`. It enumerates `spock/specs` and `spock/examples`,
+checks inherited source requests against Rust lowering, and matches every model
+to `ci/props_expected.txt`. A lowering refusal needs a matching reason and a
+source model with no possible temporal requests. The check rejects missing,
+duplicate or stale entries in `ci/temporal_inventory.txt`. Run
+`just temporal-inventory-controls` to exercise the failure cases. After reviewing
+a corpus or ledger change, use `just temporal-inventory-write` and inspect the diff.
+
+The first snapshot covers 294 models across 166 files. Of 155 explicit C2
+requests, 106 have policy `run`, 25 have `slow` and 24 have `blocked`.
+Another 60 predicates come from C3 refinements (37 initial-state checks and
+23 fairness checks). Each carries its parent's disposition outside the temporal
+comparison. Only the exact generated names and multiplicities qualify.
+
+The snapshot records the operator tree and branch bounds, omitting predicate
+bodies and domains. Both result columns come from the reviewed ledger. This
+check performs no search and establishes no new verdicts.
+
+### Experimental search for [#176](https://github.com/vrai-lang/vrai/issues/176)
+
+The issue counts 25 explicit requests with policy `slow` (12 models). The 22
+constrained models mentioned in the issue add 24 requests with policy
+`blocked`. Both sets were already present in the original ledger at
+`7c84579e`. The four Rust omissions in the `run` group are outside this cohort.
+
+Dispatch the property inventory workflow with `temporal_search` enabled.
+It runs `just experimental-temporal-search-controls` and
+`just experimental-temporal-search temporal-search`. The artifact includes
+one raw report per model, the source tree and binary identities, and
+`results.txt` with one row per request. Each run checks the inventory first.
+The runner preserves constraints, bindings and fairness. It ignores `expect`
+and disables the cache. It uses two workers, a 5G memory limit and a five
+million distinct state limit checked at frontier boundaries. Each invocation
+has 120 seconds. An incomplete search cannot establish a property.
+
+The results describe this experiment. They leave the default differential
+and its reviewed expectations unchanged. In the report, `holds` and
+`violated` refer to the evidence listed in that row. An `unsupported` reason
+describes the limit of the procedure. A budget stop alone remains unknown
+under §2. None of these results is a Lean theorem.
+
+* A completed explicit search needs a positive state count and no unchecked
+  requests. For the three large EWD998 models, `spock prove` instead checks
+  the supplied F0017 rankings. Require all obligations proved, a certificate
+  naming `State::liveness`, the original constraint as the only assumption,
+  and agreement on enabledness.
+* For `replicated_log`, replay every edge of each reported lasso including
+  its closing edge. Check the initial state, log length and node offsets,
+  each possible write or execution with optional prefix reduction, and the
+  absence of a fully executed state throughout the loop. For each weakly
+  fair action the loop must disable it somewhere or take a changing step
+  of that action. Enabledness is evaluated before the state constraint.
+* Two large searches also get the following source arguments. These rely
+  on a human reading of the pinned model semantics. The controls in
+  `ci/temporal_cases.py` check the finite cases and the counterexample
+  schedule. They do not prove that the reductions preserve the source.
+  A changed source digest requires renewed review.
+
+#### Asynchronous Byzantine agreement, four processes
+
+A process can only advance from an initial value to Byzantine or through
+echo, ready and accept. Each changing step advances a location or increases
+a bounded message count. Thus every infinite behavior has a constant suffix.
+Weak fairness of `correct_step` implies that no changing correct step is
+enabled there. In particular each process has received at least as many
+echoes and readies as honest processes have sent.
+
+With all zeros, before the first honest send each process can receive at
+most one Byzantine echo and one Byzantine ready. Neither reaches the guard
+of three echoes or two readies, so the first send and acceptance are
+impossible (`unforg_ltl`). With all ones, at least three non-Byzantine
+processes must echo by the constant suffix. That forces three readies and
+then acceptance (`corr_ltl`). From any initial distribution, acceptance
+requires at least two honest readies among the three received. Those two
+enable every remaining correct process to echo and send ready by the
+suffix, forcing every correct process to accept (`agreement_ltl`).
+`aba_terminals` checks the progress implications over an overapproximation
+of terminal location multisets. It counts sent messages from the locations
+that have passed the corresponding send.
+
+#### Reachability, graph 7
+
+The only initial vertex is 1. Until `done`, each vertex enters the frontier
+at most once. An exploration removes one vertex and creates a finite batch
+of successors outside `explored`. Each processing step removes one member
+of that batch before another exploration can start. No removed vertex can
+be rediscovered. Thus only finitely many changing steps precede completion.
+While work remains and `done` is false, initial checking, exploration or
+successor processing enables a changing step. Weak fairness of `next` rules
+out waiting forever there. This proves `termination` for every order.
+
+For `live`, check 1 and explore in order
+`1, 35, 3, 34, 9, 49, 22, 4, 18, 21`, processing every new successor
+between explorations. No batch discovers 50. Vertex 21 has no successors,
+so `done` becomes true. The predecessor steps build a path from 1 ending
+at 21. Only the terminal self-loop remains, which satisfies weak fairness.
+The path never ends at the required vertex 50, so the eventual permanent
+counterexample predicate fails. An attempted jump straight from 1 to 21
+fails the frontier check.
 
 ## 7. Split of work
 
@@ -303,5 +406,5 @@ Accepted by Josh on 2026-12-13.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it.
 
-- [#191](https://github.com/vrai-lang/vrai/issues/191): the nine C8 and C9 requests from the pinned redb and raft-rs testbed models are inventoried by hand as omitted, because their legacy effect syntax does not parse at the pins.
-- [#259](https://github.com/vrai-lang/vrai/issues/259) tracks the deferred C8 review. The packet still pins the historical redb store and eviction-enabled `cert`. When the pins move to the corrected store, reconcile the inventory against `cert_noevict`, `cert5` and `cert_strict`, including inherited settings.
+- [#191](https://github.com/vrai-lang/vrai/issues/191) tracks eleven manually inventoried requests, three for C8 and eight for C9. Both tiers omit them because the pinned sources use legacy effect syntax. The differential does not derive inherited requests from those files.
+- [#259](https://github.com/vrai-lang/vrai/issues/259) awaits human review of C8. At testbed `890601b`, `cert_noevict`, `cert5` and `cert_strict` each inherit one refinement from `cert`. The full protocol excerpt supplies the inheritance chain. Only the three entry declarations count as models. The recorded certificate runs are separate evidence.
