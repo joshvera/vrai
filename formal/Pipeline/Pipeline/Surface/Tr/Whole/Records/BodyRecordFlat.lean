@@ -122,7 +122,7 @@ variable {t : Check.Ty} {cs : List Constructor} {e : SExpr} {sp : Span}
 refusal and exhaustion. Neither requires any evidence about later arms. -/
 def FirstRefusal (Γ : TyEnv) (c : Cx) (alg : Alg Φ F) (out : Out Φ F) (k : Nat)
     (arms : Arms) (pts : List Ty) (cs : List Constructor) (msg : String) : Prop :=
-  ∃ (pre : List (Constructor × Nat)) name fs i rest, cs.zipIdx = pre ++ ((name,fs),i) :: rest ∧
+  ∃ pre : List (Constructor × Nat), ∃ name fs i rest, cs.zipIdx = pre ++ ((name,fs),i) :: rest ∧
     (∀ ctor j, (ctor,j) ∈ pre → FlatChild Γ c alg out k arms pts ctor j) ∧
     ctorArm name (fs.map c.patternField) k arms = .error msg
 

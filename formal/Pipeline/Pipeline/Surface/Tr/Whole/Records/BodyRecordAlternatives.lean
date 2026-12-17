@@ -18,12 +18,13 @@ def exported (b m : St) : Exports :=
 variable {b m z : St} {names : Exports} {d : Nat} {t : Check.Ty}
   {ps : List Pattern} {s : Span} {pat : IPat} {bound : Option Exports}
 
-private def distinctNames (s : Span) (names xs : Exports) : M Unit := do
-  for (name, _) in xs do
+private def distinctNames (s : Span) (names xs : Exports) : M PUnit :=
+  forIn xs PUnit.unit fun (name, _) _ => do
     if names.countP (·.1 == name) > 1 then Check.err s s!"alternative binds {name} twice"
+    pure (.yield PUnit.unit)
 
 private theorem distinctRun {xs : Exports}
-    (h : (distinctNames s names xs).run b = .ok ((),m)) :
+    (h : (distinctNames s names xs).run b = .ok (PUnit.unit,m)) :
     m = b ∧ ∀ x ∈ xs, names.countP (·.1 == x.1) ≤ 1 := by
   induction xs with
   | nil => cases h; exact ⟨rfl,by simp⟩
@@ -38,13 +39,14 @@ private theorem distinctRun {xs : Exports}
       exact ⟨same,List.forall_mem_cons.mpr ⟨Nat.le_of_not_gt ok,tail⟩⟩
 
 private def requireNames (s : Span) (actual : List (String × Check.Ty × Check.Opaque))
-    (xs : Exports) : M Unit := do
-  for (name, _) in xs do
+    (xs : Exports) : M PUnit :=
+  forIn xs PUnit.unit fun (name, _) _ => do
     if actual.countP (·.1 == name) != 1 then
       Check.err s s!"every alternative must bind {name}, with one type"
+    pure (.yield PUnit.unit)
 
 private theorem requireRun {actual : List (String × Check.Ty × Check.Opaque)}
-    (h : (requireNames s actual names).run b = .ok ((),m)) :
+    (h : (requireNames s actual names).run b = .ok (PUnit.unit,m)) :
     m = b ∧ ∀ x ∈ names, actual.countP (·.1 == x.1) = 1 := by
   induction names with
   | nil => cases h; exact ⟨rfl,by simp⟩
@@ -99,7 +101,7 @@ private theorem alternativesRun {seen : List IPat}
     obtain ⟨a,y,enter,inside,leave⟩ := scopeRun head
     obtain ⟨result,u,check,rest⟩ := bindRun inside
     rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
-    obtain ⟨_,w,counts,last⟩ := bindRun rest
+    obtain ⟨⟨⟩,w,counts,last⟩ := bindRun rest
     obtain ⟨same,once⟩ := requireRun (s := p.sp) (actual := top u) (names := names) counts
     subst w
     cases last
@@ -118,7 +120,7 @@ theorem checkedAlternatives
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨first,u,one,rest⟩ := bindRun run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
-  obtain ⟨_,v,unique,later⟩ := bindRun rest
+  obtain ⟨⟨⟩,v,unique,later⟩ := bindRun rest
   obtain ⟨same,distinct⟩ := distinctRun (s := s) (names := exported b u) (xs := exported b u) unique
   subst v
   obtain ⟨results,eq,all⟩ := alternativesRun (ps := ps.tail) (seen := [first])
