@@ -828,6 +828,34 @@ impl<'p> Validator<'p> {
                 return Err(invalid(f.span, format!("assumption {} must be fn() -> Bool", f.name)));
             }
         }
+        for goal in &m.covers {
+            use crate::CarrierPath::{Field, Keyed};
+            let (Field(index) | Keyed(index)) = goal.carrier;
+            let handler = p
+                .state_fields()
+                .get(index as usize)
+                .filter(|f| f.is_ghost())
+                .and_then(|field| match (goal.carrier, p.ty(field.ty)) {
+                    (Field(_), Type::Def(_)) => Some(field.ty),
+                    (Keyed(_), Type::Map(_, value)) if matches!(p.ty(*value), Type::Def(_)) => {
+                        Some(*value)
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| {
+                    invalid(goal.span, format!("invalid ghost carrier for {}", goal.name))
+                })?;
+            let f = self.fn_id(goal.pred, goal.span)?;
+            if f.params != 1
+                || f.locals.first().map(|l| l.ty) != Some(handler)
+                || Some(f.ret) != bool_ty
+            {
+                return Err(invalid(
+                    goal.span,
+                    format!("cover {} must be fn(handler) -> Bool", goal.name),
+                ));
+            }
+        }
         for id in &m.invariants {
             predicate(*id, 1, "invariant")?;
         }

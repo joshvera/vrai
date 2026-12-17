@@ -1,0 +1,79 @@
+name: Experimental lowering fixtures
+on:
+  workflow_dispatch:
+  push:
+    branches: ["codex/**", "claude/**", main]
+    paths:
+      - .github/workflows/lowering-fixtures.yml
+      - .github/actions/lean/**
+      - .github/actions/pipeline-build/**
+      - research/lowering-six/**
+      - "!research/lowering-six/*.md"
+      - research/translation-gaps/inventory.jsonl
+      - formal/Pipeline/lean-toolchain
+      - formal/Pipeline/Main.lean
+      - formal/Pipeline/Pipeline/Lowering/**
+      - formal/Pipeline/Pipeline/Surface/Tr/Cx.lean
+      - formal/Pipeline/Pipeline/Surface/Tr/Expr.lean
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: pinned
+            source: pinned
+          - profile: current
+            source: "."
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 4fa98e78bc2a4c14d9b78d8ad7ccc82bb107d9fa
+          path: pinned
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Check the fixture matcher and start without Lake products
+        run: |
+          test -z "$(find ${{ matrix.source }}/formal -name .lake -print -quit)"
+          just --justfile research/lowering-six/justfile experimental-mutations
+      - uses: ./.github/actions/pipeline-build
+        with:
+          source: ${{ matrix.source }}
+          save-cache: "off"
+      - name: Regenerate the fixtures and check all 264 pinned models
+        working-directory: research/lowering-six
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          just experimental-fresh ${{ matrix.profile }} "$RUNNER_TEMP/results" 2>&1 | tee "$RUNNER_TEMP/replay.log"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: lowering-${{ matrix.profile }}
+          path: |
+            ${{ runner.temp }}/replay.log
+            ${{ runner.temp }}/results/*.sha256
+            ${{ runner.temp }}/results/*.json
+            ${{ runner.temp }}/results/fixtures.jsonl
+            ${{ runner.temp }}/results/pairs.jsonl
+            ${{ runner.temp }}/results/whole-models.jsonl
+            ${{ runner.temp }}/results/sweep.jsonl
+            ${{ runner.temp }}/results/census.jsonl
+          if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [fixtures]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
