@@ -1,6 +1,9 @@
 review-render:
     python3 tools/review/review.py render
 
+ci-concurrency:
+    python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
+
 scope-counts exporter:
     python3 -B docs/research/scope_counts.py {{quote(exporter)}}
 
@@ -28,6 +31,22 @@ experimental-rule-controls:
 experimental-rule-mutation shard report:
     python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
+# F0023. Use the release ast_dump and ir_dump built by the spock-bins action.
+experimental-temporal-search-controls:
+    python3 -B ci/temporal_search_test.py -v
+
+experimental-temporal-search output:
+    python3 -B ci/temporal_search.py --experimental {{quote(output)}}
+
+temporal-inventory-controls:
+    python3 -B ci/temporal_inventory_test.py -v
+
+temporal-inventory-write:
+    python3 -B ci/temporal_inventory.py --write
+
+temporal-inventory:
+    python3 -B ci/temporal_inventory.py
+
 # Use the release Spock CLI, source ast_dump and pipeline executable.
 experimental-temporal-replay:
     python3 -B ci/replay_temporal.py temporal-replay
@@ -46,6 +65,17 @@ experimental-obligations-recheck graph model saved:
 # Uses the release Spock CLI, source ast_dump, walk_dump and pipeline.
 experimental-obligations-test:
     python3 -B ci/obligations_test.py
+
+# Uses the release binaries and exporters built by the pipeline workflow.
+variant-binder-test:
+    python3 -B -OO ci/variant_binder_test.py
+
+# Experimental model fairness on ordinary, unconstrained property checks.
+experimental-fairness-views graph model:
+    formal/Pipeline/.lake/build/bin/pipeline props --experimental-fairness-views {{quote(graph)}} {{quote(model)}}
+
+experimental-fairness-views-test:
+    python3 -B ci/fairness_views_test.py
 
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
@@ -109,6 +139,16 @@ proof-timing-test:
             exit 1
         fi
     done
+
+# Check observed acknowledgements on both trace backends (#385).
+spock-abstract-sends:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    cargo +1.97 test --locked -p spock-cli --test trace_abstract_sends -- --nocapture --test-threads=1 | tee "$log"
+    grep -Fq 'ack oracle per backend: 3 matches, 197 divergences' "$log"
 
 # Exercise the same progress test with the recommended, reported and CI versions of Z3.
 triage-progress:
@@ -226,6 +266,11 @@ diagnostics-m0 base:
             compare 150 check "$tmp/missing.spock" "${args[@]}"
         done
     done
+
+# F0024. Compare the cache's actual calls with the failed drive's inputs.
+replay-order:
+    cd spock && env -u SPOCK_DRIVE_SEED -u SPOCK_DRIVE_DUMP cargo +1.97 test --locked -p spock_trace --test drive_cache --test drive_kvs -- --nocapture
+    cd spock && env -u SPOCK_DRIVE_DUMP SPOCK_DRIVE_SEED=0 cargo +1.97 test --locked -p spock_trace --test drive_cache -- --exact recorded_order_keeps_repeated_calls_even_under_a_seed_override
 
 # F0024 M1. Runs the cache adapter and checker as separate processes.
 replay-m1:
@@ -640,10 +685,17 @@ history-ladder:
     cd spock && SPOCK_FLAT=1 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history -- --nocapture
     cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
     cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --lib history::tests
+    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
     cd spock && cargo +1.97 test --locked -p spock_engine --test cover
 
 history-cases:
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --bin spock cases::tests
+
+# F0027 M4. Exercise the experimental CLI and the ordinary coverage controls.
+history-cli:
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test history -- --nocapture
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test check
+    cd spock && cargo +1.97 test --locked -p spock-cli --test check
 
 # Dispatch the checked-in workflow on a pushed branch. All builds run on GitHub.
 pipeline-run branch:
@@ -660,6 +712,19 @@ pipeline-times run:
       .url, .headSha, (.jobs[] | row(.name; .startedAt; .completedAt)),
       row("wall"; .createdAt; .updatedAt)'
     gh api 'repos/{owner}/{repo}/actions/runs/'{{quote(run)}}'/artifacts' --jq '[.artifacts[].name]'
+
+# Hosted build step seconds, cache outcomes, workspace recompiles and Lake timings.
+pipeline-build-times run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    job=$(gh run view {{quote(run)}} --json jobs --jq '.jobs[] | select(.name == "build") | .databaseId')
+    test -n "$job"
+    gh api "repos/{owner}/{repo}/actions/jobs/$job" --jq '
+      .html_url, (.steps[] | [.name, .conclusion, (if .conclusion == "skipped" then "-"
+        else ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) end)] | @tsv)'
+    gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" |
+      LC_ALL=C tr -cd '\11\12\15\40-\176' |
+      grep -E 'Cache (not found|restored from key|saved with key|hit for)|Compiling spock[-_]|Finished .*release|info: downloading|\] (Built|Building|Failed) |Build completed|error: .*\.lean:|Z spock [0-9]|(spock|walk_dump): OK'
 
 # Diff each original step in its original shell and working directory, ignoring job order.
 [positional-arguments]
@@ -721,9 +786,67 @@ pipeline-diff base:
         sys.exit("\n".join(added.elements()))
     print("No new actionlint or ShellCheck diagnostics")
 
+# F0019, with the pipeline and release binaries built by the pipeline job.
+map-literal-test:
+    python3 -B -OO ci/map_literal_test.py
+
 pipeline-check:
     actionlint -shellcheck='' .github/workflows/pipeline.yml
     python3 -B -m unittest discover -s ci -p 'test_pipeline.py'
     python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
     python3 -B -m unittest discover -s ci -p 'test_memo.py'
     python3 -B -m unittest discover -s ci -p 'test_release_evidence.py'
+
+# Replay #458 without running a search. The gate uses the six frozen reports.
+experimental-d3-exclusions:
+    python3 -B -m unittest discover -s ci -p 'test_d3_unsupported.py' -v
+
+# Hosted replay of all 24 original exit/report pairs against the original and current drivers.
+experimental-d3-archive:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export D3_ARCHIVE="$PWD/archives"
+    test_case=ci.test_d3_unsupported.Unsupported.test_six_refusals_earn_no_matches
+    if PYTHONPATH="$PWD/original/ci" python3 -B -m unittest "$test_case" > original.log 2>&1; then
+        echo "The original driver unexpectedly accepted the exclusions"
+        exit 1
+    fi
+    grep -F 'AssertionError: 1 != 0' original.log
+    grep -F 'unexpected model or incomplete check (exit 150)' original.log
+    just experimental-d3-exclusions
+
+# The clean and deliberately broken builds share only a disposable workspace.
+symmetry-verdict:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$PWD
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    git archive HEAD spock | tar -x -C "$scratch"
+    cd "$scratch/spock"
+    export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0
+    check=(cargo +1.97 test --locked -p spock_engine --test symmetry_verdict --config 'profile.dev.package."*".opt-level=0')
+    "${check[@]}" -- --nocapture | tee ../clean.log
+    grep -F 'test result: ok. 2 passed;' ../clean.log
+
+    # Make all one-slot states share a key. Only the specific false pass counts.
+    sym=crates/spock_engine/src/symmetry.rs
+    cp "$sym" ../original.rs
+    sed '/if self.cache_entries > CACHE_MAX {/i\
+            if state.len() == 1 { self.best.clear(); self.best.push(Word::int(0)); return &self.best; }
+    ' ../original.rs > "$sym"
+    rc=0
+    "${check[@]}" open_door -- --exact --nocapture > ../red.log 2>&1 || rc=$?
+    cat ../red.log
+    test "$rc" = 101
+    grep -F 'open_door: reduced Safe, exhaustive OverCapacity(3)' ../red.log
+    cp ../original.rs "$sym"
+
+    cd "$scratch"
+    pilot="$root"
+    # Until #479 lands, apply only its test hooks to this revision in scratch.
+    if [[ ! -f spock/crates/spock_engine/src/search/keep_bridge.rs ]]; then
+        pilot="$root/bridge"
+        git -C "$pilot" diff --no-ext-diff 6c73e604976c1d5ab7ab63bd2adb9a96496f4f82 HEAD -- spock/crates/spock_engine | git apply -
+    fi
+    PYTHONPATH="$pilot/research/vrai-symmetry" python3 -B "$root/ci/symmetry_verdict.py"

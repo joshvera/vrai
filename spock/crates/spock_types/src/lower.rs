@@ -6235,12 +6235,12 @@ impl<'a> Lowerer<'a> {
                     bound: &mut Option<HashMap<String, LocalId>>|
          -> R<ir::Pattern> {
             if let Some(map) = bound {
-                return match map.get(name) {
+                return match map.remove(name) {
                     Some(local)
-                        if b.ty(*local) == ty
-                            && b.local_opaque.get(local).unwrap_or(&Opaque::None) == opaque =>
+                        if b.ty(local) == ty
+                            && b.local_opaque.get(&local).unwrap_or(&Opaque::None) == opaque =>
                     {
-                        Ok(ir::Pattern::Bind(*local))
+                        Ok(ir::Pattern::Bind(local))
                     }
                     _ => err(span, format!("every alternative must bind {name}, with one type")),
                 };
@@ -6450,6 +6450,9 @@ impl<'a> Lowerer<'a> {
                             format!("{} has no field {}", ctor.name, field.text),
                         );
                     };
+                    if subs[i].is_some() {
+                        return err(field.span, format!("field {} is matched twice", field.text));
+                    }
                     let fty = ctor.fields[i].ty;
                     subs[i] = Some(match sub {
                         Some(sub) => self.pattern(b, sub, fty, &Opaque::None, bound)?,
@@ -6506,14 +6509,32 @@ impl<'a> Lowerer<'a> {
             }
             PatternKind::Or(alternatives) => {
                 let before = b.locals.len();
+                let pending = bound.clone();
                 let first = self.pattern(b, &alternatives[0], ty, opaque, bound)?;
-                let names: HashMap<String, LocalId> = (before..b.locals.len())
-                    .map(|i| (b.locals[i].name.clone(), LocalId(i as u32)))
-                    .collect();
+                // A nested or-pattern in a later alternative reuses locals.
+                // Its signature is just the names its first branch consumed.
+                let mut names = HashMap::new();
+                if let (Some(mut initial), Some(remaining)) = (pending, bound) {
+                    initial.retain(|name, _| !remaining.contains_key(name));
+                    names = initial;
+                } else {
+                    for i in before..b.locals.len() {
+                        let name = &b.locals[i].name;
+                        if names.insert(name.clone(), LocalId(i as u32)).is_some() {
+                            return err(span, format!("alternative binds {name} twice"));
+                        }
+                    }
+                }
                 let mut out = vec![first];
                 for alt in &alternatives[1..] {
                     let mut same = Some(names.clone());
                     out.push(self.pattern(b, alt, ty, opaque, &mut same)?);
+                    if let Some(name) = same.as_ref().and_then(|left| left.keys().min()) {
+                        return err(
+                            alt.span,
+                            format!("every alternative must bind {name}, with one type"),
+                        );
+                    }
                 }
                 Ok(ir::Pattern::Or(out))
             }
@@ -8485,9 +8506,14 @@ impl<'a> Lowerer<'a> {
                 if !body.stmts.is_empty() {
                     return err(body.span, "a fairness's quantifier has no `let`s");
                 }
-                let mut all = binders;
-                all.extend(self.names(b, more, "a fairness's")?);
-                self.fairness_in(b, all, &body.tail, state, out, depth)
+                b.enter();
+                let result = (|| {
+                    let mut all = binders;
+                    all.extend(self.names(b, more, "a fairness's")?);
+                    self.fairness_in(b, all, &body.tail, state, out, depth)
+                })();
+                b.leave();
+                result
             }
             ExprKind::Path(path) => match self.callables.get(&self.qualify(path)).cloned() {
                 Some(Callable::Formula { item, fairness: true, unit }) => {
@@ -8627,7 +8653,6 @@ impl<'a> Lowerer<'a> {
         state: Ty,
     ) -> R<(ActionId, Vec<ir::Expr>)> {
         let [param] = params else { return err(body.span, "a fairness's action takes one state") };
-        let captures = self.captures(b, body);
         let mut inner = self.body(Ctx::Action);
         let ty = match &param.ty {
             Some(ann) => {
@@ -8642,6 +8667,8 @@ impl<'a> Lowerer<'a> {
         let Some(param_id) = param.as_ident() else {
             return err(param.span, "a fairness action parameter must be an identifier");
         };
+        let mut captures = self.captures(b, body);
+        captures.retain(|(name, _)| name != &param_id.text);
         inner.bind(&param_id.text, ty, param_id.span);
         for (name, id) in &captures {
             inner.bind_capture(name, b, *id, body.span);

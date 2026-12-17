@@ -12,7 +12,7 @@ abbrev sum (cs : Cases) := Front.sumTy (cs.map Prod.snd)
 
 def Branch (Φ : FnTyEnv) (cx : Cx) (τ : Ty) (k : Nat) (arms : List _root_.Surface.Arm)
     (env : TyEnv) (ctor : Constructor) (p : Ty) : Prop :=
-  ∃ binds e ts, ctorArm ctor.1 (ctor.2.map (·.name)) k arms = .ok (binds,e) ∧
+  ∃ binds e ts, ctorArm ctor.1 (ctor.2.map cx.patternField) k arms = .ok (binds,e) ∧
     ctor.2.mapM (cx.lay ·.ty) = .ok ts ∧
     let x := if binds.isEmpty then "_" else cx.name "$p"
     let pair := fieldLets (Φ := Φ) cx ts x binds
@@ -64,9 +64,11 @@ private theorem chain (h : Covered Φ cx τ k arms Δ cs) (s : Tm Φ Δ (sum cs)
     simp only [restHit]
     rfl
 
-theorem flatArms (h : Covered Φ cx τ k arms Δ cs) (s : Tm Φ Δ (sum cs)) :
+theorem flatArms (known : flatNames (cs.map (·.1.1)) arms = true)
+    (h : Covered Φ cx τ k arms Δ cs) (s : Tm Φ Δ (sum cs)) :
     ∃ t, trArms (k+1) Φ Δ cx τ (cx.name "$m") (cx.name "$p") arms cs s = .ok t := by
   rw [trArms]
+  simp only [known, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   apply chain h
   intro env ctor p ready
   obtain ⟨binds,e,ts,selected,laid,b,body⟩ := ready
@@ -80,9 +82,10 @@ theorem flat {s : SExpr} {sp : Span} {c : CTy} {ctors : List Constructor} {pts :
     (payloads : cx.payloadTys c = .ok pts) (aligned : ctors.length = pts.length)
     {a : Tm Φ Δ (sum (ctors.zip pts))}
     (child : tr (k+1) Φ Δ cx s = .ok ⟨_,a⟩)
+    (known : flatNames ((ctors.zip pts).map (·.1.1)) arms = true)
     (covered : Covered Φ cx τ k arms Δ (ctors.zip pts)) :
     ∃ t, tr (k+2) Φ Δ cx (.mk (.match_ s arms) sp) = .ok ⟨τ,t⟩ := by
-  obtain ⟨t,hit⟩ := flatArms covered a
+  obtain ⟨t,hit⟩ := flatArms known covered a
   refine ⟨t,?_⟩
   rw [tr,plain]
   simp only [result,checked,child,names,payloads,Bind.bind,Except.bind,aligned,bne_self_eq_false,

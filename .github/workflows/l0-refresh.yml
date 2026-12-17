@@ -1,0 +1,50 @@
+name: Experimental L0 refresh
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/infer-l0-160]
+    paths: [.github/workflows/l0-refresh.yml, 'ci/experimental/l0-refresh/**']
+
+concurrency:
+  group: >-
+    l0-refresh-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: just --justfile ci/experimental/l0-refresh/justfile prepare
+      - uses: ./.github/actions/spock-bins
+      - run: just --justfile ci/experimental/l0-refresh/justfile measure
+      - run: just --justfile ci/experimental/l0-refresh/justfile references
+        if: ${{ !cancelled() }}
+      - run: just --justfile ci/experimental/l0-refresh/justfile controls
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l0-refresh
+          path: l0-refresh/
+          if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [refresh]
+    uses: ./.github/workflows/cache-log-scan.yml

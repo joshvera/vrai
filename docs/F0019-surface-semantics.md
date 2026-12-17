@@ -335,7 +335,12 @@ covers two models using different specs from a second file. The two
 initializers differ in order and values. The deadlock settings differ too.
 [Plant.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Plant.lean)
 covers `specs/fair_recovery.spock plant`, including all three calls to
-`State::move_to`. The theorem leaves unused declarations in place.
+`State::move_to`. The hand-written target fixes the initial phase at 0.
+The next action tries destinations 1 and 2 in order at phase 0, moves to 3
+at phase 2 and returns the receiver otherwise. The theorem fixes the
+inlined bindings, both guards and their complements, disabled deadlock
+checking, empty fairness and all request fields. Unused declarations
+stay in the graph.
 Both results require the recording checker run and explicit table facts.
 The executable checks observe these inputs and the parser agreement.
 None of the proofs assumes translator success.
@@ -345,7 +350,9 @@ The [controls](../formal/Pipeline/scripts/Whole2Test.lean) run with
 census, `whole-model-refusals` takes the matching `surface_ast_dump` path
 and a JSONL output path in `formal/Pipeline`. It checks the two-file fixture
 and the complete plant graph against the parser and removes a helper
-resolution to check that translation fails. Of 264 inventory models,
+resolution to check that translation fails. Ten retention controls require
+successful translation before rejecting changed actions, deadlock,
+fairness or a sibling property against the plant target. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
 
@@ -1327,10 +1334,31 @@ Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts tha
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
 the kernel. That cutover is done (below), and so is (B), in the form below.
 
+**Map literals (#493).** A repeated key fails when the literal is evaluated, even
+if both entries have the same value. `trEntries` tests the evaluated key against
+the domain of the partial map before evaluating its value. It omits the test
+for keys visibly distinct from all previous keys (unequal integer, Boolean or
+atom literals, opposite sum injections, or a variable and a match that swaps
+its two tags). An explicit `update` still replaces
+an existing entry. `just map-literal-test` compares both cases with Spock and its IR.
+
 **Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
 use lexical depth and a role prefixed by `$`, outside the source identifier alphabet.
 Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
 named `__m` or `__p` remain visible in arm bodies.
+
+A bare name outside the scrutinee's constructors binds the whole value.
+In both expressions and steps, such a pattern (including an or-pattern
+alternative) requires ordered matching. Flat dispatch would skip that arm
+and could select a later constructor instead. The flat dispatch proofs
+check bare names against the recorded constructor list.
+
+Inside a positional or named payload, the field type determines whether a
+bare name tests a constructor. For example, `Failure(Off)` must skip
+`Failure(On)` when the field has type `Off | On`. Flat dispatch defers to
+ordered matching for these tests. `just variant-binder-test` compares both
+steps and predicates with Spock IR, including the transition from `On` to
+`Off`, and checks that the VM and Lean both report the failing invariants.
 
 A speculative match or comprehension retries only after a completed refusal. Exhaustion
 propagates, so increasing the budget cannot switch one successful translation to another.
@@ -1393,10 +1421,32 @@ guarantee about Rust's lowering or verdicts.
 `pipeline props` can show a supported property alongside an unsupported one, or prove
 termination despite an invariant violation, with aggregate `ok: false`. If fairness is
 ignored or machine closure is unproved, the report explains why
-and withholds individual successes. A failed proof attempt supplies no counterexample.
+and withholds individual successes. For each checked property, `goalDefined`
+requires Boolean state predicates on all searched states and Boolean step
+predicates on every explicit next edge, under each instantiated binder.
+An undefined trigger or target makes that property `not shown` with a reason
+and blocks aggregate success. A defined sibling can still hold.
+A failed proof attempt supplies no counterexample.
 `pipeline verdict` still checks safety independently. To reproduce from `formal/Pipeline`,
 export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
 `lake env lean --run scripts/temporal.lean graph.json`.
+
+**Experimental projected fairness ([#255](https://github.com/vrai-lang/vrai/issues/255)).**
+For ordinary, unconstrained models, `just experimental-fairness-views GRAPH MODEL`
+checks properties with each `changes:` closure compiled into the fairness action.
+A return counts only when the source and successor views differ. Both enabledness
+and occurrence use that action. Search and legal transitions still use full states.
+The default commands, effect models and refinement keep their existing refusals.
+
+Before reporting any property or aggregate success, including with no properties,
+the experimental route checks each instance at every searched state against the
+original action and the separately evaluated view. An error in any branch or
+evaluated view, including at a successor outside the search, blocks the verdict.
+`FairViews.checkedAt_sound` relates the validated ordered list to the Lean
+counting relation. This is finite validation. It does not prove Rust equivalence.
+`just experimental-fairness-views-test` compares property outcomes with Spock
+and scans the corpus, alongside the label comparisons in
+`just experimental-obligations-test`.
 
 **S4d on the translator (implemented).** `pipeline trcensus` runs `Tr.accept` on the
 exporter's model entries. It reports refusals and ignored settings and checks how often
@@ -1521,7 +1571,9 @@ trunk. Code: `formal/Surface` (Lean, about 3,600 lines), `ast_dump` in
   ordering, expected-type propagation, `compatible`/`needs_coerce` and the structural `Nat`
   coercions, constructor resolution, method typing (bit vectors included), patterns and
   exhaustiveness (Maranget's usefulness algorithm), actions and step blocks, temporal shape
-  checks, fairness, refinement, and model settings. Error selection copies `lower.rs`: one error
+  checks, fairness, refinement, and model settings. Each alternative of an or-pattern must
+  bind the same names once each, with the same types. An outer local cannot supply a missing
+  binding, even when the guard or body could read it. Error selection copies `lower.rs`: one error
   per constant, function and action, the first by (file, span). `Surface/Effects.lean` ports the
   handler substitution (interfaces resolved to handler types, operation paths renamed).
 

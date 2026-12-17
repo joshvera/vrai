@@ -53,6 +53,7 @@ private theorem selected {tail : SExpr}
 private theorem blockMatch {d : Nat} (outer : Span)
     (source : ∀ n, lookup src.layout (receiver key n) p none = some (.scalar (.tag owner tag)))
     (rec : Recorded (stepCx st) owner tags id j p sp) (idx : tags[j]? = some tag)
+    (known : flatNames tags arms = true)
     (hs : Arms src.layout owner
       (Preserves src.layout (d+1) (k+3) (inner Γ (stepCx st) (payloads tags)) (stepCx st) key [])
       tags arms) :
@@ -68,7 +69,7 @@ private theorem blockMatch {d : Nat} (outer : Span)
     unfold blockTr at hit
     rw [trBlockA.eq_def] at hit
     exact ⟨a,hit,fun {_ _} env => ok env⟩
-  obtain ⟨a,hit,runMatch⟩ := recordedMatch rec idx parts
+  obtain ⟨a,hit,runMatch⟩ := recordedMatch rec idx known parts
   have built : blockTr Γ (stepCx st) (k+5) []
       (.mk (.match_ (.mk (.path p) sp) arms) outer) = .ok a := by
     unfold blockTr
@@ -106,7 +107,9 @@ private theorem ran {e : SExpr}
 
 /-- A match spends one source level. The enclosing block, action and
 match each descend once before an arm action. Preserves budgets include
-the body's empty statement list, which costs one extra translation step. -/
+the body's empty statement list, which costs one extra translation step.
+`known` checks bare names against the recorded constructors. Source resolution
+alone does not connect the source schema to this recording. -/
 theorem preserves
     (path : src.next.path = ["S","step"]) (name : src.next.decl.name.text = "step")
     (params : src.next.decl.params = []) (no : st.effects = [])
@@ -114,12 +117,13 @@ theorem preserves
     (source : ∀ n, lookup src.layout (receiver key n) p none = some (.scalar (.tag owner tag)))
     (rec : Recorded (stepCx st) owner tags id j p sp) (idx : tags[j]? = some tag)
     (fuel : k+5 ≤ 1000)
+    (known : flatNames tags arms = true)
     (hs : Arms src.layout owner
       (Preserves src.layout 15 (k+3) (inner Γ (stepCx st) (payloads tags)) (stepCx st) key [])
       tags arms) :
     ∃ a, stepActOf st .int src.next.resolved Γ true = .ok a ∧ ∀ n,
       Same key (successors src (row key n)) (evalActionM elabCfg (targetEnv n) a.a) := by
-  obtain ⟨a,built,ok⟩ := blockMatch (d := 14) outer source rec idx hs
+  obtain ⟨a,built,ok⟩ := blockMatch (d := 14) outer source rec idx known hs
   refine ⟨a,?_,fun n => ?_⟩
   · exact (selected path name params no body).trans (blockTr_mono fuel built)
   · rw [ran path params body]

@@ -1,9 +1,30 @@
-name: Experimental pinned property inventory
+name: Pinned property inventory
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: &inputs
+      - .github/workflows/pinned-requests.yml
+      - ci/experimental/pinned-requests/**
+      - ci/props.py
+      - ci/props_expected.txt
+      - ci/props_inventory.txt
+      - docs/review/items.toml
   push:
-    branches: [codex/pinned-requests-191]
-    paths: [.github/workflows/pinned-requests.yml, 'ci/experimental/pinned-requests/**']
+    branches: [main, codex/inventory-191]
+    paths: *inputs
+
+concurrency:
+  group: >-
+    pinned-requests-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
   contents: read
@@ -17,6 +38,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Resolve C8 and C9 from the review manifest
+        id: pins
+        run: just --justfile ci/experimental/pinned-requests/justfile pins >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v5
         with:
           # Last Vrai revision before the interface-to-trait change.
@@ -26,17 +51,17 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: joshvera/conformance-testbed
-          ref: 4fe6f535acebe1cfb04239606b2497d62ad8f519
+          ref: ${{ steps.pins.outputs.C8 }}
           path: C8
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
           repository: joshvera/conformance-testbed
-          ref: 21f8d8cbcc43f923f8b3350bb783e627ced3d92a
+          ref: ${{ steps.pins.outputs.C9 }}
           path: C9
           persist-credentials: false
-      - uses: extractions/setup-just@v3
-      - run: just --justfile ci/experimental/pinned-requests/justfile check
+      - name: Compare fresh exports, reject an omission and reproduce both files
+        run: just --justfile ci/experimental/pinned-requests/justfile control
 
   scan-logs:
     if: always()

@@ -300,6 +300,7 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Checked fair_recovery.plant and missing-call control' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: expected deadlock = false' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: wrong move_to body' "$tmp/controls"
+    test "$(grep -c '^Rejected translated plant mutation: ' "$tmp/controls")" -eq 10
     lake build Pipeline.Surface.Tr.Families.BooleanModel Pipeline.Surface.Tr.Whole.Example
     lake env lean -j1 scripts/BooleanTest.lean | tee "$tmp/boolean"
     grep -Fxq 'Verified Boolean rules, 7 audits, truth tables, overflow and fuel boundary' "$tmp/boolean"
