@@ -77,35 +77,49 @@ jobs:
             fi
           fi
       - uses: actions/checkout@v5
-      # The executables are cached by the hash of what they are built from, so a run on an
-      # unchanged tree builds nothing and a cold one saves them for the next, even if its own
-      # fuzz step then runs out of time. (Lake's own cache restores only part of the build.)
-      - id: bins
-        uses: actions/cache@v4
+      # The executables are cached by the hash of what they are built from and saved as soon as
+      # each is built, so a cold run that then runs out of time still leaves the next one warm,
+      # and a run on an unchanged tree builds nothing. (Lake's own cache restores only part of
+      # the build.)
+      - id: lean
+        uses: actions/cache/restore@v4
         with:
           path: |
             formal/Pipeline/.lake/build/bin/pipeline
             formal/Surface/.lake/build/bin/surface
-            spock/target/release/spock
-            spock/target/release/examples/ir_dump
-            spock/target/release/examples/surface_ast_dump
-          key: fuzz-bins-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lean-toolchain', 'formal/**/lake-manifest.json', 'spock/**/*.rs', 'spock/**/Cargo.*', 'tools/spock/*.rs', '!formal/**/.lake/**') }}
-      - if: steps.bins.outputs.cache-hit != 'true'
+          key: fuzz-lean-bins-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lean-toolchain', 'formal/**/lake-manifest.json', '!formal/**/.lake/**') }}
+      - if: steps.lean.outputs.cache-hit != 'true'
         uses: ./.github/actions/lean
         with:
           key: pipeline
           save: "false"
-      - if: steps.bins.outputs.cache-hit != 'true'
+      - if: steps.lean.outputs.cache-hit != 'true'
         name: build the Lean translator and checker executables
         run: |
           (cd formal/Pipeline && lake build pipeline)
           (cd formal/Surface && lake build surface)
-      - if: steps.bins.outputs.cache-hit != 'true'
-        uses: ./.github/actions/spock-bins
-      - if: steps.bins.outputs.cache-hit != 'true'
+      - if: steps.lean.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            formal/Pipeline/.lake/build/bin/pipeline
+            formal/Surface/.lake/build/bin/surface
+          key: ${{ steps.lean.outputs.cache-primary-key }}
+      - uses: ./.github/actions/spock-bins
+      - id: exporter
+        uses: actions/cache/restore@v4
+        with:
+          path: spock/target/release/examples/surface_ast_dump
+          key: fuzz-exporter-${{ hashFiles('spock/**/*.rs', 'spock/**/Cargo.*') }}
+      - if: steps.exporter.outputs.cache-hit != 'true'
         name: build the graph exporter
         working-directory: spock
         run: cargo +1.97 build -q --release --locked -p spock_types --example surface_ast_dump
+      - if: steps.exporter.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: spock/target/release/examples/surface_ast_dump
+          key: ${{ steps.exporter.outputs.cache-primary-key }}
       - name: fuzz
         shell: bash
         run: |
