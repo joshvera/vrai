@@ -180,6 +180,11 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory in
       p.sig.result == rs.state && p.start.tySubst.lookup "T" == some .int &&
       final.monoTy.get? (k,0,452,453) == some .int do
     throw <| IO.userError "late dispatch disagrees with the selected declaration"
+  for input in [BodyEntry.Recording.graph g "demo", .fromState] do
+    let start ← IO.ofExcept ((BodyEntry.entryAt final k input).mapError (·.msg))
+    unless start.within == some k && start.cur == p.start.cur && start.record &&
+        start.inMono && start.tySubst == p.start.tySubst && !start.monoTy.contains (k,0,452,453) do
+      throw <| IO.userError "replay selected the wrong generic entry"
   let bad := specialized (.mk (.bool true) ⟨452,453⟩) (late := true)
   let .error err := Check.checkModel bad "demo" true
     | throw <| IO.userError "bad late initializer accepted"
