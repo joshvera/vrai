@@ -14,11 +14,9 @@ open _root_.Surface.Check (St V)
 open BodyEntry (Entry Requested Scope)
 open BodyHistory (bindRun scopeRun)
 
-/- Replay the checker up to the spread, retaining the actual state
-after generic instantiation and every preceding initializer. -/
 open _root_.Surface.Check in
-def spreadStart (depth : Nat) (p : Path) (targs : List TypeExpr)
-    (fields : List (Ident × Option SExpr)) (want : Option Check.Ty) (span : Span) : Check.M Unit := do
+private def initializerStep (depth id : Nat) (name : Ident) (decls : List Check.Field)
+    (g : Ident × Option SExpr) (seen : List String) : Check.M (ForInStep (List String)) := do
   let expr := Check.exprAt depth
   let pathExpr := Check.pathExprAt depth
   let valueOf (name : Ident) (value : Option SExpr) (fty : Check.Ty) : M V := do
@@ -28,6 +26,81 @@ def spreadStart (depth : Nat) (p : Path) (targs : List TypeExpr)
       let pv ← pathExpr ⟨[name], name.span⟩ (some fty)
       expectTy pv.ty fty name.span
       return coerce pv fty
+  let (f,v) := g
+  let some d := decls.find? (·.name == f.text) | do
+    if (← derivedField id f.text).isSome then
+      err f.span s!"{f.text} is derived from {name.text}'s other fields, so a struct doesn't give it"
+    err f.span s!"{name.text} has no field {f.text}"
+    return .yield seen
+  if seen.contains f.text then err f.span s!"field {f.text} is given twice"
+  let _ ← valueOf f v d.ty
+  return .yield (f.text :: seen)
+
+/-- Successful explicit checks in source order. Rejection of duplicates
+happens before each check. The rows below retain only successful visits. -/
+inductive Initializers (i : Nat) (fs : List Check.Field) :
+    St → List (Ident × Option SExpr) → St → Prop where
+  | nil {b} : Initializers i fs b [] b
+  | cons {x e tail b f v a z}
+      (found : fs.find? (·.name == x.text) = some f)
+      (checked : (Check.exprAt i e (some f.ty)).run b = .ok (v,a))
+      (rest : Initializers i fs a tail z) :
+      Initializers i fs b ((x,some e)::tail) z
+
+theorem Initializers.cut {i fs b xs x e ys z}
+    (steps : Initializers i fs b (xs ++ (x,some e)::ys) z) :
+    ∃ a f v u, Initializers i fs b xs a ∧ fs.find? (·.name == x.text) = some f ∧
+      (Check.exprAt i e (some f.ty)).run a = .ok (v,u) ∧ Initializers i fs u ys z := by
+  induction xs generalizing b with
+  | nil =>
+    cases steps with
+    | cons found checked tail => exact ⟨_,_,_,_,.nil,found,checked,tail⟩
+  | cons g gs ih =>
+    cases steps with
+    | cons found checked tail =>
+      obtain ⟨a,f,v,u,left,hit,run,right⟩ := ih tail
+      exact ⟨a,f,v,u,.cons found checked left,hit,run,right⟩
+
+/-- Move a frame at the spread boundary backwards through the
+remaining initializers. Recording and cache effects stay in the states. -/
+theorem Initializers.before {i fs b gs z m}
+    (steps : Initializers i fs b gs z) (keep : Preserves m z) : Preserves m b := by
+  induction steps with
+  | nil => exact keep
+  | cons _ checked _ ih =>
+    have keep := ih keep
+    obtain ⟨body,unit,owner,record,mode⟩ := exprPreserves checked
+    exact ⟨body.symm.trans keep.1, unit.symm.trans keep.2.1, owner.symm.trans keep.2.2.1,
+      record.symm.trans keep.2.2.2.1,mode.symm.trans keep.2.2.2.2⟩
+
+private theorem initializerLoop {i fs b gs z given out id name}
+    (full : ∀ x, (x,none) ∉ gs)
+    (loop : (forIn gs given (initializerStep i id name fs)).run b = .ok (out,z)) :
+    Initializers i fs b gs z := by
+  induction gs generalizing given b with
+  | nil => rw [List.forIn_nil] at loop; cases loop; exact .nil
+  | cons g gs ih =>
+    obtain ⟨x,_ | e⟩ := g
+    · exact False.elim (full x List.mem_cons_self)
+    rw [List.forIn_cons] at loop
+    obtain ⟨flag,a,head,tail⟩ := bindRun loop
+    unfold initializerStep at head
+    dsimp only at head
+    split at head
+    · rename_i f found
+      split at head
+      · contradiction
+      obtain ⟨v,u,checked,ret⟩ := bindRun head
+      cases ret
+      exact .cons found checked (ih (fun y mem => full y (List.mem_cons_of_mem _ mem)) tail)
+    · obtain ⟨_,_,_,bad⟩ := bindRun head
+      split at bad <;> contradiction
+
+/- Replay the checker up to the spread, retaining the actual state
+after generic instantiation and every preceding initializer. -/
+open _root_.Surface.Check in
+def spreadStart (depth : Nat) (p : Path) (targs : List TypeExpr)
+    (fields : List (Ident × Option SExpr)) (want : Option Check.Ty) (span : Span) : Check.M (List Check.Field × St) := do
   let selfName : Option Ident := match p.segments with
     | [n] => if n.text == "Self" then some n else none
     | _ => none
@@ -63,26 +136,20 @@ def spreadStart (depth : Nat) (p : Path) (targs : List TypeExpr)
       | _ => pure none
   if let some (id, name) := named then
     if let .struct decls := (← defOf id).kind then
-      let mut given : List String := []
-      for (f, v) in fields do
-        let some d := decls.find? (·.name == f.text) | do
-          if (← derivedField id f.text).isSome then
-            err f.span s!"{f.text} is derived from {name.text}'s other fields, so a struct doesn't give it"
-          err f.span s!"{name.text} has no field {f.text}"
-        if given.contains f.text then err f.span s!"field {f.text} is given twice"
-        let _ ← valueOf f v d.ty
-        given := f.text :: given
-      return ()
+      let before ← get
+      let _ ← forIn fields ([] : List String) (initializerStep depth id name decls)
+      return (decls,before)
   err span "no spread"
 
-private def EndsWith (x : Check.M V) (pre : Check.M Unit) (b : St)
+private def EndsWith (gs : List (Ident × Option SExpr)) (x : Check.M V) (pre : Check.M (List Check.Field × St)) (b : St)
     (i : Nat) (base : SExpr) (v : V) (z : St) : Prop :=
-  x.run b = .ok (v,z) → ∃ a y, pre.run b = .ok ((),a) ∧
+  x.run b = .ok (v,z) → ∃ fs first a y, pre.run b = .ok ((fs,first),a) ∧
+    ((∀ x, (x,none) ∉ gs) → Initializers i fs first gs a) ∧
     (Check.exprAt i base (some v.ty)).run a = .ok (y,z)
 
-private theorem EndsWith.bind {α} {m : Check.M α} {k : α → Check.M V} {h : α → Check.M Unit}
-    {b i base v z} (next : ∀ t a, EndsWith (k t) (h t) a i base v z) :
-    EndsWith (m >>= k) (m >>= h) b i base v z := by
+private theorem EndsWith.bind {α} {m : Check.M α} {k : α → Check.M V} {h : α → Check.M (List Check.Field × St)}
+    {gs b i base v z} (next : ∀ t a, EndsWith gs (k t) (h t) a i base v z) :
+    EndsWith gs (m >>= k) (m >>= h) b i base v z := by
   intro run
   obtain ⟨t,a,head,tail⟩ := bindRun run
   rw [StateT.run_bind,head,BodyHistory.okBind]
@@ -93,7 +160,8 @@ set_option maxHeartbeats 800000 in
 constructor with a spread fails before checking its arguments. -/
 theorem spreadRun {i p args gs base s w b v z}
     (run : (Check.exprBodyAt (i+1) (.mk (.struct p args gs (some base)) s) w).run b = .ok (v,z)) :
-    ∃ j, i = j+1 ∧ ∃ a y, (spreadStart j p args gs w s).run b = .ok ((),a) ∧
+    ∃ j, i = j+1 ∧ ∃ fs first a y, (spreadStart j p args gs w s).run b = .ok ((fs,first),a) ∧
+      ((∀ x, (x,none) ∉ gs) → Initializers j fs first gs a) ∧
       (Check.exprAt j base (some v.ty)).run a = .ok (y,z) := by
   rw [Check.exprBodyAt.eq_def] at run
   change (Check.structExprAt i p args gs (some base) w s).run b = .ok (v,z) at run
@@ -105,9 +173,8 @@ theorem spreadRun {i p args gs base s w b v z}
     extract_lets expr pathExpr resolveCtor valueOf selfName given ctor named cont at run
     refine ⟨j,rfl,?_⟩
     unfold spreadStart
-    dsimp -zeta only
-    extract_lets preValue preSelf stop preNamed preCont
-    have pair : ∀ arg a, EndsWith (named arg) (preNamed arg) a j base v z := by
+    extract_lets preSelf stop preNamed preCont
+    have pair : ∀ arg a, EndsWith gs (named arg) (preNamed arg) a j base v z := by
       intro arg a
       unfold named preNamed
       have impossible : ∀ st, (ctor ()).run st ≠ .ok (v,z) := by
@@ -116,16 +183,21 @@ theorem spreadRun {i p args gs base s w b v z}
         obtain ⟨_,_,_,bad⟩ := bindRun bad
         split at bad <;> contradiction
       split
-      · apply EndsWith.bind
+      · rename_i id name
+        apply EndsWith.bind
         intro ty a
         cases ty.kind <;> try exact fun h => False.elim (impossible _ h)
-        · apply EndsWith.bind
-          intro acc m run
-          obtain ⟨y,u,term,ret⟩ := bindRun run
+        · rename_i decls
+          intro run
+          obtain ⟨acc,m,loop,last⟩ := bindRun run
+          obtain ⟨y,u,term,ret⟩ := bindRun last
           cases ret
-          exact ⟨_,y,rfl,term⟩
+          change (forIn gs ([] : List String) (initializerStep j id name decls)).run a = .ok (acc,m) at loop
+          refine ⟨decls,a,m,y,?_,fun full => initializerLoop full loop,term⟩
+          rw [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_bind]
+          rw [loop]; rfl
       · exact fun h => False.elim (impossible _ h)
-    have both : ∀ arg a, EndsWith (cont arg) (preCont arg) a j base v z := by
+    have both : ∀ arg a, EndsWith gs (cont arg) (preCont arg) a j base v z := by
       intro arg a
       unfold cont preCont
       repeat' first
@@ -158,9 +230,19 @@ budget for trAt, before any shortcut for a fixed-width literal. -/
 inductive Slot (c : Cx) (parent : Span) :
     Nat → St → ExprKind → Option Check.Ty → Nat →
     Nat → St → SExpr → Option Check.Ty → Nat → Prop where
-  | spread {i b p args gs base w n v z a y}
+  | overrideField {i b p args xs x e ys base w n v z fs first a y m f t u}
+      (run : (Check.exprBodyAt (i+2)
+        (.mk (.struct p args (xs ++ (x,some e)::ys) (some base)) parent) w).run b = .ok (v,z))
+      (start : (spreadStart i p args (xs ++ (x,some e)::ys) w parent).run b = .ok ((fs,first),a))
+      (term : (Check.exprAt i base (some v.ty)).run a = .ok (y,z))
+      (pre : Initializers i fs first xs m) (found : fs.find? (·.name == x.text) = some f)
+      (checked : (Check.exprAt i e (some f.ty)).run m = .ok (t,u))
+      (rest : Initializers i fs u ys a) :
+      Slot c parent (i+4) b (.struct p args (xs ++ (x,some e)::ys) (some base)) w n
+        i m e (some f.ty) (n-2)
+  | spread {i b p args gs base w n v z a y first fs}
       (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs (some base)) parent) w).run b = .ok (v,z))
-      (start : (spreadStart i p args gs w parent).run b = .ok ((),a))
+      (start : (spreadStart i p args gs w parent).run b = .ok ((fs,first),a))
       (term : (Check.exprAt i base (some v.ty)).run a = .ok (y,z)) :
       Slot c parent (i+4) b (.struct p args gs (some base)) w n i a base (some v.ty) n
   | fallback {i b test yes other w n u hint y a t v}

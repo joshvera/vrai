@@ -112,6 +112,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
+    ``Initializers.cut, ``Initializers.before, ``BodyUse.overrides,
     ``spreadRun, ``spreadPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
     ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
@@ -1097,6 +1098,24 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
       .ok (.pair (.int 8) (.bool true)) do
     throw <| IO.userError "spread displaced the explicit field"
   IO.println "Checked inherited fields from variable and computed spreads"
+  let number := Expr.mk (.int 7) ⟨51,52⟩
+  let both := fields ++ [(⟨"x",48,49⟩,some number)]
+  let finalBase := Expr.mk .selfValue ⟨55,59⟩
+  let reordered := Expr.mk (.struct spreadPath [] both (some finalBase)) ⟨34,60⟩
+  let ((decls,first),last) ← IO.ofExcept (((spreadStart (checkDepth-4) spreadPath [] both none
+    reordered.sp).run withSelf).mapError (·.msg))
+  let before := { cx with st := first }
+  let after := { cx with st := last }
+  unless decls.map (·.name) == ["x","y"] && (before.tyAtRec 0 flag.sp).isNone &&
+      (before.tyAtRec 0 number.sp).isNone && after.tyAtRec 0 flag.sp == some .bool &&
+      (after.tyAtRec 0 number.sp).isSome && (after.tyAtRec 0 finalBase.sp).isNone do
+    throw <| IO.userError "incorrect field declaration order or initializer recordings"
+  let (_,st) ← IO.ofExcept (((Check.expr reordered none).run withSelf).mapError (·.msg))
+  let pair ← IO.ofExcept (tr 5 .empty env { cx with st } reordered)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs pair.tm.e ==
+      .ok (.pair (.int 7) (.bool true)) do
+    throw <| IO.userError "a reversed initializer was lost at the spread"
+  IO.println "Checked source-order overrides before a receiver spread"
 
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.

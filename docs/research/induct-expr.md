@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 40
+# F0019 expression induction, #440 checkpoint 41
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,22 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 41 recovers the explicit overrides on a variable spread.
+`spreadStart` now retains both the chosen declaration and the state
+immediately before the initializer loop. `Initializers.cut` splits
+the checker sequence around the supplied expression. The earlier
+checks determine its starting state. The later checks preserve its
+frame through the end of the loop. `BodyUse.overrides` uses that
+position and the expected-type scan to obtain the argument translation
+from the induction hypothesis.
+
+The control overrides both fields in reverse declaration order and
+checks the recordings at the loop boundaries and the resulting pair.
+The 22 named obligations still include `recordFields`. For variable
+spreads this needs the declaration lookup agreement and Nat recording.
+Computed spreads need the deeper scope. Rows without a base, variants
+and shorthand still need their own checker arguments.
 
 Checkpoint 40 derives the spread base from the enclosing checker run.
 `spreadRun` follows owner resolution, rules out the constructor
