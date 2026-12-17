@@ -1,0 +1,46 @@
+name: Translator fairness comparison
+on:
+  push:
+    branches: [codex/fair-fail-closed]
+    paths: ['ci/fair/**', 'formal/Pipeline/Pipeline/Surface/Tr/**']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: "false"
+      - working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          CARGO_PROFILE_DEV_DEBUG=0 cargo +1.97 build --locked -p spock_types --example ast_dump
+          find specs examples -name '*.spock' | sort > ../specs.txt
+          target/debug/examples/ast_dump $(cat ../specs.txt) > ../graphs.jsonl
+          target/debug/examples/ast_dump ../ci/fair/translation.spock > ../fixture.json
+      - working-directory: formal/Pipeline
+        run: |
+          lake build Pipeline.Surface.Tr.Census
+          lake env lean --run ../../ci/fair/translation.lean ../../graphs.jsonl ../../fixture.json | tee ../../census.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: census
+          path: |
+            census.txt
+            fixture.json
+
+  scan-logs:
+    if: always()
+    needs: [census]
+    uses: ./.github/workflows/cache-log-scan.yml

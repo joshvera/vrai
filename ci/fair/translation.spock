@@ -1,0 +1,30 @@
+// The two-binder sum typechecks but the translator handles only a single binder.
+// Nothing calls this action except the fairness settings.
+struct State { b: Bool }
+
+impl State {
+    action init() -> State { State { b: false } }
+    action idle(self) -> State { self }
+    action flip(self) -> State { State { b: !self.b } }
+    action guarded(self) -> State {
+        require (sum x in {1}, y in {2} { x + y }) == 3;
+        self.flip()
+    }
+}
+
+model plain {
+    init = State::init;
+    next = State::idle;
+}
+model translated {
+    ..plain;
+    fairness = [weakly_fair(State::flip), strongly_fair(State::idle)];
+}
+model broken {
+    ..plain;
+    fairness = [weakly_fair(State::guarded)];
+}
+model partial {
+    ..plain;
+    fairness = [weakly_fair(State::flip), strongly_fair(State::guarded)];
+}
