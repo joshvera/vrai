@@ -232,6 +232,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked computed range equality at generic instantiation' "$log"
     grep -Fxq 'Checked declaration scope for alias cache in both orders' "$log"
     grep -Fxq 'Checked declaration scope for constant cache in both orders' "$log"
+    grep -Fxq 'Checked concrete impl identity and initializer result in both first-use orders' "$log"
     grep -Fxq 'Checked fresh cache resolution, mutations and reordered maps' "$log"
     grep -Fxq 'Checked generic alias substitutions in both orders' "$log"
     lake env lean -j1 scripts/CheckerWritesTest.lean | tee "$log"
