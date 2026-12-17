@@ -1,6 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodySound
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.Layout
 
 /-! F0019, #440. Exercise the existing layout family and check the
@@ -11,10 +12,10 @@ open Whole2 (Ref)
 open BodyLimits (RequestRoots)
 
 /-- The mixed and counter layout proofs already supply the first projection. -/
-theorem withLayouts (recording : RecordingAtEntry)
+theorem withLayouts
     (children : ∀ {p : Input} {rs : RequestRoots p.st}, Layout p → Selected p rs → Children rs p.S) :
     Sound (checkedBodies Layout) :=
-  checkedSoundOf recording Layout.sound children
+  checkedSoundOf recordingAtEntry Layout.sound children
 
 /-- Changing only a path span must fail, even for two occurrences of the
 same declaration. A key lookup or unordered membership would lose this. -/

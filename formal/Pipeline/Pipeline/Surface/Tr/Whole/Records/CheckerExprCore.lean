@@ -67,7 +67,7 @@ private theorem boundWrite {b s y k z p name}
     cases hit
     unfold Check.recordBound at h
     dsimp only at h
-    repeat' first | split at h | contradiction | (cases h; exact sameFields rfl rfl rfl rfl rfl rfl rfl rfl)
+    repeat' first | split at h | contradiction | (cases h; apply sameFields <;> rfl)
 
 theorem advance_boundConstAt {n} (ih : Step n) e dec :
     Safe (Check.boundConstAt (n+1) e dec) := by

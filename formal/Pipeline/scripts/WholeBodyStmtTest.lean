@@ -401,7 +401,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
     ``checkedStatements, ``checkedReached, ``writeScope, ``nameScope, ``predicateResult,
     ``selectedKeyUnique, ``stateEntry, ``checkedRoot, ``BodyLimits.roots_installed,
-    ``BodySound.selectedTables, ``checkedRootLookup,
+    ``BodySound.recordingAtEntry, ``BodySound.selectedTables, ``checkedRootLookup,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

@@ -12,6 +12,14 @@ variable {g : Graph} {m : String} {st : Check.St} {rs : RequestRoots st}
 
 namespace BodySound
 
+/-- Recording starts with resolution and survives every visit up to and
+including the parameter setup for this block. No selection is required. -/
+theorem recordingAtEntry : RecordingAtEntry := by
+  intro g m st w i p pos
+  apply BodyHistory.Pass.recordAt pos
+  rw [BodyHistory.recordingStartOfStable (w := w) (BodyHistory.resolvedInputStability w)]
+  rfl
+
 /-- The selector supplies the table even before a model frame is built.
 Use the predicate at its requested index, including repeated keys. -/
 theorem selectedTables (selected : roots st = .ok rs) : Tables rs := by

@@ -45,11 +45,11 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     (calls : t.callables = z.callables.insert mb.key c)
     (queue : t.pending = z.pending ++ [mb])
     (order : t.callableOrder = mb.key :: z.callableOrder)
-    (input : Stable z t) (cur : t.cur = z.cur)
+    (input : Stable z t) (cur : t.cur = z.cur) (record : t.record = z.record)
     (names : t.names = z.names) (generic : t.genericStructs = z.genericStructs) :
     Effect b s t := by
   apply prior.trans
-  refine ⟨input,cur,fun _ => ⟨names,generic⟩,by rw [order]; exact List.suffix_cons _ _,?_,?_⟩
+  refine ⟨input,cur,record,fun _ => ⟨names,generic⟩,by rw [order]; exact List.suffix_cons _ _,?_,?_⟩
   · intro k hk
     have ne : mb.key ≠ k := by intro e; apply hk; rw [order,e]; exact .head _
     rw [calls,items,Std.HashMap.get?_insert,Std.HashMap.get?_insert,
@@ -81,7 +81,7 @@ private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
     have eq : a.cur = mb.unit := pre.cur.trans cur
     refine register (mb := mb) (a := ⟨ps,f.kind == .action,ret⟩)
       (c := match f.kind with | .fn => .fn ps ret | .action => .action ps ret)
-      miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl
+      miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl rfl
     · cases f.kind <;> rfl
     · dsimp only [mb]; cases f.kind <;> rfl
     · dsimp only [mb] at *

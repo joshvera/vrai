@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 114 named
+The `experimental-whole-batch` recipe builds it and checks all 115 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -267,9 +267,20 @@ across replay modes. The graph fixture uses two different path spans
 and checks that the checker dispatches the predicate once.
 
 This closes the two entry premises of the [frozen interface](whole-cache-coherence.md#shared-reachability-judgment).
-The recording flag at each visit and the statement-count bound in
-`BodySound.Laws` are separate obligations. Translation still needs the
-child proofs, layout, lookup and fuel facts of the joint induction.
+
+## Checkpoint 4. Recording at entry
+
+[`Pass.recordAt`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerSetup.lean)
+preserves the recording flag through declaration setup, ordinary visits,
+both instance queues and model lowering. It follows the actual key lookup,
+owner and parameter installation at the selected position. A queued job
+can enqueue more work. Each pop preserves the flag in the next job's input.
+
+`BodySound.recordingAtEntry` obtains the initial flag from the resolved
+input. It applies to every `At` without a selection or layout assumption.
+[`withLayouts`](../../formal/Pipeline/scripts/WholeBodySoundTest.lean)
+now needs only the child proofs. The shared `BodyLimits.scanRoom` supplies
+the initial statement-count bound.
 
 ## Reusing statement visits in expressions
 

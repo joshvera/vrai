@@ -10,10 +10,11 @@ open _root_.Surface.Check (St M Diag Ty)
 namespace Pass
 
 theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
+    (record : t.record = s.record)
     (names : t.names = s.names) (generic : t.genericStructs = s.genericStructs)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
     (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending) : Effect b s t :=
-  .same input cur (fun _ => ⟨names,generic⟩) order calls defs queue
+  .same input cur record (fun _ => ⟨names,generic⟩) order calls defs queue
 
 theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
     (h : ∀ a, From b r (step a)) : From b r (xs.mapM step) := by
@@ -21,9 +22,10 @@ theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
   exact seq (listMap fun a _ => h a) fun _ => ret
 
 theorem beforeHeaders {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
+    (record : t.record = s.record)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
     (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending) : Effect false s t :=
-  .same input cur (by simp) order calls defs queue
+  .same input cur record (by simp) order calls defs queue
 
 theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
     (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by
