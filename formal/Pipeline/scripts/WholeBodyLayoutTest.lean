@@ -329,6 +329,43 @@ theorem immediateBoundary {c : BodyLimits.ScanCx} {d : Nat} {s : Span} {i : Int}
       typed,↓reduceIte,clean]
   exact ValueLimit.rejects (.spent (Nat.zero_le _))
 
+/-- Even when a suffix fails the scan, an absent guard observation
+contradicts the recording and selection of the next action. -/
+theorem missingGuardRead {p : Input} {rs : BodyLimits.RequestRoots p.st}
+    {g : _root_.Surface.Graph} {m : String}
+    {xs ys : List _root_.Surface.Stmt} {pat e s tail sp}
+    (hc : _root_.Surface.Check.checkModel g m true = .ok p.st)
+    (input : BodySound.InputFor p rs) (selected : BodyLimits.roots p.st = .ok rs)
+    (body : rs.next.fn.body = .mk (xs ++ .requireLet pat e s :: ys) tail sp)
+    (miss : BodyLimits.typed (BodyLimits.Failure.rootCx p.st rs.next) e.sp = none) :
+    False := by
+  have init : p.st.callables.get? rs.initial.key = some (.action [] rs.state) := by
+    rw [input.initial]; exact input.initSig
+  have next : p.st.callables.get? rs.next.key = some (.action [rs.state] rs.state) := by
+    rw [input.next]; exact input.nextSig
+  obtain ⟨_,_,_,_,_,read,_⟩ := RootAt.recordedGuard init next .next hc selected body
+  exact nomatch (read.symm.trans miss)
+
+/-- A missing lookup at any child of the recorded pattern would
+contradict the actual checker traversal, even before a successful scan. -/
+theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
+    {g : _root_.Surface.Graph} {m : String}
+    {xs ys : List _root_.Surface.Stmt} {pat e s tail sp}
+    (hc : _root_.Surface.Check.checkModel g m true = .ok p.st)
+    (input : BodySound.InputFor p rs) (selected : BodyLimits.roots p.st = .ok rs)
+    (body : rs.next.fn.body = .mk (xs ++ .requireLet pat e s :: ys) tail sp)
+    {ty n loc}
+    (read : BodyLimits.typed (BodyLimits.Failure.rootCx p.st rs.next) e.sp = some ty)
+    (bad : PatternIssue (BodyLimits.Failure.rootCx p.st rs.next) false n ty pat loc .missingRecord) :
+    False := by
+  have init : p.st.callables.get? rs.initial.key = some (.action [] rs.state) := by
+    rw [input.initial]; exact input.initSig
+  have next : p.st.callables.get? rs.next.key = some (.action [rs.state] rs.state) := by
+    rw [input.next]; exact input.nextSig
+  obtain ⟨_,_,_,_,_,hit,_,_,_,_,known⟩ := RootAt.recordedGuard init next .next hc selected body
+  cases Option.some.inj (hit.symm.trans read)
+  exact known bad rfl
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -368,6 +405,10 @@ theorem immediateBoundary {c : BodyLimits.ScanCx} {d : Nat} {s : Span} {i : Int}
     ``suffixAfter, ``ExpectedLimit.rejects, ``expectedFailure, ``Stops.guard, ``Stops.matchGuard,
     ``GuardLimit.rejects, ``guardFailure, ``tupleChildBudget, ``unresolvedPattern,
     ``nestedGuard, ``immediateBoundary,
+    ``matchingSlot, ``RootAt.request, ``RootAt.recordedGuard, ``guardReads, ``missingGuardRead,
+    ``FieldsKnown.cons, ``FieldsKnown.child, ``PatternKnown.simple, ``PatternKnown.tuple,
+    ``PatternKnown.positional, ``PatternKnown.named, ``PatternKnown.struct,
+    ``BodyStmt.Guard.orderedFacts, ``BodyHistory.committedPattern, ``missingGuardConstructor,
     ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
   for name in names do
     for ax in ← Lean.collectAxioms name do

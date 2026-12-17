@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtAgreement
+import Pipeline.Surface.Tr.Whole.Records.BodyPatternFailure
 import Pipeline.Surface.Tr.Whole.Records.CheckerIndexVisits
 
 /-! F0019, #440. Preserve each probe against the committed state.
@@ -26,14 +27,6 @@ private theorem rowsEq (later : Tables b z) (valid : Allocated b t) :
   cases t <;> try rfl
   case def_ id =>
     simp only [variants,getElem!_def,later.rows id (valid id rfl)]
-
-private theorem structMiss (present : variants b t ≠ none) :
-    (Check.structFields t).run b = .ok (none,b) := by
-  cases t <;> try rfl
-  case def_ id =>
-    simp only [variants] at present
-    simp only [Check.structFields,Check.defOf,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure]
-    cases h : b.types[id]!.kind <;> first | rfl | (rw [h] at present; contradiction)
 
 def Registry (st : St) : Prop :=
   ∀ key id i, st.ctors.get? key = some [(id,i)] →
@@ -117,19 +110,23 @@ private theorem barePost
     · cases after; rfl
     · contradiction
 
+open BodyLayout (PatternKnown FieldsKnown)
+
+private def Ready (a : Cx) := a.unit < a.st.units.size ∧ a.st.opaqueTys = []
+
 private def AtDepth (a : Cx) (d : Nat) : Prop :=
   ∀ {b p t pat z}, (Check.patternAt d p t none).run b = .ok (pat,z) →
     Index.State (Index.extent b) b → Good (Index.extent b) t →
-    b.cur = a.unit → Tables z a.st → Prefixes a d b p t
+    b.cur = a.unit → Tables z a.st → Prefixes a d b p t ∧ (Ready a → PatternKnown a p t)
 
 private theorem listed {qs : List (Pattern × CTy)} {pats}
     (ih : AtDepth a d) (checks : (checkList d qs).run b = .ok (pats,z))
     (state : Index.State (Index.extent b) b) (valid : Good (Index.extent b) qs)
     (unit : b.cur = a.unit) (later : Tables z a.st) :
-    Tables b a.st ∧ Each d (Prefixes a d) b qs := by
+    Tables b a.st ∧ Each d (Prefixes a d) b qs ∧ (Ready a → FieldsKnown a qs) := by
   unfold checkList at checks
   induction qs generalizing b pats with
-  | nil => cases checks; exact ⟨later,True.intro⟩
+  | nil => cases checks; exact ⟨later,True.intro,by intro _ _ mem; contradiction⟩
   | cons pair qs more =>
     obtain ⟨p,t⟩ := pair
     rw [List.mapM_cons] at checks
@@ -139,18 +136,20 @@ private theorem listed {qs : List (Pattern × CTy)} {pats}
     have eff := ((step d).patternAt p t none).progress (b := true) head
     have ty := (Good.uncons valid).1.2
     obtain ⟨le,hm,_⟩ := (Index.step d).patternAt p t none ty Good.none (Index.Extent.refl _) state head
-    obtain ⟨post,sites⟩ := more tail hm (Bound.more le (Good.uncons valid).2) (eff.cur.trans unit)
+    obtain ⟨post,sites,keys⟩ := more tail hm (Bound.more le (Good.uncons valid).2) (eff.cur.trans unit)
     rw [Each]
-    refine ⟨(eff.tables rfl).trans post,ih head state ty unit post,?_⟩
+    obtain ⟨site,key⟩ := ih head state ty unit post
+    refine ⟨(eff.tables rfl).trans post,⟨site,?_⟩,fun ready => .cons (key ready) (keys ready)⟩
     intro _ _ eq; rw [head] at eq; cases eq; exact sites
 
 private theorem namedPrefixes {k : Check.Ctor} {xs : Named} {acc last : Slots}
     (ih : AtDepth a d) (checks : (forIn xs acc (visitNamed d k)).run b = .ok (last,z))
     (state : Index.State (Index.extent b) b) (valid : Good (Index.extent b) k.fields)
     (unit : b.cur = a.unit) (later : Tables z a.st) :
-    Tables b a.st ∧ Each d (Prefixes a d) b (namedSites k.fields xs) := by
+    Tables b a.st ∧ Each d (Prefixes a d) b (namedSites k.fields xs) ∧
+      (Ready a → FieldsKnown a (namedSites k.fields xs)) := by
   induction xs generalizing b acc with
-  | nil => cases checks; exact ⟨later,True.intro⟩
+  | nil => cases checks; exact ⟨later,True.intro,by intro _ _ mem; contradiction⟩
   | cons pair xs more =>
     obtain ⟨f,q⟩ := pair
     rw [List.forIn_cons] at checks
@@ -174,9 +173,10 @@ private theorem namedPrefixes {k : Check.Ctor} {xs : Named} {acc last : Slots}
       have eff := ((step d).patternAt _ _ _).progress (b := true) checked
       have ty := Good.field (Good.index valid field slot)
       obtain ⟨le,hm,_⟩ := (Index.step d).patternAt _ _ none ty Good.none (Index.Extent.refl _) state checked
-      obtain ⟨post,sites⟩ := more tail hm (Bound.more le valid) (eff.cur.trans unit)
+      obtain ⟨post,sites,keys⟩ := more tail hm (Bound.more le valid) (eff.cur.trans unit)
       rw [names,Each]
-      refine ⟨(eff.tables rfl).trans post,ih checked state ty unit post,?_⟩
+      obtain ⟨site,key⟩ := ih checked state ty unit post
+      refine ⟨(eff.tables rfl).trans post,⟨site,?_⟩,fun ready => .cons (key ready) (keys ready)⟩
       intro _ _ eq; rw [checked] at eq; cases eq; exact sites
     · contradiction
 
@@ -187,46 +187,68 @@ private theorem atCtor {i cs} {children : List Check.Field → List (Pattern × 
     (rows : (Check.variantCtors t).run m = .ok (cs,u))
     (sub : u.cur = a.unit → Index.State (Index.extent u) u →
       Good (Index.extent u) ((cs.getD [])[i]!).fields → Tables u a.st ∧
-      Each d (Prefixes a d) u (children ((cs.getD [])[i]!).fields)) :
-    Prefix a d b path t ∧ WithFields d b path t fun y fs =>
-      Each d (Prefixes a d) y (children fs) := by
+      Each d (Prefixes a d) u (children ((cs.getD [])[i]!).fields) ∧
+      (Ready a → FieldsKnown a (children ((cs.getD [])[i]!).fields))) :
+    (Prefix a d b path t ∧ WithFields d b path t fun y fs =>
+      Each d (Prefixes a d) y (children fs)) ∧
+    (Ready a → ∃ fs, BodyLimits.constructorFields a t path = some fs ∧ FieldsKnown a (children fs)) := by
   obtain ⟨le,hm,_⟩ := (Index.step d).resolveCtorAt path (some t) (Good.some valid)
     (Index.Extent.refl _) state hit
   obtain ⟨_,hu,values⟩ := Index.Safe.variantCtors t (Bound.more le valid) (Index.Extent.refl _) hm rows
   have payload : Good (Index.extent u) ((cs.getD [])[i]!).fields :=
     Good.fields (Good.bang (Good.getD values Good.nil) (Good.makeCtor Good.nil))
+  have probe := rows
   rw [variantRun] at rows
   cases rows
   have eff := ((step d).resolveCtorAt path (some t)).progress (b := true) hit
-  obtain ⟨post,sites⟩ := sub (eff.cur.trans unit) hu payload
-  refine ⟨prefixOf unit ((eff.tables rfl).trans post) (allocated valid) reg ?_,?_⟩
-  · intro _ _ _ _ _ _ eq; rw [hit] at eq; cases eq; exact post
+  obtain ⟨post,sites,keys⟩ := sub (eff.cur.trans unit) hu payload
+  have facts : Prefix a d b path t := by
+    apply prefixOf unit ((eff.tables rfl).trans post) (allocated valid) reg
+    intro _ _ _ _ _ _ eq; rw [hit] at eq; cases eq; exact post
+  refine ⟨⟨facts,?_⟩,fun ready => ⟨_,(facts.table ready.1 ready.2 hit probe).2.1,keys ready⟩⟩
   · intro _ _ _ _ eq read
     rw [hit] at eq; cases eq
     rw [variantRun] at read; cases read; exact sites
 
-/-- Only the nominal owner at a path needs a row. A tuple visits
-each component and a constructor passes the checked payload to its
-children, in source order. -/
-theorem orderedPrefixes (reg : Registry a.st)
+private theorem structCases (later : Tables b a.st) (valid : Allocated b t) :
+    (Check.structFields t).run b = .ok (none,b) ∨
+    ((a.structFields t).isOk = true ∧ variants a.st t = none) := by
+  cases t <;> try exact .inl rfl
+  case def_ id =>
+    have lt := valid id rfl
+    simp only [Check.structFields,Check.defOf,StateT.run_bind,StateT.run_get,pure_bind,
+      StateT.run_pure,Cx.structFields,variants,getElem!_def,later.rows id lt,
+      Array.getElem?_eq_getElem lt]
+    obtain ⟨_,kind⟩ := b.types[id]
+    cases kind <;> simp <;> first | rfl | exact .inl rfl | exact .inr rfl
+
+
+/-- The same ordered traversal justifies both the probes and every
+payload lookup used to diagnose a failed pattern scan. -/
+theorem orderedFacts (reg : Registry a.st)
     (state : Index.State (Index.extent b) b) (valid : Good (Index.extent b) t)
     (run : (Check.patternAt d q t none).run b = .ok (pat,z))
-    (unit : b.cur = a.unit) (later : Tables z a.st) : Prefixes a d b q t := by
+    (unit : b.cur = a.unit) (later : Tables z a.st) : Prefixes a d b q t ∧
+      (a.unit < a.st.units.size ∧ a.st.opaqueTys = [] → PatternKnown a q t) := by
   suffices AtDepth a d from this run state valid unit later
   clear run unit later state valid
   induction d with
-  | zero => intro b p t pat z _ _ _ _ _; rw [Prefixes.eq_def]; trivial
+  | zero => intro b p t pat z checked _ _ _ _; rw [Check.patternAt.eq_def] at checked; contradiction
   | succ d ih =>
     intro b p t pat z checked start bounded cur after
     obtain ⟨k,s⟩ := p
     cases k <;> rw [Prefixes.eq_def]
-    all_goals try exact True.intro
+    all_goals try exact ⟨True.intro,fun _ => PatternKnown.simple rfl⟩
     case path path =>
+      refine ⟨?_,fun _ => PatternKnown.simple rfl⟩
       have before := ((step _).patternAt _ _ _).tables checked
       apply prefixOf cur (before.trans after) (allocated bounded) reg
       intro i u j x y whereAt hit
       rw [barePost checked whereAt hit]; exact after
     case tuple ps =>
+      suffices ∀ cs, t = .tuple cs → Each d (Prefixes a d) b (ps.zip cs) ∧
+          (Ready a → FieldsKnown a (ps.zip cs)) from
+        ⟨fun cs eq => (this cs eq).1,fun ready => PatternKnown.tuple fun cs eq => (this cs eq).2 ready⟩
       rintro cs rfl
       rw [Check.patternAt.eq_def] at checked
       simp only [Check.tupleTys?] at checked
@@ -253,17 +275,23 @@ theorem orderedPrefixes (reg : Registry a.st)
       · contradiction
       obtain ⟨subs,_,checks,done⟩ := bindRun fields
       cases done
-      refine atCtor (children := fun fs => ps.zip (fs.map (·.ty))) cur start bounded reg resolve ctors ?_
-      intro localUnit hs payload
-      rw [positionalChecks] at checks
-      exact listed ih checks hs (Good.zip (Index.allList fun _ => trivial)
-        (Good.listMap payload fun _ h => Good.field h)) localUnit after
+      obtain ⟨probes,keys⟩ := atCtor
+          (children := fun fs => ps.zip (fs.map (·.ty))) cur start bounded reg resolve ctors (by
+        intro localUnit hs payload
+        rw [positionalChecks] at checks
+        exact listed ih checks hs (Good.zip (Index.allList fun _ => trivial)
+          (Good.listMap payload fun _ h => Good.field h)) localUnit after)
+      refine ⟨probes,fun ready => ?_⟩
+      obtain ⟨_,read,children⟩ := keys ready
+      exact PatternKnown.positional read children
     case named path xs other =>
-      intro present
       have before := ((step _).patternAt _ _ _).tables checked
-      have rows := rowsEq (before.trans after) (allocated bounded)
-      have miss := structMiss (rows.symm ▸ present : variants b t ≠ none)
-      refine ⟨miss,?_⟩
+      rcases structCases (a := a) (before.trans after) (allocated bounded) with miss | ⟨row,absent⟩
+      case inr =>
+        refine ⟨fun present => False.elim (present absent),fun _ => PatternKnown.struct ?_ row⟩
+        cases seen : BodyLimits.constructorFields a t path with
+        | none => rfl
+        | some => exact False.elim (namedVariant seen absent)
       rw [Check.patternAt.eq_def,StateT.run_bind,miss,BodyHistory.okBind] at checked
       obtain ⟨result,m,resolve,rest⟩ := bindRun checked
       obtain _ | ⟨vt,i⟩ := result
@@ -281,9 +309,22 @@ theorem orderedPrefixes (reg : Registry a.st)
       have back : z = w := by
         repeat' first | split at done | contradiction | (cases done; rfl)
       subst w
-      refine atCtor (children := fun fs => namedSites fs xs) cur start bounded reg resolve ctors ?_
-      intro localUnit hs payload
-      exact namedPrefixes (k := k) (last := last) (xs := xs)
-        (acc := k.fields.toArray.map fun _ => none) ih checks hs payload localUnit after
+      obtain ⟨probes,keys⟩ := atCtor
+          (children := fun fs => namedSites fs xs) cur start bounded reg resolve ctors (by
+        intro localUnit hs payload
+        exact namedPrefixes (k := k) (last := last) (xs := xs)
+          (acc := k.fields.toArray.map fun _ => none) ih checks hs payload localUnit after)
+      refine ⟨fun _ => ⟨miss,probes⟩,fun ready => ?_⟩
+      obtain ⟨_,read,children⟩ := keys ready
+      exact PatternKnown.named read children
+
+/-- Only the nominal owner at a path needs a row. A tuple visits
+each component and a constructor passes the checked payload to its
+children, in source order. -/
+theorem orderedPrefixes (reg : Registry a.st)
+    (state : Index.State (Index.extent b) b) (valid : Good (Index.extent b) t)
+    (run : (Check.patternAt d q t none).run b = .ok (pat,z))
+    (unit : b.cur = a.unit) (later : Tables z a.st) : Prefixes a d b q t :=
+  (orderedFacts reg state valid run unit later).1
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard

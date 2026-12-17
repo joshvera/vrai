@@ -25,6 +25,29 @@ private theorem Before.indices {d}
 
 /-- Starting at the actual committed action is essential. The checker can
 allocate instances both before this guard and in its earlier children. -/
+theorem committedPattern (w : History g model st)
+    (selected : BodyLimits.roots st = .ok rs) {q : Block}
+    (atBlock : At w i q) (action : q.sig.action = true)
+    (body : q.item.body = .mk ss tail site)
+    (entered : Check.enter.run q.start = .ok ((),start))
+    (prev : Before (checkDepth-1) start ss b (.requireLet p e sp :: xs))
+    (expr : (Check.exprAt (checkDepth-2) e none).run b = .ok (v,u))
+    (checked : (Check.patternAt (checkDepth-2) p v.ty none).run u = .ok (pat,z))
+    (finalState : a.st = st) (caller : a.unit = q.start.cur) :
+    a.unit < st.units.size ∧ st.opaqueTys = [] ∧
+      BodyStmt.Guard.Prefixes a (checkDepth-2) u p v.ty ∧ BodyLayout.PatternKnown a p v.ty := by
+  obtain ⟨cur,later⟩ := guardInterval atBlock action body entered prev expr checked
+  have entry := (Index.Safe.enter (Index.Extent.refl _) (Index.stateAt atBlock) entered).2.1
+  obtain ⟨_,state,val⟩ := (Index.step (checkDepth-2)).exprAt _ none Index.Good.none
+    (Index.Extent.refl _) (prev.indices entry) expr
+  subst st
+  have ready : a.unit < a.st.units.size ∧ a.st.opaqueTys = [] :=
+    ⟨caller.symm ▸ Pass.unitAt atBlock,Pass.noOpaque w⟩
+  obtain ⟨facts,keys⟩ := BodyStmt.Guard.orderedFacts (a := a)
+    (BodyStmt.Guard.registered w selected) state (Index.Good.val val) checked
+    (cur.trans caller.symm) later
+  exact ⟨ready.1,ready.2,facts,keys ready⟩
+
 theorem committedConstructorTables (w : History g model st)
     (selected : BodyLimits.roots st = .ok rs) {q : Block}
     (atBlock : At w i q) (action : q.sig.action = true)
@@ -36,15 +59,9 @@ theorem committedConstructorTables (w : History g model st)
     (finalState : a.st = st) (caller : a.unit = q.start.cur) :
     a.unit < st.units.size ∧ st.opaqueTys = [] ∧
       BodyStmt.Guard.Prefixes a (checkDepth-2) u p v.ty := by
-  obtain ⟨cur,later⟩ := guardInterval atBlock action body entered prev expr checked
-  have entry := (Index.Safe.enter (Index.Extent.refl _) (Index.stateAt atBlock) entered).2.1
-  obtain ⟨_,state,val⟩ := (Index.step (checkDepth-2)).exprAt _ none Index.Good.none
-    (Index.Extent.refl _) (prev.indices entry) expr
-  subst st
-  exact ⟨caller.symm ▸ Pass.unitAt atBlock,Pass.noOpaque w,
-    BodyStmt.Guard.orderedPrefixes (BodyStmt.Guard.registered w selected) state
-      (Index.Good.val val) checked
-      (cur.trans caller.symm) later⟩
+  obtain ⟨home,clear,probes,_⟩ := committedPattern w selected atBlock action body entered
+    prev expr checked finalState caller
+  exact ⟨home,clear,probes⟩
 
 end BodyHistory
 

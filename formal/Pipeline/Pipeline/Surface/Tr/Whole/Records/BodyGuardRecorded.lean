@@ -1,0 +1,114 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyVisitFailure
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtCommitted
+import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
+
+/-! F0019, #440. Recover guard scrutinees from the actual checker
+visit. This proof also applies on the error side of the body scan. -/
+
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open BodyLimits (Root RequestRoots roots)
+open BodyLimits.Failure (rootCx)
+open BodyStmt (Suffixes SlotInSuffix SlotInBlock)
+
+variable {g : Graph} {m : String} {st : Check.St} {rs : RequestRoots st}
+  {r : Root} {i : Nat} {step : Bool} {before after : List SStmt}
+  {tail e : SExpr} {pat : _root_.Surface.Pattern} {s sp : Span}
+
+/-- Keep both the slot used by ICR 6 and the checker prefix used by ICR 5.
+Neither depends on scanning this suffix successfully. -/
+theorem matchingSlot {d z v b ret}
+    (run : Suffixes (d+1) ret tail z step v b (before ++ .requireLet pat e s :: after)) :
+    step = true ∧ ∃ a u y ip z',
+      SlotInSuffix e u ret tail step (d+1) b (before ++ .requireLet pat e s :: after) ∧
+      BodyHistory.Before (d+1) b (before ++ .requireLet pat e s :: after)
+        a (.requireLet pat e s :: after) ∧
+      (Check.exprAt d e none).run a = .ok (y,u) ∧
+      (Check.patternAt d pat y.ty none).run u = .ok (ip,z') := by
+  induction before generalizing b with
+  | nil =>
+    cases run with
+    | cons _ head _ =>
+      cases head with
+      | matching expr checked _ => exact ⟨rfl,_,_,_,_,_,.matching expr,.here,expr,checked⟩
+  | cons stmt xs ih =>
+    cases run with
+    | cons head _ rest =>
+      obtain ⟨rfl,a,u,y,ip,z',slot,prev,expr,checked⟩ := ih rest
+      refine ⟨rfl,a,u,y,ip,z',.next head slot,?_,expr,checked⟩
+      exact prepend head prev
+where
+  prepend {b mid a : Check.St} {stmt xs rest}
+      (head : (Check.stepStmtAt (d+1) stmt).run b = .ok ((),mid))
+      (prev : BodyHistory.Before (d+1) mid xs a rest) :
+      BodyHistory.Before (d+1) b (stmt :: xs) a rest := by
+    induction prev with
+    | here => exact .next .here head
+    | next _ h ih => exact .next ih h
+
+variable
+  (init : st.callables.get? rs.initial.key = some (.action [] rs.state))
+  (next : st.callables.get? rs.next.key = some (.action [rs.state] rs.state))
+
+include init next in
+theorem RootAt.request (member : RootAt rs i step r) :
+    ∃ c args, BodyEntry.Requested rs step r c ∧
+      BodyHistory.signature (st.callables.get? r.key) =
+        some ⟨args,step,if step then rs.state else .bool⟩ := by
+  cases member with
+  | initial => exact ⟨_,[],.inl ⟨rfl,init,rfl⟩,by rw [init]; rfl⟩
+  | next => exact ⟨_,[rs.state],.inr ⟨rfl,next,rfl⟩,by rw [next]; rfl⟩
+  | @predicate j q hit =>
+    have sig := q.property
+    unfold BodyLimits.BooleanAt at sig
+    exact ⟨_,[rs.state],⟨⟨j,q,hit,rfl⟩,rfl⟩,by rw [sig]; rfl⟩
+
+include init next in
+theorem RootAt.recordedGuard
+    (member : RootAt rs i step r) (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok rs)
+    (body : r.fn.body = .mk (before ++ .requireLet pat e s :: after) tail sp) :
+    step = true ∧ ∃ u, ∃ v : Check.V, ∃ ip z,
+      BodyLimits.typed (rootCx st r) e.sp = some v.ty ∧
+      (Check.patternAt (checkDepth-2) pat v.ty none).run u = .ok (ip,z) ∧
+      r.unit < st.units.size ∧ st.opaqueTys = [] ∧
+      BodyStmt.Guard.Prefixes (rootCx st r) (checkDepth-2) u pat v.ty ∧
+      PatternKnown (rootCx st r) pat v.ty := by
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨c,args,req,sig⟩ := member.request init next
+  have link := BodySound.rootLookup w selected (BodySound.selectedTables selected) selected req sig
+  obtain ⟨j,q,_,visit,key⟩ := BodyHistory.pickRun w link.hit
+  obtain ⟨item,unit,_,act,out,_⟩ := link.agree j q visit key
+  dsimp only at act out
+  have mode : q.sig.action = true ∨ q.sig.result = .bool := by
+    rw [act,out]
+    cases step <;> simp
+  obtain ⟨xs,y,site,b,a,v,z,eq,enter,run,leave⟩ := (BodyStmt.traceBlock visit).ordinary mode
+  rw [item,body] at eq
+  cases eq
+  obtain ⟨action,cur,u,val,ip,last,slot,prev,rhs,checked⟩ := matchingSlot (d := checkDepth-2) run
+  have occ : SlotInBlock q e u := ⟨_,_,_,_,_,_,_,(congrArg (·.body) item).trans body,enter,run,slot,leave⟩
+  obtain ⟨cost,localRun⟩ := BodyHistory.Slots.fromSlot (BodyStmt.plainAt visit) mode occ
+  have keep := BodyHistory.Slots.committed selected visit cost localRun
+  have stable := keep.survives (c := (rootCx st r).toCx) rfl (keep.unit.trans unit).symm key.symm
+  obtain ⟨depth,_,_,_,record,expr⟩ := keep.typed
+  have recorded := (((BodyHistory.Pass.step depth).exprAt _ _).run (b := true) expr).record.trans record
+  have active := (((BodyHistory.Pass.step _).exprAt _ _).run (b := true) rhs).record.symm.trans recorded
+  obtain ⟨t,read,_,same⟩ := BodyStmt.TypeWrite.agreement rhs active stable
+  rw [same rfl] at read
+  refine ⟨act.symm.trans action,u,val,ip,last,read,checked,?_⟩
+  exact BodyHistory.committedPattern w selected visit action
+    ((congrArg (·.body) item).trans body) enter prev rhs checked
+    (a := (rootCx st r).toCx) rfl unit.symm
+
+include init next in
+theorem guardReads (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok rs) : GuardReads rs := by
+  intro j b root prior stmt rest y site member body
+  cases stmt with
+  | require | let_ => trivial
+  | requireLet =>
+    obtain ⟨_,_,v,_,_,read,_,_,_,_,known⟩ := member.recordedGuard init next hc selected body
+    exact ⟨v.ty,read,known⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
