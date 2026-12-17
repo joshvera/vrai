@@ -37,7 +37,7 @@ theorem absent {k : String} (miss : ¬ s.callables.contains k = true) :
   exact Std.HashMap.getElem?_eq_none (by simpa using miss)
 
 private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signature}
-    {r : St} (base : Progress b r s) (valid : Located r → mb.unit < r.units.size)
+    {r : St} (base : Progress b r s) (valid : Located r → HasMethod r.units mb.unit mb.item)
     (absent : s.callables.get? mb.key = none) (prior : Progress b s z)
     (sig : signature (some c) = some a)
     (kind : mb.item.kind = (if a.action then .action else .fn))
@@ -54,7 +54,7 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
   have all := base.trans prior
   refine ⟨all.toEffect.trans ⟨input,cur,flags,fun _ => ⟨names,generic⟩,
     by rw [order]; exact List.suffix_cons _ _,?_,?_⟩,
-    clear.trans all.clear,?_,fun h => (all.tables h).trans tables⟩
+    clear.trans all.clear,?_,?_,fun h => (all.tables h).trans tables⟩
   · intro k hk
     have ne : mb.key ≠ k := by intro e; apply hk; rw [order,e]; exact .head _
     rw [calls,items,Std.HashMap.get?_insert,Std.HashMap.get?_insert,
@@ -65,6 +65,9 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     have fresh := (prior.outside mb.key (List.nodup_cons.mp nd).1).1.trans absent
     exact Growth.register fresh sig kind arity items calls queue
 
+  · intro xs h
+    rw [order,queue,List.reverse_cons,all.ledger _ h,List.map_append,List.append_assoc]
+    rfl
   · intro loc
     have good := all.located loc
     unfold Located
@@ -78,7 +81,7 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
       exact valid loc
 
 private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
-    {r : St} (base : Progress b r s) (valid : Located r → u < r.units.size)
+    {r : St} (base : Progress b r s) (valid : Located r → HasMethod r.units u f)
     (cur : s.cur = u) (miss : s.callables.get? k = none)
     (ok : (Check.declareMonoAt (n+1) k o f).run s = .ok ((),t)) :
     Progress b r {t with pending := t.pending ++ [⟨u,o,k,f,sub⟩]} := by
@@ -106,7 +109,7 @@ private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
       rw [eq]
 
 theorem stamp {n} (safe : ∀ d, n = d+1 → ∀ a, Safe (Check.tyAt d a)) u imp o sub :
-    ∀ b r, (Located r → u < r.units.size) → From b r (Check.stampImplAt (n+1) u imp o sub) := by
+    ∀ b r, (Located r → HasImpl r.units u imp) → From b r (Check.stampImplAt (n+1) u imp o sub) := by
   rw [Check.stampImplAt.eq_def]
   dsimp only
   intro b r valid
@@ -115,8 +118,8 @@ theorem stamp {n} (safe : ∀ d, n = d+1 → ∀ a, Safe (Check.tyAt d a)) u imp
   apply underDeclaration
   apply Safe.withSelfTy
   apply seq
-  · apply loop
-    intro f acc a pre v t ok
+  · apply forMembers
+    intro f member acc a pre v t ok
     rw [StateT.run_bind,StateT.run_get,pure_bind] at ok
     dsimp only at ok
     split at ok
@@ -127,7 +130,9 @@ theorem stamp {n} (safe : ∀ d, n = d+1 → ∀ a, Safe (Check.tyAt d a)) u imp
       cases rest
       cases n with
       | zero => rw [Check.declareMonoAt.eq_def] at one; contradiction
-      | succ n => exact install (safe n rfl) pre valid pre.cur (absent miss) one
+      | succ n =>
+        exact install (safe n rfl) pre
+          (fun h => ⟨(valid h).1,imp,(valid h).2,member⟩) pre.cur (absent miss) one
   · intro; apply ret
 
 end Pass

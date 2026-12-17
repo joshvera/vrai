@@ -128,19 +128,20 @@ structure Stage (s t : St) (js : List Slot) : Prop where
   cur : t.cur = s.cur
   flags : modeBits t = modeBits s
   clear : t.opaqueTys = s.opaqueTys
+  ledger : Ledger s t
   located : Located s → Located t
   tables : Tables s t
   run : Unique t → ∀ {xs}, Book s xs → Book t (xs ++ js)
 
 theorem Stage.append (a : Stage s t xs) (b : Stage t z ys) : Stage s z (xs ++ ys) := by
   refine ⟨a.trail.trans b.trail,b.cur.trans a.cur,b.flags.trans a.flags,
-    b.clear.trans a.clear,b.located ∘ a.located,a.tables.trans b.tables,?_⟩
+    b.clear.trans a.clear,a.ledger.trans b.ledger,b.located ∘ a.located,a.tables.trans b.tables,?_⟩
   intro d prev h
   rw [← List.append_assoc]
   exact b.run d (a.run (b.trail.unique d) h)
 
 theorem Progress.stage (e : Progress true s t) : Stage s t [] :=
-  ⟨e.toEffect.trail,e.cur,e.flags,e.clear,e.located,e.tables rfl,
+  ⟨e.toEffect.trail,e.cur,e.flags,e.clear,e.ledger,e.located,e.tables rfl,
     fun d _ h => by rw [List.append_nil]; exact h.effect e.toEffect d⟩
 
 theorem Stage.before (e : Progress true s t) (a : Stage t z xs) : Stage s z xs :=
@@ -152,7 +153,7 @@ theorem Stage.after (a : Stage s t xs) (e : Progress true t z) : Stage s z xs :=
 theorem Stage.localUnit {i} (a : Stage {s with cur := i} t xs) :
     Stage s {t with cur := s.cur} xs := by
   refine ⟨⟨⟨a.trail.env.input,a.trail.env.names,a.trail.env.generic⟩,a.trail.order⟩,rfl,a.flags,
-    a.clear,a.located,?_,?_⟩
+    a.clear,a.ledger,a.located,?_,?_⟩
   · exact (Tables.same (s := s) (t := {s with cur := i}) rfl rfl rfl rfl rfl rfl rfl).trans
       (a.tables.trans (.same rfl rfl rfl rfl rfl rfl rfl))
   intro d prev h
@@ -167,7 +168,7 @@ theorem Stage.register {k c} (v : Valid s j) (eq : key s j.1 j.2 = k)
     (fresh : s.callables.get? k = none) (e : Progress true (putItem s k j) z)
     (shape : Shape j.2.2.2 c) : Stage s (putCall z k c) [j] := by
   have env : Env s z := ⟨e.input,(e.names rfl).1,(e.names rfl).2⟩
-  refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.flags,e.clear,e.located,?_,?_⟩
+  refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.flags,e.clear,e.ledger,e.located,?_,?_⟩
   · exact (Tables.same (s := s) (t := putItem s k j) rfl rfl rfl rfl rfl rfl rfl).trans
       ((e.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl))
   intro d prev h

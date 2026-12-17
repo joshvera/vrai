@@ -118,7 +118,7 @@ private theorem allocate {α : Type} {lock r} {key : String} {tys : List Check.T
   have h : Progress true _ _ := safe.progress body
   have keep := h.tables rfl
   apply pre.trans
-  refine Progress.weaken ⟨⟨h.input,h.cur,h.flags,h.names,h.order,h.outside,?_⟩,h.clear,h.located,fun _ =>
+  refine Progress.weaken ⟨⟨h.input,h.cur,h.flags,h.names,h.order,h.outside,?_⟩,h.clear,h.ledger,h.located,fun _ =>
     ⟨keep.units,keep.names,keep.generic,keep.globals,?_,?_,?_,keep.cache⟩⟩
   · intro nd
     refine (Growth.unchanged (s := s) (t := _) ?_ ?_ ?_).trans ((h.growth nd).trans
@@ -164,18 +164,6 @@ private theorem advance_matchPatAt {n} (_ih : Step n) a b c d e : Safe (Check.ma
   dsimp -zeta only
   checker_effect
 
-private theorem forMembers {b r} {α β : Type} {xs : List α} {init : β}
-    {f : α → β → M (ForInStep β)}
-    (h : ∀ a ∈ xs, ∀ c, From b r (f a c)) : From b r (forIn xs init f) := by
-  induction xs generalizing init with
-  | nil => rw [List.forIn_nil]; exact ret
-  | cons x xs ih =>
-    rw [List.forIn_cons]
-    apply seq (h x (.head _) init)
-    intro n; cases n
-    · exact ret
-    · exact ih (fun a ha => h a (.tail _ ha))
-
 private theorem advance_ensureMonoAt {n} (_ih : Step n) a : Safe (Check.ensureMonoAt (n+1) a) := by
   rw [Check.ensureMonoAt.eq_def]
   dsimp only
@@ -197,7 +185,7 @@ private theorem advance_ensureMonoAt {n} (_ih : Step n) a : Safe (Check.ensureMo
       apply seq
       · apply forMembers
         rintro ⟨u,imp⟩ mem acc
-        have valid : Located r → u < r.units.size := by
+        have valid : Located r → HasImpl r.units u imp := by
           intro h
           rw [← show t.units = r.units from congrArg BodyLimits.Cache.Source.units before.input]
           exact (before.located h).1 _ _ find _ _ mem
@@ -221,7 +209,7 @@ private theorem advance_pureMethodAt {n} (_ih : Step n) a b : Safe (Check.pureMe
   apply seq
   · apply forMembers
     rintro ⟨u,imp⟩ mem acc
-    have valid : Located r → u < r.units.size := by
+    have valid : Located r → HasImpl r.units u imp := by
       intro h
       rw [← show t.units = r.units from congrArg BodyLimits.Cache.Source.units before.input]
       exact (before.located h).2.1 _ _ mem

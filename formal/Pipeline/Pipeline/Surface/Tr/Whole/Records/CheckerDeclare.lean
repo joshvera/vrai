@@ -146,10 +146,13 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
       rw [ex.toEffect.env.units]
       exact List.mem_range.mp hu
     refine (show From true x _ from ?_) (.refl _) prep
-    apply loop
-    intro item acc
+    apply forMembers
+    intro item member acc
     cases item <;> dsimp only <;> try checker_effect
     case impl i =>
+      have src : HasImpl x.units u i := by
+        cases unit
+        exact ⟨valid,member⟩
       apply seq
       · checker_effect
       intro builtin
@@ -158,7 +161,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
         · intro s prior v t ok
           cases ok
           apply prior.trans
-          refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,?_,
+          refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,?_,
             fun _ => .same rfl rfl rfl rfl rfl rfl rfl⟩
           intro h
           refine ⟨h.1,?_,h.2.2⟩
@@ -166,7 +169,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
           rcases List.mem_append.mp mem with old | new
           · exact h.2.1 _ _ old
           · cases List.mem_singleton.mp new
-            exact (show u < s.units.size by rwa [prior.toEffect.env.units])
+            exact (show HasImpl s.units u i by rwa [prior.toEffect.env.units])
         · checker_effect
       · apply seq
         · checker_effect
@@ -179,7 +182,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
           · intro s prior v t ok
             cases ok
             apply prior.trans
-            refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,?_,
+            refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,.same rfl rfl,?_,
               fun _ => .same rfl rfl rfl rfl rfl rfl rfl⟩
             intro h
             refine ⟨?_,h.2⟩
@@ -193,7 +196,7 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
                 · contradiction
                 · exact h.1 key _ decl _ _ old
               · cases List.mem_singleton.mp new
-                exact (show u < s.units.size by rwa [prior.toEffect.env.units])
+                exact (show HasImpl s.units u i by rwa [prior.toEffect.env.units])
             · exact h.1 _ _ hit _ _ mem
           · checker_effect
         · checker_effect
