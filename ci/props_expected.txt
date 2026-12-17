@@ -557,6 +557,7 @@ specs/history_idioms.spock unhold_ship_native | model | run fair=0/0/0 bindings=
 specs/history_idioms.spock unhold_ship_native | temporal State::p_pd | run | unsupported:translator: the temporal operator prev_distinct | established:engine report
 specs/history_idioms.spock unhold_ship_step | model | no-temporal fair=0/0/0 bindings=2875a0942cc72a12718fa7a70e8563bcced88a7f286ccd46a2494591314e8ca2 | unchecked:no-temporal | unchecked:no-temporal
 specs/history_idioms.spock unhold_ship_step | step_property State::s_pd | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_read_index.spock flat | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
 specs/hour_clock.spock hc | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
 specs/hour_clock.spock hc2 | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
 specs/hour_clock.spock hc2 | step_property State::hc_nxt2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
