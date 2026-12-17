@@ -118,9 +118,9 @@ def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ 
     | .path p =>
       match ← ctorOf cx c p, p.segments with
       | some (i, fs, pts), _ => payload fuel cx tmp pts i fs [] τ v
-      | none, [x] =>
-        return { cond := trueO, isTrue := true, lets := [⟨cx.name x.text, τ, v⟩],
-                 cx := cx.bind x.text }
+      | none, [] | none, [_] =>
+        let x := _root_.Surface.Check.pathText p
+        return { cond := trueO, isTrue := true, lets := [⟨cx.name x, τ, v⟩], cx := cx.bind x }
       | none, _ => throw "translator: pattern: unknown constructor"
     | .positional p pats =>
       let some (i, fs, pts) ← ctorOf cx c p | throw "translator: pattern: unknown constructor"

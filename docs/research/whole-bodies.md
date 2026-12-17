@@ -107,8 +107,8 @@ after the Boolean wrapper. Both reach their production entry points at
 1000. [BodyLimits.scanRoom](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean)
 derives the strict statement-count bound for each selected root. Every
 statement spends at least one unit, and the scan must still enter the tail.
-`Children` groups the three value cases and six action cases still
-owed by the families. These cases range over reached suffixes, including
+`Children` groups three value cases and six action cases for the
+families. These cases range over reached suffixes, including
 their checker equations and local environments.
 
 [BodySound.checkedSoundOf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySound.lean)
@@ -126,12 +126,38 @@ the existing mixed and counter layouts. It starts at a valid, selected
 translation with retained requests or an actual scanner diagnostic.
 
 The [checker proofs](checker-lemmas.md) discharge callable coverage,
-declaration preservation and resolved-input stability directly. The result
-remains conditional. `RecordingAtEntry` still needs preservation of the
-recording flag at body entry. The child cases, construction
-of a general layout from the checker, and the independent classification of
-scanner errors in `checkedCases` remain open. No new model admission follows
-from this composition alone.
+declaration preservation and resolved-input stability directly.
+[BodySound.familySound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyFamilySound.lean)
+builds `Children` using the [expression induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean).
+Each predicate tail, ordinary action return, `require` condition and
+`require let` scrutinee starts at a reached suffix. An action return uses
+the state after the negative action probe. For expressions other than
+calls and methods, `plainProbe` proves the state is unchanged. A successful
+action dispatch still needs a separate step proof.
+
+`Cases.translate` recurses on intrinsic checker depth. Its direct cases
+include scalar literals, lexical and receiver reads, Boolean operators,
+arithmetic chains, tuples, indexing, intervals and stored field reads.
+For explicit struct fields, `orderedFields` derives declaration order and
+inherited reads from the layout and the individual child results. A
+computed spread checks those children under the temporary base binding.
+The pattern proof handles wildcards and Boolean, integer and bitvector
+literals at the corresponding layouts.
+
+The result remains conditional. `Modes` needs recording and static-mode
+facts. `Expressions` still needs lookup and fuel facts, frame stability,
+call probes, coercions, field children and the cases listed in `Pending`.
+`Remainder` needs the let rules, pattern bindings and remaining step forms.
+These are hypotheses of the composition theorem. The source grammar and
+the scan do not ask for child translations. General layout construction
+and the independent classification of scanner errors in `checkedCases`
+also remain open.
+
+`experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
+and evaluates a guarded record update at fields 1, 2 and 3. Switching the
+Boolean pattern switches the enabled input from 1 to 2. The outer guard
+disables both at 3. These observations check the executable example.
+The theorem makes no new model admission or semantic preservation claim.
 
 ## Recover typing and induct on it
 

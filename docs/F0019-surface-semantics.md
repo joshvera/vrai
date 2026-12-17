@@ -162,7 +162,7 @@ for every semantic index. Ordinary aliases and constants resolve in their
 own unit with an empty substitution. Generic declarations bind their own
 parameters. Concrete impl patterns resolve in the declaring unit with
 only the bindings already matched for that impl. Replaying calls in the
-same order can repeat a wrong choice. The [first-use control](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L912)
+same order can repeat a wrong choice. The [first-use control](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1186)
 checks both the selected declaration and the evaluated initial state.
 
 At `8f9978f3`, Rust [lowering](../spock/crates/spock_types/src/lower/generics.rs#L443)
@@ -181,6 +181,30 @@ the helper even when it returns `Nat`. On the first recursive call the
 scanner charges for translating the receiver again, unpacking the formals
 and rebuilding the body under `letRec`. Only an installed signature lets
 a recursive call skip the body. Exhaustion reports `BodyFuel`.
+
+The [pattern controls](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L69)
+check both sides of the fuel boundary. In `require let Some(None) = x`,
+even the nullary `None` visits its payload and the empty list of
+subpatterns. Six units suffice for the pattern. At five,
+the scan reports `BodyFuel` at `None`. A flat value match spends one unit
+entering `trArms` before probing alternatives. An action match has already
+paid that cost in `trMatchA`. Exhausting a probe stops the match even when
+sequential matching could succeed.
+
+Pattern paths in the input graph can have zero segments. After constructor
+lookup, the checker and translator bind both `[]` and `[""]` to the empty
+name. Both stop sequential matching. A qualified path must resolve to a
+constructor.
+
+Equality and inequality use the recorded operands' layouts to select the
+bitvector path. For `State { x: u8 }`, that path checks both operands at
+the expected width. The scan therefore charges an extra unit on the left
+of `(self, true).0 == self`. Nine units suffice and eight exhaust the
+tuple traversal. The same comparison on `State { x: Int }` fits in eight.
+For the bitvector layout, `self in {self}` enters the element list
+directly and needs six units. An empty set still goes through expression
+translation to recover its type. `self in {}` needs five units.
+
 An alias or a conflict at a request path prevents selection. Each body
 lookup uses the relevant unit, instance and span. Resolution uses a
 path's span and typing uses the
@@ -199,15 +223,20 @@ The scan resolves each reached let annotation with the checker's type
 arguments and `Self` binding. It compares the full annotation type with
 the translator's replay because the recorded right-hand side may precede
 coercion. A plain value let can recover bare `Self` from a recorded struct.
-If [replay fails or disagrees](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1156),
+If [replay fails or disagrees](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1392),
 the scan reports `AnnotationScope` at the annotation before applying Nat
 rules, including for choices and bound actions.
 
 The [shared reachability interface](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
 for #440 is frozen at round 9. `checkedReached` derives the visits and
-statement suffixes from a successful recording check. Connecting these
-visits to selected declarations still depends on three open checker proofs.
-General checker-to-translation soundness remains a proposed statement.
+statement suffixes from a successful recording check. The
+[checker lemmas](research/checker-lemmas.md) connect selected declarations
+to completed visits. [BodySound.familySound](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyFamilySound.lean)
+uses the expression and statement inductions to prove `Records.Sound`
+conditionally. They now share the proofs for predicate results, guards
+and ordinary action returns. The [remaining obligations](research/whole-bodies.md#from-reached-visits-to-the-model-translators)
+include mode and lookup facts, binding and expression cases, and a general
+layout rule. This step admits no additional models.
 
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The
