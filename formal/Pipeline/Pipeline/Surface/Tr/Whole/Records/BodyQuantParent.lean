@@ -343,6 +343,51 @@ theorem scannedChildren
     exact (tupleBinding (Φ := Φ) scope (tupleSeparate c) targets free write parts
       layout (pattern rfl) (Nat.le_refl _)).1
 
+private theorem stmtCaller {step xs e}
+    (path : BodyStmt.StmtPath rs e step d b xs n Γ cx) :
+    cx.active = [cx.key] ∧ cx.recs = [] := by
+  induction path with
+  | root entry _ =>
+    have req := entry.requested
+    refine ⟨(BodySound.requestedContext req).2.2.2,?_⟩
+    unfold BodyEntry.Requested at req
+    split at req
+    · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
+      · rfl
+      · unfold Cx.bindState; split <;> rfl
+    · rw [req.2]; unfold Cx.bindState; split <;> rfl
+  | suffix _ _ move prior =>
+    have kept := BodyStmt.moveCaller move
+    exact ⟨(congrArg Cx.active kept).trans
+      (prior.1.trans (congrArg (fun a => [a.key]) kept.symm)),
+      (congrArg Cx.recs kept).trans prior.2⟩
+
+private theorem stmtScope {step xs e}
+    (path : BodyStmt.StmtPath rs e step d b xs n Γ cx) :
+    cx.active = [cx.key] ∧ cx.recs = [] ∧ Separate cx ∧ TupleTargets cx ∧ BodyStmt.Spare cx :=
+  ⟨(stmtCaller path).1,(stmtCaller path).2,path.separate,path.tupleTargets,path.spare⟩
+
+/-- All expression edges in VisitPath preserve the caller. At a
+graph root recover the corresponding statement entry from the
+committed history before applying the statement scope invariants. -/
+theorem visitScope (Γ : TyEnv) {actual e w}
+    (path : BodyExpr.VisitPath rs cx actual d b e w n) :
+    cx.active = [cx.key] ∧ cx.recs = [] ∧ Separate cx ∧ TupleTargets cx ∧ BodyStmt.Spare cx := by
+  induction path <;> try assumption
+  case root =>
+    rename_i _ _ _ r _ _ _ _ _ _ checked entry _
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    have same := BodyHistory.recordingStartOfStable (w := history)
+      (BodyHistory.resolvedInputStability history)
+    have fixed := BodyStmt.stateEntry history same entry
+    cases body : r.fn.body with
+    | mk xs tail sp =>
+      exact stmtScope (BodyStmt.StmtPath.root (Γ := Γ) fixed body)
+  case predicate site => exact stmtScope site.path
+  case returned site _ _ => exact stmtScope site.path
+  case guard site => exact stmtScope site.path
+  case guardLet site => exact stmtScope site.path
+
 /-- Invert the selected visit and its successful scan together. The
 body hypothesis sees exactly the checked block and the final prefix.
 There is no additional assumption on list length or pattern lookup. -/
@@ -354,8 +399,6 @@ theorem scannedBoolean {before after : St} {w : Option Check.Ty} {raw v : V}
     (plain : cx.wantAtRec cx.unit sp = none)
     (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk
       (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp)))
-    (active : cx.active = [cx.key])
-    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
     (children : ∀ s, Check.enter.run before = .ok ((),s) →
       QuantChildren rs l d s whole budget Γ cx Φ)
     (body : ∀ s result m a u, Check.enter.run before = .ok ((),s) →
@@ -367,9 +410,10 @@ theorem scannedBoolean {before after : St} {w : Option Check.Ty} {raw v : V}
       ∃ t, trBlockAt n Φ Δ c .bool ss tail = .ok t) :
     BodyExpr.Ready (budget+2) Φ Γ cx
       (.mk (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp) τ := by
+  obtain ⟨active,noRecs,_⟩ := visitScope Γ here.path
   have visited := booleanScan all plain scan
   have room := visited.room
-  refine boolean all here plain active (by omega) recursive
+  refine boolean all here plain active (by omega) (by simp [noRecs])
     (fun s entry => scannedChildren here.finalState visited (children s entry)) ?_
   intro s result m a u entry binders checked n Δ c suffix path
   apply body s result m a u entry binders checked n Δ c suffix path
@@ -500,8 +544,6 @@ theorem scannedSet
     (plain : cx.wantAtRec cx.unit sp = none)
     (keep : BodyStmt.TypeWrite.Survives cx z sp)
     (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk (.setOf value whole filter) sp)))
-    (active : cx.active = [cx.key]) (sep : Separate cx)
-    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
     (children : ∀ s, Check.enter.run before = .ok ((),s) →
       UnionInputs rs l d s whole budget Φ Γ cx)
     (body : ∀ s r m u a y σ, Check.enter.run before = .ok ((),s) →
@@ -514,13 +556,14 @@ theorem scannedSet
       (∀ f, filter = some f → BodyLimits.AtTypeScan l cx (j+1) f) →
       BodyLimits.AtTypeScan l cx (j+1) value → Projection (j+1) Φ Δ c σ value filter) :
     BodyExpr.Ready (budget+2) Φ Γ cx (.mk (.setOf value whole filter) sp) τ := by
+  obtain ⟨active,noRecs,sep,_⟩ := visitScope Γ here.path
   obtain ⟨nonempty,union,test⟩ := setScan plain scan
   have read := reachedLayout here keep
   have room : whole.length ≤ budget := Nat.le_of_lt_succ union.room
   cases whole with
   | nil => contradiction
   | cons hd rest =>
-    refine setComprehension here plain read active sep room recursive
+    refine setComprehension here plain read active sep room (by simp [noRecs])
       (fun s entry => union.children here.finalState (children s entry)) ?_
     intro s r m u a y σ entry run guard checked lay leave j Δ c localBind path
     apply body s r m u a y σ entry run guard checked lay leave j Δ c localBind path
@@ -543,7 +586,6 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
     (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
       (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp)))
-    (sep : Separate cx)
     (domain : ∀ s t b m σ, Check.enter.run before = .ok ((),s) →
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) →
@@ -566,6 +608,7 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
       ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r) :
     BodyExpr.Ready (k+2) Φ Γ cx (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
       [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) τ := by
+  have sep := (visitScope Γ here.path).2.2.1
   obtain ⟨same,paid,a,visit,base,site,child⟩ := nameMapScan plain scan
   refine checkedMapName here plain (reachedLayout here keep) same sep ?_ ?_
   · intro s t b m σ entry run note layout
@@ -611,9 +654,7 @@ theorem scannedTupleMap {keys : List SExpr}
     (keep : BodyStmt.TypeWrite.Survives cx z sp)
     (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk
       (.mapOf (.mk (.tuple keys) key) value whole) sp)))
-    (active : cx.active = [cx.key]) (sep : Separate cx)
     (free : cx.temp "mapKey" ∉ cx.live)
-    (recursive : ∀ x a r, (x,a,r) ∈ cx.recs → Φ x = some (a,r))
     (children : ∀ s u r m a z' out cs j last b y σ ξ,
       Check.enter.run before = .ok ((),s) → Check.enter.run s = .ok ((),u) →
       (Check.bindersAt (d+1) whole false).run u = .ok (r,m) →
@@ -636,6 +677,7 @@ theorem scannedTupleMap {keys : List SExpr}
         KeyValue k Φ Γ cx cs (whole.filterMap mapBinderName) last σ ξ value)) :
     BodyExpr.Ready (budget+2) Φ Γ cx
       (.mk (.mapOf (.mk (.tuple keys) key) value whole) sp) τ := by
+  obtain ⟨active,noRecs,sep,_⟩ := visitScope Γ here.path
   obtain ⟨check,union,paid⟩ := tupleMapScan plain scan
   obtain ⟨k,pos,eq,first,last⟩ := tupleBudget whole paid
   have amount : budget = k + whole.length := by omega
@@ -643,7 +685,7 @@ theorem scannedTupleMap {keys : List SExpr}
   have project := union.project
   rw [first] at project
   rw [last] at paid
-  refine checkedTupleMap here plain (reachedLayout here keep) check active sep free recursive ?_
+  refine checkedTupleMap here plain (reachedLayout here keep) check active sep free (by simp [noRecs]) ?_
   intro s u r m a z' out cs j endState b y σ ξ entry inner run visit shape exit slot fields
     body leave keyTy valTy
   obtain ⟨restore,stored,inputs,ih⟩ := children s u r m a z' out cs j endState b y σ ξ

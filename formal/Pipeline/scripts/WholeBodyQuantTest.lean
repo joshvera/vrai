@@ -443,7 +443,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
-    ``mapDomainValue, ``reachedLayout, ``tupleRead, ``UnionScan.children,
+    ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
     ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,

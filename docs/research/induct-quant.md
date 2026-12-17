@@ -1,5 +1,56 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 4, comprehension parents
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+proves that a successful non-sequence domain loop reaches the end.
+`setScan` excludes the zero-binder case and recovers both the projection
+and optional filter. `mapShape` reduces every scanned map comprehension
+to one matching name or a tuple that passed `keyMatches`.
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+combines these scans with the reached checks. Each parent below yields
+`BodyExpr.Ready` for an occurrence with no outer coercion. The table
+uses the parent fuel `n` and binder count `m`.
+
+| Parent | Checked child and allowance |
+| --- | --- |
+| `scannedSet` | Both filter and projection receive `n - 1 - m` at the same final union prefix. The value check starts after the filter. |
+| `scannedMapName` | The domain expression receives `n - 2` and the expected set type when one is supplied. The value receives `n - 1` after the checked name write. |
+| `scannedTupleMap` | The key receives `n - 1 - m` at the final union prefix. The value receives `n - 2 - m` after the completed `KeyPrefix` in the second scope. |
+
+`reachedLayout` derives the parent's `tyAt` read from the surviving
+post-check type slot. Compatibility suffices for the layout.
+`tupleRead` uses the recording flag preserved by the binder pass and
+the absence of a key expectation to recover the exact tuple type.
+
+`visitScope` follows the expression path to the enclosing statement.
+At a graph root, it recovers the state entry from the committed history.
+The statement moves preserve the active declaration and the empty list
+of recursive functions. The same path supplies receiver separation,
+tuple targets and spare let and pattern slots. The Boolean parent
+uses these facts too.
+
+The parent rules still require the surviving expression slots, pattern
+history, domain post-frames, recursive children and outer probe hypotheses.
+The tuple rule also needs lexical restoration and freshness of `mapKey`.
+These are local composition results. The enclosing induction must still
+connect them to selection, handle coercions and reproduce the whole-model
+regressions.
+
+The `experimental-whole-batch` audit includes thirteen scanner controls.
+At six units two Boolean binders permit a constant projection. Adding
+a negated filter needs seven. A single Boolean name needs four units
+for a map and five for a set. At nine units the two-field key fits but
+the doubly negated value needs ten. Three invalid shapes exercise a
+mismatched name, an extra binder and an empty tuple.
+
+The combined-source check through `lane_lean.py` ran these controls,
+both tuple-map regressions and 145 axiom reports. It used this checkpoint's
+ten family modules and `Tr.Expr` with checker dependencies cached at
+`d649aac1`, before `26740da7` added bound retention. The hosted build
+still needs to verify the full module graph.
+
 ## Checkpoint 3, binder induction and pattern lookup
 
 [BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
