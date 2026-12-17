@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
+import Pipeline.Surface.Tr.Whole.Records.CheckerTables
 
 /-! #440. A reached expression may use the map-entry, subset, scrutinee and
 flat-match temporaries without overwriting a source name or tuple alias. -/
@@ -224,6 +225,19 @@ private theorem roomAt {actual i b e w} (path : VisitPath rs c actual i b e w n)
   | guarded _ _ _ _ _ _ room => exact room.deeper
   | subset _ _ _ _ _ _ room => exact room.deeper
   | arm _ _ _ _ _ _ _ scope _ _ _ _ room => exact room.arm scope
+  | _ => assumption
+
+/-- Both kinds of roots come from a completed model check. In particular,
+the visibility of nominal types follows from the pass schedule. -/
+theorem VisitPath.noOpaque {actual i b e w} (path : VisitPath rs c actual i b e w n) :
+    st.opaqueTys = [] := by
+  suffices ∃ g m, Check.checkModel g m true = .ok st by
+    obtain ⟨_,_,checked⟩ := this
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    exact BodyHistory.Pass.noOpaque history
+  induction path with
+  | root checked _ _ => exact ⟨_,_,checked⟩
+  | predicate site | returned site _ _ | guard site | guardLet site => exact site.checked
   | _ => assumption
 
 theorem VisitPath.entrySpace {actual i b e w} (path : VisitPath rs c actual i b e w n) :

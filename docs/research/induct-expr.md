@@ -176,6 +176,15 @@ and its comparison fuel under the right set's temporary. The proof
 uses `VisitPath.subsetSpace` and `Frame.temporary` to descend with
 the extended target environment.
 
+`VisitPath.noOpaque` follows each path back to a successful model check.
+The shared `BodyHistory.Pass.noOpaque` theorem then gives an empty list
+of opaque types at the final state. This supplies visibility for atoms,
+constructors, stored fields and match scrutinees. `RetainsType` asks
+only for stability of the relevant nominal row, which follows from
+`Pass.Tables.rows` once the checker interval to the final state is
+known. `RetainsType.declaration` rules out an out-of-bounds default
+for struct and variant reads. The interval itself remains open.
+
 Checkpoint 14 narrowed two obligations. `patternFacts` and `scanVisits` replace
 `patternHistory` and `scanPathBudget` respectively.
 
@@ -225,9 +234,9 @@ Direct bit-vector literals use the existing `trAt` shortcut.
   through earlier successes. Only a non-fuel refusal permits ordered
   retry after a flat attempt.
 
-`patternFacts` still needs variant visibility, the local pattern and
-body effects above, constructor lookup agreement and a replay of
-expanded alternatives exporting the bindings used by the shared body.
+`patternFacts` still needs the local pattern and body effects above,
+constructor lookup agreement and a replay of expanded alternatives
+exporting the bindings used by the shared body.
 Selected payloads need agreement of the field indices and visible names
 with the checker. `scanVisits` is discussed below. Action matches are
 outside this value rule.
@@ -249,9 +258,9 @@ Checkpoint 10 removes the separate `bitDigits` obligation. Both the
 literal and unary-minus cases use `PathBudget.digits`. Checkpoint 14
 recovers the exact prefix test from a successful scan of the literal.
 
-The field case splits into two obligations. `fieldOwner` needs the same
-visible struct at the final owner on a hit, or agreement of the
-effective resolution with the terminal write on a miss. `derivedField`
+The field case splits into two obligations. `fieldOwner` needs a stable
+owner row on a hit, or agreement between the effective resolution
+and the terminal write on a miss. `derivedField`
 still needs the selected method, receiver and inline body. Given the
 recording laws, `Descent.storedTerm` derives the base translation by
 induction and projects the checked slot.
@@ -296,14 +305,17 @@ slot with the final effective read. `constReplay` still needs the write
 to survive `constTyAt`, as well as the value unit, bound owner and
 substitution-indexed cache for translating the constant.
 For atoms, `atomTerm` constructs the literal at the translated base plus
-the recorded index. `atomLayout` still needs the visible declaration.
+the recorded index. `atomLayout` still needs correspondence between
+the atom table entry and an atoms declaration.
 
 `ctorTerm` covers ordinary and generic paths. Both pay the extra step
 for `trPath` in the local `PathBudget` premise. `variantAfter` shows the
 constructor list can be read at the actual body exit. `ctorPayload`
-still needs a matching visible declaration under substitution and an
-in-bounds index for ordinary paths. Generic members get the bound
-directly from `findIdx?`. Given these facts, `DeclaredCtors.payload`
+still needs a stable nominal row under substitution and an in-bounds
+index for ordinary paths. Generic members get the bound directly from
+`findIdx?`. `RetainsType.constructors` uses the bound to exclude a
+missing constructor list. It recovers the declared variant or the
+built-in option constructors. `DeclaredCtors.payload`
 derives every payload layout and `nullaryAt` injects the selected
 Boolean placeholder even when other constructors take fields. These
 are conditional translation results. The frozen reachability judgment,
@@ -421,7 +433,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 200 named results for dependencies outside `propext`,
+It checks 204 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate

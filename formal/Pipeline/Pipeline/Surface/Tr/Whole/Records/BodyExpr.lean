@@ -444,20 +444,56 @@ def PathRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
     ResolutionAt c p.span z
 
-/-- Transfer the constructor list from the actual body result to the
-final declaration. Bare names can obtain an index from the constructor
-table. Generic members already have a bound from findIdx?. -/
+/-- Only the nominal type actually read by the checker needs a stable
+row. Built-in options have no row to preserve. -/
+def RetainsType (z st : St) (t : Check.Ty) : Prop :=
+  ∀ i, t = .def_ i → i < z.types.size → st.types[i]? = z.types[i]?
+
+theorem retainsTypeOfTables {z : St} (tables : BodyHistory.Pass.Tables z st) (t : Check.Ty) :
+    RetainsType z st t :=
+  fun i _ => tables.rows i
+
+theorem RetainsType.declaration {z : St} {id kind}
+    (same : RetainsType z st (.def_ id)) (read : z.types[id]!.kind = kind)
+    (real : (default : Check.TypeDef).kind ≠ kind) :
+    ∃ name, st.types[id]? = some ⟨name,kind⟩ := by
+  by_cases h : id < z.types.size
+  · rw [getElem!_pos z.types id h] at read
+    rw [same id rfl h,Array.getElem?_eq_getElem h,← read]
+    exact ⟨_,rfl⟩
+  · rw [getElem!_neg z.types id h] at read
+    exact False.elim (real read)
+
+/-- A valid index rules out both a missing list and the default row
+of the checker's unchecked array lookup. -/
+theorem RetainsType.constructors {z : St} {t cs j}
+    (same : RetainsType z st t) (clear : st.opaqueTys = [])
+    (decl : (Check.variantCtors t).run z = .ok (cs,z))
+    (bound : j < (cs.getD []).length) : DeclaredCtors st t (cs.getD []) := by
+  rw [BodyStmt.Guard.variantRun] at decl
+  cases decl
+  cases t <;> try exact False.elim ((Nat.not_lt_zero _) bound)
+  case option => exact .option
+  case def_ id =>
+    simp only [BodyStmt.Guard.variants] at bound ⊢
+    cases read : z.types[id]!.kind <;> rw [read] at bound <;>
+      try exact False.elim ((Nat.not_lt_zero _) bound)
+    obtain ⟨_,row⟩ := same.declaration read (by intro bad; contradiction)
+    exact .variant (by rw [clear]; rfl) row
+
+/-- Keep the relevant declaration row and bound the bare constructor
+table index. Generic members already have a bound from findIdx?. -/
 def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {p kind sp d b w n raw z cs i}, PathForm p kind →
     ValuePath rs c (d+2) b (.mk kind sp) w n →
     (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
     c.resAtRec c.unit p.span = some (.ctor raw.ty i) →
     (Check.variantCtors raw.ty).run z = .ok (cs,z) →
-    ∃ ds, cs = some ds ∧ DeclaredCtors c.st raw.ty ds ∧ (kind = .path p → i < ds.length)
+    RetainsType z c.st raw.ty ∧ (kind = .path p → i < (cs.getD []).length)
 
 theorem ctorTerm {p kind a u cs j}
     (form : PathForm p kind) (budget : PathBudget rs cx)
-    (writes : PathRecording rs cx) (ctors : CtorRecording rs cx)
+    (writes : PathRecording rs cx) (ctors : CtorRecording rs cx) (state : cx.st = st)
     (plain : cx.wantAtRec cx.unit sp = none)
     (path : ValuePath rs cx (d+2) before (.mk kind sp) want n)
     (run : (Check.exprBodyAt d (.mk kind sp) want).run before = .ok (v,after))
@@ -469,8 +505,10 @@ theorem ctorTerm {p kind a u cs j}
     ∃ t, tr n Φ Γ cx (.mk kind sp) = .ok ⟨τ,t⟩ := by
   have enough := (budget path).2.2.1 p form
   have resolved := (writes form path run).read write
-  obtain ⟨ds,rfl,same,fromTable⟩ := ctors form path run resolved (variantAfter decl write)
-  have bound : j < ds.length := index.elim fromTable (fun h => h)
+  have atExit := variantAfter decl write
+  obtain ⟨row,fromTable⟩ := ctors form path run resolved atExit
+  have bound : j < (cs.getD []).length := index.elim fromTable (fun h => h)
+  have same := row.constructors (by rw [state,path.noOpaque]) atExit bound
   obtain ⟨ts,payload,rfl,hit⟩ := same.payload bound empty layout
   obtain ⟨tm,ok⟩ := nullaryAt (Φ := Φ) (Γ := Γ) hit
   obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
@@ -1039,9 +1077,8 @@ theorem Descent.componentTerm {x : SExpr} {j : Nat} {js}
   rw [show n-1+1 = n by omega] at term
   exact ⟨σ,field,componentValue plain read mapped atIndex term⟩
 
-/-- Only the declaration and recording history remain open. On a hit,
-the checked owner must still describe the same visible struct. A miss
-records a derived call at the field name, not at the expression span. -/
+/-- A hit needs stability of the owner's row. A miss records a
+derived call at the field name. -/
 def FieldRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {i b x f s w n raw z base m owner fs},
     ValuePath rs c (i+3) b (.mk (.field x f) s) w (n+1) →
@@ -1049,7 +1086,7 @@ def FieldRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (Check.exprAt i x none).run b = .ok (base,m) →
     base.ty = .def_ owner → m.types[owner]!.kind = .struct fs →
     if (fs.find? (·.name == f.text)).isSome then
-      c.st.opaqueTys.contains owner = false ∧ ∃ name, c.st.types[owner]? = some ⟨name,.struct fs⟩
+      RetainsType m c.st (.def_ owner)
     else ResolutionAt c f.span z
 
 /-- Recover the first declared slot and its layout from the base check
@@ -1073,7 +1110,8 @@ theorem Descent.storedTerm {x : SExpr} {f : Ident}
     contradiction
   | stored hit result _ =>
     simp only [hit,Option.isSome_some,↓reduceIte] at record
-    obtain ⟨visible,name,decl⟩ := record
+    obtain ⟨name,decl⟩ := record.declaration kind (by intro bad; contradiction)
+    have visible : cx.st.opaqueTys.contains owner = false := by rw [frame.finalState,path.noOpaque]; rfl
     have edge := VisitPath.stored path plain stored
     have read := history.unhinted go.budget edge child (by rw [ty]; intro can; contradiction)
     obtain ⟨site,room,_⟩ := go.budget edge
@@ -1192,7 +1230,6 @@ def MatchHistory (d n : Nat) (c : Cx) (b : St) (x : SExpr) (arms : List Arm)
     (Check.exprAt d x none).run b = .ok (y,a) → ArmSchedule d arms y.ty sp a w v z →
     (t = y.ty ∨ (Check.narrowsToNat y.ty .nat = true ∧ t = .nat)) →
     c.checkTy x.sp = .ok t →
-    (∀ i, t = .def_ i → c.st.opaqueTys.contains i = false) ∧
     PatternFacts c d arms y.ty v.ty a w k
 
 /-- Every translation of an arm body uses its original checker input,
@@ -1207,7 +1244,11 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
   intro k y a t σ s fuel child schedule origin recorded layout translated
   subst n
   have go := descend.toDescent
-  obtain ⟨visible,facts⟩ := history rfl child schedule origin recorded
+  have facts := history rfl child schedule origin recorded
+  have visible : ∀ i, t = .def_ i → cx.st.opaqueTys.contains i = false := by
+    intro i _
+    rw [frame.finalState,path.noOpaque]
+    rfl
   obtain ⟨rows,flat⟩ := facts.history schedule origin
   have scan : ArmScan cx t k arms := (go.budget path).2.2.2 plain k t rfl recorded
   have start := frame.transport (go.stable (.scrutinee path plain) child)
@@ -1743,7 +1784,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have writes : PathRecording rs c := by
     sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
-    sorry -- [ctorPayload] valid plain index and visible declaration under alias and generic substitution
+    sorry -- [ctorPayload] plain index bound and row stability through aliases and generic substitution
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
   by_cases setForm : ∃ es, kind = .set es
   · obtain ⟨es,rfl⟩ := setForm
@@ -1784,14 +1825,14 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         sorry -- [constReplay] constTy preserves the write, value unit, bound owner and substitution-indexed const cache
       | atom single found entry ty ctx write =>
         rename_i id j _ _
-        obtain ⟨name,names,visible,decl⟩ : ∃ name names, st.opaqueTys.contains id = false ∧
-            st.types[id]? = some ⟨name,.atoms names⟩ := by
-          sorry -- [atomLayout] model atom table entry retains a visible atoms declaration
+        have visible : st.opaqueTys.contains id = false := by rw [reached.path.noOpaque]; rfl
+        obtain ⟨name,names,decl⟩ : ∃ name names, st.types[id]? = some ⟨name,.atoms names⟩ := by
+          sorry -- [atomLayout] the model atom table entry retains its atoms declaration
         obtain ⟨layout,term⟩ := atomTerm (Φ := Φ) (Γ := Γ) (k := m) (p := p)
           plain (resolved.read write) visible decl
         exact ⟨.atom,ty.symm ▸ layout,_,term⟩
       | ctor pick decl empty write =>
-        exact ⟨target,rawLayout,ctorTerm .simple budget writes ctors plain reached.path checked
+        exact ⟨target,rawLayout,ctorTerm .simple budget writes ctors reached.finalState plain reached.path checked
           (reached.finalState.symm ▸ rawLayout) decl (.inl rfl) empty write⟩
   | genericPath p args member =>
     cases member with
@@ -1803,12 +1844,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | some m =>
       obtain ⟨_,_,_,_,_,_,_,_,decl,hit,empty,write⟩ := genericRun checked
       have bound := (List.findIdx?_eq_some_iff_findIdx_eq.mp hit).1
-      exact ⟨target,rawLayout,ctorTerm .member budget writes ctors plain reached.path checked
+      exact ⟨target,rawLayout,ctorTerm .member budget writes ctors reached.finalState plain reached.path checked
         (reached.finalState.symm ▸ rawLayout) decl (.inr bound) empty write⟩
   | field x f =>
     by_cases stored : c.resAtRec c.unit f.span = none
     · have fields : FieldRecording rs c := by
-        sorry -- [fieldOwner] visible declaration at the checked owner, or effective resolution of the derived write
+        sorry -- [fieldOwner] stable owner row or effective resolution of the derived write
       exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
     · sorry -- [derivedField] selected derived key, receiver and inline function body
   | component => exact go.componentTerm (history.bases budget) plain reached.toFrame reached.path checked
@@ -1895,7 +1936,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
     apply descend.matchBranches plain reached.toFrame reached.path rawLayout
-    sorry -- [patternFacts] visibility, local checker effects, ICR#4 reads, alternative exports and named or positional payload writes
+    sorry -- [patternFacts] local checker effects, ICR#4 reads, alternative exports and named or positional payload writes
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,
