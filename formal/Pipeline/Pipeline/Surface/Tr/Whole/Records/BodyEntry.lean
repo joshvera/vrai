@@ -88,13 +88,17 @@ private def recordedEntry (key : String) : Check.M St := do
   let some b ← pendingEntry key | Check.err default "missing recorded entry"
   return b
 
+/-- Replay the recording prefix up to the selected callable's block. -/
+def entryAt (st : St) (key : String) : Except Check.Diag St :=
+  ((recordedEntry key).run (recordingStart st)).map Prod.fst
+
 /-- The equality covers the entire St, including scopes, substitutions,
 receiver and recording history. Deriving this projection by inversion of
 the committed run is the shared trace obligation. -/
 structure CommittedEntry (st : St) (key : String) (start : St) : Prop where
   recorded : ∃ info final, (Check.run false).run (recordingStart st) = .ok (info,final) ∧
     st = { final with effects := st.effects }
-  atEntry : ((recordedEntry key).run (recordingStart st)).map Prod.fst = .ok start
+  atEntry : entryAt st key = .ok start
 
 theorem entryUnique {key : String} (x : CommittedEntry st key before)
     (y : CommittedEntry st key after) : before = after :=

@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.BodyEntry
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
 /-! Graph-level controls for #440. Demand a successful recording check even
@@ -8,6 +9,7 @@ of a source limit. -/
 namespace WholeBodyLimits
 open Surface
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyEntry (Entry entryAt)
 
 private def ident (x : String) (lo : Nat) : Ident := ⟨x, lo, lo + x.utf8ByteSize⟩
 private def path (x : String) (lo : Nat) : Path := ⟨[ident x lo], (ident x lo).span⟩
@@ -79,6 +81,64 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
     | .error reason, wanted =>
       unless some reason == wanted do
         throw <| IO.userError s!"{label} got {reason}, expected {wanted}"
+
+private def testPredicate (body : Block) : FnItem :=
+  ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
+    body, ⟨347,425⟩, []⟩
+
+private def fieldX : Expr :=
+  .mk (.field (.mk .selfValue ⟨390,394⟩) (ident "x" 395)) ⟨390,396⟩
+
+private def fieldRead (b : Check.St) : Except Check.Diag Check.Ty := do
+  let (v,_) ← (Check.exprAt (checkDepth-1) fieldX none).run b
+  return v.ty
+
+private def firstField (start : Check.St) : Except Check.Diag Check.Ty :=
+  Check.enter.run start >>= fun p => fieldRead p.2
+
+-- A Bool replay cannot supply the Int recording's first let, even if
+-- both receivers have the same nominal ID.
+example {st other : Check.St} {rs : RequestRoots st} {r : Root} {c : Pipeline.Surface.Tr.Cx}
+    (retained : (entryAt st r.key >>= firstField) = .ok .int)
+    (crossed : fieldRead other = .ok .bool) :
+    ¬ Entry rs false r other c := by
+  intro h
+  obtain ⟨start,_,committed,_,_,_,_,entered,_⟩ := h.block
+  rw [committed.atEntry] at retained
+  change firstField start = .ok .int at retained
+  unfold firstField at retained
+  rw [entered] at retained
+  change fieldRead other = .ok .int at retained
+  rw [crossed] at retained
+  cases retained
+
+private def fieldOwner (name : String) (initial : Expr) (expected : Check.Ty) : IO Check.Ty := do
+  let y := Pattern.mk (.path (path "y" 384)) ⟨384,385⟩
+  let pred := testPredicate (.mk [.let_ y none fieldX ⟨380,397⟩]
+    (.mk (.bool true) ⟨400,404⟩) ⟨378,406⟩)
+  let g := graph (ty name 45) (some initial) (predicate := some pred)
+  observe name g (typeAt 390 396 expected)
+  let .ok st := Check.checkModel g "demo" true | throw <| IO.userError "missing field recording"
+  let .ok start := entryAt st "State::test" | throw <| IO.userError "missing test entry"
+  let .ok found := firstField start | throw <| IO.userError "failed to check self.x"
+  unless start.body.hasSelf && found == expected do
+    throw <| IO.userError s!"wrong receiver or field type for {name}"
+  return start.body.selfTy
+
+#eval show IO Unit from do
+  let intOwner ← fieldOwner "Int" (.mk (.int 1) ⟨115,116⟩) .int
+  let boolOwner ← fieldOwner "Bool" (.mk (.bool true) ⟨115,119⟩) .bool
+  unless intOwner == boolOwner do throw <| IO.userError "receiver IDs must coincide"
+  let pat (x : String) (i : Nat) : Pattern := .mk (.path (path x i)) (ident x i).span
+  let pair := Pattern.mk (.tuple [pat "a" 387, pat "b" 390]) ⟨386,392⟩
+  let rhs := Expr.mk (.tuple [.mk (.bool true) ⟨396,400⟩, .mk (.bool false) ⟨402,407⟩]) ⟨395,408⟩
+  let tail := Expr.mk (.component (ref "(tuple)" 412) 0 ⟨420,421⟩) ⟨412,421⟩
+  let nested := Expr.mk (.block (.mk [.let_ pair none rhs ⟨382,409⟩] tail ⟨381,423⟩)) ⟨381,423⟩
+  let pred := testPredicate (.mk [] nested ⟨378,425⟩)
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) (predicate := some pred)
+  observe "nested tuple slot" g fun st =>
+    st.resAt.get? (0,412,419) == some (.local_ "(tuple)") && typeAt 412 421 .bool st
+  IO.println "Checked crossed field recordings and the nested tuple slot"
 
 #eval show IO Unit from do
   let int := ty "Int" 45

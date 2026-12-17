@@ -25,11 +25,12 @@ The selection equation fixes the ordered roots. The induction retains
 the raw value and post-state, the effective result and final state,
 and the exact checker depth and remaining translation fuel.
 
-* `Entry` identifies the selected initializer, successor or indexed Boolean
-  predicate, its installed declaration and signature, the target entry
-  context and a successful check of that block starting in the right unit
-  and callable. `ValuePath` tracks the expression, state, expectation,
-  checker depth and remaining translation fuel from that entry.
+* [BodyEntry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEntry.lean)
+  supplies both families with `Entry` and `CommittedEntry`. The selected
+  initializer, successor or indexed predicate starts in the complete
+  pre-block state replayed from the recording input. `ValuePath` tracks
+  the expression, state, expectation, checker depth and remaining
+  translation fuel from that entry.
 * `ExprReached` requires a recording model check, a successful source
   scan and site check, and the same intrinsic value in the recording
   wrapper. The value continuation is `expectedV`. Its input must be
@@ -37,11 +38,19 @@ and the exact checker depth and remaining translation fuel.
   coercion and is the result of the enclosing `exprAt`. That type fixes
   the target layout before induction. The direct branch uses the raw
   layout only when it agrees. Coercion and lookup agreement remain open.
-* `Scope` relates visible bindings and the receiver to their layouts
-  under every environment extension preserving existing variables.
+* `Scope` relates visible bindings and the receiver to their layouts.
+  `scopeExtend` preserves that evidence under fresh extensions.
   `selfRun` recovers the receiver guard and type from the checker.
   `ExprReached.selfPresent` and two Lean examples exclude a missing
   receiver and a Boolean value passed to an Int continuation.
+
+[WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+checks two recordings with the same receiver ID and different types for
+`self.x`. The rejection proof uses the committed prefix and scope entry to
+exclude the Bool read from the Int entry. A second graph reads component
+zero of `"(tuple)"` inside a nested block. Both families use the ordered
+writes in [Pattern](../../formal/Pipeline/Pipeline/Surface/Tr/Pattern.lean).
+The statement controls exercise shadowing in both directions.
 
 These are local premises. The shared proof must recover the actual block
 entry and subsequent sites from the same model run, extend the paths

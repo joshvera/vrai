@@ -96,7 +96,8 @@ their own lookup laws in the mutual proof.
 The inductions use `BodyLimits.roots st = .ok rs` to recover occurrence
 uniqueness. `StmtReached` is a local projection of the
 [proposed shared judgment](whole-cache-coherence.md#shared-reachability-judgment).
-`Entry` identifies init, next or an indexed test. `CommittedEntry`
+The shared [BodyEntry](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEntry.lean)
+module identifies init, next or an indexed test through `Entry`. `CommittedEntry`
 requires the complete pre-block state to equal the state at the selected
 callable key in the recording prefix. The prefix starts with the resolved
 units, model and plain bindings, executes preceding declarations and
