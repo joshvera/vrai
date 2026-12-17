@@ -58,42 +58,52 @@ class Pipeline(unittest.TestCase):
             previous = current
         self.assertEqual(self.output(scope, PACKAGE="surface"), "prefix=lake-surface-")
 
-    def test_release_only_reuses_matching_build_inputs(self):
+    def test_release_build_runs_after_dependency_restore(self):
         steps = self.jobs["build"]["steps"]
-        key, = [step for step in steps if step.get("id") == "release-key"]
-        cache, = [step for step in steps if step.get("id") == "release"]
-        self.assertEqual(cache["with"]["key"], "${{ steps.release-key.outputs.key }}")
-        self.assertNotIn("restore-keys", cache["with"])
-        self.assertEqual(set(cache["with"]["path"].splitlines()), {
-            "spock/target/release/spock", "spock/target/release/examples/walk_dump"})
+        cache, = [s for s in steps if s.get("uses", "").startswith("Swatinem/rust-cache@")]
+        self.assertEqual(cache["with"]["cache-workspace-crates"], "false")
+        self.assertEqual(cache["with"]["cache-bin"], "false")
+        build, = [s for s in steps if "cargo +1.97 build --locked --release -p spock-cli" in s.get("run", "")]
+        self.assertLess(steps.index(cache), steps.index(build))
+        self.assertNotIn("if", build)
+        self.assertIn("cargo +1.97 build --locked --release -p spock_engine --example walk_dump", build["run"])
 
-        self.git("init", "-q")
-        # The key only queries the compiler version. Don't install a toolchain for this test.
-        compiler = self.root / "rustc"
-        compiler.write_text('#!/bin/sh\necho "$VERSION"\n')
-        compiler.chmod(0o755)
+    def test_packaging_rejects_each_substituted_release_binary(self):
+        steps = self.jobs["build"]["steps"]
+        record, = [s for s in steps if "> \"$RUNNER_TEMP/release.sha256\"" in s.get("run", "")]
+        package, = [s for s in steps if "tar -cf pipeline.tar" in s.get("run", "")]
 
-        def release(version="1.97"):
-            return self.output(key, PATH=f"{self.root}:{os.environ['PATH']}", VERSION=version,
-                               ImageOS="ubuntu", ImageVersion="1", RUNNER_ARCH="X64")
+        def run(step):
+            return subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=self.root,
+                                  env={**os.environ, "RUNNER_TEMP": str(self.root)},
+                                  capture_output=True, text=True)
 
-        def change(name):
-            path = self.root / name
+        for name in ("ast", "ir", "src"):
+            (self.root / name).mkdir()
+        for name in ("specs.txt", "graphs.jsonl", "corpus.tar"):
+            (self.root / name).write_text("fixture")
+        release = self.root / "spock/target/release"
+        targets = [release / "spock", release / "examples/walk_dump"]
+        for path in [*targets, self.root / "formal/Pipeline/.lake/build/bin/pipeline",
+                     *(release / "examples" / name for name in ("ast_dump", "ir_dump", "surface_ast_dump"))]:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("changed")
-            self.git("add", name)
-            self.git("-c", "user.name=CI", "-c", "user.email=ci@example.org",
-                     "-c", "commit.gpgSign=false", "commit", "-qm", name)
-            return release()
+            path.write_text("#!/bin/sh\necho original\n")
+            path.chmod(0o755)
 
-        previous = change("spock/Cargo.lock")
-        self.assertEqual(change("formal/Pipeline/Proof.lean"), previous)
-        self.assertNotEqual(release("1.98"), previous)
-        for name in ("spock/src/lib.rs", "tools/spock/walk_dump.rs", ".cargo/config.toml",
-                     ".github/workflows/pipeline.yml"):
-            current = change(name)
-            self.assertNotEqual(previous, current, name)
-            previous = current
+        run(record).check_returncode()
+        run(package).check_returncode()
+        archive = self.root / "pipeline.tar"
+        archive.unlink()
+        for path in targets:
+            with self.subTest(binary=path.name):
+                original = path.read_bytes()
+                # Same permissions, size and version output, different contents.
+                path.write_bytes(original.replace(b"echo ", b"echo\t"))
+                result = run(package)
+                path.write_bytes(original)
+                self.assertNotEqual(result.returncode, 0, f"packaged substituted {path.name}")
+                self.assertIn(f"{path.name}: FAILED", result.stdout)
+                self.assertFalse(archive.exists())
 
     def test_all_checks_are_required(self):
         self.assertIn("pipeline-required", self.jobs)
