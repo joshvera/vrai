@@ -2,13 +2,25 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 370 named
+The `experimental-whole-batch` recipe builds it and checks all 376 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
 ## Checkpoint 6, expression slots at committed visits (ICR #6)
+
+[Annotation.same](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtAnnotation.lean)
+proves that two successful checks of a tuple of any depth or a range
+with literal endpoints agree when no component needs lookup. The runs
+may have different budgets, caches and substitutions. Both fresh and
+cached writes return the requested endpoint key, including when the
+exclusive upper bound cannot be decremented in place.
+`LetLookups.annotation` uses this proof before an ordinary RHS or an
+action probe. The remaining declaration law covers paths, trait
+selection, nonliteral bounds and tuples containing them. The gate
+rechecks nested inclusive and exclusive ranges and verifies that a
+path can change type under substitution.
 
 [StmtReached.valueWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
 locates the checked RHS after a negative action probe. The scan rules
@@ -646,7 +658,7 @@ from the history and checked heads. The child proofs supply lexical scope
 and owner preservation. Checker effects carry the unit and recording
 flag. A successful pattern retains the caller's final checker state.
 
-* `LetLookups` covers declaration stability at annotated ordinary lets
+* `LetLookups` covers declaration stability for lookup-dependent annotations
   and the remaining checker facts at calls. A value call resolving to a
   function needs its pure signature. A bound action needs its instance
   owner, preservation of the written resolution through later checks

@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtAnnotation
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMode
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtHead
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtOccurrence
@@ -300,13 +301,13 @@ theorem StmtReached.boundSignature {call}
     rfl
 
 /-- These are occurrence lookup laws. The declaration law is needed
-only at an annotation, and the action law only at a syntactic call.
+only for lookup-dependent annotations, and the action law only at a call.
 They contain no statement translations. -/
 structure LetLookups (rs : RequestRoots st) : Prop where
   declaration : ∀ {step d b p te e s xs tail n Γ c w z t},
     StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c →
     BeforeRhs (p := p) step d b (some te) e w z →
-    AtDeclaration (scanCx c) te t → w = some t
+    Annotation.NeedsLookup te → AtDeclaration (scanCx c) te t → w = some t
   /-- Only a resolution without a matching local function still needs
   an origin argument. The positive case follows from valueSignature. -/
   valueCall : ∀ {d b p ann e s xs tail n Γ c w z sp recv args k v u},
@@ -321,6 +322,27 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     (Calls.Written z c.key c.unit sp call.key → Calls.Clear c sp →
       c.resAtRec c.unit sp = some (.fn call.key)) ∧
     c.st.fxOps.lookup call.key = none
+
+/-- Recover the annotation read before the RHS or its action probe.
+Structural annotations replay independently of the caller's state. -/
+theorem LetLookups.annotation (laws : LetLookups rs)
+    (here : StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c)
+    (start : BeforeRhs (p := p) step d b (some te) e w z)
+    (decl : AtDeclaration (scanCx c) te t) : w = some t := by
+  by_cases need : Annotation.NeedsLookup te
+  · exact laws.declaration (d := d) here start need decl
+  have read : ∃ a, ((some te).mapM (Check.tyAt d)).run b = .ok (w,a) := by
+    cases step with
+    | false => exact ⟨z,start⟩
+    | true =>
+      obtain ⟨_,a,h,_⟩ := start
+      exact ⟨a,h⟩
+  obtain ⟨_,run⟩ := read
+  rw [Option.mapM_some,← bind_pure_comp] at run
+  obtain ⟨_,_,ty,ret⟩ := bindRun run
+  cases ret
+  obtain ⟨_,_,_,checked⟩ := decl
+  exact congrArg some (Annotation.same (f := checkDepth) need ty checked)
 
 /-- The negative action probe belongs to the committed prefix. A choice
 or a successful probe has no ordinary expression check at this site. -/
@@ -417,7 +439,7 @@ theorem LetLookups.ordinary (selected : BodyLimits.roots st = .ok rs)
       · obtain ⟨_,_,check,_⟩ := start
         cases check; rfl
     | some h =>
-      refine ⟨laws.declaration (d := d) here start h.1,?_⟩
+      refine ⟨laws.annotation (d := d) here start h.1,?_⟩
       simp [Replay,Option.mapM,replayRead h.2]; rfl
   obtain ⟨rfl,replay⟩ := same
   refine ⟨replay,rhs,?_⟩

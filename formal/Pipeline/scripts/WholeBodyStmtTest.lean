@@ -938,6 +938,47 @@ theorem clashBlocksRead {z : St} {c : Cx} {sp : Span}
     | throw (IO.userError "accepted conflicting instance type")
   IO.println "Checked tuple coercions, literal narrowing and instance type conflicts"
 
+private def rangeAnn (incl : Bool) : TypeExpr :=
+  .mk (.range (.mk (.int 0) ⟨80,81⟩) (.mk (.int 3) ⟨84,85⟩) incl) ⟨80,85⟩
+
+private def nestedAnn : TypeExpr :=
+  .mk (.tuple [rangeAnn true,.mk (.tuple [rangeAnn false]) default]) default
+
+private def pathAnn : TypeExpr := .mk (.path ⟨[⟨"T",default⟩],default⟩ []) default
+
+theorem nestedClosed : ¬ Annotation.NeedsLookup nestedAnn := by
+  have closed (i : Bool) : ¬ Annotation.NeedsLookup (rangeAnn i) := by
+    intro need
+    cases need with
+    | range bad => exact bad ⟨0,3,_,_,rfl,rfl⟩
+  intro h
+  cases h with
+  | component mem child =>
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+    rcases mem with rfl | rfl
+    · exact closed true child
+    cases child with
+    | component m c =>
+      simp only [List.mem_singleton] at m
+      exact closed false (m ▸ c)
+
+theorem nestedOpen : Annotation.NeedsLookup
+    (.mk (.tuple [nestedAnn,pathAnn]) default) :=
+  .component (.tail _ (.head _)) .path
+
+#eval show IO Unit from do
+  let .ok (a,u) := (Check.tyAt 10 nestedAnn).run start
+    | throw (IO.userError "fresh literal endpoint check failed")
+  let .ok (b,_) := (Check.tyAt 12 nestedAnn).run { u with tySubst := [("T",.bool)] }
+    | throw (IO.userError "cached literal endpoint check failed")
+  unless a == .tuple [.range "0" "3", .tuple [.range "0" "2"]] && a == b do
+    throw (IO.userError "nested inclusive and exclusive ranges failed to replay")
+  let .ok (.bool,_) := (Check.tyAt 10 pathAnn).run { start with tySubst := [("T",.bool)] }
+    | throw (IO.userError "missing Bool substitution")
+  let .ok (.int,_) := (Check.tyAt 10 pathAnn).run { start with tySubst := [("T",.int)] }
+    | throw (IO.userError "missing Int substitution")
+  IO.println "Checked nested range replay and substitution-dependent annotations"
+
 /-- A change in the result type is visible even when the key, item,
 arity and action kind stay the same. -/
 theorem pairSignature {z : St} (kept : Calls.Link actionStart z)
@@ -1072,6 +1113,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``replayRead, ``StmtReached.notChoice, ``StmtReached.predicateRead, ``StmtReached.actionRead,
     ``StmtReached.matchRead,
     ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
+    ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``LetLookups.annotation, ``nestedClosed, ``nestedOpen,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
     ``LetLookups.valueReads, ``pairNoAction,
     ``annotationOwner, ``actionCallOwner, ``exprOwner, ``probeOwner, ``BeforeRhs.owner,
