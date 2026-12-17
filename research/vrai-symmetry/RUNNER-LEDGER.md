@@ -68,6 +68,25 @@ refused at byte ranges 683–705, 675–697 and 380–402 respectively.
 MEET reached 1,002 distinct states at depth three. These clean controls
 earn no historical detection credit.
 
+### Preliminary warm pair
+
+Opening balance **3,047 seconds (50m47s)**. The warm control ceiling is
+420s and the warm contract ceiling is 960s. GitHub rejected the initial
+control dispatch by raw SHA at 08:24Z on 2026-12-17 (HTTP 422, no such
+ref). No run was created and the charge was zero.
+
+The named ref `codex/vrai-in-vrai-v2-warm` pins the clean revision
+`f0207aa42deab92288467ddf76d595a1f44676e1`. Wall time runs from workflow
+creation to completion, including queues. Only active job durations are
+charged to the ledger.
+
+| Arm | Registration | Build | Contract | Log scan | Charged | Wall | Balance |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [Control](https://github.com/vrai-lang/vrai/actions/runs/50010545332) | 13 | 124 | 0 | 5 | 142 | 203 | 2,905 |
+
+The control passed, leaving **2,905 seconds (48m25s)** before the contract.
+This covers its full 960s ceiling.
+
 ## M1, independent V1 acceptance
 
 The [#458 follow-up ledger](https://github.com/vrai-lang/vrai/blob/ea378830b4478ea17ecba1b851fca04e777a5dff/research/vrai-symmetry/RUNNER-LEDGER.md)
