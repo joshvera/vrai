@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.BodyEntry
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRuns
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
 /-! Graph-level controls for #440. Limit fixtures require a successful recording
@@ -384,6 +385,35 @@ private def recursivePredicate (depth : Nat) : Graph :=
       unless depth == 200 && msg == Pipeline.Surface.Tr.exhausted do
         throw <| IO.userError s!"E{depth} translation failed: {msg}"
   IO.println "Checked recursive predicate fuel at E1 and E200"
+
+-- The action probe misses this quantifier. The checker then checks
+-- choose s in {self} { true } as a value of the model's state type.
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr in
+#eval show IO Unit from do
+  let domain := Expr.mk (.set [.mk .selfValue ⟨394,398⟩]) ⟨393,399⟩
+  let s := Binder.mk (.mk (.path (path "s" 388)) ⟨388,389⟩) (.in_ domain) ⟨388,399⟩
+  let choice := Expr.mk (.quant .choose [s] (.mk [] (.mk (.bool true) ⟨402,406⟩)
+    ⟨400,408⟩)) ⟨381,408⟩
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) (nextTail := some choice)
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "choose in next failed selection"
+  let .mk [] tail _ := rs.next.fn.body | throw <| IO.userError "expected a bare next tail"
+  unless typeAt tail.sp.lo tail.sp.hi rs.state st do
+    throw <| IO.userError "choose in next lost its checked state type"
+  let start ← IO.ofExcept ((entryAt st rs.next.key (.graph g "demo")).mapError (·.msg))
+  let (_,b) ← IO.ofExcept ((Check.enter.run start).mapError (·.msg))
+  let .ok (none,_) := (Check.actionCallAt (checkDepth-2) tail).run b
+    | throw <| IO.userError "choose in next did not take the value path"
+  if let .error issue := scan st then
+    throw <| IO.userError s!"choose in next scan failed: {repr issue}"
+  let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+  let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int 7)
+  let ([.int 7], false) := model.M.evA env model.M.next
+    | throw <| IO.userError "choose from the singleton receiver did not return self"
+  letI : Decidable (Ordinary tail) := by unfold Ordinary; split <;> infer_instance
+  unless decide (Ordinary tail) do
+    throw <| IO.userError "Ordinary excluded the checked choose in next"
+  IO.println "Checked choose in next as an ordinary returned value"
 
 -- The closed maps strategy spends one level per key. With 12 units left
 -- at the choice, the last value set still has to fit at the deepest pick.

@@ -90,9 +90,12 @@ theorem traceExpr (h : (Check.exprAt d x w).run b = .ok (v,z)) : Traced d b x w 
       obtain ⟨accepts,ty⟩ := expectedResult expected
       exact ⟨d,raw,m,rfl,body,accepts,⟨a,inner,expected,eq⟩,by cases w <;> exact ty⟩
 
+/-- The fallback of stepAt probes for an action before checking a value.
+Only Boolean quantifiers are rejected before the probe. -/
 def Ordinary (e : SExpr) : Prop :=
   match e.k with
-  | .any .. | .block .. | .if_ .. | .match_ .. | .random .. | .quant .. => False
+  | .any .. | .block .. | .if_ .. | .match_ .. | .random ..
+  | .quant .all .. | .quant .exists_ .. => False
   | _ => True
 
 /-- A negative action probe can change the state before the value check. -/

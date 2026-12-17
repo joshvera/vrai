@@ -6,6 +6,11 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+open Surface in
+example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
+    Ordinary (.mk (.quant q bs b) sp) ↔ q = .choose ∨ q = .sum := by
+  cases q <;> simp [Ordinary,Expr.k]
+
 #eval show Lean.CoreM Unit from do
   let proofs := [
     ``innerRun, ``expectedResult, ``traceExpr, ``stepValue, ``traceHead, ``traceSuffixes,

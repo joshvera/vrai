@@ -22,7 +22,11 @@ Translation fuel is tracked separately.
 proves `checkedReached` for four selected positions. These are a predicate
 tail or ordinary returned action value in an otherwise empty block, a
 leading guard, and a leading unannotated predicate let. For a returned
-value the position includes the negative action probe. The theorem derives
+value the position includes the negative action probe. Among quantifiers,
+`choose` and `sum` take this path. The checker rejects `all` and `exists`
+before the probe. The `choose` control checks the recorded state type and
+the negative probe in `next`, then evaluates the translated action to
+confirm that choosing from `{self}` returns the receiver. The theorem derives
 the committed entry, scope, expression run and result from the same graph.
 It uses the [shared derivation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean)
 and keeps the following premises visible.
