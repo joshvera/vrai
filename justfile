@@ -57,6 +57,13 @@ experimental-obligations-recheck graph model saved:
 experimental-obligations-test:
     python3 -B ci/obligations_test.py
 
+# Experimental model fairness on ordinary, unconstrained property checks.
+experimental-fairness-views graph model:
+    formal/Pipeline/.lake/build/bin/pipeline props --experimental-fairness-views {{quote(graph)}} {{quote(model)}}
+
+experimental-fairness-views-test:
+    python3 -B ci/fairness_views_test.py
+
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
     cd formal/Pipeline && lake build Pipeline.Proofs.ConstrainedRefine
@@ -119,6 +126,16 @@ proof-timing-test:
             exit 1
         fi
     done
+
+# Check observed acknowledgements on both trace backends (#385).
+spock-abstract-sends:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    cargo +1.97 test --locked -p spock-cli --test trace_abstract_sends -- --nocapture --test-threads=1 | tee "$log"
+    grep -Fq 'ack oracle per backend: 3 matches, 197 divergences' "$log"
 
 # Exercise the same progress test with the recommended, reported and CI versions of Z3.
 triage-progress:

@@ -1470,10 +1470,32 @@ guarantee about Rust's lowering or verdicts.
 `pipeline props` can show a supported property alongside an unsupported one, or prove
 termination despite an invariant violation, with aggregate `ok: false`. If fairness is
 ignored or machine closure is unproved, the report explains why
-and withholds individual successes. A failed proof attempt supplies no counterexample.
+and withholds individual successes. For each checked property, `goalDefined`
+requires Boolean state predicates on all searched states and Boolean step
+predicates on every explicit next edge, under each instantiated binder.
+An undefined trigger or target makes that property `not shown` with a reason
+and blocks aggregate success. A defined sibling can still hold.
+A failed proof attempt supplies no counterexample.
 `pipeline verdict` still checks safety independently. To reproduce from `formal/Pipeline`,
 export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
 `lake env lean --run scripts/temporal.lean graph.json`.
+
+**Experimental projected fairness ([#255](https://github.com/vrai-lang/vrai/issues/255)).**
+For ordinary, unconstrained models, `just experimental-fairness-views GRAPH MODEL`
+checks properties with each `changes:` closure compiled into the fairness action.
+A return counts only when the source and successor views differ. Both enabledness
+and occurrence use that action. Search and legal transitions still use full states.
+The default commands, effect models and refinement keep their existing refusals.
+
+Before reporting any property or aggregate success, including with no properties,
+the experimental route checks each instance at every searched state against the
+original action and the separately evaluated view. An error in any branch or
+evaluated view, including at a successor outside the search, blocks the verdict.
+`FairViews.checkedAt_sound` relates the validated ordered list to the Lean
+counting relation. This is finite validation. It does not prove Rust equivalence.
+`just experimental-fairness-views-test` compares property outcomes with Spock
+and scans the corpus, alongside the label comparisons in
+`just experimental-obligations-test`.
 
 **S4d on the translator (implemented).** `pipeline trcensus` runs `Tr.accept` on the
 exporter's model entries. It reports refusals and ignored settings and checks how often
