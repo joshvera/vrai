@@ -132,7 +132,21 @@ theorem headTy {p ts s} (h : Good n ts) : Good n (TypeExpr.mk (.path p ts) s) :=
 theorem emptyArm : Good n (default : Arm) := hole
 theorem emptyBinder : Good n (default : Binder) := hole
 
+private theorem chainRest {op : BinaryOp} {x : Expr} {xs : List (Expr × Span)}
+    (h : Good n x) (hs : Good n xs) : Good n (Check.chain.go op x xs) := by
+  induction x, xs using Check.chain.go.induct op with
+  | case1 _ _ _ _ _ same ih =>
+    rw [Check.chain.go,ite_eq_left same]
+    have sub := takeExprKind_binary h.ofExpr
+    exact ih sub.1 (cons ⟨sub.2,trivial⟩ hs)
+  | case2 _ _ _ _ _ diff =>
+    rw [Check.chain.go,ite_eq_right diff]
+    exact ⟨h,hs⟩
+  | case3 _ _ other => rw [Check.chain.go]; exact ⟨h,hs⟩; exact other
+
+theorem chain {op l r s} (x : Good n l) (y : Good n r) :
+    Good n (Check.chain op l r s) := chainRest x (cons ⟨y,trivial⟩ nil)
+
 end Good
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
-

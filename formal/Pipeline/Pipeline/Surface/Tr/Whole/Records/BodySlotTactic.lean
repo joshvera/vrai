@@ -8,6 +8,27 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open Lean Meta Elab Tactic
 
+theorem Good.implRight {k : Focus} {x : Nat × ImplItem} (h : Good k x) :
+    Good (k.home x.1) x.2 := h
+
+variable {α β : Type} [Support α] [Support β] {n : Focus}
+open _root_.Surface.Check (M)
+
+theorem eachAt (u : Nat) {xs : List α} {init : β} {step : α → β → M (ForInStep β)}
+    (items : Good (n.home u) xs) (acc : Good n init)
+    (body : ∀ a c, Good (n.home u) a → Good n c → Safe n (step a c)) :
+    Safe n (forIn xs init step) := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil]; exact ret acc
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    apply seq (body x init (items _ (.head _)) acc)
+    intro out good
+    cases out with
+    | done v => exact ret good
+    | yield v => exact ih (fun _ i => items _ (.tail _ i)) good
+
+
 private def splitValue : Name → Name
   | ``Prod.mk => ``Good.prod
   | ``List.cons => ``Good.uncons
@@ -62,6 +83,7 @@ private def splitValue : Name → Name
 
 private def valueRule : Name → Name
   | ``List.findSome? => ``Good.findSome
+  | ``Check.chain => ``Good.chain
   | ``Option.map => ``Good.optionMap
   | ``Option.orElse => ``Good.alternative
   | ``Option.get! => ``Good.getBang
@@ -145,9 +167,10 @@ private partial def component (want p : Lean.Expr) : MetaM (Option Lean.Expr) :=
   if rule.isAnonymous then return none
   component want (← mkAppM rule #[p])
 
-private partial def free (g : MVarId) : MetaM Unit := g.withContext do
+private partial def free (g : MVarId) (fuel : Nat := 18) : MetaM Unit := g.withContext do
+  if fuel == 0 then throwError "nontrivial value"
   let t ← instantiateMVars (← g.getType)
-  if t.isForall then return ← free (← g.intro1).2
+  if t.isForall then return ← free (← g.intro1).2 (fuel-1)
   let inst := t.getAppArgs[1]!.getAppFn.constName?.getD .anonymous
   if inst == ``trivialSupport then return ← g.assign (mkConst ``True.intro)
   let rule := match t.getAppArgs[0]!.getAppFn.constName?.getD .anonymous with
@@ -159,7 +182,7 @@ private partial def free (g : MVarId) : MetaM Unit := g.withContext do
     | ``ForInStep => ``allStep
     | _ => .anonymous
   if rule.isAnonymous then throwError "nontrivial value"
-  for m in ← g.applyConst rule do free m
+  for m in ← g.applyConst rule do free m (fuel-1)
 
 private def reduce (e : Lean.Expr) : MetaM Lean.Expr := do
   let mut e := e
@@ -209,7 +232,37 @@ private def project (e : Lean.Expr) : MetaM Lean.Expr := do
       if x.isAppOf info.ctorName then return ← reduce x.getAppArgs[info.numParams+info.i]!
   return e
 
+private def matchState (g : MVarId) (r : Name) (d : LocalDecl) (v : Lean.Expr) :
+    TacticM (List MVarId) := do
+  let a ← mkAppOptM r #[none,none,some v,some d.toExpr]
+  g.apply a
+
+private def checkMode (g : MVarId) : TacticM Unit := do
+  let mut h := g
+  for d in ← getLCtx do
+    if !d.type.isAppOf ``State then continue
+    for field in [``State.instance_,``State.synthetic,``State.cur,``State.within] do
+      let p ← mkAppM field #[d.toExpr]
+      h := (← (← h.assert `flag (← inferType p) p).intro1).2
+  let gs ← run h (evalTactic (← `(tactic| (unfold Mode.owner; grind))))
+  unless gs.isEmpty do throwError "owner not fixed {g}"
+
+private def observed (g : MVarId) (d : LocalDecl) (_v : Lean.Expr) :
+    TacticM (List MVarId) := do
+  for r in [``Address.same,``Address.ordinary,``Address.mono,``Address.clash,``Address.new] do
+    if let some gs ← observing? do
+        let gs ← g.applyConst r
+        let some g0 := gs.head? | throwError "state"
+        unless ← isDefEq (← g0.getType) d.type do throwError "wrong owner"
+        g0.assign d.toExpr
+        let gs := gs.drop 1
+        for m in gs.take 3 do m.refl
+        pure (gs.drop 3)
+      then return gs
+  throwError "unclassified side table update"
+
 private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
+  if ← g.isAssigned then return
   let t := (← instantiateMVars (← g.getType)).consumeMData
   if t.isForall then return ← proveSlots (← g.intro1).2
 
@@ -256,9 +309,42 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
       if !d.type.isAppOf ``State then continue
       if (← observing? do
           for m in ← g.apply (← mkAppOptM ``State.plain #[none,none,some e,some d.toExpr]) do m.refl).isSome then return
+    for d in (← getLCtx).decls.toList.reverse do
+      let some d := d | continue
+      if !d.type.isAppOf ``State then continue
+      if let some more ← observing? do
+          let goals ← matchState g ``State.keep d e
+          for m in goals.take 8 do m.refl
+          goals[9]!.refl
+          let rest ← observed goals[10]! d e
+          pure (goals[8]! :: rest)
+        then
+          for m in more do
+            if ← m.isAssigned then continue
+            let ty ← instantiateMVars (← m.getType)
+            if ty.isAppOf ``Eq then
+              if ty.appFn!.appArg!.isAppOf ``Mode.owner then checkMode m
+              else
+                let eq ← mkAppM ``State.cur #[d.toExpr]
+                if ← isDefEq (← inferType eq) ty then m.assign eq else checkMode m
+            else proveSlots m
+          return
     throwError "missing write {e}"
+
   if t.isAppOf ``Good then
     if (← observing? (free g)).isSome then return
+    if (← observing? (g.applyConst ``emptySpans)).isSome then return
+    if let some gs ← observing? (g.applyConst ``pushSpan) then
+      for m in gs do proveSlots m
+      return
+    if head == ``Prod.snd || e.isProj then
+      for d in ← getLCtx do
+        if d.type.isAppOf ``Good then
+          if let some p ← observing? (mkAppM ``Good.implRight #[d.toExpr]) then
+            if ← isDefEq t (← inferType p) then return ← g.assign p
+    if head == ``_root_.Surface.ConstItem.ty && e.appArg!.isAppOf ``Check.ConstDef.item then
+      for m in ← g.applyConst ``Good.constType do proveSlots m
+      return
     if let some h ← source e then
       if ← isDefEq t (← inferType h) then return ← g.assign h
     if e.isAppOf ``default then
@@ -293,6 +379,28 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
         g.assign p
         return
     throwError "missing value {e} ({head})\n{g}"
+  if head == ``ForIn.forIn then
+    let xs := e.appFn!.appFn!.appArg!
+    if xs.isAppOf ``List.zip && xs.getAppArgs[0]!.isConstOf ``_root_.Surface.TypeExpr then
+      let left := xs.appFn!.appArg!
+      let u ← if left.isAppOf ``_root_.Surface.ImplItem.tyArgs then do
+          let v := left.appArg!
+          if v.isAppOf ``Prod.snd then mkAppM ``Prod.fst #[v.appArg!]
+          else if let .proj _ _ p := v then pure <| mkProj ``Prod 0 p
+          else throwError "impl expr {v}"
+        else do
+          let some p ← source left | throwError "missing list {left}"
+          let mode := (← inferType p).appFn!.appArg!
+          unless mode.isAppOf ``Focus.home do throwError "expected home for {left}"
+          pure mode.appArg!
+      let a := (← inferType xs).appArg!
+      let b ← inferType e.appFn!.appArg!
+      for m in ← g.apply (← mkAppOptM ``eachAt #[some a,some b,none,none,some n,some u]) do proveSlots m
+      return
+  if head == ``Check.expectedV && e.appArg!.isAppOf ``Option.some then
+    if let some gs ← observing? (g.applyConst (``Safe ++ `expectedInt)) then
+      for m in gs do proveSlots m
+      return
   let rule ← match head with
     | ``Bind.bind => do
       let first := e.appFn!.appArg!
@@ -309,7 +417,8 @@ private partial def proveSlots (g : MVarId) : TacticM Unit := g.withContext do
     | ``dite => pure <| ``dependent
     | ``ForIn.forIn => do
       let xs ← inferType e.appFn!.appFn!.appArg!
-      pure <| if xs.isAppOf ``Array then ``arrayLoop
+      pure <| if xs.isAppOf ``Array && xs.appArg!.isConstOf ``_root_.Surface.Span then ``eachSpan
+        else if xs.isAppOf ``Array then ``arrayLoop
         else if xs.isConstOf ``Std.Legacy.Range then ``rangeLoop else ``eachStep
     | ``Array.mapM => pure ``arrayMap
     | ``List.mapM => pure <| if e.appFn!.appArg!.isConstOf ``Check.showTy then ``mapMembers else ``listMap
