@@ -182,7 +182,7 @@ theorem Safe.resultTy a b (va : Good k a) (vb : Good k b) : Safe k (Check.result
     (Good.cons (Good.makeCtor (Good.cons (Good.makeField err) Good.nil)) Good.nil)))),
     old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
     old.self,old.subst,Good.cons (Good.makePair args fresh) old.monoTypes,
-    Good.insert old.origin args,old.pending,old.homes.push⟩
+    Good.insert old.origin args,old.pending,old.homes.push,old.entries⟩
 
 theorem Safe.heads a : Safe k (Check.heads a) := by
   intro s h hs v t run

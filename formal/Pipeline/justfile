@@ -251,7 +251,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked layout depths, cycles, siblings, abstract types, widths and missing declarations' "$log"
     grep -Fxq 'Checked distinct, shared and exclusive endpoint recordings' "$log"
     grep -Fxq 'Checked nested endpoint writes and retained specialization scopes' "$log"
-    grep -Fxq 'Verified 84 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 88 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked first failing predicate after duplicate requests' "$log"
     grep -Fxq 'Checked both map keys, variant payload bounds and generated check depth' "$log"

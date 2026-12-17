@@ -123,6 +123,10 @@ open _root_.Surface in
     else
       unless t.boundExprs.size == 1 do
         throw <| IO.userError "an equal upper endpoint failed to share the key"
+  let (.range _ "3",folded) ← IO.ofExcept (((Check.tyAt checkDepth (interval 4 false)).run st).mapError (·.msg))
+    | throw <| IO.userError "exclusive upper did not fold to 3"
+  let some (.mk (.int 3) ⟨15,16⟩,0,false) := folded.boundExprs.get? "3"
+    | throw <| IO.userError "folded upper lost its span or decremented twice"
   IO.println "Checked distinct, shared and exclusive endpoint recordings"
 
 open _root_.Surface in
@@ -192,6 +196,28 @@ theorem adjustedMapKey {st : _root_.Surface.Check.St} {g m key i lo hi e u}
   have saved := (show BodyHistory.Pass.BoundFrame _ st from frame) lo _ hit
   exact nomatch (wrong.symm.trans saved.1)
 
+/-- Keeping the recorded payload but deleting its scope cannot be the
+result of checking, including for keys shared across units. -/
+theorem orphanedEndpoint {st : _root_.Surface.Check.St} {g m key e u adj}
+    (hit : st.boundExprs.get? key = some (e,u,adj))
+    (lost : st.boundNames.get? key = none) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok st := by
+  intro hc
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,scope⟩ := endpointSource hc hit
+  rw [lost] at scope
+  contradiction
+
+open _root_.Surface in
+theorem checkedBlockEndpoint {st : Check.St} {g m key b sp u adj}
+    (hc : Check.checkModel g m true = .ok st)
+    (hit : st.boundExprs.get? key = some (.mk (.block b) sp,u,adj)) :
+    ∃ d s v z name, BodyHistory.Stable s st ∧ s.cur = u ∧
+      BodyHistory.Pass.modeBits st = BodyHistory.Pass.modeBits s ∧
+      (Check.exprAt d (.mk (.block b) sp) (some .int)).run
+        {s with body := Check.freshBody (.const false)} = .ok (v,z) ∧
+      st.boundNames.get? key = some (z.boundInfo name) :=
+  (endpointSource hc hit).computed (by intro i span eq; cases eq)
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -214,6 +240,7 @@ theorem adjustedMapKey {st : _root_.Surface.Check.St} {g m key i lo hi e u}
     ``endpointWrite, ``endpointPresent, ``retainedByWrite, ``intervalWrites, ``intervalMissing,
     ``BodyHistory.Pass.BoundFrame.same, ``BodyHistory.Pass.BoundFrame.trans,
     ``FieldOf.good, ``Path.origin, ``Path.recorded, ``missingPayloadBound, ``adjustedMapKey,
+    ``endpointSource, ``EndpointSource.computed, ``orphanedEndpoint, ``checkedBlockEndpoint,
     ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
   for name in names do
     for ax in ← Lean.collectAxioms name do
