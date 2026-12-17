@@ -71,3 +71,27 @@ d3-baseline:
 d3-tests:
     cd ../../spock && cargo +1.97 test --release --locked -p spock_engine --test symmetry
     cd ../../spock && cargo +1.97 clippy --locked -p spock_engine --all-targets -- -D warnings
+
+d3-gap-tests:
+    cd ../.. && python3 -B -m unittest discover -s ci -p d3_gap_test.py
+
+d3-gap mode: d3-gap-tests
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir results
+    out="$PWD/results"
+    cd binaries
+    # Pin the original corpus pair independently of the downloaded archive.
+    sha256sum -c - <<'SHA'
+    2b0a00eaa1becb789d6aec25685b2f5d09ff0a4933dc4fea409e3ccc0723dee8  base
+    9752cc56dd2a4d422f4e514ba634bc0a69152276ac9c4eae9eaae12125ab741a  head
+    SHA
+    sha256sum base head > "$out/binaries.sha256"
+    cp environment.txt "$out/build.txt"
+    chmod +x base head
+    binaries="$PWD"
+    cd ../../../spock
+    echo "driver=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" > "$out/environment.txt"
+    python3 --version >> "$out/environment.txt"
+    python3 -B ../ci/d3_gap.py "$binaries" "$out" {{quote(mode)}} | tee "$out/comparison.log"
+    test -s "$out/comparisons.json"
