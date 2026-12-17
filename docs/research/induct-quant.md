@@ -25,6 +25,13 @@ The final fold in `picks` reuses the initial enumeration length after all
 pick variables have been introduced. The scanner must still account for
 the initial count. The joint visit rule for repeated reads is unchanged.
 
+Since #500, a map literal can emit a runtime duplicate-key test. The
+value child in `Entries` needs both the original frame and the frame
+extended by the generated entry variable at the same allowance. The
+translator selects one branch. The suffix has the original scope in
+either case. Success of translation says nothing about whether evaluation
+later rejects a duplicate key.
+
 The gate recipe `experimental-whole-batch` builds each module and runs
 [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
 The audit rejects dependencies outside the three standard axioms.

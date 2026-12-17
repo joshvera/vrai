@@ -89,10 +89,13 @@ def Entries (k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (kt vt : Ty)
     (xs : List (SExpr × SExpr)) : Prop :=
   ∀ i x y, xs[i]? = some (x,y) →
     (∃ a, trAt (k-1-i) Φ Γ c kt x = .ok a) ∧
-    (∃ b, trAt (k-1-i) Φ Γ c vt y = .ok b)
+    (∃ b, trAt (k-1-i) Φ Γ c vt y = .ok b) ∧
+    (∃ b, trAt (k-1-i) Φ (Γ.extend (c.temp "entry") (.pair (.map kt vt) kt))
+      c.deeper vt y = .ok b)
 
-/-- Generalize the accumulator so each write, including a repeated key,
-precedes all writes from the suffix. -/
+/-- Visibly distinct keys use an update. A possible collision binds the
+partial map and key while translating the value. Both branches resume in
+the original environment, with one less unit for the remaining pairs. -/
 theorem entries {xs : List (SExpr × SExpr)} (enough : xs.length < k)
     (children : Entries k Φ Γ cx kt vt xs) (acc : Tm Φ Γ (.map kt vt)) :
     ∃ t, trEntries k Φ Γ cx kt vt xs acc = .ok t := by
@@ -106,14 +109,21 @@ theorem entries {xs : List (SExpr × SExpr)} (enough : xs.length < k)
     cases k with
     | zero => contradiction
     | succ k =>
-      obtain ⟨⟨a,key⟩,⟨b,val⟩⟩ := children 0 x y rfl
+      obtain ⟨⟨a,key⟩,⟨b,val⟩,⟨v,guarded⟩⟩ := children 0 x y rfl
       change trAt k Φ Γ cx kt x = .ok a at key
       change trAt k Φ Γ cx vt y = .ok b at val
-      rw [trEntries,key,val]
-      refine ih (Nat.lt_of_succ_lt_succ enough) ?_ (Tm.mapUpdate acc a b)
-      intro i p q pos
-      rw [show k-1-i = k+1-1-(i+1) by omega]
-      exact children (i+1) p q pos
+      change trAt k Φ (Γ.extend (cx.temp "entry") (.pair (.map kt vt) kt))
+        cx.deeper vt y = .ok v at guarded
+      have rest := ih (Nat.lt_of_succ_lt_succ enough) (by
+        intro i p q pos
+        rw [show k-1-i = k+1-1-(i+1) by omega]
+        exact children (i+1) p q pos)
+      obtain ⟨_,read⟩ := BodyStmt.Guard.variableRead (Φ := Φ)
+        (Γ := Γ.extend (cx.temp "entry") (.pair (.map kt vt) kt))
+        (x := cx.temp "entry") (ξ := .pair (.map kt vt) kt) (by simp [TyEnv.extend])
+      rw [trEntries,key]
+      simp only [Bind.bind,Except.bind,val,read,guarded,pure,Except.pure]
+      split <;> first | exact rest _ | (rename_i bad; split at bad <;> contradiction)
 
 theorem mapLiteral {xs : List (SExpr × SExpr)} (plain : cx.wantAtRec cx.unit sp = none)
     (read : cx.tyAt sp = .ok (.map kt vt)) (enough : xs.length < k)
