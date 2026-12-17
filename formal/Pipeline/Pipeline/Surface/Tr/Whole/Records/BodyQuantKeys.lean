@@ -296,6 +296,113 @@ theorem tupleNames {keys : List SExpr} {bs : List SBinder}
     rw [left,right]
     exact ⟨rfl,len,arity.symm.trans len,many⟩
 
+private theorem itemCount {s z : St} {es : List SExpr} {ws : List (Option Check.Ty)}
+    {vs : List Check.V} (items : BodyExpr.Items d s es ws z vs) : es.length = vs.length := by
+  induction items with
+  | nil => rfl
+  | cons _ _ ih => exact congrArg Nat.succ ih
+
+/-- The unannotated key visit fixes the arity. Thus zipping the names
+and projected types in the second scope cannot truncate either side. -/
+theorem keyArity {s z : St} {keys : List SExpr} {v : Check.V}
+    (run : (Check.exprAt d (.mk (.tuple keys) key) none).run s = .ok (v,z))
+    (shape : v.ty = .tuple cs) : keys.length = cs.length := by
+  obtain ⟨i,a,m,_,trace⟩ := BodyExpr.traceExpr run
+  have result : v = a := trace.resultEq
+  rw [result] at shape
+  cases i with
+  | zero =>
+    have bad := trace.body
+    rw [Check.exprBodyAt.eq_def] at bad
+    contradiction
+  | succ i =>
+    obtain ⟨vs,items,ty⟩ := BodyExpr.tupleRun trace.body
+    rw [ty] at shape
+    cases shape
+    rw [List.length_map]
+    exact itemCount items
+
+private def checkedKeyName : SExpr → Option String := fun e =>
+  match e.k with
+  | .path p => if p.segments.length == 1 then some (Check.pathText p) else none
+  | _ => none
+
+private theorem checkedKeyEq : checkedKeyName = mapKeyName := by
+  funext e
+  obtain ⟨kind,pos⟩ := e
+  cases kind with
+  | path p =>
+    obtain ⟨xs,span⟩ := p
+    cases xs with
+    | nil => rfl
+    | cons x tail =>
+      cases tail with
+      | nil => simp [checkedKeyName,_root_.Surface.Expr.k,Check.pathText,mapKeyName]
+      | cons => rfl
+  | _ => rfl
+
+/-- The first scope forms the set of keys. Its exit is the pre-state
+of the second scope's alias write. The ordered names come from the
+successful checker read and the scan fixes their target positions. -/
+theorem tupleMapRun {keys : List SExpr} {bs : List SBinder}
+    (check : BodyLimits.keyMatches (.mk (.tuple keys) key) bs = true)
+    (run : (Check.exprBodyAt (d+2) (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp)
+      want).run before = .ok (raw,after)) :
+    ∃ s u r m a z w cs j l v y,
+      Check.enter.run before = .ok ((),s) ∧ Check.enter.run s = .ok ((),u) ∧
+      (Check.bindersAt d bs false).run u = .ok (r,m) ∧
+      (Check.exprAt d (.mk (.tuple keys) key) none).run m = .ok (a,z) ∧
+      a.ty = .tuple cs ∧ cs.length = bs.length ∧ Check.leave.run z = .ok ((),w) ∧
+      (Check.bind "(key)" (.tuple cs)).run w = .ok ((),j) ∧
+      (keyWrites ((bs.filterMap mapBinderName).zip cs)).run j = .ok ((),l) ∧
+      (Check.exprAt d value (mapWants want).2).run l = .ok (v,y) ∧
+      raw.ty = .map (.tuple cs) v.ty ∧ Check.leave.run y = .ok ((),after) := by
+  obtain ⟨names,len,align,many⟩ := tupleNames check
+  obtain ⟨b,c,rest,rfl⟩ : ∃ b c rest, bs = b :: c :: rest := by
+    have le : 2 ≤ bs.length := by omega
+    cases bs with
+    | nil => simp at le
+    | cons b rest =>
+      cases rest with
+      | nil => simp at le
+      | cons c tail => exact ⟨b,c,tail,rfl⟩
+  rw [Check.exprBodyAt.eq_def] at run
+  change (Check.mapOfAt (d+1) (.mk (.tuple keys) key) value (b :: c :: rest)
+    want sp).run before = .ok (raw,after) at run
+  rw [Check.mapOfAt.eq_def] at run
+  obtain ⟨kw,vw,pair⟩ : ∃ kw vw, mapWants want = (kw,vw) :=
+    ⟨(mapWants want).1,(mapWants want).2,rfl⟩
+  rw [pair]
+  unfold mapWants at pair
+  simp only [pair,_root_.Surface.Expr.k] at run
+  let bound := (b :: c :: rest).flatMap fun (.mk p _ _) => Check.patternNames p
+  cases found : (keys.mapM checkedKeyName).filter (· == bound) with
+  | none =>
+    erw [found] at run
+    try dsimp only at run
+    contradiction
+  | some ns =>
+    have order := (allNames (Option.filter_eq_some_iff.mp found).1).1
+    rw [checkedKeyEq,names] at order
+    subst ns
+    erw [found] at run
+    try dsimp only at run
+    obtain ⟨s,y,enter,outer,leave⟩ := BodyHistory.scopeRun run
+    obtain ⟨t,w,scope,tail⟩ := BodyHistory.bindRun outer
+    obtain ⟨u,z,inner,both,exit⟩ := BodyHistory.scopeRun scope
+    obtain ⟨r,m,binders,more⟩ := BodyHistory.bindRun both
+    obtain ⟨a,z',read,done⟩ := BodyHistory.bindRun more
+    cases done
+    cases shape : a.ty <;> simp only [shape,Check.tupleTys?] at tail <;> try contradiction
+    rename_i cs
+    have count := (keyArity read shape).symm.trans align
+    obtain ⟨_,j,write,tail⟩ := BodyHistory.bindRun tail
+    obtain ⟨_,l,fields,tail⟩ := BodyHistory.bindRun tail
+    obtain ⟨v,o,project,ret⟩ := BodyHistory.bindRun tail
+    cases ret
+    exact ⟨s,u,r,m,a,_,w,cs,j,l,v,_,enter,inner,binders,read,shape,count,exit,write,fields,
+      project,rfl,leave⟩
+
 /-- Tuple map keys reuse the union of checked keys and the second
 scope's ordered projections. The scanner fixes the dispatch, the
 binder order and the number of value-scope writes. -/

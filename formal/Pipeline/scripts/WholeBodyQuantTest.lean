@@ -192,6 +192,25 @@ theorem tupleOrder (x y : _root_.Surface.Ident) (p q sp : Span)
   have names : [y.text,x.text] = [x.text,y.text] := (tupleNames accepted).1
   exact different (List.cons.inj names).1.symm
 
+/-- In the accepted ordering, the second scope receives two writes
+besides the alias, even when both source names are spelled alike. -/
+theorem tupleWritesBoth {d : Nat} {before after : Check.St} {raw : Check.V}
+    {value : SExpr} (x y : _root_.Surface.Ident) (p q px qy key sp : Span)
+    (run : (Check.exprBodyAt (d+2)
+      (.mk (.mapOf (.mk (.tuple [.mk (.path ⟨[x],px⟩) px,.mk (.path ⟨[y],qy⟩) qy]) key)
+        value [boolBinder x p,boolBinder y q]) sp) none).run before = .ok (raw,after)) :
+    ∃ w cs j l, (Check.bind "(key)" (.tuple cs)).run w = .ok ((),j) ∧
+      ([x.text,y.text].zip cs).length = 2 ∧
+      (keyWrites ([x.text,y.text].zip cs)).run j = .ok ((),l) := by
+  have accepted : BodyLimits.keyMatches
+      (.mk (.tuple [.mk (.path ⟨[x],px⟩) px,.mk (.path ⟨[y],qy⟩) qy]) key)
+      [boolBinder x p,boolBinder y q] = true := by
+    change (some [x.text,y.text] == some [x.text,y.text]) = true
+    simp
+  obtain ⟨_,_,_,_,_,_,w,cs,j,l,_,_,_,_,_,_,_,count,_,slot,fields,_⟩ :=
+    tupleMapRun accepted run
+  exact ⟨w,cs,j,l,slot,by simp [List.length_zip,count],fields⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``domainInconclusive, ``binderBudget, ``boolDomain, ``rangeValue,
@@ -219,7 +238,7 @@ theorem tupleOrder (x y : _root_.Surface.Ident) (p q sp : Span)
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
     ``mapNameRun, ``mapLayout, ``checkedMapName, ``expectedMapDomain,
-    ``tupleNames, ``tupleMap, ``tupleOrder,
+    ``tupleNames, ``keyArity, ``tupleMapRun, ``tupleMap, ``tupleOrder, ``tupleWritesBoth,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
     ``membership, ``declaredContains]
   for name in names do
