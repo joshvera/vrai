@@ -65,8 +65,10 @@ theorem type_frame (st : St) (sub : Inside p q) (key ty) :
 
 private theorem res_frame (st : St) (sub : Inside p q) (key : String) (v : Res) :
     Frame p st (if st.synthetic then
-      {st with monoRes := st.monoRes.insertIfNew (key,st.cur,q.lo,q.hi) v}
-      else {st with resAt := st.resAt.insert (st.cur,q.lo,q.hi) v}) := by
+      {st with monoRes := st.monoRes.insertIfNew (key,st.cur,q.lo,q.hi) v,
+               resClash := st.afterRes (some key) st.cur q.lo q.hi v}
+      else {st with resAt := st.resAt.insert (st.cur,q.lo,q.hi) v,
+                    resClash := st.afterRes none st.cur q.lo q.hi v}) := by
   split <;> refine ⟨by constructor <;> rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,fun r ne => ?_⟩ <;>
     constructor <;> first | rfl | simp only [Std.HashMap.get?_eq_getElem?,
       Std.HashMap.getElem?_insertIfNew,Std.HashMap.getElem?_insert,beq_iff_eq,Prod.mk.injEq,
@@ -112,8 +114,10 @@ when earlier siblings have changed other slots in the same maps. -/
 theorem SameAt.update (a : SameAt st t p) (cur : t.cur = st.cur)
     (syn : t.synthetic = st.synthetic) (key : String) (q : Span) (v : Res) :
     let put := fun (u : St) => if u.synthetic then
-      {u with monoRes := u.monoRes.insertIfNew (key,u.cur,q.lo,q.hi) v}
-      else {u with resAt := u.resAt.insert (u.cur,q.lo,q.hi) v}
+      {u with monoRes := u.monoRes.insertIfNew (key,u.cur,q.lo,q.hi) v,
+              resClash := u.afterRes (some key) u.cur q.lo q.hi v}
+      else {u with resAt := u.resAt.insert (u.cur,q.lo,q.hi) v,
+                   resClash := u.afterRes none u.cur q.lo q.hi v}
     SameAt (put st) (put t) p := by
   dsimp only
   rw [syn,cur]
