@@ -474,10 +474,18 @@ theorem Origin.checked {arm : _root_.Surface.Arm} (origin : Origin d t state b s
 
 variable {name : String} {fields : List PatternField} {fuel : Nat} {binds : List (Nat × String)}
 
+/-- A flat probe may select a source arm or descend through its
+alternatives. Neither descent nor a miss can change the body span. -/
+inductive ArmLeaf (src : Arms) : _root_.Surface.Arm → Prop where
+  | source {arm} (mem : arm ∈ src) : ArmLeaf src arm
+  | expand {ps : List Pattern} {s : Span} {body : SExpr} {pos : Span} {p : Pattern}
+      (parent : ArmLeaf src (.mk (.mk (.or ps) s) body pos)) (member : p ∈ ps) :
+      ArmLeaf src (.mk p body pos)
+
 /-- Peel exactly the alternatives traversed by the flat probe. -/
-private theorem probeOrigin {p : Pattern} (origin : Origin d t state b src (.mk p body pos))
+private theorem probeOrigin {p : Pattern} (origin : ArmLeaf src (.mk p body pos))
     (hit : patBinds name fields fuel p = some (.ok binds)) :
-    ∃ q k, k ≤ fuel ∧ Origin d t state b src (.mk q body pos) ∧
+    ∃ q k, k ≤ fuel ∧ ArmLeaf src (.mk q body pos) ∧
       (∀ xs sp, q ≠ Pattern.mk (.or xs) sp) ∧ patBinds name fields k q = some (.ok binds) := by
   induction fuel generalizing p with
   | zero =>
@@ -493,12 +501,10 @@ private theorem probeOrigin {p : Pattern} (origin : Origin d t state b src (.mk 
       exact ⟨r,n,Nat.le_trans le (Nat.le_succ k),rest⟩
     exact ⟨p,k+1,Nat.le_refl _,origin,fun xs sp eq => alt ⟨xs,sp,eq⟩,hit⟩
 
-/-- The body and projected bindings both come from a checked arm.
-Keep its origin for the branch induction, even when its successful
-probe was inside several or-patterns. -/
-theorem ArmRuns.selected {seen : List IPat} (runs : ArmRuns d t state s b seen src z)
-    (hit : ctorArm name fields fuel src = .ok (binds,body)) :
-    ∃ p pos k, k ≤ fuel ∧ Origin d t state b src (.mk p body pos) ∧ CheckedHead d t p ∧
+/-- Recover the selected pattern and remaining probe fuel before
+specializing to value or step branches. -/
+theorem selectedLeaf (hit : ctorArm name fields fuel src = .ok (binds,body)) :
+    ∃ p pos k, k ≤ fuel ∧ ArmLeaf src (.mk p body pos) ∧
       (∀ xs sp, p ≠ Pattern.mk (.or xs) sp) ∧ patBinds name fields k p = some (.ok binds) := by
   unfold ctorArm at hit
   split at hit <;> try contradiction
@@ -508,7 +514,23 @@ theorem ArmRuns.selected {seen : List IPat} (runs : ArmRuns d t state s b seen s
   obtain ⟨result,test,same⟩ := Option.map_eq_some_iff.mp eq
   have mem : _root_.Surface.Arm.mk p e pos ∈ src := by rw [split]; simp
   cases same
-  obtain ⟨q,k,le,origin,single,chosen⟩ := probeOrigin (runs.origins _ mem) test
+  obtain ⟨q,k,le,origin,single,chosen⟩ := probeOrigin (.source mem) test
+  exact ⟨q,pos,k,le,origin,single,chosen⟩
+
+/-- The body and projected bindings both come from a checked arm.
+Keep its origin for the branch induction, even when its successful
+probe was inside several or-patterns. -/
+theorem ArmRuns.selected {seen : List IPat} (runs : ArmRuns d t state s b seen src z)
+    (hit : ctorArm name fields fuel src = .ok (binds,body)) :
+    ∃ p pos k, k ≤ fuel ∧ Origin d t state b src (.mk p body pos) ∧ CheckedHead d t p ∧
+      (∀ xs sp, p ≠ Pattern.mk (.or xs) sp) ∧ patBinds name fields k p = some (.ok binds) := by
+  obtain ⟨q,pos,k,le,leaf,single,chosen⟩ := selectedLeaf hit
+  have toOrigin : ∀ {arm}, ArmLeaf src arm → Origin d t state b src arm := by
+    intro arm h
+    induction h with
+    | source mem => exact runs.origins _ mem
+    | expand _ member ih => exact .expand ih member
+  have origin := toOrigin leaf
   exact ⟨q,pos,k,le,origin,Origin.checked origin,single,chosen⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

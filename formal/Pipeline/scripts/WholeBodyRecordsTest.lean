@@ -121,6 +121,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``InferenceOrder.perm, ``ValueRuns.indices, ``valueMatch, ``ValueRuns.source,
     ``ValueRuns.layout, ``valueArmLayout,
     ``ValueBranch.checked, ``QueueAt.branches, ``orderedValues,
+    ``selectedLeaf, ``valueSelected,
     ``InferenceOrder.bounds, ``ValuePath.room, ``valueArmLookups,
     ``valueArmPlan,
     ``ArmScan.failure,
