@@ -33,3 +33,17 @@ build out:
 # Run the opt-in public command and the capture substitution controls.
 gate out: (build out)
     python3 -I -B -u controls.py {{quote(out)}}
+
+# Experimental Linux bundle. Use a clean clone and a fresh external output path.
+# The optional "control" also builds an exporter without the collector feature.
+[positional-arguments]
+release commit out *options:
+    python3 -EsBu ../../../ci/experimental/invocation/release.py build "$@"
+
+# Check every archived tool and the unsigned archive against a second build.
+[positional-arguments]
+compare-release commit first second *report:
+    python3 -EsB ../../../ci/experimental/invocation/bundle.py compare "$@"
+
+test-release:
+    python3 -IB -m unittest discover -s ../../../ci/experimental/invocation -p test_bundle.py -v
