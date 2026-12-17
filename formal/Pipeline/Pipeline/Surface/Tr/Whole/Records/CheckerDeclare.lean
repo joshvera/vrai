@@ -19,7 +19,7 @@ private theorem fold {as : List α} {f : α → PUnit → M (ForInStep PUnit)}
       r = .yield PUnit.unit ∧ Stage s t (out s i)) :
     Stage s t (as.flatMap (out s)) := by
   induction as generalizing s with
-  | nil => rw [List.forIn_nil] at run; cases run; exact (Effect.refl _).stage
+  | nil => rw [List.forIn_nil] at run; cases run; exact (Progress.refl _).stage
   | cons i is ih =>
     rw [List.forIn_cons] at run
     obtain ⟨r,z,h,run⟩ := bindRun run
@@ -86,9 +86,9 @@ private theorem installed {u o i f k formula r}
       intro a h; contradiction
   | none =>
     obtain ⟨owner,x,own,rest⟩ := bindRun ok
-    have ownerEffect : Effect true (putItem s k (u,o,i,f)) x := by
+    have ownerEffect : Progress true (putItem s k (u,o,i,f)) x := by
       rw [← base]
-      refine Safe.run ?_ own
+      refine Safe.progress ?_ own
       checker_effect
     clear own base ok
     have types : ∀ o pt, Safe (Check.withSelfTy o (Check.ty pt)) := by
@@ -104,7 +104,7 @@ private theorem installed {u o i f k formula r}
         first | exact params (xs := f.params) (init := []) (types _) par
               | exact params (xs := f.params) (init := [_]) (types _) par
       obtain ⟨rt,w,rtRun,write⟩ := bindRun ret
-      have pre := (ownerEffect.trans hp.1.toEffect).trans ((types _ _).run rtRun)
+      have pre := (ownerEffect.trans hp.1).trans ((types _ _).progress rtRun)
       clear rest ret
       cases kind : f.kind <;> simp only [kind] at write
       case fn =>
@@ -118,7 +118,7 @@ private theorem installed {u o i f k formula r}
         · contradiction
         cases done
         refine ⟨rfl,Stage.register (c := .action ps rt) v eq fresh
-          (pre.trans ((Safe.structFields _).run query)) ?_⟩
+          (pre.trans ((Safe.structFields _).progress query)) ?_⟩
         intro a sig; cases sig; exact ⟨kind,hp.2⟩
 
 set_option maxHeartbeats 1500000 in
@@ -140,9 +140,9 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
   refine ⟨rfl,Stage.localUnit (i := u) ?_⟩
   obtain ⟨file,x,unit,afterUnit⟩ := bindRun body
   obtain ⟨returns,y,prep,checking⟩ := bindRun afterUnit
-  have ex : Effect true {a with cur := u} x := (show Safe Check.unit by checker_effect).run unit
-  have ey : Effect true x y := by
-    refine Safe.run ?_ prep
+  have ex : Progress true {a with cur := u} x := (show Safe Check.unit by checker_effect).progress unit
+  have ey : Progress true x y := by
+    refine Safe.progress ?_ prep
     checker_effect
   clear unit prep inside body afterUnit
   have start := ex.trans ey
@@ -190,12 +190,12 @@ theorem declare (run : Check.declareCallables.run s = .ok ((),t)) :
     · split at record
       · exact installed (formula := form) v eq fresh record
       · obtain ⟨⟨⟩,z,plain,body⟩ := bindRun record
-        have eff : Effect true a z := by
-          refine Safe.run ?_ plain
+        have eff : Progress true a z := by
+          refine Safe.progress ?_ plain
           checker_effect
         have same : z.callables = a.callables := by cases plain; rfl
-        have vz := eff.env.valid.mpr v
-        have ez := (eff.env.keyEq _ _).trans eq
+        have vz := eff.toEffect.env.valid.mpr v
+        have ez := (eff.toEffect.env.keyEq _ _).trans eq
         have done := installed (formula := form) vz ez (by rw [same]; exact fresh) body
         exact ⟨done.1,Stage.before eff done.2⟩
     · exact installed (formula := form) v eq fresh record
