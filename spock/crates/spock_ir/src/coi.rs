@@ -82,6 +82,7 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
         safe_locals: HashSet::new(),
         live: vec![false; nfields],
         changed: false,
+        trust: checked_types(program, state_ty),
     };
 
     if ghost_only {
@@ -200,6 +201,7 @@ struct CoiAnalyzer<'p> {
     safe_locals: HashSet<LocalId>,
     live: Vec<bool>,
     changed: bool,
+    trust: Option<HashSet<Ty>>,
 }
 
 impl<'p> CoiAnalyzer<'p> {
@@ -422,7 +424,7 @@ impl<'p> CoiAnalyzer<'p> {
             Step::Stop => true,
             Step::Yield(e) => self.check_yield_expr_hazards(e, state_locals, local_defs),
             Step::Let { local, value, then } => {
-                let val_fails = expr_can_fail(self.p, value);
+                let val_fails = expr_can_fail(self.p, value, self.trust.as_ref());
                 if val_fails {
                     let mut sf = HashSet::new();
                     self.mark_expr_reads(value, state_locals, &mut sf);
@@ -485,7 +487,7 @@ impl<'p> CoiAnalyzer<'p> {
                     self.seed_step_hazards(act, then, state_locals, local_defs, seen_actions);
                 let o_haz =
                     self.seed_step_hazards(act, otherwise, state_locals, local_defs, seen_actions);
-                let haz = expr_can_fail(self.p, cond)
+                let haz = expr_can_fail(self.p, cond, self.trust.as_ref())
                     || t_haz
                     || o_haz
                     || step_has_stop_or_nondet(self.p, then)
@@ -497,7 +499,8 @@ impl<'p> CoiAnalyzer<'p> {
                 haz
             }
             Step::Match { scrutinee, arms } => {
-                let mut haz = expr_can_fail(self.p, scrutinee) || arms.is_empty();
+                let mut haz =
+                    expr_can_fail(self.p, scrutinee, self.trust.as_ref()) || arms.is_empty();
                 for (_, b) in arms {
                     haz |= self.seed_step_hazards(act, b, state_locals, local_defs, seen_actions)
                         || step_has_stop_or_nondet(self.p, b);
@@ -525,7 +528,7 @@ impl<'p> CoiAnalyzer<'p> {
             Step::Bind { action, args, local, then } => {
                 let mut haz = false;
                 for a in args {
-                    if a.ty != self.state_ty && expr_can_fail(self.p, a) {
+                    if a.ty != self.state_ty && expr_can_fail(self.p, a, self.trust.as_ref()) {
                         haz = true;
                         let mut sf = HashSet::new();
                         self.mark_expr_reads(a, state_locals, &mut sf);
@@ -571,14 +574,14 @@ impl<'p> CoiAnalyzer<'p> {
         if expr.ty != self.state_ty {
             let mut sf = HashSet::new();
             self.mark_expr_reads(expr, state_locals, &mut sf);
-            return expr_can_fail(self.p, expr);
+            return expr_can_fail(self.p, expr, self.trust.as_ref());
         }
         match &expr.kind {
             ExprKind::Local(l) if state_locals.contains(l) => false,
             ExprKind::Struct(id, fields) if *id == self.state_ty_id => {
                 let mut haz = false;
                 for (i, val) in fields.iter().enumerate() {
-                    if expr_can_fail(self.p, val)
+                    if expr_can_fail(self.p, val, self.trust.as_ref())
                         || !self.write_is_type_safe(i, val, state_locals, local_defs)
                     {
                         haz = true;
@@ -600,7 +603,7 @@ impl<'p> CoiAnalyzer<'p> {
                     match path.as_slice() {
                         [PathStep::Field(idx)] => {
                             let i = *idx as usize;
-                            if expr_can_fail(self.p, val)
+                            if expr_can_fail(self.p, val, self.trust.as_ref())
                                 || !self.write_is_type_safe(i, val, state_locals, local_defs)
                             {
                                 haz = true;
@@ -633,7 +636,7 @@ impl<'p> CoiAnalyzer<'p> {
             ExprKind::If { cond, then, otherwise } => {
                 let t_haz = self.check_yield_expr_hazards(then, state_locals, local_defs);
                 let o_haz = self.check_yield_expr_hazards(otherwise, state_locals, local_defs);
-                let haz = expr_can_fail(self.p, cond) || t_haz || o_haz;
+                let haz = expr_can_fail(self.p, cond, self.trust.as_ref()) || t_haz || o_haz;
                 if haz {
                     let mut sf = HashSet::new();
                     self.mark_expr_reads(cond, state_locals, &mut sf);
@@ -641,7 +644,7 @@ impl<'p> CoiAnalyzer<'p> {
                 haz
             }
             ExprKind::Let { local, value, body } => {
-                let v_haz = expr_can_fail(self.p, value);
+                let v_haz = expr_can_fail(self.p, value, self.trust.as_ref());
                 if v_haz {
                     let mut sf = HashSet::new();
                     self.mark_expr_reads(value, state_locals, &mut sf);
@@ -1573,12 +1576,20 @@ fn step_has_stop_or_nondet(p: &Program, step: &Step) -> bool {
 }
 
 /// Conservative check whether evaluating `expr` can raise any runtime error.
-fn expr_can_fail(p: &Program, expr: &Expr) -> bool {
+///
+/// `trust` holds the types whose values the engine checks, so a range-typed field of one is in
+/// range.
+fn expr_can_fail(p: &Program, expr: &Expr, trust: Option<&HashSet<Ty>>) -> bool {
     let mut seen_fns = HashSet::new();
-    expr_can_fail_inner(p, expr, &mut seen_fns)
+    expr_can_fail_inner(p, expr, trust, &mut seen_fns)
 }
 
-fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -> bool {
+fn expr_can_fail_inner(
+    p: &Program,
+    expr: &Expr,
+    trust: Option<&HashSet<Ty>>,
+    seen_fns: &mut HashSet<FnId>,
+) -> bool {
     let mut fails = false;
     expr.visit(&mut |e| {
         if fails {
@@ -1633,18 +1644,18 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
                 }
             }
             ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, a, b) => {
-                if !expr_is_small_int(p, a) || !expr_is_small_int(p, b) {
+                if !expr_is_small_int(p, a, trust) || !expr_is_small_int(p, b, trust) {
                     fails = true;
                 }
             }
             ExprKind::Unary(UnOp::Neg, a) => {
-                if !expr_is_small_int(p, a) {
+                if !expr_is_small_int(p, a, trust) {
                     fails = true;
                 }
             }
             ExprKind::Const(cid) => {
                 if let Some(val) = &p.consts[cid.index()].value
-                    && expr_can_fail_inner(p, val, seen_fns)
+                    && expr_can_fail_inner(p, val, trust, seen_fns)
                 {
                     fails = true;
                 }
@@ -1652,7 +1663,7 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
             ExprKind::Call(fid, _)
                 if p.fns[fid.index()].recursive
                     || (seen_fns.insert(*fid)
-                        && expr_can_fail_inner(p, &p.fns[fid.index()].body, seen_fns)) =>
+                        && expr_can_fail_inner(p, &p.fns[fid.index()].body, trust, seen_fns)) =>
             {
                 fails = true;
             }
@@ -1662,13 +1673,56 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
     fails
 }
 
-fn expr_is_small_int(p: &Program, e: &Expr) -> bool {
+/// A literal is small. So is a range-typed field of a checked `State`. Any other range-typed
+/// expression is not: RFD0001 lets a call pass an out-of-range argument.
+fn expr_is_small_int(p: &Program, e: &Expr, trust: Option<&HashSet<Ty>>) -> bool {
     match &e.kind {
         ExprKind::Int(v) => v.unsigned_abs() <= 1_000_000,
-        _ => {
-            matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.unsigned_abs() <= 1_000_000 && hi.unsigned_abs() <= 1_000_000)
+        ExprKind::Field(base, _) if trust.is_some_and(|t| t.contains(&base.ty)) => {
+            matches!(range_bounds(p, e.ty), Some((lo, hi))
+                if lo.unsigned_abs() <= 1_000_000 && hi.unsigned_abs() <= 1_000_000)
+        }
+        _ => false,
+    }
+}
+
+/// The types of every value the engine checks when it commits a `State`: the state type and
+/// everything inside it. `None` when a function builds one of them, because that value is
+/// unchecked until it becomes part of a committed state.
+pub fn checked_types(p: &Program, state_ty: Ty) -> Option<HashSet<Ty>> {
+    let mut types = HashSet::new();
+    let mut ids = HashSet::new();
+    let mut todo = vec![state_ty];
+    while let Some(ty) = todo.pop() {
+        if !types.insert(ty) {
+            continue;
+        }
+        match p.ty(ty) {
+            Type::Set(e) | Type::Seq(e) => todo.push(*e),
+            Type::Map(k, v) => todo.extend([*k, *v]),
+            Type::Tuple(es) => todo.extend(es.iter().copied()),
+            Type::Def(tid) => {
+                ids.insert(*tid);
+                match &p.types[tid.index()].kind {
+                    TypeDefKind::Struct(fs) => todo.extend(fs.iter().map(|f| f.ty)),
+                    TypeDefKind::Variant(cs) => {
+                        todo.extend(cs.iter().flat_map(|c| c.fields.iter().map(|f| f.ty)));
+                    }
+                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {}
+                }
+            }
+            _ => {}
         }
     }
+    let mut builds = false;
+    for f in &p.fns {
+        f.body.visit(&mut |e| match &e.kind {
+            ExprKind::Struct(id, _) if ids.contains(id) => builds = true,
+            ExprKind::Update { base, .. } if types.contains(&base.ty) => builds = true,
+            _ => {}
+        });
+    }
+    (!builds).then_some(types)
 }
 
 /// Returns `true` iff `ty` contains no `Type::Range` (including `Nat`) anywhere inside it,
@@ -1943,6 +1997,12 @@ fn same_expr_ignoring_spans(a: &Expr, b: &Expr) -> bool {
     }
 }
 
+/// What the rewrite needs to decide whether a dropped value can still fail.
+struct RewriteCx<'a> {
+    program: &'a Program,
+    trust: Option<&'a HashSet<Ty>>,
+}
+
 fn rewrite_program(
     program: &Program,
     state_ty: Ty,
@@ -1966,18 +2026,15 @@ fn rewrite_program(
         })
         .collect();
 
+    let trust = checked_types(program, state_ty);
+    let cx = RewriteCx { program, trust: trust.as_ref() };
     let mut ok = true;
+    if fns_build_failing_state(program, state_ty, state_ty_id, old_to_new, &reach_fns) {
+        ok = false;
+    }
     for (i, f) in out.fns.iter_mut().enumerate() {
         let mut f_ok = true;
-        rewrite_expr(
-            program,
-            &mut f.body,
-            state_ty,
-            state_ty_id,
-            live_fields,
-            old_to_new,
-            &mut f_ok,
-        );
+        rewrite_expr(&cx, &mut f.body, state_ty, state_ty_id, live_fields, old_to_new, &mut f_ok);
         if !f_ok {
             if reach_fns.contains(&FnId(i as u32)) {
                 ok = false;
@@ -1990,15 +2047,7 @@ fn rewrite_program(
     }
     for (i, a) in out.actions.iter_mut().enumerate() {
         let mut a_ok = true;
-        rewrite_step(
-            program,
-            &mut a.body,
-            state_ty,
-            state_ty_id,
-            live_fields,
-            old_to_new,
-            &mut a_ok,
-        );
+        rewrite_step(&cx, &mut a.body, state_ty, state_ty_id, live_fields, old_to_new, &mut a_ok);
         if !a_ok {
             if reach_actions.contains(&ActionId(i as u32)) {
                 ok = false;
@@ -2012,6 +2061,41 @@ fn rewrite_program(
     }
     out.total_actions = out.compute_total_actions();
     Some(out)
+}
+
+/// A helper without a state parameter can still build a `State`. Dropping a dead field there
+/// would erase an error that exact search reports, and no action hazard analysis saw it.
+fn fns_build_failing_state(
+    p: &Program,
+    state_ty: Ty,
+    state_ty_id: TypeId,
+    old_to_new: &[Option<usize>],
+    reach_fns: &HashSet<FnId>,
+) -> bool {
+    let dead = |i: usize| old_to_new.get(i).copied().flatten().is_none();
+    let mut fails = false;
+    for (i, f) in p.fns.iter().enumerate() {
+        if !reach_fns.contains(&FnId(i as u32)) {
+            continue;
+        }
+        f.body.visit(&mut |e| match &e.kind {
+            ExprKind::Struct(id, fields) if *id == state_ty_id => {
+                fails |=
+                    fields.iter().enumerate().any(|(i, v)| dead(i) && expr_can_fail(p, v, None));
+            }
+            ExprKind::Update { base, updates } if base.ty == state_ty => {
+                fails |= updates.iter().any(|(path, v)| {
+                    matches!(path.first(), Some(PathStep::Field(i)) if dead(*i as usize))
+                        && (expr_can_fail(p, v, None)
+                            || path.iter().any(|ps| {
+                                matches!(ps, PathStep::Index(ix) if expr_can_fail(p, ix, None))
+                            }))
+                });
+            }
+            _ => {}
+        });
+    }
+    fails
 }
 
 fn reachable_items(p: &Program) -> (HashSet<FnId>, HashSet<ActionId>) {
@@ -2181,7 +2265,7 @@ fn dummy_expr_for_ty(p: &Program, ty: Ty, span: crate::Span) -> Option<Expr> {
 }
 
 fn rewrite_step(
-    p: &Program,
+    p: &RewriteCx,
     step: &mut Step,
     state_ty: Ty,
     state_ty_id: TypeId,
@@ -2197,7 +2281,7 @@ fn rewrite_step(
         Step::Yield(e) => rewrite_expr(p, e, state_ty, state_ty_id, live_fields, old_to_new, ok),
         Step::Let { local, value, then } => {
             rewrite_step(p, then, state_ty, state_ty_id, live_fields, old_to_new, ok);
-            if !step_uses_local(then, *local) && !expr_can_fail(p, value) {
+            if !step_uses_local(then, *local) && !expr_can_fail(p.program, value, p.trust) {
                 let next = (**then).clone();
                 *step = next;
             } else {
@@ -2315,7 +2399,7 @@ fn rewrite_pat(
 }
 
 fn rewrite_expr(
-    p: &Program,
+    p: &RewriteCx,
     expr: &mut Expr,
     state_ty: Ty,
     state_ty_id: TypeId,
@@ -2429,7 +2513,7 @@ fn rewrite_expr(
         }
         ExprKind::Let { local, value, body } => {
             rewrite_expr(p, body, state_ty, state_ty_id, live_fields, old_to_new, ok);
-            if !expr_uses_local(body, *local) && !expr_can_fail(p, value) {
+            if !expr_uses_local(body, *local) && !expr_can_fail(p.program, value, p.trust) {
                 let next = (**body).clone();
                 *expr = next;
             } else {

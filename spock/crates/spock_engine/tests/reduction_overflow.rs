@@ -6,14 +6,19 @@ mod common;
 use spock_engine::{Backend, ErrorKind, Options, Outcome, check_on};
 
 fn model(value: &str) -> spock_ir::Program {
+    model_with("", "self.live", value)
+}
+
+fn model_with(items: &str, invariant: &str, value: &str) -> spock_ir::Program {
     let source = format!(
         "struct State {{ live: Bool, spare: Int }}
+         {items}
          impl State {{
              action init() -> State {{ State {{ live: true, spare: 0 }} }}
              action next(self) -> State {{
                  any {{ self, State {{ live: self.live, spare: {value} }} }}
              }}
-             fn holds(self) -> Bool {{ self.live }}
+             fn holds(self) -> Bool {{ {invariant} }}
          }}
          model m {{ init = State::init; next = State::next; invariants = [State::holds]; }}"
     );
@@ -33,9 +38,12 @@ fn por() -> Options {
 }
 
 fn keeps_overflow(value: &str, reduced: Options, backend: Backend) {
-    let program = model(value);
+    keeps_overflow_in(&model(value), value, reduced, backend);
+}
+
+fn keeps_overflow_in(program: &spock_ir::Program, value: &str, reduced: Options, backend: Backend) {
     for options in [exact(), reduced] {
-        let outcome = check_on(&program, &options, backend).outcome;
+        let outcome = check_on(program, &options, backend).outcome;
         assert!(
             matches!(&outcome, Outcome::Error { kind: ErrorKind::Undefined, message, .. }
                 if message.contains("integer overflow")),
@@ -90,4 +98,31 @@ fn coi_handles_the_minimum_integer() {
 #[test]
 fn por_handles_the_minimum_integer() {
     keeps_overflow(SUB, por(), Backend::Vm);
+}
+
+// RFD0001 permits a call with an out-of-range argument, so a declared range proves nothing.
+const BUMP: &str = "fn bump(x: 0..=1) -> Int { x + 1 }";
+
+#[test]
+fn coi_does_not_trust_a_range_parameter() {
+    let value = "bump(9223372036854775807)";
+    keeps_overflow_in(&model_with(BUMP, "self.live", value), value, coi(), Backend::Vm);
+}
+
+#[test]
+fn por_does_not_trust_a_range_parameter() {
+    let value = "bump(9223372036854775807)";
+    keeps_overflow_in(&model_with(BUMP, "self.live", value), value, por(), Backend::Vm);
+}
+
+// A helper without a state parameter still builds a State whose dead field would be projected.
+const PROBE: &str = "fn probe() -> Bool {
+        let s = State { live: true, spare: sum n in [9223372036854775807, 1] { n } };
+        s.live
+    }";
+
+#[test]
+fn coi_keeps_overflow_in_a_helper_that_builds_state() {
+    let program = model_with(PROBE, "self.live && probe()", "0");
+    keeps_overflow_in(&program, "probe()", coi(), Backend::Vm);
 }
