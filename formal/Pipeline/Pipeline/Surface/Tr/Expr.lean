@@ -785,7 +785,7 @@ def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (t
     -- The arm of constructor `k` with payload type `p`, under `Γ'` with its variable bound.
     let branch (Γ' : TyEnv) (k : String × List _root_.Surface.Check.Field) (p : Ty) :
         E ((x : Var) × Tm Φ (Γ'.extend x p) τ) := do
-      let names := k.2.map (·.name)
+      let names := k.2.map cx.patternField
       let (binds, body) ← ctorArm k.1 names fuel arms
       let ts ← k.2.mapM (cx.lay ·.ty)
       let x := if binds.isEmpty then "_" else pv
@@ -1404,7 +1404,7 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
       let sty := Front.sumTy pts
       let svO : Open Φ sty := fun Γ' => varAt sv sty
       let branches ← ctors.zipIdx.mapM fun ((name, fs), i) => do
-        let (binds, body) ← ctorArm name (fs.map (·.name)) fuel arms
+        let (binds, body) ← ctorArm name (fs.map cx.patternField) fuel arms
         let ts ← fs.mapM (cx.lay ·.ty)
         let P := pts.getD i .bool
         let b ← if binds.isEmpty then trA fuel Φ Γs cx F alg out body else do

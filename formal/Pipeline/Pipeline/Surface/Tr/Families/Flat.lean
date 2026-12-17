@@ -12,7 +12,7 @@ abbrev sum (cs : Cases) := Front.sumTy (cs.map Prod.snd)
 
 def Branch (Φ : FnTyEnv) (cx : Cx) (τ : Ty) (k : Nat) (arms : List _root_.Surface.Arm)
     (env : TyEnv) (ctor : Constructor) (p : Ty) : Prop :=
-  ∃ binds e ts, ctorArm ctor.1 (ctor.2.map (·.name)) k arms = .ok (binds,e) ∧
+  ∃ binds e ts, ctorArm ctor.1 (ctor.2.map cx.patternField) k arms = .ok (binds,e) ∧
     ctor.2.mapM (cx.lay ·.ty) = .ok ts ∧
     let x := if binds.isEmpty then "_" else cx.name "$p"
     let pair := fieldLets (Φ := Φ) cx ts x binds

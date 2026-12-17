@@ -1337,8 +1337,13 @@ In both expressions and steps, such a pattern (including an or-pattern
 alternative) requires ordered matching. Flat dispatch would skip that arm
 and could select a later constructor instead. The flat dispatch proofs
 check bare names against the recorded constructor list.
-`just variant-binder-test` compares the steps and predicates with Spock IR
-and checks that both failing invariants are reported as unsafe.
+
+Inside a positional or named payload, the field type determines whether a
+bare name tests a constructor. For example, `Failure(Off)` must skip
+`Failure(On)` when the field has type `Off | On`. Flat dispatch defers to
+ordered matching for these tests. `just variant-binder-test` compares both
+steps and predicates with Spock IR, including the transition from `On` to
+`Off`, and checks that the VM and Lean both report the failing invariants.
 
 A speculative match or comprehension retries only after a completed refusal. Exhaustion
 propagates, so increasing the budget cannot switch one successful translation to another.

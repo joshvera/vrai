@@ -138,8 +138,8 @@ jobs:
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
-      - name: Whole-value match arms precede later constructors in expressions and actions
-        run: python3 -B ci/variant_binder_test.py
+      - name: Distinguish whole-value binders and nested constructors in expressions and actions
+        run: python3 -B -OO ci/variant_binder_test.py
       # Preserve the two input sets. In particular, the diff must never see
       # the extra examples, while props checks for stray graphs among them.
       - name: save the corpus before adding the non-corpus examples
