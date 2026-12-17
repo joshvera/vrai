@@ -35,12 +35,13 @@ theorem later (h : Lookup rows st) :
     (stepActOf st S (src_next,0,"State::next") (Model.selfTy S) true).map (·.a) = .ok next := by
   replay_recording h
 def mapExpr : X :=
-  let m := "as_abstract_pc.$m"
+  let m := Pipeline.Surface.Tr.generated "m"
+  let ignored := Pipeline.Surface.Tr.generated "ignore"
   let arg := "as_abstract_pc.pc"
   .pair (.mapOf "as_abstract.t" domain
     (.letIn arg (.mapIdx pcs (.var "as_abstract.t"))
-      (.matchSum (.var arg) "_" (tag 1 0) m
-        (.matchSum (.var m) "_" (tag 1 0) m (.letIn "_" (.var m) (tag 1 1)))))) (.fst (.snd self))
+      (.matchSum (.var arg) ignored (tag 1 0) m
+        (.matchSum (.var m) ignored (tag 1 0) m (.letIn ignored (.var m) (tag 1 1)))))) (.fst (.snd self))
 
 def generated : X := .and (checkKeys pcs) (checkKeys (.snd (.snd self)))
 
