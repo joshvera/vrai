@@ -111,7 +111,7 @@ of the lexical frame and the applicable recording observations.
   state left by its key. `siblingLayout` and `joinLayout` relate
   the two inferred expectations to the final key and value layouts
   at every depth. `Descent.entries` translates both cells with the
-  same row budget and threads the resulting map into the next row.
+  same row budget and passes the resulting term to the next row.
 * [BodyExprElements](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprElements.lean)
   recovers the order of `sameTypeAt` checks for nonempty sequences
   and sets. A supplied element type skips the probe. Otherwise
@@ -202,6 +202,31 @@ incompatible siblings exercise checker rejection. For `[[], true]` the
 checker instead records Bool for the inner sequence. Translation fails
 at that site. The existing [limit controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
 exercise `EmptyLiteralType` on empty sequences and sets at Int.
+
+## Map translation and [#493](https://github.com/vrai-lang/vrai/issues/493)
+
+`Descent.entries` and `Descent.mapTerm` prove **translation success**.
+Given the checked rows, the induction and frame premises, sufficient
+fuel and the required layout and lookup facts, the translator returns
+a term of the indicated map type. These results make no claim about
+agreement with Spock on the value or evaluation errors of map literals.
+
+[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L878)
+names a separate, unproved evaluation obligation. If keys at two
+different row positions evaluate to the same value, evaluating the
+translated literal must fail. This concerns computed keys too. The
+translation proof neither assumes this property nor requires distinct
+keys.
+
+The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L194)
+uses `{1 -> 10, 1 -> 20}` with a separate span for each occurrence.
+The surface checker accepts both rows. [Translation](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L487)
+builds successive updates, so the [typed evaluator](../../formal/TypedTLA/TypedTLA/Mode.lean#L293)
+returns `{1 -> 20}`. [SpockIR](../../formal/SpockIR/SpockIR/Eval.lean#L582)
+reports `undefined` for the repeated key. The [engine](../../spock/crates/spock_engine/src/rt.rs#L897)
+also rejects it. With the second key changed to `2`, both Lean evaluators
+return both entries. The control records the current discrepancy until
+#493 changes the expected outcome.
 
 ## Receiver lookup sweep
 

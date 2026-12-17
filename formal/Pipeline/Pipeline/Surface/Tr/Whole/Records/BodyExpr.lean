@@ -875,6 +875,23 @@ theorem Descent.argument (go : Descent rs d Φ Γ cx) (le : i ≤ d)
     have path := VisitPath.argument parent plain slot run layout lit
     exact (go.ready le path frame run (fun _ _ _ _ => layout)).2
 
+/-- Open evaluation obligation for #493. If two different rows produce
+the same key, evaluating the literal must fail. This includes computed
+keys. The current translation violates this condition on {1 -> 10, 1 -> 20}.
+It is separate from the translation success required by #440. -/
+def DuplicateKeyFailure (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (κ υ : Ty) (xs : List (SExpr × SExpr)) (δ : FnEnv) (ρ : ValEnv) : Prop :=
+  ∀ m, trEntries n Φ Γ cx κ υ xs (Tm.mapEmpty κ υ) = .ok m →
+    ∀ i j (hi : i < xs.length) (hj : j < xs.length), i < j →
+    ∀ left right key,
+      trAt (n-1-i) Φ Γ cx κ xs[i].1 = .ok left →
+      trAt (n-1-j) Φ Γ cx κ xs[j].1 = .ok right →
+      evalM elabCfg δ ρ left.e = .ok key →
+      evalM elabCfg δ ρ right.e = .ok key →
+      evalM elabCfg δ ρ m.e = .err
+
+/-- Translation succeeds at the indicated map type. The induction
+tracks checker states, layouts and fuel only. -/
 theorem Descent.entries {xs kw vw kt vt κ υ} (go : Descent rs d Φ Γ cx)
     (rows : Rows d kt vt before xs kw vw after)
     (frame : Frame st before Γ cx) (enough : xs.length < n)
@@ -904,6 +921,8 @@ theorem Descent.entries {xs kw vw kt vt κ υ} (go : Descent rs d Φ Γ cx)
         have later := sites (.later key value pos)
         rwa [show n+1-1-(j+1) = n-1-j by omega] at later) _
 
+/-- A direct map literal translates to a typed term under the descent,
+layout and lookup premises. DuplicateKeyFailure (#493) remains open. -/
 theorem Descent.mapTerm {xs} (go : Descent rs d Φ Γ cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.map xs) sp) want (n+1))

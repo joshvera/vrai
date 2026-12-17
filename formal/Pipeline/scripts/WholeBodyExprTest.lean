@@ -1,5 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
+import SpockIR.Eval
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 
 /-! Keep the proved parts of the expression induction independent of
@@ -189,6 +190,47 @@ private def checkLiteral (e : Expr) (want : Option Check.Ty) (source : Check.Ty)
     if let .ok _ := (Check.expr (table xs) none).run start then
       throw <| IO.userError "accepted an untyped empty map or a mismatched row"
   IO.println "Checked typed empty maps and independent key and value expectations"
+
+-- #493. Both evaluators get the same rows. Give each occurrence its own span.
+private def mapRows {α : Type} (int : Int → Span → α) (second : Int) : List (α × α) :=
+  [(int 1 ⟨1,2⟩,int 10 ⟨6,8⟩),(int second ⟨10,11⟩,int 20 ⟨15,17⟩)]
+
+private def irMap (second : Int) : SpockIR.Expr :=
+  .mk (.map (mapRows (fun i _ => SpockIR.Expr.mk (.int i) 0) second)) 1
+
+example (c : SpockIR.Ctx) :
+    SpockIR.eval c SpockIR.maxDepth #[] (irMap 1) =
+      .error (.undefined "a map literal with a key twice") := by
+  rw [SpockIR.eval,show SpockIR.budget = (SpockIR.budget-2)+2 by decide]
+  simp only [irMap,mapRows,SpockIR.evalF,List.forIn_cons,List.forIn_nil]
+  rfl
+
+example (c : SpockIR.Ctx) :
+    SpockIR.eval c SpockIR.maxDepth #[] (irMap 2) =
+      .ok (.map [(.int 1,.int 10),(.int 2,.int 20)]) := by
+  rw [SpockIR.eval,show SpockIR.budget = (SpockIR.budget-2)+2 by decide]
+  simp only [irMap,mapRows,SpockIR.evalF,List.forIn_cons,List.forIn_nil]
+  rfl
+
+private def translatedMap (second : Int) : IO TypedTLA.EvalRes := do
+  let rows := mapRows (fun i sp => Expr.mk (.int i) sp) second
+  let e := Expr.mk (.map rows) ⟨0,18⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "mapLiteral" }
+  unless v.ty == .map .int .int && cx.tyAtRec 0 e.sp == some v.ty do
+    throw <| IO.userError "unexpected map result or recording"
+  let term ← IO.ofExcept (tr 5 .empty (fun _ => none) cx e)
+  unless term.ty == .map .int .int do throw <| IO.userError "wrong map layout"
+  return TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+
+-- This is a witness to the open DuplicateKeyFailure obligation. When
+-- #493 lands, replace the overwrite observation with the corrected outcome.
+#eval show IO Unit from do
+  unless (← translatedMap 2) == .ok (.map [(.int 1,.int 10),(.int 2,.int 20)]) do
+    throw <| IO.userError "distinct map keys did not preserve both entries"
+  unless (← translatedMap 1) == .ok (.map [(.int 1,.int 20)]) do
+    throw <| IO.userError "recheck #493, duplicate keys no longer give the observed overwrite"
+  IO.println "Observed #493 duplicate map key overwrite and SpockIR rejection"
 
 #eval show IO Unit from do
   let empty := Expr.mk (.seq []) ⟨1,3⟩

@@ -203,7 +203,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
     lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
     grep -Fxq 'Verified 114 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
@@ -211,6 +211,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"
     grep -Fxq 'Checked skipped arithmetic spans in instance and synthetic recordings' "$log"
     grep -Fxq 'Checked typed empty maps and independent key and value expectations' "$log"
+    grep -Fxq 'Observed #493 duplicate map key overwrite and SpockIR rejection' "$log"
     grep -Fxq 'Checked sibling inference, empty collections and fixed-width sets' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
     grep -Fxq 'Checked explicit, shadowed and shorthand receiver fields' "$log"
