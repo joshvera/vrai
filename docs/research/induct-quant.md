@@ -69,7 +69,7 @@ occurrence still needs its own conversion proof.
 ## Budgets and open laws
 
 For an allowance of `n+1` at the named
-[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L874),
+[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L882),
 the following are the child arguments. Each child must pass its own
 positive-fuel check. Sibling budgets are independent.
 
