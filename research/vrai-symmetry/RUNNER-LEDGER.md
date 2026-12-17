@@ -49,11 +49,10 @@ waits and skipped jobs. The baseline normalized SHA-256 is
 | [Clean 2](https://github.com/vrai-lang/vrai/actions/runs/50004423756) | 12 | 152 | 292 | 5 | 461 | 3,406 | Passed, matched baseline |
 | [Clean 3](https://github.com/vrai-lang/vrai/actions/runs/50006736826) | 11 | 160 | 174 | 14 | 359 | 3,047 | Passed, matched baseline |
 
-The three runs used **1,172 seconds (19m32s)**. Aggregate usage is now
-**34,753 of 37,800 seconds**, leaving **3,047 seconds (50m47s)**. Both
-warm arms remain unrun at this checkpoint. Their combined 1,380s ceiling
-fits the balance. Use a ref at the tested revision above for both arms
-so the contract can verify the original baseline.
+The three runs used **1,172 seconds (19m32s)**. Aggregate usage reached
+**34,753 of 37,800 seconds** at the clean checkpoint, leaving **3,047
+seconds (50m47s)** before the warm pair. The combined 1,380s ceiling fit
+that balance.
 
 Each run passed all 84 schedules and 12 obligations, with 312 deliveries,
 134 insertions, 134 published rows, 70 changed winners, 64 concrete changes
@@ -83,9 +82,25 @@ charged to the ledger.
 | Arm | Registration | Build | Contract | Log scan | Charged | Wall | Balance |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | [Control](https://github.com/vrai-lang/vrai/actions/runs/50010545332) | 13 | 124 | 0 | 5 | 142 | 203 | 2,905 |
+| [Contract](https://github.com/vrai-lang/vrai/actions/runs/50011416550) | 9 | 156 | 290 | 10 | 465 | 681 | 2,440 |
 
 The control passed, leaving **2,905 seconds (48m25s)** before the contract.
-This covers its full 960s ceiling.
+This covered its full 960s ceiling. The contract passed and matched the
+clean normalized digest, including coverage. Both arms built on hosted
+Ubuntu 24.04 with a 12 GiB container limit and no cross-run cache. Their
+candidate and driver SHA-256 values matched. The contract used its own
+prebuilt binaries.
+
+**Preliminary wall-time delta +478s (7m58s)**, 178s above the five-minute
+target. The control ran from 08:29:21Z to 08:32:44Z and the contract arm
+from 08:34:25Z to 08:45:46Z on 2026-12-17. Active jobs added 323s and
+the intervals outside active jobs added 155s (216s versus 61s). This
+single pair is preliminary. The registered five warm pairs and one cold
+pair remain outstanding.
+
+The warm pair used **607s (10m07s)**. V2 used **1,779s (29m39s)** across
+all five dispatches. Total pilot charges are **35,360 of 37,800 seconds**,
+leaving **2,440s (40m40s)** at V2 review.
 
 ## M1, independent V1 acceptance
 
