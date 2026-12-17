@@ -35,9 +35,14 @@ jobs:
           java-version: '25'
       - uses: extractions/setup-just@v3
       - name: Verify historical pins and build tools
+        id: prepare
         run: just --justfile ci/experimental/tlc116/justfile prepare
       - name: Require the original recursion failure and the corrected TLC result
         run: just --justfile ci/experimental/tlc116/justfile controls
+
+      - name: Replay direct PBT draws against the historical manifest
+        if: success() || failure() && steps.prepare.outcome == 'success'
+        run: just --justfile ci/experimental/tlc116/justfile direct
 
   scan-logs:
     needs: [controls]

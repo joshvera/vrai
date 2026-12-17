@@ -21,3 +21,8 @@ prepare:
 controls:
     test "${RUNNER_ENVIRONMENT:-}" = github-hosted
     python3 -B controls.py
+
+direct:
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    javac -cp fuzz/target/fuzztla.jar -d . Recover.java
+    python3 -B replay.py

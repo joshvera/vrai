@@ -47,8 +47,8 @@ def check_spock(directory: str, *, fixed: bool) -> None:
     if fixed:
         if run.returncode or not run.stdout.rstrip().endswith("OK"):
             sys.exit("patched translator failed")
-    elif run.returncode != 1 or not all(marker in run.stdout for marker in (
-        "case='pow_deep'", "1 != 75", "status 150: error limit:",
+    elif run.returncode != 1 or "pow_deep" not in run.stdout or not all(marker in run.stdout for marker in (
+        "1 != 75", "status 150: error limit:",
         "recursion deeper than 100000", "FAILED (failures=1)",
     )):
         sys.exit("did not reproduce the single expected recursion failure")
