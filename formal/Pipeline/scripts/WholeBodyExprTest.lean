@@ -42,7 +42,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.equalityPair,
     ``equalityBinary, ``Descent.equalityTerm, ``BodyUse.directRead, ``pathRun,
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
-    ``atomTerm]
+    ``atomTerm, ``variantAfter]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -378,10 +378,20 @@ private def checkLocalPath (mono synthetic : Bool) : IO Unit := do
     | throw <| IO.userError "accepted a bare function as a value"
   unless err.msg.contains "is a function" do throw <| IO.userError err.msg
   let initial := { base with body := { ctx := .fn, scopes := [[("f",.bool,.none)],[("f",.int,.none)]] } }
+  -- An ordinary entry can coexist with a different instance resolution.
+  let initial ← if mono || synthetic then do
+    let ordinary := { initial with inMono := false, synthetic := false }
+    let (_,prior) ← IO.ofExcept (((Check.noteRes p.span (.fn "f")).run ordinary).mapError (·.msg))
+    pure { prior with inMono := mono, synthetic }
+  else pure initial
   let (_,once) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
   let (v,st) ← IO.ofExcept (((Check.expr e none).run once).mapError (·.msg))
   let cx := (Cx.forCall st 0 "read" "read").bind "f"
   let owner := if mono || synthetic then some "read" else none
+  let other := Cx.forCall st 0 "other" "other"
+  let fallback := if mono || synthetic then Check.Res.fn "f" else .local_ "f"
+  unless other.resAtRec 0 p.span == some fallback do
+    throw <| IO.userError "instance recording changed another owner's fallback"
   unless v.ty == .bool && cx.resAtRec 0 p.span == some (.local_ "f") &&
       (cx.resAtRec 0 e.sp).isNone && cx.tyAtRec 0 e.sp == some .bool &&
       !st.resClash.contains (owner,0,1,2) do

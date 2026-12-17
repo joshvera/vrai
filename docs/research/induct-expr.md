@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 7
+# F0019 expression induction, #440 checkpoint 8
 
 ## From a successful recording to an expression
 
@@ -75,9 +75,15 @@ of the lexical frame and the applicable recording observations.
 * The direct rules cover Boolean negation, both range endpoints, ordinary
   and narrowed integers, suffixed literals and unary minus. The special
   negative integer case needs no check of the positive magnitude.
-  `lexicalRead` covers the lexical hit and the receiver fallback.
   Static-only literals and generic paths without a member cannot succeed
   in the corresponding ordinary value checks.
+* [BodyExprPaths](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprPaths.lean)
+  follows the successful branches of `pathExprAt`. `pathRun` recovers the
+  lexical lookup with its type and `plain` value, or the constant,
+  model atom or constructor subrun. A bare function takes the error
+  continuation. `lexicalRead` handles both a translated local and the
+  receiver fallback. `genericRun` recovers the actual instantiation,
+  member lookup, empty payload check and constructor write.
 * [BodyExprTuple](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprTuple.lean)
   recovers sequential tuple checks and their expected types. `layoutMore`
   lifts each element layout to the depth used by the recursive hypothesis.
@@ -138,11 +144,37 @@ of the lexical frame and the applicable recording observations.
   `Descent.steps` obtains a translation for each original index
   with its own fuel. `listAtOfIndices` assembles these in source order.
 
-The local induction example has 33 named `sorry` sites, down from 36.
-The two conditional translation proofs replace `equalPair` and
-`unequalPair`. They share the scan and frame obligations with the
-ten scalar and arithmetic operators. The overloaded `le` remains
-open because its subset branch extends the target environment.
+The local induction example has 30 named `sorry` sites, down from 33.
+Checkpoint 8 removes `localResolution`, `bareFunction` and
+`genericInstance`. The overloaded `le` remains open because its subset
+branch extends the target environment.
+
+### What remains for value paths
+
+`ResolutionAt.read` proves the effect of a terminal `noteRes` on the
+path span, which can differ from the expression span. Ordinary writes
+replace the entry. Instance and synthetic writes keep an existing
+entry, so the proof uses absence of a conflict to recover its identity.
+`pathRecorded` still requires the recording mode and unit at body exit,
+the owner and conflict check for instance writes, and agreement of that
+slot with the final effective read. `constReplay` still needs the write
+to survive `constTyAt`, as well as the value unit, bound owner and
+substitution-indexed cache for translating the constant.
+For atoms, `atomTerm` constructs the literal at the translated base plus
+the recorded index. `atomLayout` still needs the visible declaration.
+
+`ctorTerm` covers ordinary and generic paths. Both pay the extra step
+for `trPath` in the local `PathBudget` premise. `variantAfter` shows the
+constructor list can be read at the actual body exit. `ctorPayload`
+still needs a matching visible declaration under substitution and an
+in-bounds index for ordinary paths. Generic members get the bound
+directly from `findIdx?`. Given these facts, `DeclaredCtors.payload`
+derives every payload layout and `nullaryAt` injects the selected
+Boolean placeholder even when other constructors take fields. These
+are conditional translation results. The frozen reachability judgment,
+selection and limits are unchanged by the expression proofs.
+
+### Other recording obligations
 
 `layoutRecording` generalizes the open `numericRecording` law to
 include non-scalar operands. At a visited inner check the effective
@@ -222,7 +254,7 @@ while checking other declarations and instances.
 
 Other shared obligations include `scanPathBudget`, `operandFrame`,
 `booleanMeet`, `effectiveMeet`, `layoutRecording`, `bitDigits`,
-`localResolution` and `bitNotRecording`. The remaining constructor cases
+`pathRecorded` and `bitNotRecording`. The remaining constructor cases
 name their own obligations. The selected paths still need extension through
 later suffixes, nested bodies and calls with active signatures. The example
 exports no soundness theorem. The three whole models remain regression
@@ -230,8 +262,17 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 128 named results for dependencies outside `propext`,
+It checks 136 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
+The path controls check shadowing of an outer binding and a function,
+rejection of the bare function, separate expression and path spans,
+repeat writes, conflicting writes and another owner's fallback in
+ordinary, instance and synthetic modes. They also check the model
+atom offset and reject the same atom in a function. For
+`Choice<Int>`, the generic and ordinary forms select `Empty` after
+`Value(Int)`. The script rejects a missing payload and checks the
+two-step translation boundary for both forms and for `None`.
+
 The same script runs integer comparisons and checks both operand orders
 for a u8 literal paired with an unsuffixed integer. It checks the recorded
 operand and result types, the translated type and rejection of mismatched
@@ -274,14 +315,14 @@ fuel and the required layout and lookup facts, the translator returns
 a term of the indicated map type. These results make no claim about
 agreement with Spock on the value or evaluation errors of map literals.
 
-[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1030)
+[DuplicateKeyFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L1091)
 names a separate, unproved evaluation obligation. If keys at two
 different row positions evaluate to the same value, evaluating the
 translated literal must fail. This concerns computed keys too. The
 translation proof neither assumes this property nor requires distinct
 keys.
 
-The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L198)
+The [control](../../formal/Pipeline/scripts/WholeBodyExprTest.lean#L199)
 uses `{1 -> 10, 1 -> 20}` with a separate span for each occurrence.
 The surface checker accepts both rows. [Translation](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L487)
 builds successive updates, so the [typed evaluator](../../formal/TypedTLA/TypedTLA/Mode.lean#L293)

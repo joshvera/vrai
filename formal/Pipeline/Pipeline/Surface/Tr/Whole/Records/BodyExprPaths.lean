@@ -10,8 +10,8 @@ open BodyHistory (bindRun)
 variable {b z : St} {d : Nat} {v : V} {p : _root_.Surface.Path}
   {sp : Span} {w : Option Check.Ty}
 
-/-- A successful path body ends in a resolution write. Constants alone
-continue through a type lookup after the write. -/
+/-- Each successful path calls noteRes. Constants alone continue through
+a type lookup after that call. -/
 inductive PathEnd (d : Nat) (p : _root_.Surface.Path) (w : Option Check.Ty)
     (b : St) (v : V) (z : St) : Prop where
   | local_ {x : Ident} (single : p.segments = [x])
@@ -149,18 +149,37 @@ theorem genericRun {args m}
     · contradiction
   · contradiction
 
+/-- Recording a constructor cannot change the declaration just read.
+The remaining lookup obligation can start at the actual body result. -/
+theorem variantAfter {u cs i t}
+    (decl : (Check.variantCtors t).run b = .ok (cs,u))
+    (write : (Check.noteRes sp (.ctor t i)).run u = .ok ((),z)) :
+    (Check.variantCtors t).run z = .ok (cs,z) := by
+  have same : u.types = z.types := by
+    unfold Check.noteRes at write
+    obtain ⟨_,_,read,rest⟩ := bindRun write
+    cases read
+    repeat' first | solve | cases rest; rfl
+                  | split at rest
+  cases t <;> try cases decl; rfl
+  simp only [Check.variantCtors,Check.defOf,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,pure_bind] at decl ⊢
+  rename_i id
+  cases h : b.types[id]!.kind <;> rw [h] at decl <;> cases decl <;> rw [← same,h] <;> rfl
+
 private theorem sameRes {x y : Res} (h : (x == y) = true) : x = y := by
   cases x <;> cases y <;> simp_all [BEq.beq,Check.instBEqRes.beq]
   exact eq_of_beq h.1
 
-/-- At the end of this body the active resolution table must be
-conflict-free at the path span and agree with the translator's final read. -/
+/-- Compare the slot written by this path with the final effective read.
+An instance may keep an older entry, so it also needs conflict freedom. -/
 def ResolutionAt (c : Cx) (sp : Span) (z : St) : Prop :=
-  let instanceMode := z.inMono || z.synthetic
-  z.record = true ∧ z.cur = c.unit ∧ z.within = some c.key ∧
-  z.resClash.contains (if instanceMode then some c.key else none,c.unit,sp.lo,sp.hi) = false ∧
-  (if instanceMode then z.monoRes.get? (c.key,c.unit,sp.lo,sp.hi)
-   else z.resAt.get? (c.unit,sp.lo,sp.hi)) = c.resAtRec c.unit sp
+  z.record = true ∧ z.cur = c.unit ∧
+  if z.inMono || z.synthetic then
+    z.within = some c.key ∧
+    z.resClash.contains (some c.key,c.unit,sp.lo,sp.hi) = false ∧
+    z.monoRes.get? (c.key,c.unit,sp.lo,sp.hi) = c.resAtRec c.unit sp
+  else z.resAt.get? (c.unit,sp.lo,sp.hi) = c.resAtRec c.unit sp
 
 theorem ResolutionAt.read {c : Cx} {r : Res} (h : ResolutionAt c sp z)
     (write : (Check.noteRes sp r).run b = .ok ((),z)) :
@@ -176,7 +195,7 @@ theorem ResolutionAt.read {c : Cx} {r : Res} (h : ResolutionAt c sp z)
   · split at rest
     · cases rest
       rename_i inst _ key owner
-      simp only [ResolutionAt, inst,↓reduceIte,owner] at h
+      simp only [ResolutionAt,inst,↓reduceIte,owner] at h
       obtain ⟨_,unit,eq,clean,read⟩ := h
       cases eq
       rw [← read,← unit,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew]
@@ -195,7 +214,7 @@ theorem ResolutionAt.read {c : Cx} {r : Res} (h : ResolutionAt c sp z)
   · cases rest
     rename_i mode
     simp only [ResolutionAt,mode,Bool.false_eq_true,↓reduceIte] at h
-    obtain ⟨_,unit,_,_,read⟩ := h
+    obtain ⟨_,unit,read⟩ := h
     rw [← read,← unit,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert]
     simp
 

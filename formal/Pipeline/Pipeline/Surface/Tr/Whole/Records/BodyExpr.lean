@@ -436,15 +436,16 @@ def PathRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
     ResolutionAt c p.span z
 
-/-- Both ways to select a constructor need the same declaration and
-index in the final state. A successful get! alone gives no bound. -/
+/-- Transfer the constructor list from the actual body result to the
+final declaration. Bare names can obtain an index from the constructor
+table. Generic members already have a bound from findIdx?. -/
 def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
-  ∀ {p kind sp d b w n raw z a u cs i}, PathForm p kind →
+  ∀ {p kind sp d b w n raw z cs i}, PathForm p kind →
     ValuePath rs c (d+2) b (.mk kind sp) w n →
     (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
-    (Check.variantCtors raw.ty).run a = .ok (cs,u) →
-    (Check.noteRes p.span (.ctor raw.ty i)).run u = .ok ((),z) →
-    ∃ ds, cs = some ds ∧ i < ds.length ∧ DeclaredCtors c.st raw.ty ds
+    c.resAtRec c.unit p.span = some (.ctor raw.ty i) →
+    (Check.variantCtors raw.ty).run z = .ok (cs,z) →
+    ∃ ds, cs = some ds ∧ DeclaredCtors c.st raw.ty ds ∧ (kind = .path p → i < ds.length)
 
 theorem ctorTerm {p kind a u cs j}
     (form : PathForm p kind) (budget : PathBudget rs cx)
@@ -454,12 +455,14 @@ theorem ctorTerm {p kind a u cs j}
     (run : (Check.exprBodyAt d (.mk kind sp) want).run before = .ok (v,after))
     (layout : Front.lay cx.st Front.layDepth v.ty = some τ)
     (decl : (Check.variantCtors v.ty).run a = .ok (cs,u))
+    (index : kind = .path p ∨ j < (cs.getD []).length)
     (empty : (cs.getD [])[j]!.fields.isEmpty = true)
     (write : (Check.noteRes p.span (.ctor v.ty j)).run u = .ok ((),after)) :
     ∃ t, tr n Φ Γ cx (.mk kind sp) = .ok ⟨τ,t⟩ := by
   have enough := (budget path).2.2.1 p form
   have resolved := (writes form path run).read write
-  obtain ⟨ds,rfl,bound,same⟩ := ctors form path run decl write
+  obtain ⟨ds,rfl,same,fromTable⟩ := ctors form path run resolved (variantAfter decl write)
+  have bound : j < ds.length := index.elim fromTable (fun h => h)
   obtain ⟨ts,payload,rfl,hit⟩ := same.payload bound empty layout
   obtain ⟨tm,ok⟩ := nullaryAt (Φ := Φ) (Γ := Γ) hit
   obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
@@ -1382,9 +1385,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     apply flatAt tree
     sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
   have writes : PathRecording rs c := by
-    sorry -- [pathRecorded] terminal resolution slot, mode and conflict freedom through the effective final lookup
+    sorry -- [pathRecorded] terminal slot and final read agree, with no instance conflict
   have ctors : CtorRecording rs c := by
-    sorry -- [ctorPayload] valid index and stable visible declaration under alias and generic substitution
+    sorry -- [ctorPayload] valid plain index and visible declaration under alias and generic substitution
   have bases : BaseRecording rs c := by
     sorry -- [baseRecording] effective tuple field list at a component base checked without expectation
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
@@ -1437,7 +1440,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         exact ⟨.atom,ty.symm ▸ layout,_,term⟩
       | ctor pick decl empty write =>
         exact ⟨target,rawLayout,ctorTerm .simple budget writes ctors plain reached.path checked
-          (reached.finalState.symm ▸ rawLayout) decl empty write⟩
+          (reached.finalState.symm ▸ rawLayout) decl (.inl rfl) empty write⟩
   | genericPath p args member =>
     cases member with
     | none =>
@@ -1446,9 +1449,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
       contradiction
     | some m =>
-      obtain ⟨_,_,_,_,_,_,_,_,decl,_,empty,write⟩ := genericRun checked
+      obtain ⟨_,_,_,_,_,_,_,_,decl,hit,empty,write⟩ := genericRun checked
+      have bound := (List.findIdx?_eq_some_iff_findIdx_eq.mp hit).1
       exact ⟨target,rawLayout,ctorTerm .member budget writes ctors plain reached.path checked
-        (reached.finalState.symm ▸ rawLayout) decl empty write⟩
+        (reached.finalState.symm ▸ rawLayout) decl (.inr bound) empty write⟩
   | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
   | component => exact go.componentTerm bases plain reached.toFrame reached.path checked
   | index =>
