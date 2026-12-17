@@ -168,6 +168,12 @@ private theorem powersetDomain {t : Check.Ty} {σ : Ty} {v : Tm Φ Γ (.set σ)}
   · split <;> exact ⟨_,_,rfl⟩
   · exact ⟨_,_,rfl⟩
 
+private theorem powersetExhausted {t : Check.Ty}
+    (child : typeDom k Φ Γ cx t = .error exhausted) :
+    tyDom (k+1) Φ Γ cx (.set t) = .error exhausted := by
+  rw [tyDom.eq_def]
+  simp only [child,Bind.bind,Except.bind] <;> rfl
+
 /-- Exact threshold for the second visit on a closed expression
 domain. The symbolic powerset fallback still pays for its element. -/
 theorem closedDomain {t : Check.Ty} (closed : cx.closedValues t = true) :
@@ -178,35 +184,37 @@ theorem closedDomain {t : Check.Ty} (closed : cx.closedValues t = true) :
     cases k with
     | zero =>
       have cost : 0 < closedCost t := by cases t <;> simp [closedCost]
-      rw [if_neg (show ¬ closedCost t ≤ 0 by omega),tyDom.eq_def] <;> rfl
+      rw [ite_eq_right (show ¬ closedCost t ≤ 0 by omega),tyDom.eq_def] <;> rfl
     | succ k =>
       cases t <;> rw [Cx.closedValues] at closed <;> try contradiction
       case bool =>
-        rw [if_pos (show closedCost .bool ≤ k+1 by simp [closedCost]),tyDom.eq_def]
+        rw [ite_eq_left (show closedCost .bool ≤ k+1 by simp [closedCost]),tyDom.eq_def]
         exact ⟨_,_,rfl⟩
       case def_ id =>
         cases hit : cx.st.types[id]? <;> rw [hit] at closed <;> try contradiction
         rename_i item
         obtain ⟨name,kind⟩ := item
         cases kind <;> try contradiction
-        rw [if_pos (show closedCost (.def_ id) ≤ k+1 by simp [closedCost]),tyDom.eq_def]
+        rw [ite_eq_left (show closedCost (.def_ id) ≤ k+1 by simp [closedCost]),tyDom.eq_def]
         simp only [hit]
         exact ⟨_,_,rfl⟩
       case set t =>
         rw [closedCost]
         cases k with
         | zero =>
-          rw [if_neg (show ¬ closedCost t + 2 ≤ 1 by omega),tyDom.eq_def,typeDom.eq_def] <;> rfl
+          rw [ite_eq_right (show ¬ closedCost t + 2 ≤ 1 by omega)]
+          apply powersetExhausted
+          rw [typeDom.eq_def] <;> rfl
         | succ k =>
           have prev := ih k (by omega) (t := t) closed
           by_cases enough : closedCost t ≤ k
-          · rw [if_pos enough] at prev
-            rw [if_pos (show closedCost t + 2 ≤ k+2 by omega)]
+          · rw [ite_eq_left enough] at prev
+            rw [ite_eq_left (show closedCost t + 2 ≤ k+2 by omega)]
             obtain ⟨σ,v,term⟩ := prev
             exact powersetDomain ((closedDispatch closed).trans term)
-          · rw [if_neg enough] at prev
-            rw [if_neg (show ¬ closedCost t + 2 ≤ k+2 by omega),tyDom.eq_def,
-              closedDispatch closed,prev] <;> rfl
+          · rw [ite_eq_right enough] at prev
+            rw [ite_eq_right (show ¬ closedCost t + 2 ≤ k+2 by omega)]
+            exact powersetExhausted ((closedDispatch closed).trans prev)
 
 theorem closedBudget {t : Check.Ty} (closed : cx.closedValues t = true) :
     tyDom k Φ Γ cx t ≠ .error exhausted ↔ closedCost t ≤ k := by
