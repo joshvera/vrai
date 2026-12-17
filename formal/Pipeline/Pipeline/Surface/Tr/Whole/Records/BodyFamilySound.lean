@@ -127,11 +127,83 @@ theorem actionTail (modes : Modes) (expr : Expressions rs) (selected : BodyLimit
     obtain ⟨a,resume⟩ := BodyStmt.handlesTerm handler t
     exact ⟨a,resumeValue form negative value resume⟩
 
-/-- The six binding and matching rules from the statement induction,
-and the action forms which do not return an ordinary checked value. -/
+/-- The pattern proof for a guard only needs the temporary that holds
+the checked value. Its read is available even if the outer scope is empty. -/
+def OtherPattern : _root_.Surface.Pattern → Ty → Prop
+  | .mk .wild _, _ | .mk (.bool _) _, .bool
+  | .mk (.int _) _, .int | .mk (.int _) _, .bv .. => False
+  | _, _ => True
+
+theorem guardPattern {p : _root_.Surface.Pattern} {σ : Ty} {t : Check.Ty} (x : Var)
+    (rest : OtherPattern p σ → BodyRecords.Matched (Γ.extend x σ) c (n+1) p t
+      (fun _ => varAt (Φ := .empty) x σ)) :
+    BodyRecords.Matched (Γ.extend x σ) c (n+1) p t (fun _ => varAt (Φ := .empty) x σ) := by
+  obtain ⟨a,read⟩ := BodyRecords.freshRead (Φ := .empty) (Γ := Γ) (τ := σ) x
+  obtain ⟨kind,sp⟩ := p
+  cases kind with
+  | wild => exact BodyRecords.wildcard
+  | int i =>
+    cases σ with
+    | int => exact BodyRecords.intPattern (x := a) (by exact read) i
+    | bv => exact BodyRecords.fixedPattern (x := a) (by exact read) i
+    | _ => exact rest trivial
+  | bool b =>
+    cases σ with
+    | bool => exact BodyRecords.boolPattern (x := a) (by exact read) b
+    | _ => exact rest trivial
+  | _ => exact rest trivial
+
+/-- Keep the post-pattern state from the checker's refutability test.
+The record family gets the actual source path and its pattern run.
+Neither rule asks for the translation of the scrutinee. -/
+structure GuardCases (rs : RequestRoots st) : Prop where
+  recorded : ∀ {d b p e s ss tail n Γ c v u},
+    StmtReached rs true (d+1) b (.requireLet p e s :: ss) tail n Γ c →
+    (Check.exprAt d e none).run b = .ok (v,u) → c.tyAtRec c.unit e.sp = some v.ty
+  pattern : ∀ {d b p e s ss tail n Γ c v u pat a missing m σ},
+    StmtReached rs true (d+1) b (.requireLet p e s :: ss) tail (n+1) Γ c →
+    (Check.exprAt d e none).run b = .ok (v,u) →
+    BodyRecords.PatternPath rs d u p v.ty →
+    (Check.patternAt d p v.ty none).run u = .ok (pat,a) →
+    (Check.missing v.ty [pat]).run a = .ok (some missing,m) →
+    Front.lay st Front.layDepth v.ty = some σ →
+    (OtherPattern p σ → BodyRecords.Matched (Γ.extend (c.temp "l") σ) c.deeper (n+1) p v.ty
+      (fun _ => varAt (Φ := .empty) (c.temp "l") σ)) ∧
+    ∀ {r : PRes .empty}, matchPat (n+1) c.deeper p v.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r →
+      BodyStmt.Post st m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx
+
+theorem actionBindings (modes : Modes) (selected : BodyLimits.roots st = .ok rs)
+    (expr : Expressions rs) (guards : GuardCases rs)
+    (lets : ActionLets rs d rs.state tail z alg out) :
+    ActionBindings rs d rs.state tail z alg out where
+  toActionLets := lets
+  matchRead := by
+    intro b p e s ss n Γ c v u here run
+    rw [Cx.checkTy,guards.recorded here.site run]
+    rfl
+  matchIH := by
+    intro b m p e s ss n Γ c here head
+    cases n with
+    | zero => have := here.site.budget; contradiction
+    | succ n =>
+      cases BodyStmt.actionHead head with
+      | matching rhs pattern missing =>
+        have path := BodyExpr.VisitPath.guardLet here.site
+        have laws := expr.cases here.site
+        obtain ⟨σ,layout⟩ := BodyExpr.siteLayout (laws.budget path).1 (guards.recorded here.site rhs)
+        rw [here.site.finalState] at layout
+        obtain ⟨t,value⟩ := (laws.atVisit selected here.site.scan path
+          (modes.expressionFrame selected here.site) rhs layout).1
+        obtain ⟨rest,post⟩ := guards.pattern here.site rhs (.guard here.site rhs) pattern missing layout
+        obtain ⟨r,matched,ready,test⟩ := guardPattern (c.temp "l") rest
+        exact ⟨_,_,σ,t,r,rhs,layout,value,matched,test,ready,post matched⟩
+
+/-- Binding rules, remaining patterns and action forms which do not
+return an ordinary checked value. -/
 structure Remainder (rs : RequestRoots st) (S : Ty) : Prop where
   values : ∀ e v z, ValueBindings rs (checkDepth-1) (some .bool) e v z .empty .bool
-  actions : ∀ e z, ActionBindings rs (checkDepth-2) rs.state e z (Alg.act .empty S) (Out.top S)
+  actions : ∀ e z, ActionLets rs (checkDepth-2) rs.state e z (Alg.act .empty S) (Out.top S)
+  guards : GuardCases rs
   step : ∀ {b e z n Γ c},
     ActionReached rs (checkDepth-1) rs.state b [] e z n Γ c (Alg.act .empty S) (Out.top S) →
     PendingStep (checkDepth-2) b e →
@@ -141,7 +213,7 @@ theorem familyChildren (modes : Modes) (selected : BodyLimits.roots st = .ok rs)
     (expr : Expressions rs) (rest : Remainder rs S) : Children rs S where
   values e v z := ⟨rest.values e v z, fun _ _ _ _ => predicateTail modes expr selected⟩
   actions e z := by
-    refine ⟨rest.actions e z,?_,?_⟩
+    refine ⟨actionBindings modes selected expr rest.guards (rest.actions e z),?_,?_⟩
     · intro b n Γ c here run
       exact actionTail modes expr selected here run (rest.step here)
     · intro b m e s ss n Γ c v here run

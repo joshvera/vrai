@@ -163,6 +163,9 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) (c : Cx) :
   | guard {i b x s ss tail n Γ}
       (site : BodyStmt.StmtReached rs true (i+1) b (.require x s :: ss) tail (n+1) Γ c) :
       VisitPath rs c true i b x (some .bool) n
+  | guardLet {i b p x s ss tail n Γ}
+      (site : BodyStmt.StmtReached rs true (i+1) b (.requireLet p x s :: ss) tail n Γ c) :
+      VisitPath rs c true i b x none n
   | stored {i b w n x f s}
       (parent : VisitPath rs c true (i+3) b (.mk (.field x f) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) (field : c.resAtRec c.unit f.span = none) :

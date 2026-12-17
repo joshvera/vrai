@@ -34,7 +34,7 @@ structure ValueCases (rs : RequestRoots st) (d : Nat) (want : Option Check.Ty)
     (Check.exprAt d tail want).run b = .ok (v,after) →
     ∃ t, tr n Φ Δ c tail = .ok ⟨τ,t⟩
 
-structure ActionBindings (rs : RequestRoots st) (d : Nat) (state : Check.Ty)
+structure ActionLets (rs : RequestRoots st) (d : Nat) (state : Check.Ty)
     (tail : SExpr) (after : St) {Φ : FnTyEnv} {F : TyEnv → Type}
     (alg : Alg Φ F) (out : Out Φ F) : Prop where
   reads : ∀ b m p ann e s rest n Δ c,
@@ -45,6 +45,11 @@ structure ActionBindings (rs : RequestRoots st) (d : Nat) (state : Check.Ty)
     ActionReached rs (d+1) state b (.let_ p ann e s :: rest) tail after n Δ c alg out →
     (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m) →
     StepChild st d b m Δ c alg ann rest p e n
+
+structure ActionBindings (rs : RequestRoots st) (d : Nat) (state : Check.Ty)
+    (tail : SExpr) (after : St) {Φ : FnTyEnv} {F : TyEnv → Type}
+    (alg : Alg Φ F) (out : Out Φ F) : Prop
+    extends ActionLets rs d state tail after alg out where
   matchRead : ∀ b p e s rest n Δ c w u,
     ActionReached rs (d+1) state b (.requireLet p e s :: rest) tail after n Δ c alg out →
     (Check.exprAt d e none).run b = .ok (w,u) → c.checkTy e.sp = .ok w.ty
