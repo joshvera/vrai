@@ -408,6 +408,152 @@ theorem bvArgument {sign width} {a : Tm Φ Γ (.bv sign width)}
   simp only [trAt.eq_def]
   split <;> simp_all [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
+section
+
+/-- At a scalar occurrence, the effective type after ordinary and instance
+writes must agree up to integer erasure. Layout success follows from site. -/
+def ScalarRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b e w n raw mid y z t}, ValuePath rs c (i+2) b e w n →
+    Trace i b e w raw mid y z → scalar raw.ty = some t →
+    ∃ u, c.tyAtRec c.unit e.sp = some u ∧ scalar u = some t
+
+theorem scalarRead {t : Check.Ty} (recording : ScalarRecording rs cx)
+    (path : ValuePath rs cx (i+2) before e want n)
+    (trace : Trace i before e want v after result out)
+    (state : cx.st = st) (site : BodyLimits.site cx e.sp = .ok ())
+    (ty : scalar v.ty = some t) :
+    ∃ σ, Front.lay st Front.layDepth t = some σ ∧ NumericRead cx e.sp σ := by
+  obtain ⟨u,read,typed⟩ := recording path trace ty
+  obtain ⟨σ,lay⟩ := siteLayout site read
+  refine ⟨σ,?_,?_⟩
+  · rwa [state,scalarLayout typed] at lay
+  · unfold NumericRead
+    rw [read]
+    exact lay
+
+theorem numericScalar {kind : ExprKind} (num : NumericSite kind)
+    (run : (Check.exprBodyAt (d+1) (.mk kind sp) want).run before = .ok (v,after)) :
+    ∃ t, scalar v.ty = some t := by
+  cases kind <;> try contradiction
+  case int =>
+    rcases intRun run with ty | ⟨_,_,ty,_⟩ <;> rw [ty] <;> exact ⟨_,rfl⟩
+  case bitVec =>
+    obtain ⟨_,_,ty⟩ := bitRun run
+    rw [ty]; exact ⟨_,rfl⟩
+  case unary op x =>
+    cases op with
+    | not => contradiction
+    | neg =>
+      rcases negativeRun run with ⟨_,_,_,_,ty⟩ | ⟨a,_,_,⟨ty,_⟩ | ⟨ty,other⟩⟩
+      · rw [ty]; exact ⟨_,rfl⟩
+      · rw [ty]; exact ⟨_,rfl⟩
+      · rw [ty]
+        cases h : a.ty <;> rw [h] at other <;> first | contradiction | exact ⟨_,rfl⟩
+
+def ScalarTerm (st : St) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (e : SExpr)
+    (t : Check.Ty) (n : Nat) : Prop :=
+  ∃ σ, Front.lay st Front.layDepth t = some σ ∧ NumericRead cx e.sp σ ∧
+    ∃ a, tr n Φ Γ cx e = .ok ⟨σ,a⟩
+
+theorem Descent.scalarChild {t : Check.Ty} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (recording : ScalarRecording rs cx) (path : ValuePath rs cx i before e want n)
+    (frame : Frame st before Γ cx)
+    (run : (Check.exprAt i e want).run before = .ok (result,out))
+    (ty : scalar result.ty = some t) :
+    Frame st out Γ cx ∧ ScalarTerm st Φ Γ cx e t n := by
+  obtain ⟨j,raw,mid,rfl,trace⟩ := traceExpr run
+  obtain ⟨σ,layout,read⟩ := scalarRead recording path trace frame.finalState
+    (go.budget path).1 (trace.scalarEq.symm.trans ty)
+  refine ⟨frame.transport (go.stable path run),σ,layout,read,go.child le path frame run ?_⟩
+  intro _ _ _ _
+  rwa [scalarLayout ty]
+
+variable {op : BinaryOp} {cmp : Bool} {l r : SExpr} {t : Check.Ty}
+
+theorem Descent.scalarPair (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (kind : ScalarOp op cmp) (recording : ScalarRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (i+6) before (.mk (.binary op l r) sp) want n)
+    (pair : CheckedPair i before l r t) :
+    0 < n-3 ∧ (∃ u, scalar u = some t) ∧
+      ScalarTerm st Φ Γ cx l t (n-3) ∧ ScalarTerm st Φ Γ cx r t (n-3) := by
+  have edge {u x w} (pos : PairPosition i before l r u x w) :
+      ValuePath rs cx i u x w (n-3) := .operand path kind plain pair pos
+  cases pair with
+  | left order lhs _ rhs lt rt =>
+    have lp := edge (.lhs order)
+    have rp := edge (.sibling order lhs)
+    obtain ⟨mid,left⟩ := go.scalarChild le recording lp frame lhs lt
+    exact ⟨(go.budget lp).2.1,⟨_,lt⟩,left,(go.scalarChild le recording rp mid rhs rt).2⟩
+  | right order rhs lhs lt rt =>
+    have rp := edge (.rhs order rhs)
+    have lp := edge (.inferred order rhs)
+    obtain ⟨mid,right⟩ := go.scalarChild le recording rp frame rhs rt
+    exact ⟨(go.budget rp).2.1,⟨_,lt⟩,(go.scalarChild le recording lp mid lhs lt).2,right⟩
+
+private theorem scalarShape (source : ∃ u, scalar u = some t)
+    (layout : Front.lay st Front.layDepth t = some τ) :
+    (t = .int ∧ τ = .int) ∨ ∃ sign width, τ = .bv sign width := by
+  obtain ⟨u,h⟩ := source
+  cases u <;> cases h <;> try contradiction
+  all_goals first
+    | exact .inl ⟨rfl,(Option.some.inj (show some Ty.int = some τ from layout)).symm⟩
+    | exact .inr (bitsLayout layout rfl)
+
+set_option maxHeartbeats 1200000 in
+theorem scalarBinary {σ : Ty} {a b : Tm Φ Γ σ} (kind : ScalarOp op cmp)
+    (plain : cx.wantAtRec cx.unit sp = none) (source : ∃ u, scalar u = some t)
+    (output : ScalarOutput cmp t v.ty)
+    (layout : Front.lay st Front.layDepth t = some σ)
+    (target : Front.lay st Front.layDepth v.ty = some τ)
+    (rl : NumericRead cx l.sp σ) (rr : NumericRead cx r.sp σ)
+    (lhs : tr k Φ Γ cx l = .ok ⟨σ,a⟩) (rhs : tr k Φ Γ cx r = .ok ⟨σ,b⟩) :
+    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  have result : τ = if cmp then .bool else σ := by
+    cases cmp with
+    | true =>
+      change v.ty = .bool at output
+      rw [output] at target
+      exact (Option.some.inj (show some Ty.bool = some τ from target)).symm
+    | false =>
+      change Check.isBv t = true ∧ v.ty = t at output
+      rw [output.2] at target
+      exact Option.some.inj (target.symm.trans layout)
+  subst τ
+  unfold NumericRead at rl rr
+  rcases scalarShape source layout with ⟨rfl,rfl⟩ | ⟨s,w,rfl⟩
+  · have cmpTrue : cmp = true := by
+      cases cmp
+      · change Check.isBv .int = true ∧ _ at output
+        exact False.elim (Bool.false_ne_true output.1)
+      · rfl
+    subst cmp
+    have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by rw [bvAt,bvAt,rl,rr]; rfl
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [no,intAt lhs,intAt rhs] <;> exact ⟨_,rfl⟩
+  · obtain ⟨_,la⟩ := bvArgument lhs
+    obtain ⟨_,ra⟩ := bvArgument rhs
+    have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by rw [bvAt,rl]; rfl
+    cases kind <;> rw [tr,plain,trBinary] <;>
+      simp only [bits,la,ra] <;> exact ⟨_,rfl⟩
+
+theorem Descent.scalarTerm (go : Descent rs d Φ Γ cx)
+    (kind : ScalarOp op cmp) (recording : ScalarRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before = .ok (v,after))
+    (target : Front.lay st Front.layDepth v.ty = some τ) :
+    ∃ z, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  obtain ⟨i,t,rfl,output,pair⟩ := scalarRun kind run
+  obtain ⟨pos,source,⟨σ,lay,rl,_,lhs⟩,⟨ρ,lay',rr,_,rhs⟩⟩ :=
+    go.scalarPair (by omega) kind recording plain frame path pair
+  rw [lay] at lay'
+  cases lay'
+  have term := scalarBinary kind plain source output lay target rl rr lhs rhs
+  rwa [show n-3+3 = n by omega] at term
+
+end
+
 theorem Descent.negativeTerm {x : SExpr}
     (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
     (frame : Frame st before Γ cx)
@@ -545,8 +691,16 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   case neg =>
     sorry -- [effectiveMeet] effective coercion write or absence, met re-entry, conversion and NatDepth
   obtain ⟨plain,rawLayout⟩ := direct
+  have recording : ScalarRecording rs c := by
+    sorry -- [numericRecording] effective scalar class and width survive ordinary and instance writes
   have numeric : NumericSite kind → NumericRead c s target := by
-    sorry -- [numericRecording] effective type has the direct numeric layout after later writes
+    intro num
+    obtain ⟨t,ty⟩ := numericScalar num checked
+    obtain ⟨σ,lay,read⟩ := scalarRead recording reached.path reached.toTrace reached.finalState
+      reached.site ty
+    rw [scalarLayout ty,lay] at rawLayout
+    cases rawLayout
+    exact read
   have digits : Digits rs c := by
     sorry -- [bitDigits] recover a parseable magnitude from the successful literal scan
   suffices ∃ σ, Front.lay st Front.layDepth r.ty = some σ ∧
@@ -614,16 +768,22 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | eq => sorry -- [equalPair] paired layout after range type equality under substitution
     | ne => sorry -- [unequalPair] paired layout after range type equality under substitution
-    | lt => sorry -- [lessPair] paired integer or fixed-width comparison
+    | lt =>
+      exact ⟨target,rawLayout,go.scalarTerm .lt recording plain reached.toFrame reached.path checked rawLayout⟩
     | le => sorry -- [lessOrSubset] effective left layout selects subset or numeric comparison
-    | gt => sorry -- [greaterPair] reversed integer or fixed-width comparison
-    | ge => sorry -- [greaterEqualPair] reversed non-strict comparison
+    | gt =>
+      exact ⟨target,rawLayout,go.scalarTerm .gt recording plain reached.toFrame reached.path checked rawLayout⟩
+    | ge =>
+      exact ⟨target,rawLayout,go.scalarTerm .ge recording plain reached.toFrame reached.path checked rawLayout⟩
     | in_ => sorry -- [membership] probe type, literal set or range bound owner
     | union => sorry -- [unionChain] typed chain, sibling join or bitwise union
     | intersect => sorry -- [intersectionChain] typed chain, set probe or bitwise intersection
-    | xor => sorry -- [xorPair] matching bit-vector layouts
-    | shl => sorry -- [shiftLeftPair] matching bit-vector layouts
-    | shr => sorry -- [shiftRightPair] matching bit-vector layouts
+    | xor =>
+      exact ⟨target,rawLayout,go.scalarTerm .xor recording plain reached.toFrame reached.path checked rawLayout⟩
+    | shl =>
+      exact ⟨target,rawLayout,go.scalarTerm .shl recording plain reached.toFrame reached.path checked rawLayout⟩
+    | shr =>
+      exact ⟨target,rawLayout,go.scalarTerm .shr recording plain reached.toFrame reached.path checked rawLayout⟩
     | add => sorry -- [additionChain] flattened arithmetic accumulator and effective width
     | sub => sorry -- [subtractionChain] typed chain, difference or checked subtraction
     | concat => sorry -- [concatChain] sequence sibling join through the typed chain
