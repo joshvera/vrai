@@ -14,8 +14,11 @@ variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k : Nat}
 variable {value : SExpr} {names : List String} {cs : List Check.Ty}
   {ts : List Ty} {base : Cx}
 
-def keyWrites (pairs : List (String × Check.Ty)) : Check.M Unit := do
-  for (name,t) in pairs do Check.bind name t
+/-- The loop inside mapOfAt, before its continuation reads the value. -/
+def keyWrites (pairs : List (String × Check.Ty)) : Check.M Unit :=
+  forIn pairs () fun pair _ => do
+    Check.bind pair.1 pair.2
+    pure (.yield ())
 
 private theorem keyCons {x : String} {t : Check.Ty}
     (run : (keyWrites ((x :: names).zip (t :: cs))).run before = .ok ((),after)) :
@@ -370,11 +373,7 @@ theorem tupleMapRun {keys : List SExpr} {bs : List SBinder}
   change (Check.mapOfAt (d+1) (.mk (.tuple keys) key) value (b :: c :: rest)
     want sp).run before = .ok (raw,after) at run
   rw [Check.mapOfAt.eq_def] at run
-  obtain ⟨kw,vw,pair⟩ : ∃ kw vw, mapWants want = (kw,vw) :=
-    ⟨(mapWants want).1,(mapWants want).2,rfl⟩
-  rw [pair]
-  unfold mapWants at pair
-  simp only [pair,_root_.Surface.Expr.k] at run
+  simp only [_root_.Surface.Expr.k] at run
   let bound := (b :: c :: rest).flatMap fun (.mk p _ _) => Check.patternNames p
   cases found : (keys.mapM checkedKeyName).filter (· == bound) with
   | none =>
@@ -397,7 +396,7 @@ theorem tupleMapRun {keys : List SExpr} {bs : List SBinder}
     rename_i cs
     have count := (keyArity read shape).symm.trans align
     obtain ⟨_,j,write,tail⟩ := BodyHistory.bindRun tail
-    obtain ⟨_,l,fields,tail⟩ := BodyHistory.bindRun tail
+    obtain ⟨⟨⟩,l,fields,tail⟩ := BodyHistory.bindRun tail
     obtain ⟨v,o,project,ret⟩ := BodyHistory.bindRun tail
     cases ret
     exact ⟨s,u,r,m,a,_,w,cs,j,l,v,_,enter,inner,binders,read,shape,count,exit,write,fields,
@@ -432,6 +431,10 @@ theorem tupleMap {bs : List SBinder} {keys : List SExpr} {m : St}
   simp only [read,_root_.Surface.Expr.sp,keyRead,fields,term,Bind.bind,Except.bind,
     pure,Except.pure,Tm.at?,↓reduceDIte,Tm.cast]
   erw [same,len,body]
-  simp [large,Bind.bind,Except.bind,pure,Except.pure] <;> exact ⟨_,rfl⟩
+  simp [large]
+  split
+  · exact ⟨_,rfl⟩
+  · rename_i mismatch
+    exact False.elim (mismatch rfl)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
