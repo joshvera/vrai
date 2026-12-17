@@ -190,9 +190,28 @@ scan proves replay succeeds. This test only classifies the result. -/
 def DirectAnn (c : Cx) (ann : Option TypeExpr) (e : SExpr) : Prop :=
   ∀ te t, ann = some te → BodyLimits.PlainReplay c te e t → mentionsNat t = false
 
+/-- The translator observes the effective type through its layout.
+An Int to Nat write may change the recorded type without changing it. -/
+def RecordedLayout (c : Cx) (sp : Span) (τ : Ty) : Prop :=
+  (c.tyAtRec c.unit sp >>= Front.lay c.st Front.layDepth) = some τ
+
+/-- trDest checks a scalar itself. A compound type can reuse a
+recorded coercion or take the identity branch of natParts. -/
+def NatStep (c : Cx) (e : SExpr) (t : Check.Ty) : Prop :=
+  t = .nat ∨ (c.wantAtRec c.unit e.sp).isSome = true ∨ c.tyAtRec c.unit e.sp = some t
+
+/-- Extra fuel between trLetValue and the RHS value. A destination
+spends one unit on trDest and another on trAt. Classify using the
+scanner's replay and the effective layout, before translating a term. -/
+inductive NameRoute (c : Cx) (e : SExpr) : Option TypeExpr → Nat → Prop where
+  | direct {ann} (plain : DirectAnn c ann e) : NameRoute c e ann 0
+  | destination {te t σ} (hit : BodyLimits.PlainReplay c te e t)
+      (nat : mentionsNat t = true) (layout : Front.lay c.st Front.layDepth t = some σ)
+      (read : RecordedLayout c e.sp σ) (step : NatStep c e t) : NameRoute c e (some te) 2
+
 inductive NamedLets : Cx → List SStmt → Prop where
   | nil {c : Cx} : NamedLets c []
-  | cons {c : Cx} {x : Ident} {q p ann e s ss} (direct : DirectAnn c ann e)
+  | cons {c : Cx} {x : Ident} {q p ann e s ss extra} (route : NameRoute c e ann extra)
       (rest : NamedLets (c.bind x.text) ss) :
       NamedLets c (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss)
 
@@ -201,11 +220,11 @@ the RHS, which is checked before the name enters either environment. -/
 inductive NameVisit (d : Nat) (tail : SExpr) (want : Option Check.Ty) :
     Cx → St → List SStmt → Nat → Cx → St → SExpr → Option Check.Ty → Nat → Prop where
   | tailValue {c b n} : NameVisit d tail want c b [] n c b tail want (n-1)
-  | rhs {c b n x q p ann e s ss u w}
-      (direct : DirectAnn c ann e)
+  | rhs {c b n x q p ann e s ss u w extra}
+      (route : NameRoute c e ann extra)
       (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
       NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss) n
-        c u e w (n-2)
+        c u e w (n-2-extra)
   | later {c : Cx} {b n x q p ann e s ss m cx a y w k}
       (head : (BodyStmt.binding d (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s)).run b = .ok ((),m))
       (pos : NameVisit d tail want (c.bind x.text) m ss (n-1) cx a y w k) :

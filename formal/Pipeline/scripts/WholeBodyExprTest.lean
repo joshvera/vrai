@@ -24,6 +24,7 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
+    ``toNatTerm, ``natMeetSame, ``NatStep.term, ``NameRoute.term,
     ``annotationPreserves, ``ScanTrace.blockReads, ``DirectAnn.term,
     ``Frame.namedLet, ``NamedLets.translate, ``Descent.namedBlock, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
     ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead, ``intRun, ``bitRun,
@@ -147,14 +148,14 @@ example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) :
 
 example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) :
     ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) none e p] e p)) :=
-  fun h => h (.cons (by intro _ _ bad; contradiction) .nil)
+  fun h => h (.cons (.direct (by intro _ _ bad; contradiction)) .nil)
 
 example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
     (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e .bool) :
     ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
   intro pending
   apply pending
-  refine .cons ?_ .nil
+  refine .cons (.direct ?_) .nil
   intro te ty someEq replay
   cases someEq
   unfold Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay at hit replay
@@ -163,11 +164,37 @@ example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExp
   rfl
 
 example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
-    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e (.seq .nat)) :
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e .nat)
+    (record : RecordedLayout c e.sp .int) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) :=
+  fun h => h (.cons (.destination hit rfl rfl record (.inl rfl)) .nil)
+
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e (.seq .nat))
+    (record : c.tyAtRec c.unit e.sp = some (.seq .nat)) :
+    ¬ Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
+  intro h
+  apply h
+  refine .cons (.destination (σ := .seq .int) hit rfl rfl ?_ (.inr (.inr record))) .nil
+  rw [RecordedLayout,record]
+  rfl
+
+-- A read at another layout cannot justify this destination.
+example (c : Cx) (t : Check.Ty) (e : Expr) (p : Span) (x : Ident) (ann : TypeExpr)
+    (hit : Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits.PlainReplay c ann e .nat)
+    (record : RecordedLayout c e.sp .bool) :
     Pending c t (.block (.mk [.let_ (.mk (.path ⟨[x],p⟩) p) (some ann) e p] e p)) := by
   intro names
   cases names with
-  | cons direct _ => exact Bool.noConfusion (direct _ _ rfl hit)
+  | cons route _ =>
+    cases route with
+    | direct plain => exact Bool.noConfusion (plain _ _ rfl hit)
+    | destination replay _ layout read _ =>
+      have eq := Option.some.inj (Eq.trans (Eq.symm hit) replay)
+      cases eq
+      cases Option.some.inj (Eq.trans (Eq.symm record) read)
+      change some TypedTLA.Ty.int = some TypedTLA.Ty.bool at layout
+      contradiction
 
 private def checkContainers (op : BinaryOp) (empty singleton : ExprKind)
     (ty : Check.Ty) (target : TypedTLA.Ty) : IO Unit := do
@@ -307,6 +334,34 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   if let .ok _ := (Check.expr (block "Bool") none).run start then
     throw <| IO.userError "accepted an integer under a Bool let annotation"
   IO.println "Checked nested annotations with shadowing and literal narrowing"
+
+#eval show IO Unit from do
+  let path (x : String) (sp : Span) : Path := ⟨[⟨x,sp⟩],sp⟩
+  let ref (x : String) (sp : Span) := Expr.mk (.path (path x sp)) sp
+  let nat := TypeExpr.mk (.path (path "Nat" ⟨21,24⟩) []) ⟨21,24⟩
+  let seq := TypeExpr.mk (.path (path "Seq" ⟨17,20⟩) [nat]) ⟨17,25⟩
+  let block (earlier : List Stmt) (ty : TypeExpr) (rhs : Expr) :=
+    let bind := Stmt.let_ (.mk (.path (path "y" ⟨14,15⟩)) ⟨14,15⟩) (some ty) rhs ⟨10,32⟩
+    Expr.mk (.block (.mk (earlier ++ [bind]) (ref "y" ⟨33,34⟩) ⟨0,35⟩)) ⟨0,35⟩
+  let lit := Expr.mk (.int 1) ⟨29,30⟩
+  checkFuelBoundary (block [] nat lit) none .nat .int 6
+  checkFuelBoundary (block [] seq (.mk (.seq [lit]) ⟨28,31⟩)) none (.seq .nat) (.seq .int) 9
+  for negative in [false,true] do
+    let one := Expr.mk (.int 1) ⟨7,8⟩
+    let rhs := if negative then Expr.mk (.unary .neg one) ⟨6,8⟩ else one
+    let first := Stmt.let_ (.mk (.path (path "x" ⟨3,4⟩)) ⟨3,4⟩) none rhs ⟨1,9⟩
+    let x := ref "x" ⟨28,29⟩
+    let e := block [first] nat x
+    checkFuelBoundary e none .nat .int 9
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "natLet" }
+    unless cx.tyAtRec 0 x.sp == some .int && cx.wantAtRec 0 x.sp == some .nat do
+      throw <| IO.userError "missing the Int to Nat coercion on the nested let RHS"
+    let term ← IO.ofExcept (tr 9 .empty (fun _ => none) cx e)
+    let result := TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e
+    unless result == (if negative then .err else .ok (.int 1)) do
+      throw <| IO.userError "wrong Nat conversion of a bound integer"
+  IO.println "Checked scalar Nat, recorded conversions and nested Nat identity at the fuel boundary"
 
 #eval show IO Unit from do
   let member := fun x r => Expr.mk (.binary .in_ x r) ⟨1,17⟩

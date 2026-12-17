@@ -274,7 +274,7 @@ private theorem nameLoop {ss j}
     NameReads c ss := by
   induction names generalizing n with
   | nil => intro _ _ _ _ mem; contradiction
-  | @cons c x q p ann e s ss _ _ ih =>
+  | @cons c x q p ann e s ss _ _ _ ih =>
     rw [List.forIn_cons] at loop
     obtain ⟨_,head,rest⟩ := splitOK loop
     obtain ⟨rfl,read⟩ := step head

@@ -568,11 +568,6 @@ def NumericSite : ExprKind → Prop
   | .int _ | .bitVec _ | .unary .neg _ => True
   | _ => False
 
-/-- The translator observes the effective type through its layout.
-An Int to Nat write may change the recorded type without changing it. -/
-def RecordedLayout (c : Cx) (sp : Span) (τ : Ty) : Prop :=
-  (c.tyAtRec c.unit sp >>= Front.lay c.st Front.layDepth) = some τ
-
 theorem PathBudget.digits {i b raw w n} (budget : PathBudget rs cx)
     (path : ValuePath rs cx i b (.mk (.bitVec raw) sp) w n) :
     ∃ value, bvLitValue raw = some value :=
@@ -687,6 +682,85 @@ theorem DirectAnn.term {ann p s ss σ} {a : Tm Φ Γ σ}
     simp only [BodyStmt.RhsTerm,natNested,plain,Bool.and_false,other,Bool.false_eq_true,↓reduceIte]
     exact ⟨a,ok⟩
 
+/-- The temporary in a checked conversion is installed before it
+is read. This proves construction even if the resulting term will
+reject a negative value when evaluated. -/
+theorem toNatTerm (x : Var) (a : Tm Φ Γ .int) : ∃ b, toNat x a = .ok b := by
+  obtain ⟨b,ok⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Γ.extend x .int)
+    (x := x) (ξ := .int) (by simp [TyEnv.extend])
+  unfold toNat
+  split
+  · split
+    · exact ⟨_,rfl⟩
+    · simp only [ok,Bind.bind,Except.bind]; exact ⟨_,rfl⟩
+  · simp only [ok,Bind.bind,Except.bind]; exact ⟨_,rfl⟩
+
+theorem natMeetSame (t : Check.Ty) (a : STm Φ Γ) : natMeet cx t t a = .ok a := by
+  let x := cx.temp "natMap"
+  obtain ⟨b,ok⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Γ.extend x a.ty)
+    (x := x) (ξ := a.ty) (by simp [TyEnv.extend])
+  dsimp only [x] at ok
+  simp only [natMeet,ok,Bind.bind,Except.bind]
+  rw [natParts.eq_def]
+  simp only [beq_self_eq_true,↓reduceIte,pure,Except.pure]
+
+theorem NatStep.term {t : Check.Ty} {σ : Ty} {a : Tm Φ Γ σ}
+    (step : NatStep cx e t) (nat : mentionsNat t = true)
+    (lay : Front.lay cx.st Front.layDepth t = some σ)
+    (ok : trAt (k+1) Φ Γ cx σ e = .ok a) :
+    ∃ b, trDest (k+2) Φ Γ cx t σ e = .ok b := by
+  rw [trDest.eq_def]
+  by_cases met : (cx.wantAtRec cx.unit e.sp).isSome = true
+  · simp only [met,↓reduceIte,ok]; exact ⟨_,rfl⟩
+  by_cases scalar : t == .nat
+  · have eq := eq_of_beq scalar
+    subst t
+    change some Ty.int = some σ at lay
+    cases lay
+    obtain ⟨b,converted⟩ := toNatTerm (cx.temp "n") a
+    simp only [met,↓reduceIte,natNested,natDest,beq_self_eq_true,bne_self_eq_false,
+      Bool.false_and,Bool.false_eq_true,Bool.not_true,ok,converted,Bind.bind,Except.bind,
+      pure,Except.pure,Tm.at?]
+    exact ⟨_,rfl⟩
+  have same : cx.tyAtRec cx.unit e.sp = some t := by
+    rcases step with rfl | h | h
+    · exact False.elim (scalar (beq_self_eq_true _))
+    · contradiction
+    · exact h
+  have nested : natNested t = true := by simp [natNested,nat,scalar,bne]
+  simp only [met,nested,↓reduceIte,same,ok,natMeetSame,Bind.bind,Except.bind,Tm.at?]
+  exact ⟨_,rfl⟩
+
+theorem NameRoute.term {ann p s ss σ extra}
+    (route : NameRoute cx e ann extra) (reads : NameReads cx (.let_ p ann e s :: ss))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some σ)
+    (record : RecordedLayout cx e.sp σ) (ready : Ready k Φ Γ cx e σ) :
+    ∃ t, trLetValue (k+extra+1) Φ Γ cx ann e = .ok ⟨σ,t⟩ := by
+  cases route with
+  | direct plain =>
+    obtain ⟨_,ok⟩ := ready.1
+    exact plain.term (v := v) reads layout ok
+  | @destination te t τ hit nat lay read step =>
+    have same : τ = σ := Option.some.inj (Eq.trans (Eq.symm read) record)
+    subst τ
+    have replay : BodyStmt.Replay cx (some te) e (some t) := by
+      have ann := BodyStmt.replayRead (c := cx) hit
+      simp [BodyStmt.Replay,Option.mapM,ann]; rfl
+    obtain ⟨_,ok⟩ := ready.2
+    have dest := step.term nat lay ok
+    refine BodyStmt.letTerm ⟨layout,k+2,rfl,?_⟩ replay
+    cases scalar : t == .nat with
+    | true =>
+      have eq := eq_of_beq scalar
+      subst t
+      change some Ty.int = some σ at lay
+      cases lay
+      exact ⟨rfl,dest⟩
+    | false =>
+      have nested : natNested t = true := by simp [natNested,nat,scalar,bne]
+      rw [BodyStmt.RhsTerm,ite_eq_left nested]
+      exact ⟨by rw [Cx.lay,lay]; rfl,dest⟩
+
 theorem NamedLets.translate {ss tail}
     (names : NamedLets cx ss) (reads : NameReads cx ss) (smaller : i ≤ d)
     (run : (BodyStmt.values i want ss tail).run before = .ok (v,after))
@@ -703,24 +777,26 @@ theorem NamedLets.translate {ss tail}
     | succ n =>
       obtain ⟨t,ok⟩ := (go Γ).child (τ := τ) smaller visit frame run (fun _ _ _ _ => lay)
       exact ⟨t,BodyStmt.valueNil (k := n) ok⟩
-  | @cons cx x q p ann e s ss direct _ ih =>
+  | @cons cx x q p ann e s ss extra route _ ih =>
     obtain ⟨m,head,rest⟩ := BodyStmt.valuesCons run
     obtain ⟨w,_,⟨u,y,z,read,rhs,rfl,pat⟩⟩ := BodyStmt.rhsRun head
     have current := frame.transport (annotationPreserves read)
-    obtain ⟨visit,history,steps⟩ := children (.rhs direct read)
+    obtain ⟨visit,history,steps⟩ := children (.rhs route read)
     have go := steps Γ
     obtain ⟨site,pos,_⟩ := go.budget visit
-    obtain ⟨j,rfl⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
-    obtain ⟨σ,layout⟩ : ∃ σ, Front.lay st Front.layDepth y.ty = some σ := by
+    obtain ⟨j,rfl⟩ : ∃ j, n = j+extra+2 := ⟨n-2-extra,by omega⟩
+    rw [show j+extra+2-2-extra = j by omega] at visit
+    obtain ⟨σ,layout,record⟩ : ∃ σ, Front.lay st Front.layDepth y.ty = some σ ∧
+        RecordedLayout cx e.sp σ := by
       obtain ⟨depth,r,z,rfl,trace⟩ := traceExpr rhs
       have finish := Finish.full (rs := rs) (c := cx) (fuel := j) trace
-      obtain ⟨σ,h,_⟩ := finishRead history visit finish current.finalState site
-      exact ⟨σ,(finish.layout st Front.layDepth).trans h⟩
-    obtain ⟨a,ok⟩ := go.child (τ := σ) smaller visit current rhs (fun _ _ _ _ => layout)
-    obtain ⟨_,term⟩ := direct.term (v := y) reads (by rw [frame.finalState]; exact layout) ok
+      obtain ⟨σ,h,record⟩ := finishRead history visit finish current.finalState site
+      exact ⟨σ,(finish.layout st Front.layDepth).trans h,record⟩
+    have ready := go.ready (τ := σ) smaller visit current rhs (fun _ _ _ _ => layout)
+    obtain ⟨_,term⟩ := route.term (v := y) reads (by rw [frame.finalState]; exact layout) record ready
     have next := (current.transport (exprPreserves rhs)).namedLet visit.matchScope pat layout
     have later : NameReads (cx.bind x.text) ss := fun mem => reads (List.mem_cons_of_mem _ mem)
-    obtain ⟨t,done⟩ := ih (n := j+1) later rest next (fun pos => children (.later head pos))
+    obtain ⟨t,done⟩ := ih (n := j+extra+1) later rest next (fun pos => children (.later head pos))
     exact ⟨_,BodyStmt.valueName q p s term done⟩
 
 theorem Descent.namedBlock {ss tail p}

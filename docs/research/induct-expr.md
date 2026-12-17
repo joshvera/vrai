@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 22
+# F0019 expression induction, #440 checkpoint 23
 
 ## From a successful recording to an expression
 
@@ -169,6 +169,25 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 23 covers single-name lets whose replayed type mentions
+`Nat` when the destination and recorded right-hand side have the same
+layout and one of three cases applies. `NatStep.term` handles a recorded
+coercion, a scalar `Nat` conversion or an exact source type match.
+`toNatTerm` proves that constructing the checked conversion succeeds
+even when evaluation will reject a negative integer. `natMeetSame`
+uses the equality test at the start of `natParts` for compound types.
+
+[NameRoute](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprReach.lean)
+indexes the extra translation cost. On the destination path the same
+induction hypothesis supplies `trAt` after reserving two more units for
+`trDest` and `trAt`. The suffix still loses just one unit for the name.
+`NameRoute.term` compares the layout from the actual RHS visit with the
+destination layout through the same effective recording. It does not
+assume that source types at those two sites are identical. The count
+remains 22 named obligations. `nestedBlock` still covers establishing
+layout agreement in general, recursive `natParts` conversions and
+destructuring.
 
 Checkpoint 22 extends the nested block induction to any mix of
 unannotated names and names whose replayed type does not mention
@@ -564,7 +583,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 229 named results for dependencies outside `propext`,
+It checks 233 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
@@ -586,8 +605,13 @@ new one. It evaluates to true at eight units and exhausts fuel at seven.
 The same test with two `Bool` annotations has the same boundary. A
 `u8` annotation narrows an integer literal and the resulting block needs
 five units. A `Bool` annotation on that integer fails in the checker.
-The proof controls exclude a replayed `Bool` name from `Pending` and
-retain a name with destination `Seq<Nat>`.
+The proof controls exclude a replayed `Bool`, an integer-layout `Nat`
+and an exact `Seq<Nat>` binding from `Pending`. A crossed `Bool` recording
+cannot justify a `Nat` destination. A narrowed literal uses six units
+of fuel. A singleton sequence at `Seq<Nat>` and a second let that binds
+an integer variable at `Nat` each need nine. For the latter, both
+signs translate with a recorded conversion. Evaluation returns one
+for the positive input and an error for the negative input.
 
 The typed-chain controls exercise inferred and expected empty operands,
 reject pairs of untyped empty operands and check skipped bit-vector
