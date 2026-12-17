@@ -1,0 +1,2 @@
+# Disagreements the fuzzer already understands: `class | regex on the shape | note`.
+# They are counted in the run's summary and left out of its findings. Link an issue on each line.

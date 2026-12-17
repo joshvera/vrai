@@ -90,62 +90,78 @@ def verdict_class(rep):
     return c if c in ("safe", "unsafe") else None
 
 
+PRIORITY = ("tr-ir", "verdict", "tr-wider", "check-rejects", "check-wider")
+
+
+def shape_of(msg):
+    return re.sub(r"\d+", "N", msg)[:60]
+
+
 def classify(src, t, work):
-    """Run one program through every checker. Returns a dict: `class` (a DISAGREEMENTS
-    member, or one of rust-reject, parse-reject, tr-refused, tool-error, agree) and details."""
-    res = {"features": {}}
+    """Run one program through every checker, every stage that can run. Returns a dict:
+    `class` (the most serious DISAGREEMENTS member found, else rust-reject, parse-reject,
+    tr-refused, tool-error or agree), `all` (every (class, shape, detail) found) and details."""
+    found = []
+    res = {"all": found}
+
+    def done(cls, detail="", shape=None, **extra):
+        if found:
+            top = min(found, key=lambda f: PRIORITY.index(f[0]))
+            return {**res, "class": top[0], "shape": top[1], "detail": top[2]}
+        return {**res, "class": cls, "detail": detail, **({"shape": shape} if shape else {}), **extra}
+
     graph = os.path.join(work, "graph.json")
     r = sh([t.exe("surface_ast_dump"), src], t.timeout)
     if r is None or not r.stdout.strip():
-        return {"class": "tool-error", "detail": "surface_ast_dump: " + (r.stderr[-200:] if r else "timeout")}
+        return done("tool-error", "surface_ast_dump: " + (r.stderr[-200:] if r else "timeout"))
     open(graph, "w").write(r.stdout)
     g = json.loads(r.stdout.splitlines()[0])
     if "lowered" not in g:
-        return {"class": "parse-reject", "detail": str(g.get("error"))[:200]}
+        return done("parse-reject", str(g.get("error"))[:200])
     rust_err = g["lowered"].get(MODEL)
     rust_ok = MODEL in g["lowered"] and rust_err is None
     res["rust"] = "accepts" if rust_ok else f"rejects: {rust_err}"
 
     d0 = sh([t.surface, "d0", graph, "0"], t.timeout)
     if d0 is None or "models:" not in d0.stdout:
-        return {"class": "tool-error", "detail": "surface d0: " + ((d0.stdout + d0.stderr)[-200:] if d0 else "timeout")}
+        return done("tool-error", "surface d0: " + ((d0.stdout + d0.stderr)[-200:] if d0 else "timeout"))
     for line in d0.stdout.splitlines():
         if line.startswith("D0 "):
             msg = re.sub(r"^.*? check rejects at \S+?:\d+: ", "", line)[:200]
-            return {"class": "check-rejects", "detail": msg, "shape": re.sub(r"\d+", "N", msg)[:60], **res}
+            found.append(("check-rejects", shape_of(msg), msg))
         if line.startswith("wider "):
             msg = line.split("rejects: ", 1)[-1][:200]
-            return {"class": "check-wider", "detail": msg, "shape": re.sub(r"\d+", "N", msg)[:60], **res}
+            found.append(("check-wider", shape_of(msg), msg))
 
     tr = sh([t.pipeline, "trcensus", graph], t.timeout)
     if tr is None:
-        return {"class": "tool-error", "detail": "trcensus timeout"}
+        return done("tool-error", "trcensus timeout")
     rows = [json.loads(l) for l in tr.stdout.splitlines() if l.startswith('{"') and '"spec"' in l]
     if not rows and not rust_ok:
-        return {"class": "rust-reject", "detail": str(rust_err)[:120]}
+        return done("rust-reject", str(rust_err)[:120])
     if not rows:
-        return {"class": "tool-error", "detail": "trcensus: " + (tr.stdout + tr.stderr)[-200:]}
+        return done("tool-error", "trcensus: " + (tr.stdout + tr.stderr)[-200:])
     row = rows[0]
     if not rust_ok:
         if row["ok"]:
-            return {"class": "tr-wider", "detail": f"spock: {rust_err}", **res}
-        return {"class": "rust-reject", "detail": str(rust_err)[:120]}
+            found.append(("tr-wider", shape_of(str(rust_err)), f"spock: {rust_err}"))
+        return done("rust-reject", str(rust_err)[:120])
     if not row["ok"]:
-        return {"class": "tr-refused", "detail": str(row.get("error", ""))[:200], **res}
+        return done("tr-refused", str(row.get("error", ""))[:200])
 
     irdir = os.path.join(work, "ir")
     os.makedirs(irdir, exist_ok=True)
     sh([t.exe("ir_dump"), irdir, src], t.timeout)
     irs = glob.glob(os.path.join(irdir, f"*__{MODEL}.json"))
     if not irs:
-        return {"class": "tool-error", "detail": "ir_dump wrote no IR"}
+        return done("tool-error", "ir_dump wrote no IR")
     d = sh([t.pipeline, "trirdiff", graph, src, MODEL, irs[0], "300", "0", "1"], t.timeout)
     rep = last_json(d.stdout) if d else None
     if rep is None:
-        return {"class": "tool-error", "detail": "trirdiff: " + ((d.stdout + d.stderr)[-200:] if d else "timeout")}
+        return done("tool-error", "trirdiff: " + ((d.stdout + d.stderr)[-200:] if d else "timeout"))
     if rep.get("mismatched"):
         first = (rep.get("mismatches") or [""])[0]
-        return {"class": "tr-ir", "detail": first[:200], "shape": re.sub(r"\d+", "N", first)[:80], **res}
+        found.append(("tr-ir", shape_of(first), first[:200]))
 
     lean = sh([t.pipeline, "verdict", graph, MODEL], t.timeout)
     lj = last_json(lean.stdout) if lean else None
@@ -153,9 +169,8 @@ def classify(src, t, work):
     sc = verdict_class(spock)
     lc = lj.get("verdict") if lj else None
     if sc and lc in ("safe", "unsafe") and sc != lc:
-        return {"class": "verdict", "detail": f"spock {sc}, Lean translator {lc}",
-                "shape": f"{sc}/{lc}", **res}
-    return {"class": "agree", "detail": "", "verdicts": f"{sc}/{lc}", **res}
+        found.append(("verdict", f"{sc}/{lc}", f"spock {sc}, Lean translator {lc}"))
+    return done("agree", verdicts=f"{sc}/{lc}")
 
 
 def classify_text(text, t, name="p.spock"):
@@ -165,9 +180,11 @@ def classify_text(text, t, name="p.spock"):
         return classify(src, t, work)
 
 
-def same_bug(a, b):
-    """The shrinker's predicate: the same class, and for tr-ir the same kind of mismatch."""
-    return a["class"] == b["class"] and a.get("shape") == b.get("shape")
+def same_bug(got, target):
+    """The shrinker's predicate: the candidate still shows the target's disagreement
+    (same class, same shape of mismatch or message), whatever else it shows."""
+    want = (target["class"], target.get("shape"))
+    return any((c, sh_) == want for c, sh_, _ in got["all"])
 
 
 def pairs(line):
@@ -276,6 +293,23 @@ def shrink(text, t, target, budget=300):
     return "\n".join(lines) + "\n", calls
 
 
+def load_known(path):
+    """ci/fuzz/known.txt: `class | regex on the shape | note`, a disagreement already understood
+    (it is counted, not reported). Keep it short; every line should link its issue."""
+    rows = []
+    if path and os.path.exists(path):
+        for line in open(path):
+            line = line.split("#")[0].strip()
+            if line:
+                cls, rx, *_ = [x.strip() for x in line.split("|")]
+                rows.append((cls, re.compile(rx)))
+    return rows
+
+
+def is_known(known, cls, shape):
+    return any(c == cls and rx.search(shape or "") for c, rx in known)
+
+
 def run(a):
     t = Tools(a)
     lo, hi = map(int, a.seeds.split(":"))
@@ -288,10 +322,14 @@ def run(a):
 
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         results = list(pool.map(one, range(lo, hi)))
+    known = load_known(a.known)
     for seed, text, res in results:
         counts[res["class"]] += 1
-        if res["class"] in DISAGREEMENTS:
-            found.setdefault((res["class"], res.get("shape", "")), []).append((seed, text, res))
+        for cls, shape, detail in res["all"]:
+            if is_known(known, cls, shape):
+                counts[f"known {cls}"] += 1
+                continue
+            found.setdefault((cls, shape), []).append((seed, text, {**res, "class": cls, "shape": shape, "detail": detail}))
         if res["class"] == "tool-error":
             counts["tool-error:" + res["detail"][:60]] += 1
     n = hi - lo
@@ -299,13 +337,13 @@ def run(a):
     for k, v in sorted(counts.items()):
         print(f"  {k:28} {v}")
     accepted = n - counts["rust-reject"] - counts["parse-reject"] - counts["tool-error"]
-    print(f"spock accepted {accepted}; translator refused {counts['tr-refused']}; "
-          f"compared fully {counts['agree'] + counts['tr-ir'] + counts['verdict']}")
+    print(f"spock accepted {accepted}; translator refused {counts['tr-refused']}")
     if counts["tool-error"] * 2 > n:
         print("FAIL: most programs hit a tool error, the run says nothing")
         return 2
     report = []
-    for n_done, ((cls, shape), hits) in enumerate(sorted(found.items())):
+    order = sorted(found.items(), key=lambda kv: (-1 if kv[0][0] in ('tr-ir', 'verdict', 'tr-wider') else 0, DISAGREEMENTS.index(kv[0][0]), kv[0][1]))
+    for n_done, ((cls, shape), hits) in enumerate(order):
         seed, text, res = hits[0]
         small, calls = (shrink(text, t, res, a.budget) if a.shrink and n_done < a.max_shrink else (text, 0))
         key = hashlib.sha1(small.encode()).hexdigest()[:8]
@@ -333,6 +371,7 @@ def main():
     r.add_argument("--shrink", action="store_true")
     r.add_argument("--max-shrink", type=int, default=8, help="minimise at most this many findings")
     r.add_argument("--budget", type=int, default=800)
+    r.add_argument("--known", default=os.path.join(HERE, "known.txt"))
     r.add_argument("--strict", action="store_true", help="exit 1 when a disagreement is found")
     r.add_argument("--without", nargs="*", default=[], choices=gen.FEATURES)
     o = sub.add_parser("one")
