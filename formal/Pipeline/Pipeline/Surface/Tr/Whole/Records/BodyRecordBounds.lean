@@ -108,7 +108,8 @@ private theorem scannedBound {u : Nat} {adj : Bool}
   obtain ⟨a,run⟩ := child hit (seenKey scan member hit)
   refine ⟨a,boundChild hit ?_⟩
   rw [trAt]
-  simp only [run,Bind.bind,Except.bind] <;> rfl
+  · simp only [run,Bind.bind,Except.bind] <;> rfl
+  all_goals intros; contradiction
 
 theorem scannedRange {main : Nat} {x : SOpen Φ} {a : Tm Φ Γ .int}
     (scan : BodyLimits.bounds visit c s (n+1) (.range lo hi) = .ok ())

@@ -15,7 +15,7 @@ set_option maxHeartbeats 1500000 in
 theorem injectAt (slot : pts[i]? = some τ) (v : Tm Φ Γ τ) :
     ∃ a, Tm.inject pts i ⟨τ,v⟩ = .ok a := by
   have cast : v.at? τ "a constructor's payload" = .ok v := by
-    simp only [Tm.at?,dite_eq_left rfl] <;> rfl
+    simp only [Tm.at?] <;> rfl
   induction pts generalizing i with
   | nil => simp at slot
   | cons a pts ih =>
