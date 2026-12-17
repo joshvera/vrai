@@ -197,7 +197,8 @@ experimental-statement-controls:
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/StatementAuditTest.lean | tee "$log"
-    grep -Fxq 'Checked accept_typed and a proof-only helper' "$log"
+    grep -Fxq 'Checked accept_typed, safety and a proof-only helper' "$log"
+    grep -Fxq 'Rejected StatementAuditFixture.alphaPremise: forbidden Pipeline.Surface.Tr.Rel from Pipeline.Surface.Tr.Alpha' "$log"
     grep -Fxq 'Checked direct, transitive, missing and non-theorem statement refusals' "$log"
     grep -Exq 'PENDING #440 statement audit|Verified all three #440 statement dependency closures' "$log"
 

@@ -68,16 +68,22 @@ the deployed program or replace the model and observation checks above.
 A frozen statement could already depend on a proof helper. The
 [statement audit](../formal/Pipeline/Pipeline/StatementAudit.lean) checks
 which modules define the constants in the claim. SpecFreeze pins the terms
-and replays the proofs. Review the [three names and module allowlist](../formal/Pipeline/Pipeline/TrustedStatement.lean)
+and replays the proofs. Review the [three names, entry points and allowed modules](../formal/Pipeline/Pipeline/TrustedStatement.lean)
 separately from the proofs. Only the toolchain's `Init` and `Std` use module
-prefixes. Each project entry names one checker, translation or semantics module.
+prefixes. A project declaration must come from a listed module and be reachable
+from the named checker, translator or semantics definitions. The audit fails
+on an unused module or an unlisted dependency. For example, `Pipeline.Safe`
+and the comparison helper `Pipeline.Exact` share a module. Only `Safe` is
+part of the reviewed semantics.
 
 In `formal/Pipeline`, `just experimental-statement-audit` requires all three
 theorems. It follows types, definition bodies (including opaque definitions),
 constructors and recursor rules. Proof terms may use other modules.
-`just experimental-statement-controls` checks `accept_typed`, a proof-only
-use, direct and hidden dependencies on `BodyLimits.Tag`, an unknown name and
-a definition supplied as a theorem.
+`just experimental-statement-controls` checks `accept_typed`, model safety
+and a proof-only use. It rejects direct and hidden uses of `BodyLimits.Tag`,
+an unknown name, a definition supplied as a theorem, two proof-side grammar
+premises and four helpers admitted by the old policy (`Rel`, `Exact`,
+`FnEnv.Dead` and `WdInvObligations`).
 
 The #440 review branch has no declarations for `checkedCases`, `checkedSound`
 or the proposed admission theorem `checkedComplete`. The fragment and full
