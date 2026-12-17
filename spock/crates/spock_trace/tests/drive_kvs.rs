@@ -141,3 +141,39 @@ fn a_failed_run_replays_from_its_seed() {
     assert_eq!(again.inputs, failed.inputs);
     assert_eq!(again.trace, failed.trace);
 }
+
+#[test]
+fn recorded_order_stops_before_applying_a_disabled_input() {
+    let open = generated::Action::OpenTx { t: TxId::T1 };
+    let input = spock_trace::drive::Input { action: open.name().into(), args: open.args() };
+    let failed = Spec::new(SPEC, Some("small"))
+        .drive()
+        .steps(2)
+        .experimental_run_recorded(17, &[input.clone(), input.clone()], || {
+            Ok(Adapted(Kvs(Store::default())))
+        })
+        .unwrap_err();
+    assert!(matches!(failed.failure, Failure::Runtime(_)));
+    assert_eq!(failed.step, 2);
+    assert_eq!(failed.inputs, [input], "the second open must never be sent");
+}
+
+#[test]
+fn a_refusal_cannot_reproduce_a_recorded_took_failure() {
+    let inputs = TXS.map(|t| {
+        let open = generated::Action::OpenTx { t };
+        spock_trace::drive::Input { action: open.name().into(), args: open.args() }
+    });
+    let failed = Spec::new(SPEC, Some("small"))
+        .drive()
+        .steps(3)
+        .experimental_run_recorded(17, &inputs, || {
+            let mut store = Store::default();
+            store.fault = Some(Fault::TwoOpenAtMost);
+            Ok(Adapted(Kvs(store)))
+        })
+        .unwrap_err();
+    assert!(matches!(failed.failure, Failure::Runtime(_)));
+    assert_eq!(failed.step, 3);
+    assert_eq!(failed.inputs, inputs);
+}
