@@ -1,0 +1,335 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtSlots
+
+/-! F0019, #440. Every variable in a request scope is either a local
+target for its source name, or outside the image of Cx.name. This is
+preserved by match patterns and by aliases for checker-created slots. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St)
+open BodyBindings (push)
+
+variable {c : Cx} {Φ : FnTyEnv} {Γ Δ : TyEnv} {b m : St} {n : Nat}
+
+def Separate (c : Cx) : Prop :=
+  (∀ x, c.self ≠ some (c.name x)) ∧
+  ∀ y x, (y,c.name x) ∈ c.locals → y = x
+
+theorem Separate.bind (h : Separate c) (name : String) : Separate (c.bind name) := by
+  refine ⟨h.1,?_⟩
+  intro y x hit
+  rcases List.mem_cons.mp hit with eq | old
+  · obtain ⟨rfl,same⟩ := Prod.mk.inj eq
+    exact (String.append_right_inj (c.fn ++ ".")).mp same.symm
+  · exact h.2 y x old
+
+private theorem matchInvariant (P : Cx → Prop)
+    (deeper : ∀ c, P c → P c.deeper) (bind : ∀ c x, P c → P (c.bind x))
+    (Φ : FnTyEnv) (n : Nat) :
+    (∀ c p t σ v (r : PRes Φ), matchPat n c p t σ v = .ok r → P c → P r.cx) ∧
+    (∀ c ts v ps (a r : PRes Φ), subPats n c ts v ps a = .ok r →
+      P a.cx → P r.cx) ∧
+    (∀ c x ts i fs ps σ v (r : PRes Φ), payload n c x ts i fs ps σ v = .ok r →
+      P c → P r.cx) := by
+  induction n with
+  | zero =>
+    refine ⟨?_,?_,?_⟩ <;> intros <;> rename_i h _ <;>
+      simp [matchPat,subPats,payload,fuelErr,throw] at h
+  | succ n ih =>
+    obtain ⟨pat,fields,ctor⟩ := ih
+    refine ⟨?_,?_,?_⟩
+    · rintro c ⟨k,sp⟩ t σ v r h sep
+      cases k <;> rw [matchPat.eq_def] at h <;>
+        simp only [Bind.bind,Except.bind,pure,Except.pure] at h
+      all_goals
+        repeat' first
+          | exact ctor _ _ _ _ _ _ _ _ _ h sep
+          | exact fields _ _ _ _ _ _ h sep
+          | solve | cases h <;> first | exact sep | exact bind _ _ sep
+          | split at h
+    · intro c ts v ps a r h sep
+      cases ps with
+      | nil => rw [subPats.eq_def] at h; cases h; exact sep
+      | cons head rest =>
+        obtain ⟨j,q,t⟩ := head
+        rw [subPats.eq_def] at h
+        simp only [Bind.bind,Except.bind] at h
+        split at h
+        · contradiction
+        · rename_i u eq
+          exact fields _ _ _ _ _ _ h (pat _ _ _ _ _ u eq sep)
+    · intro c x ts i fs ps σ v r h sep
+      rw [payload.eq_def] at h
+      simp only [Bind.bind,Except.bind,pure,Except.pure] at h
+      split at h <;> try contradiction
+      split at h <;> try contradiction
+      rename_i u eq
+      cases h
+      apply fields _ _ _ _ _ _ eq
+      exact deeper _ sep
+
+private theorem partsGood {P : String → Var → Prop} {α : Type} {f : α → Except String (List (BindingWrite Φ))}
+    {xs : List α} {ys : List (List (BindingWrite Φ))}
+    (children : ∀ a ws, f a = .ok ws → ∀ w ∈ ws, P w.localEntry.1 w.localEntry.2) (ok : xs.mapM f = .ok ys) :
+    ∀ w ∈ ys.flatten, P w.localEntry.1 w.localEntry.2 := by
+  induction xs generalizing ys with
+  | nil => cases ok; simp
+  | cons x xs ih =>
+    rw [List.mapM_cons] at ok
+    cases h : f x with
+    | error _ => rw [h] at ok; contradiction
+    | ok y =>
+      cases tail : xs.mapM f with
+      | error _ => rw [h] at ok; simp only [tail,Bind.bind,Except.bind] at ok; contradiction
+      | ok rest =>
+        simp only [h,tail,Bind.bind,Except.bind] at ok
+        cases ok
+        rw [List.flatten_cons,List.forall_mem_append]
+        exact ⟨children x y h,ih tail⟩
+
+private theorem writesGood {P : String → Var → Prop} {root : Option Var} {p t σ v} {ws : List (BindingWrite Φ)}
+    (name : ∀ x, P x (c.name x)) (tuple : ∀ y, P y (c.temp "tuple"))
+    (fresh : ∀ y v, root = some v → P y v)
+    (ok : bindingWrites n c root p t σ v = .ok ws) : ∀ w ∈ ws, P w.localEntry.1 w.localEntry.2 := by
+  induction n generalizing root p t σ ws with
+  | zero => rw [bindingWrites] at ok; contradiction
+  | succ n ih =>
+    obtain ⟨kind,sp⟩ := p
+    cases kind <;> rw [bindingWrites.eq_def] at ok <;> dsimp only at ok <;> try contradiction
+    case tuple ps =>
+      split at ok
+      · rename_i cs
+        split at ok
+        · contradiction
+        · cases lay : cs.mapM c.lay with
+          | error _ => rw [lay] at ok; contradiction
+          | ok ts =>
+            rw [lay] at ok
+            simp only [Bind.bind,Except.bind] at ok
+            split at ok
+            · contradiction
+            · rename_i ys sub
+              cases ok
+              rw [List.forall_mem_cons]
+              refine ⟨?_,partsGood (fun _ _ h => ih (by simp) h) sub⟩
+              cases root with
+              | none => exact tuple _
+              | some y => exact fresh _ y rfl
+      · contradiction
+    all_goals
+      cases ok
+      intro w mem
+      obtain rfl := List.mem_singleton.mp mem
+      exact name _
+
+private theorem planGood {P : String → Var → Prop} {p t σ bound} {r : PRes Φ}
+    (name : ∀ x, P x (c.name x)) (tuple : ∀ y, P y (c.deeper.temp "tuple"))
+    (alias : ∀ y, P y (c.temp "l"))
+    (start : ∀ x y, (x,y) ∈ c.locals → P x y)
+    (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) :
+    r.cx.self = c.self ∧ r.cx.fn = c.fn ∧ r.cx.tempDepth = c.tempDepth + 1 ∧
+    ∀ x y, (x,y) ∈ r.cx.locals → P x y := by
+  simp only [matchBinding,Bind.bind,Except.bind,pure,Except.pure] at run
+  split at run
+  · contradiction
+  rename_i ws ok
+  cases run
+  refine ⟨rfl,rfl,rfl,?_⟩
+  have add (ls : List (String × Var)) (xs : List (BindingWrite Φ))
+      (initial : ∀ x y, (x,y) ∈ ls → P x y)
+      (good : ∀ w ∈ xs, P w.localEntry.1 w.localEntry.2) :
+      ∀ x y, (x,y) ∈ xs.foldl (fun a w => w.localEntry :: a) ls → P x y := by
+    induction xs generalizing ls with
+    | nil => exact initial
+    | cons w xs ih =>
+      obtain ⟨first,rest⟩ := List.forall_mem_cons.mp good
+      apply ih _ _ rest
+      intro x y hit
+      rcases List.mem_cons.mp hit with eq | old
+      · obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+        exact first
+      · exact initial x y old
+  have good := writesGood (c := c.deeper) (P := P) name tuple
+    (fun y _ eq => (Option.some.inj eq) ▸ alias y) ok
+  apply add _ _ start
+  split
+  · exact good
+  · rw [List.forall_mem_cons]; exact ⟨alias _,good⟩
+  · exact good
+
+theorem Separate.binding {p t σ bound} {r : PRes Φ}
+    (h : Separate c)
+    (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : Separate r.cx := by
+  obtain ⟨self,fn,_,all⟩ := planGood (P := fun y v => ∀ x, v = c.name x → y = x)
+    (fun y x eq => (String.append_right_inj (c.fn ++ ".")).mp eq)
+    (fun _ x eq => False.elim (Cx.temp_ne_name _ _ _ x eq))
+    (fun _ x eq => False.elim (Cx.temp_ne_name _ _ _ x eq))
+    (fun y _ mem x eq => h.2 y x (eq ▸ mem)) run
+  unfold Separate Cx.name
+  rw [self,fn]
+  exact ⟨h.1,fun y x hit => all _ _ hit x rfl⟩
+
+theorem Spare.binding {p t σ bound} {r : PRes Φ}
+    (h : Spare c)
+    (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : Spare r.cx := by
+  have depth : r.cx.tempDepth = c.tempDepth + 1 :=
+    (planGood (P := fun _ _ => True) (by simp) (by simp) (by simp) (by simp) run).2.2.1
+  intro role hr j le
+  rw [depth] at le
+  obtain ⟨receiver,locals⟩ := h role hr j (by omega)
+  obtain ⟨self,fn,_,all⟩ := planGood (P := fun _ v => slot c role j ≠ v)
+    (fun x => generated_ne_source _ _ _ x)
+    (fun _ eq => by have := slotRoles hr (.inr (.inr rfl)) (j := c.deeper.tempDepth) eq
+                    rcases hr with rfl | rfl <;> contradiction)
+    (fun _ eq => by have same := slotRoles hr (.inl rfl) (j := c.tempDepth) eq
+                    subst role; have := slotDepth (j := c.tempDepth) eq; omega)
+    (fun x v mem eq => locals x (eq.symm ▸ mem)) run
+  have id : slot r.cx role j = slot c role j := by simp [slot,fn]
+  rw [self,id]
+  exact ⟨receiver,fun x hit => all x _ hit rfl⟩
+
+theorem Separate.move {j step stmt cost c'} (h : Separate c)
+    (edge : Move Γ c j m step stmt cost Δ c') : Separate c' := by
+  cases edge with
+  | guard => exact h
+  | name | choice => exact h.bind _
+  | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ => exact h.binding run
+  | matching _ _ run => exact (matchInvariant Separate (fun _ a => a)
+      (fun _ x a => a.bind x) _ _).1 _ _ _ _ _ _ run h
+
+theorem Spare.move {j step stmt cost c'} (h : Spare c)
+    (edge : Move Γ c j m step stmt cost Δ c') : Spare c' := by
+  cases edge with
+  | guard => exact h
+  | name | choice => exact h.bind _
+  | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ => exact h.binding run
+  | matching _ _ run => exact (matchInvariant Spare (fun _ a => a.deeper)
+      (fun _ x a => a.bind x) _ _).1 _ _ _ _ _ _ run h.deeper
+
+private theorem selfFresh (c : Cx) (x : String) : "self" ≠ c.name x := by
+  intro eq
+  have dot : '.' ∈ "self".toList := by
+    rw [eq,Cx.name,String.toList_append,String.toList_append]
+    exact List.mem_append_left _ (List.mem_append_right _ (by decide))
+  exact (by decide : '.' ∉ "self".toList) dot
+
+private theorem stateFresh {st u k fn f} :
+    Separate ((Cx.forCall st u k fn).bindState f) := by
+  unfold Cx.bindState
+  split
+  · refine ⟨by simp [Cx.bindVar],?_⟩
+    intro y x hit
+    have eq := Prod.mk.inj (List.mem_singleton.mp hit)
+    exact False.elim (selfFresh _ _ eq.2.symm)
+  · exact ⟨fun x h => selfFresh _ x (Option.some.inj h),by simp⟩
+
+theorem StmtPath.separate {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) : Separate c := by
+  induction path with
+  | root entry _ =>
+    have req := entry.requested
+    unfold BodyEntry.Requested at req
+    split at req
+    · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
+      · exact ⟨by simp,by simp⟩
+      · exact stateFresh
+    · rw [req.2]
+      exact stateFresh
+  | suffix _ _ move ih => exact ih.move move
+
+private theorem stateSpare {st u k fn f} :
+    Spare ((Cx.forCall st u k fn).bindState f) := by
+  unfold Cx.bindState
+  split
+  · intro role _ j _
+    refine ⟨by simp [Cx.bindVar],?_⟩
+    intro x hit
+    exact (generated_ne_state _ _).1 (congrArg Prod.snd (List.mem_singleton.mp hit))
+  · intro role _ j _
+    exact ⟨fun eq => (generated_ne_state _ _).1 (Option.some.inj eq.symm),by simp⟩
+
+theorem StmtPath.spare {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) : Spare c := by
+  induction path with
+  | root entry _ =>
+    have req := entry.requested
+    unfold BodyEntry.Requested at req
+    split at req
+    · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
+      · intro _ _ _ _; exact ⟨by simp,by simp⟩
+      · exact stateSpare
+    · rw [req.2]
+      exact stateSpare
+  | suffix _ _ move ih => exact ih.move move
+
+theorem Frame.temp {role : String} {σ : Ty} (frame : Frame b Γ c) (space : Spare c)
+    (kind : role = "l" ∨ role = "p") :
+    Frame b (Γ.extend (c.temp role) σ) c.deeper := by
+  obtain ⟨self,locals⟩ := space role kind c.tempDepth (Nat.le_refl _)
+  have keep {y : Var} (h : c.self = some y ∨ ∃ x, (x,y) ∈ c.locals) :
+      (Γ.extend (c.temp role) σ) y = Γ y := by
+    have ne : y ≠ c.temp role := by
+      intro eq
+      subst y
+      rcases h with he | ⟨x,mem⟩
+      · exact self he
+      · exact locals x mem
+    simp [TyEnv.extend,ne]
+  refine ⟨frame.unit,frame.owner,frame.active,frame.recording,?_,?_⟩
+  · intro has
+    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.receiver has
+    exact ⟨y,ty,get,layout,(keep (.inl get)).trans bound⟩
+  · intro x t o hit
+    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.visible x t o hit
+    refine ⟨y,ty,get,layout,(keep ?_).trans bound⟩
+    rcases get with read | ⟨_,_,recv⟩
+    · obtain ⟨a,b,h,_⟩ := List.lookup_eq_some_iff.mp read
+      exact .inr ⟨x,by simp [h]⟩
+    · exact .inl recv
+
+/-- A write at a source name can shadow only that name. The
+continuation may have reused targets that are no longer live. -/
+theorem Frame.installName {name : String} {t o σ}
+    (h : Frame b Γ c) (sep : Separate c) (ext : Preserves c Γ Δ)
+    (post : m = push b ⟨.source name,t,o⟩)
+    (layout : Front.lay c.st Front.layDepth t = some σ) :
+    Frame m (Δ.extend (c.name name) σ) (c.bind name) := by
+  subst m
+  refine ⟨h.unit,h.owner,h.active,h.recording,nameScope h.scope rfl layout ?_ ?_⟩
+  · intro y self
+    have ne : y ≠ c.name name := fun eq => sep.1 name (self.trans (congrArg some eq))
+    rw [TyEnv.extend,ite_eq_right ne]
+    exact ext y (by simp [Cx.live,self])
+  · intro x y ne read
+    have hit : (x,y) ∈ c.locals := by
+      obtain ⟨left,right,eq,_⟩ := List.lookup_eq_some_iff.mp read
+      rw [eq]
+      simp
+    have diff : y ≠ c.name name := by
+      intro eq
+      subst y
+      exact ne (sep.2 x name hit)
+    rw [TyEnv.extend,ite_eq_right diff]
+    exact ext y (List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_,hit,rfl⟩)))
+
+theorem Frame.afterName {x : Ident} {path pat t o σ}
+    (h : Frame b Γ c) (sep : Separate c)
+    (run : (Check.letPatternAt n (.mk (.path ⟨[x],path⟩) pat) t o).run b = .ok ((),m))
+    (layout : Front.lay c.st Front.layDepth t = some σ) :
+    Frame m (Γ.extend (c.name x.text) σ) (c.bind x.text) := by
+  cases n with
+  | zero => rw [Check.letPatternAt.eq_1] at run; contradiction
+  | succ n =>
+    apply h.installName (o := o) sep (fun _ _ => rfl) _ layout
+    have eq := BodyBindings.patternRun run
+    simpa [BodyBindings.writes,Check.pathText] using eq
+
+theorem Frame.afterChoice {name : String} {t σ}
+    (h : Frame b Γ c) (sep : Separate c) (ext : Preserves c Γ Δ)
+    (run : (Check.bind name t).run b = .ok ((),m))
+    (layout : Front.lay c.st Front.layDepth t = some σ) :
+    Frame m (Δ.extend (c.name name) σ) (c.bind name) := by
+  cases run
+  exact h.installName (o := .none) sep ext rfl layout
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

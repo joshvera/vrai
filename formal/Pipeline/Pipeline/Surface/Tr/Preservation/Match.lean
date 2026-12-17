@@ -90,10 +90,11 @@ private theorem dispatch (b : Bool) :
   rw [trBlockA.eq_def]
   simp only [trA.eq_def]
   rw [trMatchA, read]
-  simp only [Bind.bind, Except.bind, term, cs, pts,
-    List.zipIdx_cons, List.zipIdx_nil, List.mapM_cons, List.mapM_nil, ctorArm, List.findSome?_cons,
-    List.map_cons, List.map_nil, flatNames, List.all_cons, List.all_nil, flatPattern,
-    List.contains_cons, beq_self_eq_true, Bool.true_or, Bool.true_and, Bool.not_true,
+  simp only [Bind.bind, Except.bind, term, cs, pts, flatNames, List.all_cons, List.all_nil, flatPattern,
+    show (ctx (index b)).flatCtor (.def_ 0) (path "A" 125) = true from rfl,
+    Bool.true_and, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  simp only [Bind.bind, Except.bind, List.zipIdx_cons, List.zipIdx_nil,
+    List.mapM_cons, List.mapM_nil, ctorArm, List.findSome?_cons, beq_self_eq_true,
     patBinds, path, ident, List.getLast?_singleton, Option.map_some,
     List.isEmpty_nil, show (some "A" == some "B") = false by decide,
     Bool.false_eq_true, Option.map_none, ↓reduceIte, pure, Except.pure]

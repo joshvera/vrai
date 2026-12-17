@@ -1446,11 +1446,18 @@ scoped local, even for identifiers supplied directly in a graph.
 Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
 named `__m` or `__p` remain visible in arm bodies.
 
-A bare name outside the scrutinee's constructors binds the whole value.
-In both expressions and steps, such a pattern (including an or-pattern
-alternative) requires ordered matching. Flat dispatch would skip that arm
-and could select a later constructor instead. The flat dispatch proofs
-check bare names against the recorded constructor list.
+For both expressions and steps the translator and the body scanner use
+`Cx.lookupCtor` at the checked type and the source unit. An exact name on
+that type takes precedence. Otherwise the checker resolves the original path,
+including imported, aliased and generic constructors. An identifier containing
+`::` is a single name. A unique global hit must belong to the checked type,
+and its declaration index determines the fields. A failed lookup for a
+positional or named pattern cannot stand for an empty payload.
+
+Flat dispatch checks that each constructor path ends in the resolved
+declaration's name. Other spellings and whole-value bindings, including
+those inside or-patterns, use ordered matching. This keeps a later wildcard
+from taking the place of the selected arm.
 
 Inside a positional or named payload, the field type determines whether a
 bare name tests a constructor. For example, `Failure(Off)` must skip

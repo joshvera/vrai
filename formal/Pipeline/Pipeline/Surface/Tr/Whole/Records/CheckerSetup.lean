@@ -10,22 +10,21 @@ namespace Pass
 
 variable {s t z st : St} {xs : List Visit} {js : List Slot}
 
-private theorem entered {u o i f k a p}
-    (ok : enter (.ordinary u (o,i,f)) k a {s with cur := u} = .ok p) :
-    p.key = k ∧ p.item = f ∧ p.start.cur = u ∧ p.sig = a := by
+private theorem entered {j k a p} (ok : enter j k a s = .ok p) :
+    p.key = k ∧ p.item = j.item ∧ p.start.cur = s.cur ∧ p.sig = a ∧
+      p.start.record = s.record := by
   unfold enter at ok
   obtain ⟨⟨owner,y⟩,own,rest⟩ := bindResult ok
   obtain ⟨⟨body,b⟩,args,last⟩ := bindResult rest
-  have one : Effect true {s with cur := u} y := by
+  have one : Effect true s y := by
     refine Safe.run ?_ own
-    unfold Job.owner
-    checker_effect
+    cases j <;> unfold Job.owner <;> checker_effect
   have two : Effect true y b := by
     refine Safe.run ?_ args
     unfold parameters
     checker_effect
   cases last
-  exact ⟨rfl,rfl,two.cur.trans one.cur,rfl⟩
+  cases j <;> exact ⟨rfl,rfl,two.cur.trans one.cur,rfl,two.record.trans one.record⟩
 
 private theorem ordinaryLookup {v : Visit} {j : Slot}
     (pre : Effect true s v.before) (d : Unique v.before)
@@ -80,14 +79,15 @@ theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
       | ok q =>
         rw [ok] at block
         cases block
-        obtain ⟨hk,hf,hu,ha⟩ := entered ok
+        obtain ⟨hk,hf,hu,ha,_⟩ := entered ok
         rw [hk,hf,hu,ha]
         exact entry.2.2 a sig
 
 /-- Before declareTypes finishes, header resolution can still change.
 Start the ordinary book only once the type names are available. -/
 private theorem setupRun (ok : declarations.run s = .ok ([],t)) :
-    Stable s t ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
+    Stable s t ∧ t.record = s.record ∧
+    (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
   obtain ⟨_,a,types,h⟩ := bindRun ok
   obtain ⟨_,b,consts,h⟩ := bindRun h
@@ -103,7 +103,7 @@ private theorem setupRun (ok : declarations.run s = .ok ([],t)) :
     (((Safe.declareDerived.run derived).trans (Safe.declareSpecs.run specs)).trans
       (Safe.defineConsts.run finish))
   have middle := (declare calls).after post
-  refine ⟨Eq.trans middle.trail.env.input pre.input,?_⟩
+  refine ⟨Eq.trans middle.trail.env.input pre.input,middle.record.trans pre.record,?_⟩
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
   have h := Book.start (empty.grow (pre.growth (middle.trail.unique unique).order))
@@ -123,7 +123,7 @@ private theorem emptyStart (st : St) : Account (BodyEntry.recordingStart st) [] 
 theorem setup (p : Phases w) :
     Stable w.source p.declared ∧
     (BodyLimits.Declaration.Distinct st → Account p.declared p.direct) := by
-  obtain ⟨stable,start⟩ := setupRun p.setup
+  obtain ⟨stable,_,start⟩ := setupRun p.setup
   refine ⟨stable,?_⟩
   intro selected
   have run := p.stable stable (fun v hv => (completed w v hv).input) (model p).input
@@ -135,6 +135,61 @@ theorem setup (p : Phases w) :
   apply account (start empty (jobs.effect.trail.unique after)) jobs after
   intro v hv
   exact w.completed v (by rw [p.visits]; exact List.mem_append_left _ (List.mem_append_left _ hv))
+
+/-- Popping a pending instance changes the queue alone. Keep the flag
+at every visit, including jobs appended during the drain. -/
+private theorem queueRecord {n} (run : (queue n).run s = .ok (xs,t))
+    (on : s.record = true) (writes : ∀ v ∈ xs, v.after.record = v.before.record) :
+    t.record = true ∧ ∀ v ∈ xs, v.before.record = true := by
+  refine (drain (xs := []) (P := fun u vs =>
+    u.record = true ∧ ∀ v ∈ vs, v.before.record = true)
+    (Q := fun v => v.after.record = v.before.record) ?_ run ⟨on,by simp⟩ writes).2
+  intro b prev mb ms z _ pre keep
+  refine ⟨keep.trans pre.1,?_⟩
+  exact List.forall_mem_append.mpr ⟨pre.2,by simpa using pre.1⟩
+
+private theorem visitRecord (w : History g m st) (on : w.source.record = true) :
+    ∀ v ∈ w.visits, v.before.record = true := by
+  obtain ⟨p⟩ := phases w
+  have declared := (setupRun p.setup).2.1.trans on
+  have jobs := direct p.calls
+  have writes : ∀ v ∈ w.visits, v.after.record = v.before.record :=
+    fun v hv => (completed w v hv).record
+  rw [p.visits] at writes ⊢
+  obtain ⟨pre,late⟩ := List.forall_mem_append.mp writes
+  have early := queueRecord p.first (jobs.effect.record.trans declared)
+    (List.forall_mem_append.mp pre).2
+  have last := queueRecord p.second ((model p).record.trans early.1) late
+  exact List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr
+    ⟨fun v hv => (jobs.steps v hv).1.record.trans declared,early.2⟩,last.2⟩
+
+/-- Follow lookup, owner resolution and parameter installation at the
+actual visit. No uniqueness, selection or layout assumption is needed. -/
+theorem recordAt {i p} (pos : At w i p) (on : w.source.record = true) :
+    p.start.record = true := by
+  obtain ⟨v,atPos,hit⟩ := Option.bind_eq_some_iff.mp pos.position
+  have before := visitRecord w on v (List.mem_of_getElem? atPos)
+  obtain ⟨k,sig,z,read,_⟩ := checkedAt w atPos
+  rw [blockAt,read] at hit
+  cases sig with
+  | none => contradiction
+  | some a =>
+    change (enter v.job k a z).toOption = some p at hit
+    cases result : enter v.job k a z with
+    | error _ => rw [result] at hit; contradiction
+    | ok q =>
+      rw [result] at hit
+      cases hit
+      obtain ⟨_,_,_,_,enteredOn⟩ := entered result
+      refine enteredOn.trans (Eq.trans ?_ before)
+      unfold lookup at read
+      obtain ⟨⟨_,u⟩,key,last⟩ := bindResult read
+      have state := (Prod.mk.inj (Prod.mk.inj (Except.ok.inj last)).2).2
+      rw [← state]
+      have keep : Effect true (v.job.localState v.before) u := by
+        refine Safe.run ?_ key
+        cases v.job <;> unfold Job.key <;> checker_effect
+      exact keep.record.trans (by cases v.job <;> rfl)
 
 end Pass
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory
