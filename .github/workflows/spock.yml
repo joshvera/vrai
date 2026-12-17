@@ -81,6 +81,11 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock-cli -p spock_trace
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
+      - name: Compare experimental multi-log search with the interleaving oracle
+        working-directory: spock
+        run: |
+          cargo +1.97 test --locked -p spock_engine --test trace_logs -- --nocapture
+          cargo +1.97 test --locked -p spock_engine --example multilog_stats -- --nocapture
       - name: Check guarded map reads and checked integer arithmetic
         working-directory: spock
         run: |
@@ -92,6 +97,9 @@ jobs:
             audit2_5_remainder_by_minus_one_is_defined_for_every_int
           cargo +1.97 test --locked -p spock_smt --test prove_and_symbolic -- --exact \
             audit12_const_errors_short_circuit_runtime_errors_and_seq_update
+      - uses: extractions/setup-just@v3
+      - name: Check triage progress across pinned Z3 versions
+        run: just triage-progress
       - name: the theater review's wrong answers, answered by spock (ci/wrong_answers.sh)
         run: |
           (cd spock && cargo +1.97 build -q --bin spock)
@@ -154,8 +162,6 @@ jobs:
               exit 1
             fi
           done
-      - uses: extractions/setup-just@v3
-        if: github.event_name == 'workflow_dispatch'
       - name: Check proof verdicts and timing boundaries
         if: github.event_name == 'workflow_dispatch'
         run: just proof-timing-test

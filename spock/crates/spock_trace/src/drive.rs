@@ -252,7 +252,7 @@ impl<'a> Drive<'a> {
     /// Runs the drive, `start` making each run's fresh system. The first failure stops it.
     pub fn run<A: Adapter>(
         &self,
-        mut start: impl FnMut() -> Result<A, DriverError>,
+        start: impl FnMut() -> Result<A, DriverError>,
     ) -> Result<DriveReport, Box<Failed>> {
         let seeds = replayed(self.seeds.clone());
         let seed = seeds.start;
@@ -263,6 +263,42 @@ impl<'a> Drive<'a> {
                 format!("empty seed range {seeds:?}: drive requires at least one seed"),
             ));
         }
+        self.run_seeds(seed, seeds, None, start)
+    }
+
+    /// Experimental F0024 execution primitive for a validated, sequential took-only
+    /// schedule. The caller supplies the independently checked count via `steps`,
+    /// the original seed and a fresh adapter. Neither the seed range nor the
+    /// environment chooses calls. This does not verify a package or attest a reset.
+    #[doc(hidden)]
+    pub fn experimental_run_recorded<A: Adapter>(
+        &self,
+        seed: u64,
+        inputs: &[Input],
+        start: impl FnMut() -> Result<A, DriverError>,
+    ) -> Result<DriveReport, Box<Failed>> {
+        if inputs.is_empty() || inputs.len() != self.steps as usize {
+            let message = format!(
+                "recorded drive needs a nonempty schedule of {} inputs, got {}",
+                self.steps,
+                inputs.len()
+            );
+            return Err(self.failed(
+                seed,
+                Failure::Runtime(DriverError::Broken(message.clone())),
+                message,
+            ));
+        }
+        self.run_seeds(seed, std::iter::once(seed), Some(inputs), start)
+    }
+
+    fn run_seeds<A: Adapter>(
+        &self,
+        seed: u64,
+        seeds: impl Iterator<Item = u64>,
+        recorded: Option<&[Input]>,
+        mut start: impl FnMut() -> Result<A, DriverError>,
+    ) -> Result<DriveReport, Box<Failed>> {
         let program = self.load().map_err(|message| self.failed(seed, Failure::Spec, message))?;
         let options = Options { max_states: self.max_states };
         let mut session = Session::open(&program, &options).map_err(|outcome| {
@@ -285,7 +321,7 @@ impl<'a> Drive<'a> {
                 inputs: Vec::new(),
                 refusals: 0,
             };
-            run.go(system, &mut driven)?;
+            run.go(system, &mut driven, recorded)?;
             if self.coverage.is_some() {
                 run.cover(&mut driven.coverage)?;
             }
@@ -409,6 +445,7 @@ impl Run<'_, '_> {
         &mut self,
         mut system: A,
         driven: &mut DriveReport,
+        recorded: Option<&[Input]>,
     ) -> Result<(), Box<Failed>> {
         let observed = system.observe().map_err(|e| self.driver(0, e))?;
         self.push(0, json!({ "state": observed }))?;
@@ -435,22 +472,49 @@ impl Run<'_, '_> {
                     }),
                 )
             })?;
-            let pick = |holds: &dyn Fn(Holds) -> bool| -> Vec<usize> {
-                (0..inputs.len()).filter(|&i| live[i] && holds(enabled[i].holds)).collect()
+            let i = if let Some(schedule) = recorded {
+                // Resolve by action AND arguments. A disabled or missing call must
+                // stop here, even if other inputs are enabled.
+                let requested = &schedule[step as usize - 1];
+                let Some(i) = inputs.iter().position(|input| input == requested) else {
+                    return Err(self.driver(
+                        step,
+                        DriverError::Broken(format!(
+                            "recorded input {requested} is absent from the adapter"
+                        )),
+                    ));
+                };
+                if enabled[i].holds == Holds::None {
+                    return Err(self.driver(
+                        step,
+                        DriverError::Broken(format!("recorded input {requested} is disabled")),
+                    ));
+                }
+                i
+            } else {
+                let pick = |holds: &dyn Fn(Holds) -> bool| -> Vec<usize> {
+                    (0..inputs.len()).filter(|&i| live[i] && holds(enabled[i].holds)).collect()
+                };
+                let on = pick(&|h| h != Holds::None);
+                let off = pick(&|h| h == Holds::None);
+                let probe_off = !off.is_empty()
+                    && self.drive.disabled_every.is_some_and(|n| self.rng.below(n as usize) == 0);
+                let from = if probe_off || on.is_empty() { &off } else { &on };
+                if from.is_empty() {
+                    break;
+                }
+                from[self.rng.below(from.len())]
             };
-            let on = pick(&|h| h != Holds::None);
-            let off = pick(&|h| h == Holds::None);
-            let probe_off = !off.is_empty()
-                && self.drive.disabled_every.is_some_and(|n| self.rng.below(n as usize) == 0);
-            let from = if probe_off || on.is_empty() { &off } else { &on };
-            if from.is_empty() {
-                break;
-            }
-            let i = from[self.rng.below(from.len())];
             let input = &inputs[i];
             self.inputs.push(input.clone());
             let applied = system.apply(input).map_err(|e| self.driver(step, e))?;
             let seen = system.saw().map_err(|e| self.driver(step, e))?;
+            if recorded.is_some() && (applied != Applied::Took || !seen.is_empty()) {
+                return Err(self.driver(step, DriverError::Broken(format!(
+                    "recorded input {input} requires took without hooks, got {applied:?} with {} hooks",
+                    seen.len()
+                ))));
+            }
             let end = match applied {
                 Applied::Unsupported(_) if seen.is_empty() => Value::Null,
                 _ => system.observe().map_err(|e| self.driver(step, e))?,
