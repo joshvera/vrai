@@ -1,0 +1,101 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerRegistry
+
+/-! Nominal IDs in checker values refer to rows already allocated.
+Only data returned to the checker need a bound. Observational side
+tables, diagnostics, the syntax and the call graph never supply a type. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
+open _root_.Surface
+open _root_.Surface.Check (St M)
+
+variable {α β κ : Type} {n m : Nat}
+
+class Bound (α : Type) where
+  holds : Nat → α → Prop
+  more : ∀ {n m a}, n ≤ m → holds n a → holds m a
+
+abbrev Good {α : Type} [Bound α] (n : Nat) (a : α) := Bound.holds n a
+
+instance (priority := low) trivialBound : Bound α := ⟨fun _ _ => True, fun _ _ => trivial⟩
+
+instance [Bound α] [Bound β] : Bound (α × β) :=
+  ⟨fun n p => Good n p.1 ∧ Good n p.2, fun h p => ⟨Bound.more h p.1, Bound.more h p.2⟩⟩
+instance [Bound α] : Bound (List α) :=
+  ⟨fun n xs => ∀ a ∈ xs, Good n a, fun h p _ i => Bound.more h (p _ i)⟩
+instance [Bound α] : Bound (Array α) :=
+  ⟨fun n xs => Good n xs.toList, fun h p => Bound.more h p⟩
+instance [Bound α] : Bound (Option α) :=
+  ⟨fun n x => ∀ a, x = some a → Good n a, fun h p _ i => Bound.more h (p _ i)⟩
+instance [Bound α] : Bound (ForInStep α) :=
+  ⟨fun n x => match x with | .yield a | .done a => Good n a, by
+    intro n m a h p; cases a <;> exact Bound.more h p⟩
+instance [BEq κ] [Hashable κ] [Bound α] : Bound (Std.HashMap κ α) :=
+  ⟨fun n xs => ∀ k, Good n (xs.get? k), fun h p k => Bound.more h (p k)⟩
+
+inductive Nominal (n : Nat) : Check.Ty → Prop where
+  | single {i} (lt : i < n) : Nominal n (.def_ i)
+  | list {ts} (xs : ∀ t ∈ ts, Nominal n t) : Nominal n (.tuple ts)
+  | option {t} (x : Nominal n t) : Nominal n (.option t)
+  | set {t} (x : Nominal n t) : Nominal n (.set t)
+  | seq {t} (x : Nominal n t) : Nominal n (.seq t)
+  | map {k v} (x : Nominal n k) (y : Nominal n v) : Nominal n (.map k v)
+  | scalar {t} (h : match t with
+      | .def_ _ | .tuple _ | .option _ | .set _ | .seq _ | .map .. => False
+      | _ => True) : Nominal n t
+
+instance : Bound Check.Ty := ⟨Nominal,by
+  intro n m t h p
+  induction p with
+  | single lt => exact .single (Nat.lt_of_lt_of_le lt h)
+  | list _ ih => exact .list ih
+  | map _ _ x y => exact .map x y
+  | scalar a => exact .scalar a
+  | set _ a => exact .set a
+  | option _ a => exact .option a
+  | seq _ a => exact .seq a⟩
+
+instance : Bound Check.V := ⟨fun n v => Good n v.ty, fun h p => Bound.more h p⟩
+instance : Bound Check.Field := ⟨fun n f => Good n f.ty, fun h p => Bound.more h p⟩
+instance : Bound Check.Ctor := ⟨fun n c => Good n c.fields, fun h p => Bound.more h p⟩
+instance : Bound Check.DefKind := ⟨fun n k => match k with
+  | .struct fs => Good n fs
+  | .variant cs => Good n cs
+  | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Bound.more h p⟩
+instance : Bound Check.TypeDef := ⟨fun n d => Good n d.kind, fun h p => Bound.more h p⟩
+instance : Bound Check.TypeName := ⟨fun n x => match x with
+  | .def_ i => i < n
+  | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Nat.lt_of_lt_of_le p h⟩
+instance : Bound Check.Body :=
+  ⟨fun n b => Good n (b.scopes,b.selfTy,b.owner), fun h p => Bound.more h p⟩
+instance : Bound Check.Pending :=
+  ⟨fun n p => Good n (p.owner,p.subst), fun h p => Bound.more h p⟩
+instance : Bound Check.Callable := ⟨fun n c => match c with
+  | .fn ps r | .action ps r => Good n (ps,r)
+  | _ => True, by intro n m a h p; cases a <;> first | trivial | exact Bound.more h p⟩
+instance : Bound Check.ActionCall :=
+  ⟨fun n p => Good n (p.params,p.state), fun h p => Bound.more h p⟩
+
+def Ids (n : Nat) (xs : Std.HashMap String (List (Nat × Nat))) :=
+  ∀ k v, xs.get? k = some v → ∀ pair ∈ v, pair.1 < n
+
+structure State (n : Nat) (s : St) : Prop where
+  types : Good n s.types
+  names : Good n s.names
+  ctors : Ids n s.ctors
+  atoms : Ids n s.atoms
+  aliases : Good n s.aliasTys
+  consts : Good n s.constTys
+  callables : Good n s.callables
+  derived : Good n s.derived
+  body : Good n s.body
+  self : Good n s.selfTy?
+  subst : Good n s.tySubst
+  monoTypes : Good n s.monoTypes
+  origin : Good n s.monoOrigin
+  pending : Good n s.pending
+
+instance : Bound St := ⟨State, by
+  intro n m a h p
+  cases p
+  constructor <;> first | apply Bound.more h; assumption | (intro k v i pair j; apply Nat.lt_of_lt_of_le _ h; solve_by_elim)⟩
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

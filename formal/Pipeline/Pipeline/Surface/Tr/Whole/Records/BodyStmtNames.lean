@@ -88,7 +88,7 @@ private theorem partsGood {P : String → Var → Prop} {α : Type} {f : α → 
         exact ⟨children x y h,ih tail⟩
 
 private theorem writesGood {P : String → Var → Prop} {root : Option Var} {p t σ v} {ws : List (BindingWrite Φ)}
-    (name : ∀ x, P x (c.name x)) (tuple : ∀ y, P y (c.temp "tuple"))
+    (name : ∀ x, P x (c.name x)) (tuple : P "(tuple)" (c.temp "tuple"))
     (fresh : ∀ y v, root = some v → P y v)
     (ok : bindingWrites n c root p t σ v = .ok ws) : ∀ w ∈ ws, P w.localEntry.1 w.localEntry.2 := by
   induction n generalizing root p t σ ws with
@@ -113,7 +113,7 @@ private theorem writesGood {P : String → Var → Prop} {root : Option Var} {p 
               rw [List.forall_mem_cons]
               refine ⟨?_,partsGood (fun _ _ h => ih (by simp) h) sub⟩
               cases root with
-              | none => exact tuple _
+              | none => exact tuple
               | some y => exact fresh _ y rfl
       · contradiction
     all_goals
@@ -123,7 +123,7 @@ private theorem writesGood {P : String → Var → Prop} {root : Option Var} {p 
       exact name _
 
 private theorem planGood {P : String → Var → Prop} {p t σ bound} {r : PRes Φ}
-    (name : ∀ x, P x (c.name x)) (tuple : ∀ y, P y (c.deeper.temp "tuple"))
+    (name : ∀ x, P x (c.name x)) (tuple : P "(tuple)" (c.deeper.temp "tuple"))
     (alias : ∀ y, P y (c.temp "l"))
     (start : ∀ x y, (x,y) ∈ c.locals → P x y)
     (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) :
@@ -162,7 +162,7 @@ theorem Separate.binding {p t σ bound} {r : PRes Φ}
     (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : Separate r.cx := by
   obtain ⟨self,fn,_,all⟩ := planGood (P := fun y v => ∀ x, v = c.name x → y = x)
     (fun y x eq => (String.append_right_inj (c.fn ++ ".")).mp eq)
-    (fun _ x eq => False.elim (Cx.temp_ne_name _ _ _ x eq))
+    (fun x eq => False.elim (Cx.temp_ne_name _ _ _ x eq))
     (fun _ x eq => False.elim (Cx.temp_ne_name _ _ _ x eq))
     (fun y _ mem x eq => h.2 y x (eq ▸ mem)) run
   unfold Separate Cx.name
@@ -179,8 +179,8 @@ theorem Spare.binding {p t σ bound} {r : PRes Φ}
   obtain ⟨receiver,locals⟩ := h role hr j (by omega)
   obtain ⟨self,fn,_,all⟩ := planGood (P := fun _ v => slot c role j ≠ v)
     (fun x => generated_ne_source _ _ _ x)
-    (fun _ eq => by have := slotRoles hr (.inr (.inr rfl)) (j := c.deeper.tempDepth) eq
-                    rcases hr with rfl | rfl <;> contradiction)
+    (fun eq => by have := slotRoles hr (.inr (.inr rfl)) (j := c.deeper.tempDepth) eq
+                  rcases hr with rfl | rfl <;> contradiction)
     (fun _ eq => by have same := slotRoles hr (.inl rfl) (j := c.tempDepth) eq
                     subst role; have := slotDepth (j := c.tempDepth) eq; omega)
     (fun x v mem eq => locals x (eq.symm ▸ mem)) run
@@ -205,6 +205,65 @@ theorem Spare.move {j step stmt cost c'} (h : Spare c)
   | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ => exact h.binding run
   | matching _ _ run => exact (matchInvariant Spare (fun _ a => a.deeper)
       (fun _ x a => a.bind x) _ _).1 _ _ _ _ _ _ run h.deeper
+
+/-- Only a tuple write may target a nested tuple temporary. A source
+binding with the same spelling uses its own source variable. -/
+def TupleTargets (c : Cx) : Prop :=
+  ∀ j, c.self ≠ some (slot c "tuple" j) ∧
+    ∀ x, (x,slot c "tuple" j) ∈ c.locals → x = "(tuple)"
+
+theorem TupleTargets.bind (h : TupleTargets c) (x : String) : TupleTargets (c.bind x) := by
+  intro j
+  refine ⟨(h j).1,?_⟩
+  intro y mem
+  rcases List.mem_cons.mp mem with same | old
+  · exact False.elim (generated_ne_source _ _ _ _ (congrArg Prod.snd same))
+  · exact (h j).2 y old
+
+theorem TupleTargets.binding {p t σ bound} {r : PRes Φ}
+    (h : TupleTargets c)
+    (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : TupleTargets r.cx := by
+  intro j
+  obtain ⟨self,fn,_,all⟩ := planGood (P := fun y v => slot c "tuple" j = v → y = "(tuple)")
+    (fun x eq => False.elim (generated_ne_source _ _ _ x eq)) (fun _ => rfl)
+    (fun _ eq => by
+      have := slotRoles (c := c) (i := c.tempDepth) (.inl rfl) (.inr (.inr rfl)) eq.symm
+      contradiction)
+    (fun x v mem eq => (h j).2 x (eq.symm ▸ mem)) run
+  have id : slot r.cx "tuple" j = slot c "tuple" j := by simp [slot,fn]
+  rw [self,id]
+  exact ⟨(h j).1,fun x hit => all x _ hit rfl⟩
+
+private theorem stateTupleTargets {st u k fn f} :
+    TupleTargets ((Cx.forCall st u k fn).bindState f) := by
+  unfold Cx.bindState
+  split
+  · intro j
+    refine ⟨by simp [Cx.bindVar],?_⟩
+    intro x hit
+    exact False.elim ((generated_ne_state _ _).1 (congrArg Prod.snd (List.mem_singleton.mp hit)))
+  · intro j
+    exact ⟨fun eq => (generated_ne_state _ _).1 (Option.some.inj eq.symm),by simp⟩
+
+theorem StmtPath.tupleTargets {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) : TupleTargets c := by
+  induction path with
+  | root entry _ =>
+    have req := entry.requested
+    unfold BodyEntry.Requested at req
+    split at req
+    · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
+      · intro _; exact ⟨by simp,by simp⟩
+      · exact stateTupleTargets
+    · rw [req.2]
+      exact stateTupleTargets
+  | suffix _ _ move h =>
+    cases move with
+    | guard => exact h
+    | name | choice => exact h.bind _
+    | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ => exact h.binding run
+    | matching _ _ run => exact (matchInvariant TupleTargets (fun _ a => a)
+        (fun _ x a => a.bind x) _ _).1 _ _ _ _ _ _ run h
 
 private theorem selfFresh (c : Cx) (x : String) : "self" ≠ c.name x := by
   intro eq
@@ -262,6 +321,29 @@ theorem StmtPath.spare {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
       exact stateSpare
   | suffix _ _ move ih => exact ih.move move
 
+theorem Frame.retarget (frame : Frame b Γ c)
+    (keep : ∀ {y : Var}, c.self = some y ∨ (∃ x, (x,y) ∈ c.locals) → Δ y = Γ y) :
+    Frame b Δ c := by
+  refine ⟨frame.unit,frame.owner,frame.active,frame.recording,?_,?_⟩
+  · intro has
+    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.receiver has
+    exact ⟨y,ty,get,layout,(keep (.inl get)).trans bound⟩
+  · intro x t o hit
+    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.visible x t o hit
+    refine ⟨y,ty,get,layout,(keep ?_).trans bound⟩
+    rcases get with read | ⟨_,_,recv⟩
+    · obtain ⟨a,b,h,_⟩ := List.lookup_eq_some_iff.mp read
+      exact .inr ⟨x,by simp [h]⟩
+    · exact .inl recv
+
+theorem Frame.preserve (frame : Frame b Γ c) (ext : Preserves c Γ Δ) : Frame b Δ c := by
+  apply frame.retarget
+  intro y live
+  apply ext
+  rcases live with self | ⟨x,hit⟩
+  · simp [Cx.live,self]
+  · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_,hit,rfl⟩))
+
 theorem Frame.temp {role : String} {σ : Ty} (frame : Frame b Γ c) (space : Spare c)
     (kind : role = "l" ∨ role = "p") :
     Frame b (Γ.extend (c.temp role) σ) c.deeper := by
@@ -275,17 +357,8 @@ theorem Frame.temp {role : String} {σ : Ty} (frame : Frame b Γ c) (space : Spa
       · exact self he
       · exact locals x mem
     simp [TyEnv.extend,ne]
-  refine ⟨frame.unit,frame.owner,frame.active,frame.recording,?_,?_⟩
-  · intro has
-    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.receiver has
-    exact ⟨y,ty,get,layout,(keep (.inl get)).trans bound⟩
-  · intro x t o hit
-    obtain ⟨y,ty,get,layout,bound⟩ := frame.scope.visible x t o hit
-    refine ⟨y,ty,get,layout,(keep ?_).trans bound⟩
-    rcases get with read | ⟨_,_,recv⟩
-    · obtain ⟨a,b,h,_⟩ := List.lookup_eq_some_iff.mp read
-      exact .inr ⟨x,by simp [h]⟩
-    · exact .inl recv
+  have h := frame.retarget keep
+  exact ⟨h.unit,h.owner,h.active,h.recording,⟨h.scope.receiver,h.scope.visible⟩⟩
 
 /-- A write at a source name can shadow only that name. The
 continuation may have reused targets that are no longer live. -/

@@ -58,7 +58,7 @@ def Lookups (a : Cx) : Nat → St → Pattern → CTy → Prop
   | d+1, b, .mk kind _, t =>
     match kind with
     | .path path =>
-      (∀ {m}, (bare d path t).run b = .ok (none,m) →
+      (∀ {m}, path.segments.length ≤ 1 → (bare d path t).run b = .ok (none,m) →
         Lexical b m ∧ ctorOf a t path = .ok none) ∧
       (∀ {i m cs u}, (bare d path t).run b = .ok (some (t,i),m) →
         (Check.variantCtors t).run m = .ok (cs,u) →

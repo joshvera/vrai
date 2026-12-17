@@ -10,7 +10,7 @@ namespace Pass
 
 variable {s t z st : St} {xs : List Visit} {js : List Slot}
 
-private theorem entered {j k a p} (ok : enter j k a s = .ok p) :
+theorem entered {j k a p} (ok : enter j k a s = .ok p) :
     p.key = k ∧ p.item = j.item ∧ p.start.cur = s.cur ∧ p.sig = a ∧
       p.start.record = s.record := by
   unfold enter at ok
@@ -49,14 +49,14 @@ private theorem ordinaryLookup {v : Visit} {j : Slot}
 theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
     (all : ∀ v ∈ xs, Completed v) : Account s xs := by
   have prior (v : Visit) (mem : v ∈ xs) : Unique v.before :=
-    (((Safe.job _).run (all v mem)).trans (jobs.steps v mem).2).trail.unique d
+    (((Safe.job _).run (all v mem)).trans (jobs.steps v mem).2.toEffect).trail.unique d
   refine ⟨?_,?_,b.pending⟩
   · intro k a sig
     rcases b.coverage k a sig with ⟨j,hj,rfl⟩ | pending
     · have pos : Job.ordinary j.1 j.2 ∈ xs.map Visit.job := by
         rw [jobs.jobs]; exact List.mem_map.mpr ⟨j,hj,rfl⟩
       obtain ⟨v,hv,job⟩ := List.mem_map.mp pos
-      have hit := ordinaryLookup (jobs.steps v hv).1 (prior v hv) (b.listed j hj).1 job
+      have hit := ordinaryLookup (jobs.steps v hv).1.toEffect (prior v hv) (b.listed j hj).1 job
       exact .inl ⟨v,hv,by rw [dispatched,hit,sig]; simp⟩
     · exact .inr pending
   · intro v hv p block
@@ -64,7 +64,7 @@ theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
     rw [jobs.jobs] at pos
     obtain ⟨⟨u,o,i,f⟩,hj,job⟩ := List.mem_map.mp pos
     have entry := b.listed _ hj
-    have hit := ordinaryLookup (jobs.steps v hv).1 (prior v hv) entry.1 job.symm
+    have hit := ordinaryLookup (jobs.steps v hv).1.toEffect (prior v hv) entry.1 job.symm
     rw [blockAt,hit] at block
     cases sig : signature (s.callables.get? (key s u (o,i,f))) with
     | none =>
@@ -85,9 +85,9 @@ theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
 
 /-- Before declareTypes finishes, header resolution can still change.
 Start the ordinary book only once the type names are available. -/
-private theorem setupRun (ok : declarations.run s = .ok ([],t)) :
-    Stable s t ∧ t.record = s.record ∧
-    (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
+theorem setupRun (ok : declarations.run s = .ok ([],t)) :
+    Stable s t ∧ t.record = s.record ∧ t.opaqueTys = s.opaqueTys ∧
+    (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
   obtain ⟨_,a,types,h⟩ := bindRun ok
   obtain ⟨_,b,consts,h⟩ := bindRun h
@@ -97,13 +97,14 @@ private theorem setupRun (ok : declarations.run s = .ok ([],t)) :
   obtain ⟨_,f,derived,h⟩ := bindRun h
   obtain ⟨_,g,specs,finish⟩ := bindRun h
   have init := Safe.declareTypes _ (.refl _) types
-  have pre := ((init.trans ((Safe.declareConsts _).run consts)).trans
-    (Safe.checkGivens.run givens)).trans (Safe.defineTypes.run defs)
-  have post : Effect true e t :=
-    (((Safe.declareDerived.run derived).trans (Safe.declareSpecs.run specs)).trans
-      (Safe.defineConsts.run finish))
+  have pre := ((init.trans ((Safe.declareConsts _).progress consts)).trans
+    (Safe.checkGivens.progress givens)).trans (Safe.defineTypes _ (.refl _) defs)
+  have post : Progress true e t :=
+    (((Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)).trans
+      (Safe.defineConsts.progress finish))
   have middle := (declare calls).after post
-  refine ⟨Eq.trans middle.trail.env.input pre.input,middle.record.trans pre.record,?_⟩
+  refine ⟨Eq.trans middle.trail.env.input pre.input,middle.record.trans pre.record,
+    middle.clear.trans pre.clear,middle.located ∘ pre.located,?_⟩
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
   have h := Book.start (empty.grow (pre.growth (middle.trail.unique unique).order))
@@ -123,7 +124,7 @@ private theorem emptyStart (st : St) : Account (BodyEntry.recordingStart st) [] 
 theorem setup (p : Phases w) :
     Stable w.source p.declared ∧
     (BodyLimits.Declaration.Distinct st → Account p.declared p.direct) := by
-  obtain ⟨stable,_,start⟩ := setupRun p.setup
+  obtain ⟨stable,_,_,_,start⟩ := setupRun p.setup
   refine ⟨stable,?_⟩
   intro selected
   have run := p.stable stable (fun v hv => (completed w v hv).input) (model p).input
@@ -132,7 +133,7 @@ theorem setup (p : Phases w) :
     exact emptyStart _
   have jobs := direct p.calls
   have after := (logs p).1.unique (unique selected)
-  apply account (start empty (jobs.effect.trail.unique after)) jobs after
+  apply account (start empty (jobs.effect.toEffect.trail.unique after)) jobs after
   intro v hv
   exact w.completed v (by rw [p.visits]; exact List.mem_append_left _ (List.mem_append_left _ hv))
 

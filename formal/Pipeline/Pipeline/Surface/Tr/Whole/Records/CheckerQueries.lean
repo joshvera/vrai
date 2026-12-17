@@ -121,6 +121,24 @@ theorem Safe.withSubst {α : Type} {x} {f : M α} {b r} (h : From b r f) :
   unfold Check.withSubst
   checker_effect
 
+theorem underDeclaration {α : Type} {u sub} {f : M α} {b r}
+    (h : From b {r with cur := u} f) : From b r (Check.inDeclaration u sub f) := by
+  unfold Check.inDeclaration
+  apply read
+  intro s pre
+  apply seq
+  · checker_effect
+  intro _
+  apply seq
+  · apply attempt
+    · apply underUnit
+      apply Safe.withSubst
+      apply Safe.withSelfTy
+      apply Safe.withBody
+      exact h
+    · checker_effect
+  · checker_effect
+
 theorem Safe.inDeclaration {α : Type} {u sub} {f : M α} {b r} (h : ∀ z : St, z.cur = u → From b z f) :
     From b r (Check.inDeclaration u sub f) := by
   unfold Check.inDeclaration

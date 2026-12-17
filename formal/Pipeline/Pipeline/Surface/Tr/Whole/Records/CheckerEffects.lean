@@ -39,15 +39,68 @@ theorem Effect.trans (x : Effect b s t) (y : Effect b t u) : Effect b s u := by
   have new := y.outside k hk
   exact ⟨new.1.trans old.1,new.2.trans old.2⟩
 
+/-- After the declaration pass, the variant registry is fixed. A
+specialization may still append a nominal type, and a first use of an
+alias may still fill an empty cache entry. -/
+structure Tables (s t : St) : Prop where
+  units : t.units = s.units
+  names : t.names = s.names
+  generic : t.genericTypes = s.genericTypes
+  globals : t.ctors = s.ctors
+  size : s.types.size ≤ t.types.size
+  rows : ∀ i, i < s.types.size → t.types[i]? = s.types[i]?
+  origin : ∀ i, i < s.types.size → t.monoOrigin.get? i = s.monoOrigin.get? i
+  cache : ∀ k a, s.aliasTys.get? k = some a → t.aliasTys.get? k = some a
+
+theorem Tables.same (units : t.units = s.units) (names : t.names = s.names)
+    (generic : t.genericTypes = s.genericTypes) (globals : t.ctors = s.ctors)
+    (types : t.types = s.types) (origin : t.monoOrigin = s.monoOrigin)
+    (cache : t.aliasTys = s.aliasTys) : Tables s t :=
+  ⟨units,names,generic,globals,by simp [types],fun _ _ => by rw [types],
+    fun _ _ => by rw [origin],fun _ _ h => by rwa [cache]⟩
+
+theorem Tables.refl (s : St) : Tables s s := .same rfl rfl rfl rfl rfl rfl rfl
+
+theorem Tables.trans (x : Tables s t) (y : Tables t u) : Tables s u :=
+  ⟨y.units.trans x.units,y.names.trans x.names,y.generic.trans x.generic,y.globals.trans x.globals,
+    Nat.le_trans x.size y.size,fun i h => (y.rows i (Nat.lt_of_lt_of_le h x.size)).trans (x.rows i h),
+    fun i h => (y.origin i (Nat.lt_of_lt_of_le h x.size)).trans (x.origin i h),
+    fun k a h => y.cache k a (x.cache k a h)⟩
+
+/-- Pending jobs inherit their unit from a registered impl. No current
+unit, receiver or block-local field appears in this predicate. -/
+def Located (s : St) : Prop :=
+  (∀ k is, s.genericImpls.get? k = some is → ∀ u j, (u,j) ∈ is → u < s.units.size) ∧
+  (∀ u j, (u,j) ∈ s.builtinImpls → u < s.units.size) ∧
+  (∀ mb ∈ s.pending, mb.unit < s.units.size)
+
+/-- Keep the original effect projection available to callers which only
+need the callable log. Its fields alone do not imply table stability. -/
+structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t where
+  clear : t.opaqueTys = s.opaqueTys
+  located : Located s → Located t
+  tables : locked = true → Tables s t
+
+theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,id,fun _ => .refl _⟩
+
+theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
+  ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,y.located ∘ x.located,fun h => (x.tables h).trans (y.tables h)⟩
+
 /-- Keeping an arbitrary earlier state allows a recording write to use
 a snapshot obtained from get, including inside a conditional. -/
 def From (b : Bool) (r : St) (f : M α) : Prop :=
-  ∀ ⦃s⦄, Effect b r s → ∀ ⦃a t⦄, f.run s = .ok (a,t) → Effect b r t
+  ∀ ⦃s⦄, Progress b r s → ∀ ⦃a t⦄, f.run s = .ok (a,t) → Progress b r t
 
 def Safe (f : M α) := ∀ b r, From b r f
 
 theorem Safe.run {f : M α} (h : Safe f) {a} (eq : f.run s = .ok (a,t)) :
-    Effect b s t := h b s (.refl _) eq
+    Effect b s t := (h b s (.refl _) eq).toEffect
+
+theorem Safe.progress {f : M α} (h : Safe f) {a} (eq : f.run s = .ok (a,t)) :
+    Progress b s t := h b s (.refl _) eq
+
+theorem Safe.tables {f : M α} (h : Safe f) {a} (eq : f.run s = .ok (a,t)) :
+    Tables s t := (h true s (.refl _) eq).tables rfl
 
 variable {r : St} {f : M α} {k : α → M β}
 
@@ -56,7 +109,7 @@ theorem seq (x : From b r f) (y : ∀ a, From b r (k a)) : From b r (f >>= k) :=
   obtain ⟨v,z,hx,hy⟩ := bindRun ok
   exact y v (x pre hx) hy
 
-theorem read {k : St → M α} (y : ∀ s, Effect b r s → From b r (k s)) :
+theorem read {k : St → M α} (y : ∀ s, Progress b r s → From b r (k s)) :
     From b r (get >>= k) := by
   intro s pre v t ok
   exact y s pre pre ok
@@ -70,11 +123,11 @@ theorem query : From b r (get : M St) := by
 theorem failure {d : Diag} : From b r (throw d : M α) := by
   intro s pre a t h; contradiction
 
-theorem changeState {m : St → St} (h : ∀ s, Effect b s (m s)) :
+theorem changeState {m : St → St} (h : ∀ s, Progress b s (m s)) :
     From b r (modify m : M Unit) := by
   intro s pre a t eq; cases eq; exact pre.trans (h s)
 
-theorem replaceState {u : St} (h : Effect b r u) : From b r (set u : M Unit) := by
+theorem replaceState {u : St} (h : Progress b r u) : From b r (set u : M Unit) := by
   intro s pre a t eq; cases eq; exact h
 
 theorem either {c : Prop} [Decidable c] {g : M α} (x : From b r f) (y : From b r g) :
@@ -153,16 +206,25 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
   | error _ => rw [eq] at good; contradiction
   | ok p => cases p; rw [eq] at good; cases good; exact ⟨_,rfl,rfl⟩
 
-theorem localUnit {i} (h : ∀ z : St, z.cur = i → From b z f) : From b r (Check.inUnit i f) := by
+theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
+    Progress b {s with cur := i} {t with cur := i} := by
+  refine ⟨⟨e.input,rfl,e.record,e.names,e.order,e.outside,?_⟩,e.clear,e.located,?_⟩
+  · intro nd
+    exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
+      ((e.growth nd).trans (.unchanged rfl rfl rfl))
+  · intro h
+    exact (Tables.same (s := {s with cur := i}) (t := s) rfl rfl rfl rfl rfl rfl rfl).trans
+      ((e.tables h).trans (.same rfl rfl rfl rfl rfl rfl rfl))
+
+theorem underUnit {i} (h : From b {r with cur := i} f) : From b r (Check.inUnit i f) := by
   intro s pre a t run
   obtain ⟨z,ok,rfl⟩ := inUnitEffect run
-  have p := h {s with cur := i} rfl (.refl _) ok
-  apply pre.trans
-  refine ⟨p.input,rfl,p.record,p.names,p.order,p.outside,?_⟩
-  intro nd
-  have g := p.growth nd
-  exact (Growth.unchanged (s := s) (t := {s with cur := i}) rfl rfl rfl).trans
-    (g.trans (Growth.unchanged (t := {z with cur := s.cur}) rfl rfl rfl))
+  have p := h (pre.atUnit i) ok
+  rw [pre.cur]
+  exact p.atUnit r.cur
+
+theorem localUnit {i} (h : ∀ z : St, z.cur = i → From b z f) : From b r (Check.inUnit i f) := by
+  exact underUnit (h _ rfl)
 
 end Pass
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory

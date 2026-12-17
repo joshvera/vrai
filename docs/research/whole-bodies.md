@@ -159,6 +159,30 @@ Boolean pattern switches the enabled input from 1 to 2. The outer guard
 disables both at 3. These observations check the executable example.
 The theorem makes no new model admission or semantic preservation claim.
 
+### Constructor lookups at committed guards (ICR #5)
+
+[BodyHistory.committedConstructorTables](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCommitted.lean)
+starts at the selected action visit. It follows the preceding statements,
+the scrutinee and the pattern check in order. Within tuples and named
+fields, each child starts in the state left by its preceding siblings.
+
+The declaration pass establishes the registry. Later checker calls preserve
+units, names, generic declarations and global constructor keys. An
+[allocation bound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerIndexVisits.lean)
+puts every nominal ID used by a probe below the current table size, so
+appending rows cannot change its payload or generic owner. The alias
+premise covers only a probe the checker made at that path and depth.
+Its cached type survives to the final state, where the translator can
+replay the lookup at its fixed depth.
+
+Both statement compositions derive `ConstructorFacts` from selection and
+the reached visit. `GuardTypeAt` still relates the recorded scrutinee to
+its uncoerced checker type. The `experimental-whole-batch` recipe checks
+the changed registry in [the original counterexample](induct-stmt.md)
+and exercises a selected guard with an imported alias, shorthand and a
+later allocation. It tests changes to owner, index, ambiguity, payload,
+generic origin and alias target.
+
 ## Recover typing and induct on it
 
 1. Invert the successful [checker run](../../formal/Surface/Surface/Check/Model.lean#L1285),

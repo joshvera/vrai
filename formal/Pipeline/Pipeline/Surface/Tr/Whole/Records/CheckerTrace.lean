@@ -35,8 +35,8 @@ theorem Env.slotsEq (e : Env s t) (us : List Nat) : slots t us = slots s us := b
   simp only [slots,e.itemsEq]
 
 structure Direct (s t : St) (xs : List Visit) (js : List Slot) : Prop where
-  effect : Effect true s t
-  steps : ∀ v ∈ xs, Effect true s v.before ∧ Effect true v.after t
+  effect : Progress true s t
+  steps : ∀ v ∈ xs, Progress true s v.before ∧ Progress true v.after t
   jobs : xs.map Visit.job = js.map (fun j => Job.ordinary j.1 j.2)
 
 private theorem Direct.nil (s : St) : Direct s s [] [] :=
@@ -65,7 +65,7 @@ private theorem headerJobs {u hs} (run : (headers u hs).run s = .ok (xs,t)) :
     obtain ⟨⟨⟩,z,done,last⟩ := bindRun one
     cases last
     have head : Direct s b [⟨.ordinary u h,s,b⟩] [(u,h)] :=
-      ⟨(Safe.job _).run done,by
+      ⟨(Safe.job _).progress done,by
         intro v hv; cases List.mem_singleton.mp hv; exact ⟨.refl _,.refl _⟩,rfl⟩
     exact head.append (ih more)
 
@@ -80,7 +80,7 @@ theorem direct {us} (run : (ordinary us).run s = .ok (xs,t)) :
     cases last
     have a := headerJobs one
     have b := ih rest
-    rw [a.effect.env.slotsEq] at b
+    rw [a.effect.toEffect.env.slotsEq] at b
     exact a.append b
 
 private structure Segment (s t : St) (xs : List Visit) : Prop where
