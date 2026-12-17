@@ -189,6 +189,8 @@ private class Step (f : Side → Nat) : Prop where
   subPats : ∀ (Φ : FnTyEnv) cx ts v ps acc, monotone (fun j => Tr.subPats (Φ := Φ) (f j) cx ts v ps acc)
   payload : ∀ (Φ : FnTyEnv) cx tmp pts i fs subs τ v,
     monotone (fun j => Tr.payload (Φ := Φ) (f j) cx tmp pts i fs subs τ v)
+  bindingWrites : ∀ (Φ : FnTyEnv) cx root p c τ v,
+    monotone (fun j => Tr.bindingWrites (Φ := Φ) (f j) cx root p c τ v)
   tr : ∀ Φ Γ cx e, monotone (fun j => Tr.tr (f j) Φ Γ cx e)
   trAt : ∀ Φ Γ cx τ e, monotone (fun j => Tr.trAt (f j) Φ Γ cx τ e)
   trDest : ∀ Φ Γ cx c τ e, monotone (fun j => Tr.trDest (f j) Φ Γ cx c τ e)
@@ -247,13 +249,21 @@ private class Step (f : Side → Nat) : Prop where
     monotone (fun j => Tr.bindParamsA (f j) Φ Γ cx callee F alg params pcs ptys args (out j) stmts tail)
 
 attribute [local partial_fixpoint_monotone]
-  Step.matchPat Step.subPats Step.payload Step.tr Step.trAt Step.trDest Step.trList Step.trListAt
+  Step.matchPat Step.subPats Step.payload Step.bindingWrites
+  Step.tr Step.trAt Step.trDest Step.trList Step.trListAt
   Step.trEntries Step.trPath Step.trBinary Step.trBlock Step.trLetValue Step.trBlockAt
   Step.trBound Step.tyDom Step.tyVals Step.variantVals Step.typeDom Step.trFields Step.trArms
   Step.trArmsSeq Step.trBinds Step.trSeqOf Step.binderDom Step.trUnion Step.trQuant Step.trMethod
   Step.trCall Step.trArgs Step.inlineFn Step.unpack Step.bindParams Step.trA Step.trBlockA
   Step.trLet Step.trOneOfMaps Step.trPicks Step.trAny Step.trMatchA Step.trArmsSeqA
   Step.inlineA Step.bindParamsA
+
+@[local partial_fixpoint_monotone]
+private theorem matchBinding_step {f : Side → Nat} [Step f] {Φ} (cx : Cx) (bound : Bool)
+    (x : Var) (p : _root_.Surface.Pattern) (c : Front.CTy) (τ : Ty) :
+    monotone (fun i => matchBinding (Φ := Φ) (f i) cx bound x p c τ) := by
+  unfold matchBinding
+  repeat' monotonicity
 
 @[local partial_fixpoint_monotone]
 private theorem bind_step {f : Side → Nat} [Step f] {Φ} (cx : Cx) (p : _root_.Surface.Pattern)
@@ -265,7 +275,8 @@ private theorem bind_step {f : Side → Nat} [Step f] {Φ} (cx : Cx) (p : _root_
 private theorem base : Step (level 0) := by
   constructor <;> intros <;> apply zero
   all_goals simp only [show level 0 (FlatOrder.mk false false) = 0 from rfl,
-    matchPat.eq_1, subPats.eq_1, payload.eq_1, tr.eq_1, trAt.eq_1, trDest.eq_1, trList.eq_1,
+    matchPat.eq_1, subPats.eq_1, payload.eq_1, bindingWrites.eq_1,
+    tr.eq_1, trAt.eq_1, trDest.eq_1, trList.eq_1,
     trListAt.eq_1, trEntries.eq_1, trPath.eq_1, trBinary.eq_1, trBlock.eq_1, trLetValue.eq_1,
     trBlockAt.eq_1, trBound.eq_1, tyDom.eq_1, tyVals.eq_1, variantVals.eq_1, typeDom.eq_1,
     trFields.eq_1, trArms.eq_1, trArmsSeq.eq_1, trBinds.eq_1, trSeqOf.eq_1, binderDom.eq_1,
@@ -290,6 +301,9 @@ private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
     cases ps
     lift_fuel subPats.eq_def
   · intros; lift_fuel payload.eq_def
+  · intro Φ cx root p c τ v
+    cases p
+    lift_fuel bindingWrites.eq_def
   · intro Φ Γ cx e
     cases e
     lift_fuel tr.eq_def

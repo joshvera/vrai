@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Model
+import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
@@ -22,12 +23,17 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 -- State { x: value } or State { x }, followed by the identity action.
 private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item := [])
     (initBody : Option Block := none) (predicate : Option FnItem := none)
-    (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := []) : Graph :=
+    (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := [])
+    (namedNext := false) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
   let next : FnItem := ⟨false, .action, ident "next" 185, some ⟨.move, 190, 194⟩, [],
     ty "State" 199, .mk [] (nextTail.getD (.mk .selfValue ⟨210, 214⟩)) ⟨208, 216⟩, ⟨178, 216⟩, []⟩
+  let next := if namedNext then
+    { next with selfParam := none, params := [.mk (ident "s" 191) (ty "State" 193) ⟨191,198⟩],
+                body := .mk [] (ref "s" 210) ⟨208,216⟩ }
+    else next
   let init := { init with body := initBody.getD init.body }
   let requests := predicate.toList.map fun _ =>
     let p : Path := ⟨[ident "State" 315, ident "test" 322], ⟨315, 326⟩⟩
@@ -939,5 +945,84 @@ private def corrupt (label : String) (st : Check.St) : IO Unit := do
       throw <| IO.userError "generic aliases depended on insertion order"
     corrupt "monoTypes" {st with monoTypes := [(p,v),(q,u)]}
   IO.println "Checked generic alias substitutions in both orders"
+
+-- Inspect the real recording inputs, including the writes made by
+-- preceding bodies. No independently initialised checker state is used.
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let g := withPredicate "invariants" true
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "expected selected roots"
+  let [test] := rs.tests | throw <| IO.userError "missing predicate"
+  let (visits,_) ← IO.ofExcept ((BodyHistory.history g "demo").mapError (·.msg))
+  let keys := visits.filterMap fun v => (BodyHistory.blockAt v).map (·.key)
+  unless keys == [rs.initial.key,rs.next.key,test.val.key] do
+    throw <| IO.userError s!"wrong committed visit order {keys}"
+  for p in visits.filterMap BodyHistory.blockAt do
+    let expected := if p.key == rs.initial.key then [] else [rs.state]
+    unless BodyStmt.rootArguments p.item expected p.sig.params do
+      throw <| IO.userError s!"wrong argument list for {p.key}"
+    if BodyStmt.rootArguments {p.item with params := [.mk (ident "x" 355) (ty "State" 363)
+        ⟨355,368⟩]} expected p.sig.params then
+      throw <| IO.userError s!"accepted an extra parameter for {p.key}"
+  for key in keys do
+    for input in [BodyEntry.Recording.graph g "demo", .fromState] do
+      let b ← IO.ofExcept ((BodyEntry.entryAt st key input).mapError (·.msg))
+      let recv := key != rs.initial.key
+      unless b.record && b.within == some key && b.cur == 0 && b.body.hasSelf == recv &&
+          (!recv || (b.body.selfTy == rs.state && typeAt 115 116 .int b)) &&
+          (key != test.val.key || typeAt 210 214 rs.state b) &&
+          !b.tyAt.contains (0,380,381) do
+        throw <| IO.userError s!"wrong recording prefix at {key}"
+  let arg := ident "(tuple)" 355
+  let named : FnItem := ⟨false,.fn,ident "test" 350,none,
+    [.mk arg (ty "State" 363) ⟨355,368⟩],ty "Bool" 373,
+    .mk [] (.mk (.bool true) ⟨380,384⟩) ⟨378,386⟩,⟨347,386⟩,[]⟩
+  let fixture := fun f => graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
+    (predicate := some f) (namedNext := true)
+  let n := fixture named
+  let ns ← IO.ofExcept ((Check.checkModel n "demo" true).mapError (·.msg))
+  let .ok namedRoots := roots ns | throw <| IO.userError "named roots rejected"
+  let [namedTest] := namedRoots.tests | throw <| IO.userError "missing named predicate"
+  let (namedVisits,_) ← IO.ofExcept ((BodyHistory.history n "demo").mapError (·.msg))
+  let blocks := namedVisits.filterMap BodyHistory.blockAt
+  let some next := blocks.find? (·.key == namedRoots.next.key)
+    | throw <| IO.userError "missing receiver-free next action"
+  unless next.item.selfParam.isNone && next.sig.action &&
+      BodyStmt.rootArguments next.item [namedRoots.state] next.sig.params do
+    throw <| IO.userError "named next action lost its state parameter"
+  let some namedBlock := blocks.find? (·.key == namedTest.val.key)
+    | throw <| IO.userError "missing named visit"
+  let some (.fn args .bool) := ns.callables.get? namedTest.val.key
+    | throw <| IO.userError "wrong selected predicate signature"
+  let agrees := BodyStmt.rootArguments namedBlock.item args
+  unless args == [namedRoots.state] && agrees namedBlock.sig.params do
+    throw <| IO.userError "named predicate lost its checked state argument"
+  if agrees [] || agrees [.bool] || agrees (args ++ args) then
+    throw <| IO.userError "named predicate accepted a missing, mistyped or extra argument"
+  if BodyStmt.rootArguments {namedBlock.item with params := []} args args ||
+      BodyStmt.rootArguments {namedBlock.item with selfParam := some ⟨.move,355,359⟩} args args then
+    throw <| IO.userError "named predicate accepted a missing parameter or an extra receiver"
+  let nb ← IO.ofExcept ((BodyEntry.entryAt ns namedTest.val.key (.graph n "demo")).mapError (·.msg))
+  let [[("(tuple)",actual,_)]] := nb.body.scopes
+    | throw <| IO.userError "lost a source parameter named like a tuple slot"
+  unless !nb.body.hasSelf && some actual == ns.stateTy do
+    throw <| IO.userError "named parameter became a receiver"
+  let mono := specialized (.mk (.int 1) ⟨452,453⟩)
+  let ms ← IO.ofExcept ((Check.checkModel mono "demo" true).mapError (·.msg))
+  let mb ← IO.ofExcept ((BodyEntry.entryAt ms "G<Int>::make" (.graph mono "demo")).mapError (·.msg))
+  unless mb.inMono && mb.within == some "G<Int>::make" && mb.tySubst.lookup "T" == some .int &&
+      !mb.monoTy.contains ("G<Int>::make",0,452,453) &&
+      ms.monoTy.get? ("G<Int>::make",0,452,453) == some .int do
+    throw <| IO.userError "wrong instance recording state"
+  let bad := fixture { named with body := .mk [] (ref "missing" 380) ⟨378,390⟩ }
+  let .error err := Check.checkModel bad "demo" true
+    | throw <| IO.userError "unresolved name in later callable accepted"
+  let source ← IO.ofExcept ((BodyHistory.resolve bad "demo").mapError (·.msg))
+  let .error replay := BodyEntry.entryAt source rs.initial.key
+    | throw <| IO.userError "accepted an early entry before a failed body"
+  unless replay.span == err.span && replay.msg == err.msg do
+    throw <| IO.userError s!"wrong failure from replay {replay.msg}"
+  IO.println "Checked committed entries, named parameters and queued instances"
 
 end WholeBodyLimits
