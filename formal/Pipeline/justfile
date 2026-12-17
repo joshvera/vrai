@@ -207,7 +207,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprMatch SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 166 expression axiom reports' "$log"
+    grep -Fxq 'Verified 186 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
     grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
     grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"
@@ -224,6 +224,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked separated and signed magnitudes, unary minus and missing digits' "$log"
     grep -Fxq 'Checked numeric <= and nested subsets in both operand orders at the fuel boundary' "$log"
     grep -Fxq 'Checked match inference order, source priority, coverage and wildcard fuel' "$log"
+    grep -Fxq 'Checked flat shadowing and ordered retry after a successful constructor' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyFamilySound
     lake env lean -j1 scripts/WholeBodyFamiliesTest.lean | tee "$log"
     grep -Fxq 'Verified 26 expression and record composition axiom reports' "$log"

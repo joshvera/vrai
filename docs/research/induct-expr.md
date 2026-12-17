@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 12
+# F0019 expression induction, #440 checkpoint 13
 
 ## From a successful recording to an expression
 
@@ -167,27 +167,46 @@ of the lexical frame and the applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
-The local induction example still has 28 named `sorry` sites.
-Checkpoint 12 replaces `matchArms` with `matchBranches`. For an
-uncoerced value match, `Descent.matchTerm` translates the scrutinee by
-induction with one less unit of fuel. `TypeHistory` identifies the
-recorded type up to the permitted narrowing of Int or a range to Nat.
-The branch proof receives the actual scrutinee term, the effective
-type and its layout, and the schedule from this checker run.
+Checkpoint 13 proves `ScopedDescent.matchBranches` for uncoerced value
+matches. The local example still has 28 named `sorry` sites. The new
+`patternHistory` obligation replaces `matchBranches`. It asks for checker
+facts about pattern scopes and lookups. It contains no premise that a
+branch body translates.
 
-For Bool, `BoolArms.ordered` constructs the tests and bindings from
-scoped body translations. Alternatives expand in place. A wildcard or
-a name ends the search, so no suffix translation is required. A name
-uses the shared `BodyStmt.guardName` rule. Other types use `ArmPlan`
-to apply the [flat](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Flat.lean)
-or [ordered](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Match.lean)
-rules. A flat attempt that runs out of fuel cannot retry.
+Checkpoint 12 supplied `Descent.matchTerm`, which translates the scrutinee
+by induction with one less unit of fuel. `TypeHistory` identifies the
+recorded type up to narrowing Int or a range to Nat. For each selected
+source arm, `ArmSchedule.atArm` now recovers the checker prefix, fresh
+scope, pattern run and checked body with its original expectation.
+`VisitPath.arm` carries the parent match, this row, the actual pattern
+context and the scanned body budget. Both matchers apply the same
+smaller-depth induction hypothesis in the resulting environment.
+Direct bit-vector literals use the existing `trAt` shortcut.
 
-The remaining obligation is to derive the scoped body translations
-and their budgets from the checked arms and scan. For non-Boolean
-scrutinees it also includes the ordered pattern evidence or constructor
-and payload alignment, flat coverage or a completed refusal followed
-by ordered matching. Action matches are outside this value rule.
+* [Ordered matching](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Match.lean)
+  expands alternatives in place. `ArmHistory.prepare` uses
+  `BodyStmt.Guard.checked` to build the test, its lets and the body frame
+  under the scrutinee temporary. `QueueScan.ordered` proves that a
+  wildcard or a binding can stop without the suffix. This also covers
+  Bool, for which `BoolArms.ordered` gives a specialized rule.
+* [Flat matching](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Flat.lean)
+  uses the checked field type for constructor lookup, as shared by
+  ICR#4. `matchPayloads` aligns constructor and payload layouts.
+  `FieldWrites.install` constructs the projections and extends the frame.
+  `FlatScan.chain` derives coverage or propagates a completed refusal
+  through earlier successes. Only a non-fuel refusal permits ordered
+  retry after a flat attempt.
+
+Two dependencies remain for this step. `patternHistory` needs visibility
+of the variant, freshness of generated names, scope restoration after
+the prefix, recording modes, and constructor lookup agreement between
+the checker run and the final context. Expanded alternatives must
+export the names and types used by the shared body. Flat selections
+must correspond to a checked row and the same visible field bindings.
+`scanPathBudget` now includes projecting `ArmScan` from the shared scan,
+including the correspondence between the scanner's flat probe and
+`ctorArm`, and the budget at each visited body. Action matches are
+outside this value rule.
 
 Checkpoint 11 replaces `lessOrSubset` with `subsetLeft`. For an
 uncoerced `<=`, `lessRun` derives Bool and classifies the checked pair.
@@ -229,10 +248,13 @@ translation only needs to split on the effective coercion lookup.
 The composition uses the same `TypeHistory`, scan and collection frame
 premises as the local proof. It derives the tuple and negation reads and
 calls the checked rules for `eq`, `ne`, `le`, sequences, sets, maps and
-value matches. `Cases.branches` supplies the remaining arm evidence.
-`Cases.subset` supplies only the scoped left operand of a subset test.
+value matches. `Cases.translate` generalizes the environment and context
+as it descends. `Cases.nested` supplies the rules only under pattern
+scopes reached from this starting context. `Rules.branches` supplies
+`MatchHistory` and `Rules.subset` supplies only the scoped left operand
+of a subset test.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
-checks that none of those seven direct cases can invoke `Cases.remaining`.
+checks that none of those seven direct cases can invoke `Rules.remaining`.
 It also proves `SubsetLeft` for any non-set read and checks that a
 leading Boolean wildcard can ignore an arbitrary suffix.
 The map result concerns translation success only, as discussed under
@@ -365,7 +387,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and `BodyExprMatch` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 166 named results for dependencies outside `propext`,
+It checks 186 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate
@@ -375,6 +397,14 @@ for the sequence match, four for an early wildcard, five for a bound
 name and eight for nested alternatives. Each control checks exhaustion
 one unit below the boundary. Missing coverage and incompatible bodies
 exercise checker rejection.
+
+The payload controls use the singleton spelling `leaf::A` in a
+`Some` pattern with an outer local of the same name. At Bool the
+field shadows the local. At `leaf::V = A | B` the flat probe accepts
+`None` and declines the nested constructor in `Some`. Ordered matching
+then tests `A` and the body reads the outer local. The controls evaluate
+all three inputs for each type at fuel five and nine respectively and
+require exhaustion one step below each boundary.
 
 The digit controls cover signed and separated magnitudes, unary minus
 and suffixes with no leading digit. They use checked ASTs, including

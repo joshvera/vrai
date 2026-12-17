@@ -169,7 +169,7 @@ structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
 /-- Each remaining expression rule gets the same strictly smaller
 induction hypothesis. Rows supply children only, including the base
 and the scoped field children for a computed spread. -/
-structure Cases (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c where
+structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c where
   meet : ∀ {i b e w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp ≠ none → Ready (n+1) Φ Γ c e τ
@@ -182,13 +182,24 @@ structure Cases (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → SubsetLeft (n+1-3) Φ Γ c l
   branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
-    Descent rs i Φ Γ c → c.wantAtRec c.unit s = none →
-    MatchBranches i n Φ Γ c τ b x arms s w raw u
+    c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
   row : ∀ {i b p args gs base s w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
     ∃ k id name fs ts, n = k+1 ∧ τ = Front.tupTy ts ∧
       Families.Records.Layout c s id name fs ts ∧ RowChildren Φ Γ c k fs ts gs base
+
+/-- Only pattern scopes reached beneath this particular starting
+context need additional rules, including recursively nested matches. -/
+inductive ArmScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
+  | here : ArmScopes rs root root
+  | enter {parent t σ arms p e k cx i b w}
+      (prev : ArmScopes rs root parent)
+      (scope : ArmContext parent t σ arms p e (k+1) cx)
+      (visit : ValuePath rs cx i b e w k) : ArmScopes rs root cx
+
+structure Cases (rs : RequestRoots st) (c : Cx) : Prop extends Rules rs c where
+  nested : ∀ {cx}, ArmScopes rs c cx → cx ≠ c → Rules rs cx
 
 theorem pathTerm {p : _root_.Surface.Path}
     (frame : Frame st b Γ c) (plain : c.wantAtRec c.unit s = none)
@@ -227,16 +238,27 @@ theorem pathTerm {p : _root_.Surface.Path}
 set_option maxHeartbeats 1600000 in
 /-- Structural translation at a checked occurrence. Descent can only
 call the induction hypothesis at smaller intrinsic checker depth. -/
-theorem Cases.translate (laws : Cases rs c)
+theorem Cases.translate (casesAt : Cases rs c)
     (visit : ExprReached rs i b e w r u v z (n+1) Φ Γ c τ) :
     Ready (n+1) Φ Γ c e τ := by
-  refine bodyInduction visit.selected visit.body (fun i b x w r m => ∀ y q n t,
-    BodyUse rs i b x w r m y q (n+1) Φ Γ c t → Ready (n+1) Φ Γ c x t)
-    ?_ v z n τ visit.useBody
-  intro d b kind sp w raw mid checked _ ih value last k target here
-  have go : Descent rs d Φ Γ c :=
-    ⟨here.selected,here.scan,here.functions,laws.budget,laws.stable,laws.slots,
-      fun j le b x w a m y z n t h => ih j le b x w a m h.finish.body y z n t h⟩
+  let root := c
+  refine bodyInduction visit.selected visit.body (fun i b x w r m => ∀ y q n Δ cx t,
+    ArmScopes rs root cx → BodyUse rs i b x w r m y q (n+1) Φ Δ cx t →
+    Ready (n+1) Φ Δ cx x t)
+    ?_ v z n Γ root τ .here visit.useBody
+  intro d b kind sp w raw mid checked _ ih value last k Γ c target under here
+  have atScope : ∀ {cx}, ArmScopes rs root cx → Rules rs cx := by
+    intro cx nested
+    by_cases same : cx = root
+    · rw [same]; exact casesAt.toRules
+    · exact casesAt.nested nested same
+  have laws := atScope under
+  have step : ∀ {cx}, ArmScopes rs root cx → ∀ Δ, Descent rs d Φ Δ cx := by
+    intro cx inScope Δ
+    have rules := atScope inScope
+    exact ⟨here.selected,here.scan,here.functions,rules.budget,rules.stable,rules.slots,
+      fun j le b x w a m y z n t h => ih j le b x w a m h.finish.body y z n Δ cx t inScope h⟩
+  have go := step under Γ
   by_cases plain : c.wantAtRec c.unit sp = none
   case neg => exact laws.meet here go plain
   by_cases pending : Pending c raw.ty kind
@@ -332,7 +354,10 @@ theorem Cases.translate (laws : Cases rs c)
   | map => exact go.mapTerm plain here.toFrame here.path checked layout (collectionRead read)
   | seq => exact go.seqTerm plain here.toFrame here.path checked layout (collectionRead read)
   | match_ =>
-    exact go.matchTerm laws.history plain here.toFrame here.path checked read (laws.branches here go plain)
+    have descend : ScopedDescent rs d Φ Γ c :=
+      ⟨go,fun scope path => step (.enter under scope path)⟩
+    exact go.matchTerm laws.history plain here.toFrame here.path checked read
+      (descend.matchBranches plain here.toFrame here.path layout (laws.branches here plain))
   | call | method | setOf | mapOf | seqOf | quant | if_ | block =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>

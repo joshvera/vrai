@@ -223,6 +223,8 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
 def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
+  | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
+      c.checkTy x.sp = .ok t → ArmScan c t k arms
   | .bitVec raw => hasMagnitude raw = true
   | .unary .not x => (BodyLimits.typed c x.sp).any Check.isBv = false
   | .tuple xs => xs.length + 1 < n
@@ -1196,7 +1198,86 @@ def MatchBranches (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
     (Check.exprAt d x none).run b = .ok (y,a) → ArmSchedule d arms y.ty sp a w v z →
     (t = y.ty ∨ (Check.narrowsToNat y.ty .nat = true ∧ t = .nat)) →
     c.checkTy x.sp = .ok t → Front.lay c.st Front.layDepth t = some σ →
-    tr (k+1) Φ Γ c x = .ok ⟨σ,s⟩ → ArmWork Φ Γ c t τ k arms s
+    tr (k+1) Φ Γ c x = .ok ⟨σ,s⟩ → ArmPlan Φ Γ c t τ k arms s
+
+/-- A change of context requires an actual match arm and its visited
+body. The checker depth decreases independently of this scope change. -/
+structure ScopedDescent (rs : BodyLimits.RequestRoots st) (d : Nat) (Φ : FnTyEnv)
+    (Γ : TyEnv) (c : Cx) : Prop extends Descent rs d Φ Γ c where
+  arm : ∀ {t σ arms p e k cx i b w}, ArmContext c t σ arms p e (k+1) cx →
+    ValuePath rs cx i b e w k → ∀ Δ, Descent rs d Φ Δ cx
+
+/-- The residual checker facts involve no translated scrutinee or
+branch terms. Flat binding correspondence is needed only on a name hit. -/
+def MatchHistory (d n : Nat) (c : Cx) (b : St) (x : SExpr) (arms : List Arm)
+    (sp : Span) (w : Option Check.Ty) (v : V) (z : St) : Prop :=
+  ∀ {k y a t}, n = k+1 →
+    (Check.exprAt d x none).run b = .ok (y,a) → ArmSchedule d arms y.ty sp a w v z →
+    (t = y.ty ∨ (Check.narrowsToNat y.ty .nat = true ∧ t = .nat)) →
+    c.checkTy x.sp = .ok t →
+    (∀ i, t = .def_ i → c.st.opaqueTys.contains i = false) ∧
+    ArmHistory c d arms y.ty v.ty a w ∧ FlatHistory c d arms y.ty v.ty a w t k
+
+/-- Every translation of an arm body uses its original checker input,
+even when reached through an alternative or a repeated wildcard. -/
+theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
+    (descend : ScopedDescent rs d Φ Γ cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.match_ x arms) sp) want (n+1))
+    (resultLayout : Front.lay st Front.layDepth v.ty = some τ)
+    (history : MatchHistory d n cx before x arms sp want v after) :
+    MatchBranches d n Φ Γ cx τ before x arms sp want v after := by
+  intro k y a t σ s fuel child schedule origin recorded layout translated
+  subst n
+  have go := descend.toDescent
+  obtain ⟨visible,rows,flat⟩ := history rfl child schedule origin recorded
+  have scan : ArmScan cx t k arms := (go.budget path).2.2.2 plain k t rfl recorded
+  have start := frame.transport (go.stable (.scrutinee path plain) child)
+  have scrutinee : Front.lay cx.st Front.layDepth y.ty = some σ := by
+    rcases origin with rfl | ⟨narrow,rfl⟩
+    · exact layout
+    · cases eq : y.ty <;> rw [eq] at narrow <;> first | contradiction | exact layout
+  have body : ∀ {p e u m hint fuel j Δ c'},
+      RowAt d arms y.ty v.ty a want p e u m hint →
+      ArmContext cx t σ arms p e fuel c' → BodyLimits.AtTypeScan j cx fuel e →
+      Frame st m Δ c' → ∃ b, trAt fuel Φ Δ c' τ e = .ok b := by
+    intro p e u m hint fuel j Δ c' row scope scanned here
+    obtain ⟨r,last,run,lay⟩ := row.body
+    have target := (lay st Front.layDepth).trans resultLayout
+    cases fuel with
+    | zero => contradiction
+    | succ n =>
+      by_cases lit : BVLiteral τ e
+      · exact lit.argument
+      have visit := VisitPath.arm path plain child schedule recorded layout row scope scanned run target lit
+      exact ((descend.arm scope visit Δ).ready (Nat.le_refl _) visit here run (fun _ _ _ _ => target)).2
+  refine scan.plan visible layout ?_ ?_ s
+  · intro queue
+    apply queue.ordered
+    intro q e fuel j fromArms single pat scanned
+    obtain ⟨p,asp,mem,choice⟩ := fromArms
+    obtain ⟨u,m,hint,row⟩ := schedule.atArm mem
+    obtain ⟨r,test,cond,lets,here⟩ := rows.prepare (Φ := Φ) start row choice single origin scrutinee pat
+    exact ⟨r,test,cond,boundLets lets (body row (.ordered choice test) scanned here)⟩
+  · intro cs names known Δ ctor ts binds e j env inTable fields pick scanned
+    obtain ⟨p,u,m,hint,z,row,writes,exports⟩ := flat names known inTable pick
+    obtain ⟨_,_,_,_,_,order,pre,_,entered⟩ := row.start
+    have opened := (start.transport (rows.restore order pre)).entered entered
+    let role := if binds.isEmpty then "ignore" else "p"
+    have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
+    have held := opened.held rows.fresh (env.keep rows.fresh role kind (Front.tupTy ts))
+    have read : Δ.extend (generated role) (Front.tupTy ts) (generated role) =
+        some (Front.tupTy ts) := by simp [TyEnv.extend]
+    obtain ⟨ready,installed,same⟩ := writes.install (Φ := Φ) fields held rows.fresh.separate read
+    have post := exports.frame installed
+    have scopedBody := body row (.flat names inTable pick) scanned
+      ⟨post.scope,same.trans frame.finalState,post.unit,post.owner,post.recording,
+        (rows.modes row).trans opened.ordinary⟩
+    refine ⟨binds,e,ts,pick,fields,?_⟩
+    dsimp only
+    rw [show (if binds.isEmpty then generated "ignore" else generated "p") = generated role by
+      unfold role; split <;> rfl]
+    exact boundLets ready scopedBody
 
 theorem Descent.matchTerm {x : SExpr} {arms : List Arm}
     (go : Descent rs d Φ Γ cx) (history : TypeHistory rs cx)
@@ -1228,7 +1309,7 @@ theorem Descent.matchTerm {x : SExpr} {arms : List Arm}
     rw [frame.finalState,same] at layout
     exact layout)
   have work := branches rfl checked schedule origin checkTy layout child
-  exact (work.plan layout).translate plain (collectionRead read) checkTy child
+  exact work.translate plain (collectionRead read) checkTy child
 
 /-- Only the subset branch re-enters the left operand at greater
 temporary depth, under the binding for the evaluated right set. -/
@@ -1585,17 +1666,19 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     BodyUse rs i b x w r z y q (n+1) f g c t →
     Ready (n+1) f g c x t) ?_ result out k Φ Γ cx τ visit.useBody).1
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
-  have budget : PathBudget rs c := by
+  have budgets : ∀ scope, PathBudget rs scope := by
     -- #440 round 13. The left operand of (self, true).0 == self (also !=)
     -- needs trAt for State { x: u8 }. At fuel 8 the tuple gets only 3.
-    sorry -- [scanPathBudget] #440 round 13, project site, layout-sensitive fuel, list room, EmptyLiteralType, BitDigits and BitNot
-  have stable : PathStable rs c ∧ SlotStable rs c := by
+    sorry -- [scanPathBudget] #440 round 13, project site and fuel including ordered arms, flat probes, list room and literal checks
+  have budget : PathBudget rs c := budgets c
+  have frames : ∀ scope, PathStable rs scope ∧ SlotStable rs scope := by
     sorry -- [operandFrame] restore scope, owner and recording mode after a successful operand
   have clean : LogicPlain rs c := by
     sorry -- [booleanMeet] no effective coercion on Bool or unrecorded chain intermediates
-  have go : Descent rs depth Φ Γ c :=
-    ⟨reached.selected,reached.scan,reached.functions,budget,stable.1,stable.2,
-      fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Γ c τ h⟩
+  have atScope : ∀ cx Δ, Descent rs depth Φ Δ cx := fun cx Δ =>
+    ⟨reached.selected,reached.scan,reached.functions,budgets cx,(frames cx).1,(frames cx).2,
+      fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
+  have go := atScope c Γ
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
     sorry -- [effectiveMeet] effective coercion write, met re-entry, conversion and NatDepth
@@ -1761,8 +1844,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | block => sorry -- [nestedBlock] scoped statement induction
   | match_ x arms =>
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
-    intro k y a t σ scrut fuel child schedule origin recorded layout translated
-    sorry -- [matchBranches] scoped bodies at scanned fuel and non-Boolean pattern coverage or retry
+    have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
+    apply descend.matchBranches plain reached.toFrame reached.path rawLayout
+    sorry -- [patternHistory] ICR#4 constructor reads, prefix scope and modes, alternative and flat binding agreement
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,

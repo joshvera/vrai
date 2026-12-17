@@ -50,7 +50,12 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
     ``Descent.lessTerm, ``contextIndexRun, ``armOrder.perm, ``matchRun,
     ``ArmSteps.rowIndices, ``sourceRows, ``sourceRows_indices, ``ArmSchedule.atIndex,
-    ``ArmPlan.translate, ``Descent.matchTerm, ``BoolArms.ordered, ``ArmWork.plan]
+    ``ArmPlan.translate, ``Descent.matchTerm, ``BoolArms.ordered, ``ArmWork.plan,
+    ``ArmSchedule.atArm, ``Stops.always, ``boundLets, ``QueueScan.ordered, ``narrowPattern,
+    ``fieldLayouts, ``Payloads.aligned, ``matchPayloads, ``FlatScan.chain, ``ArmScan.plan,
+    ``msProtected, ``Frame.entered, ``Frame.matchScope, ``Exports.frame, ``Alternative.root,
+    ``ArmHistory.prepare, ``ChainEnv.keep, ``Frame.held, ``FieldWrites.install,
+    ``ScopedDescent.matchBranches]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -646,5 +651,47 @@ private def matchSeq (flag : Bool) (later : Expr) : Expr :=
     if let .ok _ := (Check.expr bad none).run start then
       throw <| IO.userError "accepted nonexhaustive or incompatible match arms"
   IO.println "Checked match inference order, source priority, coverage and wildcard fuel"
+
+-- Same spelling and body in both matches. With a Bool payload the
+-- field shadows the outer local. With a leaf::V payload the lookup
+-- tests constructor A and the body must still see the outer local.
+private def payloadBoundary (nested : Bool) (fuel : Nat) : IO Unit := do
+  let name := "leaf::A"
+  let path (x : String) (lo : Nat) : Path := ⟨[⟨x,lo,lo+x.length⟩],lo,lo+x.length⟩
+  let pat (x : String) (lo : Nat) := Pattern.mk (.path (path x lo)) (path x lo).span
+  let t := Check.Ty.option (if nested then .def_ 0 else .bool)
+  let initial := { start with
+    types := #[⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"B",[]⟩]⟩]
+    ctors := start.ctors.insert name [(0,0)]
+    body := { ctx := .fn, scopes := [[("opt",t,.none),(name,.bool,.none)]] } }
+  let somePat := Pattern.mk (.positional (path "Some" 22) [pat name 27]) ⟨22,35⟩
+  let arms := [Arm.mk (pat "None" 6) (.mk (.bool false) ⟨13,18⟩) ⟨6,18⟩,
+    .mk somePat (.mk (.path (path name 39)) ⟨39,46⟩) ⟨22,46⟩,
+    .mk (.mk .wild ⟨48,49⟩) (.mk (.bool false) ⟨53,58⟩) ⟨48,58⟩]
+  let e := Expr.mk (.match_ (.mk (.path (path "opt" 1)) ⟨1,4⟩) arms) ⟨0,59⟩
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let cx := ((Cx.forCall st 0 "payload" "payload").bind "opt").bind name
+  let ty ← IO.ofExcept (cx.lay t)
+  let env : TypedTLA.TyEnv := fun _ => none
+  let env := (env.extend (cx.name "opt") ty).extend (cx.name name) .bool
+  let term ← IO.ofExcept (tr fuel .empty env cx e)
+  unless v.ty == .bool && term.ty == .bool && flatNames cx t arms do
+    throw <| IO.userError "payload control did not enter flat matching"
+  let .error msg := tr (fuel-1) .empty env cx e
+    | throw <| IO.userError s!"payload translated below {fuel}"
+  unless msg == exhausted do throw <| IO.userError s!"unexpected payload refusal {msg}"
+  let inputs : List (TypedTLA.Val × Bool) := if nested then
+      [(.inr (.inl (.bool false)),true),(.inr (.inr (.bool false)),false)]
+    else [(.inr (.bool false),false),(.inr (.bool true),true)]
+  for (arg,expected) in (.inl (.bool false),false)::inputs do
+    let vals := TypedTLA.ValEnv.extend (fun _ => none) (cx.name name) (.bool true)
+    let vals := TypedTLA.ValEnv.extend vals (cx.name "opt") arg
+    unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty vals term.tm.e == .ok (.bool expected) do
+      throw <| IO.userError s!"wrong capture on {repr arg}, nested={nested}"
+
+#eval show IO Unit from do
+  payloadBoundary false 5
+  payloadBoundary true 9
+  IO.println "Checked flat shadowing and ordered retry after a successful constructor"
 
 end ScalarPairs
