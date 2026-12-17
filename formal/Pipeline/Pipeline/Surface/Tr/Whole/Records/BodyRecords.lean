@@ -377,5 +377,412 @@ theorem guardPattern {r : PRes Φ} {e tail : SExpr} {ss : List SStmt}
   simp only [read,rhs,Bind.bind,Except.bind,pat,test,done]
   exact ⟨_,rfl⟩
 
-end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+/-- A prefix fixes the state of a tuple child, including all earlier writes. -/
+def componentChecks (xs : List SExpr) (w : Option CTy) : List (SExpr × Option CTy) :=
+  let wants : List (Option CTy) := match w with
+    | some (.tuple ts) => if ts.length == xs.length then ts.map some else xs.map fun _ => none
+    | _ => xs.map fun _ => none
+  xs.zip wants
 
+/-- Temporary entry and child edges. Depth counts exprAt, including the two
+recording wrappers. Translation spends its own budget. -/
+inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
+    Nat → St → SExpr → Option CTy → Nat → Prop where
+  | predicate {r b e s} (entry : Entry rs false r b c) (body : r.fn.body = .mk [] e s) :
+      ValuePath rs c (checkDepth-1) b e (some .bool) 998
+  | returned {r b z s} {e : SExpr} (entry : Entry rs true r b c)
+      (body : r.fn.body = .mk [] e s)
+      (ordinary : match e.k with
+        | .any .. | .block .. | .if_ .. | .match_ .. | .random .. => False
+        | _ => True)
+      (probe : (Check.actionCallAt (checkDepth-2) e).run b = .ok (none,z)) :
+      ValuePath rs c (checkDepth-2) z e (some rs.state) 998
+  | rhs {r b p e s ss tail bs} (entry : Entry rs false r b c)
+      (body : r.fn.body = .mk (.let_ p none e s :: ss) tail bs) :
+      ValuePath rs c (checkDepth-1) b e none 997
+  | guard {r b e s ss tail bs} (entry : Entry rs true r b c)
+      (body : r.fn.body = .mk (.require e s :: ss) tail bs) :
+      ValuePath rs c (checkDepth-2) b e (some .bool) 998
+  | scrutinee {i b e as_ s w n}
+      (parent : ValuePath rs c (i+3) b (.mk (.match_ e as_) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none) :
+      ValuePath rs c i b e none n
+  | field {i b e f s w n}
+      (parent : ValuePath rs c (i+3) b (.mk (.field e f) s) w (n+2))
+      (plain : c.wantAtRec c.unit s = none)
+      (stored : c.resAtRec c.unit f.span = none) :
+      ValuePath rs c i b e none n
+  | component {i b e j pos s w n}
+      (parent : ValuePath rs c (i+3) b (.mk (.component e j pos) s) w (n+2))
+      (plain : c.wantAtRec c.unit s = none) :
+      ValuePath rs c i b e none n
+  | element {i b xs s w n e a z vs} {pre rest : List (SExpr × Option CTy)}
+      (parent : ValuePath rs c (i+3) b (.mk (.tuple xs) s) w (n+2+pre.length))
+      (plain : c.wantAtRec c.unit s = none)
+      (position : componentChecks xs w = pre ++ (e,a)::rest)
+      (earlier : (pre.mapM fun x => Check.exprAt i x.1 x.2).run b = .ok (vs,z)) :
+      ValuePath rs c i z e a n
+
+structure Visit (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (e : SExpr)
+    (w : Option CTy) (raw : V) (mid : St) (result : V) (z : St)
+    (fuel : Nat) (Γ : TyEnv) (c : Cx) (τ : Ty) : Prop where
+  checked : ∃ g m, Check.checkModel g m true = .ok st
+  clear : BodyLimits.scan st = .ok ()
+  path : ValuePath rs c (d+2) b e w fuel
+  scope : Scope b Γ c
+  finalState : c.st = st
+  unit : b.cur = c.unit
+  owner : b.within = some c.key
+  recording : b.record = true
+  site : BodyLimits.site c e.sp = .ok ()
+  body : (Check.exprBodyAt d e w).run b = .ok (raw,mid)
+  recorded : ∃ q, (Check.exprInnerAt (d+1) e w).run b = .ok (raw,q) ∧
+    (Check.expectedV e raw w).run q = .ok (result,z)
+  effective : (Check.exprAt (d+2) e w).run b = .ok (result,z)
+  layout : Front.lay st Front.layDepth result.ty = some τ
+
+private def stepPrefix (d : Nat) (t state : CTy) (xs : Arms) : Check.M Unit := do
+  for .mk p x _ in xs do
+    Check.scope do
+      let _ ← Check.patternAt d p t none
+      Check.stepBranchAt d x state
+
+/-- Replay inference order through the requested arm, including the
+needsContext probes before the first pattern. -/
+private def armStart (d : Nat) (t : CTy) (want : Option CTy) (xs : Arms)
+    (index : Nat) : Check.M St := do
+  let mut order := List.range xs.length
+  if want.isNone then
+    if let some i ← order.findM? fun i => do
+        let .mk _ body _ := xs[i]!
+        return !(← Check.needsContextAt d body) then
+      order := i :: order.filter (· != i)
+  let mut w := want
+  for i in order do
+    if i == index then
+      Check.enter
+      return ← get
+    let .mk pat body _ := xs[i]!
+    let result ← Check.scope do
+      let _ ← Check.patternAt d pat t none
+      Check.exprAt d body w
+    if w.isNone then w := some (Check.siblingTy result.ty)
+  Check.err default "missing arm"
+
+/-- Match patterns start after the actual scrutinee and scope entry.
+A require-let stays in the enclosing scope. A nested tuple starts after
+the earlier pattern results, with no invented suffix state. -/
+inductive PatternPath (rs : BodyLimits.RequestRoots st) :
+    Nat → St → Pattern → CTy → Prop where
+  | guard {r b c p e s ss tail bs v m}
+      (entry : Entry rs true r b c)
+      (body : r.fn.body = .mk (.requireLet p e s :: ss) tail bs)
+      (value : (Check.exprAt (checkDepth-2) e none).run b = .ok (v,m)) :
+      PatternPath rs (checkDepth-2) m p v.ty
+  | step {r b c e s p x a pre rest bs v m q z}
+      (entry : Entry rs true r b c)
+      (body : r.fn.body = .mk [] (.mk (.match_ e (pre ++ .mk p x a :: rest)) s) bs)
+      (value : (Check.exprAt (checkDepth-2) e none).run b = .ok (v,m))
+      (prior : (stepPrefix (checkDepth-2) v.ty rs.state pre).run m = .ok ((),q))
+      (enter : Check.enter.run q = .ok ((),z)) :
+      PatternPath rs (checkDepth-2) z p v.ty
+  | value {c i b e p x a xs s w n v m z} {j : Nat}
+      (parent : ValuePath rs c (i+3) b (.mk (.match_ e xs) s) w n)
+      (arm : xs[j]? = some (.mk p x a))
+      (scrut : (Check.exprAt i e none).run b = .ok (v,m))
+      (enter : (armStart i v.ty w xs j).run m = .ok (z,z)) :
+      PatternPath rs i z p v.ty
+  | tuple {i b xs s ts ps m q a} {pre rest : List (Pattern × CTy)}
+      (parent : PatternPath rs (i+1) b (.mk (.tuple xs) s) (.tuple ts))
+      (position : xs.zip ts = pre ++ (q,a)::rest)
+      (earlier : (pre.mapM fun x => Check.patternAt i x.1 x.2 none).run b = .ok (ps,m)) :
+      PatternPath rs i m q a
+
+/-- Compare the bindings of each alternative checked independently from
+the very same arm entry. A wildcard cannot inherit a preceding name.
+Permutation allows different projection orders. -/
+def newBindings (b z : St) : List (String × CTy) :=
+  let prior := (b.body.scopes.head?.getD []).length
+  let scope := z.body.scopes.head?.getD []
+  (scope.take (scope.length - prior)).map fun (x,a,_) => (x,a)
+
+def SameBindings (d : Nat) (b : St) (t : CTy) (alts : List Pattern) : Prop :=
+  alts ≠ [] ∧ ∃ names : List (String × CTy), ∀ p ∈ alts, ∃ r z,
+    (Check.patternAt d p t none).run b = .ok (r,z) ∧ (newBindings b z).Perm names
+
+/-- Temporary #440 premise. It says nothing about translation or target names. -/
+def AlternativesBindSameNames (rs : BodyLimits.RequestRoots st) : Prop :=
+  ∀ d b ps s t, PatternPath rs (d+1) b (.mk (.or ps) s) t →
+    SameBindings d b t ps
+
+/-- The checker agreement is needed for transporting the body to each
+alternative. Expansion itself is an equation of the two translators. -/
+theorem expandAt {ps : List Pattern} {e : SExpr} {a : Span}
+    (same : AlternativesBindSameNames rs)
+    (path : PatternPath rs (d+1) before (.mk (.or ps) sp) t) :
+    SameBindings d before t ps ∧
+    trArmsSeq (k+1) Φ Γ cx τ t σ u (.mk (.mk (.or ps) sp) e a :: arms) =
+      trArmsSeq k Φ Γ cx τ t σ u (ps.map (_root_.Surface.Arm.mk · e a) ++ arms) ∧
+    trArmsSeqA (k+1) Φ Γ cx F alg out t σ u (.mk (.mk (.or ps) sp) e a :: arms) =
+      trArmsSeqA k Φ Γ cx F alg out t σ u (ps.map (_root_.Surface.Arm.mk · e a) ++ arms) := by
+  refine ⟨same _ _ _ _ _ path,?_,?_⟩
+  · rw [trArmsSeq]
+  · rw [trArmsSeqA]
+
+/-- Each projection starts in the previous pattern's actual context. -/
+theorem subCons {ts : List Ty} {input : Open Φ (Front.tupTy ts)}
+    {j : Nat} {rest : List (Nat × Pattern × CTy)} {acc r last : PRes Φ}
+    (first : matchPat k acc.cx p t (ts.getD j .bool)
+      (fieldO ts j input (ts.getD j .bool)) = .ok r)
+    (later : subPats k cx ts input rest
+      ⟨(andAlso acc.cond acc.isTrue r.cond r.isTrue).1,
+       (andAlso acc.cond acc.isTrue r.cond r.isTrue).2,acc.lets ++ r.lets,r.cx⟩ = .ok last) :
+    subPats (k+1) cx ts input ((j,p,t)::rest) acc = .ok last := by
+  rw [subPats]
+  simp only [first,Bind.bind,Except.bind]
+  exact later
+
+/-- All successful pattern checks admit induction at smaller checker depth.
+The result and post-state are fixed even for a wildcard. -/
+theorem patternInduction (selected : BodyLimits.roots st = .ok rs)
+    {result : Check.IPat} (path : PatternPath rs d before p t)
+    (run : (Check.patternAt d p t none).run before = .ok (result,after))
+    (P : Nat → St → Pattern → CTy → Check.IPat → St → Prop)
+    (step : ∀ n b kind s a r z, PatternPath rs (n+1) b (.mk kind s) a →
+      (Check.patternAt (n+1) (.mk kind s) a none).run b = .ok (r,z) →
+      BodyLimits.SpanInjective st →
+      (∀ i, i ≤ n → ∀ b' p' a' r' z', PatternPath rs i b' p' a' →
+        (Check.patternAt i p' a' none).run b' = .ok (r',z') → P i b' p' a' r' z') →
+      P (n+1) b (.mk kind s) a r z) :
+    P d before p t result after := by
+  induction d using Nat.strongRecOn generalizing before p t result after with
+  | ind n ih =>
+    cases n with
+    | zero => rw [Check.patternAt] at run; contradiction
+    | succ n =>
+      cases p with
+      | mk kind s =>
+        apply step n before kind s t result after path run (BodyLimits.roots_spanInjective selected)
+        intro i smaller b q a r z edge child
+        exact ih i (Nat.lt_succ_of_le smaller) edge child
+
+/- After arm expansion the two refused pattern forms are exactly the
+scanner branches BitPattern and NestedAlternative. -/
+set_option maxHeartbeats 1000000 in
+example (selected : BodyLimits.roots st = .ok rs)
+    (checked : ∃ g m, Check.checkModel g m true = .ok st)
+    (clear : BodyLimits.scan st = .ok ())
+    {result : Check.IPat} (path : PatternPath rs d before p t)
+    (run : (Check.patternAt d p t none).run before = .ok (result,after))
+    (owner : cx.st = st) (layout : Front.lay st Front.layDepth t = some σ)
+    (allowed : BodyLimits.pattern cx false (k+1) t p = .ok ())
+    (read : ∃ a, u Γ = .ok a) :
+    Matched Γ cx (k+1) p t u := by
+  refine patternInduction selected path run (fun _ _ q a _ _ =>
+    ∀ (c : Cx) (n : Nat) (Δ : TyEnv) (ty : Ty) (x : Open Φ ty),
+      c.st = st → Front.lay st Front.layDepth a = some ty →
+      BodyLimits.pattern c false (n+1) a q = .ok () →
+      (∃ v, x Δ = .ok v) → Matched Δ c (n+1) q a x)
+    ?_ cx k Γ σ u owner layout allowed read
+  intro depth b kind s a r z edge source spans ih c n Δ ty x final lay ok input
+  cases kind with
+  | wild => exact wildcard
+  | bool value =>
+    have eq : ty = .bool := by
+      sorry -- invert expectTy and use the Boolean layout
+    subst ty
+    obtain ⟨v,h⟩ := input
+    exact boolPattern h value
+  | int i =>
+    have shape : ty = .int ∨ ∃ sign width, ty = .bv sign width := by
+      sorry -- invert bvWant or isInt, including range types
+    rcases shape with rfl | ⟨sign,width,rfl⟩
+    · obtain ⟨v,h⟩ := input
+      exact intPattern h i
+    · obtain ⟨v,h⟩ := input
+      exact fixedPattern h i
+  | bitVec lit =>
+    rw [BodyLimits.pattern] at ok
+    contradiction
+  | path q =>
+    cases h : ctorOf c a q with
+    | error msg => sorry -- payload layout lookup
+    | ok ctor =>
+      cases ctor with
+      | some info => sorry -- nullary constructor test
+      | none =>
+        have one : ∃ id pos, q = ⟨[id],pos⟩ := by
+          sorry -- single-segment binding after failed constructor resolution
+        obtain ⟨id,pos,rfl⟩ := one
+        exact namePattern h input
+  | positional => sorry -- ordered payload projection under the temporary
+  | named => sorry -- declaration indices, shorthand and omitted rest
+  | tuple => sorry -- apply ih to each checked prefix, compose with subCons
+  | or =>
+    rw [BodyLimits.pattern] at ok
+    contradiction
+
+
+/-- The shared path and call dispatch belongs here only at constructors. -/
+inductive Form (c : Cx) : ExprKind → Prop where
+  | tuple (xs) : Form c (.tuple xs)
+  | struct (p args fs base) : Form c (.struct p args fs base)
+  | field (e f) : Form c (.field e f)
+  | component (e i s) : Form c (.component e i s)
+  | matchValue (e xs) : Form c (.match_ e xs)
+  | guarded (e xs) : Form c (.guardedMatch e xs)
+  | path (p : _root_.Surface.Path) (t i)
+      (ctor : c.resAtRec c.unit p.span = some (.ctor t i)) : Form c (.path p)
+  | generic (p args member) : Form c (.genericPath p args member)
+  | call (e : SExpr) (args) (p : _root_.Surface.Path)
+      (callee : e.k = .path p ∨ ∃ ts m, e.k = .genericPath p ts (some m))
+      (ctor : (∃ t i, c.resAtRec c.unit p.span = some (.ctor t i)) ∨
+        p.segments.map (·.text) = ["Some"]) : Form c (.call e args)
+
+variable {e : SExpr} {value : V} {z : St}
+
+/-- Strong induction at the raw checker equation. The motive below
+requires the recorded wrappers and a path back to the selected entry. -/
+theorem bodyInduction (selected : BodyLimits.roots st = .ok rs)
+    (run : (Check.exprBodyAt d e want).run before = .ok (v,after))
+    (P : Nat → St → SExpr → Option CTy → V → St → Prop)
+    (step : ∀ n b kind s w r m,
+      (Check.exprBodyAt (n+1) (.mk kind s) w).run b = .ok (r,m) →
+      BodyLimits.SpanInjective st →
+      (∀ i, i ≤ n → ∀ b' e' w' v' z',
+        (Check.exprBodyAt i e' w').run b' = .ok (v',z') → P i b' e' w' v' z') →
+      P (n+1) b (.mk kind s) w r m) :
+    P d before e want v after := by
+  induction d using Nat.strongRecOn generalizing before e want v after with
+  | ind n ih =>
+    cases n with
+    | zero => rw [Check.exprBodyAt] at run; contradiction
+    | succ n =>
+      cases e with
+      | mk kind s =>
+        apply step n before kind s want v after run (BodyLimits.roots_spanInjective selected)
+        intro i smaller b x w a m checked
+        exact ih i (Nat.lt_succ_of_le smaller) checked
+
+set_option maxHeartbeats 1500000 in
+example (selected : BodyLimits.roots st = .ok rs) (same : AlternativesBindSameNames rs)
+    (form : Form cx e.k)
+    (visit : Visit rs d before e want v after value z (k+1) Γ cx τ) :
+    ∃ a, tr (k+1) Φ Γ cx e = .ok ⟨τ,a⟩ := by
+  refine bodyInduction selected visit.body (fun i b x w r m => ∀ y q n Δ c target,
+    Form c x.k → Visit rs i b x w r m y q (n+1) Δ c target →
+    ∃ a, tr (n+1) Φ Δ c x = .ok ⟨target,a⟩) ?_ value z k Γ cx τ form visit
+  intro depth b kind s w r m checked spans ih y q n Δ c target which reached
+  by_cases direct : c.wantAtRec c.unit s = none ∧
+      Front.lay st Front.layDepth r.ty = some target
+  case neg => sorry -- conversion at the enclosing site, including Nat
+  obtain ⟨plain,layout⟩ := direct
+  change Form c kind at which
+  cases which with
+  | guarded =>
+    rw [Check.exprBodyAt.eq_def] at checked
+    simp only [_root_.Surface.Expr.k] at checked
+    contradiction
+  | tuple xs =>
+    cases xs with
+    | nil =>
+      cases n with
+      | zero => sorry -- BodyFuel for the empty list
+      | succ n =>
+        obtain ⟨_,ty,a,hit⟩ := emptyTuple (Φ := Φ) (Γ := Δ) (k := n) checked plain
+        rw [ty] at layout
+        have empty : Front.lay st Front.layDepth (.tuple []) = some (Front.tupTy []) := by
+          rw [Front.layDepth,Front.lay,Front.layAll] <;> rfl
+        rw [empty] at layout
+        cases layout
+        exact ⟨a,hit⟩
+    | cons x xs => sorry -- componentChecks, recorded children and tupleCons
+  | component => sorry -- checked index and layout, then component
+  | field x f =>
+    cases h : c.resAtRec c.unit f.span with
+    | none => sorry -- storedField and projection of the receiver
+    | some res => sorry -- derived field receiver and selected callable
+  | struct p args fs base =>
+    cases base with
+    | none =>
+      by_cases variant : ∃ id name cs, r.ty = .def_ id ∧
+          st.types[id]? = some ⟨name,.variant cs⟩
+      · sorry -- named payload row and injection, excluding OptionStruct
+      · sorry -- declaration-order row, explicit destinations and shorthands
+    | some x =>
+      by_cases variableBase : ∃ ts (u : Tm Φ Δ (Front.tupTy ts)) name,
+          trAt n Φ Δ c (Front.tupTy ts) x = .ok u ∧ u.e = .var name
+      · sorry -- variable spread and inherited fields
+      · sorry -- computed base under its generated let
+  | path p t i ctor =>
+    have data : ∃ j ts, n = j+1 ∧ c.res p.span = .ok (.ctor t i) ∧
+        c.payloadTys t = .ok ts ∧ ts[i]? = some .bool ∧ target = Front.sumTy ts := by
+      sorry -- recover payload slot and fuel from the checker and scan
+    obtain ⟨j,ts,rfl,res,types,slot,rfl⟩ := data
+    obtain ⟨a,hit⟩ := constructorPath (Φ := Φ) (Γ := Δ) (sp := s) (k := j) res types slot
+    exact ⟨a,by rw [tr,plain]; exact hit⟩
+  | generic => sorry -- specialized nullary path under the instance owner
+  | call x args p callee ctor =>
+    rcases ctor with recorded | inferred
+    · sorry -- positional constructor, trArgs and injection
+    · sorry -- inferred Some after declaration precedence
+  | matchValue x xs =>
+    cases w with
+    | none => sorry -- inferred first arm, joinSiblings and source permutation
+    | some t => sorry -- flat dispatch or ordered retry, expandAt for alternatives
+
+theorem letWild (info : Check.Opaque) :
+    Check.letPatternAt (d+1) (.mk .wild sp) t info = Check.bind "_" t := by
+  rw [Check.letPatternAt] <;> rfl
+
+theorem letEmpty (info : Check.Opaque) :
+    Check.letPatternAt (d+1) (.mk (.tuple []) sp) (.tuple []) info =
+      Check.bind "(tuple)" (.tuple []) := by
+  rw [Check.letPatternAt] <;> rfl
+
+/- Predicate lets use the source name directly or introduce a temporary
+and match bindingPattern. Domain binders use bindPat instead. -/
+example {root : BodyLimits.Root} {ss : List SStmt} {tail : SExpr} {bs : Span}
+    (selected : BodyLimits.roots st = .ok rs) (clear : BodyLimits.scan st = .ok ())
+    (entry : Entry rs false root before cx)
+    (body : root.fn.body = .mk (.let_ p none e sp :: ss) tail bs)
+    (rhs : (Check.exprAt (checkDepth-1) e none).run before = .ok (v,after))
+    (binding : (Check.letPatternAt (checkDepth-1) p v.ty v.plain).run after = .ok ((),z))
+    (layout : Front.lay st Front.layDepth v.ty = some τ)
+    (scope : Scope before Γ cx) :
+    (∃ x s pos, p = .mk (.path ⟨[x],s⟩) pos) ∨
+    ∃ r, matchPat (Φ := Φ) 998 cx.deeper (bindingPattern p) v.ty τ
+      (fun _ => varAt (cx.temp "l") τ) = .ok r ∧ r.isTrue = true ∧
+      Ready r.lets (Γ.extend (cx.temp "l") τ) := by
+  cases p with
+  | mk kind pos =>
+    cases kind with
+    | wild => sorry -- RefutableBinding excludes a constructor called _
+    | path q =>
+      obtain ⟨x,s,rfl⟩ : ∃ x s, q = ⟨[x],s⟩ := by
+        sorry -- invert the singleton test in letPatternAt
+      exact Or.inl ⟨x,s,pos,rfl⟩
+    | tuple => sorry -- bindingPattern, RefutableBinding and recursive let prefixes
+    | int | bool | bitVec | or | positional | named =>
+      rw [Check.letPatternAt.eq_def] at binding
+      contradiction
+
+/- Step matches check their scrutinee and each scoped branch at one
+smaller depth. The continuation must accept every returned state. -/
+example {root : BodyLimits.Root} {bs : Span}
+    (selected : BodyLimits.roots st = .ok rs) (clear : BodyLimits.scan st = .ok ())
+    (same : AlternativesBindSameNames rs) (entry : Entry rs true root before cx)
+    (body : root.fn.body = .mk [] (.mk (.match_ e arms) sp) bs)
+    (step : (Check.stepAt (checkDepth-1) (.mk (.match_ e arms) sp) rs.state).run before =
+      .ok ((),after))
+    (layout : Front.lay st Front.layDepth rs.state = some τ)
+    (scope : Scope before Γ cx)
+    (accept : ∀ Δ (x : Tm Φ Δ τ), ∃ a, out.k Δ ⟨τ,x⟩ = .ok a) :
+    ∃ a, trA 999 Φ Γ cx F alg out (.mk (.match_ e arms) sp) = .ok a := by
+  rw [trA.eq_def]
+  change ∃ a, trMatchA 998 Φ Γ cx F alg out e arms = .ok a
+  by_cases flat : ∃ t cs, cx.checkTy e.sp = .ok t ∧ cx.ctorInfo t = .ok cs
+  · sorry -- constructor dispatch, including retry if a branch fails
+  · sorry -- ordered actionCons, actionEnd and expandAt
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

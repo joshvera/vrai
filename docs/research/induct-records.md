@@ -45,13 +45,28 @@ The subsequent merge includes the upstream bound lookup repair `97ee08b1`.
    Choosing the first pattern's context for that body would hide the error.
 
 The [rule inventory](whole-body-rules.md#patterns-domains-and-steps)
-requires equal bindings. Selection and the successful pattern check cannot
-supply that fact. Resolve this in #440 before using the arm induction.
-The direct repair is to check that each alternative supplies every required
-name with the same type, including nested payloads. Coordinate that decision
-with Rust lowering. If unequal alternatives must remain checked, the review
-needs to specify their treatment. The current closed limits offer no such
-case. No new premise or limit is assumed here.
+requires equal bindings. Until the #440 checker repair lands, this lane
+uses the local premise `AlternativesBindSameNames`. Each alternative
+starts at the same arm entry and must produce the same typed bindings up to
+permutation. The premise makes no claim about translation. It leaves the
+shared statement, selection and limits unchanged.
+
+## Checkpoint 1
+
+[`BodyRecords`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecords.lean)
+is built by `experimental-whole-batch`. The two strong inductions use the
+successful checker equation at decreasing depth. The examples use
+`BodyLimits.roots` and the scan, with the statement lane's local
+`CommittedEntry` projection pending the shared visit judgment. The paths
+cover selected entries and selected child edges. Extending them to every
+recursive visit and deriving the projection from the run remain open.
+
+The named lemmas cover the empty product and row, nullary injection,
+component and field translation, bound lookup and range membership,
+pattern leaves, empty suffixes, alternative expansion and composition.
+Composition uses the actual pattern result, including its ordered lets and
+context. The examples isolate unfinished checker inversion, layout, budget,
+child and branch obligations. They do not establish `checkedSound`.
 
 ## Enumeration from the checker
 
