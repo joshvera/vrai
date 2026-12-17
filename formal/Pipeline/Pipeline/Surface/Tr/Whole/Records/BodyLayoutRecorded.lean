@@ -1,10 +1,11 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutDiagnosis
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRetention
 
 /-! F0019, #440. Nominal references in a checked layout are allocated.
 Use the actual recording after both pending queues have run. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
-open BodyHistory.Index (Good recorded)
+open BodyHistory.Index (Good recorded extent)
 open BodyLimits (RequestRoots Problem stateScope scanRoot Result roots scan boundVisit bounds)
 
 variable {st : Check.St} {t : Check.Ty} {k : BodyLimits.Kind}
@@ -13,7 +14,7 @@ variable {st : Check.St} {t : Check.Ty} {k : BodyLimits.Kind}
 /-- Every field of a recorded nominal type has the same allocation
 bound as its parent, even across recursive declarations. -/
 theorem Fault.allocated {widths n seen} (fault : Fault st widths n seen t k)
-    (rows : Good st.types.size st.types) (root : Good st.types.size t) :
+    (rows : Good (extent st) st.types) (root : Good (extent st) t) :
     k ≠ .missingRecord := by
   induction fault <;> try (intro same; contradiction)
   case absent missing =>
@@ -45,6 +46,52 @@ theorem Diagnosis.checked {limits key}
   rcases why with h | ⟨rfl,_⟩
   · exact h.allocated inv.types result
   · exact nofun
+
+/-- Follow the actual checked fields. A nominal edge uses the final row,
+including fields filled after reserving a recursive or generic type. -/
+theorem FieldOf.good {c : BodyLimits.ScanCx} {u}
+    (edge : FieldOf c t u) (rows : Good (extent c.st) c.st.types)
+    (parent : Good (extent c.st) t) : Good (extent c.st) u := by
+  cases edge with
+  | set => exact Good.setTy parent
+  | seq => exact Good.seqTy parent
+  | option => exact Good.optTy parent
+  | key => exact (Good.mapTy parent).1
+  | value => exact (Good.mapTy parent).2
+  | tuple item => exact Good.tupleTy parent _ item
+  | field _ decl _ item =>
+    have row := Good.unsome (Good.rewrite decl (Good.arrayIndex rows))
+    exact Good.field (Good.records (Good.kind row) _ item)
+  | payload _ decl ctor item =>
+    have row := Good.unsome (Good.rewrite decl (Good.arrayIndex rows))
+    have a := Good.variants (Good.kind row) _ ctor
+    exact Good.field (Good.fields a _ item)
+
+/-- Start at the checked initializer signature. No assumption about
+success of the layout scan or of target translation is needed. -/
+theorem Path.origin {c : BodyLimits.ScanCx} {depth n key l h}
+    (path : Path c depth t n (.range l h))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (initial : c.st.callables.get? key = some (.action [] t)) :
+    BodyHistory.Index.Origin (extent c.st) l h := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  have inv := recorded history
+  have walk : ∀ {i u}, Path c depth t i u → Good (extent c.st) u := by
+    intro i u p
+    induction p with
+    | here => exact (Good.action (Good.unsome (Good.rewrite initial (inv.callables key)))).2
+    | child _ _ edge ih => exact edge.good inv.types ih
+  cases (show BodyHistory.Index.Nominal _ _ from walk path) with
+  | range src => exact src
+  | scalar bad => contradiction
+
+theorem Path.recorded {c : BodyLimits.ScanCx} {depth n key l h k}
+    (path : Path c depth t n (.range l h))
+    (hc : Check.checkModel g m true = .ok c.st)
+    (initial : c.st.callables.get? key = some (.action [] t))
+    (side : k ∈ [l,h]) : c.st.boundExprs.get? k ≠ none := by
+  obtain ⟨_,_,_,_,_,_,_,run,rest⟩ := path.origin hc initial
+  exact intervalRecorded run rest side
 
 /-- Look up the first failure by position. Earlier equal predicates are
 still distinct occurrences of the request. -/
@@ -113,19 +160,15 @@ theorem rootFailure (selected : roots st = .ok rs) (bad : scan st = .error p)
   · exact .predicate init step (firstFailure loop)
   contradiction
 
-/-- Reduction for the error side of casesOfScan. Only two kinds of
-range obligations and the first failing body remain after state limits.
-There is no premise for a missing type declaration. -/
+/-- Reduction for the error side of casesOfScan. After state
+limits only a failed endpoint expression or the first failing body
+remains. Both kinds of missing recording contradict the checker run. -/
 theorem checkedFailure {key} {goal : Prop}
     (hc : Check.checkModel g m true = .ok st)
     (initial : st.callables.get? key = some (.action [] rs.state))
     (selected : roots st = .ok rs) (bad : scan st = .error p)
     (limit : ∀ tag, Located (stateScope st rs.initial.unit) rs.initial.site p →
       p.kind = .limit tag → StateLimit (stateScope st rs.initial.unit) rs.state {} tag → goal)
-    (absent : ∀ {n lo hi k}, Located (stateScope st rs.initial.unit) rs.initial.site p →
-      p.kind = .missingRecord →
-      Path (stateScope st rs.initial.unit) 400 rs.state (n+1) (.range lo hi) →
-      k ∈ [lo,hi] → st.boundExprs.get? k = none → goal)
     (expression : ∀ {n lo hi k e u adjust},
       Path (stateScope st rs.initial.unit) 400 rs.state (n+1) (.range lo hi) →
       k ∈ [lo,hi] → st.boundExprs.get? k = some (e,u,adjust) →
@@ -137,7 +180,7 @@ theorem checkedFailure {key} {goal : Prop}
   · exact limit tag loc eq witness
   cases pending with
   | declaration _ _ why => exact False.elim (why.checked hc initial rfl)
-  | bound loc kind path side missing => exact absent loc kind path side missing
+  | bound _ _ path side missing => exact False.elim (path.recorded hc initial side missing)
   | expression path side hit failed => exact expression path side hit failed
   | bodies shape seen =>
     have first := rootFailure selected bad shape seen

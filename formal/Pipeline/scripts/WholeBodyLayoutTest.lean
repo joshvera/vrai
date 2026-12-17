@@ -156,6 +156,42 @@ open _root_.Surface in
       | throw <| IO.userError s!"lost the original endpoint scope at {k}"
   IO.println "Checked nested endpoint writes and retained specialization scopes"
 
+/-- Neither endpoint can be missing under a variant and a map. The
+empty first row is skipped by the generated state predicate. -/
+theorem missingPayloadBound {st : _root_.Surface.Check.St} {g m key i j lo hi k}
+    (initial : st.callables.get? key = some (.action [] (.def_ i)))
+    (visible : st.opaqueTys.contains i = false)
+    (state : st.types[i]? = some ⟨"State",.struct [⟨"bucket",.def_ j⟩]⟩)
+    (home : st.typeUnits[i]? = some 0)
+    (payload : st.opaqueTys.contains j = false)
+    (row : st.types[j]? = some ⟨"Bucket",.variant [⟨"Empty",[]⟩,
+      ⟨"Slot",[⟨"entries",.map .bool (.option (.range lo hi))⟩]⟩]⟩)
+    (side : k ∈ [lo,hi]) (missing : st.boundExprs.get? k = none) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok st := by
+  intro hc
+  have path : Path (BodyLimits.stateScope st 0) 5 (.def_ i) 1 (.range lo hi) :=
+    .child (.child (.child (.child .here rfl (.field visible state home (.head _)))
+      rfl (.payload payload row (.tail _ (.head _)) (.head _)))
+      rfl .value) rfl .option
+  exact path.recorded hc initial side missing
+
+/-- The translator ignores the lower adjustment. Even a present entry
+with that bit flipped cannot be the result of the recording check. -/
+theorem adjustedMapKey {st : _root_.Surface.Check.St} {g m key i lo hi e u}
+    (initial : st.callables.get? key = some (.action [] (.def_ i)))
+    (visible : st.opaqueTys.contains i = false)
+    (state : st.types[i]? = some ⟨"State",.struct [⟨"m",.map (.range lo hi) .bool⟩]⟩)
+    (home : st.typeUnits[i]? = some 0)
+    (wrong : st.boundExprs.get? lo = some (e,u,true)) :
+    _root_.Surface.Check.checkModel g m true ≠ .ok st := by
+  intro hc
+  have path : Path (BodyLimits.stateScope st 0) 3 (.def_ i) 1 (.range lo hi) :=
+    .child (.child .here rfl (.field visible state home (.head _))) rfl .key
+  obtain ⟨_,_,_,_,_,_,_,run,frame⟩ := path.origin hc initial
+  obtain ⟨⟨x,v,hit⟩,_⟩ := intervalPresent run
+  have saved := (show BodyHistory.Pass.BoundFrame _ st from frame) lo _ hit
+  exact nomatch (wrong.symm.trans saved.1)
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -177,6 +213,7 @@ open _root_.Surface in
     ``FirstFailure.position, ``rootFailure, ``checkedFailure, ``danglingPayload,
     ``endpointWrite, ``endpointPresent, ``retainedByWrite, ``intervalWrites, ``intervalMissing,
     ``BodyHistory.Pass.BoundFrame.same, ``BodyHistory.Pass.BoundFrame.trans,
+    ``FieldOf.good, ``Path.origin, ``Path.recorded, ``missingPayloadBound, ``adjustedMapKey,
     ``expressionFrame, ``intervalPresent, ``intervalRecorded, ``definitionFrame, ``visitFrame]
   for name in names do
     for ax in ← Lean.collectAxioms name do

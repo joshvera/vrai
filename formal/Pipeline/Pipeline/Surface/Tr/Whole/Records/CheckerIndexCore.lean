@@ -57,11 +57,28 @@ structure Step (n : Nat) : Prop where
   pureMethodAt : ∀ {k} a b, Good k a → Safe k (Check.pureMethodAt n a b)
   selfCallAt : ∀ {k} a b c d e, Good k a → Safe k (Check.selfCallAt n a b c d e)
 
+/-- The checker constructs a range only after both endpoint checks.
+Keep that execution, even if a later type reaches the range through a
+cache, a generic substitution or a field of a recursive declaration. -/
+private theorem checkedRange {n k} (ih : Step n) lo hi inclusive sp :
+    Safe k (Check.tyAt (n+1) (.mk (.range lo hi inclusive) sp)) := by
+  intro s small ok ty t run
+  have checked := run
+  rw [Check.tyAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨l,mid,left,rest⟩ := bindRun run
+  obtain ⟨h,z,right,last⟩ := bindRun rest
+  cases last
+  obtain ⟨le,valid,_⟩ := ih.boundConstAt _ _ small ok left
+  obtain ⟨more,post,_⟩ := ih.boundConstAt _ _ le valid right
+  exact ⟨more,post,Nominal.range ⟨n+1,lo,hi,inclusive,sp,s,t,checked,Pass.BoundFrame.same rfl rfl⟩⟩
+
 theorem advance_tyAt {n k} (_ih : Step n) a :
     Safe k (Check.tyAt (n+1) a) := by
-  rw [Check.tyAt.eq_def]
-  dsimp -zeta only
-  checker_index
+  obtain ⟨kind,sp⟩ := a
+  cases kind
+  case range => exact checkedRange _ih _ _ _ _
+  all_goals rw [Check.tyAt.eq_def]; dsimp -zeta only; checker_index
 
 theorem advance_namedTypeAt {n k} (_ih : Step n) a :
     Safe k (Check.namedTypeAt (n+1) a) := by
@@ -95,6 +112,11 @@ theorem advance_boundConstAt {n k} (_ih : Step n) a b :
     rw [StateT.run_bind,StateT.run_get,pure_bind] at run
     obtain ⟨⟨r,z⟩,w,write,last⟩ := bindRun run
     cases last
+    have frame := Pass.boundWrite (b := true) write
+    have grew : extent s ≤ extent z :=
+      ⟨(frame.tables rfl).size,fun _ prev => Pass.BoundFrame.trans prev frame.bounds⟩
+    have valid := newer grew ok
+    refine ⟨Extent.trans small grew,?_,trivial⟩
     generalize payload : Check.boundPayload a s.cur _ = pay at write
     cases e : Check.recordBound s pay name with
     | error => rw [e] at write; contradiction
@@ -105,7 +127,7 @@ theorem advance_boundConstAt {n k} (_ih : Step n) a b :
       unfold Check.recordBound at e
       dsimp only at e
       repeat' first | split at e | contradiction |
-        (cases e; exact ⟨small,by cases ok; constructor <;> assumption,trivial⟩)
+        (cases e; cases valid; constructor <;> assumption)
 
 theorem advance_constTyAt {n k} (_ih : Step n) a b :
     Safe k (Check.constTyAt (n+1) a b) := by
