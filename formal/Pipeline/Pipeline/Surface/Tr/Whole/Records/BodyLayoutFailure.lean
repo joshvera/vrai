@@ -11,13 +11,13 @@ open BodyLimits (ScanCx ValueVisit bounds Problem Result)
 variable {c : ScanCx} {visit : ValueVisit} {s : Span} {depth n : Nat} {root t : CTy}
   {p : Problem}
 
-private theorem failedBind {α β : Type} {x : Except Problem α} {f : α → Except Problem β}
+theorem failedBind {α β : Type} {x : Except Problem α} {f : α → Except Problem β}
     (h : (x >>= f) = .error p) : x = .error p ∨ ∃ a, x = .ok a ∧ f a = .error p := by
   cases x with
   | error _ => exact .inl (by cases h; rfl)
   | ok _ => exact .inr ⟨_,rfl,h⟩
 
-private theorem failedList {α : Type} {xs : List α} {f : α → Result}
+theorem failedList {α : Type} {xs : List α} {f : α → Result}
     (h : xs.forM f = .error p) : ∃ x ∈ xs, f x = .error p := by
   induction xs with
   | nil => contradiction
@@ -44,7 +44,7 @@ private theorem failedLoop {α : Type} {xs : List α} {f : α → Except Problem
       obtain ⟨y,item,bad⟩ := ih rest
       exact ⟨y,.tail _ item,bad⟩
 
-private theorem failedEach {α : Type} {xs : List α} {f : α → Result}
+theorem failedEach {α : Type} {xs : List α} {f : α → Result}
     (h : forIn xs PUnit.unit (fun x _ => do f x; pure (.yield PUnit.unit)) = .error p) :
     ∃ x ∈ xs, f x = .error p := by
   obtain ⟨x,item,bad⟩ := failedLoop h

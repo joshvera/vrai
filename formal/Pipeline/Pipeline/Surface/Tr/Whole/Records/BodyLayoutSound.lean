@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutDiagnosis
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
@@ -17,13 +18,14 @@ def Source (p : Input) : Prop :=
   ∃ rs : RequestRoots p.st, Selected p rs ∧ Front.lay p.st Front.layDepth rs.state = some p.S
 
 /-- Only the target type changes. The source references, their order and
-the checker recording are definitionally the original ones. -/
+the checker recording are definitionally the original ones. A failed
+scan retains its diagnostic and the state classification. -/
 theorem casesOfScan (v : Valid frame g m p) (input : InputFor p rs)
     (selected : roots p.st = .ok rs) :
     (∃ S, Covered (checkedBodies Source) { p with S }) ∨
-      ∃ problem, BodyLimits.scan p.st = .error problem := by
+      ∃ problem, BodyLimits.scan p.st = .error problem ∧ StateCases rs problem := by
   cases scan : BodyLimits.scan p.st with
-  | error problem => exact .inr ⟨problem,rfl⟩
+  | error problem => exact .inr ⟨problem,rfl,classify selected scan⟩
   | ok u =>
     cases u
     obtain ⟨S,shape⟩ := (BodyLimits.scanLayout selected scan).1
