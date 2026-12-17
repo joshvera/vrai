@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 107 named
+The `experimental-whole-batch` recipe builds it and checks all 108 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -151,7 +151,7 @@ rejects that run with the checker diagnostic.
 
 The inductions use `BodyLimits.roots st = .ok rs` to recover occurrence
 uniqueness. `StmtReached` remains a local projection of the
-[proposed shared judgment](whole-cache-coherence.md#shared-reachability-judgment).
+[frozen shared judgment](whole-cache-coherence.md#shared-reachability-judgment).
 The new derivation covers actual checker visits. Two bridges remain
 open for the state-only path from the earlier checkpoint.
 
