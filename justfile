@@ -510,16 +510,17 @@ pipeline-times run:
     set -euo pipefail
     gh run view {{quote(run)}} --json url,headSha,createdAt,updatedAt,status,conclusion,jobs --jq '
       def row($name; $start; $end):
-        [$name, .conclusion, (if .status == "completed" then
+        [$name, .conclusion, (if .conclusion == "skipped" then "-" elif .status == "completed" then
           (($end | fromdateiso8601) - ($start | fromdateiso8601)) else .status end)] | @tsv;
       .url, .headSha, (.jobs[] | row(.name; .startedAt; .completedAt)),
       row("wall"; .createdAt; .updatedAt)'
+    gh api 'repos/{owner}/{repo}/actions/runs/'{{quote(run)}}'/artifacts' --jq '[.artifacts[].name]'
 
 # Diff each original step in its original shell and working directory, ignoring job order.
 [positional-arguments]
 pipeline-diff base:
     #!/usr/bin/env python3
-    import difflib, json, subprocess, sys
+    import difflib, json, re, subprocess, sys
     from collections import Counter
     from pathlib import Path
 
@@ -527,18 +528,24 @@ pipeline-diff base:
     def steps(text):
         parser = 'puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true)["jobs"])'
         jobs = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e", parser], input=text))
-        return [s for j in jobs.values() for s in j.get("steps", []) if "run" in s]
+        result = []
+        for job in jobs.values():
+            for step in job.get("steps", []):
+                if "run" not in step:
+                    continue
+                # Compare relocated release builds separately from their original check.
+                builds = re.match(r"(?:\(cd spock && cargo [^\n]+\)\n)+", step["run"])
+                if builds:
+                    result.append(dict(step, name="release builds", run=builds.group()))
+                    step = dict(step, run=step["run"][builds.end():])
+                if step["run"]:
+                    result.append(step)
+        return result
 
     original = subprocess.check_output(["git", "show", sys.argv[1] + ":" + path])
     current = Path(path).read_bytes()
     before, after = steps(original), steps(current)
-    # A release build used to be the first line of props. Match it once in its new step.
-    cli = "(cd spock && cargo +1.97 build -q --release -p spock-cli)\n"
-    for step in before:
-        if step["run"].startswith(cli):
-            step["run"] = step["run"][len(cli):]
-            before.append({"name": "build the release CLI for props", "run": cli})
-            break
+
     def lines(items):
         return json.dumps(items, sort_keys=True, indent=2).splitlines(True)
 
@@ -553,7 +560,7 @@ pipeline-diff base:
         failed = True
     if failed:
         sys.exit(1)
-    print(f"{len(before)} matching shell steps, including the relocated CLI build")
+    print(f"{len(before)} matching shell steps, including relocated release builds")
     subprocess.run(["git", "diff", "--no-ext-diff", "--exit-code", sys.argv[1], "--",
                     ".github/actions/pipeline-build", ".github/actions/lean"], check=True)
 
