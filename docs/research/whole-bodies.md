@@ -40,14 +40,17 @@ checks only their parameters. The selection equation ties the list to
 the actual entries, including duplicates. The existing `Records.Valid` stays
 unchanged.
 
-**Selection precedes the theorem.** Run `BodyLimits.roots st` first. A
-missing callable, a non-Boolean predicate or a conflict at an init, next
-or predicate reference fails selection. The last case returns
-`.limit .siteConflict` at the request path, even if a later write restored
-the first resolution. In all three cases there is no `selected` proof.
-`scan` forwards the failure before visiting a body. The alternatives in
-`checkedCases` apply only after selection succeeds. A conflict inside a
-selected body is then a `BodyLimit`.
+**Selection precedes the theorem.** The `selected` premise now entails
+`BodyLimits.SpanInjective st` by
+[`roots_spanInjective`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean).
+Before looking up a root, `roots` checks all source occurrences in the
+checker's units. A repeated key fails selection with `SiteConflict` even
+when the two observations agree or one writes nothing. A walk that exceeds
+`Surface.checkDepth` fails with `OccurrenceDepth`. Neither can yield
+`selected`. A missing callable, a non-Boolean predicate or conflicting
+writes at a request path also prevent selection. `scan` forwards these
+failures. Only after selection do the alternatives in `checkedCases`
+apply, including conflicts between writes at one reached body occurrence.
 
 Define the grammar fields as the corresponding checked roots within the
 limits. Each carries its checker provenance, signature and context. Layout
@@ -156,7 +159,7 @@ succeeds would reintroduce the premise we need to prove.
 
 | Proposed tags | Witness |
 | --- | --- |
-| `SiteConflict` | Incompatible observations share an effective key. This includes an implicit field or intrinsic inheriting a resolution. A conflict at a request path prevents selection. |
+| `SiteConflict` | Incompatible observations share an effective key at a reached site. Occurrence aliases and conflicts at request paths already fail selection. |
 | `RecursiveLayout`, `StaticScalar`, `OpaqueLayout`, `BitWidth` | A cycle in a by-value type, a static-only rational, float, character or string, an unrepresented abstract type, or a width outside 8, 16, 32, 64. |
 | `LayoutDepth`, `TypeCheckDepth`, `NatDepth`, `BodyFuel` | A path exhausting layout depth 1000, generated-check depth 400, nested Nat comparison depth [64](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L448) or the local translation budget, with the path and remaining allowance. |
 | `UnenumerableType`, `OpenEnumeration`, `ProductSize` | A type binder lacks a finite domain rule, a required enumeration lacks known quotable values or a cardinality needed for a strategy is unknown, or a tuple, record or constructor product exceeds [4096](../../formal/Pipeline/Pipeline/Surface/Limits.lean#L29). Above eight elements a powerset can stay symbolic. |
@@ -185,15 +188,16 @@ recorded key to its definition. Actuals stay in the caller's scope. The
 callee uses its own unit and instance overrides. The walk never calls
 `trModel` or classifies a translation error.
 
-Each problem identifies the unit, key, span and detail. After selection,
+Each problem identifies the unit and detail, with the span and callable
+key when available. After selection,
 `.limit tag` identifies a body limit. A `.missingRecord` on valid input is
 a defect to investigate.
 The scanner assumes the remaining frame obligations, including source
 identity and exclusion of unrelated settings.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
-runs in `experimental-whole-batch`. It compares 45 scanner and translator
-outcomes. Of these, 31 translate and 14 have a specific limit and
+runs in `experimental-whole-batch`. It compares 53 scanner and translator
+outcomes. Of these, 37 translate and 16 have a specific limit and
 translator diagnostic. Separate controls exercise a checker rejection,
 two Boolean signature failures, conservative limits, resolution writes
 and the target evaluator. The controls include 496 versus
@@ -243,6 +247,38 @@ equal writes, restoration, distinct units and owners, and both synthetic
 and specialized bodies. A separate mutation removes a function resolution
 to test `UnclassifiedIntrinsic`.
 
+### Occurrence identity
+
+The [parser](../../spock/crates/spock_syntax/src/parser.rs#L1672) gives a
+plain path and its expression the same byte range. Parentheses widen only
+the expression. A block can also share its wrapper's range. These are
+different roles. In 56 checked-in parser exports (89 file instances),
+all 28,377 occurrence keys were distinct within their file and role.
+This observation motivates the checked premise. It gives no universal
+parser guarantee. Synthesized Rust IR nodes can reuse ranges, and
+[copied law bodies](../../formal/Surface/Surface/Pure.lean#L596) can retain
+the original spans after rewriting.
+
+[`BodySpans`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySpans.lean)
+enumerates expression spans for raw types and coercions, resolution spans
+for paths, methods and fields, and pattern spans. A shorthand field
+reserves both implicit path and expression keys. The walk includes type
+bounds, givens, requests and unused declarations. It visits a declaration
+once per unit regardless of how many times it is called. Instance lookup
+can fall back to the ordinary table, so an instance name never separates
+two occurrences. A shared range in different units is safe.
+`checkSpans_iff` proves the hash-set check equivalent to a complete walk
+with `List.Nodup` keys per unit. `whole-model-refusals` checks the raw
+exports and the resolved checker units separately for the inventory.
+
+The controls alias an inferred `Some` or `Option::Some` with a function in
+either order, a negative integer with a Nat conversion, and the receiver
+of `1.to_nat()` with a literal narrowed to Nat. They cover ordinary,
+specialized and fallback reads, including an unused declaration that
+writes into the ordinary table. Each alias fails at selection after a
+successful recording check. Distinct keys preserve the qualified
+constructor limit and let the other cases translate.
+
 ### Checker write coverage
 
 Use the differential control for this milestone. A new write can bypass a
@@ -252,9 +288,10 @@ derives the span tables from `Check.St`, includes the type log and conflict
 sets, and inventories 14 record updates plus 23 calls to `noteRes`,
 `notePat` and `expectedV`. The test identifies a call by module, definition,
 helper and ordinal. Each fixture runs the corresponding checker rule with
-a clean key and with an incompatible entry. It compares the effective
-lookup or the exact conflict, including ordinary type rejection. The gate
-rejects duplicate or stale registrations, a new write and the removal of
+a clean input and a conflict. For membership, `true in {1}` reaches
+`expectedV` with a Boolean probe. Seeding its raw type would fail earlier
+in `exprInner`. The test checks the effective lookup or the exact diagnostic.
+The gate rejects duplicate or stale registrations, a new write and the removal of
 either control from any site. These are tests of the checker and scanner.
 They do not establish a theorem about every evaluator read.
 

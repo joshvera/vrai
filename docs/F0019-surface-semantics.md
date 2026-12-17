@@ -151,9 +151,13 @@ The experimental [checked-body scan](research/whole-bodies.md#executable-scan-an
 for #440 requires a checked Boolean result for every selected invariant and
 constraint. It reports Option constructors written as struct literals under
 `OptionStruct`. The checker records specialized action keys at the base path
-and tracks conflicting ordinary and instance writes. A conflict at a request
-path prevents root selection. Each body lookup uses the relevant unit,
-instance and span. Resolution uses a path's span and typing uses the
+and tracks conflicting ordinary and instance writes. Before root selection,
+the [occurrence check](research/whole-bodies.md#occurrence-identity) requires
+distinct spans per checker unit and role, including sites with no write.
+`roots_spanInjective` proves that selection entails this premise.
+An alias or a conflict at a request path prevents selection. Each body
+lookup uses the relevant unit, instance and span. Resolution uses a
+path's span and typing uses the
 expression's span. The scanner checks intrinsic dispatch independently
 and applies Nat conversions before counting elements. It reports
 `SiteConflict` at a reached conflicting key, `OpenEnumeration` for
@@ -161,7 +165,9 @@ an unknown required cardinality and `UnclassifiedIntrinsic` for an
 unclassified call. A wildcard in a let binds `_`, including inside a tuple.
 Match wildcards leave scope unchanged. The `experimental-whole-batch` recipe
 checks the graph cases and requires clean and conflicting fixtures for
-each checker write to a span table. General checker-to-translation soundness remains
+each checker write to a span table. `whole-model-refusals` also checks the
+premise on both the parser exports and the resolved checker units.
+General checker-to-translation soundness remains
 a proposed statement.
 
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker

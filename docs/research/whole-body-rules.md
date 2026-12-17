@@ -14,7 +14,12 @@ are source predicates. The cases below describe proposed proof obligations.
 * **Reject** means derive a contradiction from a successful ordinary check
   at this position. Preserve that checker error on rejected inputs. **Static**
   means the branch requires `staticOnly` or a type available only there.
-* At each node first check effective recording keys (`SiteConflict`), layout
+* Before following any recorded edge, root selection establishes
+  [`SpanInjective`](whole-bodies.md#occurrence-identity) for the checker's
+  units. Two occurrences sharing a key fail selection with `SiteConflict`,
+  including when one writes nothing. An incomplete walk fails with
+  `OccurrenceDepth`. Both failures exclude the `selected` premise.
+* At each reached node check effective recording keys (`SiteConflict`), layout
   and depth, then apply its rule, including the source fuel cost (`BodyFuel`).
   Propagate child limits with their site. Unknown values needed for an enumeration or
   strategy incur `OpenEnumeration`. A known failure can select symbolic maps.
