@@ -118,6 +118,22 @@ theorem Homes.push {rows : Array Check.TypeDef} {units : Array Nat} {d u}
     (h : Homes rows units) : Homes (rows.push d) (units.push u) := by
   simpa only [Homes,Array.size_push,Nat.add_right_cancel_iff] using h
 
+/-- The actual fresh write for this payload. A repeated key need not
+come from the same unit, occurrence, substitution or receiver. -/
+def FirstWrite (st : St) (k : String) (b : Check.BoundPayload) (info : Option Check.BoundInfo) : Prop :=
+  ∃ d e dec s v post name out,
+    Stable s st ∧ Pass.modeBits st = Pass.modeBits s ∧
+    (Check.boundConstAt (d+1) e dec).run s = .ok (k,out) ∧
+    (Check.withBody (Check.freshBody (.const false))
+      (Check.exprAt d e (some .int))).run s = .ok (v,post) ∧
+    post.boundExprs.get? k = none ∧
+    Check.boundPayload e post.cur dec = b ∧
+    Check.recordBound post b name = .ok (k,out) ∧
+    info = some (post.boundInfo name)
+
+def Entries (s : St) : Prop :=
+  ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
+
 structure State (n : Extent) (s : St) : Prop where
   types : Good n s.types
   names : Good n s.names
@@ -134,6 +150,7 @@ structure State (n : Extent) (s : St) : Prop where
   origin : Good n s.monoOrigin
   pending : Good n s.pending
   homes : Homes s.types s.typeUnits
+  entries : Entries s
 
 instance : Bound St := ⟨State, by
   intro n m a h p

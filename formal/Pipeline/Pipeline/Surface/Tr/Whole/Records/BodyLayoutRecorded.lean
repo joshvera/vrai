@@ -93,6 +93,78 @@ theorem Path.recorded {c : BodyLimits.ScanCx} {depth n key l h k}
   obtain ⟨_,_,_,_,_,_,_,run,rest⟩ := path.origin hc initial
   exact intervalRecorded run rest side
 
+/-- Only an exclusive literal strictly above the minimum integer can
+change between the expression check and the payload stored by the checker.
+Even in that case the scanner visits the original span. -/
+inductive PayloadOf : Expr → Bool → Expr → Bool → Prop where
+  | same : PayloadOf e dec e dec
+  | fold (inBounds : (-(2^63 : Int) < i && i < 2^63) = true) :
+      PayloadOf (.mk (.int i) sp) true (.mk (.int (i-1)) sp) false
+
+private theorem payloadOf {original e u unit dec adjust}
+    (eq : Check.boundPayload original unit dec = (e,u,adjust)) :
+    unit = u ∧ PayloadOf original dec e adjust := by
+  unfold Check.boundPayload at eq
+  split at eq
+  · split at eq
+    · cases eq; exact ⟨rfl,.fold (by assumption)⟩
+    · cases eq; exact ⟨rfl,.same⟩
+  · cases eq; exact ⟨rfl,.same⟩
+
+/-- The visitor reads the first writer, which can differ from the
+range occurrence recovered by Path.origin. The saved owner and annotation
+context are the ones at that write. -/
+def EndpointSource (st : Check.St) (k : String) (e : Expr) (u : Nat) (adjust : Bool) : Prop :=
+  ∃ d original dec s v z post name out,
+    BodyHistory.Stable s st ∧ BodyHistory.Pass.modeBits st = BodyHistory.Pass.modeBits s ∧
+    (Check.boundConstAt (d+1) original dec).run s = .ok (k,out) ∧
+    (Check.exprAt d original (some .int)).run
+      {s with body := Check.freshBody (.const false)} = .ok (v,z) ∧
+    post = {z with body := s.body} ∧ s.cur = u ∧ post.cur = u ∧
+    Check.boundPayload original u dec = (e,u,adjust) ∧ PayloadOf original dec e adjust ∧
+    post.boundExprs.get? k = none ∧
+    Check.recordBound post (e,u,adjust) name = .ok (k,out) ∧
+    st.boundNames.get? k = some (post.boundInfo name)
+
+theorem endpointSource {e u adjust key}
+    (hc : Check.checkModel g m true = .ok st)
+    (hit : st.boundExprs.get? key = some (e,u,adjust)) :
+    EndpointSource st key e u adjust := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨d,original,dec,s,v,post,name,out,input,flags,run,check,absent,payload,write,scope⟩ :=
+    (recorded history).entries _ _ hit
+  obtain ⟨z,expr⟩ := BodyHistory.withBodyRun check
+  have restored : post = {z with body := s.body} := by
+    unfold Check.withBody at check
+    simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,StateT.run_pure] at check
+    obtain ⟨⟨a,b⟩,good,last⟩ := BodyHistory.bindResult check
+    change tryCatch ((Check.exprAt d original (some .int)).run
+      {s with body := Check.freshBody (.const false)}) _ = _ at good
+    rw [expr] at good
+    cases good; cases last; rfl
+  obtain ⟨unit,stored⟩ := payloadOf payload
+  have effect : BodyHistory.Pass.Progress true s post :=
+    BodyHistory.Pass.Safe.progress (fun _ _ =>
+      BodyHistory.Pass.Safe.withBody ((BodyHistory.Pass.step d).exprAt _ _ _ _)) check
+  exact ⟨d,original,dec,s,v,z,post,name,out,input,flags,run,expr,restored,effect.cur.symm.trans unit,unit,
+    by rw [unit] at payload; exact payload,
+    stored,absent,write,scope⟩
+
+/-- Nonliteral endpoints are checked exactly as scanned. In particular,
+a shared computed key uses the unit and specialization of its writer. -/
+theorem EndpointSource.computed {key e u adjust}
+    (src : EndpointSource st key e u adjust)
+    (nonliteral : ∀ i sp, e ≠ .mk (.int i) sp) :
+    ∃ d s v z name, BodyHistory.Stable s st ∧ s.cur = u ∧
+      BodyHistory.Pass.modeBits st = BodyHistory.Pass.modeBits s ∧
+      (Check.exprAt d e (some .int)).run
+        {s with body := Check.freshBody (.const false)} = .ok (v,z) ∧
+      st.boundNames.get? key = some (z.boundInfo name) := by
+  obtain ⟨d,original,dec,s,v,z,post,name,out,input,flags,_,expr,rfl,unit,_,_,stored,_,_,scope⟩ := src
+  cases stored with
+  | same => exact ⟨d,s,v,z,name,input,unit,flags,expr,scope⟩
+  | fold => exact False.elim (nonliteral _ _ rfl)
+
 /-- Look up the first failure by position. Earlier equal predicates are
 still distinct occurrences of the request. -/
 def FirstFailure {α : Type} (xs : List α) (visit : α → Result) (p : Problem) : Prop :=
@@ -172,6 +244,7 @@ theorem checkedFailure {key} {goal : Prop}
     (expression : ∀ {n lo hi k e u adjust},
       Path (stateScope st rs.initial.unit) 400 rs.state (n+1) (.range lo hi) →
       k ∈ [lo,hi] → st.boundExprs.get? k = some (e,u,adjust) →
+      EndpointSource st k e u adjust →
       boundVisit (endpoint (stateScope st rs.initial.unit) k u) (1000-2) e = .error p → goal)
     (body : ∀ S, Front.lay st Front.layDepth rs.state = some S →
       bounds boundVisit (stateScope st rs.initial.unit) rs.initial.site 400 rs.state = .ok () →
@@ -181,7 +254,7 @@ theorem checkedFailure {key} {goal : Prop}
   cases pending with
   | declaration _ _ why => exact False.elim (why.checked hc initial rfl)
   | bound _ _ path side missing => exact False.elim (path.recorded hc initial side missing)
-  | expression path side hit failed => exact expression path side hit failed
+  | expression path side hit failed => exact expression path side hit (endpointSource hc hit) failed
   | bodies shape seen =>
     have first := rootFailure selected bad shape seen
     obtain ⟨S,lay⟩ := shape

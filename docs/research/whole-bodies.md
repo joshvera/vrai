@@ -243,11 +243,19 @@ reference, either missing endpoint under a variant payload, and a
 flipped lower adjustment on a map key. All three contradict a successful
 recording check.
 
-Two obligations remain here for `checkedCases`. Failed visits to recorded
-endpoints and failed root scans need classification in their respective
-expression and body contexts. The endpoint expression may come from an
-earlier use of the same key. Its occurrence must be recovered from the
-retained payload before reasoning about its own checker visit.
+The scanner reads the first writer of a shared endpoint key. That
+writer can be in a different unit or specialization from the range
+that caused the lookup. `endpointSource` recovers the expression check
+in a fresh constant body, the previously empty slot and the scope
+saved at insertion. `EndpointSource.computed` gives the check of the
+exact stored expression for nonliterals. An exclusive integer literal
+can instead store its predecessor at the original span. The audit
+rejects an orphaned payload and checks a block endpoint. The executable
+control checks that folding a fresh upper bound clears the adjustment.
+
+Two obligations remain here for `checkedCases`. Failed endpoint visits
+and the first failed root scan still need named-limit evidence in their
+respective expression and body contexts.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
