@@ -828,6 +828,8 @@ struct ProveJson<'a> {
     /// For a model with rankings: what they certify, and machine closure (F0017 §7).
     #[serde(skip_serializing_if = "Option::is_none")]
     liveness: Option<&'a LivenessReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nonvacuity: Option<&'a spock_engine::nonvacuity::Analysis>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failures: Vec<JsonFailure<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -921,6 +923,7 @@ pub fn prove_error_assessed(
         unchecked: Vec::new(),
         assumed: Vec::new(),
         liveness: None,
+        nonvacuity: None,
         failures: Vec::new(),
         unknowns: Vec::new(),
         assessment,
@@ -946,6 +949,19 @@ pub fn prove_report_assessed(
     triage: &[Option<CtiReachability>],
     location: Option<Location>,
     assessment: Option<&Assessment>,
+) -> String {
+    prove_report_with_nonvacuity(spec, program, report, triage, location, assessment, None)
+}
+
+/// A proof report with an optional, separately computed finite graph diagnostic.
+pub fn prove_report_with_nonvacuity(
+    spec: &str,
+    program: &Program,
+    report: &ProveReport,
+    triage: &[Option<CtiReachability>],
+    location: Option<Location>,
+    assessment: Option<&Assessment>,
+    nonvacuity: Option<&spock_engine::nonvacuity::Analysis>,
 ) -> String {
     fn map_unknowns(us: &[UnknownObligation]) -> Vec<JsonUnknown<'_>> {
         us.iter()
@@ -1019,6 +1035,7 @@ pub fn prove_report_assessed(
         unchecked: crate::prove_unchecked(program, report),
         assumed: crate::smt_assumed(program),
         liveness: report.liveness.as_deref(),
+        nonvacuity,
         failures,
         unknowns,
         assessment,
