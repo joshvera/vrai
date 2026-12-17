@@ -1,6 +1,9 @@
 review-render:
     python3 tools/review/review.py render
 
+ci-concurrency:
+    python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
+
 scope-counts exporter:
     python3 -B docs/research/scope_counts.py {{quote(exporter)}}
 
