@@ -434,7 +434,12 @@ covers two models using different specs from a second file. The two
 initializers differ in order and values. The deadlock settings differ too.
 [Plant.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Plant.lean)
 covers `specs/fair_recovery.spock plant`, including all three calls to
-`State::move_to`. The theorem leaves unused declarations in place.
+`State::move_to`. The hand-written target fixes the initial phase at 0.
+The next action tries destinations 1 and 2 in order at phase 0, moves to 3
+at phase 2 and returns the receiver otherwise. The theorem fixes the
+inlined bindings, both guards and their complements, disabled deadlock
+checking, empty fairness and all request fields. Unused declarations
+stay in the graph.
 Both results require the recording checker run and explicit table facts.
 The executable checks observe these inputs and the parser agreement.
 None of the proofs assumes translator success.
@@ -444,7 +449,9 @@ The [controls](../formal/Pipeline/scripts/Whole2Test.lean) run with
 census, `whole-model-refusals` takes the matching `surface_ast_dump` path
 and a JSONL output path in `formal/Pipeline`. It checks the two-file fixture
 and the complete plant graph against the parser and removes a helper
-resolution to check that translation fails. Of 264 inventory models,
+resolution to check that translation fails. Ten retention controls require
+successful translation before rejecting changed actions, deadlock,
+fairness or a sibling property against the plant target. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
 
@@ -1436,6 +1443,14 @@ state) does not express.
 Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts that ran `elab` in
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
 the kernel. That cutover is done (below), and so is (B), in the form below.
+
+**Map literals (#493).** A repeated key fails when the literal is evaluated, even
+if both entries have the same value. `trEntries` tests the evaluated key against
+the domain of the partial map before evaluating its value. It omits the test
+for keys visibly distinct from all previous keys (unequal integer, Boolean or
+atom literals, opposite sum injections, or a variable and a match that swaps
+its two tags). An explicit `update` still replaces
+an existing entry. `just map-literal-test` compares both cases with Spock and its IR.
 
 **Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
 use lexical depth and a role prefixed by `$`. All generated variables use
