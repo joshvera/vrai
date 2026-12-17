@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 294 named
+The `experimental-whole-batch` recipe builds it and checks all 306 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -51,8 +51,9 @@ second state the same child selects tag zero. Lean proves that
 alone. Whether the two states occur in one successful model check is
 a separate proposition. No failing graph is claimed.
 
-**Requested checker lemma.** For a selected recording history and
-`BodyHistory.At w i p`, prove preservation from each actual constructor
+**Checker lemma.** For a selected recording history and `BodyHistory.At w i p`,
+[`committedConstructorTables`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtCommitted.lean)
+proves preservation from each actual constructor
 probe in the committed block to the final state, including probes after
 earlier siblings. The observations needed at a checked type `t` are
 spelled out in `Guard.ShortTables` and `Guard.Prefix`.
@@ -69,11 +70,11 @@ calls. [`declarationPreservation`](../../formal/Pipeline/Pipeline/Surface/Tr/Who
 covers callable signatures and items. `resolvedInputStability` covers
 units, model and plain substitutions. Neither supplies the registry.
 
-**Impact.** This would discharge `ConstructorFacts` in both statement
-compositions. The positive controls `importedLookups` and `nestedLookups`
+**Impact.** Both statement compositions derive `ConstructorFacts` from
+the selected recording history. The positive controls `importedLookups` and `nestedLookups`
 cover both spellings of the imported name after an unrelated allocation
 and the nested option guard. No change to selection, limits, accepted
-graphs or the soundness statement is proposed. The let, scrutinee and
+graphs or the soundness statement was needed. The let, scrutinee and
 result recording laws remain separate obligations.
 
 ## Checkpoint 4, interface change request #4 for #440 (accepted)
@@ -580,8 +581,9 @@ The guard induction consumes
 At each constructor probe it relates the recorded prefix to the final
 table, including a miss, and preserves owner, unit, recording and
 lexical lookups. `Each` advances only through successful child checks.
-`ActionChildren.constructors` supplies the checker facts for
-`constructorReads` as described at checkpoint 5.
+`constructorReads` obtains the checker facts from `constructorFacts` at
+the reached guard. The equality between the recorded scrutinee and its
+checked type remains a separate obligation, `GuardTypeAt`.
 
 The gate proves the lookup equations and applies `Guard.checked` to
 the reviewed option examples. `someBareConstructor` leaves the state unchanged
