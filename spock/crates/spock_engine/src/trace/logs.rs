@@ -49,13 +49,27 @@ pub enum Search {
     ExperimentalMovers,
 }
 
+/// Which search supplied the result when experimental movers were requested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoverSearch {
+    /// A certified order matched within the full-search budget.
+    Reduced,
+    /// Full breadth first supplied the answer, including after an unsuccessful attempt.
+    Fallback,
+}
+
 /// What checking several logs found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogsReport {
     /// As a trace's, with events indexes into `places`, the logs' events in a row: the first
     /// log's, then the second's, and so on. `matched` is the most events any order matched;
-    /// `most`, for depth first, the (state, cut) pairs seen.
+    /// `most` counts the (state, cut) pairs seen for depth first. With
+    /// [`MoverSearch::Reduced`] it measures only the peak width on the retained order.
     pub report: Report,
+    /// Present when the experimental search returned a result or fell back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movers: Option<MoverSearch>,
     /// Where each event is.
     pub places: Vec<Place>,
     /// When no behavior matches: the furthest cuts reached, each with the logs whose next
@@ -147,19 +161,20 @@ pub(crate) fn validate_logs(
                 if matches!(report.outcome, Outcome::Matches { .. })
                     && report.most <= options.max_states / cuts
                 {
-                    return attempt;
+                    return (attempt, Some(MoverSearch::Reduced));
                 }
             }
-            return run(program, logs, options, Search::Breadth, started, backend, stats);
+            let full = run(program, logs, options, Search::Breadth, started, backend, stats);
+            return (full, Some(MoverSearch::Fallback));
         }
-        run(program, logs, options, search, started, backend, stats)
+        (run(program, logs, options, search, started, backend, stats), None)
     });
-    let (report, frontier, stats, probes) = joined.unwrap_or_else(|panic| {
+    let ((report, frontier, stats, probes), movers) = joined.unwrap_or_else(|panic| {
         let message = panic_message(&*panic);
         let outcome = Outcome::Error { message, span: None, at: None, behavior: Vec::new() };
-        (failure(started, outcome), Vec::new(), None, Vec::new())
+        ((failure(started, outcome), Vec::new(), None, Vec::new()), None)
     });
-    LogsReport { report, places, frontier, stats, probes }
+    LogsReport { report, movers, places, frontier, stats, probes }
 }
 
 fn places(logs: &Logs) -> Vec<Place> {

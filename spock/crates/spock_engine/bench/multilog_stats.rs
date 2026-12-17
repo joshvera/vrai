@@ -7,7 +7,7 @@
 //! Prints one JSON object: the outcome's kind, the seconds the measured search took (its
 //! time includes the measuring), and the counters of [`spock_engine::trace::Stats`].
 
-use spock_engine::trace::{Options, Outcome, Search};
+use spock_engine::trace::{MoverSearch, Options, Outcome, Search};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -17,7 +17,7 @@ fn main() {
         eprintln!("{usage}");
         std::process::exit(2);
     };
-    let (search, label) = match (
+    let search = match (
         rest.iter().any(|a| a == "--depth-first"),
         rest.iter().any(|a| a == "--experimental-movers"),
     ) {
@@ -25,9 +25,9 @@ fn main() {
             eprintln!("{usage}");
             std::process::exit(2)
         }
-        (true, false) => (Search::Depth, "depth_first"),
-        (false, true) => (Search::ExperimentalMovers, "experimental_movers"),
-        _ => (Search::Breadth, "breadth_first"),
+        (true, false) => Search::Depth,
+        (false, true) => Search::ExperimentalMovers,
+        _ => Search::Breadth,
     };
     let named: Vec<(&str, &str)> = rest
         .iter()
@@ -62,16 +62,22 @@ fn main() {
     };
     let stats = report.stats.expect("validate_logs_stats measures");
     let bound = stats.pairs as f64 / stats.reduced_pairs.max(1) as f64;
-    println!(
-        "{}",
-        serde_json::json!({
-            "search": label,
-            "outcome": outcome,
-            "seconds": report.report.elapsed.as_secs_f64(),
-            "stats": stats,
-            "bound": if search == Search::Breadth { Some(bound) } else { None },
-        })
-    );
+    let label = match report.movers {
+        Some(MoverSearch::Reduced) => "experimental_movers",
+        _ if search == Search::Depth => "depth_first",
+        _ => "breadth_first",
+    };
+    let mut output = serde_json::json!({
+        "search": label,
+        "outcome": outcome,
+        "seconds": report.report.elapsed.as_secs_f64(),
+        "stats": stats,
+        "bound": if search == Search::Breadth { Some(bound) } else { None },
+    });
+    if let Some(movers) = report.movers {
+        output["movers"] = serde_json::json!(movers);
+    }
+    println!("{output}");
 }
 
 /// Four independent workers alternate setting and clearing their own flag.
@@ -117,6 +123,10 @@ model workers { init = State::init; next = State::next; deadlock = false; }
             spock_engine::validate_logs_stats(&program, &logs, &Options::default(), search);
         assert!(matches!(result.report.outcome, Outcome::Matches { .. }));
         assert_eq!(result.report.matched, 36);
+        assert_eq!(
+            result.movers,
+            (search == Search::ExperimentalMovers).then_some(MoverSearch::Reduced)
+        );
         let stats = result.stats.unwrap();
         (stats.cuts, stats.pairs)
     };

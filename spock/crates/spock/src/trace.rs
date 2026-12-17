@@ -587,7 +587,7 @@ fn gates(args: &TraceArgs) -> Vec<&'static str> {
 /// `spock trace --log a=a.jsonl --log b=b.jsonl`: several logs of one run, or one trace
 /// searched depth first.
 fn run_logs(args: &TraceArgs) -> ExitCode {
-    use spock_engine::trace::Search;
+    use spock_engine::trace::{MoverSearch, Search};
 
     let spec = args.spec.as_str();
     let model = args.model.as_deref();
@@ -740,6 +740,7 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
                 of: &of,
                 edges: &edges,
                 frontier: &report.frontier,
+                movers: report.movers,
                 sends: match sends {
                     spock_types::Sends::Once => "once",
                     spock_types::Sends::AtLeastOnce => "at_least_once",
@@ -776,7 +777,13 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
                 file: TraceFile { path, text, trace: &log.trace },
             })
             .collect();
-        println!("search: {}", search_name(search).replace('_', " "));
+        let name = match report.movers {
+            Some(MoverSearch::Reduced) => "experimental movers",
+            Some(MoverSearch::Fallback) => "breadth first (experimental movers fallback)",
+            None if args.depth_first => "depth first",
+            None => "breadth first",
+        };
+        println!("search: {name}");
         print!("{}", spock_report::logs(&sources, &report_logs, &report, &unchecked));
         if let Some(strict) = &strict {
             print!("{}", strict_text(strict));
@@ -789,16 +796,6 @@ fn run_logs(args: &TraceArgs) -> ExitCode {
         }
         (Outcome::Matches { .. }, Some(st)) if st.too_inconclusive() => Exit::Inconclusive.into(),
         (outcome, _) => Exit::of(outcome, !gate_errors.is_empty()).into(),
-    }
-}
-
-/// The search mode, as JSON names it.
-fn search_name(search: spock_engine::trace::Search) -> &'static str {
-    match search {
-        spock_engine::trace::Search::Breadth | spock_engine::trace::Search::ExperimentalMovers => {
-            "breadth_first"
-        }
-        spock_engine::trace::Search::Depth => "depth_first",
     }
 }
 
