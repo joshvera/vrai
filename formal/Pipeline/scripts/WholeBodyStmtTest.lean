@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyStmt
+import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 
 /-! Check the statement induction and its regressions on the built module. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -113,6 +113,15 @@ theorem tupleCheck (step : Bool) :
       Check.letPatternAt 7 pairPat pair .none).run
       { start with body := { ctx := if step then .action else .fn } } = .ok ((),afterPair step) := by
   cases step <;> simp [Check.letPatternAt,pairPat] <;> rfl
+
+/-- Different checker and translator budgets. In particular this also
+covers reading the synthetic slot and names outside the pattern. -/
+theorem pairReads (st : St) (name : String) :
+    BodyBindings.SameRead start (afterPair false) (ctx st).deeper (plan (ctx st) false).cx
+      (BodyBindings.origins pairPat) name := by
+  have pat : (Check.letPatternAt 7 pairPat pair .none).run start = .ok ((),afterPair false) :=
+    tupleCheck false
+  exact BodyBindings.valueReads pat (tuplePlan st false).1.matched name
 
 private def pairRecord (step : Bool) : St :=
   if step then { actionStart with resAt := start.resAt.insert (0,13,17) (.fn "take") }
@@ -346,6 +355,7 @@ theorem missingSlot (st : St) (step : Bool) :
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
 #eval show Lean.CoreM Unit from do
   let proofs := [
     ``valueNil, ``actionNil, ``returnSelf, ``guardCons, ``actionIf, ``actionBlock,
@@ -358,7 +368,21 @@ end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
     ``binaryDraw, ``stepDraw, ``actionInduction,
     ``patternCaller, ``moveCaller, ``tuplePlan, ``tupleMissing, ``tupleCheck,
     ``tupleMove, ``wildPost, ``noCycle, ``wildRead, ``matchMove,
-    ``bindingCaller, ``sourceBool, ``namedSlotMove, ``namedSlotLayout, ``missingSlot]
+    ``bindingCaller, ``sourceBool, ``namedSlotMove, ``namedSlotLayout, ``missingSlot,
+    ``pairReads, ``initScope, ``stateScope, ``checkedEntries, ``committedOfSource,
+    ``BodyHistory.bindRun, ``BodyHistory.bindResult, ``BodyHistory.okBind,
+    ``BodyHistory.recorded, ``BodyHistory.passes, ``BodyHistory.scheduled,
+    ``BodyHistory.checkedHistory, ``BodyHistory.scopeRun, ``BodyHistory.inUnitRun,
+    ``BodyHistory.withSubstRun, ``BodyHistory.withBodyRun, ``BodyHistory.withSelfTyRun,
+    ``BodyHistory.definitionRun, ``BodyHistory.dispatch_eq, ``BodyHistory.visitBlock,
+    ``BodyHistory.parametersRun, ``BodyHistory.At.installed, ``BodyHistory.checkedAt,
+    ``BodyHistory.atUnique, ``BodyHistory.pickRun,
+    ``BodyBindings.visiblePush, ``BodyBindings.latest, ``BodyBindings.patternTrace,
+    ``BodyBindings.patternRun, ``BodyBindings.patternVisible, ``BodyBindings.stepRun,
+    ``BodyBindings.targetOrigins, ``BodyBindings.introducedOrigins, ``BodyBindings.planRun,
+    ``BodyBindings.planReads, ``BodyBindings.valueReads, ``BodyBindings.actionReads,
+    ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
+    ``checkedStatements, ``writeScope, ``nameScope]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
