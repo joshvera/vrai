@@ -273,11 +273,85 @@ theorem LayoutRecording.argument (history : LayoutRecording rs c)
   change Front.lay st Front.layDepth t = some τ
   exact same.trans (trace.intrinsicLayout.trans layout)
 
+/-- The field-building loop in fields and in the generic instantiation
+branch. The latter uses the remaining type-checker depth. -/
+def buildFields (d : Nat) (ds : List FieldDecl) (init : List Check.Field) :
+    Check.M (List Check.Field) := do
+  let mut out := init
+  for x in ds do
+    if out.any (·.name == x.name.text) then Check.err x.name.span s!"field {x.name.text} is declared twice"
+    out := out ++ [⟨x.name.text, ← Check.tyAt d x.ty⟩]
+  return out
+
+def FieldsBuilt (fs : List Check.Field) : Prop :=
+  ∃ d ds a z, (buildFields d ds []).run a = .ok (fs,z)
+
+theorem FieldsBuilt.concrete {ds a fs z} (run : (Check.fields ds).run a = .ok (fs,z)) :
+    FieldsBuilt fs :=
+  ⟨checkDepth,ds,a,z,run⟩
+
+theorem FieldsBuilt.unique {fs} (built : FieldsBuilt fs) :
+    (fs.map (·.name)).Nodup := by
+  obtain ⟨d,ds,a,z,run⟩ := built
+  suffices ∀ init a, (List.map Check.Field.name init).Nodup →
+      (buildFields d ds init).run a = .ok (fs,z) → (fs.map (·.name)).Nodup from
+    this [] a (by simp) run
+  clear run
+  induction ds with
+  | nil =>
+    intro init a good run
+    simp only [buildFields,List.forIn_nil] at run
+    cases run
+    exact good
+  | cons x ds ih =>
+    intro init a good run
+    simp only [buildFields,List.forIn_cons,bind_assoc] at run
+    obtain ⟨step,u,head,tail⟩ := BodyHistory.bindRun run
+    split at head
+    · contradiction
+    rename_i fresh
+    obtain ⟨ty,m,_,ret⟩ := BodyHistory.bindRun head
+    cases ret
+    refine ih (init ++ [⟨x.name.text,ty⟩]) u ?_ ?_
+    · rw [List.map_append,List.nodup_append]
+      refine ⟨good,by simp,?_⟩
+      intro y mem w one eq
+      obtain ⟨f,hit,rfl⟩ := List.mem_map.mp mem
+      have same : f.name = x.name.text := eq.trans (by simpa using one)
+      exact fresh (List.any_eq_true.mpr ⟨f,hit,by simp [same]⟩)
+    · simpa only [buildFields,bind_assoc] using tail
+
+theorem FieldsBuilt.lookup {fs f x} (built : FieldsBuilt fs) (mem : f ∈ fs) (eq : x = f.name) :
+    fs.find? (·.name == x) = some f := by
+  have good := built.unique
+  clear built
+  induction fs with
+  | nil => contradiction
+  | cons y ys ih =>
+    rw [List.find?_cons]
+    obtain ⟨fresh,rest⟩ := List.nodup_cons.mp good
+    rcases List.mem_cons.mp mem with rfl | later
+    · simp [eq]
+    have diff : y.name ≠ x := by
+      rintro h
+      exact fresh (List.mem_map.mpr ⟨f,later,eq.symm.trans h.symm⟩)
+    have skip : (y.name == x) = false := by simp [diff]
+    simp [skip,ih later rest]
+
 /-- The caller only needs agreement between the checker and
 translator on the declaration for each supplied field. -/
 def OverrideReads (fs decls : List Check.Field) (gs : Families.Records.Entries) : Prop :=
   ∀ f ∈ fs, ∀ x e, gs.find? (·.1.text == f.name) = some (x,some e) →
     fs.find? (·.name == x.text) = some f ∧ decls.find? (·.name == x.text) = some f
+
+theorem FieldsBuilt.reads {fs decls gs} (built : FieldsBuilt fs) (same : decls = fs) :
+    OverrideReads fs decls gs := by
+  subst decls
+  intro f mem x e picked
+  have matched := List.find?_some picked
+  have text : x.text = f.name := eq_of_beq matched
+  have first := built.lookup mem text
+  exact ⟨first,first⟩
 
 def BaseDescent (rs : RequestRoots st) (i : Nat) (Φ : FnTyEnv) (c : Cx) : Prop :=
   ∀ {j a e t k}, ValuePath rs c.deeper j a e t k → ∀ Δ, Descent rs i Φ Δ c.deeper
@@ -349,8 +423,8 @@ def RowWork (i : Nat) (b : St) (p : _root_.Surface.Path) (args : List TypeExpr) 
     ∀ {d}, ExplicitReads d c (k+2) fs gs base →
     match base with
     | none => FieldValues Φ Γ c k fs gs false
-    | some _ => ∀ {j decls first m}, i = j+1 →
-      (spreadStart j p args gs w s).run b = .ok ((decls,first),m) → OverrideReads fs decls gs
+    | some _ => FieldsBuilt fs ∧ ∀ {j decls first m}, i = j+1 →
+      (spreadStart j p args gs w s).run b = .ok ((decls,first),m) → decls = fs
 
 /-- The spread check is the last action of a successful struct check.
 Use the outer and inner preservation theorems at their common endpoint. -/
@@ -405,9 +479,13 @@ theorem BodyUse.recordTerm {p args gs base}
     | none => exact fields
     | some x =>
       intro a term
+      obtain ⟨built,stable⟩ := fields
+      have agree : ∀ {j decls first m}, i = j+1 →
+          (spreadStart j p args gs w s).run b = .ok ((decls,first),m) → OverrideReads fs decls gs :=
+        fun depth start => built.reads (stable depth start)
       have recording : LayoutRecording rs c := history.layouts go.budget
-      exact ⟨fun _ => here.overrides go plain full reads recording (under x rfl) (.inl ⟨rfl,rfl⟩) fields,
-        fun _ => here.overrides go plain full reads recording (under x rfl) (.inr ⟨rfl,rfl⟩) fields⟩
+      exact ⟨fun _ => here.overrides go plain full reads recording (under x rfl) (.inl ⟨rfl,rfl⟩) agree,
+        fun _ => here.overrides go plain full reads recording (under x rfl) (.inr ⟨rfl,rfl⟩) agree⟩
   have empty : gs = [] := Classical.byContradiction (fun h => work (.inl h))
   subst gs
   cases base with

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 43
+# F0019 expression induction, #440 checkpoint 44
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,20 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 44 derives the first matching field from declaration
+construction. `FieldsBuilt.concrete` takes a successful `Check.fields`
+run. `buildFields` also takes a depth parameter for the field loop in
+generic instantiation. At each append, the duplicate-name check
+preserves uniqueness. `FieldsBuilt.reads` derives both lookups when
+the checker and translator use the same row.
+
+The remaining premise for an explicit spread is that the final row
+comes from a successful declaration loop and that `spreadStart` sees
+that same row. This does not yet establish the origin of every
+generic instance. The control checks the second lookup and rejection
+at the repeated name's span with both the ordinary checker and the
+depth-indexed loop. There are 22 named obligations.
 
 Checkpoint 43 removes the Nat recording premise from both forms of
 spread. `bitLayoutNoNat` rules out the literal shortcut whenever the

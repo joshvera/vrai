@@ -112,6 +112,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
+    ``FieldsBuilt.concrete, ``FieldsBuilt.unique, ``FieldsBuilt.lookup, ``FieldsBuilt.reads,
     ``bitLayoutNoNat, ``LayoutRecording.argument,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.overrides,
     ``spreadRun, ``spreadPreserves, ``BodyUse.spreadTerm,
@@ -1146,6 +1147,24 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
         .ok (.pair (.int 7) (.bv .unsigned .w8 9)) do
     throw <| IO.userError "expected a scalar Nat layout beside the byte literal"
   IO.println "Checked singleton Nat tuple and bit-vector literal overrides"
+
+#eval show IO Unit from do
+  let field (x t : String) (lo : Nat) : FieldDecl :=
+    let s : Span := ⟨lo+3,lo+3+t.length⟩
+    ⟨⟨x,lo,lo+1⟩,.mk (.path ⟨[⟨t,s.lo,s.hi⟩],s⟩ []) s,⟨lo,s.hi⟩⟩
+  let first := field "y" "Bool" 0
+  let second := field "x" "Nat" 9
+  let repeated := field "y" "Int" 17
+  for build in [Check.fields,fun ds => buildFields 32 ds []] do
+    let (fs,_) ← IO.ofExcept (((build [first,second]).run start).mapError (·.msg))
+    unless fs.map (·.name) == ["y","x"] &&
+        (fs.find? (·.name == "x")).map (·.ty) == some .nat do
+      throw <| IO.userError "declaration loop lost the later field"
+    let .error diag := (build [first,second,repeated]).run start
+      | throw <| IO.userError "accepted a conflicting declaration for y"
+    unless diag.msg == "field y is declared twice" && diag.span == repeated.name.span do
+      throw <| IO.userError diag.msg
+  IO.println "Checked declaration lookup order and duplicate name rejection"
 
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.
