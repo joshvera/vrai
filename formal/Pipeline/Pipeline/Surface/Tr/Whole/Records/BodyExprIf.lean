@@ -310,6 +310,17 @@ def FinalElse (other : Expr) : Prop := ∀ c t o, other.k ≠ .if_ c t o
 /-- No additional rows, and no empty block stripped by the checker. -/
 def DirectElse (other : Expr) : Prop := FinalElse other ∧ ifElse other = other
 
+/-- The only terminal else rewritten by the checker has no statements.
+Its tail is checked in the parent scope, without entering the block. -/
+theorem strippedElse (diff : ifElse other ≠ other) :
+    ∃ tail p s, other = .mk (.block (.mk [] tail p)) s := by
+  obtain ⟨k,s⟩ := other
+  unfold ifElse at diff
+  simp only [Expr.k] at diff
+  split at diff
+  · exact ⟨_,_,_,rfl⟩
+  · exact False.elim (diff rfl)
+
 theorem IfChain.final {rows spans last} (chain : IfChain other rows spans last)
     (stop : FinalElse other) : rows = #[] ∧ last = other := by
   cases chain with

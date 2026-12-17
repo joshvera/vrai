@@ -70,7 +70,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
     ``ScanTrace.valueBranches, ``Descent.ifTerm, ``IfFirst.preserves, ``ScanTrace.valueBlockReads, ``contextProbe, ``valueChainRun,
     ``blockPreserves, ``IfPrefix.preserves, ``Descent.ifGuard,
-    ``IfChain.final, ``ElsePosition.checked, ``ElsePosition.preserves,
+    ``IfChain.final, ``strippedElse, ``ElsePosition.checked, ``ElsePosition.preserves,
     ``Trace.boolVacant, ``Spine.vacant,
     ``changedWant, ``MeetInputs.ofWrite,
     ``NoMeetLayout.reject, ``VisitPath.unmet, ``ScanTrace.recordedConversion, ``MeetInputs.value, ``MeetInputs.ready,
@@ -422,6 +422,15 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   unless err.msg == "an `if` that has a value needs an `else`" do
     throw <| IO.userError s!"wrong missing else error {err.msg}"
   IO.println "Checked both conditional outcomes, the block fuel boundary and a missing else"
+  let wrapped := Expr.mk (.block (.mk [] other ⟨19,26⟩)) ⟨19,26⟩
+  let e := Expr.mk (.if_ (.mk (.bool false) ⟨3,8⟩) yes (some wrapped)) ⟨1,26⟩
+  checkFuelBoundary e none .bool .bool 5 (some false)
+  let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "stripped" }
+  unless cx.tyAtRec 0 other.sp == some .bool && (cx.tyAtRec 0 wrapped.sp).isNone &&
+      (cx.wantAtRec 0 wrapped.sp).isNone do
+    throw <| IO.userError "expected just the tail recording in an empty else block"
+  IO.println "Checked a stripped else block, its tail recording and the extra translator fuel"
 
 #eval show IO Unit from do
   let yes := Block.mk [] (.mk (.seq []) ⟨10,12⟩) ⟨9,13⟩

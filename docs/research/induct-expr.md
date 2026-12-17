@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 36
+# F0019 expression induction, #440 checkpoint 37
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,20 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 37 handles a terminal else wrapped in a block with no
+statements and no recorded expectation at the wrapper. `strippedElse`
+identifies the only rewrite of a terminal expression. The checker
+checks just the tail, in the enclosing scope. The translator still
+spends one unit each for `trAt`, `tr` and `trBlock` before translating
+the tail. `VisitPath.ifElseTail` carries that smaller budget and the
+actual early or late checker state.
+
+The control checks that the tail alone receives a type recording,
+selects the wrapped Boolean at fuel five and checks exhaustion at
+four. The remaining parts of `branchJoin` are destructuring, flattened
+else-if rows and a recorded expectation at a stripped wrapper. There
+are 22 named obligations.
+
 Checkpoint 36 derives the translation of a direct final else.
 `IfChain.final` excludes a later row when the else is not another
 conditional. In that case `ElsePosition` recovers either the early
@@ -252,9 +266,7 @@ argument, including the fixed-width literal shortcut.
 The new control selects the direct else after an annotated then
 block, and the checker rejects a reference to the then-local from
 that else. The existing empty-sequence control exercises the early
-seed. `branchJoin` retains destructuring, nested conditionals and
-the empty block wrappers stripped by the checker. The sketch still
-has 22 named obligations.
+seed.
 
 Checkpoint 35 removes the first branch layout from `IfBranches`.
 `valueChainRun` now proves equality of the first then block's layout

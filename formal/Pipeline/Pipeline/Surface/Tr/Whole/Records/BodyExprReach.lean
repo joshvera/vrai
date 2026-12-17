@@ -270,6 +270,13 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (start : IfPrefix i b w test yes other a hint)
       (checked : (Check.exprAt i test (some .bool)).run a = .ok (x,u)) :
       VisitPath rs c true i a test (some .bool) n
+  | ifElseTail {c : Cx} {i b test yes tail p q s w n u hint y a t v}
+      (parent : VisitPath rs c true (i+4) b
+        (.mk (.if_ test yes (some (.mk (.block (.mk [] tail p)) q))) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none) (wrapper : c.wantAtRec c.unit q = none)
+      (first : IfFirst i b w test yes (.mk (.block (.mk [] tail p)) q) u hint y)
+      (pos : ElsePosition i b w yes (.mk (.block (.mk [] tail p)) q) u hint y a t v) :
+      VisitPath rs c true i a tail t (n-3)
   | ifThen {c : Cx} {d j b test ss tail p other s w n u hint v a cx z y t k}
       (parent : VisitPath rs c true (d+3) b (.mk (.if_ test (.mk ss tail p) (some other)) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none) (depth : d = (j+1)+1)

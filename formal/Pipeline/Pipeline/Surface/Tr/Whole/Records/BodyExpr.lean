@@ -2155,7 +2155,8 @@ structure IfBranches (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
     (τ : Ty) (yes : _root_.Surface.Block) (other : SExpr) : Prop where
   pattern : ∀ ss tail p, yes = .mk ss tail p → ¬ NamedLets c ss →
     ∃ t, trBlock (n-1) Φ Γ c ss tail = .ok ⟨τ,t⟩
-  tail : ¬ DirectElse other → ∃ t, trAt n Φ Γ c τ other = .ok t
+  tail : (¬ FinalElse other ∨ ∃ e p s, other = .mk (.block (.mk [] e p)) s ∧
+      c.wantAtRec c.unit s ≠ none) → ∃ t, trAt n Φ Γ c τ other = .ok t
 
 theorem Descent.ifTerm {test yes other walk u hint y}
     (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
@@ -2173,14 +2174,27 @@ theorem Descent.ifTerm {test yes other walk u hint y}
     ∃ t, tr (n+1) Φ Γ cx (.mk (.if_ test yes (some other)) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨_,cond⟩ := go.ifGuard plain frame path depth first scan
   have otherTerm : ∃ t, trAt n Φ Γ cx τ other = .ok t := by
-    by_cases direct : DirectElse other
-    case neg => exact branches.tail direct
-    obtain ⟨a,t,result,pos⟩ := last direct.1
+    by_cases final : FinalElse other
+    case neg => exact branches.tail (.inl final)
+    obtain ⟨a,t,result,pos⟩ := last final
     obtain ⟨_,run,layout⟩ := pos.checked first
-    rw [direct.2] at run
     subst d
-    exact (go.argument (Nat.le_succ _) ⟨_,_,_,_,_,_,path,plain,.fallback first direct pos⟩
-      (frame.transport (pos.preserves first)) run ((layout _ _).trans joined) scan.room).2
+    have childFrame := frame.transport (pos.preserves first)
+    have target := (layout _ _).trans joined
+    by_cases same : ifElse other = other
+    · rw [same] at run
+      exact (go.argument (Nat.le_succ _)
+        ⟨_,_,_,_,_,_,path,plain,.fallback first ⟨final,same⟩ pos⟩ childFrame run target scan.room).2
+    obtain ⟨e,p,q,rfl⟩ := strippedElse same
+    by_cases absent : cx.wantAtRec cx.unit q = none
+    case neg => exact branches.tail (.inr ⟨e,p,q,rfl,absent⟩)
+    have visit := VisitPath.ifElseTail path plain absent first pos
+    have room := (go.budget visit).2.1
+    obtain ⟨k,rfl⟩ : ∃ k, n = k+3 := ⟨n-3,by omega⟩
+    obtain ⟨x,child⟩ := go.child (τ := τ) (Nat.le_succ _) visit childFrame run
+      (fun _ _ _ _ => target)
+    have value := BodyStmt.valueBlock p q absent (BodyStmt.valueNil (k := k) child)
+    exact (readyOfValue (by rintro ⟨_,h⟩; cases h) ⟨x,value⟩).2
   obtain ⟨ss,tail,p⟩ := yes
   have body : ∃ t, trBlock (n-1) Φ Γ cx ss tail = .ok ⟨τ,t⟩ := by
     by_cases names : NamedLets cx ss

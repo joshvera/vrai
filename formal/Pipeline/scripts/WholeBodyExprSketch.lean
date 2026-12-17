@@ -230,7 +230,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     obtain ⟨walk,seen⟩ := visits plain
     obtain ⟨j,a,hint,y,depth,first,shape,last⟩ := valueChainRun checked
     have branches : IfBranches n Φ Γ c target yes other := by
-      sorry -- [branchJoin] destructuring then block, flattened else-if or unwrapped else block
+      sorry -- [branchJoin] destructuring then block, flattened else-if or recorded meet at a stripped wrapper
     refine ⟨target,rawLayout,go.ifTerm plain reached.toFrame reached.path depth first seen
       (collectionRead read) ((shape _ _).trans rawLayout) last branches ?_⟩
     intro i ss tail p m cx z e t k _ _ _ _ _
