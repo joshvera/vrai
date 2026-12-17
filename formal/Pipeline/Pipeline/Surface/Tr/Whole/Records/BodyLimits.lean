@@ -544,7 +544,7 @@ def scan (st : Check.St) : Result := do
 def scanModel (g : Graph) (model : String) : Except Check.Diag Result :=
   (Check.checkModel g model true).map scan
 
-private theorem splitRun {α β : Type} {x : Except Problem α} {f : α → Except Problem β} {y}
+theorem splitRun {α β : Type} {x : Except Problem α} {f : α → Except Problem β} {y}
     (h : (x >>= f) = .ok y) : ∃ z, x = .ok z ∧ f z = .ok y := by
   cases x with
   | error _ => contradiction
@@ -997,7 +997,7 @@ theorem Scanned.stateRecord {d n : Nat} {c : Cx} {p args fs base sp}
     ∃ k, d = k+1 ∧ Scanned k c n (.value (.mk (.struct p args fs base) sp)) :=
   h.stateValue rfl
 
-private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUnit}
+theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUnit}
     (h : forIn xs PUnit.unit (fun x _ => do f x; pure (.yield PUnit.unit)) = .ok u) :
     ∀ x ∈ xs, f x = .ok () := by
   induction xs with
@@ -1008,6 +1008,32 @@ private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUn
     obtain ⟨_,result,done⟩ := splitRun head
     cases done
     exact List.forall_mem_cons.mpr ⟨result,ih rest⟩
+
+/-- Scope and visitor of the generated state invariant. Each bound
+restores its own unit and recording owner inside this walk. -/
+def stateScope (st : Check.St) (home : Nat) : ScanCx :=
+  { st, unit := home, fn := "type_ok", key := "", source := Thunk.mk fun _ => some st }
+
+def boundVisit : ValueVisit := value (walk 1001)
+
+theorem scanLayout {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) (ok : scan st = .ok ()) :
+    (∃ τ, Front.lay st Front.layDepth rs.state = some τ) ∧
+    bounds boundVisit (stateScope st rs.initial.unit) rs.initial.site 400 rs.state = .ok () := by
+  unfold scan at ok
+  obtain ⟨r,sel,h⟩ := splitRun ok
+  have eq := Except.ok.inj (sel.symm.trans selected)
+  subst r
+  obtain ⟨_,lay,h⟩ := splitRun h
+  obtain ⟨_,seen,_⟩ := splitRun h
+  refine ⟨?_,seen⟩
+  cases eq : Front.lay st Front.layDepth rs.state with
+  | some τ => exact ⟨τ,rfl⟩
+  | none =>
+    unfold layout at lay
+    simp only [eq,Option.isNone_none,↓reduceIte] at lay
+    obtain ⟨_,_,impossible⟩ := splitRun lay
+    contradiction
 
 /-- Keep enough room for every suffix and the final tail, including
 after any number of two-unit bindings. -/
