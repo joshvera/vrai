@@ -23,7 +23,7 @@ on:
         type: string
         default: ""
       revert:
-        description: "fuzz with this commit's formal/ changes reverted (to show the fuzzer finds its bug)"
+        description: "fuzz with a known fix undone, a patch name under ci/fuzz/reverts (to show the fuzzer finds its bug)"
         type: string
         default: ""
 
@@ -387,9 +387,11 @@ jobs:
         run: |
           git fetch origin "$FUZZ_LEAN_REF"
           git checkout FETCH_HEAD -- formal
-      - name: revert the formal/ changes of one commit
+      - name: undo one known fix (ci/fuzz/reverts)
         if: ${{ inputs.revert != '' }}
-        run: git show "$FUZZ_REVERT" --format= -- formal | git apply -R
+        run: |
+          [[ $FUZZ_REVERT =~ ^[a-z0-9-]+$ ]]
+          git apply "ci/fuzz/reverts/$FUZZ_REVERT.patch"
       - uses: ./.github/actions/lean
         with:
           key: pipeline

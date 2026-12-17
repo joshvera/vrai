@@ -1,0 +1,92 @@
+diff --git a/formal/Surface/Surface/Check/Expr.lean b/formal/Surface/Surface/Check/Expr.lean
+index 7d48f491..5b1f3574 100644
+--- a/formal/Surface/Surface/Check/Expr.lean
++++ b/formal/Surface/Surface/Check/Expr.lean
+@@ -2531,7 +2531,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
+         match bound with
+         | some m => match m.lookup name with
+           | some bt =>
+-            if bt == t then bind name t; return .bind
++            if bt == t then return .bind
+             else err span s!"every alternative must bind {name}, with one type"
+           | none => err span s!"every alternative must bind {name}, with one type"
+         | none => bind name t; return .bind
+@@ -2589,26 +2589,13 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
+         if ts.length != items.length then err span s!"the tuple has {ts.length} components"
+         return .tuple (← (items.zip ts).mapM fun (it, tt) => pattern it tt bound)
+       | .mk (.or alts) _ =>
+-        -- Only the first branch exports its locals. Later branches bind in
+-        -- temporary scopes, so neither a sibling nor an outer local can
+-        -- fill a hole, even when the alternative is itself an or-pattern.
+-        let locals := fun (s : St) => s.body.scopes.head?.getD []
+-        let before := (locals (← get)).length
++        let before := ((← get).body.scopes.head?.map (·.length)).getD 0
+         let first ← pattern alts.head! t bound
+-        let sc := locals (← get)
++        let sc := ((← get).body.scopes.head?).getD []
+         let new := (sc.take (sc.length - before)).map fun (n, t, _) => (n, t)
+-        for (name, _) in new do
+-          if new.countP (·.1 == name) > 1 then err span s!"alternative binds {name} twice"
+         let mut out := [first]
+         for alt in alts.tail do
+-          let next ← scope do
+-            let next ← pattern alt t (some new)
+-            let actual := locals (← get)
+-            for (name, _) in new do
+-              if actual.countP (·.1 == name) != 1 then
+-                err alt.sp s!"every alternative must bind {name}, with one type"
+-            return next
+-          out := out ++ [next]
++          out := out ++ [← pattern alt t (some new)]
+         return .or out
+ 
+ -- ### Steps
+diff --git a/formal/Surface/Surface/Check/StaticTest.lean b/formal/Surface/Surface/Check/StaticTest.lean
+index 6427b797..015fd1da 100644
+--- a/formal/Surface/Surface/Check/StaticTest.lean
++++ b/formal/Surface/Surface/Check/StaticTest.lean
+@@ -56,44 +56,4 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
+   for (e, want) in invalid do
+     unless accepts e want none true do throw (IO.userError "ill-typed expression accepted")
+ 
+--- The guard and body share this scope. An outer y must never satisfy
+--- the requirement that every alternative introduces its own y.
+-#eval show IO Unit from do
+-  let y := Pattern.mk (.path ⟨[⟨"y", default⟩], default⟩) default
+-  let wild := Pattern.mk .wild default
+-  let pair := fun a b => Pattern.mk (.tuple [a, b]) default
+-  let either := fun a b => Pattern.mk (.or [a, b]) default
+-  let first := pair (.mk (.bool true) default) y
+-  let second := pair (.mk (.bool false) default)
+-  let check := fun (outer : Bool) alt => (do
+-    if outer then bind "y" .int
+-    let _ ← pattern (either first alt) (.tuple [.bool, .int]) none
+-    lookup "y" : M _).run { model := default, units := #[default] }
+-  for (outer, alt) in [(false, second wild), (true, second wild),
+-      (false, pair y wild), (false, second (either y wild))] do
+-    match check outer alt with
+-    | .error d => unless d.msg == "every alternative must bind y, with one type" do
+-        throw (IO.userError d.msg)
+-    | .ok _ => throw (IO.userError "accepted inconsistent or-pattern bindings")
+-  for alt in [second y, second (either y y)] do
+-    let .ok (some (.int, _), _) := check false alt |
+-      throw (IO.userError "lost a consistent or-pattern binding")
+-
+--- A { n: y } | B { n: y, n: _ } must not count a binding it discards.
+-#eval show IO Unit from do
+-  let n : Ident := ⟨"n", default⟩
+-  let y := Pattern.mk (.path ⟨[⟨"y", default⟩], default⟩) default
+-  let arm := fun tag fields => Pattern.mk (.named ⟨[⟨tag, default⟩], default⟩ fields false) default
+-  let ctor := fun tag => Ctor.mk tag [⟨"n", .int⟩]
+-  let st : St :=
+-    { model := default, units := #[default],
+-      types := #[⟨"V", .variant [ctor "A", ctor "B"]⟩] }
+-  let check := fun extra => (pattern (.mk (.or [arm "A" [(n, some y)],
+-    arm "B" ((n, some y) :: extra)]) default) (.def_ 0) none).run st
+-  let .ok _ := check [] | throw (IO.userError "rejected distinct field slots")
+-  for sub in [Pattern.mk .wild default, .mk (.bool false) default] do
+-    match check [(n, some sub)] with
+-    | .error d => unless d.msg == "field n is matched twice" do throw (IO.userError d.msg)
+-    | .ok _ => throw (IO.userError "accepted a repeated variant field")
+-
+ end Surface.Check.StaticTest

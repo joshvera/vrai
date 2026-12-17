@@ -366,7 +366,9 @@ class Gen:
         if self.chance(0.1):
             return "_"
         parts = [self.field_pat(binds, "a", "Int", d, in_match)]
-        if self.chance(0.7):
+        if self.chance(0.05):
+            parts.append(self.field_pat(binds, "a", "Int", d, in_match))   # a repeated field
+        elif self.chance(0.7):
             parts.append(self.field_pat(binds, "b", "Int", d, in_match))
         else:
             parts.append("..")
@@ -393,7 +395,8 @@ class Gen:
             return "_"
         tag = "W::Tag" if self.on["qualified"] and self.chance(0.4) else "Tag"
         parts = [self.field_pat(binds, "a", "Int", d, in_match)]
-        parts.append(self.field_pat(binds, "b", "Int", d, in_match) if self.chance(0.7) else "..")
+        second = "a" if self.chance(0.05) else "b"       # now and then a repeated field
+        parts.append(self.field_pat(binds, second, "Int", d, in_match) if self.chance(0.7) else "..")
         return f"{tag} {{ " + ", ".join(parts) + " }"
 
     # -- statements ----------------------------------------------------------------------
