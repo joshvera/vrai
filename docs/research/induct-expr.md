@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 27
+# F0019 expression induction, #440 checkpoint 28
 
 ## Interface change request for #440, recorded option conversions
 
@@ -235,6 +235,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 28 follows the scan across consecutive nonempty literal
+sequence domains. `ScanTrace.seqHeads` reads the actual indexed loop.
+At each binder, `SeqPrefix` gives the name, pattern type, layout and
+positive budget. If the domain is a nonempty sequence literal recorded
+at a sequence type, the scan visited every element two fuel units below
+the binder budget and continued with one less unit for the next binder.
+`ScanTrace.firstSequence` retains the depth of these visits.
+
+This projection requires no assumption about the length of an
+enumerated type or set. Recovering their visits, relating the pattern
+writes to the final reads and applying the child induction in extended
+scopes remain in `sequenceBinder`. The sketch has 22 named obligations.
 
 Checkpoint 27 recovers the first sequence binder from the scan.
 `ScanTrace.firstSequence` proves that the first binder has fuel,
@@ -712,7 +725,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 250 named results for dependencies outside `propext`,
+It checks 251 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.
@@ -723,6 +736,11 @@ or action. A tuple let, a match arm and
 a negative action probe exercise a Bool shadow of an outer Int. The
 outer Int must return, the inner Bool recording must survive and neither
 the second tuple name nor the internal tuple slot may escape.
+
+A nonempty literal before another binder requires at least two units
+for the binder loop. The control recovers the second recording and
+all first-domain visits. An empty literal with just one unit requires
+no suffix evidence, even with more binders in the source.
 
 The first-binder proof controls exclude a tuple pattern and a name
 with no pattern recording. A single name with a recorded type and a

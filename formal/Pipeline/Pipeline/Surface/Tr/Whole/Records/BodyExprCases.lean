@@ -419,7 +419,8 @@ theorem Cases.translate (casesAt : Cases rs c)
       exact go.seqLeaf plain here.toFrame here.path checked layout (collectionRead read)
         (fun visit => step (.sequence under here.path visit))
     | cons b bs =>
-      have first : SeqHead c b := (go.budget here.path).2.2.2.2
+      have node := (go.budget here.path).2.2.2
+      have first : SeqHead c b := node.2.1
       exact False.elim (pending first)
   | setOf | mapOf => exact False.elim (pending (go.budget here.path).2.2.2)
   | call | method | quant | if_ =>

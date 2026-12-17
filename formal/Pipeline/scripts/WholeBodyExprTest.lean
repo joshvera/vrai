@@ -31,6 +31,23 @@ example (a z : Check.St) (d : Nat) (x y : Ident) (p q : Span) (e f : Expr)
   obtain ⟨k,v,rfl,checked,ty⟩ := seqValueDomainRun term
   exact ⟨k,b,v,t,h,j,rfl,checked,ty,record,bound⟩
 
+open Surface Pipeline.Surface.Tr in
+example (c : Cx) (visit : Nat → Expr → Prop) (n : Nat) (a b : Binder) (bs : List Binder)
+    (x : Expr) (xs : List Expr) (domain : LiteralDomain c a (x::xs))
+    (steps : SeqPrefix c visit n (a::b::bs)) :
+    1 < n ∧ SeqHead c b ∧ ∀ e ∈ x::xs, visit (n-2) e := by
+  obtain ⟨elements,rest⟩ := steps.2.2 x xs domain
+  have pos : 0 < n-1 := rest.1
+  exact ⟨by omega,rest.2.1,elements⟩
+
+open Surface Pipeline.Surface.Tr in
+example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (bs : List Binder)
+    (first : SeqHead c (.mk pat (.in_ (.mk (.seq []) p)) s)) :
+    SeqPrefix c visit 1 (.mk pat (.in_ (.mk (.seq []) p)) s :: bs) := by
+  refine ⟨by decide,first,?_⟩
+  rintro x xs ⟨_,_,_,_,eq,_⟩
+  cases eq
+
 #eval show Lean.CoreM Unit from do
   let proofs := [
     ``innerRun, ``expectedResult, ``traceExpr, ``stepValue, ``traceHead, ``traceSuffixes,
@@ -65,7 +82,8 @@ example (a z : Check.St) (d : Nat) (x y : Ident) (p q : Span) (e f : Expr)
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
     ``seqChecksRun, ``seqValueDomainRun,
-    ``seqConsRun, ``ScanTrace.firstSequence, ``ScanTrace.setBinders, ``ScanTrace.keyBinders, ``ScanTrace.mapBinders,
+    ``seqConsRun, ``ScanTrace.seqHeads, ``ScanTrace.firstSequence,
+    ``ScanTrace.setBinders, ``ScanTrace.keyBinders, ``ScanTrace.mapBinders,
     ``seqBodyRun, ``closedLength, ``foldTerm, ``SeqInputs.term, ``SeqInputs.translate,
     ``seqLeafRun, ``VisitPath.seqSpace, ``Descent.seqLeaf,
     ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,

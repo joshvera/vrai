@@ -30,6 +30,18 @@ def SeqHead (c : Cx) (b : Binder) : Prop :=
   ∃ id ps p dom sp u t, b = .mk (.mk (.path ⟨[id],ps⟩) p) dom sp ∧
     c.patTyRec c.unit p = some u ∧ c.lay u = .ok t
 
+def LiteralDomain (c : Cx) (b : Binder) (es : List SExpr) : Prop :=
+  ∃ pat p s t, b = .mk pat (.in_ (.mk (.seq es) p)) s ∧
+    BodyLimits.typed c p = some (.seq t)
+
+/-- Only the first binder is unconditional. A recorded nonempty literal
+sequence supplies all its element visits and advances the scan. -/
+def SeqPrefix (c : Cx) (visit : Nat → SExpr → Prop) : Nat → List Binder → Prop
+  | _, [] => True
+  | n, b :: bs => 0 < n ∧ SeqHead c b ∧
+    ∀ x xs, LiteralDomain c b (x::xs) →
+      (∀ e ∈ x::xs, visit (n-2) e) ∧ SeqPrefix c visit (n-1) bs
+
 /-- The constructor-specific tests in the selected expression scan.
 The not guard observes only the final lookup, before any reasoning about
 the operand's checker run. -/
@@ -38,7 +50,8 @@ def NodeChecks (c : Cx) (sp : Span) (n : Nat) : ExprKind → Prop
   | .setOf _ bs _ => bs ≠ []
   | .mapOf key _ bs => bs ≠ [] ∧ BodyLimits.keyMatches key bs = true
   | .seqOf _ [] _ => 2 < n
-  | .seqOf _ (b :: _) _ => 1 < n ∧ SeqHead c b
+  | .seqOf _ (b :: bs) _ => 1 < n ∧ SeqHead c b ∧ (c.wantAtRec c.unit sp = none →
+      ∃ d, SeqPrefix c (fun j e => BodyLimits.Scanned d c j (.value e)) (n-1) (b::bs))
   | .block (.mk ss _ _) => NamedLets c ss → NameReads c ss
   | .match_ x arms => c.wantAtRec c.unit sp = none → ∀ k t, n = k+2 →
       c.checkTy x.sp = .ok t → ArmScan c t k arms
@@ -413,9 +426,82 @@ private theorem seqBinderLayout {p u a} (ok : layout c p u = .ok a) :
     contradiction
   | some t => exact ⟨t,by rw [Cx.lay,h]; rfl⟩
 
+private abbrev Flag := Option Bool × Unit
+
+private theorem readPrefix {visit : Nat → SExpr → Prop} {i : Nat} {out : Flag} {bs : List Binder}
+    {f : Binder × Nat → Flag → Except Problem (ForInStep Flag)}
+    (loop : forIn (bs.zipIdx i) (none,()) f = .ok out)
+    (pass : ∀ b j r, f (b,j) (none,()) = .ok r →
+       0 < n-j ∧ SeqHead c b ∧ ∀ x xs, LiteralDomain c b (x::xs) →
+         (∀ e ∈ x::xs, visit (n-j-2) e) ∧ r = .yield (none,())) :
+    SeqPrefix c visit (n-i) bs := by
+  induction bs generalizing i with
+  | nil => trivial
+  | cons b bs ih =>
+    rw [List.zipIdx_cons,List.forIn_cons] at loop
+    obtain ⟨_,head,rest⟩ := splitOK loop
+    obtain ⟨pos,shape,next⟩ := pass b i _ head
+    refine ⟨pos,shape,?_⟩
+    intro x xs literal
+    obtain ⟨reads,yield⟩ := next x xs literal
+    rw [yield] at rest
+    refine ⟨reads,?_⟩
+    rw [Nat.sub_sub]
+    exact ih rest
+
+private theorem visitElements {xs : List SExpr} {u : PUnit} {f : SExpr → Result}
+    (loop : forIn xs PUnit.unit (fun x _ => do f x; pure (.yield PUnit.unit)) = .ok u) :
+    ∀ x ∈ xs, f x = .ok () := by
+  induction xs with
+  | nil => intro x mem; contradiction
+  | cons x xs ih =>
+    rw [List.forIn_cons] at loop
+    obtain ⟨_,step,rest⟩ := splitOK loop
+    obtain ⟨_,read,done⟩ := splitOK step
+    cases done
+    intro e mem
+    rcases List.mem_cons.mp mem with rfl | mem
+    · exact read
+    · exact ih rest e mem
+
+theorem seqHeads {visit : ValueVisit} {sc : ScanCx} {bs out}
+    (h : domains visit sc n .sequence bs = .ok out) :
+    SeqPrefix sc.toCx (fun j e => visit sc j e = .ok ()) n bs := by
+  rw [domains] at h
+  obtain ⟨out,loop,done⟩ := splitOK h
+  apply readPrefix (n := n) loop
+  intro b j r head
+  obtain ⟨pat,dom,s⟩ := b
+  obtain ⟨_,cost,rest⟩ := splitOK head
+  refine ⟨enough cost,?_⟩
+  by_cases simplePat : (Mode.sequence == Mode.sequence && (simple pat).isNone) = true
+  · rw [ite_eq_left simplePat] at rest
+    obtain ⟨_,bad,_⟩ := splitOK rest
+    contradiction
+  rw [ite_eq_right simplePat] at rest
+  obtain ⟨_,_,typedStep⟩ := splitOK rest
+  split at typedStep
+  · rename_i u hit
+    obtain ⟨_,lay,last⟩ := splitOK typedStep
+    obtain ⟨t,read⟩ := seqBinderLayout lay
+    obtain ⟨id,ps,p,rfl⟩ := seqPattern pat simplePat
+    refine ⟨⟨id,ps,p,dom,s,u,t,rfl,hit,read⟩,?_⟩
+    rintro x xs ⟨pat,sp,_,y,eq,ty⟩
+    cases eq
+    simp only [simple,Option.isNone_some,Bool.false_eq_true,↓reduceIte,
+      _root_.Surface.Expr.sp,ty,_root_.Surface.Expr.k,List.isEmpty_cons] at last
+    rw [ite_eq_right (by decide),ite_eq_left (by decide)] at last
+    obtain ⟨_,elements,finish⟩ := splitOK last
+    cases finish
+    exact ⟨visitElements elements,rfl⟩
+  · contradiction
+
+/-- Retain the scan depth for each literal element. The binder loop uses
+one unit per binder and the element visit starts two units below it. -/
 theorem firstSequence {x b bs f}
     (h : Scanned (d+1) c n (.value (.mk (.seqOf x (b :: bs) f) s))) :
-    1 < n ∧ SeqHead c b := by
+    1 < n ∧ SeqHead c b ∧ (c.wantAtRec c.unit s = none →
+      SeqPrefix c (fun j e => Scanned d c j (.value e)) (n-1) (b::bs)) := by
   obtain ⟨pat,dom,sp⟩ := b
   change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
   obtain ⟨_,_,flow⟩ := splitOK h
@@ -423,25 +509,14 @@ theorem firstSequence {x b bs f}
   simp only [_root_.Surface.Expr.k,List.isEmpty_cons,Bool.not_true,Bool.false_and,
     Bool.false_eq_true,↓reduceIte] at tail
   obtain ⟨_,reached,_⟩ := splitOK tail
-  simp only [domains,List.zipIdx_cons,List.forIn_cons] at reached
-  obtain ⟨_,loop,_⟩ := splitOK reached
-  obtain ⟨_,step,_⟩ := splitOK loop
-  obtain ⟨_,cost,head⟩ := splitOK step
-  have room := enough cost
-  refine ⟨by change 0 < left c s n - 1 - 0 at room; unfold left at room; omega,?_⟩
-  by_cases simplePat : (Mode.sequence == Mode.sequence && (simple pat).isNone) = true
-  · rw [ite_eq_left simplePat] at head
-    obtain ⟨_,bad,_⟩ := splitOK head
-    contradiction
-  rw [ite_eq_right simplePat] at head
-  obtain ⟨_,_,typed⟩ := splitOK head
-  split at typed
-  · rename_i u hit
-    obtain ⟨_,lay,_⟩ := splitOK typed
-    obtain ⟨t,read⟩ := seqBinderLayout (c := c) lay
-    obtain ⟨id,ps,p,rfl⟩ := seqPattern pat simplePat
-    exact ⟨id,ps,p,dom,sp,u,t,rfl,hit,read⟩
-  · contradiction
+  have checked : SeqPrefix c (fun j e => Scanned d c j (.value e))
+      (left c s n - 1) (.mk pat dom sp :: bs) := seqHeads reached
+  have pos := checked.1
+  have first := checked.2.1
+  refine ⟨by unfold left at pos; omega,first,?_⟩
+  intro plain
+  unfold left at checked
+  simpa only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] using checked
 
 private theorem seqLeafRoom {x filter}
     (h : Scanned (d+1) c n (.value (.mk (.seqOf x [] filter) s))) : 2 < n := by
@@ -477,7 +552,8 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
   case seqOf _ bs _ =>
     cases bs
     · exact seqLeafRoom ok
-    · exact firstSequence ok
+    · obtain ⟨room,first,steps⟩ := firstSequence ok
+      exact ⟨room,first,fun plain => ⟨d,steps plain⟩⟩
   case block b => cases b; exact blockReads ok
   case bitVec => exact digits ok
   case seq => exact seqRoom ok

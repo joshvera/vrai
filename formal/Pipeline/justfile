@@ -216,7 +216,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked shadowing and retained writes across tuple lets, match arms and an action probe' "$log"
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprTyped Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprNat Pipeline.Surface.Tr.Whole.Records.BodyExprSequence Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 250 expression axiom reports' "$log"
+    grep -Fxq 'Verified 251 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
     grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
     grep -Fxq 'Checked typed chains with inferred and expected containers and skipped bit-vector prefixes' "$log"

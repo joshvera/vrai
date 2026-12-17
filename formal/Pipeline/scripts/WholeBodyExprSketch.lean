@@ -210,8 +210,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       have layout := rawLayout
       rw [ty] at layout
       obtain ⟨σ,rfl,elem⟩ := seqLayout layout
-      have first : 1 < n+1 ∧ SeqHead c b := (budget reached.path).2.2.2
-      obtain ⟨room,id,ps,p,dom,sp,recorded,t,rfl,record,lay⟩ := first
+      have node := (budget reached.path).2.2.2
+      have room : 1 < n+1 := node.1
+      obtain ⟨walkDepth,steps⟩ := node.2.2 plain
+      obtain ⟨id,ps,p,dom,sp,recorded,t,rfl,record,lay⟩ := node.2.1
       obtain ⟨i,ty,pre,post,bound,depth,domain,write,localRun,suffix⟩ := seqConsRun binders
       obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by omega⟩
       have inputs : SeqInputs Φ σ x filter (k+1) Γ c
