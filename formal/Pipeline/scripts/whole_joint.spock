@@ -18,9 +18,9 @@ impl Cell {
     fn named(s: Cell, t: Cell) -> Bool { t.value == s.value }
     action refresh(self) -> Cell { Cell { value: N } }
     action pick(self) -> Cell { let x = one_of({N}); Cell { value: x } }
-    fn ranged() -> Temporal { always(|s: Cell| s.value in 0..=N) }
-    fn member() -> Temporal { always(|s: Cell| {1 -> 1}.contains_key(N)) }
-    fn captured() -> Temporal { always(|s: Cell| N == 1) }
+    fn ranged() -> Temporal { always(fn(s: Cell) { s.value in 0..=N }) }
+    fn member() -> Temporal { always(fn(s: Cell) { {1 -> 1}.contains_key(N) }) }
+    fn captured() -> Temporal { always(fn(s: Cell) { N == 1 }) }
     fn goal() -> Temporal { eventually(always(Cell::ok)) }
     fn live() -> Temporal { leads_to(Cell::ok, Cell::ok) }
 }

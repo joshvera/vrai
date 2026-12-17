@@ -324,15 +324,20 @@ private def formula (cs : List Constants.Binding) (cx : Cx) : Nat → SExpr → 
     | .mk (.path _) _ => predicate cs cx.st e
     | .mk (.closure [.mk x _ _] body) _ =>
       let inner := cx.bindVar x.text "self"
-      match body with
+      -- A typed fn has an explicit block. The direct trProp controls
+      -- also exercise the same expression without that block.
+      let (fuel,term) : Nat × SExpr := match body with
+        | .mk (.block (.mk [] tail _)) _ => (997,tail)
+        | _ => (999,body)
+      match term with
       | .mk (.binary .in_ lhs (.mk (.range lo hi _) _)) _ =>
-        -- trBinary 998 checks all three arguments with trAt 997.
-        return (← operand cs inner 996 lhs) ++ (← operand cs inner 996 lo) ++
-          (← operand cs inner 996 hi)
+        -- trBinary checks all three arguments directly with trAt.
+        return (← operand cs inner (fuel - 3) lhs) ++ (← operand cs inner (fuel - 3) lo) ++
+          (← operand cs inner (fuel - 3) hi)
       | .mk (.method (.mk (.map [(.mk (.int _) _,.mk (.int _) _)]) _) m [.mk _ v]) _ =>
         guard (m.text == "contains_key")
-        Assumptions.expressionSites cs inner 996 v
-      | _ => Assumptions.expressionSites cs inner 999 body
+        Assumptions.expressionSites cs inner (fuel - 3) v
+      | _ => Assumptions.expressionSites cs inner fuel term
     | .mk (.call (.mk (.path ⟨[op],_⟩) _) args) _ =>
       guard (["always","eventually","leads_to"].contains op.text)
       return (← args.mapM fun (.mk _ a) => formula cs cx n a).flatten
@@ -441,20 +446,44 @@ private def setContains (g : Graph) (st : Check.St) : Except String Unit := do
   let .error (.ambiguous p) := trace g alias 20000 | throw "aliased lookup escaped"
   unless p.group == "properties" && p.item == 2 do throw "wrong ambiguous read"
 
+/-- The current parser wraps the body of fn(s: Cell) in a block.
+Exercise the expression-only translator inputs as well, keeping the
+same recorded names, types, arguments and request positions. -/
+private def directClosures (g : Graph) (st : Check.St) : Except String Unit := do
+  let mut defs := st.fnDefs
+  for key in ["Cell::captured","Cell::ranged","Cell::member"] do
+    let some (f,u) := defs.get? key | throw s!"missing {key}"
+    let .mk [] (.mk (.call op [.mk none (.mk (.closure ps
+        (.mk (.block (.mk [] term _)) _)) clo)]) outer) loc :=
+      f.body | throw s!"expected typed closure with block in {key}"
+    let tail : SExpr := .mk (.call op [.mk none (.mk (.closure ps term) clo)]) outer
+    defs := defs.insert key ({ f with body := .mk [] tail loc },u)
+  let direct := { st with fnDefs := defs }
+  let some (.mk (.seq refs) _) := settingIn st.model.entries "properties" |
+    throw "missing direct properties"
+  let (_,S) ← stateOf direct
+  for ref in refs do
+    discard (trProp direct S ref)
+  let xs ← (trace g direct 20000).mapError (fun why => reprStr why)
+  unless actual xs == (← expected g direct) &&
+      (modelReads "properties" xs).map Use.fuel == [997,996,996] do
+    throw "direct closure budgets"
+  setContains g direct
+
 def differential (g : Graph) : Except String Unit := do
   unless g.models.length == 10 do throw "joint fixture model count"
   let mut count := 0
   for m in g.models do
-    let st ← Front.run g m
+    let st ← (Front.run g m).mapError (fun why => s!"{m}: {why}")
     let want ← expected g st
     let xs ← (trace g st 20000).mapError (fun why => s!"{m}: {repr why}")
     let got := actual xs
     unless got == want do throw s!"{m}: local reads {repr want}, joint reads {repr got}"
     count := count + want.length
     if m == "shadow" then
-      setContains g st
+      directClosures g st
       let group := fun k => (want.filter (·.group == k)).map ReadAt.fuel
-      unless group "assumptions" == [993,997] && group "properties" == [997,996,996] &&
+      unless group "assumptions" == [993,997] && group "properties" == [995,994,994] &&
           group "next" == [996] &&
           group "fairness" == [992] do throw "missing budget reproducers"
   unless count == 60 do throw s!"expected 60 source reads, found {count}"
