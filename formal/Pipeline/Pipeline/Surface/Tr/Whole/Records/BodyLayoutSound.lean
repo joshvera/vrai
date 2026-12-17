@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyLayoutDiagnosis
+import Pipeline.Surface.Tr.Whole.Records.BodyGuardRecorded
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
@@ -37,6 +37,22 @@ theorem casesOfScan (v : Valid frame g m p) (input : InputFor p rs)
     have source : Source q := ⟨rs,request,shape⟩
     have eligible : Eligible Source q := ⟨source,rs,request⟩
     exact .inl ⟨S,source,eligible,eligible,fun _ mem => ⟨eligible,mem⟩⟩
+
+/-- Preserve the selected input on success. On failure, separate named
+source evidence from the remaining statement and recursive visits. -/
+theorem requestCases (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) :
+    (∃ S, Covered (checkedBodies Source) { p with S }) ∨
+      ∃ problem, BodyLimits.scan p.st = .error problem ∧
+        (Named rs problem ∨ OpenVisit rs problem) := by
+  rcases casesOfScan v input selected with covered | ⟨problem,bad,_⟩
+  · exact .inl covered
+  have init : p.st.callables.get? rs.initial.key = some (.action [] rs.state) := by
+    rw [input.initial]; exact input.initSig
+  have next : p.st.callables.get? rs.next.key = some (.action [rs.state] rs.state) := by
+    rw [input.next]; exact input.nextSig
+  exact .inr ⟨problem,bad,visitFailure v.checked input.initSig selected bad
+    (guardReads init next v.checked selected)⟩
 
 theorem result (request : Selected p rs)
     (shape : Front.lay p.st Front.layDepth rs.state = some p.S)
