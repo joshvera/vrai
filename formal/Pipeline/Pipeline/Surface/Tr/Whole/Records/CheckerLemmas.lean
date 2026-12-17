@@ -1,8 +1,6 @@
-import Pipeline.Surface.Tr.Whole.Records.CheckerLower
-import Pipeline.Surface.Tr.Whole.Records.CheckerDistinct
+import Pipeline.Surface.Tr.Whole.Records.CheckerTrace
 
-/-! F0019, #440, checker checkpoint 1. Drafts only. The three local pass
-proofs below remain open. Import CheckerSchedule for proved results. -/
+/-! F0019, #440. Declaration setup remains open. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory
 open _root_.Surface
 open _root_.Surface.Check (St)
@@ -24,14 +22,19 @@ Show freshness at registration after checking the signature types. -/
 private theorem visitEffects (w : History g m st) (v : Visit) (mem : v ∈ w.visits) :
     Stable v.before v.after ∧
     (BodyLimits.Declaration.Distinct st → Growth v.before v.after) := by
-  sorry
+  obtain ⟨p⟩ := phases w
+  have effect := Pass.completed w v mem
+  exact ⟨effect.input,fun d =>
+    effect.growth (((Pass.logs p).2.2 v mem).sublist.nodup (Pass.unique d).order)⟩
 
 /-- A model or spec can refer to a generic callable for the first time.
 The job added by ensureMono is still pending at this boundary. -/
 private theorem loweringEffects (p : Phases w) :
     Stable p.defined p.lowered ∧
     (BodyLimits.Declaration.Distinct st → Growth p.defined p.lowered) := by
-  sorry
+  have effect := Pass.model p
+  exact ⟨effect.input,fun d =>
+    effect.growth ((Pass.logs p).2.1.unique (Pass.unique d)).order⟩
 
 private theorem completedAccount (w : History g m st)
     (selected : BodyLimits.roots st = .ok rs) :
