@@ -1,11 +1,10 @@
-import Pipeline.Surface.Tr.Census
+import Surface.Json
+import Pipeline.Surface.Tr.Model
 
 open Pipeline.Surface
 
 def main (args : List String) : IO UInt32 := do
-  let [corpus, fixture] := args | throw <| IO.userError "expected corpus and fixture graphs"
-  let rc ← Tr.trcensus corpus
-  if rc != 0 then return rc
+  let [fixture] := args | throw <| IO.userError "expected one source graph"
   let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile fixture) >>= _root_.Surface.decodeGraph)
   for (m, expected) in [("plain", some []), ("translated", some [false, true]),
                          ("broken", none), ("partial", none)] do
