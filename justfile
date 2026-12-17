@@ -645,6 +645,12 @@ history-ladder:
 history-cases:
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --bin spock cases::tests
 
+# F0027 M4. Exercise the experimental CLI and the ordinary coverage controls.
+history-cli:
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test history -- --nocapture
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test check
+    cd spock && cargo +1.97 test --locked -p spock-cli --test check
+
 # Dispatch the checked-in workflow on a pushed branch. All builds run on GitHub.
 pipeline-run branch:
     gh workflow run pipeline.yml --ref {{quote(branch)}}
