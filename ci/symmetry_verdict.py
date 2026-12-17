@@ -32,7 +32,7 @@ def compare(binary, panel, limit, order):
     result = subprocess.run(
         [binary, "--ignored", "--exact", "search::keep_bridge::serve", "--nocapture"],
         input="\n".join(["begin", *order, "finish", "inspect", ""]),
-        env={**os.environ, "KEEP_FIXTURE": str(fixture)},
+        env={**os.environ, "KEEP_FIXTURE": str(fixture), "KEEP_PANEL": panel},
         check=True, text=True, stdout=subprocess.PIPE, timeout=30,
     )
     start, first, second, finish, inspect = [
