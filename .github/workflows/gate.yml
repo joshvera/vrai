@@ -397,6 +397,9 @@ jobs:
   spec-freeze:
     needs: changes
     if: needs.changes.outputs.spec-freeze == 'true'
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/spec-freeze.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}

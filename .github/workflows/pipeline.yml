@@ -133,6 +133,11 @@ jobs:
           ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
           cd ..
           python3 ci/elabdiff.py graphs graphs.jsonl src
+      - name: Compare projected fairness labels, closure and trigger evidence (#255, #163)
+        run: |
+          (cd spock && cargo +1.97 build -q --release -p spock-cli)
+          (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
+          SPOCK_EXPORT=spock/target/release/examples/surface_ast_dump python3 -B ci/obligations_test.py
       - name: census of the models the typed translator accepts, none that spock refuses
         run: |
           formal/Pipeline/.lake/build/bin/pipeline trcensus graphs.jsonl > /dev/null
@@ -222,7 +227,6 @@ jobs:
         run: python3 ci/elabdiff.py discipline formal/Pipeline/.lake/build/bin/pipeline spock/target/release/examples/surface_ast_dump spock ci/discipline_expected.txt
       - name: reconcile headline coverage with the corpus and both temporal checkers
         run: |
-          (cd spock && cargo +1.97 build -q --release -p spock-cli)
           python3 ci/props_test.py
           python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump
       - name: remember that these inputs passed (ci/memo.py)

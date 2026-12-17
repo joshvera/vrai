@@ -1,5 +1,6 @@
 {
   "cache": "b18b3e7f502e4d56c9ba71ed63ed79d2db30d289a39b999ddff7883417a2e114",
+  "exports": "3b84a61aff4d3c56a73ecaca3387c6404fe69ad95cc564da8f38f889fe04ac58",
   "graphs": {
     "examples/effects/init_order.spock": "8ed297057e51d2a90d5606375bbbc510171a22b676a59ebc7be12922c41dcb88",
     "examples/effects/keyed_log.spock": "bd14652b047b9f2e1fd1f39033ddfe346aeae7ee89fd475811e8264b96e68b1c",

@@ -1,5 +1,7 @@
 """Run the workflow's freeze step against real, divergent Git trees."""
 
+from contextlib import redirect_stderr
+import io
 import os
 from pathlib import Path
 import re
@@ -8,6 +10,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 import spec_freeze
 import spec_freeze_isolated as isolated
@@ -178,6 +181,64 @@ class FreezeGate(unittest.TestCase):
         (self.repo / ".git/shallow").write_text(base + "\n")
         with self.assertRaises(subprocess.CalledProcessError):
             self.decision(base, base)
+
+
+class FreezeImage(unittest.TestCase):
+    """Use the real command construction with a disposable Docker CLI stand-in."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.log = root / "commands"
+        docker = root / "docker"
+        docker.write_text("""#!/bin/sh
+echo "$*" >> "$LOG"
+if [ "$1" = pull ]; then
+  if [ "$(grep -c '^pull ' "$LOG")" -le "$FAILURES" ]; then exit 1; fi
+else
+  exit "$RUN_STATUS"
+fi
+""")
+        docker.chmod(0o755)
+        self.enterContext(patch.dict(os.environ, PATH=f"{root}:/usr/bin:/bin", LOG=str(self.log),
+                                     FAILURES="0", RUN_STATUS="0"))
+        self.enterContext(patch("os.getuid", return_value=1000))
+        self.sleep = self.enterContext(patch.object(isolated, "sleep"))
+        self.stderr = self.enterContext(redirect_stderr(io.StringIO()))
+        self.addCleanup(isolated.pull_image.cache_clear)
+
+    def run_phase(self, cwd: str) -> None:
+        isolated.container(Path("/toolchain"), cwd, [], ["/tool/bin/lean"])
+
+    def test_retry_then_use_one_pinned_image_offline_for_both_phases(self) -> None:
+        os.environ["FAILURES"] = "2"
+        self.run_phase("/src/Fixture")
+        self.run_phase("/check")
+        commands = [line.split() for line in self.log.read_text().splitlines()]
+        self.assertEqual([cmd[0] for cmd in commands], ["pull"] * 3 + ["run"] * 2)
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [5, 10])
+        image = commands[0][-1]
+        self.assertRegex(image, r"^ghcr\.io/vrai-lang/fragment-ci@sha256:[0-9a-f]{64}$")
+        for cmd in commands:
+            self.assertIn(image, cmd)
+        for cmd in commands[-2:]:
+            for flag in ("--pull=never", "--network=none", "--read-only", "--cap-drop=ALL"):
+                self.assertIn(flag, cmd)
+
+    def test_pull_exhaustion_stops_before_any_phase(self) -> None:
+        os.environ["FAILURES"] = "3"
+        with self.assertRaisesRegex(OSError, "infrastructure.*pull.*3 attempts"):
+            self.run_phase("/check")
+        self.assertEqual([line.split()[0] for line in self.log.read_text().splitlines()], ["pull"] * 3)
+        self.assertEqual(self.stderr.getvalue().count("retrying"), 2)
+
+    def test_phase_failure_is_never_retried(self) -> None:
+        os.environ["RUN_STATUS"] = "17"
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.run_phase("/check")
+        self.assertEqual(failure.exception.returncode, 17)
+        self.assertEqual([line.split()[0] for line in self.log.read_text().splitlines()], ["pull", "run"])
 
 
 class IsolatedInputs(unittest.TestCase):

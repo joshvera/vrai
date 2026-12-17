@@ -187,9 +187,27 @@ combines checked constant and optional atom bindings with independent layout,
 initializer, step and predicate proofs. The [frame](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Constants.lean)
 matches each root declaration lacking a value exactly once. It retains original
 positions, source values, declaration units, binding provenance and the full
-entry list. It rejects any recorded range bound, even a literal. Otherwise
-`trBound` could read a constant outside the expression walk, as it does for
-`D` and `N` in both [Hanoi models](../spock/specs/hanoi.spock).
+entry list. `Constants.collect` needs only the plain context, atom tables,
+constant slots and value coverage, so another request frame can use it.
+
+[BoundRead](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BoundRead.lean)
+excludes recorded type bounds with a constant dependency. These reads go
+through `trBound` outside the ordinary expression walk. Look up paths in the
+bound's defining unit under the caller's instance key and follow calls in
+the callee's unit and instance. This includes initialized constants and
+reads in helper arguments and bodies. Each recorded endpoint is a root,
+even if unused. The test concerns syntactic dependencies under any caller,
+regardless of which branches execute. `Bounds.scan_iff` relates a completed
+scan of a root to the inductive read relation. Exhaustion stops the census.
+
+`literalBound` derives the exact integer term and preserves the exclusive
+flag. [FIFO](../spock/specs/fifo.spock#L14-L15) passes with endpoints 0
+and 1. Both [Hanoi models](../spock/specs/hanoi.spock#L10-L12) read `D` and
+`N`. The [helper fixture](../formal/Pipeline/scripts/whole_bounds.spock)
+reads an initialized constant through two calls and shadows it in a
+separate bound. It also checks the recordings for `Box { END: END }` and
+`Box { END }`. Both read the constant unless a local shadows it. Shorthand
+uses the field name's span in the helper's unit and instance.
 
 [ValueCoverage](research/whole-constants-frame.md) checks all bindings in a
 closed context, then visits every selected body and supported callee. The
@@ -208,11 +226,11 @@ checks the recording and translations on both fixtures and audits the proofs.
 
 `whole-model-refusals` checks 119 of the same 264 identities. Of 64 that
 first encounter constants, 58 stop at other requests, one at ordering and
-five at range bounds. Of 55 after atoms, 50 stop at other entries, one at
-range bounds and three at unsupported values. Only
-`missionaries_and_cannibals.three_each` reaches the one-integer-field check.
-It fails there. That brings the combined count reaching record checks to
-62 of 264. No new model reaches layout or body review or gains admission.
+five at `BoundRead`. Of 55 after atoms, 50 stop at other entries and three
+at unsupported values. Both `fifo.three_messages` and
+`missionaries_and_cannibals.three_each` reach the one-integer-field check
+and fail there. This raises the combined count reaching record checks from
+62 to 63 of 264. No new model reaches layout or body review or gains admission.
 [Issue #440](https://github.com/vrai-lang/vrai/issues/440) tracks family body rules.
 
 **Closed assumptions (#248, #249, experimental).**
@@ -436,6 +454,48 @@ result and rejects expansion on error. Serial Spock search stops at the first
 error, as described in the [scope ledger](research/scope-ledger.md). This
 theorem makes no claim about serial search order.
 
+### Experimental temporal obligations
+
+Use `just experimental-obligations GRAPH MODEL` on the source export of one
+bound model. Save stdout and use `just experimental-obligations-recheck GRAPH MODEL SAVED`
+to recompute it. Replay compares the graph SHA-256 and the entire ordered
+report, including positions, binder values, empty families and duplicates.
+Each valuation needs its own check. Both commands require the Pipeline executable.
+
+The [report](../formal/Pipeline/Pipeline/ObligationReport.lean) answers three questions.
+
+* Which full-state steps count? Each weak or strong clause evaluates its
+  action independently of next. Both enabledness and occurrence require
+  a change of view. Occurrence additionally requires the actual target.
+  `constrained` checks enabledness inside the model, while `engine` also
+  counts alternatives pruned by constraints. Both follow the same legal
+  edges, with implicit stuttering. `activationCore` checks whether the clause
+  can be continuously enabled (weak) or infinitely often enabled (strong)
+  on a fair run. A reachable enabled state alone does not establish this.
+* Does every reachable prefix extend? `good` lists states admitting fair
+  suffixes. `unextendedPrefix` ends outside that set. Exit zero requires an
+  admitted initial state and closure in both readings. Failure, including
+  a fault in any fairness alternative or view, reports `inconclusive` and
+  exits nonzero. The search limit is 4,096 states.
+* Does the trigger occur on a fair run? For a root state implication test
+  only the initial position. For an always implication or leads-to, test
+  every reachable position. The second leads-to row asks whether a later
+  answer is ever owed. A prefix of state indices ends at the witness or
+  trapped trigger. The report distinguishes an unreachable trigger, absence
+  at initialization and having no fair run at all.
+
+Exit zero concerns closure alone. Inspect safety and each property separately.
+The property search is a graph diagnostic, including counterexample seeds
+even when another prefix is trapped. Unsupported contexts have no success
+verdict. The [proofs](../formal/Pipeline/Pipeline/Obligations.lean) cover
+the evaluated labels, closure and state hits on the validated graph.
+They do not certify the exporter, source correspondence, or the diagnostic
+search. Ordinary `props`, independent safety and both refinement guards
+remain unchanged. Projected fairness is experimental for ordinary
+unconstrained models only. The engine comparison in
+`just experimental-obligations-test` uses the release Spock CLI, source
+`ast_dump`, `walk_dump` and Pipeline on the [distinguishing models](../formal/Pipeline/scripts/obligations.spock).
+
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
@@ -453,6 +513,8 @@ In `refuted`, the bit really does stay off, which also violates the invariant th
 In `mixed`, one property holds and another is unsupported. Neither individual success
 justifies aggregate success. Closure under constraints and checking whether an implication's
 trigger can ever occur remain open in [#163](https://github.com/vrai-lang/vrai/issues/163).
+The [temporal obligations design](research/temporal-obligations.md) gives separate
+evidence requirements for counting steps, extending prefixes and witnessing triggers.
 
 **Guards and arm order.** A false `require` disables the branch. An evaluation error
 remains an error. A `match` selects the first matching pattern. If that arm executes
@@ -710,7 +772,10 @@ stops translation, even if the entry file defines actions with the same names.
 A stateful check reports `empty_init` if no candidate is generated or none passes
 the constraints. Assumption failures, initialization errors, undefined constraints and broken
 invariants on excluded candidates take precedence. The differential counts matching hard
-errors separately from safety agreements. A backend timeout prevents agreement. Any
+errors separately from safety agreements. Before comparison, it checks that only models
+marked `assumptions_only` by `pipeline census` return `no_states` with a Boolean assumption
+result. A stateful `safe` verdict requires a positive distinct state count. Violations fail
+the run even if every engine times out. A backend timeout prevents agreement. Any
 disagreement observed on another backend still fails the comparison unless explicitly
 allowed, and the report records which backends timed out.
 

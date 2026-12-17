@@ -36,6 +36,17 @@ experimental-temporal-controls:
     python3 -B -m unittest discover -s ci -p 'test_prop_identity.py'
     SPOCK_EXPORT="$PWD/spock/target/release/examples/ast_dump" python3 -B ci/props_test.py
 
+# Experimental. The graph is the source ast_dump export for one bound entry.
+experimental-obligations graph model:
+    python3 -B ci/obligations.py {{quote(graph)}} {{quote(model)}}
+
+experimental-obligations-recheck graph model saved:
+    python3 -B ci/obligations.py {{quote(graph)}} {{quote(model)}} --recheck {{quote(saved)}}
+
+# Uses the release Spock CLI, source ast_dump, walk_dump and pipeline.
+experimental-obligations-test:
+    python3 -B ci/obligations_test.py
+
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
     cd formal/Pipeline && lake build Pipeline.Proofs.ConstrainedRefine
@@ -59,6 +70,65 @@ init-constrained-controls:
 
 init-constrained-pair:
     python3 ci/init_test.py -v Initialization.test_filtered_initial_states
+
+# Replay the #166 timings and the exact boundaries without running a solver.
+proof-timing-test:
+    #!/usr/bin/env bash
+    set -eu
+    source ci/rank/timing.sh
+    check() {
+        local expected=$1 actual=fail
+        shift
+        if within_proof_budget "$@"; then actual=pass; fi
+        [[ $actual == "$expected" ]] || { echo "$*: expected $expected, got $actual" >&2; exit 1; }
+    }
+    check pass six 6007 4806
+    check pass six 3248 3232
+    check fail six 6007 3232
+    check pass six 5000 0
+    check fail six 5001 0
+    check pass six 6000 4000
+    check fail six 6001 4000
+    check pass six 7500 5000
+    check fail six 7501 5000
+    check fail six 6000 5001
+    check fail five 5001 4806
+    for invalid in "" -1 0 1.5 1+2 9223372036854775808; do
+        check fail six "$invalid" 4806
+        check fail five "$invalid" 0
+        check fail six 6007 "$invalid"
+    done
+
+    # Mutate one field at a time in a proof that qualifies for the timing allowance.
+    constraint=State::ring_constraint
+    line="ok    specs/ewd998.spock six (proved 1808/1808 obligations; assumed constraints: $constraint; rankings certify State::liveness; agree: true)"
+    proved_all "$line" "$constraint"
+    for bad in "${line/#ok/FAIL}" "${line/1808\/1808/0\/0}" "${line/1808/1807}" "${line/true/false}"; do
+        if proved_all "$bad" "$constraint"; then
+            echo "Accepted invalid proof: $bad" >&2
+            exit 1
+        fi
+    done
+
+spock-cli-lint:
+    cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
+
+diagnostics-help:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    name=diagnostics_require_the_experimental_feature
+    check_help() {
+        # Cargo also succeeds when the integration target contains no matching test.
+        cargo +1.97 test --locked -p spock-cli --test diagnostics_cli "$@" -- --exact "$name" --format pretty --color never |
+            awk -v expected="test $name ... ok" '
+                { print }
+                $0 == expected { passed = 1 }
+                END { if (!passed) { print "Missing test result: " expected > "/dev/stderr"; exit 1 } }
+            '
+    }
+    check_help
+    check_help --features experimental-diagnostics
 
 # Compare the ordinary CLI with a clean base worktree, in both feature configurations.
 [private]
@@ -485,3 +555,56 @@ experimental-spec-controls:
 # Legacy guard coverage and the experimental refusal baseline (#418).
 negated-guards-test:
     cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture
+
+# Hosted engine-perf checks out both revisions independently of the measurement code.
+paired-engine-perf:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PYTHONPATH=spock/bench/effects:spock/bench/perf python3 -B -m unittest discover -s ci -p paired_perf_test.py
+    mkdir paired-results
+    [[ "$(git -C before rev-parse HEAD)" == "$BASE" ]]
+    [[ "$(git -C after rev-parse HEAD)" == "$HEAD_SHA" ]]
+    {
+        echo "driver=$GITHUB_SHA base=$BASE head=$HEAD_SHA backend=$BACKEND repeats=$REPEATS"
+        echo "runner=ubuntu-24.04 memory=12g cache=none"
+        rustc +1.97 -Vv
+        python3 --version
+        grep -m1 'model name' /proc/cpuinfo
+    } | tee paired-results/environment.txt
+    for side in before after; do
+        (cd "$side/spock" && cargo +1.97 build --release --locked -p spock-cli)
+        sha256sum "$side/spock/target/release/spock" | tee -a paired-results/environment.txt
+    done
+    out="$PWD/paired-results"
+    base="$PWD/before/spock/target/release/spock"
+    head="$PWD/after/spock/target/release/spock"
+    cd spock
+    vm=""
+    if [[ $BACKEND == vm ]]; then vm=",SPOCK_VM=1"; fi
+    python3 -B bench/perf/perf.py --models bench/perf/models.txt --workers 1 --repeats "$REPEATS" \
+        --engine "base=$base$vm" --engine "new=$head$vm" --out "$out/perf.json" --table | tee "$out/perf.md"
+    PYTHONPATH=bench/effects python3 -B ../ci/paired_perf.py "$base" "$head" "$out"
+    python3 -B bench/perf/perf.py --models bench/perf/models.txt --workers 1 \
+        --engine "base=$base$vm" --engine "new=$head$vm" --load "$out/perf.json" --check
+
+# F0027 reachable goal and fixed-budget flat cover baseline
+history-flat:
+    cd spock && cargo +1.97 test --locked -p spock_engine --test history -- --nocapture
+
+# F0027 M1. Run the pinned effect verdicts on both sides of the ghost feature gate.
+history-carriers:
+    cd spock && cargo +1.97 test --locked -p spock_types --test ghost_carriers --test effects --test traits
+    cd spock && cargo +1.97 test --locked -p spock_types --lib effects::cases::
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --lib effects::cases::
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost --test ghost_carriers
+    cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_engine --test effects --test traits
+
+# F0027 M2. Resolve ghost reads and pin legacy program serialization.
+history-goals-test:
+    cd spock && cargo +1.97 test --locked -p spock_types --test history_goals
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test history_goals --test traits
+    cd spock && cargo +1.97 test --locked -p spock_ir
+    cd spock && cargo +1.97 test --locked -p spock_check --test cache
+    cd spock && cargo +1.97 test --locked -p spock_engine --lib past::

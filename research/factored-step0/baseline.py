@@ -11,7 +11,7 @@ import statistics
 import subprocess
 import sys
 from dataclasses import dataclass
-from completion import completed
+from completion import completed, same_json
 
 ROOT = Path(__file__).resolve().parents[2] / "spock"
 sys.path.insert(0, str(ROOT / "bench/perf"))
@@ -88,7 +88,7 @@ def spec(name: str, source: str) -> Path:
 
 def bits(state: dict) -> int:
     holders = state["has"]
-    require([n for n, _ in holders] == [0, 1, 2] and all(type(v) is bool for _, v in holders), holders)
+    require(same_json([n for n, _ in holders], [0, 1, 2]) and all(type(v) is bool for _, v in holders), ("holders", holders))
     value = sum(1 << n for n, v in holders if v)
     for n, msg in state.get("net", state)["flight"]:
         require(type(n) is int and 0 <= n < 3 and msg == "Token", state)
@@ -172,7 +172,7 @@ def sanity() -> None:
         code=golden["exit"],
     )
     for key in ("distinct", "generated", "depth", "trace"):
-        require(r[key] == expected[key], (key, r[key]))
+        require(same_json(r[key], expected[key]), (key, r[key]))
     print("lost_update exit", golden["exit"], r["outcome"], "depth", r["depth"])
 
     # The invariant errors on the first successor. A later yield
@@ -187,7 +187,7 @@ def sanity() -> None:
     expected["outcome"]["location"]["file"] = str(error_path)
     r, _ = run("prefix", error_path, "undefined", outcome=expected["outcome"], code=golden["exit"])
     for key in ("distinct", "generated", "depth", "trace"):
-        require(r[key] == expected[key], (key, r[key]))
+        require(same_json(r[key], expected[key]), (key, r[key]))
     print("undefined exit", golden["exit"], "prefix generated", r["generated"])
 
     # Two equal yields count twice even when the state was already seen.
@@ -248,7 +248,7 @@ def check_prefix(label: str, report: dict) -> None:
     }[label]
     actual = [report[k] for k in ("distinct", "generated", "depth", "distinct_by_depth", "trace")]
     # Canonical JSON keeps booleans distinct from integers, unlike Python equality.
-    require(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True), (label, actual))
+    require(same_json(actual, expected), (label, actual))
 
 
 @dataclass(frozen=True)
