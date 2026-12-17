@@ -45,6 +45,12 @@ class TemporalInventory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "temporal property 1@"):
             self.render()
 
+    def test_same_name_changed_inherited_binding(self):
+        path = self.root / DDMIN
+        path.write_text(path.read_text().replace("const BUDGET = 32;", "const BUDGET = 31;"))
+        with self.assertRaisesRegex(ValueError, "ddmin_dual_minimal: stale model bindings"):
+            self.render()
+
     def test_same_name_changed_bound_changes_snapshot(self):
         path = self.root / LEASE
         before = self.render()
@@ -63,7 +69,7 @@ class TemporalInventory(unittest.TestCase):
         result = inventory(rows, self.ledger)
         self.assertIn("via State::as_spec: initial states |", result)
         self.assertIn("via State::as_spec: fairness |", result)
-        model = next(ir for key, _, ir in rows if key == RING + " live")
+        model = next(ir for key, _, ir, _ in rows if key == RING + " live")
         properties = model["properties"]
         self.assertEqual(len(properties), 2)
         for change in [properties[:-1], properties + [properties[0]],

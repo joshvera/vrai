@@ -1,6 +1,7 @@
 """F0023. Match the temporal ledger to a fresh export, without searching any model."""
 import argparse
 from collections import Counter
+from hashlib import sha256
 from pathlib import Path
 import re
 import tempfile
@@ -39,6 +40,40 @@ def generated(refinements):
             yield name + ": fairness" + (f" {i+1}" if n > 1 else ""), name
 
 
+def path_name(path):
+    return "::".join(segment["text"] for segment in path["segments"])
+
+
+def source_requests(declared, name, raw):
+    """Read effective requests before lowering. Child overrides keep the parent's slot."""
+    chain = []
+    while name:
+        require(name not in chain, f"cyclic model inheritance: {name}")
+        chain.append(name)
+        base = declared[name]["base"]
+        name = base and base["text"]
+    bindings = {}
+    properties, refinements = [], []
+    for ancestor in reversed(chain):
+        for entry in declared[ancestor]["entries"]:
+            (kind, data), = entry.items()
+            if kind == "Set" and data["key"]["text"] == "properties":
+                value = data["value"]
+                properties = value["kind"].get("Seq", [value])
+            elif kind == "Refines":
+                refinements = [f"refines {path_name(r['spec'])} via {path_name(r['map'])}"
+                               for r in data["refinements"]]
+            elif kind in ("Const", "Type", "Atoms"):
+                key = (path_name(data["ty"]) if kind == "Type" else
+                       data["ty"]["text"] if kind == "Atoms" else data["name"]["text"])
+                span = data["span"]
+                bindings[kind, key] = raw[span["lo"]:span["hi"]]
+    names = [(path_name(e["kind"]["Path"]) if "Path" in e["kind"] else f"property {i}",
+              e["span"]["lo"]) for i, e in enumerate(properties, 1)]
+    fingerprint = sha256(b"\0".join(bindings.values())).hexdigest() if bindings else None
+    return names, refinements, fingerprint
+
+
 def export(root, tools):
     paths = sorted(p.relative_to(root).as_posix() for d in ("specs", "examples")
                    for p in (root / d).rglob("*.spock"))
@@ -53,6 +88,11 @@ def export(root, tools):
             require("error" not in graph, f"{path}: {graph.get('error')}")
             models = unique(((m, None) for m in graph["models"]), path)
             exact(path, models, graph["lowered"])
+            raw = (root / path).read_bytes()
+            items = graph["files"][0]["ast"]["items"]
+            declared = unique(((i["Model"]["name"]["text"], i["Model"])
+                               for i in items if "Model" in i), path)
+            require(declared.keys() <= models.keys(), f"{path}: missing declared model")
             ir = indexed(graph["inventory"], "model", path)
             exact(path, [m for m, error in graph["lowered"].items() if error is None], ir)
             for name, error in graph["lowered"].items():
@@ -60,15 +100,13 @@ def export(root, tools):
                 if error is not None:
                     # A refusal cannot hide a temporal request. As in trcensus, only
                     # simple source-only safety models can be accounted for here.
-                    items = graph["files"][0]["ast"]["items"]
-                    model, = [i["Model"] for i in items if "Model" in i
-                              and i["Model"]["name"]["text"] == name]
+                    model = declared[name]
                     require(not model["base"] and all(
                         "Set" in e and e["Set"]["key"]["text"] in
                         {"init", "next", "invariants", "step_properties", "constraints",
                          "step_constraints", "deadlock", "expect", "assumptions", "inductive"}
                         for e in model["entries"]), f"{key}: unresolved source requests")
-                    yield key, error, None
+                    yield key, error, None, None
                     continue
                 filename = path[:-len(".spock")].replace("/", "_") + f"__{name}.json"
                 require(filename not in files, f"{key}: duplicate IR filename {filename}")
@@ -78,17 +116,24 @@ def export(root, tools):
                 for kind, field in (("temporal", "properties"), ("refinement", "refinements")):
                     names = [p["name"] for p in model.get(field, [])]
                     require(names == ir[name][kind], f"{key}: Rust {kind} exports disagree")
-                yield key, None, model
+                names, refs, bindings = (source_requests(declared, name, raw)
+                                         if name in declared else ([], [], None))
+                require(refs == ir[name]["refinement"], f"{key}: source refinements disagree")
+                children = dict(generated(model.get("refinements", [])))
+                actual = [(p["name"], p["span"]["lo"]) for p in model["properties"]
+                          if p["name"] not in children]
+                require(names == actual, f"{key}: source requests {names}, lowered {actual}")
+                yield key, None, model, bindings
         exact("IR files", files, [p.name for p in Path(tmp).glob("*.json")])
 
 
 def inventory(exports, ledger):
-    models = unique(((key, (error, ir)) for key, error, ir in exports), "Rust models")
+    models = unique(((key, fields) for key, *fields in exports), "Rust models")
     corpus = {(m, k): row for (m, k), row in ledger.items() if not m.startswith("testbed@")}
     exact("corpus models", models, [m for m, k in corpus if k == "model"])
     rows = []
     counts = Counter()
-    for key, (error, ir) in sorted(models.items()):
+    for key, (error, ir, bindings) in sorted(models.items()):
         settings, _, rust = corpus[key, "model"]
         policy = settings.split()[0]
         instance = model_instance(key, settings)
@@ -101,6 +146,9 @@ def inventory(exports, ledger):
                     and not temporal and not refs, f"{key}: unaccounted Rust refusal")
             counts["unlowered"] += 1
             continue
+        if ir["properties"]:
+            actual = key + (f" bindings={bindings}" if bindings else "")
+            require(instance == actual, f"{key}: stale model bindings, expected {actual}")
         refinements = ir.get("refinements", [])
         exact(key + " refinements", indexed(refinements, "name", key), refs)
         children = unique(generated(refinements), key)
@@ -142,8 +190,10 @@ def main():
     if args.write:
         SNAPSHOT.write_text(text)
     else:
-        require(SNAPSHOT.read_text() == text,
-                f"stale {SNAPSHOT}, inspect the changes with just temporal-inventory-write")
+        saved = SNAPSHOT.read_text()
+        if saved != text:
+            exact(str(SNAPSHOT), text.splitlines(), saved.splitlines())
+            raise ValueError(f"stale {SNAPSHOT}, regenerate with just temporal-inventory-write")
 
 
 if __name__ == "__main__":
