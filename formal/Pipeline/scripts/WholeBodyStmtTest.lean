@@ -451,6 +451,82 @@ private theorem singleGuardPath (x : Ident) (s : Span) :
   funext st
   rw [Check.scopedPath.go.eq_def]
 
+-- The global key fits in one identifier or in two scoped segments.
+-- Exercise the Table equation and the induction on each spelling.
+private def leafState : St :=
+  { start with
+    units := #[⟨default,"","",none,[("leaf",1)]⟩,⟨default,"leaf.spock","leaf::",none,[]⟩]
+    types := #[default,⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"B",[]⟩]⟩]
+    ctors := start.ctors.insert "leaf::A" [(1,0)] }
+
+private def joinedA : _root_.Surface.Path := ⟨[⟨"leaf::A",⟨518,525⟩⟩],⟨518,525⟩⟩
+private def scopedA : _root_.Surface.Path :=
+  ⟨[⟨"leaf",⟨518,522⟩⟩,⟨"A",⟨524,525⟩⟩],⟨518,525⟩⟩
+
+private theorem leafKey :
+    leafState.ctors.get? "leaf::A" = some [(1,0)] := by
+  simp [leafState,Std.HashMap.get?_eq_getElem?]
+
+private theorem leafResolution (d : Nat) (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
+    (Check.resolveCtorAt (d+1) p (some (.def_ 1))).run leafState =
+      .ok (some (.def_ 1,0),leafState) := by
+  have scope : (Check.scopedPath p).run leafState =
+      .ok ((if p.segments.length == 1 then (0,joinedA.segments) else (1,scopedA.segments.tail)),leafState) := by
+    rcases shape with rfl | rfl
+    · unfold joinedA
+      rw [singleGuardPath]
+      rfl
+    · unfold Check.scopedPath scopedA
+      simp only [StateT.run_bind,StateT.run_get,pure_bind]
+      rw [Check.scopedPath.go.eq_def]
+      change (pure (Check.scopedPath.go leafState 1 [⟨"A",⟨524,525⟩⟩]) : Check.M _).run leafState = _
+      rw [Check.scopedPath.go.eq_def]
+      rfl
+  rw [Check.resolveCtorAt.eq_def]
+  rw [StateT.run_bind,scope]
+  rcases shape with rfl | rfl
+  case inr => rfl
+  let finish : Check.M (Option (Check.Ty × Nat)) :=
+    match leafState.ctors.get? "leaf::A" with
+    | some [(id,i)] => pure (some (.def_ id,i))
+    | some (_ :: _ :: _) => Check.err joinedA.span "leaf::A is a constructor of several types"
+    | _ => pure none
+  change finish.run leafState = _
+  unfold finish
+  rw [leafKey]
+  rfl
+
+theorem leafTable (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
+    Guard.Table (ctx leafState) (.def_ 1) p 0 [] := by
+  have hit : (ctx leafState).lookupCtor (.def_ 1) p = some (0,"A",[]) := by
+    have checked : (Check.resolveCtor p (some (.def_ 1))).run
+        { (ctx leafState).st with cur := (ctx leafState).unit } =
+        .ok (some (.def_ 1,0),leafState) := leafResolution (checkDepth-1) p shape
+    unfold Cx.lookupCtor
+    rw [checked]
+    rcases shape with rfl | rfl <;> rfl
+  refine ⟨by rw [BodyLimits.constructorFields,hit]; rfl,?_⟩
+  intro τ layout
+  cases layout
+  exact ⟨[.bool,.bool],[],by rw [ctorOf,hit]; rfl,rfl,rfl,rfl,by intro i t h; cases h⟩
+
+theorem leafGuard (p : _root_.Surface.Path) (shape : p = joinedA ∨ p = scopedA) :
+    Guard.Translates (ctx leafState) leafState (.mk (.positional p []) ⟨518,527⟩)
+      (.def_ 1) leafState := by
+  have resolve := leafResolution 8 p shape
+  have sites : Guard.Lookups (ctx leafState) 10 leafState
+      (.mk (.positional p []) ⟨518,527⟩) (.def_ 1) := by
+    rw [Guard.Lookups.eq_def]
+    intro i m cs u hit ctors
+    rw [resolve] at hit
+    cases hit
+    cases ctors
+    exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,leafTable p shape,True.intro⟩
+  intro Φ c x ξ τ v n same unit layout safe read scan
+  refine Guard.checked (ctx leafState) 10 (pat := .ctor 0 []) ?_ @sites same unit layout safe read scan
+  rw [Check.patternAt.eq_def,StateT.run_bind,resolve]
+  rfl
+
 private theorem singleGuardLayout {t : Check.Ty} {σ : Ty}
     (layout : Front.lay start Front.layDepth t = some σ) :
     Guard.Layouts (ctx start) [t] [σ] := by
@@ -627,6 +703,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``someEmptyBinding, ``someBareConstructor,
     ``Frame.singleBinding, ``complexBinding,
     ``destructRun, ``Frame.retarget, ``Frame.preserve, ``Frame.aliasResult, ``Frame.boundWildcard,
+    ``leafTable, ``leafGuard,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

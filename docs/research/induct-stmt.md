@@ -2,11 +2,27 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 252 named
+The `experimental-whole-batch` recipe builds it and checks all 254 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 4, interface change request #4 for #440 (accepted)
+
+Round 16 (`43fd9ebc`) shares `Cx.lookupCtor` between the scanner and
+translator. On an imported `leaf::V = A | B`, the checker resolves
+both `["leaf::A"]` and `["leaf","A"]` to constructor zero. At `cf613612`
+the first positional guard passed selection and scanning but failed
+`stepActOf` with `translator: pattern: unknown constructor`. The second
+translated. Both now translate on the same two-segment scrutinee.
+
+[`leafTable` and `leafGuard`](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean)
+prove the table equation and apply the guard induction to both spellings.
+The single identifier uses the global key intact. The two segments enter
+the imported unit. [The graph controls](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+also test bare guards against both tags. The remaining general lookup
+law compares a checker prefix with the final recorded table.
 
 ## Checkpoint 4, interface change request #3 for #440 (accepted)
 
@@ -495,7 +511,7 @@ lexical lookups. `Each` advances only through successful child checks.
 The statement proof uses the reviewed scanner and selection unchanged.
 
 The gate proves the lookup equations and applies `Guard.checked` to
-both review examples. `someBareConstructor` leaves the state unchanged
+the reviewed option examples. `someBareConstructor` leaves the state unchanged
 for `Some(None)`. `someEmptyBinding` installs a Boolean source binding
 named `""` for the zero-segment child. The executable tests check the
 five and six fuel boundary and read the binding in a selected suffix.
