@@ -402,6 +402,14 @@ theorem tightElse {l c test yes no sp}
   obtain ⟨_,_,_,_,other⟩ := h.branches
   exact Nat.lt_irrefl 0 other.actionRoom
 
+/-- A tuple literal takes the ordinary let path, even in a unit
+where a named action returns that same pair. -/
+theorem pairNoAction :
+    BodyLimits.ActionKeyAt (scanCx (ctx actionStart)) pairExpr none ∧
+    calledAction (ctx actionStart) pairExpr = none := by
+  have shape : NonCall pairExpr := by trivial
+  exact ⟨shape.noKey _,shape.negative _⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -449,6 +457,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyLimits.BlockScan.predicateAnnotation, ``BodyLimits.BlockScan.actionAnnotation,
     ``replayRead, ``StmtReached.notChoice, ``StmtReached.predicateRead, ``StmtReached.actionRead,
     ``StmtReached.matchRead,
+    ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
+    ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
+    ``LetLookups.valueReads, ``pairNoAction,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
