@@ -484,4 +484,102 @@ def scan (st : Check.St) : Result := do
 def scanModel (g : Graph) (model : String) : Except Check.Diag Result :=
   (Check.checkModel g model true).map scan
 
+private theorem splitRun {α β : Type} {x : Except Problem α} {f : α → Except Problem β} {y}
+    (h : (x >>= f) = .ok y) : ∃ z, x = .ok z ∧ f z = .ok y := by
+  cases x with
+  | error _ => contradiction
+  | ok _ => exact ⟨_,rfl,h⟩
+
+private theorem suffixRoom {xs : List Stmt} {fuel left : Nat}
+    {f : Stmt → Nat → Except Problem (ForInStep Nat)}
+    (loop : forIn xs fuel f = .ok left) (last : 0 < left - 1)
+    (cost : ∀ x n a, f x n = .ok a → ∃ j, a = .yield j ∧ j ≤ n - 1) :
+    xs.length < fuel - 1 := by
+  induction xs generalizing fuel with
+  | nil =>
+    rw [List.forIn_nil] at loop
+    cases loop
+    exact last
+  | cons x xs ih =>
+    rw [List.forIn_cons] at loop
+    obtain ⟨a,run,rest⟩ := splitRun loop
+    obtain ⟨j,rfl,bound⟩ := cost x fuel a run
+    have lt := ih (fuel := j) rest
+    rw [List.length_cons]
+    omega
+
+private theorem tailRoom {d n : Nat} {c : Cx} {step : Bool} {e : Expr}
+    (last : walk (d+1) c n (if step then .action e else .value e) = .ok ()) :
+    0 < n := by
+  cases n with
+  | succ => exact Nat.zero_lt_succ _
+  | zero =>
+    cases step
+    · rw [walk] at last
+      unfold expression at last
+      obtain ⟨_,_,h⟩ := splitRun last
+      obtain ⟨_,bad,_⟩ := splitRun h
+      simp [budget,stop] at bad
+    · rw [walk] at last
+      obtain ⟨_,bad,_⟩ := splitRun last
+      contradiction
+
+private theorem blockRoom {d fuel : Nat} {c : Cx} {step : Bool} {xs : List Stmt} {e : Expr} {sp}
+    (h : block (walk (d+1)) c fuel step (.mk xs e sp) = .ok ()) :
+    xs.length < fuel - 1 := by
+  unfold block at h
+  obtain ⟨z,loop,last⟩ := splitRun h
+  refine suffixRoom loop (tailRoom (d := d) (step := step) (e := e) last) ?_
+  intro x n a hx
+  cases x <;> dsimp only at hx
+  -- Follow the statement's successful branches. Even the early
+  -- continuations for a draw or bound action spend at least one unit.
+  all_goals
+    repeat' first
+      | contradiction
+      | obtain ⟨_,_,hx⟩ := splitRun hx
+      | split at hx
+      | (cases hx; exact ⟨_,rfl,by omega⟩)
+
+private theorem eachScan {α : Type} {xs : List α} {f : α → Result} {u : PUnit}
+    (h : forIn xs PUnit.unit (fun x _ => do f x; pure (.yield PUnit.unit)) = .ok u) :
+    ∀ x ∈ xs, f x = .ok () := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.forIn_cons] at h
+    obtain ⟨a,head,rest⟩ := splitRun h
+    obtain ⟨_,result,done⟩ := splitRun head
+    cases done
+    exact List.forall_mem_cons.mpr ⟨result,ih rest⟩
+
+/-- Every statement spends at least one unit. The scanner must also be
+able to enter the tail after the block wrapper. This is the strict bound
+used at the start of both statement inductions. -/
+theorem scanRoom {st : Check.St} {rs : RequestRoots st} {r : Root} {step : Bool}
+    {xs : List Stmt} {e : Expr} {sp}
+    (selected : roots st = .ok rs) (ok : scan st = .ok ())
+    (member : if step then r = rs.initial ∨ r = rs.next else ∃ p ∈ rs.tests, r = p.val)
+    (body : r.fn.body = .mk xs e sp) :
+    xs.length < (if step then 999 else 998) := by
+  unfold scan at ok
+  obtain ⟨_,sel,h⟩ := splitRun ok
+  obtain rfl := Except.ok.inj (sel.symm.trans selected)
+  obtain ⟨_,_,h⟩ := splitRun h
+  obtain ⟨_,_,h⟩ := splitRun h
+  obtain ⟨_,initial,h⟩ := splitRun h
+  obtain ⟨_,next,h⟩ := splitRun h
+  obtain ⟨_,tests,_⟩ := splitRun h
+  have root : scanRoot st step r = .ok () := by
+    cases step
+    · obtain ⟨p,mem,rfl⟩ := member
+      exact eachScan tests p mem
+    · rcases member with rfl | rfl
+      · exact initial
+      · exact next
+  rw [scanRoot,body,walk] at root
+  obtain ⟨_,_,blockOk⟩ := splitRun root
+  have room := blockRoom (d := 999) (step := step) (xs := xs) (e := e) (sp := sp) blockOk
+  cases step <;> exact room
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
