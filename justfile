@@ -709,6 +709,10 @@ pipeline-diff base:
         sys.exit("\n".join(added.elements()))
     print("No new actionlint or ShellCheck diagnostics")
 
+pipeline-check-hosted:
+    go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+    PATH="$(go env GOPATH)/bin:$PATH" just pipeline-check
+
 pipeline-check:
     actionlint -shellcheck='' .github/workflows/pipeline.yml
     python3 -B -m unittest discover -s ci -p 'test_pipeline.py'
