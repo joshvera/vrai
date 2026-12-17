@@ -476,7 +476,7 @@ private def expression (go : Visit) (c : ScanCx) (left : Nat) (e : Expr) : Resul
   | .setOf x bs filter | .seqOf x bs filter =>
     let seq := match e.k with | .seqOf .. => true | _ => false
     if !seq && bs.isEmpty then stop c s .emptySetOf "set comprehension with zero binders"
-    let reached ← domains (value go) c n (if seq then .sequence else .set) bs
+    let reached ← domains (value go) c n (if seq then .sequence else .union) bs
     unless reached do return
     let last := n-bs.length-(if seq then 1 else 0)
     atType go c last x
@@ -484,7 +484,7 @@ private def expression (go : Visit) (c : ScanCx) (left : Nat) (e : Expr) : Resul
   | .mapOf k x bs =>
     unless keyMatches k bs do stop c k.sp .mapKey "expected binder name or ordered tuple"
     if let .tuple _ := k.k then
-      let _ ← domains (value go) c n .set bs
+      let _ ← domains (value go) c n .union bs
       atType go c (n-bs.length) k
       atType go c (n-bs.length-1) x
     else
