@@ -81,9 +81,10 @@ private theorem MemberOrder.contexts {l r j t u w} (order : MemberOrder d b l r 
   | ints _ run _ | context _ _ run _ => exact ⟨rfl,(exprPreserves run).ctx⟩
   | container _ _ run _ _ => exact ⟨(exprPreserves run).ctx,rfl⟩
 
-private theorem Slot.ctx {i kind w e t m} (pos : Slot c i b kind w n d a e t m) :
+private theorem Slot.ctx {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
     a.body.ctx = b.body.ctx := by
   cases pos with
+  | spread run _ term => exact (spreadPreserves run term).ctx
   | fallback first _ pos => exact (pos.preserves first).ctx
   | entry seen => exact seen.ctx
   | seq seen | set seen _ => exact seen.ctx

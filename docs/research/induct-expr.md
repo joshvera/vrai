@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 39
+# F0019 expression induction, #440 checkpoint 40
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,25 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 40 derives the spread base from the enclosing checker run.
+`spreadRun` follows owner resolution, rules out the constructor
+continuation and recovers the last check with the record type as its
+expectation. That check and the entire record check have the same end
+state. `spreadPreserves` uses both restoration proofs to recover the
+frame at the base, including any effects of the initializers.
+
+`Slot.spread` also requires `spreadStart` to reach the exact state
+at which the base check starts. Agreement at the endpoint alone
+would allow a different pre-existing recording at the base span.
+A mixed update control checks the initializer recording is present
+and the base recording still absent at the boundary.
+`BodyUse.spreadTerm` applies the smaller induction at the argument
+budget. A fully inherited record now requires no initializer evidence.
+Controls evaluate both a computed base and a receiver variable, with
+distinct values in both fields. The sketch has 22 named obligations.
+`recordFields` retains variants, shorthand, declaration coverage and
+the checks of explicit initializers.
+
 Checkpoint 39 recovers the explicit initializer checks from the scan.
 The loop visits supplied fields in source order. `ExplicitReads` keeps
 the first declaration lookup, the conversion-depth check when needed,
@@ -253,9 +272,6 @@ applies this proof in both the original scope and the deeper scope for
 a computed spread. The control supplies a Boolean and a natural number
 in reverse order, checks the resulting pair, and requires the duplicate
 field diagnostic on a second initializer for the Boolean.
-
-The 22 named obligations include `recordFields` for field lookup
-agreement, child arguments, spreads, variants and shorthand.
 
 Checkpoint 38 recovers the declaration and field budget for record
 literals from the selected scan. `ScanTrace.recordRoom` uses the actual

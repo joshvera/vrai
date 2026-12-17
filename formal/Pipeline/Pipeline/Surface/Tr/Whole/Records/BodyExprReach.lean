@@ -14,31 +14,175 @@ open _root_.Surface.Check (St V)
 open BodyEntry (Entry Requested Scope)
 open BodyHistory (bindRun scopeRun)
 
+/- Replay the checker up to the spread, retaining the actual state
+after generic instantiation and every preceding initializer. -/
+open _root_.Surface.Check in
+def spreadStart (depth : Nat) (p : Path) (targs : List TypeExpr)
+    (fields : List (Ident × Option SExpr)) (want : Option Check.Ty) (span : Span) : Check.M Unit := do
+  let expr := Check.exprAt depth
+  let pathExpr := Check.pathExprAt depth
+  let valueOf (name : Ident) (value : Option SExpr) (fty : Check.Ty) : M V := do
+    match value with
+    | some v => expr v (some fty)
+    | none =>
+      let pv ← pathExpr ⟨[name], name.span⟩ (some fty)
+      expectTy pv.ty fty name.span
+      return coerce pv fty
+  let selfName : Option Ident := match p.segments with
+    | [n] => if n.text == "Self" then some n else none
+    | _ => none
+  let this : Option (Nat × Ident) ← match selfName with
+    | some n => do
+      let some (.def_ id) := (← get).body.owner
+        | err p.span "`Self` is the type of an `impl`, and this isn't in one"
+      pure (some (id, n))
+    | none => pure none
+  let named : Option (Nat × Ident) ← match this with
+    | some f => pure (some f)
+    | none => do
+      match ← scopedPath p with
+      | (u, [n]) =>
+        let key := (← get).units[u]!.pre ++ n.text
+        if (← get).genericStructs.contains key then
+          if !targs.isEmpty then
+            match ← instGenericAt depth key targs p.span with
+            | .def_ id => pure (some (id, n))
+            | _ => pure none
+          else
+            let origin : Option Nat ← match want with
+              | some (.def_ id) => pure (if ((← get).monoOrigin.get? id).map (·.1) == some key then some id else none)
+              | _ => pure none
+            match origin with
+            | some id => pure (some (id, n))
+            | none => err p.span s!"{pathText p} needs type arguments here: write `{pathText p}::<..> \{ .. }`"
+        else
+          unless targs.isEmpty do err span "type arguments on a struct literal are outside the Lean surface checker"
+          match (← get).names.get? key with
+          | some (.def_ id) => pure (some (id, n))
+          | _ => pure none
+      | _ => pure none
+  if let some (id, name) := named then
+    if let .struct decls := (← defOf id).kind then
+      let mut given : List String := []
+      for (f, v) in fields do
+        let some d := decls.find? (·.name == f.text) | do
+          if (← derivedField id f.text).isSome then
+            err f.span s!"{f.text} is derived from {name.text}'s other fields, so a struct doesn't give it"
+          err f.span s!"{name.text} has no field {f.text}"
+        if given.contains f.text then err f.span s!"field {f.text} is given twice"
+        let _ ← valueOf f v d.ty
+        given := f.text :: given
+      return ()
+  err span "no spread"
+
+private def EndsWith (x : Check.M V) (pre : Check.M Unit) (b : St)
+    (i : Nat) (base : SExpr) (v : V) (z : St) : Prop :=
+  x.run b = .ok (v,z) → ∃ a y, pre.run b = .ok ((),a) ∧
+    (Check.exprAt i base (some v.ty)).run a = .ok (y,z)
+
+private theorem EndsWith.bind {α} {m : Check.M α} {k : α → Check.M V} {h : α → Check.M Unit}
+    {b i base v z} (next : ∀ t a, EndsWith (k t) (h t) a i base v z) :
+    EndsWith (m >>= k) (m >>= h) b i base v z := by
+  intro run
+  obtain ⟨t,a,head,tail⟩ := bindRun run
+  rw [StateT.run_bind,head,BodyHistory.okBind]
+  exact next t a tail
+
+set_option maxHeartbeats 800000 in
+/-- Struct literals check every initializer before their spread. A
+constructor with a spread fails before checking its arguments. -/
+theorem spreadRun {i p args gs base s w b v z}
+    (run : (Check.exprBodyAt (i+1) (.mk (.struct p args gs (some base)) s) w).run b = .ok (v,z)) :
+    ∃ j, i = j+1 ∧ ∃ a y, (spreadStart j p args gs w s).run b = .ok ((),a) ∧
+      (Check.exprAt j base (some v.ty)).run a = .ok (y,z) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  change (Check.structExprAt i p args gs (some base) w s).run b = .ok (v,z) at run
+  cases i with
+  | zero => rw [Check.structExprAt.eq_def] at run; contradiction
+  | succ j =>
+    rw [Check.structExprAt.eq_def] at run
+    dsimp -zeta only at run
+    extract_lets expr pathExpr resolveCtor valueOf selfName given ctor named cont at run
+    refine ⟨j,rfl,?_⟩
+    unfold spreadStart
+    dsimp -zeta only
+    extract_lets preValue preSelf stop preNamed preCont
+    have pair : ∀ arg a, EndsWith (named arg) (preNamed arg) a j base v z := by
+      intro arg a
+      unfold named preNamed
+      have impossible : ∀ st, (ctor ()).run st ≠ .ok (v,z) := by
+        intro st bad
+        unfold ctor at bad
+        obtain ⟨_,_,_,bad⟩ := bindRun bad
+        split at bad <;> contradiction
+      split
+      · apply EndsWith.bind
+        intro ty a
+        cases ty.kind <;> try exact fun h => False.elim (impossible _ h)
+        · apply EndsWith.bind
+          intro acc m run
+          obtain ⟨y,u,term,ret⟩ := bindRun run
+          cases ret
+          exact ⟨_,y,rfl,term⟩
+      · exact fun h => False.elim (impossible _ h)
+    have both : ∀ arg a, EndsWith (cont arg) (preCont arg) a j base v z := by
+      intro arg a
+      unfold cont preCont
+      repeat' first
+        | exact pair _ _
+        | apply EndsWith.bind; intro t m
+        | (split <;> (try rename_i eq; simp only [eq]))
+    revert run
+    rw [show preSelf = selfName from rfl]
+    cases selfName with
+    | none => exact EndsWith.bind both
+    | some n =>
+      apply EndsWith.bind
+      intro t m
+      cases t.body.owner with
+      | none => exact EndsWith.bind both
+      | some ty => cases ty <;> exact EndsWith.bind both
+
+theorem spreadPreserves {i p args gs base s w b v z a y}
+    (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs (some base)) s) w).run b = .ok (v,z))
+    (term : (Check.exprAt i base (some v.ty)).run a = .ok (y,z)) : Preserves b a := by
+  have lex := ((Lexical.step (i+2)).exprBodyAt _ _).run run
+  have pass : BodyHistory.Pass.Effect true b z :=
+    ((BodyHistory.Pass.step (i+2)).exprBodyAt _ _).run run
+  obtain ⟨body,unit,owner,record,mode⟩ := exprPreserves term
+  exact ⟨body.symm.trans lex.1, unit.symm.trans pass.cur, owner.symm.trans lex.2,
+    record.symm.trans pass.record,mode.symm.trans pass.staticOnly⟩
+
 /-- A checked child passed through trAt. Its final index is the
 budget for trAt, before any shortcut for a fixed-width literal. -/
-inductive Slot (c : Cx) :
+inductive Slot (c : Cx) (parent : Span) :
     Nat → St → ExprKind → Option Check.Ty → Nat →
     Nat → St → SExpr → Option Check.Ty → Nat → Prop where
+  | spread {i b p args gs base w n v z a y}
+      (run : (Check.exprBodyAt (i+2) (.mk (.struct p args gs (some base)) parent) w).run b = .ok (v,z))
+      (start : (spreadStart i p args gs w parent).run b = .ok ((),a))
+      (term : (Check.exprAt i base (some v.ty)).run a = .ok (y,z)) :
+      Slot c parent (i+4) b (.struct p args gs (some base)) w n i a base (some v.ty) n
   | fallback {i b test yes other w n u hint y a t v}
       (first : IfFirst i b w test yes other u hint y)
       (last : DirectElse other)
       (pos : ElsePosition i b w yes other u hint y a t v) :
-      Slot c (i+4) b (.if_ test yes (some other)) w n i a other t n
+      Slot c parent (i+4) b (.if_ test yes (some other)) w n i a other t n
   | entry {d b xs w n j s e t}
       (pos : RowPosition d b xs (mapWants w).1 (mapWants w).2 j s e t) :
-      Slot c (d+3) b (.map xs) w n d s e t (n-1-j)
+      Slot c parent (d+3) b (.map xs) w n d s e t (n-1-j)
   | seq {d b xs w n j s t}
       (pos : ListPosition d xs b (seqWant w) j s t) :
-      Slot c (d+4) b (.seq xs) w n d s xs[j]! t (n-1-j)
+      Slot c parent (d+4) b (.seq xs) w n d s xs[j]! t (n-1-j)
   | set {d b xs w n m j s t}
       (pos : ListPosition d xs b (setWant w) j s t)
       (budget : m = n ∨ m = n+1) :
-      Slot c (d+4) b (.set xs) w n d s xs[j]! t (m-1-j)
+      Slot c parent (d+4) b (.set xs) w n d s xs[j]! t (m-1-j)
   | member {i b w n l x xs sp k a t u hint j s h}
       (order : MemberOrder (i+4) b l (.mk (.set (x::xs)) sp) k a t u hint)
       (bits : bvAt c l.sp ≠ none)
       (pos : ListPosition i (x::xs) u (setWant hint) j s h) :
-      Slot c (i+4+4) b (.binary .in_ l (.mk (.set (x::xs)) sp)) w n
+      Slot c parent (i+4+4) b (.binary .in_ l (.mk (.set (x::xs)) sp)) w n
         i s (x::xs)[j]! h (n-1-1-1-j)
 
 variable {st b u : St} {rs : BodyLimits.RequestRoots st} {g : Graph} {model : String}
@@ -302,7 +446,7 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
   | argument {c : Cx} {i b kind sp w n d a x t m y z τ}
       (parent : VisitPath rs c true i b (.mk kind sp) w (n+1))
       (plain : c.wantAtRec c.unit sp = none)
-      (pos : Slot c i b kind w n d a x t m)
+      (pos : Slot c sp i b kind w n d a x t m)
       (checked : (Check.exprAt d x t).run a = .ok (y,z))
       (layout : Front.lay st Front.layDepth y.ty = some τ)
       (visit : ¬ BVLiteral τ x) :
@@ -530,7 +674,7 @@ slots that need a value translation become recursive value paths. -/
 def SlotPath (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
     (a : St) (x : SExpr) (t : Option Check.Ty) (m : Nat) : Prop :=
   ∃ i b kind sp w n, ValuePath rs c i b (.mk kind sp) w (n+1) ∧
-    c.wantAtRec c.unit sp = none ∧ Slot c i b kind w n d a x t m
+    c.wantAtRec c.unit sp = none ∧ Slot c sp i b kind w n d a x t m
 
 /-- For a flattened left branch the path carries the remaining fuel
 but does not provide a ValuePath for a recursive call. -/

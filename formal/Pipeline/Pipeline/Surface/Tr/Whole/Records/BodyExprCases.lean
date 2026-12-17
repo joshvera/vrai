@@ -151,19 +151,21 @@ def RowValues (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (k : Nat)
     (fs : List Check.Field) (ts : List Ty) (gs : Families.Records.Entries) :
     Option SExpr → Prop
   | none => FieldValues Φ Γ c k fs gs false
-  | some x => ∃ a, trAt (k+1) Φ Γ c (Front.tupTy ts) x = .ok a ∧
+  | some x => ∀ a, trAt (k+1) Φ Γ c (Front.tupTy ts) x = .ok a →
     ((∃ name, a.e = .var name) → FieldValues Φ Γ c k fs gs true) ∧
     ((∀ name, a.e ≠ .var name) →
       FieldValues Φ (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper k fs gs true)
 
 theorem RowValues.children {k d fs ts gs base}
     (values : RowValues Φ Γ c k fs ts gs base)
-    (reads : ExplicitReads d c (k+2) fs gs base) (full : ∀ x, (x,none) ∉ gs) :
+    (reads : ExplicitReads d c (k+2) fs gs base) (full : ∀ x, (x,none) ∉ gs)
+    (spread : ∀ x, base = some x → ∃ a, trAt (k+1) Φ Γ c (Front.tupTy ts) x = .ok a) :
     RowChildren Φ Γ c k fs ts gs base := by
   cases base with
   | none => exact FieldValues.terms values reads full (fun _ _ step => step)
   | some x =>
-    obtain ⟨a,term,direct,computed⟩ := values
+    obtain ⟨a,term⟩ := spread x rfl
+    obtain ⟨direct,computed⟩ := values a term
     exact ⟨a,term,fun var => (direct var).terms reads full (fun _ _ step => step),
       fun bound => (computed bound).terms reads full (fun _ _ step => step)⟩
 
@@ -220,21 +222,36 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | .block (.mk ss _ _) => ¬ NamedLets c ss
   | _ => False
 
-/-- No field translation is required for an empty declaration without
-a spread. Otherwise the remaining input concerns only the children. -/
+/-- An empty declaration and a fully inherited row have no child
+initializers. A nonempty declaration without a base needs coverage. -/
 def RowWork (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (s : Span)
     (raw : Check.Ty) (τ : Ty) (gs : Families.Records.Entries) (base : Option SExpr) : Prop :=
   ∀ {k id name fs ts}, n = k+1 → raw = .def_ id → τ = Front.tupTy ts →
-    Families.Records.Layout c s id name fs ts → (fs ≠ [] ∨ base ≠ none) →
+    Families.Records.Layout c s id name fs ts → (gs ≠ [] ∨ (base = none ∧ fs ≠ [])) →
     ∀ {d}, ExplicitReads d c (k+2) fs gs base → RowValues Φ Γ c k fs ts gs base
+
+/-- The spread check is the last action of a successful struct check.
+Use the outer and inner preservation theorems at their common endpoint. -/
+theorem BodyUse.spreadTerm {p args gs base}
+    (here : BodyUse rs (i+1) b (.mk (.struct p args gs (some base)) s) w r u v z (n+2) Φ Γ c τ)
+    (go : Descent rs i Φ Γ c) (plain : c.wantAtRec c.unit s = none) :
+    ∃ a, trAt (n+1) Φ Γ c τ base = .ok a := by
+  have run := here.finish.body
+  obtain ⟨j,rfl,a,y,start,checked⟩ := spreadRun run
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  have shape : Front.lay st Front.layDepth y.ty = some τ := by
+    obtain ⟨_,_,_,_,trace⟩ := traceExpr checked
+    exact trace.expectedLayout.trans layout
+  exact (go.argument (Nat.le_succ _) ⟨_,_,_,_,_,_,here.path,plain,.spread run start checked⟩
+    (here.toFrame.transport (spreadPreserves run checked)) checked shape (Nat.succ_pos _)).2
 
 theorem BodyUse.recordTerm {p args gs base}
     (here : BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ)
-    (budget : PathBudget rs c) (history : TypeHistory rs c)
+    (go : Descent rs i Φ Γ c) (history : TypeHistory rs c)
     (plain : c.wantAtRec c.unit s = none) (ordinary : ¬ Pending c r.ty (.struct p args gs base))
     (kids : RowWork n Φ Γ c s r.ty τ gs base) :
     ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,a⟩ := by
-  obtain ⟨room,id,name,read,kind⟩ := (budget here.path).2.2.2
+  obtain ⟨room,id,name,read,kind⟩ := (go.budget here.path).2.2.2
   change c.tyAtRec c.unit s = some (.def_ id) at read
   obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by omega⟩
   obtain ⟨_,inner⟩ := here.finish.inner
@@ -255,13 +272,23 @@ theorem BodyUse.recordTerm {p args gs base}
   refine rowTerm row ?_ p args
   have full : ∀ x, (x,none) ∉ gs := fun x hit => ordinary (.inr ⟨x,hit⟩)
   obtain ⟨d,reads⟩ := scan plain full
-  by_cases work : fs ≠ [] ∨ base ≠ none
-  · exact (kids rfl ty rfl row work reads).children reads full
-  have empty : fs = [] := Classical.byContradiction (fun h => work (.inl h))
-  have absent : base = none := Classical.byContradiction (fun h => work (.inr h))
-  subst fs base
-  intro f mem
-  cases mem
+  have spread : ∀ x, base = some x → ∃ a, trAt (k+1) Φ Γ c (Front.tupTy ts) x = .ok a := by
+    rintro x rfl
+    exact here.spreadTerm go plain
+  refine RowValues.children ?_ reads full spread
+  by_cases work : gs ≠ [] ∨ (base = none ∧ fs ≠ [])
+  · exact kids rfl ty rfl row work reads
+  have empty : gs = [] := Classical.byContradiction (fun h => work (.inl h))
+  subst gs
+  cases base with
+  | none =>
+    have absent : fs = [] := Classical.byContradiction (fun h => work (.inr ⟨rfl,h⟩))
+    subst fs
+    intro f mem
+    cases mem
+  | some x =>
+    intro a term
+    exact ⟨fun _ _ _ _ _ => rfl,fun _ _ _ _ _ => rfl⟩
 
 /-- At a skipped arithmetic node the accumulator itself preserves
 absence. Only observations on either side and the operand bodies remain. -/
@@ -466,7 +493,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     cases lay
     exact term
   | struct p args gs base =>
-    exact here.recordTerm go.budget laws.history plain pending (laws.row here go plain pending)
+    exact here.recordTerm go laws.history plain pending (laws.row here go plain pending)
   | component =>
     obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases laws.history go.budget) plain here.toFrame here.path checked
     rw [layout] at lay

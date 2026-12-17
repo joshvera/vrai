@@ -112,6 +112,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
+    ``spreadRun, ``spreadPreserves, ``BodyUse.spreadTerm,
     ``ScanTrace.atTypeRoom, ``FieldValues.terms, ``RowValues.children,
     ``ScanTrace.recordRoom, ``recordTuple, ``BodyUse.recordTerm,
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
@@ -1056,6 +1057,46 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
     | throw <| IO.userError "accepted duplicate field initializers"
   unless diag.msg == "field y is given twice" do throw <| IO.userError diag.msg
   IO.println "Checked declaration order and Nat conversion for reversed record fields"
+  let spreadPath : Path := ⟨[⟨"Self",34,38⟩],⟨34,38⟩⟩
+  let inheritAll (e : Expr) := Expr.mk (.struct spreadPath [] [] (some e)) ⟨34,65⟩
+  let inner : Path := ⟨[⟨"Self",43,47⟩],⟨43,47⟩⟩
+  let computed := inheritAll (.mk (.struct inner []
+    [(⟨"x",50,51⟩,some (.mk (.int 3) ⟨53,54⟩)),
+     (⟨"y",56,57⟩,some (.mk (.bool true) ⟨59,63⟩))] none) ⟨43,64⟩)
+  let (_,st) ← IO.ofExcept (((Check.expr computed none).run initial).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "computed" }
+  let term ← IO.ofExcept (tr 7 .empty (fun _ => none) cx computed)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+      .ok (.pair (.int 3) (.bool true)) do
+    throw <| IO.userError "computed spread changed an inherited value"
+  let withSelf := { initial with body := { initial.body with hasSelf := true, selfTy := .def_ 0 } }
+  let variableBase := inheritAll (.mk .selfValue ⟨43,47⟩)
+  let (_,st) ← IO.ofExcept (((Check.expr variableBase none).run withSelf).mapError (·.msg))
+  let cx : Cx := { st, unit := 0, fn := "variable", self := some "s" }
+  let env : TypedTLA.TyEnv := fun x => if x == "s" then some (.pair .int .bool) else none
+  let term ← IO.ofExcept (tr 3 .empty env cx variableBase)
+  let source := TypedTLA.Val.pair (.int 8) (.bool false)
+  let inputs := fun (x : String) => if x == "s" then some source else none
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs term.tm.e == .ok source do
+    throw <| IO.userError "variable spread lost an inherited value"
+  let flag := Expr.mk (.bool true) ⟨42,46⟩
+  let fields : List (Ident × Option Expr) := [(⟨"y",39,40⟩,some flag)]
+  let receiver := Expr.mk .selfValue ⟨49,53⟩
+  let update := Expr.mk (.struct spreadPath [] fields (some receiver)) ⟨34,55⟩
+  let (_,mid) ← IO.ofExcept (((spreadStart (checkDepth-4) spreadPath [] fields none update.sp).run
+    withSelf).mapError (·.msg))
+  let boundary : Cx := { cx with st := mid }
+  unless boundary.tyAtRec 0 flag.sp == some .bool && (boundary.tyAtRec 0 receiver.sp).isNone do
+    throw <| IO.userError "spread started outside the initializer boundary"
+  let (_,st) ← IO.ofExcept (((Check.expr update none).run withSelf).mapError (·.msg))
+  let done := { cx with st }
+  unless done.tyAtRec 0 receiver.sp == some (.def_ 0) do
+    throw <| IO.userError "receiver check left no spread recording"
+  let mixed ← IO.ofExcept (tr 5 .empty env done update)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs mixed.tm.e ==
+      .ok (.pair (.int 8) (.bool true)) do
+    throw <| IO.userError "spread displaced the explicit field"
+  IO.println "Checked inherited fields from variable and computed spreads"
 
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.
