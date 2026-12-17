@@ -86,7 +86,14 @@ impl State {
 }
 model live { init = State::init; next = State::stay; invariants = [State::ok]; deadlock = false; }
 "#;
-    empty(&run(source, "live"));
+    let report = run(source, "live");
+    assert_eq!(report.outcome.exit_code(), 10);
+    let ProveOutcome::Failed { failures } = &report.outcome else { panic!("{report:#?}") };
+    assert_eq!(
+        failures.iter().map(|f| f.kind).collect::<Vec<_>>(),
+        [ObligationKind::InitNonEmpty, ObligationKind::InitType],
+        "{report:#?}"
+    );
 }
 
 #[test]

@@ -279,8 +279,8 @@ enum Kind<'a> {
     Error {
         message: &'a str,
         location: Option<Location>,
-        /// Why: `undefined` (a value the spec asked for doesn't exist), `limit` (more than
-        /// spock builds or searches) or `internal`. None for an error before any check ran.
+        /// The engine's error kind, including `empty_init` for a missing admitted root.
+        /// None for an error before any check ran.
         #[serde(skip_serializing_if = "Option::is_none")]
         cause: Option<&'static str>,
     },

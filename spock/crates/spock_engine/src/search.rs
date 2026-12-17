@@ -2248,7 +2248,8 @@ impl<'a> Search<'a, '_> {
             } else {
                 "no initial state satisfies the constraints"
             };
-            let error = Error::new(message).at(shared.program.model.span);
+            let error = Error { kind: ErrorKind::EmptyInit, ..Error::new(message) }
+                .at(shared.program.model.span);
             return Some((temporal_error(error), 0));
         }
         // RFD0004: only the coordinator can stop on a distinct-state budget,
@@ -4304,7 +4305,7 @@ fn find_initial<'c, 's>(
     keys: &mut Keys,
     found: &mut Found,
 ) {
-    let (compiled, seen, cut) = (shared.compiled, shared.seen, &shared.init.cut);
+    let (compiled, cut) = (shared.compiled, &shared.init.cut);
     walk.split = Some(Splitter::new(&shared.init.next, cut, shared.workers));
     let mut emitted = 0u64;
     let result = walk.run(heap, &compiled.init, &[], &mut |heap, state, emit| {
@@ -4337,27 +4338,7 @@ fn find_initial<'c, 's>(
             }
             return Ok(true);
         }
-        let words = as_u32(keys.entry(compiled, checks, heap, state)?);
-        match writer.put(words, emit.pos) {
-            Inserted::New(id) => {
-                found.new.push(id);
-                let checked = violated(checks, heap, compiled, state, None, Fields::ALL);
-                if !matches!(checked, Ok(None)) {
-                    found.violations.push((id, checked.map(|v| v.expect("a violation"))));
-                    // Under a symmetry or view, a state found later may replace this one.
-                    if !compiled.keyed() {
-                        cut.fetch_min(emit.pos >> 32, Ordering::Relaxed);
-                        return Ok(false);
-                    }
-                }
-            }
-            Inserted::Seen(id) => {
-                if seen.lower_mark(id, emit.pos) && compiled.keyed() {
-                    found.kept.push((id, emit.pos, state.to_vec()));
-                }
-            }
-        }
-        Ok(true)
+        discover_initial(shared, heap, writer, checks, keys, found, state, emit.pos)
     });
     let split = walk.split.take().expect("the splitter");
     if let Err(err) = result {
@@ -4366,6 +4347,44 @@ fn find_initial<'c, 's>(
         cut.fetch_min(pos >> 32, Ordering::Relaxed);
     }
     found.units = split.units;
+}
+
+/// Inserts an initial state that passed the constraints at its original emission
+/// position. Returns whether to keep walking. A keyed check is provisional until
+/// the worker results agree on the earliest representative.
+#[allow(clippy::too_many_arguments)]
+fn discover_initial<'s>(
+    shared: &Shared<'s>,
+    heap: &mut Heap<'s>,
+    writer: &mut crate::seen::Writer,
+    checks: &mut Vm<'_, 's>,
+    keys: &mut Keys,
+    found: &mut Found,
+    state: &[Word],
+    pos: u64,
+) -> Result<bool, Error> {
+    let (compiled, seen, cut) = (shared.compiled, shared.seen, &shared.init.cut);
+    let words = as_u32(keys.entry(compiled, checks, heap, state)?);
+    match writer.put(words, pos) {
+        Inserted::New(id) => {
+            found.new.push(id);
+            let checked = violated(checks, heap, compiled, state, None, Fields::ALL);
+            if !matches!(checked, Ok(None)) {
+                found.violations.push((id, checked.map(|v| v.expect("a violation"))));
+                // Under a symmetry or view, a state found later may replace this one.
+                if !compiled.keyed() {
+                    cut.fetch_min(pos >> 32, Ordering::Relaxed);
+                    return Ok(false);
+                }
+            }
+        }
+        Inserted::Seen(id) => {
+            if seen.lower_mark(id, pos) && compiled.keyed() {
+                found.kept.push((id, pos, state.to_vec()));
+            }
+        }
+    }
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]

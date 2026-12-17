@@ -1,0 +1,34 @@
+# Hosted only. Both source trees are checked out at campaign revisions by tlc116.yml.
+prepare:
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    test "$(git -C fuzz rev-parse HEAD)" = 5642879f662e2db78ffefc40961d8b7df9a0d585
+    test "$(git -C engine rev-parse HEAD)" = 07d728b24dd824eed546970dc6912a8641f03ce9
+    mkdir inventory
+    for file in 02gen-crash.tsv config.toml; do curl --retry 3 -fsSL "https://raw.githubusercontent.com/joshvera/model-checker-hardening/d53ff66e678bfb47734e95d73b52ac3162c5b153/script/spock/regressions/raw/spock-1m/$file" -o "inventory/$file"; done
+    sha256sum -c pins.sha256
+    python3 -BOO -c 'from replay import Path, inventory; print(len(inventory(Path("inventory/02gen-crash.tsv"))), "identities, missing and duplicate rejected")'
+    git -C fuzz apply --check "$PWD/power.patch"
+    git -C fuzz apply --include=script/spock/tests/test_spock.py "$PWD/power.patch"
+    cp -R fuzz/script/spock original
+    git -C fuzz apply --include=script/spock/tla2spock.py "$PWD/power.patch"
+    mvn -B -ntp -f fuzz/pom.xml -DskipTests -Dtla2tools.version=1.8.0-20261206.053936-137 package
+    echo 'd65470ba3f08d5097bf84d7d710a2e5a75246b570e5a28a04d05896f9575e7f6  fuzz/target/tla2tools.jar' | sha256sum -c -
+    echo "368facdf5ec0fd5b2870a8b0e7d02f5e8a94176e55d115f8145666fbd6891343  $HOME/.m2/repository/org/apalache-mc/tla-io-java/0.63.1-SNAPSHOT/tla-io-java-0.63.1-SNAPSHOT.jar" | sha256sum -c -
+    rustup toolchain install 1.97.0 --profile minimal
+    CARGO_PROFILE_DEV_DEBUG=0 cargo +1.97.0 build --locked --manifest-path engine/Cargo.toml -p spock-cli --bin spock
+    sha256sum engine/target/debug/spock fuzz/target/fuzztla.jar fuzz/script/spock/tla2spock.py
+    engine/target/debug/spock --version
+    # SpecDecoders.prepare validates every path in config.toml, including inactive Apalache.
+    mkdir inventory/tools
+    ln -s "$PWD"/fuzz/target/tla2tools.jar "$PWD"/fuzz/target/apalache.jar "$PWD"/original/spock_tlc.py "$PWD"/original/tla2spock.py "$PWD"/engine/target/debug/spock inventory/tools/
+    printf 'commit %s\ntranslator %s\n' "$(git -C engine rev-parse HEAD)" "$(git -C fuzz rev-parse HEAD)" > inventory/tools/VERSION
+
+controls:
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    javac -cp fuzz/target/tla2tools.jar:fuzz/target/fuzztla.jar -d . Oracle.java
+    python3 -B controls.py
+
+replay:
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    javac -cp fuzz/target/fuzztla.jar -d . Recover.java
+    python3 -B replay.py
