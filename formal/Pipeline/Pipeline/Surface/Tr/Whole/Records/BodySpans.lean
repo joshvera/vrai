@@ -21,12 +21,12 @@ inductive Role where
 
 abbrev Key := Role × Nat × Nat
 
-private abbrev Collect := StateT (List Key) Option Unit
+abbrev Collect := StateT (List Key) Option Unit
 
-private def add (role : Role) (s : Span) : Collect :=
+def add (role : Role) (s : Span) : Collect :=
   modify ((role, s.lo, s.hi) :: ·)
 
-private inductive Node where
+inductive Node where
   | expr (e : Expr)
   | pat (p : Pattern)
   | ty (t : TypeExpr)
@@ -35,7 +35,7 @@ private inductive Node where
   | arm (a : Arm)
 
 /-- Depth bounds nesting only. Never certify a truncated walk. -/
-private def visit : Nat → Node → Collect
+def visit : Nat → Node → Collect
   | 0, _ => failure
   | n+1, node => do
     let expr := fun e => visit n (.expr e)
@@ -120,25 +120,25 @@ private def visit : Nat → Node → Collect
         ret.forM ty
         expr e
 
-private def typeSites (t : TypeExpr) := visit checkDepth (.ty t)
-private def exprSites (e : Expr) := visit checkDepth (.expr e)
+def typeSites (t : TypeExpr) := visit checkDepth (.ty t)
+def exprSites (e : Expr) := visit checkDepth (.expr e)
 
-private def signature (ps : List Param) (ret : TypeExpr) : Collect := do
+def signature (ps : List Param) (ret : TypeExpr) : Collect := do
   for .mk _ t _ in ps do typeSites t
   typeSites ret
 
-private def functionSites (f : FnItem) : Collect := do
+def functionSites (f : FnItem) : Collect := do
   signature f.params f.ret
   visit checkDepth (.block f.body)
 
-private def entrySites : ModelEntry → Collect
+def entrySites : ModelEntry → Collect
   | .const _ e _ | .set _ e _ => exprSites e
   | .type _ ts t _ => do ts.forM typeSites; typeSites t
   | .atoms .. | .spec .. | .refines .. => pure ()
 
 /-- Include declarations outside the selected roots. Even an unused
 declaration can write to an ordinary key later read by a selected body. -/
-private def itemSites : Item → Collect
+def itemSites : Item → Collect
   | .test _ => pure ()
   | .use u => u.givens.forM fun
     | .type _ t _ => typeSites t

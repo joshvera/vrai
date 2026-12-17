@@ -77,6 +77,18 @@ instance : Bound Check.ActionCall :=
 def Ids (n : Nat) (xs : Std.HashMap String (List (Nat × Nat))) :=
   ∀ k v, xs.get? k = some v → ∀ pair ∈ v, pair.1 < n
 
+/-- Every allocated declaration has a unit at the same index. Filling a
+forward declaration changes its kind but keeps both tables the same size. -/
+def Homes (rows : Array Check.TypeDef) (units : Array Nat) := rows.size = units.size
+
+theorem Homes.modify {rows : Array Check.TypeDef} {units : Array Nat} {i f}
+    (h : Homes rows units) : Homes (rows.modify i f) units := by
+  simpa only [Homes,Array.size_modify] using h
+
+theorem Homes.push {rows : Array Check.TypeDef} {units : Array Nat} {d u}
+    (h : Homes rows units) : Homes (rows.push d) (units.push u) := by
+  simpa only [Homes,Array.size_push,Nat.add_right_cancel_iff] using h
+
 structure State (n : Nat) (s : St) : Prop where
   types : Good n s.types
   names : Good n s.names
@@ -92,10 +104,11 @@ structure State (n : Nat) (s : St) : Prop where
   monoTypes : Good n s.monoTypes
   origin : Good n s.monoOrigin
   pending : Good n s.pending
+  homes : Homes s.types s.typeUnits
 
 instance : Bound St := ⟨State, by
   intro n m a h p
   cases p
-  constructor <;> first | apply Bound.more h; assumption | (intro k v i pair j; apply Nat.lt_of_lt_of_le _ h; solve_by_elim)⟩
+  constructor <;> first | assumption | apply Bound.more h; assumption | (intro k v i pair j; apply Nat.lt_of_lt_of_le _ h; solve_by_elim)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

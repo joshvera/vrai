@@ -18,6 +18,20 @@ variable {g : Graph} {m : String} {st : St} {rs : RequestRoots st}
 def Tables (rs : RequestRoots st) : Prop :=
   ∀ {step r c}, Requested rs step r c → st.fnDefs.get? r.key = some (r.fn,r.unit)
 
+/-- The selector supplies the table even before a model frame is built.
+Use the predicate at its requested index, including repeated keys. -/
+theorem selectedTables (selected : roots st = .ok rs) : Tables rs := by
+  obtain ⟨initial,next,tests⟩ := BodyLimits.roots_installed selected
+  intro step r c req
+  cases step with
+  | true =>
+    rcases req with ⟨rfl,_,_⟩ | ⟨rfl,_,_⟩
+    · exact initial
+    · exact next
+  | false =>
+    obtain ⟨⟨i,p,hit,rfl⟩,_⟩ := req
+    exact tests p (List.mem_of_getElem? hit)
+
 /-- A position from coverage has a real dispatch and a committed visit.
 The latter can have a different index. We must use its start state when
 constructing the initial statement frame. -/
@@ -98,7 +112,7 @@ entry, a separate fact from stability of the resolved inputs. -/
 def RecordingAtEntry : Prop :=
   ∀ {g m st} {w : History g m st} {i p}, At w i p → p.start.record = true
 
-private theorem context (req : Requested rs step r c) :
+theorem requestedContext (req : Requested rs step r c) :
     c.st = st ∧ c.unit = r.unit ∧ c.key = r.key ∧ c.active = [c.key] := by
   have bound :
       c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn →
@@ -131,7 +145,7 @@ theorem start (recording : RecordingAtEntry) (hc : Check.checkModel g m true = .
   have recFlag : s.record = true := by
     rw [BodyEntry.entryUnique entry committed]
     exact recording found
-  obtain ⟨_,home,owner,active⟩ := context req
+  obtain ⟨_,home,owner,active⟩ := requestedContext req
   cases entered
   exact ⟨unit.trans home.symm,by rw [owner]; exact within,active,recFlag,scope Γ state⟩
 
@@ -145,7 +159,7 @@ theorem site (recording : RecordingAtEntry) (hc : Check.checkModel g m true = .o
     ∃ b, BodyEntry.Entry rs step r b c ∧
       BodyStmt.StmtReached rs step (checkDepth-1) b xs e (if step then 999 else 998) Γ c := by
   obtain ⟨b,entry,frame⟩ := start recording hc selected tables req Γ state
-  refine ⟨b,entry,⟨g,m,hc⟩,scan,.root entry body,(context req).1,frame,
+  refine ⟨b,entry,⟨g,m,hc⟩,scan,.root entry body,(requestedContext req).1,frame,
     BodyLimits.scanRoom selected scan (step := step) (r := r) ?_ body⟩
   cases step with
   | true => exact req.imp And.left And.left

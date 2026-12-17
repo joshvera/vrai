@@ -74,6 +74,7 @@ private theorem initial (st : St) :
     State (BodyEntry.recordingStart st).types.size (BodyEntry.recordingStart st) := by
   constructor
   all_goals first
+    | rfl
     | exact Good.nil
     | exact Good.none
     | exact Good.fresh
@@ -81,7 +82,8 @@ private theorem initial (st : St) :
     | (intro k; simp only [BodyEntry.recordingStart,Std.HashMap.get?_empty]; exact Good.none)
     | (intro k v hit; simp [BodyEntry.recordingStart] at hit)
 
-theorem snapshots {g m st} (w : History g m st) : ∀ v ∈ w.visits, Snapshot v := by
+private theorem checkedIndices {g m st} (w : History g m st) :
+    Homes st.types st.typeUnits ∧ ∀ v ∈ w.visits, Snapshot v := by
   obtain ⟨p⟩ := phases w
   have start : State w.source.types.size w.source := by
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
@@ -92,9 +94,22 @@ theorem snapshots {g m st} (w : History g m st) : ∀ v ∈ w.visits, Snapshot v
   have model : Safe p.defined.types.size (Check.inUnit 0 (Check.lowerModel false)) := by
     checker_index
   obtain ⟨_,hv,_⟩ := model (Nat.le_refl _) hu p.model
-  obtain ⟨_,_,late⟩ := Safe.queue _ (Nat.le_refl _) hv p.second
+  obtain ⟨_,endState,late⟩ := Safe.queue _ (Nat.le_refl _) hv p.second
+  constructor
+  · rw [w.output,p.finished]
+    exact endState.homes
   rw [p.visits]
   exact List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr ⟨jobs,early⟩,late⟩
+
+theorem snapshots {g m st} (w : History g m st) : ∀ v ∈ w.visits, Snapshot v :=
+  (checkedIndices w).2
+
+theorem typeHome {g m st} {i : Nat} {d : Check.TypeDef} (w : History g m st) (slot : st.types[i]? = some d) :
+    ∃ u, st.typeUnits[i]? = some u := by
+  have size : st.types.size = st.typeUnits.size := (checkedIndices w).1
+  have inRange : i < st.types.size := (Array.getElem?_eq_some_iff.mp slot).choose
+  rw [size] at inRange
+  exact ⟨_,Array.getElem?_eq_getElem inRange⟩
 
 private theorem signatureArgs {v : Option Check.Callable} {sig : Signature}
     (valid : Good k v) (h : signature v = some sig) : Good k sig.params := by
