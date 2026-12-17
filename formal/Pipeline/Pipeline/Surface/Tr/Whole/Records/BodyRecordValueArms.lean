@@ -1,5 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordProbes
+import Pipeline.Surface.Tr.Whole.Records.CheckerIndexQueries
+import Pipeline.Surface.Tr.Whole.Records.CheckerQueries
 
 /-! F0019, #440. Value-match inference can visit an arm out of order.
 Keep each pattern and body at its real checker state, and restore
