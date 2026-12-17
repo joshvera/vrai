@@ -203,6 +203,17 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
     throw (IO.userError "range membership lost the endpoint allowance")
   IO.println "Verified membership scan branches"
 
+#eval show IO Unit from do
+  let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
+  for q in [_root_.Surface.Quant.all, .exists_] do
+    unless !fits 6 (.quant q [] b) && fits 7 (.quant q [] b) &&
+        !fits 8 (.quant q [first,second] b) && fits 9 (.quant q [first,second] b) do
+      throw (IO.userError "Boolean quantifier lost a binder or the final block charge")
+  if fits 10 (.setOf truth [] none) || fits 1 (.quant .choose [first] b) ||
+      fits 1 (.quant .sum [first] b) then
+    throw (IO.userError "empty set comprehension or unpaid named block accepted")
+  IO.println "Verified quantifier and projection dispatch"
+
 end ScanExample
 
 /-- The old child premise could demand this impossible post-frame.
@@ -571,7 +582,7 @@ theorem tupleValueContexts :
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
     ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
-    ``namedScan, ``sumNotSequence, ``scannedChoose, ``scannedSum,
+    ``namedRoom, ``namedScan, ``sumNotSequence, ``scannedChoose, ``scannedSum,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,

@@ -1,5 +1,34 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 11, quantified expression cases
+
+The shared expression induction reaches a positive checker depth and
+positive fuel. The quantifier and projection rules require one more
+level of each. The four parent proofs now derive both facts before
+asking for the domain and body children.
+
+* `scannedBoolean` takes its final block charge from `booleanScan`,
+  including when the binder list is empty. `scannedSet` uses the
+  nonempty binder list and the projection allowance from `setScan`.
+* `scannedChoose` and `scannedSum` start with arbitrary binder lists.
+  `namedRoom` rules out a visit without a paid block. `namedScan`
+  recovers the single binder, its source name, spans and domain.
+  The child proof only applies at those indices.
+* `ValueInputs.cases` now handles all four plain `quant` constructors
+  and `setOf`. The checked runs still determine the block expectation,
+  the final prefix, the filter order and the recursive sum scope. The
+  application of the shared expression induction requires the local
+  body and binder obligations, including the pattern and type histories.
+
+The scanner controls exercise the final block with zero and two binders
+for both Boolean quantifiers. They also reject empty set comprehensions
+and a single unit of fuel for either named quantifier.
+
+The focused combined check through `lane_lean.py` passed 182 axiom
+reports and 67 scanner controls, plus the set inference and tuple-map
+checks. The checker and supporting statement sources in the combined
+check predate the latest guard-path changes.
+
 ## Checkpoint 10, membership and expression composition
 
 [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)

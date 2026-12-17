@@ -889,4 +889,31 @@ theorem membershipScan {a b : Expr} (plain : c.wantAtRec c.unit sp = none)
           exact right
 
 
+/-- A named quantifier with one unit cannot pay for the block visit,
+even if the syntactic name check succeeds. -/
+theorem namedRoom (sum : Bool)
+    (scan : Scanned (d+1) c (n+1) (.value (.mk
+      (.quant (if sum then .sum else .choose) bs b) sp))) : 0 < n := by
+  apply Nat.pos_of_ne_zero
+  rintro rfl
+  have empty : ¬ Scanned d c 0 (.block false b) := by
+    cases d with
+    | zero => intro h; contradiction
+    | succ d =>
+      obtain ⟨xs,x,s⟩ := b
+      intro run
+      unfold Scanned at run
+      obtain ⟨_,bad,_⟩ := bindSuccess run
+      contradiction
+  cases sum <;> unfold Scanned at scan
+  all_goals
+    obtain ⟨_,_,more⟩ := bindSuccess scan
+    obtain ⟨_,_,more⟩ := bindSuccess more
+    dsimp only [Expr.k,Expr.sp] at more
+    split at more <;> try contradiction
+    obtain ⟨_,_,tail⟩ := bindSuccess more
+    have low : 0+1 - (if (c.wantAtRec c.unit sp).isSome then 1 else 0) - 1 - 1 = 0 := by omega
+    erw [low] at tail
+    exact empty tail
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

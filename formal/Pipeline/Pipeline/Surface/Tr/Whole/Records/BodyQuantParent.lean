@@ -392,28 +392,45 @@ theorem visitScope (Γ : TyEnv) {actual e w}
   case guard site => exact stmtScope site.path
   case guardLet site => exact stmtScope site.path
 
-/-- Invert the selected visit and its successful scan together. The
-body hypothesis sees exactly the checked block and the final prefix.
-There is no additional assumption on list length or pattern lookup. -/
-theorem scannedBoolean {before after : St} {w : Option Check.Ty} {raw v : V}
-    {ss : List SStmt} {tail : SExpr} (all : Bool)
-    (here : BodyExpr.ExprReached rs (d+2) before
-      (.mk (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp)
-      w raw after v z (budget+2) Φ Γ cx τ)
-    (plain : cx.wantAtRec cx.unit sp = none)
-    (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk
-      (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp)))
-    (children : ∀ s, Check.enter.run before = .ok ((),s) →
-      QuantChildren rs l d s whole budget Γ cx Φ)
-    (body : ∀ s result m a u, Check.enter.run before = .ok ((),s) →
+structure BooleanInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
+    (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (before : St) (whole : List SBinder)
+    (ss : List SStmt) (tail : SExpr) (pos : Span) : Prop where
+  domains : ∀ s, Check.enter.run before = .ok ((),s) →
+      QuantChildren rs l d s whole budget Γ cx Φ
+  body : ∀ s result m a u, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) whole false).run s = .ok (result,m) →
       (Check.blockAt (d+1) (.mk ss tail pos) (some .bool)).run m = .ok (a,u) →
       ∀ n Δ c, LocalBinders rs d s whole budget Δ cx m result [] n Φ Δ c →
       QuantPrefix Φ Γ cx whole budget n Δ c [] →
       BodyLimits.Scanned l cx (n-1) (.block false (.mk ss tail pos)) →
-      ∃ t, trBlockAt n Φ Δ c .bool ss tail = .ok t) :
-    BodyExpr.Ready (budget+2) Φ Γ cx
+      ∃ t, trBlockAt n Φ Δ c .bool ss tail = .ok t
+
+/-- Invert the selected visit and its successful scan together. The
+body hypothesis sees exactly the checked block and the final prefix.
+There is no additional assumption on list length or pattern lookup. -/
+theorem scannedBoolean {before after : St} {w : Option Check.Ty} {raw v : V}
+    {ss : List SStmt} {tail : SExpr} (all : Bool)
+    (here : BodyExpr.ExprReached rs (d+1) before
+      (.mk (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk
+      (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp)))
+    (inputs : ∀ j k, d = j+1 → n = k+1 → BooleanInputs rs l j k Φ Γ cx before whole ss tail pos) :
+    BodyExpr.Ready (n+1) Φ Γ cx
       (.mk (.quant (if all then .all else .exists_) whole (.mk ss tail pos)) sp) τ := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    have check := here.body
+    rw [booleanRun] at check
+    obtain ⟨_,_,_,inner,_⟩ := BodyHistory.scopeRun check
+    obtain ⟨_,_,run,_⟩ := bindRun inner
+    rw [Check.bindersAt] at run
+    contradiction)
+  obtain ⟨budget,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show n ≠ 0 by
+    have h := (booleanScan all plain scan).room
+    omega)
+  obtain ⟨children,body⟩ := inputs d budget rfl rfl
   obtain ⟨active,noRecs,_⟩ := visitScope Γ here.path
   have visited := booleanScan all plain scan
   have room := visited.room
@@ -540,17 +557,12 @@ theorem UnionScan.children
   obtain ⟨a,visit,same,run,child⟩ := scan.entries
   exact scannedUnionChildren parent same run child inputs
 
-/-- Filtering precedes checking the value, but both translations use
-the same final binder prefix and the last binder's allowance. -/
-theorem scannedSet
-    (here : BodyExpr.ExprReached rs (d+2) before (.mk (.setOf value whole filter) sp)
-      w raw after v z (budget+2) Φ Γ cx τ)
-    (plain : cx.wantAtRec cx.unit sp = none)
-    (keep : BodyStmt.TypeWrite.Survives cx z sp)
-    (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk (.setOf value whole filter) sp)))
-    (children : ∀ s, Check.enter.run before = .ok ((),s) →
-      UnionInputs rs l d s whole budget Φ Γ cx)
-    (body : ∀ s r m u a y σ, Check.enter.run before = .ok ((),s) →
+structure ProjectionInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
+    (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (before after : St) (whole : List SBinder)
+    (value : SExpr) (filter : Option SExpr) (w : Option Check.Ty) : Prop where
+  domains : ∀ s, Check.enter.run before = .ok ((),s) →
+      UnionInputs rs l d s whole budget Φ Γ cx
+  body : ∀ s r m u a y σ, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) whole false).run s = .ok (r,m) →
       FilterRun (d+1) m u filter →
       (Check.exprAt (d+1) value (elementWant w)).run u = .ok (a,y) →
@@ -558,8 +570,28 @@ theorem scannedSet
       ∀ j Δ c, LocalBinders rs d s whole budget Δ cx m r [] j Φ Δ c →
       UnionPrefix Φ Γ cx whole budget j Δ c [] →
       (∀ f, filter = some f → BodyLimits.AtTypeScan l cx (j+1) f) →
-      BodyLimits.AtTypeScan l cx (j+1) value → Projection (j+1) Φ Δ c σ value filter) :
-    BodyExpr.Ready (budget+2) Φ Γ cx (.mk (.setOf value whole filter) sp) τ := by
+      BodyLimits.AtTypeScan l cx (j+1) value → Projection (j+1) Φ Δ c σ value filter
+
+/-- Filtering precedes checking the value, but both translations use
+the same final binder prefix and the last binder's allowance. -/
+theorem scannedSet
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.setOf value whole filter) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.setOf value whole filter) sp)))
+    (inputs : ∀ j k, d = j+1 → n = k+1 →
+      ProjectionInputs rs l j k Φ Γ cx before after whole value filter w) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.setOf value whole filter) sp) τ := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    obtain ⟨_,_,_,_,_,_,_,run,_⟩ := setRun here.body
+    rw [Check.bindersAt] at run
+    contradiction)
+  obtain ⟨budget,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show n ≠ 0 by
+    have h := (setScan plain scan).2.1.room
+    omega)
+  obtain ⟨children,body⟩ := inputs d budget rfl rfl
   obtain ⟨active,noRecs,sep,_⟩ := visitScope Γ here.path
   obtain ⟨nonempty,union,test⟩ := setScan plain scan
   have read := reachedLayout here keep
@@ -738,20 +770,14 @@ private theorem chooseRun :
   rw [Check.exprBodyAt.eq_def]
   rfl
 
-/-- A choice returns the sole binder type. The checked predicate runs
-at the fresh target selected by quantVar, including under shadowing. -/
-theorem scannedChoose
-    (here : BodyExpr.ExprReached rs (d+2) before
-      (.mk (.quant .choose [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)
-      w raw after v z (k+2) Φ Γ cx τ)
-    (plain : cx.wantAtRec cx.unit sp = none)
-    (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
-      (.quant .choose [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)))
-    (domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
+structure ChooseChildren (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (before after : St) (x : _root_.Surface.Ident) (path pos : Span) (dom : _root_.Surface.Domain)
+    (binder : Span) (ss : List SStmt) (tail : SExpr) (bsp : Span) (τ : Ty) : Prop where
+  domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
         .ok (([t],[]),u) →
-      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom)
-    (body : ∀ s t u a y, Check.enter.run before = .ok ((),s) →
+      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom
+  body : ∀ s t u a y, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
         .ok (([t],[]),u) →
       (Check.blockAt (d+1) (.mk ss tail bsp) (some .bool)).run u = .ok (a,y) →
@@ -760,9 +786,32 @@ theorem scannedChoose
       Separate ((cx.quantVar x.text).bind x.text) →
       BodyLimits.Scanned l cx k (.block false (.mk ss tail bsp)) →
       ∃ r, trBlockAt (k+1) Φ (Γ.extend ((cx.quantVar x.text).name x.text) τ)
-        ((cx.quantVar x.text).bind x.text) .bool ss tail = .ok r) :
-    BodyExpr.Ready (k+2) Φ Γ cx
-      (.mk (.quant .choose [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp) τ := by
+        ((cx.quantVar x.text).bind x.text) .bool ss tail = .ok r
+
+/-- A choice returns the sole binder type. The checked predicate runs
+at the fresh target selected by quantVar, including under shadowing. -/
+theorem scannedChoose
+    (here : BodyExpr.ExprReached rs (d+1) before
+      (.mk (.quant .choose whole (.mk ss tail bsp)) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk
+      (.quant .choose whole (.mk ss tail bsp)) sp)))
+    (inputs : ∀ j k x path pos dom binder, d = j+1 → n = k+1 →
+      whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
+      ChooseChildren l j k Φ Γ cx before after x path pos dom binder ss tail bsp τ) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.quant .choose whole (.mk ss tail bsp)) sp) τ := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    have check := here.body
+    rw [chooseRun] at check
+    obtain ⟨_,_,_,inner,_⟩ := BodyHistory.scopeRun check
+    obtain ⟨_,_,run,_⟩ := bindRun inner
+    rw [Check.bindersAt] at run
+    contradiction)
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (namedRoom false scan))
+  obtain ⟨x,path,pos,dom,binder,rfl⟩ := (namedScan false plain scan).form
+  obtain ⟨domain,body⟩ := inputs d k x path pos dom binder rfl rfl rfl
   have visits := namedScan false plain scan
   have check := here.body
   rw [chooseRun] at check
@@ -865,23 +914,17 @@ def SumInputs (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (s b : St)
     (scope.deeper.bind x) .int ss tail = .ok u) ∧
   DomainIH l d k recFns Γ cx cx.deeper s b dom t
 
-/-- Recover the actual sum check before applying the two translations.
-The surviving operand recording excludes a sequence on this visit. -/
-theorem scannedSum
-    (here : BodyExpr.ExprReached rs (d+2) before
-      (.mk (.quant .sum [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)
-      w raw after v z (k+2) Φ Γ cx τ)
-    (plain : cx.wantAtRec cx.unit sp = none)
-    (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
-      (.quant .sum [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)))
-    (keep : ∀ s e i a b, Check.enter.run before = .ok ((),s) → dom = .in_ e → d = i+1 →
-      (Check.exprAt i e none).run s = .ok (a,b) → BodyStmt.TypeWrite.Survives cx b e.sp)
-    (free : cx.temp "sa" ∉ cx.live)
-    (domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
+structure SumChildren (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (before after : St) (x : _root_.Surface.Ident) (path pos : Span) (dom : _root_.Surface.Domain)
+    (binder : Span) (ss : List SStmt) (tail : SExpr) (bsp : Span) : Prop where
+  keep : ∀ s e i a b, Check.enter.run before = .ok ((),s) → dom = .in_ e → d = i+1 →
+      (Check.exprAt i e none).run s = .ok (a,b) → BodyStmt.TypeWrite.Survives cx b e.sp
+  free : cx.temp "sa" ∉ cx.live
+  domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
         .ok (([t],[]),u) →
-      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom)
-    (body : ∀ s t b m u a y σ, Check.enter.run before = .ok ((),s) →
+      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom
+  body : ∀ s t b m u a y σ, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
         .ok (([t],[]),u) →
       (checkDomain d dom).run s = .ok (t,b) →
@@ -894,9 +937,29 @@ theorem scannedSum
         ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).deeper.bind x.text) →
       Separate ((cx.quantVar x.text).bind x.text) →
       BodyLimits.Scanned l cx k (.block false (.mk ss tail bsp)) →
-      SumInputs l d k Φ Γ cx s b x.text dom t σ ss tail) :
-    BodyExpr.Ready (k+2) Φ Γ cx
-      (.mk (.quant .sum [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp) τ := by
+      SumInputs l d k Φ Γ cx s b x.text dom t σ ss tail
+
+/-- Recover the actual sum check before applying the two translations.
+The surviving operand recording excludes a sequence on this visit. -/
+theorem scannedSum
+    (here : BodyExpr.ExprReached rs (d+1) before
+      (.mk (.quant .sum whole (.mk ss tail bsp)) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk
+      (.quant .sum whole (.mk ss tail bsp)) sp)))
+    (inputs : ∀ j k x path pos dom binder, d = j+1 → n = k+1 →
+      whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
+      SumChildren l j k Φ Γ cx before after x path pos dom binder ss tail bsp) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.quant .sum whole (.mk ss tail bsp)) sp) τ := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    obtain ⟨_,_,_,_,_,_,run,_⟩ := sumRun here.body
+    rw [Check.bindersAt] at run
+    contradiction)
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (namedRoom true scan))
+  obtain ⟨x,path,pos,dom,binder,rfl⟩ := (namedScan true plain scan).form
+  obtain ⟨keep,free,domain,body⟩ := inputs d k x path pos dom binder rfl rfl rfl
   have visits := namedScan true plain scan
   obtain ⟨s,r,u,a,y,entry,binders,block,num,result,leave⟩ := sumRun here.body
   have same := here.toTrace.intrinsicLayout.trans here.layout
