@@ -175,4 +175,61 @@ theorem valueArmLookups {raw result : V} {after : St} {τ : Ty}
   exact ⟨v,u,start,order,q,a,pat,m,w,r,y,expr,rfl,picked,prior,enter,pattern,child,lay,
     BodyStmt.Guard.Prefixes.lookups home clear (by omega) scan facts⟩
 
+private theorem nameFacts (path : ValuePath rs Γ c d b e want n) :
+    BodyStmt.Separate c ∧ BodyStmt.Spare c := by
+  induction path with
+  | predicate site | returned site _ _ | rhs site _ | guard site =>
+    exact ⟨site.path.separate,site.path.spare⟩
+  | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih | firstField _ _ _ _ _ ih
+  | element _ _ _ _ ih => exact ih
+
+private theorem scopeFrame (enter : Check.enter.run q = .ok ((),a))
+    (frame : BodyStmt.Frame q Γ c) : BodyStmt.Frame a Γ c := by
+  cases enter
+  exact ⟨frame.unit,frame.owner,frame.active,frame.recording,
+    ⟨frame.scope.receiver,frame.scope.visible⟩⟩
+
+private theorem protectedScrutinee (c : Cx) :
+    BodyStmt.Guard.Protected c.deeper (c.temp "ms") := by
+  refine ⟨fun x => Cx.temp_ne_name c c.deeper "ms" x,?_⟩
+  intro i _ eq
+  have first := congrArg (fun v : String => v.toList[1]?) eq
+  simp only [Cx.temp,BodyStmt.slot,generated,String.toList_append] at first
+  cases first
+
+/-- Keep the checker entry before the fresh arm scope, the actual
+pattern result, and the layout for the body checked at that result.
+The input frame has the scrutinee temporary, without the pattern lets. -/
+theorem valueArmPlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
+    (selected : BodyLimits.roots st = .ok rs)
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after n Γ c τ)
+    (valid : Index.State (extent b) b) (expected : Good (extent b) want)
+    (post : Pass.Tables z c.st)
+    (pos : xs[i]? = some (.mk p body sp))
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
+    (layout : Front.lay c.st Front.layDepth t = some σ)
+    (fuel : k ≤ n) (scan : BodyLimits.pattern c false k t p = .ok ()) :
+    ∃ v u start order q a pat m w val y, ∃ r : PRes Φ,
+      (Check.exprAt d e none).run b = .ok (v,u) ∧ v.ty = t ∧
+      InferenceOrder xs want u start order ∧ BeforeRow d xs t i q w start want order ∧
+      Check.enter.run q = .ok ((),a) ∧ (Check.patternAt d p t none).run a = .ok (pat,m) ∧
+      (Check.exprAt d body w).run m = .ok (val,y) ∧ Front.lay st Front.layDepth val.ty = some τ ∧
+      matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
+      BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) ∧
+      (∃ test, r.cond (Γ.extend (c.temp "ms") σ) = .ok test) ∧
+      (BodyStmt.Frame q (Γ.extend (c.temp "ms") σ) c.deeper →
+        BodyStmt.Post st m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx ∧
+        BodyStmt.Separate r.cx ∧ BodyStmt.Spare r.cx) := by
+  obtain ⟨v,u,start,order,q,a,pat,m,w,val,y,expr,same,picked,prior,enter,pattern,child,ty,sites⟩ :=
+    valueArmLookups selected visit valid expected post pos recorded fuel scan
+  obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c d pattern sites (Φ := Φ) (c := c.deeper)
+    rfl rfl layout (protectedScrutinee c) BodyStmt.Guard.variableRead scan
+  have bound : Γ.extend (c.temp "ms") σ (c.temp "ms") = some σ := by simp [TyEnv.extend]
+  refine ⟨v,u,start,order,q,a,pat,m,w,val,y,r,expr,same,picked,prior,enter,pattern,child,ty,
+    hit,ok.ready bound,ok.test bound,?_⟩
+  intro frame
+  obtain ⟨sep,space⟩ := nameFacts visit.path
+  obtain ⟨out,fresh,spare⟩ := ok.post (scopeFrame enter frame) sep space.deeper
+  exact ⟨⟨ok.state.trans visit.finalState,out⟩,fresh,spare⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
