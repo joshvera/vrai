@@ -1,6 +1,5 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.BodyEntry
 import Pipeline.Surface.Tr.Families.Boolean
-import Pipeline.Surface.Tr.Model
 
 /-! F0019, #440. The expression body returns its intrinsic type. The
 surrounding exprInnerAt records it and exprAt applies expectedV. Keep
@@ -9,6 +8,7 @@ checker depth, before/after states and translation fuel independent. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
+open BodyEntry (Entry Extends Scope scopeExtend)
 
 variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k d : Nat} {sp : Span}
   {before after : St} {want : Option Check.Ty} {v : V} {e : SExpr}
@@ -181,17 +181,6 @@ theorem checkedInt {i : Int}
   cases run
   exact ⟨rfl,rfl,rfl,intValue i plain ordinary⟩
 
-/-- Scope is independent of the expression being checked. In particular a
-method receiver remains available even if a lexical binding shadows its name. -/
-structure Scope (b : St) (Γ : TyEnv) (c : Cx) : Prop where
-  selfBound : b.body.hasSelf = true → ∃ x τ, c.self = some x ∧
-    Front.lay c.st Front.layDepth b.body.selfTy = some τ ∧ Γ x = some τ
-  visible : ∀ name t opaqueInfo,
-    (b.body.scopes.findSome? fun sc => sc.lookup name) = some (t,opaqueInfo) →
-    ∃ x τ, (c.locals.lookup name = some x ∨
-      (c.locals.lookup name = none ∧ name = "self" ∧ c.self = some x)) ∧
-      Front.lay c.st Front.layDepth t = some τ ∧ Γ x = some τ
-
 /-- Invert the actual checker guard before using the scope invariant. -/
 theorem selfRun
     (run : (Check.exprBodyAt (d+1) (.mk .selfValue sp) want).run before = .ok (v,after)) :
@@ -207,51 +196,26 @@ theorem selfRun
 
 variable {st : St} {rs : BodyLimits.RequestRoots st}
 
-/-- Scope extension preserves variables available to the continuation. -/
-def Extends (Γ Δ : TyEnv) : Prop :=
-  ∀ x τ, Γ x = some τ → Δ x = some τ
-
-/-- The projection needed from RequestFrame and checker inversion. Tests
-retain their occurrence index and BooleanAt evidence. The checker enters
-the block's fresh scope before its first statement or its tail. -/
-structure Entry (rs : BodyLimits.RequestRoots st) (c : Cx) (r : BodyLimits.Root)
-    (step : Bool) (b : St) : Prop where
-  requested : if step then
-      (r = rs.initial ∧ st.callables.get? r.key = some (.action [] rs.state) ∧
-        c = Cx.forCall st r.unit r.key r.fn.name.text) ∨
-      (r = rs.next ∧ st.callables.get? r.key = some (.action [rs.state] rs.state) ∧
-        c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn)
-    else (∃ i : Nat, ∃ p, rs.tests[i]? = some p ∧ r = p.val) ∧
-      c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
-  installed : st.fnDefs.get? r.key = some (r.fn,r.unit)
-  checkedBlock : ∃ start finish : St,
-    start.cur = r.unit ∧ start.within = some r.key ∧
-    start.body.hasSelf = r.fn.selfParam.isSome ∧
-    Check.enter.run start = .ok ((),b) ∧
-    (if step then (Check.stepBlock r.fn.body rs.state).run start = .ok ((),finish)
-     else ∃ result, (Check.block r.fn.body (some .bool)).run start = .ok (result,finish) ∧
-       result.ty = .bool)
-
 /-- Concrete source paths used by this checkpoint. Indices are the depth of
 exprAt and the fuel of tr (including their outer wrappers). A path starts
 in a requested block. Additional statement and callee edges belong to
 the mutual derivation, not to an arbitrary predicate supplied by a caller. -/
 inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
     Nat → St → SExpr → Option Check.Ty → Nat → Prop where
-  | predicate {r b x s} (entry : Entry rs c r false b)
+  | predicate {r b x s} (entry : Entry rs false r b c)
       (body : r.fn.body = .mk [] x s) :
       ValuePath rs c (checkDepth-1) b x (some .bool) 998
-  | returned {r b u s} {x : SExpr} (entry : Entry rs c r true b)
+  | returned {r b u s} {x : SExpr} (entry : Entry rs true r b c)
       (body : r.fn.body = .mk [] x s)
       (valueForm : match x.k with
         | .any .. | .block .. | .if_ .. | .match_ .. | .random .. => False
         | _ => True)
       (ordinary : (Check.actionCallAt (checkDepth-2) x).run b = .ok (none,u)) :
       ValuePath rs c (checkDepth-2) u x (some rs.state) 998
-  | guard {r b x s rest tail t} (entry : Entry rs c r true b)
+  | guard {r b x s rest tail t} (entry : Entry rs true r b c)
       (body : r.fn.body = .mk (.require x s :: rest) tail t) :
       ValuePath rs c (checkDepth-2) b x (some .bool) 998
-  | firstLet {r b x p s rest tail t} (entry : Entry rs c r false b)
+  | firstLet {r b x p s rest tail t} (entry : Entry rs false r b c)
       (body : r.fn.body = .mk (.let_ p none x s :: rest) tail t) :
       ValuePath rs c (checkDepth-1) b x none 997
   | endpoint {i b w n lo hi incl s u x}
@@ -271,7 +235,7 @@ structure ExprReached (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (x : 
   scan : BodyLimits.scan st = .ok ()
   path : ValuePath rs c (d+2) b x w fuel
   functions : Φ = FnTyEnv.empty
-  under : ∀ Δ, Extends Γ Δ → Scope b Δ c
+  scope : Scope b Γ c
   finalState : c.st = st
   unit : b.cur = c.unit
   owner : b.within = some c.key
@@ -295,7 +259,7 @@ theorem ExprReached.selfPresent {Δ : TyEnv}
     (ext : Extends Γ Δ) :
     ∃ x τ, cx.self = some x ∧ Front.lay st Front.layDepth v.ty = some τ ∧ Δ x = some τ := by
   obtain ⟨present,ty⟩ := selfRun h.body
-  obtain ⟨x,τ,name,layout,bound⟩ := (h.under Δ ext).selfBound present
+  obtain ⟨x,τ,name,layout,bound⟩ := (scopeExtend h.scope ext).receiver present
   rw [h.finalState] at layout
   exact ⟨x,τ,name,by rw [ty]; exact layout,bound⟩
 
