@@ -1,0 +1,43 @@
+name: Mirror Ubuntu to GHCR
+on:
+  push:
+    branches: ["**"]
+    paths: [.github/workflows/mirror-ubuntu.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    if: github.repository == 'vrai-lang/vrai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Preserve and verify the entire Ubuntu 24.04 index
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest=sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+          repo=ghcr.io/vrai-lang/ubuntu
+          skopeo copy --all --preserve-digests --retry-times 3 \
+            "docker://mirror.gcr.io/library/ubuntu@$digest" "docker://$repo:24.04"
+          skopeo inspect --raw "docker://$repo@$digest" > "$RUNNER_TEMP/ubuntu-index"
+          echo "${digest#sha256:}  $RUNNER_TEMP/ubuntu-index" | sha256sum -c -
+          echo "$repo@$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  scan-logs:
+    if: always() && github.repository == 'vrai-lang/vrai'
+    needs: [mirror]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
