@@ -92,3 +92,25 @@ The base SHA-256 was `2b0a00eaa1becb789d6aec25685b2f5d09ff0a4933dc4fea409e3ccc07
 and the candidate was `9752cc56dd2a4d422f4e514ba634bc0a69152276ac9c4eae9eaae12125ab741a`.
 Both match the prior corpus run. The performance candidate digest differs
 despite identical crate sources. The cause remains unresolved.
+
+## Targeted evidence for #458
+
+Josh authorized up to one runner-hour for this follow-up. The dispatch
+reuses the exact pair from run 49936302366 and verifies each binary against
+its recorded digest. Registration, comparison and log scanning have caps of
+3, 40 and 15 minutes, respectively. The maximum of 58 minutes fits within
+the 58m34s remaining above. No full-corpus rerun is scheduled.
+
+Run all three SIGKILL pairs without a state limit at the original 120 seconds
+per invocation. Save peak RSS and host and cgroup memory around each process.
+Then run the ten previously timed-out models on both engines, 20 bounded pairs.
+Use the same `--max-distinct` on both binaries and engines. The threshold is
+100,000 except for `elevator.safety_large`, whose 390,625 initial states
+require a higher threshold (500,000) to exercise successors. Stop after the
+first whole breadth-first level that exceeds the threshold. A matching exit
+20 requires the exact budget cause, count and limit. Compare every JSON field
+except top-level seconds. Missing reports, unexpected exits and wall timeouts
+(32 seconds per bounded invocation) fail the job.
+
+The six exit-150 models listed above for ghost fields, generic functions
+and struct patterns are outside the equivalence claim on both engines.
