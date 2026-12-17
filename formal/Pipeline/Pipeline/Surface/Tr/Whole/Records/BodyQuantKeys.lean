@@ -228,4 +228,104 @@ theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.
   exact mapOfName plain read matchKey term
     (child s t b m u a w σ ξ enter check note write body leave keyTy valTy post (sep.bind x.text))
 
+/-- A successful source scan loses no entries when the translator
+extracts names with filterMap. Order and repeated names are preserved. -/
+private theorem allNames {α : Type} {xs : List α} {f : α → Option String}
+    (ok : xs.mapM f = some names) :
+    xs.filterMap f = names ∧ names.length = xs.length := by
+  induction xs generalizing names with
+  | nil => cases ok; exact ⟨rfl,rfl⟩
+  | cons x xs ih =>
+    rw [List.mapM_cons] at ok
+    obtain ⟨y,head,tail⟩ := Option.bind_eq_some_iff.mp ok
+    obtain ⟨ys,rest,done⟩ := Option.bind_eq_some_iff.mp tail
+    cases done
+    obtain ⟨same,len⟩ := ih rest
+    simp [List.filterMap_cons,head,same,len]
+
+def mapBinderName : SBinder → Option String := fun
+  | .mk (.mk (.path ⟨[x],_⟩) _) _ _ => some x.text
+  | _ => none
+
+def mapKeyName : SExpr → Option String := fun
+  | .mk (.path ⟨[x],_⟩) _ => some x.text
+  | _ => none
+
+/-- The mapKey check establishes the full ordered lists, with equal
+arity on the two sides and at least two entries for a tuple. -/
+theorem tupleNames {keys : List SExpr} {bs : List SBinder}
+    (check : BodyLimits.keyMatches (.mk (.tuple keys) key) bs = true) :
+    keys.filterMap mapKeyName = bs.filterMap mapBinderName ∧
+    (bs.filterMap mapBinderName).length = bs.length ∧ keys.length = bs.length ∧
+    2 ≤ (bs.filterMap mapBinderName).length := by
+  let getBinder : SBinder → Option String := fun (.mk p _ _) => BodyLimits.simple p
+  let getKey : SExpr → Option String := fun e => match e.k with
+    | .path ⟨[x],_⟩ => some x.text
+    | _ => none
+  change (match bs.mapM getBinder with
+    | some ns => decide (ns.length ≥ 2) && (keys.mapM getKey == some ns)
+    | none => false) = true at check
+  have binderEq : getBinder = mapBinderName := by
+    funext b
+    obtain ⟨⟨kind,pos⟩,dom,span⟩ := b
+    cases kind with
+    | path p =>
+      obtain ⟨xs,s⟩ := p
+      cases xs with
+      | nil => rfl
+      | cons _ ys => cases ys <;> rfl
+    | _ => rfl
+  have keyEq : getKey = mapKeyName := by
+    funext e
+    obtain ⟨kind,pos⟩ := e
+    cases kind with
+    | path p =>
+      obtain ⟨xs,s⟩ := p
+      cases xs with
+      | nil => rfl
+      | cons _ ys => cases ys <;> rfl
+    | _ => rfl
+  rw [binderEq,keyEq] at check
+  cases hit : bs.mapM mapBinderName with
+  | none => rw [hit] at check; contradiction
+  | some ns =>
+    rw [hit] at check
+    simp only [Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at check
+    obtain ⟨many,keyRead⟩ := check
+    obtain ⟨left,len⟩ := allNames hit
+    obtain ⟨right,arity⟩ := allNames keyRead
+    rw [left,right]
+    exact ⟨rfl,len,arity.symm.trans len,many⟩
+
+/-- Tuple map keys reuse the union of checked keys and the second
+scope's ordered projections. The scanner fixes the dispatch, the
+binder order and the number of value-scope writes. -/
+theorem tupleMap {bs : List SBinder} {keys : List SExpr} {m : St}
+    (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok (.map kt vt))
+    (check : BodyLimits.keyMatches (.mk (.tuple keys) key) bs = true)
+    (keyRead : cx.checkTy key = .ok (.tuple cs))
+    (frame : BodyStmt.Frame before Γ cx) (sep : BodyStmt.Separate cx)
+    (free : cx.temp "mapKey" ∉ cx.live)
+    (arity : bs.length = cs.length)
+    (layout : Front.lay cx.st Front.layDepth (.tuple cs) = some kt)
+    (write : (Check.bind "(key)" (.tuple cs)).run before = .ok ((),m))
+    (run : (keyWrites ((bs.filterMap mapBinderName).zip cs)).run m = .ok ((),after))
+    (domain : ∃ t, trUnion (k+bs.length+1) Φ Γ cx kt bs (.mk (.tuple keys) key) none = .ok t)
+    (child : ∀ Δ c, BodyStmt.Frame after Δ c → BodyStmt.Separate c →
+      c.st = cx.st → c.key = cx.key → c.recs = cx.recs →
+      Δ (cx.temp "mapKey") = some kt → ∃ u, trAt k Φ Δ c vt value = .ok u) :
+    BodyExpr.Ready (k+bs.length+2) Φ Γ cx
+      (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp) (.map kt vt) := by
+  obtain ⟨same,len,_,many⟩ := tupleNames check
+  obtain ⟨ts,u,rfl,fields,body⟩ := keyBody frame sep free (len.trans arity) layout write run child
+  rw [len] at body
+  obtain ⟨t,term⟩ := domain
+  apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+  rw [tr,plain]
+  have large : ¬ bs.length < 2 := by omega
+  unfold mapKeyName mapBinderName at same
+  unfold mapBinderName at len body
+  simp [read,_root_.Surface.Expr.sp,same,len,large,keyRead,fields,term,body,
+    Bind.bind,Except.bind,pure,Except.pure,Tm.at?,Tm.cast] <;> exact ⟨_,rfl⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

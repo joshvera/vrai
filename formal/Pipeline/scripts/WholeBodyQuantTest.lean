@@ -182,6 +182,16 @@ theorem expectedMapDomain {d : Nat} {before after : Check.St} {raw : Check.V}
   rw [Check.domainWantAt.eq_def] at domain
   exact ⟨s,t,b,m,u,a,z,enter,domain,note,write,body,leave⟩
 
+/-- Reversing two distinct names preserves length, but the mapKey
+scan must reject it before the projections can be installed. -/
+theorem tupleOrder (x y : _root_.Surface.Ident) (p q sp : Span)
+    (different : x.text ≠ y.text) :
+    BodyLimits.keyMatches (.mk (.tuple [.mk (.path ⟨[y],q⟩) q,.mk (.path ⟨[x],p⟩) p]) sp)
+      [boolBinder x p,boolBinder y q] ≠ true := by
+  intro accepted
+  have names : [y.text,x.text] = [x.text,y.text] := (tupleNames accepted).1
+  exact different (List.cons.inj names).1.symm
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``domainInconclusive, ``binderBudget, ``boolDomain, ``rangeValue,
@@ -209,6 +219,7 @@ theorem expectedMapDomain {d : Nat} {before after : Check.St} {raw : Check.V}
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
     ``mapNameRun, ``mapLayout, ``checkedMapName, ``expectedMapDomain,
+    ``tupleNames, ``tupleMap, ``tupleOrder,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
     ``membership, ``declaredContains]
   for name in names do
