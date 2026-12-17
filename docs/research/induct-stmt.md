@@ -2,11 +2,29 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 445 named
+The `experimental-whole-batch` recipe builds it and checks all 454 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Resolution spans of value calls
+
+[StmtReached.callSites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+locates the source function of the committed action in the caller's unit.
+The checked prefix identifies the exact let. [Sites.separate](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSites.lean)
+uses the selected file's occurrence walk to reserve the member or callee
+path resolution key. Earlier statements, the annotation, the receiver,
+each argument and the remaining block cannot spend it again.
+
+The gate runs `Some(read())` with the inner expression span equal to
+the outer resolution span. The two roles coexist. Giving the inner
+path that same resolution span puts `read` at the unwritten outer site
+and the occurrence check rejects the collision.
+
+This proves source separation. The remaining checker obligation is to
+trace each effective resolution back to the syntax that wrote it,
+including ordinary fallback in an instance.
 
 ## Calls that return without a dispatch write
 

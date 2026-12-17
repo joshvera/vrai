@@ -959,6 +959,37 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
   .mk (.range (.mk (.int 0) ⟨80,81⟩) (.mk (.int 3) ⟨84,85⟩) incl) ⟨80,85⟩
 
 #eval show IO Unit from do
+  let key : Span := ⟨10,14⟩
+  let stmt (child : Span) :=
+    let inner : SExpr := .mk (.call (.mk (.path ⟨[⟨"read",child⟩],child⟩) key) []) ⟨15,21⟩
+    let outer : SExpr := .mk (.path ⟨[⟨"Some",key⟩],key⟩) ⟨9,15⟩
+    _root_.Surface.Stmt.let_ (.mk (.path ⟨[⟨"x",⟨4,5⟩⟩],⟨4,5⟩⟩) ⟨4,5⟩) none
+      (.mk (.call outer [.mk none inner]) ⟨9,22⟩) ⟨0,23⟩
+  let file (child : Span) : File :=
+    ⟨[.fn { (default : FnItem) with
+      kind := .action
+      body := .mk [stmt child] (.mk (.bool true) ⟨24,28⟩) ⟨0,28⟩ }]⟩
+  let base := { start with
+    body := { ctx := .action }
+    callables := start.callables.insert "read" (.fn [] .bool) }
+  let separate : Span := ⟨15,19⟩
+  let .ok ((),good) := (Check.stepStmtAt 18 (stmt separate)).run base
+    | throw (IO.userError "nested call with distinct resolution spans failed")
+  let .ok () := BodyLimits.Occurrence.check [file separate] 0
+    | throw (IO.userError "expression span displaced a distinct resolution role")
+  let some (.fn "read") := good.resAt.get? (0,separate.lo,separate.hi)
+    | throw (IO.userError "the argument lost its resolution")
+  unless (good.resAt.get? (0,key.lo,key.hi)).isNone do
+    throw (IO.userError "the argument supplied the outer resolution")
+  let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key)).run base
+    | throw (IO.userError "aliased nested call did not reach recording")
+  let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
+    | throw (IO.userError "alias failed to put a target at the inferred Some site")
+  let .error (.alias 0 (.resolution,10,14)) := BodyLimits.Occurrence.check [file key] 0
+    | throw (IO.userError "the occurrence walk accepted aliased callee resolutions")
+  IO.println "Checked nested calls with distinct and shared resolution spans"
+
+#eval show IO Unit from do
   let sp : Span := ⟨2,14⟩
   let p : _root_.Surface.Path := ⟨[⟨"Option",⟨2,8⟩⟩,⟨"Some",⟨10,14⟩⟩],sp⟩
   let arg : SExpr := .mk (.bool true) ⟨15,19⟩
@@ -1448,6 +1479,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Log.afterBlock, ``Log.sameVisit, ``Log.noShadow, ``Log.atHead,
     ``Log.Retained.dispatch, ``Calls.valueBody, ``Calls.genericWrite, ``Calls.ordinaryScalar, ``Calls.directWrite,
     ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,
+    ``Sites.AtLeast.seq, ``Sites.AtMost.split, ``Sites.AtMost.each, ``Sites.node,
+    ``Sites.source, ``Sites.callee, ``Sites.separate, ``Sites.excludes, ``StmtReached.callSites,
     ``StmtReached.valueDispatch, ``Log.Retained.resolve, ``stepStmtOwner, ``StmtReached.positive, ``dispatchSites, ``dispatchConflict,
     ``TypeWrite.compatibleSelf, ``TypeWrite.coerced, ``TypeWrite.inner, ``TypeWrite.expected,
     ``TypeWrite.agreement, ``TypeWrite.read, ``BeforeRhs.effect, ``StmtReached.rawCompatible,

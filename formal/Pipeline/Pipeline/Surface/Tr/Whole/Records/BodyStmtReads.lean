@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSubst
@@ -565,6 +566,41 @@ theorem StmtReached.valueDispatch {sp recv args k}
     cases item <;> cases final
     rfl
 
+/-- Locate the chosen call in the source item of this very visit. The
+preceding checker steps identify the prefix even for repeated lets. -/
+theorem StmtReached.callSites {sp recv args}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (site : Calls.CallSite e sp recv args) :
+    Sites.InSource st c.unit p ann e s xs tail sp recv args := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨witness⟩ := checkedHistory hc
+  obtain ⟨_,i,q,ss,loc,start,visit,_,body,entered,before⟩ :=
+    here.path.actionOccurrence witness selected rfl
+  obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
+  obtain ⟨phases⟩ := phases witness
+  have mem := List.mem_of_getElem? pos
+  have row := Slots.lines phases (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
+  have unit : c.unit = Slots.home v.job :=
+    here.frame.unit.symm.trans (before.progress.cur.trans
+      ((Pass.Safe.enter.run (b := true) entered).cur.trans
+        ((Log.visitLog (witness.completed v mem)).block _ hit).1))
+  have src := row.source
+  rw [← (row.block _ hit).2.1] at src
+  have bound := Sites.source (k := Sites.resolution sp)
+    (BodyLimits.roots_spanInjective selected) row.unit src
+  have cut {ys u} (steps : Before (checkDepth-1) start ss u ys) : ∃ pre, ss = pre ++ ys := by
+    induction steps with
+    | here => exact ⟨[],rfl⟩
+    | @next _ _ x _ _ _ ih =>
+      obtain ⟨pre,rfl⟩ := ih
+      exact ⟨pre ++ [x],by simp⟩
+  obtain ⟨pre,rfl⟩ := cut before
+  rw [unit]
+  refine ⟨q.item,src,pre,loc,body,Sites.separate (p := p) (s := s) site ?_⟩
+  rw [Slots.bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,Slots.blockSites] at bound
+  exact bound
+
 /-- The remaining lookup obligation concerns inherited dispatch. -/
 structure LetLookups (rs : RequestRoots st) : Prop where
   /-- A call that may omit its write still needs an origin argument
@@ -573,6 +609,7 @@ structure LetLookups (rs : RequestRoots st) : Prop where
     StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c →
     ¬ Draw p e → Probe d b ann e w none z → Calls.CallSite e sp recv args →
     (Check.exprAt d e w).run z = .ok (v,u) → c.resAtRec c.unit sp = some (.fn k) →
+    Sites.InSource st c.unit p ann e s xs tail sp recv args →
     Calls.MaySkip d z w e → ¬ Calls.Veto e → (¬ ∃ ps t, u.callables.get? k = some (.fn ps t)) →
     ∃ ps t, c.st.callables.get? k = some (.fn ps t)
 
@@ -641,7 +678,8 @@ theorem LetLookups.noCall (selected : BodyLimits.roots st = .ok rs)
       · obtain ⟨ps,t,localFn⟩ := hit
         exact ⟨ps,t,keep localFn⟩
       · by_cases skip : Calls.MaySkip d z w e
-        · exact laws.valueCall here plain probe site expr found skip (Calls.notVeto site hitScan found) hit
+        · exact laws.valueCall here plain probe site expr found (here.callSites selected site)
+            skip (Calls.notVeto site hitScan found) hit
         · exact here.valueDispatch selected plain probe site skip (Calls.keyRead site hitScan).2 found
     obtain ⟨pureKey,miss⟩ := site.value here.checked selected here.finalState pureCall
     have eq := (Calls.keyRead site hitScan).1.trans pureKey
