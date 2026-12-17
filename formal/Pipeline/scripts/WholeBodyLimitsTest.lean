@@ -1153,4 +1153,74 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     throw <| IO.userError s!"wrong failure from replay {replay.msg}"
   IO.println "Checked committed entries, named parameters and queued instances"
 
+-- Annotation replay must agree with the checked binding both at a selected
+-- generic root and when that same body is reached through a bound call.
+private def annotationGraph (outer : String) (direct : Bool)
+    (rhs : Expr := .mk (.bool true) ⟨449,453⟩) (arg := "Bool") : Graph :=
+  let alias := Item.type ⟨ident "T" 375, [], .alias (ty outer 379), ⟨370,385⟩⟩
+  let head := Stmt.let_ (.mk (.path (path "a" 442)) ⟨442,443⟩) (some (ty "T" 445))
+    rhs ⟨438,460⟩
+  let make : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
+    .mk [head] (.mk (.struct (path "State" 460) [] [(ident "x" 469, some (.mk (.int 1) ⟨472,473⟩))]
+      none) ⟨460,475⟩) ⟨437,477⟩, ⟨413,477⟩, []⟩
+  let setting := ModelEntry.set (ident "init" 232)
+    (.mk (.genericPath (path "G" 240) [ty arg 244] (some (ident "make" 251))) ⟨240,255⟩) ⟨232,256⟩
+  let fn := Expr.mk (.genericPath (path "G" 113) [ty arg 117] (some (ident "make" 124))) ⟨113,128⟩
+  let call := Stmt.let_ (.mk (.path (path "v" 106)) ⟨106,107⟩) none
+    (.mk (.call fn []) ⟨113,130⟩) ⟨102,131⟩
+  let body : Block := .mk [call] (ref "v" 134) ⟨99,174⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [
+    .struct ⟨ident "G" 350,[ident "T" 352],[⟨ident "a" 357,ty "T" 360,⟨357,361⟩⟩],[],⟨343,363⟩⟩,
+    alias,
+    .impl { ty := ident "G" 400, typeParams := [ident "T" 397], traitPath := none, traitArgs := [],
+            tyArgs := [ty "T" 402], span := ⟨392,480⟩, items := [make] }]
+    (initBody := if direct then none else some body)
+    (initial := if direct then setting else entry "init" 232)
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let mut missed := []
+  for direct in [true, false] do
+    for outer in ["Bool", "Nat"] do
+      let g := annotationGraph outer direct
+      let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+      let .ok rs := roots st | throw <| IO.userError "generic annotation failed selection"
+      let r := rs.initial
+      let start ← IO.ofExcept ((BodyEntry.entryAt st "G<Bool>::make" (.graph g "demo")).mapError (·.msg))
+      unless r.key == (if direct then "G<Bool>::make" else "State::init") &&
+          start.record && start.tySubst.lookup "T" == some .bool do
+        throw <| IO.userError "wrong generic annotation entry"
+      let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+      let step := Pipeline.Surface.Tr.stepActOf st layout (r.fn, r.unit, r.key) (fun _ => none) false
+      match outer, scan st, step with
+      | "Bool", .ok (), .ok _ => pure ()
+      | "Nat", .error ⟨.limit .annotationScope, 0, "G<Bool>::make", ⟨445,446⟩, _⟩,
+          .error "translator: an expression has the wrong type" => pure ()
+      | "Nat", .ok (), .error "translator: an expression has the wrong type" =>
+        missed := r.key :: missed
+      | _, _, _ => throw <| IO.userError s!"unexpected annotation outcome for {r.key}, T = {outer}"
+  unless missed.isEmpty do
+    throw <| IO.userError s!"scan accepted wrong-type Nat replay from {missed.reverse}"
+  -- Both step forms would report NatChoice if the scanner inspected
+  -- the replayed type before checking it against the source.
+  let draw := Expr.mk (.call (ref "one_of" 447)
+    [.mk none (.mk (.set [.mk (.bool true) ⟨455,456⟩]) ⟨454,457⟩)]) ⟨447,458⟩
+  let init : Path := ⟨[ident "State" 447, ident "init" 454], ⟨447,458⟩⟩
+  let bound := Expr.mk (.call (.mk (.path init) init.span) []) ⟨447,460⟩
+  -- Int and Nat have the same target layout but distinct source types.
+  for (arg,e) in [("Bool",draw), ("State",bound), ("Int",Expr.mk (.int 1) ⟨449,450⟩)] do
+    let result ← IO.ofExcept ((scanModel (annotationGraph "Nat" true e arg) "demo").mapError (·.msg))
+    let .error ⟨.limit .annotationScope, 0, key, ⟨445,446⟩, _⟩ := result
+      | throw <| IO.userError s!"expected annotation disagreement before Nat handling for {arg}"
+    unless key == s!"G<{arg}>::make" do throw <| IO.userError s!"wrong annotation owner {key}"
+  -- A static initializer has an impl owner even without a receiver.
+  let state := Expr.mk (.struct (path "State" 115) []
+    [(ident "x" 124, some (.mk (.int 1) ⟨127,128⟩))] none) ⟨115,130⟩
+  let bind := Stmt.let_ (.mk (.path (path "s" 104)) ⟨104,105⟩) (some (ty "Self" 107)) state ⟨100,131⟩
+  let g := graph (ty "Int" 45) none (initBody := some (.mk [bind] (ref "s" 132) ⟨99,134⟩))
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok () := scan st | throw <| IO.userError "lost bare struct Self recovery"
+  let _ ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+  IO.println "Checked annotation scope at generic roots and bound calls"
+
 end WholeBodyLimits
