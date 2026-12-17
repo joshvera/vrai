@@ -628,9 +628,11 @@ private def fieldOwner (name : String) (initial : Expr) (expected : Check.Ty) : 
   IO.println "Checked four whole-body translation limits"
 
 -- G::<Int>::make() is an action, including when the caller is not generic.
-private def specialized (value : Expr) (extra : List Item := []) (late := false) : Graph :=
+private def specialized (value : Expr) (extra : List Item := []) (late := false)
+    (heads : List Stmt := []) (more : List FnItem := [])
+    (nextBody : Option Block := none) (pred : Option FnItem := none) : Graph :=
   let make : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
-    .mk [] (.mk (.struct (path "State" 440) [] [(ident "x" 449, some value)]
+    .mk heads (.mk (.struct (path "State" 440) [] [(ident "x" 449, some value)]
       none) ⟨440, 455⟩) ⟨438, 457⟩, ⟨413, 457⟩, []⟩
   let call := Expr.mk (.genericPath (path "G" 113) [ty "Int" 117] (some (ident "make" 123))) ⟨113, 127⟩
   let setting := ModelEntry.set (ident "init" 232)
@@ -638,9 +640,60 @@ private def specialized (value : Expr) (extra : List Item := []) (late := false)
   graph (ty "Int" 45) (if late then some (.mk (.int 1) ⟨115,116⟩) else none) (extra ++ [
     .struct ⟨ident "G" 350, [ident "T" 352], [⟨ident "a" 357, ty "T" 360, ⟨357, 361⟩⟩], [], ⟨343, 363⟩⟩,
     .impl { ty := ident "G" 400, typeParams := [ident "T" 397], traitPath := none, traitArgs := [],
-            tyArgs := [ty "T" 402], span := ⟨392, 460⟩, items := [make] }])
+            tyArgs := [ty "T" 402], span := ⟨392, 460⟩, items := make :: more }])
     (if late then none else some (.mk [] (.mk (.call call []) ⟨113, 129⟩) ⟨99, 174⟩))
     (initial := if late then setting else entry "init" 232)
+    (nextBody := nextBody) (predicate := pred)
+
+-- Distinguish the write after literal narrowing from the intrinsic Int.
+-- Lowering schedules make and later after next and the imported helpers.
+open Pipeline.Surface.Tr in
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let bind (lo hi : Nat) (name : String) (ann : Option TypeExpr) :=
+    Stmt.let_ (.mk (.path (path name (hi-13))) (ident name (hi-13)).span)
+      ann (.mk (.int 7) ⟨lo,hi⟩) ⟨lo-15,hi+1⟩
+  let narrow (lo : Nat) := bind lo (lo+1) "n" (some (ty "Nat" (lo-7)))
+  let next := Block.mk [narrow 608,bind 608 610 "i" none] (.mk .selfValue ⟨650,654⟩) ⟨589,655⟩
+  let test := testPredicate (.mk [narrow 390] (.mk (.bool true) ⟨400,404⟩) ⟨380,405⟩)
+  let helper (name : String) (lo : Nat) : FnItem :=
+    ⟨false,.fn,ident name (lo-30),none,[],ty "Bool" (lo-8),
+      .mk [] (.mk (.bool true) ⟨lo,lo+1⟩) ⟨lo-2,lo+3⟩,⟨lo-35,lo+3⟩,[]⟩
+  let leaf := ident "leaf" 481
+  let useLeaf := Item.use ⟨⟨[],leaf,leaf.span⟩,none,.path,[],⟨477,486⟩⟩
+  let g := specialized (.mk (.int 1) ⟨452,453⟩) [useLeaf] true [narrow 700]
+    [helper "later" 800] next test
+  let g := { g with files := g.files ++ [⟨"leaf.spock",some "leaf",
+    ⟨[.fn (helper "sameStart" 608),.fn (helper "__law_held" 710)]⟩⟩] }
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "committed slots failed selection"
+  if let .error p := scan st then throw <| IO.userError s!"committed slots failed scan {repr p}"
+  let input ← IO.ofExcept ((BodyHistory.resolve g "demo").mapError (·.msg))
+  for (key,lo,instanceWrite) in [(rs.next.key,608,false),(rs.initial.key,700,true)] do
+    let q ← IO.ofExcept ((BodyHistory.pick input key).mapError (·.msg))
+    let .mk (.let_ _ ann e _ :: _) _ _ := q.item.body
+      | throw <| IO.userError "missing first action let"
+    let (_,b) ← IO.ofExcept ((Check.enter.run q.start).mapError (·.msg))
+    let (w,a) ← IO.ofExcept (((ann.mapM (Check.tyAt (checkDepth-2))).run b).mapError (·.msg))
+    let (none,z) ← IO.ofExcept (((Check.actionCallAt (checkDepth-2) e).run a).mapError (·.msg))
+      | throw <| IO.userError "expected a negative action probe"
+    let (raw,mid) ← IO.ofExcept (((Check.exprInnerAt (checkDepth-3) e w).run z).mapError (·.msg))
+    let (v,post) ← IO.ofExcept (((Check.exprAt (checkDepth-2) e w).run z).mapError (·.msg))
+    let slot (s : Check.St) := if instanceWrite then s.monoTy.get? (key,0,lo,lo+1)
+                              else s.tyAt.get? (0,lo,lo+1)
+    let c := Cx.forCall st q.start.cur key q.item.name.text
+    unless q.sig.action && post.cur == 0 && post.inMono == instanceWrite &&
+        post.within == some key && e.sp == ⟨lo,lo+1⟩ && w == some .nat &&
+        raw.ty == .int && slot mid == some .int && v.ty == .nat && slot post == some .nat &&
+        !post.monoClash.contains (key,0,lo,lo+1) && c.tyAtRec 0 e.sp == slot post &&
+        !post.monoTy.contains ("G<Int>::later",0,800,801) do
+      throw <| IO.userError s!"{key} lost its post-expectedV slot"
+  unless st.tyAt.get? (0,608,610) == some .int && st.tyAt.get? (1,608,609) == some .bool &&
+      st.tyAt.get? (0,390,391) == some .nat && st.tyAt.get? (0,400,404) == some .bool &&
+      st.monoTy.get? ("leaf::__law_held",1,710,711) == some .bool &&
+      st.monoTy.get? ("G<Int>::later",0,800,801) == some .bool && st.pending.isEmpty do
+    throw <| IO.userError "end offset, unit, predicate, synthetic copy or later visit disagrees"
+  IO.println "Checked ordinary and instance narrowing across units, end offsets and late visits"
 
 -- Selecting a generic initializer can create the first job of the second drain.
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
