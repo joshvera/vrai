@@ -1044,6 +1044,15 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "an earlier None did not use the inferred Option constructor")
   unless inferred.ty == .seq (.option .bool) && (observed.monoRes.get? ("test",0,202,218)).isNone do
     throw (IO.userError "sequence inference changed the result type or wrote at the parent")
+  let nestedAction := probe "enabled" 231 [.mk none (probe "tick" 241 [.mk none (probe "read" 251 [])])]
+  let .ok (result,nestedCalls) := (Check.exprAt 28 nestedAction none).run act
+    | throw (IO.userError "enabled with a nested action argument failed")
+  let some (.fn "tick") := nestedCalls.monoRes.get? ("test",0,241,245)
+    | throw (IO.userError "enabled lost the action target")
+  let some (.fn "read") := nestedCalls.monoRes.get? ("test",0,251,255)
+    | throw (IO.userError "enabled lost the nested argument target")
+  unless result.ty == .bool && (nestedCalls.monoRes.get? ("test",0,231,235)).isNone do
+    throw (IO.userError "enabled changed the result type or recorded a function for itself")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1611,6 +1620,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Apart.Safe.scalarType?, ``Apart.Safe.derivedField, ``Apart.Safe.constTyAt,
     ``Apart.Safe.pathExprAt, ``Apart.innerTables, ``Apart.inner, ``Apart.Safe.findM?,
     ``Apart.defaultClear, ``Apart.sameType, ``Apart.mapParts, ``Apart.simple, ``Sites.bodyWrite,
+    ``Apart.Safe.ensureMonoAt, ``Apart.Safe.defKey?At, ``Apart.Safe.methodKey, ``Apart.Safe.pureMethodAt,
+    ``Apart.selfCall, ``Apart.method, ``Apart.call, ``Apart.dispatch,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

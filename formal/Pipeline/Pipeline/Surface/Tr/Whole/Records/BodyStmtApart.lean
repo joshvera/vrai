@@ -168,7 +168,11 @@ private partial def safeCheck (g : MVarId) : TacticM Unit := g.withContext do
       if (← instantiateMVars x.type).getForallBody.isAppOf ``Safe then
         if x.kind == .auxDecl then continue
         if let some _ ← observing? (do
-          let [] ← withReducible (g.apply x.toExpr) | throwError "unresolved child"
+          -- Splitting a positional built-in exposes a concrete argument list.
+          -- Solve list-shape equations before the parameters they determine.
+          for m in ← withReducible (g.apply x.toExpr) do
+            unless ← m.isAssigned do
+              if (← observing? m.refl).isNone then withReducible m.assumption
           pure ()) then return
     throwError "missing resolution rule for {e}\n{g}"
   if rule.getPrefix == (``Setup.result).getPrefix then

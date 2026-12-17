@@ -130,7 +130,7 @@ theorem mapParts {sp xs loc} (h : Clear sp (.expr (.mk (.map xs) loc))) :
     obtain ⟨a,b⟩ := one.split node node
     exact ⟨⟨n,a⟩,⟨n,b⟩⟩
 
-def Remaining : ExprKind → Prop
+def Composite : ExprKind → Prop
   | .mapOf .. | .struct .. | .call .. | .method ..
   | .binary .. | .if_ .. | .match_ .. | .guardedMatch .. => True
   | _ => False
@@ -145,7 +145,7 @@ private theorem genericAt {args} (values : Values r d)
 
 set_option maxHeartbeats 1500000 in
 theorem simple {e : Expr} {w} (values : Values r d)
-    (room : Clear r.sp (.expr e)) (done : ¬ Remaining e.k) :
+    (room : Clear r.sp (.expr e)) (done : ¬ Composite e.k) :
     Safe r (Check.exprBodyAt (d+1) e w) := by
   obtain ⟨kind,pos⟩ := e
   cases kind
@@ -233,9 +233,5 @@ theorem simple {e : Expr} {w} (values : Values r d)
 
 def Bodies (r : Slot) (limit : Nat) :=
   ∀ d, d < limit → ∀ e w, Clear r.sp (.expr e) → Safe r (Check.exprBodyAt d e w)
-
-def BodyWrite (r : Slot) : Prop :=
-  ∃ x d w a raw b, Clear r.sp (.expr x) ∧ Values r d ∧ Bodies r (d+1) ∧ Remaining x.k ∧
-    (Check.exprBodyAt (d+1) x w).run a = .ok (raw,b) ∧ ¬ r.hit a ∧ r.hit b
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Apart

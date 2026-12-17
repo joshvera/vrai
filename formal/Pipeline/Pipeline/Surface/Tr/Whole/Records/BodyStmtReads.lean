@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartExpr
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSites
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
@@ -782,7 +782,7 @@ theorem bodyWrite {k} (change : Change sp (Hit c sp k)) :
       | succ d =>
         by_cases remaining : Apart.Remaining x.k
         · exact no ⟨x,d,w,a,raw,b,clear,values.prev,ih,remaining,run,early,late⟩
-        · exact early (Apart.simple values.prev clear remaining run late)
+        · exact early (Apart.dispatch values.prev clear remaining run late)
   obtain ⟨x,d,w,a,v,b,clear,run,early,late⟩ := change
   obtain ⟨i,raw,u,rfl,trace⟩ := BodyExpr.traceExpr run
   apply early
