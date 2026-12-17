@@ -245,6 +245,7 @@ jobs:
               - "spock/Cargo.lock"
               - "spock/specs/**"
               - "spock/bench/perf/**"
+              - "research/upstream-parity/exact.spock"
               - ".github/workflows/spock-perf.yml"
               - ".github/workflows/gate.yml"
             spockir:
