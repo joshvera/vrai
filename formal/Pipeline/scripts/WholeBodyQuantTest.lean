@@ -596,6 +596,7 @@ theorem tupleValueContexts :
     ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
     ``mapRoom, ``scannedMapProjection, ``containsScan, ``mapsScan,
+    ``mapsRun, ``methodReceiver, ``mapProbeRun,
     ``namedRoom, ``namedScan, ``sumNotSequence, ``scannedChoose, ``scannedSum,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,

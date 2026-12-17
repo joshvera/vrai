@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.BodyHistory
 
 /-! F0019, #440. Recover the method branch from the actual resolution
 site and the paid receiver visit. Only maps have an intrinsic probe. -/
@@ -148,5 +149,92 @@ theorem mapsScan {id path call : Span}
   rcases args with _ | ⟨⟨a,l⟩, _ | ⟨⟨b,r⟩, _ | ⟨_,_⟩⟩⟩ <;> try contradiction
   obtain ⟨_,left,right⟩ := splitRun more
   exact ⟨receiverPaid (c := c) (d := d) (n := n) (r := l) left,read,a,l,b,r,rfl,left,right⟩
+
+open _root_.Surface.Check (St V)
+open BodyHistory (bindRun)
+
+variable {id path call pos : Span} {before after : St} {want : Option Check.Ty} {raw : V}
+  {l key : Expr} {a b label : Option Ident}
+
+/-- The key and value domains are checked in source order. In
+particular the second domain runs in the state returned by the first. -/
+theorem mapsRun
+    (run : (Check.callExprAt (d+1) (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call)
+      [.mk a l,.mk b r] want sp).run before = .ok (raw,after)) :
+    a = none ∧ b = none ∧ ∃ u mid v x y,
+      (Check.exprAt d l none).run before = .ok (u,mid) ∧
+      (Check.exprAt d r none).run mid = .ok (v,after) ∧
+      u.ty = .set x ∧ v.ty = .set y ∧ raw.ty = .set (.map x y) := by
+  rw [Check.callExprAt.eq_def] at run
+  simp only [Expr.k] at run
+  obtain ⟨_,_,unit,rest⟩ := bindRun run
+  cases unit
+  obtain ⟨_,q,scalar,rest⟩ := bindRun rest
+  have same : q = before := by
+    unfold Check.scalarType? at scalar
+    obtain ⟨_,_,state,scalar⟩ := bindRun scalar
+    cases state
+    obtain ⟨_,_,name,scalar⟩ := bindRun scalar
+    cases name
+    split at scalar <;> cases scalar <;> rfl
+  subst q
+  obtain ⟨_,s,first,rest⟩ := bindRun rest
+  change (Check.positional [.mk a l,.mk b r]).run before = .ok ((),s) at first
+  have ok : a = none ∧ b = none ∧ s = before := by
+    cases a <;> cases b <;> cases first <;> exact ⟨rfl,rfl,rfl⟩
+  obtain ⟨rfl,rfl,same⟩ := ok
+  subst s
+  obtain ⟨u,mid,left,rest⟩ := bindRun rest
+  obtain ⟨v,last,right,done⟩ := bindRun rest
+  change (Check.exprAt d l none).run before = .ok (u,mid) at left
+  change (Check.exprAt d r none).run mid = .ok (v,last) at right
+  cases kl : u.ty <;> rw [kl] at done <;> try contradiction
+  cases vl : v.ty <;> rw [vl] at done <;> try contradiction
+  · rename_i x y
+    cases done
+    exact ⟨rfl,rfl,u,mid,v,x,y,left,right,kl,vl,rfl⟩
+
+theorem methodReceiver
+    (run : (Check.methodExprAt (d+1) r m args sp).run before = .ok (raw,after)) :
+    ∃ v s, (Check.exprAt d r none).run before = .ok (v,s) := by
+  rw [Check.methodExprAt.eq_def] at run
+  obtain ⟨v,s,recv,_⟩ := bindRun run
+  exact ⟨v,s,recv⟩
+
+/-- A checked map receiver rules out the nominal and pure fallback
+paths. The builtin calls the argument checker with the key's probe type. -/
+theorem mapProbeRun {v : V} {mid : St} {x y : Check.Ty}
+    (run : (Check.methodExprAt (d+1) r ⟨"contains_key",pos⟩ [.mk label key] sp).run
+      before = .ok (raw,after))
+    (recv : (Check.exprAt d r none).run before = .ok (v,mid))
+    (shape : v.ty = .map x y) :
+    label = none ∧ raw.ty = .bool ∧ ∃ i u, d = i+1 ∧
+      (Check.exprAt i key (some (Check.probeTy x))).run mid = .ok (u,after) := by
+  cases d with
+  | zero => contradiction
+  | succ i =>
+    rw [Check.methodExprAt.eq_def] at run
+    obtain ⟨v',s,first,rest⟩ := bindRun run
+    rw [recv] at first
+    cases first
+    rw [shape] at rest
+    obtain ⟨dn,q,read,tail⟩ := bindRun rest
+    change Except.ok (ε := Check.Diag) (none,mid) = .ok (dn,q) at read
+    cases read
+    obtain ⟨_,_,state,tail⟩ := bindRun tail
+    cases state
+    have actual : (do
+      let _ ← Check.callArgsAt (i+1) [.mk label key] [Check.probeTy x] "contains_key" sp
+      return { ty := .bool } : Check.M V).run mid = .ok (raw,after) := by
+      cases mode : mid.staticOnly <;> simp only [mode,Bool.false_eq_true,↓reduceIte] at tail <;>
+        exact tail
+    obtain ⟨_,_,args,done⟩ := bindRun actual
+    cases done
+    rw [Check.callArgsAt.eq_def] at args
+    obtain ⟨_,s,positional,rest⟩ := bindRun args
+    cases label <;> cases positional
+    obtain ⟨u,y,keyRun,last⟩ := bindRun rest
+    cases last
+    exact ⟨rfl,rfl,i,u,rfl,keyRun⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
