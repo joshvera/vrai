@@ -193,28 +193,32 @@ theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
              BodyStmt.Ready ls Δ ∧
                ∃ v, trUnion (k+1) Φ (BodyStmt.letEnv ls Δ) next τ (b :: bs) value filter = .ok v) :
     ∃ v, trUnion (k+2) Φ Γ cx τ (.mk p dom pos :: b :: bs) value filter = .ok v := by
-  obtain ⟨_,inner⟩ := BodyStmt.wrapValue
-    (body := fun Δ => trUnion (k+1) Φ Δ next τ (b :: bs) value filter) child.1 child.2
+  have suffix (Ω : TyEnv) (chosen : unionEnv (k+1) Φ Γ cx t σ typed = Ω) :
+      ∃ a, wrapLets ls (Ω.extend x σ)
+        (fun Δ => trUnion (k+1) Φ Δ next τ (b :: bs) value filter) = .ok a := by
+    subst Ω
+    exact BodyStmt.wrapValue
+      (body := fun Δ => trUnion (k+1) Φ Δ next τ (b :: bs) value filter) child.1 child.2
   rw [trUnion.eq_def]
   simp only [read,Bind.bind,Except.bind,pure,Except.pure,setElem,STm.at,Tm.at?,↓reduceDIte,
     Tm.cast,bind]
   cases typed with
   | true =>
-    simp only [unionEnv,↓reduceIte] at inner
+    obtain ⟨_,inner⟩ := suffix Γ rfl
     have safe := outerProbe σ Γ (paid (by simp))
     cases result : outerElems (k+1) Φ Γ cx t σ Γ with
     | ok elems =>
       simp only [outerElems,Bind.bind,Except.bind] at result
-      simp [tryTranslation,result,inner,Bind.bind,Except.bind,pure,Except.pure]
+      simp [tryTranslation,result,inner]
     | error msg =>
       have ne : msg ≠ exhausted := fun eq => safe (result.trans (congrArg Except.error eq))
       simp only [outerElems,Bind.bind,Except.bind] at result
-      simp [tryTranslation,result,ne,inner,Bind.bind,Except.bind,pure,Except.pure]
+      simp [tryTranslation,result,ne,inner]
   | false =>
     cases closed : cx.closedValues t with
     | false =>
-      simp [unionEnv,closed] at inner
-      simp [inner,Bind.bind,Except.bind,pure,Except.pure]
+      obtain ⟨_,inner⟩ := suffix Γ (by simp [unionEnv,closed])
+      simp [inner]
     | true =>
       let Δ := Γ.extend (cx.temp "mapDomain") (.set σ)
       have safe := outerProbe σ Δ (paid (by simp [closed]))
@@ -223,15 +227,16 @@ theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
         obtain ⟨_,slot⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Δ)
           (x := cx.temp "mapDomain") (ξ := .set σ) (by simp [Δ,TyEnv.extend])
         dsimp [Δ] at result
-        simp [unionEnv,closed,result] at inner
+        obtain ⟨_,inner⟩ := suffix (Γ.extend (cx.temp "mapDomain") (.set σ))
+          (by simp [unionEnv,closed,result])
         simp only [outerElems,Bind.bind,Except.bind] at result
         dsimp [Δ] at slot
-        simp [tryTranslation,result,inner,slot,Bind.bind,Except.bind,pure,Except.pure]
+        simp [tryTranslation,result,inner,slot]
       | error msg =>
         have ne : msg ≠ exhausted := fun eq => safe (result.trans (congrArg Except.error eq))
         dsimp [Δ] at result
-        simp [unionEnv,closed,result] at inner
+        obtain ⟨_,inner⟩ := suffix Γ (by simp [unionEnv,closed,result])
         simp only [outerElems,Bind.bind,Except.bind] at result
-        simp [tryTranslation,result,ne,inner,Bind.bind,Except.bind,pure,Except.pure]
+        simp [tryTranslation,result,ne,inner]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
