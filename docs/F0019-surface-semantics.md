@@ -157,6 +157,10 @@ distinct spans per checker unit and role, including sites with no write.
 `roots_spanInjective` proves that selection entails this premise.
 `roots_distinctDeclarations` also requires distinct declaration keys
 within each namespace, including specialized methods.
+`roots_coherence` gives [fresh lookup agreement](research/whole-cache-coherence.md)
+for every semantic index. Ordinary aliases and constants resolve in their
+own unit with an empty substitution. Generic declarations bind their own
+parameters. A disagreement with fresh resolution prevents selection.
 An alias or a conflict at a request path prevents selection. Each body
 lookup uses the relevant unit, instance and span. Resolution uses a
 path's span and typing uses the
@@ -169,7 +173,7 @@ Match wildcards leave scope unchanged. The `experimental-whole-batch` recipe
 [checks every map and set key](research/whole-bodies.md#checker-write-coverage)
 and requires clean and conflicting fixtures for span and bound writes.
 `whole-model-refusals` checks occurrences on parser exports and checker
-units, and declaration keys on the recording result.
+units, then declaration keys and cache coherence on the recording result.
 General checker-to-translation soundness remains
 a proposed statement.
 
@@ -438,7 +442,10 @@ takes integers. So the pipeline is `check` with a constant evaluator interleaved
 Range endpoints have a [typed identity](research/whole-bodies.md#range-bound-identity).
 The checker folds an exclusive integer literal when its predecessor fits,
 retains the declaring unit for constant paths and keys other computations
-by unit, both byte offsets and the pending adjustment. In particular,
+by span-free syntax, scoped names, type arguments and the pending adjustment.
+Two uses of `Cell<0..=1 + 1>` therefore select the same nominal instance.
+The retained expression keeps its original recording owner and unit for
+translation and the body scan. In particular,
 the upper bound of `0..2` and lower bound of `1..=1` can share the stored
 value `1`. Retaining `2` and a pending subtraction there would change the
 second range to `2..=1` because lower bounds take no adjustment.
