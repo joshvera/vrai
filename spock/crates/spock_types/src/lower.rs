@@ -51,6 +51,7 @@ mod generics;
 mod ghost;
 mod history;
 mod hofs;
+mod impl_patterns;
 mod make;
 mod nat;
 mod probability;
@@ -2017,11 +2018,13 @@ impl<'a> Lowerer<'a> {
                         cur_name = next_name;
                         continue;
                     }
-                    // Resolve both halves in the declaring unit. The interned
-                    // implementation type alone cannot recover an interface.
+                    // A non-generic alias has no parameters of its own. Its cached
+                    // type and opacity must be independent of the first use site.
                     return self.in_unit(unit, |this| {
-                        let ty = this.ty(target)?;
-                        Ok((ty, this.type_expr_opaque(target, None)))
+                        this.with_subst(HashMap::new(), |this| {
+                            let ty = this.ty(target)?;
+                            Ok((ty, this.type_expr_opaque(target, None)))
+                        })
                     });
                 }
                 None => return err(cur_name.span, format!("there's no type {}", cur_name.text)),
@@ -2094,6 +2097,14 @@ impl<'a> Lowerer<'a> {
                 Ok(self.intern_fn_type(inputs, output, opacity, t.span))
             }
             TypeExprKind::Path(path, args) => {
+                // A lexical parameter shadows imports even inside a tuple or alias
+                // argument. Qualified names and applied constructors still name items.
+                if args.is_empty()
+                    && let [param] = path.segments.as_slice()
+                    && let Some(&ty) = self.ty_subst.get(&param.text)
+                {
+                    return Ok(ty);
+                }
                 let (unit, rest) = self.resolve_path(path);
                 if rest.len() != 1 {
                     return err(path.span, format!("there's no type {}", path.text()));
@@ -2101,9 +2112,6 @@ impl<'a> Lowerer<'a> {
                 let qkey = format!("{}{}", self.units[unit].prefix, rest[0]);
                 if unit == self.cur && args.is_empty() {
                     let name = path.last();
-                    if let Some(&sub) = self.ty_subst.get(&name.text) {
-                        return Ok(sub);
-                    }
                     if name.text == "Self" {
                         if let Some(ty) = self.self_ty {
                             return Ok(ty);

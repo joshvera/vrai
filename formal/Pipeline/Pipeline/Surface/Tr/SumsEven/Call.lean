@@ -11,19 +11,24 @@ variable {p : Inputs} {st : Check.St}
 
 open Fragment.Calls
 
-theorem Tables.application (h : Tables p st) :
-    tr 993 .empty outer (caller st) call = .ok ⟨.bool,p.applied⟩ := by
+-- Keep the unused fuel symbolic while reducing the parameter and block steps.
+private theorem applicationAt (h : Tables p st) (k : Nat) :
+    tr (k+13) .empty outer (caller st) call = .ok ⟨.bool,p.applied⟩ := by
   have a : Tables p (caller st).st := h
   have site : Resolved (caller st) (path "even" ⟨590,594⟩) ⟨590,601⟩ "even" p.helper 0 [.int] .bool :=
     ⟨h.noWant _ rfl _,a.lookup rfl h.callee,h.helper,rfl,rfl,h.signature,rfl,rfl⟩
-  have tail : bindParams 989 .empty inner (caller st) (helperCx st) [] [] [] [] p.helper.body =
+  have tail : bindParams (k+9) .empty inner (caller st) (helperCx st) [] [] [] [] p.helper.body =
       .ok ⟨.bool,p.body⟩ := by
     unfold Inputs.helper bindParams trBlock
-    exact h.helperBody (k := 980)
-  exact invoke (k := 990) (args := [.mk none double]) site ⟨590,594⟩
-    (bindNext (k := 987) (a := .int) (slots := []) (own := enter (caller st) "even" 0)
+    exact h.helperBody (k := k)
+  exact invoke (k := k+10) (args := [.mk none double]) site ⟨590,594⟩
+    (bindNext (k := k+7) (a := .int) (slots := []) (own := enter (caller st) "even" 0)
       (x := ident "x" ⟨348,349⟩) (ty := ty "Int" ⟨351,354⟩) (sp := ⟨348,354⟩)
-      (v := arg) (h.argument (k := 982)) tail)
+      (v := arg) (h.argument (k := k+2)) tail)
+
+theorem Tables.application (h : Tables p st) :
+    tr 993 .empty outer (caller st) call = .ok ⟨.bool,p.applied⟩ :=
+  applicationAt h 980
 
 theorem Tables.quantified (h : Tables p st) :
     tr 998 .empty RangeState.Closed (root st "t1") allEven = .ok ⟨.bool,p.universal⟩ := by

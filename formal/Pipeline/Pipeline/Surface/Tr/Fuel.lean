@@ -185,8 +185,8 @@ private theorem fold {α Φ t te} (a xv : Var) (xs : List α) (acc : Side → Op
 -- level function abstract lets the monotonicity tactic recognize recursive
 -- calls, including those whose output continuation depends on the budget.
 private class Step (f : Side → Nat) : Prop where
-  matchPat : ∀ (Φ : FnTyEnv) cx p c τ v, monotone (fun j => Tr.matchPat (Φ := Φ) (f j) cx p c τ v)
-  subPats : ∀ (Φ : FnTyEnv) cx ts v ps acc, monotone (fun j => Tr.subPats (Φ := Φ) (f j) cx ts v ps acc)
+  matchPat : ∀ (Φ : FnTyEnv) use cx p c τ v, monotone (fun j => Tr.matchPat (Φ := Φ) use (f j) cx p c τ v)
+  subPats : ∀ (Φ : FnTyEnv) use cx ts v ps acc, monotone (fun j => Tr.subPats (Φ := Φ) use (f j) cx ts v ps acc)
   payload : ∀ (Φ : FnTyEnv) cx tmp pts i fs subs τ v,
     monotone (fun j => Tr.payload (Φ := Φ) (f j) cx tmp pts i fs subs τ v)
   tr : ∀ Φ Γ cx e, monotone (fun j => Tr.tr (f j) Φ Γ cx e)
@@ -197,6 +197,7 @@ private class Step (f : Side → Nat) : Prop where
   trEntries : ∀ Φ Γ cx kt vt es m, monotone (fun j => Tr.trEntries (f j) Φ Γ cx kt vt es m)
   trPath : ∀ Φ Γ cx sp, monotone (fun j => Tr.trPath (f j) Φ Γ cx sp)
   trBinary : ∀ Φ Γ cx op l r, monotone (fun j => Tr.trBinary (f j) Φ Γ cx op l r)
+  trResultBlock : ∀ Φ Γ cx stmts tail, monotone (fun j => Tr.trResultBlock (f j) Φ Γ cx stmts tail)
   trBlock : ∀ Φ Γ cx stmts tail, monotone (fun j => Tr.trBlock (f j) Φ Γ cx stmts tail)
   trLetValue : ∀ Φ Γ cx ann v, monotone (fun j => Tr.trLetValue (f j) Φ Γ cx ann v)
   trBlockAt : ∀ Φ Γ cx τ stmts tail, monotone (fun j => Tr.trBlockAt (f j) Φ Γ cx τ stmts tail)
@@ -209,6 +210,9 @@ private class Step (f : Side → Nat) : Prop where
   trArms : ∀ Φ Γ cx τ tmp pv arms ctors s,
     monotone (fun j => Tr.trArms (f j) Φ Γ cx τ tmp pv arms ctors s)
   trArmsSeq : ∀ Φ Γ cx τ c sty v arms, monotone (fun j => Tr.trArmsSeq (f j) Φ Γ cx τ c sty v arms)
+  trGuarded : ∀ Φ Γ cx τ c sty v arms, monotone (fun j => Tr.trGuarded (f j) Φ Γ cx τ c sty v arms)
+  trAlternatives : ∀ Φ Γ cx τ c sty v pats test body,
+    monotone (fun j => Tr.trAlternatives (f j) Φ Γ cx τ c sty v pats test body)
   trBinds : ∀ Φ Γ cx τ ts pv binds body, monotone (fun j => Tr.trBinds (f j) Φ Γ cx τ ts pv binds body)
   trSeqOf : ∀ Φ Γ cx te value binders filter acc,
     monotone (fun j => Tr.trSeqOf (f j) Φ Γ cx te value binders filter acc)
@@ -248,9 +252,10 @@ private class Step (f : Side → Nat) : Prop where
 
 attribute [local partial_fixpoint_monotone]
   Step.matchPat Step.subPats Step.payload Step.tr Step.trAt Step.trDest Step.trList Step.trListAt
-  Step.trEntries Step.trPath Step.trBinary Step.trBlock Step.trLetValue Step.trBlockAt
+  Step.trEntries Step.trPath Step.trBinary Step.trResultBlock Step.trBlock Step.trLetValue Step.trBlockAt
   Step.trBound Step.tyDom Step.tyVals Step.variantVals Step.typeDom Step.trFields Step.trArms
-  Step.trArmsSeq Step.trBinds Step.trSeqOf Step.binderDom Step.trUnion Step.trQuant Step.trMethod
+  Step.trArmsSeq Step.trGuarded Step.trAlternatives
+  Step.trBinds Step.trSeqOf Step.binderDom Step.trUnion Step.trQuant Step.trMethod
   Step.trCall Step.trArgs Step.inlineFn Step.unpack Step.bindParams Step.trA Step.trBlockA
   Step.trLet Step.trOneOfMaps Step.trPicks Step.trAny Step.trMatchA Step.trArmsSeqA
   Step.inlineA Step.bindParamsA
@@ -266,9 +271,10 @@ private theorem base : Step (level 0) := by
   constructor <;> intros <;> apply zero
   all_goals simp only [show level 0 (FlatOrder.mk false false) = 0 from rfl,
     matchPat.eq_1, subPats.eq_1, payload.eq_1, tr.eq_1, trAt.eq_1, trDest.eq_1, trList.eq_1,
-    trListAt.eq_1, trEntries.eq_1, trPath.eq_1, trBinary.eq_1, trBlock.eq_1, trLetValue.eq_1,
+    trListAt.eq_1, trEntries.eq_1, trPath.eq_1, trBinary.eq_1, trResultBlock.eq_1, trBlock.eq_1, trLetValue.eq_1,
     trBlockAt.eq_1, trBound.eq_1, tyDom.eq_1, tyVals.eq_1, variantVals.eq_1, typeDom.eq_1,
-    trFields.eq_1, trArms.eq_1, trArmsSeq.eq_1, trBinds.eq_1, trSeqOf.eq_1, binderDom.eq_1,
+    trFields.eq_1, trArms.eq_1, trArmsSeq.eq_1, trGuarded.eq_1, trAlternatives.eq_1,
+    trBinds.eq_1, trSeqOf.eq_1, binderDom.eq_1,
     trUnion.eq_1, trQuant.eq_1, trMethod.eq_1, trCall.eq_1, trArgs.eq_1, inlineFn.eq_1,
     unpack.eq_1, bindParams.eq_1, trA.eq_1, trBlockA.eq_1, trLet.eq_1, trOneOfMaps.eq_1,
     trPicks.eq_1, trAny.eq_1, trMatchA.eq_1, trArmsSeqA.eq_1, inlineA.eq_1,
@@ -283,10 +289,10 @@ local macro "lift_fuel " eqn:ident : tactic =>
 set_option maxHeartbeats 2000000 in
 private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
   constructor
-  · intro Φ cx p c τ v
+  · intro Φ use cx p c τ v
     cases p
     lift_fuel matchPat.eq_def
-  · intro Φ cx ts v ps acc
+  · intro Φ use cx ts v ps acc
     cases ps
     lift_fuel subPats.eq_def
   · intros; lift_fuel payload.eq_def
@@ -306,6 +312,7 @@ private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
     lift_fuel trEntries.eq_def
   · intros; lift_fuel trPath.eq_def
   · intros; lift_fuel trBinary.eq_def
+  · intros; lift_fuel trResultBlock.eq_def
   · intros; lift_fuel trBlock.eq_def
   · intros; lift_fuel trLetValue.eq_def
   · intros; lift_fuel trBlockAt.eq_def
@@ -317,6 +324,8 @@ private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
   · intros; lift_fuel trFields.eq_def
   · intros; lift_fuel trArms.eq_def
   · intros; lift_fuel trArmsSeq.eq_def
+  · intros; lift_fuel trGuarded.eq_def
+  · intros; lift_fuel trAlternatives.eq_def
   · intros; lift_fuel trBinds.eq_def
   · intros; lift_fuel trSeqOf.eq_def
   · intros; lift_fuel binderDom.eq_def

@@ -132,6 +132,14 @@ class FragmentBuild(unittest.TestCase):
         self.assertIn('save-cache: "false"', build)
         self.assertIn('heavy: "false"', build)
 
+    def test_manual_dispatch_checks_the_dispatched_commit(self):
+        # A dispatch (by hand, for debugging) has no merge
+        # group or pull request, so the source must fall back to github.sha.
+        workflow = Path(".github/workflows/fragment.yml").read_text()
+        self.assertIn("workflow_dispatch:", workflow)
+        source, = re.findall(r"SOURCE: (.*)", workflow)
+        self.assertRegex(source, r"\"workflow_dispatch\"\]'\), github\.event_name\) && github\.sha")
+
     def test_gate_waits_for_its_own_build_even_on_lane_prs(self):
         gate = Path(".github/workflows/gate.yml").read_text()
         required = gate.split("\n  required:\n")[1].split("runs-on:", 1)[0]

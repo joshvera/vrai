@@ -14,6 +14,15 @@ approximation-ledger:
 review-check testbed=(home_directory() / "github/conformance-testbed"):
     python3 tools/review/review.py check --testbed "{{testbed}}"
 
+# Uses pipeline's release Spock, surface_ast_dump, ir_dump and Lean executables.
+match-guards-test:
+    python3 -B -OO ci/match_guards_test.py
+
+# Keep the opt-in VM separate from the default release binary used by the census.
+result-patterns-test:
+    cd spock && cargo +1.97 build --release --locked -p spock-cli --features spock_types/experimental-upstream --target-dir target/result-patterns
+    python3 -B -OO ci/result_patterns_test.py
+
 # Experimental. List translation-rule mutants without building either implementation.
 experimental-rule-list:
     python3 -B ci/rule_mutation.py --experimental
