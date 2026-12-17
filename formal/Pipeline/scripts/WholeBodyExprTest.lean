@@ -95,7 +95,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitPath.skippedArithmetic, ``flatAt, ``siblingLayout, ``joinLayout,
     ``inferredLayout, ``mapRun, ``mapLayout, ``collectionRead, ``Descent.argument,
     ``ScanTrace.budgetAt, ``Cases.budget, ``Cases.stable,
-    ``VisitPath.noOpaque, ``VisitPath.entrySpace, ``VisitPath.subsetSpace, ``VisitPath.matchScope, ``Frame.temporary,
+    ``VisitPath.noOpaque, ``VisitPath.baseSpace, ``VisitPath.entrySpace, ``VisitPath.subsetSpace, ``VisitPath.matchScope, ``Frame.temporary,
     ``Descent.entries, ``Descent.mapTerm, ``seedIndexRun, ``sameRun, ``seqRun, ``setRun,
     ``seqLayout, ``setLayout, ``Descent.steps, ``listAtOfIndices, ``Descent.elements,
     ``seqChecksRun, ``seqValueDomainRun,
@@ -1116,6 +1116,15 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
       .ok (.pair (.int 7) (.bool true)) do
     throw <| IO.userError "a reversed initializer was lost at the spread"
   IO.println "Checked source-order overrides before a receiver spread"
+  let outer : Path := ⟨[⟨"Self",0,4⟩],⟨0,4⟩⟩
+  let readFlag := Expr.mk (.field (.mk .selfValue ⟨10,14⟩) ⟨"y",15,16⟩) ⟨10,16⟩
+  let held := Expr.mk (.struct outer [] [(⟨"y",7,8⟩,some readFlag)] (some computed)) ⟨0,66⟩
+  let (_,st) ← IO.ofExcept (((Check.expr held none).run withSelf).mapError (·.msg))
+  let closure ← IO.ofExcept (tr 9 .empty env { cx with st } held)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty inputs closure.tm.e ==
+      .ok (.pair (.int 3) (.bool false)) do
+    throw <| IO.userError "computed spread captured the receiver in an initializer"
+  IO.println "Checked receiver lookup inside a computed spread override"
 
 -- Suffix digits cannot supply a missing magnitude. The literal and
 -- unary-minus paths both parse the prefix at one unit of fuel.

@@ -533,6 +533,14 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (layout : Front.lay st Front.layDepth y.ty = some τ)
       (visit : ¬ BVLiteral τ x) :
       VisitPath rs c true d a x t (m-1)
+  /-- An explicit field keeps its checker position and budget under
+  the temporary used to project inherited fields from a computed base. -/
+  | heldField {c : Cx} {i b p args gs base sp w n j a e t}
+      (parent : VisitPath rs c true i b (.mk (.struct p args gs (some base)) sp) w (n+1))
+      (plain : c.wantAtRec c.unit sp = none)
+      (pos : Slot c sp i b (.struct p args gs (some base)) w n j a e t (n-2))
+      (direct : VisitPath rs c true j a e t (n-2-1)) :
+      VisitPath rs c.deeper true j a e t (n-2-1)
   /-- The guarded #493 branch checks the same row value at the same
   fuel under a fresh binding for the map prefix and the new key. -/
   | guarded {c : Cx} {d b xs w n sp j a e t}

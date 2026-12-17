@@ -167,7 +167,7 @@ theorem VisitPath.noModelConst {actual e w} (path : VisitPath rs c actual d b e 
   | blockChild _ _ enter pos ih => cases enter; rwa [pos.ctx]
   | item _ _ pos ih => rwa [pos.ctx]
   | argument _ _ pos _ _ _ ih => rwa [pos.ctx]
-  | guarded _ _ _ _ _ _ ih => exact ih
+  | heldField _ _ _ _ _ ih | guarded _ _ _ _ _ _ ih => exact ih
   | indexKey _ _ run _ _ _ ih => rwa [(exprPreserves run).ctx]
   | endpoint _ _ child ih =>
     rcases child with ⟨_,rfl⟩ | ⟨_,_,run⟩

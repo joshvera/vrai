@@ -223,19 +223,24 @@ def Pending (c : Cx) (raw : Check.Ty) : ExprKind → Prop
   | _ => False
 
 /-- Only the agreement of the two declaration lookups and any Nat
-recording remain for an override in the original environment. -/
+recording remain for an override in either environment. -/
 def OverrideReads (c : Cx) (fs decls : List Check.Field) (gs : Families.Records.Entries) : Prop :=
   ∀ f ∈ fs, ∀ t, c.lay f.ty = .ok t → ∀ x e, gs.find? (·.1.text == f.name) = some (x,some e) →
     fs.find? (·.name == x.text) = some f ∧ decls.find? (·.name == x.text) = some f ∧
     (mentionsNat f.ty = true → RecordedLayout c e.sp t)
 
-theorem BodyUse.overrides {p args gs base fs d}
+def BaseDescent (rs : RequestRoots st) (i : Nat) (Φ : FnTyEnv) (c : Cx) : Prop :=
+  ∀ {j a e t k}, ValuePath rs c.deeper j a e t k → ∀ Δ, Descent rs i Φ Δ c.deeper
+
+theorem BodyUse.overrides {p args gs base fs d Δ cx}
     (here : BodyUse rs (i+1) b (.mk (.struct p args gs (some base)) s) w r u v z (n+2) Φ Γ c τ)
     (go : Descent rs i Φ Γ c) (plain : c.wantAtRec c.unit s = none)
     (full : ∀ x, (x,none) ∉ gs) (reads : ExplicitReads d c (n+2) fs gs (some base))
+    (under : BaseDescent rs i Φ c)
+    (scope : (cx = c ∧ Δ = Γ) ∨ (cx = c.deeper ∧ Δ = Γ.extend (c.temp "base") τ))
     (agree : ∀ {j decls first a}, i = j+1 →
       (spreadStart j p args gs w s).run b = .ok ((decls,first),a) → OverrideReads c fs decls gs) :
-    FieldValues Φ Γ c n fs gs true := by
+    FieldValues Φ Δ cx n fs gs true := by
   have run := here.finish.body
   obtain ⟨j,rfl,decls,first,a,y,start,loop,term⟩ := spreadRun run
   intro f mem t layout
@@ -244,8 +249,10 @@ theorem BodyUse.overrides {p args gs base fs d}
   | some pair =>
     obtain ⟨x,_ | e⟩ := pair
     · trivial
+    have layout : c.lay f.ty = .ok t := by rcases scope with ⟨rfl,_⟩ | ⟨rfl,_⟩ <;> exact layout
     obtain ⟨final,hit,record⟩ := agree rfl start f mem t layout x e picked
-    refine ⟨final,record,?_⟩
+    refine ⟨final,?_,?_⟩
+    · rcases scope with ⟨rfl,_⟩ | ⟨rfl,_⟩ <;> exact record
     have listed := List.mem_of_find?_eq_some picked
     obtain ⟨_,_,_,scan⟩ := reads.1 x e listed
     have room := ScanTrace.atTypeRoom scan
@@ -260,9 +267,19 @@ theorem BodyUse.overrides {p args gs base fs d}
       split at layout <;> try contradiction
       cases layout; assumption
     rw [show n-1 = n+1-2 by omega]
-    exact (go.argument (Nat.le_succ _) ⟨_,_,_,_,_,_,here.path,plain,
-      .overrideField run start term pre found checked rest⟩
-      (here.toFrame.transport keep) checked shape (by omega)).2
+    have pos := Slot.overrideField (c := c) (n := n+1) run start term pre found checked rest
+    have frame := here.toFrame.transport keep
+    rcases scope with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+    · exact (go.argument (Nat.le_succ _) ⟨_,_,_,_,_,_,here.path,plain,pos⟩
+        frame checked shape (by omega)).2
+    have fuel : n+1-2 = n+1-2-1+1 := by omega
+    rw [fuel]
+    by_cases lit : BVLiteral t e
+    · exact lit.argument
+    have direct := VisitPath.argument here.path plain pos checked shape lit
+    have path := VisitPath.heldField here.path plain pos direct
+    exact ((under path _).ready (Nat.le_succ _) path (frame.temporary here.path.baseSpace)
+      checked (fun _ _ _ _ => shape)).2
 
 /-- An empty declaration and a fully inherited row have no child
 initializers. A nonempty declaration without a base needs coverage. -/
@@ -274,11 +291,8 @@ def RowWork (i : Nat) (b : St) (p : _root_.Surface.Path) (args : List TypeExpr) 
     ∀ {d}, ExplicitReads d c (k+2) fs gs base →
     match base with
     | none => FieldValues Φ Γ c k fs gs false
-    | some x => ∀ a, trAt (k+1) Φ Γ c (Front.tupTy ts) x = .ok a →
-      ((∃ name, a.e = .var name) → ∀ {j decls first m}, i = j+1 →
-        (spreadStart j p args gs w s).run b = .ok ((decls,first),m) → OverrideReads c fs decls gs) ∧
-      ((∀ name, a.e ≠ .var name) →
-        FieldValues Φ (Γ.extend (c.temp "base") (Front.tupTy ts)) c.deeper k fs gs true)
+    | some _ => ∀ {j decls first m}, i = j+1 →
+      (spreadStart j p args gs w s).run b = .ok ((decls,first),m) → OverrideReads c fs decls gs
 
 /-- The spread check is the last action of a successful struct check.
 Use the outer and inner preservation theorems at their common endpoint. -/
@@ -299,6 +313,7 @@ theorem BodyUse.recordTerm {p args gs base}
     (here : BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ)
     (go : Descent rs i Φ Γ c) (history : TypeHistory rs c)
     (plain : c.wantAtRec c.unit s = none) (ordinary : ¬ Pending c r.ty (.struct p args gs base))
+    (under : ∀ x, base = some x → BaseDescent rs i Φ c)
     (kids : RowWork i b p args w n Φ Γ c s r.ty τ gs base) :
     ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,a⟩ := by
   obtain ⟨room,id,name,read,kind⟩ := (go.budget here.path).2.2.2
@@ -332,8 +347,8 @@ theorem BodyUse.recordTerm {p args gs base}
     | none => exact fields
     | some x =>
       intro a term
-      obtain ⟨direct,computed⟩ := fields a term
-      exact ⟨fun var => here.overrides go plain full reads (direct var),computed⟩
+      exact ⟨fun _ => here.overrides go plain full reads (under x rfl) (.inl ⟨rfl,rfl⟩) fields,
+        fun _ => here.overrides go plain full reads (under x rfl) (.inr ⟨rfl,rfl⟩) fields⟩
   have empty : gs = [] := Classical.byContradiction (fun h => work (.inl h))
   subst gs
   cases base with
@@ -400,7 +415,7 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     RowWork i b p args w n Φ Γ c s r.ty τ gs base
 
 /-- The induction extends its starting context only at visited pattern
-bodies, named lets, sequence accumulators, guarded map values and subset tests. -/
+bodies, named lets, sequence accumulators, computed spreads, guarded map values and subset tests. -/
 inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
   | here : NestedScopes rs root root
   | named {parent d b ss tail p sp w n i a cx u e t k}
@@ -420,6 +435,10 @@ inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
       (prev : NestedScopes rs root parent)
       (leaf : ValuePath rs parent (d+3) b (.mk (.seqOf x [] filter) sp) w n)
       (visit : ValuePath rs parent.deeper d a e t k) : NestedScopes rs root parent.deeper
+  | spread {parent i b p args gs base sp w n j a e t k}
+      (prev : NestedScopes rs root parent)
+      (record : ValuePath rs parent i b (.mk (.struct p args gs (some base)) sp) w n)
+      (visit : ValuePath rs parent.deeper j a e t k) : NestedScopes rs root parent.deeper
   | guarded {parent d b xs sp w n a e t k}
       (prev : NestedScopes rs root parent)
       (map : ValuePath rs parent (d+3) b (.mk (.map xs) sp) w n)
@@ -549,7 +568,9 @@ theorem Cases.translate (casesAt : Cases rs c)
     cases lay
     exact term
   | struct p args gs base =>
-    exact here.recordTerm go laws.history plain pending (laws.row here go plain pending)
+    refine here.recordTerm go laws.history plain pending ?_ (laws.row here go plain pending)
+    rintro x rfl j a e t k visit
+    exact step (.spread under here.path visit)
   | component =>
     obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases laws.history go.budget) plain here.toFrame here.path checked
     rw [layout] at lay

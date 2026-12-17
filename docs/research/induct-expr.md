@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 41
+# F0019 expression induction, #440 checkpoint 42
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,19 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 42 derives computed spread overrides under the `base`
+temporary. `VisitPath.baseSpace` excludes a collision with any live
+source binding. `Frame.temporary` then preserves the receiver and all
+visible locals. `VisitPath.heldField` and `NestedScopes.spread` keep
+the same initializer check and argument budget in that deeper scope.
+The bit-vector literal shortcut needs no recursive value visit.
+
+Both forms of spread now require only `OverrideReads` for explicit
+initializers. The control reads the Boolean from the receiver, where
+it is false, while the computed base supplies true. The result must
+combine the integer from the base with the receiver's false field.
+The sketch retains 22 named obligations.
 
 Checkpoint 41 recovers the explicit overrides on a variable spread.
 `spreadStart` now retains both the chosen declaration and the state
@@ -773,7 +786,8 @@ calls the checked rules for all binary operators, sequences, sets, maps
 and value matches. `Cases.translate` generalizes the environment and context
 as it descends. `Cases.nested` supplies the rules only under reached pattern
 scopes, named let prefixes in standalone and then blocks, guarded map
-entries, sequence accumulators and the left operand of a subset test.
+entries, sequence accumulators, computed spreads and the left operand of
+a subset test.
 `Rules.branches` supplies `MatchHistory`. Checkpoint 15 removes
 `Rules.subset`.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)

@@ -228,11 +228,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     have work : (Pending c r.ty (.struct p args gs base) →
         ∃ a, tr (n+1) Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨target,a⟩) ∧
         (¬ Pending c r.ty (.struct p args gs base) → RowWork depth b p args w n Φ Γ c s r.ty target gs base) := by
-      sorry -- [recordFields] variants, shorthand, field agreement, ordinary initializers and computed spread scope
+      sorry -- [recordFields] variants, shorthand, field agreement, ordinary initializers and Nat records
     refine ⟨target,rawLayout,?_⟩
     by_cases pending : Pending c r.ty (.struct p args gs base)
     · exact work.1 pending
-    exact reached.recordTerm go history plain pending (work.2 pending)
+    refine reached.recordTerm go history plain pending ?_ (work.2 pending)
+    intro _ _ j a e t k path
+    exact atScope _
   | if_ test yes tail =>
     obtain ⟨other,rfl,visits⟩ := (budget reached.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain
