@@ -7,8 +7,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantSets
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
 
-/-! F0019, #440. Audit the completed quantifier proofs independently of
-the open induction in WholeBodyQuantOpen. -/
+/-! F0019, #440. Audit the quantifier and set lemmas, including the
+shadowing regression, independently of the remaining family obligations. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface TypedTLA
 
