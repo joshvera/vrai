@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 43 named
+The `experimental-whole-batch` recipe builds it and checks all 53 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -114,6 +114,23 @@ block binding and ordinary action lets spend two. `valueSuffix` and
 each pattern binding in the environment left by the preceding ones.
 `InlineChild` and `MapsChild` quantify over continuations. Their callers
 prove the suffix under extensions that preserve live caller variables.
+
+`Scope.visible` relates source names, including the let wildcard `_`.
+The checker also stores `(tuple)` for destructuring, `(step)` for a bound
+action tuple and `(key)` for a map key. These internal slots have no
+source lookup. The gate checks the bindings for `let (a, b) = (true, false); a`
+and a tuple returned by an action. `tupleCheck`, `tuplePlan` and `tupleMove`
+cover the checker bindings, ordered target fields, postcondition and
+moves. `tupleMissing` rules out losing a component.
+
+`Move.pattern`, `Move.bound` and `Move.matching` take the context and
+ordered lets from the same successful `matchPat` at the required fuel.
+`patternCaller` follows recursive fields and payloads. `moveCaller`
+preserves every context field except locals and temporary depth.
+For `let _ = true; K` with `const K: Bool = true`, the gate translates the
+recorded block and reproduces the cycle error on the fabricated stack.
+`wildRead` supplies the concrete read for `wildPost`. `matchMove` checks
+the nonbinding guard. `noCycle` excludes adding `K` on either edge.
 
 The original unrestricted premise allowed `let _ = true; true` to have
 an integer layout without reaching its tail. `noBoolAsInt` excludes
