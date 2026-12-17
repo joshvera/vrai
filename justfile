@@ -776,6 +776,24 @@ pipeline-check:
     python3 -B -m unittest discover -s ci -p 'test_memo.py'
     python3 -B -m unittest discover -s ci -p 'test_release_evidence.py'
 
+# Replay #458 without running a search. The gate uses the six frozen reports.
+experimental-d3-exclusions:
+    python3 -B -m unittest discover -s ci -p 'test_d3_unsupported.py' -v
+
+# Hosted replay of all 24 original exit/report pairs against the original and current drivers.
+experimental-d3-archive:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export D3_ARCHIVE="$PWD/archives"
+    test_case=ci.test_d3_unsupported.Unsupported.test_six_refusals_earn_no_matches
+    if PYTHONPATH="$PWD/original/ci" python3 -B -m unittest "$test_case" > original.log 2>&1; then
+        echo "The original driver unexpectedly accepted the exclusions"
+        exit 1
+    fi
+    grep -F 'AssertionError: 1 != 0' original.log
+    grep -F 'unexpected model or incomplete check (exit 150)' original.log
+    just experimental-d3-exclusions
+
 # The clean and deliberately broken builds share only a disposable workspace.
 symmetry-verdict:
     #!/usr/bin/env bash
