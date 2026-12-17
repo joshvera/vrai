@@ -57,11 +57,11 @@ theorem Safe.text (d : Nat) (e : Expr) : Safe (Check.boundText.text d e) := by
 
 theorem Safe.boundText a b : Safe (Check.boundText a b) := by unfold Check.boundText; check_log
 
-theorem Safe.scope {α : Type} {f : M α} {r} (h : From r f) :
-    From r (Check.scope f) := by unfold Check.scope; check_log
+theorem Safe.scope {α : Type} {f : M α} {locked r} (h : From locked r f) :
+    From locked r (Check.scope f) := by unfold Check.scope; check_log
 
-theorem Safe.collect {f : M Unit} {r} (h : From r f) :
-    From r (Check.collect f) := by unfold Check.collect; check_log
+theorem Safe.collect {f : M Unit} {locked r} (h : From locked r f) :
+    From locked r (Check.collect f) := by unfold Check.collect; check_log
 
 theorem Safe.go (t : Check.Ty) (xs : List Nat) (n : Nat) : Safe (Check.finite.go t xs n) := by
   induction n generalizing t xs <;> rw [Check.finite.go.eq_def] <;> dsimp only <;> check_log
@@ -103,7 +103,7 @@ theorem Safe.pairCheckedV a b c : Safe (Check.pairCheckedV a b c) := by unfold C
 
 theorem Safe.resultTy a b : Safe (Check.resultTy a b) := by unfold Check.resultTy; check_log
 
-theorem Safe.discard {α : Type} {f : M α} {r} (h : From r f) :
-    From r (discard f) := seq h (fun _ => ret)
+theorem Safe.discard {α : Type} {f : M α} {locked r} (h : From locked r f) :
+    From locked r (discard f) := seq h (fun _ => ret)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Log

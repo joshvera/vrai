@@ -12,7 +12,7 @@ variable {s t : St} {d : Nat} {e : Expr} {w : Option Check.Ty} {v : V}
 
 theorem valueBody (run : (Check.exprAt d e w).run s = .ok (v,t)) :
     ∃ n raw a, d = n+2 ∧ (Check.exprBodyAt n e w).run s = .ok (raw,a) ∧
-      Effect true a t ∧ Log.Progress a t := by
+      Effect true a t ∧ Log.Progress true a t := by
   cases d with
   | zero => rw [Check.exprAt] at run; contradiction
   | succ d =>
@@ -242,7 +242,7 @@ theorem callWrite {x}
     (shape : CallSite e sp x args) (regular : ¬ MaySkip d s w e)
     (run : (Check.exprAt d e w).run s = .ok (v,t)) :
     ∃ n raw a, (Check.exprBodyAt n e w).run s = .ok (raw,a) ∧
-      ValueWrite s a sp ∧ Effect true a t ∧ Log.Progress a t := by
+      ValueWrite s a sp ∧ Effect true a t ∧ Log.Progress true a t := by
   obtain ⟨n,raw,a,rfl,body,rest⟩ := valueBody run
   refine ⟨n,raw,a,body,?_,rest⟩
   cases n with

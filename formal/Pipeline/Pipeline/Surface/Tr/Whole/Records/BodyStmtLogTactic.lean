@@ -16,7 +16,7 @@ private def writeProof (g : MVarId) : TacticM Unit := do
     if ← isDefEq ty.appFn! t.appFn! then
       try
         let m ← mkFreshExprMVar (← mkAppM ``Progress
-          #[ty.appArg!,t.appArg!])
+          #[t.getAppArgs[0]!,ty.appArg!,t.appArg!])
         let proof ← mkAppM ``Progress.trans #[decl.toExpr,m]
         for goal in ← m.mvarId!.applyConst ``sameFields do goal.refl
         g.assign proof
@@ -61,13 +61,13 @@ private partial def proveLog (g : MVarId) : TacticM Unit := g.withContext do
     if e.letName!.eraseMacroScopes == `__do_jp && e.letType!.isForall && e.letType!.getForallBody.isAppOf ``M then
       let ty ← forallTelescope e.letType! fun args _ => do
         let call := mkAppN e.letValue! args
-        mkForallFVars args (← mkAppM ``From #[t.getAppArgs[1]!, call])
+        mkForallFVars args (← mkAppM ``From #[t.getAppArgs[1]!,t.getAppArgs[2]!, call])
       let p ← mkFreshExprMVar ty
       proveLog p.mvarId!
       let proof ← mkAuxTheorem ty (← instantiateMVars p)
       return ← withLocalDeclD e.letName! e.letType! fun jp => do
         let prop ← forallTelescope e.letType! fun args _ => do
-          mkForallFVars args (← mkAppM ``From #[t.getAppArgs[1]!, mkAppN jp args])
+          mkForallFVars args (← mkAppM ``From #[t.getAppArgs[1]!,t.getAppArgs[2]!, mkAppN jp args])
         withLocalDeclD `cont prop fun rule => do
           let q ← mkFreshExprMVar (mkApp t.appFn! (e.letBody!.instantiate1 jp))
           proveLog q.mvarId!

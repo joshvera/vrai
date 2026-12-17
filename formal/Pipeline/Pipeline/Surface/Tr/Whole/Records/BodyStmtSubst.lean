@@ -17,17 +17,63 @@ structure Context where
   subst : List (String × Check.Ty)
   self : Option Check.Ty
   generic : String → Bool
+  cur : Nat
+  units : Array Check.SrcUnit
+  consts : Std.HashMap String Check.ConstDef
 
-def context (s : St) : Context := ⟨s.tySubst,s.selfTy?,generic s⟩
+def context (s : St) : Context :=
+  ⟨s.tySubst,s.selfTy?,generic s,s.cur,s.units,s.consts⟩
+
+theorem contextEq {s t : St}
+    (tables : Log.indexes true t = Log.indexes true s)
+    (cur : t.cur = s.cur) (sub : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?) :
+    context t = context s := by
+  simp only [Log.indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at tables
+  obtain ⟨units,consts,_,gs,gt,_⟩ := tables
+  have eq : generic t = generic s := by
+    funext name
+    simp only [generic,cur,units,gs,gt]
+  rw [context,context,cur,sub,self,units,consts,eq]
 
 theorem contextAfter {d x s a u} (run : (Check.tyAt d x).run s = .ok (a,u)) :
     context u = context s := by
   have log := ((Log.step d).tyAt _).run run
   have eff := ((Pass.step d).tyAt _).progress (b := true) run
-  have eq : generic u = generic s := by
-    funext name
-    simp only [generic,eff.cur,(eff.tables rfl).units,(eff.tables rfl).generic,(eff.names rfl).2]
-  rw [context,context,log.subst,log.self,eq]
+  exact contextEq log.tables eff.cur log.subst log.self
+
+theorem boundAfter {d x dec s a u} (run : (Check.boundConstAt d x dec).run s = .ok (a,u)) :
+    context u = context s := by
+  have log := ((Log.step d).boundConstAt _ _).run run
+  have eff := ((Pass.step d).boundConstAt _ _).progress (b := true) run
+  exact contextEq log.tables eff.cur log.subst log.self
+
+/-- Bound identity uses the import graph and constant table as well as
+the lexical type environment. Cache payloads and spans may differ. -/
+theorem boundAgree {d f x dec s t a b u v} (eq : context s = context t)
+    (left : (Check.boundConstAt d x dec).run s = .ok (a,u))
+    (right : (Check.boundConstAt f x dec).run t = .ok (b,v)) : a = b := by
+  have after := (boundAfter left).trans (eq.trans (boundAfter right).symm)
+  simp only [context,Context.mk.injEq] at after
+  obtain ⟨sub,self,_,cur,units,consts⟩ := after
+  rw [endpoint left,endpoint right,cur,boundIdentity _ units consts sub self]
+
+theorem rangeAgree {d f lo hi incl sp s t a b u v} (eq : context s = context t)
+    (left : (Check.tyAt d (.mk (.range lo hi incl) sp)).run s = .ok (a,u))
+    (right : (Check.tyAt f (.mk (.range lo hi incl) sp)).run t = .ok (b,v)) : a = b := by
+  cases d with
+  | zero => rw [Check.tyAt.eq_def] at left; contradiction
+  | succ d =>
+    cases f with
+    | zero => rw [Check.tyAt.eq_def] at right; contradiction
+    | succ f =>
+      rw [Check.tyAt.eq_def] at left right
+      obtain ⟨_,_,ll,lr⟩ := bindRun left
+      obtain ⟨_,_,rl,rr⟩ := bindRun right
+      obtain ⟨_,_,lh,lt⟩ := bindRun lr
+      obtain ⟨_,_,rh,rt⟩ := bindRun rr
+      cases lt; cases rt
+      have next := (boundAfter ll).trans (eq.trans (boundAfter rl).symm)
+      rw [boundAgree eq ll rl,boundAgree next lh rh]
 
 inductive Atomic : String → Prop where
   | bool : Atomic "Bool"
@@ -42,17 +88,18 @@ def primitive (s : Option Check.Ty) : String → Option Check.Ty
   | "Self" => s
   | _ => none
 
-/-- Check the generic index in both contexts before treating a name
+/-- Check the shared generic index before treating a name
 as a builtin. Type parameters take precedence even over Self. -/
-inductive Scoped (env : Context) (final : String → Bool) : TypeExpr → Prop where
-  | closed {te} (h : ¬ NeedsLookup te) : Scoped env final te
+inductive Scoped (env : Context) : TypeExpr → Prop where
+  | closed {te} (h : ¬ NeedsLookup te) : Scoped env te
   | localName {x : Ident} {sp pos a} (hit : env.subst.lookup x.text = some a) :
-      Scoped env final (.mk (.path ⟨[x],pos⟩ []) sp)
+      Scoped env (.mk (.path ⟨[x],pos⟩ []) sp)
   | scalar {x : Ident} {sp pos} (name : Atomic x.text)
-      (early : env.generic x.text = false) (late : final x.text = false) :
-      Scoped env final (.mk (.path ⟨[x],pos⟩ []) sp)
-  | tuple {xs sp} (children : ∀ x ∈ xs, Scoped env final x) :
-      Scoped env final (.mk (.tuple xs) sp)
+      (off : env.generic x.text = false) :
+      Scoped env (.mk (.path ⟨[x],pos⟩ []) sp)
+  | range {lo hi incl sp} : Scoped env (.mk (.range lo hi incl) sp)
+  | tuple {xs sp} (children : ∀ x ∈ xs, Scoped env x) :
+      Scoped env (.mk (.tuple xs) sp)
 
 theorem localName {s u : St} {x : Ident} {d pos sp a b}
     (hit : s.tySubst.lookup x.text = some a)
@@ -98,8 +145,8 @@ theorem scalarName {s u : St} {x : Ident} {d pos sp b}
         simp [Check.bvType?] at run
         cases run; rfl
 
-theorem Scoped.agree {env : Context} {final te} (h : Scoped env final te) {d f} {s t : St} {u v a b}
-    (ls : context s = env) (rs : context t = {env with generic := final})
+theorem Scoped.agree {env : Context} {te} (h : Scoped env te) {d f} {s t : St} {u v a b}
+    (ls : context s = env) (rs : context t = env)
     (left : (Check.tyAt d te).run s = .ok (a,u))
     (right : (Check.tyAt f te).run t = .ok (b,v)) : a = b := by
   induction h generalizing d f s t u v a b with
@@ -107,9 +154,10 @@ theorem Scoped.agree {env : Context} {final te} (h : Scoped env final te) {d f} 
   | localName hit =>
     exact (Annotation.localName (by rw [show s.tySubst = _ from congrArg Context.subst ls]; exact hit) left).trans
       (Annotation.localName (by rw [show t.tySubst = _ from congrArg Context.subst rs]; exact hit) right).symm
-  | scalar name early late =>
-    have l := scalarName name (by rw [show generic s = _ from congrArg Context.generic ls]; exact early) left
-    have r := scalarName name (by rw [show generic t = _ from congrArg Context.generic rs]; exact late) right
+  | range => exact rangeAgree (ls.trans rs.symm) left right
+  | scalar name off =>
+    have l := scalarName name (by rw [show generic s = _ from congrArg Context.generic ls]; exact off) left
+    have r := scalarName name (by rw [show generic t = _ from congrArg Context.generic rs]; exact off) right
     cases env
     simp only [context,Context.mk.injEq] at ls rs
     rw [ls.1,ls.2.1] at l

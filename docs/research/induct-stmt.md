@@ -2,11 +2,26 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 404 named
+The `experimental-whole-batch` recipe builds it and checks all 411 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Checkpoint 7, lookup-dependent annotations
+
+[StmtPath.indexes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+ties the selected visit to the final unit, constant, type, generic and
+implementation tables. Registration may change these tables. The
+checker induction preserves them from the committed block through
+both queues and model lowering. `StmtReached.declaration` combines
+this with the caller unit, substitution and receiver at each suffix.
+
+[Annotation.boundAgree](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtSubst.lean)
+proves range replay for arbitrary endpoints. It compares each key in
+the state that returned it and transports the environment through the
+lower check before comparing the upper key. The gate checks an imported
+constant on fresh and cached runs with an exclusive upper bound.
 
 ## Checkpoint 6, expression slots at committed visits (ICR #6)
 
@@ -35,11 +50,10 @@ exclusive upper bound cannot be decremented in place.
 extends replay to substituted names, `Self`, `Bool`, `Int`, `Nat` and
 tuples mixing these with closed annotations. `StmtPath.typeScope`
 follows the committed substitution and receiver through every checked
-prefix. `StmtPath.declaration` identifies them in the scanner's replay.
+prefix. `StmtReached.declaration` identifies them in the scanner's replay.
 Substitution wins even over `Self`. Scalar rules require the generic
-indexes to miss in both contexts. The residual declaration law covers
-other paths, trait selection, nonliteral bounds and tuples containing
-them. The gate checks shadowing and replays nested ranges and a mixed
+indexes to miss in the shared context. The residual declaration law covers
+other paths, trait selection and tuples containing them. The gate checks shadowing and replays nested ranges and a mixed
 tuple at different budgets.
 
 [StmtReached.valueWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)

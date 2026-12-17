@@ -969,19 +969,39 @@ private def simpleAnn (x : String) : TypeExpr :=
 private def mixedAnn : TypeExpr :=
   .mk (.tuple [pathAnn,simpleAnn "Self",simpleAnn "Bool",nestedAnn]) default
 
-theorem substitutedName {env : Annotation.Context} {final : String → Bool}
+theorem substitutedName {env : Annotation.Context}
     (hit : env.subst.lookup "T" = some .bool) :
-    Annotation.Scoped env final pathAnn :=
+    Annotation.Scoped env pathAnn :=
   .localName (a := .bool) hit
 
-theorem genericShadowsScalar {env : Annotation.Context} {final : String → Bool}
-    (miss : env.subst.lookup "Bool" = none) (hit : final "Bool" = true) :
-    ¬ Annotation.Scoped env final (simpleAnn "Bool") := by
+theorem genericShadowsScalar {env : Annotation.Context}
+    (miss : env.subst.lookup "Bool" = none) (hit : env.generic "Bool" = true) :
+    ¬ Annotation.Scoped env (simpleAnn "Bool") := by
   intro h
   cases h with
   | closed no => exact no .path
   | localName found => change env.subst.lookup "Bool" = _ at found; rw [miss] at found; contradiction
-  | scalar _ _ off => change final "Bool" = false at off; rw [hit] at off; contradiction
+  | scalar _ off => change env.generic "Bool" = false at off; rw [hit] at off; contradiction
+
+private def importedRange : TypeExpr :=
+  let bound : SExpr := .mk (.path ⟨[⟨"lib",default⟩,⟨"K",default⟩],default⟩) ⟨91,97⟩
+  .mk (.range bound bound false) default
+
+theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importedRange := .range
+
+#eval show IO Unit from do
+  let root := { (default : Check.SrcUnit) with uses := [("lib",1)] }
+  let home := { (default : Check.SrcUnit) with pre := "leaf::" }
+  let item : ConstItem := ⟨⟨"K",default⟩,simpleAnn "Int",none,default⟩
+  let constant : Check.ConstDef := ⟨item,1,some (.mk (.int 4) default),1,false⟩
+  let b := { start with units := #[root,home], consts := start.consts.insert "leaf::K" constant }
+  let .ok (a,mid) := (Check.tyAt 18 importedRange).run b
+    | throw (IO.userError "imported constant bound failed")
+  let .ok (t,_) := (Check.tyAt 22 importedRange).run mid
+    | throw (IO.userError "cached imported bound failed")
+  unless a == .range "leaf::K" "(leaf::K - 1)" && a == t do
+    throw (IO.userError "range replay lost the constant home or upper adjustment")
+  IO.println "Checked fresh and cached imported constant bounds"
 
 #eval show IO Unit from do
   let b := { start with tySubst := [("T",.bool),("Bool",.nat)], selfTy? := some .int }
@@ -1176,7 +1196,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``StmtReached.matchRead,
     ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
     ``Annotation.contextAfter, ``Annotation.localName, ``Annotation.scalarName,
-    ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.declaration,
+    ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
+    ``Annotation.contextEq, ``Annotation.boundIdentity, ``Annotation.boundAfter, ``Annotation.boundAgree, ``Annotation.rangeAgree, ``importedScope,
     ``substitutedName, ``genericShadowsScalar,
     ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``LetLookups.annotation, ``nestedClosed, ``nestedOpen,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,

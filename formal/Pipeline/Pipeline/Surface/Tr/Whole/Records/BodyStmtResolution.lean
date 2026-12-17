@@ -17,7 +17,7 @@ variable {st b m z : St} {rs : RequestRoots st} {d n : Nat} {tail : SExpr}
 namespace Log
 
 theorem writes (ws : List BodyBindings.Write) (b : St) :
-    Progress b (ws.foldl BodyBindings.push b) := by
+    Progress true b (ws.foldl BodyBindings.push b) := by
   induction ws generalizing b with
   | nil => exact .refl _
   | cons w _ ih =>
@@ -26,7 +26,7 @@ theorem writes (ws : List BodyBindings.Write) (b : St) :
 
 private theorem prefixRun {ss start}
     (prev : Before d start ss b xs) :
-    Progress start b ∧ b.within = start.within := by
+    Progress true start b ∧ b.within = start.within := by
   induction prev with
   | here => exact ⟨.refl _,rfl⟩
   | next _ head ih =>
@@ -35,7 +35,7 @@ private theorem prefixRun {ss start}
 private theorem suffixRun {ss stmt start finish state}
     (prev : Before d start ss b (stmt :: xs))
     (run : (steps d state ss tail).run start = .ok ((),finish)) :
-    ∃ a, (Check.stepStmtAt d stmt).run b = .ok ((),a) ∧ Progress a finish := by
+    ∃ a, (Check.stepStmtAt d stmt).run b = .ok ((),a) ∧ Progress true a finish := by
   have rest {u ys} (h : Before d start ss u ys) :
       (steps d state ys tail).run u = .ok ((),finish) := by
     induction h with
@@ -54,10 +54,10 @@ private theorem suffixRun {ss stmt start finish state}
     obtain ⟨_,one,more⟩ := stepsCons last
     exact (((step d).stepStmtAt _).run one).trans (ih _ more)
 
-structure Retained (c : Cx) (z : St) : Prop extends History z c.st where
+structure Retained (c : Cx) (z : St) : Prop extends History true z c.st where
   fallback : owner z = none → ∀ i, c.st.monoRes.get? (c.key,i) = none
 
-theorem Retained.before (h : Retained c m) (pre : Progress z m) : Retained c z :=
+theorem Retained.before (h : Retained c m) (pre : Progress true z m) : Retained c z :=
   ⟨pre.toHistory.trans h.toHistory,fun off => h.fallback (pre.mode.trans off)⟩
 
 theorem atHead {stmt} (selected : BodyLimits.roots st = .ok rs)

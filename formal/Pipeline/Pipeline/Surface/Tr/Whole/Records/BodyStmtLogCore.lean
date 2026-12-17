@@ -57,9 +57,9 @@ structure Step (n : Nat) : Prop where
   pureMethodAt : ∀ a b, Safe (Check.pureMethodAt n a b)
   selfCallAt : ∀ a b c d e, Safe (Check.selfCallAt n a b c d e)
 
-private theorem boundWrite {s y k z p name}
+private theorem boundWrite {locked s y k z p name}
     (hit : (liftM (Check.recordBound s p name) : M _).run s = .ok ((k,z),y)) :
-    Progress s z := by
+    Progress locked s z := by
   cases h : Check.recordBound s p name with
   | error d => rw [h] at hit; contradiction
   | ok val =>
@@ -74,8 +74,8 @@ theorem advance_boundConstAt {n} (ih : Step n) e dec :
     Safe (Check.boundConstAt (n+1) e dec) := by
   rw [Check.boundConstAt.eq_def]
   dsimp only
-  intro r
-  apply seq (Safe.withBody (ih.exprAt _ _ _))
+  intro locked r
+  apply seq (Safe.withBody (ih.exprAt _ _ locked r))
   intro v
   split <;> apply seq
   all_goals try check_log

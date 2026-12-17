@@ -304,7 +304,7 @@ theorem StmtReached.boundSignature {call}
 
 private theorem headLog {stmt}
     (head : (if step then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),m)) :
-    Log.Progress b m := by
+    Log.Progress true b m := by
   cases step with
   | true => exact ((Log.step d).stepStmtAt _).run head
   | false =>
@@ -314,7 +314,7 @@ private theorem headLog {stmt}
     | let_ =>
       obtain ⟨_,_,⟨_,_,_,read,expr,_,pat⟩⟩ := rhsRun head
       have safe := Log.step d
-      exact ((Log.optMap (fun x => safe.tyAt x b) (.refl b) read).trans
+      exact ((Log.optMap (fun x => safe.tyAt x true b) (.refl b) read).trans
         ((safe.exprAt _ _).run expr)).trans ((safe.letPatternAt _ _ _).run pat)
 
 /-- Prefixes in both kinds of block keep the type environment of the
@@ -338,12 +338,35 @@ theorem StmtPath.typeScope (path : StmtPath rs tail step d b xs n Γ c) :
     simp only [caller] at stEq keyEq
     rw [stEq,keyEq]; exact atEntry
 
-theorem StmtPath.declaration (path : StmtPath rs tail step d b xs n Γ c)
+/-- The selected source visit is the one whose block was checked.
+All registration precedes it, and both queues preserve the indexes. -/
+theorem StmtPath.indexes {g model} (w : BodyHistory.History g model st)
+    (selected : BodyLimits.roots st = .ok rs) (path : StmtPath rs tail step d b xs n Γ c) :
+    Log.indexes true st = Log.indexes true b := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
+    obtain ⟨_,hit,_⟩ := BodySound.requestedArity entry.requested
+    obtain ⟨_,_,pos,key⟩ := BodyHistory.callableCoverage w selected hit
+    have found := (BodySound.dispatch pos).1
+    rw [key] at found
+    have replay := recordingStartOfStable (w := w) (resolvedInputStability w)
+    obtain ⟨_,q,visit,_,atStart⟩ := BodyEntry.committedOfSource w replay found
+    rw [BodyEntry.entryUnique committed atStart] at entered
+    obtain ⟨_,run,last⟩ := Log.afterBlock visit
+    have keep := (show Log.Safe (checkBlock q.sig q.item) by unfold checkBlock; check_log).run run
+    exact (last.tables.trans keep.tables).trans (Log.Safe.enter.run entered).tables.symm
+  | suffix _ head _ ih => exact ih.trans (headLog head).tables.symm
+
+theorem StmtReached.declaration (here : StmtReached rs step d b xs tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs)
     (decl : AtDeclaration (scanCx c) te t) :
-    ∃ source finish : St, Annotation.context source = { Annotation.context b with
-        generic := Annotation.generic {c.st with cur := c.unit} } ∧
+    ∃ source finish : St, Annotation.context source = Annotation.context b ∧
       (Check.ty te).run source = .ok (t,finish) := by
-  obtain ⟨entry,atEntry,sub,self⟩ := path.typeScope
+  obtain ⟨entry,atEntry,sub,self⟩ := here.path.typeScope
+  obtain ⟨_,_,checked⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory checked
+  have tables := here.path.indexes history selected
   obtain ⟨source,finish,src,run⟩ := decl
   change (do
     let start ← (BodyEntry.entryAt c.st c.key).toOption
@@ -356,8 +379,13 @@ theorem StmtPath.declaration (path : StmtPath rs tail step d b xs n Γ c)
   generalize guardEq : (guard (entry.cur == c.unit && entry.within == some c.key) : Option Unit) = test at src
   refine ⟨{ source with cur := (scanCx c).unit },finish,?_,run⟩
   cases test <;> cases src
-  simp only [Annotation.context,sub,self]
-  rfl
+  apply Annotation.contextEq
+  · change Log.indexes true c.st = _
+    rw [here.finalState]
+    exact tables
+  · exact here.frame.unit.symm
+  · exact sub.symm
+  · exact self.symm
 
 /-- For every branch that records a dispatch, the final function target
 must be the one read before the arguments. Constructor writes cannot
@@ -405,7 +433,7 @@ structure LetLookups (rs : RequestRoots st) : Prop where
   declaration : ∀ {step d b p te e s xs tail n Γ c w z t},
     StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c →
     BeforeRhs (p := p) step d b (some te) e w z →
-    (¬ Annotation.Scoped (Annotation.context b) (Annotation.generic {c.st with cur := c.unit}) te) →
+    (¬ Annotation.Scoped (Annotation.context b) te) →
     AtDeclaration (scanCx c) te t → w = some t
   /-- A call that may omit its write still needs an origin argument
   if the scanner permits the read and there is no local signature. -/
@@ -419,10 +447,11 @@ structure LetLookups (rs : RequestRoots st) : Prop where
 /-- Recover the annotation read before the RHS or its action probe.
 Use the committed substitution and receiver for local names. -/
 theorem LetLookups.annotation (laws : LetLookups rs)
+    (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p (some te) e s :: xs) tail n Γ c)
     (start : BeforeRhs (p := p) step d b (some te) e w z)
     (decl : AtDeclaration (scanCx c) te t) : w = some t := by
-  by_cases localTy : Annotation.Scoped (Annotation.context b) (Annotation.generic {c.st with cur := c.unit}) te
+  by_cases localTy : Annotation.Scoped (Annotation.context b) te
   case neg => exact laws.declaration (d := d) here start localTy decl
   have read : ∃ a, ((some te).mapM (Check.tyAt d)).run b = .ok (w,a) := by
     cases step with
@@ -434,7 +463,7 @@ theorem LetLookups.annotation (laws : LetLookups rs)
   rw [Option.mapM_some,← bind_pure_comp] at run
   obtain ⟨_,_,ty,ret⟩ := bindRun run
   cases ret
-  obtain ⟨src,_,scope,checked⟩ := here.path.declaration decl
+  obtain ⟨src,_,scope,checked⟩ := here.declaration selected decl
   exact congrArg some (localTy.agree (f := checkDepth) (s := b) (t := src) rfl scope ty checked)
 
 /-- The negative action probe belongs to the committed prefix. A choice
@@ -540,7 +569,7 @@ theorem LetLookups.ordinary (selected : BodyLimits.roots st = .ok rs)
       · obtain ⟨_,_,check,_⟩ := start
         cases check; rfl
     | some h =>
-      refine ⟨laws.annotation (d := d) here start h.1,?_⟩
+      refine ⟨laws.annotation (d := d) selected here start h.1,?_⟩
       simp [Replay,Option.mapM,replayRead h.2]; rfl
   obtain ⟨rfl,replay⟩ := same
   refine ⟨replay,rhs,?_⟩

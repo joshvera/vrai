@@ -8,7 +8,13 @@ open _root_.Surface
 open _root_.Surface.Check (St M Res)
 open BodyHistory
 
-variable {s t u : St}
+variable {s t u : St} {locked : Bool}
+
+/-- Type and constant registration precede every body. Only these
+registration passes run with the indexes unlocked. -/
+def indexes (locked : Bool) (s : St) :=
+  if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain)
+  else none
 
 def target : Res → Option String
   | .fn k => some k
@@ -17,15 +23,16 @@ def target : Res → Option String
 /-- Ordinary writes may replace a resolution. On a clean history an
 existing resolution keeps its dispatch target. Instance writes retain
 the first entry even if there is a later conflict. -/
-structure History (s t : St) : Prop where
+structure History (locked : Bool) (s t : St) : Prop where
+  tables : indexes locked t = indexes locked s
   ops : t.fxOps = s.fxOps
   clean : ∀ i, t.resClash.contains i = false → s.resClash.contains i = false
   mono : ∀ i r, s.monoRes.get? i = some r → t.monoRes.get? i = some r
   ordinary : ∀ i r, s.resAt.get? i = some r → t.resClash.contains (none,i) = false →
     ∃ v, t.resAt.get? i = some v ∧ target v = target r
 
-theorem History.trans (a : History s t) (b : History t u) : History s u := by
-  refine ⟨b.ops.trans a.ops,fun i h => a.clean i (b.clean i h),
+theorem History.trans (a : History locked s t) (b : History locked t u) : History locked s u := by
+  refine ⟨b.tables.trans a.tables,b.ops.trans a.ops,fun i h => a.clean i (b.clean i h),
     fun i r h => b.mono i r (a.mono i r h),?_⟩
   intro i r h clear
   obtain ⟨v,hit,eq⟩ := a.ordinary i r h (b.clean _ clear)
@@ -37,23 +44,23 @@ def owner (s : St) : Option String :=
 
 /-- An ordinary visit cannot create a more specific shadow. Scope is
 restored even when a subcomputation crosses a declaration boundary. -/
-structure Progress (s t : St) : Prop extends History s t where
+structure Progress (locked : Bool) (s t : St) : Prop extends History locked s t where
   mode : owner t = owner s
   subst : t.tySubst = s.tySubst
   self : t.selfTy? = s.selfTy?
   other : ∀ k, owner s ≠ some k → ∀ i, t.monoRes.get? (k,i) = s.monoRes.get? (k,i)
 
-theorem Progress.trans (a : Progress s t) (b : Progress t u) : Progress s u :=
+theorem Progress.trans (a : Progress locked s t) (b : Progress locked t u) : Progress locked s u :=
   ⟨a.toHistory.trans b.toHistory,b.mode.trans a.mode,b.subst.trans a.subst,b.self.trans a.self,
    fun k off i => (b.other k (a.mode.symm ▸ off) i).trans (a.other k off i)⟩
 
-theorem sameFields (ops : t.fxOps = s.fxOps) (clash : t.resClash = s.resClash)
+theorem sameFields (tables : indexes locked t = indexes locked s) (ops : t.fxOps = s.fxOps) (clash : t.resClash = s.resClash)
     (mono : t.monoRes = s.monoRes) (plain : t.resAt = s.resAt) (mode : owner t = owner s)
-    (subst : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?) : Progress s t :=
-  ⟨⟨ops,by rw [clash]; exact fun _ => id,by rw [mono]; exact fun _ _ => id,
+    (subst : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?) : Progress locked s t :=
+  ⟨⟨tables,ops,by rw [clash]; exact fun _ => id,by rw [mono]; exact fun _ _ => id,
     fun _ _ h _ => ⟨_,by rw [plain,h],rfl⟩⟩,mode,subst,self,by rw [mono]; intros; rfl⟩
 
-theorem Progress.refl (s) : Progress s s := sameFields rfl rfl rfl rfl rfl rfl rfl
+theorem Progress.refl (s) : Progress locked s s := sameFields rfl rfl rfl rfl rfl rfl rfl rfl
 
 private theorem cleanBefore {o a b c r i}
     (h : (s.afterRes o a b c r).contains i = false) : s.resClash.contains i = false := by
@@ -68,7 +75,7 @@ theorem unchanged {x y : Res} (h : ¬ (some x).any (· != y) = true) :
   simp at h
   rw [h]
 
-theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress s t := by
+theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress locked s t := by
   unfold Check.noteRes at run
   obtain ⟨_,_,get,run⟩ := bindRun run
   cases get
@@ -79,7 +86,7 @@ theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress 
     split at run
     · rename_i k found
       cases run
-      refine ⟨⟨rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_⟩
+      refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := (some k)) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),?_,fun _ _ h _ => ⟨_,h,rfl⟩⟩,rfl,rfl,rfl,?_⟩
       · intro i v h
         simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at h ⊢
         split
@@ -92,7 +99,7 @@ theorem write {sp r} (run : (Check.noteRes sp r).run s = .ok ((),t)) : Progress 
         simp [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew,ne]
     · cases run; exact .refl _
   · cases run
-    refine ⟨⟨rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,?_⟩,rfl,rfl,rfl,fun _ _ _ => rfl⟩
+    refine ⟨⟨rfl,rfl,fun i => cleanBefore (s := s) (o := none) (a := s.cur) (b := sp.lo) (c := sp.hi) (r := r) (i := i),fun _ _ h => h,?_⟩,rfl,rfl,rfl,fun _ _ _ => rfl⟩
     intro i v hit clear
     by_cases e : (s.cur,sp.lo,sp.hi) = i
     · subst i

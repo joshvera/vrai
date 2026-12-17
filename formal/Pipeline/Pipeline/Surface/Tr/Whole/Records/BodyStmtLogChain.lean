@@ -71,7 +71,7 @@ theorem chainQueue {n} (run : (queue n).run s = .ok (xs,t)) : Chain s t xs := by
   exact Progress.between (by apply sameFields <;> rfl)
 
 theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
-  have model := ((show Safe (Check.inUnit 0 (Check.lowerModel false)) from fun _ => Safe.inUnit (Safe.lowerModel _)).run p.model).between
+  have model := ((show Safe (Check.inUnit 0 (Check.lowerModel false)) from fun b _ => Safe.inUnit (Safe.lowerModel _ b)).run p.model).between
   have last : Between p.drained st := by
     have eq := w.output
     rw [p.finished] at eq
@@ -82,9 +82,7 @@ theorem sequence (p : Phases w) : Chain p.declared st w.visits := by
   exact ((chainDirect p.calls).append (chainQueue p.first)).append
     (.prepend model (by simpa using (chainQueue p.second).append (.stop last)))
 
-
-
-theorem Chain.history (chain : Chain s t xs) (done : ∀ v ∈ xs, Completed v) : History s t := by
+theorem Chain.history (chain : Chain s t xs) (done : ∀ v ∈ xs, Completed v) : History true s t := by
   induction chain with
   | stop keep => exact keep.toHistory
   | next keep _ ih =>
@@ -103,8 +101,8 @@ theorem Chain.quiet {k} (chain : Chain s t xs) (done : ∀ v ∈ xs, Completed v
     exact (keep.quiet off k).trans ((one.quiet start k (skip _ (.head _))).trans
       (ih (fun _ h => done _ (.tail _ h)) (one.idle start) (fun _ h => skip _ (.tail _ h))))
 
-theorem initial (p : Phases w) : Progress (BodyEntry.recordingStart st) p.declared := by
-  have h := Safe.declarations.run p.setup
+theorem initial (p : Phases w) : Progress false (BodyEntry.recordingStart st) p.declared := by
+  have h := Safe.declarations _ (.refl _) p.setup
   rwa [recordingStartOfStable (w := w) (resolvedInputStability w)] at h
 
 theorem noOperations (w : BodyHistory.History g m st) : st.fxOps = [] := by
@@ -112,7 +110,7 @@ theorem noOperations (w : BodyHistory.History g m st) : st.fxOps = [] := by
   exact ((sequence p).history w.completed).ops.trans (initial p).ops
 
 theorem afterBlock {i} (visit : At w i q) :
-    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History z st := by
+    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z st := by
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
   obtain ⟨_,_,z,run,after⟩ := (visitLog (w.completed v (List.mem_of_getElem? pos))).block q hit
   obtain ⟨p⟩ := phases w

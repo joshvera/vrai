@@ -17,24 +17,24 @@ def Unchanged (k : String) (s t : St) :=
 theorem Unchanged.trans (a : Unchanged k s t) (b : Unchanged k t u) :
     Unchanged k s u := fun i => (b i).trans (a i)
 
-structure Between (s t : St) : Prop extends History s t where
+structure Between (s t : St) : Prop extends History true s t where
   idle : owner s = none → owner t = none
   quiet : owner s = none → ∀ k, Unchanged k s t
 
-theorem Progress.between (h : Progress s t) : Between s t :=
+theorem Progress.between (h : Progress true s t) : Between s t :=
   ⟨h.toHistory,h.mode.trans,fun off k => h.other k (by rw [off]; simp)⟩
 
 theorem Between.trans (a : Between s t) (b : Between t u) : Between s u :=
   ⟨a.toHistory.trans b.toHistory,b.idle ∘ a.idle,
     fun off k => (a.quiet off k).trans (b.quiet (a.idle off) k)⟩
 
-structure VisitLog (v : Visit) : Prop extends History v.before v.after where
+structure VisitLog (v : Visit) : Prop extends History true v.before v.after where
   idle : owner v.before = none → owner v.after = none
   quiet : owner v.before = none → ∀ k, (∀ q, blockAt v = some q → owner q.start ≠ some k) →
     Unchanged k v.before v.after
   block : ∀ q, blockAt v = some q →
     q.start.cur = Slots.home v.job ∧ (Slots.generated v.job = true → owner q.start = some q.key) ∧
-    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History z v.after
+    ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z v.after
 
 private theorem localEnd (h : Completed v) :
     ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧ Between z v.after ∧
@@ -54,12 +54,12 @@ private theorem localEnd (h : Completed v) :
     obtain ⟨⟨_,y⟩,good,last⟩ := bindResult run
     cases last
     exact ⟨y,Pass.uncatch good (fun _ => ⟨_,rfl⟩),
-      ⟨⟨rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩,fun _ _ => rfl⟩
+      ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩,fun _ _ => rfl⟩
 
 private theorem clear {j : Job} {o b} (h : j.clear.run {s with selfTy? := o,body := b} = .ok ((),t)) :
-    History s t ∧ owner t = none ∧ ∀ k, Unchanged k s t := by
+    History true s t ∧ owner t = none ∧ ∀ k, Unchanged k s t := by
   cases j <;> cases h <;>
-    exact ⟨⟨rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
+    exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,
       by simp [owner],fun _ _ => rfl⟩
 
 theorem visitLog (h : Completed v) : VisitLog v := by
@@ -71,7 +71,7 @@ theorem visitLog (h : Completed v) : VisitLog v := by
   have read : lookup v = .ok (k,signature (b.callables.get? k),b) := by
     rw [lookup,key,okBind]; rfl
   have first : Between v.before (v.job.localState v.before) := by
-    cases v.job <;> exact ⟨⟨rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩
+    cases v.job <;> exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,id,fun _ _ _ => rfl⟩
   have one := (show Safe v.job.key by cases v.job <;> unfold Job.key <;> check_log).run key
   have home : b.cur = Slots.home v.job := by
     have e : Pass.Effect true (v.job.localState v.before) b :=
@@ -97,9 +97,9 @@ theorem visitLog (h : Completed v) : VisitLog v := by
       rw [blockAt,read]
       change (enter v.job k sig b).toOption = _
       simp only [enter,own,okBind,pars]; rfl
-    have mark : History y q.start ∧ ∀ k, Unchanged k y q.start := by
+    have mark : History true y q.start ∧ ∀ k, Unchanged k y q.start := by
       unfold q
-      cases v.job <;> exact ⟨⟨rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,fun _ _ => rfl⟩
+      cases v.job <;> exact ⟨⟨rfl,rfl,fun _ => id,fun _ _ => id,fun _ _ h _ => ⟨_,h,rfl⟩⟩,fun _ _ => rfl⟩
     rw [StateT.run_bind,StateT.run_modify,pure_bind] at h₂
     obtain ⟨⟨⟩,a,inside,reset⟩ := bindRun h₂
     simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,

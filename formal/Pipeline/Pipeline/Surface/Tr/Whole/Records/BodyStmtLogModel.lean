@@ -42,7 +42,7 @@ theorem Safe.instGeneric a b c : Safe (Check.instGeneric a b c) :=
 
 theorem Safe.modelHasInductive : Safe (Check.modelHasInductive) := by unfold Check.modelHasInductive; check_log
 
-theorem Safe.declareTypeName a b : Safe (Check.declareTypeName a b) := by unfold Check.declareTypeName; check_log
+theorem Safe.declareTypeName a b : ∀ r, From false r (Check.declareTypeName a b) := by unfold Check.declareTypeName; check_log
 
 
 theorem Safe.pushType a : Safe (Check.pushType a) := by unfold Check.pushType; check_log
@@ -53,7 +53,7 @@ theorem Safe.givenConst a : Safe (Check.givenConst a) := by unfold Check.givenCo
 
 theorem Safe.declareGeneric a b : Safe (Check.declareGeneric a b) := by unfold Check.declareGeneric; check_log
 
-theorem Safe.declareTypes : Safe (Check.declareTypes) := by unfold Check.declareTypes; check_log
+theorem Safe.declareTypes : ∀ r, From false r (Check.declareTypes) := by unfold Check.declareTypes; check_log
 
 theorem Safe.checkGivens : Safe (Check.checkGivens) := by unfold Check.checkGivens; check_log
 
@@ -65,7 +65,7 @@ theorem Safe.setKind a b : Safe (Check.setKind a b) := by unfold Check.setKind; 
 
 theorem Safe.defineTypes : Safe (Check.defineTypes) := by unfold Check.defineTypes; check_log
 
-theorem Safe.declareConsts a : Safe (Check.declareConsts a) := by unfold Check.declareConsts; check_log
+theorem Safe.declareConsts a : ∀ r, From false r (Check.declareConsts a) := by unfold Check.declareConsts; check_log
 
 theorem Safe.defineConsts : Safe (Check.defineConsts) := by unfold Check.defineConsts; check_log
 
@@ -165,7 +165,7 @@ theorem Safe.declareCallables : Safe Check.declareCallables := by
   unfold Check.declareCallables
   check_log
 
-theorem Safe.declarations : Safe declarations := by
+theorem Safe.declarations : ∀ r, From false r declarations := by
   unfold BodyHistory.declarations
   check_log
 
