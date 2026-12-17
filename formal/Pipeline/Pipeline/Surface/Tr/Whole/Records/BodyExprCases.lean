@@ -191,10 +191,11 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
     Ready (n+1) Φ Γ c e τ
-  conditional : ∀ {i b test yes other s w r u v z n Φ Γ τ walk},
+  conditional : ∀ {i b test yes other s w r u v z n Φ Γ τ walk j a hint y},
     BodyUse rs (i+1) b (.mk (.if_ test yes (some other)) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none →
-    IfScan walk c n test yes other → IfBranches n Φ Γ c τ yes other
+    IfScan walk c n test yes other → i = j+1 → IfFirst j b w test yes other a hint y →
+    IfBranches st n Φ Γ c τ yes other y
   branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
     c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
@@ -214,6 +215,13 @@ inductive NestedScopes (rs : RequestRoots st) (root : Cx) : Cx → Prop where
       (depth : d = i+1) (enter : Check.enter.run b = .ok ((),a))
       (pos : NameVisit i tail w parent a ss n cx u e t k)
       (visit : ValuePath rs cx i u e t k) : NestedScopes rs root cx
+  | thenBody {parent d b test yes other sp w n i u hint y j ss tail p a cx z e t k}
+      (prev : NestedScopes rs root parent)
+      (cond : ValuePath rs parent (d+3) b (.mk (.if_ test yes (some other)) sp) w (n+1))
+      (depth : d = i+1) (first : IfFirst i b w test yes other u hint y)
+      (shape : yes = .mk ss tail p) (inner : i = j+1) (enter : Check.enter.run u = .ok ((),a))
+      (pos : NameVisit j tail hint parent a ss (n-1) cx z e t k)
+      (visit : ValuePath rs cx j z e t k) : NestedScopes rs root cx
   | sequence {parent d b x filter sp w n a e t k}
       (prev : NestedScopes rs root parent)
       (leaf : ValuePath rs parent (d+3) b (.mk (.seqOf x [] filter) sp) w n)
@@ -432,8 +440,12 @@ theorem Cases.translate (casesAt : Cases rs c)
   | if_ test yes tail =>
     obtain ⟨other,rfl,visits⟩ := (go.budget here.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain
-    have guard := go.ifGuard plain here.toFrame here.path checked seen
-    exact (laws.conditional here go plain seen).term guard seen plain (collectionRead read)
+    obtain ⟨j,a,hint,y,depth,first⟩ := valueChainRun checked
+    have branches := laws.conditional here go plain seen depth first
+    apply go.ifTerm plain here.toFrame here.path depth first seen (collectionRead read) branches
+    intro i ss tail p m cx z e t n shape inner enter pos visit
+    have nested := NestedScopes.thenBody under here.path depth first shape inner enter pos visit
+    exact ⟨TypeHistory.layouts (atScope nested).history (step nested Γ).budget,step nested⟩
   | call | method | quant =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>

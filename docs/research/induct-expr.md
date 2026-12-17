@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 33
+# F0019 expression induction, #440 checkpoint 34
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,21 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 34 recovers the first then block's actual expectation and
+check. The checker starts searching for a sibling only if the first
+tail needs context. The first search probe sees that same tail and
+state, so a chosen block has a strictly positive index. Reusing that
+block cannot skip the first block. `IfFirst` retains the guard result
+state and the expectation supplied by the selected sibling or caller.
+
+`Descent.ifTerm` applies the named-let induction inside this block,
+including an empty statement list. `ScanTrace.valueBlockReads` supplies
+annotation replay at the block's own fuel. The new control evaluates
+a conditional with two annotated, shadowing bindings at fuel nine and
+checks exhaustion at eight. `branchJoin` still needs the result layout,
+a then block outside `NamedLets` and the else translation. The sketch
+has 22 named obligations.
+
 Checkpoint 33 proves the guard translation for every value conditional.
 [`valueChainRun`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprIf.lean)
 inverts the bounded loop, retaining the source order of the blocks,
@@ -251,9 +266,7 @@ statement-free block for that probe. The context tests preserve the
 state. Checking a sibling preserves the frame and can change recordings.
 
 `Descent.ifGuard` applies the depth induction at that state and the
-Boolean argument's fuel. `IfBranches.term` uses `BodyStmt.valueIf`
-to assemble the result. `branchJoin` still needs the remaining block
-and else checks, the joined layouts and both branch translations.
+Boolean argument's fuel. `BodyStmt.valueIf` assembles the result.
 The controls infer an empty sequence's type from the final else at
 fuel six and from a later then block at nine. They check both recorded
 types, the selected value and exhaustion one unit below each boundary.
@@ -661,8 +674,8 @@ premises as the local proof. It derives the tuple and negation reads and
 calls the checked rules for all binary operators, sequences, sets, maps
 and value matches. `Cases.translate` generalizes the environment and context
 as it descends. `Cases.nested` supplies the rules only under reached pattern
-scopes, named let prefixes, guarded map entries, sequence accumulators
-and the left operand of a subset test.
+scopes, named let prefixes in standalone and then blocks, guarded map
+entries, sequence accumulators and the left operand of a subset test.
 `Rules.branches` supplies `MatchHistory`. Checkpoint 15 removes
 `Rules.subset`.
 [WholeBodyFamiliesTest](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
@@ -816,7 +829,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 270 named results for dependencies outside `propext`,
+It checks 272 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.

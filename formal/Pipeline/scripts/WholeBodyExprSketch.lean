@@ -228,10 +228,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | if_ test yes tail =>
     obtain ⟨other,rfl,visits⟩ := (budget reached.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain
-    have guard := go.ifGuard plain reached.toFrame reached.path checked seen
-    have branches : IfBranches n Φ Γ c target yes other := by
-      sorry -- [branchJoin] remaining branch checks, joined layouts and branch translations
-    exact ⟨target,rawLayout,branches.term guard seen plain (collectionRead read)⟩
+    obtain ⟨j,a,hint,y,depth,first⟩ := valueChainRun checked
+    have branches : IfBranches st n Φ Γ c target yes other y := by
+      sorry -- [branchJoin] joined layout, destructuring then block and else translation
+    refine ⟨target,rawLayout,go.ifTerm plain reached.toFrame reached.path depth first seen
+      (collectionRead read) branches ?_⟩
+    intro i ss tail p m cx z e t k _ _ _ _ _
+    exact ⟨TypeHistory.layouts (histories cx) (budgets cx),atScope cx⟩
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
     by_cases names : NamedLets c ss

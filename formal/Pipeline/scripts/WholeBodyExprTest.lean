@@ -68,7 +68,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
-    ``ScanTrace.valueBranches, ``IfBranches.term, ``contextProbe, ``valueChainRun,
+    ``ScanTrace.valueBranches, ``Descent.ifTerm, ``IfFirst.preserves, ``ScanTrace.valueBlockReads, ``contextProbe, ``valueChainRun,
     ``blockPreserves, ``IfPrefix.preserves, ``Descent.ifGuard,
     ``Trace.boolVacant, ``Spine.vacant,
     ``changedWant, ``MeetInputs.ofWrite,
@@ -517,6 +517,12 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   let named (sp : Span) (ty : String) (pos : Span) (e : Expr) (s : Span) :=
     Stmt.let_ (.mk (.path (path "x" sp)) sp)
       (some (.mk (.path (path ty pos) []) pos)) e s
+  let init := named ⟨15,16⟩ "Bool" ⟨18,22⟩ (.mk (.bool false) ⟨25,30⟩) ⟨11,31⟩
+  let inner := named ⟨36,37⟩ "Bool" ⟨39,43⟩ (.mk (.unary .not (ref ⟨47,48⟩)) ⟨46,48⟩) ⟨32,49⟩
+  let branch := Block.mk [init,inner] (ref ⟨50,51⟩) ⟨9,53⟩
+  let cond := Expr.mk (.if_ (.mk (.bool true) ⟨3,7⟩) branch (some (.mk (.bool false) ⟨59,64⟩))) ⟨0,64⟩
+  checkFuelBoundary cond (some .bool) .bool .bool 9 (some true)
+  IO.println "Checked an annotated shadowing then block at the conditional fuel boundary"
   let first := named ⟨5,6⟩ "Bool" ⟨8,12⟩ (.mk (.bool false) ⟨15,20⟩) ⟨1,21⟩
   let second := named ⟨26,27⟩ "Bool" ⟨29,33⟩ (.mk (.unary .not (ref ⟨37,38⟩)) ⟨36,38⟩) ⟨22,39⟩
   let e := Expr.mk (.block (.mk [first,second] (ref ⟨40,41⟩) ⟨0,42⟩)) ⟨0,42⟩

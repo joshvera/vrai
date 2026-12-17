@@ -259,12 +259,19 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (checked : (Check.exprAt i x (seqWant w)).run u = .ok (y,m))
       (layout : Front.lay st Front.layDepth y.ty = some σ) (visit : ¬ BVLiteral σ x) :
       VisitPath rs c.deeper true i u x (seqWant w) k
-  | ifGuard {c : Cx} {i b test yes other s w n a x u}
+  | ifGuard {c : Cx} {i b test yes other s w n a x u hint}
       (parent : VisitPath rs c true (i+4) b (.mk (.if_ test yes (some other)) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none)
-      (start : IfPrefix i b w test yes other a)
+      (start : IfPrefix i b w test yes other a hint)
       (checked : (Check.exprAt i test (some .bool)).run a = .ok (x,u)) :
       VisitPath rs c true i a test (some .bool) n
+  | ifThen {c : Cx} {d j b test ss tail p other s w n u hint v a cx z y t k}
+      (parent : VisitPath rs c true (d+3) b (.mk (.if_ test (.mk ss tail p) (some other)) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none) (depth : d = (j+1)+1)
+      (first : IfFirst (j+1) b w test (.mk ss tail p) other u hint v)
+      (enter : Check.enter.run u = .ok ((),a))
+      (pos : NameVisit j tail hint c a ss (n-1) cx z y t k) :
+      VisitPath rs cx true j z y t k
   | blockChild {c : Cx} {i b w n ss tail p s a cx u y t k}
       (parent : VisitPath rs c true (i+4) b (.mk (.block (.mk ss tail p)) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)

@@ -158,6 +158,7 @@ theorem VisitPath.noModelConst {actual e w} (path : VisitPath rs c actual d b e 
     | absent => exact ih
     | present checked => rwa [(exprPreserves checked).ctx]
   | ifGuard _ _ start _ ih => rwa [start.preserves.ctx]
+  | ifThen _ _ _ first enter pos ih => cases enter; rwa [pos.ctx,first.preserves.ctx]
   | blockChild _ _ enter pos ih => cases enter; rwa [pos.ctx]
   | item _ _ pos ih => rwa [pos.ctx]
   | argument _ _ pos _ _ _ ih => rwa [pos.ctx]

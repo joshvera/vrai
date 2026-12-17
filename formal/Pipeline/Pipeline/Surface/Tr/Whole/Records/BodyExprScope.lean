@@ -249,7 +249,7 @@ private theorem roomAt {actual i b e w} (path : VisitPath rs c actual i b e w n)
   | root _ entry _ => exact .root entry.requested
   | predicate site | returned site _ _ | guard site | guardLet site => exact .statement site.path
   | seqFilter _ _ _ room | seqValue _ _ _ _ _ _ _ room => exact room.deeper
-  | blockChild _ _ _ pos room => exact room.nameVisit pos
+  | ifThen _ _ _ _ _ pos room | blockChild _ _ _ pos room => exact room.nameVisit pos
   | guarded _ _ _ _ _ _ room => exact room.deeper
   | subset _ _ _ _ _ _ room => exact room.deeper
   | arm _ _ _ _ _ _ _ scope _ _ _ _ room => exact room.arm scope

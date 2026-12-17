@@ -2134,39 +2134,66 @@ theorem setReady {xs : List SExpr}
 
 /-- Branch selection can run a sibling before the condition. It restores
 the caller's frame while retaining any new checker recordings. -/
-theorem Descent.ifGuard {test yes other walk}
+theorem Descent.ifGuard {test yes other walk u hint y}
     (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
     (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.if_ test yes (some other)) sp) want (n+1))
-    (checked : (Check.exprBodyAt (d+1) (.mk (.if_ test yes (some other)) sp) want).run before =
-      .ok (v,after))
+    (depth : d = i+1) (first : IfFirst i before want test yes other u hint y)
     (scan : IfScan walk cx n test yes other) :
     ∃ t, trAt n Φ Γ cx .bool test = .ok t := by
-  obtain ⟨i,a,x,u,rfl,start,guard⟩ := valueChainRun checked
+  subst d
+  obtain ⟨_,_,_,start,guard,_⟩ := first
   obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by have := scan.room; omega⟩
   have visit := VisitPath.ifGuard path plain start guard
   obtain ⟨t,ok⟩ := go.child (τ := .bool) (by omega) visit (frame.transport start.preserves)
     guard (fun _ _ _ trace => trace.boolLayout)
   exact ⟨t,boolAt ok⟩
 
-/-- Only the two results remain. The then block is translated below
-trBlockAt and the other expression uses trAt at the joined layout. -/
-structure IfBranches (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
-    (τ : Ty) (yes : _root_.Surface.Block) (other : SExpr) : Prop where
-  branch : ∀ ss tail p, yes = .mk ss tail p →
+/-- The layout after the sibling join remains to be established. Only
+patterns outside NamedLets still require a then-block translation. -/
+structure IfBranches (st : St) (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (τ : Ty) (yes : _root_.Surface.Block) (other : SExpr) (y : V) : Prop where
+  layout : Front.lay st Front.layDepth y.ty = some τ
+  pattern : ∀ ss tail p, yes = .mk ss tail p → ¬ NamedLets c ss →
     ∃ t, trBlock (n-1) Φ Γ c ss tail = .ok ⟨τ,t⟩
   tail : ∃ t, trAt n Φ Γ c τ other = .ok t
 
-theorem IfBranches.term {test yes other walk} (children : IfBranches n Φ Γ cx τ yes other)
-    (condition : ∃ t, trAt n Φ Γ cx .bool test = .ok t)
-    (scan : IfScan walk cx n test yes other) (plain : cx.wantAtRec cx.unit sp = none)
-    (read : cx.tyAt sp = .ok τ) :
+theorem Descent.ifTerm {test yes other walk u hint y}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.if_ test yes (some other)) sp) want (n+1))
+    (depth : d = i+1) (first : IfFirst i before want test yes other u hint y)
+    (scan : IfScan walk cx n test yes other)
+    (read : cx.tyAt sp = .ok τ)
+    (branches : IfBranches st n Φ Γ cx τ yes other y)
+    (step : ∀ {j ss tail p a c z e t k}, yes = .mk ss tail p → i = j+1 →
+      Check.enter.run u = .ok ((),a) → NameVisit j tail hint cx a ss (n-1) c z e t k →
+      ValuePath rs c j z e t k → LayoutRecording rs c ∧ ∀ Δ, Descent rs d Φ Δ c) :
     ∃ t, tr (n+1) Φ Γ cx (.mk (.if_ test yes (some other)) sp) = .ok ⟨τ,t⟩ := by
-  obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by have := scan.room; omega⟩
+  obtain ⟨_,cond⟩ := go.ifGuard plain frame path depth first scan
   obtain ⟨ss,tail,p⟩ := yes
-  obtain ⟨_,cond⟩ := condition
-  obtain ⟨a,body⟩ := children.branch ss tail p rfl
-  obtain ⟨_,fallback⟩ := children.tail
+  have body : ∃ t, trBlock (n-1) Φ Γ cx ss tail = .ok ⟨τ,t⟩ := by
+    by_cases names : NamedLets cx ss
+    case neg => exact branches.pattern ss tail p rfl names
+    obtain ⟨_,_,_,_,_,block⟩ := id first
+    cases i with
+    | zero => rw [Check.blockAt.eq_def] at block; contradiction
+    | succ j =>
+      rw [BodyStmt.blockRun] at block
+      obtain ⟨a,m,enter,scope,_⟩ := BodyHistory.scopeRun block
+      obtain ⟨result,_,values,ret⟩ := BodyHistory.bindRun scope
+      cases ret
+      have reads : NameReads cx ss := ScanTrace.valueBlockReads scan.branch names
+      have layout : Front.lay st Front.layDepth result.ty = some τ := by
+        cases ss <;> exact branches.layout
+      refine names.translate (rs := rs) reads (by omega : j ≤ d) values
+        ((frame.transport first.preserves).entered enter) layout ?_
+      intro c z e t k pos
+      have visit := VisitPath.ifThen path plain depth first enter pos
+      exact ⟨visit,step rfl rfl enter pos visit⟩
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by have := scan.room; omega⟩
+  obtain ⟨a,body⟩ := body
+  obtain ⟨_,fallback⟩ := branches.tail
   rw [Nat.add_sub_cancel] at body
   have yesTerm : trBlockAt (k+1) Φ Γ cx τ ss tail = .ok a := by
     rw [trBlockAt,body]

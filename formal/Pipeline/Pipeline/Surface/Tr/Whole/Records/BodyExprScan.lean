@@ -383,20 +383,15 @@ private theorem nameLoop {ss j}
     · cases eq; exact read te rfl
     · exact ih rest (fun hit => step hit) mem
 
-/-- The nested block has its own walk depth. Peel its loop at that
-depth instead of applying the root-only BlockScan (walk 1000). -/
-theorem blockReads {ss tail p}
-    (ok : Scanned (d+1) c n (.value (.mk (.block (.mk ss tail p)) s)))
+/-- A then block and a standalone value block replay the same names.
+Keep the actual walk depth and fuel at entry to the block. -/
+theorem valueBlockReads {ss tail p} (block : Scanned d c n (.block false (.mk ss tail p)))
     (names : NamedLets c ss) : NameReads c ss := by
-  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at ok
-  obtain ⟨_,_,flow⟩ := splitOK ok
-  obtain ⟨_,_,block⟩ := splitOK flow
-  change Scanned d c (left c s n - 1) (.block false (.mk ss tail p)) at block
   cases d with
   | zero => contradiction
   | succ d =>
-    change (budget c p (left c s n - 1) "block" >>= fun _ =>
-      (forIn ss (left c s n - 1) (_ : Stmt → Nat → Except Problem (ForInStep Nat))) >>= _) = .ok () at block
+    change (budget c p n "block" >>= fun _ =>
+      (forIn ss n (_ : Stmt → Nat → Except Problem (ForInStep Nat))) >>= _) = .ok () at block
     obtain ⟨_,_,rest⟩ := splitOK block
     obtain ⟨_,loop,_⟩ := splitOK rest
     apply nameLoop names loop
@@ -436,6 +431,17 @@ theorem blockReads {ss tail p}
           exact False.elim (miss src hit)
       · obtain ⟨_,bad,_⟩ := splitOK read
         contradiction
+
+/-- The nested block has its own walk depth. Peel its loop at that
+depth instead of applying the root-only BlockScan (walk 1000). -/
+theorem blockReads {ss tail p}
+    (ok : Scanned (d+1) c n (.value (.mk (.block (.mk ss tail p)) s)))
+    (names : NamedLets c ss) : NameReads c ss := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at ok
+  obtain ⟨_,_,flow⟩ := splitOK ok
+  obtain ⟨_,_,block⟩ := splitOK flow
+  change Scanned d c (left c s n - 1) (.block false (.mk ss tail p)) at block
+  exact valueBlockReads block names
 
 theorem setBinders {x bs filter}
     (h : Scanned (d+1) c n (.value (.mk (.setOf x bs filter) s))) : bs ≠ [] := by
