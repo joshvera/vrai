@@ -102,7 +102,9 @@ rules define `Picked` and `Direct`. Neither is a family parameter.
 * **Follow** a checked reference to its defining check in this trace,
   including queued instances, constants and retained bounds. Check
   actuals in caller scope. Enter the declaration in its own scope with
-  its key active. A recursive edge refers back to its checked signature.
+  its key active. The first recursive edge re-enters the checked body
+  under a new signature and the [reduced budget](whole-body-rules.md#calls-and-methods).
+  Only an already installed signature ends the expansion.
   Tail actions inherit `ret`. A bound action pushes its result type,
   pattern and saved caller suffix with its scope and outer return context.
   `enabled` and `steps_to` install their respective Boolean observations.

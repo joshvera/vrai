@@ -6442,6 +6442,9 @@ impl<'a> Lowerer<'a> {
                             format!("{} has no field {}", ctor.name, field.text),
                         );
                     };
+                    if subs[i].is_some() {
+                        return err(field.span, format!("field {} is matched twice", field.text));
+                    }
                     let fty = ctor.fields[i].ty;
                     subs[i] = Some(match sub {
                         Some(sub) => self.pattern(b, sub, fty, &Opaque::None, bound)?,
