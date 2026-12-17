@@ -8,7 +8,8 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
 open BodyLimits (Problem ScanCx site RequestRoots Root roots scan scanRoot stmtCost directValue
   stateScope boundVisit)
-open BodyLimits.Failure (visit suffix rootCx charge rootRun expected immediate tested)
+open BodyLimits.Failure (visit suffix rootCx charge rootRun expected immediate tested
+  BindingIssue bindingCases Accepted restricted Eligible operandsRun)
 
 variable {g : Graph} {m : String} {p : Problem} {c : ScanCx} {n d : Nat}
   {e : Expr} {tag : BodyLimits.Tag} {step : Bool} {st : Check.St} {rs : RequestRoots st}
@@ -284,6 +285,346 @@ theorem expectedFailure (hc : Check.checkModel g m true = .ok c.st)
     · exact .inl ⟨loc,t,eq,.value off why⟩
     exact .inr ⟨k,rfl,off,more,bad⟩
 
+section Operands
+open BodyLimits.Failure (destination destinationRun rhs ordinary
+  operands draw? boundKey drawDomain Maps mapPicks drawRun)
+open BodyLimits (typed simple pattern)
+
+variable {w : Option Check.Ty} {q : Pattern} {loc : Span}
+
+inductive RhsLimit (a : Cx) (n : Nat) (e : Expr) : Option Check.Ty → BodyLimits.Tag → Prop where
+  | value {w : Option Check.Ty} (plain : w.any mentionsNat = false) (why : ValueLimit a n e t) :
+      RhsLimit a n e w t
+  | conversion (nested : natNested t = true) (raw : (a.wantAtRec a.unit e.sp).isNone = true)
+      (read : typed a e.sp = some src) (why : Comparison 64 src t) :
+      RhsLimit a n e (some t) .natDepth
+  | expected (nat : mentionsNat t = true) (why : ExpectedLimit a e (n-1) kind) :
+      RhsLimit a n e (some t) kind
+
+private theorem plainRhs (plain : w.any mentionsNat = false) :
+    rhs d c n w e = visit d c n (.value e) := by
+  cases w with
+  | none => rfl
+  | some t =>
+    change mentionsNat t = false at plain
+    simp [rhs,plain]
+
+theorem RhsLimit.rejects (why : RhsLimit c n e w tag) :
+    rhs (d+1) c n w e ≠ .ok () := by
+  intro ok
+  cases why with
+  | value plain why => rw [plainRhs plain] at ok; exact why.rejects ok
+  | conversion nested raw read why =>
+    have nat := (Bool.and_eq_true _ _).mp nested |>.2
+    simp only [rhs,nat,↓reduceIte,destinationRun,nested,raw,read,Bool.and_self] at ok
+    obtain ⟨_,pass,_⟩ := BodyLimits.splitRun ok
+    exact why.rejects pass
+  | expected nat why =>
+    simp only [rhs,nat,↓reduceIte,destinationRun] at ok
+    split at ok
+    · split at ok
+      · exact why.rejects (BodyLimits.splitRun ok).choose_spec.2
+      exact why.rejects ok
+    exact why.rejects ok
+
+structure PendingValue (d : Nat) (c : ScanCx) (n : Nat) (e : Expr) (p : Problem) : Prop where
+  more : ValueRest c n e
+  bad : visit d c n (.value e) = .error p
+
+theorem rhsFailure (hc : Check.checkModel g m true = .ok c.st)
+    (bad : rhs (d+1) c n w e = .error p) :
+    (Located c e.sp p ∧ ∃ t, p.kind = .limit t ∧ RhsLimit c n e w t) ∨
+    (∃ k, (k = n ∨ n-1 = k+1) ∧ PendingValue (d+1) c k e p) := by
+  cases plain : w.any mentionsNat with
+  | false =>
+    rw [plainRhs plain] at bad
+    rcases valueFailure hc bad with ⟨whereAt,t,kind,why⟩ | more
+    · exact .inl ⟨whereAt,t,kind,.value plain why⟩
+    exact .inr ⟨_,.inl rfl,more,bad⟩
+  | true =>
+    cases w with
+    | none => contradiction
+    | some t =>
+      change mentionsNat t = true at plain
+      simp only [rhs,plain,↓reduceIte,destinationRun] at bad
+      split at bad
+      case' isTrue yes =>
+        split at bad
+        case' h_1 src read =>
+          rcases failedBind bad with fail | ⟨_,_,later⟩
+          · obtain ⟨whereAt,kind,why⟩ := conversionFailure fail
+            obtain ⟨nested,raw⟩ := (Bool.and_eq_true _ _).mp yes
+            exact .inl ⟨whereAt,_,kind,.conversion nested raw read why⟩
+          replace bad := later
+      all_goals
+        rcases expectedFailure hc bad with ⟨whereAt,tag,kind,why⟩ | ⟨k,room,_,more,fail⟩
+        · exact .inl ⟨whereAt,tag,kind,.expected plain why⟩
+        exact .inr ⟨k,.inr room,more,fail⟩
+
+/-- Distinguish an ordinary binding from a generator and a bound
+action. The two latter forms are only available in step position. -/
+def Ordinary (a : Cx) (step : Bool) (e : Expr) : Prop :=
+  step = true → draw? e = none ∧ boundKey a e = none
+
+def bindFuel (step : Bool) (n : Nat) := n - (if step then 2 else 1)
+
+theorem Ordinary.run (plain : Ordinary c step e) :
+    operands d c n step q w e = ordinary d c (bindFuel step n) q w e := by
+  cases step
+  · rfl
+  simp only [operands,↓reduceIte,(plain rfl).1,(plain rfl).2,bindFuel]
+
+theorem boundSignature {key} (hit : boundKey c e = some key) :
+    ∃ ps t, c.st.callables.get? key = some (.action ps t) := by
+  unfold boundKey at hit
+  cases h : BodyLimits.Failure.keySite e <;> simp only [h,Bind.bind,Option.bind] at hit
+  · contradiction
+  split at hit <;> try contradiction
+  split at hit <;> try contradiction
+  cases hit
+  exact ⟨_,_,by assumption⟩
+
+variable {key : String} {t : Check.Ty} {ps : List Check.Ty} {dom : Expr}
+
+theorem boundRun (plain : draw? e = none) (hit : boundKey c e = some key)
+    (sig : c.st.callables.get? key = some (.action ps t)) :
+    operands d c n true q w e =
+      (pattern c true (n-2) t q >>= fun _ => visit d c (n-1) (.action e)) := by
+  simp only [operands,↓reduceIte,plain,hit,sig]
+
+theorem drawValue (draw : draw? e = some dom) (plain : ¬ ∃ k v, Maps dom k v) :
+    operands d c n true q w e = visit d c (n-1) (.value dom) := by
+  simp only [operands,↓reduceIte,draw]
+  rcases drawRun (dom := dom) (d := d) (c := c) (n := n-1) with ⟨_,run⟩ | ⟨k,v,shape,_⟩
+  · exact run
+  exact False.elim (plain ⟨k,v,shape⟩)
+
+section Picks
+open BodyLimits (budget enumeration)
+open BodyLimits.Failure (picksRun)
+
+/-- Both sets are visited at the original budget. Only a nonempty
+closed domain visits the value set again after paying for each key. -/
+inductive PickLimit (a : Cx) (fuel : Nat) (keys vals : Expr) : Span → BodyLimits.Tag → Prop where
+  | keys (why : ValueLimit a (fuel-1) keys reason) : PickLimit a fuel keys vals keys.sp reason
+  | vals (why : ValueLimit a (fuel-1) vals reason) : PickLimit a fuel keys vals vals.sp reason
+  | unknown (miss : enumeration a keys = .error msg) :
+      PickLimit a fuel keys vals keys.sp .openEnumeration
+  | spent (size : enumeration a keys = .ok (.closed count)) (short : fuel-1 ≤ count) :
+      PickLimit a fuel keys vals keys.sp .bodyFuel
+  | last (size : enumeration a keys = .ok (.closed count)) (many : count > 0)
+      (why : ExpectedLimit a vals (fuel-1-count) reason) :
+      PickLimit a fuel keys vals vals.sp reason
+
+variable {keys vals : Expr}
+
+theorem PickLimit.rejects (why : PickLimit c n keys vals s tag) :
+    mapPicks (d+1) c n keys vals ≠ .ok () := by
+  intro pass
+  rw [picksRun] at pass
+  obtain ⟨_,dom,rest⟩ := BodyLimits.splitRun pass
+  obtain ⟨_,ran,done⟩ := BodyLimits.splitRun rest
+  cases why with
+  | keys why => exact why.rejects dom
+  | vals why => exact why.rejects ran
+  | unknown miss => rw [miss] at done; contradiction
+  | spent size short =>
+    simp only [size,Nat.sub_eq_zero_of_le short] at done
+    obtain ⟨_,bad,_⟩ := BodyLimits.splitRun done
+    contradiction
+  | last size many why =>
+    simp only [size,many,↓reduceIte] at done
+    exact why.rejects (BodyLimits.splitRun done).choose_spec.2
+
+inductive PickRest (depth : Nat) (a : ScanCx) (fuel : Nat) (keys vals : Expr)
+    (err : Problem) : Prop where
+  | keys (bad : PendingValue depth a (fuel-1) keys err)
+  | vals (bad : PendingValue depth a (fuel-1) vals err)
+  | last (size : enumeration a keys = .ok (.closed count)) (many : count > 0)
+      (cost : fuel-1-count = k+1) (slow : immediate a vals = false)
+      (bad : PendingValue depth a k vals err)
+
+theorem picksFailure (hc : Check.checkModel g m true = .ok c.st)
+    (bad : mapPicks (d+1) c n keys vals = .error p) :
+    (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ PickLimit c n keys vals loc t) ∨
+    PickRest (d+1) c n keys vals p := by
+  rw [picksRun] at bad
+  rcases failedBind bad with fail | ⟨_,_,rest⟩
+  · rcases valueFailure hc fail with ⟨whereAt,t,kind,why⟩ | more
+    · exact .inl ⟨_,_,whereAt,kind,.keys why⟩
+    exact .inr (.keys ⟨more,fail⟩)
+  rcases failedBind rest with fail | ⟨_,_,done⟩
+  · rcases valueFailure hc fail with ⟨whereAt,t,kind,why⟩ | more
+    · exact .inl ⟨_,_,whereAt,kind,.vals why⟩
+    exact .inr (.vals ⟨more,fail⟩)
+  split at done
+  · rename_i hit
+    cases done
+    exact .inl ⟨_,_,⟨rfl,rfl,rfl⟩,rfl,.unknown hit⟩
+  · contradiction
+  rename_i count hit
+  rcases failedBind done with short | ⟨_,_,last⟩
+  · unfold budget at short
+    split at short <;> try contradiction
+    rename_i zero
+    have empty := eq_of_beq zero
+    cases short
+    exact .inl ⟨_,_,⟨rfl,rfl,rfl⟩,rfl,.spent hit (by omega)⟩
+  split at last <;> try contradiction
+  rename_i many
+  rcases expectedFailure hc last with ⟨whereAt,t,kind,why⟩ | ⟨k,cost,slow,more,fail⟩
+  · exact .inl ⟨_,_,whereAt,kind,.last hit many why⟩
+  exact .inr (.last hit many cost slow ⟨more,fail⟩)
+
+end Picks
+
+inductive OperandLimit (a : ScanCx) (fuel : Nat) (mode : Bool)
+    (pat : Pattern) (want : Option Check.Ty) (x : Expr) : Span → BodyLimits.Tag → Prop where
+  | rhs (plain : Ordinary a mode x)
+      (why : RhsLimit a (bindFuel mode fuel - 1) x want reason) :
+      OperandLimit a fuel mode pat want x x.sp reason
+  | pattern (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
+      (read : typed a x.sp = some raw)
+      (why : PatternIssue a true (bindFuel mode fuel) raw pat atSite (.limit reason)) :
+      OperandLimit a fuel mode pat want x atSite reason
+  | draw {y : Expr} (act : mode = true) (hit : draw? x = some y)
+      (plain : ¬ ∃ k v, Maps y k v) (why : ValueLimit a (fuel-1) y reason) :
+      OperandLimit a fuel mode pat want x y.sp reason
+  | maps (act : mode = true) (hit : draw? x = some y) (shape : Maps y k v)
+      (why : PickLimit a (fuel-1) k v atSite reason) :
+      OperandLimit a fuel mode pat want x atSite reason
+  | bound (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
+      (sig : a.st.callables.get? k = some (.action args out))
+      (why : PatternIssue a true (fuel-2) out pat atSite (.limit reason)) :
+      OperandLimit a fuel mode pat want x atSite reason
+  | action (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
+      (why : TailLimit a x true (fuel-1) reason) :
+      OperandLimit a fuel mode pat want x x.sp reason
+
+theorem OperandLimit.rejects (why : OperandLimit c n step q w e loc tag) :
+    operands (d+2) c n step q w e ≠ .ok () := by
+  intro pass
+  cases why with
+  | rhs plain why =>
+    rw [plain.run] at pass
+    unfold ordinary at pass
+    obtain ⟨_,run,_⟩ := BodyLimits.splitRun pass
+    exact why.rejects run
+  | pattern plain unpack read why =>
+    rw [plain.run] at pass
+    unfold ordinary at pass
+    obtain ⟨_,_,rest⟩ := BodyLimits.splitRun pass
+    simp only [unpack,read,↓reduceIte] at rest
+    exact why.rejects rest
+  | draw act hit plain why =>
+    subst step
+    rw [drawValue hit plain] at pass
+    exact why.rejects pass
+  | maps act hit shape why =>
+    subst step
+    simp only [operands,↓reduceIte,hit,shape.run] at pass
+    exact why.rejects pass
+  | bound act plain hit sig why =>
+    subst step
+    rw [boundRun plain hit sig] at pass
+    obtain ⟨_,run,_⟩ := BodyLimits.splitRun pass
+    exact why.rejects run
+  | action act plain hit why =>
+    subst step
+    obtain ⟨_,_,sig⟩ := boundSignature hit
+    rw [boundRun plain hit sig] at pass
+    obtain ⟨_,_,run⟩ := BodyLimits.splitRun pass
+    exact why.rejects (d := d) run
+
+inductive OperandRest (depth : Nat) (a : ScanCx) (fuel : Nat) (mode : Bool)
+    (pat : Pattern) (want : Option Check.Ty) (x : Expr) (err : Problem) : Prop where
+  | rhs (plain : Ordinary a mode x)
+      (cost : k = bindFuel mode fuel - 1 ∨ bindFuel mode fuel - 1 - 1 = k+1)
+      (more : PendingValue depth a k x err)
+  | untyped (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
+      (miss : typed a x.sp = none) (whereAt : Located a x.sp err) (kind : err.kind = .missingRecord)
+  | pattern (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
+      (read : typed a x.sp = some raw) (whereAt : Located a atSite err) (kind : err.kind = .missingRecord)
+      (why : PatternIssue a true (bindFuel mode fuel) raw pat atSite .missingRecord)
+  | draw (act : mode = true) (hit : draw? x = some y) (plain : ¬ ∃ k v, Maps y k v)
+      (more : PendingValue depth a (fuel-1) y err)
+  | maps (act : mode = true) (hit : draw? x = some y) (shape : Maps y k v)
+      (more : PickRest depth a (fuel-1) k v err)
+  | bound (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
+      (sig : a.st.callables.get? k = some (.action args out))
+      (whereAt : Located a atSite err) (kind : err.kind = .missingRecord)
+      (why : PatternIssue a true (fuel-2) out pat atSite .missingRecord)
+  | action (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
+      (more : TailRest a x true (fuel-1)) (bad : visit depth a (fuel-1) (.action x) = .error err)
+
+theorem operandFailure (hc : Check.checkModel g m true = .ok c.st)
+    (bad : operands (d+2) c n step q w e = .error p) :
+    (∃ s t, Located c s p ∧ p.kind = .limit t ∧ OperandLimit c n step q w e s t) ∨
+      OperandRest (d+2) c n step q w e p := by
+  by_cases plain : Ordinary c step e
+  · rw [plain.run] at bad
+    unfold ordinary at bad
+    rcases failedBind bad with fail | ⟨_,_,rest⟩
+    · rcases rhsFailure hc fail with ⟨whereAt,t,kind,why⟩ | ⟨_,cost,more⟩
+      · exact .inl ⟨_,_,whereAt,kind,.rhs plain why⟩
+      exact .inr (.rhs plain cost more)
+    split at rest <;> try contradiction
+    rename_i unpack
+    split at rest
+    · rename_i raw read
+      obtain ⟨s,whereAt,why⟩ := patternFailure rest
+      rcases why.kinds with miss | ⟨t,kind⟩
+      · rw [miss] at why
+        exact .inr (.pattern plain unpack read whereAt miss why)
+      rw [kind] at why
+      exact .inl ⟨_,_,whereAt,kind,.pattern plain unpack read why⟩
+    · rename_i miss
+      cases rest
+      exact .inr (.untyped plain unpack (by cases eq : typed c e.sp with
+        | none => rfl
+        | some t => exact False.elim (miss t eq)) ⟨rfl,rfl,rfl⟩ rfl)
+  cases step
+  · exact False.elim (plain (by intro h; contradiction))
+  cases draw : draw? e with
+  | some dom =>
+    simp only [operands,↓reduceIte,draw] at bad
+    rcases drawRun (dom := dom) (d := d+2) (n := n-1) (c := c) with
+      ⟨simpleDom,run⟩ | ⟨k,v,shape,run⟩
+    · rw [run] at bad
+      rcases valueFailure hc bad with ⟨whereAt,t,kind,why⟩ | more
+      · exact .inl ⟨_,_,whereAt,kind,.draw rfl draw simpleDom why⟩
+      exact .inr (.draw rfl draw simpleDom ⟨more,bad⟩)
+    rw [run] at bad
+    rcases picksFailure hc bad with ⟨_,_,whereAt,kind,why⟩ | more
+    · exact .inl ⟨_,_,whereAt,kind,.maps rfl draw shape why⟩
+    exact .inr (.maps rfl draw shape more)
+  | none =>
+    cases hit : boundKey c e with
+    | none => exact False.elim (plain fun _ => ⟨draw,hit⟩)
+    | some k =>
+      obtain ⟨_,_,sig⟩ := boundSignature hit
+      rw [boundRun draw hit sig] at bad
+      rcases failedBind bad with fail | ⟨_,_,rest⟩
+      · obtain ⟨s,whereAt,why⟩ := patternFailure fail
+        rcases why.kinds with miss | ⟨t,kind⟩
+        · rw [miss] at why
+          exact .inr (.bound rfl draw hit sig whereAt miss why)
+        rw [kind] at why
+        exact .inl ⟨_,_,whereAt,kind,.bound rfl draw hit sig why⟩
+      rcases tailFailure (step := true) (e := e) hc rest with ⟨whereAt,t,kind,why⟩ | more
+      · exact .inl ⟨_,_,whereAt,kind,.action rfl draw hit why⟩
+      exact .inr (.action rfl draw hit more rest)
+
+theorem OperandLimit.stops {ann sp ys tail} (ok : Eligible c step q e)
+    (fit : Accepted c e (restricted c step e) ann w) (why : OperandLimit c n step q w e loc tag) :
+    suffix (d+2) c n step (.let_ q ann e sp :: ys) tail ≠ .ok () := by
+  intro pass
+  rw [operandsRun ok fit] at pass
+  obtain ⟨_,run,_⟩ := BodyLimits.splitRun pass
+  exact why.rejects run
+
+end Operands
+
 private theorem Stops.failed {x : Stmt} {op : BodyLimits.Result}
     (hc : Check.checkModel g m true = .ok c.st)
     (stop : Stops (d+2) c n step x p)
@@ -347,14 +688,15 @@ theorem GuardLimit.rejects (why : GuardLimit c n x s tag) :
 
 /-- After recovering the checked pattern, only recursive values and
 ordinary bindings need further analysis. -/
-inductive GuardRest (d : Nat) (c : ScanCx) (fuel : Nat) (p : Problem) : Stmt → Prop where
+inductive GuardRest (d : Nat) (c : ScanCx) (step : Bool) (fuel : Nat) (p : Problem) : Stmt → Prop where
   | expected {y : Expr} (room : fuel-1 = j+1) (slow : immediate c y = false)
       (more : ValueRest c j y) (bad : visit d c j (.value y) = .error p) :
-      GuardRest d c fuel p (.require y sp)
+      GuardRest d c step fuel p (.require y sp)
   | scrutinee {y : Expr} (more : ValueRest c (fuel-1) y)
       (bad : visit d c (fuel-1) (.value y) = .error p) :
-      GuardRest d c fuel p (.requireLet q y sp)
-  | binding : GuardRest d c fuel p (.let_ q ann y sp)
+      GuardRest d c step fuel p (.requireLet q y sp)
+  | binding (ok : Eligible c step q y) (fit : Accepted c y (restricted c step y) ann w)
+      (more : OperandRest d c fuel step q w y p) : GuardRest d c step fuel p (.let_ q ann y sp)
 
 /-- This is a premise of the local inversion only. At selected roots
 the actual committed slot supplies the scrutinee type before scanning. -/
@@ -366,22 +708,38 @@ def GuardReads (rs : RequestRoots st) : Prop :=
   ∀ {j b r before x after y sp}, RootAt rs j b r →
     r.fn.body = .mk (before ++ x :: after) y sp → GuardRead (rootCx st r) x
 
+inductive StatementLimit (c : ScanCx) (step : Bool) (n : Nat) : Stmt → Span → BodyLimits.Tag → Prop where
+  | guard (why : GuardLimit c n stmt loc t) : StatementLimit c step n stmt loc t
+  | binding (why : BindingIssue c step q ann y loc t) :
+      StatementLimit c step n (.let_ q ann y sp) loc t
+  | operand (ok : Eligible c step q y) (fit : Accepted c y (restricted c step y) ann w)
+      (why : OperandLimit c n step q w y loc t) : StatementLimit c step n (.let_ q ann y sp) loc t
+
 theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
     (stop : Stops (d+2) c n step x p) (present : GuardRead c x) :
-    (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ GuardLimit c n x loc t) ∨
-      GuardRest (d+2) c n p x := by
+    (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ StatementLimit c step n x loc t) ∨
+      GuardRest (d+2) c step n p x := by
   cases x with
-  | let_ => exact .inr .binding
+  | let_ q ann y sp =>
+    rcases bindingCases c step q ann y with ready | ⟨loc,t,msg,why,fail⟩
+    · obtain ⟨ok,w,fit⟩ := ready
+      have fail := stop.failed hc fun _ _ => operandsRun ok fit
+      rcases operandFailure hc fail with ⟨loc,t,whereAt,eq,why⟩ | more
+      · exact .inl ⟨_,_,whereAt,eq,.operand ok fit why⟩
+      exact .inr (.binding ok fit more)
+    have eq := (stop [] y).symm.trans (fail (d+2) n sp [] y)
+    cases eq
+    exact .inl ⟨loc,t,⟨rfl,rfl,rfl⟩,rfl,.binding why⟩
   | require y sp =>
     rcases expectedFailure hc (stop.guard hc) with ⟨loc,t,eq,why⟩ | ⟨_,room,slow,more,bad⟩
-    · exact .inl ⟨_,t,loc,eq,.expected why⟩
+    · exact .inl ⟨_,t,loc,eq,.guard (.expected why)⟩
     exact .inr (.expected room slow more bad)
   | requireLet q y sp =>
     have bad := stop.matchGuard hc
     unfold tested at bad
     rcases failedBind bad with fail | ⟨_,_,rest⟩
     · rcases valueFailure hc fail with ⟨loc,t,eq,why⟩ | more
-      · exact .inl ⟨_,t,loc,eq,.scrutinee why⟩
+      · exact .inl ⟨_,t,loc,eq,.guard (.scrutinee why)⟩
       exact .inr (.scrutinee more fail)
     obtain ⟨ty,read,known⟩ := present
     simp only [read] at rest
@@ -389,7 +747,7 @@ theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
     rcases why.kinds with miss | ⟨t,eq⟩
     · exact False.elim (known why miss)
     rw [eq] at why
-    exact .inl ⟨loc,t,whereAt,eq,.pattern read why⟩
+    exact .inl ⟨loc,t,whereAt,eq,.guard (.pattern read why)⟩
 
 end Guards
 
@@ -410,6 +768,16 @@ inductive RequestLimit (rs : RequestRoots st) : Cx → Span → BodyLimits.Tag �
   | guard {r : Root} {x : Stmt} (member : RootAt rs j b r)
       (body : r.fn.body = .mk (before ++ x :: after) y sp)
       (why : GuardLimit (rootCx st r) (afterPrefix b before) x loc t) :
+      RequestLimit rs (rootCx st r) loc t
+  | binding {r : Root} (member : RootAt rs j b r)
+      (body : r.fn.body = .mk (before ++ .let_ q ann v s :: after) y sp)
+      (why : BindingIssue (rootCx st r) b q ann v loc t) :
+      RequestLimit rs (rootCx st r) loc t
+  | operand {r : Root} (member : RootAt rs j b r)
+      (body : r.fn.body = .mk (before ++ .let_ q ann v s :: after) y sp)
+      (ok : Eligible (rootCx st r) b q v)
+      (fit : Accepted (rootCx st r) v (restricted (rootCx st r) b v) ann w)
+      (why : OperandLimit (rootCx st r) (afterPrefix b before) b q w v loc t) :
       RequestLimit rs (rootCx st r) loc t
   | tail {r : Root} {x : Expr} (member : RootAt rs j b r) (body : r.fn.body = .mk ys x sp)
       (why : TailLimit (rootCx st r) x b (afterPrefix b ys - 1) t) :
@@ -434,6 +802,14 @@ theorem RequestLimit.rejects {a s} (why : RequestLimit rs a s tag)
     have pass := member.scanned selected ok
     rw [rootRun body] at pass
     exact why.rejects (d := 999) (suffixAfter pass)
+  | binding member body why =>
+    have pass := member.scanned selected ok
+    rw [rootRun body] at pass
+    exact why.rejects (suffixAfter pass)
+  | operand member body active fit why =>
+    have pass := member.scanned selected ok
+    rw [rootRun body] at pass
+    exact why.stops (d := 998) active fit (suffixAfter pass)
   | tail member body why => exact why.rejects (d := 998) (member.tail selected ok body)
 
 def Named (rs : RequestRoots st) (p : Problem) : Prop :=
@@ -450,7 +826,7 @@ inductive OpenVisit (rs : RequestRoots st) (p : Problem) : Prop where
       (body : r.fn.body = .mk (before ++ x :: after) y sp)
       (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b before)
       (bad : Stops 1000 (rootCx st r) (afterPrefix b before) b x p)
-      (more : GuardRest 1000 (rootCx st r) (afterPrefix b before) p x)
+      (more : GuardRest 1000 (rootCx st r) b (afterPrefix b before) p x)
   | tail {r : Root} (first : FirstRoot rs j b r p) (body : r.fn.body = .mk ys y sp)
       (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b ys)
       (more : TailRest (rootCx st r) y b (afterPrefix b ys - 1))
@@ -478,7 +854,10 @@ theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
     rw [rootRun body] at fail
     rcases splitSuffix fail with ⟨before,x,after,rfl,prior,stop⟩ | ⟨prior,last⟩
     · rcases guardFailure (d := 998) hc stop (reads first.member body) with ⟨loc,t,whereAt,eq,why⟩ | more
-      · exact .inl ⟨_,loc,t,whereAt,eq,.guard first.member body why⟩
+      · cases why with
+        | guard why => exact .inl ⟨_,loc,t,whereAt,eq,.guard first.member body why⟩
+        | binding why => exact .inl ⟨_,loc,t,whereAt,eq,.binding first.member body why⟩
+        | operand ok fit why => exact .inl ⟨_,loc,t,whereAt,eq,.operand first.member body ok fit why⟩
       exact .inr (.statement first body prior stop more)
     rcases tailFailure (d := 998) (step := b) (e := y) hc last with ⟨loc,t,eq,why⟩ | more
     · exact .inl ⟨_,_,t,loc,eq,.tail first.member body why⟩

@@ -300,8 +300,34 @@ a struct row from an absent constructor. Together these rule out both
 an untyped guard scrutinee and a missing constructor anywhere along
 the pattern failure path, at any scan budget.
 
-`OpenVisit` still carries failed bindings, recursive expressions and
-nontrivial actions.
+For a `let`, `bindingCases` checks the source form before visiting the
+operands. In an action, a draw requires a simple binder. Other calls
+check collisions at the path or method span under the effective
+recording owner, including a resolution inherited by an intrinsic.
+The annotation must agree with its declaration type under replay.
+Only an ordinary value can recover a bare struct `Self`. A choice or
+bound action rejects a matching annotation that mentions `Nat`.
+`BindingIssue.rejects` rules out every successful continuation at
+any budget. The [visit controls](../../formal/Pipeline/scripts/WholeBodyVisitTest.lean)
+check the refusal order and a successful integer draw.
+
+`operandsRun` separates the binding from its continuation once the
+annotation agrees. `operandFailure` distinguishes a plain value, a
+destination conversion, a draw domain and an action result. A plain
+binding checks its pattern against the recorded type after visiting
+the value. A bound action uses the callable result and checks the
+pattern first. Both preserve the budget and span of the failing child.
+The controls distinguish a failure in the operand at three units
+from a failure in the action tail at four and success at five.
+
+For a draw over `maps`, `picksFailure` checks both sets, then separates
+an unknown enumeration from a supported fallback. A closed domain
+charges once per key. A nonempty one revisits the value set with the
+remaining budget. Ten keys at eleven units fail at the key set. At
+twelve units the failure moves to the value set.
+
+`OpenVisit` still carries recursive expressions and actions, and missing
+recordings on destructured bindings.
 Proving named limits or checker impossibility for these cases remains
 necessary for `checkedCases`.
 

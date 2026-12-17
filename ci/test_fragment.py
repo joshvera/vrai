@@ -20,7 +20,8 @@ OTHER = "b" * 40
 
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
-                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false") -> bool:
+                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
+                 queue: str | None = None, event: str = "merge_group") -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
@@ -34,11 +35,15 @@ class FragmentGate(unittest.TestCase):
             needs["changes"]["outputs"] = {"spec-freeze": "true"}
             if freeze:
                 needs["spec-freeze"] = {"result": freeze}
+        if queue is not None:
+            needs["changes"]["outputs"]["lean-queue"] = "true"
+            if queue:
+                needs["lean-queue"] = {"result": queue}
         if result:
             needs["fragment"] = {"result": result, "outputs": {"checked": checked}}
         completed = subprocess.run(
             ["bash", "-eo", "pipefail", "-c", textwrap.dedent(script)],
-            env={**os.environ, "NEEDS": json.dumps(needs), "EXPECTED": HEAD},
+            env={**os.environ, "NEEDS": json.dumps(needs), "EXPECTED": HEAD, "EVENT": event},
             capture_output=True, text=True)
         self.assertIn(completed.returncode, (0, 1), completed.stderr)
         return completed.returncode == 0
@@ -52,6 +57,20 @@ class FragmentGate(unittest.TestCase):
         for result in ("skipped", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required("success", cover=result))
+
+    def test_queue_groups_that_touch_formal_require_the_lean_build(self):
+        self.assertTrue(self.required("success", queue="success"))
+        for result in ("", "skipped", "failure", "cancelled"):
+            with self.subTest(result=result):
+                self.assertFalse(self.required("success", queue=result))
+
+    def test_the_lean_build_counts_as_passing_when_the_filter_skips_it(self):
+        self.assertTrue(self.required("success"))
+        self.assertFalse(self.required("success", queue="failure", event="pull_request"))
+        # Only a merge group requires it, so a skipped job is not a failure elsewhere.
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertTrue(self.required("success", queue="skipped", event=event))
 
     def test_formal_changes_require_the_spec_freeze_job(self):
         self.assertTrue(self.required("success", freeze="success"))
@@ -89,6 +108,37 @@ class FragmentBuild(unittest.TestCase):
             self.assertIn(f"SOURCE: {expected}", workflow, name)
             if name in ("gate", "spec-freeze"):
                 self.assertRegex(workflow, r"BASE: .*github.event.merge_group.base_sha")
+
+    def test_lean_queue_job_runs_in_merge_groups_behind_the_paths_filter(self):
+        gate = Path(".github/workflows/gate.yml").read_text()
+        job = gate.split("\n  lean-queue:\n")[1].split("\n\n", 1)[0]
+        self.assertIn("needs: changes", job)
+        self.assertIn("github.event_name == 'merge_group'", job)
+        self.assertIn("needs.changes.outputs.lean-queue == 'true'", job)
+        self.assertIn("uses: ./.github/workflows/lean-queue.yml", job)
+        self.assertIn("lean-queue: ${{ steps.filter.outputs.lean-queue }}", gate)
+        required = gate.split("\n  required:\n")[1].split("runs-on:", 1)[0]
+        self.assertRegex(required, r"needs: \[.*\blean-queue\b.*\]")
+        paths = gate.split("            lean-queue:\n")[1].split("            parser-roundtrip:", 1)[0]
+        for path in ('"formal/**"', '".github/actions/pipeline-build/**"',
+                     '".github/workflows/lean-queue.yml"', '".github/workflows/gate.yml"'):
+            self.assertIn(path, paths)
+
+    def test_lean_queue_build_is_trimmed_read_only_and_bounded(self):
+        workflow = Path(".github/workflows/lean-queue.yml").read_text()
+        build = workflow.split("\n  build:\n")[1].split("\n  scan-logs:", 1)[0]
+        self.assertRegex(build, r"timeout-minutes: \d+")
+        self.assertIn("uses: ./.github/actions/pipeline-build", build)
+        self.assertIn('save-cache: "false"', build)
+        self.assertIn('heavy: "false"', build)
+
+    def test_manual_dispatch_checks_the_dispatched_commit(self):
+        # A dispatch (by hand, for debugging) has no merge
+        # group or pull request, so the source must fall back to github.sha.
+        workflow = Path(".github/workflows/fragment.yml").read_text()
+        self.assertIn("workflow_dispatch:", workflow)
+        source, = re.findall(r"SOURCE: (.*)", workflow)
+        self.assertRegex(source, r"\"workflow_dispatch\"\]'\), github\.event_name\) && github\.sha")
 
     def test_gate_waits_for_its_own_build_even_on_lane_prs(self):
         gate = Path(".github/workflows/gate.yml").read_text()
