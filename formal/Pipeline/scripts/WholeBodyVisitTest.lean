@@ -125,6 +125,20 @@ theorem lastPick {c : BodyLimits.ScanCx} {keys vals : Expr}
     | throw <| IO.userError "unknown map cardinality must stop at the domain"
   IO.println "Checked closed, empty, fallback and unknown map draws"
 
+/- A nested let checks a constructor-named local as a binding. A
+positional constructor at the same child cannot pass the checker. -/
+#eval show IO Unit from do
+  let name : _root_.Surface.Path := ⟨[⟨"None",8,12⟩],⟨8,12⟩⟩
+  let nest := fun (pat : Pattern) => Pattern.mk (.tuple [drawName,
+    .mk (.tuple [pat,.mk .wild ⟨14,15⟩]) ⟨7,16⟩]) ⟨4,17⟩
+  let checked := fun p => (Check.letPatternAt 3 (nest p)
+    (.tuple [.bool,.tuple [.bool,.bool]]) .none).run emptyContext.st
+  let .ok _ := checked (.mk (.path name) ⟨8,12⟩)
+    | throw <| IO.userError "nested None must bind a local"
+  let .error _ := checked (.mk (.positional name []) ⟨8,12⟩)
+    | throw <| IO.userError "a positional constructor escaped let checking"
+  IO.println "Checked nested name and positional constructor in let patterns"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -138,6 +152,7 @@ end Bindings
     ``drawOperand, ``boundPattern, ``predicateBinding, ``natBinding,
     ``BodyLimits.Failure.Maps.run, ``BodyLimits.Failure.picksRun,
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
+    ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
