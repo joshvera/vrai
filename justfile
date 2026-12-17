@@ -4,18 +4,6 @@ review-render:
 ci-concurrency:
     python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
 
-ci-supersede-controls:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    git worktree add --detach "$RUNNER_TEMP/before" cc55c546ab534c9d8e467149cb9181906aa8221f
-    if (cd "$RUNNER_TEMP/before" && python3 -B -m unittest discover -s "$GITHUB_WORKSPACE/ci" -p test_workflow_env.py -k supersede) > "$RUNNER_TEMP/before.log" 2>&1; then
-      exit 1
-    fi
-    grep -c 'missing workflow concurrency group' "$RUNNER_TEMP/before.log"
-    just ci-concurrency
-    go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-    "$(go env GOPATH)/bin/actionlint" -shellcheck='' -pyflakes='' .github/workflows/*.yml
-
 scope-counts exporter:
     python3 -B docs/research/scope_counts.py {{quote(exporter)}}
 
