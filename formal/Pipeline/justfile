@@ -243,6 +243,13 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Verified 26 atom axiom reports' "$tmp/atoms"
     grep -Fq 'Checked atom choices and rejected' "$tmp/atoms"
     grep -Fxq '61/264 reached record checks (47 named + 6 inline + 8 atoms), 0/8 match the atom choice layout' "$tmp/atoms"
+    lake build Pipeline.Surface.Tr.Whole.Records.TemporalAssembly
+    sed -E '/(action advance|fn ok|fn edge)\(/ { s/\(self/(s: State/; s/self\./s./g; }' scripts/whole_temporal.spock > "$tmp/named.spock"
+    "$dump" scripts/whole_temporal.spock > "$tmp/receiver"
+    (cd "$tmp" && "$dump" named.spock) > "$tmp/named"
+    lake env lean -j1 --run scripts/WholeTemporalTest.lean "$tmp/graphs" "$tmp/receiver" "$tmp/named" | tee "$tmp/temporal"
+    grep -Fxq 'Checked four temporal receiver pairs, Boolean result, mixed requests and mutations' "$tmp/temporal"
+    grep -Fxq '67/264 reached record checks (61 prior + 6 temporal), no new whole-model proofs counted' "$tmp/temporal"
     lake build Pipeline.Surface.Tr.Whole.Records.ConstantExample
     "$dump" scripts/whole_constants.spock > "$tmp/constant-example"
     lake env lean -j1 --run scripts/WholeConstantsTest.lean "$tmp/graphs" "$tmp/constant-example" | tee "$tmp/constants"
