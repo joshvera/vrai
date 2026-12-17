@@ -195,7 +195,7 @@ fn keyed_replay_observes_repeated_initial_hits_and_the_exact_final_key() {
 }
 
 #[test]
-fn history_cases_share_one_path_and_obey_step_constraints() {
+fn history_cases_share_one_path_and_obey_state_constraints() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     // Give start an internal choice so one real input has two successors.
@@ -213,11 +213,8 @@ fn history_cases_share_one_path_and_obey_step_constraints() {
     assert_eq!(case["inputs"][0]["args"], json!([]));
     run(d, &["cases", "check", "out"], 0);
     let constrained = source
-        .replace(
-            "action next(self)",
-            "fn keep(self, after: State) -> Bool { after.n < 3 } action next(self)",
-        )
-        .replace("deadlock = false;", "deadlock = false; step_constraints = [State::keep];");
+        .replace("action next(self)", "fn keep(self) -> Bool { self.n < 3 } action next(self)")
+        .replace("deadlock = false;", "deadlock = false; constraints = [State::keep];");
     fs::write(d.join("bounded.spock"), constrained).unwrap();
     run(d, &["cases", "check", "out", "--spec", "bounded.spock"], 21);
     case["stages"][0]["input_index"] = 1.into();
