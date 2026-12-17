@@ -24,3 +24,8 @@ insert("search.rs", "self.progress(depth);", '''
             if self.distinct >= 250_000 && std::env::var_os("PREFIX_ONLY").is_some() {
                 std::process::exit(42);
             }''')
+
+# Only the PR has this guard. Tag its actual return, without re-running the check.
+guard = "if !flow.commutes_with_projection() {"
+if guard in Path("crates/spock_ir/src/coi.rs").read_text():
+    insert("../../spock_ir/src/coi.rs", guard, '\n        eprintln!("STATE_FLOW_DECLINED");')

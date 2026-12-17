@@ -1,5 +1,4 @@
 """One process per search. A state limit would silently disable POR."""
-from collections import Counter
 from hashlib import sha256
 import json
 import os
@@ -88,14 +87,35 @@ if len(set(retry)) != 18 or not set(retry) <= set(ledger):
 # These five completed in at least two JIT configurations on run 50026194398.
 longer = {"aba_asyn_byz", "bosco", "boulanger", "dijkstra_mutex", "slush"}
 with (root / "impact.jsonl").open("w") as out:
-    for model in retry:
-        prefix = Path(model.split()[0]).stem not in longer
-        a, b = [run(label, model, 135, prefix) for label in labels]
+    for model in sorted(ledger):
+        prefix = model in retry and Path(model.split()[0]).stem not in longer
+        a, b = [run(label, model, 240, prefix) for label in labels]
         kind = classify(a, b)
-        if a["levels"] != b["levels"] or not a["levels"]:
+        if kind == "equal" and a["levels"] != b["levels"]:
             kind = "level-mismatch"
         elif kind == "incomplete" and a.get("exit") == b.get("exit") == 42:
-            kind = "prefix"
+            kind = "prefix" if a["levels"] and a["levels"] == b["levels"] else "prefix-mismatch"
         row = dict(model=model, mode=mode, backend=backend, pins=pins, main=a, fix=b, result=kind)
         print(json.dumps(row), file=out, flush=True)
         print(kind, model, a["levels"][-1:], b["levels"][-1:])
+if mode == "coi" and (control[0]["verdict"] != ["ok"] or
+                      control[1]["verdict"][:2] != ["error", "Undefined"] or
+                      control[0]["projection"] == control[1]["projection"]):
+    raise ValueError("sum control")
+
+fixture.write_text("""struct State { live: Bool, spare: Int }
+impl State {
+    action init() -> State { State { live: true, spare: 0 } }
+    action next(self) -> State { self }
+    fn holds(self) -> Bool {
+        self.live && State { live: self.live, spare: 0 } == State { live: self.live, spare: 1 }
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::holds]; }
+""")
+identity = [run(label, f"{fixture} m", 30) for label in labels]
+print("IDENTITY", json.dumps(identity))
+if mode == "coi" and (identity[0]["verdict"] != ["ok"] or
+                      identity[1]["verdict"][0] != "invariant" or
+                      "STATE_FLOW_DECLINED" not in identity[1].get("stderr", [])):
+    raise ValueError("identity control")

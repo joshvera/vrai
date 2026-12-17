@@ -15,12 +15,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          ref: 3c23af4a5f7b2ab2115eb0bc915d5acf912190ac
+          ref: fb638564d0c7d8eb401512a5c859f1d03d7f4a1e
           path: main
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          ref: 230fae299e144e860758d007eba02b75841151f1
+          ref: 42d8655af53bd61ff4a2e0b652b89a0151e1ff05
           path: fix
           persist-credentials: false
       - uses: extractions/setup-just@v3
