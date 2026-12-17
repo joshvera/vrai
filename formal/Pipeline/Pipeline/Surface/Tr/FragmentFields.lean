@@ -44,14 +44,15 @@ theorem named_type (st : St) (scope : PlainScope st) (x : Ident) (p t : Span) (i
   dsimp only
   by_cases result : x.text = "Result"
   · -- The checker only uses the builtin Result when the name is unclaimed.
-    have declared : st.names.contains "Result" = true := by
+    have declared : "Result" ∈ st.names := by
       rw [Std.HashMap.get?_eq_getElem?, result] at hit
-      simp [Std.HashMap.contains_eq_isSome_getElem?, hit]
+      obtain ⟨mem, _⟩ := Std.HashMap.getElem?_eq_some_iff.mp hit
+      exact mem
     simp [scopedPath, scopedPath.go, List.head!, StateT.run_bind, scope.cur, scope.root,
       scope.subs, scope.structs, scope.types, result, bvType?, declared]
     exact lookup
   simp [scopedPath, scopedPath.go, List.head!, StateT.run_bind, scope.cur, scope.root,
-    scope.subs, scope.structs, scope.types, notSelf, notBV, beq_eq_false_iff_ne.mpr result]
+    scope.subs, scope.structs, scope.types, notSelf, notBV]
   split <;> simp_all [builtinTypes]
 
 theorem bool_type (st : St) (scope : PlainScope st) (sp p t : Span) :
