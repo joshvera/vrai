@@ -22,12 +22,12 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 -- State { x: value } or State { x }, followed by the identity action.
 private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item := [])
     (initBody : Option Block := none) (predicate : Option FnItem := none)
-    (setting := "invariants") : Graph :=
+    (setting := "invariants") (nextTail : Option Expr := none) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
   let next : FnItem := ⟨false, .action, ident "next" 185, some ⟨.move, 190, 194⟩, [],
-    ty "State" 199, .mk [] (.mk .selfValue ⟨210, 214⟩) ⟨208, 216⟩, ⟨178, 216⟩, []⟩
+    ty "State" 199, .mk [] (nextTail.getD (.mk .selfValue ⟨210, 214⟩)) ⟨208, 216⟩, ⟨178, 216⟩, []⟩
   let init := { init with body := initBody.getD init.body }
   let requests := predicate.toList.map fun _ =>
     let p : Path := ⟨[ident "State" 315, ident "test" 322], ⟨315, 326⟩⟩
@@ -348,6 +348,18 @@ private def writes (second : String) : Graph :=
       scan { st with resAt := st.resAt.erase (0,135,138) }
     | throw <| IO.userError "unclassified call treated as an intrinsic"
   IO.println "Checked intrinsic classification"
+
+-- Graph spans are independent. Resolution uses the path, while typing
+-- uses the enclosing expression. Neither requires a parse round trip.
+#eval show IO Unit from do
+  let decls := [Item.const ⟨ident "x" 6, ty "Int" 9, some (.mk (.int 7) ⟨15,16⟩), ⟨0,17⟩⟩]
+  let wide := Expr.mk (.path (path "x" 115)) ⟨114,117⟩
+  observe "wide constant" (graph (ty "Int" 45) (some wide) decls) fun st =>
+    constantAt 115 st && typeAt 114 117 .int st && !st.tyAt.contains (0,115,116)
+
+#eval observe "receiver path" (graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
+  (nextTail := some (ref "self" 210))) fun st =>
+    st.resAt.get? (0,210,214) == some (.local_ "self")
 
 -- Put each generated role between a live local and its read. Equal types
 -- force us to check the actual value rather than just successful typing.

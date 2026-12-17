@@ -31,14 +31,14 @@ private def dest (go : Visit) (c : Cx) (fuel : Nat) (t : CTy) (e : Expr) : Resul
     if let some src := typed c e.sp then conversion c e.sp 64 src t
   atType go c (fuel-1) e
 
-private def pathValue (go : Visit) (c : Cx) (n : Nat) (p : Path) : Result := do
+private def pathValue (go : Visit) (c : Cx) (n : Nat) (s : Span) (p : Path) : Result := do
   budget c p.span n "path"
   match ← resolution c p.span with
   | some (.const k) =>
     if c.consts.contains k then stop c p.span .constantCycle k
     let some d := c.st.consts.get? k | missing c p.span k
     let some v := d.value | missing c p.span s!"constant value {k}"
-    let some t := typed c p.span | missing c p.span k
+    let some t := typed c s | missing c s k
     dest go { c with unit := d.valueUnit, consts := k :: c.consts } (n-1) t v
   | some (.local_ _) | some (.ctor ..) | some (.atom ..) => pure ()
   | _ => missing c p.span "value resolution"
@@ -337,7 +337,7 @@ private def expression (go : Visit) (c : Cx) (left : Nat) (e : Expr) : Result :=
     let digits := if raw.startsWith "-" then raw.drop 1 else raw.toSlice
     unless (digits.takeWhile (fun x => x.isDigit || x == '_')).toString.toList.any Char.isDigit do
       stop c s .bitDigits raw
-  | .path p | .genericPath p _ _ => pathValue go c n p
+  | .path p | .genericPath p _ _ => pathValue go c n s p
   | .tuple xs | .seq xs | .set xs =>
     let tuple := match e.k with | .tuple _ => true | _ => false
     if xs.isEmpty && !tuple then

@@ -244,7 +244,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
     | .selfValue => match cx.self with
       | some v => Tm.var v
       | none => throw "translator: self outside a method"
-    | .path p | .genericPath p _ (some _) => trPath fuel Φ Γ cx p.span
+    | .path p | .genericPath p _ (some _) => trPath fuel Φ Γ cx p.span sp
     | .tuple es =>
       let xs ← trList fuel Φ Γ cx es
       return ⟨Front.tupTy (xs.map (·.ty)), Tm.tup _ xs rfl⟩
@@ -486,24 +486,30 @@ def trEntries : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (kt vt : Ty) 
   | fuel + 1, Φ, Γ, cx, kt, vt, (k, v) :: rest, m => do
     trEntries fuel Φ Γ cx kt vt rest (Tm.mapUpdate m (← trAt fuel Φ Γ cx kt k) (← trAt fuel Φ Γ cx vt v))
 
-/-- A name in an expression, as `check` resolved it. -/
-def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → E (STm Φ Γ)
-  | 0, _, _, _, _ => fuelErr
-  | fuel + 1, Φ, Γ, cx, sp => do
+/-- Resolution belongs to the path. Its type belongs to the enclosing expression.
+A shorthand has only the name site. -/
+def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (sp : SSpan) →
+    optParam SSpan sp → E (STm Φ Γ)
+  | 0, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, sp, exprSp => do
     match ← cx.res sp with
     | .local_ x => match cx.locals.lookup x with
       | some v => Tm.var v
-      | none => throw s!"translator: no local {x}"
+      | none =>
+        -- A graph may spell the receiver as a path. Inner bindings still win.
+        if x == "self" then
+          if let some v := cx.self then return ← Tm.var v
+        throw s!"translator: no local {x}"
     | .const key =>
       let some d := cx.st.consts.get? key | throw s!"translator: no constant {key}"
       let some v := d.value | throw s!"translator: the constant {key} has no value"
       -- spock refuses a constant whose value reads it, through a function or not (S4d).
       if cx.consts.contains key then throw s!"translator: the constant {key} needs itself"
       -- A constant's value, where it is used, with its own unit's names and no locals.
-      let τ ← cx.tyAt sp
+      let τ ← cx.tyAt exprSp
       let own : Cx := { cx with unit := d.valueUnit, locals := [], self := none
                                 consts := key :: cx.consts }
-      return ⟨τ, ← trDest fuel Φ Γ own (← cx.checkTy sp) τ v⟩
+      return ⟨τ, ← trDest fuel Φ Γ own (← cx.checkTy exprSp) τ v⟩
     | .atom tid i => return ⟨.atom, Tm.atomLit (cx.atomBase tid + i)⟩
     | .ctor vt i =>
       let ts ← cx.payloadTys vt

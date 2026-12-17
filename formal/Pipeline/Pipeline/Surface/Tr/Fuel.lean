@@ -195,7 +195,7 @@ private class Step (f : Side → Nat) : Prop where
   trList : ∀ Φ Γ cx es, monotone (fun j => Tr.trList (f j) Φ Γ cx es)
   trListAt : ∀ Φ Γ cx τ es, monotone (fun j => Tr.trListAt (f j) Φ Γ cx τ es)
   trEntries : ∀ Φ Γ cx kt vt es m, monotone (fun j => Tr.trEntries (f j) Φ Γ cx kt vt es m)
-  trPath : ∀ Φ Γ cx sp, monotone (fun j => Tr.trPath (f j) Φ Γ cx sp)
+  trPath : ∀ Φ Γ cx sp e, monotone (fun j => Tr.trPath (f j) Φ Γ cx sp e)
   trBinary : ∀ Φ Γ cx op l r, monotone (fun j => Tr.trBinary (f j) Φ Γ cx op l r)
   trBlock : ∀ Φ Γ cx stmts tail, monotone (fun j => Tr.trBlock (f j) Φ Γ cx stmts tail)
   trLetValue : ∀ Φ Γ cx ann v, monotone (fun j => Tr.trLetValue (f j) Φ Γ cx ann v)
