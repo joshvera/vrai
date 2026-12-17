@@ -992,6 +992,39 @@ open Pipeline.Surface.Tr in
     let _ ← IO.ofExcept (statePredFn st S (fun _ => none) (r.fn,r.unit,r.key))
   IO.println "Checked two ordered predicate sites against one committed dispatch"
 
+-- Repeated successful requests must leave the first failure in order.
+-- Swap two failing predicates, then repair each without reordering.
+#eval show IO Unit from do
+  let pred (name : String) (n : Nat) (ok : Bool) : FnItem :=
+    let value : Expr := .mk (if ok then .bool true else .set []) ⟨n+40,n+44⟩
+    ⟨false,.fn,ident name n,some ⟨.move,n+10,n+14⟩,[],ty "Bool" (n+20),
+      .mk [] value ⟨n+38,n+46⟩,⟨n-3,n+47⟩,[]⟩
+  let request (name : String) (n : Nat) : Expr :=
+    let p : Path := ⟨[ident "State" n,ident name (n+7)],⟨n,n+7+name.length⟩⟩
+    .mk (.path p) p.span
+  for (order,a,b,expected) in [
+      (["left","right"],false,false,some ("State::left",540)),
+      (["right","left"],false,false,some ("State::right",640)),
+      (["left","right"],true,false,some ("State::right",640)),
+      (["left","right"],true,true,none)] do
+    let tests := (["fine","fine"] ++ order).zipIdx.map fun (x,i) => request x (320+20*i)
+    let inv := ModelEntry.set (ident "invariants" 300)
+      (.mk (.seq tests) ⟨318,398⟩) ⟨300,399⟩
+    let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
+      (extra := [pred "fine" 400 true,pred "left" 500 a,pred "right" 600 b]) (settings := [inv])
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let rs ← IO.ofExcept ((roots st).mapError (fun p => reprStr p))
+    unless rs.tests.map (·.val.site.lo) == [320,340,360,380] do
+      throw <| IO.userError "predicate sites lost or reordered"
+    match scan st, expected with
+    | .ok (), none => pure ()
+    | .error ⟨.limit .emptyLiteralType,0,key,sp,_⟩, some (owner,lo) =>
+      unless key == owner && sp == ⟨lo,lo+4⟩ do
+        throw <| IO.userError s!"expected {owner} at {lo}, got {key} at {sp.lo}"
+    | .error p, _ => throw <| IO.userError s!"unexpected predicate diagnostic {repr p}"
+    | _, _ => throw <| IO.userError "skipped a failing predicate"
+  IO.println "Checked first failing predicate after duplicate requests"
+
 #eval show IO Unit from do
   for setting in ["invariants", "constraints"] do
     observe setting (withPredicate setting true) (typeAt 380 381 .bool)

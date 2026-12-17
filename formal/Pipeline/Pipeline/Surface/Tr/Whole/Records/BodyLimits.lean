@@ -526,7 +526,7 @@ private def walk : Nat → Visit
       budget c s n "block"
       block go c n step b
 
-private def scanRoot (st : Check.St) (step : Bool) (r : Root) : Result :=
+def scanRoot (st : Check.St) (step : Bool) (r : Root) : Result :=
   let c := callable (Cx.forCall st r.unit r.key r.fn.name.text)
   walk 1001 c (if step then 1000 else 999) (.block step r.fn.body)
 
