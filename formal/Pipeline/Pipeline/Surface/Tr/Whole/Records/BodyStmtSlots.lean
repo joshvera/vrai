@@ -1,0 +1,62 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuard
+
+/-! F0019, #440. The source spelling of a checker slot is unrestricted.
+A generated temporary is fresh by its role and lexical depth. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+
+def slot (c : Cx) (role : String) (depth : Nat) : Var :=
+  generated role (":" ++ toString depth ++ ":" ++ c.fn)
+
+private def escaped (c : Char) : List Char :=
+  if c == '.' then ['%', 'd'] else if c == '%' then ['%', '%'] else [c]
+
+private theorem digits (n : Nat) :
+    (toString n).toList.flatMap escaped = Nat.toDigits 10 n := by
+  rw [Nat.toString_eq_repr,Nat.toList_repr]
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    rw [Nat.toDigits_eq_ite (by decide)]
+    split
+    · simp [escaped]
+    · rw [List.flatMap_append,ih _ (by omega)]
+      simp [escaped]
+
+theorem slotDepth {c : Cx} {role : String} {i j : Nat}
+    (eq : slot c role i = slot c role j) : i = j := by
+  let quote := fun (s : String) => String.ofList (s.toList.flatMap escaped)
+  change "$" ++ quote role ++ quote (":" ++ toString i ++ ":" ++ c.fn) =
+    "$" ++ quote role ++ quote (":" ++ toString j ++ ":" ++ c.fn) at eq
+  have h := congrArg String.toList ((String.append_right_inj _).mp eq)
+  simp only [quote,String.toList_ofList,String.toList_append,List.flatMap_append,digits,
+    List.append_cancel_right_eq,List.append_cancel_left_eq] at h
+  simpa using congrArg (fun xs => Nat.ofDigitChars 10 xs 0) h
+
+theorem slotRoles {c : Cx} {r s : String} {i j : Nat}
+    (left : r = "l" ∨ r = "p") (right : s = "l" ∨ s = "p" ∨ s = "tuple")
+    (eq : slot c r i = slot c s j) : r = s := by
+  have first := congrArg (fun v : String => v.toList[1]?) eq
+  rcases left with rfl | rfl <;> rcases right with rfl | rfl | rfl <;> try rfl
+  all_goals
+    simp only [slot,generated,String.toList_append] at first
+    cases first
+
+/-- No live receiver or local occupies a slot for a future scrutinee or
+payload. Tuple aliases may still refer to *earlier* scrutinees. -/
+def Spare (c : Cx) : Prop :=
+  ∀ r, r = "l" ∨ r = "p" → ∀ j, c.tempDepth ≤ j →
+    c.self ≠ some (slot c r j) ∧ ∀ x, (x,slot c r j) ∉ c.locals
+
+theorem Spare.deeper {c : Cx} (h : Spare c) : Spare c.deeper :=
+  fun r hr j le => h r hr j (Nat.le_trans (Nat.le_succ _) le)
+
+theorem Spare.bind {c : Cx} (h : Spare c) (x : String) : Spare (c.bind x) := by
+  intro r hr j le
+  obtain ⟨self,locals⟩ := h r hr j le
+  refine ⟨self,?_⟩
+  intro y hit
+  rcases List.mem_cons.mp hit with eq | old
+  · exact generated_ne_source _ _ _ _ (congrArg Prod.snd eq)
+  · exact locals _ old
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

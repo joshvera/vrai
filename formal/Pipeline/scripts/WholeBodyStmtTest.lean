@@ -520,6 +520,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``bareConstructorShort, ``ctorPayloadsNonempty, ``bareConstructorReady,
     ``constructorSeen, ``bareConstructorRoom, ``bareConstructorScanned,
     ``missingState, ``guardName,
+    ``slotDepth, ``slotRoles, ``Spare.deeper, ``Spare.bind,
+    ``Spare.binding, ``Spare.move, ``StmtPath.spare, ``Frame.temp,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
