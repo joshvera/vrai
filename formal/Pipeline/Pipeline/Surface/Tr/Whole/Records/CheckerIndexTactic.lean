@@ -230,6 +230,16 @@ private partial def proveIndex (g : MVarId) : TacticM Unit := g.withContext do
     for m in ← g.applyConst ``And.intro do proveIndex m
     return
   if t.isAppOf ``LE.le then return ← g.assign (← less t.appFn!.appArg! t.appArg!)
+  if t.isAppOf ``Homes then
+    let rows ← project (← reduce t.appFn!.appArg!)
+    if rows.isAppOf ``Array.modify then return ← proveIndex (← g.applyConst ``Homes.modify).head!
+    let units ← project (← reduce t.appArg!)
+    for d in (← getLCtx).decls.toList.reverse do
+      let some d := d | continue
+      if d.type.isAppOf ``State && units.isAppOf ``Check.St.typeUnits &&
+          d.type.appArg! == units.appArg! then
+        return ← g.assign (← mkAppM ``State.homes #[d.toExpr])
+    throwError "missing declaration units for {rows}"
   if t.isAppOf ``Membership.mem then return ← g.assumption
   unless t.isAppOf ``Good || t.isAppOf ``State || t.isAppOf ``Ids || t.isAppOf ``Safe do
     return ← g.assumption

@@ -50,7 +50,7 @@ private theorem allocate {α : Type} [Bound α] {n : Nat} {key : String} {tys : 
     refine ⟨Good.arrayPush old.types (Good.row (Bound.more (Nat.le_trans small le) ok)),
       old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
       old.self,old.subst,Good.cons (Good.makePair (Good.makePair trivial args') fresh) old.monoTypes,
-      Good.insert old.origin (Good.makePair trivial args'),old.pending⟩
+      Good.insert old.origin (Good.makePair trivial args'),old.pending,old.homes.push⟩
   have lower := Nat.le_trans small le
   obtain ⟨large,post,payload⟩ := safe _ lower (by simp only [Array.size_push]; exact Nat.le_refl _)
     (by simp only [Array.size_push]; exact start) body
@@ -58,7 +58,7 @@ private theorem allocate {α : Type} [Bound α] {n : Nat} {key : String} {tys : 
   refine ⟨Nat.le_trans lower large,?_,Bound.more large fresh⟩
   exact ⟨Good.modifyArray post.types (fun _ _ => Good.row (value payload)),post.names,post.ctors,
     post.atoms,post.aliases,post.consts,post.callables,post.derived,post.body,post.self,post.subst,
-    post.monoTypes,post.origin,post.pending⟩
+    post.monoTypes,post.origin,post.pending,post.homes.modify⟩
 
 theorem advance_instTysAt {n k} (_ih : Step n) a b c (_b : Good k b) :
     Safe k (Check.instTysAt (n+1) a b c) := by

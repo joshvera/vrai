@@ -393,6 +393,8 @@ end Ordinary
 
 variable {st : St} {w : History g m st}
 
+theorem Phases.finished (p : Phases w) : w.final = p.drained := recursionRead p.finish
+
 /-- After the second drain only the recursion check and effects update
 remain. Neither can invalidate a callable or install another one. -/
 theorem Phases.finishAccount (p : Phases w) (direct : Account p.declared p.direct)
