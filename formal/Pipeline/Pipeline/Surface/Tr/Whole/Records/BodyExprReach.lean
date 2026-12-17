@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
+import Pipeline.Surface.Tr.Whole.Records.BodyExprIf
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprTyped
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
@@ -258,6 +259,12 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (checked : (Check.exprAt i x (seqWant w)).run u = .ok (y,m))
       (layout : Front.lay st Front.layDepth y.ty = some σ) (visit : ¬ BVLiteral σ x) :
       VisitPath rs c.deeper true i u x (seqWant w) k
+  | ifGuard {c : Cx} {i b test yes other s w n a x u}
+      (parent : VisitPath rs c true (i+4) b (.mk (.if_ test yes (some other)) s) w (n+2))
+      (plain : c.wantAtRec c.unit s = none)
+      (start : IfPrefix i b w test yes other a)
+      (checked : (Check.exprAt i test (some .bool)).run a = .ok (x,u)) :
+      VisitPath rs c true i a test (some .bool) n
   | blockChild {c : Cx} {i b w n ss tail p s a cx u y t k}
       (parent : VisitPath rs c true (i+4) b (.mk (.block (.mk ss tail p)) s) w (n+1))
       (plain : c.wantAtRec c.unit s = none)

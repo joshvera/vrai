@@ -2132,31 +2132,46 @@ theorem setReady {xs : List SExpr}
       simp [empty,terms,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
   · simp [run,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
-/-- The then block is translated below trBlockAt. Both expressions
-are translated at their expected types, including trAt shortcuts. -/
-structure IfChildren (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
-    (τ : Ty) (test : SExpr) (yes : _root_.Surface.Block) (other : SExpr) : Prop where
-  guard : ∃ t, trAt n Φ Γ c .bool test = .ok t
+/-- Branch selection can run a sibling before the condition. It restores
+the caller's frame while retaining any new checker recordings. -/
+theorem Descent.ifGuard {test yes other walk}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.if_ test yes (some other)) sp) want (n+1))
+    (checked : (Check.exprBodyAt (d+1) (.mk (.if_ test yes (some other)) sp) want).run before =
+      .ok (v,after))
+    (scan : IfScan walk cx n test yes other) :
+    ∃ t, trAt n Φ Γ cx .bool test = .ok t := by
+  obtain ⟨i,a,x,u,rfl,start,guard⟩ := valueChainRun checked
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by have := scan.room; omega⟩
+  have visit := VisitPath.ifGuard path plain start guard
+  obtain ⟨t,ok⟩ := go.child (τ := .bool) (by omega) visit (frame.transport start.preserves)
+    guard (fun _ _ _ trace => trace.boolLayout)
+  exact ⟨t,boolAt ok⟩
+
+/-- Only the two results remain. The then block is translated below
+trBlockAt and the other expression uses trAt at the joined layout. -/
+structure IfBranches (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (τ : Ty) (yes : _root_.Surface.Block) (other : SExpr) : Prop where
   branch : ∀ ss tail p, yes = .mk ss tail p →
     ∃ t, trBlock (n-1) Φ Γ c ss tail = .ok ⟨τ,t⟩
   tail : ∃ t, trAt n Φ Γ c τ other = .ok t
 
-theorem IfChildren.term {test yes other walk} (children : IfChildren n Φ Γ cx τ test yes other)
+theorem IfBranches.term {test yes other walk} (children : IfBranches n Φ Γ cx τ yes other)
+    (condition : ∃ t, trAt n Φ Γ cx .bool test = .ok t)
     (scan : IfScan walk cx n test yes other) (plain : cx.wantAtRec cx.unit sp = none)
     (read : cx.tyAt sp = .ok τ) :
     ∃ t, tr (n+1) Φ Γ cx (.mk (.if_ test yes (some other)) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by have := scan.room; omega⟩
   obtain ⟨ss,tail,p⟩ := yes
-  obtain ⟨_,cond⟩ := children.guard
+  obtain ⟨_,cond⟩ := condition
   obtain ⟨a,body⟩ := children.branch ss tail p rfl
   obtain ⟨_,fallback⟩ := children.tail
   rw [Nat.add_sub_cancel] at body
   have yesTerm : trBlockAt (k+1) Φ Γ cx τ ss tail = .ok a := by
     rw [trBlockAt,body]
     simp [STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
-  rw [tr,plain]
-  simp only [read,cond,yesTerm,fallback,Bind.bind,Except.bind,Pure.pure,Except.pure]
-  exact ⟨_,rfl⟩
+  exact ⟨_,BodyStmt.valueIf p sp plain read cond yesTerm fallback⟩
 
 /-- The remaining facts at a recorded coercion. The writer's source
 type need not be the final source read. -/

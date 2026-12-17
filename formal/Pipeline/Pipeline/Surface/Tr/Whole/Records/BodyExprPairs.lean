@@ -58,6 +58,9 @@ private theorem readsContext (n : Nat) (x : SExpr) : Reads (Check.needsContextAt
                   | apply readsBind (readsCtor _); intro flag
                   | split
 
+theorem contextProbe {flag} (run : (Check.needsContext x).run s = .ok (flag,z)) :
+    z = s := readsContext _ _ run
+
 /-- The sibling probe can select a later element. Its tests only inspect
 the checker state, so the first expression starts in the original state. -/
 def seedIndex (xs : List SExpr) (indices : List Nat) : Check.M (Option Nat) :=

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 32
+# F0019 expression induction, #440 checkpoint 33
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,14 +241,28 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 33 proves the guard translation for every value conditional.
+[`valueChainRun`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprIf.lean)
+inverts the bounded loop, retaining the source order of the blocks,
+the nested spans and the final expression. `IfPrefix` recovers the
+actual state before the first guard. The checker can first check a
+block at a selected index or the final else expression, unwrapping a
+statement-free block for that probe. The context tests preserve the
+state. Checking a sibling preserves the frame and can change recordings.
+
+`Descent.ifGuard` applies the depth induction at that state and the
+Boolean argument's fuel. `IfBranches.term` uses `BodyStmt.valueIf`
+to assemble the result. `branchJoin` still needs the remaining block
+and else checks, the joined layouts and both branch translations.
+The controls infer an empty sequence's type from the final else at
+fuel six and from a later then block at nine. They check both recorded
+types, the selected value and exhaustion one unit below each boundary.
+
 Checkpoint 32 removes value conditionals from `Pending`.
 `ScanTrace.valueBranches` recovers the mandatory else expression.
 For an uncoerced conditional it also recovers the two expected-type
-scans and the then-block scan one fuel level lower. `IfChildren.term`
-uses the result layout and these child translations to assemble the
-conditional. `branchJoin` still needs the flattened else-if chain,
-the checker's choice of a sibling to check first, the joined layouts
-and the child translations. There are 22 named obligations.
+scans and the then-block scan one fuel level lower. There are 22
+named obligations.
 
 The controls evaluate both outcomes at fuel four, require exhaustion
 at three and reject a missing else with the checker's diagnostic.
@@ -802,7 +816,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 265 named results for dependencies outside `propext`,
+It checks 270 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished
 [expression sketch](../../formal/Pipeline/scripts/WholeBodyExprSketch.lean)
 is separate from the gated modules.

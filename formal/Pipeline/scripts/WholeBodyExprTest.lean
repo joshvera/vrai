@@ -68,7 +68,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
     ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
     ``Descent.child, ``emptyBlockRun, ``Descent.emptyBlock,
-    ``ScanTrace.valueBranches, ``IfChildren.term,
+    ``ScanTrace.valueBranches, ``IfBranches.term, ``contextProbe, ``valueChainRun,
+    ``blockPreserves, ``IfPrefix.preserves, ``Descent.ifGuard,
     ``Trace.boolVacant, ``Spine.vacant,
     ``changedWant, ``MeetInputs.ofWrite,
     ``NoMeetLayout.reject, ``VisitPath.unmet, ``ScanTrace.recordedConversion, ``MeetInputs.value, ``MeetInputs.ready,
@@ -420,6 +421,26 @@ private def checkFuelBoundary (e : Expr) (want : Option Check.Ty) (source : Chec
   unless err.msg == "an `if` that has a value needs an `else`" do
     throw <| IO.userError s!"wrong missing else error {err.msg}"
   IO.println "Checked both conditional outcomes, the block fuel boundary and a missing else"
+
+#eval show IO Unit from do
+  let yes := Block.mk [] (.mk (.seq []) ⟨10,12⟩) ⟨9,13⟩
+  let first := Expr.mk (.bool false) ⟨3,8⟩
+  let seed := Expr.mk (.seq [.mk (.int 1) ⟨30,31⟩]) ⟨29,32⟩
+  let nested := Expr.mk (.if_ (.mk (.bool true) ⟨23,27⟩) (.mk [] seed ⟨28,33⟩)
+    (some (.mk (.seq []) ⟨39,41⟩))) ⟨20,41⟩
+  for (other,fuel) in [(seed,6),(nested,9)] do
+    let e := Expr.mk (.if_ first yes (some other)) ⟨1,other.sp.hi⟩
+    checkFuelBoundary e none (.seq .int) (.seq .int) fuel
+    let (_,st) ← IO.ofExcept (((Check.expr e none).run start).mapError (·.msg))
+    let cx : Cx := { st, unit := 0, fn := "branch" }
+    unless cx.tyAtRec 0 ⟨10,12⟩ == some (.seq .int) &&
+        cx.tyAtRec 0 other.sp == some (.seq .int) do
+      throw <| IO.userError "missing inferred sequence type at a conditional branch"
+    let term ← IO.ofExcept (tr fuel .empty (fun _ => none) cx e)
+    unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e ==
+        .ok (.seq [.int 1]) do
+      throw <| IO.userError "wrong branch after checking a later sibling first"
+  IO.println "Checked conditional inference from a later block and from the final else"
 
 #eval show IO Unit from do
   let name := Pattern.mk (.path ⟨[⟨"x",⟨8,9⟩⟩],⟨8,9⟩⟩) ⟨8,9⟩

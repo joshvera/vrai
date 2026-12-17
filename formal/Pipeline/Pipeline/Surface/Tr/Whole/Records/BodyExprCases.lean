@@ -194,7 +194,7 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
   conditional : ∀ {i b test yes other s w r u v z n Φ Γ τ walk},
     BodyUse rs (i+1) b (.mk (.if_ test yes (some other)) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none →
-    IfScan walk c n test yes other → IfChildren n Φ Γ c τ test yes other
+    IfScan walk c n test yes other → IfBranches n Φ Γ c τ yes other
   branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
     c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
@@ -432,7 +432,8 @@ theorem Cases.translate (casesAt : Cases rs c)
   | if_ test yes tail =>
     obtain ⟨other,rfl,visits⟩ := (go.budget here.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain
-    exact (laws.conditional here go plain seen).term seen plain (collectionRead read)
+    have guard := go.ifGuard plain here.toFrame here.path checked seen
+    exact (laws.conditional here go plain seen).term guard seen plain (collectionRead read)
   | call | method | quant =>
     exact False.elim (pending trivial)
   | floatLit | charLit | strLit =>

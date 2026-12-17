@@ -228,9 +228,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | if_ test yes tail =>
     obtain ⟨other,rfl,visits⟩ := (budget reached.path).2.2.2
     obtain ⟨walk,seen⟩ := visits plain
-    have children : IfChildren n Φ Γ c target test yes other := by
-      sorry -- [branchJoin] recover the checker chain, seed order, joined layouts and children
-    exact ⟨target,rawLayout,children.term seen plain (collectionRead read)⟩
+    have guard := go.ifGuard plain reached.toFrame reached.path checked seen
+    have branches : IfBranches n Φ Γ c target yes other := by
+      sorry -- [branchJoin] remaining branch checks, joined layouts and branch translations
+    exact ⟨target,rawLayout,branches.term guard seen plain (collectionRead read)⟩
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
     by_cases names : NamedLets c ss

@@ -348,6 +348,12 @@ theorem exprPreserves {n x w s v t} (run : (Check.exprAt n x w).run s = .ok (v,t
     Preserves s t :=
   fields (((Lexical.step n).exprAt x w).run run) (((BodyHistory.Pass.step n).exprAt x w).run run)
 
+/-- A block chosen to type its siblings leaves its scope before the
+checker visits the first condition. Keep its recording effects. -/
+theorem blockPreserves {n x w s v t} (run : (Check.blockAt n x w).run s = .ok (v,t)) :
+    Preserves s t :=
+  fields (((Lexical.step n).blockAt x w).run run) (((BodyHistory.Pass.step n).blockAt x w).run run)
+
 /-- Joined siblings and fixed-width membership probes may stop before
 expectedV. Use the real inner state in this case. -/
 theorem innerPreserves {n x w s v t} (run : (Check.exprInnerAt n x w).run s = .ok (v,t)) :
