@@ -51,7 +51,9 @@ fn ordinary_first_use_warms_only_the_requested_specialization() {
     let warm = format!("{MODEL}\nfn warm() -> Int {{ H::<Int>::pick() }}");
     initial_violation(&warm);
     // H<Int> is already cached. The first call to H<Bool> is still inside G.
-    initial_violation(&warm.replace("x: H::<Int>::pick()", "x: H::<Int>::pick() - H::<Bool>::pick()"));
+    initial_violation(
+        &warm.replace("x: H::<Int>::pick()", "x: H::<Int>::pick() - H::<Bool>::pick()"),
+    );
 }
 
 #[test]
@@ -74,4 +76,25 @@ fn builtin_receiver_patterns_use_their_own_aliases() {
         .replace("fn pick()", "fn pick(self)")
         .replace("H::<Int>::pick()", "[1].pick()");
     initial_violation(&source);
+}
+
+#[test]
+fn later_patterns_see_parameters_bound_by_the_same_impl() {
+    let source = r#"
+trait Cell<A, B> { action new() -> Self; }
+struct Bit { v: Bool }
+impl<T> Cell<T, Seq<T>> for Bit { action new() -> Self { Bit { v: false } } }
+
+struct S { a: any Cell<Int, Seq<Int>> }
+impl S {
+    action init() -> S { let a = Cell::<Int, Seq<Int>>::new(); S { a } }
+    action next(self) -> S { self }
+}
+model m { init = S::init; next = S::next; }
+"#;
+    let names = spock_types::models(&spock_syntax::parse(source).unwrap());
+    assert_eq!(names, ["m[Cell<Int, Seq<Int>>=Bit]"]);
+    let program = load(source, &names[0]);
+    assert_eq!(program.model.name, names[0]);
+    assert!(matches!(check_both(&program).outcome, Outcome::Ok));
 }
