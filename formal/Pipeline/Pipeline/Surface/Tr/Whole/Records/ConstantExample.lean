@@ -130,7 +130,7 @@ variable {st : Check.St} {q : Bool}
 theorem Checked.frame (h : Checked st q) :
     FromConstants (atoms q) (constants q) graph (name q) (input st q) := by
   refine ⟨rfl,h.root,?_,⟨file,model q,rfl,rfl,?_,rfl,rfl,h.identity,h.entries,?_,?_⟩,
-    ?_,?_,?_,h.tables,by simp [constants],?_,?_,h.slots,?_,h.bounds⟩
+    ?_,?_,?_,h.tables,by simp [constants],?_,?_,h.slots,?_,?_⟩
   · cases q <;> decide
   · cases q <;> rfl
   · exact List.Perm.swap "Peer" "Color" []
@@ -144,6 +144,10 @@ theorem Checked.frame (h : Checked st q) :
     rw [h.entries]; rfl
   · change requests st.model.entries = _
     rw [h.entries]; rfl
+  · apply literalBounds
+    intro key e u excl hit
+    change st.boundExprs.get? _ = _ at hit
+    simp [h.bounds] at hit
 
 theorem Checked.valid (h : Checked st q) :
     Valid (FromConstants (atoms q) (constants q)) graph (name q) (input st q) := by
@@ -210,6 +214,6 @@ theorem Checked.coverage (h : Checked st q) :
         (.localName (y := "shadow.LIMIT") h.localName h.localType rfl)
 
 theorem Checked.reads (h : Checked st q) : ConstantReads st (constants q) (uses st q) :=
-  collect h.valid h.coverage
+  collect h.plain h.tables h.slots h.coverage
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.Constants.Siblings
