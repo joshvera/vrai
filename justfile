@@ -661,7 +661,7 @@ pipeline-times run:
       row("wall"; .createdAt; .updatedAt)'
     gh api 'repos/{owner}/{repo}/actions/runs/'{{quote(run)}}'/artifacts' --jq '[.artifacts[].name]'
 
-# Hosted build step seconds, cache outcomes and Lake's per-target timings.
+# Hosted build step seconds, cache outcomes, workspace recompiles and Lake timings.
 pipeline-build-times run:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -672,7 +672,7 @@ pipeline-build-times run:
         else ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) end)] | @tsv)'
     gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" |
       LC_ALL=C tr -cd '\11\12\15\40-\176' |
-      grep -E 'Cache (not found|restored from key|saved with key)|info: downloading|\] (Built|Building|Failed) |Build completed|error: .*\.lean:|Z spock [0-9]'
+      grep -E 'Cache (not found|restored from key|saved with key|hit for)|Compiling spock[-_]|Finished .*release|info: downloading|\] (Built|Building|Failed) |Build completed|error: .*\.lean:|Z spock [0-9]|(spock|walk_dump): OK'
 
 # Diff each original step in its original shell and working directory, ignoring job order.
 [positional-arguments]
