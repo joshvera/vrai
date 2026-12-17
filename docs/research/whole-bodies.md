@@ -37,8 +37,17 @@ retains each predicate occurrence with a proof of `BooleanAt`, namely
 frame for **both** constraints and invariants. The
 [ordinary check](../../formal/Surface/Surface/Check/Model.lean#L1191)
 checks only their parameters. The selection equation ties the list to
-the actual entries, including duplicates. An Int result fails the request
-frame before body analysis. The existing `Records.Valid` stays unchanged.
+the actual entries, including duplicates. The existing `Records.Valid` stays
+unchanged.
+
+**Selection precedes the theorem.** Run `BodyLimits.roots st` first. A
+missing callable, a non-Boolean predicate or a conflict at an init, next
+or predicate reference fails selection. The last case returns
+`.limit .siteConflict` at the request path, even if a later write restored
+the first resolution. In all three cases there is no `selected` proof.
+`scan` forwards the failure before visiting a body. The alternatives in
+`checkedCases` apply only after selection succeeds. A conflict inside a
+selected body is then a `BodyLimit`.
 
 Define the grammar fields as the corresponding checked roots within the
 limits. Each carries its checker provenance, signature and context. Layout
@@ -51,7 +60,7 @@ tree, a target term, `tr*` success, `accept`, or a translation error as evidence
 
 Define `BodyLimit` by independent rules on reachable checked sites. The
 experimental scan reports the first problem it encounters. Prove
-under `hc` and `h` that the branches are disjoint and that the scan returns
+under `hc`, `h` and `selected` that the branches are disjoint and that the scan returns
 an error exactly when a limit holds. In particular, any failed `First`,
 `Later` or test obligation on selected checked input implies a named limit
 by contraposition. The error carries the tag, unit, function key, span and
@@ -73,7 +82,7 @@ general coercion cases in the body proof.
 1. Invert the successful [checker run](../../formal/Surface/Surface/Check/Model.lean#L1285),
    including declaration checking, `defineCallable`, `defineMono`, pending
    instances and model lowering. Induct mutually on the decreasing depth of
-   [exprAt](../../formal/Surface/Surface/Check/Expr.lean#L621), block, pattern,
+   [exprAt](../../formal/Surface/Surface/Check/Expr.lean#L627), block, pattern,
    binder, step and helper checks, with a list or loop remainder for their
    folds. Retain the before/after checker states and scoped environments.
    Prove that each successful branch supplies a typing derivation for its
@@ -147,7 +156,7 @@ succeeds would reintroduce the premise we need to prove.
 
 | Proposed tags | Witness |
 | --- | --- |
-| `SiteConflict` | Two actual checker writes competing for one effective key disagree on a required observation, including a relevant specialization clash. |
+| `SiteConflict` | Incompatible observations share an effective key. This includes an implicit field or intrinsic inheriting a resolution. A conflict at a request path prevents selection. |
 | `RecursiveLayout`, `StaticScalar`, `OpaqueLayout`, `BitWidth` | A cycle in a by-value type, a static-only rational, float, character or string, an unrepresented abstract type, or a width outside 8, 16, 32, 64. |
 | `LayoutDepth`, `TypeCheckDepth`, `NatDepth`, `BodyFuel` | A path exhausting layout depth 1000, generated-check depth 400, nested Nat comparison depth [64](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L448) or the local translation budget, with the path and remaining allowance. |
 | `UnenumerableType`, `OpenEnumeration`, `ProductSize` | A type binder lacks a finite domain rule, a required enumeration lacks known quotable values or a cardinality needed for a strategy is unknown, or a tuple, record or constructor product exceeds [4096](../../formal/Pipeline/Pipeline/Surface/Limits.lean#L29). Above eight elements a powerset can stay symbolic. |
@@ -176,15 +185,15 @@ recorded key to its definition. Actuals stay in the caller's scope. The
 callee uses its own unit and instance overrides. The walk never calls
 `trModel` or classifies a translation error.
 
-Each problem identifies the unit, key, span and detail. Only `.limit tag`
-is a body limit. `.missingRoot` and `.predicateSignature` describe request
-failures. A `.missingRecord` on valid input is a defect to investigate.
+Each problem identifies the unit, key, span and detail. After selection,
+`.limit tag` identifies a body limit. A `.missingRecord` on valid input is
+a defect to investigate.
 The scanner assumes the remaining frame obligations, including source
 identity and exclusion of unrelated settings.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
-runs in `experimental-whole-batch`. It compares 39 scanner and translator
-outcomes. Of these, 26 translate and 13 have a specific limit and
+runs in `experimental-whole-batch`. It compares 45 scanner and translator
+outcomes. Of these, 31 translate and 14 have a specific limit and
 translator diagnostic. Separate controls exercise a checker rejection,
 two Boolean signature failures, conservative limits, resolution writes
 and the target evaluator. The controls include 496 versus
@@ -225,7 +234,7 @@ graph reads a Boolean `__base` under a computed record spread. Plain and
 tuple lets read `_` as the checker binds it. Match wildcards remain tests
 that introduce no name.
 
-[Check.noteRes](../../formal/Surface/Surface/Check/Base.lean#L378) compares
+[Check.noteRes](../../formal/Surface/Surface/Check/Base.lean#L402) compares
 each write with its previous value before the ordinary overwrite or
 instance insertion. A disagreement persists through later writes. The scan
 checks the effective table at each reached resolution span, including
@@ -234,6 +243,32 @@ equal writes, restoration, distinct units and owners, and both synthetic
 and specialized bodies. A separate mutation removes a function resolution
 to test `UnclassifiedIntrinsic`.
 
+### Checker write coverage
+
+Use the differential control for this milestone. A new write can bypass a
+recording helper. [CheckerWritesTest](../../formal/Pipeline/scripts/CheckerWritesTest.lean)
+parses every `Surface/Check/*.lean` file in `experimental-whole-batch`. It
+derives the span tables from `Check.St`, includes the type log and conflict
+sets, and inventories 14 record updates plus 23 calls to `noteRes`,
+`notePat` and `expectedV`. The test identifies a call by module, definition,
+helper and ordinal. Each fixture runs the corresponding checker rule with
+a clean key and with an incompatible entry. It compares the effective
+lookup or the exact conflict, including ordinary type rejection. The gate
+rejects duplicate or stale registrations, a new write and the removal of
+either control from any site. These are tests of the checker and scanner.
+They do not establish a theorem about every evaluator read.
+
+Each table selects its own instance or ordinary key. Pattern conflicts
+survive both overwrite and first-write retention. A literal can narrow
+from its own inferred type to Nat. An implicit selection can have no
+positive write at all, so check the intrinsic signature and field owner
+before following a recorded declaration. The graph tests give
+`self.len()` and `[1].len()` one method span in either order, and give
+integer and Boolean binders one pattern span. The distinct-span partners
+translate. A constant reads its resolution at the path and its type at the
+enclosing expression. A path named `self` uses the receiver after lexical
+lookup. Both cases are tested without parser assumptions.
+
 ### Proof boundary
 
 The scanner is experimental. A clean scan supplies no translation premise.
@@ -241,7 +276,11 @@ The scanner is experimental. A clean scan supplies no translation premise.
 computes cardinalities for finite type products and integer ranges.
 [BodyValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean)
 tracks checked integer arithmetic, constants, free reads, simple lets,
-nonrecursive calls, short-circuiting and unquotable elements. Unknowns propagate
+nonrecursive calls, short-circuiting and unquotable elements. Apply recorded
+conversions before discarding a let value or counting elements. A function
+returning a local initialized to `-1` at Nat makes a mandatory domain fail
+with `OpenEnumeration`. The same function returning `1` succeeds. If only
+a cardinality is available, a nested conversion may be unknown. Unknowns propagate
 through every evaluated argument and let value. They yield `OpenEnumeration`
 when the scan needs an enumeration or a map strategy. A known failure can
 still select symbolic maps. The scanner distinguishes `{[1][0]}` from

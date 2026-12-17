@@ -18,8 +18,10 @@ are source predicates. The cases below describe proposed proof obligations.
   and depth, then apply its rule, including the source fuel cost (`BodyFuel`).
   Propagate child limits with their site. Unknown values needed for an enumeration or
   strategy incur `OpenEnumeration`. A known failure can select symbolic maps.
-  Check collisions at the actual resolution span, including the ordinary
-  table when the instance has no entry.
+  Check each resolution, type, pattern and coercion at its own key, falling
+  back to the ordinary table independently. A conflict in a request path
+  fails root selection before the body theorem applies. An implicit
+  intrinsic or field inheriting a declaration incurs `SiteConflict`.
 
 ## Entry and type rules
 
@@ -68,7 +70,7 @@ step dispatch below.
 | `exprAt`, `exprInnerAt`, `expectedV` | Check the intrinsic type, ordinary or instance write and expected conversion. Split no expectation, compatible unchanged result, nonnegative literal retyped to Nat and recorded conversion. For nested Nat conversion descend through unequal option payloads, set elements, map values and tuple slots with `NatDepth` at zero. Reject incompatible expectations and negative Nat literals. |
 | `exprBodyAt` on `.bool`, `.int`, `.bitVec` | Value at Bool, Int or checked width, including contextual narrowing. `BitWidth` outside the finite table. `BitDigits` if after optional minus the maximal digit/underscore prefix has no digit. The checker tests the suffix alone. |
 | `.floatLit`, `.charLit`, `.strLit` | Static. Reject in ordinary bodies. |
-| `.path`, `pathExprAt`, `resolveCtorAt`, `usedCtor`, `usedCtorPath` | Value of local, scoped constant, model-constant atom, or nullary constructor resolved by expectation, unique name or qualified owner. Reject a bare function, ambiguous name or missing payload. |
+| `.path`, `pathExprAt`, `resolveCtorAt`, `usedCtor`, `usedCtorPath` | Value of local, scoped constant, model-constant atom, or nullary constructor resolved by expectation, unique name or qualified owner. Resolve at the path span and read the type at the expression span. A local named `self` can denote the receiver after lexical lookup. Reject a bare function, ambiguous name or missing payload. |
 | `.genericPath`, `.selfValue` | Value of specialized nullary variant or checked receiver. Reject other standalone generic paths and absent self. Generic callees have their own call rule. |
 | `.tuple`, `.component`, `tupleTys?` | Value product in source order with or without component expectations, or projection at a checked index. |
 | `.set`, `.seq`, `sameTypeAt` | Value by common element type with context or sibling inference. Empty literals require context and the `EmptyLiteralType` split. Empty braces at map layout construct the empty map. |
