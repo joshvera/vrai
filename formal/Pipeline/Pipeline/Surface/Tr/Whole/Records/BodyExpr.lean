@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPaths
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
 import Pipeline.Surface.Tr.Families.Boolean
 
@@ -230,7 +231,7 @@ at zero, so no positive budget is built into the syntax of a path. -/
 def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
   ∀ {actual i b x w n}, VisitPath rs c actual i b x w n →
     BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
-    (∀ p, x.k = .path p → 1 < n) ∧
+    (∀ p, PathForm p x.k → 1 < n) ∧
     ListBudget c x.sp n x.k
 
 /-- Only the lexical fields of a preceding operand must be preserved.
@@ -426,6 +427,63 @@ theorem lexicalRead {p : _root_.Surface.Path} {name : String} {t : Check.Ty} {in
     simp only [Cx.res,resolved,Bind.bind,Except.bind,Pure.pure,Except.pure,miss,
       Cx.receiverFor,beq_self_eq_true,↓reduceIte,self]
     exact variableRead bound
+
+/-- Only the recording history between the checked path and the final
+lookup is open. The identity of a terminal write follows from noteRes. -/
+def PathRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {p kind sp d b w n raw z}, PathForm p kind →
+    ValuePath rs c (d+2) b (.mk kind sp) w n →
+    (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
+    ResolutionAt c p.span z
+
+/-- Both ways to select a constructor need the same declaration and
+index in the final state. A successful get! alone gives no bound. -/
+def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {p kind sp d b w n raw z a u cs i}, PathForm p kind →
+    ValuePath rs c (d+2) b (.mk kind sp) w n →
+    (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (raw,z) →
+    (Check.variantCtors raw.ty).run a = .ok (cs,u) →
+    (Check.noteRes p.span (.ctor raw.ty i)).run u = .ok ((),z) →
+    ∃ ds, cs = some ds ∧ i < ds.length ∧ DeclaredCtors c.st raw.ty ds
+
+theorem ctorTerm {p kind a u cs j}
+    (form : PathForm p kind) (budget : PathBudget rs cx)
+    (writes : PathRecording rs cx) (ctors : CtorRecording rs cx)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (path : ValuePath rs cx (d+2) before (.mk kind sp) want n)
+    (run : (Check.exprBodyAt d (.mk kind sp) want).run before = .ok (v,after))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some τ)
+    (decl : (Check.variantCtors v.ty).run a = .ok (cs,u))
+    (empty : (cs.getD [])[j]!.fields.isEmpty = true)
+    (write : (Check.noteRes p.span (.ctor v.ty j)).run u = .ok ((),after)) :
+    ∃ t, tr n Φ Γ cx (.mk kind sp) = .ok ⟨τ,t⟩ := by
+  have enough := (budget path).2.2.1 p form
+  have resolved := (writes form path run).read write
+  obtain ⟨ds,rfl,bound,same⟩ := ctors form path run decl write
+  obtain ⟨ts,payload,rfl,hit⟩ := same.payload bound empty layout
+  obtain ⟨tm,ok⟩ := nullaryAt (Φ := Φ) (Γ := Γ) hit
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  refine ⟨tm,?_⟩
+  have value : trPath (k+1) Φ Γ cx p.span sp = .ok ⟨Front.sumTy ts,tm⟩ := by
+    rw [trPath]
+    simp only [Cx.res,resolved,Bind.bind,Except.bind,Pure.pure,Except.pure,payload,ok]
+  cases form <;> rw [tr,plain] <;> exact value
+
+theorem atomTerm {p : _root_.Surface.Path} {id j name names}
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (resolved : cx.resAtRec cx.unit p.span = some (.atom id j))
+    (visible : st.opaqueTys.contains id = false)
+    (decl : st.types[id]? = some ⟨name,.atoms names⟩) :
+    Front.lay st Front.layDepth (.def_ id) = some .atom ∧
+    tr (k+2) Φ Γ cx (.mk (.path p) sp) =
+      .ok ⟨.atom,Tm.atomLit (cx.atomBase id + j)⟩ := by
+  constructor
+  · rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay]
+    simp only [visible,Bool.false_eq_true,↓reduceIte,decl] <;> rfl
+  · rw [tr,plain]
+    change trPath (k+1) Φ Γ cx p.span sp = _
+    rw [trPath]
+    simp only [Cx.res,resolved,Bind.bind,Except.bind,Pure.pure,Except.pure]
 
 def NumericSite : ExprKind → Prop
   | .int _ | .bitVec _ | .unary .neg _ => True
@@ -1323,6 +1381,10 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     obtain ⟨_,_,_,_,tree⟩ := path.skippedArithmetic kind
     apply flatAt tree
     sorry -- [flatArithmeticRecording] prefix vacancy, operand body separation and later write stability
+  have writes : PathRecording rs c := by
+    sorry -- [pathRecorded] terminal resolution slot, mode and conflict freedom through the effective final lookup
+  have ctors : CtorRecording rs c := by
+    sorry -- [ctorPayload] valid index and stable visible declaration under alias and generic substitution
   have bases : BaseRecording rs c := by
     sorry -- [baseRecording] effective tuple field list at a component base checked without expectation
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
@@ -1351,31 +1413,42 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       reached.toFrame.selfPresent (Δ := Γ) checked (fun _ _ bound => bound)
     exact ⟨τ,layout,_,receiver plain name bound⟩
   | path p =>
-    cases resolution : c.resAtRec c.unit p.span with
-    | none => sorry -- [pathRecorded] reached path resolution write survives ordinary and instance fallback
-    | some res =>
-      cases res with
-      | local_ name =>
-        have binding : ∃ info, (b.body.scopes.findSome? fun sc => sc.lookup name) =
-            some (r.ty,info) := by
-          sorry -- [localResolution] effective local agrees with the checker lookup at this occurrence
-        obtain ⟨info,visible⟩ := binding
-        have enough := (budget reached.path).2.2.1 p rfl
-        cases n with
-        | zero => omega
-        | succ m => exact lexicalRead reached.toFrame plain resolution visible
-      | const key => sorry -- [constReplay] constant value unit, bound owner and substitution-indexed const cache
-      | atom => sorry -- [atomLayout] scoped model atom identity and declared layout
-      | ctor => sorry -- [ctorPayload] nullary constructor owner and substitution-indexed alias cache
-      | fn => sorry -- [bareFunction] resolution stability excludes a standalone function
-  | genericPath _ _ member =>
+    cases depth with
+    | zero =>
+      rw [Check.exprBodyAt.eq_def] at checked
+      simp only [_root_.Surface.Expr.k,Check.pathExprAt.eq_def] at checked
+      contradiction
+    | succ depth =>
+      have resolved := writes (.simple (p := p)) reached.path checked
+      have enough := (budget reached.path).2.2.1 p .simple
+      obtain ⟨m,rfl⟩ : ∃ m, n = m+1 := ⟨n-1,by omega⟩
+      cases pathRun checked with
+      | local_ single visible write =>
+        exact lexicalRead reached.toFrame plain (resolved.read write) visible
+      | const home name declared write look =>
+        sorry -- [constReplay] constTy preserves the write, value unit, bound owner and substitution-indexed const cache
+      | atom single found entry ty ctx write =>
+        rename_i id j _ _
+        obtain ⟨name,names,visible,decl⟩ : ∃ name names, st.opaqueTys.contains id = false ∧
+            st.types[id]? = some ⟨name,.atoms names⟩ := by
+          sorry -- [atomLayout] model atom table entry retains a visible atoms declaration
+        obtain ⟨layout,term⟩ := atomTerm (Φ := Φ) (Γ := Γ) (k := m) (p := p)
+          plain (resolved.read write) visible decl
+        exact ⟨.atom,ty.symm ▸ layout,_,term⟩
+      | ctor pick decl empty write =>
+        exact ⟨target,rawLayout,ctorTerm .simple budget writes ctors plain reached.path checked
+          (reached.finalState.symm ▸ rawLayout) decl empty write⟩
+  | genericPath p args member =>
     cases member with
     | none =>
       rw [Check.exprBodyAt.eq_def] at checked
       simp only [_root_.Surface.Expr.k] at checked
       obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
       contradiction
-    | some _ => sorry -- [genericInstance] selected instance and specialized constructor resolution
+    | some m =>
+      obtain ⟨_,_,_,_,_,_,_,_,decl,_,empty,write⟩ := genericRun checked
+      exact ⟨target,rawLayout,ctorTerm .member budget writes ctors plain reached.path checked
+        (reached.finalState.symm ▸ rawLayout) decl empty write⟩
   | field => sorry -- [fieldOwner] stored slot or derived key agrees with the checked owner
   | component => exact go.componentTerm bases plain reached.toFrame reached.path checked
   | index =>

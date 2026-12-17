@@ -40,7 +40,9 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``Descent.seqTerm, ``setReady, ``Descent.setTerm, ``pairOrder, ``Finish.body,
     ``Finish.inner, ``Finish.layout, ``joinedLayout, ``equalityRun, ``Frame.selfPresent,
     ``ExprReached.useBody, ``finishRead, ``Descent.compared, ``Descent.equalityPair,
-    ``equalityBinary, ``Descent.equalityTerm, ``BodyUse.directRead]
+    ``equalityBinary, ``Descent.equalityTerm, ``BodyUse.directRead, ``pathRun,
+    ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
+    ``atomTerm]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -363,5 +365,95 @@ private def checkRecordEquality (op : BinaryOp) (field : Check.Ty)
   let term ← IO.ofExcept (tr 3 .empty (env.extend (cx.name "m") (.map .int .int)) cx e)
   unless term.ty == .int do throw <| IO.userError "Nat map indexing lost its Int layout"
   IO.println "Checked Nat recordings with Int layouts in sequences and map indexing"
+
+-- The resolution belongs to the inner name even when the enclosing
+-- expression is larger. Exercise both write policies on repeated visits.
+private def checkLocalPath (mono synthetic : Bool) : IO Unit := do
+  let p : Path := ⟨[⟨"f",⟨1,2⟩⟩],⟨1,2⟩⟩
+  let e := Expr.mk (.path p) ⟨0,3⟩
+  let base := { start with
+    within := some "read", inMono := mono, synthetic
+    callables := start.callables.insert "f" (.fn [] .int) }
+  let .error err := (Check.expr e none).run base
+    | throw <| IO.userError "accepted a bare function as a value"
+  unless err.msg.contains "is a function" do throw <| IO.userError err.msg
+  let initial := { base with body := { ctx := .fn, scopes := [[("f",.bool,.none)],[("f",.int,.none)]] } }
+  let (_,once) ← IO.ofExcept (((Check.expr e none).run initial).mapError (·.msg))
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run once).mapError (·.msg))
+  let cx := (Cx.forCall st 0 "read" "read").bind "f"
+  let owner := if mono || synthetic then some "read" else none
+  unless v.ty == .bool && cx.resAtRec 0 p.span == some (.local_ "f") &&
+      (cx.resAtRec 0 e.sp).isNone && cx.tyAtRec 0 e.sp == some .bool &&
+      !st.resClash.contains (owner,0,1,2) do
+    throw <| IO.userError "lost the inner binding or recorded a spurious conflict"
+  let env : TypedTLA.TyEnv := fun _ => none
+  let t ← IO.ofExcept (tr 2 .empty (env.extend (cx.name "f") .bool) cx e)
+  unless t.ty == .bool do throw <| IO.userError "wrong shadowing path layout"
+  let (_,prior) ← IO.ofExcept (((Check.noteRes p.span (.fn "f")).run initial).mapError (·.msg))
+  let (_,clash) ← IO.ofExcept (((Check.expr e none).run prior).mapError (·.msg))
+  let crossed := Cx.forCall clash 0 "read" "read"
+  let kept := if mono || synthetic then Check.Res.fn "f" else .local_ "f"
+  unless crossed.resAtRec 0 p.span == some kept && clash.resClash.contains (owner,0,1,2) do
+    throw <| IO.userError "conflicting write did not retain the expected resolution and flag"
+  let .error problem := Fragment.Whole.Records.BodyLimits.resolution crossed p.span
+    | throw <| IO.userError "a conflicting path passed the resolution scan"
+  unless problem.kind == .limit .siteConflict do throw <| IO.userError "wrong path refusal"
+
+private def checkNullary (initial : Check.St) (e : Expr) (want : Option Check.Ty)
+    (site : Span) (ty : Check.Ty) (index : Nat) (layout : TypedTLA.Ty) : IO Check.St := do
+  let (v,st) ← IO.ofExcept (((Check.expr e want).run initial).mapError (·.msg))
+  let cx := Cx.forCall st 0 "read" "read"
+  unless v.ty == ty && cx.resAtRec 0 site == some (.ctor ty index) do
+    throw <| IO.userError "unexpected nullary constructor type or slot"
+  let t ← IO.ofExcept (tr 2 .empty (fun _ => none) cx e)
+  unless t.ty == layout do throw <| IO.userError "wrong nullary constructor layout"
+  let .error msg := tr 1 .empty (fun _ => none) cx e
+    | throw <| IO.userError "translated a path without its extra fuel step"
+  unless msg == exhausted do throw <| IO.userError msg
+  return st
+
+#eval show IO Unit from do
+  checkLocalPath false false
+  checkLocalPath true false
+  checkLocalPath false true
+  let path (x : String) (lo : Nat) : Path := ⟨[⟨x,lo,lo+x.length⟩],lo,lo+x.length⟩
+  let ty (x : String) (lo : Nat) := TypeExpr.mk (.path (path x lo) []) ⟨lo,lo+x.length⟩
+  let item : TypeItem := ⟨⟨"Choice",0,6⟩,[⟨"T",7,8⟩],.variant [
+    ⟨⟨"Value",12,17⟩,.positional [ty "T" 18],⟨12,20⟩⟩,
+    ⟨⟨"Empty",23,28⟩,.none,⟨23,28⟩⟩],⟨0,28⟩⟩
+  let initial := { start with
+    within := some "read", inMono := true
+    genericTypes := start.genericTypes.insert "Choice" (item,0) }
+  let p := path "Choice" 30
+  let member (name : String) := Expr.mk
+    (.genericPath p [ty "Int" 39] (some ⟨name,45,50⟩)) ⟨30,50⟩
+  let st ← checkNullary initial (member "Empty") none p.span (.def_ 0) 1 (.sum .int .bool)
+  let empty := path "Empty" 54
+  let _ ← checkNullary st (.mk (.path empty) empty.span) (some (.def_ 0)) empty.span
+    (.def_ 0) 1 (.sum .int .bool)
+  let opt := path "None" 60
+  let _ ← checkNullary st (.mk (.path opt) opt.span) (some (.option .int)) opt.span
+    (.option .int) 0 (.sum .bool .int)
+  let .error err := (Check.expr (member "Value") none).run initial
+    | throw <| IO.userError "accepted a constructor missing its payload"
+  unless err.msg.contains "takes fields" do throw <| IO.userError err.msg
+  let atoms := { start with
+    types := #[⟨"Color",.atoms ["red","blue"]⟩]
+    atoms := start.atoms.insert "blue" [(0,1)]
+    atomBases := [(["red","blue"],5)] }
+  let blue := path "blue" 70
+  let e := Expr.mk (.path blue) blue.span
+  let .error forbidden := (Check.expr e none).run atoms
+    | throw <| IO.userError "accepted a model atom inside a function"
+  unless forbidden.msg.contains "is an atom" do throw <| IO.userError forbidden.msg
+  let model := { atoms with body := { ctx := .const true } }
+  let (v,st) ← IO.ofExcept (((Check.expr e none).run model).mapError (·.msg))
+  let cx := Cx.forCall st 0 "read" "read"
+  unless v.ty == .def_ 0 && cx.resAtRec 0 blue.span == some (.atom 0 1) do
+    throw <| IO.userError "wrong atom owner or index"
+  let t ← IO.ofExcept (tr 2 .empty (fun _ => none) cx e)
+  unless t.ty == .atom && t.tm.e == .atomLit 6 do
+    throw <| IO.userError "lost the atom base or index"
+  IO.println "Checked lexical shadowing, resolution conflicts and nullary paths with mixed payloads"
 
 end ScalarPairs
