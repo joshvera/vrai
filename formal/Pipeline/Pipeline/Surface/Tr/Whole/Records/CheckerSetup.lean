@@ -85,8 +85,8 @@ theorem account (b : Book s js) (jobs : Direct s t xs js) (d : Unique t)
 
 /-- Before declareTypes finishes, header resolution can still change.
 Start the ordinary book only once the type names are available. -/
-theorem setupRun (ok : declarations.run s = .ok ([],t)) :
-    Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
+theorem setupWithLedger (ok : declarations.run s = .ok ([],t)) :
+    Ledger s t ∧ Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
     (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
   obtain ⟨_,a,types,h⟩ := bindRun ok
@@ -103,12 +103,16 @@ theorem setupRun (ok : declarations.run s = .ok ([],t)) :
     (((Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)).trans
       (Safe.defineConsts.progress finish))
   have middle := (declare calls).after post
-  refine ⟨Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
+  refine ⟨pre.ledger.trans middle.ledger,Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
     middle.clear.trans pre.clear,middle.located ∘ pre.located,?_⟩
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
   have h := Book.start (empty.grow (pre.growth (middle.trail.unique unique).order))
   exact middle.run unique h
+
+theorem setupRun (ok : declarations.run s = .ok ([],t)) :
+    Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
+    (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := (setupWithLedger ok).2
 
 variable {g : Graph} {m : String} {w : History g m st}
 
