@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.FragmentBlocks
-import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
+import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
 import Pipeline.Surface.Tr.Whole.Records.JointTrace
 
 /-! F0019, #440. Induction inside a checked binder scope. Keep checker
@@ -298,45 +299,147 @@ theorem booleanNotStep (all : Bool) (b : SBlock) :
       before ≠ .ok ((),after) := by
   cases all <;> rw [Check.stepAt] <;> intro bad <;> contradiction
 
-/- Temporary projections of the shared Reached, At and Handles from #440.
-They describe a single checked use. Trace extraction and transport from
-a selected root are still obligations of the surrounding induction. -/
+open BodyEntry (Extends)
+open BodyStmt (ValueReached ActionReached)
 
-def Extends (Γ Δ : TyEnv) : Prop := ∀ x t, Γ x = some t → Δ x = some t
+/-- Take the committed visit from the same checker history as the
+positional visit. RootLookup and declaration preservation are the
+round 9 obligations, kept explicit while checker-lemmas is in draft. -/
+theorem selectedTrace {g : Graph} {m : String}
+    (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs) :
+    ∃ w : BodyHistory.History g m st, BodyStmt.RootLookup w →
+      (∀ {i p}, BodyHistory.At w i p →
+        BodyHistory.Declaration st p.key p.item p.start.cur p.sig) →
+      ∀ {step r c sig}, BodyEntry.Requested rs step r c →
+        BodyHistory.signature (st.callables.get? r.key) = some sig →
+        ∃ j p, BodyHistory.At w j p ∧ p.key = r.key ∧ p.item = r.fn ∧
+          p.start.cur = r.unit ∧ p.sig = sig ∧
+          BodyEntry.CommittedEntry st r.key p.start (.graph g m) ∧ BodyStmt.BlockTrace p := by
+  obtain ⟨w,visits⟩ := BodyStmt.checkedStatements hc
+  refine ⟨w,?_⟩
+  intro lookup preserve step r c sig requested found
+  have link := lookup selected requested found
+  obtain ⟨v,mem,hit⟩ := link.hit
+  obtain ⟨i,pos⟩ := List.getElem?_of_mem mem
+  obtain ⟨key,actual,a,read,trace⟩ := visits i v pos
+  unfold BodyHistory.dispatched at hit
+  rw [read] at hit
+  cases actual with
+  | none => contradiction
+  | some actual =>
+    have same : key = r.key := eq_of_beq hit
+    subst key
+    obtain ⟨_,j,p,visit,owner,committed,block⟩ := trace
+    obtain ⟨item,unit,_⟩ := link.agree j p visit owner
+    have signature := (preserve visit).callable
+    rw [owner,found] at signature
+    exact ⟨j,p,visit,owner,item,unit,(Option.some.inj signature).symm,committed,block⟩
 
-structure LocalScope (b : St) (Γ : TyEnv) (c : Cx) : Prop where
-  receiver : b.body.hasSelf = true → ∃ x τ, c.self = some x ∧
-    Front.lay c.st Front.layDepth b.body.selfTy = some τ ∧ Γ x = some τ
-  locals : ∀ name t info, (b.body.scopes.findSome? fun sc => sc.lookup name) = some (t,info) →
-    ∃ x τ, (c.locals.lookup name = some x ∨
-      (c.locals.lookup name = none ∧ name = "self" ∧ c.self = some x)) ∧
-      Front.lay c.st Front.layDepth t = some τ ∧ Γ x = some τ
+/-- A draw spends one unit. Pick temporaries can extend the caller
+before the chosen name is installed. The suffix retains its checked
+state, output handler, final state and tail. -/
+theorem choiceSuffix {x : _root_.Surface.Ident} {path pat ann e s σ Δ z}
+    (reached : ActionReached rs d state before
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e s :: ss) tail z (k+1) Γ cx alg out)
+    (draw : BodyStmt.Draw (.mk (.path ⟨[x],path⟩) pat) e)
+    (ext : BodyStmt.Preserves cx Γ Δ)
+    (head : (Check.stepStmtAt d (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e s)).run before =
+      .ok ((),after))
+    (post : BodyStmt.Post st after (Δ.extend (cx.name x.text) σ) (cx.bind x.text)) :
+    ActionReached rs d state after ss tail z k (Δ.extend (cx.name x.text) σ)
+      (cx.bind x.text) alg out := by
+  obtain ⟨a,run,rest⟩ := BodyStmt.stepsCons reached.run
+  rw [head] at run
+  have eq := (Prod.mk.inj (Except.ok.inj run)).2
+  subst a
+  apply BodyStmt.actionSuffix (j := k) (cost := 1) reached head rest
+    (.choice draw ext post.frame.scope) post
+  exact Nat.lt_of_succ_lt_succ reached.site.budget
 
-/-- The environment at entry and after each fresh extension. In particular
-the receiver is independent of the spelling of the innermost binding. -/
-structure LocalReached (rs : BodyLimits.RequestRoots st) (b : St) (n : Nat)
-    (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) : Prop where
-  model : ∃ g m, Check.checkModel g m true = .ok st
-  selected : BodyLimits.roots st = .ok rs
-  withinLimits : BodyLimits.scan st = .ok ()
-  sameState : c.st = st
-  unit : b.cur = c.unit
-  owner : b.within.getD "" = c.key
-  recording : b.record = true
-  origin : (c.active = [] ∧ c.fn = "type_ok") ∨
-    ∃ root : BodyLimits.Root, c.active.getLast? = some root.key ∧
-      (root = rs.initial ∨ root = rs.next ∨ ∃ i : Nat, ∃ p, rs.tests[i]? = some p ∧ root = p.val) ∧
-      st.fnDefs.get? root.key = some (root.fn,root.unit)
-  recursive : ∀ x a r, (x,a,r) ∈ c.recs → Φ x = some (a,r)
-  scope : ∀ Δ, Extends Γ Δ → LocalScope b Δ c
-  fuel : 0 < n
+/-- Direct operands of reached statement suffixes. The caller supplies
+the checked suffix, including the actual pre-state of a let after its
+annotation and, for an ordinary step let, the negative action probe. -/
+inductive Operand (rs : BodyLimits.RequestRoots st) (Γ : TyEnv) (c : Cx) :
+    Nat → St → SExpr → Option Check.Ty → Nat → Prop where
+  | predicate {d b e want v z n τ}
+      (tail : ValueReached rs d want b [] e v z (n+1) Γ c τ) :
+      Operand rs Γ c d b e want n
+  | binding {d b p ann e s rest last result v z n τ w u}
+      (suffix : ValueReached rs d result b (.let_ p ann e s :: rest) last v z (n+2) Γ c τ)
+      (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
+      Operand rs Γ c d u e w n
+  | guard {Φ F} {alg : Alg Φ F} {out : Out Φ F} {d state b e s rest last z n}
+      (suffix : ActionReached rs (d+1) state b (.require e s :: rest) last z (n+2) Γ c alg out) :
+      Operand rs Γ c d b e (some .bool) n
+  | matching {Φ F} {alg : Alg Φ F} {out : Out Φ F} {d state b p e s rest last z n}
+      (suffix : ActionReached rs (d+1) state b (.requireLet p e s :: rest) last z (n+1) Γ c alg out) :
+      Operand rs Γ c d b e none n
+  | stepLet {Φ F} {alg : Alg Φ F} {out : Out Φ F} {d state b p ann e s rest last z n w u a}
+      (suffix : ActionReached rs (d+1) state b (.let_ p ann e s :: rest) last z (n+3) Γ c alg out)
+      (plain : ¬ BodyStmt.Draw p e)
+      (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
+      (probe : (Check.actionCallAt d e).run u = .ok (none,a)) :
+      Operand rs Γ c d a e w n
+  | choice {Φ F} {alg : Alg Φ F} {out : Out Φ F}
+      {d state b p ann e s rest last z n w u one path fn label arg pos}
+      (suffix : ActionReached rs (d+1) state b (.let_ p ann e s :: rest) last z (n+1) Γ c alg out)
+      (call : e = .mk (.call (.mk (.path ⟨[one],path⟩) fn) [.mk label arg]) pos)
+      (name : one.text = "one_of")
+      (annotation : (ann.mapM (Check.tyAt d)).run b = .ok (w,u)) :
+      Operand rs Γ c d u arg (w.map Check.Ty.set) n
+  | stepValue {Φ F} {alg : Alg Φ F} {out : Out Φ F} {d state b e z n u}
+      (tail : ActionReached rs (d+1) state b [] e z (n+2) Γ c alg out)
+      (probe : (Check.actionCallAt d e).run b = .ok (none,u))
+      (value : ∃ v, (Check.exprAt d e (some state)).run u = .ok (v,z)) :
+      Operand rs Γ c d u e (some state) n
+
+/-- A Boolean quantifier in a guard consumes the guard check. The
+remainder starts at exactly its post-state, even for an empty suffix. -/
+theorem guardOperand {e : SExpr} {z : St}
+    (h : ActionReached rs (d+1) state before (.require e sp :: ss) tail z (k+2) Γ cx alg out) :
+    Operand rs Γ cx d before e (some .bool) k ∧
+      ∃ v m, (Check.exprAt d e (some .bool)).run before = .ok (v,m) ∧
+        BodyStmt.Suffixes (d+1) state tail z true none m ss := by
+  obtain ⟨m,head,rest⟩ := BodyStmt.stepsCons h.run
+  obtain ⟨v,check⟩ := BodyStmt.guardRun head
+  exact ⟨.guard h,v,m,check,BodyStmt.actionSuffixes rest⟩
+
+/-- Unpack the last step of the reached suffix before opening the
+quantifier scope. Either body starts at the final binder state. -/
+theorem anyVisit {b : _root_.Surface.AnyBody} {z : St}
+    (h : ActionReached rs (d+1) state before [] (.mk (.any bs b) sp) z k Γ cx alg out) :
+    ∃ s r a t, Check.enter.run before = .ok ((),s) ∧
+      (Check.bindersAt d bs false).run s = .ok (r,a) ∧
+      (match b with
+       | .block body => (Check.stepBlockAt d body state).run a = .ok ((),t)
+       | .arms es => (branches d state es).run a = .ok ((),t)) ∧
+      Check.leave.run t = .ok ((),z) := by
+  have suffix := BodyStmt.actionSuffixes h.run
+  cases suffix with
+  | action run =>
+    cases b with
+    | block body =>
+      rw [anyBlockRun] at run
+      obtain ⟨s,t,enter,inside,leave⟩ := BodyHistory.scopeRun run
+      obtain ⟨r,a,binders,child⟩ := BodyHistory.bindRun inside
+      exact ⟨s,r,a,t,enter,binders,child,leave⟩
+    | arms es =>
+      rw [armsRun] at run
+      obtain ⟨s,t,enter,inside,leave⟩ := BodyHistory.scopeRun run
+      obtain ⟨r,a,binders,child⟩ := BodyHistory.bindRun inside
+      exact ⟨s,r,a,t,enter,binders,child,leave⟩
 
 /-- The expected-value check runs after recording the intrinsic result.
 Translation at the outer occurrence uses the effective result layout. -/
 structure LocalValue (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St)
     (e : SExpr) (want : Option Check.Ty) (raw : V) (mid : St)
     (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty) : Prop where
-  reached : LocalReached rs b n Φ Γ c
+  operand : Operand rs Γ c (d+2) b e want n
+  selected : BodyLimits.roots st = .ok rs
+  sameState : c.st = st
+  frame : BodyStmt.Frame b Γ c
+  recursive : ∀ x a r, (x,a,r) ∈ c.recs → Φ x = some (a,r)
+  fuel : 0 < n
   site : BodyLimits.site c e.sp = .ok ()
   body : (Check.exprBodyAt d e want).run b = .ok (raw,mid)
   accepts : ∀ t, want = some t → Check.compatible raw.ty t = true
@@ -354,59 +457,17 @@ structure LocalBlock (d : Nat) (b : St) (block : SBlock) (t : Check.Ty) (τ : Ty
     Check.compatible v.ty t = true ∧ Front.lay st Front.layDepth v.ty = some τ
   result : Front.lay st Front.layDepth t = some τ
 
-/-- Exactly the step loop inside the block scope, including the empty suffix. -/
-def stepsFrom (d : Nat) (state : Check.Ty) (ss : List SStmt) (tail : SExpr) : Check.M Unit := do
-  for s in ss do Check.stepStmtAt d s
-  Check.stepAt d tail state
-
-theorem stepsRun (pos : Span) :
-    Check.stepBlockAt (d+1) (.mk ss tail pos) state = Check.scope (stepsFrom d state ss tail) := by
-  rw [Check.stepBlockAt]
-  rfl
-
-/-- A saved continuation remembers the caller's result and remaining code.
-A Boolean observation has no obligation to return the action's state. -/
-inductive LocalReturn where
-  | top (result : Ty)
-  | enabled
-  | stepsTo (target : Var)
-  | bind (pat : _root_.Surface.Pattern) (state : Check.Ty)
-      (ss : List SStmt) (tail : SExpr) (outer : LocalReturn)
-
-inductive LocalHandles (Φ : FnTyEnv) (Γ : TyEnv) :
-    LocalReturn → Ty → (F : TyEnv → Type) → Alg Φ F → Out Φ F → Prop where
-  | top (τ : Ty) : LocalHandles Φ Γ (.top τ) τ _ (Alg.act Φ τ) (Out.top τ)
-  | enabled (τ : Ty) : LocalHandles Φ Γ .enabled τ _ (Alg.enabled Φ) Out.enabled
-  | stepsTo {x τ} (bound : Γ x = some τ) :
-    LocalHandles Φ Γ (.stepsTo x) τ _ (Alg.enabled Φ)
-      ⟨fun _ v => do return Tm.eq (← v.at τ "a step's value") (← varAt x τ)⟩
-  | bind {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F}
-      {d state b z ss tail outer σ τ} (pat : _root_.Surface.Pattern)
-      (caller : Cx) (tmp : Var) (lets : List (PLet Φ)) (fuel : Nat)
-      (suffix : (stepsFrom d state ss tail).run b = .ok ((),z))
-      (layout : Front.lay caller.st Front.layDepth state = some σ)
-      (saved : LocalHandles Φ Γ outer σ F alg out) :
-    LocalHandles Φ Γ (.bind pat state ss tail outer) τ F alg
-      ⟨fun Δ v => do
-        return alg.letAct tmp (← v.at τ "an action's value") (← wrapLetsA alg lets
-          (Δ.extend tmp τ) fun Ξ => trBlockA fuel Φ Ξ caller F alg out ss tail)⟩
-
-structure LocalSteps (rs : BodyLimits.RequestRoots st) (d : Nat) (b : St) (state : Check.Ty)
-    (ss : List SStmt) (tail : SExpr) (z : St) (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
-    (c : Cx) (τ : Ty) (ret : LocalReturn) (alg : Alg Φ F) (out : Out Φ F) : Prop where
-  reached : LocalReached rs b n Φ Γ c
-  checked : (stepsFrom d state ss tail).run b = .ok ((),z)
-  layout : Front.lay st Front.layDepth state = some τ
-  handles : ∀ Δ, Extends Γ Δ → LocalHandles Φ Δ ret τ F alg out
-  tailFuel : ss.length + 1 < n
-
 /-- A prefix visits actual binders, carries both checker accumulators, and
 spends one unit per binder. The suffix is not a second root. -/
 structure LocalBinders (rs : BodyLimits.RequestRoots st) (d : Nat)
     (start : St) (whole : List SBinder) (budget : Nat) (base : TyEnv) (parent : Cx)
     (b : St) (acc : History) (bs : List SBinder) (n : Nat)
     (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) : Prop where
-  reached : LocalReached rs b (n+1) Φ Γ c
+  selected : BodyLimits.roots st = .ok rs
+  scan : BodyLimits.scan st = .ok ()
+  frame : BodyStmt.Frame b Γ c
+  sameState : c.st = st
+  recursive : ∀ x a r, (x,a,r) ∈ c.recs → Φ x = some (a,r)
   prefixRun : ∃ prior, whole = prior ++ bs ∧
     (bindersFrom d false ([],[]) prior).run start = .ok (acc,b) ∧
     n + prior.length = budget
@@ -428,8 +489,8 @@ theorem selfAvailable {v : V} {want : Option Check.Ty} {τ : Ty} {Δ : TyEnv}
   · change Except.ok (ε := Check.Diag) (({ ty := before.body.selfTy } : V),before) =
       .ok (v,after) at run
     cases run
-    obtain ⟨x,σ,name,layout,bound⟩ := (h.reached.scope Δ ext).receiver has
-    rw [h.reached.sameState] at layout
+    obtain ⟨x,σ,name,layout,bound⟩ := (BodyEntry.scopeExtend h.frame.scope ext).receiver has
+    rw [h.sameState] at layout
     exact ⟨x,σ,name,layout,bound⟩
 
 theorem noMissingSelf {v : V} {want : Option Check.Ty} {τ : Ty}
@@ -455,26 +516,17 @@ theorem noBoolResultAtInt {b : SBlock} (h : LocalBlock d before b .bool .int st)
   change some Ty.bool = some Ty.int at layout
   contradiction
 
-theorem LocalHandles.topLayout {τ σ : Ty}
-    (h : LocalHandles Φ Γ (.top σ) τ F alg out) : τ = σ := by
-  cases h
-  rfl
-
-theorem noBoolActionAtInt {z : St} {τ : Ty}
-    (h : LocalSteps rs d before .bool ss tail z k Φ Γ cx τ (.top .int)
-      (Alg.act Φ .int) (Out.top .int)) : False := by
-  have same := (h.handles Γ (fun _ _ eq => eq)).topLayout
-  have layout := h.layout
-  rw [same] at layout
-  change some (Ty.bool) = some Ty.int at layout
-  contradiction
+theorem noBoolActionAtInt
+    (h : ActionReached rs d .bool before ss tail after k Γ cx
+      (Alg.act Φ .int) (Out.top .int)) : False :=
+  BodyStmt.noBoolToIntReturn h
 
 /- Each example is a local step of the pending mutual induction. The
 checked consumer, target type and suffix are fixed before generalizing
 over fresh environments and the remaining list. -/
 section
 variable {start mid finish : St} {raw : V} {want : Option Check.Ty} {τ : Ty}
-  {base : TyEnv} {ret : LocalReturn}
+  {base : TyEnv}
 
 example (all : Bool) (blockSpan : Span) (selected : BodyLimits.roots st = .ok rs)
     (outer : LocalValue rs (d+2) start
@@ -500,8 +552,8 @@ example (all : Bool) (blockSpan : Span) (selected : BodyLimits.roots st = .ok rs
     sorry -- type domain: same pattern law and substitution-stable type lookup
 
 example (b : _root_.Surface.AnyBody) (selected : BodyLimits.roots st = .ok rs)
-    (outer : LocalSteps rs (d+2) start state [] (.mk (.any bs b) sp) finish (k+3)
-      Φ base cx τ ret alg out)
+    (outer : ActionReached rs (d+2) state start [] (.mk (.any bs b) sp) finish (k+3)
+      base cx alg out)
     (enter : Check.enter.run start = .ok ((),before))
     (run : (Check.bindersAt (d+1) bs false).run before = .ok (result,after))
     (checked : match b with
@@ -509,12 +561,12 @@ example (b : _root_.Surface.AnyBody) (selected : BodyLimits.roots st = .ok rs)
       | .arms es => ∃ last, (branches (d+1) state es).run after = .ok ((),last))
     (block : ∀ stmts last pos n Δ c, b = .block (.mk stmts last pos) →
       LocalBinders rs d before bs k base cx after result [] n Φ Δ c →
-      LocalHandles Φ Δ ret τ F alg out →
+      ∀ τ, Front.lay st Front.layDepth state = some τ → BodyStmt.Handles Φ τ F alg out →
       ∀ z, (Check.stepBlockAt (d+1) (.mk stmts last pos) state).run after = .ok ((),z) →
       ∃ a, trBlockA n Φ Δ c F alg out stmts last = .ok a)
     (branch : ∀ es n Δ c, b = .arms es →
       LocalBinders rs d before bs k base cx after result [] n Φ Δ c →
-      LocalHandles Φ Δ ret τ F alg out →
+      ∀ τ, Front.lay st Front.layDepth state = some τ → BodyStmt.Handles Φ τ F alg out →
       ∀ s m e, e ∈ es → (Check.stepBranchAt (d+1) e state).run s = .ok ((),m) →
         BodyLimits.SpanInjective st → BodyLimits.Declaration.Distinct st →
         ∃ a, trA n Φ Δ c F alg out e = .ok a) :
@@ -524,19 +576,19 @@ example (b : _root_.Surface.AnyBody) (selected : BodyLimits.roots st = .ok rs)
     LocalBinders rs d before bs k base cx s a xs n Φ Δ c →
     ∃ v, trAny (n+1) Φ Δ c F alg out xs b = .ok v) ?_ ?_ ?_
   · intro n Δ c reached
-    have handles := outer.handles Δ reached.environment
+    obtain ⟨σ,layout,handles⟩ := outer.continuation
     cases b with
     | block z =>
       obtain ⟨stmts,last,pos⟩ := z
       obtain ⟨endState,hcheck⟩ := checked
-      obtain ⟨v,h⟩ := block stmts last pos n Δ c rfl reached handles endState hcheck
+      obtain ⟨v,h⟩ := block stmts last pos n Δ c rfl reached σ layout handles endState hcheck
       exact ⟨v,anyBlock pos h⟩
     | arms es =>
       obtain ⟨endState,hcheck⟩ := checked
-      have eq := reached.reached.sameState
+      have eq := reached.sameState
       subst st
       obtain ⟨as,_,h⟩ := anyArms (cx := c) (alg := alg) (out := out) (Γ := Δ) (k := n)
-        selected hcheck (branch es n Δ c rfl reached handles)
+        selected hcheck (branch es n Δ c rfl reached σ layout handles)
       exact ⟨alg.any as,h⟩
   · intro s m a r p e pos rest head next spans ih n Δ c reached
     cases mapsBinder (.mk p (.in_ e) pos) with
@@ -577,7 +629,7 @@ example (selected : BodyLimits.roots st = .ok rs)
 end
 
 section
-variable {want : Option Check.Ty} {v : V} {τ : Ty} {ret : LocalReturn} {z : St}
+variable {want : Option Check.Ty} {v : V} {τ : Ty} {z : St}
 
 example (items : List SExpr)
     (reached : LocalValue rs (d+1) before (.mk (.set items) sp) want v after k Φ Γ cx τ) :
@@ -655,7 +707,14 @@ example (lo hi : SExpr) (inc : Bool)
   sorry -- effective endpoint and outer coercions for rangeValue
 
 example (lo hi : SExpr) (inc : Bool) (l h : String)
-    (reached : LocalReached rs before k Φ Γ cx)
+    {start source : St} {budget : Nat} {base : TyEnv} {parent : Cx}
+    (pattern : _root_.Surface.Pattern) (pos : Span) (rest whole : List SBinder)
+    (body : _root_.Surface.AnyBody) (site : Span)
+    (outer : ActionReached rs (d+4) state source [] (.mk (.any whole body) site) z
+      (budget+3) base parent alg out)
+    (entered : Check.enter.run source = .ok ((),start))
+    (reached : LocalBinders rs (d+2) start whole budget base parent before acc
+      (.mk pattern (.type (.mk (.range lo hi inc) sp)) pos :: rest) (k+1) Φ Γ cx)
     (run : (Check.tyAt (d+1) (.mk (.range lo hi inc) sp)).run before = .ok (.range l h,after))
     (bounds : ∃ m, (Check.boundConstAt d lo false).run before = .ok (l,m) ∧
       (Check.boundConstAt d hi (!inc)).run m = .ok (h,after)) :
@@ -664,24 +723,24 @@ example (lo hi : SExpr) (inc : Bool) (l h : String)
 
 example (x : _root_.Surface.Ident) (set : SExpr) (b : SBlock)
     (run : (Check.stepAt (d+1) (.mk (.random x set b) sp) state).run before = .ok ((),after))
-    (reached : LocalSteps rs (d+1) before state [] (.mk (.random x set b) sp) after
-      (k+1) Φ Γ cx τ ret alg out) :
+    (reached : ActionReached rs (d+1) state before [] (.mk (.random x set b) sp) after
+      (k+1) Γ cx alg out) :
     ∃ a, trA k Φ Γ cx F alg out (.mk (.random x set b) sp) = .ok a := by
   sorry -- effective element type and block layout under the draw
 
 example (pos : Span) (p : _root_.Surface.Pattern) (ann : Option _root_.Surface.TypeExpr)
     (path : _root_.Surface.Path) (callSite : Span) (arg : SExpr) (name : Check.pathText path = "one_of")
-    (run : (Check.stepStmtAt (d+1) (.let_ p ann
-      (.mk (.call (.mk (.path path) callSite) [.mk none arg]) sp) pos)).run before = .ok ((),after))
-    (reached : LocalSteps rs (d+1) before state (.let_ p ann
+    (reached : ActionReached rs (d+1) state before (.let_ p ann
       (.mk (.call (.mk (.path path) callSite) [.mk none arg]) sp) pos :: ss) tail z (k+1)
-      Φ Γ cx τ ret alg out)
-    (rest : (stepsFrom (d+1) state ss tail).run after = .ok ((),z))
-    (suffix : ∀ Δ c, LocalSteps rs (d+1) after state ss tail z k Φ Δ c τ ret alg out →
+      Γ cx alg out)
+    (suffix : ∀ m Δ c, ActionReached rs (d+1) state m ss tail z k Δ c alg out →
       ∃ a, trBlockA k Φ Δ c F alg out ss tail = .ok a) :
     ∃ a, trBlockA (k+1) Φ Γ cx F alg out (.let_ p ann
       (.mk (.call (.mk (.path path) callSite) [.mk none arg]) sp) pos :: ss) tail = .ok a := by
-  by_cases maps : ∃ i u v x y, arg.k = .call (.mk (.path ⟨[i],u⟩) v) [x,y] ∧ i.text = "maps"
+  obtain ⟨m,run,rest⟩ := BodyStmt.stepsCons reached.run
+  have head := BodyStmt.actionHead run
+  have checked := BodyStmt.actionSuffixes rest
+  by_cases maps : ∃ keys vals, BodyStmt.Maps arg keys vals
   · sorry -- annotation in original scope, closed-key agreement and continuation after each pick
   · sorry -- annotation in original scope, element layout and suffix under the chosen name
 end
