@@ -365,7 +365,7 @@ targets for the general proof.
 
 `experimental-whole-batch` builds `BodyExpr` and `BodyExprMatch` and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 165 named results for dependencies outside `propext`,
+It checks 166 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate

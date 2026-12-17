@@ -49,8 +49,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``fieldRun, ``storedLayout, ``parsedMagnitude, ``PathBudget.digits, ``coerceLayout,
     ``eraseLayout, ``joinedLeftLayout, ``lessRun, ``subsetBinary, ``lessBinary,
     ``Descent.lessTerm, ``contextIndexRun, ``armOrder.perm, ``matchRun,
-    ``ArmSteps.rowIndices, ``sourceRows, ``ArmSchedule.atIndex, ``ArmPlan.translate,
-    ``Descent.matchTerm, ``BoolArms.ordered, ``ArmWork.plan]
+    ``ArmSteps.rowIndices, ``sourceRows, ``sourceRows_indices, ``ArmSchedule.atIndex,
+    ``ArmPlan.translate, ``Descent.matchTerm, ``BoolArms.ordered, ``ArmWork.plan]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
