@@ -96,8 +96,7 @@ def join (a r : PRes Φ) : PRes Φ :=
 
 theorem Valid.joined (first : Valid x ξ b u c a) (next : Valid x ξ u z a.cx r)
     (safe : Protected c x) : Valid x ξ b z c (join a r) := by
-  refine ⟨⟨next.state.trans first.state,next.unit.trans first.unit,?_,?_⟩,?_,
-    together first.test next.test,?_⟩
+  refine ⟨⟨next.state.trans first.state,next.unit.trans first.unit,?_,?_⟩,?_,together first.test next.test,?_⟩
   · intro y h
     obtain ⟨h₁,keep₁⟩ := first.keep y h
     obtain ⟨h₂,keep₂⟩ := next.keep y h₁

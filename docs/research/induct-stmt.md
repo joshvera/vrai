@@ -116,7 +116,7 @@ six units and the same action translates.
 [BodyStmtPattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtPattern.lean)
 proves the three-unit minimum for a resolved fieldless constructor.
 `bareConstructorScanned` derives that budget from the actual scan,
-including when a qualified name resolves by its final segment. A
+using the source unit and the same scoped lookup as translation. A
 readable sum then gives a condition and no lets.
 `WholeBodyStmtTest` runs both translations and evaluates the condition
 at six. Round 12 (`899e6965`) charges the empty payload traversal. The
@@ -477,7 +477,7 @@ integer (including fixed width), path, positional, named and tuple
 patterns. The scanner excludes bit-vector syntax and nested alternatives.
 `Fields.run` uses the scan at each field's remaining fuel. Named fields
 use the declaration index in the order written, including shorthand.
-`Guard.SameSource` keeps the scanner's recording state and source unit
+The induction keeps the scanner's recording state and source unit
 through every earlier field and payload binding. Both facts follow from
 the caller context at the guard.
 

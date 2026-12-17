@@ -462,7 +462,7 @@ theorem actionCases {state} (selected : BodyLimits.roots st = .ok rs)
       have layout := lay
       rw [← here.site.finalState] at layout
       obtain ⟨r,run,test,ready,owner',scope'⟩ := Guard.matching (Φ := Φ) (a := scanCx c)
-        frame here.site.path.separate here.site.path.spare ⟨rfl,rfl⟩
+        frame here.site.path.separate here.site.path.spare rfl rfl
         (ih.constructors here.site expr pat) pat miss layout seen
       exact ⟨_,_,σ,t,r,expr,lay,term,run,test,ready,patternPost here.site.finalState
         ((patternCaller Φ n).1 _ _ _ _ _ _ run) here.site.frame

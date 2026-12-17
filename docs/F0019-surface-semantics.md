@@ -162,7 +162,7 @@ for every semantic index. Ordinary aliases and constants resolve in their
 own unit with an empty substitution. Generic declarations bind their own
 parameters. Concrete impl patterns resolve in the declaring unit with
 only the bindings already matched for that impl. Replaying calls in the
-same order can repeat a wrong choice. The [first-use control](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1186)
+same order can repeat a wrong choice. The [first-use control](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1209)
 checks both the selected declaration and the evaluated initial state.
 
 At `8f9978f3`, Rust [lowering](../spock/crates/spock_types/src/lower/generics.rs#L443)
@@ -193,8 +193,16 @@ sequential matching could succeed.
 
 Pattern paths in the input graph can have zero segments. After constructor
 lookup, the checker and translator bind both `[]` and `[""]` to the empty
-name. Both stop sequential matching. A qualified path must resolve to a
-constructor.
+name. Both select ordered matching on a variant and stop at that arm.
+A qualified path must resolve to a constructor.
+
+For both values and actions the body scan uses the checked payload type
+to distinguish a constructor test from a binding. In `Some(None)` against
+`Option<Option<Bool>>`, the inner `None` tests the payload. The scan visits
+a later `Some(_)` arm and reports `EmptyLiteralType` there for `{}` at
+`Bool`. Against `Option<Bool>`, the same name binds the Boolean and covers
+every `Some`. The [controls](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1592)
+also exercise named fields and shorthand.
 
 Equality and inequality use the recorded operands' layouts to select the
 bitvector path. For `State { x: u8 }`, that path checks both operands at
@@ -223,7 +231,7 @@ The scan resolves each reached let annotation with the checker's type
 arguments and `Self` binding. It compares the full annotation type with
 the translator's replay because the recorded right-hand side may precede
 coercion. A plain value let can recover bare `Self` from a recorded struct.
-If [replay fails or disagrees](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1392),
+If [replay fails or disagrees](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L1424),
 the scan reports `AnnotationScope` at the annotation before applying Nat
 rules, including for choices and bound actions.
 
@@ -1437,6 +1445,26 @@ scoped local, even for identifiers supplied directly in a graph.
 `generated_ne_state` covers the reserved names `self` and `next`.
 Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
 named `__m` or `__p` remain visible in arm bodies.
+
+For both expressions and steps the translator and the body scanner use
+`Cx.lookupCtor` at the checked type and the source unit. An exact name on
+that type takes precedence. Otherwise the checker resolves the original path,
+including imported, aliased and generic constructors. An identifier containing
+`::` is a single name. A unique global hit must belong to the checked type,
+and its declaration index determines the fields. A failed lookup for a
+positional or named pattern cannot stand for an empty payload.
+
+Flat dispatch checks that each constructor path ends in the resolved
+declaration's name. Other spellings and whole-value bindings, including
+those inside or-patterns, use ordered matching. This keeps a later wildcard
+from taking the place of the selected arm.
+
+Inside a positional or named payload, the field type determines whether a
+bare name tests a constructor. For example, `Failure(Off)` must skip
+`Failure(On)` when the field has type `Off | On`. Flat dispatch defers to
+ordered matching for these tests. `just variant-binder-test` compares both
+steps and predicates with Spock IR, including the transition from `On` to
+`Off`, and checks that the VM and Lean both report the failing invariants.
 
 A speculative match or comprehension retries only after a completed refusal. Exhaustion
 propagates, so increasing the budget cannot switch one successful translation to another.
