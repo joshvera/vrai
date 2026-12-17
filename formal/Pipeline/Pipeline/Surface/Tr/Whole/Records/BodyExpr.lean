@@ -209,6 +209,160 @@ example (h : ExprReached rs d before e (some .int) v after result out k Φ Γ cx
   change false = true at ok
   contradiction
 
+/-- The shared scan projection still needed for visited subexpressions.
+The extra path step pays for trPath. Subtraction on child edges saturates
+at zero, so no positive budget is built into the syntax of a path. -/
+def PathBudget (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b x w n}, ValuePath rs c i b x w n →
+    BodyLimits.site c x.sp = .ok () ∧ 0 < n ∧
+    (∀ p, x.k = .path p → 1 < n)
+
+/-- Only the lexical fields of a preceding operand must be preserved.
+The typed, resolution and instance recordings are free to change. -/
+def PathStable (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b x w n y z}, ValuePath rs c i b x w n →
+    (Check.exprAt i x w).run b = .ok (y,z) → Preserves b z
+
+def LogicPlain (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b op l r sp w n}, ValuePath rs c i b (.mk (.binary op l r) sp) w n →
+    Logical op → c.wantAtRec c.unit sp = none
+
+/-- The recursive call is indexed by the smaller intrinsic body check.
+Its caller supplies the actual continuation, never a translated child. -/
+structure Descent (rs : BodyLimits.RequestRoots st) (depth : Nat) (Φ : FnTyEnv)
+    (Γ : TyEnv) (c : Cx) : Prop where
+  selected : BodyLimits.roots st = .ok rs
+  scan : BodyLimits.scan st = .ok ()
+  functions : Φ = FnTyEnv.empty
+  budget : PathBudget rs c
+  stable : PathStable rs c
+  recur : ∀ i, i ≤ depth → ∀ b x w v m y z n τ,
+    ExprReached rs i b x w v m y z (n+1) Φ Γ c τ →
+    ∃ a, tr (n+1) Φ Γ c x = .ok ⟨τ,a⟩
+
+variable {i n : Nat}
+
+theorem Descent.child (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (path : ValuePath rs cx i before e want n) (frame : Frame st before Γ cx)
+    (run : (Check.exprAt i e want).run before = .ok (result,out))
+    (layout : ∀ j raw mid, Trace j before e want raw mid result out →
+      Front.lay st Front.layDepth result.ty = some τ) :
+    ∃ a, tr n Φ Γ cx e = .ok ⟨τ,a⟩ := by
+  obtain ⟨j,raw,mid,rfl,trace⟩ := traceExpr run
+  obtain ⟨site,pos,_⟩ := go.budget path
+  cases n with
+  | zero => contradiction
+  | succ m =>
+    exact go.recur j (by omega) _ _ _ _ _ _ _ m τ
+      ⟨trace,frame,go.selected,go.scan,path,go.functions,site,layout _ _ _ trace⟩
+
+theorem boolAt {a : Tm Φ Γ .bool} (h : tr n Φ Γ cx e = .ok ⟨.bool,a⟩) :
+    trAt (n+1) Φ Γ cx .bool e = .ok a := by
+  simp only [trAt.eq_def,h] <;> rfl
+
+theorem logicTerm {op : BinaryOp} {l r : SExpr} {a b : Tm Φ Γ .bool} (opKind : Logical op)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (left : trAt k Φ Γ cx .bool l = .ok a) (right : trAt k Φ Γ cx .bool r = .ok b) :
+    ∃ t, tr (k+2) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,t⟩ := by
+  rcases opKind with rfl | rfl | rfl
+  · refine ⟨Tm.and a b,?_⟩
+    rw [tr,plain,trBinary]
+    cases (bvAt cx l.sp <|> bvAt cx r.sp) with
+    | none => simp only [left,right] <;> rfl
+    | some bits => cases bits; simp only [left,right] <;> rfl
+  · exact ⟨_,Families.Boolean.disjunction plain left right⟩
+  · exact ⟨_,Families.Boolean.implication plain left right⟩
+
+/-- Rebuild flattened Boolean syntax by induction on the checker spine.
+Only leaves go through the depth IH. Each right sibling starts after the
+complete left run, including any intermediate recording effects. -/
+theorem Descent.logic {op j} (go : Descent rs d Φ Γ cx) (le : i ≤ d)
+    (logical : Logical op) (direct : LogicPlain rs cx)
+    (tree : Spine op i j before e after)
+    (path : ValuePath rs cx j before e want n) (frame : Frame st before Γ cx)
+    (atLeaf : j = i → want = some .bool) :
+    Frame st after Γ cx ∧ ∃ a, tr n Φ Γ cx e = .ok ⟨.bool,a⟩ := by
+  induction tree generalizing want n with
+  | leaf run =>
+    have same := atLeaf rfl
+    subst want
+    exact ⟨frame.transport (go.stable path run),
+      go.child le path frame run (fun _ _ _ trace => trace.boolLayout)⟩
+  | @branch j b l a r v z s left right ih =>
+    have plain := direct path logical
+    have lp := ValuePath.logicLeft path logical plain left
+    have rp := ValuePath.logicRight path logical plain left
+    obtain ⟨mid,_,lt⟩ := ih lp frame (fun _ => rfl)
+    obtain ⟨_,rt⟩ := go.child le rp mid right (τ := .bool) (fun _ _ _ trace => trace.boolLayout)
+    refine ⟨mid.transport (go.stable rp right),?_⟩
+    have pos := (go.budget lp).2.1
+    have term := logicTerm logical plain (boolAt lt) (boolAt rt)
+    rwa [show n-3+1+2 = n by omega] at term
+
+theorem Descent.intervalTerm {lo hi : SExpr} {inclusive : Bool}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.range lo hi inclusive) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.range lo hi inclusive) sp) want).run before =
+      .ok (v,after)) :
+    v.ty = .set .int ∧
+      ∃ a, tr (n+1) Φ Γ cx (.mk (.range lo hi inclusive) sp) = .ok ⟨.set .int,a⟩ := by
+  obtain ⟨ty,_,mid,_,left,right⟩ := intervalRun run
+  have lp := ValuePath.endpoint (u := before) (x := lo) path plain (.inl ⟨rfl,rfl⟩)
+  have rp := ValuePath.endpoint (u := mid) (x := hi) path plain (.inr ⟨rfl,_,left⟩)
+  obtain ⟨_,lt⟩ := go.child (τ := .int) (Nat.le_refl _) lp frame left (fun _ _ _ trace => trace.intLayout)
+  have next := frame.transport (go.stable lp left)
+  obtain ⟨_,rt⟩ := go.child (τ := .int) (Nat.le_refl _) rp next right (fun _ _ _ trace => trace.intLayout)
+  have pos := (go.budget lp).2.1
+  have l := intAt lt
+  have r := intAt rt
+  rw [show n+1-2+1 = n by omega] at l r
+  exact ⟨ty,_,interval inclusive plain l r⟩
+
+theorem Descent.notTerm {x : SExpr}
+    (go : Descent rs d Φ Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.unary .not x) sp) want (n+1))
+    (run : (Check.exprBodyAt (d+1) (.mk (.unary .not x) sp) want).run before = .ok (v,after))
+    (noBits : ∀ a u, (Check.exprAt d x none).run before = .ok (a,u) → Check.isBv a.ty ≠ true) :
+    v.ty = .bool ∧ ∃ a, tr (n+1) Φ Γ cx (.mk (.unary .not x) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨a,u,child,bits | ⟨arg,ty⟩⟩ := notRun run
+  · exact False.elim (noBits a u child bits)
+  have p := ValuePath.negated path plain
+  obtain ⟨_,t⟩ := go.child (τ := .bool) (Nat.le_refl _) p frame child (by rw [arg]; intros; rfl)
+  have pos := (go.budget p).2.1
+  have term := boolAt t
+  rw [show n+1-2+1 = n by omega] at term
+  exact ⟨ty,_,negation plain term⟩
+
+theorem Descent.binaryLogic {op : BinaryOp} {l r : SExpr}
+    (go : Descent rs d Φ Γ cx) (logical : Logical op) (direct : LogicPlain rs cx)
+    (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.binary op l r) sp) want n)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run before =
+        .ok (v,after)) :
+    v.ty = .bool ∧ ∃ a, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,a⟩ := by
+  obtain ⟨i,rfl,ty,tree⟩ := logicRun logical run
+  exact ⟨ty,(go.logic (by omega) logical direct tree path frame (by omega)).2⟩
+
+theorem lexicalRead {p : _root_.Surface.Path} {name : String} {t : Check.Ty} {info}
+    (frame : Frame st before Γ cx) (plain : cx.wantAtRec cx.unit sp = none)
+    (resolved : cx.resAtRec cx.unit p.span = some (.local_ name))
+    (visible : (before.body.scopes.findSome? fun sc => sc.lookup name) = some (t,info)) :
+    ∃ τ, Front.lay st Front.layDepth t = some τ ∧
+      ∃ a, tr (k+2) Φ Γ cx (.mk (.path p) sp) = .ok ⟨τ,a⟩ := by
+  obtain ⟨x,τ,read,layout,bound⟩ := frame.scope.visible _ _ _ visible
+  rw [frame.finalState] at layout
+  rcases read with hit | ⟨miss,rfl,self⟩
+  · exact ⟨τ,layout,_,localRead plain resolved hit bound⟩
+  · refine ⟨τ,layout,⟨.var x,.var bound⟩,?_⟩
+    rw [tr,plain]
+    change trPath (k+1) Φ Γ cx p.span sp = _
+    rw [trPath]
+    simp only [Cx.res,resolved,Bind.bind,Except.bind,Pure.pure,Except.pure,miss,
+      Cx.receiverFor,beq_self_eq_true,↓reduceIte,self]
+    exact variableRead bound
+
 set_option maxHeartbeats 1000000 in
 example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ cx τ) :
     ∃ t, tr (k+1) Φ Γ cx e = .ok ⟨τ,t⟩ := by
@@ -216,6 +370,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     ExprReached rs i b x w r z y q (n+1) f g c t →
     ∃ a, tr (n+1) f g c x = .ok ⟨t,a⟩) ?_ result out k Φ Γ cx τ visit
   intro depth b kind s w r z checked spans ih value last n Φ Γ c target reached
+  have budget : PathBudget rs c := by
+    sorry -- scanPathBudget: project site and positive fuel from the selected body scan
+  have stable : PathStable rs c := by
+    sorry -- operandFrame: restore scope, owner and recording mode after a successful operand
+  have go : Descent rs depth Φ Γ c :=
+    ⟨reached.selected,reached.scan,reached.functions,budget,stable,
+      fun i le b x w v m y z n τ h => ih i le b x w v m h.body y z n Φ Γ c τ h⟩
   by_cases direct : c.wantAtRec c.unit s = none ∧
       Front.lay st Front.layDepth r.ty = some target
   case neg =>
@@ -262,14 +423,14 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | some res =>
       cases res with
       | local_ name =>
-        cases lookup : c.locals.lookup name with
-        | some x =>
-          have binding : ∃ τ m, Front.lay st Front.layDepth r.ty = some τ ∧
-              n = m+1 ∧ Γ x = some τ := by
-            sorry -- effective lexical binding agrees with checker scope and path budget
-          obtain ⟨τ,m,layout,rfl,bound⟩ := binding
-          exact ⟨_,layout,_,localRead plain resolution lookup bound⟩
-        | none => sorry -- receiver fallback only after lexical miss for self
+        have binding : ∃ info, (b.body.scopes.findSome? fun sc => sc.lookup name) =
+            some (r.ty,info) := by
+          sorry -- localResolution: effective local agrees with the checker lookup at this occurrence
+        obtain ⟨info,visible⟩ := binding
+        have enough := (budget reached.path).2.2 p rfl
+        cases n with
+        | zero => omega
+        | succ m => exact lexicalRead reached.toFrame plain resolution visible
       | const key => sorry -- constant value unit, bound owner and substitution-indexed const cache
       | atom => sorry -- scoped model atom identity and declared layout
       | ctor => sorry -- nullary constructor owner and substitution-indexed alias cache
@@ -280,13 +441,20 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | index => sorry -- map key or sequence offset, compatible layouts
   | unary op x =>
     cases op with
-    | not => sorry -- effective operand layout distinguishes BitNot from Boolean negation
+    | not =>
+      have noBits : ∀ a u, (Check.exprAt depth x none).run b = .ok (a,u) →
+          Check.isBv a.ty ≠ true := by
+        sorry -- bitNotRecording: a bit-vector operand makes the selected scan stop at BitNot
+      obtain ⟨ty,term⟩ := go.notTerm plain reached.toFrame reached.path checked noBits
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
     | neg => sorry -- contextual negative literal or signed operand layout
   | binary op l h =>
     cases op with
-    | implies => sorry -- sequential Boolean checks and child expected-type budgets
-    | or => sorry -- flattened Boolean chain, including unrecorded intermediates
-    | and => sorry -- flattened Boolean chain, including unrecorded intermediates
+    | implies | or | and =>
+      have clean : LogicPlain rs c := by
+        sorry -- booleanMeet: no effective coercion on Bool or unrecorded chain intermediates
+      obtain ⟨ty,term⟩ := go.binaryLogic (by simp [Logical]) clean reached.toFrame reached.path checked
+      exact ⟨.bool,by rw [ty]; rfl,term⟩
     | eq => sorry -- paired layout after range type equality under substitution
     | ne => sorry -- paired layout after range type equality under substitution
     | lt => sorry -- paired integer or fixed-width comparison
@@ -306,22 +474,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | div => sorry -- flattened arithmetic accumulator and effective width
     | rem => sorry -- flattened arithmetic accumulator and effective width
   | range lo hi inclusive =>
-    obtain ⟨ty,a,mid,b',left,right⟩ := intervalRun checked
-    have endpoint : ∀ u x y q,
-        (Check.exprAt depth x (some .int)).run u = .ok (y,q) →
-        ((u = b ∧ x = lo ∧ q = mid) ∨ (u = mid ∧ x = hi ∧ q = z)) →
-        ∃ t, trAt n Φ Γ c .int x = .ok t := by
-      intro u x y q child position
-      have site : ∃ j m raw out, j ≤ depth ∧ n = m+2 ∧
-          ExprReached rs j u x (some .int) raw out y q (m+1) Φ Γ c .int := by
-        sorry -- expectedRun, child budgets and Int layout under range type equality
-      obtain ⟨j,m,raw,mid,smaller,fuel,childSite⟩ := site
-      obtain ⟨t,h⟩ := ih j smaller u x _ raw mid childSite.body y q m Φ Γ c .int childSite
-      rw [fuel]
-      exact ⟨_,intAt h⟩
-    obtain ⟨x,hx⟩ := endpoint b lo a mid left (.inl ⟨rfl,rfl,rfl⟩)
-    obtain ⟨y,hy⟩ := endpoint mid hi b' z right (.inr ⟨rfl,rfl,rfl⟩)
-    exact ⟨.set .int,by rw [ty] <;> rfl,_,interval inclusive plain hx hy⟩
+    obtain ⟨ty,term⟩ := go.intervalTerm plain reached.toFrame reached.path checked
+    exact ⟨.set .int,by rw [ty]; rfl,term⟩
   | call =>
     sorry -- #440 callable identity, resolved active keys for State::init vs free init and callee signature
   | method =>

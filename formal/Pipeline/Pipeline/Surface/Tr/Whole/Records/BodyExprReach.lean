@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExprRuns
+import Pipeline.Surface.Tr.Whole.Records.BodyExprOperands
 
 /-! F0019, #440. Selected expression positions and their target scopes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
@@ -164,21 +164,25 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) :
       (pos : RootSite rs r b step d u x w fuel) :
       ValuePath rs c d u x w fuel
   | endpoint {i b w n lo hi incl s u x}
-      (parent : ValuePath rs c (i+3) b (.mk (.range lo hi incl) s) w (n+2))
+      (parent : ValuePath rs c (i+3) b (.mk (.range lo hi incl) s) w n)
       (plain : c.wantAtRec c.unit s = none)
       (child : (x = lo ∧ u = b) ∨
         (x = hi ∧ ∃ a, (Check.exprAt i lo (some .int)).run b = .ok (a,u))) :
-      ValuePath rs c i u x (some .int) n
+      ValuePath rs c i u x (some .int) (n-2)
   | negated {i b w n e s}
-      (parent : ValuePath rs c (i+3) b (.mk (.unary .not e) s) w (n+2))
+      (parent : ValuePath rs c (i+3) b (.mk (.unary .not e) s) w n)
       (plain : c.wantAtRec c.unit s = none) :
-      ValuePath rs c i b e none n
-  | implication {i b w n l r s u x}
-      (parent : ValuePath rs c (i+4) b (.mk (.binary .implies l r) s) w (n+3))
-      (plain : c.wantAtRec c.unit s = none)
-      (child : (x = l ∧ u = b) ∨
-        (x = r ∧ ∃ a, (Check.exprAt i l (some .bool)).run b = .ok (a,u))) :
-      ValuePath rs c i u x (some .bool) n
+      ValuePath rs c i b e none (n-2)
+  | logicLeft {i j b w n l r s op a}
+      (parent : ValuePath rs c (i+4) b (.mk (.binary op l r) s) w n)
+      (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
+      (left : Spine op i j b l a) :
+      ValuePath rs c j b l (some .bool) (n-3)
+  | logicRight {i j b w n l r s op a}
+      (parent : ValuePath rs c (i+4) b (.mk (.binary op l r) s) w n)
+      (logical : Logical op) (plain : c.wantAtRec c.unit s = none)
+      (left : Spine op i j b l a) :
+      ValuePath rs c i a r (some .bool) (n-3)
 
 /-- The local projection of #440 Reached and At. Trace is recovered
 from the checker. Frame describes the corresponding target bindings. -/

@@ -13,7 +13,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
     ``narrowedValue, ``suffixedValue, ``receiver, ``localRead, ``negation, ``intAt,
     ``interval, ``intervalRun, ``bodyInduction, ``checkedBool, ``checkedInt, ``selfRun,
     ``ExprReached.selfPresent, ``rootTrace, ``entryFrame, ``Frame.transport,
-    ``checkedReached]
+    ``checkedReached, ``Trace.boolLayout, ``Trace.intLayout, ``logicRun, ``notRun,
+    ``Descent.child, ``boolAt, ``logicTerm, ``Descent.logic, ``Descent.intervalTerm,
+    ``Descent.notTerm, ``Descent.binaryLogic, ``lexicalRead]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
