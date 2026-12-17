@@ -188,6 +188,53 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
       unless some reason == wanted do
         throw <| IO.userError s!"{label} got {reason}, expected {wanted}"
 
+-- The graph can spell the empty name with zero segments or one empty
+-- segment. The suffix always reads a singleton identifier.
+private def pathGuard (p : Path) (name : String) : Graph :=
+  let pat := Pattern.mk (.positional (path "Some" 17019) [.mk (.path p) p.span]) ⟨17019,p.span.hi+1⟩
+  let read : Path := ⟨[⟨name,⟨17068,17069⟩⟩],⟨17068,17069⟩⟩
+  guardedNext 0 optionBool [.requireLet pat (ref "x" 17050) ⟨17002,17052⟩,
+    .require (.mk (.path read) read.span) ⟨17060,17070⟩]
+
+#eval show IO Unit from do
+  let sp := Span.mk 17024 17025
+  for (p,name) in [(path "y" 17024, "y"), (Path.mk [⟨"",sp⟩] sp, ""), (Path.mk [] sp, "")] do
+    observe s!"Some({repr (p.segments.map (·.text))})" (pathGuard p name) fun st =>
+      typeAt 17050 17051 (.option .bool) st && typeAt 17068 17069 .bool st &&
+      st.resAt.get? (0,17068,17069) == some (.local_ name)
+  IO.println "Checked zero and one segment pattern bindings in guard suffixes"
+
+-- A qualified path cannot introduce a binding, even when its last
+-- segment alone would be a legal name.
+private def unresolved : Path := ⟨[ident "Missing" 17024, ident "y" 17033], ⟨17024,17034⟩⟩
+
+open Pipeline.Surface.Tr in
+example (cx : Cx) (v : Open .empty .bool) :
+    matchPat 4 cx (.mk (.path unresolved) unresolved.span) .bool .bool v =
+      .error "translator: pattern: unknown constructor" := by
+  rw [matchPat.eq_def]
+  rfl
+
+#eval show IO Unit from do
+  let .error d := Check.checkModel (pathGuard unresolved "y") "demo" true
+    | throw <| IO.userError "unresolved qualified path introduced a binding"
+  unless d.span == unresolved.span && d.msg.contains "isn't a constructor" do
+    throw <| IO.userError s!"unexpected qualified path rejection {d.msg}"
+  IO.println "Rejected an unresolved qualified pattern path"
+
+-- A sequential match stops at the empty binder. Make the second arm
+-- fail both the scan and translation when a literal leaves it reachable.
+#eval show IO Unit from do
+  let run (p : PatternKind) :=
+    let first := Arm.mk (.mk p ⟨130,131⟩) (.mk (.int 1) ⟨135,136⟩) ⟨130,136⟩
+    let last := Arm.mk (.mk .wild ⟨140,141⟩) (.mk (.set []) ⟨145,147⟩) ⟨140,147⟩
+    let m := Expr.mk (.match_ (.mk (.int 7) ⟨122,123⟩) [first,last]) ⟨115,149⟩
+    graph (ty "Int" 45) (some m)
+  observe "refutable first arm" (run (.int 0)) (typeAt 145 147 .int)
+    (some (.emptyLiteralType, "translator: a set literal not of a set type"))
+  observe "empty path catch-all" (run (.path ⟨[],⟨130,131⟩⟩)) (typeAt 145 147 .int)
+  IO.println "Checked sequential matching stops at a zero segment binder"
+
 private def testPredicate (body : Block) : FnItem :=
   ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
     body, ⟨347,425⟩, []⟩

@@ -191,6 +191,11 @@ entering `trArms` before probing alternatives. An action match has already
 paid that cost in `trMatchA`. Exhausting a probe stops the match even when
 sequential matching could succeed.
 
+Pattern paths in the input graph can have zero segments. After constructor
+lookup, the checker and translator bind both `[]` and `[""]` to the empty
+name. Both stop sequential matching. A qualified path must resolve to a
+constructor.
+
 Equality and inequality use the recorded operands' layouts to select the
 bitvector path. For `State { x: u8 }`, that path checks both operands at
 the expected width. The scan therefore charges an extra unit on the left

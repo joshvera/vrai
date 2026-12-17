@@ -235,9 +235,9 @@ private def sequential (go : Visit) (c : ScanCx) (s : Span) (step : Bool) (t : C
     pattern c false n t p
     if step then go c n (.action e) else atType go c n e
     match p with
-    | .mk .wild _ => return
-    | .mk (.path path) _ =>
-      if !(ctors c t).any (·.name == Check.pathText path) && path.segments.length == 1 then return
+    | .mk .wild _ | .mk (.path ⟨[],_⟩) _ => return
+    | .mk (.path ⟨[x],_⟩) _ =>
+      if !(ctors c t).any (·.name == x.text) then return
     | _ => pure ()
     sequential go c s step t n rest
 
