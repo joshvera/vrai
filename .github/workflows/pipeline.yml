@@ -114,8 +114,6 @@ jobs:
       - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/pipeline-build
-        with:
-          save-cache: "off"
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
         shell: bash
