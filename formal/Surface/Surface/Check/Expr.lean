@@ -2540,7 +2540,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         match bound with
         | some m => match m.lookup name with
           | some bt =>
-            if bt == t then return .bind
+            if bt == t then bind name t; return .bind
             else err span s!"every alternative must bind {name}, with one type"
           | none => err span s!"every alternative must bind {name}, with one type"
         | none => bind name t; return .bind
@@ -2597,13 +2597,26 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         if ts.length != items.length then err span s!"the tuple has {ts.length} components"
         return .tuple (← (items.zip ts).mapM fun (it, tt) => pattern it tt bound)
       | .mk (.or alts) _ =>
-        let before := ((← get).body.scopes.head?.map (·.length)).getD 0
+        -- Only the first branch exports its locals. Later branches bind in
+        -- temporary scopes, so neither a sibling nor an outer local can
+        -- fill a hole, even when the alternative is itself an or-pattern.
+        let locals := fun (s : St) => s.body.scopes.head?.getD []
+        let before := (locals (← get)).length
         let first ← pattern alts.head! t bound
-        let sc := ((← get).body.scopes.head?).getD []
+        let sc := locals (← get)
         let new := (sc.take (sc.length - before)).map fun (n, t, _) => (n, t)
+        for (name, _) in new do
+          if new.countP (·.1 == name) > 1 then err span s!"alternative binds {name} twice"
         let mut out := [first]
         for alt in alts.tail do
-          out := out ++ [← pattern alt t (some new)]
+          let next ← scope do
+            let next ← pattern alt t (some new)
+            let actual := locals (← get)
+            for (name, _) in new do
+              if actual.countP (·.1 == name) != 1 then
+                err alt.sp s!"every alternative must bind {name}, with one type"
+            return next
+          out := out ++ [next]
         return .or out
 
 -- ### Steps

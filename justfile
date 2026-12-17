@@ -114,6 +114,31 @@ proof-timing-test:
         fi
     done
 
+# Exercise the same progress test with the recommended, reported and CI versions of Z3.
+triage-progress:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    test_name=triage_reports_each_failure_and_every_depth_it_searches
+    status=0
+    for version in 5.3.3 5.4.2 5.5.0; do
+        dir="$tmp/$version"
+        python3 -m pip download -q --only-binary=:all: --no-deps -d "$dir" "z3-solver==$version.0"
+        python3 -m zipfile -e "$dir"/*.whl "$dir"
+        bin="$dir/z3_solver-$version.0.data/data/bin"
+        chmod +x "$bin/z3"
+        "$bin/z3" --version | grep -F "Z3 version $version "
+        if ! PATH="$bin:$PATH" cargo +1.97 test --locked -p spock_smt --test progress -- \
+            --exact "$test_name" --format pretty --color never | tee "$dir/result" ||
+            ! grep -Fxq "test $test_name ... ok" "$dir/result"; then
+            echo "triage progress failed or did not run on Z3 $version" >&2
+            status=1
+        fi
+    done
+    exit "$status"
+
 spock-cli-lint:
     cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
 

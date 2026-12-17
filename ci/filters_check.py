@@ -11,8 +11,8 @@ inputs that can be found mechanically:
      requires (transitively, from its lake-manifest.json), is listed as `formal/<Pkg>/**`
      (or a wider pattern such as `formal/**`).
 
-It cannot see what a script reads at run time; ci/memo.py's skip is keyed on every file, so it
-does not depend on these lists.
+It cannot see what a script reads at run time. List those inputs explicitly because
+ci/memo.py uses the same filters to compute the suite keys.
 
   filters_check.py [gate.yml]     exit 1 and print each missing path
 """
