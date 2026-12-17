@@ -39,7 +39,7 @@ theorem guardCases (selected : BodyLimits.roots st = .ok rs)
     rw [← here.finalState] at layout
     obtain ⟨r,matched,test,ready,owner,scope⟩ :=
       Guard.matching (Φ := .empty) (a := scanCx c) frame here.path.separate
-        here.path.spare rfl (ctors here run checked) checked miss layout scan
+        here.path.spare ⟨rfl,rfl⟩ (ctors here run checked) checked miss layout scan
     refine ⟨fun _ => ⟨r,matched,ready,test⟩,?_⟩
     intro other translated
     have eq := Except.ok.inj (translated.symm.trans matched)

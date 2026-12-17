@@ -99,7 +99,7 @@ private theorem tupleCase {cs : List CTy} (ih : Induction a d)
     refine ⟨r,?_,post⟩
     have eq : ps.length = cs.length := by symm; simpa only [bne_iff_ne,Decidable.not_not] using len
     rw [matchPat.eq_def]
-    simp only [sameLay same,eq,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
+    simp only [sameLay same.state,eq,bne_self_eq_false,Bool.false_eq_true,↓reduceIte,
       mapped,Bind.bind,Except.bind]
     exact run
 
@@ -242,7 +242,7 @@ private theorem pathCase
     cases n with
     | zero => rw [BodyLimits.pattern.eq_def] at scan; contradiction
     | succ n =>
-      rw [← same] at layout
+      rw [← same.state] at layout
       exact ⟨_,guardName ((sameCtor same).trans miss) one,
         (named (y := Check.pathText path) layout input).before lex⟩
   | some pair =>
@@ -264,7 +264,7 @@ private theorem pathCase
       obtain ⟨pts,ts,ctor,rfl,index,mapped,_⟩ := look.2 τ layout
       have hit := (sameCtor same).trans ctor
       rw [List.isEmpty_iff.mp nil] at hit
-      have enough := bareConstructorRoom same.symm hit scan
+      have enough := bareConstructorRoom (a := a) rfl ctor scan
       obtain ⟨k,rfl⟩ := Nat.exists_eq_add_of_le enough
       rw [Nat.add_comm,matchPat.eq_def]
       simp only [hit,Bind.bind,Except.bind]
@@ -333,7 +333,7 @@ theorem checked (a : Cx) (d : Nat) : Induction a d := by
 
 theorem matching {missing σ} {Γ : TyEnv}
     (frame : Frame b Γ c) (sep : Separate c) (spare : Spare c)
-    (same : c.st = a.st) (look : Lookups a d b p t)
+    (same : SameSource c a) (look : Lookups a d b p t)
     (run : (Check.patternAt d p t none).run b = .ok (pat,u))
     (miss : (Check.missing t [pat]).run u = .ok (some missing,z))
     (layout : lay a.st layDepth t = some σ) (scan : BodyLimits.pattern a false n t p = .ok ()) :
@@ -343,7 +343,8 @@ theorem matching {missing σ} {Γ : TyEnv}
       BodyEntry.Scope z (letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx := by
   have state := missingState miss
   subst z
-  obtain ⟨r,result,ok⟩ := checked a d run look (Φ := Φ) (c := c.deeper) same layout
+  obtain ⟨r,result,ok⟩ := checked a d run look (Φ := Φ) (c := c.deeper)
+    ⟨same.state,same.unit⟩ layout
     (protectedTemp (c := c) (.inl rfl)) variableRead scan
   have bound : Γ.extend (c.temp "l") σ (c.temp "l") = some σ := by simp [TyEnv.extend]
   obtain ⟨post,_,_⟩ := ok.post (frame.temp (σ := σ) spare (.inl rfl)) sep spare.deeper

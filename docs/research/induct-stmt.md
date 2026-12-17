@@ -473,6 +473,9 @@ integer (including fixed width), path, positional, named and tuple
 patterns. The scanner excludes bit-vector syntax and nested alternatives.
 `Fields.run` uses the scan at each field's remaining fuel. Named fields
 use the declaration index in the order written, including shorthand.
+`Guard.SameSource` keeps the scanner's recording state and source unit
+through every earlier field and payload binding. Both facts follow from
+the caller context at the guard.
 
 `Guard.matching` gives `actionCases` the actual test, ordered lets and
 suffix scope. `StmtPath.spare` protects earlier tuple and step aliases

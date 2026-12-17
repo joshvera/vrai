@@ -14,9 +14,15 @@ variable {Φ : FnTyEnv} {a c : Cx} {b u m z : St} {n d i j : Nat}
   {ts pts : List Ty} {fs : List Check.Field} {ps : List Pattern}
   {qs : List (Pattern × CTy)} {rs : List (Nat × Pattern × CTy)}
 
+/-- Nested matches can bind locals or allocate temporaries. They must
+resolve constructor paths in the scanner's recording and source unit. -/
+structure SameSource (c a : Cx) : Prop where
+  state : c.st = a.st
+  unit : c.unit = a.unit
+
 def Translates (a : Cx) (b : St) (p : Pattern) (t : CTy) (z : St) : Prop :=
   ∀ {Φ : FnTyEnv} {c : Cx} {x : Var} {ξ τ : Ty} {v : Open Φ τ} {n : Nat},
-    c.st = a.st → lay a.st layDepth t = some τ → Protected c x → Reads x ξ v →
+    SameSource c a → lay a.st layDepth t = some τ → Protected c x → Reads x ξ v →
     BodyLimits.pattern a false n t p = .ok () →
     ∃ r, matchPat n c p t τ v = .ok r ∧ Valid x ξ b z c r
 
@@ -88,7 +94,7 @@ theorem FieldBudget.cons (budget : FieldBudget a (n+1) ((p,t)::qs)) :
 
 theorem Fields.run {v : Open Φ (Front.tupTy ts)} {acc : PRes Φ} {start : St} {cx : Cx}
     (fields : Fields a ts b qs rs z) (room : FieldBudget a n qs)
-    (same : c.st = a.st) (safe : Protected c x) (read : Reads x ξ v)
+    (same : SameSource c a) (safe : Protected c x) (read : Reads x ξ v)
     (prior : Valid x ξ start b c acc) :
     ∃ r, subPats n cx ts v rs acc = .ok r ∧ Valid x ξ start z c r := by
   induction fields generalizing n acc with
@@ -100,8 +106,8 @@ theorem Fields.run {v : Open Φ (Front.tupTy ts)} {acc : PRes Φ} {start : St} {
     cases n
     · exact False.elim (Nat.not_lt_zero _ room.1)
     obtain ⟨scan,next⟩ := room.cons
-    obtain ⟨r,run,ok⟩ := first (prior.state.trans same) layout (prior.keep _ safe).1
-      (read.field hit) scan
+    obtain ⟨r,run,ok⟩ := first ⟨prior.state.trans same.state,prior.unit.trans same.unit⟩
+      layout (prior.keep _ safe).1 (read.field hit) scan
     have get : ts.getD i .bool = σ := by simp [List.getD,hit]
     subst σ
     rw [subPats.eq_def]
@@ -140,8 +146,9 @@ def Table (a : Cx) (t : CTy) (path : _root_.Surface.Path) (i : Nat)
     pts[i]? = some (Front.tupTy ts) ∧ fs.mapM (a.lay ·.ty) = .ok ts ∧
     Layouts a (fs.map (·.ty)) ts
 
-theorem sameCtor {path} (same : c.st = a.st) : ctorOf c t path = ctorOf a t path := by
-  cases c; cases a; cases same; rfl
+theorem sameCtor {path} (same : SameSource c a) : ctorOf c t path = ctorOf a t path := by
+  obtain ⟨state,unit⟩ := same
+  cases c; cases a; cases state; cases unit; rfl
 
 theorem sameLay (same : c.st = a.st) : c.lay = a.lay := by
   funext u; simp only [Cx.lay,same]
@@ -154,19 +161,19 @@ theorem Reads.cast (msg : String) {v : Open Φ τ} (input : Reads x ξ v) :
 
 theorem Fields.payload {subs : Subs} {w : Open Φ (Front.sumTy pts)}
     (fields : Fields a ts b qs (projected fs subs) z) (room : FieldBudget a n qs)
-    (same : c.st = a.st) (read : Reads x ξ w)
+    (same : SameSource c a) (read : Reads x ξ w)
     (index : pts[i]? = some (Front.tupTy ts)) (mapped : fs.mapM (a.lay ·.ty) = .ok ts) :
     ∃ r, Tr.payload (n+1) c (generated "m") pts i fs subs (Front.sumTy pts) w = .ok r ∧
       Valid x ξ b z c r := by
   let v : Open Φ (Front.tupTy ts) := fun _ => varAt (c.temp "p") (Front.tupTy ts)
-  obtain ⟨r,run,ok⟩ := fields.run (cx := c.deeper) (v := v) (c := c.deeper) room same
-    (protectedTemp (c := c) (.inr rfl)) (variableRead (ξ := Front.tupTy ts)) empty
+  obtain ⟨r,run,ok⟩ := fields.run (cx := c.deeper) (v := v) (c := c.deeper) room
+    ⟨same.state,same.unit⟩ (protectedTemp (c := c) (.inr rfl)) (variableRead (ξ := Front.tupTy ts)) empty
   let sv : Open Φ (Front.sumTy pts) := fun Δ => do (← w Δ).at? (Front.sumTy pts) "a variant"
   refine ⟨wrap c pts i sv (Front.tupTy ts) r,?_,ok.wrapped (read.cast _) index⟩
   have get : pts.getD i .bool = Front.tupTy ts := by simp [List.getD,index]
   rw [Tr.payload.eq_def]
   unfold projected v at run
-  simp only [sameLay same,mapped,Bind.bind,Except.bind]
+  simp only [sameLay same.state,mapped,Bind.bind,Except.bind]
   rw [run]
   rw [← get]
   rfl
