@@ -22,7 +22,7 @@ def props(graph: Path, name: str) -> dict:
 
 def compare(spec: Path, graph: Path, name: str, holds: bool) -> None:
     run = subprocess.run([BIN / "spock", "check", "--workers", "1", "--model", name,
-                          "--json", "--no-cache", spec], stdout=subprocess.PIPE, timeout=60)
+                          "--json", "--ignore-expect", "--no-cache", spec], stdout=subprocess.PIPE, timeout=60)
     rust = json.loads(run.stdout)
     assert run.returncode == (0 if holds else 13), rust
     assert rust["outcome"]["kind"] == ("ok" if holds else "property"), rust
