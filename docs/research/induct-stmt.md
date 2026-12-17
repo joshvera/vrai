@@ -2,11 +2,21 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 414 named
+The `experimental-whole-batch` recipe builds it and checks all 415 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
+
+## Named type replay after checkpoint 7
+
+`Annotation.namedReplay` proves that a successful lookup of a declared
+type or alias repeats at any positive depth once its post-state tables
+extend to the replay state. The alias proof uses the cache entry filled
+by that very lookup. The control checks a two-link alias to the range-keyed
+map below. At depth one the cold read fails and the cached read succeeds.
+Applying this lemma inside arbitrary annotations still needs the table
+extension from each lookup to the declaration replay.
 
 ## Checkpoint 7, lookup-dependent annotations
 
@@ -59,8 +69,9 @@ follows the committed substitution and receiver through every checked
 prefix. `StmtReached.declaration` identifies them in the scanner's replay.
 Substitution wins even over `Self`. Scalar rules require the generic
 indexes to miss in the shared context. The residual declaration law covers
-other paths, trait selection and tuples containing them. The gate checks shadowing and replays nested ranges and a mixed
-tuple at different budgets.
+other paths, trait selection and containers or tuples containing them.
+The gate checks shadowing and replays nested ranges and a mixed tuple
+at different budgets.
 
 [StmtReached.valueWrites](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
 locates the checked RHS after a negative action probe. The scan rules

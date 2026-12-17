@@ -1025,6 +1025,16 @@ theorem importedScope (env : Annotation.Context) : Annotation.Scoped env importe
     | throw (IO.userError "cached map replay failed")
   unless m == .map a (.seq (.option (.set (.bv false 16)))) && m == n do
     throw (IO.userError "nested container replay changed a bound or a fixed width")
+  let aliases := (b.names.insert "T" (.alias mapAnn 0)).insert "U" (.alias pathAnn 0)
+  let base := { b with names := aliases }
+  let .error _ := (Check.typeNamedAt 1 "U" ⟨"U",default⟩).run base
+    | throw (IO.userError "unexpected cold alias success at one fuel")
+  let .ok (fresh,filled) := (Check.typeNamedAt 26 "U" ⟨"U",default⟩).run base
+    | throw (IO.userError "alias chain failed to fill the cache")
+  let .ok (cached,_) := (Check.typeNamedAt 1 "U" ⟨"U",⟨123,124⟩⟩).run filled
+    | throw (IO.userError "alias did not replay at one fuel")
+  unless fresh == m && cached == m && filled.aliasTys.get? "T" == some m do
+    throw (IO.userError "alias chain lost the imported range or intermediate type")
   IO.println "Checked fresh and cached imported bounds and nested container types"
 
 #eval show IO Unit from do
@@ -1222,7 +1232,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Annotation.contextAfter, ``Annotation.localName, ``Annotation.scalarName,
     ``Annotation.Scoped.agree, ``StmtPath.typeScope, ``StmtPath.indexes, ``StmtReached.declaration,
     ``Annotation.contextEq, ``Annotation.boundIdentity, ``Annotation.boundAfter, ``Annotation.boundAgree, ``Annotation.rangeAgree, ``importedScope,
-    ``Annotation.unaryRun, ``Annotation.mapRun, ``mapScope,
+    ``Annotation.unaryRun, ``Annotation.mapRun, ``Annotation.namedReplay, ``mapScope,
     ``substitutedName, ``genericShadowsScalar,
     ``Annotation.endpoint, ``Annotation.literalBound, ``Annotation.same, ``LetLookups.annotation, ``nestedClosed, ``nestedOpen,
     ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,

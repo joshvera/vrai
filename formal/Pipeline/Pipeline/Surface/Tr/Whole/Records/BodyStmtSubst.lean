@@ -75,6 +75,40 @@ theorem rangeAgree {d f lo hi incl sp s t a b u v} (eq : context s = context t)
       have next := (boundAfter ll).trans (eq.trans (boundAfter rl).symm)
       rw [boundAgree eq ll rl,boundAgree next lh rh]
 
+private theorem defined {s : St} {k i} (hit : s.names.get? k = some (.def_ i))
+    (x : Ident) (d : Nat) :
+    (Check.typeNamedAt (d+1) k x).run s = .ok (.def_ i,s) := by
+  rw [Check.typeNamedAt.eq_def]
+  dsimp only
+  rw [Std.Legacy.Range.forIn_eq_forIn_range',
+    show ([:checkDepth] : Std.Legacy.Range).size = (checkDepth-1)+1 from rfl,List.range'_succ,List.forIn_cons]
+  simp only [StateT.run_bind,StateT.run_get,pure_bind,hit]
+  simp [StateT.run_modify]
+  rw [List.filter_eq_self.mpr (by intros; rfl)]
+  rfl
+
+/-- Named lookup can fill the cache before the rest of the annotation
+runs. It suffices that this entry survives to the replay state. -/
+theorem namedReplay {s u t : St} {k x a d name}
+    (decl : s.names.get? k = some name)
+    (run : (Check.typeNamedAt d k x).run s = .ok (a,u))
+    (later : Pass.Tables u t) (y : Ident) (f : Nat) :
+    (Check.typeNamedAt (f+1) k y).run t = .ok (a,t) := by
+  cases d with
+  | zero => rw [Check.typeNamedAt.eq_def] at run; contradiction
+  | succ d =>
+    cases name with
+    | def_ i =>
+      rw [defined decl x d] at run
+      cases run
+      exact defined (by rw [later.names,decl]) y f
+    | alias target home =>
+      obtain ⟨effect,_,_,filled⟩ := Pass.aliasRun
+        (Pass.step d).bareAliasStepAt (Pass.step d).tyAt run
+      have hit := later.cache _ _ (filled target home decl)
+      exact Pass.aliasCached (target := target) (i := home)
+        (by rw [later.names,(effect.tables rfl).names,decl]) hit y f
+
 inductive Atomic : String → Prop where
   | bool : Atomic "Bool"
   | int : Atomic "Int"

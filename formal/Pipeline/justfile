@@ -203,7 +203,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested range replay and substitution-dependent annotations' "$log"
     grep -Fxq 'Checked fresh and cached imported bounds and nested container types' "$log"
     grep -Fxq 'Checked local type scope, pure dispatch and inferred Some' "$log"
-    grep -Fxq 'Verified 414 statement axiom reports' "$log"
+    grep -Fxq 'Verified 415 statement axiom reports' "$log"
     grep -Fxq 'Checked tuple coercions, literal narrowing and instance type conflicts' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
     grep -Fxq 'Verified 30 checked body soundness axiom reports' "$log"
