@@ -51,7 +51,11 @@ def Disjoint (k : Focus) (node : Node) :=
   k.live → ∃ d, Apart k.key.span (visit (d+1) node)
 
 instance : Support Expr := ⟨fun k e => e.k = .hole ∨ Disjoint k (.expr e)⟩
-instance : Support TypeExpr := ⟨fun k e => Disjoint k (.ty e)⟩
+/-- pureMethodAt assembles an impl head from its type arguments. -/
+inductive AllowedType (k : Focus) : TypeExpr → Prop where
+  | source {t} : Disjoint k (.ty t) → AllowedType k t
+  | head {p ts s} : (∀ t ∈ ts, AllowedType k t) → AllowedType k (.mk (.path p ts) s)
+instance : Support TypeExpr := ⟨AllowedType⟩
 instance : Support Block := ⟨fun k b => Disjoint k (.block b) ∨ b = default⟩
 instance : Support Arm := ⟨fun k a => match a with | .mk _ e _ => Good k e⟩
 instance : Support Arg := ⟨fun k a => match a with | .mk _ e => Good k e⟩
@@ -110,7 +114,7 @@ theorem child.node {x : Node} (h : child k (visit d x)) : Disjoint k x := by
   | succ d => exact ⟨d,h live⟩
 
 theorem child.expr {x : Expr} (h : child k (visit d (.expr x))) : Good k x := .inr h.node
-theorem child.ty {t : TypeExpr} (h : child k (visit d (.ty t))) : Good k t := h.node
+theorem child.ty {t : TypeExpr} (h : child k (visit d (.ty t))) : Good k t := .source h.node
 theorem child.block {b : Block} (h : child k (visit d (.block b))) : Good k b := .inl h.node
 
 theorem Disjoint.childOf {node} (h : Disjoint k node) : ∃ d, child k (visit (d+1) node) := by
@@ -264,18 +268,25 @@ theorem Good.span {e : Expr} (h : Good k e) : e.k ≠ .hole → k.clear e.sp := 
 theorem Good.ofExpr {e : Expr} (h : Good k e) : Good k e.k := h.decompose.2
 
 theorem Good.tpath {p ts s} (h : Good k (TypeExpr.mk (.path p ts) s)) : Good k ts := by
-  obtain ⟨d,run⟩ := Disjoint.childOf h
+  cases (show AllowedType _ _ from h)
+  case head hs => exact hs
+  rename_i h
+  obtain ⟨d,run⟩ := h.childOf
   rw [visit] at run
   exact types run
 
 theorem Good.ttuple {ts s} (h : Good k (TypeExpr.mk (.tuple ts) s)) : Good k ts := by
-  obtain ⟨d,run⟩ := Disjoint.childOf h
+  cases (show AllowedType _ _ from h)
+  rename_i h
+  obtain ⟨d,run⟩ := h.childOf
   rw [visit] at run
   exact types run
 
 theorem Good.trange {l r b s} (h : Good k (TypeExpr.mk (.range l r b) s)) :
     Good k l ∧ Good k r := by
-  obtain ⟨d,run⟩ := Disjoint.childOf h
+  cases (show AllowedType _ _ from h)
+  rename_i h
+  obtain ⟨d,run⟩ := h.childOf
   rw [visit] at run
   have both := run.split growsVisit growsVisit
   exact ⟨both.1.expr,both.2.expr⟩
