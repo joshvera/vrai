@@ -127,16 +127,19 @@ fn main() {
         }
         Err(f) => {
             assert_eq!(f.failure, Failure::Conformance, "{f}");
-            assert_eq!(f.step, 4, "{f}");
-            assert_eq!(f.rejected.as_ref().unwrap().line, Some(5), "{f}");
+            // The V1 pair finishes on step 4, a four-slot schedule on 6.
+            // Require the first divergence to reproduce at its exact input.
+            let step = f.step as usize;
+            assert!((1..=steps).contains(&step), "{f}");
+            assert_eq!(f.rejected.as_ref().unwrap().line, Some(f.step + 1), "{f}");
             let (prefix, _) = f.trace.rsplit_once('\n').unwrap();
             let before = check_str(spec, None, prefix).unwrap();
-            assert_eq!((before.lines, before.stutters), (4, 0));
+            assert_eq!((before.lines, before.stutters), (step, 0));
             let again = check_str(spec, None, &f.trace).unwrap_err();
-            assert_eq!(again.line, Some(5));
+            assert_eq!(again.line, Some(f.step + 1));
             let events = spock_types::trace(&program, "rejected.jsonl", &f.trace).unwrap();
             let replayed = spock_engine::validate(&program, &events, &trace::Options::default());
-            assert!(matches!(replayed.outcome, trace::Outcome::Diverges { at: 4, .. }));
+            assert!(matches!(replayed.outcome, trace::Outcome::Diverges { at, .. } if at == step));
             json!({"status":"rejected", "step":f.step, "message":f.message,
                    "trace":f.trace, "replay":again.to_string()})
         }

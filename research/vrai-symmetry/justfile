@@ -168,3 +168,48 @@ v2: registration-digest
     python3 -B -m unittest -v test_matrix
     (cd results && sha256sum -c binaries.sha256 && test -s v2.json && test -s normalized.json)
     (cd results && find . -type f ! -name run.log ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+
+# Never run these controls in an author's working checkout. The workflow
+# supplies two disposable, independently pinned trees and no build cache.
+v3 arm:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test "$GITHUB_ACTIONS" = true
+    arm={{quote(arm)}}
+    public="$PWD"
+    controller="$GITHUB_SHA"
+    cd ../../candidate/research/vrai-symmetry
+    candidate=f0207aa42deab92288467ddf76d595a1f44676e1
+    test "$(git -c safe.directory='*' rev-parse HEAD)" = "$candidate"
+    test "$(git -c safe.directory='*' -C ../../reference rev-parse HEAD)" = b18fba7a1bb736e42f23f5a0e7fe0fd8beeb8b01
+    grep -Fq '"KEEP_PANEL": panel' adapter.py
+    grep -Fq '"KEEP_PANEL": panel' "$public/faults.py"
+    test ! -e ../../spock/target
+    test ! -e ../../reference/spock/target
+    export GITHUB_SHA="$candidate" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+    echo "controller=$controller candidate=$candidate arm=$arm run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT runner=ubuntu-24.04 memory=12g cache=none" | tee /tmp/v3-arm
+    case "$arm" in
+      cold_control) mkdir results; just registration-digest ;;
+      cold_contract)
+        just v2-build
+        V2_ARM=repeat V2_BASELINE="$candidate:b9711caf3367e047361e35808158530706270708de4ec2a133f1d00808ff1cac" just v2 ;;
+      freeze)
+        mkdir results
+        (cd ../../spock && cargo +1.97 test --locked -p spock_engine --test symmetry --config 'profile.dev.package."*".opt-level=0' -- --list) | tee results/inventory.txt
+        grep -Fx '16 tests, 0 benchmarks' results/inventory.txt
+        test "$(grep -c ': test$' results/inventory.txt)" -eq 16
+        rustc +1.97 -Vv > results/toolchain.txt
+        cargo +1.97 -V >> results/toolchain.txt
+        python3 --version >> results/toolchain.txt ;;
+      dev1|dev2|history)
+        # Only rejection replay differs from the V2 driver. The reference
+        # engine stays at M0. The pinned adapter loads before controller code.
+        cp "$public/drive.rs" drive.rs
+        just v2-build
+        export PYTHONPATH="$PWD"
+        python3 -BP "$public/faults.py" "$arm" 2>&1 | tee results/controls.log
+        test -s "results/$arm.json" ;;
+      *) exit 2 ;;
+    esac
+    cp /tmp/v3-arm results/arm.txt
+    (cd results && find . -type f ! -name V3SUMS -print0 | sort -z | xargs -0 sha256sum > V3SUMS)

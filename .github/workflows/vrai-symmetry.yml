@@ -2,6 +2,11 @@ name: Experimental symmetry reference
 on:
   workflow_dispatch:
     inputs:
+      v3:
+        description: Public V3 controls or cold timing on the pinned V2 engine
+        type: choice
+        options: [off_v3, dev1, dev2, history, freeze, cold_control, cold_contract]
+        default: off_v3
       v2:
         description: Clean V2 or one arm of the preliminary warm comparison
         type: choice
@@ -38,7 +43,7 @@ permissions:
 jobs:
   registration-digest:
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.v2 != 'off_v2' && 1 || 3 }}
+    timeout-minutes: ${{ (inputs.v2 != 'off_v2' || inputs.v3 != 'off_v3') && 1 || 3 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -50,7 +55,7 @@ jobs:
   # Three clean runs reserve 48 minutes. Budget the warm pair separately.
   # Build and contract each leave two minutes for setup and artifacts.
   v2-build:
-    if: inputs.v2 == 'clean' || inputs.v2 == 'repeat' || inputs.v2 == 'warm_control' || inputs.v2 == 'warm_contract'
+    if: inputs.v3 == 'off_v3' && (inputs.v2 == 'clean' || inputs.v2 == 'repeat' || inputs.v2 == 'warm_control' || inputs.v2 == 'warm_contract')
     needs: registration-digest
     runs-on: ubuntu-24.04
     timeout-minutes: 4
@@ -83,7 +88,7 @@ jobs:
           if-no-files-found: error
 
   v2-contract:
-    if: inputs.v2 == 'clean' || inputs.v2 == 'repeat' || inputs.v2 == 'warm_contract'
+    if: inputs.v3 == 'off_v3' && (inputs.v2 == 'clean' || inputs.v2 == 'repeat' || inputs.v2 == 'warm_contract')
     needs: v2-build
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -117,8 +122,50 @@ jobs:
           path: research/vrai-symmetry/results/
           if-no-files-found: error
 
+  # Add 1 minute for registration and 2 for scanning to each job cap.
+  # Each command leaves at least two minutes for setup and evidence.
+  v3-public:
+    if: inputs.v3 != 'off_v3' && inputs.v2 == 'off_v2'
+    needs: registration-digest
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.v3 == 'history' && 33 || inputs.v3 == 'cold_contract' && 24 || (inputs.v3 == 'dev1' || inputs.v3 == 'dev2') && 27 || 4 }}
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --memory=12g --memory-swap=12g
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: f0207aa42deab92288467ddf76d595a1f44676e1
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: b18fba7a1bb736e42f23f5a0e7fe0fd8beeb8b01
+          path: candidate/reference
+          persist-credentials: false
+      - name: Execute public arm
+        timeout-minutes: ${{ inputs.v3 == 'history' && 30 || inputs.v3 == 'cold_contract' && 21 || (inputs.v3 == 'dev1' || inputs.v3 == 'dev2') && 24 || 2 }}
+        env:
+          ARM: ${{ inputs.v3 }}
+        run: just --justfile research/vrai-symmetry/justfile v3 "$ARM"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keep-v3-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidate/research/vrai-symmetry/results/
+          if-no-files-found: error
+
   contract:
-    if: inputs.v1 && inputs.v2 == 'off_v2'
+    if: inputs.v1 && inputs.v2 == 'off_v2' && inputs.v3 == 'off_v3'
     needs: registration-digest
     permissions:
       contents: read
@@ -151,7 +198,7 @@ jobs:
           if-no-files-found: error
 
   keep-probe:
-    if: ${{ inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
+    if: ${{ inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' && inputs.v3 == 'off_v3' }}
     needs: registration-digest
     permissions:
       contents: read
@@ -171,7 +218,7 @@ jobs:
       - run: just --justfile research/vrai-symmetry/justfile keep-probe
 
   keep-reference:
-    if: ${{ !inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
+    if: ${{ !inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' && inputs.v3 == 'off_v3' }}
     needs: registration-digest
     permissions:
       contents: read
@@ -205,7 +252,7 @@ jobs:
           if-no-files-found: error
 
   d3-build:
-    if: ${{ inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' }}
+    if: ${{ inputs.d3 && !inputs.d3_gap && !inputs.d3_bounded && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' && inputs.v3 == 'off_v3' }}
     needs: registration-digest
     runs-on: ubuntu-24.04
     # Eight minutes for setup, 22 for compilation and two for archiving.
@@ -290,7 +337,7 @@ jobs:
           if-no-files-found: error
 
   d3-gap:
-    if: (inputs.d3_gap || inputs.d3_bounded) && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2'
+    if: (inputs.d3_gap || inputs.d3_bounded) && !inputs.probe && !inputs.v1 && inputs.v2 == 'off_v2' && inputs.v3 == 'off_v3'
     needs: registration-digest
     permissions:
       actions: read
@@ -336,10 +383,10 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [registration-digest, keep-reference, keep-probe, contract, v2-build, v2-contract, d3-build, d3-corpus, d3-gap]
+    needs: [registration-digest, v3-public, keep-reference, keep-probe, contract, v2-build, v2-contract, d3-build, d3-corpus, d3-gap]
     permissions:
       actions: read
       contents: read
     uses: ./.github/workflows/cache-log-scan.yml
     with:
-      short_scan: ${{ inputs.v2 != 'off_v2' }}
+      short_scan: ${{ (inputs.v2 != 'off_v2' || inputs.v3 != 'off_v3') }}
