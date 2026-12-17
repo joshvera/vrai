@@ -1,6 +1,63 @@
 # Quantifiers and sets, #440
 
-## Checkpoint 2 structural proofs
+## Checkpoint 3, binder induction and pattern lookup
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+proves `scannedBoolean` for both `all` and `exists`. The inputs include
+a reached expression, its successful value scan and the child hypotheses
+below. The result is `BodyExpr.Ready` at the parent. For each suffix,
+`LocalBinders` fixes the checker prefix and `QuantPrefix` fixes the
+translation from the caller, including its actual environment and lets.
+The body receives the checked Boolean block at that final prefix.
+
+[BodyQuantLookup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLookup.lean)
+recovers the scan at the prefix length, so two equal binders at different
+indices do not share an allowance. At scan fuel `n + 2`, the binder and
+its pattern receive `n + 1`, the domain receives `n`. A typed domain
+needs at least two units there. This pays for `boolDomain` directly.
+An expression domain uses the actual `exprAt` run returning a set.
+The scan inversion excludes sequence mode, which can finish early.
+
+`patternLookup` follows the recorded write through `PatternTrail`.
+An ordinary write replaces the entry, while an instance write keeps
+the first entry. Either way, a disagreement leaves a conflict in the
+corresponding table. The successful pattern site check rules it out.
+`patternRestored` checks that writing Int, Bool and Int at a specialized
+site still leaves a conflict.
+
+`binderWrite` recovers the name or tuple transition. For a tuple the
+checker binds the slot twice, once before entering `letPatternAt` and
+again inside it. `tupleBinding` uses the statement family's ordered
+projection proof and removes the older alias without changing any
+lookup. `tupleAliasShadow` checks a component named `Some` followed
+by one named `(tuple)`. The latter wins over the alias.
+
+`scannedAnyOrdinary` uses the singleton scan for an ordinary action
+binder. `scannedUnionChildren` builds `UnionChildren` from the indexed
+union scan. Both use `BinderScan.separated`, which permits a change of
+environment preserving live variables before the pattern write.
+
+The focused combined-source run through `lane_lean.py` verified 130
+axiom reports in [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
+The run used cached dependencies and included the ten family sources
+and `Tr.Expr`. The cached `BodySites` still had a private `explainLayout`.
+The full module build remains a hosted check.
+
+### Remaining premises
+
+* The enclosing induction must supply the local scan from selection,
+  the domain post-frame and the recursive expression, non-Boolean
+  type-domain and block hypotheses. A tuple also needs the slot invariant
+  and a fresh binder temporary in the actual target context.
+* `PatternHistory` needs the trail from the recorded occurrence to the
+  final state and absence of a specialized pattern entry for an ordinary
+  read. A successful site check alone cannot choose the right table.
+* Map draws still need the pick induction. A union probe still needs its
+  own budget and preservation proof. The cache, range and other expression
+  observations below remain open. This checkpoint does not derive
+  `checkedSound` or the three whole-model regressions.
+
+## Structural proofs from checkpoint 2
 
 The conditional lemmas below cover the composition of checked children.
 They do not establish `checkedSound`. The parent induction must still
@@ -11,9 +68,9 @@ Removing the examples discharges no obligation.
 
 | Cases | Where the proof proceeds | What remains to instantiate it |
 | --- | --- | --- |
-| Boolean quantifiers and binder lists | [BodyQuantBinders](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantBinders.lean) uses `LocalBinders.enter`, `walkBinders` and `boolean`. The initial frame comes from the reached expression. Each step changes the bound environment before resuming. | `PatternRead` must transport the actual `notePat` write to `patTyRec`. `BinderChildren` needs the domain induction hypothesis at each prefix. A tuple pattern still needs the ordered projection and frame proof. |
-| `any`, `random`, `one_of` and map draws | [BodyQuantActions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean) carries the reached continuation through `anyStep`, `random` and `oneOf`. `picks` follows all indexed choices before folding the updates. | `AnyChildren`, the annotation and element layout in `ActionLetChildren.draw`, and the value block after the random draw need their child proofs. `ClosedPicks` needs the initial count to fit, fresh slots and a value-set proof at **each** remaining budget. |
-| Set comprehensions | [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean) extracts the optional filter and projection from the scoped check. `setComprehension` uses the checked element layout and follows the pattern lets twice. `unionBinders` handles all nonempty binder lists. | The final occurrence needs a coherent `tyAt` read and `Projection` at the updated frame. `UnionChildren` needs domain translation, a separated binding and the outer probe budget for each nonfinal binder. |
+| Boolean quantifiers and binder lists | [BodyQuantBinders](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantBinders.lean) uses `LocalBinders.enter`, `walkBinders` and `boolean`. The initial frame comes from the reached expression. Each step changes the bound environment before resuming. | `scannedBoolean` discharges `BinderChildren` under the history, child and slot premises above. |
+| `any`, `random`, `one_of` and map draws | [BodyQuantActions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean) carries the reached continuation through `anyStep`, `random` and `oneOf`. `picks` follows all indexed choices before folding the updates. | The map branch of `AnyChildren`, the annotation and element layout in `ActionLetChildren.draw`, and the value block after the random draw need their child proofs. `ClosedPicks` needs the initial count to fit, fresh slots and a value-set proof at **each** remaining budget. |
+| Set comprehensions | [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean) extracts the optional filter and projection from the scoped check. `setComprehension` uses the checked element layout and follows the pattern lets twice. `unionBinders` handles all nonempty binder lists. | The final occurrence needs a coherent `tyAt` read and `Projection` at the updated frame. `scannedUnionChildren` needs the domain hypotheses and the outer probe budget and preservation at each nonfinal binder. |
 | Map comprehensions | `checkedMapName` follows the expected key and value types through the single-name scope, including the checked key write. [BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean) follows the second scope for a tuple **key**. `tupleNames` derives the name order from `keyMatches`. `tupleMapRun` recovers both scopes, and `keyArity` counts the checked tuple components so the second scope writes every name. `tupleMap` combines the first union with `keyBody`, which installs the key alias and projects the fields in order. | For a single name, supply the domain, observation and child in the reached frame. For a tuple, transport the key recording to `checkTy`, prove freshness and lexical restoration after the first scope, and supply the domain, key and value children. The names in the second scope do not use a tuple **pattern**. |
 | Literals, `maps` and range values | [BodyQuantValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantValues.lean) indexes each element or entry by position, including repeated keys. `interval` uses expression descent. | `Elements` and `Entries` require sibling joins and narrowed children. `mapsValue` needs intrinsic resolution to remain absent. The effective literal layout and coercion records must survive later checks. |
 | Membership and methods | [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean) distinguishes the literal probe, left-driven inference and right-driven probe. `membership` selects a bit-vector, ordinary set or direct range. `declaredContains` dispatches before `containsKey`. | Supply `ProbeTerms` from those child runs and coherent width records. A declared method needs its `resAtRec` and invocation proof. A builtin needs the absence of that resolution. |
@@ -23,8 +80,8 @@ For `any`, `LocalBinders` tracks the checker prefix and `AnyPrefix`
 tracks the corresponding translator steps from the reached caller.
 Both the next domain and the final body require both witnesses.
 Ordinary steps use the actual `bindPat` result and ordered pattern lets.
-`separatedNameBinding` preserves receiver separation for a name. Destructuring
-patterns still owe the same property for their own writes. Map steps
+`separatedNameBinding` preserves receiver separation for a name.
+`tupleBinding` preserves it for ordered tuple writes. Map steps
 reuse the caller environment for symbolic keys and fold the indexed
 pick writes for closed keys before binding the map.
 
@@ -368,7 +425,7 @@ checks selected semantic indexes against fresh resolution. The following
 applications to intermediate checker states and translations stay open
 pending review.
 
-* Effective expression, pattern, coercion and resolution observations
+* Effective expression, coercion and resolution observations
   survive subsequent writes with independent ordinary and instance fallback.
   Absent intrinsic writes must stay absent. Conflicts use `SiteConflict`.
 * A stored constant bound has the resolved declaration owner, including
@@ -438,8 +495,8 @@ uses `matchBinding` with the binder temporary. Its ordered writes treat
 a path as a source name even when it spells a constructor. The
 [pattern scan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean#L40)
 reserves constructor lookup for tests and reports `StructPattern` for
-a named struct binding. The tuple binder case still needs to relate
-the initial slot and the ordered projections to the suffix frame.
+a named struct binding. `tupleBinding` relates the initial slot and
+the ordered projections to the suffix frame.
 The tuple map key case uses two scopes of names and bypasses this step.
 
 The regression theorems `noMissingSelf`, `noBoolBlockAtInt`,

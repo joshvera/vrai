@@ -1,9 +1,10 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantActions
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantSets
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
 
-/-! F0019, #440. Derive the Boolean quantifier cases from the parent
-visit, the domain scan and the ordered checker writes. -/
+/-! F0019, #440. Derive binder transitions from the parent visit,
+the domain scan and the ordered checker writes. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St V)
@@ -230,13 +231,8 @@ private theorem tupleSeparate (c : Cx) :
 
 variable {whole : List SBinder} {budget l : Nat} {block : _root_.Surface.Block}
 
-private theorem blockPositive (scan : BodyLimits.Scanned l cx n (.block false block)) : 0 < n := by
-  cases n with
-  | succ => omega
-  | zero => cases block; cases l <;> contradiction
-
 /-- Domain translation is requested only for the checked operand.
-Bool is supplied directly using the allowance left for the body. -/
+Bool is supplied directly using the two domain dispatches paid by the scan. -/
 def DomainIH (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c : Cx) (s b : St)
     (dom : _root_.Surface.Domain) (t : Check.Ty) : Prop :=
   ∀ σ, Front.lay c.st Front.layDepth t = some σ →
@@ -246,6 +242,13 @@ def DomainIH (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c : Cx) (s b : St)
         ∃ a, tr n Φ Γ c e = .ok ⟨.set σ,a⟩
     | .type _ => t ≠ .bool → ∃ a, typeDom n Φ Γ c t = .ok ⟨.set σ,a⟩
 
+def BinderInputs (l d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx c target : Cx) (s m : St)
+    (p : _root_.Surface.Pattern) (dom : _root_.Surface.Domain) : Prop :=
+  ∀ t b u, (checkDomain d dom).run s = .ok (t,b) →
+    (Check.notePat p.sp t).run b = .ok ((),u) → BinderWrite d t u m p →
+    Frame b Γ c ∧ PatternHistory u c p.sp ∧ DomainIH l d n Φ Γ cx c s b dom t ∧
+    (∀ ps sp, p = .mk (.tuple ps) sp → TupleTargets target ∧ target.temp "b" ∉ target.live)
+
 /-- Both prefixes are required. A domain may depend on an earlier
 binder. Its post-frame is the one that receives the pattern write. -/
 def QuantChildren (rs : BodyLimits.RequestRoots st) (l d : Nat) (start : St)
@@ -254,11 +257,41 @@ def QuantChildren (rs : BodyLimits.RequestRoots st) (l d : Nat) (start : St)
     LocalBinders rs d start whole budget Δ cx s a (.mk p dom pos :: rest) (n+1) Φ Δ c →
     QuantPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest) →
     (bindersFrom d false a [.mk p dom pos]).run s = .ok (r,m) →
-    ∀ t b u, (checkDomain d dom).run s = .ok (t,b) →
-    (Check.notePat p.sp t).run b = .ok ((),u) → BinderWrite d t u m p →
-    Frame b Δ c ∧ PatternHistory u c p.sp ∧ DomainIH l d n Φ Δ cx c s b dom t ∧
-    (∀ ps sp, p = .mk (.tuple ps) sp →
-      TupleTargets (c.quantScope p) ∧ (c.quantScope p).temp "b" ∉ (c.quantScope p).live)
+    BinderInputs l d n Φ Δ cx c (c.quantScope p) s m p dom
+
+variable {a : BodyLimits.ScanCx} {visit : BodyLimits.ValueVisit}
+
+/-- The scanner reads the fixed parent context. The child term must
+use the current locals. Only the three components of the pattern key
+and the final checker state cross that boundary. -/
+theorem BinderScan.domain
+    (site : BinderScan a visit (n+2) (.mk p dom pos))
+    (state : c.st = a.st) (home : c.unit = a.unit) (key : c.key = a.key)
+    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
+    (checked : (checkDomain d dom).run s = .ok (t,b))
+    (note : (Check.notePat p.sp t).run b = .ok ((),m))
+    (frame : Frame m Γ c) (hist : PatternHistory m c p.sp)
+    (domain : DomainIH l d n Φ Γ cx c s b dom t) :
+    ∃ σ, DomainChild n Φ Γ c p.sp dom t σ ∧ Front.lay c.st Front.layDepth t = some σ ∧
+      (BodyLimits.simple p = none → BodyLimits.pattern a true (n+1) t p = .ok ()) := by
+  obtain ⟨read,⟨σ,layout⟩,pattern⟩ := site.checked state home key note
+    frame.recording frame.unit frame.owner hist
+  refine ⟨σ,⟨read,?_⟩,layout,pattern⟩
+  specialize domain σ layout
+  cases dom with
+  | in_ e =>
+    obtain ⟨i,v,depth,expr,set⟩ := domainValue checked
+    exact domain i v depth expr set (child n e (site.2.2.2.1 e rfl))
+  | type te =>
+    by_cases typed : t = .bool
+    · subst t
+      change some Ty.bool = some σ at layout
+      cases layout
+      have room := site.2.2.2.2 te rfl
+      obtain ⟨j,h⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
+      subst n
+      exact ⟨_,boolDomain⟩
+    · exact domain typed
 
 theorem scannedChildren
     (parent : cx.st = st) (scan : BooleanScan cx (budget+2) l whole block)
@@ -276,33 +309,17 @@ theorem scannedChildren
   have state : c.st = a.st := here.sameState.trans (parent.symm.trans (congrArg Cx.st same.symm))
   have home : c.unit = a.unit := path.unit.trans (congrArg Cx.unit same.symm)
   have key : c.key = a.key := here.owner.trans (congrArg Cx.key same.symm)
-  obtain ⟨read,⟨σ,layout⟩,pattern⟩ := site.checked state home key note
-    frame.recording frame.unit frame.owner hist
-  refine ⟨t,σ,⟨read,?_⟩,?_⟩
-  · specialize domain σ layout
-    cases dom with
-    | in_ e =>
-      obtain ⟨i,v,depth,expr,set⟩ := domainValue checked
-      exact domain i v depth expr set (child n e (site.2.2.2 e rfl))
-    | type te =>
-      by_cases typed : t = .bool
-      · subst t
-        change some Ty.bool = some σ at layout
-        cases layout
-        have room := blockPositive scan.body
-        rw [eq,List.length_append,List.length_cons] at room
-        obtain ⟨j,h⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
-        subst n
-        exact ⟨_,boolDomain⟩
-      · exact domain typed
-  · cases write with
-    | name write => exact quantNameBinding frame write layout
-    | @tuple u ps sp write parts =>
-      obtain ⟨targets,free⟩ := slots ps sp rfl
-      have scope : Frame _ Δ (c.quantScope (.mk (.tuple ps) sp)) :=
-        ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
-      exact (tupleBinding (Φ := Φ) scope (tupleSeparate c) targets free write parts
-        layout (pattern rfl) (Nat.le_refl _)).1
+  obtain ⟨σ,value,layout,pattern⟩ :=
+    site.domain state home key child checked note frame hist domain
+  refine ⟨t,σ,value,?_⟩
+  cases write with
+  | name write => exact quantNameBinding frame write layout
+  | @tuple u ps sp write parts =>
+    obtain ⟨targets,free⟩ := slots ps sp rfl
+    have scope : Frame _ Δ (c.quantScope (.mk (.tuple ps) sp)) :=
+      ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
+    exact (tupleBinding (Φ := Φ) scope (tupleSeparate c) targets free write parts
+      layout (pattern rfl) (Nat.le_refl _)).1
 
 /-- Invert the selected visit and its successful scan together. The
 body hypothesis sees exactly the checked block and the final prefix.
@@ -338,5 +355,90 @@ theorem scannedBoolean {before after : St} {w : Option Check.Ty} {raw v : V}
   have final := visited.body
   rw [eq,List.append_nil,show budget+2-1-prior.length-2 = n-1 by omega] at final
   exact final
+
+/-- The same checker step serves ordinary any and union. The union
+probe may install a temporary between the domain and the write. -/
+theorem BinderScan.separated
+    (site : BinderScan a visit (n+2) (.mk p dom pos))
+    (same : a.toCx = cx) (state : c.st = cx.st) (home : c.unit = cx.unit) (key : c.key = cx.key)
+    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
+    (sep : Separate c)
+    (head : (bindersFrom d false acc [.mk p dom pos]).run s = .ok (result,z))
+    (inputs : BinderInputs l d n Φ Γ cx c c s z p dom) :
+    ∃ t σ, DomainChild n Φ Γ c p.sp dom t σ ∧
+      ∀ Δ, BodyStmt.Preserves c Γ Δ → SeparatedBinding (n+1) Φ Δ c p t σ z := by
+  obtain ⟨t,b,u,checked,note,write⟩ := binderWrite head
+  obtain ⟨post,hist,domain,slots⟩ := inputs t b u checked note write
+  have frame := afterNote post note
+  obtain ⟨σ,value,layout,pattern⟩ := site.domain (state.trans (congrArg Cx.st same.symm))
+    (home.trans (congrArg Cx.unit same.symm)) (key.trans (congrArg Cx.key same.symm))
+    child checked note frame hist domain
+  refine ⟨t,σ,value,?_⟩
+  intro Δ keep
+  cases write with
+  | name write => exact separatedNameBinding sep (nameBinding (frame.preserve keep) sep write layout)
+  | @tuple u ps sp write parts =>
+    obtain ⟨targets,free⟩ := slots ps sp rfl
+    exact tupleBinding (frame.preserve keep) sep targets free write parts layout
+      (pattern rfl) (Nat.le_refl _)
+
+private theorem anyUnit {bs} {Δ : TyEnv}
+    (path : AnyPrefix Φ Γ cx whole budget n Δ c bs) : c.unit = cx.unit := by
+  induction path with
+  | start => rfl
+  | ordinary _ _ _ bind _ _ ih => exact (bindUnit bind).trans ih
+  | maps _ _ _ _ _ _ ih => exact ih
+
+/-- The ordinary branch of AnyChildren. The action scan checks a
+singleton here. A maps draw has its own scan and pick obligations. -/
+theorem scannedAnyOrdinary {start : St} {Δ : TyEnv} {rest} {done : Bool}
+    (parent : cx.st = st)
+    (here : LocalBinders rs d start whole budget Δ cx s acc (.mk p dom pos :: rest) (n+1) Φ Δ c)
+    (path : AnyPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest))
+    (head : (bindersFrom d false acc [.mk p dom pos]).run s = .ok (result,z))
+    (same : a.toCx = cx)
+    (run : BodyLimits.domains visit a (n+2) .set [.mk p dom pos] = .ok done)
+    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
+    (inputs : BinderInputs l d n Φ Δ cx c c s z p dom) :
+    ∃ t σ, DomainChild n Φ Δ c p.sp dom t σ ∧ SeparatedBinding (n+1) Φ Δ c p t σ z := by
+  have site := scanAtPrefix (mode := .set) (left := []) (n := n+1) (bs := [])
+    (b := .mk p dom pos) rfl run rfl
+  obtain ⟨t,σ,value,bind⟩ := site.separated same (here.sameState.trans parent.symm)
+    (anyUnit path) here.owner child path.separate head inputs
+  exact ⟨t,σ,value,bind Δ (fun _ _ => rfl)⟩
+
+private theorem unionUnit {bs} {Δ : TyEnv}
+    (path : UnionPrefix Φ Γ cx whole budget n Δ c bs) : c.unit = cx.unit := by
+  induction path with
+  | start => rfl
+  | step _ _ _ bind _ _ ih => exact (bindUnit bind).trans ih
+
+/-- UnionChildren needs the budget and preservation of the actual
+probe. The checked domain and ordered writes follow from the same
+indexed scan as the Boolean case, including the final binder. -/
+theorem scannedUnionChildren {done : Bool}
+    (parent : cx.st = st) (same : a.toCx = cx)
+    (entries : BodyLimits.domains visit a (budget+1) .union whole = .ok done)
+    (child : ∀ j e, visit a j e = .ok () → BodyLimits.Scanned l cx j (.value e))
+    (children : ∀ start finish h r p dom pos rest n Δ c,
+      LocalBinders rs d s whole budget Δ cx start h (.mk p dom pos :: rest) (n+1) Φ Δ c →
+      UnionPrefix Φ Γ cx whole budget (n+1) Δ c (.mk p dom pos :: rest) →
+      (bindersFrom d false h [.mk p dom pos]).run start = .ok (r,finish) →
+      BinderInputs l d n Φ Δ cx c c start finish p dom ∧
+      ∀ t σ typed (u : Tm Φ Δ (.set σ)),
+        binderDom (n+1) Φ Δ c p.sp dom = .ok (⟨.set σ,u⟩,t,typed) →
+        (rest ≠ [] → ProbeBudget (n+1) Φ Δ c t typed) ∧
+          BodyStmt.Preserves c Δ (unionBase (n+1) Φ Δ c t σ typed rest)) :
+    UnionChildren rs d s whole budget Φ Γ cx := by
+  intro start finish h r p dom pos rest n Δ c here path head
+  obtain ⟨inputs,probe⟩ := children _ _ _ _ _ _ _ _ _ _ _ here path head
+  obtain ⟨prior,eq,_,cost⟩ := here.prefixRun
+  rw [eq] at entries
+  have site := scanAtPrefix (mode := .union) rfl entries cost
+  obtain ⟨t,σ,value,bind⟩ := site.separated same (here.sameState.trans parent.symm)
+    (unionUnit path) here.owner child path.separate head inputs
+  obtain ⟨u,typed,read⟩ := value.term
+  obtain ⟨paid,keep⟩ := probe t σ typed u read
+  exact ⟨t,σ,u,typed,read,paid,bind _ keep⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

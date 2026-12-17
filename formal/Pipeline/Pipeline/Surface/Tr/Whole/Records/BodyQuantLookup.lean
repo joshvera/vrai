@@ -197,7 +197,8 @@ def BinderScan (a : ScanCx) (visit : ValueVisit) (n : Nat) (b : Binder) : Prop :
     0 < n ∧ typeSite a p.sp .pattern = .ok () ∧
     (∃ t, a.patTyRec a.unit p.sp = some t ∧ layout a p.sp t = .ok () ∧
       (simple p = none → pattern a true (n-1) t p = .ok ())) ∧
-    ∀ e, dom = .in_ e → visit a (n-2) e = .ok ()
+    (∀ e, dom = .in_ e → visit a (n-2) e = .ok ()) ∧
+    ∀ te, dom = .type te → 4 ≤ n
 
 set_option maxHeartbeats 1400000 in
 theorem domainScans {done : Bool} (other : (mode == .sequence) = false)
@@ -220,7 +221,8 @@ theorem domainScans {done : Bool} (other : (mode == .sequence) = false)
       · rename_i positive; exact Nat.pos_of_ne_zero (by simpa using positive)
     have result : ∀ (h : simple p = none → pattern a true (fuel-j-1) t p = .ok ()),
         BinderScan a visit (fuel-j) (.mk p d s) ↔
-          ∀ e, d = .in_ e → visit a (fuel-j-2) e = .ok () := by
+          (∀ e, d = .in_ e → visit a (fuel-j-2) e = .ok ()) ∧
+          ∀ te, d = .type te → 4 ≤ fuel-j := by
       intro h
       exact ⟨fun q => q.2.2.2,fun v => ⟨paid,site,⟨_,hit,lay,h⟩,v⟩⟩
     clear scan loop head
@@ -231,11 +233,19 @@ theorem domainScans {done : Bool} (other : (mode == .sequence) = false)
           rw [result (fun _ => pat)]
         | rename_i named
           rw [result (by intro e; rw [e] at named; contradiction)]
+      have typed : ∀ te, d = .type te → 4 ≤ fuel-j := by
+        intro te eq
+        subst d
+        have h := more
+        generalize fuel-j = q at h ⊢
+        match q with
+        | 0 | 1 | 2 | 3 => contradiction
+        | _+4 => omega
       cases d <;> simp only [Bind.bind,Except.bind,pure,Except.pure] at more
       all_goals repeat' first | contradiction | split at more
       all_goals
         cases more
-        refine ⟨?_,_,rfl⟩
+        refine ⟨⟨?_,typed⟩,_,rfl⟩
         intro e eq
         cases eq <;> assumption
   · contradiction

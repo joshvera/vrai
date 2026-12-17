@@ -266,6 +266,7 @@ theorem tupleAliasShadow (c : Cx) (sp : Span) :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
