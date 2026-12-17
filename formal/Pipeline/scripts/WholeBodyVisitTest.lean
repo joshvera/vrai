@@ -99,6 +99,32 @@ theorem natBinding {c : BodyLimits.ScanCx} {q : Pattern} {e : Expr} :
       | throw <| IO.userError s!"operand and tail should fit at {enough}, step={step}"
   IO.println "Checked value and Nat operand boundaries in predicates and actions"
 
+theorem lastPick {c : BodyLimits.ScanCx} {keys vals : Expr}
+    (closed : BodyLimits.enumeration c keys = .ok (.closed 10)) :
+    PickLimit c 11 keys vals keys.sp .bodyFuel ∧
+    (immediate c vals = false → PickLimit c 12 keys vals vals.sp .bodyFuel) :=
+  ⟨.spent closed (by decide),fun slow =>
+    .last closed (by decide) (.value slow (.spent (Nat.zero_le _)))⟩
+
+#eval show IO Unit from do
+  let range := fun (hi : Int) => Expr.mk (.range (.mk (.int 1) ⟨11,12⟩)
+    (.mk (.int hi) ⟨15,17⟩) true) ⟨11,17⟩
+  let vals := Expr.mk (.set [.mk (.bool true) ⟨22,26⟩]) ⟨21,27⟩
+  let run := fun n keys => mapPicks 1000 emptyContext n keys vals
+  let .error ⟨.limit .bodyFuel,0,_,⟨11,17⟩,_⟩ := run 11 (range 10)
+    | throw <| IO.userError "ten picks exhausted before the last value set"
+  let .error ⟨.limit .bodyFuel,0,_,⟨21,27⟩,_⟩ := run 12 (range 10)
+    | throw <| IO.userError "the last pick should visit the value set at zero fuel"
+  for (n,keys) in [(20,range 10),(11,range 0),(11,Expr.mk .selfValue ⟨11,17⟩)] do
+    let .ok () := run n keys
+      | throw <| IO.userError "map draw refused a covered, empty or fallback domain"
+  let key := Expr.mk (.int 0) ⟨2,3⟩
+  let dynamic := Expr.mk (.index (.mk (.map [(key,range 10)]) ⟨1,18⟩)
+    (.mk (.int 0) ⟨19,20⟩)) ⟨1,21⟩
+  let .error ⟨.limit .openEnumeration,0,_,⟨1,21⟩,_⟩ := run 100 dynamic
+    | throw <| IO.userError "unknown map cardinality must stop at the domain"
+  IO.println "Checked closed, empty, fallback and unknown map draws"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -110,6 +136,8 @@ end Bindings
     ``RhsLimit.rejects, ``rhsFailure, ``Ordinary.run, ``boundSignature, ``boundRun, ``drawValue,
     ``OperandLimit.rejects, ``operandFailure, ``OperandLimit.stops,
     ``drawOperand, ``boundPattern, ``predicateBinding, ``natBinding,
+    ``BodyLimits.Failure.Maps.run, ``BodyLimits.Failure.picksRun,
+    ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
