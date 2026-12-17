@@ -52,11 +52,16 @@ theorem letStep {x : Var} {v : Tm .empty Δ .int} {t : Ta .empty (Δ.extend x .i
   intro Q
   mvcgen [argWP,bodyWP] <;> exact fun hp => hp
 
-theorem invoke {name lit d} (h : Setter g cx id owner key name lit d)
+def assigned (Δ : TyEnv) (x : Var) (n : Int) : Ta .empty Δ .int :=
+  Ta.letAct x (Tm.intLit n) (Ta.ret ⟨.var x,.var (by simp [TyEnv.extend])⟩)
+
+theorem invokeExact {name lit d} (h : Setter g cx id owner key name lit d)
     (layout : Witness.Action.FieldLayout id cx owner key)
     (self : cx.self = some "self") (bound : Δ "self" = some .int)
     (k : Nat) (recv site : Span) (n : Int) :
-    ∃ t, stepTr Δ cx (k+13) (call name recv lit site n) = .ok t := by
+    ∃ x : Ident, ∃ ty sp, d.decl.params = [.mk x ty sp] ∧
+      stepTr Δ cx (k+13) (call name recv lit site n) =
+        .ok (assigned Δ ((d.context cx).name x.text) n) := by
   have laid : Front.lay cx.st Front.layDepth (.def_ id) = some .int :=
     Witness.Action.lay_field layout.plain.clear layout.slot (Front.layDepth - 3)
   have ok : Ready cx d [.def_ id,.int] [.int,.int] (.def_ id) .int :=
@@ -69,18 +74,26 @@ theorem invoke {name lit d} (h : Setter g cx id owner key name lit d)
   subst a
   let y : Ident := ⟨b,py⟩
   let child := { d.context cx with self := some "self" }
-  obtain ⟨t,localTerm⟩ := Witness.Action.local_value (k+1) Δ (cx := child) (x := y) inner
+  have localTerm := Witness.Action.local_value_exact (k+1) Δ (cx := child) (x := y) inner
     layout.plain (p := path) read
   have fieldLayout : Witness.Action.FieldLayout id (child.bind y.text) owner key :=
     ⟨layout.plain,layout.slot⟩
   have result := Witness.Action.return_field (k+3) p (field := field) (sp := sp)
     fieldLayout label recTy localTerm
   have actual := Capture.field_value (k+8) (Witness.Action.literal (Γ := Δ) (k+7) n layout.plain h.value)
-  refine ⟨Ta.letAct (child.name y.text) (Tm.intLit n) (Ta.ret t),?_⟩
+  refine ⟨⟨b,px⟩,ty,param,params,?_⟩
   unfold stepTr call
   rw [self_call (k+10) Δ _ _ _ name site recv ok h.found meth body
     (layout.plain.want recv) self bound,params,bindParamsA.eq_def]
   simp only [bindParamsA.eq_def]
   exact letStep (x := child.name y.text) actual result
+
+theorem invoke {name lit d} (h : Setter g cx id owner key name lit d)
+    (layout : Witness.Action.FieldLayout id cx owner key)
+    (self : cx.self = some "self") (bound : Δ "self" = some .int)
+    (k : Nat) (recv site : Span) (n : Int) :
+    ∃ t, stepTr Δ cx (k+13) (call name recv lit site n) = .ok t := by
+  obtain ⟨_,_,_,_,hit⟩ := invokeExact h layout self bound k recv site n
+  exact ⟨_,hit⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole2
