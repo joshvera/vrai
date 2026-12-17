@@ -134,6 +134,73 @@ mod ladder {
     }
 
     #[test]
+    fn step_constraint_blocks_finish_but_exempts_history_observations() {
+        use spock_engine::{
+            history::ReplayProbes,
+            walk::{Disagreement, Expect, Replay},
+        };
+        use spock_ir::{BinOp, Expr, ExprKind, FnId, Function, Local, LocalId, Type};
+
+        let mut p = common::load(FORK, "m");
+        let check = |p: &Program| {
+            let probes = ReplayProbes::new(p);
+            let matches = |i, action: spock_ir::ActionId, args: &[Value]| match i {
+                0 => p.actions[action.index()].name == "State::start" && args == [Value::Int(2)],
+                1 => action == probes.actions[0],
+                2 => p.actions[action.index()].name == "State::finish",
+                3 => action == probes.actions[1],
+                _ => false,
+            };
+            let replay = Replay {
+                expect: &[Expect::Taken; 4],
+                matches: &matches,
+                found: Default::default(),
+            };
+            let report = probes.replay(&options(1, 10), &replay, &[1, 3]);
+            assert_eq!(report.outcome, Outcome::Ok);
+            replay.found.into_inner().unwrap()
+        };
+        assert_eq!(check(&p), None);
+
+        // Source-level opacity forbids a second State parameter on this
+        // model. Install the two-state predicate directly in validated IR:
+        // after.n > self.n + 1 permits 0 -> 2, but no stutter or 2 -> 3.
+        let span = p.model.span;
+        let state = p.intern(Type::Def(p.state));
+        let int = p.intern(Type::Int);
+        let boolean = p.intern(Type::Bool);
+        let n = |index| {
+            let receiver = Expr { kind: ExprKind::Local(LocalId(index)), ty: state, span };
+            Box::new(Expr { kind: ExprKind::Field(Box::new(receiver), 0), ty: int, span })
+        };
+        let one = Expr { kind: ExprKind::Int(1), ty: int, span };
+        let bound = Expr { kind: ExprKind::Binary(BinOp::Add, n(0), Box::new(one)), ty: int, span };
+        p.model.step_constraints.push(FnId(p.fns.len() as u32));
+        p.fns.push(Function {
+            name: "State::jump".into(),
+            params: 2,
+            locals: ["self", "after"]
+                .map(|name| Local { name: name.into(), ty: state, span })
+                .to_vec(),
+            ret: boolean,
+            body: Expr {
+                kind: ExprKind::Binary(BinOp::Gt, n(1), Box::new(bound)),
+                ty: boolean,
+                span,
+            },
+            recursive: false,
+            span,
+        });
+        p.validate().unwrap();
+        assert!(p.model.constraints.is_empty());
+        let ladder = stages(&p, 1, 2, 10);
+        assert_eq!(ladder[0].witnesses.len(), 1);
+        assert_eq!(ladder[0].witnesses[0].trace[1].args, [Value::Int(2)]);
+        assert!(matches!(ladder[1].status, Status::BudgetExhausted { .. }));
+        assert_eq!(check(&p), Some(Disagreement { input: 2, taken: false }));
+    }
+
+    #[test]
     fn constraints_undefined_goals_and_budget_boundaries() {
         let constrained = FORK
             .replace(
