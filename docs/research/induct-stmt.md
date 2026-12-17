@@ -555,8 +555,9 @@ returns, Boolean guards and scrutinee terms. Only a `PendingStep` needs
 action children, including the separate branches of a conditional.
 
 The gate applies `familySound` to this composition in `withFamilyLayouts`.
-Modes, expression cases, the let children, lookup laws and pending step
-children are still hypotheses. No whole model is assumed.
+`checkedModes` supplies the checker flags at dispatch and through both
+kinds of statement head. Expression cases, the let children, lookup laws
+and pending step children are still hypotheses. No whole model is assumed.
 
 ### Refutable guards
 

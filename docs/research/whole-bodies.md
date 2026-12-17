@@ -144,9 +144,19 @@ computed spread checks those children under the temporary base binding.
 The pattern proof handles wildcards and Boolean, integer and bitvector
 literals at the corresponding layouts.
 
-The result remains conditional. `Modes` needs recording and static-mode
-facts. `Expressions` still needs lookup and fuel facts, frame stability,
-call probes, coercions, field children and the cases listed in `Pending`.
+[BodySound.checkedModes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFamily.lean)
+discharges `Modes`. The ordinary recording checker starts with `record = true`
+and `staticOnly = false`. [Pass.modesAt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/CheckerSetup.lean)
+preserves both flags through declaration checking, ordinary visits, both
+pending queues and parameter installation. `BodyStmt.headEffect` preserves
+them across each successful statement, including all three checks of a
+value binding. The gate tests a character literal after an annotated let.
+Only the static checker accepts it. The integer control passes selection
+and scanning under the ordinary checker.
+
+The result remains conditional. `Expressions` still needs lookup and fuel
+facts, frame stability, call probes, coercions, field children and the
+cases listed in `Pending`.
 `Remainder` needs the let rules, pattern bindings and remaining step forms.
 These are hypotheses of the composition theorem. The source grammar and
 the scan do not ask for child translations. General layout construction
