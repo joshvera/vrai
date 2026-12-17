@@ -177,6 +177,27 @@ Neither bridge is a hypothesis of `checkedStatements`. Extending
 the source trace to target frames still requires the layout,
 freshness, lookup and fuel facts of the joint induction.
 
+## Reusing statement visits in expressions
+
+At [`induct-expr` 73c4aed9](https://github.com/vrai-lang/vrai/blob/73c4aed930e1094c96fa07da96447323071e3513/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExpr.lean#L203),
+`ValuePath.firstLet` reaches the first RHS in `let a = true; let b = a; b`.
+It cannot reach the second RHS or the tail.
+
+1. Import [BodyProvenance](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyProvenance.lean#L137).
+   Use `checkedStatements hc` once. Keep the positional visit for
+   induction and the first committed visit for the selected key. Their
+   indices can differ. Factor `checkedRoot` to return that visit’s
+   `BlockTrace` alongside `Entry … (.graph g m)` and the initial scope.
+   This removes the need for prefix replay.
+2. Walk `Suffixes.cons`. Extract the `exprAt` run from each value-bearing
+   `Head` and pass it to `expectedRun`, preserving the state after any
+   annotation or negative action probe. For `one_of`, visit the domain.
+   A bound action follows the call edge. Use `writeScope` for each
+   ordered let binding. At the empty suffix, distinguish `Suffixes.value`
+   from `Suffixes.action` before descending into the tail.
+3. Check that the second RHS sees `a` and the tail sees `b`. Keep
+   `RootLookup`, recording modes, coercion agreement, layout and fuel explicit.
+
 ## Checkpoint 3 awaits shared checker lemmas for #440
 
 The [shared Pick rule](whole-cache-coherence.md#shared-reachability-judgment)
