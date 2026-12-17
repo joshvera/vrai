@@ -72,7 +72,7 @@ def run() -> None:
         if decode.returncode:
             # Never log generated modules or diagnostic text containing model fragments.
             missing = re.search(rb"missing draw in generation [0-9]+", decode.stderr)
-            kind = re.search(rb"Exception in thread "main" ([a-zA-Z0-9.$]+)", decode.stderr)
+            kind = re.search(rb'Exception in thread "main" ([a-zA-Z0-9.$]+)', decode.stderr)
             if kind:
                 print("decoder exception", kind[1].decode())
             sys.exit(missing.group().decode() if missing else "decoder failed")

@@ -6,6 +6,7 @@ prepare:
     mkdir inventory
     for file in 02gen-crash.tsv config.toml; do curl --retry 3 -fsSL "https://raw.githubusercontent.com/joshvera/model-checker-hardening/d53ff66e678bfb47734e95d73b52ac3162c5b153/script/spock/regressions/raw/spock-1m/$file" -o "inventory/$file"; done
     sha256sum -c pins.sha256
+    python3 -BOO -c 'from replay import Path, inventory; print(len(inventory(Path("inventory/02gen-crash.tsv"))), "identities, missing and duplicate rejected")'
     git -C fuzz apply --check "$PWD/power.patch"
     git -C fuzz apply --include=script/spock/tests/test_spock.py "$PWD/power.patch"
     cp -R fuzz/script/spock original
