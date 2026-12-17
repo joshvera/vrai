@@ -18,13 +18,14 @@ arm reads a bare constructor name as the constructor); it is not an oracle. A pr
 rejects is data: the driver compares what each checker says.
 
 usage: gen.py SEED [--without FEATURE...]      (prints the program)
-Features: try, guards, or, quant, nested, spread, qualified, named, require.
+Features: try, guards, or, quant, nested, spread, qualified, named, require, structpat (patterns
+of the struct types R and O; the Lean checker has rejected them, which hides the rest of the program).
 """
 import argparse
 import random
 import sys
 
-FEATURES = ("try", "guards", "or", "quant", "nested", "spread", "qualified", "named", "require")
+FEATURES = ("try", "guards", "or", "quant", "nested", "spread", "qualified", "named", "require", "structpat")
 
 CTORS = ("Wrap", "Pair", "Leaf")
 FIELDS = ("a", "b", "n", "r")
@@ -317,6 +318,8 @@ class Gen:
             return f"({self.pattern('Int', binds, d - 1, in_match)}, {self.pattern('Int', binds, d - 1, in_match)})"
         if ty == "T2V":
             return f"({self.pattern('V', binds, d - 1, in_match)}, {self.pattern('Int', binds, d - 1, in_match)})"
+        if ty in ("R", "O") and not self.on["structpat"]:
+            return "_" if self.chance(0.3) else self.bind(binds, ty, in_match)
         if ty == "R":
             return self.pat_r(binds, d, in_match)
         if ty == "O":
