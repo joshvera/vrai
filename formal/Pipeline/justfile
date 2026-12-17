@@ -195,6 +195,8 @@ experimental-whole-batch:
     lake build Pipeline.Surface.Tr.Whole.Records.BodyQuant
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/WholeBodyQuantTest.lean | tee "$log"
+    grep -Fxq 'Verified 33 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Verified 108 statement axiom reports' "$log"

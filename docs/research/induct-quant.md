@@ -2,7 +2,11 @@
 
 [BodyQuant](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuant.lean)
 works inside the [F0019 checked-body proof](whole-bodies.md). The
-`experimental-whole-batch` recipe in `formal/Pipeline` builds the module.
+`experimental-whole-batch` recipe in `formal/Pipeline` builds the completed
+proofs. [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+audits their dependencies against `propext`, `Classical.choice` and `Quot.sound`.
+The [open cases](../../formal/Pipeline/scripts/WholeBodyQuantOpen.lean)
+are a standalone script outside the gate and the library import graph.
 The starting points are successful runs of the checker and
 `BodyLimits.roots st = .ok rs`. Selection supplies occurrence and declaration
 uniqueness. It does not identify the observations made by an arbitrary
