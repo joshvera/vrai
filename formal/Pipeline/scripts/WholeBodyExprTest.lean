@@ -26,7 +26,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``tupleLayout, ``layoutCons, ``Descent.items, ``Descent.tupleTerm, ``flattenedLeft,
     ``scalarRhs, ``pairRun, ``Trace.scalarEq, ``scalarLayout, ``siteLayout, ``scalarRun,
     ``scalarRead, ``numericScalar, ``Descent.scalarChild, ``Descent.scalarPair,
-    ``scalarBinary, ``Descent.scalarTerm]
+    ``scalarBinary, ``Descent.scalarTerm, ``Trace.scalarExpected, ``arithmeticValues,
+    ``arithmeticRun]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

@@ -471,7 +471,7 @@ theorem Descent.scalarChild {t : Check.Ty} (go : Descent rs d Φ Γ cx) (le : i 
 variable {op : BinaryOp} {cmp : Bool} {l r : SExpr} {t : Check.Ty}
 
 theorem Descent.scalarPair (go : Descent rs d Φ Γ cx) (le : i ≤ d)
-    (kind : ScalarOp op cmp) (recording : ScalarRecording rs cx)
+    (kind : Paired op l) (recording : ScalarRecording rs cx)
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (i+6) before (.mk (.binary op l r) sp) want n)
     (pair : CheckedPair i before l r t) :
@@ -546,7 +546,7 @@ theorem Descent.scalarTerm (go : Descent rs d Φ Γ cx)
     ∃ z, tr n Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
   obtain ⟨i,t,rfl,output,pair⟩ := scalarRun kind run
   obtain ⟨pos,source,⟨σ,lay,rl,_,lhs⟩,⟨ρ,lay',rr,_,rhs⟩⟩ :=
-    go.scalarPair (by omega) kind recording plain frame path pair
+    go.scalarPair (by omega) (.inl ⟨_,kind⟩) recording plain frame path pair
   rw [lay] at lay'
   cases lay'
   have term := scalarBinary kind plain source output lay target rl rr lhs rhs

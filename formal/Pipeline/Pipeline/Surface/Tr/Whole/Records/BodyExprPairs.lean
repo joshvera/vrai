@@ -265,6 +265,10 @@ theorem Trace.scalarEq (h : Trace d s x w v a y z) : scalar y.ty = scalar v.ty :
     have same := scalarCompatible (h.accepts w rfl)
     exact (scalarCoerce v w same).trans same.symm
 
+theorem Trace.scalarExpected {t : Check.Ty} (h : Trace d s x (some t) v a y z) :
+    scalar y.ty = scalar t :=
+  h.scalarEq.trans (scalarCompatible (h.accepts _ rfl))
+
 theorem scalarLayout {u t : Check.Ty} (h : scalar u = some t) (st : St) :
     Front.lay st Front.layDepth u = Front.lay st Front.layDepth t := by
   cases u <;> cases h <;> rfl
