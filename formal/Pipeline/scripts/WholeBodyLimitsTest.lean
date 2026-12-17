@@ -1,8 +1,11 @@
+import Lean.CoreM
+import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.BodyEntry
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRuns
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
@@ -1781,6 +1784,163 @@ private def withLeaf (g : Graph) (extra : List Item := [])
   let variant := Item.type ⟨ident "V" 5, [], .variant [
     ⟨ident "A" 9,.none,⟨9,10⟩⟩,second],⟨0,second.span.hi⟩⟩
   { g with files := g.files ++ [⟨"leaf.spock",some "leaf",⟨variant :: extra⟩⟩] }
+
+-- A tuple binder precedes the generic constructor. Its first field binds
+-- by shorthand, the second forces an alias in the imported unit. The
+-- following let allocates a second, unrelated instance.
+private def wrapPath : Path :=
+  ⟨[ident "leaf" 17013,ident "Box" 17019,ident "Wrap" 17024],⟨17013,17028⟩⟩
+
+private def aliasPath : Path :=
+  ⟨[ident "leaf" 17038,ident "Alias" 17044,ident "A" 17051],⟨17038,17052⟩⟩
+
+private def orderedGraph : Graph :=
+  let alias := Item.type ⟨ident "Alias" 21, [], .alias (ty "V" 30), ⟨16,31⟩⟩
+  let box := Item.type ⟨ident "Box" 40,[ident "T" 44],.variant [
+    ⟨ident "Empty" 47,.none,⟨47,52⟩⟩,
+    ⟨ident "Wrap" 55,.named [⟨ident "y" 62,ty "Bool" 65,⟨62,69⟩⟩,
+      ⟨ident "z" 71,ty "T" 74,⟨71,75⟩⟩],⟨55,77⟩⟩],⟨34,78⟩⟩
+  let boxTy (n : Nat) (arg : TypeExpr) := TypeExpr.mk
+    (.path ⟨[ident "leaf" n,ident "Box" (n+6)],⟨n,n+9⟩⟩ [arg]) ⟨n,arg.sp.hi+1⟩
+  let ann := boxTy 521 (.mk (.path (leafPath "V" 532) []) ⟨532,539⟩)
+  let named := Pattern.mk (.named wrapPath [(ident "y" 17031,none),
+    (ident "z" 17034,some (.mk (.path aliasPath) aliasPath.span))] false) ⟨17013,17054⟩
+  let pat := Pattern.mk (.tuple [.mk (.path (path "a" 17010)) ⟨17010,17011⟩,named]) ⟨17009,17055⟩
+  let arg := Expr.mk (.tuple [.mk (.bool true) ⟨17060,17064⟩,ref "x" 17066]) ⟨17059,17068⟩
+  let last := Stmt.let_ (.mk (.path (path "later" 17076)) ⟨17076,17081⟩)
+    (some (boxTy 17083 (ty "Bool" 17093))) (ref "Empty" 17104) ⟨17072,17110⟩
+  withLeaf (guardedNext 0 ann [.requireLet pat arg ⟨17002,17069⟩,last] (decls := [useLeaf])
+    (initial := ref "Empty" 550)) [alias,box]
+
+open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private theorem checkedSecond {g : Graph} {st start entered b u z : Check.St}
+    {rs : RequestRoots st} {head p e sp xs tail blockSpan v pat}
+    (hc : Check.checkModel g "demo" true = .ok st) (selected : roots st = .ok rs)
+    (sig : st.callables.get? rs.next.key = some (.action [rs.state] rs.state))
+    (body : rs.next.fn.body = .mk (head :: .requireLet p e sp :: xs) tail blockSpan)
+    (entry : entryAt st rs.next.key = .ok start)
+    (enter : Check.enter.run start = .ok ((),entered))
+    (prev : (Check.stepStmtAt (checkDepth-1) head).run entered = .ok ((),b))
+    (expr : (Check.exprAt (checkDepth-2) e none).run b = .ok (v,u))
+    (checked : (Check.patternAt (checkDepth-2) p v.ty none).run u = .ok (pat,z)) :
+    BodyStmt.Guard.Prefixes (Cx.forCall st rs.next.unit rs.next.key rs.next.fn.name.text)
+      (checkDepth-2) u p v.ty := by
+  let a := Cx.forCall st rs.next.unit rs.next.key rs.next.fn.name.text
+  have request : BodyEntry.Requested rs true rs.next (a.bindState rs.next.fn) :=
+    Or.inr ⟨rfl,sig,rfl⟩
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨s,_,replay,_⟩ := BodyStmt.selectedEntries hc selected request
+  obtain ⟨_,q,pos,act,item,beg⟩ := BodyStmt.actionEntry w selected replay
+  rw [← item] at body
+  obtain ⟨r,_,commit,cur,_,_,_,enter',_⟩ := replay.block
+  have same := Except.ok.inj (entry.symm.trans commit.atEntry)
+  subst r
+  have eq := (Prod.mk.inj (Except.ok.inj (enter.symm.trans enter'))).2
+  subst s
+  have unit : a.unit = q.start.cur := by
+    have s₁ : entered.cur = start.cur := by cases enter; rfl
+    have s₂ : entered.cur = q.start.cur := by cases beg; rfl
+    exact cur.symm.trans (s₁.symm.trans s₂)
+  exact (BodyHistory.committedConstructorTables (a := a) w selected pos act
+    body beg (.next .here prev) expr checked rfl unit).2.2
+
+run_elab
+  for ax in ← Lean.collectAxioms ``checkedSecond do
+    unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      throwError "checkedSecond depends on {ax}"
+
+open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private structure GuardRun where
+  final : Check.St
+  home : Nat
+  key : String
+  name : String
+  before : Check.St
+  after : Check.St
+  pat : Pattern
+  checkedType : Check.Ty
+  prefixes : BodyStmt.Guard.Prefixes (Cx.forCall final home key name)
+    (checkDepth-2) before pat checkedType
+
+open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private def checkOrdered (g : Graph) : Except String GuardRun :=
+  match hc : Check.checkModel g "demo" true with
+  | .error d => .error d.msg
+  | .ok st =>
+    match selected : roots st with
+    | .error issue => .error s!"selection {repr issue}"
+    | .ok rs => do
+      let .ok () := scan st | throw "ordered guard did not scan"
+      match sig : st.callables.get? rs.next.key with
+      | some (.action [t] r) =>
+        if same : (t == rs.state && r == rs.state) = true then
+          have eq := Bool.and_eq_true_iff.mp same
+          match body : rs.next.fn.body, entry : entryAt st rs.next.key with
+          | .mk (head :: .requireLet p e sp :: xs) tail site, .ok start =>
+            match enter : Check.enter.run start with
+            | .ok ((),before) =>
+              match prev : (Check.stepStmtAt (checkDepth-1) head).run before with
+              | .ok ((),b) =>
+                match expr : (Check.exprAt (checkDepth-2) e none).run b with
+                | .ok (v,u) =>
+                  match checked : (Check.patternAt (checkDepth-2) p v.ty none).run u with
+                  | .ok (_,z) =>
+                    have probes := checkedSecond hc selected (by rw [sig,beq_iff_eq.mp eq.1,beq_iff_eq.mp eq.2])
+                      body entry enter prev expr checked
+                    return ⟨st,rs.next.unit,rs.next.key,rs.next.fn.name.text,u,z,p,v.ty,probes⟩
+                  | .error d => throw d.msg
+                | .error d => throw d.msg
+              | .error d => throw d.msg
+            | .error d => throw d.msg
+          | _, _ => throw "expected a committed guard after the binding"
+        else throw "wrong state type"
+      | _ => throw "expected a self action"
+
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  let run ← IO.ofExcept (checkOrdered orderedGraph)
+  let st := run.final
+  let lookup (s : Check.St) (t : Check.Ty) (p : Path) :=
+    ((Cx.forCall s run.home run.key run.name).lookupCtor t p).map fun (i,name,fs) =>
+      (i,name,fs.map fun f => (f.name,f.ty))
+  let row := some (1,"Wrap",[("y",Check.Ty.bool),("z",.def_ 1)])
+  let hit := some (0,"A",([] : List (String × Check.Ty)))
+  let joined := path "leaf::A" 518
+  let binds (x : String) :=
+    match (Check.lookup x).run run.after with
+    | .ok (some (.bool,_),_) => true
+    | _ => false
+  unless run.checkedType == .tuple [.bool,.def_ 2] && binds "a" && binds "y" &&
+      run.before.types.size == 3 && run.after.types.size == 3 && st.types.size == 4 &&
+      st.monoOrigin.get? 3 == some ("leaf::Box",[.bool]) &&
+      run.before.aliasTys.get? "leaf::Alias" == some (.def_ 1) &&
+      run.after.aliasTys.get? "leaf::Alias" == some (.def_ 1) do
+    throw <| IO.userError "missing sibling binding, alias target or later generic allocation"
+  -- Force a cold resolution as well. Only unit 1 has an unqualified V.
+  let cold := { run.before with aliasTys := {} }
+  let .ok (some (.def_ 1,0),warm) :=
+      (Check.resolveCtorAt checkDepth aliasPath (some (.def_ 1))).run cold
+    | throw <| IO.userError "could not resolve the alias in its declaration unit"
+  unless warm.cur == run.home && warm.aliasTys.get? "leaf::Alias" == some (.def_ 1) do
+    throw <| IO.userError "alias replay lost the caller or the checked type"
+  for s in [cold,run.before,run.after,st] do
+    unless lookup s (.def_ 2) wrapPath == row && lookup s (.def_ 1) aliasPath == hit &&
+        lookup s (.def_ 1) joined == hit && lookup s (.def_ 1) (leafPath "A" 518) == hit &&
+        (lookup s (.def_ 1) (path "y" 17031)).isNone do
+      throw <| IO.userError "constructor observations changed across the ordered guard"
+  for (label,ids) in [("owner",[(0,0)]),("index",[(1,1)]),("ambiguous",[(1,0),(1,1)])] do
+    let other := { st with ctors := st.ctors.insert "leaf::A" ids }
+    let actual := lookup other (.def_ 1) joined
+    let expected := if label == "index" then some (1,"B",[]) else none
+    unless actual == expected do throw <| IO.userError s!"ignored {label} mutation"
+  let changed := Check.DefKind.variant [⟨"Empty",[]⟩,⟨"Wrap",[⟨"y",.bool⟩,⟨"z",.bool⟩]⟩]
+  let fields := { st with types := st.types.modify 2 fun d => {d with kind := changed} }
+  let origin := { st with monoOrigin := st.monoOrigin.insert 2 ("other",[.def_ 1]) }
+  let target := { cold with names := cold.names.insert "leaf::Alias" (.alias (ty "Bool" 30) 1) }
+  unless lookup fields (.def_ 2) wrapPath == some (1,"Wrap",[("y",.bool),("z",.bool)]) &&
+      (lookup origin (.def_ 2) wrapPath).isNone && (lookup target (.def_ 1) aliasPath).isNone do
+    throw <| IO.userError "ignored payload, generic origin or alias target mutation"
+  IO.println "Verified ordered constructor probes and six registry mutations"
 
 private def qualifiedGuard (p : Path) (bare := false) (tag := "A") (literal := false) : Graph :=
   let scrutinee := Expr.mk (if literal then .struct (path "leaf::A" 540) [] [] none

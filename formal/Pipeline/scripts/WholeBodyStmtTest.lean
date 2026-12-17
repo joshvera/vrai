@@ -629,6 +629,12 @@ private theorem noGlobalProbe :
   simp only [noGlobal,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_empty]
   rfl
 
+theorem changedGlobal : ¬ BodyHistory.Pass.Tables noGlobal leafState := by
+  intro same
+  have h := leafKey
+  rw [same.globals] at h
+  simp [noGlobal,Std.HashMap.get?_eq_getElem?] at h
+
 theorem effectAlone :
     BodyHistory.Pass.Effect true noGlobal leafState ∧
     (Check.patternAt 10 (someGuard joinedA) (.option (.def_ 1)) none).run noGlobal =
@@ -831,7 +837,11 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.ShortTables.lookups, ``laterAllocation,
     ``Guard.scopeEq, ``Guard.foundIndex, ``Guard.Prefix.resolve, ``Guard.Prefix.table,
     ``Guard.Prefix.path, ``Guard.Prefixes.lookups, ``StmtPath.guardDepth, ``constructorReads,
-    ``importedPrefix, ``importedLookups, ``nestedLookups, ``effectAlone,
+    ``importedPrefix, ``importedLookups, ``nestedLookups, ``effectAlone, ``changedGlobal,
+    ``BodyHistory.Index.step, ``BodyHistory.Index.stateAt, ``BodyHistory.Pass.unitAt,
+    ``BodyHistory.Pass.intervals, ``BodyHistory.Pass.noOpaque, ``BodyHistory.Pass.registry,
+    ``BodyHistory.guardInterval, ``Guard.orderedPrefixes, ``BodyHistory.committedConstructorTables,
+    ``StmtPath.actionOccurrence, ``constructorFacts,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
