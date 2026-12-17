@@ -92,7 +92,9 @@ private theorem dispatch (b : Bool) :
   rw [trMatchA, read]
   simp only [Bind.bind, Except.bind, term, cs, pts,
     List.zipIdx_cons, List.zipIdx_nil, List.mapM_cons, List.mapM_nil, ctorArm, List.findSome?_cons,
-    patBinds, path, ident, List.getLast?_singleton, Option.map_some, beq_self_eq_true,
+    List.map_cons, List.map_nil, flatNames, List.all_cons, List.all_nil, flatPattern,
+    List.contains_cons, beq_self_eq_true, Bool.true_or, Bool.true_and, Bool.not_true,
+    patBinds, path, ident, List.getLast?_singleton, Option.map_some,
     List.isEmpty_nil, show (some "A" == some "B") = false by decide,
     Bool.false_eq_true, Option.map_none, ↓reduceIte, pure, Except.pure]
   erw [stop i 988, fallback]

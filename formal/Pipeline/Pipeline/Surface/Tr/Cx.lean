@@ -337,40 +337,72 @@ def kindName : _root_.Surface.ExprKind → String
   | .closure .. => "a closure" | .bitVec _ => "a bit vector" | .hole => "a hole"
   | .quant .. => "this quantifier" | _ => "this expression"
 
+/-- A path in a payload slot may test a constructor of that slot's type.
+Keep those names with each field so the flat matcher can defer to matchPat. -/
+def Cx.patternField (cx : Cx) (f : _root_.Surface.Check.Field) : String × List String :=
+  (f.name, match cx.ctorInfo f.ty with
+    | .ok cs => cs.map Prod.fst
+    | .error _ => [])
+
+mutual
+
+/-- A bare name outside the scrutinee's constructors binds the entire value.
+Constructor-by-constructor dispatch would skip it. Use the ordered matcher
+instead, including when the binding occurs inside an alternative. -/
+def flatPattern (tags : List String) : _root_.Surface.Pattern → Bool
+  | .mk (.path ⟨[x], _⟩) _ => tags.contains x.text
+  | .mk (.or alts) _ => flatAlts tags alts
+  | _ => true
+termination_by structural p => p
+
+-- Structural recursion keeps closed matches reducible in the replay proofs.
+def flatAlts (tags : List String) : List _root_.Surface.Pattern → Bool
+  | [] => true
+  | p :: ps => flatPattern tags p && flatAlts tags ps
+termination_by structural ps => ps
+
+end
+
+def flatNames (tags : List String) (arms : List _root_.Surface.Arm) : Bool :=
+  arms.all fun (.mk pat _ _) => flatPattern tags pat
+
 /-- `Elab.patBinds`: whether a pattern is for the constructor `name` with fields `fields`,
 and the fields it binds, by index, to variables. -/
-def patBinds (name : String) (fields : List String) : Nat → _root_.Surface.Pattern →
+def patBinds (name : String) (fields : List (String × List String)) : Nat → _root_.Surface.Pattern →
     Option (E (List (Nat × String)))
   | 0, _ => some fuelErr
   | fuel + 1, .mk k _ =>
     let isC (p : _root_.Surface.Path) := p.segments.getLast?.map (·.text) == some name
+    let bindField (i : Nat) (tags : List String) (x : String) : E (Option (Nat × String)) := do
+      if tags.contains x then throw "translator: nested constructor pattern"
+      pure (some (i, x))
     match k with
     | .wild => some (pure [])
     | .path p => if isC p then some (pure []) else none
     | .positional p pats =>
       if !isC p then none else some do
         if pats.length != fields.length then throw s!"translator: pattern {name}: wrong number of fields"
-        let bs ← pats.zipIdx.mapM fun
-          | (.mk .wild _, _) => pure none
-          | (.mk (.path ⟨[v], _⟩) _, i) => pure (some (i, v.text))
+        let bs ← (pats.zip fields).zipIdx.mapM fun
+          | ((.mk .wild _, _), _) => pure none
+          | ((.mk (.path ⟨[v], _⟩) _, (_, tags)), i) => bindField i tags v.text
           | _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .named p fs _ =>
       if !isC p then none else some do
         let bs ← fs.mapM fun (f, pat) => do
-          let some (_, i) := fields.zipIdx.find? (·.1 == f.text)
+          let some ((_, tags), i) := fields.zipIdx.find? (·.1.1 == f.text)
             | throw s!"translator: pattern {name}: no field {f.text}"
           match pat with
-          | none => pure (some (i, f.text))
+          | none => bindField i tags f.text
           | some (.mk .wild _) => pure none
-          | some (.mk (.path ⟨[v], _⟩) _) => pure (some (i, v.text))
+          | some (.mk (.path ⟨[v], _⟩) _) => bindField i tags v.text
           | some _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .or alts => alts.findSome? (patBinds name fields fuel)
     | _ => some (throw "translator: not yet a match on a literal or tuple pattern")
 
 /-- The first matching arm, keeping exhaustion distinct from no match. -/
-def ctorArm (name : String) (fields : List String) (fuel : Nat)
+def ctorArm (name : String) (fields : List (String × List String)) (fuel : Nat)
     (arms : List _root_.Surface.Arm) : E (List (Nat × String) × SExpr) := do
   let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
       (patBinds name fields fuel pat).map (·, body)
