@@ -106,8 +106,32 @@ pending review.
 * Closed values and cardinalities agree with the applicable enumeration
   strategy, including symbolic fallback and fresh environments.
 
-`Live`, `InScope` and `Ready` in examples mark where the mutual induction
-must supply reachability, environment and budget facts. They cannot be
-arbitrary in the completed proof. No example exports a soundness theorem.
-Deriving those facts from model checking, establishing the full limit split
-and reproducing the three admitted models via `checkedSound` remain open.
+## Local premises for the shared checker trace
+
+Until [Reached](whole-cache-coherence.md#shared-reachability-judgment)
+lands in Lean, the examples use concrete local projections.
+
+* `LocalReached` records the model check, selected roots, successful scan,
+  unit, recording key, active root, recursive signatures and local fuel.
+  `LocalScope` preserves the receiver and the innermost visible bindings
+  in each fresh extension.
+* `LocalValue` keeps the raw body check, recording boundary, expectation,
+  effective result and layout. `LocalBlock` relates a checked block result
+  to the type requested by its consumer.
+* `LocalBinders` retains the prefix run, type and tuple history, environment
+  extension, owner, active declarations and remaining allowance.
+* `LocalSteps` checks the whole suffix from its actual pre-state through
+  the tail. `LocalHandles` distinguishes a state return, the two Boolean
+  observations and a saved caller suffix. The choice induction hypothesis
+  uses the same tail, final state, result layout and handler.
+
+The regression theorems are `noMissingSelf`, `noBoolBlockAtInt`,
+`noBoolResultAtInt` and `noBoolActionAtInt`. They exclude a missing
+receiver, a Boolean block with an integer expectation or layout, and
+a Boolean action with an integer return handler.
+
+These projections do not establish a committed path from the selected
+request to each subrun. Deriving them from the shared trace, proving
+the cost and scope transitions, proving that saved continuations succeed,
+establishing the limit split and reproducing the three admitted models
+via `checkedSound` remain open. No example exports a soundness theorem.
