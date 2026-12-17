@@ -28,6 +28,7 @@ use std::{
 
 use spock_ir::{ActionId, Program};
 
+pub mod nonvacuity;
 mod probability_check;
 
 use crate::{
@@ -675,6 +676,7 @@ pub(crate) fn walk_arms(
 enum Mode<'r> {
     /// Explore every reachable state.
     Check,
+    Nonvacuity(&'r std::sync::OnceLock<nonvacuity::Analysis>),
     /// [`Mode::Check`], then a shortest behavior to a step of each action.
     Cover,
     /// History stage, optionally rooted at a previous stage's witnesses.
@@ -1091,7 +1093,10 @@ fn checked_inner(
         let lowered = match program
             .probability_model()
             .map_err(|message| Error::new(message).at(program.model.span))
-            .and_then(|_| {
+            .and_then(|random| {
+                if matches!(mode, Mode::Nonvacuity(_)) {
+                    return properties::nonvacuity(program, random);
+                }
                 let cert = match mode {
                     Mode::Certify { request, .. } => Some(request.refinement),
                     _ => None,
@@ -1792,6 +1797,7 @@ fn run(
             gates,
             ops: false,
             por: options.por && options.max_distinct.is_none(),
+            exhaustive_from: live.exhaustive_from,
         },
         tiered,
     ) {
@@ -1877,7 +1883,8 @@ fn run(
         done: AtomicBool::new(false),
         budget: crate::memory::Budget::from_max(options.max_memory_bytes),
         oom: AtomicBool::new(false),
-        record: !live.properties.is_empty()
+        record: matches!(mode, Mode::Nonvacuity(_))
+            || !live.properties.is_empty()
             || !branch.formulas.is_empty()
             || past.plan.is_some()
             || lowered.cert.is_some(),
@@ -2017,6 +2024,16 @@ fn run(
                 if !probability.is_empty() {
                     let (outcome, unchecked) = search.probability(probability);
                     return (outcome, depth, true, unchecked);
+                }
+                if let Mode::Nonvacuity(result) = mode {
+                    let outcome = match search.nonvacuity(live) {
+                        Ok(analysis) => {
+                            let _ = result.set(analysis);
+                            Outcome::Ok
+                        }
+                        Err(err) => temporal_error(err),
+                    };
+                    return (outcome, depth, true, Vec::new());
                 }
                 if shared.record {
                     let cert = lowered.cert.as_ref().map(|plan| (plan, &mut *pending));
@@ -2240,7 +2257,8 @@ impl<'a> Search<'a, '_> {
         // Only a check needs a root. Walks and replays handle their own empty starts.
         // Keep the initial problems above first, even on states the constraints excluded.
         if new.is_empty()
-            && (mode.is_cover() || matches!(mode, Mode::Check | Mode::Certify { .. }))
+            && (mode.is_cover()
+                || matches!(mode, Mode::Check | Mode::Certify { .. } | Mode::Nonvacuity(_)))
             && !shared.program.model.assumptions_only
         {
             let message = if self.generated == 0 {
@@ -3074,16 +3092,19 @@ impl<'a> Search<'a, '_> {
         closure.unfair_state(graph, &mut holds)
     }
 
-    /// The error for a fairness that isn't machine closed: no fair behavior goes through
-    /// graph state `s`, shown by a shortest behavior to it.
-    fn not_machine_closed(&mut self, s: u32) -> Outcome {
+    /// A shortest behavior to graph state `s`.
+    fn graph_prefix(&mut self, s: u32) -> Vec<State> {
         let (mut level, mut at) = (0, s as usize);
         while at >= self.frontiers[level].len() {
             at -= self.frontiers[level].len();
             level += 1;
         }
         let id = self.frontiers[level][at];
-        let trace = self.trace(level, id);
+        self.trace(level, id)
+    }
+
+    fn not_machine_closed(&mut self, s: u32) -> Outcome {
+        let trace = self.graph_prefix(s);
         let span = self.shared.program.model.fairness.first().map(|f| f.span);
         Outcome::Error {
             message: "the fairness is not machine closed: no fair behavior goes through the last \
