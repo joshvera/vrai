@@ -39,6 +39,21 @@ theorem LiteralTree.lookups {p : _root_.Surface.Pattern} (tree : LiteralTree p) 
           apply rest
           exact fun q h => all q (List.mem_cons_of_mem _ h)
 
+/-- Positive pattern fuel reaches the struct limit at this very span.
+A named variant payload has a different declaration and is unaffected. -/
+theorem structPatternLimit {c : Cx} {id n : Nat} {name fs path xs rest s}
+    (row : c.st.types[id]? = some ⟨name,.struct fs⟩) (binding : Bool) :
+    BodyLimits.pattern c binding (n+1) (.def_ id) (.mk (.named path xs rest) s) =
+      BodyLimits.stop c s .structPattern
+        (if binding then "experimental struct binding" else "named pattern") := by
+  cases binding
+  · have miss : c.lookupCtor (.def_ id) path = none := by
+      simp only [Cx.lookupCtor,Cx.ctorInfo,row] <;> rfl
+    have fields : c.structFields (.def_ id) = .ok fs := by rw [Cx.structFields,row] <;> rfl
+    rw [BodyLimits.pattern.eq_def]
+    simp only [BodyLimits.constructorFields,miss,fields] <;> rfl
+  · rw [BodyLimits.pattern.eq_def] <;> rfl
+
 /-- The successful guard fixes one result for both the Boolean test and
 the continuation. The shared checker proof supplies constructor agreement
 even for paths and nested payloads. -/

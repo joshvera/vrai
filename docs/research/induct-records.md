@@ -240,7 +240,7 @@ in the [statement](whole-bodies.md) apply throughout.
 | `.tuple`, `.component` | Empty and nonempty products, matching component expectations or inference, checked index and nested projection. |
 | `.path`, `.genericPath`, `.call` | Nullary, positional and specialized variant constructors. Preserve declaration precedence and argument order. Split contextual Option from inferred `Some` and `InferredQualifiedSome`. |
 | `.match_` | Value inference may check another arm first. Restore source order after joining. `stepAt` checks scoped step branches in order. Both require exhaustiveness. Split flat dispatch, retry, sequential empty suffix, alternative expansion, unconditional stop and conditional continuation. |
-| `.guardedMatch` | The checker rejects action guards. For values it checks the ordered arms and guards. The scan reports `.guardedMatch`. |
+| `.guardedMatch` | The checker rejects action guards. For values it checks the ordered arms and guards. Only unguarded arms contribute to exhaustiveness. The scan reports `GuardedMatch`. |
 
 All nine [`PatternKind` cases](../../formal/Surface/Surface/Check/Expr.lean#L2563)
 enter `patternAt`. Use each actual result's context and ordered lets.
@@ -249,13 +249,13 @@ enter `patternAt`. Use each actual result's context and ordered lets.
 | --- | --- |
 | `.wild`, `.path` | Unchanged scope or nullary constructor. If lookup fails, reject qualified paths and uppercase names registered as constructors. Otherwise bind the path text for zero or one segment. Distinguish a first binding from a repeated alternative lookup. |
 | `.int`, `.bool`, `.bitVec` | Integer or contextual fixed-width test, Boolean test, explicit `BitPattern`. |
-| `.positional`, `.named`, `.tuple` | Empty and nonempty projection lists, recursive subpatterns, explicit fields, shorthand and omitted rest fields. Check struct fields before trying a named variant. A repeated field in a named pattern is a checker rejection. |
+| `.positional`, `.named`, `.tuple` | Empty and nonempty projection lists, recursive subpatterns, explicit fields, shorthand and omitted rest fields. Check struct fields before trying a named variant. For a recorded struct, `structPatternLimit` gives `StructPattern` at the pattern span with positive fuel. A repeated field in a named pattern is a checker rejection. |
 | `.or` | Ordered expansion at arm heads, including the binding obligation above. `NestedAlternative` outside expansion. |
 
 [`letPatternAt`](../../formal/Surface/Surface/Check/Expr.lean#L2209)
 accepts single names, wildcards binding `_` and recursive tuples.
 Named struct lets require `structLets`, which `StmtReached.plain`
-rules out at selected ordinary sites.
+rules out at selected ordinary sites. Experimental struct bindings incur `StructPattern`.
 `bindersAt` accepts names and tuples. Keep the checker's `(tuple)` and
 bound action's `(step)` separate from source names. Check
 `RefutableBinding` on destructuring. Of the three statement forms,

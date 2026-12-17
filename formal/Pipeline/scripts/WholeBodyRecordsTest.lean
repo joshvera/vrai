@@ -85,7 +85,7 @@ example (key : String) :
     ``patternInduction, ``bodyInduction, ``letWild, ``letEmpty,
     ``freshRead, ``injectAt, ``payloadSlot, ``Arguments.tuple,
     ``positional, ``inferredSome, ``genericNullary, ``rowPayload, ``namedVariant,
-    ``LiteralTree.lookups, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
+    ``LiteralTree.lookups, ``structPatternLimit, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
     ``Short.slot, ``suppliedRow, ``flatLayouts, ``flatStep, ``flatFailure, ``retryStep,
