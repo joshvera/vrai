@@ -1548,4 +1548,37 @@ private def recordEquality (op : BinaryOp) (field : String) (count : Nat) : IO U
   recordComparison .in_ "u8" 990 lhs rhs (some rhs.sp)
   IO.println "Checked empty record set membership at four and five fuel"
 
+-- Reach the record update after both kinds of guard. Changing just the
+-- Boolean pattern switches which source state can take the step.
+#eval show IO Unit from do
+  let field (i : Nat) := Expr.mk (.field (.mk .selfValue ⟨i,i+4⟩) (ident "x" (i+5))) ⟨i,i+6⟩
+  let below (i : Nat) (n : Int) := Expr.mk (.binary .lt (field i) (rangeLit n (i+9))) ⟨i,i+10⟩
+  let pred := testPredicate (.mk [] (below 385 3) ⟨378,397⟩)
+  let plus := Expr.mk (.binary .add (field 562) (rangeLit 1 571)) ⟨562,572⟩
+  let update := Expr.mk (.struct (path "State" 551) [] [(ident "x" 559,some plus)]
+    (some (.mk .selfValue ⟨576,580⟩))) ⟨551,582⟩
+  for pat in [true,false] do
+    let next := Block.mk [.require (below 509 3) ⟨501,520⟩,
+      .requireLet (.mk (.bool pat) ⟨533,538⟩) (below 540 2) ⟨521,551⟩] update ⟨500,583⟩
+    let g := graph (ty "Int" 45) (some (rangeLit 1 115)) (predicate := some pred) (nextBody := some next)
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "guarded update failed selection"
+    unless rs.tests.map (·.val.key) == ["State::test"] && typeAt 562 568 .int st &&
+        typeAt 551 582 rs.state st do
+      throw <| IO.userError "missing predicate or record update observations"
+    if let .error problem := scan st then throw <| IO.userError s!"guarded update {repr problem}"
+    let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+    let [inv] := model.M.invs | throw <| IO.userError "expected the checked predicate"
+    let ([.int 1],false) := TypedTLA.evalActionM model.M.cfg (fun _ => none) model.M.init
+      | throw <| IO.userError "wrong initial field"
+    for i in [1,2,3] do
+      let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int i)
+      let .ok (.bool holds) := TypedTLA.evalM model.M.cfg .empty env inv
+        | throw <| IO.userError "predicate evaluation failed"
+      let step := TypedTLA.evalActionM model.M.cfg env model.M.next
+      let enabled := i < 3 && (pat == (i < 2))
+      unless holds == (i < 3) && step == (if enabled then [.int (i+1)] else [], false) do
+        throw <| IO.userError s!"pattern {pat}, x = {i}, predicate {holds}, step {repr step}"
+  IO.println "Checked both guard outcomes before a record update"
+
 end WholeBodyLimits
