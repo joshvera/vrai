@@ -25,7 +25,8 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 -- State { x: value } or State { x }, followed by the identity action.
 private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item := [])
     (initBody : Option Block := none) (predicate : Option FnItem := none)
-    (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := []) : Graph :=
+    (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := [])
+    (settings : List ModelEntry := []) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
@@ -40,7 +41,8 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .struct ⟨ident "State" 33, [], [⟨ident "x" 41, field, ⟨41, 60⟩⟩], [], ⟨26, 62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
             tyArgs := [], span := ⟨63, 218⟩, items := [init, next] ++ predicate.toList ++ extra },
-    .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
+    .model ⟨ident "demo" 225, none, ([entry "init" 232, entry "next" 260] ++ requests ++ settings),
+      ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
 private def binder (seq : Bool) : Binder :=
@@ -86,15 +88,18 @@ private def testPredicate (body : Block) : FnItem :=
   ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
     body, ⟨347,425⟩, []⟩
 
+private def wrapperDecl (field : String) : Item :=
+  .struct ⟨ident "Wrapper" 1, [], [⟨ident "self" 10, ty field 16, ⟨10,21⟩⟩], [], ⟨0,24⟩⟩
+
+private def wrapperLet (value : Option Expr) : Stmt :=
+  let rhs := Expr.mk (.struct (path "Wrapper" 395) [] [(ident "self" 403, value)] none) ⟨395,414⟩
+  .let_ (.mk (.path (path "y" 393)) ⟨393,394⟩) none rhs ⟨392,415⟩
+
 -- In graph syntax the field can be named self. A Bool local of that
 -- name has a different layout from the receiver (a one-Int record).
 private def receiverWrapper (field : String) (value : Option Expr) (heads : List Stmt := []) : Graph :=
-  let wrapper := Item.struct ⟨ident "Wrapper" 1, [],
-    [⟨ident "self" 10, ty field 16, ⟨10,21⟩⟩], [], ⟨0,24⟩⟩
-  let rhs := Expr.mk (.struct (path "Wrapper" 395) [] [(ident "self" 403, value)] none) ⟨395,414⟩
-  let bind := Stmt.let_ (.mk (.path (path "y" 393)) ⟨393,394⟩) none rhs ⟨392,415⟩
-  let pred := testPredicate (.mk (heads ++ [bind]) (.mk (.bool true) ⟨418,422⟩) ⟨378,424⟩)
-  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [wrapper] (predicate := some pred)
+  let pred := testPredicate (.mk (heads ++ [wrapperLet value]) (.mk (.bool true) ⟨418,422⟩) ⟨378,424⟩)
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [wrapperDecl field] (predicate := some pred)
 
 #eval show IO Unit from do
   let recorded (st : Check.St) := st.resAt.get? (0,403,407) == some (.local_ "self")
@@ -106,6 +111,30 @@ private def receiverWrapper (field : String) (value : Option Expr) (heads : List
     recorded st && typeAt 385 390 .bool st
   observe "receiver shorthand" (receiverWrapper "State" none) recorded
   IO.println "Checked explicit, shadowed and shorthand receiver fields"
+
+-- Only the fairness action uses the shorthand. A successful trModel
+-- alone would miss the loss of the entire fairness list.
+#eval show IO Unit from do
+  let keep : FnItem := ⟨false, .action, ident "keep" 350, some ⟨.move,355,359⟩, [], ty "State" 370,
+    .mk [wrapperLet none] (.mk .selfValue ⟨418,422⟩) ⟨378,424⟩, ⟨340,425⟩, []⟩
+  let target : Path := ⟨[ident "State" 310, ident "keep" 317], ⟨310,321⟩⟩
+  let weak := Expr.mk (.call (ref "weakly_fair" 298) [.mk none (.mk (.path target) target.span)])
+    ⟨298,322⟩
+  let fair := ModelEntry.set (ident "fairness" 285) (.mk (.seq [weak]) ⟨297,323⟩) ⟨285,324⟩
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [wrapperDecl "State"]
+    (extra := [keep]) (settings := [fair])
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  unless st.resAt.get? (0,310,321) == some (.fn "State::keep") &&
+      st.resAt.get? (0,403,407) == some (.local_ "self") do
+    throw <| IO.userError "missing fairness action or receiver resolution"
+  let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+  let [action] := model.M.fairness
+    | throw <| IO.userError s!"expected one fairness action, got {model.M.fairness.length}"
+  if action.strong then throw <| IO.userError "expected weak fairness for State::keep"
+  let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int 7)
+  let ([.int 7], false) := model.M.evA env action.act
+    | throw <| IO.userError "fair State::keep failed to return its receiver"
+  IO.println "Checked weak fairness with receiver shorthand"
 
 private def fieldX : Expr :=
   .mk (.field (.mk .selfValue ⟨390,394⟩) (ident "x" 395)) ⟨390,396⟩

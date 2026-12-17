@@ -73,6 +73,16 @@ after a lexical miss. `WholeBodyLimitsTest` pairs the shorthand with
 The receiver has an Int layout, so using it for the Bool field fails
 the target type check.
 
+The shorthand fix keeps the existing choice of lexical binding or
+recorded constructor wherever either already supplied the field.
+**Callers that absorb translation failures can change output** even
+when the whole model translated successfully before the fix.
+At `5886b78e`, [`fairOf`](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L363)
+replaced a failed fairness translation with an empty list. In the
+regression, only `State::keep` uses `Wrapper { self }`. The initializer
+and successor are unchanged. With the fix at `431e330e`, the model
+retains the requested weak fairness action, which returns its receiver.
+
 Sites in [Tr](../../formal/Pipeline/Pipeline/Surface/Tr) at this checkpoint
 include direct lookups and lookups after extending the local list.
 
