@@ -1,6 +1,8 @@
 import Pipeline.Surface.Tr.Model
 import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
+import Pipeline.Surface.Tr.Whole.Records.BodyEntry
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRuns
 import Pipeline.Surface.Tr.Whole.Records.CheckerSchedule
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
@@ -9,6 +11,7 @@ check. The ill-typed or-pattern must fail before selection. -/
 namespace WholeBodyLimits
 open Surface
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyEntry (Entry entryAt)
 
 private def ident (x : String) (lo : Nat) : Ident := ⟨x, lo, lo + x.utf8ByteSize⟩
 private def path (x : String) (lo : Nat) : Path := ⟨[ident x lo], (ident x lo).span⟩
@@ -25,7 +28,8 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item := [])
     (initBody : Option Block := none) (predicate : Option FnItem := none)
     (setting := "invariants") (nextTail : Option Expr := none) (extra : List FnItem := [])
-    (namedNext := false) (initial : ModelEntry := entry "init" 232) : Graph :=
+    (settings : List ModelEntry := []) (namedNext := false)
+    (initial : ModelEntry := entry "init" 232) : Graph :=
   let init : FnItem := ⟨false, .action, ident "init" 80, none, [], ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110, value)] none)
       ⟨101, 171⟩) ⟨99, 174⟩, ⟨75, 174⟩, []⟩
@@ -44,7 +48,8 @@ private def graph (field : TypeExpr) (value : Option Expr) (decls : List Item :=
     .struct ⟨ident "State" 33, [], [⟨ident "x" 41, field, ⟨41, 60⟩⟩], [], ⟨26, 62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
             tyArgs := [], span := ⟨63, 218⟩, items := [init, next] ++ predicate.toList ++ extra },
-    .model ⟨ident "demo" 225, none, ([initial, entry "next" 260] ++ requests), ⟨219, 330⟩⟩]
+    .model ⟨ident "demo" 225, none, ([initial, entry "next" 260] ++ requests ++ settings),
+      ⟨219, 330⟩⟩]
   ⟨"limits.spock", ".", ["demo"], [("demo", none)], [⟨"limits.spock", some "limits", ⟨items⟩⟩]⟩
 
 -- Only the last pattern of (true, y) | (false, y) => y changes.
@@ -114,6 +119,112 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
     | .error reason, wanted =>
       unless some reason == wanted do
         throw <| IO.userError s!"{label} got {reason}, expected {wanted}"
+
+private def testPredicate (body : Block) : FnItem :=
+  ⟨false, .fn, ident "test" 350, some ⟨.move,355,359⟩, [], ty "Bool" 373,
+    body, ⟨347,425⟩, []⟩
+
+private def wrapperDecl (field : String) : Item :=
+  .struct ⟨ident "Wrapper" 1, [], [⟨ident "self" 10, ty field 16, ⟨10,21⟩⟩], [], ⟨0,24⟩⟩
+
+private def wrapperLet (value : Option Expr) : Stmt :=
+  let rhs := Expr.mk (.struct (path "Wrapper" 395) [] [(ident "self" 403, value)] none) ⟨395,414⟩
+  .let_ (.mk (.path (path "y" 393)) ⟨393,394⟩) none rhs ⟨392,415⟩
+
+-- In graph syntax the field can be named self. A Bool local of that
+-- name has a different layout from the receiver (a one-Int record).
+private def receiverWrapper (field : String) (value : Option Expr) (heads : List Stmt := []) : Graph :=
+  let pred := testPredicate (.mk (heads ++ [wrapperLet value]) (.mk (.bool true) ⟨418,422⟩) ⟨378,424⟩)
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [wrapperDecl field] (predicate := some pred)
+
+#eval show IO Unit from do
+  let recorded (st : Check.St) := st.resAt.get? (0,403,407) == some (.local_ "self")
+  observe "explicit receiver field" (receiverWrapper "State" (some (.mk .selfValue ⟨409,413⟩))) fun st =>
+    st.stateTy.isSome && st.tyAt.get? (0,409,413) == st.stateTy
+  let shadow := Stmt.let_ (.mk (.path (path "self" 380)) ⟨380,384⟩) none
+    (.mk (.bool false) ⟨385,390⟩) ⟨379,391⟩
+  observe "local self shadows receiver" (receiverWrapper "Bool" none [shadow]) fun st =>
+    recorded st && typeAt 385 390 .bool st
+  observe "receiver shorthand" (receiverWrapper "State" none) recorded
+  IO.println "Checked explicit, shadowed and shorthand receiver fields"
+
+-- Only the fairness action uses the shorthand. A successful trModel
+-- alone would miss the loss of the entire fairness list.
+#eval show IO Unit from do
+  let keep : FnItem := ⟨false, .action, ident "keep" 350, some ⟨.move,355,359⟩, [], ty "State" 370,
+    .mk [wrapperLet none] (.mk .selfValue ⟨418,422⟩) ⟨378,424⟩, ⟨340,425⟩, []⟩
+  let target : Path := ⟨[ident "State" 310, ident "keep" 317], ⟨310,321⟩⟩
+  let weak := Expr.mk (.call (ref "weakly_fair" 298) [.mk none (.mk (.path target) target.span)])
+    ⟨298,322⟩
+  let fair := ModelEntry.set (ident "fairness" 285) (.mk (.seq [weak]) ⟨297,323⟩) ⟨285,324⟩
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [wrapperDecl "State"]
+    (extra := [keep]) (settings := [fair])
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  unless st.resAt.get? (0,310,321) == some (.fn "State::keep") &&
+      st.resAt.get? (0,403,407) == some (.local_ "self") do
+    throw <| IO.userError "missing fairness action or receiver resolution"
+  let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+  let [action] := model.M.fairness
+    | throw <| IO.userError s!"expected one fairness action, got {model.M.fairness.length}"
+  if action.strong then throw <| IO.userError "expected weak fairness for State::keep"
+  let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int 7)
+  let ([.int 7], false) := model.M.evA env action.act
+    | throw <| IO.userError "fair State::keep failed to return its receiver"
+  IO.println "Checked weak fairness with receiver shorthand"
+
+private def fieldX : Expr :=
+  .mk (.field (.mk .selfValue ⟨390,394⟩) (ident "x" 395)) ⟨390,396⟩
+
+private def fieldRead (b : Check.St) : Except Check.Diag Check.Ty := do
+  let (v,_) ← (Check.exprAt (checkDepth-1) fieldX none).run b
+  return v.ty
+
+private def firstField (start : Check.St) : Except Check.Diag Check.Ty :=
+  Check.enter.run start >>= fun p => fieldRead p.2
+
+-- A Bool replay cannot supply the Int recording's first let, even if
+-- both receivers have the same nominal ID.
+example {st other : Check.St} {rs : RequestRoots st} {r : Root} {c : Pipeline.Surface.Tr.Cx}
+    (retained : (entryAt st r.key >>= firstField) = .ok .int)
+    (crossed : fieldRead other = .ok .bool) :
+    ¬ Entry rs false r other c := by
+  intro h
+  obtain ⟨start,_,committed,_,_,_,_,entered,_⟩ := h.block
+  rw [committed.atEntry] at retained
+  change firstField start = .ok .int at retained
+  unfold firstField at retained
+  rw [entered] at retained
+  change fieldRead other = .ok .int at retained
+  rw [crossed] at retained
+  cases retained
+
+private def fieldOwner (name : String) (initial : Expr) (expected : Check.Ty) : IO Check.Ty := do
+  let y := Pattern.mk (.path (path "y" 384)) ⟨384,385⟩
+  let pred := testPredicate (.mk [.let_ y none fieldX ⟨380,397⟩]
+    (.mk (.bool true) ⟨400,404⟩) ⟨378,406⟩)
+  let g := graph (ty name 45) (some initial) (predicate := some pred)
+  observe name g (typeAt 390 396 expected)
+  let .ok st := Check.checkModel g "demo" true | throw <| IO.userError "missing field recording"
+  let .ok start := entryAt st "State::test" | throw <| IO.userError "missing test entry"
+  let .ok found := firstField start | throw <| IO.userError "failed to check self.x"
+  unless start.body.hasSelf && found == expected do
+    throw <| IO.userError s!"wrong receiver or field type for {name}"
+  return start.body.selfTy
+
+#eval show IO Unit from do
+  let intOwner ← fieldOwner "Int" (.mk (.int 1) ⟨115,116⟩) .int
+  let boolOwner ← fieldOwner "Bool" (.mk (.bool true) ⟨115,119⟩) .bool
+  unless intOwner == boolOwner do throw <| IO.userError "receiver IDs must coincide"
+  let pat (x : String) (i : Nat) : Pattern := .mk (.path (path x i)) (ident x i).span
+  let pair := Pattern.mk (.tuple [pat "a" 387, pat "b" 390]) ⟨386,392⟩
+  let rhs := Expr.mk (.tuple [.mk (.bool true) ⟨396,400⟩, .mk (.bool false) ⟨402,407⟩]) ⟨395,408⟩
+  let tail := Expr.mk (.component (ref "(tuple)" 412) 0 ⟨420,421⟩) ⟨412,421⟩
+  let nested := Expr.mk (.block (.mk [.let_ pair none rhs ⟨382,409⟩] tail ⟨381,423⟩)) ⟨381,423⟩
+  let pred := testPredicate (.mk [] nested ⟨378,425⟩)
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) (predicate := some pred)
+  observe "nested tuple slot" g fun st =>
+    st.resAt.get? (0,412,419) == some (.local_ "(tuple)") && typeAt 412 421 .bool st
+  IO.println "Checked crossed field recordings and the nested tuple slot"
 
 #eval show IO Unit from do
   let int := ty "Int" 45
@@ -315,6 +426,35 @@ private def chain (count : Nat) (suffix : List Stmt := []) : Graph :=
     (some (.bodyFuel, "translator: out of fuel"))
   IO.println "Checked reached bodies and the production budget"
 
+-- The action probe misses this quantifier. The checker then checks
+-- choose s in {self} { true } as a value of the model's state type.
+open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr in
+#eval show IO Unit from do
+  let domain := Expr.mk (.set [.mk .selfValue ⟨394,398⟩]) ⟨393,399⟩
+  let s := Binder.mk (.mk (.path (path "s" 388)) ⟨388,389⟩) (.in_ domain) ⟨388,399⟩
+  let choice := Expr.mk (.quant .choose [s] (.mk [] (.mk (.bool true) ⟨402,406⟩)
+    ⟨400,408⟩)) ⟨381,408⟩
+  let g := graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) (nextTail := some choice)
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "choose in next failed selection"
+  let .mk [] tail _ := rs.next.fn.body | throw <| IO.userError "expected a bare next tail"
+  unless typeAt tail.sp.lo tail.sp.hi rs.state st do
+    throw <| IO.userError "choose in next lost its checked state type"
+  let start ← IO.ofExcept ((entryAt st rs.next.key (.graph g "demo")).mapError (·.msg))
+  let (_,b) ← IO.ofExcept ((Check.enter.run start).mapError (·.msg))
+  let .ok (none,_) := (Check.actionCallAt (checkDepth-2) tail).run b
+    | throw <| IO.userError "choose in next did not take the value path"
+  if let .error issue := scan st then
+    throw <| IO.userError s!"choose in next scan failed: {repr issue}"
+  let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+  let env := TypedTLA.ValEnv.extend (fun _ => none) "self" (.int 7)
+  let ([.int 7], false) := model.M.evA env model.M.next
+    | throw <| IO.userError "choose from the singleton receiver did not return self"
+  letI : Decidable (Ordinary tail) := by unfold Ordinary; split <;> infer_instance
+  unless decide (Ordinary tail) do
+    throw <| IO.userError "Ordinary excluded the checked choose in next"
+  IO.println "Checked choose in next as an ordinary returned value"
+
 -- The closed maps strategy spends one level per key. With 12 units left
 -- at the choice, the last value set still has to fit at the deepest pick.
 private def mapsChoice (hi : Int) : Graph :=
@@ -484,7 +624,10 @@ private def writes (second : String) (aliasSpan := false) : Graph :=
 
 #eval observe "receiver path" (graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩))
   (nextTail := some (ref "self" 210))) fun st =>
-    st.resAt.get? (0,210,214) == some (.local_ "self")
+    let cx := Pipeline.Surface.Tr.Cx.forCall st 0 "State::next" "next" (self := some "self")
+    st.resAt.get? (0,210,214) == some (.local_ "self") &&
+      Pipeline.Surface.Tr.stateRecv cx (ref "self" 210) &&
+      !Pipeline.Surface.Tr.stateRecv cx (ref "other" 210)
 
 private def naturalDomain (i : Int) : Graph :=
   let bind := Stmt.let_ (.mk (.path (path "x" 532)) ⟨532,533⟩) none
@@ -1152,5 +1295,75 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
   unless replay.span == err.span && replay.msg == err.msg do
     throw <| IO.userError s!"wrong failure from replay {replay.msg}"
   IO.println "Checked committed entries, named parameters and queued instances"
+
+-- Annotation replay must agree with the checked binding both at a selected
+-- generic root and when that same body is reached through a bound call.
+private def annotationGraph (outer : String) (direct : Bool)
+    (rhs : Expr := .mk (.bool true) ⟨449,453⟩) (arg := "Bool") : Graph :=
+  let alias := Item.type ⟨ident "T" 375, [], .alias (ty outer 379), ⟨370,385⟩⟩
+  let head := Stmt.let_ (.mk (.path (path "a" 442)) ⟨442,443⟩) (some (ty "T" 445))
+    rhs ⟨438,460⟩
+  let make : FnItem := ⟨false, .action, ident "make" 420, none, [], ty "State" 430,
+    .mk [head] (.mk (.struct (path "State" 460) [] [(ident "x" 469, some (.mk (.int 1) ⟨472,473⟩))]
+      none) ⟨460,475⟩) ⟨437,477⟩, ⟨413,477⟩, []⟩
+  let setting := ModelEntry.set (ident "init" 232)
+    (.mk (.genericPath (path "G" 240) [ty arg 244] (some (ident "make" 251))) ⟨240,255⟩) ⟨232,256⟩
+  let fn := Expr.mk (.genericPath (path "G" 113) [ty arg 117] (some (ident "make" 124))) ⟨113,128⟩
+  let call := Stmt.let_ (.mk (.path (path "v" 106)) ⟨106,107⟩) none
+    (.mk (.call fn []) ⟨113,130⟩) ⟨102,131⟩
+  let body : Block := .mk [call] (ref "v" 134) ⟨99,174⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [
+    .struct ⟨ident "G" 350,[ident "T" 352],[⟨ident "a" 357,ty "T" 360,⟨357,361⟩⟩],[],⟨343,363⟩⟩,
+    alias,
+    .impl { ty := ident "G" 400, typeParams := [ident "T" 397], traitPath := none, traitArgs := [],
+            tyArgs := [ty "T" 402], span := ⟨392,480⟩, items := [make] }]
+    (initBody := if direct then none else some body)
+    (initial := if direct then setting else entry "init" 232)
+
+open Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let mut missed := []
+  for direct in [true, false] do
+    for outer in ["Bool", "Nat"] do
+      let g := annotationGraph outer direct
+      let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+      let .ok rs := roots st | throw <| IO.userError "generic annotation failed selection"
+      let r := rs.initial
+      let start ← IO.ofExcept ((BodyEntry.entryAt st "G<Bool>::make" (.graph g "demo")).mapError (·.msg))
+      unless r.key == (if direct then "G<Bool>::make" else "State::init") &&
+          start.record && start.tySubst.lookup "T" == some .bool do
+        throw <| IO.userError "wrong generic annotation entry"
+      let (_, layout) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+      let step := Pipeline.Surface.Tr.stepActOf st layout (r.fn, r.unit, r.key) (fun _ => none) false
+      match outer, scan st, step with
+      | "Bool", .ok (), .ok _ => pure ()
+      | "Nat", .error ⟨.limit .annotationScope, 0, "G<Bool>::make", ⟨445,446⟩, _⟩,
+          .error "translator: an expression has the wrong type" => pure ()
+      | "Nat", .ok (), .error "translator: an expression has the wrong type" =>
+        missed := r.key :: missed
+      | _, _, _ => throw <| IO.userError s!"unexpected annotation outcome for {r.key}, T = {outer}"
+  unless missed.isEmpty do
+    throw <| IO.userError s!"scan accepted wrong-type Nat replay from {missed.reverse}"
+  -- Both step forms would report NatChoice if the scanner inspected
+  -- the replayed type before checking it against the source.
+  let draw := Expr.mk (.call (ref "one_of" 447)
+    [.mk none (.mk (.set [.mk (.bool true) ⟨455,456⟩]) ⟨454,457⟩)]) ⟨447,458⟩
+  let init : Path := ⟨[ident "State" 447, ident "init" 454], ⟨447,458⟩⟩
+  let bound := Expr.mk (.call (.mk (.path init) init.span) []) ⟨447,460⟩
+  -- Int and Nat have the same target layout but distinct source types.
+  for (arg,e) in [("Bool",draw), ("State",bound), ("Int",Expr.mk (.int 1) ⟨449,450⟩)] do
+    let result ← IO.ofExcept ((scanModel (annotationGraph "Nat" true e arg) "demo").mapError (·.msg))
+    let .error ⟨.limit .annotationScope, 0, key, ⟨445,446⟩, _⟩ := result
+      | throw <| IO.userError s!"expected annotation disagreement before Nat handling for {arg}"
+    unless key == s!"G<{arg}>::make" do throw <| IO.userError s!"wrong annotation owner {key}"
+  -- A static initializer has an impl owner even without a receiver.
+  let state := Expr.mk (.struct (path "State" 115) []
+    [(ident "x" 124, some (.mk (.int 1) ⟨127,128⟩))] none) ⟨115,130⟩
+  let bind := Stmt.let_ (.mk (.path (path "s" 104)) ⟨104,105⟩) (some (ty "Self" 107)) state ⟨100,131⟩
+  let g := graph (ty "Int" 45) none (initBody := some (.mk [bind] (ref "s" 132) ⟨99,134⟩))
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok () := scan st | throw <| IO.userError "lost bare struct Self recovery"
+  let _ ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+  IO.println "Checked annotation scope at generic roots and bound calls"
 
 end WholeBodyLimits

@@ -190,6 +190,7 @@ experimental-whole-batch:
     set -euo pipefail
     lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
     lake build Pipeline.Surface.Tr.Whole.Records.BodySound
     lake build Pipeline.Surface.Tr.Whole.Records.BodyQuant
     log=$(mktemp)
@@ -204,7 +205,19 @@ experimental-whole-batch:
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
     lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr
+    lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
+    grep -Fxq 'Verified 93 expression axiom reports' "$log"
+    grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
+    grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
+    grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"
+    grep -Fxq 'Checked skipped arithmetic spans in instance and synthetic recordings' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean | tee "$log"
+    grep -Fxq 'Rejected the missing or-pattern binding and translated the selected tuple initializer' "$log"
+    grep -Fxq 'Checked annotation scope at generic roots and bound calls' "$log"
+    grep -Fxq 'Checked explicit, shadowed and shorthand receiver fields' "$log"
+    grep -Fxq 'Checked weak fairness with receiver shorthand' "$log"
+    grep -Fxq 'Checked crossed field recordings and the nested tuple slot' "$log"
     grep -Fxq 'Checked committed entries, named parameters and queued instances' "$log"
     grep -Fxq 'Checked selected generic initializer across the second drain' "$log"
     grep -Fxq 'Checked four whole-body translation limits' "$log"
@@ -212,6 +225,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked recording, subset hygiene, Option syntax and predicate signatures' "$log"
     grep -Fxq 'Checked declaration key conflicts before root selection' "$log"
     grep -Fxq 'Checked reached bodies and the production budget' "$log"
+    grep -Fxq 'Checked choose in next as an ordinary returned value' "$log"
     grep -Fxq 'Checked mandatory enumeration and map choices' "$log"
     grep -Fxq 'Checked closed domain evaluation' "$log"
     grep -Fxq 'Checked computed spreads, wildcards, mandatory domains and resolution writes' "$log"
