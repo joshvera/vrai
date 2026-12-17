@@ -161,6 +161,7 @@ def classify(src, t, work):
     rust_err = g["lowered"].get(MODEL)
     rust_ok = MODEL in g["lowered"] and rust_err is None
     res["rust"] = "accepts" if rust_ok else f"rejects: {rust_err}"
+    res["spock_accepts"] = rust_ok
     res["stage"] = "checked-by-spock"
 
     d0 = sh([t.surface, "d0", graph, "0"], t.timeout)
@@ -207,7 +208,8 @@ def classify(src, t, work):
     if kind == "tr-ir":
         found.append(("tr-ir", shape_of(first), first[:200]))
 
-    res["stage"] = "compared-to-ir"
+    # The stage says what was established: only a match of the IR counts as compared-to-ir.
+    res["stage"] = "compared-to-ir" if kind == "ok" else "ir-rejected"
     lean = sh([t.pipeline, "verdict", graph, MODEL], t.timeout)
     lj = last_json(lean.stdout) if lean else None
     spock = elabdiff.spock_report(t.exe("spock"), os.path.dirname(src), src, MODEL, [], t.timeout)
@@ -216,7 +218,8 @@ def classify(src, t, work):
     if sc and lc in ("safe", "unsafe") and sc != lc:
         found.append(("verdict", f"{sc}/{lc}", f"spock {sc}, Lean translator {lc}"))
     if sc and lc in ("safe", "unsafe"):
-        res["stage"] = "compared-verdicts"
+        if kind == "ok":
+            res["stage"] = "compared-verdicts"
         return done("agree", verdicts=f"{sc}/{lc}")
     # One side gave no safe/unsafe verdict (a limit, an error): not an agreement.
     return done("no-verdict", f"spock {sc}, Lean translator {lc}")
@@ -392,9 +395,12 @@ def run(a):
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         results = [r for r in pool.map(one, range(lo, hi)) if r[1] is not None]
     known = load_known(a.known)
+    accepted = 0
     for seed, text, res in results:
         counts[res["class"]] += 1
         stages[res["stage"]] += 1
+        # Acceptance and stage are facts of the run, whatever finding ranks highest.
+        accepted += bool(res.get("spock_accepts"))
         if res.get("refusal"):
             refusals[shape_of(res["refusal"])] += 1
         for cls, shape, detail in res["all"]:
@@ -408,7 +414,6 @@ def run(a):
     print(f"programs: {n}")
     for k, v in sorted(counts.items()):
         print(f"  {k:28} {v}")
-    accepted = n - counts["rust-reject"] - counts["parse-reject"] - counts["tool-error"]
     print(f"spock accepted {accepted}; translator refused {counts['tr-refused']}")
     print("furthest stage reached: " + ", ".join(f"{k} {v}" for k, v in sorted(stages.items())))
     for why, n_ in refusals.most_common(6):

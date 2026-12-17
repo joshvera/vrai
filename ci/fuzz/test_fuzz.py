@@ -139,6 +139,46 @@ class Differential(unittest.TestCase):
         self.assertNotEqual(res["class"], "agree")
 
 
+def one_program_report(responses, lowered):
+    """The report `run` prints for a one-program run whose tools answer as given."""
+    import argparse
+    import contextlib
+    import io
+    import tempfile
+
+    res = run_classify(responses, lowered)
+    saved = fuzz.Tools, fuzz.classify_text
+    fuzz.Tools = lambda a: FakeTools()
+    fuzz.classify_text = lambda text, t, name="p.spock": res
+    try:
+        with tempfile.TemporaryDirectory() as out:
+            a = argparse.Namespace(seeds="1:2", out=out, jobs=1, shrink=False, max_shrink=0, budget=1,
+                                   known=None, strict=False, time_limit=0, summary=None, without=[])
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                fuzz.run(a)
+            return buf.getvalue()
+    finally:
+        fuzz.Tools, fuzz.classify_text = saved
+
+
+class Report(unittest.TestCase):
+    def test_a_program_spock_rejects_is_not_counted_as_accepted(self):
+        census = ("accepted, and spock refuses it: p.spock m: bad\n"
+                  '{"accepted":0,"accepted_spock_refuses":1,"models":0,"spock_refuses":1}\n')
+        out = one_program_report({"trcensus": (census, 0)}, {"m": "bad"})
+        self.assertIn("tr-wider", out)
+        self.assertIn("spock accepted 0;", out)
+
+    def test_a_rejected_ir_comparison_is_not_reported_as_compared_to_ir(self):
+        row = '{"ignored":[],"model":"m","ok":true,"spec":"p"}\n'
+        out = one_program_report({"trcensus": (row, 0), "trirdiff": ('{"rejected":"unsupported"}\n', 2),
+                                  "verdict": ('{"verdict":"safe"}\n', 0)}, {"m": None})
+        self.assertIn("spock accepted 1;", out)
+        self.assertNotIn("compared-to-ir", out.split("furthest stage reached:")[1].splitlines()[0])
+        self.assertIn("ir-rejected 1", out)
+
+
 class Shrinker(unittest.TestCase):
     def test_candidates_are_strictly_smaller_or_simpler(self):
         line = "    let (a, Wrap) = (Wrap(2), match (1, 2) { (x, y) => x, _ => 0 });"
