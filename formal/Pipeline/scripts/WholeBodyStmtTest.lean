@@ -525,6 +525,10 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.variableRead, ``Guard.Reads.field, ``Guard.protectedTemp, ``Guard.unchanged,
     ``Guard.empty, ``Guard.named, ``Guard.letsAppend, ``Guard.readyAppend, ``Guard.Valid.joined,
     ``Guard.Reads.tag, ``Guard.Reads.payload, ``Guard.Valid.wrapped,
+    ``Guard.fieldBudget, ``Guard.FieldBudget.cons, ``Guard.Fields.run, ``Guard.tupleLayout,
+    ``Guard.sameCtor, ``Guard.sameLay, ``Guard.Reads.cast, ``Guard.Fields.payload,
+    ``Guard.Lexical.frame, ``Guard.Valid.before, ``Guard.ordered, ``Guard.zipLayouts,
+    ``Guard.positionalOrder, ``Guard.fieldFound, ``Guard.namedOrder,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
