@@ -134,10 +134,31 @@ jobs:
           ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
           cd ..
           python3 ci/elabdiff.py graphs graphs.jsonl src
+      # Cache only the two slow release binaries. The workflow defines the
+      # build commands and copies tools/spock sources into the workspace.
+      - id: release-key
+        shell: bash
+        run: |
+          git diff --exit-code HEAD -- spock/Cargo.lock
+          digest=$(git ls-tree -z HEAD -- spock tools/spock .github/workflows/pipeline.yml \
+            spock.toml .cargo/config.toml .cargo/config | sha256sum | cut -d' ' -f1)
+          compiler=$(rustc +1.97 -vV | sha256sum | cut -d' ' -f1)
+          echo "key=pipeline-release-$ImageOS-$ImageVersion-$RUNNER_ARCH-$compiler-$digest" >> "$GITHUB_OUTPUT"
+      - id: release
+        uses: actions/cache@v4
+        with:
+          key: ${{ steps.release-key.outputs.key }}
+          path: |
+            spock/target/release/spock
+            spock/target/release/examples/walk_dump
       - name: build the release CLI and walk_dump
+        if: steps.release.outputs.cache-hit != 'true'
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           (cd spock && cargo +1.97 build -q --release -p spock_engine --example walk_dump)
+      # On a hit this reports the original build commit, as in spock-bins.
+      - name: show the release CLI provenance
+        run: spock/target/release/spock --version
       # Preserve the two input sets. In particular, the diff must never see
       # the extra examples, while props checks for stray graphs among them.
       - name: save the corpus before adding the non-corpus examples

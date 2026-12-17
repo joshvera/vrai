@@ -58,6 +58,43 @@ class Pipeline(unittest.TestCase):
             previous = current
         self.assertEqual(self.output(scope, PACKAGE="surface"), "prefix=lake-surface-")
 
+    def test_release_only_reuses_matching_build_inputs(self):
+        steps = self.jobs["build"]["steps"]
+        key, = [step for step in steps if step.get("id") == "release-key"]
+        cache, = [step for step in steps if step.get("id") == "release"]
+        self.assertEqual(cache["with"]["key"], "${{ steps.release-key.outputs.key }}")
+        self.assertNotIn("restore-keys", cache["with"])
+        self.assertEqual(set(cache["with"]["path"].splitlines()), {
+            "spock/target/release/spock", "spock/target/release/examples/walk_dump"})
+
+        self.git("init", "-q")
+        # The key only queries the compiler version. Don't install a toolchain for this test.
+        compiler = self.root / "rustc"
+        compiler.write_text('#!/bin/sh\necho "$VERSION"\n')
+        compiler.chmod(0o755)
+
+        def release(version="1.97"):
+            return self.output(key, PATH=f"{self.root}:{os.environ['PATH']}", VERSION=version,
+                               ImageOS="ubuntu", ImageVersion="1", RUNNER_ARCH="X64")
+
+        def change(name):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed")
+            self.git("add", name)
+            self.git("-c", "user.name=CI", "-c", "user.email=ci@example.org",
+                     "-c", "commit.gpgSign=false", "commit", "-qm", name)
+            return release()
+
+        previous = change("spock/Cargo.lock")
+        self.assertEqual(change("formal/Pipeline/Proof.lean"), previous)
+        self.assertNotEqual(release("1.98"), previous)
+        for name in ("spock/src/lib.rs", "tools/spock/walk_dump.rs", ".cargo/config.toml",
+                     ".github/workflows/pipeline.yml"):
+            current = change(name)
+            self.assertNotEqual(previous, current, name)
+            previous = current
+
     def test_all_checks_are_required(self):
         self.assertIn("pipeline-required", self.jobs)
         required = self.jobs["pipeline-required"]
