@@ -436,11 +436,105 @@ theorem noQuantifiedGuardStep {d b z bs body sp state q}
     False := by
   rcases kind with rfl | rfl <;> rw [Check.stepAt.eq_def] at run <;> contradiction
 
+-- Close every lookup on the two reviewed guard patterns before applying
+-- the induction. The empty path must leave a source binding named "".
+private def someGuard (child : _root_.Surface.Path) : Pattern :=
+  .mk (.positional ⟨[⟨"Some",⟨0,4⟩⟩],⟨0,4⟩⟩ [.mk (.path child) child.span]) ⟨0,10⟩
+
+private def emptyPath : _root_.Surface.Path := ⟨[],⟨5,6⟩⟩
+private def nonePath : _root_.Surface.Path := ⟨[⟨"None",⟨5,9⟩⟩],⟨5,9⟩⟩
+
+private theorem singleGuardPath (x : Ident) (s : Span) :
+    Check.scopedPath ⟨[x],s⟩ = (do return ((← get).cur,[x])) := by
+  unfold Check.scopedPath
+  congr 1
+  funext st
+  rw [Check.scopedPath.go.eq_def]
+
+private theorem singleGuardLayout {t : Check.Ty} {σ : Ty}
+    (layout : Front.lay start Front.layDepth t = some σ) :
+    Guard.Layouts (ctx start) [t] [σ] := by
+  intro i u hit
+  cases i with
+  | zero => cases hit; exact ⟨σ,rfl,layout⟩
+  | succ i => change ([] : List Check.Ty)[i]? = _ at hit; contradiction
+
+private theorem someLookups {p : _root_.Surface.Path} {t : Check.Ty}
+    (payload : t = .bool ∨ t = .option .bool)
+    (sub : Guard.Lookups (ctx start) 9 start (.mk (.path p) p.span) t) :
+    Guard.Lookups (ctx start) 10 start (someGuard p) (.option t) := by
+  rw [Guard.Lookups.eq_def]
+  intro i m cs u resolve ctors
+  rw [Check.resolveCtorAt.eq_def] at resolve
+  simp only [singleGuardPath] at resolve
+  cases resolve
+  cases ctors
+  refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,⟨rfl,?_⟩,sub,fun _ _ _ => trivial⟩
+  intro τ layout
+  rcases payload with rfl | rfl <;> cases layout
+  · exact ⟨[.bool,.bool],[.bool],rfl,rfl,rfl,rfl,singleGuardLayout (t := .bool) rfl⟩
+  · exact ⟨[.bool,.sum .bool .bool],[.sum .bool .bool],rfl,rfl,rfl,rfl,
+      singleGuardLayout (t := .option .bool) rfl⟩
+
+private theorem emptyLookups :
+    Guard.Lookups (ctx start) 10 start (someGuard emptyPath) (.option .bool) := by
+  apply someLookups (.inl rfl)
+  rw [Guard.Lookups.eq_def]
+  constructor
+  · intro m h; cases h; exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl⟩
+  · intro _ _ _ _ h; cases h
+
+private theorem noneLookups :
+    Guard.Lookups (ctx start) 10 start (someGuard nonePath) (.option (.option .bool)) := by
+  apply someLookups (.inr rfl)
+  rw [Guard.Lookups.eq_def]
+  have hit : (Guard.bare 8 nonePath (.option .bool)).run start =
+      .ok (some (.option .bool,0),start) := by
+    unfold Guard.bare nonePath
+    rw [Check.resolveCtorAt.eq_def]
+    simp only [singleGuardPath]
+    rfl
+  constructor
+  · intro _ h; rw [hit] at h; cases h
+  · intro i m cs u h ctors
+    rw [hit] at h; cases h; cases ctors
+    refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl,?_⟩
+    intro τ layout
+    cases layout
+    exact ⟨[.bool,.bool],[],rfl,rfl,rfl,rfl,by intro i t h; cases h⟩
+
+theorem someEmptyBinding :
+    Guard.Translates (ctx start) start (someGuard emptyPath) (.option .bool)
+      (BodyBindings.push start ⟨.source "",.bool,.none⟩) := by
+  refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.bind]) ?_ @emptyLookups
+  unfold someGuard
+  rw [Check.patternAt.eq_def]
+  simp only [Check.resolveCtorAt.eq_def (depth := 9), singleGuardPath]
+  rfl
+
+theorem someBareConstructor :
+    Guard.Translates (ctx start) start (someGuard nonePath) (.option (.option .bool)) start := by
+  refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.ctor 0 []]) ?_ @noneLookups
+  have sub : Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none =
+      pure (.ctor 0 []) := by
+    unfold nonePath
+    rw [Check.patternAt.eq_def]
+    simp only [Check.resolveCtorAt.eq_def (depth := 8), singleGuardPath]
+    rfl
+  unfold someGuard
+  rw [Check.patternAt.eq_def]
+  simp only [Check.resolveCtorAt.eq_def (depth := 9), singleGuardPath]
+  change (do
+    let children ← [()].mapM fun _ =>
+      Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none
+    return Check.IPat.ctor 1 children).run start = _
+  rw [sub]
+  rfl
+
 -- The last child of Some(None) gets two units at five, three at six.
 -- Check the refutable guard and execute its condition in the real let environment.
 #eval show IO Unit from do
-  let bare : Pattern := .mk (.path ⟨[⟨"None",⟨5,9⟩⟩],⟨5,9⟩⟩) ⟨5,9⟩
-  let p : Pattern := .mk (.positional ⟨[⟨"Some",⟨0,4⟩⟩],⟨0,4⟩⟩ [bare]) ⟨0,10⟩
+  let p := someGuard nonePath
   let ty := Check.Ty.option (.option .bool)
   let .ok (pat,a) := (Check.patternAt 10 p ty none).run start
     | throw (IO.userError "checker rejected Some(None)")
@@ -530,6 +624,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Guard.Lexical.frame, ``Guard.Valid.before, ``Guard.ordered, ``Guard.zipLayouts,
     ``Guard.positionalOrder, ``Guard.fieldFound, ``Guard.namedOrder,
     ``Guard.checked, ``Guard.matching,
+    ``someEmptyBinding, ``someBareConstructor,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do

@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 243 named
+The `experimental-whole-batch` recipe builds it and checks all 245 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -471,6 +471,12 @@ At each constructor probe it relates the recorded prefix to the final
 table, including a miss, and preserves owner, unit, recording and
 lexical lookups. `Each` advances only through successful child checks.
 The statement proof uses the reviewed scanner and selection unchanged.
+
+The gate proves the lookup equations and applies `Guard.checked` to
+both review examples. `someBareConstructor` leaves the state unchanged
+for `Some(None)`. `someEmptyBinding` installs a Boolean source binding
+named `""` for the zero-segment child. The executable tests check the
+five and six fuel boundary and read the binding in a selected suffix.
 
 ## Reusing statement visits in expressions
 
