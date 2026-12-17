@@ -220,7 +220,7 @@ theorem anyBinders
       | .block v => (Check.stepBlockAt (d+1) v state).run after = .ok ((),z)
       | .arms es => (branches (d+1) state es).run after = .ok ((),z))
     (body : ∀ n Δ c, LocalBinders rs d start whole budget Δ parent after result [] n Φ Δ c →
-      match b with
+      match (generalizing := false) b with
       | .block (.mk xs e pos) =>
         (Check.stepBlockAt (d+1) (.mk xs e pos) state).run after = .ok ((),z) →
         ∃ a, trBlockA n Φ Δ c F alg out xs e = .ok a
@@ -282,7 +282,7 @@ theorem anyStep
       Check.leave.run z = .ok ((),after) →
       ∀ σ, Front.lay st Front.layDepth state = some σ → BodyStmt.Handles Φ σ F alg out →
       ∀ n Δ c, LocalBinders rs d s whole budget Δ cx m a [] n Φ Δ c →
-      match b with
+      match (generalizing := false) b with
       | .block (.mk xs e pos) =>
         (Check.stepBlockAt (d+1) (.mk xs e pos) state).run m = .ok ((),z) →
         ∃ a, trBlockA n Φ Δ c F alg out xs e = .ok a
