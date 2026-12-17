@@ -326,5 +326,5 @@ Accepted by Josh on 2026-12-13.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it.
 
-- [#191](https://github.com/vrai-lang/vrai/issues/191): the nine C8 and C9 requests from the pinned redb and raft-rs testbed models are inventoried by hand as omitted, because their legacy effect syntax does not parse at the pins.
-- [#259](https://github.com/vrai-lang/vrai/issues/259) tracks the deferred C8 review. The packet still pins the historical redb store and eviction-enabled `cert`. When the pins move to the corrected store, reconcile the inventory against `cert_noevict`, `cert5` and `cert_strict`, including inherited settings.
+- [#191](https://github.com/vrai-lang/vrai/issues/191) tracks eleven manually inventoried requests, three for C8 and eight for C9. Both tiers omit them because the pinned sources use legacy effect syntax. The differential does not derive inherited requests from those files.
+- [#259](https://github.com/vrai-lang/vrai/issues/259) awaits human review of C8. At testbed `890601b`, `cert_noevict`, `cert5` and `cert_strict` each inherit one refinement from `cert`. The full protocol excerpt supplies the inheritance chain. Only the three entry declarations count as models. The recorded certificate runs are separate evidence.

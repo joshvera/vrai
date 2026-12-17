@@ -12,7 +12,7 @@
 # C5 | 426 | 0 0 0 426 | 0 0 0 426 | lowering of safety requests (invariants, steps and laws)
 # C6 | 5 | 0 0 0 5 | 0 0 0 5 | examples/effects
 # C7 | 1 | 0 1 0 0 | 0 0 1 0 | trace examples (sensor_trace and ewd998_chan trace)
-# C8 | 1 | 0 0 0 1 | 0 0 0 1 | pinned redb model
+# C8 | 3 | 0 0 0 3 | 0 0 0 3 | pinned redb model
 # C9 | 8 | 0 0 0 8 | 0 0 0 8 | pinned raft-rs models
 # C10 | 4 | 1 0 0 3 | 1 0 0 3 | pinned consensus, exact 0.18 migration in specs/consensus.spock
 # claims | entry model [bindings=SHA256] | requested property | Lean | Rust | gaps
@@ -642,4 +642,6 @@ C9 | testbed@21f8d8c/specs/raftrs/raftrs.spock cert3_small | invariant State::co
 C9 | testbed@21f8d8c/specs/raftrs/raftrs.spock cert3_small | invariant State::committed_agree | omitted | omitted | legacy effects
 C9 | testbed@21f8d8c/specs/raftrs/raftrs.spock cert3_small | invariant State::election_safety | omitted | omitted | legacy effects
 C9 | testbed@21f8d8c/specs/raftrs/raftrs.spock cert3_small | refinement specs/raftrs/raftrs_commit.spock::refines raftrs_commit::main via State::as_commit | omitted | omitted | legacy effects
-C8 | testbed@4fe6f53/specs/redb/redb.spock cert | refinement specs/redb/store.spock::refines store::main via State::as_store | omitted | omitted | legacy effects
+C8 | testbed@890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock cert5 | refinement specs/redb/store.spock::refines store::main via State::as_store | omitted | omitted | legacy effects
+C8 | testbed@890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock cert_noevict | refinement specs/redb/store.spock::refines store::main via State::as_store | omitted | omitted | legacy effects
+C8 | testbed@890601b2a231481ed7331ac272c8feaec3bfbf9e/specs/redb/redb.spock cert_strict | refinement specs/redb/store.spock::refines store::main via State::as_store | omitted | omitted | legacy effects
