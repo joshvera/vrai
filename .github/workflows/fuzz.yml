@@ -77,16 +77,33 @@ jobs:
             fi
           fi
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/lean
+      # The executables are cached by the hash of what they are built from, so a run on an
+      # unchanged tree builds nothing and a cold one saves them for the next, even if its own
+      # fuzz step then runs out of time. (Lake's own cache restores only part of the build.)
+      - id: bins
+        uses: actions/cache@v4
+        with:
+          path: |
+            formal/Pipeline/.lake/build/bin/pipeline
+            formal/Surface/.lake/build/bin/surface
+            spock/target/release/spock
+            spock/target/release/examples/ir_dump
+            spock/target/release/examples/surface_ast_dump
+          key: fuzz-bins-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lean-toolchain', 'formal/**/lake-manifest.json', 'spock/**/*.rs', 'spock/**/Cargo.*', 'tools/spock/*.rs', '!formal/**/.lake/**') }}
+      - if: steps.bins.outputs.cache-hit != 'true'
+        uses: ./.github/actions/lean
         with:
           key: pipeline
           save: "false"
-      - name: build the Lean translator and checker executables
+      - if: steps.bins.outputs.cache-hit != 'true'
+        name: build the Lean translator and checker executables
         run: |
           (cd formal/Pipeline && lake build pipeline)
           (cd formal/Surface && lake build surface)
-      - uses: ./.github/actions/spock-bins
-      - name: build the graph exporter
+      - if: steps.bins.outputs.cache-hit != 'true'
+        uses: ./.github/actions/spock-bins
+      - if: steps.bins.outputs.cache-hit != 'true'
+        name: build the graph exporter
         working-directory: spock
         run: cargo +1.97 build -q --release --locked -p spock_types --example surface_ast_dump
       - name: fuzz
