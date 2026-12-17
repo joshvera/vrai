@@ -28,6 +28,16 @@ experimental-rule-controls:
 experimental-rule-mutation shard report:
     python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
+# F0023. Use the release ast_dump and ir_dump built by the spock-bins action.
+temporal-inventory-controls:
+    python3 -B ci/temporal_inventory_test.py -v
+
+temporal-inventory-write:
+    python3 -B ci/temporal_inventory.py --write
+
+temporal-inventory:
+    python3 -B ci/temporal_inventory.py
+
 # Use the release Spock CLI, source ast_dump and pipeline executable.
 experimental-temporal-replay:
     python3 -B ci/replay_temporal.py temporal-replay
@@ -113,6 +123,16 @@ proof-timing-test:
             exit 1
         fi
     done
+
+# Check observed acknowledgements on both trace backends (#385).
+spock-abstract-sends:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    cargo +1.97 test --locked -p spock-cli --test trace_abstract_sends -- --nocapture --test-threads=1 | tee "$log"
+    grep -Fq 'ack oracle per backend: 3 matches, 197 divergences' "$log"
 
 # Exercise the same progress test with the recommended, reported and CI versions of Z3.
 triage-progress:
@@ -230,6 +250,11 @@ diagnostics-m0 base:
             compare 150 check "$tmp/missing.spock" "${args[@]}"
         done
     done
+
+# F0024. Compare the cache's actual calls with the failed drive's inputs.
+replay-order:
+    cd spock && env -u SPOCK_DRIVE_SEED -u SPOCK_DRIVE_DUMP cargo +1.97 test --locked -p spock_trace --test drive_cache --test drive_kvs -- --nocapture
+    cd spock && env -u SPOCK_DRIVE_DUMP SPOCK_DRIVE_SEED=0 cargo +1.97 test --locked -p spock_trace --test drive_cache -- --exact recorded_order_keeps_repeated_calls_even_under_a_seed_override
 
 # F0024 M1. Runs the cache adapter and checker as separate processes.
 replay-m1:
@@ -648,6 +673,12 @@ history-ladder:
 
 history-cases:
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --bin spock cases::tests
+
+# F0027 M4. Exercise the experimental CLI and the ordinary coverage controls.
+history-cli:
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test history -- --nocapture
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test check
+    cd spock && cargo +1.97 test --locked -p spock-cli --test check
 
 # Dispatch the checked-in workflow on a pushed branch. All builds run on GitHub.
 pipeline-run branch:
