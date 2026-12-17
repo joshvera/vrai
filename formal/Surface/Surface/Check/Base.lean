@@ -1,6 +1,6 @@
 import Std.Data.HashMap
 import Std.Data.HashSet
-import Surface.Syntax
+import Surface.Check.BoundSyntax
 import Surface.Effects
 import Surface.Pure
 
@@ -249,6 +249,14 @@ inductive TypeSite where
   | expression | pattern | coercion
   deriving BEq, Hashable
 
+/-- Provenance of the retained expression. Only type parameters actually
+read in an endpoint affect its identity. The owner is for recording reads. -/
+structure BoundInfo where
+  display : String
+  owner : String
+  subst : List (String × Ty)
+  selfTy? : Option Ty
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
@@ -300,7 +308,7 @@ structure St where
   /-- For each action, the actions its body takes steps of. -/
   stepped : Std.HashMap String (List String) := {}
   /-- Each range bound's name, as the first constant `lower.rs` made for it is named. -/
-  boundNames : Std.HashMap String String := {}
+  boundNames : Std.HashMap String BoundInfo := {}
   /-- Every expression's type, with its file and span, when `record` (D0.5). -/
   record : Bool := false
   /-- Extra 0.18 typing rules for the differential only. Proof front ends leave this off. -/
@@ -468,7 +476,8 @@ def showTy (t : Ty) : M String := do
   | .bv s b => return s!"{if s then "i" else "u"}{b}"
   | .range lo hi =>
     let n := (← get).boundNames
-    return s!"{n.getD lo lo}..={n.getD hi hi}"
+    let display := fun k => ((n.get? k).map (·.display)).getD k
+    return s!"{display lo}..={display hi}"
   | .def_ id => return (← defOf id).name
   | .option i => return s!"Option<{← showTy i}>"
   | .set t => return s!"Set<{← showTy t}>"
@@ -785,6 +794,18 @@ def implBuiltins : List String := ["Bool", "Int", "Nat", "Option", "Set", "Seq",
 
 def freshBody (ctx : Ctx) : Body := { ctx }
 
+/-- A declaration has its own lexical and recording scope. Keep the
+resolution stacks and the tables, including all writes by the callee. -/
+def inDeclaration {α} (u : Nat) (sub : List (String × Ty)) (f : M α) : M α := do
+  let outer ← get
+  let restore := modify fun (s : St) => { s with
+    within := outer.within, inMono := outer.inMono, synthetic := outer.synthetic }
+  modify fun s => { s with within := none, inMono := false, synthetic := false }
+  let a ← tryCatch (inUnit u <| withSubst sub <| withSelfTy none <| withBody (freshBody .fn) f)
+    fun d => do restore; throw d
+  restore
+  return a
+
 def addRef (callee : String) : M Unit := do
   if let some w := (← get).within then
     modify fun s => { s with refs := s.refs.insert w ((s.refs.getD w []) ++ [callee]) }
@@ -886,12 +907,11 @@ where
     | .intersect => "&" | .xor => "^" | .shl => "<<" | .shr => ">>" | .add => "+" | .sub => "-"
     | .concat => "++" | .mul => "*" | .div => "/" | .rem => "%"
 
-/-- Identity of a checked Int bound. Only an integer value or a reference
-to the very same constant can be shared across distinct occurrences. -/
+/-- Semantic identity excludes both the recording owner and the span. -/
 inductive BoundId where
   | literal (n : Int)
   | constant (home : Nat) (key : String) (exclusive : Bool)
-  | site (unit lo hi : Nat) (exclusive : Bool)
+  | computed (syntaxKey : Option String) (exclusive : Bool)
   deriving DecidableEq, Repr
 
 def _root_.Surface.Expr.sp : Expr → Span | .mk _ s => s
@@ -907,12 +927,53 @@ def boundPayload (e : Expr) (u : Nat) (exclusive : Bool) : BoundPayload :=
     else (e,u,true)
   | _, _ => (e,u,exclusive)
 
-/-- A constant path denotes its declaration, including through an import
-alias. All other computations use the full occurrence, even when their
-display strings or starting offsets coincide. -/
+/-- Use structural type arguments, including nominal ids and endpoint
+keys. Type display strings can coincide for distinct arguments. -/
+def Ty.code (t : Ty) : String :=
+  let tag := BoundSyntax.node
+  match t with
+  | .int => "Int" | .bool => "Bool" | .nat => "Nat" | .rational => "Rational"
+  | .char => "Char" | .str => "String"
+  | .float w => tag "float" [toString w]
+  | .bv a w => tag "bv" [toString a,toString w]
+  | .def_ i => tag "nominal" [toString i]
+  | .range l h => tag "range" [l,h]
+  | .set a => tag "set" [a.code]
+  | .seq a => tag "seq" [a.code]
+  | .option a => tag "option" [a.code]
+  | .map a b => tag "map" [a.code,b.code]
+  | .tuple ts => tag "tuple" (ts.map Ty.code)
+
+def boundScope (s : St) (u : Nat) : BoundSyntax.Scope :=
+  let path := fun p : Path =>
+    let (home,rest) := scopedPath.go s u p.segments
+    BoundSyntax.node "path" (toString home :: rest.map (·.text))
+  let typePath := fun p : Path =>
+    match p.segments with
+    | [x] =>
+      match s.tySubst.lookup x.text <|> (if x.text == "Self" then s.selfTy? else none) with
+      | some t => BoundSyntax.node "argument" [t.code]
+      | none => path p
+    | _ => path p
+  ⟨path,typePath⟩
+
+def St.boundOwner (s : St) (key : String) : String :=
+  ((s.boundNames.get? key).map (·.owner)).getD ""
+
+def St.boundContext (s : St) (key : String) : St :=
+  match s.boundNames.get? key with
+  | some i => { s with tySubst := i.subst, selfTy? := i.selfTy? }
+  | none => s
+
+def St.boundInfo (s : St) (name : String) : BoundInfo :=
+  let owner := if s.inMono || s.synthetic then s.within.getD "" else ""
+  ⟨name,owner,s.tySubst,s.selfTy?⟩
+
+/-- Strip spans throughout the expression. Keep the import-resolved
+declaration for a bare constant, including an empty block around it. -/
 def boundId (s : St) (b : BoundPayload) : BoundId :=
   let (e,u,dec) := b
-  let site := BoundId.site u e.sp.lo e.sp.hi dec
+  let computed := BoundId.computed (BoundSyntax.expr (boundScope s u) checkDepth e) dec
   match e, dec with
   | .mk (.int n) _, false => .literal n
   | _, _ =>
@@ -921,9 +982,9 @@ def boundId (s : St) (b : BoundPayload) : BoundId :=
       match scopedPath.go s u p.segments with
       | (home,[name]) =>
         let k := s.units[home]!.pre ++ name.text
-        if s.consts.contains k then .constant home k dec else site
-      | _ => site
-    | none => site
+        if s.consts.contains k then .constant home k dec else computed
+      | _ => computed
+    | none => computed
 where
   barePath : Nat → Expr → Option Path
     | _+1, .mk (.path p) _ => some p
@@ -936,17 +997,19 @@ def BoundId.key : BoundId → String
   | .literal n => toString n
   | .constant _ k false => k
   | .constant _ k true => s!"({k} - 1)"
-  | .site u lo hi dec => s!"<bound {u} {lo} {hi} {dec}>"
+  | .computed code dec => BoundSyntax.node "computed" [toString dec,code.getD ""]
 
 def recordBound (s : St) (b : BoundPayload) (name : String) : Except Diag (String × St) :=
   let id := boundId s b
   let k := id.key
-  match s.boundExprs.get? k with
+  if let .computed none _ := id then
+    .error { span := b.1.sp, msg := "check: endpoint deeper than checkDepth" }
+  else match s.boundExprs.get? k with
   | some old =>
-    if boundId s old = id then .ok (k,s)
+    if boundId (s.boundContext k) old = id then .ok (k,s)
     else .error { span := b.1.sp, msg := "check: conflicting range bound identities" }
   | none =>
-    .ok (k, { s with boundNames := s.boundNames.insert k name,
+    .ok (k, { s with boundNames := s.boundNames.insert k (s.boundInfo name),
                      boundExprs := s.boundExprs.insert k b })
 
 end Surface.Check

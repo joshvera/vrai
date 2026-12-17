@@ -176,7 +176,7 @@ private def observe : Nat → Cx → Env → Expr → Eval
 
 def boundValue (c : Cx) (k : String) : Option Int := do
   let (e,u,dec) ← c.st.boundExprs.get? k
-  let .int v ← (observe 1000 { c with unit := u } [] e).toOption | none
+  let .int v ← (observe 1000 { c with unit := u, key := c.st.boundOwner k } [] e).toOption | none
   return if dec then v - 1 else v
 
 inductive Enumeration where

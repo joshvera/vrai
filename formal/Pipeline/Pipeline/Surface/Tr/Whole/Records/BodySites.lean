@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Cx
 import Pipeline.Surface.Tr.Whole.Records.BodyKeys
+import Pipeline.Surface.Tr.Whole.Records.CacheCoherence
 import Pipeline.Surface.Tr.Whole.Records.BodySpans
 
 /-! F0019, #440. Source observations for the experimental body scan.
@@ -123,7 +124,9 @@ of the recorded roots. No side table can attest to an absent write. -/
 def roots (st : Check.St) : Except Problem (RequestRoots st) :=
   match checkSpans st with
   | .ok () =>
-    if Declaration.check st then recordedRoots st
+    if Declaration.check st then
+      if Cache.check st then recordedRoots st
+      else .error ⟨.limit .siteConflict, 0, "", default, "incoherent semantic cache"⟩
     else .error ⟨.limit .siteConflict, 0, "", default, "ambiguous declaration key"⟩
   | .error (.alias u (role,lo,hi)) =>
     .error ⟨.limit .siteConflict, u, "", ⟨lo,hi⟩, s!"repeated {repr role} span"⟩
@@ -143,6 +146,21 @@ theorem roots_distinctDeclarations {st : Check.St} {rs : RequestRoots st}
   split at selected
   · split at selected <;> simp_all
   all_goals contradiction
+
+theorem roots_cache_check {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) : Cache.check st = true := by
+  unfold roots at selected
+  split at selected
+  · split at selected
+    · split at selected <;> simp_all
+    · contradiction
+  all_goals contradiction
+
+/-- A single lookup guarantee for all semantic fields, including misses. -/
+theorem roots_coherence {st : Check.St} {rs : RequestRoots st}
+    (selected : roots st = .ok rs) :
+    ∃ ref, Cache.fresh (Cache.source st) = some ref ∧ Cache.Agrees st ref :=
+  Cache.coherence (roots_cache_check selected)
 
 def ctors (c : Cx) : Check.Ty → List Check.Ctor
   | .option t => [⟨"None", []⟩, ⟨"Some", [⟨"0", t⟩]⟩]

@@ -22,7 +22,8 @@ def BoundAt (s : Check.St) (b : Check.BoundPayload) : Check.BoundId → Prop
     (∃ p n, Check.boundId.barePath checkDepth b.1 = some p ∧
       Check.scopedPath.go s b.2.1 p.segments = (home,[n]) ∧
       k = s.units[home]!.pre ++ n.text ∧ s.consts.contains k = true) ∧ b.2.2 = d
-  | .site u lo hi d => (b.2.1 = u ∧ b.1.sp.lo = lo ∧ b.1.sp.hi = hi) ∧ b.2.2 = d
+  | .computed code d =>
+    Check.BoundSyntax.expr (Check.boundScope s b.2.1) checkDepth b.1 = code ∧ b.2.2 = d
 
 theorem boundAt_id (s : Check.St) (b : Check.BoundPayload) :
     BoundAt s b (Check.boundId s b) := by
@@ -35,39 +36,62 @@ theorem boundAt_id (s : Check.St) (b : Check.BoundPayload) :
     · split
       · split
         · exact ⟨⟨_,_,by assumption,by assumption,rfl,by assumption⟩,rfl⟩
-        · exact ⟨⟨rfl,rfl,rfl⟩,rfl⟩
-      · exact ⟨⟨rfl,rfl,rfl⟩,rfl⟩
-    · exact ⟨⟨rfl,rfl,rfl⟩,rfl⟩
+        · exact ⟨rfl,rfl⟩
+      · exact ⟨rfl,rfl⟩
+    · exact ⟨rfl,rfl⟩
 
-private theorem same_adjustment (s : Check.St) (a b : Check.BoundPayload)
-    (eq : Check.boundId s a = Check.boundId s b) : a.2.2 = b.2.2 := by
+private theorem same_adjustment (s t : Check.St) (a b : Check.BoundPayload)
+    (eq : Check.boundId s a = Check.boundId t b) : a.2.2 = b.2.2 := by
   have ha := boundAt_id s a
-  have hb := boundAt_id s b
+  have hb := boundAt_id t b
   rw [eq] at ha
-  generalize Check.boundId s b = i at ha hb
+  generalize Check.boundId t b = i at ha hb
   cases i <;> simp only [BoundAt] at ha hb <;> exact ha.2.trans hb.2.symm
+
+private theorem boundId_congr (s t : Check.St) (b : Check.BoundPayload)
+    (units : s.units = t.units) (consts : s.consts = t.consts)
+    (sub : s.tySubst = t.tySubst) (self : s.selfTy? = t.selfTy?) :
+    Check.boundId s b = Check.boundId t b := by
+  have paths (u : Nat) (xs : List Ident) :
+      Check.scopedPath.go s u xs = Check.scopedPath.go t u xs := by
+    induction u, xs using Check.scopedPath.go.induct s with
+    | case1 u h a tail c hit ih =>
+      rw [Check.scopedPath.go.eq_def s, Check.scopedPath.go.eq_def t, ← units]
+      simp only [hit, ih]
+    | case2 u h a tail miss =>
+      rw [Check.scopedPath.go.eq_def s, Check.scopedPath.go.eq_def t, ← units]
+      simp only [miss]
+    | case3 u r h =>
+      rw [Check.scopedPath.go.eq_def s, Check.scopedPath.go.eq_def t]
+      split <;> first | rfl | exact False.elim (h _ _ _ rfl)
+  simp only [Check.boundId, Check.boundScope, paths, units, consts, sub, self]
 
 /-- A successful write returns a payload with the requested typed
 identity and adjustment. Every other payload and display name survives. -/
 theorem recordBound_preserves {s t : Check.St} {b : Check.BoundPayload} {name k : String}
     (ok : Check.recordBound s b name = .ok (k,t)) :
-    (∃ old, t.boundExprs.get? k = some old ∧ Check.boundId s old = Check.boundId s b ∧
+    (∃ old, t.boundExprs.get? k = some old ∧
+        Check.boundId (t.boundContext k) old = Check.boundId s b ∧
         old.2.2 = b.2.2) ∧
     (∀ j, j ≠ k → t.boundExprs.get? j = s.boundExprs.get? j ∧
         t.boundNames.get? j = s.boundNames.get? j) ∧
-    (s.boundExprs.get? k = none → t.boundNames.get? k = some name) := by
+    (s.boundExprs.get? k = none → t.boundNames.get? k = some (s.boundInfo name)) := by
   unfold Check.recordBound at ok
   dsimp only at ok
+  split at ok
+  · contradiction
   split at ok
   · rename_i old h
     split at ok
     · rename_i id
       cases ok
-      have adj := same_adjustment s old b id
+      have adj := same_adjustment _ _ old b id
       exact ⟨⟨old,h,id,adj⟩, fun _ _ => ⟨rfl,rfl⟩, by rw [h]; simp⟩
     · contradiction
   · cases ok
-    refine ⟨⟨b, by simp, rfl, rfl⟩, ?_, ?_⟩
+    refine ⟨⟨b, by simp, ?_, rfl⟩, ?_, ?_⟩
+    · simp only [Check.St.boundContext, Std.HashMap.get?_insert, beq_self_eq_true, ↓reduceIte]
+      apply boundId_congr <;> rfl
     · intro j hj
       simp [Std.HashMap.getElem?_insert, Ne.symm hj]
     · simp

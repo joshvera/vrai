@@ -82,8 +82,9 @@ theorem Layout.generated (h : Layout st b id) :
       trBound 1000 .empty Γ ctx (toString n) = .ok (Tm.intLit n,false) := by
     rw [trBound]
     simp only [ctx,get]
-    have num := literal (cx := ctx) (env := Γ) (k := 997) (n := n) (sp := sp) h rfl ty
-    change (do let t ← trAt 999 .empty Γ ctx .int (lit n sp); pure (t,false)) = _
+    let owner := { ctx with key := st.boundOwner (toString n) }
+    have num := literal (cx := owner) (env := Γ) (k := 997) (n := n) (sp := sp) h rfl ty
+    change (do let t ← trAt 999 .empty Γ owner .int (lit n sp); pure (t,false)) = _
     rw [num]; rfl
   have outer : tyOk (Φ := .empty) ctx 0 400 (.def_ id) (fun _ => Tm.var "self") =
       .ok (some (fun env => do
