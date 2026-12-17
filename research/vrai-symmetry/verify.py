@@ -16,6 +16,15 @@ def equal(actual: object, want: object, field: str) -> None:
         raise ValueError(f"{field}: got {actual!r}, expected {want!r}")
 
 
+def differences(want: object, got: object, path: str) -> list[str]:
+    """Compare without editing the hand table. Its rows also occur in earlier inputs."""
+    if isinstance(want, dict) and isinstance(got, dict) and want.keys() == got.keys():
+        return [d for k in want for d in differences(want[k], got[k], f"{path}.{k}")]
+    if isinstance(want, list) and isinstance(got, list) and len(want) == len(got):
+        return [d for i, v in enumerate(want) for d in differences(v, got[i], f"{path}[{i}]")]
+    return [] if type(want) is type(got) and want == got else [f"{path}: {want} -> {got}"]
+
+
 def replay(driver: Path, fixture: Path, symmetric: bool, source: list, target: list,
            verdict: str, action: str = "State::next", args: tuple = ()) -> Json:
     def state(pair: list) -> Json:
@@ -126,13 +135,13 @@ def verify(bundle: Json, panel: str, order: str, lost: bool, driver: Path, fixtu
         equal([json.loads(line) for line in bundle["drive"]["trace"].splitlines()], events,
               "minimal rejected prefix")
         equal(len(raw), 4, "stop at finish")
-        expected = copy.deepcopy(expected[:5])
-        # M2 leaves the wrong concrete representative in both places.
-        for field in ("frontier", "witness"):
-            expected[-1]["batch"]["result"][field][0]["item"]["rep"] = "B"
-        bundle["first_difference"] = "finish_level.batch.result.frontier[0].item.rep: A -> B"
+        equal(actual[:-1], expected[:4], "unchanged prefix")
+        delta = differences(expected[4], actual[-1], "finish_level")
+        equal(delta, [f"finish_level.batch.result.{field}[0].item.rep: A -> B"
+                      for field in ("frontier", "witness")], "M2 differences")
+        bundle["first_difference"] = delta[0]
     else:
         equal(bundle["drive"]["status"], "match", "drive")
         equal(raw[4:], [snapshot], "inspection")
-    equal(actual, expected, "full observations against hand answers")
+        equal(actual, expected, "full observations against hand answers")
     return actual[-1]["observed"]

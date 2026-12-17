@@ -118,6 +118,9 @@ fn main() {
             assert_eq!((before.lines, before.stutters), (4, 0));
             let again = check_str(spec, None, &f.trace).unwrap_err();
             assert_eq!(again.line, Some(5));
+            let events = spock_types::trace(&program, "rejected.jsonl", &f.trace).unwrap();
+            let replayed = spock_engine::validate(&program, &events, &trace::Options::default());
+            assert!(matches!(replayed.outcome, trace::Outcome::Diverges { at: 4, .. }));
             json!({"status":"rejected", "step":f.step, "message":f.message,
                    "trace":f.trace, "replay":again.to_string()})
         }
