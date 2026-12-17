@@ -7,9 +7,10 @@ use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 use spock_ir::Program;
 use spock_smt::{
-    CtiReachability, ObligationKind, ObligationOutcome, ObligationPlan, ProofSource, ProveEvent,
-    ProveOptions, ProveOutcome, ProvePhase, ProveReport, TriageEvent, TriageOptions, TriageVerdict,
-    prove, prove_with_progress, triage_failure_ctis, triage_failure_ctis_with_progress,
+    CtiReachability, Failure, ObligationKind, ObligationOutcome, ObligationPlan, ProofSource,
+    ProveEvent, ProveOptions, ProveOutcome, ProvePhase, ProveReport, TriageEvent, TriageOptions,
+    TriageVerdict, prove, prove_with_progress, triage_failure_ctis,
+    triage_failure_ctis_with_progress,
 };
 
 fn load_inline(source: &str, model: &str) -> Program {
@@ -438,6 +439,21 @@ fn expected_verdict(result: &Option<CtiReachability>) -> TriageVerdict {
     }
 }
 
+// Check the proof independently of triage, which consumes the same report as its observer.
+fn has_both_decide_failures(program: &Program, failures: &[Failure]) -> bool {
+    let targets = ["State::consistent", "State::committed_implies_can_commit"];
+    failures.len() == targets.len()
+        && targets.into_iter().all(|target| {
+            failures.iter().any(|failure| {
+                failure.kind == ObligationKind::StepInductive
+                    && failure.target == target
+                    && failure
+                        .action
+                        .is_some_and(|id| program.actions[id.index()].name == "State::decide")
+            })
+        })
+}
+
 #[test]
 fn triage_reports_each_failure_and_every_depth_it_searches() {
     // Two managers suffice for abort after commit. The finite map domain avoids
@@ -446,6 +462,14 @@ fn triage_reports_each_failure_and_every_depth_it_searches() {
     let buggy = load_inline(&TCOMMIT.replace("ABORT_GUARD", "true"), "two_rms");
     let report = prove(&buggy, &ProveOptions { no_cache: true, ..ProveOptions::default() });
     assert_eq!(report.unknown, 0, "triage needs decided obligations: {report:#?}");
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected abort after commit: {report:#?}");
+    };
+    assert!(has_both_decide_failures(&buggy, failures), "wrong decide failures: {failures:#?}");
+    for failure in failures {
+        let duplicate = [failure.clone(), failure.clone()];
+        assert!(!has_both_decide_failures(&buggy, &duplicate), "duplicate {}", failure.target);
+    }
     let (results, _) = triage_recorded(&buggy, &report);
     assert_eq!(
         results.iter().map(expected_verdict).collect::<Vec<_>>(),
