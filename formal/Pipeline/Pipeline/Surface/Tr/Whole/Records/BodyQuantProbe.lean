@@ -149,7 +149,8 @@ theorem probeBits_eq (cx : Cx) (l r : SExpr) :
     cases cx.tyAtRec cx.unit e.sp >>= Front.lay cx.st Front.layDepth with
     | none => rfl
     | some t => cases t <;> rfl
-  simp only [probeBits,List.any_cons,List.any_nil,flag,Bool.or_false]
+  simp only [probeBits,List.any_cons,List.any_nil,Bool.or_false]
+  refine (congr (congrArg Bool.or (flag l)) (flag r)).trans ?_
   cases bvAt cx l.sp <;> rfl
 
 private theorem untypedBits {x : SExpr} {s w} (hit : Check.untypedLiteral x = true) :

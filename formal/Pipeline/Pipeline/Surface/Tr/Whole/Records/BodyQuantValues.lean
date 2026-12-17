@@ -200,5 +200,4 @@ theorem rangeMembership {lo hi : SExpr} {pos : Span} {inc : Bool}
   simp only [Bind.bind,Except.bind,pure,Except.pure]
   exact ⟨_,rfl⟩
 
-set_option maxHeartbeats 1200000 in
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
