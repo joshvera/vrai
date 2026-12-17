@@ -1,0 +1,18 @@
+[working-directory: '../../../spock']
+regressions:
+    cargo +1.97 test --locked -p spock_engine --test impl_scope
+
+[working-directory: '../../../spock']
+related-tests:
+    cargo +1.97 test --locked -p spock_types
+    cargo +1.97 test --locked -p spock_engine --test generics --test traits --test types
+
+[working-directory: '../../..']
+compare:
+    chmod +x base-bin/spock base-bin/examples/ir_dump
+    python3 -Bu ci/experimental/impl-scope/compare.py
+
+[working-directory: '../../../spock']
+oracle:
+    cargo +1.97 build --release --locked -p spock_oracle
+    target/release/spock_oracle --baseline ../base-bin/spock

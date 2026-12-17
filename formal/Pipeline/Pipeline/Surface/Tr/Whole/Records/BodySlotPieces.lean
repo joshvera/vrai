@@ -49,6 +49,9 @@ theorem takeExprKind_range {a b i} (h : Good n (ExprKind.range a b i)) :
     Good n a ∧ Good n b := h
 theorem takeExprKind_if_ {c t o} (h : Good n (ExprKind.if_ c t o)) :
     Good n c ∧ Good n t ∧ Good n o := h
+theorem takeExprKind_guardedMatch {s as} (h : Good n (ExprKind.guardedMatch s as)) :
+    Good n s ∧ Good n as := h
+theorem takeExprKind_try_ {e} (h : Good n (ExprKind.try_ e)) : Good n e := h
 theorem takeExprKind_match_ {s as} (h : Good n (ExprKind.match_ s as)) :
     Good n s ∧ Good n as := h
 theorem takeExprKind_block {b} (h : Good n (ExprKind.block b)) :

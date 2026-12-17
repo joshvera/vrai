@@ -121,7 +121,7 @@ theorem pairReads (st : St) (name : String) :
       (BodyBindings.origins pairPat) name := by
   have pat : (Check.letPatternAt 7 pairPat pair .none).run start = .ok ((),afterPair false) :=
     tupleCheck false
-  exact BodyBindings.valueReads pat (tuplePlan st false).1.matched name
+  exact BodyBindings.valueReads (s := start) rfl pat (tuplePlan st false).1.matched name
 
 private def pairRecord (step : Bool) : St :=
   if step then { actionStart with resAt := start.resAt.insert (0,13,17) (.fn "take") }
@@ -246,6 +246,51 @@ private def checkSlotOverSource : IO Unit := do
   checkTail [.let_ source none (.mk (.bool false) ⟨2,3⟩) ⟨0,3⟩,
              .let_ pairPat none pairExpr ⟨3,27⟩] (project "(tuple)")
 
+/-- Check source writes in order and the target locals and lets that survive
+into the continuation. An existing Wrap must lose to the nested tuple write. -/
+private def checkBindingModes : IO Unit := do
+  checkTail [wildStmt] (useName "_" ⟨28,29⟩)
+  checkBound (useName "a" ⟨28,29⟩)
+  let st := { start with
+    types := #[⟨"V",.variant [⟨"Wrap",[]⟩,⟨"Empty",[]⟩]⟩,⟨"Box",.struct [⟨"pair",pair⟩]⟩]
+    typeUnits := #[0,0]
+    names := start.names.insert "Box" (.def_ 1)
+    ctors := start.ctors.insert "Wrap" [(0,0)] }
+  let c := (ctx st).bindVar "Wrap" "previous"
+  let root := c.temp "l"
+  let check (s : St) (p : Pattern) (t : Check.Ty) (locals : List String)
+      (lets : List Var) : IO (PRes noFns) := do
+    let .ok (_,after) := (Check.letPatternAt 12 p t .none).run s
+      | throw (IO.userError "checker rejected the binding")
+    let .ok ty := c.lay t | throw (IO.userError "binding has no layout")
+    let .ok r := matchBinding (Φ := noFns) 12 c false root p t ty
+      | throw (IO.userError "translator rejected the binding")
+    unless after.body.scopes.map (·.map Prod.fst) == [locals] &&
+        r.cx.locals.map Prod.fst == locals ++ ["Wrap"] && r.lets.map (·.x) == lets do
+      throw (IO.userError s!"wrong binding order for {locals}")
+    return r
+  let empty ← check st (.mk (.tuple []) default) (.tuple []) ["(tuple)"] []
+  unless empty.cx.locals.lookup "(tuple)" == some root do
+    throw (IO.userError "empty tuple lost the root slot")
+  let nested : Pattern := .mk (.tuple [.mk (.tuple [userPat "Wrap",wild]) default,wild]) default
+  let t : Check.Ty := .tuple [.tuple [.def_ 0,.bool],.bool]
+  let r ← check st nested t ["_","_","Wrap","(tuple)","(tuple)"]
+    [c.temp "tuple",c.name "Wrap",c.name "_",c.name "_"]
+  unless r.cx.locals.lookup "Wrap" == some (c.name "Wrap") do
+    throw (IO.userError "old Wrap survived the nested binding")
+  let .ok ty := c.lay (.def_ 0) | throw (IO.userError "missing variant layout")
+  let .ok test := matchPat (Φ := noFns) .testing 12 r.cx (userPat "Wrap") (.def_ 0) ty
+      (fun _ => varAt (c.name "Wrap") ty) | throw (IO.userError "Wrap guard rejected")
+  unless !test.isTrue && test.lets.isEmpty && test.cx.locals == r.cx.locals do
+    throw (IO.userError "guard rebound Wrap instead of testing the constructor")
+  let box : Pattern := .mk (.named ⟨[⟨"Box",default⟩],default⟩
+    [(⟨"pair",default⟩,some pairPat)] false) default
+  let .error _ := (Check.letPatternAt 12 box (.def_ 1) .none).run st
+    | throw (IO.userError "ordinary recording enabled struct lets")
+  let _ ← check { st with structLets := true } box (.def_ 1) ["b","a","(tuple)"]
+    [c.temp "tuple",c.name "a",c.name "b"]
+  IO.println "Checked wildcard, empty tuple, Wrap shadowing and nested struct bindings"
+
 private def checkMapKey : IO Unit := do
   let binder (x : String) (i : Nat) : Binder :=
     let sp : Span := ⟨i,i+1⟩
@@ -338,6 +383,7 @@ theorem repeatedEntry {g m} {st : St} {rs : BodyLimits.RequestRoots st} {r r' c 
   checkBound (project "(tuple)")
   checkBound (project "(step)")
   checkShadowing
+  checkBindingModes
   checkSlotOverSource
   checkMapKey
   for step in [false,true] do
@@ -716,14 +762,14 @@ theorem someBareConstructor :
   let c := ctx m
   let some σ := Front.lay m Front.layDepth ty | throw (IO.userError "no nested option layout")
   let v : Open noFns σ := fun _ => varAt (c.temp "l") σ
-  let .error msg := matchPat 5 c.deeper p ty σ v
+  let .error msg := matchPat .testing 5 c.deeper p ty σ v
     | throw (IO.userError "Some(None) unexpectedly translated at five")
   unless msg == exhausted do throw (IO.userError s!"unexpected pattern rejection {msg}")
   let .error { kind := .limit .bodyFuel, .. } := BodyLimits.pattern (scanCx c) false 5 ty p
     | throw (IO.userError "expected a bodyFuel limit for Some(None) at five")
   let .ok () := BodyLimits.pattern (scanCx c) false 6 ty p
     | throw (IO.userError "scanner rejected Some(None) at six")
-  let r ← IO.ofExcept (matchPat 6 c.deeper p ty σ v)
+  let r ← IO.ofExcept (matchPat .testing 6 c.deeper p ty σ v)
   unless r.lets.isEmpty && !r.isTrue do throw (IO.userError "expected a test without bindings")
   let _ ← IO.ofExcept (r.cond (emptyΓ.extend (c.temp "l") σ))
   IO.println "Checked Some(None) translation at five and six fuel"
@@ -943,6 +989,8 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyBindings.targetOrigins, ``BodyBindings.introducedOrigins, ``BodyBindings.planRun,
     ``BodyBindings.planReads, ``BodyBindings.valueReads, ``BodyBindings.actionReads,
     ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
+    ``traceResult, ``BlockTrace.ordinary, ``plainAt, ``StmtReached.plain,
+    ``BodyLimits.Scanned.notGuarded, ``BodyLimits.Scanned.notTry,
     ``checkedStatements, ``checkedReached, ``writeScope, ``nameScope, ``predicateResult,
     ``selectedKeyUnique, ``stateEntry, ``checkedRoot, ``BodyLimits.roots_installed,
     ``BodySound.recordingAtEntry, ``BodySound.selectedTables, ``checkedRootLookup,

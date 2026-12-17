@@ -27,6 +27,14 @@ private theorem rowsEq (later : Tables b z) (valid : Allocated b t) :
   case def_ id =>
     simp only [variants,getElem!_def,later.rows id (valid id rfl)]
 
+private theorem structMiss (present : variants b t ≠ none) :
+    (Check.structFields t).run b = .ok (none,b) := by
+  cases t <;> try rfl
+  case def_ id =>
+    simp only [variants] at present
+    simp only [Check.structFields,Check.defOf,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure]
+    cases h : b.types[id]!.kind <;> first | rfl | (rw [h] at present; contradiction)
+
 def Registry (st : St) : Prop :=
   ∀ key id i, st.ctors.get? key = some [(id,i)] →
     ∃ cs k, variants st (.def_ id) = some cs ∧ cs[i]? = some k
@@ -251,7 +259,12 @@ theorem orderedPrefixes (reg : Registry a.st)
       exact listed ih checks hs (Good.zip (Index.allList fun _ => trivial)
         (Good.listMap payload fun _ h => Good.field h)) localUnit after
     case named path xs other =>
-      rw [Check.patternAt.eq_def] at checked
+      intro present
+      have before := ((step _).patternAt _ _ _).tables checked
+      have rows := rowsEq (before.trans after) (allocated bounded)
+      have miss := structMiss (rows.symm ▸ present : variants b t ≠ none)
+      refine ⟨miss,?_⟩
+      rw [Check.patternAt.eq_def,StateT.run_bind,miss,BodyHistory.okBind] at checked
       obtain ⟨result,m,resolve,rest⟩ := bindRun checked
       obtain _ | ⟨vt,i⟩ := result
       · contradiction

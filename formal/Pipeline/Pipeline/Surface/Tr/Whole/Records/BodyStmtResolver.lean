@@ -57,7 +57,11 @@ private theorem shortQuery (d : Nat) (b : St) (t : CTy)
         · simp only [StateT.run_bind,StateT.run_get,pure_bind]
           generalize b.ctors.get? (b.units[b.cur]!.pre ++ x.text) = result
           match result with
-          | none | some [] | some [(_,_)] | some (_::_::_) => rfl
+          | some [(_,_)] | some (_::_::_) => rfl
+          | none | some [] =>
+            by_cases special : (x.text == "Ok" || x.text == "Err") = true <;>
+              simp only [List.length_cons,List.length_nil,beq_self_eq_true,Bool.true_and,special,
+                Bool.false_eq_true,↓reduceIte] <;> rfl
     | _::_::_ => simp at short
 
 theorem bareHit {r : CTy × Nat}

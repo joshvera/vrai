@@ -15,7 +15,10 @@ links these visits to selected requests is in `BodyDispatch`.
   checked block. `At.installed` recovers the receiver and parameter bindings.
   `BodyEntry.CommittedEntry` also fixes the entire start state at the first
   dispatch of this key in the completed run. Its position j can differ from i.
-* `BodyStmt.BlockTrace` brackets `Suffixes` with scope entry and exit. Each
+* `BodyStmt.BlockTrace` records the actual checker loop (ICR #7).
+  `OrdinaryTrace` brackets `Suffixes` with scope entry and exit. For a
+  Result function using `?`, `ResultTrace` carries `ResultSuffixes` at
+  `checkDepth`, including the checked operand and success binding. Each
   `Head` supplies the checker equations for its children. Continue in the
   head's post-state with the same tail, expectation, result and final state,
   through the empty suffix. `BodyBindings.patternTrace`, `Introduced` and

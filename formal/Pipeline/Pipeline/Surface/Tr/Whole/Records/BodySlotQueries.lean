@@ -140,11 +140,26 @@ theorem Safe.methodKey a b c : Safe k (Check.methodKey a b c) := by
   unfold Check.methodKey
   checker_slots
 
+theorem Safe.structPattern a b c d e f : Safe k (Check.structPattern a b c d e f) := by
+  unfold Check.structPattern
+  checker_slots
+
+theorem Safe.resultTy a b : Safe k (Check.resultTy a b) := by
+  unfold Check.resultTy
+  checker_slots
+
+theorem Safe.resultParts a : Safe k (Check.resultParts a) := by
+  unfold Check.resultParts
+  checker_slots
+
+theorem Safe.discard {α : Type} [Support α] {f : M α} (h : Safe k f) :
+    Safe k (discard f) := seq h (fun _ _ => ret trivial)
+
 theorem Safe.heads a : Safe k (Check.heads a) := by
   intro s hs v t run
-  cases a <;> unfold Check.heads at run <;> simp only [Check.variantCtors,Check.defOf,
+  cases a <;> unfold Check.heads at run <;> simp only [Check.structFields,Check.variantCtors,Check.defOf,
     StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
-  all_goals repeat' first | (cases run; exact ⟨hs,allOpt fun _ => allList fun _ => trivial⟩) | split at run
+  all_goals repeat' first | (cases run; exact ⟨hs,allOpt fun _ => allList fun _ => trivial⟩) | split at run | simp only [StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
 
 theorem Safe.uncoveredAt (n : Nat) ts rows : Safe k (Check.uncoveredAt n ts rows) := by
   induction n generalizing ts rows k <;> rw [Check.uncoveredAt.eq_def] <;> dsimp only <;> checker_slots

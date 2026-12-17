@@ -87,6 +87,15 @@ theorem Safe.declareDerived : Safe k (Check.declareDerived) := by
   unfold Check.declareDerived
   checker_index
 
+theorem Safe.resultParts a : Safe k (Check.resultParts a) := by
+  unfold Check.resultParts
+  checker_index
+
+theorem Safe.fnBlock a b (_b : Good k b) : Safe k (Check.fnBlock a b) := by
+  have step := Index.step checkDepth
+  unfold Check.fnBlock Check.resultBlock Check.resultStmt
+  checker_index
+
 theorem Safe.defineCallable a b c : Safe k (Check.defineCallable a b c) := by
   unfold Check.defineCallable
   checker_index

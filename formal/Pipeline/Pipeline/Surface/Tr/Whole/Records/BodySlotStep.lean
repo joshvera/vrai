@@ -130,6 +130,11 @@ theorem Safe.block a b (_a : Good k a) :
     Safe k (Check.block a b) :=
   (step checkDepth).blockAt a b _a
 
+theorem Safe.fnBlock a b (_a : Good k a) : Safe k (Check.fnBlock a b) := by
+  have h := step checkDepth
+  unfold Check.fnBlock Check.resultBlock Check.resultStmt
+  checker_slots
+
 theorem Safe.names a b (_a : Good k a) :
     Safe k (Check.names a b) :=
   (step checkDepth).namesAt a b _a

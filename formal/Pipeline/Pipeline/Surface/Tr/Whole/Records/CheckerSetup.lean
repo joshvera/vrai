@@ -141,9 +141,9 @@ theorem setup (p : Phases w) :
   intro v hv
   exact w.completed v (by rw [p.visits]; exact List.mem_append_left _ (List.mem_append_left _ hv))
 
-/-- Popping a pending instance changes the queue alone. Keep both modes
+/-- Popping a pending instance changes the queue alone. Keep all modes
 at every visit, including jobs appended during the drain. -/
-private theorem queueModes {n} {flags : Bool × Bool} (run : (queue n).run s = .ok (xs,t))
+private theorem queueModes {n} {flags : Bool × Bool × Bool} (run : (queue n).run s = .ok (xs,t))
     (on : modeBits s = flags) (writes : ∀ v ∈ xs, modeBits v.after = modeBits v.before) :
     modeBits t = flags ∧ ∀ v ∈ xs, modeBits v.before = flags := by
   refine (drain (xs := []) (P := fun u vs =>

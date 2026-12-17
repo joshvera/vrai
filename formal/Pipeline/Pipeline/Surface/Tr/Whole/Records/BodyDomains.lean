@@ -33,16 +33,12 @@ def pattern (c : Cx) (binding : Bool) : Nat → CTy → Pattern → Result
       for ((p,a),i) in xs.zipIdx do pattern c binding (n-cost-i) a p
       budget c s (n+1-cost-xs.length) "pattern fields"
     match k with
-    | .wild =>
-      if binding && (ctors c t).any (·.name == "_") then stop c s .refutableBinding "_"
+    | .wild => pure ()
     | .int _ | .bool _ => pure ()
     | .bitVec raw => stop c s .bitPattern raw
     | .or _ => stop c s .nestedAlternative "alternative outside arm expansion"
     | .path p =>
-      if binding then
-        if (ctors c t).any (·.name == Check.pathText p) then
-          stop c s .refutableBinding (Check.pathText p)
-      else if (c.lookupCtor t p).isSome then
+      if !binding && (c.lookupCtor t p).isSome then
         -- Even a nullary constructor enters payload and then subPats [].
         children [] 2
     | .tuple ps =>
@@ -51,7 +47,10 @@ def pattern (c : Cx) (binding : Bool) : Nat → CTy → Pattern → Result
       let some fs := constructorFields c t p | missing c s "positional constructor"
       children (ps.zip (fs.map (·.ty))) 2
     | .named p ps _ =>
-      let some fs := constructorFields c t p | missing c s "named constructor"
+      if binding then stop c s .structPattern "experimental struct binding"
+      let some fs := constructorFields c t p
+        | throw ⟨if (c.structFields t).isOk then .limit .structPattern else .missingRecord,
+            c.unit,c.key,s,"named pattern"⟩
       let xs := ps.filterMap fun (x,v) => do
         let f ← fs.find? (·.name == x.text)
         return (v.getD (.mk (.path ⟨[x], x.span⟩) x.span), f.ty)

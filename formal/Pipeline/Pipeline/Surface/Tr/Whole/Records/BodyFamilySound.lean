@@ -194,7 +194,7 @@ structure GuardCases (rs : RequestRoots st) : Prop where
     Front.lay st Front.layDepth v.ty = some σ →
     (OtherPattern p σ → BodyRecords.Matched (Γ.extend (c.temp "l") σ) c.deeper (n+1) p v.ty
       (fun _ => varAt (Φ := .empty) (c.temp "l") σ)) ∧
-    ∀ {r : PRes .empty}, matchPat (n+1) c.deeper p v.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r →
+    ∀ {r : PRes .empty}, matchPat .testing (n+1) c.deeper p v.ty σ (fun _ => varAt (c.temp "l") σ) = .ok r →
       BodyStmt.Post st m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "l") σ)) r.cx
 
 theorem actionBindings (modes : Modes) (selected : BodyLimits.roots st = .ok rs)
@@ -211,7 +211,7 @@ theorem actionBindings (modes : Modes) (selected : BodyLimits.roots st = .ok rs)
     cases n with
     | zero => have := here.site.budget; contradiction
     | succ n =>
-      cases BodyStmt.actionHead head with
+      cases BodyStmt.actionHead (here.site.plain selected) head with
       | matching rhs pattern missing =>
         have path := BodyExpr.VisitPath.guardLet here.site
         have laws := expr.cases here.site

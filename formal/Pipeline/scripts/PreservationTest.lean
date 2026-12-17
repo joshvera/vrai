@@ -260,7 +260,7 @@ def nestedNames : Option (List String) := do
     .mk (.positional (path "Some") [p]) ⟨0,1⟩
   let pat := somePat (somePat (.mk (.path (path "x")) ⟨0,1⟩))
   let ty := Ty.sum .bool (.sum .bool .int)
-  let .ok r := matchPat (Φ := .empty) 12 ctx pat (.option (.option .int)) ty
+  let .ok r := matchPat (Φ := .empty) .testing 12 ctx pat (.option (.option .int)) ty
       (fun _ => varAt "self" ty) | none
   return r.lets.map (·.x)
 

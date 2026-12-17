@@ -51,7 +51,7 @@ theorem absent (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.U
       unfold checkBlock
       split
       · exact Safe.stepBlock _ _ off
-      · exact seq (Safe.block _ _ off) (fun _ _ => ret trivial)
+      · exact seq (Safe.fnBlock _ _ off) (fun _ _ => ret trivial)
     exact ⟨(quiet before run).1,trivial⟩
   exact full.1.1
 

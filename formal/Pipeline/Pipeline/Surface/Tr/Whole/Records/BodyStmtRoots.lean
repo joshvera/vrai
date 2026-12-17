@@ -66,20 +66,6 @@ theorem committedRecording {key start} (w : History g m st)
       run,BodyHistory.okBind,missing] at read
     contradiction
 
-/-- Both kinds of statement head preserve the two checker modes.
-For a value binding the annotation, RHS and pattern run in order. -/
-theorem headEffect {step : Bool} {d stmt b u}
-    (head : (if step then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),u)) :
-    BodyHistory.Pass.Effect true b u := by
-  cases step with
-  | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).run head
-  | false =>
-    cases valueHead head with
-    | value read expr pat _ _ =>
-      have safe := BodyHistory.Pass.step d
-      exact ((annotationEffect read).trans ((safe.exprAt _ _).run expr)).trans
-        ((safe.letPatternAt _ _ _).run pat)
-
 /-- No recording hypothesis on any intermediate frame. Even the
 unframed path starts at the committed block and uses checked heads. -/
 theorem StmtPath.recording {tail step d b xs n Γ c}
