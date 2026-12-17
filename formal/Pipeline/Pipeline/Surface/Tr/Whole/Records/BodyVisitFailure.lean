@@ -353,10 +353,6 @@ inductive GuardRest (d : Nat) (c : ScanCx) (fuel : Nat) (p : Problem) : Stmt →
   | scrutinee {y : Expr} (more : ValueRest c (fuel-1) y)
       (bad : visit d c (fuel-1) (.value y) = .error p) :
       GuardRest d c fuel p (.requireLet q y sp)
-  | untyped {y : Expr} (ok : visit d c (fuel-1) (.value y) = .ok ())
-      (miss : BodyLimits.typed c y.sp = none)
-      (whereAt : Located c y.sp p) (kind : p.kind = .missingRecord) :
-      GuardRest d c fuel p (.requireLet q y sp)
   | constructor {y : Expr} (ok : visit d c (fuel-1) (.value y) = .ok ())
       (read : BodyLimits.typed c y.sp = some ty)
       (whereAt : Located c loc p) (kind : p.kind = .missingRecord)
@@ -364,8 +360,18 @@ inductive GuardRest (d : Nat) (c : ScanCx) (fuel : Nat) (p : Problem) : Stmt →
       GuardRest d c fuel p (.requireLet q y sp)
   | binding : GuardRest d c fuel p (.let_ q ann y sp)
 
+/-- This is a premise of the local inversion only. At selected roots
+the actual committed slot supplies the scrutinee type before scanning. -/
+def GuardRead (a : Cx) : Stmt → Prop
+  | .requireLet _ y _ => ∃ ty, BodyLimits.typed a y.sp = some ty
+  | _ => True
+
+def GuardReads (rs : RequestRoots st) : Prop :=
+  ∀ {j b r before x after y sp}, RootAt rs j b r →
+    r.fn.body = .mk (before ++ x :: after) y sp → GuardRead (rootCx st r) x
+
 theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
-    (stop : Stops (d+2) c n step x p) :
+    (stop : Stops (d+2) c n step x p) (present : GuardRead c x) :
     (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ GuardLimit c n x loc t) ∨
       GuardRest (d+2) c n p x := by
   cases x with
@@ -381,19 +387,14 @@ theorem guardFailure (hc : Check.checkModel g m true = .ok c.st)
     · rcases valueFailure hc fail with ⟨loc,t,eq,why⟩ | more
       · exact .inl ⟨_,t,loc,eq,.scrutinee why⟩
       exact .inr (.scrutinee more fail)
-    cases read : BodyLimits.typed c y.sp with
-    | none =>
-      simp only [read] at rest
-      cases rest
-      exact .inr (.untyped pass read ⟨rfl,rfl,rfl⟩ rfl)
-    | some ty =>
-      simp only [read] at rest
-      obtain ⟨loc,whereAt,why⟩ := patternFailure rest
-      rcases why.kinds with miss | ⟨t,eq⟩
-      · rw [miss] at why
-        exact .inr (.constructor pass read whereAt miss why)
-      rw [eq] at why
-      exact .inl ⟨loc,t,whereAt,eq,.pattern read why⟩
+    obtain ⟨ty,read⟩ := present
+    simp only [read] at rest
+    obtain ⟨loc,whereAt,why⟩ := patternFailure rest
+    rcases why.kinds with miss | ⟨t,eq⟩
+    · rw [miss] at why
+      exact .inr (.constructor pass read whereAt miss why)
+    rw [eq] at why
+    exact .inl ⟨loc,t,whereAt,eq,.pattern read why⟩
 
 end Guards
 
@@ -463,7 +464,8 @@ inductive OpenVisit (rs : RequestRoots st) (p : Problem) : Prop where
 
 theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
     (initial : st.callables.get? key = some (.action [] rs.state))
-    (selected : roots st = .ok rs) (bad : scan st = .error p) :
+    (selected : roots st = .ok rs) (bad : scan st = .error p)
+    (reads : GuardReads rs) :
     Named rs p ∨ OpenVisit rs p := by
   refine checkedFailure hc initial selected bad ?_ ?_ ?_
   · exact fun t loc eq why => .inl ⟨_,_,t,loc,eq,.state why⟩
@@ -480,7 +482,7 @@ theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
   | mk ys y sp =>
     rw [rootRun body] at fail
     rcases splitSuffix fail with ⟨before,x,after,rfl,prior,stop⟩ | ⟨prior,last⟩
-    · rcases guardFailure (d := 998) hc stop with ⟨loc,t,whereAt,eq,why⟩ | more
+    · rcases guardFailure (d := 998) hc stop (reads first.member body) with ⟨loc,t,whereAt,eq,why⟩ | more
       · exact .inl ⟨_,loc,t,whereAt,eq,.guard first.member body why⟩
       exact .inr (.statement first body prior stop more)
     rcases tailFailure (d := 998) (step := b) (e := y) hc last with ⟨loc,t,eq,why⟩ | more
