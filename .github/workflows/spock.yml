@@ -80,7 +80,7 @@ jobs:
           done
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli -p spock_trace
-          cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test init_nonempty --test ranking
+          cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
       - name: Check guarded map reads and checked integer arithmetic
         working-directory: spock
         run: |
@@ -122,6 +122,18 @@ jobs:
       - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
         run: |
           SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
+      - &proof-z3
+        name: Install the pinned proof solver
+        working-directory: spock
+        run: |
+          # Ubuntu Z3 4.13.3 returns unknown for the quantified array witnesses in NV0.
+          python3 -m pip download -q --no-deps -d /tmp/z3w z3-solver==5.5.0.0
+          python3 -c "import zipfile,glob; zipfile.ZipFile(glob.glob('/tmp/z3w/*.whl')[0]).extract('z3_solver-5.5.0.0.data/data/bin/z3', '/tmp/z3w')"
+          sudo install -m 755 /tmp/z3w/z3_solver-5.5.0.0.data/data/bin/z3 /usr/local/bin/z3
+          z3 --version
+      - name: Check initial witnesses and initialization failures
+        working-directory: spock
+        run: cargo +1.97 test --locked -p spock_smt --test init_nonempty
   # F0017 M1c: `spock prove` proves ewd998's `small`, `four`, `five` and `six` as constrained
   # models under checked 64-bit integers, each in under 5 s; `four` without `qb`, `four`
   # without its constraint and two more seeded mutants must fail.
@@ -134,14 +146,7 @@ jobs:
       - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
-      - name: z3
-        working-directory: spock
-        run: |
-          # Pinned z3: the apt package (4.8.12) leaves two obligations unknown.
-          python3 -m pip download -q --no-deps -d /tmp/z3w z3-solver==5.5.0.0
-          python3 -c "import zipfile,glob; zipfile.ZipFile(glob.glob('/tmp/z3w/*.whl')[0]).extract('z3_solver-5.5.0.0.data/data/bin/z3', '/tmp/z3w')"
-          sudo install -m 755 /tmp/z3w/z3_solver-5.5.0.0.data/data/bin/z3 /usr/local/bin/z3
-          z3 --version
+      - *proof-z3
       - name: prove ewd998 and kill the mutants
         run: ci/proof_certs.sh
   # Determinism (the Diffo audit): every corpus file whose check takes under 2 s (134 of 151
