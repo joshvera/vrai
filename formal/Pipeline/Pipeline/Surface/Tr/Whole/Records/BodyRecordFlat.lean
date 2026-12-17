@@ -1,4 +1,5 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtTable
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 
 /-! F0019, #440. Flat action dispatch. Each branch uses its own index
 and extends the environment only when the payload has bindings. -/
@@ -10,15 +11,86 @@ open BodyStmt (Ready letEnv wrapAction)
 variable {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {pts : List Ty} {k : Nat}
   {F : TyEnv → Type} {alg : Alg Φ F} {out : Out Φ F} {arms : Arms}
 
+open Front (lay layDepth layCtors)
+
+/-- Recover every flat payload, even for a wildcard arm with no
+constructor path. The same layout determines both the scrutinee
+and the type at each index used by fieldLets. -/
+theorem flatLayouts {t : Check.Ty} {cs : List Constructor} {σ : Ty}
+    (clear : c.st.opaqueTys = []) (decl : c.ctorInfo t = .ok cs)
+    (layout : lay c.st layDepth t = some σ) :
+    ∃ pts, σ = Front.sumTy pts ∧ c.payloadTys t = .ok pts ∧
+      ∀ ctor i, (ctor,i) ∈ cs.zipIdx → ∃ ts,
+        ctor.2.mapM (c.lay ·.ty) = .ok ts ∧ pts[i]? = some (Front.payloadTy ts) ∧
+        BodyStmt.Guard.Layouts c (ctor.2.map (·.ty)) ts := by
+  rw [show layDepth = (layDepth-1)+1 from rfl] at layout
+  cases t <;> try contradiction
+  case option t =>
+    rw [lay] at layout
+    cases h : lay c.st (layDepth-1) t <;> rw [h] at layout <;> try contradiction
+    rename_i τ
+    cases layout
+    cases decl
+    have full := BodyExpr.layoutMore (Nat.sub_le ..) h
+    have arg : c.lay t = .ok τ := by rw [Cx.lay,full]; rfl
+    refine ⟨[.bool,τ],rfl,?_,?_⟩
+    · simp only [Cx.payloadTys,Cx.ctors,Bind.bind,Except.bind,List.mapM_cons,List.mapM_nil,arg,
+        pure,Except.pure] <;> rfl
+    intro ctor i mem
+    have index := List.mk_mem_zipIdx_iff_getElem?.mp mem
+    match i with
+    | 0 =>
+      cases index
+      exact ⟨[],rfl,rfl,by intro i t h; cases h⟩
+    | 1 =>
+      cases index
+      refine ⟨[τ],?_,rfl,?_⟩
+      · simp only [List.mapM_cons,List.mapM_nil,arg] <;> rfl
+      · intro i u found
+        cases i with
+        | zero => cases found; exact ⟨τ,rfl,full⟩
+        | succ j => change ([] : List Check.Ty)[j]? = _ at found; contradiction
+    | _+2 => contradiction
+  case def_ id =>
+    rw [lay] at layout
+    simp only [clear,List.contains_nil,Bool.false_eq_true,↓reduceIte] at layout
+    cases h : c.st.types[id]? <;> rw [h] at layout <;> try contradiction
+    rename_i item
+    obtain ⟨key,k⟩ := item
+    simp only [Cx.ctorInfo,h] at decl
+    cases k <;> try contradiction
+    rename_i variants
+    cases decl
+    simp only [Bind.bind,Option.bind] at layout
+    cases found : layCtors c.st (layDepth-1) variants <;> rw [found] at layout <;> try contradiction
+    cases layout
+    obtain ⟨map,all⟩ := BodyStmt.Guard.payloads (a := c) (Nat.sub_le ..) found
+    refine ⟨_,rfl,?_,?_⟩
+    · simp only [Cx.payloadTys,Cx.ctors,h,pure_bind]
+      unfold BodyStmt.Guard.payload at map
+      exact map
+    intro ctor i mem
+    have index := List.mk_mem_zipIdx_iff_getElem?.mp mem
+    rw [List.getElem?_map] at index
+    obtain ⟨k,site,eq⟩ := Option.map_eq_some_iff.mp index
+    cases eq
+    obtain ⟨ts,atTag,fields,items⟩ := all i k site
+    exact ⟨ts,fields,by cases ts <;> exact atTag,items⟩
+
+/-- The environment for the selected body is fixed by the actual binds. -/
+def FlatBody (Γ : TyEnv) (c : Cx) (alg : Alg Φ F) (out : Out Φ F) (k : Nat)
+    (pts : List Ty) (i : Nat) (ts : List Ty) (binds : List (Nat × String)) (body : SExpr) : Prop :=
+    if binds.isEmpty then ∃ a, trA k Φ Γ c F alg out body = .ok a else
+      let Δ := Γ.extend (generated "p") (pts.getD i .bool)
+      let pair := fieldLets (Φ := Φ) c ts (generated "p") binds
+      Ready pair.1 Δ ∧ ∃ a, trA k Φ (letEnv pair.1 Δ) pair.2 F alg out body = .ok a
+
 /-- The child call follows ctorArm's choice of body and projection list. -/
 def FlatChild (Γ : TyEnv) (c : Cx) (alg : Alg Φ F) (out : Out Φ F) (k : Nat)
     (arms : Arms) (pts : List Ty) (ctor : Constructor) (i : Nat) : Prop :=
   ∃ binds body ts, ctorArm ctor.1 (ctor.2.map c.patternField) k arms = .ok (binds,body) ∧
     ctor.2.mapM (c.lay ·.ty) = .ok ts ∧ pts[i]? = some (Front.payloadTy ts) ∧
-    if binds.isEmpty then ∃ a, trA k Φ Γ c F alg out body = .ok a else
-      let Δ := Γ.extend (generated "p") (pts.getD i .bool)
-      let pair := fieldLets (Φ := Φ) c ts (generated "p") binds
-      Ready pair.1 Δ ∧ ∃ a, trA k Φ (letEnv pair.1 Δ) pair.2 F alg out body = .ok a
+    FlatBody Γ c alg out k pts i ts binds body
 
 private theorem mapped {α β : Type} {xs : List α} {f : α → E β}
     (each : ∀ x ∈ xs, ∃ y, f x = .ok y) :
@@ -64,6 +136,7 @@ private theorem flatBranchOk {pair : Constructor × Nat}
   dsimp only [v,Δ,tmp] at tag
   change ctorArm name (fs.map c.patternField) k arms = .ok (binds,body) at chosen
   change fs.mapM (c.lay ·.ty) = .ok ts at layouts
+  unfold FlatBody at parts
   split at parts
   · rename_i empty
     obtain ⟨b,run⟩ := parts
@@ -172,5 +245,59 @@ theorem retryStep {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d : Nat
   obtain ⟨body,hit⟩ := orderedActions runs (branches u runs)
   refine ⟨alg.letAct c.matchVar a body,?_⟩
   rw [flatFailure read child ctors flat types failed,if_neg finished,hit] <;> rfl
+
+def ctorProbe (c : Cx) (k : Nat) (arms : Arms) (pair : Constructor × Nat) :=
+  ctorArm pair.1.1 (pair.1.2.map c.patternField) k arms
+
+set_option maxHeartbeats 2000000 in
+/-- Derive the dispatch split from the actual constructor order. Only a
+successful probe at a visited position calls the body induction. The
+ordered induction is needed only at the first refusal. -/
+theorem flatDispatch {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d : Nat} {σ : Ty}
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e arms) sp) z (k+2) Γ c alg out)
+    (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
+    (read : c.checkTy e.sp = .ok t) (clear : c.st.opaqueTys = [])
+    (layout : lay c.st layDepth t = some σ)
+    (child : ∃ a : Tm Φ Γ σ, tr k Φ Γ c e = .ok ⟨σ,a⟩)
+    (ctors : c.ctorInfo t = .ok cs) (flat : flatNames c t arms = true)
+    (bodyIH : ∀ u, ArmRuns d t rs.state sp u [] arms z →
+      ∀ pts, c.payloadTys t = .ok pts →
+      ∀ (ctor : Constructor) i ts binds body p pos fuel,
+        ProbeAt (ctorProbe c k arms) cs.zipIdx (ctor,i) →
+        ctorProbe c k arms (ctor,i) = .ok (binds,body) →
+        Origin d t rs.state u arms (.mk p body pos) → CheckedHead d t p →
+        (∀ xs s, p ≠ _root_.Surface.Pattern.mk (.or xs) s) →
+        fuel ≤ k → patBinds ctor.1 (ctor.2.map c.patternField) fuel p = some (.ok binds) →
+        ctor.2.mapM (c.lay ·.ty) = .ok ts → pts[i]? = some (Front.payloadTy ts) →
+        BodyStmt.Guard.Layouts c (ctor.2.map (·.ty)) ts →
+        FlatBody (Γ.extend c.matchVar (Front.sumTy pts)) c alg out k pts i ts binds body)
+    (retry : ∀ pts, c.payloadTys t = .ok pts → ∀ msg,
+      FirstRefusal (Γ.extend c.matchVar (Front.sumTy pts)) c alg out k arms pts cs msg →
+      msg ≠ exhausted ∧ ∀ u, ArmRuns d t rs.state sp u [] arms z →
+        OrderedSteps Φ (Γ.extend c.matchVar (Front.sumTy pts)) c alg out d t rs.state u arms
+          (Front.sumTy pts) (fun _ => varAt c.matchVar (Front.sumTy pts)) k arms) :
+    ∃ result, trA (k+2) Φ Γ c F alg out (.mk (.match_ e arms) sp) = .ok result := by
+  obtain ⟨pts,rfl,types,slots⟩ := flatLayouts clear ctors layout
+  obtain ⟨a,term⟩ := child
+  obtain ⟨v,u,scrutinee,runs⟩ := stepMatch reached
+  rw [recorded scrutinee] at runs
+  let P := fun pair : Constructor × Nat =>
+    FlatChild (Γ.extend c.matchVar (Front.sumTy pts)) c alg out k arms pts pair.1 pair.2
+  have each : ∀ pair result, ProbeAt (ctorProbe c k arms) cs.zipIdx pair →
+      ctorProbe c k arms pair = .ok result → P pair := by
+    rintro ⟨ctor,i⟩ ⟨binds,body⟩ visit hit
+    obtain ⟨ts,mapped,slot,items⟩ := slots ctor i visit.mem
+    have chosen : ctorArm ctor.1 (ctor.2.map c.patternField) k arms = .ok (binds,body) := hit
+    obtain ⟨p,pos,fuel,le,origin,checked,single,selected⟩ := runs.selected chosen
+    exact ⟨binds,body,ts,chosen,mapped,slot,
+      bodyIH u runs pts types ctor i ts binds body p pos fuel visit hit origin checked
+        single le selected mapped slot items⟩
+  rcases probeCases (xs := cs.zipIdx) (ctorProbe c k arms) P each with all | ⟨pre,⟨⟨name,fs⟩,i⟩,rest,msg,eq,prior,hit⟩
+  · exact flatStep read term ctors flat types (fun ctor i mem => all (ctor,i) mem)
+  have failure : FirstRefusal (Γ.extend c.matchVar (Front.sumTy pts)) c alg out k arms pts cs msg :=
+    ⟨pre,name,fs,i,rest,eq,fun ctor j mem => prior (ctor,j) mem,hit⟩
+  obtain ⟨finished,ordered⟩ := retry pts types msg failure
+  exact retryStep reached recorded read term ctors flat types failure finished ordered
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

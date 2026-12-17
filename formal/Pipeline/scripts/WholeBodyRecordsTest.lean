@@ -74,11 +74,11 @@ example (key : String) :
     ``LiteralTree.lookups, ``guardPlan, ``stepMatch, ``ArmRuns.origins,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
-    ``Short.slot, ``suppliedRow, ``flatStep, ``flatFailure, ``retryStep,
+    ``Short.slot, ``suppliedRow, ``flatLayouts, ``flatStep, ``flatFailure, ``retryStep,
     ``checkedAlternatives, ``AlternativeRuns.present,
     ``ProbeAt.mem, ``probeCases, ``selectedProbe, ``exportLookup,
     ``checkedBoundName, ``AlternativeRuns.boundName,
-    ``CheckedHead.expand, ``Origin.checked, ``ArmRuns.selected]
+    ``CheckedHead.expand, ``Origin.checked, ``ArmRuns.selected, ``flatDispatch]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

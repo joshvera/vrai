@@ -2,6 +2,8 @@
 
 ## Interface change request for #511 and #440
 
+ICR #7 was accepted. The shared #440 branch will reconcile #511.
+
 At `ba16083b` this lane includes `codex/whole-bodies` through `2663a6ba`,
 including the move of the open expression cases out of the gate.
 Merging main at `ec9711a2` conflicts in the translator's `Expr.lean`,
@@ -166,6 +168,44 @@ drafts closes none of those hypotheses.
 It checks a nested literal pattern and audits 51 named results for
 dependencies outside `propext`, `Classical.choice` and `Quot.sound`.
 The three whole models remain regression checks.
+
+## Checkpoint 3
+
+This step connects constructor probes to checked step arms. The
+[alternative trace](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordAlternatives.lean)
+starts with the first pattern's actual scope change. For each later
+alternative it records entry, the check against those exported names,
+the count in the new scope and exit. A name in the outer scope cannot
+satisfy this count. The trace says each requested name occurs once.
+For a bare path that misses the constructor lookup without changing
+the state, `checkedBoundName` recovers the type comparison and the
+actual write. `AlternativeRuns.boundName` uses the fresh scope and
+`exportLookup` to prove agreement for all local type reads. Extending
+this result through projected fields still needs the child proofs.
+
+`ArmRuns.selected` follows a successful `ctorArm` through nested
+alternatives to a single pattern with the same bindings and body.
+`Origin` retains the source arm and the state at which the body ran.
+`CheckedHead` recovers a pattern visit at a smaller or equal checker
+depth. The temporary scope of a later alternative is never used as
+the checker's starting state for that body.
+
+[Flat dispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordFlat.lean)
+recovers every payload layout by index, including wildcard arms with
+no constructor path. `FirstRefusal` records successful earlier children
+and the first failed probe. `flatFailure` propagates exhaustion.
+`retryStep` uses the original arms after a completed refusal. The
+[probe induction](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordProbes.lean)
+lets `flatDispatch` derive this split from the constructor order and
+the body induction at successful visits. It requires no child for a
+constructor past the first refusal. The gate checks a wildcard at
+one and two units of probe fuel, a refusal before a later wildcard,
+and two names exported in different orders.
+
+The remaining step-match obligations are to relate each visited probe
+to the scan and its fuel, establish typed binding agreement at each
+pattern result, and apply the branch induction under those lets.
+The value-match join and the other checkpoint 2 obligations remain open.
 
 ## Enumeration from the checker
 
