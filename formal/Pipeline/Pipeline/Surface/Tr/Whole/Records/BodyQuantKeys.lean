@@ -31,18 +31,64 @@ private theorem keyCons {x : String} {t : Check.Ty}
   obtain ⟨_,s,head,tail⟩ := BodyHistory.bindRun run
   exact ⟨s,head,tail⟩
 
+/-- Exact trBinds prefix. The alias is installed in the caller's
+deeper scope, then each projection extends that same context and
+environment with the field at its actual index. -/
+inductive KeyPrefix (Γ : TyEnv) (base : Cx) (ts : List Ty) (whole : List String) :
+    Nat → List String → TyEnv → Cx → Prop where
+  | start : KeyPrefix Γ base ts whole 0 whole
+      (Γ.extend (base.temp "mapKey") (Front.tupTy ts))
+      (base.deeper.bindVar BindingOrigin.key.name (base.temp "mapKey"))
+  | field {i x rest Δ c σ}
+      (prior : KeyPrefix Γ base ts whole i (x :: rest) Δ c)
+      (item : ts[i]? = some σ) :
+      KeyPrefix Γ base ts whole (i+1) rest (Δ.extend (c.name x) σ) (c.bind x)
+
+theorem KeyPrefix.consts {i whole Δ c} (path : KeyPrefix Γ base ts whole i names Δ c) :
+    c.consts = base.consts := by
+  induction path with
+  | start => rfl
+  | field _ _ ih => exact ih
+
+theorem KeyPrefix.spare {i whole Δ c} (path : KeyPrefix Γ base ts whole i names Δ c)
+    (space : BodyStmt.Spare base) : BodyStmt.Spare c := by
+  induction path with
+  | start =>
+    intro role hr j le
+    obtain ⟨receiver,locals⟩ := space.deeper role hr j le
+    refine ⟨receiver,?_⟩
+    intro x mem
+    rcases List.mem_cons.mp mem with eq | old
+    · have same : BodyStmt.slot base "mapKey" base.tempDepth = BodyStmt.slot base role j :=
+        congrArg Prod.snd eq.symm
+      have first := congrArg (fun v : String => v.toList[1]?) same
+      rcases hr with rfl | rfl <;>
+        simp only [BodyStmt.slot,generated,String.toList_append] at first <;> cases first
+    · exact locals x old
+  | field _ _ ih => exact ih.bind _
+
+/-- The layout list must be the one read for this key. Only the end
+of its ordered projection path can request the value child. -/
+def KeyValue (k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base : Cx)
+    (cs : List Check.Ty) (names : List String) (after : St) (kt vt : Ty) (value : SExpr) : Prop :=
+  ∀ ts, kt = Front.tupTy ts → cs.mapM base.lay = .ok ts →
+    ∀ Δ c, KeyPrefix Γ base ts names names.length [] Δ c →
+      BodyStmt.Frame after Δ c → BodyStmt.Separate c →
+      Δ (base.temp "mapKey") = some kt → ∃ u, trAt k Φ Δ c vt value = .ok u
+
 /-- Consume one actual checker write for each projected field. A source
 name can overwrite a prior source name but cannot overwrite mapKey.
 The empty list still spends one dispatch before the value. -/
-theorem keyFields {i : Nat}
+theorem keyFields {i : Nat} {outer : TyEnv} {whole : List String}
+    (path : KeyPrefix outer base ts whole i names Γ cx)
     (frame : BodyStmt.Frame before Γ cx) (sep : BodyStmt.Separate cx)
     (read : Γ (base.temp "mapKey") = some (Front.tupTy ts))
     (arity : names.length = cs.length)
     (layout : ∀ j t, cs[j]? = some t →
       ∃ σ, ts[i+j]? = some σ ∧ Front.lay cx.st Front.layDepth t = some σ)
     (run : (keyWrites (names.zip cs)).run before = .ok ((),after))
-    (child : ∀ Δ c, BodyStmt.Frame after Δ c → BodyStmt.Separate c →
-      c.st = cx.st → c.key = cx.key → c.recs = cx.recs →
+    (child : ∀ Δ c, KeyPrefix outer base ts whole (i+names.length) [] Δ c →
+      BodyStmt.Frame after Δ c → BodyStmt.Separate c →
       Δ (base.temp "mapKey") = some (Front.tupTy ts) →
       ∃ u, trAt k Φ Δ c vt value = .ok u) :
     ∃ u, trBinds (k+names.length+1) Φ Γ cx vt ts (base.temp "mapKey")
@@ -54,7 +100,7 @@ theorem keyFields {i : Nat}
     | nil =>
       cases run
       rw [List.length_nil,List.zipIdx_nil,List.map_nil,trBinds.eq_def]
-      exact child Γ cx frame sep rfl rfl rfl read
+      exact child Γ cx path frame sep read
   | cons x names ih =>
     cases cs with
     | nil => contradiction
@@ -66,11 +112,13 @@ theorem keyFields {i : Nat}
       have post := frame.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write lay
       have kept : Γ.extend (cx.name x) σ (base.temp "mapKey") = some (Front.tupTy ts) := by
         rw [TyEnv.extend,ite_eq_right (Cx.temp_ne_name base cx "mapKey" x),read]
-      obtain ⟨u,tail⟩ := ih (i := i+1) post (sep.bind x) kept (Nat.succ.inj arity)
+      obtain ⟨u,tail⟩ := ih (i := i+1) (.field path item) post (sep.bind x) kept (Nat.succ.inj arity)
         (by
           intro j a pos
           rw [show i+1+j = i+(j+1) by omega]
-          exact layout (j+1) a pos) rest child
+          exact layout (j+1) a pos) rest (by
+          rw [show i+1+names.length = i+(x :: names).length by rw [List.length_cons]; omega]
+          exact child)
       rw [List.length_cons,List.zipIdx_cons,List.map_cons,trBinds.eq_def]
       simp only [Nat.add_succ,hit,project,tail,Bind.bind,Except.bind,pure,Except.pure]
       exact ⟨_,rfl⟩
@@ -118,20 +166,21 @@ theorem keyBody
     (layout : Front.lay cx.st Front.layDepth (.tuple cs) = some kt)
     {m : St} (write : (Check.bind "(key)" (.tuple cs)).run before = .ok ((),m))
     (run : (keyWrites (names.zip cs)).run m = .ok ((),after))
-    (child : ∀ Δ c, BodyStmt.Frame after Δ c → BodyStmt.Separate c →
-      c.st = cx.st → c.key = cx.key → c.recs = cx.recs →
-      Δ (cx.temp "mapKey") = some kt → ∃ u, trAt k Φ Δ c vt value = .ok u) :
+    (child : KeyValue k Φ Γ cx cs names after kt vt value) :
     ∃ ts u, kt = Front.tupTy ts ∧ cs.mapM cx.lay = .ok ts ∧
       trBinds (k+names.length+1) Φ (Γ.extend (cx.temp "mapKey") kt)
         (cx.deeper.bindVar BindingOrigin.key.name (cx.temp "mapKey")) vt ts (cx.temp "mapKey")
         (names.zipIdx.map fun (x,j) => (j,x)) value = .ok u := by
   obtain ⟨ts,rfl,mapped,fields⟩ := BodyStmt.Guard.tupleLayout (a := cx) layout
   obtain ⟨post,sep'⟩ := keyFrame frame sep free write layout
-  obtain ⟨u,hit⟩ := keyFields (base := cx) (i := 0) (ts := ts) post sep'
+  obtain ⟨u,hit⟩ := keyFields (outer := Γ) (base := cx) (whole := names) (i := 0)
+    (ts := ts) .start post sep'
     (by simp [TyEnv.extend]) arity (by
       intro j t item
       rw [Nat.zero_add]
-      exact fields j t item) run child
+      exact fields j t item) run (by
+      rw [Nat.zero_add]
+      exact child ts rfl mapped)
   exact ⟨ts,u,rfl,mapped,hit⟩
 
 variable {x y : _root_.Surface.Ident} {path key keyPath pos binder sp : Span}
@@ -416,9 +465,7 @@ theorem tupleMap {bs : List SBinder} {keys : List SExpr} {m : St}
     (write : (Check.bind "(key)" (.tuple cs)).run before = .ok ((),m))
     (run : (keyWrites ((bs.filterMap mapBinderName).zip cs)).run m = .ok ((),after))
     (domain : ∃ t, trUnion (k+bs.length+1) Φ Γ cx kt bs (.mk (.tuple keys) key) none = .ok t)
-    (child : ∀ Δ c, BodyStmt.Frame after Δ c → BodyStmt.Separate c →
-      c.st = cx.st → c.key = cx.key → c.recs = cx.recs →
-      Δ (cx.temp "mapKey") = some kt → ∃ u, trAt k Φ Δ c vt value = .ok u) :
+    (child : KeyValue k Φ Γ cx cs (bs.filterMap mapBinderName) after kt vt value) :
     BodyExpr.Ready (k+bs.length+2) Φ Γ cx
       (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp) (.map kt vt) := by
   obtain ⟨same,len,_,many⟩ := tupleNames check
@@ -478,9 +525,7 @@ theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check
       (∀ Δ c, LocalBinders rs d u bs (k+bs.length) Δ cx m r [] k Φ Δ c →
         UnionPrefix Φ Γ cx bs (k+bs.length) k Δ c [] →
         ∃ t, trAt (k+1) Φ Δ c σ (.mk (.tuple keys) key) = .ok t) ∧
-      (∀ Δ c, BodyStmt.Frame l Δ c → BodyStmt.Separate c →
-        c.st = cx.st → c.key = cx.key → c.recs = cx.recs →
-        Δ (cx.temp "mapKey") = some σ → ∃ t, trAt k Φ Δ c ξ value = .ok t)) :
+      KeyValue k Φ Γ cx cs (bs.filterMap mapBinderName) l σ ξ value) :
     BodyExpr.Ready (k+bs.length+2) Φ Γ cx
       (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp) τ := by
   obtain ⟨s,u,r,m,a,z',w,cs,j,l,b,y,enter,inner,run,visit,shape,count,exit,slot,fields,

@@ -264,8 +264,136 @@ theorem tupleAliasShadow (c : Cx) (sp : Span) :
         next.locals.lookup "(tuple)" = some (c.name "(tuple)") := by
   exact ⟨_,_,rfl,rfl,rfl⟩
 
+namespace KeyExample
+
+def caller : Cx :=
+  let state : Check.St := {
+    units := #[], model := default
+    cur := 0, within := some "f", record := true
+    body := {ctx := .fn, hasSelf := true, selfTy := .int}
+    consts := Std.HashMap.ofList [("K",⟨default,0,some (.mk (.int 1) ⟨1,2⟩),0,false⟩)]
+    resAt := Std.HashMap.ofList [((0,3,4),.const "K")]
+    tyAt := Std.HashMap.ofList [((0,3,4),.int),((0,5,6),.bool),((0,7,8),.int)] }
+  { st := state, unit := 0, fn := "f", key := "f", stack := ["f"], self := some "receiver" }
+
+def key : Ty := Front.tupTy [.bool,.bool]
+
+def env : TyEnv := TyEnv.extend (fun _ => none) "receiver" .int
+
+def fields (c : Cx) : Cx :=
+  ((c.deeper.bindVar BindingOrigin.key.name (c.temp "mapKey")).bind "x").bind "y"
+
+def extended (c : Cx) (Γ : TyEnv) : TyEnv :=
+  ((Γ.extend (c.temp "mapKey") key).extend (c.name "x") .bool).extend (c.name "y") .bool
+
+def constant : SExpr := .mk (.path ⟨[⟨"K",3,4⟩],3,4⟩) ⟨3,4⟩
+
+def localBlock : SExpr := .mk (.block (.mk
+    [.let_ (.mk .wild ⟨4,5⟩) none (.mk (.bool true) ⟨5,6⟩) ⟨4,6⟩]
+    (.mk .selfValue ⟨7,8⟩) ⟨4,8⟩)) ⟨4,8⟩
+
+def cycle (c : Cx) := { fields c with consts := ["K"] }
+def capture (c : Cx) := { fields c with self := some ((fields c).temp "l") }
+def capturedEnv (c : Cx) := extended c (env.extend ((fields c).temp "l") .int)
+
+
+def aliasState : Check.St := { caller.st with body := { caller.st.body with
+  scopes := [[("(key)",.tuple [.bool,.bool],.none)]] } }
+def firstState : Check.St := { caller.st with body := { caller.st.body with
+  scopes := [[("x",.bool,.none),("(key)",.tuple [.bool,.bool],.none)]] } }
+def valueState : Check.St := { caller.st with body := { caller.st.body with
+  scopes := [[("y",.bool,.none),("x",.bool,.none),("(key)",.tuple [.bool,.bool],.none)]] } }
+
+/-- The value hypothesis at 1308417a checked exactly these facts. -/
+def prior (Δ : TyEnv) (q : Cx) : Prop :=
+  BodyStmt.Frame valueState Δ q ∧ BodyStmt.Separate q ∧
+  q.st = caller.st ∧ q.key = caller.key ∧ q.recs = caller.recs ∧
+  Δ (caller.temp "mapKey") = some key
+
+private theorem projected (c : Cx) (Γ : TyEnv)
+    (frame : BodyStmt.Frame caller.st Γ c) (sep : BodyStmt.Separate c)
+    (free : c.temp "mapKey" ∉ c.live) :
+    BodyStmt.Frame valueState (extended c Γ) (fields c) ∧ BodyStmt.Separate (fields c) := by
+  have write : (Check.bind "(key)" (.tuple [.bool,.bool])).run caller.st = .ok ((),aliasState) := rfl
+  have one : (Check.bind "x" .bool).run aliasState = .ok ((),firstState) := rfl
+  have two : (Check.bind "y" .bool).run firstState = .ok ((),valueState) := rfl
+  have layout : Front.lay c.st Front.layDepth (.tuple [.bool,.bool]) = some key := rfl
+  obtain ⟨slot,safe⟩ := keyFrame frame sep free write layout
+  have x := slot.afterChoice (Δ := Γ.extend (c.temp "mapKey") key) (σ := .bool)
+    safe (fun _ _ => rfl) one rfl
+  exact ⟨x.afterChoice (Δ := (Γ.extend (c.temp "mapKey") key).extend (c.name "x") .bool)
+    (safe.bind "x") (fun _ _ => rfl) two rfl,(safe.bind "x").bind "y"⟩
+
+private theorem callerSeparate : BodyStmt.Separate caller := by
+  refine ⟨?_,by simp [caller]⟩
+  intro x eq
+  have first := congrArg (fun v : String => v.toList[0]?) (Option.some.inj eq)
+  simp [caller,Cx.name,String.toList_append] at first
+
+private theorem callerFrame : BodyStmt.Frame caller.st env caller :=
+  ⟨rfl,rfl,rfl,rfl,fun _ => ⟨"receiver",.int,rfl,rfl,rfl⟩,by intros; contradiction⟩
+
+private theorem oldCycle : prior (extended caller env) (cycle caller) := by
+  obtain ⟨frame,sep⟩ := projected {caller with consts := ["K"]} env
+    ⟨rfl,rfl,rfl,rfl,callerFrame.scope.receiver,callerFrame.scope.visible⟩
+    callerSeparate (by simp [Cx.live,caller]; decide)
+  exact ⟨frame,sep,rfl,rfl,rfl,rfl⟩
+
+private theorem oldCapture : prior (capturedEnv caller) (capture caller) := by
+  let tmp := (fields caller).temp "l"
+  let c := { caller with self := some tmp }
+  have sep : BodyStmt.Separate c :=
+    ⟨fun x eq => Cx.temp_ne_name (fields caller) c "l" x (Option.some.inj eq),by simp [c,caller]⟩
+  obtain ⟨frame,safe⟩ := projected c (env.extend tmp .int)
+    ⟨rfl,rfl,rfl,rfl,fun _ => ⟨tmp,.int,rfl,rfl,by simp [TyEnv.extend]⟩,
+      by intros; contradiction⟩ sep (by simp [Cx.live,c,caller]; decide)
+  exact ⟨frame,safe,rfl,rfl,rfl,rfl⟩
+
+def reached (Δ : TyEnv) (q : Cx) : Prop :=
+  KeyPrefix env caller [.bool,.bool] ["x","y"] 2 [] Δ q
+
+#eval show Lean.CoreM Unit from do
+  let c := caller
+  let good := extended c env
+  let .ok _ := trAt 7 .empty good (fields c) .int constant
+    | throwError "tuple-map value failed to translate K"
+  let .error "translator: the constant K needs itself" := trAt 7 .empty good (cycle c) .int constant
+    | throwError "fabricated constant cycle did not reject K"
+  let .ok _ := trAt 8 .empty good (fields c) .int localBlock
+    | throwError "tuple-map value lost the integer receiver"
+  let .error "translator: a block has the wrong type" :=
+      trAt 8 .empty (capturedEnv c) (capture c) .int localBlock
+    | throwError "wildcard let failed to expose the captured receiver"
+  IO.println "Verified tuple-map constant and receiver controls"
+
+end KeyExample
+
+open KeyExample in
+/-- The checked two-field projection admits the original caller and
+excludes both variants even though they satisfy all prior hypotheses. -/
+theorem tupleValueContexts :
+    reached (extended caller env) (fields caller) ∧
+    prior (extended caller env) (cycle caller) ∧ ¬ reached (extended caller env) (cycle caller) ∧
+    prior (capturedEnv caller) (capture caller) ∧ ¬ reached (capturedEnv caller) (capture caller) := by
+  refine ⟨?_,oldCycle,?_,oldCapture,?_⟩
+  · have first := KeyPrefix.field (Γ := env) (base := caller) (ts := [.bool,.bool])
+      (whole := ["x","y"]) (i := 0) (x := "x") (rest := ["y"]) (σ := .bool) .start rfl
+    exact KeyPrefix.field (σ := .bool) first rfl
+  · intro bad
+    have h := KeyPrefix.consts bad
+    contradiction
+  · intro bad
+    have space : BodyStmt.Spare caller := by
+      intro role _ j _
+      refine ⟨?_,by simp [caller]⟩
+      intro eq
+      have first := congrArg (fun v : String => v.toList[0]?) (Option.some.inj eq)
+      simp [caller,BodyStmt.slot,generated,String.toList_append] at first
+    exact ((KeyPrefix.spare bad space) "l" (.inl rfl) _ (Nat.le_refl _)).1 rfl
+
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,

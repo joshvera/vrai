@@ -37,11 +37,35 @@ binder. `scannedUnionChildren` builds `UnionChildren` from the indexed
 union scan. Both use `BinderScan.separated`, which permits a change of
 environment preserving live variables before the pattern write.
 
-The focused combined-source run through `lane_lean.py` verified 130
-axiom reports in [WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
-The run used cached dependencies and included the ten family sources
-and `Tr.Expr`. The cached `BodySites` still had a private `explainLayout`.
-The full module build remains a hosted check.
+The focused combined-source run through `lane_lean.py` verified the
+tuple-map controls and 133 axiom reports in
+[WholeBodyQuantTest](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean).
+It included the ten family sources, `Tr.Expr` and the updated
+`CheckerIndexVisits` from `16fc746d`. Cached `BodySites` and `BodyLimits`
+still had private `explainLayout` and `scanRoot` respectively. The full
+module build remains a hosted check.
+
+### Tuple-map value scope
+
+At `1308417a`, the value child ranged over every matching frame with
+source-name separation. Two such frames could never follow the actual
+key projections. One added `K` to the constant stack. The other placed
+an integer receiver in the temporary for the next wildcard let.
+
+[BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean)
+now starts `KeyPrefix` in the caller's deeper scope with the key alias.
+Each field advances the index, consumes the next name and extends the
+target environment with the type at that index. `KeyValue` requires
+the completed prefix with the layout list obtained from the checked
+tuple. `KeyPrefix.consts` preserves the constant stack. `KeyPrefix.spare`
+preserves the caller's available let and pattern slots.
+
+`tupleValueContexts` proves that both fabricated contexts meet the old
+hypotheses, that neither has the required prefix, and that the actual
+two-field context does. The audit also runs `trAt` on both versions
+of each example. The real context translates `K` and the block returning
+`self` after a Boolean wildcard let. The fabricated contexts produce
+the constant cycle and block type errors respectively.
 
 ### Remaining premises
 
