@@ -121,8 +121,7 @@ theorem Reads.full (h : Reads st) : ∃ ok, trFull st = .ok (result ok) := by
     absent "invariants" (by decide),absent "step_constraints" (by decide),
     absent "step_properties" (by decide),stop,fair,h.requestList,trRankings,read,
     absent "inductive" (by decide),absent "rankings" (by decide)]
-  erw [fairness h]
-  simp only [Except.toOption,Option.isSome_some,ignored,requests,listOf,Option.map_some,
+  simp only [Except.toOption,ignored,requests,listOf,Option.map_some,
     Option.getD_some,List.filterMap_cons,List.filterMap_nil,propBody,propertyLookup h,
     Option.mapM,name]
   rfl
