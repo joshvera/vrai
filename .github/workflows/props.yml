@@ -2,6 +2,7 @@ name: property inventory
 # Compare the whole proposed change even when the expensive pipeline is
 # memoized. Its key excludes docs/, including the headline claim manifest.
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
   push:
@@ -13,7 +14,7 @@ permissions:
 jobs:
   inventory:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 40
     steps:
       - name: Mask runner cache credentials
         shell: bash
@@ -56,8 +57,20 @@ jobs:
           fetch-depth: 0
       - name: check headline coverage against the target before the change
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^1' }}
         run: python3 ci/elabdiff.py props-inventory --base "$BASE"
+
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/spock-bins
+      - name: Exercise unlisted, refused and synthesized requests
+        run: just temporal-inventory-controls
+      - name: Reconcile the temporal requests with fresh Rust exports
+        run: just temporal-inventory
+      - uses: actions/upload-artifact@v4
+        with:
+          name: temporal-inventory
+          path: ci/temporal_inventory.txt
+          if-no-files-found: error
 
   scan-logs:
     if: always()
