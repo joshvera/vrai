@@ -125,7 +125,7 @@ def export(root, tools):
                 for kind, field in (("temporal", "properties"), ("refinement", "refinements")):
                     names = [p["name"] for p in model.get(field, [])]
                     require(names == ir[name][kind], f"{key}: Rust {kind} exports disagree")
-                names, refs, bindings = (source_requests(declared, name, raw)
+                names, refs, bindings = (source_requests(declared, name, raw, interfaces)
                                          if name in declared else ([], [], None))
                 require(refs == ir[name]["refinement"], f"{key}: source refinements disagree")
                 children = dict(generated(model.get("refinements", [])))
