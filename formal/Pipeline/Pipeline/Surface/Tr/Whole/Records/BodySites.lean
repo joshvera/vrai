@@ -356,6 +356,7 @@ def site (c : Cx) (s : Span) : Result := do
   if let some t := typed c s then
     layout c s t
     if let some w := c.wantAtRec c.unit s then
-      if natNested w then conversion c s 64 t w
+      -- Recorded conversions use natMeet even when the destination contains no Nat.
+      if w != .nat then conversion c s 64 t w
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
