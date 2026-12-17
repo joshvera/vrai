@@ -1,11 +1,11 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote
@@ -590,14 +590,14 @@ theorem tupleValueContexts :
 #eval show Lean.CoreM Unit from do
   let names := [
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
-    ``scannedMembership, ``ValueInputs.cases, ``expressionChildren,
+    ``scannedMembership, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
     ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
     ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
     ``mapRoom, ``scannedMapProjection, ``containsScan, ``mapsScan,
-    ``mapsRun, ``methodReceiver, ``mapProbeRun,
+    ``mapsRun, ``methodReceiver, ``mapProbeRun, ``scannedMaps, ``scannedContains,
     ``namedRoom, ``namedScan, ``sumNotSequence, ``scannedChoose, ``scannedSum,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
@@ -605,13 +605,13 @@ theorem tupleValueContexts :
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``BinderScan.checked, ``patternRestored,
-    ``domainInconclusive, ``binderBudget, ``boolDomain, ``rangeValue,
+    ``binderBudget, ``boolDomain, ``rangeValue,
     ``quantNil, ``anyBlock, ``anyEmpty, ``noUnion,
     ``noQuantFuel, ``noAnyFuel, ``noPickFuel, ``emptySetElements,
     ``emptyMapEntries, ``armsRun, ``anyBlockRun, ``branchesCons,
     ``ArmPrefix.advance, ``repeatedArm, ``scannedRandom, ``armScans, ``anyEntries, ``drawVisits,
     ``scannedPicks, ``scannedDraw, ``scannedAnyChildren, ``scannedAny,
-    ``AnyPrefix.scanContext, ``armReturn, ``actionChildren, ``bindingChildren, ``soundOfChildren,
+    ``AnyPrefix.scanContext, ``armReturn,
     ``anyArms, ``scopeBinders, ``bindersRun, ``bindersCons,
     ``bindersInduction, ``booleanRun, ``anyNotValue, ``booleanNotStep,
     ``selectedTrace, ``choiceSuffix, ``guardOperand, ``anyVisit,

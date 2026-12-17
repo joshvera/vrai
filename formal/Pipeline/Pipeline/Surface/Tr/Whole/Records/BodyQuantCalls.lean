@@ -95,4 +95,106 @@ theorem declaredContains {method : _root_.Surface.Ident} {args : List SArg}
   simp only [receiver,allowed,Bind.bind,Except.bind,pure,Except.pure]
   split <;> simp only [skip,Bool.false_eq_true,↓reduceIte,term,resolve,hit] <;> rfl
 
+variable {id path call : Span} {args : List SArg} {method : _root_.Surface.Ident}
+
+/-- The two recursive hypotheses start at the checker's actual states,
+with the element layouts determined by the checked return type. -/
+def MapsChildren (st : St) (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (before after : St) (args : List SArg) : Prop :=
+  ∀ l r u mid v a b σ ξ, args = [.mk none l,.mk none r] →
+    (Check.exprAt d l none).run before = .ok (u,mid) →
+    (Check.exprAt d r none).run mid = .ok (v,after) →
+    u.ty = .set a → v.ty = .set b →
+    Front.lay st Front.layDepth a = some σ → Front.lay st Front.layDepth b = some ξ →
+    Scanned j cx k (.value l) → Scanned j cx k (.value r) →
+    (∃ t, tr k Φ Γ cx l = .ok ⟨.set σ,t⟩) ∧ (∃ t, tr k Φ Γ cx r = .ok ⟨.set ξ,t⟩)
+
+theorem scannedMaps
+    (here : BodyExpr.ExprReached rs (d+1) before
+      (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp)
+      want raw after v z (k+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (scan : Scanned (j+1) cx (k+1)
+      (.value (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp)))
+    (children : ∀ i, d = i+1 → MapsChildren st i j (k-1) Φ Γ cx before after args) :
+    Ready (k+1) Φ Γ cx (.mk (.call (.mk (.path ⟨[⟨"maps",id⟩],path⟩) call) args) sp) τ := by
+  obtain ⟨room,absent,a,l,b,r,rfl,ls,rs'⟩ := mapsScan plain scan
+  have check := here.body
+  rw [Check.exprBodyAt.eq_def] at check
+  simp only [_root_.Surface.Expr.k] at check
+  obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    rw [Check.callExprAt.eq_1] at check
+    contradiction)
+  obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show k ≠ 0 by omega)
+  obtain ⟨rfl,rfl,u,mid,w,x,y,left,right,keys,vals,result⟩ := mapsRun check
+  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  rw [result] at layout
+  obtain ⟨_,rfl,inner⟩ := setLayout layout
+  obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout inner
+  obtain ⟨first,last⟩ := children i rfl l r u mid w x y σ ξ rfl left right keys vals
+    keyTy valTy ls rs'
+  exact mapsValue plain absent first last
+
+/-- Retain the exact receiver write and term across dispatch. The
+declaration induction only sees a resolved call. The builtin argument
+only sees the positional key, checked after this receiver. -/
+def ContainsChildren (st : St) (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (before after : St) (r : SExpr) (m : _root_.Surface.Ident) (args : List SArg)
+    (τ : Ty) : Prop :=
+  ∀ u mid, (Check.exprAt d r none).run before = .ok (u,mid) → Scanned j cx k (.value r) →
+    BodyStmt.TypeWrite.Survives cx mid r.sp ∧
+    ∃ σ, ∃ t : Tm Φ Γ σ, Front.lay st Front.layDepth u.ty = some σ ∧
+      tr k Φ Γ cx r = .ok ⟨σ,t⟩ ∧
+      (∀ decl, cx.resAtRec cx.unit m.span = some (.fn decl) →
+        readsHandler cx u.ty = .ok () ∧
+        ∃ a, inlineFn k Φ Γ cx decl (some ⟨σ,t⟩) (some r) args = .ok ⟨τ,a⟩) ∧
+      ∀ key x y i a kt, cx.resAtRec cx.unit m.span = none → m.text = "contains_key" →
+        args = [.mk none key] → u.ty = .map x y → d = i+1 →
+        (Check.exprAt i key (some (Check.probeTy x))).run mid = .ok (a,after) →
+        Front.lay st Front.layDepth x = some kt → AtTypeScan j cx k key →
+        ∃ b, trAt k Φ Γ cx kt key = .ok b
+
+theorem scannedContains
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.method r method args) sp)
+      want raw after v z (k+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (name : method.text = "contains" ∨ method.text = "contains_key")
+    (scan : Scanned (j+1) cx (k+1) (.value (.mk (.method r method args) sp)))
+    (children : ∀ i, d = i+1 →
+      ContainsChildren st i j (k-1) Φ Γ cx before after r method args τ) :
+    Ready (k+1) Φ Γ cx (.mk (.method r method args) sp) τ := by
+  obtain ⟨room,visit,route⟩ := containsScan name plain scan
+  have check := here.body
+  rw [Check.exprBodyAt.eq_def] at check
+  simp only [_root_.Surface.Expr.k] at check
+  obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    rw [Check.methodExprAt.eq_1] at check
+    contradiction)
+  obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show k ≠ 0 by omega)
+  obtain ⟨u,mid,recv⟩ := methodReceiver check
+  obtain ⟨keep,σ,t,layout,term,invoke,probe⟩ := children i rfl u mid recv visit
+  obtain ⟨a,hit,_,same⟩ := BodyStmt.TypeWrite.agreement recv here.recording keep
+  have read : cx.checkTy r.sp = .ok u.ty := by rw [Cx.checkTy,hit,same rfl]; rfl
+  rcases route with ⟨decl,found⟩ | ⟨none,eq,⟨x,y,record⟩,label,key,rfl,arg⟩
+  · obtain ⟨allowed,call⟩ := invoke decl found
+    exact declaredContains name plain read allowed term found call
+  · have shape : u.ty = .map x y := by
+      unfold BodyLimits.typed at record
+      rw [hit,same rfl] at record
+      exact Option.some.inj record
+    obtain ⟨text,pos⟩ := method
+    change text = "contains_key" at eq
+    subst text
+    obtain ⟨rfl,boolean,q,w,depth,checked⟩ := mapProbeRun check recv shape
+    have result := here.toTrace.intrinsicLayout.trans here.layout
+    rw [boolean] at result
+    change some Ty.bool = some τ at result
+    cases result
+    rw [shape] at layout read
+    obtain ⟨kt,vt,rfl,keyTy,_⟩ := mapLayout layout
+    exact containsKey plain read none ⟨t,term⟩
+      (probe key x y q w kt none rfl rfl shape depth checked keyTy arg)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

@@ -1,5 +1,47 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 12, collection calls
+
+[BodyQuantMethods](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantMethods.lean)
+recovers the method and path resolutions from a successful scan. The
+receiver and both `maps` domains pay for two wrappers. The scanner
+permits a declared `contains` or `contains_key` when it reaches that
+invocation. A builtin requires `contains_key`, a map, exactly one key
+and no inherited declaration. `maps` requires an unresolved path and
+two arguments.
+
+[BodyQuantCalls](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCalls.lean)
+combines those observations with the reached expression check.
+
+* `scannedContains` uses the receiver check with no expected type.
+  Given the survival of that write, the recorded type equals the
+  checked receiver type. A builtin therefore supplies the key type,
+  the Boolean return and a positional key check at `probeTy`, starting
+  at the receiver's actual post-state. Only `len` can take the range
+  shortcut. A declared call still needs the handler read and inlining
+  result for the recorded declaration and the actual receiver term.
+* `scannedMaps` recovers the two positional set checks, the intermediate
+  checker state and the element layouts from the checked result.
+  Both domain terms use the same caller context and allowance.
+* [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+  applies both rules to the plain `ValueInputs.cases` branches. The
+  local children, surviving writes, changed expectations and other
+  families remain premises of `soundOfChildren`.
+
+The [dispatch controls](../../formal/Pipeline/scripts/WholeBodyQuantMethodsTest.lean)
+distinguish the name, callee and expression spans. They cover arity,
+receiver and probe fuel, both map domains and the invocation route.
+The gate checks the [local results](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+and [five integration results](../../formal/Pipeline/scripts/WholeBodyQuantSoundTest.lean)
+separately. The conservative `domainInconclusive` proof moved unchanged
+to `BodyQuantSound`, so the binder induction no longer imports the
+whole joint trace. `scopeBinders` uses the shared checker scope lemma.
+
+Direct `lane_lean.py` checks passed the local modules, 186 local axiom
+reports, the prior scanner and tuple controls, 12 dispatch controls and
+five checker examples. The worktree lacks `JointTrace.olean` for
+`BodyQuantSound`. Its five integration reports remain for the full build.
+
 ## Checkpoint 11, quantified expression cases
 
 The shared expression induction reaches a positive checker depth and
@@ -406,8 +448,8 @@ Removing the examples discharges no obligation.
 | `any`, `random`, `one_of` and map draws | [BodyQuantActions](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantActions.lean) carries the reached continuation through `anyStep`, `random` and `oneOf`. `picks` follows all indexed choices before folding the updates. | The map branch of `AnyChildren`, the annotation and element layout in `ActionLetChildren.draw`, and the value block after the random draw need their child proofs. `ClosedPicks` needs the initial count to fit, fresh slots and a value-set proof at **each** remaining budget. |
 | Set comprehensions | [BodyQuantSets](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSets.lean) extracts the optional filter and projection from the scoped check. `setComprehension` uses the checked element layout and follows the pattern lets twice. `unionBinders` handles all nonempty binder lists. | The final occurrence needs a coherent `tyAt` read and `Projection` at the updated frame. `scannedUnionChildren` needs the domain hypotheses and the outer probe budget and preservation at each nonfinal binder. |
 | Map comprehensions | `checkedMapName` follows the expected key and value types through the single-name scope, including the checked key write. [BodyQuantKeys](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantKeys.lean) follows the second scope for a tuple **key**. `tupleNames` derives the name order from `keyMatches`. `tupleMapRun` recovers both scopes, and `keyArity` counts the checked tuple components so the second scope writes every name. `tupleMap` combines the first union with `keyBody`, which installs the key alias and projects the fields in order. | For a single name, supply the domain, observation and child in the reached frame. For a tuple, transport the key recording to `checkTy`, prove freshness and lexical restoration after the first scope, and supply the domain, key and value children. The names in the second scope do not use a tuple **pattern**. |
-| Literals, `maps` and range values | [BodyQuantValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantValues.lean) indexes each element or entry by position, including repeated keys. `interval` uses expression descent. | `Elements` and `Entries` require sibling joins and narrowed children. `mapsValue` needs intrinsic resolution to remain absent. The effective literal layout and coercion records must survive later checks. |
-| Membership and methods | [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean) distinguishes the literal probe, left-driven inference and right-driven probe. `membership` selects a bit-vector, ordinary set or direct range. `declaredContains` dispatches before `containsKey`. | Supply `ProbeTerms` from those child runs and coherent width records. A declared method needs its `resAtRec` and invocation proof. A builtin needs the absence of that resolution. |
+| Literals, `maps` and range values | [BodyQuantValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantValues.lean) indexes each element or entry by position, including repeated keys. `interval` uses expression descent. | `Elements` and `Entries` require sibling joins and narrowed children. `mapsScan` proves the intrinsic has no recorded declaration. The effective literal layout and coercion records must survive later checks. |
+| Membership and methods | [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean) distinguishes the literal probe, left-driven inference and right-driven probe. `membership` selects a bit-vector, ordinary set or direct range. `declaredContains` dispatches before `containsKey`. | Supply `ProbeTerms` from those child runs and coherent width records. `containsScan` supplies the resolution branch. The receiver type write and actual declaration invocation remain obligations. |
 | Range domains, `choose` and `sum` | `recordedBound` and `rangeDomain` compose both stored endpoints. `choose` and `sum` compose the single-name children. | The bound owner, adjustment, range equality and substituted cache laws below stay open. `SumBody` needs the recursive visit in the extended function environment as well as the ordinary visit. |
 
 For `any`, `LocalBinders` tracks the checker prefix and `AnyPrefix`

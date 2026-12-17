@@ -7,7 +7,7 @@ open _root_.Surface BodyLimits
 
 private def context : ScanCx :=
   let st : Check.St := {
-    units := #[], model := default
+    units := #[default], model := default
     resAt := Std.HashMap.ofList [((0,1,2),.local_ "m")],
     tyAt := Std.HashMap.ofList [((0,1,2),.map .bool .int)] }
   { st, unit := 0, fn := "f", key := "f", source := Thunk.mk fun _ => some st }
@@ -52,5 +52,25 @@ private def maps (args : List Arg) : Expr :=
   let .error ⟨.limit .unclassifiedIntrinsic,_,_,⟨3,7⟩,_⟩ := boundVisit context 6 (maps one)
     | throw (IO.userError "maps accepted one argument")
   IO.println "Verified method and maps dispatch"
+
+#eval show IO Unit from do
+  let table := Expr.mk (.map [(key,.mk (.int 1) ⟨23,24⟩)]) ⟨16,25⟩
+  let method := fun name label =>
+    Expr.mk (.method table ⟨name,26,38⟩ [.mk label (.mk (.bool false) ⟨39,44⟩)]) ⟨16,45⟩
+  let check := fun e => (Check.exprAt 32 e none).run context.st
+  let .ok ({ty := .bool, ..},_) := check (method "contains_key" none)
+    | throw (IO.userError "a positional map key should check as a Boolean probe")
+  let .error _ := check (method "contains" none)
+    | throw (IO.userError "contains unexpectedly checked without a declaration")
+  let .error _ := check (method "contains_key" (some ⟨"key",39,42⟩))
+    | throw (IO.userError "a named builtin key checked as positional")
+  let keys := Expr.mk (.set [.mk (.bool true) ⟨10,14⟩]) ⟨9,15⟩
+  let vals := Expr.mk (.set [.mk (.int 1) ⟨17,18⟩]) ⟨16,19⟩
+  let .ok ({ty := .set (.map .bool .int), ..},_) :=
+      check (maps [.mk none keys,.mk none vals])
+    | throw (IO.userError "maps lost its key and value order")
+  let .error _ := check (maps [.mk none keys,.mk none key])
+    | throw (IO.userError "maps accepted a scalar second domain")
+  IO.println "Verified checked collection calls"
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant.MethodTest
