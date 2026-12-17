@@ -2479,4 +2479,35 @@ private def checkPayload (action : Bool) (imported := false) : IO Unit := do
 #eval checkPayload false true
 #eval checkPayload true true
 
+-- Two map binders are live when the payload check reads its parent.
+-- The first constructor contributes no test and must retain its index.
+#eval show IO Unit from do
+  let bucket := Item.type ⟨ident "Bucket" 410,[],.variant [
+    ⟨ident "Empty" 421,.none,⟨421,426⟩⟩,
+    ⟨ident "Slot" 428,.positional [rangeField (rangeLit 8 435) (rangeLit 10 439) false],
+      ⟨428,442⟩⟩],⟨405,444⟩⟩
+  let inner := TypeExpr.mk (.path (path "Map" 360)
+    [rangeField (rangeLit 5 364) (rangeLit 6 368),ty "Bucket" 371]) ⟨360,378⟩
+  let outer := TypeExpr.mk (.path (path "Map" 345)
+    [rangeField (rangeLit 1 349) (rangeLit 2 353),inner]) ⟨345,379⟩
+  let g := graph outer (some (.mk (.map []) ⟨115,117⟩)) [bucket]
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "nested map failed selection"
+  if let .error issue := scan st then throw <| IO.userError s!"nested map scan {repr issue}"
+  let c := stateScope st rs.initial.unit
+  let seen := bounds boundVisit c rs.initial.site
+  unless (seen 5 rs.state).isOk do throw <| IO.userError "five checks should reach the payload"
+  let .error ⟨.limit .typeCheckDepth,_,_,_,_⟩ := seen 4 rs.state
+    | throw <| IO.userError "payload did not cost a check at depth four"
+  let model ← IO.ofExcept (Pipeline.Surface.Tr.trModel st)
+  let [inv] := model.M.invs | throw <| IO.userError "missing nested invariant"
+  let entry (a b : Int) (v : TypedTLA.Val) : TypedTLA.Val := .map [(.int a,.map [(.int b,v)])]
+  for (value,yes) in [(entry 1 5 (.inl (.bool false)),true),
+      (entry 2 6 (.inr (.int 9)),true),(entry 0 5 (.inr (.int 8)),false),
+      (entry 2 7 (.inr (.int 8)),false),(entry 1 6 (.inr (.int 7)),false),
+      (entry 1 6 (.inr (.int 10)),false)] do
+    let env := TypedTLA.ValEnv.extend (fun _ => none) "self" value
+    unless TypedTLA.evalM model.M.cfg .empty env inv == .ok (.bool yes) do
+      throw <| IO.userError s!"wrong generated check on {repr value}, expected {yes}"
+  IO.println "Checked both map keys, variant payload bounds and generated check depth"
 end WholeBodyLimits
