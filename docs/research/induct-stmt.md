@@ -2,15 +2,22 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 204 named
+The `experimental-whole-batch` recipe builds it and checks all 206 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
 lookup equations. Neither asserts whole-model soundness.
 
-## Checkpoint 4, interface change request #3 for #440 (open)
+## Checkpoint 4, interface change request #3 for #440 (accepted)
 
-`ActionChildren.matching` is false for a checked guard with a zero-segment
+Round 14 (`8a091b6a`) implements the path-text repair below. The graph
+controls in `WholeBodyLimitsTest` now read the binding in the suffix
+in all three cases and reject an unresolved qualified path.
+`guardName` proves the binding equation for both short path shapes.
+`missingState` proves that checking refutability preserves the exact
+post-pattern state.
+
+Before that repair, `ActionChildren.matching` was false for a guard with a zero-segment
 path inside `Some`. Reproduced on round 12 (`899e6965`) and after the
 equality update (`6a7c77c6`). The graph contract admits this path.
 The failure occurs with 997 units remaining.
@@ -114,8 +121,7 @@ readable sum then gives a condition and no lets.
 `WholeBodyStmtTest` runs both translations and evaluates the condition
 at six. Round 12 (`899e6965`) charges the empty payload traversal. The
 five-unit case now reports `bodyFuel` at the inner constructor. The
-six-unit case still scans and translates. The remaining obstruction to
-`ActionChildren.matching` is request #3 above.
+six-unit case still scans and translates. The separate empty-path fix is recorded above.
 
 ## Checkpoint 4 annotation reads
 

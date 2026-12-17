@@ -519,6 +519,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``tailValueCall, ``noQuantifiedGuardStep,
     ``bareConstructorShort, ``ctorPayloadsNonempty, ``bareConstructorReady,
     ``constructorSeen, ``bareConstructorRoom, ``bareConstructorScanned,
+    ``missingState, ``guardName,
     ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
