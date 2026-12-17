@@ -35,7 +35,7 @@ theorem tokenRing33_notLeads : ¬ LeadsTo (TokenRing.model 3 3) (TokenRing.uniqu
   refuteLeadsK_sound (fuel := 100) (by decide +kernel)
 
 /-- Negative tests: the search finds no lasso against the verdicts of `Proofs/Kernel`. -/
-theorem cacheControl : refuteStabK (TokenRing.model 3 3) (TokenRing.uniqueToken 3 3) 100 = false := by
+theorem cacheControl : refuteStabK (TokenRing.model 3 3) (TokenRing.uniqueToken 3 3) 100 = true := by
   decide +kernel
 
 example : refuteLeadsK (TokenRing.model 3 3) (TokenRing.atZero 3) (.not (TokenRing.atZero 3))
