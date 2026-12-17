@@ -1,8 +1,9 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtGuardFields
 
-/-! F0019, #440. Tuple map keys made of individual names. These are
-the projections in the second mapOf scope, after checking the key.
-They never dispatch a tuple pattern or enumerate a domain. -/
+/-! F0019, #440. Single-name and tuple map keys. The tuple projections
+in the second mapOf scope never dispatch a tuple pattern or enumerate
+a domain. The single-name case uses one scope and domainWantAt. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St)
@@ -129,5 +130,102 @@ theorem keyBody
       rw [Nat.zero_add]
       exact fields j t item) run child
   exact ⟨ts,u,rfl,mapped,hit⟩
+
+variable {x y : _root_.Surface.Ident} {path key keyPath pos binder sp : Span}
+  {dom : _root_.Surface.Domain} {want : Option Check.Ty} {raw : Check.V} {d : Nat}
+
+def mapWants (want : Option Check.Ty) : Option Check.Ty × Option Check.Ty :=
+  match want with | some (.map a b) => (some a,some b) | _ => (none,none)
+
+/-- The singleton path bypasses bindersAt. In particular the domain
+receives the expected key type before recording the binder. -/
+theorem mapNameRun (matchKey : y.text = x.text)
+    (run : (Check.exprBodyAt (d+2) (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
+      [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) want).run before = .ok (raw,after)) :
+    ∃ s t b m u a z, Check.enter.run before = .ok ((),s) ∧
+      (Check.domainWantAt d dom (mapWants want).1).run s = .ok (t,b) ∧
+      (Check.notePat pos t).run b = .ok ((),m) ∧
+      (Check.bind x.text t).run m = .ok ((),u) ∧
+      (Check.exprAt d value (mapWants want).2).run u = .ok (a,z) ∧
+      raw.ty = .map t a.ty ∧ Check.leave.run z = .ok ((),after) := by
+  have expand : Check.exprBodyAt (d+2) (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
+      [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) want = (do
+        let (kw,vw) := mapWants want
+        Check.scope do
+          let t ← Check.domainWantAt d dom kw
+          Check.notePat pos t
+          Check.bind x.text t
+          let v ← Check.exprAt d value vw
+          return { ty := .map t v.ty }) := by
+    rw [Check.exprBodyAt.eq_def]
+    change Check.mapOfAt (d+1) (.mk (.path ⟨[y],keyPath⟩) key) value
+      [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] want sp = _
+    rw [Check.mapOfAt.eq_def]
+    have lhs : Check.pathText ⟨[y],keyPath⟩ = x.text := by simp [Check.pathText,matchKey]
+    have rhs : Check.pathText ⟨[x],path⟩ = x.text := by simp [Check.pathText]
+    simp [mapWants,_root_.Surface.Expr.k,lhs,rhs] <;> rfl
+  rw [expand] at run
+  cases pair : mapWants want with
+  | mk kw vw =>
+    rw [pair] at run
+    try dsimp only at run
+    obtain ⟨s,z,enter,inside,leave⟩ := BodyHistory.scopeRun run
+    obtain ⟨t,b,check,tail⟩ := BodyHistory.bindRun inside
+    obtain ⟨_,m,note,tail⟩ := BodyHistory.bindRun tail
+    obtain ⟨_,u,write,tail⟩ := BodyHistory.bindRun tail
+    obtain ⟨a,w,body,done⟩ := BodyHistory.bindRun tail
+    cases done
+    exact ⟨s,t,b,m,u,a,_,enter,check,note,write,body,rfl,leave⟩
+
+theorem mapLayout {st : St} {a b : Check.Ty} {τ : Ty}
+    (layout : Front.lay st Front.layDepth (.map a b) = some τ) :
+    ∃ σ ξ, τ = .map σ ξ ∧ Front.lay st Front.layDepth a = some σ ∧
+      Front.lay st Front.layDepth b = some ξ := by
+  rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at layout
+  cases left : Front.lay st (Front.layDepth-1) a with
+  | none => rw [left] at layout; contradiction
+  | some σ =>
+    rw [left] at layout
+    cases right : Front.lay st (Front.layDepth-1) b with
+    | none => rw [right] at layout; contradiction
+    | some ξ =>
+      rw [right] at layout
+      cases layout
+      exact ⟨σ,ξ,rfl,BodyExpr.layoutMore (Nat.sub_le ..) left,
+        BodyExpr.layoutMore (Nat.sub_le ..) right⟩
+
+/-- The post-frame follows from the checked key write. The only
+pattern lookup is the observation in DomainChild at this notePat. -/
+theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.V} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+2) before
+      (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
+        [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) want raw after v z (k+2) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
+    (matchKey : y.text = x.text) (sep : BodyStmt.Separate cx)
+    (domain : ∀ s t b m σ, Check.enter.run before = .ok ((),s) →
+      (Check.domainWantAt d dom (mapWants want).1).run s = .ok (t,b) →
+      (Check.notePat pos t).run b = .ok ((),m) →
+      Front.lay st Front.layDepth t = some σ →
+      BodyStmt.Frame m Γ cx ∧ DomainChild k Φ Γ cx pos dom t σ)
+    (child : ∀ s t b m u a w σ ξ, Check.enter.run before = .ok ((),s) →
+      (Check.domainWantAt d dom (mapWants want).1).run s = .ok (t,b) →
+      (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
+      (Check.exprAt d value (mapWants want).2).run u = .ok (a,w) →
+      Check.leave.run w = .ok ((),after) →
+      Front.lay st Front.layDepth t = some σ → Front.lay st Front.layDepth a.ty = some ξ →
+      BodyStmt.Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
+      BodyStmt.Separate (cx.bind x.text) →
+      ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r) :
+    BodyExpr.Ready (k+2) Φ Γ cx (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
+      [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) τ := by
+  obtain ⟨s,t,b,m,u,a,w,enter,check,note,write,body,result,leave⟩ := mapNameRun matchKey here.body
+  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  rw [result] at layout
+  obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout layout
+  obtain ⟨frame,term⟩ := domain s t b m σ enter check note keyTy
+  have post := frame.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write
+    (show Front.lay cx.st Front.layDepth t = some σ by rw [here.finalState]; exact keyTy)
+  exact mapOfName plain read matchKey term
+    (child s t b m u a w σ ξ enter check note write body leave keyTy valTy post (sep.bind x.text))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

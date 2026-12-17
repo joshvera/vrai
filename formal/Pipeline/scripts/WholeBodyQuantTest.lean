@@ -162,6 +162,26 @@ theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
   rw [ite_eq_left (show closedCost (.set (.set .bool)) ≤ 5 by decide)] at high
   exact ⟨low,high⟩
 
+/-- A singleton map checks the expression domain against the map's
+key type and the value against its value type. The general binder loop
+would check the domain without this key expectation. -/
+theorem expectedMapDomain {d : Nat} {before after : Check.St} {raw : Check.V}
+    {set value : SExpr} {x : _root_.Surface.Ident} {p q sp : Span}
+    (run : (Check.exprBodyAt (d+3)
+      (.mk (.mapOf (.mk (.path ⟨[x],q⟩) q) value
+        [.mk (.mk (.path ⟨[x],p⟩) p) (.in_ set) p]) sp)
+      (some (.map .bool .int))).run before = .ok (raw,after)) :
+    ∃ s t b m u a z, Check.enter.run before = .ok ((),s) ∧
+      (Check.valueDomainAt d set (some .bool) false).run s = .ok (t,b) ∧
+      (Check.notePat p t).run b = .ok ((),m) ∧
+      (Check.bind x.text t).run m = .ok ((),u) ∧
+      (Check.exprAt (d+1) value (some .int)).run u = .ok (a,z) ∧
+      Check.leave.run z = .ok ((),after) := by
+  obtain ⟨s,t,b,m,u,a,z,enter,domain,note,write,body,_,leave⟩ :=
+    mapNameRun (x := x) (y := x) (d := d+1) rfl run
+  rw [Check.domainWantAt.eq_def] at domain
+  exact ⟨s,t,b,m,u,a,z,enter,domain,note,write,body,leave⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``domainInconclusive, ``binderBudget, ``boolDomain, ``rangeValue,
@@ -188,6 +208,7 @@ theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
     ``UnionPrefix.separate, ``unionBinders, ``twoBinderProjection,
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
+    ``mapNameRun, ``mapLayout, ``checkedMapName, ``expectedMapDomain,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
     ``membership, ``declaredContains]
   for name in names do
