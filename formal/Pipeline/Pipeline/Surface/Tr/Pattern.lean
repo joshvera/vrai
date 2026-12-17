@@ -83,17 +83,8 @@ def fieldO {Φ} (ts : List Ty) (j : Nat) (v : Open Φ (Front.tupTy ts)) (t : Ty)
 fields, and the payload types of all constructors. -/
 def ctorOf (cx : Cx) (c : CTy) (p : _root_.Surface.Path) :
     E (Option (Nat × List _root_.Surface.Check.Field × List Ty)) := do
-  match c with
-  | .option _ => pure ()
-  | .def_ id => match cx.st.types[id]? with
-    | some { kind := .variant _, .. } => pure ()
-    | _ => return none
-  | _ => return none
-  let ctors ← cx.ctorInfo c
-  let last := p.segments.getLast?.map (·.text)
-  match ctors.zipIdx.find? fun ((n, _), _) => last == some n with
-  | some ((_, fs), i) => return some (i, fs, ← cx.payloadTys c)
-  | none => return none
+  let some (i,_,fs) := cx.lookupCtor c p | return none
+  return some (i, fs, ← cx.payloadTys c)
 
 mutual
 

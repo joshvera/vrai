@@ -64,9 +64,9 @@ private theorem chain (h : Covered Φ cx τ k arms Δ cs) (s : Tm Φ Δ (sum cs)
     simp only [restHit]
     rfl
 
-theorem flatArms (known : flatNames (cs.map (·.1.1)) arms = true)
+theorem flatArms {c : CTy} (known : flatNames cx c arms = true)
     (h : Covered Φ cx τ k arms Δ cs) (s : Tm Φ Δ (sum cs)) :
-    ∃ t, trArms (k+1) Φ Δ cx τ (generated "m") (generated "p") arms cs s = .ok t := by
+    ∃ t, trArms (k+1) Φ Δ cx c τ (generated "m") (generated "p") arms cs s = .ok t := by
   rw [trArms]
   simp only [known, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   apply chain h
@@ -82,7 +82,7 @@ theorem flat {s : SExpr} {sp : Span} {c : CTy} {ctors : List Constructor} {pts :
     (payloads : cx.payloadTys c = .ok pts) (aligned : ctors.length = pts.length)
     {a : Tm Φ Δ (sum (ctors.zip pts))}
     (child : tr (k+1) Φ Δ cx s = .ok ⟨_,a⟩)
-    (known : flatNames ((ctors.zip pts).map (·.1.1)) arms = true)
+    (known : flatNames cx c arms = true)
     (covered : Covered Φ cx τ k arms Δ (ctors.zip pts)) :
     ∃ t, tr (k+2) Φ Δ cx (.mk (.match_ s arms) sp) = .ok ⟨τ,t⟩ := by
   obtain ⟨t,hit⟩ := flatArms known covered a
@@ -101,7 +101,7 @@ theorem retry {s : SExpr} {sp : Span} {c : CTy} {ctors : List Constructor} {pts 
     (payloads : cx.payloadTys c = .ok pts) (aligned : ctors.length = pts.length)
     {a : Tm Φ Δ (sum (ctors.zip pts))} {msg}
     (child : tr k Φ Δ cx s = .ok ⟨_,a⟩)
-    (refused : trArms k Φ Δ cx τ (generated "m") (generated "p") arms (ctors.zip pts) a =
+    (refused : trArms k Φ Δ cx c τ (generated "m") (generated "p") arms (ctors.zip pts) a =
       .error msg) (finished : msg ≠ exhausted)
     {b : Tm Φ (Δ.extend (cx.temp "ms") (sum (ctors.zip pts))) τ}
     (branches : Ordered cx.deeper c (fun _ => varAt (cx.temp "ms") (sum (ctors.zip pts)))

@@ -130,12 +130,14 @@ theorem match_action (n : Nat) (h : ActionInputs x id eid st) (apart : x ≠ "$s
     rw [Cx.checkTy, recorded]
     rfl
   obtain ⟨pts, cs⟩ := tag_payloads h
+  have known : flatNames (localCx x st) (.def_ eid) (arms x) = true := by
+    simp only [flatNames,arms,List.all_cons,flatPattern,Cx.flatCtor,Cx.lookupCtor,cs] <;> rfl
   rw [trMatchA, check]
-  simp only [Bind.bind, Except.bind, tr_tag (n+5) h, cs, pts, List.zipIdx_cons, List.zipIdx_nil,
+  simp only [Bind.bind, Except.bind, tr_tag (n+5) h, cs, known, pts, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte]
+  simp only [Bind.bind, Except.bind, List.zipIdx_cons, List.zipIdx_nil,
     List.mapM_cons, List.mapM_nil, arms, ctorArm, List.findSome?_cons, patBinds, path, ident,
-    List.map_cons, List.map_nil, flatNames, List.all_cons, List.all_nil, flatPattern,
-    List.contains_cons, beq_self_eq_true, Bool.true_or, Bool.true_and, Bool.not_true,
-    List.getLast?_singleton, Option.map_some, List.isEmpty_nil,
+    beq_self_eq_true, List.getLast?_singleton, Option.map_some, List.isEmpty_nil,
     show (some "A" == some "B") = false by decide, Bool.false_eq_true, Option.map_none,
     ↓reduceIte, pure, Except.pure]
   erw [tr_copy n h apart, tr_fallback (n+1) h]

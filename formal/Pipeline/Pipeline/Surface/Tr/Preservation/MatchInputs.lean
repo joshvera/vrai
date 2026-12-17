@@ -29,7 +29,7 @@ private theorem layout (cx : Cx) (tags : List String) :
 recorded arm translations, assumed scrutinee term or auxiliary tables. -/
 theorem recordedMatch {s : Schema} {arms : List Arm} {P : SExpr → TypedTLA.Action → Prop}
     (rec : Recorded cx owner tags id j p sp) (idx : tags[j]? = some tag)
-    (known : flatNames tags arms = true)
+    (known : flatNames cx (.def_ id) arms = true)
     (hs : Arms s owner (BodyAt (inner Δ cx (payloads tags)) cx (k+2) P) tags arms) :
     ∃ a, trMatchA (k+3) .empty Δ cx _ (Alg.act .empty .int) (Out.top .int)
         (.mk (.path p) sp) arms = .ok a ∧

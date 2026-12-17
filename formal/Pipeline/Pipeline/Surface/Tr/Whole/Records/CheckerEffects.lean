@@ -11,6 +11,7 @@ namespace Pass
 structure Effect (locked : Bool) (s t : St) : Prop where
   input : Stable s t
   cur : t.cur = s.cur
+  record : t.record = s.record
   names : locked = true → t.names = s.names ∧ t.genericStructs = s.genericStructs
   order : s.callableOrder <:+ t.callableOrder
   outside : ∀ k ∉ t.callableOrder, t.callables.get? k = s.callables.get? k ∧
@@ -19,18 +20,18 @@ structure Effect (locked : Bool) (s t : St) : Prop where
 
 variable {s t u : St} {b : Bool} {α β : Type}
 
-theorem Effect.same (input : Stable s t) (cur : t.cur = s.cur)
+theorem Effect.same (input : Stable s t) (cur : t.cur = s.cur) (record : t.record = s.record)
     (names : b = true → t.names = s.names ∧ t.genericStructs = s.genericStructs)
     (order : t.callableOrder = s.callableOrder) (calls : t.callables = s.callables)
     (defs : t.fnDefs = s.fnDefs) (queue : t.pending = s.pending) : Effect b s t :=
-  ⟨input,cur,names,by rw [order]; exact List.suffix_refl _,fun _ _ => by rw [calls,defs]; exact ⟨rfl,rfl⟩,
+  ⟨input,cur,record,names,by rw [order]; exact List.suffix_refl _,fun _ _ => by rw [calls,defs]; exact ⟨rfl,rfl⟩,
     fun _ => Growth.unchanged defs calls queue⟩
 
 theorem Effect.refl (s : St) : Effect b s s :=
-  .same rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl
+  .same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl
 
 theorem Effect.trans (x : Effect b s t) (y : Effect b t u) : Effect b s u := by
-  refine ⟨Eq.trans y.input x.input,y.cur.trans x.cur,fun h =>
+  refine ⟨Eq.trans y.input x.input,y.cur.trans x.cur,y.record.trans x.record,fun h =>
     ⟨(y.names h).1.trans (x.names h).1,(y.names h).2.trans (x.names h).2⟩,
     x.order.trans y.order,?_,fun nd => (x.growth (y.order.sublist.nodup nd)).trans (y.growth nd)⟩
   intro k hk
@@ -157,7 +158,7 @@ theorem localUnit {i} (h : ∀ z : St, z.cur = i → From b z f) : From b r (Che
   obtain ⟨z,ok,rfl⟩ := inUnitEffect run
   have p := h {s with cur := i} rfl (.refl _) ok
   apply pre.trans
-  refine ⟨p.input,rfl,p.names,p.order,p.outside,?_⟩
+  refine ⟨p.input,rfl,p.record,p.names,p.order,p.outside,?_⟩
   intro nd
   have g := p.growth nd
   exact (Growth.unchanged (s := s) (t := {s with cur := i}) rfl rfl rfl).trans

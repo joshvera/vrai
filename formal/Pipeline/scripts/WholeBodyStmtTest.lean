@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyReached
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 
 /-! Check the statement induction and its regressions on the built module. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -313,6 +313,23 @@ theorem missingSlot (st : St) (step : Bool) :
   have miss : (((ctx st).deeper.bind "a").bind "b").locals.lookup "(tuple)" = none := rfl
   simp [miss] at bound
 
+/-- Two requested predicates can have different path spans and a single
+dispatch. Graph replay at one and state replay at the other must enter
+the same scope, without a lookup or replay premise from the caller. -/
+theorem repeatedEntry {g m} {st : St} {rs : BodyLimits.RequestRoots st} {r r' c c'}
+    (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
+    (left : Requested rs false r c) (right : Requested rs false r' c')
+    (same : r.key = r'.key) :
+    ∃ b, Entry rs false r b c (.graph g m) ∧ Entry rs false r' b c' := by
+  obtain ⟨x,graph,replay,_⟩ := selectedEntries hc selected left
+  obtain ⟨y,_,other,_⟩ := selectedEntries hc selected right
+  obtain ⟨s,_,a,_,_,_,_,first,_⟩ := replay.block
+  obtain ⟨t,_,b,_,_,_,_,second,_⟩ := other.block
+  rw [same] at a
+  rw [entryUnique a b] at first
+  have eq := (Prod.mk.inj (Except.ok.inj (first.symm.trans second))).2
+  exact ⟨x,graph,eq.symm ▸ other⟩
+
 /- Exercise actual recorded checks as well as the local proof fixtures. -/
 #eval show IO Unit from do
   for x in ["(tuple)","(step)","(key)"] do
@@ -353,6 +370,191 @@ theorem missingSlot (st : St) (step : Bool) :
     | throw (IO.userError "fabricated constant stack failed to reproduce the cycle")
   IO.println "Verified tuple, bound action and constant suffix controls"
 
+
+/-- The unweighted count allows one ordinary action let with two units.
+Its continuation still needs to translate the empty suffix. -/
+theorem tightLet {st : St} {rs : BodyLimits.RequestRoots st} {d b p ann sp tail Γ c}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true d b [.let_ p ann literal sp] tail 2 Γ c) : False := by
+  have ordinary : ¬ Draw p literal := by
+    rintro ⟨_,_,_,_,_,_,_,bad,_⟩
+    cases bad
+  obtain ⟨j,h,room⟩ := here.letRoom selected ordinary
+  omega
+
+/-- The scan may fall through on a missing else. No checked loop
+can enter this case, independent of its translation budget. -/
+theorem missingElse {d b z test yes sp state}
+    (run : (Check.stepAt (d+1) (.mk (.if_ test yes none) sp) state).run b = .ok ((),z)) :
+    False := by
+  refine stepIfInduction (P := fun _ e => e ≠ .mk (.if_ test yes none) sp) run ?_ ?_ rfl
+  · intro _ _ leaf _ eq
+    subst_vars
+    exact leaf
+  · intros
+    intro eq
+    cases eq
+
+/-- The no arm has its own fuel check even at the last else. -/
+theorem tightElse {l c test yes no sp}
+    (h : BodyLimits.Scanned l c 1 (.action (.mk (.if_ test yes (some no)) sp))) :
+    False := by
+  obtain ⟨_,_,_,_,other⟩ := h.branches
+  exact Nat.lt_irrefl 0 other.actionRoom
+
+/-- A tuple literal takes the ordinary let path, even in a unit
+where a named action returns that same pair. -/
+theorem pairNoAction :
+    BodyLimits.ActionKeyAt (scanCx (ctx actionStart)) pairExpr none ∧
+    calledAction (ctx actionStart) pairExpr = none := by
+  have shape : NonCall pairExpr := by trivial
+  exact ⟨shape.noKey _,shape.negative _⟩
+
+/-- A path cannot reach a suffix with recording switched off, even
+without a layout or a supplied frame for its final state. -/
+theorem noLostRecording {g m st} {rs : BodyLimits.RequestRoots st} {e step d b xs n Γ c}
+    (ok : Check.checkModel g m true = .ok st)
+    (here : StmtPath rs e step d b xs n Γ c) (off : b.record = false) : False := by
+  rw [here.recording ok] at off
+  contradiction
+
+/-- A call expression at the end of an action may return an ordinary
+value. The negative lookup takes that branch even at the top handler. -/
+theorem tailValueCall {n Φ Γ c τ fn args sp} {t : Tm Φ Γ τ}
+    (ordinary : calledAction c (.mk (.call fn args) sp) = none)
+    (term : tr n Φ Γ c (.mk (.call fn args) sp) = .ok ⟨τ,t⟩) :
+    ∃ a, trA (n+1) Φ Γ c _ (Alg.act Φ τ) (Out.top τ) (.mk (.call fn args) sp) = .ok a := by
+  apply stepReturn (τ := τ) .top
+  simp only [StepTerms,CallTerms,ordinary]
+  exact ⟨t,term⟩
+
+/-- Boolean quantifiers are rejected as steps, even though they
+would reach the translator's ordinary return branch. -/
+theorem noQuantifiedGuardStep {d b z bs body sp state q}
+    (kind : q = Quant.all ∨ q = Quant.exists_)
+    (run : (Check.stepAt (d+1) (.mk (.quant q bs body) sp) state).run b = .ok ((),z)) :
+    False := by
+  rcases kind with rfl | rfl <;> rw [Check.stepAt.eq_def] at run <;> contradiction
+
+-- Close every lookup on the two reviewed guard patterns before applying
+-- the induction. The empty path must leave a source binding named "".
+private def someGuard (child : _root_.Surface.Path) : Pattern :=
+  .mk (.positional ⟨[⟨"Some",⟨0,4⟩⟩],⟨0,4⟩⟩ [.mk (.path child) child.span]) ⟨0,10⟩
+
+private def emptyPath : _root_.Surface.Path := ⟨[],⟨5,6⟩⟩
+private def nonePath : _root_.Surface.Path := ⟨[⟨"None",⟨5,9⟩⟩],⟨5,9⟩⟩
+
+private theorem singleGuardPath (x : Ident) (s : Span) :
+    Check.scopedPath ⟨[x],s⟩ = (do return ((← get).cur,[x])) := by
+  unfold Check.scopedPath
+  congr 1
+  funext st
+  rw [Check.scopedPath.go.eq_def]
+
+private theorem singleGuardLayout {t : Check.Ty} {σ : Ty}
+    (layout : Front.lay start Front.layDepth t = some σ) :
+    Guard.Layouts (ctx start) [t] [σ] := by
+  intro i u hit
+  cases i with
+  | zero => cases hit; exact ⟨σ,rfl,layout⟩
+  | succ i => change ([] : List Check.Ty)[i]? = _ at hit; contradiction
+
+private theorem someLookups {p : _root_.Surface.Path} {t : Check.Ty}
+    (payload : t = .bool ∨ t = .option .bool)
+    (sub : Guard.Lookups (ctx start) 9 start (.mk (.path p) p.span) t) :
+    Guard.Lookups (ctx start) 10 start (someGuard p) (.option t) := by
+  rw [Guard.Lookups.eq_def]
+  intro i m cs u resolve ctors
+  rw [Check.resolveCtorAt.eq_def] at resolve
+  simp only [singleGuardPath] at resolve
+  cases resolve
+  cases ctors
+  refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,⟨rfl,?_⟩,sub,fun _ _ _ => trivial⟩
+  intro τ layout
+  rcases payload with rfl | rfl <;> cases layout
+  · exact ⟨[.bool,.bool],[.bool],rfl,rfl,rfl,rfl,singleGuardLayout (t := .bool) rfl⟩
+  · exact ⟨[.bool,.sum .bool .bool],[.sum .bool .bool],rfl,rfl,rfl,rfl,
+      singleGuardLayout (t := .option .bool) rfl⟩
+
+private theorem emptyLookups :
+    Guard.Lookups (ctx start) 10 start (someGuard emptyPath) (.option .bool) := by
+  apply someLookups (.inl rfl)
+  rw [Guard.Lookups.eq_def]
+  constructor
+  · intro m h; cases h; exact ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl⟩
+  · intro _ _ _ _ h; cases h
+
+private theorem noneLookups :
+    Guard.Lookups (ctx start) 10 start (someGuard nonePath) (.option (.option .bool)) := by
+  apply someLookups (.inr rfl)
+  rw [Guard.Lookups.eq_def]
+  have hit : (Guard.bare 8 nonePath (.option .bool)).run start =
+      .ok (some (.option .bool,0),start) := by
+    unfold Guard.bare nonePath
+    rw [Check.resolveCtorAt.eq_def]
+    simp only [singleGuardPath]
+    rfl
+  constructor
+  · intro _ h; rw [hit] at h; cases h
+  · intro i m cs u h ctors
+    rw [hit] at h; cases h; cases ctors
+    refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl,?_⟩
+    intro τ layout
+    cases layout
+    exact ⟨[.bool,.bool],[],rfl,rfl,rfl,rfl,by intro i t h; cases h⟩
+
+theorem someEmptyBinding :
+    Guard.Translates (ctx start) start (someGuard emptyPath) (.option .bool)
+      (BodyBindings.push start ⟨.source "",.bool,.none⟩) := by
+  refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.bind]) ?_ @emptyLookups
+  unfold someGuard
+  rw [Check.patternAt.eq_def]
+  simp only [Check.resolveCtorAt.eq_def (depth := 9), singleGuardPath]
+  rfl
+
+theorem someBareConstructor :
+    Guard.Translates (ctx start) start (someGuard nonePath) (.option (.option .bool)) start := by
+  refine Guard.checked (ctx start) 10 (pat := .ctor 1 [.ctor 0 []]) ?_ @noneLookups
+  have sub : Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none =
+      pure (.ctor 0 []) := by
+    unfold nonePath
+    rw [Check.patternAt.eq_def]
+    simp only [Check.resolveCtorAt.eq_def (depth := 8), singleGuardPath]
+    rfl
+  unfold someGuard
+  rw [Check.patternAt.eq_def]
+  simp only [Check.resolveCtorAt.eq_def (depth := 9), singleGuardPath]
+  change (do
+    let children ← [()].mapM fun _ =>
+      Check.patternAt 9 (.mk (.path nonePath) nonePath.span) (.option .bool) none
+    return Check.IPat.ctor 1 children).run start = _
+  rw [sub]
+  rfl
+
+-- The last child of Some(None) gets two units at five, three at six.
+-- Check the refutable guard and execute its condition in the real let environment.
+#eval show IO Unit from do
+  let p := someGuard nonePath
+  let ty := Check.Ty.option (.option .bool)
+  let .ok (pat,a) := (Check.patternAt 10 p ty none).run start
+    | throw (IO.userError "checker rejected Some(None)")
+  let .ok (some _,m) := (Check.missing ty [pat]).run a
+    | throw (IO.userError "Some(None) must be refutable")
+  let c := ctx m
+  let some σ := Front.lay m Front.layDepth ty | throw (IO.userError "no nested option layout")
+  let v : Open noFns σ := fun _ => varAt (c.temp "l") σ
+  let .error msg := matchPat 5 c.deeper p ty σ v
+    | throw (IO.userError "Some(None) unexpectedly translated at five")
+  unless msg == exhausted do throw (IO.userError s!"unexpected pattern rejection {msg}")
+  let .error { kind := .limit .bodyFuel, .. } := BodyLimits.pattern (scanCx c) false 5 ty p
+    | throw (IO.userError "expected a bodyFuel limit for Some(None) at five")
+  let .ok () := BodyLimits.pattern (scanCx c) false 6 ty p
+    | throw (IO.userError "scanner rejected Some(None) at six")
+  let r ← IO.ofExcept (matchPat 6 c.deeper p ty σ v)
+  unless r.lets.isEmpty && !r.isTrue do throw (IO.userError "expected a test without bindings")
+  let _ ← IO.ofExcept (r.cond (emptyΓ.extend (c.temp "l") σ))
+  IO.println "Checked Some(None) translation at five and six fuel"
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 
 open Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -383,7 +585,47 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyBindings.planReads, ``BodyBindings.valueReads, ``BodyBindings.actionReads,
     ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
     ``checkedStatements, ``checkedReached, ``writeScope, ``nameScope, ``predicateResult,
-    ``selectedKeyUnique, ``stateEntry, ``checkedRoot]
+    ``selectedKeyUnique, ``stateEntry, ``checkedRoot, ``BodyLimits.roots_installed,
+    ``BodySound.recordingAtEntry, ``BodySound.selectedTables, ``checkedRootLookup,
+    ``BodyLimits.length_le_cost, ``BodyLimits.scanCost, ``oneOfPath, ``patternCost,
+    ``actionLetCost, ``Move.cost, ``StmtPath.room, ``StmtReached.letRoom, ``tightLet,
+    ``BodyLimits.scanBlock, ``BodyLimits.BlockScan.suffix, ``BodyLimits.BlockScan.tail,
+    ``BodyLimits.Scanned.actionRoom, ``BodyLimits.Scanned.branches,
+    ``BodyLimits.Scanned.actionBlock, ``BodyLimits.Scanned.stateRecord,
+    ``StmtPath.scanned, ``StmtReached.scannedTail, ``stepIfInduction, ``actionLeaf,
+    ``actionChain, ``ActionReached.translateTail, ``missingElse, ``tightElse,
+    ``BodyLimits.BlockScan.oneOf, ``BodyLimits.BlockScan.guard, ``BodyLimits.BlockScan.matchGuard,
+    ``StmtReached.choiceRead, ``choiceRun, ``StmtReached.letCases, ``NonCall.negative,
+    ``NonCall.noProbe, ``Rhs.unannotated, ``StepRhs.unannotated, ``Rhs.nameReads,
+    ``NonCall.nameReads, ``StmtReached.drawReads, ``Separate.bind, ``Separate.binding,
+    ``Separate.move, ``StmtPath.separate, ``Frame.installName, ``Frame.afterName, ``Frame.afterChoice,
+    ``BodyLimits.BlockScan.predicateAnnotation, ``BodyLimits.BlockScan.actionAnnotation,
+    ``replayRead, ``StmtReached.notChoice, ``StmtReached.predicateRead, ``StmtReached.actionRead,
+    ``StmtReached.matchRead,
+    ``BodyLimits.BlockScan.ordinary, ``BodyLimits.BlockScan.bound, ``BodyLimits.BlockScan.draw,
+    ``NonCall.noKey, ``LetLookups.noCall, ``LetLookups.ordinary, ``LetLookups.stepReads,
+    ``LetLookups.valueReads, ``pairNoAction,
+    ``guardBoolean, ``annotationEffect, ``probeEffect, ``rhsEffect, ``Frame.afterCheck,
+    ``patternPost, ``RhsChildren.translate, ``valueCases, ``StmtReached.boundWrites,
+    ``Frame.afterStep, ``actionLet, ``actionCases, ``children, ``committedRecording,
+    ``StmtPath.recording, ``noLostRecording,
+    ``BodyLimits.Scanned.stateValue, ``directRun, ``directReturn, ``callReturn, ``stepReturn,
+    ``tailValueCall, ``noQuantifiedGuardStep,
+    ``bareConstructorShort, ``ctorPayloadsNonempty, ``bareConstructorReady,
+    ``constructorSeen, ``bareConstructorRoom, ``bareConstructorScanned,
+    ``missingState, ``guardName,
+    ``slotDepth, ``slotRoles, ``Spare.deeper, ``Spare.bind,
+    ``Spare.binding, ``Spare.move, ``StmtPath.spare, ``Frame.temp,
+    ``Guard.variableRead, ``Guard.Reads.field, ``Guard.protectedTemp, ``Guard.unchanged,
+    ``Guard.empty, ``Guard.named, ``Guard.letsAppend, ``Guard.readyAppend, ``Guard.Valid.joined,
+    ``Guard.Reads.tag, ``Guard.Reads.payload, ``Guard.Valid.wrapped,
+    ``Guard.fieldBudget, ``Guard.FieldBudget.cons, ``Guard.Fields.run, ``Guard.tupleLayout,
+    ``Guard.sameCtor, ``Guard.sameLay, ``Guard.Reads.cast, ``Guard.Fields.payload,
+    ``Guard.Lexical.frame, ``Guard.Valid.before, ``Guard.ordered, ``Guard.zipLayouts,
+    ``Guard.positionalOrder, ``Guard.fieldFound, ``Guard.namedOrder,
+    ``Guard.checked, ``Guard.matching,
+    ``someEmptyBinding, ``someBareConstructor,
+    ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do

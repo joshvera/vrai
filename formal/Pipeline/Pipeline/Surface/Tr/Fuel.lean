@@ -82,7 +82,7 @@ private theorem retry {α β : Type} (a : Side → E α) (b : Side → α → E 
       · exact FlatOrder.rel.refl
       · exact hc i j le s
 
-private theorem pat_step (name : String) (fields : List (String × List String)) (n : Nat) (p : _root_.Surface.Pattern) :
+private theorem pat_step (name : String) (fields : List PatternField) (n : Nat) (p : _root_.Surface.Pattern) :
     patBinds name fields n p = some fuelErr ∨
     patBinds name fields n p = patBinds name fields (n+1) p := by
   induction n generalizing p with
@@ -104,7 +104,7 @@ private theorem pat_step (name : String) (fields : List (String × List String))
           · exact .inr rfl
 
 @[local partial_fixpoint_monotone]
-private theorem ctor_step (name : String) (fields : List (String × List String)) (n : Nat)
+private theorem ctor_step (name : String) (fields : List PatternField) (n : Nat)
     (arms : List _root_.Surface.Arm) :
     monotone (fun i => ctorArm name fields (level n i) arms) := by
   intro i j h
@@ -208,8 +208,8 @@ private class Step (f : Side → Nat) : Prop where
   variantVals : ∀ Φ Γ cx c τ, monotone (fun j => Tr.variantVals (f j) Φ Γ cx c τ)
   typeDom : ∀ Φ Γ cx c, monotone (fun j => Tr.typeDom (f j) Φ Γ cx c)
   trFields : ∀ Φ Γ cx fs ts entries base, monotone (fun j => Tr.trFields (f j) Φ Γ cx fs ts entries base)
-  trArms : ∀ Φ Γ cx τ tmp pv arms ctors s,
-    monotone (fun j => Tr.trArms (f j) Φ Γ cx τ tmp pv arms ctors s)
+  trArms : ∀ Φ Γ cx c τ tmp pv arms ctors s,
+    monotone (fun j => Tr.trArms (f j) Φ Γ cx c τ tmp pv arms ctors s)
   trArmsSeq : ∀ Φ Γ cx τ c sty v arms, monotone (fun j => Tr.trArmsSeq (f j) Φ Γ cx τ c sty v arms)
   trBinds : ∀ Φ Γ cx τ ts pv binds body, monotone (fun j => Tr.trBinds (f j) Φ Γ cx τ ts pv binds body)
   trSeqOf : ∀ Φ Γ cx te value binders filter acc,

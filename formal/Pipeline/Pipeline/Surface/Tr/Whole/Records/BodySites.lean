@@ -175,6 +175,96 @@ theorem roots_callable {st : Check.St} {rs : RequestRoots st}
   · exact agree (Cache.table "callables" Check.St.callables)
       (by repeat first | apply List.Mem.head | apply List.Mem.tail) k
 
+section Installed
+
+variable {st : Check.St} {state : Check.Ty}
+
+private theorem selectedBind {α β : Type} {x : Except Problem α} {k : α → Except Problem β}
+    {v : β} (h : (x >>= k) = .ok v) : ∃ a, x = .ok a ∧ k a = .ok v := by
+  cases x with
+  | error _ => contradiction
+  | ok a => exact ⟨a,rfl,h⟩
+
+private theorem rootInstalled {e u r} (h : root st u e = .ok r) :
+    st.fnDefs.get? r.key = some (r.fn,r.unit) := by
+  unfold root at h
+  split at h <;> try contradiction
+  all_goals
+    simp only [pure_bind] at h
+    split at h
+    · contradiction
+    split at h
+    · split at h
+      · cases h; assumption
+      · contradiction
+    · contradiction
+
+private theorem predicateInstalled {e p} (h : predicate st state e = .ok p) :
+    st.fnDefs.get? p.val.key = some (p.val.fn,p.val.unit) := by
+  unfold predicate at h
+  obtain ⟨r,read,rest⟩ := selectedBind h
+  split at rest
+  · split at rest
+    · cases rest; exact rootInstalled read
+    · contradiction
+  · contradiction
+
+/-- Both loops accumulate tests in reverse order. A successful iteration
+retains the property of every element already collected. -/
+private theorem collectInstalled {α β : Type} {xs : List α}
+    {f : α → List β → Except Problem (ForInStep (List β))} {acc out : List β}
+    (P : β → Prop) (ok : forIn xs acc f = .ok out) (start : ∀ p ∈ acc, P p)
+    (step : ∀ x ys z, (∀ p ∈ ys, P p) → f x ys = .ok z → ∀ p ∈ z.value, P p) :
+    ∀ p ∈ out, P p := by
+  induction xs generalizing acc with
+  | nil => rw [List.forIn_nil] at ok; cases ok; exact start
+  | cons x xs ih =>
+    rw [List.forIn_cons] at ok
+    obtain ⟨z,h,rest⟩ := selectedBind ok
+    have better := step x acc z start h
+    cases z with
+    | done b => cases rest; exact better
+    | yield b => exact ih rest better
+
+/-- Each selected occurrence carries the actual declaration and home.
+The spec can change the action unit. Tests still come from the model. -/
+theorem roots_installed {rs : RequestRoots st} (selected : roots st = .ok rs) :
+    st.fnDefs.get? rs.initial.key = some (rs.initial.fn,rs.initial.unit) ∧
+    st.fnDefs.get? rs.next.key = some (rs.next.fn,rs.next.unit) ∧
+    ∀ p ∈ rs.tests, st.fnDefs.get? p.val.key = some (p.val.fn,p.val.unit) := by
+  have ok : recordedRoots st = .ok rs := by
+    unfold roots at selected
+    repeat' first | assumption | contradiction | split at selected
+  unfold recordedRoots at ok
+  split at ok <;> try contradiction
+  obtain ⟨acts,_,a⟩ := selectedBind ok
+  obtain ⟨init,first,b⟩ := selectedBind a
+  obtain ⟨next,second,c⟩ := selectedBind b
+  obtain ⟨tests,loop,last⟩ := selectedBind c
+  cases last
+  dsimp only at first second
+  refine ⟨?_,?_,?_⟩
+  · split at first <;> first | exact rootInstalled first | contradiction
+  · split at second <;> first | exact rootInstalled second | contradiction
+  · intro p mem
+    have good := List.mem_reverse.mp mem
+    refine collectInstalled (fun q => st.fnDefs.get? q.val.key = some (q.val.fn,q.val.unit))
+      loop (by simp) ?_ p good
+    intro entry acc out old run
+    split at run
+    · split at run
+      · obtain ⟨ys,inner,done⟩ := selectedBind run
+        cases done
+        refine collectInstalled _ inner old ?_
+        intro e prev z known h
+        obtain ⟨q,read,last⟩ := selectedBind h
+        cases last
+        exact List.forall_mem_cons.mpr ⟨predicateInstalled read,known⟩
+      · cases run; exact old
+    · cases run; exact old
+
+end Installed
+
 def ctors (c : Cx) : Check.Ty → List Check.Ctor
   | .option t => [⟨"None", []⟩, ⟨"Some", [⟨"0", t⟩]⟩]
   | .def_ i => match c.st.types[i]? with
@@ -182,11 +272,14 @@ def ctors (c : Cx) : Check.Ty → List Check.Ctor
     | _ => []
   | _ => []
 
-def fields (c : Cx) (t : Check.Ty) (p : Path) : List Check.Field := Id.run do
+/-- A missing declaration is distinct from a nullary constructor. -/
+def constructorFields (c : Cx) (t : Check.Ty) (p : Path) : Option (List Check.Field) :=
+  (c.lookupCtor t p).map (·.2.2)
+
+def fields (c : Cx) (t : Check.Ty) (p : Path) : Option (List Check.Field) := do
   if let .def_ i := t then
     if let some { kind := .struct fs, .. } := c.st.types[i]? then return fs
-  let name := (p.segments.getLast?.map (·.text)).getD ""
-  return ((ctors c t).find? (·.name == name) |>.map (·.fields)).getD []
+  constructorFields c t p
 
 /-- Diagnose a failed source layout separately from the 400-level
 generated range check. Include the type declaration path in cycles. -/
