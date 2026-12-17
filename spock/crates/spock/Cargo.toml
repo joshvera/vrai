@@ -19,6 +19,7 @@ name = "spock"
 path = "src/main.rs"
 
 [features]
+experimental-history-goals = ["spock_types/experimental-upstream", "spock_engine/experimental-history-goals"]
 experimental-certified-run = ["spock_engine/experimental-certified-run", "spock_types/experimental-certified-run"]
 experimental-diagnostics = ["spock_report/experimental-diagnostics"]
 

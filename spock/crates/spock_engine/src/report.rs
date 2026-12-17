@@ -189,6 +189,10 @@ impl Status {
 /// least position, so they are the same on any number of workers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Coverage {
+    #[cfg(feature = "experimental-history-goals")]
+    /// Distinct projections onto observable state fields, for history stages only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projected_distinct: Option<u64>,
     pub witnesses: Vec<(ActionId, Vec<State>)>,
     /// The actions no state found takes a step of: unreachable when `complete`, and not
     /// reached within the budget (`--max-distinct`) when not.

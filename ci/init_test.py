@@ -12,8 +12,9 @@ import elabdiff as diff
 PIPELINE = os.getenv("PIPELINE", "formal/Pipeline/.lake/build/bin/pipeline")
 BIN = Path(os.getenv("SPOCK_BIN_DIR", "spock/target/release"))
 EMPTY = "empty via_spec excluded temporal imported_empty aliased_empty".split()
-UNSAFE = "violated invalid broken contradiction false_only".split()
-SAFE = "base partial_init zero only imported_running aliased_running".split()
+EMPTY += ["expected_empty", "expected_excluded", "unchecked_empty"]
+UNSAFE = "violated invalid broken contradiction false_only unexpected_assumption unexpected_error".split()
+SAFE = "base partial_init zero only imported_running aliased_running unexpected_root".split()
 
 
 class Initialization(unittest.TestCase):
@@ -62,6 +63,37 @@ class Initialization(unittest.TestCase):
                     self.assertEqual(diff.last_json(lean)["verdict"], verdict)
                     self.assertEqual(lean.returncode, lean_exit, lean.stdout)
 
+    def test_expected_empty_init_preserves_the_raw_verdict(self):
+        with tempfile.TemporaryDirectory() as work:
+            spec = "../ci/init/roots.spock"
+            diff.dump_graphs(BIN / "examples/ast_dump", Path(work), [spec], "spock")
+            graph = Path(work) / (diff.stem(spec) + ".json")
+            for model, verdict, graded_exit, raw_exit in [
+                ("expected_empty", "empty_init", 0, 150),
+                ("expected_excluded", "empty_init", 0, 150),
+                ("unchecked_empty", "empty_init", 150, 150),
+                ("unexpected_root", "safe", 1, 0),
+                ("unexpected_assumption", "unsafe", 1, 10),
+                ("unexpected_error", "unsafe", 150, 150),
+            ]:
+                with self.subTest(model=model):
+                    lean = diff.run([PIPELINE, "verdict", graph, model], timeout=120)
+                    line = diff.last_json(lean)
+                    self.assertEqual((line["model"], line["verdict"]), (model, verdict))
+                    self.assertEqual(lean.returncode, 150 if verdict == "empty_init" else 0)
+                    self.assertIn("expect", line["ignored"])
+                    for raw in (False, True):
+                        cmd = [BIN / "spock", "check", "--no-cache", "--json", "--model", model]
+                        if raw:
+                            cmd.append("--ignore-expect")
+                        rust = diff.run([*cmd, "ci/init/roots.spock"], timeout=120)
+                        report = diff.last_json(rust)
+                        self.assertEqual(rust.returncode, raw_exit if raw else graded_exit, report)
+                        self.assertEqual(report["expected"], "empty_init")
+                        self.assertEqual(diff.spock_class(report), verdict)
+                        self.assertIs(report["expectation_matched"], graded_exit == 0)
+                        self.assertIs(report["passed"], rust.returncode == 0)
+
     def test_sources(self):
         with tempfile.TemporaryDirectory() as work:
             ast = Path(work) / "src"
@@ -79,7 +111,7 @@ class Initialization(unittest.TestCase):
                                      "empty_init" if m in EMPTY else "unsafe" if m in UNSAFE else "safe")
                     self.assertEqual(row["class"], "empty_init" if m in EMPTY else "agree")
                     if m in EMPTY:
-                        self.assertEqual(row["plain"]["generated"], 2 if m == "excluded" else 0)
+                        self.assertEqual(row["plain"]["generated"], 2 if m in ("excluded", "expected_excluded") else 0)
                     if m in SAFE:
                         self.assertTrue(row["counts_compared"])
                     if m in ("imported_running", "aliased_running"):
