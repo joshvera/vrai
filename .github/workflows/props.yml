@@ -62,6 +62,8 @@ jobs:
 
       - uses: extractions/setup-just@v3
       - uses: ./.github/actions/spock-bins
+      - name: Exercise unlisted, refused and synthesized requests
+        run: just temporal-inventory-controls
       - name: Reconcile the temporal requests with fresh Rust exports
         run: just temporal-inventory-write
       - uses: actions/upload-artifact@v4
