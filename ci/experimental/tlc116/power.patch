@@ -1,0 +1,30 @@
+diff --git a/script/spock/tla2spock.py b/script/spock/tla2spock.py
+--- a/script/spock/tla2spock.py
++++ b/script/spock/tla2spock.py
+@@ -971,8 +971,10 @@
+             return (f"fn {name}(a: Int, b: Int) -> Int {{ if b <= 0 {{ {fi} }} else {{ let r = a % b; "
+                     f"if r < 0 {{ r + b }} else {{ r }} }} }}")
+         if kind == "pow":
+-            # TLC: the exponent must be natural, 0^0 is undefined, and overflow is an error.
+-            return (f"fn {name}(a: Int, b: Int) -> Int {{ if b < 0 || (a == 0 && b == 0) {{ {fi} }} "
++            # Check certain overflow before descending: mult only runs while unwinding.
++            # Keep b == 31 for (-2)^31 and the closed forms for |a| <= 1.
++            return (f"fn {name}(a: Int, b: Int) -> Int {{ if b < 0 || (a == 0 && b == 0) "
++                    f"|| (b > 31 && (a < 0 - 1 || a > 1)) {{ {fi} }} "
+                     f"else {{ {self.helper('powr', t)}(a, b) }} }}")
+         if kind == "powr":
+             # |a| <= 1 has a closed form; otherwise b > 31 overflows, so the recursion stays shallow.
+diff --git a/script/spock/tests/test_spock.py b/script/spock/tests/test_spock.py
+--- a/script/spock/tests/test_spock.py
++++ b/script/spock/tests/test_spock.py
+@@ -90,6 +90,10 @@
+     "pow_minus_one": (eq(op("Int", "POW", I(-1), I(1692523605)), I(-1)), PASS),
+     "pow_one": (eq(op("Int", "POW", I(1), I(5043575)), I(1)), PASS),
+     "pow_overflow": (op("Bool", "GT", op("Int", "POW", I(2), I(40)), I(0)), ERROR),
++    "pow_zero": (eq(op("Int", "POW", I(0), I(100001)), I(0)), PASS),
++    "pow_signed_min": (eq(op("Int", "POW", I(-2), I(31)), op("Int", "MINUS", I(-2147483647), I(1))), PASS),
++    "pow_signed_overflow": (eq(op("Int", "POW", I(2), I(31)), I(0)), ERROR),
++    "pow_deep": (eq(op("Int", "POW", I(2), I(100001)), I(0)), ERROR),
+     # laziness: a function in a tuple is evaluated only where applied; DOMAIN builds it
+     "tuple_lazy": (lazy_pair(1), PASS),
+     "tuple_picks_bad": (lazy_pair(2), ERROR),

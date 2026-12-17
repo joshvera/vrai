@@ -16,16 +16,26 @@ class FreshSweep(unittest.TestCase):
         old = r.load_expected()
         current = r.load_expected(fresh.current_pairs())
         self.assertEqual(current.pairs_digest,
-                         "4c79026a725dfdcd7b02b66e7a86e4c441916f24c1bdcdf6b7f0739411df4979")
+                         "315dba573644f0d699c9bb03394c6f7a21970a9e4b804d4907f64f7278c78a64")
         for key, rows in current.extracts.items():
             for now, before in zip(rows, old.extracts[key], strict=True):
                 self.assertNotEqual(now["right"], before["right"])
                 self.assertEqual(dict(now, right=before["right"]), before)
         first = current.extracts[r.INIT_ORDER]
         for stale in (old.extracts[r.INIT_ORDER], [dict(first[0], right=first[0]["right"].replace(
-                "init.$l1", "init.$l0"))]):
+                "$l:1:init", "$l:0:init"))]):
             with self.assertRaisesRegex(ValueError, "right"):
                 r.validate_rows(stale, first, "init_order")
+
+    def test_subset_binders_keep_their_roles_and_scope(self):
+        rows = r.load_expected(fresh.current_pairs()).extracts["specs/bcast_folklore.spock", "four"]
+        for name, wrong in (("$subsetX:0:State::receive", "$subsetS:0:State::receive"),
+                            ("$subsetS:0:State::receive", "$subsetS:0:State::step")):
+            with self.subTest(name=name):
+                self.assertEqual(rows[0]["right"].count(name), 2)
+                stale = dict(rows[0], right=rows[0]["right"].replace(name, wrong, 1))
+                with self.assertRaisesRegex(ValueError, "right"):
+                    r.validate_rows([stale], rows, "bcast_folklore")
 
     def test_compared_models_and_alias_transition(self):
         for record in r.load_expected().comparisons:
