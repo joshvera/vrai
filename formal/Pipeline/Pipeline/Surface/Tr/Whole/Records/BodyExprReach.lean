@@ -525,12 +525,8 @@ theorem Exports.frame (h : Exports b u) (frame : BodyStmt.Frame b Γ c) :
 /-- Checker history still needed at a match. Direct patterns use their
 actual run. Only an expanded alternative needs a separate check with
 the same incoming scope and the first alternative's visible exports. -/
-structure ArmHistory (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
+structure PatternReads (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
     (b : St) (w : Option Check.Ty) : Prop where
-  restore : ∀ {pre i post s hint}, armOrder arms b w (pre ++ i :: post) →
-    Prefix d arms input b pre w s hint → Preserves b s
-  modes : ∀ {p e a u hint}, RowAt d arms input target b w p e a u hint →
-    u.staticOnly = a.staticOnly
   lookups : ∀ {p e a u hint}, RowAt d arms input target b w p e a u hint →
     BodyStmt.Guard.Lookups c d a p input
   alternatives : ∀ {ps sp e a u hint q},
@@ -538,6 +534,14 @@ structure ArmHistory (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.
     Alternative (.mk (.or ps) sp) q → (∀ xs s, q ≠ Pattern.mk (.or xs) s) →
     ∃ j s pat m, Preserves a s ∧ (Check.patternAt j q input none).run s = .ok (pat,m) ∧
       BodyStmt.Guard.Lookups c j s q input ∧ Exports m u
+
+structure ArmHistory (c : Cx) (d : Nat) (arms : List Arm) (input target : Check.Ty)
+    (b : St) (w : Option Check.Ty) : Prop extends
+    PatternReads c d arms input target b w where
+  restore : ∀ {pre i post s hint}, armOrder arms b w (pre ++ i :: post) →
+    Prefix d arms input b pre w s hint → Preserves b s
+  modes : ∀ {p e a u hint}, RowAt d arms input target b w p e a u hint →
+    u.staticOnly = a.staticOnly
 
 theorem Alternative.root {p q} (h : Alternative p q) :
     p = q ∨ ∃ ps sp, p = Pattern.mk (.or ps) sp := by
@@ -551,6 +555,17 @@ theorem Alternative.root {p q} (h : Alternative p q) :
 variable {arms : List Arm} {input target t : Check.Ty} {p q : Pattern} {a : St}
   {hint : Option Check.Ty} {Φ : FnTyEnv} {σ : Ty}
 
+theorem ArmHistory.replay {p e hint q} (h : ArmHistory c d arms input target b w)
+    (row : RowAt d arms input target b w p e a u hint)
+    (choice : Alternative p q) (single : ∀ ps sp, q ≠ Pattern.mk (.or ps) sp) :
+    ∃ j s pat m, Preserves a s ∧ (Check.patternAt j q input none).run s = .ok (pat,m) ∧
+      BodyStmt.Guard.Lookups c j s q input ∧ Exports m u := by
+  rcases choice.root with rfl | ⟨ps,sp,rfl⟩
+  · obtain ⟨pat,test⟩ := row.pattern
+    exact ⟨d,a,pat,u,⟨rfl,rfl,rfl,rfl,rfl⟩,test,h.lookups row,
+      ⟨rfl,rfl,rfl,rfl,rfl,fun _ _ _ hit => ⟨_,hit⟩⟩⟩
+  · exact h.alternatives row choice single
+
 theorem ArmHistory.prepare (h : ArmHistory c d arms input target b w)
     (fresh : MatchScope c) (frame : Frame st b Γ c) (row : RowAt d arms input target b w p x a u hint)
     (choice : Alternative p q) (single : ∀ ps sp, q ≠ Pattern.mk (.or ps) sp)
@@ -563,14 +578,7 @@ theorem ArmHistory.prepare (h : ArmHistory c d arms input target b w)
       Frame st u (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx := by
   obtain ⟨_,_,_,_,_,order,pre,_,entered⟩ := row.start
   have start := (frame.transport (h.restore order pre)).entered entered
-  have replay : ∃ j s pat m, Preserves a s ∧ (Check.patternAt j q input none).run s = .ok (pat,m) ∧
-      BodyStmt.Guard.Lookups c j s q input ∧ Exports m u := by
-    rcases choice.root with rfl | ⟨ps,sp,rfl⟩
-    · obtain ⟨pat,test⟩ := row.pattern
-      exact ⟨d,a,pat,u,⟨rfl,rfl,rfl,rfl,rfl⟩,test,h.lookups row,
-        ⟨rfl,rfl,rfl,rfl,rfl,fun _ _ _ hit => ⟨_,hit⟩⟩⟩
-    · exact h.alternatives row choice single
-  obtain ⟨j,s,pat,m,same,test,look,exported⟩ := replay
+  obtain ⟨j,s,pat,m,same,test,look,exported⟩ := h.replay row choice single
   let v : Open Φ σ := fun _ => varAt (c.temp "ms") σ
   rw [(narrowPattern (σ := σ) (v := v) (c := c) (p := q) (n := fuel) origin).2] at scan
   obtain ⟨r,hit,ok⟩ := BodyStmt.Guard.checked c j test look (c := c.deeper) (v := v)

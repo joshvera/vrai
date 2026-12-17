@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 import Pipeline.Surface.Tr.Whole.Records.BodyExprScan
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDigits
@@ -1192,7 +1193,7 @@ def MatchHistory (d n : Nat) (c : Cx) (b : St) (x : SExpr) (arms : List Arm)
     (t = y.ty ∨ (Check.narrowsToNat y.ty .nat = true ∧ t = .nat)) →
     c.checkTy x.sp = .ok t →
     (∀ i, t = .def_ i → c.st.opaqueTys.contains i = false) ∧
-    ArmHistory c d arms y.ty v.ty a w ∧ FlatHistory c d arms y.ty v.ty a w t k
+    PatternFacts c d arms y.ty v.ty a w k
 
 /-- Every translation of an arm body uses its original checker input,
 even when reached through an alternative or a repeated wildcard. -/
@@ -1206,7 +1207,8 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
   intro k y a t σ s fuel child schedule origin recorded layout translated
   subst n
   have go := descend.toDescent
-  obtain ⟨visible,rows,flat⟩ := history rfl child schedule origin recorded
+  obtain ⟨visible,facts⟩ := history rfl child schedule origin recorded
+  obtain ⟨rows,flat⟩ := facts.history schedule origin
   have scan : ArmScan cx t k arms := (go.budget path).2.2.2 plain k t rfl recorded
   have start := frame.transport (go.stable (.scrutinee path plain) child)
   have scrutinee : Front.lay cx.st Front.layDepth y.ty = some σ := by
@@ -1855,7 +1857,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     refine ⟨target,rawLayout,go.matchTerm history plain reached.toFrame reached.path checked read ?_⟩
     have descend : ScopedDescent rs depth Φ Γ c := ⟨go,fun _ _ => atScope _⟩
     apply descend.matchBranches plain reached.toFrame reached.path rawLayout
-    sorry -- [patternHistory] ICR#4 constructor reads, prefix scope and modes, alternative and flat binding agreement
+    sorry -- [patternFacts] visibility, local checker effects, ICR#4 reads, alternative exports and named or positional payload writes
   | floatLit _ | charLit _ | strLit _ =>
     rw [Check.exprBodyAt.eq_def] at checked
     simp only [_root_.Surface.Expr.k,StateT.run_bind,StateT.run_get,pure_bind,

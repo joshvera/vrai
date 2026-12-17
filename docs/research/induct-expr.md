@@ -167,17 +167,31 @@ of the lexical frame and the applicable recording observations.
   the checker joins sibling types. `sourceRows_indices` recovers source
   order for exhaustiveness and the first arm's `plain` metadata.
 
-Checkpoint 14 derives `VisitPath.matchScope` and `VisitPath.entrySpace`
-from the request root, statement prefix and expression edges. The proof
-tracks source names, the receiver and the tuple and let slots through
-pattern writes. Neither a nested match nor a guarded map value can
-overwrite a live binding with its temporaries.
+Checkpoint 14 narrows two obligations. The local example still has
+28 named `sorry` sites. `patternFacts` and `scanVisits` replace
+`patternHistory` and `scanPathBudget` respectively.
 
-Checkpoint 13 proves `ScopedDescent.matchBranches` for uncoerced value
-matches. The local example still has 28 named `sorry` sites. The new
-`patternHistory` obligation replaces `matchBranches`. It asks for checker
-facts about pattern scopes and lookups. It contains no premise that a
-branch body translates.
+* [BodyExprScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprScope.lean)
+  derives `VisitPath.matchScope` and `VisitPath.entrySpace` from the
+  request root, statement prefix and expression edges. The proof tracks
+  source names, the receiver and the tuple and let slots through pattern
+  writes. Match and map temporaries cannot overwrite these bindings.
+* [BodyExprPattern](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprPattern.lean)
+  proves `ArmEffects.restore` by induction on the actual checker prefix.
+  Each pattern can extend the fresh scope, and its body must preserve
+  the resulting lexical state. Closing the scope restores the incoming
+  frame. `ArmEffects.mode` recovers the recording mode from the same
+  local pattern effect.
+* `pickedArm` recovers the source pattern and body together from a
+  successful `ctorArm` search. `flatLeaf` follows nested alternatives.
+  `ArmHistory.flat` recovers a checked row and proves agreement without
+  field writes for wildcards and bare constructors. The latter uses the
+  ICR#4 lookup premise to exclude a whole-value binder. Only named and
+  positional payloads need `PayloadHistory`.
+
+Checkpoint 13 proved `ScopedDescent.matchBranches` for uncoerced value
+matches. Its checker premises contain no assumption that a branch body
+translates.
 
 Checkpoint 12 supplied `Descent.matchTerm`, which translates the scrutinee
 by induction with one less unit of fuel. `TypeHistory` identifies the
@@ -203,14 +217,12 @@ Direct bit-vector literals use the existing `trAt` shortcut.
   through earlier successes. Only a non-fuel refusal permits ordered
   retry after a flat attempt.
 
-Two dependencies remain for this step. `patternHistory` needs visibility
-of the variant, scope restoration after
-the prefix, recording modes, and constructor lookup agreement between
-the checker run and the final context. Expanded alternatives must
-export the names and types used by the shared body. Flat selections
-must correspond to a checked row and the same visible field bindings.
-The second dependency, `scanVisits`, is discussed below. Action matches
-are outside this value rule.
+`patternFacts` still needs variant visibility, the local pattern and
+body effects above, constructor lookup agreement and a replay of
+expanded alternatives exporting the bindings used by the shared body.
+Selected payloads need agreement of the field indices and visible names
+with the checker. `scanVisits` is discussed below. Action matches are
+outside this value rule.
 
 Checkpoint 11 replaces `lessOrSubset` with `subsetLeft`. For an
 uncoerced `<=`, `lessRun` derives Bool and classifies the checked pair.
@@ -400,9 +412,9 @@ and calls with active signatures still need coverage. The local example
 exports no soundness theorem. The three whole models remain regression
 targets for the general proof.
 
-`experimental-whole-batch` builds `BodyExpr` and `BodyExprMatch` and runs
+`experimental-whole-batch` builds the expression modules and runs
 [WholeBodyExprTest](../../formal/Pipeline/scripts/WholeBodyExprTest.lean).
-It checks 191 named results for dependencies outside `propext`,
+It checks 198 named results for dependencies outside `propext`,
 `Classical.choice` and `Quot.sound`. The unfinished example is excluded.
 The match controls evaluate both outcomes of a Boolean match whose
 first arm is an empty sequence typed by a later wildcard. A separate

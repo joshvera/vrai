@@ -205,9 +205,9 @@ experimental-whole-batch:
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
     lake env lean -j1 scripts/CheckerScheduleTest.lean | tee "$log"
     grep -Fxq 'Verified 18 checker schedule axiom reports' "$log"
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprCases SpockIR.Eval
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExpr Pipeline.Surface.Tr.Whole.Records.BodyExprMatch Pipeline.Surface.Tr.Whole.Records.BodyExprScope Pipeline.Surface.Tr.Whole.Records.BodyExprScan Pipeline.Surface.Tr.Whole.Records.BodyExprPattern Pipeline.Surface.Tr.Whole.Records.BodyExprCases SpockIR.Eval
     lake env lean -j1 scripts/WholeBodyExprTest.lean | tee "$log"
-    grep -Fxq 'Verified 191 expression axiom reports' "$log"
+    grep -Fxq 'Verified 198 expression axiom reports' "$log"
     grep -Fxq 'Checked scalar comparisons, shifts and xor in both operand orders' "$log"
     grep -Fxq 'Checked arithmetic pairs and flattened chains at the fuel boundary' "$log"
     grep -Fxq 'Checked tuple projections, sequence offsets and typed map keys' "$log"

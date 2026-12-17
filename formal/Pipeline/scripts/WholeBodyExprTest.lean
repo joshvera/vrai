@@ -57,6 +57,8 @@ example (q : Quant) (bs : List Binder) (b : Block) (sp : Span) :
     ``ArmSchedule.atArm, ``Stops.always, ``boundLets, ``QueueScan.ordered, ``narrowPattern,
     ``fieldLayouts, ``Payloads.aligned, ``matchPayloads, ``FlatScan.chain, ``ArmScan.plan,
     ``msProtected, ``Frame.entered, ``Frame.matchScope, ``Exports.frame, ``Alternative.root,
+    ``ArmEffects.restore, ``ArmEffects.mode, ``pickedArm, ``flatLeaf,
+    ``ArmHistory.replay, ``ArmHistory.flat, ``PatternFacts.history,
     ``ArmHistory.prepare, ``ChainEnv.keep, ``Frame.held, ``FieldWrites.install,
     ``ScopedDescent.matchBranches]
   for thm in proofs do
