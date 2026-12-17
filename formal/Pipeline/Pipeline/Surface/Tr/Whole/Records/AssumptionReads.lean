@@ -49,7 +49,7 @@ def expressionSites (cs : List Constants.Binding) (cx : Cx) :
     return (← expressionSites cs cx k l) ++ (← expressionSites cs cx k r)
   | k+5,.mk (.call (.mk (.path p) _) []) _ => do
     let .fn key ← resolve cx p.span | none
-    guard (!cx.stack.contains key && (cx.recs.lookup key).isNone)
+    guard (!cx.active.contains key && (cx.recs.lookup key).isNone)
     let (f,u) ← cx.st.fnDefs.get? key
     let some (.fn [] _) := cx.st.callables.get? key | none
     guard (f.kind == .fn && f.selfParam.isNone && f.params.isEmpty)

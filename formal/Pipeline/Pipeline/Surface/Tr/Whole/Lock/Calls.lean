@@ -14,7 +14,7 @@ def checkCx (st : Check.St) (ls : List (String × Var)) : Cx :=
   { (invRef.caller st) with locals := ls }
 def callee (st : Check.St) : Cx :=
   { st,unit := 0,key := "State::lock_cs",fn := "State::lock_cs",
-    stack := ["State::lock_cs","lock_inv"],self := some "self" }
+    stack := ["State::lock_cs","State::lock_inv"],self := some "self" }
 
 def heldBy (s : Δ "self" = some State) (p : Δ w = some .int) :=
   let body := holder (Δ := Δ.extend "State::lock_cs.p" .int)
@@ -68,7 +68,7 @@ theorem Sites.inlineHelper (h : Sites st) (a : Argument ls x v w) (s : Δ "self"
   rw [inlineFn]
   simp only [sc.sites.helperDef,helper,Witness.receiver,sc.sites.helperSig,List.mapM_cons,
     List.mapM_nil,lay,show c.lay Proc = .ok .int from rfl,show c.lay .bool = .ok .bool from rfl,
-    sc.unit,show c.recs = [] from rfl,show c.stack = ["lock_inv"] from rfl,fresh',
+    sc.unit,show c.recs = [] from rfl,show c.active = ["State::lock_inv"] from rfl,fresh',
     Bind.bind,Except.bind,pure,Except.pure]
   erw [h.bindHelper (k := k) a s p]
   erw [h.plain.want (c := {c with key := "State::lock_cs"}) inCs.sp]
