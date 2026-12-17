@@ -376,7 +376,7 @@ private def armStart (d : Nat) (t : CTy) (want : Option CTy) (xs : Arms)
   if want.isNone then
     if let some i ← order.findM? fun i => do
         let .mk _ body _ := xs[i]!
-        return !(← Check.needsContextAt d body) then
+        return !(← Check.needsContext body) then
       order := i :: order.filter (· != i)
   let mut w := want
   for i in order do

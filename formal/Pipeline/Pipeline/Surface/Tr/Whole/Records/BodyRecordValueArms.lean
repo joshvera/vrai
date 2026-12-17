@@ -22,14 +22,14 @@ variable {d n i : Nat} {b u z st : St} {xs : Arms} {s : Span} {e : SExpr}
 private def inputs (xs : Arms) : List (_root_.Surface.Arm × Option SExpr) :=
   xs.map (·,none)
 
-private def candidate (d : Nat) (xs : Arms) (i : Nat) : M Bool := do
+private def candidate (xs : Arms) (i : Nat) : M Bool := do
   let .mk _ body _ := (inputs xs)[i]!.1
-  return !(← Check.needsContextAt d body)
+  return !(← Check.needsContext body)
 
 private theorem chosen {indices : List Nat} {f : Nat → M Bool}
     (run : (indices.findM? f).run b = .ok (some i,u)) : i ∈ indices := by
   induction indices generalizing b with
-  | nil => contradiction
+  | nil => rw [List.findM?] at run; cases run
   | cons x xs ih =>
     rw [List.findM?] at run
     obtain ⟨yes,m,_,rest⟩ := bindRun run
@@ -37,16 +37,16 @@ private theorem chosen {indices : List Nat} {f : Nat → M Bool}
     · exact .tail _ (ih rest)
     · cases rest; exact .head _
 
-def InferenceOrder (d : Nat) (xs : Arms) (want : Option CTy) (u a : St)
+def InferenceOrder (xs : Arms) (want : Option CTy) (u a : St)
     (order : List Nat) : Prop :=
   (want.isSome = true ∧ a = u ∧ order = List.range xs.length) ∨
   (want = none ∧ ∃ picked,
-    ((List.range xs.length).findM? (candidate d xs)).run u = .ok (picked,a) ∧
+    ((List.range xs.length).findM? (candidate xs)).run u = .ok (picked,a) ∧
     order = match picked with
       | none => List.range xs.length
       | some i => i :: (List.range xs.length).filter (· != i))
 
-theorem InferenceOrder.perm (h : InferenceOrder d xs want u b order) :
+theorem InferenceOrder.perm (h : InferenceOrder xs want u b order) :
     order.Perm (List.range xs.length) := by
   rcases h with ⟨_,_,rfl⟩ | ⟨_,picked,run,rfl⟩
   · exact .refl _
@@ -83,19 +83,19 @@ private def loopValues (d : Nat) (xs : Arms) (s : Span) (t : CTy)
 private theorem orderRun
     (run : (Check.exprBodyAt (d+1) (.mk (.match_ e xs) s) want).run b = .ok (raw,z)) :
     ∃ v u a order, (Check.exprAt d e none).run b = .ok (v,u) ∧
-      InferenceOrder d xs want u a order ∧
+      InferenceOrder xs want u a order ∧
       (loopValues d xs s v.ty want none order []).run a = .ok (raw,z) := by
   rw [Check.exprBodyAt.eq_def] at run
   simp only [_root_.Surface.Expr.k] at run
   obtain ⟨v,u,expr,rest⟩ := bindRun run
   cases want with
   | some w =>
-    simp only [Option.isNone_some,Bool.false_eq_true,↓reduceIte,pure_bind,List.length_map] at rest
+    simp only [Option.isNone_some,Bool.false_eq_true,↓reduceIte,List.length_map] at rest
     exact ⟨v,u,u,_,expr,.inl ⟨rfl,rfl,rfl⟩,rest⟩
   | none =>
-    simp only [Option.isNone_none,↓reduceIte,List.length_map,bind_assoc] at rest
+    simp only [Option.isNone_none,↓reduceIte,List.length_map] at rest
     obtain ⟨picked,a,probe,later⟩ := bindRun rest
-    cases picked <;> try simp only [pure_bind] at later
+    cases picked
     case none => exact ⟨v,u,a,_,expr,.inr ⟨rfl,none,probe,rfl⟩,later⟩
     case some i => exact ⟨v,u,a,_,expr,.inr ⟨rfl,some i,probe,rfl⟩,later⟩
 
@@ -144,6 +144,7 @@ private theorem loopRun (bounds : ∀ i ∈ order, i < xs.length)
     all_goals
       obtain ⟨_,finish,check,done⟩ := bindRun run
       cases done
+    all_goals
       refine ⟨[],_,.done,?_⟩
       rw [List.append_nil]
       exact ⟨check,rfl,rfl⟩
@@ -155,11 +156,11 @@ private theorem loopRun (bounds : ∀ i ∈ order, i < xs.length)
     have read : (inputs xs)[i]! = (.mk p body sp,none) := by
       rw [getElem!_pos _ _ (by simp [inputs,lt])]
       simp only [inputs,List.getElem_map,eq]
-    simp only [loopValues,List.forIn_cons,read,bind_assoc,pure_bind] at run
-    obtain ⟨⟨_,_⟩,next,head,later⟩ := bindRun run
+    simp only [loopValues,List.forIn_cons,read,bind_assoc] at run
+    obtain ⟨⟨pat,v⟩,next,head,later⟩ := bindRun run
     obtain ⟨a,y,enter,inside,leave⟩ := scopeRun head
-    obtain ⟨pat,m,pattern,branch⟩ := bindRun inside
-    obtain ⟨v,_,expr,last⟩ := bindRun branch
+    obtain ⟨_,m,pattern,branch⟩ := bindRun inside
+    obtain ⟨_,_,expr,last⟩ := bindRun branch
     cases last
     cases want with
     | none =>
@@ -183,7 +184,7 @@ theorem valueMatch {rs : BodyLimits.RequestRoots st} {Γ : TyEnv} {c : Cx}
     {result : V} {τ : Ty} {after : St}
     (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after n Γ c τ) :
     ∃ v u a order rows finish, (Check.exprAt d e none).run b = .ok (v,u) ∧
-      InferenceOrder d xs want u a order ∧ ValueRuns d xs v.ty a want order rows finish ∧
+      InferenceOrder xs want u a order ∧ ValueRuns d xs v.ty a want order rows finish ∧
       (Check.exhaustive v.ty (covered xs rows) s).run finish = .ok ((),z) ∧
       joined want (seed want none rows) rows = some raw.ty ∧
       raw.plain = ((sourceRows xs.length rows).head?.map (·.2.2.plain)).getD .none := by
@@ -209,7 +210,7 @@ private theorem rowRun {pat : IPat} {v : V}
 /-- Find the exact pattern and body which supply the restored row.
 The child's expectation is the one in force at its checker visit. -/
 theorem ValueRuns.source {a : St} {p : Pattern} {body : SExpr} {sp : Span}
-    (picked : InferenceOrder d xs want u a order)
+    (picked : InferenceOrder xs want u a order)
     (runs : ValueRuns d xs t a want order rows z)
     (pos : xs[i]? = some (.mk p body sp)) :
     ∃ pat v q entry m w y, (sourceRows xs.length rows)[i]? = some (i,pat,v) ∧
