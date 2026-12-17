@@ -61,9 +61,12 @@ caller environment. Successful enumeration of an expression domain adds
 `mapDomain` before the binder write and the ordered pattern lets.
 
 `outerProbe` proves that quotation cannot introduce a fuel failure.
-The parent still has to show that the separate `tyDom` visit cannot
-exhaust its allowance when the translator attempts enumeration. It
-also has to provide the checked frame for the selected suffix.
+For a closed expression domain, `closedDomain` and `closedBudget`
+give the exact cost of the separate `tyDom` visit. Bool and atom types
+cost one. Each enclosing set adds two, including when the powerset is
+symbolic. `nestedProbeBudget` checks the cutoff at four and five units.
+The parent must derive the numeric bound from the scan, show that the
+typed probe has enough fuel, and provide the selected suffix frame.
 `outerRetryBoundary` tests exhaustion and ordinary refusal with the
 same probe at zero and one. `outerBoolName` applies the composition
 lemma at a typed Boolean binder using just the ordinary name write.

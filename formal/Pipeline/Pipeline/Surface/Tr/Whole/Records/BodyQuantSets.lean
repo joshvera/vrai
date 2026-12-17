@@ -141,6 +141,84 @@ theorem singleSet {v : V} {z : St}
   rw [tr,plain]
   simp only [read,Bind.bind,Except.bind,term] <;> rfl
 
+/-- Cost of tyDom on a closed expression element type. Each powerset
+visits typeDom before returning to tyDom on its element. -/
+def closedCost : Check.Ty → Nat
+  | .set t => closedCost t + 2
+  | _ => 1
+
+private theorem closedDispatch {t : Check.Ty} (closed : cx.closedValues t = true) :
+    typeDom (k+1) Φ Γ cx t = tyDom k Φ Γ cx t := by
+  cases t <;> rw [Cx.closedValues] at closed <;> try contradiction
+  case def_ id =>
+    cases hit : cx.st.types[id]? <;> rw [hit] at closed <;> try contradiction
+    rename_i item
+    obtain ⟨name,kind⟩ := item
+    cases kind <;> try contradiction
+    rw [typeDom.eq_def]
+    simp only [hit] <;> rfl
+  all_goals rw [typeDom.eq_def] <;> rfl
+
+private theorem powersetDomain {t : Check.Ty} {σ : Ty} {v : Tm Φ Γ (.set σ)}
+    (child : typeDom k Φ Γ cx t = .ok ⟨.set σ,v⟩) :
+    ∃ τ u, tyDom (k+1) Φ Γ cx (.set t) = .ok ⟨.set τ,u⟩ := by
+  rw [tyDom.eq_def]
+  simp only [child,Bind.bind,Except.bind,setElem,STm.at,Tm.at?,↓reduceDIte,Tm.cast,pure,Except.pure]
+  split
+  · split <;> exact ⟨_,_,rfl⟩
+  · exact ⟨_,_,rfl⟩
+
+/-- Exact threshold for the second visit on a closed expression
+domain. The symbolic powerset fallback still pays for its element. -/
+theorem closedDomain {t : Check.Ty} (closed : cx.closedValues t = true) :
+    if closedCost t ≤ k then ∃ σ u, tyDom k Φ Γ cx t = .ok ⟨.set σ,u⟩
+    else tyDom k Φ Γ cx t = .error exhausted := by
+  induction k using Nat.strongRecOn generalizing t with
+  | ind k ih =>
+    cases k with
+    | zero =>
+      have cost : 0 < closedCost t := by cases t <;> simp [closedCost]
+      rw [if_neg (show ¬ closedCost t ≤ 0 by omega),tyDom.eq_def] <;> rfl
+    | succ k =>
+      cases t <;> rw [Cx.closedValues] at closed <;> try contradiction
+      case bool =>
+        rw [if_pos (show closedCost .bool ≤ k+1 by simp [closedCost]),tyDom.eq_def]
+        exact ⟨_,_,rfl⟩
+      case def_ id =>
+        cases hit : cx.st.types[id]? <;> rw [hit] at closed <;> try contradiction
+        rename_i item
+        obtain ⟨name,kind⟩ := item
+        cases kind <;> try contradiction
+        rw [if_pos (show closedCost (.def_ id) ≤ k+1 by simp [closedCost]),tyDom.eq_def]
+        simp only [hit]
+        exact ⟨_,_,rfl⟩
+      case set t =>
+        rw [closedCost]
+        cases k with
+        | zero =>
+          rw [if_neg (show ¬ closedCost t + 2 ≤ 1 by omega),tyDom.eq_def,typeDom.eq_def] <;> rfl
+        | succ k =>
+          have prev := ih k (by omega) (t := t) closed
+          by_cases enough : closedCost t ≤ k
+          · rw [if_pos enough] at prev
+            rw [if_pos (show closedCost t + 2 ≤ k+2 by omega)]
+            obtain ⟨σ,v,term⟩ := prev
+            exact powersetDomain ((closedDispatch closed).trans term)
+          · rw [if_neg enough] at prev
+            rw [if_neg (show ¬ closedCost t + 2 ≤ k+2 by omega),tyDom.eq_def,
+              closedDispatch closed,prev] <;> rfl
+
+theorem closedBudget {t : Check.Ty} (closed : cx.closedValues t = true) :
+    tyDom k Φ Γ cx t ≠ .error exhausted ↔ closedCost t ≤ k := by
+  have spec := closedDomain (k := k) (Φ := Φ) (Γ := Γ) closed
+  split at spec
+  · rename_i enough
+    obtain ⟨σ,v,hit⟩ := spec
+    rw [hit]
+    exact ⟨fun _ => enough,fun _ => nofun⟩
+  · rename_i low
+    exact ⟨fun ne => False.elim (ne spec),fun enough => False.elim (low enough)⟩
+
 /-- The outer type probe runs in the original environment. Only
 quotation changes its target environment for an expression domain. -/
 def outerElems (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
@@ -188,7 +266,8 @@ theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
     {u : Tm Φ Γ (.set σ)} {x : Var} {ls : List (PLet Φ)} {next : Cx}
     (read : binderDom (k+1) Φ Γ cx p.sp dom = .ok (⟨.set σ,u⟩,t,typed))
     (bind : bindPat (Φ := Φ) (k+1) cx p t σ = .ok (x,ls,next))
-    (paid : (typed || cx.closedValues t) = true → tyDom (k+1) Φ Γ cx t ≠ .error exhausted)
+    (paid : if typed then tyDom (k+1) Φ Γ cx t ≠ .error exhausted
+            else cx.closedValues t = true → closedCost t ≤ k+1)
     (child : let Δ := (unionEnv (k+1) Φ Γ cx t σ typed).extend x σ
              BodyStmt.Ready ls Δ ∧
                ∃ v, trUnion (k+1) Φ (BodyStmt.letEnv ls Δ) next τ (b :: bs) value filter = .ok v) :
@@ -205,7 +284,7 @@ theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
   cases typed with
   | true =>
     obtain ⟨_,inner⟩ := suffix Γ rfl
-    have safe := outerProbe σ Γ (paid (by simp))
+    have safe := outerProbe σ Γ (show tyDom (k+1) Φ Γ cx t ≠ .error exhausted from paid)
     cases result : outerElems (k+1) Φ Γ cx t σ Γ with
     | ok elems =>
       simp only [outerElems,Bind.bind,Except.bind] at result
@@ -221,7 +300,8 @@ theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}
       simp [inner]
     | true =>
       let Δ := Γ.extend (cx.temp "mapDomain") (.set σ)
-      have safe := outerProbe σ Δ (paid (by simp [closed]))
+      have enough : closedCost t ≤ k+1 := paid closed
+      have safe := outerProbe σ Δ ((closedBudget (Φ := Φ) (Γ := Γ) closed).2 enough)
       cases result : outerElems (k+1) Φ Γ cx t σ Δ with
       | ok elems =>
         obtain ⟨_,slot⟩ := BodyStmt.Guard.variableRead (Φ := Φ) (Γ := Δ)

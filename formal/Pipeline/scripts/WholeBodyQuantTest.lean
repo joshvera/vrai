@@ -104,9 +104,21 @@ theorem outerBoolName {Γ : TyEnv} {c : Cx} {τ : Ty} {b : SBinder} {bs : List S
       some .bool at read
     rw [read]
     simp only [boolDomain] <;> rfl
-  · intro _ bad
+  · intro bad
     rw [tyDom.eq_def] at bad
     contradiction
+
+/-- The second outer visit on Set<Set<Bool>> exhausts four units.
+Five suffice even when quotation chooses a symbolic powerset. -/
+theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
+    tyDom 4 .empty Γ c (.set (.set .bool)) = .error exhausted ∧
+    (∃ σ u, tyDom 5 .empty Γ c (.set (.set .bool)) = .ok ⟨.set σ,u⟩) := by
+  have closed : c.closedValues (.set (.set .bool)) = true := rfl
+  have low := closedDomain (Φ := .empty) (Γ := Γ) (k := 4) closed
+  have high := closedDomain (Φ := .empty) (Γ := Γ) (k := 5) closed
+  rw [if_neg (show ¬ closedCost (.set (.set .bool)) ≤ 4 by decide)] at low
+  rw [if_pos (show closedCost (.set (.set .bool)) ≤ 5 by decide)] at high
+  exact ⟨low,high⟩
 
 #eval show Lean.CoreM Unit from do
   let names := [
@@ -130,6 +142,7 @@ theorem outerBoolName {Γ : TyEnv} {c : Cx} {τ : Ty} {b : SBinder} {bs : List S
     ``AnyPrefix.separate, ``anyNameBinding, ``anyRejectsCapture, ``anyReachesShadow,
     ``oneOf, ``anyBinders, ``anyStep, ``setRun,
     ``setLayout, ``finalBinder, ``singleSet, ``keyFields,
+    ``closedDomain, ``closedBudget, ``nestedProbeBudget,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,
     ``keyFrame, ``keyBody, ``literalProbe, ``probeRun,
     ``membership, ``declaredContains]
