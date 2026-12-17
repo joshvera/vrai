@@ -190,12 +190,12 @@ experimental-whole-batch:
     set -euo pipefail
     lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
-    lake build Pipeline.Surface.Tr.Whole.Records.BodySound
+    lake build Pipeline.Surface.Tr.Whole.Records.BodySound Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
-    grep -Fxq 'Verified 108 statement axiom reports' "$log"
+    grep -Fxq 'Verified 114 statement axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
     grep -Fxq 'Verified 20 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"

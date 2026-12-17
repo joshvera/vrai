@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyReached
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoots
 
 /-! Check the statement induction and its regressions on the built module. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -313,6 +313,23 @@ theorem missingSlot (st : St) (step : Bool) :
   have miss : (((ctx st).deeper.bind "a").bind "b").locals.lookup "(tuple)" = none := rfl
   simp [miss] at bound
 
+/-- Two requested predicates can have different path spans and a single
+dispatch. Graph replay at one and state replay at the other must enter
+the same scope, without a lookup or replay premise from the caller. -/
+theorem repeatedEntry {g m} {st : St} {rs : BodyLimits.RequestRoots st} {r r' c c'}
+    (hc : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
+    (left : Requested rs false r c) (right : Requested rs false r' c')
+    (same : r.key = r'.key) :
+    ∃ b, Entry rs false r b c (.graph g m) ∧ Entry rs false r' b c' := by
+  obtain ⟨x,graph,replay,_⟩ := selectedEntries hc selected left
+  obtain ⟨y,_,other,_⟩ := selectedEntries hc selected right
+  obtain ⟨s,_,a,_,_,_,_,first,_⟩ := replay.block
+  obtain ⟨t,_,b,_,_,_,_,second,_⟩ := other.block
+  rw [same] at a
+  rw [entryUnique a b] at first
+  have eq := (Prod.mk.inj (Except.ok.inj (first.symm.trans second))).2
+  exact ⟨x,graph,eq.symm ▸ other⟩
+
 /- Exercise actual recorded checks as well as the local proof fixtures. -/
 #eval show IO Unit from do
   for x in ["(tuple)","(step)","(key)"] do
@@ -383,7 +400,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``BodyBindings.planReads, ``BodyBindings.valueReads, ``BodyBindings.actionReads,
     ``valueHead, ``actionHead, ``valueSuffixes, ``actionSuffixes, ``traceBlock,
     ``checkedStatements, ``checkedReached, ``writeScope, ``nameScope, ``predicateResult,
-    ``selectedKeyUnique, ``stateEntry, ``checkedRoot]
+    ``selectedKeyUnique, ``stateEntry, ``checkedRoot, ``BodyLimits.roots_installed,
+    ``BodySound.selectedTables, ``checkedRootLookup,
+    ``replayInput, ``selectedEntries, ``repeatedEntry]
   for thm in proofs do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
