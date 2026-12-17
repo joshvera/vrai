@@ -10,7 +10,7 @@ open BodyHistory (bindRun bindResult okBind)
 variable {s t u : St} {b : Bool} {n : Nat} {k : String} {x : Ident}
 
 theorem Progress.weaken (h : Progress true s t) : Progress b s t :=
-  ⟨⟨h.input,h.cur,h.record,fun _ => h.names rfl,h.order,h.outside,h.growth⟩,h.clear,h.located,
+  ⟨⟨h.input,h.cur,h.flags,fun _ => h.names rfl,h.order,h.outside,h.growth⟩,h.clear,h.located,
     fun _ => h.tables rfl⟩
 
 theorem uncatch {α : Type} {f : M α} {g : Diag → M α} {v}

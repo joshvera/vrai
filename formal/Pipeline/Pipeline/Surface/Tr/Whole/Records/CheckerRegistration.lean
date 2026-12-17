@@ -46,13 +46,13 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     (calls : t.callables = z.callables.insert mb.key c)
     (queue : t.pending = z.pending ++ [mb])
     (order : t.callableOrder = mb.key :: z.callableOrder)
-    (input : Stable z t) (cur : t.cur = z.cur) (record : t.record = z.record)
+    (input : Stable z t) (cur : t.cur = z.cur) (flags : modeBits t = modeBits z)
     (names : t.names = z.names) (generic : t.genericStructs = z.genericStructs)
     (clear : t.opaqueTys = z.opaqueTys) (tables : Tables z t)
     (impl : t.genericImpls = z.genericImpls) (builtin : t.builtinImpls = z.builtinImpls) :
     Progress b r t := by
   have all := base.trans prior
-  refine ⟨all.toEffect.trans ⟨input,cur,record,fun _ => ⟨names,generic⟩,
+  refine ⟨all.toEffect.trans ⟨input,cur,flags,fun _ => ⟨names,generic⟩,
     by rw [order]; exact List.suffix_cons _ _,?_,?_⟩,
     clear.trans all.clear,?_,fun h => (all.tables h).trans tables⟩
   · intro k hk

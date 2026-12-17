@@ -71,6 +71,31 @@ private def guardedNext (guards : Nat) (ann : TypeExpr) (last : List Stmt)
   graph (ty "Int" 45) (some (.mk (.int 1) ⟨114,115⟩)) decls
     (nextBody := some (.mk (bind :: guardStmts guards ++ last) tail ⟨500,17126⟩))
 
+-- The same suffix reaches a rule unique to static checking after an
+-- ordinary annotated binding. Recording by itself cannot exclude it.
+#eval show IO Unit from do
+  let site : Span := ⟨17020,17023⟩
+  let sample (value : Expr) :=
+    let stmt := Stmt.let_ (.mk (.path (path "y" 17016)) ⟨17016,17017⟩) none value ⟨17012,17024⟩
+    guardedNext 0 (ty "Int" 520) [stmt] (initial := .mk (.int 1) ⟨550,551⟩)
+  let wide := sample (.mk (.charLit 'a') site)
+  let st ← IO.ofExcept ((Check.checkStatic wide "demo" true).mapError (·.msg))
+  unless st.record && st.staticOnly do throw <| IO.userError "expected a static recording"
+  let .error d := Check.checkModel wide "demo" true
+    | throw <| IO.userError "character literal escaped static checking"
+  unless d.span == site && d.msg == "unsupported char literal" do
+    throw <| IO.userError s!"unexpected literal diagnostic {d.msg}"
+  let plain := sample (.mk (.int 111) site)
+  let st ← IO.ofExcept ((Check.checkModel plain "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "ordinary suffix failed selection"
+  let before ← IO.ofExcept ((entryAt st rs.next.key).mapError (·.msg))
+  let .mk (head :: _) _ _ := rs.next.fn.body | throw <| IO.userError "missing first binding"
+  let (_,entered) ← IO.ofExcept ((Check.enter.run before).mapError (·.msg))
+  let (_,suffix) ← IO.ofExcept (((Check.stepStmtAt (checkDepth-1) head).run entered).mapError (·.msg))
+  unless suffix.record && !suffix.staticOnly && (scan st).isOk do
+    throw <| IO.userError "unexpected checker modes or scan refusal on the integer control"
+  IO.println "Checked ordinary and static recording after an annotated binding"
+
 private def optionBool : TypeExpr :=
   .mk (.path (path "Option" 530) [ty "Bool" 537]) ⟨530,542⟩
 
