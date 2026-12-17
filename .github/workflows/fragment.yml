@@ -2,8 +2,9 @@
 # consumed by the experimental Lean harness.
 name: experimental-fragment
 on:
-  push:
-    branches: ["codex/**", "claude/**"]
+  # Lanes dispatch this once per checkpoint, at review handoff. Gate calls it
+  # for pull requests and the merge queue.
+  workflow_dispatch:
   workflow_call:
     secrets:
       JOG_TOKEN:

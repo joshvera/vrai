@@ -13,13 +13,8 @@
 name: lean-full
 
 on:
-  push:
-    branches: ["codex/**", "claude/**"]
-    paths:
-      - "formal/**"
-      - ".github/actions/lean/**"
-      - ".github/actions/pipeline-build/**"
-      - ".github/workflows/lean-full.yml"
+  # Lanes dispatch this once per checkpoint, when they hand it to a reviewer.
+  # The merge queue and the nightly run the full build on their own.
   workflow_dispatch:
 
 concurrency:
