@@ -4,6 +4,7 @@ mod common;
 
 use common::{check_both, load};
 use spock_engine::{Outcome, Value};
+use spock_types::{Constants, Entry, Files, SourceRoot, load_entry, models_in_entry};
 
 const MODEL: &str = r#"
 type X = Bool;
@@ -189,4 +190,87 @@ fn bound_alias_matches_its_expansion_in_trait_discovery_and_lowering() {
     let conflict = source.replace("Seq<Int>", "Seq<Bool>");
     assert_eq!(spock_types::models(&spock_syntax::parse(&conflict).unwrap()), ["m"]);
     assert!(spock_types::load("test.spock", &conflict, Some("m")).is_err());
+}
+
+struct Library;
+
+impl Files for Library {
+    fn read(&self, path: &str) -> Result<String, String> {
+        match path {
+            "/proj/lib.spock" => Ok("type R = Bool;".into()),
+            _ => Err(format!("unexpected module {path}")),
+        }
+    }
+}
+
+fn with_import_twins(body: &str, check: impl Fn(Entry<'_>)) {
+    let root = SourceRoot::new("/proj");
+    for alias in ["Other", "X"] {
+        let source = format!("use lib::{{R as {alias}}};\n{body}");
+        check(Entry { path: "/proj/app.spock", source: &source, root: &root, files: &Library });
+    }
+}
+
+const REPEATED: &str = r#"
+struct H<A, B> { a: A, b: B }
+impl<X> H<X, X> { fn pick() -> Int { 1 } }
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: H::<Int, Int>::pick() } }
+    action next(self) -> State { self }
+    fn is_zero(self) -> Bool { self.x == 0 }
+}
+model demo { init = State::init; next = State::next; invariants = [State::is_zero]; }
+"#;
+
+#[test]
+fn repeated_parameter_accepts_the_bound_type_despite_a_selective_import() {
+    with_import_twins(REPEATED, |entry| {
+        let loaded = load_entry(entry, Some("demo"), Constants::Bound).unwrap();
+        let Outcome::InvariantViolated { trace, .. } = check_both(&loaded.program).outcome else {
+            panic!("expected H<Int, Int>::pick to return 1");
+        };
+        assert_eq!(trace[0].fields, [Value::Int(1)]);
+    });
+}
+
+#[test]
+fn repeated_parameter_rejects_the_imported_type() {
+    let conflict = REPEATED.replace("H::<Int, Int>", "H::<Int, Bool>");
+    with_import_twins(&conflict, |entry| {
+        let errors = load_entry(entry, Some("demo"), Constants::Bound)
+            .expect_err("selected impl<X> H<X, X> for H<Int, Bool>");
+        assert_eq!(errors[0].message, "there's no function H::<..>::pick");
+    });
+}
+
+fn check_imported_cell(pattern: &str, actual: &str, conflict: &str) {
+    let source = CELL
+        .replace(
+            "impl<T> Cell<T, Seq<T>>",
+            &format!("type Row<U> = Seq<U>;\nimpl<X> Cell<X, {pattern}>"),
+        )
+        .replace("Seq<Int>", actual);
+    with_import_twins(&source, |entry| {
+        let names = models_in_entry(&spock_syntax::parse(entry.source).unwrap(), entry);
+        assert_eq!(names, [format!("m[Cell<Int, {actual}>=Bit]")]);
+        let loaded = load_entry(entry, Some(&names[0]), Constants::Bound).unwrap();
+        assert!(matches!(check_both(&loaded.program).outcome, Outcome::Ok));
+    });
+    let invalid = source.replace(&format!("Int, {actual}>"), &format!("Int, {conflict}>"));
+    with_import_twins(&invalid, |entry| {
+        assert_eq!(models_in_entry(&spock_syntax::parse(entry.source).unwrap(), entry), ["m"]);
+        assert!(load_entry(entry, Some("m"), Constants::Bound).is_err());
+    });
+}
+
+#[test]
+fn selective_import_preserves_repeated_trait_parameters() {
+    check_imported_cell("X", "Int", "Bool");
+}
+
+#[test]
+fn selective_import_preserves_bindings_inside_fully_bound_patterns() {
+    check_imported_cell("Row<X>", "Seq<Int>", "Seq<Bool>");
+    check_imported_cell("(X, Bool)", "(Int, Bool)", "(Bool, Bool)");
 }
