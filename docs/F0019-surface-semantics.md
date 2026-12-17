@@ -160,7 +160,20 @@ within each namespace, including specialized methods.
 `roots_coherence` gives [fresh lookup agreement](research/whole-cache-coherence.md)
 for every semantic index. Ordinary aliases and constants resolve in their
 own unit with an empty substitution. Generic declarations bind their own
-parameters. A disagreement with fresh resolution prevents selection.
+parameters. Concrete impl patterns resolve in the declaring unit with
+only the bindings already matched for that impl. Replaying calls in the
+same order can repeat a wrong choice. The [first-use control](../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L912)
+checks both the selected declaration and the evaluated initial state.
+
+At `8f9978f3`, Rust [lowering](../spock/crates/spock_types/src/lower/generics.rs#L443)
+still reads the caller's type parameters here. With aliases `X = Bool`
+and `Y = Int`, `H<Int>::pick` should choose `impl H<Y>` and return 1.
+Called first in `G<Int, Bool>::make`, Rust chose `impl H<X>` and returned
+0, so the invariant `x == 0` incorrectly passed. Adding an unused ordinary
+caller made Rust report the initial violation at `x = 1`. Lean selects
+`impl H<Y>` in both orders.
+
+A disagreement with fresh resolution prevents selection.
 `roots_callable` specializes this guarantee to each callable's definition
 and signature. The translator and body scan track active calls by that
 resolved key. A call from `State::init` to a free function `init` enters
@@ -181,8 +194,12 @@ Match wildcards leave scope unchanged. The `experimental-whole-batch` recipe
 and requires clean and conflicting fixtures for span and bound writes.
 `whole-model-refusals` checks occurrences on parser exports and checker
 units, then declaration keys and cache coherence on the recording result.
-General checker-to-translation soundness remains
-a proposed statement.
+
+The [shared reachability interface](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
+for #440 is frozen at round 9. `checkedReached` derives the visits and
+statement suffixes from a successful recording check. Connecting these
+visits to selected declarations still depends on three open checker proofs.
+General checker-to-translation soundness remains a proposed statement.
 
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The

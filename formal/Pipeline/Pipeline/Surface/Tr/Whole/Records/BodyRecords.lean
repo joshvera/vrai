@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyProvenance
+import Pipeline.Surface.Tr.Whole.Records.BodyReached
 import Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
 import Pipeline.Surface.Tr.Families.Records
 import Pipeline.Surface.Tr.Families.Flat
@@ -33,10 +33,11 @@ example {g : Graph} {model : String} {step : Bool} {root : BodyLimits.Root}
       q.start.cur = root.unit ∧ q.sig = sig ∧ BodyStmt.BlockTrace q ∧
       BodyEntry.CommittedEntry st root.key q.start (.graph g model) ∧
       Check.enter.run q.start = .ok ((),before) := by
-  obtain ⟨w,visits⟩ := BodyStmt.checkedStatements hc
+  obtain ⟨w,visits⟩ := checkedReached hc
   obtain ⟨i,p,position,key⟩ := BodyHistory.callableCoverage w selected found
   obtain ⟨job,atJob,block⟩ := Option.bind_eq_some_iff.mp position.position
-  obtain ⟨k,s,a,read,trace⟩ := visits i job atJob
+  have reached : Reached w i job := (visits i job).mp atJob
+  obtain ⟨k,s,a,read,trace⟩ := reached.2
   cases s with
   | none =>
     change BodyHistory.blockAt job = none at trace
@@ -692,7 +693,7 @@ example {ss : List SStmt} {tail : SExpr} {ann : Option TypeExpr}
       exact Or.inl ⟨x,s,pos,rfl⟩
     | tuple => sorry -- recursive bindingWrites and ordered checker writes
     | int | bool | bitVec | or | positional | named =>
-      rw [Check.letPatternAt] at binding
+      rw [Check.letPatternAt.eq_def] at binding
       contradiction
 
 /- Step matches use the continuation and budget of the same suffix. -/

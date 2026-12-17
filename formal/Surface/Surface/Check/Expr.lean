@@ -3057,7 +3057,9 @@ def matchPatAt (depth : Nat) (u : Nat) (params : List String) (pat : TypeExpr) (
             | some s' => s := s'
             | none => return none
           return some s
-    let lowered ← inUnit u (tyAt depth pat)
+    -- Only earlier bindings of this impl are in scope. A caller may bind
+    -- the name of an alias used here, and the first match is cached.
+    let lowered ← inDeclaration u sub (tyAt depth pat)
     return if lowered == t then some sub else none
 
 /-- `declare_mono_callable`: an instance method's signature, under the current substitution. -/

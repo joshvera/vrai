@@ -69,7 +69,8 @@ source and internal writes. Extending the paths to every recursive
 child and deriving all the target frames remain open.
 
 The first anonymous example connects an entry and its final signature
-to `checkedStatements` in the selected run. It uses the positional visit
+to [`checkedReached`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyReached.lean)
+in the selected run. It uses the positional visit
 for coverage and the committed visit for the item, unit, signature and
 block entry. This example depends on the three drafts in
 [CheckerLemmas](checker-lemmas.md). The named record lemmas do not use
