@@ -916,4 +916,26 @@ theorem namedRoom (sum : Bool)
     erw [low] at tail
     exact empty tail
 
+theorem mapRoom {e : Expr} (plain : c.wantAtRec c.unit sp = none)
+    (scan : Scanned (d+1) c (n+1) (.value (.mk (.mapOf e value bs) sp))) : 0 < n := by
+  cases mapShape scan with
+  | tuple _ =>
+    have room := (tupleMapScan plain scan).2.1.room
+    omega
+  | name _ =>
+    unfold Scanned at scan
+    obtain ⟨_,_,more⟩ := bindSuccess scan
+    obtain ⟨_,_,more⟩ := bindSuccess more
+    dsimp only [Expr.k,Expr.sp] at more
+    split at more <;> try contradiction
+    obtain ⟨_,_,tail⟩ := bindSuccess more
+    have paid : AtTypeScan d c ((n+1 - if (c.wantAtRec c.unit sp).isSome then 1 else 0)-1)
+        value := tail
+    simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero,
+      Nat.add_sub_cancel] at paid
+    apply Nat.pos_of_ne_zero
+    rintro rfl
+    unfold AtTypeScan at paid
+    contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

@@ -201,7 +201,8 @@ experimental-whole-batch:
     grep -Fxq 'Verified set inference past empty braces' "$log"
     grep -Fxq 'Verified membership scan branches' "$log"
     grep -Fxq 'Verified quantifier and projection dispatch' "$log"
-    grep -Fxq 'Verified 182 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified map projection dispatch' "$log"
+    grep -Fxq 'Verified 184 quantifier axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
     lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily

@@ -611,6 +611,30 @@ theorem scannedSet
     · exact test
     · exact union.project
 
+structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
+    (cx : Cx) (before after : St) (x : _root_.Surface.Ident) (pos : Span)
+    (dom : _root_.Surface.Domain) (value : SExpr) (w : Option Check.Ty) : Prop where
+  domain : ∀ s t b m σ, Check.enter.run before = .ok ((),s) →
+      (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
+      (Check.notePat pos t).run b = .ok ((),m) →
+      Front.lay st Front.layDepth t = some σ →
+      BodyStmt.Frame b Γ cx ∧ PatternHistory m cx pos ∧
+      match dom with
+      | .in_ e => ∀ i a, d = i+2 →
+          (Check.exprAt i e ((mapWants w).1.map .set)).run s = .ok (a,b) →
+          a.ty = .set t → BodyLimits.Scanned l cx k (.value e) →
+          ∃ u, tr k Φ Γ cx e = .ok ⟨.set σ,u⟩
+      | .type _ => t ≠ .bool → ∃ u, typeDom k Φ Γ cx t = .ok ⟨.set σ,u⟩
+  body : ∀ s t b m u a y σ ξ, Check.enter.run before = .ok ((),s) →
+      (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
+      (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
+      (Check.exprAt d value (mapWants w).2).run u = .ok (a,y) →
+      Check.leave.run y = .ok ((),after) →
+      Front.lay st Front.layDepth t = some σ → Front.lay st Front.layDepth a.ty = some ξ →
+      BodyStmt.Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
+      Separate (cx.bind x.text) → BodyLimits.AtTypeScan l cx (k+1) value →
+      ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r
+
 /-- A name-keyed map has one domain check with the expected key
 type and one value under the resulting binding. -/
 theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
@@ -622,28 +646,10 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
     (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
       (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp)))
-    (domain : ∀ s t b m σ, Check.enter.run before = .ok ((),s) →
-      (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
-      (Check.notePat pos t).run b = .ok ((),m) →
-      Front.lay st Front.layDepth t = some σ →
-      BodyStmt.Frame b Γ cx ∧ PatternHistory m cx pos ∧
-      match dom with
-      | .in_ e => ∀ i a, d = i+2 →
-          (Check.exprAt i e ((mapWants w).1.map .set)).run s = .ok (a,b) →
-          a.ty = .set t → BodyLimits.Scanned l cx k (.value e) →
-          ∃ u, tr k Φ Γ cx e = .ok ⟨.set σ,u⟩
-      | .type _ => t ≠ .bool → ∃ u, typeDom k Φ Γ cx t = .ok ⟨.set σ,u⟩)
-    (body : ∀ s t b m u a y σ ξ, Check.enter.run before = .ok ((),s) →
-      (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
-      (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
-      (Check.exprAt d value (mapWants w).2).run u = .ok (a,y) →
-      Check.leave.run y = .ok ((),after) →
-      Front.lay st Front.layDepth t = some σ → Front.lay st Front.layDepth a.ty = some ξ →
-      BodyStmt.Frame u (Γ.extend (cx.name x.text) σ) (cx.bind x.text) →
-      Separate (cx.bind x.text) → BodyLimits.AtTypeScan l cx (k+1) value →
-      ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r) :
+    (inputs : NameMapInputs st l d k Φ Γ cx before after x pos dom value w) :
     BodyExpr.Ready (k+2) Φ Γ cx (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) value
       [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) τ := by
+  obtain ⟨domain,body⟩ := inputs
   have sep := (visitScope Γ here.path).2.2.1
   obtain ⟨same,paid,a,visit,base,site,child⟩ := nameMapScan plain scan
   refine checkedMapName here plain (reachedLayout here keep) same sep ?_ ?_
@@ -679,19 +685,12 @@ theorem tupleRead {keys : List SExpr} {cs : List Check.Ty} {r : History}
   rw [Cx.checkTy,eq]
   rfl
 
-/-- The union checks the tuple one unit above the value. The second
-scope installs the key alias and replays the projections at that
-same arity before the value can use its remaining allowance. -/
-theorem scannedTupleMap {keys : List SExpr}
-    (here : BodyExpr.ExprReached rs (d+3) before
-      (.mk (.mapOf (.mk (.tuple keys) key) value whole) sp)
-      w raw after v z (budget+2) Φ Γ cx τ)
-    (plain : cx.wantAtRec cx.unit sp = none)
-    (keep : BodyStmt.TypeWrite.Survives cx z sp)
-    (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk
-      (.mapOf (.mk (.tuple keys) key) value whole) sp)))
-    (free : cx.temp "mapKey" ∉ cx.live)
-    (children : ∀ s u r m a z' out cs j last b y σ ξ,
+structure TupleMapInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
+    (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (before after : St)
+    (whole : List SBinder) (keys : List SExpr) (key : Span) (value : SExpr)
+    (w : Option Check.Ty) : Prop where
+  free : cx.temp "mapKey" ∉ cx.live
+  children : ∀ s u r m a z' out cs j last b y σ ξ,
       Check.enter.run before = .ok ((),s) → Check.enter.run s = .ok ((),u) →
       (Check.bindersAt (d+1) whole false).run u = .ok (r,m) →
       (Check.exprAt (d+1) (.mk (.tuple keys) key) none).run m = .ok (a,z') →
@@ -710,9 +709,23 @@ theorem scannedTupleMap {keys : List SExpr}
         (∀ Δ c, LocalBinders rs d u whole budget Δ cx m r [] k Φ Δ c →
           UnionPrefix Φ Γ cx whole budget k Δ c [] →
           ∃ t, trAt (k+1) Φ Δ c σ (.mk (.tuple keys) key) = .ok t) ∧
-        KeyValue k Φ Γ cx cs (whole.filterMap mapBinderName) last σ ξ value)) :
+        KeyValue k Φ Γ cx cs (whole.filterMap mapBinderName) last σ ξ value)
+
+/-- The union checks the tuple one unit above the value. The second
+scope installs the key alias and replays the projections at that
+same arity before the value can use its remaining allowance. -/
+theorem scannedTupleMap {keys : List SExpr}
+    (here : BodyExpr.ExprReached rs (d+3) before
+      (.mk (.mapOf (.mk (.tuple keys) key) value whole) sp)
+      w raw after v z (budget+2) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (scan : BodyLimits.Scanned (l+1) cx (budget+2) (.value (.mk
+      (.mapOf (.mk (.tuple keys) key) value whole) sp)))
+    (inputs : TupleMapInputs rs l d budget Φ Γ cx before after whole keys key value w) :
     BodyExpr.Ready (budget+2) Φ Γ cx
       (.mk (.mapOf (.mk (.tuple keys) key) value whole) sp) τ := by
+  obtain ⟨free,children⟩ := inputs
   obtain ⟨active,noRecs,sep,_⟩ := visitScope Γ here.path
   obtain ⟨check,union,paid⟩ := tupleMapScan plain scan
   obtain ⟨k,pos,eq,first,last⟩ := tupleBudget whole paid
@@ -729,6 +742,46 @@ theorem scannedTupleMap {keys : List SExpr}
   have record : u.record = true := by cases entry; cases inner; exact here.recording
   exact ⟨restore,tupleRead record run visit shape stored,union.children here.finalState inputs,
     ih k rfl pos project paid⟩
+
+/-- The key and binders are the original syntax. The scanner chooses
+the name or tuple rule before the corresponding children are requested. -/
+structure MapProjectionInputs (rs : BodyLimits.RequestRoots st) (l d n : Nat)
+    (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (before after : St)
+    (whole : List SBinder) (e value : SExpr) (w : Option Check.Ty) : Prop where
+  name : ∀ j k (x y : _root_.Surface.Ident) kp path key pos binder dom,
+    d = j+1 → n = k+1 → e = .mk (.path ⟨[y],kp⟩) key →
+    whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] → y.text = x.text →
+    NameMapInputs st l j k Φ Γ cx before after x pos dom value w
+  tuple : ∀ j k keys key, d = j+2 → n = k+1 → e = .mk (.tuple keys) key →
+    BodyLimits.keyMatches (.mk (.tuple keys) key) whole = true →
+    TupleMapInputs rs l j k Φ Γ cx before after whole keys key value w
+
+theorem scannedMapProjection {e : SExpr}
+    (here : BodyExpr.ExprReached rs (d+1) before (.mk (.mapOf e value whole) sp)
+      w raw after v z (n+1) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (keep : BodyStmt.TypeWrite.Survives cx z sp)
+    (scan : BodyLimits.Scanned (l+1) cx (n+1) (.value (.mk (.mapOf e value whole) sp)))
+    (inputs : MapProjectionInputs rs l d n Φ Γ cx before after whole e value w) :
+    BodyExpr.Ready (n+1) Φ Γ cx (.mk (.mapOf e value whole) sp) τ := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+    rintro rfl
+    have check := here.body
+    rw [Check.exprBodyAt.eq_def] at check
+    simp only [_root_.Surface.Expr.k,Check.mapOfAt.eq_1] at check
+    contradiction)
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (mapRoom plain scan))
+  cases mapShape scan with
+  | @name x y kp path key pos binder dom same =>
+    exact scannedMapName here plain keep scan
+      (inputs.name d k x y kp path key pos binder dom rfl rfl rfl rfl same)
+  | @tuple keys key whole ok =>
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show d ≠ 0 by
+      rintro rfl
+      obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,run,_⟩ := tupleMapRun ok here.body
+      rw [Check.bindersAt] at run
+      contradiction)
+    exact scannedTupleMap here plain keep scan (inputs.tuple j k keys key rfl rfl rfl ok)
 
 variable {x : _root_.Surface.Ident} {path binder bsp : Span} {ss : List SStmt} {tail : SExpr}
 

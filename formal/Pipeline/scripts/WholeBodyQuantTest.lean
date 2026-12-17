@@ -214,6 +214,18 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
     throw (IO.userError "empty set comprehension or unpaid named block accepted")
   IO.println "Verified quantifier and projection dispatch"
 
+#eval show IO Unit from do
+  let singleton : SExpr := .mk (.tuple [key]) ⟨13,18⟩
+  let shifted : SExpr := .mk (.tuple [.mk (.path ⟨[y],16,17⟩) ⟨16,17⟩,key]) ⟨13,18⟩
+  unless fits 10 (.mapOf key truth [first]) &&
+      fits 10 (.mapOf keys truth [first,second]) do
+    throw (IO.userError "a checked map key shape did not reach its value")
+  if fits 10 (.mapOf singleton truth [first]) ||
+      fits 10 (.mapOf shifted truth [first,second]) ||
+      fits 1 (.mapOf key truth [first]) || fits 1 (.mapOf keys truth [first,second]) then
+    throw (IO.userError "invalid map shape or unpaid value accepted")
+  IO.println "Verified map projection dispatch"
+
 end ScanExample
 
 /-- The old child premise could demand this impossible post-frame.
@@ -582,6 +594,7 @@ theorem tupleValueContexts :
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,
     ``scannedSet, ``scannedMapName, ``scannedTupleMap,
     ``setScan, ``nameMapScan, ``tupleMapScan, ``mapShape,
+    ``mapRoom, ``scannedMapProjection,
     ``namedRoom, ``namedScan, ``sumNotSequence, ``scannedChoose, ``scannedSum,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,

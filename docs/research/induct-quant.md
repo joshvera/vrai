@@ -24,10 +24,19 @@ The scanner controls exercise the final block with zero and two binders
 for both Boolean quantifiers. They also reject empty set comprehensions
 and a single unit of fuel for either named quantifier.
 
-The focused combined check through `lane_lean.py` passed 182 axiom
-reports and 67 scanner controls, plus the set inference and tuple-map
-checks. The checker and supporting statement sources in the combined
-check predate the latest guard-path changes.
+For `mapOf`, `scannedMapProjection` uses the scanner's choice of key.
+A single name needs the matching binder. A tuple needs the ordered
+key check and one further level of checker depth for the binder run.
+`mapRoom` gets positive fuel from the value scan or the tuple union.
+The tuple children retain the actual prefix restriction. The controls
+exercise both shapes, a singleton tuple, swapped components and a
+one-unit budget for each shape.
+
+The last combined check through `lane_lean.py` passed 184 axiom reports,
+73 scanner controls, three set-inference checks and both tuple-map
+regressions. Its supporting sources predate the latest guard changes.
+With the raised size limit, `Tr.Expr` and `BodyQuantLookup` also built
+directly. The remaining import graph needs verification on a full cache.
 
 ## Checkpoint 10, membership and expression composition
 

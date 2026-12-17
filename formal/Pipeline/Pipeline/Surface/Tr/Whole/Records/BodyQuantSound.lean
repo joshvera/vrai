@@ -137,6 +137,9 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k x path pos dom binder, i = d+1 → n = k+1 →
           whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
           SumChildren j d k Φ Γ c b u x path pos dom binder ss tail bsp
+    | .mk (.mapOf key value whole) sp => BodyStmt.TypeWrite.Survives c z sp ∧
+        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
+          MapProjectionInputs rs j i n Φ Γ c b u whole key value w
     | .mk (.set xs) sp => BodyStmt.TypeWrite.Survives c z sp ∧
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
           ∀ d, i = d+1 → xs ≠ [] → SetChildren st d j n Φ Γ c b u xs w r
@@ -165,6 +168,8 @@ theorem ValueInputs.cases {c : Cx} (inputs : ValueInputs rs c) : BodyExpr.Cases 
       exact scannedChoose here plain scan inputs
     · obtain ⟨j,scan,inputs⟩ := children
       exact scannedSum here plain scan inputs
+    · obtain ⟨keep,j,scan,inputs⟩ := children
+      exact scannedMapProjection here plain keep scan inputs
     · obtain ⟨keep,j,scan,items⟩ := children
       exact scannedSetLiteral here plain keep scan items
     · obtain ⟨keep,j,scan,pairs⟩ := children
