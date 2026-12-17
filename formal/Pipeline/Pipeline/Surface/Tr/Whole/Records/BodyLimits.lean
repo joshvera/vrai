@@ -1478,6 +1478,20 @@ def BindingReady (c : ScanCx) (step : Bool) (q : Pattern) (ann : Option TypeExpr
 
 variable {q : Pattern} {sp loc : Span} {tag : Tag}
 
+theorem AnnotationIssue.excludes {te b w} (why : AnnotationIssue c e b te tag) :
+    ¬ Accepted c e b (some te) w := by
+  intro pass
+  cases pass with
+  | some fit =>
+    obtain ⟨same,nat⟩ := fit
+    cases why with
+    | scope miss => exact miss _ same
+    | nat valid yes =>
+      obtain ⟨_,_,_,_,read⟩ := same
+      obtain ⟨_,_,_,_,hit⟩ := valid
+      cases read.symm.trans hit
+      exact Bool.noConfusion (yes.symm.trans (nat rfl))
+
 theorem BindingIssue.excludes (why : BindingIssue c step q ann e loc tag) :
     ¬ BindingReady c step q ann e := by
   rintro ⟨ok,w,pass⟩
@@ -1486,17 +1500,7 @@ theorem BindingIssue.excludes (why : BindingIssue c step q ann e loc tag) :
   | key act plain why => exact ok.key act plain _ why
   | annotation _ atType why =>
     subst ann
-    cases pass with
-    | some fit =>
-      obtain ⟨same,nat⟩ := fit
-      generalize restricted c step e = mode at same nat why
-      cases why with
-      | scope miss => exact miss _ same
-      | nat valid yes =>
-        obtain ⟨_,_,_,_,read⟩ := same
-        obtain ⟨_,_,_,_,hit⟩ := valid
-        cases read.symm.trans hit
-        exact Bool.noConfusion (yes.symm.trans (nat rfl))
+    exact why.excludes pass
 
 private theorem annotationStops (ok : Eligible c step q e)
     (bad : annotation c (restricted c step e) ann e = .error p) {ys tail} :
@@ -1586,6 +1590,145 @@ theorem BindingIssue.rejects {ys tail} (why : BindingIssue c step q ann e loc ta
   · exact why.excludes ok
   rw [fail] at pass
   contradiction
+
+/-- The payload of a draw may be the special map-generator syntax.
+Keep this call opaque until the budget for the map keys is needed. -/
+def drawDomain (d : Nat) (c : ScanCx) (n : Nat) (dom : Expr) : Result :=
+  match mapsArgs dom with
+  | some (keys,vals) => picks (walk d) c n keys vals
+  | none => visit d c n (.value dom)
+
+def destination (d : Nat) (c : ScanCx) (n : Nat) (t : CTy) (e : Expr) :=
+  dest (walk d) c n t e
+
+def rhs (d : Nat) (c : ScanCx) (n : Nat) (w : Option CTy) (e : Expr) : Result :=
+  match w with
+  | some t => if mentionsNat t then destination d c n t e else visit d c n (.value e)
+  | none => visit d c n (.value e)
+
+def ordinary (d : Nat) (c : ScanCx) (n : Nat) (q : Pattern)
+    (w : Option CTy) (e : Expr) : Result := do
+  rhs d c (n-1) w e
+  if (simple q).isNone then
+    let some t := typed c e.sp | missing c e.sp "destructured let"
+    pattern c true n t q
+
+def operands (d : Nat) (c : ScanCx) (n : Nat) (step : Bool) (q : Pattern)
+    (w : Option CTy) (e : Expr) : Result := do
+  if step then
+    if let some dom := draw? e then return ← drawDomain d c (n-1) dom
+    if let some key := boundKey c e then
+      if let some (.action _ t) := c.st.callables.get? key then pattern c true (n-2) t q
+      return ← visit d c (n-1) (.action e)
+  ordinary d c (n - (if step then 2 else 1)) q w e
+
+variable {w : Option CTy}
+
+theorem Accepted.unique {u} (first : Accepted c e b ann w) (last : Accepted c e b ann u) : w = u := by
+  cases first <;> cases last
+  case none => rfl
+  rename_i fst _ snd
+  obtain ⟨⟨_,_,_,_,x⟩,_⟩ := fst
+  obtain ⟨⟨_,_,_,_,y⟩,_⟩ := snd
+  exact x.symm.trans y
+
+private theorem Accepted.read (h : Accepted c e b ann w) : annotation c b ann e = .ok w := by
+  rcases annotationCases c e b ann with ⟨_,other,pass⟩ | ⟨te,t,msg,rfl,why,_⟩
+  · rw [h.unique other]; exact pass
+  exact False.elim (why.excludes h)
+
+private theorem passBind {α β : Type} {x : α} {f : α → Except Problem β} :
+    (Except.ok x >>= f) = f x := rfl
+
+/-- Once the source has selected the binding and checked its annotation,
+the operand visit is independent of the rest of the statement loop. -/
+theorem operandsRun {ys tail} (ok : Eligible c step q e)
+    (fit : Accepted c e (restricted c step e) ann w) :
+    suffix d c n step (.let_ q ann e sp :: ys) tail =
+      (operands d c n step q w e >>= fun _ =>
+        suffix d c (n - stmtCost step (.let_ q ann e sp)) step ys tail) := by
+  have read := fit.read
+  simp only [suffix,block,List.forIn_cons,stmtCost,operands]
+  unfold restricted at read
+  cases step with
+  | false =>
+    simp only [Bool.false_eq_true,↓reduceIte,Bool.false_and] at read ⊢
+    rw [read]
+    cases simpleName : (simple q).isNone <;> cases w <;>
+      simp only [ordinary,rhs,destination,visit,value,simpleName,↓reduceIte,Bool.false_eq_true,
+        Bool.not_false,passBind,bind_assoc,pure_bind,Nat.sub_sub]
+    all_goals try rfl
+    all_goals try split
+    all_goals try simp only [bind_assoc,pure_bind]
+    all_goals try rfl
+    all_goals cases typed c e.sp <;> simp only [bind_assoc,pure_bind,missing] <;> rfl
+  | true =>
+    simp only [↓reduceIte,Bool.true_and] at read ⊢
+    split
+    case' h_1 path fn a dom same =>
+      split
+      case isTrue draw =>
+        have good := ok.name rfl (by simp [draw?,same,draw])
+        simp [draw?,same,draw] at read
+        simp only [draw?,same,draw,good,Bool.false_eq_true,↓reduceIte,read,drawDomain,visit,value]
+        cases mapsArgs dom with
+        | none => cases walk d c (n-1) (.value dom) <;> rfl
+        | some pair =>
+          obtain ⟨k,v⟩ := pair
+          dsimp only
+          cases picks (walk d) c (n-1) k v <;> rfl
+      case' isFalse no =>
+        have plain : draw? e = none := by simp [draw?,same,no]
+    case' h_2 no =>
+      have plain : draw? e = none := by
+        unfold draw?
+        split
+        · rename_i eq; exact False.elim (no _ _ _ _ eq)
+        rfl
+    all_goals
+      rcases keyCases c e with ⟨_,key⟩ | ⟨_,_,clash,_⟩
+      · simp only [plain,Option.isSome_none,Bool.false_or] at read ⊢
+        rw [key]
+        cases h : boundKey c e <;> rw [h] at read <;>
+          simp only [Option.isSome_none,Option.isSome_some] at read <;>
+          simp only [read,visit,bind_assoc,passBind]
+        · cases simpleName : (simple q).isNone <;> cases w <;>
+            simp only [ordinary,rhs,destination,value,simpleName,↓reduceIte,Bool.false_eq_true,
+              Bool.not_true,bind_assoc,pure_bind,visit]
+          all_goals try rfl
+          all_goals try split
+          all_goals try simp only [bind_assoc,pure_bind]
+          all_goals try rfl
+          all_goals cases typed c e.sp <;> simp only [bind_assoc,pure_bind,missing] <;> rfl
+        · split <;> simp only [bind_assoc,pure_bind] <;> rfl
+      exact False.elim (ok.key rfl plain _ clash)
+
+theorem destinationRun {t} :
+    destination d c n t e = (do
+      if natNested t && (c.wantAtRec c.unit e.sp).isNone then
+        if let some src := typed c e.sp then conversion c e.sp 64 src t
+      expected d c (n-1) e) := by
+  unfold destination dest expected
+  split <;> first | rfl | split <;> rfl
+
+def Maps (dom keys vals : Expr) : Prop :=
+  ∃ pos path fn a b sp,
+    dom = .mk (.call (.mk (.path ⟨[⟨"maps",pos⟩],path⟩) fn) [.mk a keys,.mk b vals]) sp
+
+def mapPicks (d : Nat) (c : ScanCx) (n : Nat) (keys vals : Expr) := picks (walk d) c n keys vals
+
+theorem drawRun {dom} :
+    ((¬ ∃ keys vals, Maps dom keys vals) ∧ drawDomain d c n dom = visit d c n (.value dom)) ∨
+    ∃ keys vals, Maps dom keys vals ∧ drawDomain d c n dom = mapPicks d c n keys vals := by
+  unfold drawDomain
+  cases map : mapsArgs dom with
+  | none =>
+    refine .inl ⟨?_,rfl⟩
+    rintro ⟨_,_,shape⟩
+    have hit := mapsSource.mpr shape
+    rw [map] at hit
+    contradiction
+  | some pair => obtain ⟨k,v⟩ := pair; exact .inr ⟨k,v,mapsSource.mp map,rfl⟩
 
 end Failure
 
