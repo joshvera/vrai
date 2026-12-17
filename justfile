@@ -28,6 +28,16 @@ experimental-rule-controls:
 experimental-rule-mutation shard report:
     python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
+# F0023. Use the release ast_dump and ir_dump built by the spock-bins action.
+temporal-inventory-controls:
+    python3 -B ci/temporal_inventory_test.py -v
+
+temporal-inventory-write:
+    python3 -B ci/temporal_inventory.py --write
+
+temporal-inventory:
+    python3 -B ci/temporal_inventory.py
+
 # Use the release Spock CLI, source ast_dump and pipeline executable.
 experimental-temporal-replay:
     python3 -B ci/replay_temporal.py temporal-replay
