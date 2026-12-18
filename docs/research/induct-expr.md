@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 283
+# F0019 expression induction, #440 checkpoint 284
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 284, preserve receiver-only signatures through registration
+
+`Ordinary.registeredReceiver` follows the successful owner lookup,
+empty parameter loop and actual function write. Formula registration
+rejects a receiver. Every later header and unit preserves the entry
+using the same callable frame, including when type checks enqueue
+other methods. The result identifies the parameter as the nominal
+owner id. 15 open.
 
 ### Checkpoint 283, nominal receiver lookup
 
