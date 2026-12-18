@@ -2427,6 +2427,17 @@ example {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty} {x : SExpr}
       (.mk (.field x f) s) τ :=
   Enclosing.more trivial done
 
+-- Installing a field marker cannot alter the selected statement scan.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {tail step d b ss fuel Γ c j n x} {s : Span}
+    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c)
+    (scan : BodyLimits.Scanned j (BodyStmt.scanCx c) n (.value x)) :
+    BodyLimits.Scanned j (ValueScan.scanCx {c with met := some (c.unit,s.lo,s.hi)})
+      n (.value x) := by
+  change BodyLimits.Scanned j (ValueScan.scanCx c) n (.value x)
+  rw [ValueScan.atStatement path]
+  exact scan
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4262,6 +4273,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.conversionPair, ``Visit.destination,
     ``Visit.conversionParts,
     ``ValuePath.unmarked,
+    ``ValueScan.unmarkedStatements, ``ValueScan.atStatement,
     ``Enclosing.more,
     ``natField, ``Visit.converted,
     ``componentBudget, ``fieldBudget,

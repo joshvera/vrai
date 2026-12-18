@@ -2915,6 +2915,14 @@ the expected-type literal shortcuts to recover the result at the
 larger budget. Otherwise the ordinary conversion proof applies.
 This prepares for nested receivers under an outer marker.
 
+## Checkpoint 273
+
+`ValueScan.atStatement` proves that clearing the translator's
+conversion marker gives precisely the statement's selected scan
+context. The control changes the receiver's translation marker
+while retaining the original scan. This uses the committed request
+and each actual statement transition.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
