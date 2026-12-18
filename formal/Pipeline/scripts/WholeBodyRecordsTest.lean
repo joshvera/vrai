@@ -1295,6 +1295,17 @@ example {u j sp n ty d bs e bsp loc result} {s t : Check.St}
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   (temporalQuantified ih src run nd h).initial.protectedSite
 
+-- Only the call case remains as a premise at the public budget.
+open BodyHistory.Slots in
+example {u j sp ty d e around changes result} {s t : Check.St}
+    (calls : TemporalCalls u sp) (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) e)
+    (run : (Check.temporal e ty d around changes).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) :
+    t.cur = j ∧ t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have out := temporalInduction calls checkDepth src run nd h
+  exact ⟨out.initial.cur,out.initial.protectedSite⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3076,6 +3087,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``temporalNot, ``temporalBlock, ``temporalWithin,
     ``temporalBinary,
     ``temporalQuantified,
+    ``temporalInduction,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

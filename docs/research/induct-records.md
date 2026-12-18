@@ -2333,6 +2333,10 @@ Both operands of a temporal binary expression run in order before the checker se
 
 Temporal universal and existential binders use the enter, names, recursive tail and leave runs recovered from the successful scope. The registration bound propagates back through those runs. The existential control starts at an arbitrary enclosing unit and checks the watched name after scope exit.
 
+## Checkpoint 185
+
+Splitting the successful temporal checker run rules out invalid forms and non-path callees. The conditional induction combines all completed cases at arbitrary budget. TemporalCalls remains open for path calls, including operators, fairness primitives and registered references. The control applies that conditional result at the checker's public budget.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

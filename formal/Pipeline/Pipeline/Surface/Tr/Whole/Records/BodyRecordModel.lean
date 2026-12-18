@@ -443,4 +443,62 @@ theorem temporalQuantified {n ty d around changes qu bs stmts tail bsp loc resul
   have checked := ih block.unwrapBlock.2 inner inside next
   exact (checked.step leave nd Pass.Safe.leave Slots.Safe.leave).1
 
+/-- The sole remaining temporal case is a call with a path callee.
+Its recursive checks can use the preceding budget for any expression. -/
+def TemporalCalls (u : Nat) (sp : Span) : Prop :=
+  ∀ n, TemporalStep u sp n →
+    ∀ ⦃j p pos args loc ty d around changes s result t⦄,
+      Good ((ordinaryName u sp).home j) (Expr.mk (.call (.mk (.path p) pos) args) loc) →
+      (Check.temporalAt (n+1) (.mk (.call (.mk (.path p) pos) args) loc)
+        ty d around changes).run s = .ok (result,t) →
+      t.callableOrder.Nodup → ModelInputs u sp s j → ModelInputs u sp t j
+
+set_option maxHeartbeats 1000000 in
+theorem temporalInduction (calls : TemporalCalls u sp) (n : Nat) : TemporalStep u sp n := by
+  induction n with
+  | zero =>
+    intro j e ty d around changes s result t src run
+    rw [Check.temporalAt.eq_def] at run
+    contradiction
+  | succ n ih =>
+    rintro j ⟨kind,loc⟩ ty d around changes s result t src run nd h
+    have shape := run
+    rw [Check.temporalAt.eq_def] at shape
+    split at shape
+    case h_2 impossible => exact (impossible n rfl).elim
+    rename_i fuel eq
+    cases eq
+    split at shape
+    · rename_i _ _ _ _ eq
+      cases eq
+      exact temporalWithin ih src run nd h
+    · rename_i callee args eq
+      cases eq
+      cases callee
+      split at shape
+      · rename_i p path
+        cases path
+        exact calls n ih src run nd h
+      split at shape <;> contradiction
+    · rename_i _ eq
+      cases eq
+      exact temporalNot ih src run nd h
+    · rename_i _ _ _ eq
+      cases eq
+      exact temporalBinary ih src run nd h
+    · rename_i _ _ _ _ _ eq
+      cases eq
+      exact temporalQuantified ih src run nd h
+    · split at shape <;> contradiction
+    · rename_i _ _ eq
+      cases eq
+      exact temporalBlock ih src run nd h
+    · rename_i _ _ eq
+      cases eq
+      exact temporalClosure src run nd h
+    · rename_i _ eq
+      cases eq
+      exact temporalPath ih run nd h
+    · split at shape <;> contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
