@@ -23,9 +23,9 @@ theorem ValuePath.marker (path : ValuePath rs Γ c d b e w fuel) :
   | predicate site | returned site _ _ | rhs site _ | guard site =>
     exact .inl (ValueScan.unmarkedStatements site.path)
   | markedGetter _ hit _ _ | markedField _ hit _ _ | markedComponent _ hit _ => exact .inr ⟨_,_,rfl,hit⟩
-  | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | component _ _ ih | spread _ _ _ ih
+  | field _ _ _ ih | getter _ _ _ ih | component _ _ ih | spread _ _ _ ih
   | written _ _ _ ih | computed _ _ _ _ ih | firstField _ _ _ _ _ ih => exact ih
-  | element _ entry _ _ ih =>
+  | scrutinee _ entry ih | element _ entry _ _ ih =>
     cases entry with
     | plain => exact ih
     | marked hit => exact .inr ⟨_,_,rfl,hit⟩

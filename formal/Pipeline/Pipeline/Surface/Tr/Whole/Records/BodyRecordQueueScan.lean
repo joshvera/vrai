@@ -347,7 +347,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
   obtain ⟨valid,expected⟩ := here.path.index selected
   have post := here.tables selected
   have target : c.tyAt s = .ok τ := here.target selected trivial
-  obtain ⟨read,i,p,m,σ,depth,sub⟩ := here.scrutinee selected (by omega) plain expr test
+  obtain ⟨read,i,p,m,σ,depth,sub⟩ := here.scrutinee selected (.plain plain) (by omega) expr test
   have layout : Front.lay c.st Front.layDepth v.ty = some σ := by
     rw [here.finalState]
     exact sub.layout

@@ -2975,6 +2975,10 @@ Visit.tupleReady handles absent and present destinations using smaller visits un
 
 Reuse ValueEntry for matches. Both the scrutinee scan and the arm plan use the post-conversion budget. The marked Boolean wildcard control follows the ordered test without requiring a successful constructor lookup.
 
+## Checkpoint 287
+
+Use the same entry evidence in the scrutinee path, scan and checked visit. The control translates the scrutinee under the match marker from its actual checker result. The path can exceed the local scan by two units.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

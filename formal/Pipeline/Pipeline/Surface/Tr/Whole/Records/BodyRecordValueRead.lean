@@ -392,16 +392,18 @@ theorem Visit.operand {mark : Option (Nat × Nat × Nat)} {depth k fuel : Nat} {
 
 /-- Use the same checker input, output and path when handing the
 scrutinee to the induction. The scan may have a smaller budget. -/
-theorem Visit.scrutinee {depth k : Nat} {xs : Arms} {v raw result : V}
+theorem Visit.scrutinee {mark fee} {depth k : Nat} {xs : Arms} {v raw result : V}
     {mid after : St} {τ : Ty}
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after n Γ c τ)
-    (selected : BodyLimits.roots st = .ok rs) (room : 0 < n)
-    (plain : c.wantAtRec c.unit s = none)
+    (selected : BodyLimits.roots st = .ok rs) (entry : ValueEntry c s mark fee)
+    (room : 1+fee ≤ n)
     (expr : (Check.exprAt d e none).run b = .ok (v,u))
     (scan : BodyLimits.Scanned depth (scanCx c) k (.value e)) :
-    c.checkTy e.sp = .ok v.ty ∧ ∃ i p m σ, d = i+2 ∧ Visit rs i b e none p m v u (n-1) Γ c σ := by
+    c.checkTy e.sp = .ok v.ty ∧ ∃ i p m σ, d = i+2 ∧
+      Visit rs i b e none p m v u (n-(1+fee)) Γ {c with met := mark} σ := by
   have read := valueScrutineeRead selected here expr
-  refine ⟨read,here.operand (mark := c.met) (.scrutinee (as_ := xs) (w := w) ?_ plain) expr read scan⟩
+  refine ⟨read,here.operand (mark := mark)
+    (.scrutinee (as_ := xs) (w := w) (fee := fee) ?_ entry) expr read scan⟩
   rw [Nat.sub_add_cancel room]
   exact here.path
 

@@ -167,7 +167,7 @@ private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     | cons _ head rest =>
       cases head with
       | guard expr => exact ⟨_,_,expr,(suffixFinish rest).trans post⟩
-  | @scrutinee _ _ i _ _ _ _ _ _ _ _ ih | @field _ _ i _ _ _ _ _ _ _ _ _ ih
+  | @scrutinee _ _ i _ _ _ _ _ _ _ _ _ _ ih | @field _ _ i _ _ _ _ _ _ _ _ _ ih
   | @getter _ _ i _ _ _ _ _ _ _ _ _ _ ih
   | @markedGetter _ _ i _ _ _ _ _ _ _ _ _ _ _ ih
   | @markedField _ _ i _ _ _ _ _ _ _ _ _ _ ih

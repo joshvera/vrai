@@ -395,12 +395,16 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     unfold LocalScan
     rw [ValueScan.atStatement site.path]
     exact ⟨1000,_,.inl rfl,expectedValue (site.path.scanned selected site.scan).guard regular⟩
-  | scrutinee _ plain ih =>
-    refine descend (cost := 1) (ih (notImmediate trivial) rfl) ?_
+  | @scrutinee _ c i b e xs s w n mark fee _ entry ih =>
+    change LocalScan c n e
+    refine descend (cost := 1+fee) (ih (notImmediate trivial) rfl) ?_
     intro j m scan
-    obtain ⟨_,k,eq,rfl,child⟩ := (ValueEntry.plain plain).matchStart scan
+    have positive := (valueRoom scan).2
+    have paid : fee ≤ m := by cases entry <;> omega
+    rw [← Nat.sub_add_cancel paid] at scan
+    obtain ⟨_,k,eq,size,child⟩ := entry.matchStart scan
     cases eq
-    exact ⟨k+1,rfl,child⟩
+    exact ⟨k+1,by omega,child⟩
   | field _ plain stored ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => fieldValue scan plain stored regular)
   | getter _ plain resolved ih =>
@@ -460,7 +464,7 @@ theorem ValuePath.matchScan {xs : Arms} (selected : BodyLimits.roots st = .ok rs
   obtain ⟨depth,m,charge,scan⟩ := path.scanned selected (notImmediate trivial) rfl
   obtain ⟨j,k,rfl,rfl,child⟩ := (ValueEntry.plain plain).matchStart scan
   refine ⟨j,k,charge,scan,?_,child⟩
-  exact .scrutinee (by rwa [show n - 1 + 1 = n by omega]) plain
+  exact .scrutinee (fee := 0) (mark := c.met) (by rwa [show n - 1 + 1 = n by omega]) (.plain plain)
 
 open _root_.Surface.Check (St V)
 variable {mid after : St} {raw result : V} {τ : Ty} {Φ : FnTyEnv} {depth pathFuel : Nat}

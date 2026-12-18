@@ -2572,6 +2572,27 @@ example (s p : Span) (c : Cx) (e body : SExpr) (depth : Nat) {dst}
       4 body := .test .here
   exact ⟨sc,same,test,edge.passes arms⟩
 
+-- Conversion and dispatch leave the marked scrutinee exactly k+1
+-- scan units. The induction receives the actual child output state.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x xs s w raw mid result after Γ c τ depth k dst} {v : Check.V} {u : Check.St}
+    (here : Visit rs (d+1) b (.mk (.match_ x xs) s) w raw mid result after (k+5) Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) (k+3) (.value (.mk (.match_ x xs) s)))
+    (hit : c.wantAtRec c.unit s = some dst)
+    (expr : (Check.exprAt d x none).run b = .ok (v,u))
+    (go : SmallerValues rs Φ Γ {c with met := some (c.unit,s.lo,s.hi)} d) :
+    ∃ σ term, Front.lay st Front.layDepth v.ty = some σ ∧
+      tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,term⟩ := by
+  obtain ⟨j,m,h,eq,child⟩ := (ValueEntry.marked hit).matchStart (k := k+2) scan
+  cases h
+  have size : m = k := by omega
+  subst m
+  obtain ⟨_,i,p,a,σ,dep,sub⟩ := here.scrutinee roots (.marked hit) (by omega) expr child
+  obtain ⟨term,ok⟩ := (go (by omega) sub (by omega) child).1
+  exact ⟨σ,term,sub.layout,ok⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

@@ -368,10 +368,10 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) :
   | guard {Γ c i b e s ss tail n}
       (site : StmtReached rs true (i+1) b (.require e s :: ss) tail (n+1) Γ c) :
       ValuePath rs Γ c i b e (some .bool) n
-  | scrutinee {Γ c i b e as_ s w n}
-      (parent : ValuePath rs Γ c (i+3) b (.mk (.match_ e as_) s) w (n+1))
-      (plain : c.wantAtRec c.unit s = none) :
-      ValuePath rs Γ c i b e none n
+  | scrutinee {Γ c i b e as_ s w n mark fee}
+      (parent : ValuePath rs Γ c (i+3) b (.mk (.match_ e as_) s) w (n+(1+fee)))
+      (entry : ValueEntry c s mark fee) :
+      ValuePath rs Γ {c with met := mark} i b e none n
   | field {Γ c i b e f s w n}
       (parent : ValuePath rs Γ c (i+3) b (.mk (.field e f) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none)
