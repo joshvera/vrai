@@ -36,6 +36,35 @@ private theorem conversionAt (site : BodyLimits.site (scanCx c) s = .ok ())
 
 /-- Only the inner value translation is recursive. Its marker prevents
 the same recorded conversion from being performed twice. -/
+private theorem meetAt {k : ExprKind} {m : Option (Nat × Nat × Nat)}
+    (other : m ≠ some (c.unit,s.lo,s.hi))
+    (site : BodyLimits.site (scanCx c) s = .ok ())
+    (read : c.tyAtRec c.unit s = some src) (want : c.wantAtRec c.unit s = some dst)
+    (layout : lay c.st layDepth dst = some σ)
+    (inner : ∃ a, tr n .empty Γ { c with met := some (c.unit,s.lo,s.hi) }
+      (.mk k s) = .ok ⟨σ,a⟩) :
+    ∃ a, tr (n+1) .empty Γ { c with met := m } (.mk k s) = .ok ⟨σ,a⟩ := by
+  obtain ⟨a,raw⟩ := inner
+  let a' := { c with met := m }
+  have mark : (a'.met != some (a'.unit,s.lo,s.hi)) = true := bne_iff_ne.mpr other
+  have want : a'.wantAtRec a'.unit s = some dst := want
+  have read : a'.tyAtRec a'.unit s = some src := read
+  change ∃ t, tr (n+1) .empty Γ a' (.mk k s) = .ok ⟨σ,t⟩
+  rw [tr.eq_def]
+  simp only [want,mark,read,↓reduceIte]
+  dsimp only [a']
+  by_cases scalar : dst == .nat
+  · have eq := eq_of_beq scalar
+    subst dst
+    change some Ty.int = some σ at layout
+    cases layout
+    obtain ⟨b,converted⟩ := Destination.toNatTerm (({ c with met := m } : Cx).temp "n") a
+    exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
+  · obtain ⟨b,converted⟩ := Destination.natMeetTerm (cx := { c with met := m })
+      (conversionAt site read want scalar) layout a
+    exact ⟨b,by simp only [Bool.false_eq_true,↓reduceIte,raw,scalar,
+      converted,Bind.bind,Except.bind]⟩
+
 theorem rhsMeet {k : ExprKind} (fresh : c.met = none)
     (site : BodyLimits.site (scanCx c) s = .ok ())
     (read : c.tyAtRec c.unit s = some src) (want : c.wantAtRec c.unit s = some dst)
@@ -43,21 +72,7 @@ theorem rhsMeet {k : ExprKind} (fresh : c.met = none)
     (inner : ∃ a, tr n .empty Γ { c with met := some (c.unit,s.lo,s.hi) }
       (.mk k s) = .ok ⟨σ,a⟩) :
     ∃ a, tr (n+1) .empty Γ c (.mk k s) = .ok ⟨σ,a⟩ := by
-  obtain ⟨a,raw⟩ := inner
-  have mark : (c.met != some (c.unit,s.lo,s.hi)) = true := by rw [fresh]; rfl
-  rw [tr.eq_def]
-  simp only [want,mark,read,↓reduceIte]
-  by_cases scalar : dst == .nat
-  · have eq := eq_of_beq scalar
-    subst dst
-    change some Ty.int = some σ at layout
-    cases layout
-    obtain ⟨b,converted⟩ := Destination.toNatTerm (c.temp "n") a
-    exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
-  · obtain ⟨b,converted⟩ := Destination.natMeetTerm (cx := c)
-      (conversionAt site read want scalar) layout a
-    exact ⟨b,by simp only [Bool.false_eq_true,↓reduceIte,raw,scalar,
-      converted,Bind.bind,Except.bind]⟩
+  exact meetAt (m := c.met) (by rw [fresh]; simp) site read want layout inner
 
 end
 
@@ -74,15 +89,11 @@ specific limit. The suffix guard supplies a separate magnitude check. -/
 def RhsLeaf (e : SExpr) : Prop :=
   (∃ tag, BodyLimits.Failure.Leaf e.k tag) ∨ ∃ raw, e.k = .bitVec raw
 
-theorem RhsLeaf.allowed {depth : Nat} {k : ExprKind}
-    (leaf : RhsLeaf (.mk k s))
-    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk k s))) :
+theorem RhsLeaf.visited {depth : Nat} {k : ExprKind} {a : BodyLimits.ScanCx}
+    (leaf : RhsLeaf (.mk k s)) (eq : a.toCx = scanCx c)
+    (ok : visit (depth+1) a n (.value (.mk k s)) = .ok ()) :
     charge c s < n ∧ (BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw) ∧
       BodyLimits.validLiteral (scanCx c) s k = true := by
-  have scan : ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ visit (depth+1) a n (.value (.mk k s)) = .ok () := by
-    unfold Scanned at seen
-    exact ⟨_,rfl,seen⟩
-  obtain ⟨a,eq,ok⟩ := scan
   obtain ⟨clean,room⟩ := valueSite (d := depth) ok
   refine ⟨by rw [eq] at room; exact room,?_⟩
   rcases leaf with ⟨tag,h⟩ | ⟨raw,rfl⟩
@@ -105,6 +116,14 @@ theorem RhsLeaf.allowed {depth : Nat} {k : ExprKind}
     intro bad
     exact BodyLayout.ValueOperands.Fault.rejects (d := depth) (k := .bitVec raw)
       .digits (.literal (Bool.eq_false_iff.mpr bad)) ok
+
+theorem RhsLeaf.allowed {depth : Nat} {k : ExprKind}
+    (leaf : RhsLeaf (.mk k s))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk k s))) :
+    charge c s < n ∧ (BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw) ∧
+      BodyLimits.validLiteral (scanCx c) s k = true := by
+  unfold Scanned at seen
+  exact leaf.visited (c := c) (ok := seen) rfl
 
 theorem RhsLeaf.notSet (leaf : RhsLeaf e) : ¬ ∃ es, e.k = .set es := by
   rintro ⟨es,eq⟩
@@ -195,6 +214,38 @@ private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
       obtain ⟨_,digits⟩ := BodyExpr.parsedMagnitude (c := a) (by rw [bvAt,read]) checkedLiteral
       rcases bypass with eq | ⟨_,eq,off⟩ <;>
         simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+
+/-- A scanner child can inherit an enclosing conversion marker. It
+suppresses a second conversion only at the very same address. -/
+theorem RhsLeaf.visitedTerm {q : BodyLimits.ScanCx} {depth : Nat}
+    {m : Option (Nat × Nat × Nat)} (leaf : RhsLeaf e)
+    (same : q.toCx = scanCx c) (seen : visit depth q n (.value e) = .ok ())
+    (run : (Check.exprAt d e w).run z = .ok (v,u))
+    (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
+    (layout : lay st layDepth v.ty = some σ)
+    (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ) :
+    ∃ t, tr n .empty Γ { c with met := m } e = .ok ⟨σ,t⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨k,sp⟩ := e
+    obtain ⟨room,valid⟩ := leaf.visited same seen
+    cases n with
+    | zero => exact (Nat.not_lt_zero _ room).elim
+    | succ n =>
+      cases want : c.wantAtRec c.unit sp with
+      | none => exact leafValue (.inl want) valid run frame slot layout
+      | some dst =>
+        by_cases marked : m = some (c.unit,sp.lo,sp.hi)
+        · exact leafValue (.inr marked) valid run frame slot layout
+        have site := (valueSite seen).1
+        rw [same] at site
+        obtain ⟨src,read,_⟩ := TypeWrite.agreement run frame.recording slot
+        apply meetAt marked site read want (target dst want)
+        simp only [charge,want,Option.isSome_some,↓reduceIte] at room
+        cases n with
+        | zero => omega
+        | succ n => exact leafValue (.inr rfl) valid run frame slot layout
 
 theorem rhsLeafReady {depth : Nat} (leaf : RhsLeaf e) (plain : c.wantAtRec c.unit e.sp = none)
     (run : (Check.exprAt d e w).run z = .ok (v,u))

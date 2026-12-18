@@ -1469,9 +1469,19 @@ For the Boolean fixtures, the wildcard needs four fuel, a false test
 followed by that wildcard in an alternative needs six, and wrapping
 that alternative again needs seven. The scanner and translator both
 reject each fixture one unit below its minimum.
-`MatchRhs.Inputs` still requires the recursive scrutinee translation,
-the scoped body terms at reached ordered heads, and
-the selected flat bodies under their payload bindings.
+For selected match lets, `MatchRhs.subjectLeaf` supplies the scrutinee
+term to `Inputs.replayLet` for scanner-approved leaves. `rhsAddress`
+keeps the first checked operand's committed address. The expression
+family's `SavedAddress.conversion` rules out crossed type and destination
+reads. A marker for the parent leaves a child's conversion active.
+The receiver control replays an existing conversion in both recording
+modes and distinguishes one fuel at the same site from two at a
+different site. This replay tests lookup behavior in isolation.
+
+`MatchRhs.Inputs` still needs non-leaf scrutinees at selected lets,
+all scrutinees for nested field matches, the scoped body terms at
+reached ordered heads and the selected flat bodies under their payload
+bindings.
 
 [`Probe.arm`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatProbe.lean)
 compares the scanner's first matching constructor probe to `ctorArm`.

@@ -130,6 +130,22 @@ destination takes two steps, then the conversion and receiver one each. -/
         | throw <| IO.userError "marked receiver failed to translate"
       if converted.e == raw.tm.e then
         throw <| IO.userError "conversion left the receiver unchecked"
+      -- The enclosing marker must not suppress a different site's
+      -- recorded conversion. Reuse the destination as a local control.
+      let subjectMatch : SExpr := .mk (.match_ e
+        [.mk (.mk .wild ⟨12,13⟩) (.mk (.bool true) ⟨17,21⟩) ⟨12,21⟩]) ⟨1,22⟩
+      let .ok (_,post) := (Check.exprAt 32 subjectMatch none).run again
+        | throw <| IO.userError "receiver scrutinee failed to check"
+      let parent := { c with st := post, met := some (0,1,22) }
+      let .error "translator: out of fuel" := tr 1 .empty env parent e
+        | throw <| IO.userError "parent marker suppressed the scrutinee conversion"
+      let .ok actual := tr 2 .empty env parent e
+        | throw <| IO.userError "scrutinee conversion needed more than two fuel"
+      let .ok skipped := tr 1 .empty env { parent with met := some (0,7,11) } e
+        | throw <| IO.userError "same-site marker repeated the scrutinee conversion"
+      unless actual.tm.e == converted.e && skipped.tm.e == raw.tm.e do
+        throw <| IO.userError "match scrutinee used the wrong conversion marker"
+  IO.println "Checked same-site and inherited conversion markers on match scrutinee leaves"
   IO.println "Checked scalar and set receiver conversions at three and four fuel"
   let access := fun (sp : Span) =>
     let key : SExpr := .mk (.range (.mk (.int 1) ⟨24,25⟩) (.mk (.int 3) ⟨27,28⟩) true) sp
@@ -4926,6 +4942,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Registration.Runs.beforeTypes,
   ``BodyStmt.Guard.Observed.Registration.definitions,
   ``BodyStmt.Guard.Observed.Registration.callables,
+  ``BodyStmt.StmtReached.rhsAddress,
+  ``BodyStmt.RhsLeaf.visited,
+  ``BodyStmt.RhsLeaf.visitedTerm,
+  ``BodyStmt.MatchRhs.subjectLeaf,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

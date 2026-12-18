@@ -269,7 +269,7 @@ def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
   | .quant .exists_ bs block => Parts k Γ c e τ fun mark =>
       Quantified.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-4) b false bs block e.sp
   | .match_ x arms => Parts k Γ c e τ fun mark =>
-      MatchRhs.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-3) b x arms e.sp w τ
+      MatchRhs.Inputs 998 { c with met := mark } Γ (k - charge c e.sp) (d-3) b x arms e.sp w τ True
   | .path p => Parts k Γ c e τ fun mark =>
       Paths.ConstantChild 998 c Γ mark (k - charge c e.sp - 2) p e.sp τ
   | .genericPath _ _ (some _) => Parts k Γ c e τ fun _ => True
