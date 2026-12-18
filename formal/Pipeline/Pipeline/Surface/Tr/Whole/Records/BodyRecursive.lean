@@ -1,0 +1,275 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
+
+/-! F0019, #440. Follow the failing job across action calls, argument
+conversions and block tails. Separate evidence for rejection from the
+remaining visits, which must retain the exact failure. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
+open _root_.Surface
+open BodyLimits (Problem ScanCx Job roots stmtCost directValue typed splitRun)
+open BodyLimits.Failure (visit suffix expected immediate destination destinationRun)
+
+def jobSpan : Job → Span
+  | .value x | .action x => x.sp
+  | .block _ (.mk _ _ sp) => sp
+
+/-- A structural edge is independent of the scanner result. Crossing
+a call changes the recording owner but preserves the checked state. -/
+inductive ChildEdge : Nat → Child → Nat → Child → Prop where
+  | call (edge : DispatchChild c n e child) :
+      ChildEdge (d+1) (.job c (n+1) (.action e)) d child
+  | control (edge : ControlChild c n e child) :
+      ChildEdge (d+1) (.job c (n+1) (.action e)) d child
+  | returned {e : Expr} (plain : directValue e.k = true) :
+      ChildEdge (d+1) (.job c (n+1) (.action e)) d (.job c n (.value e))
+  | tail : ChildEdge (d+1) (.job c (n+1) (.block step (.mk xs e s))) d
+      (.job c (n+1 - (xs.map (stmtCost step)).sum - 1) (if step then .action e else .value e))
+  | argument : ChildEdge d (.argument c n ty e) d (.expected c (n-1) e)
+  | expected {c : ScanCx} {e : Expr} (slow : immediate c e = false) :
+      ChildEdge d (.expected c (n+1) e) d (.job c n (.value e))
+
+/-- Only local facts are needed at the end of a path. -/
+inductive ChildFault : Nat → Child → Cx → Span → BodyLimits.Tag → Prop where
+  | depth : ChildFault 0 (.job c n j) c (jobSpan j) .bodyFuel
+  | block : ChildFault (d+1) (.job c 0 (.block step (.mk xs e s))) c s .bodyFuel
+  | action : ChildFault (d+1) (.job c 0 (.action e)) c e.sp .bodyFuel
+  | choice (why : ChoiceFault c n e s t) : ChildFault (d+1) (.job c (n+1) (.action e)) c s t
+  | dispatch {c : ScanCx} (why : DispatchIssue c n e s t) :
+      ChildFault (d+1) (.job c (n+1) (.action e)) c s t
+  | value {c : ScanCx} (why : ValueLimit c n e t) : ChildFault (d+1) (.job c n (.value e)) c e.sp t
+  | conversion {c : ScanCx} {e : Expr} (nested : natNested ty = true)
+      (raw : (c.wantAtRec c.unit e.sp).isNone = true)
+      (read : typed c e.sp = some src) (why : Comparison 64 src ty) :
+      ChildFault d (.argument c n ty e) c e.sp .natDepth
+  | spent : ChildFault d (.expected c 0 e) c e.sp .bodyFuel
+  | direct {c : ScanCx} {e : Expr} (fast : immediate c e = true)
+      (why : SiteLimit c e.sp 64 t) :
+      ChildFault d (.expected c (n+1) e) c e.sp t
+
+inductive ChildPath : Nat → Child → Nat → Child → Prop where
+  | here : ChildPath i x i x
+  | down (edge : ChildEdge i x mid y) (rest : ChildPath mid y l z) : ChildPath i x l z
+
+/-- The remaining work at the end of a path. A call cannot stop at
+another call, a block tail, or an unchecked argument destination. -/
+inductive Frontier (err : Problem) : Nat → Child → Prop where
+  | value {cx : ScanCx} (more : ValueRest cx fuel x) :
+      Frontier err (i+1) (.job cx fuel (.value x))
+  | action (more : ControlRest i cx fuel err x) :
+      Frontier err (i+1) (.job cx (fuel+1) (.action x))
+  | statement (prior : Cleared i cx (fuel+1) mode before)
+      (stop : Stops i cx (fuel+1 - (before.map (stmtCost mode)).sum) mode x err) :
+      Frontier err (i+1) (.job cx (fuel+1) (.block mode (.mk (before ++ x :: after) y sp)))
+
+def ChildLimit (depth : Nat) (source : Child) (owner : Cx) (loc : Span) (t : BodyLimits.Tag) :=
+  ∃ i leaf, ChildPath depth source i leaf ∧ ChildFault i leaf owner loc t
+
+def ChildRest (depth : Nat) (source : Child) (err : Problem) :=
+  ∃ i leaf, ChildPath depth source i leaf ∧ Frontier err i leaf ∧ Child.run i leaf = .error err
+
+variable {g : Graph} {m : String} {p : Problem} {c : ScanCx} {n d : Nat}
+  {e : Expr} {tag : BodyLimits.Tag} {step : Bool} {s : Span} {a : Cx}
+  {child : Child} {j : Job} {xs : List Stmt} {ty : Check.Ty}
+variable {k : Nat} {next : Child}
+
+theorem depthZero : visit 0 c n j =
+    .error ⟨.limit .bodyFuel,c.unit,c.key,jobSpan j,"body depth"⟩ := by
+  cases j with
+  | block b blk => cases blk; rfl
+  | _ => rfl
+
+theorem blockZero : ∃ detail, visit (d+1) c 0 (.block step (.mk xs e s)) =
+    .error ⟨.limit .bodyFuel,c.unit,c.key,s,detail⟩ := ⟨_,rfl⟩
+
+theorem blockSucc : visit (d+1) c (n+1) (.block step (.mk xs e s)) =
+    suffix d c (n+1) step xs e := by rfl
+
+private theorem expectedPass (ok : destination d c n ty e = .ok ()) :
+    expected d c (n-1) e = .ok () := by
+  rw [destinationRun] at ok
+  split at ok
+  · split at ok
+    · exact (splitRun ok).choose_spec.2
+    exact ok
+  exact ok
+
+theorem ChildEdge.passes (edge : ChildEdge d child k next) (ok : child.run d = .ok ()) :
+    next.run k = .ok () := by
+  cases edge with
+  | call edge => exact edge.passes ok
+  | control edge => exact edge.passes ok
+  | returned plain =>
+    simp only [Child.run,BodyLimits.Failure.direct plain] at ok
+    exact ok
+  | tail =>
+    simp only [Child.run,blockSucc] at ok
+    exact suffixTail ok
+  | argument => exact expectedPass ok
+  | expected slow =>
+    simp only [Child.run,BodyLimits.Failure.expectedSucc,slow,Bool.false_eq_true,↓reduceIte] at ok
+    exact ok
+
+theorem ChildEdge.state (edge : ChildEdge d child k next) : next.state = child.state := by
+  cases edge with
+  | call edge => exact edge.state
+  | control edge =>
+    cases edge <;> try rfl
+    case pick child => cases child <;> rfl
+  | _ => rfl
+
+theorem ChildFault.rejects (why : ChildFault d child a s tag) : child.run d ≠ .ok () := by
+  intro ok
+  cases why with
+  | depth => simp only [Child.run,depthZero] at ok; contradiction
+  | block =>
+    simp only [Child.run] at ok
+    exact nomatch (ok.symm.trans blockZero.choose_spec)
+  | action =>
+    simp only [Child.run] at ok
+    exact nomatch (ok.symm.trans BodyLimits.Failure.actionZero.choose_spec)
+  | choice why => exact why.rejects ok
+  | dispatch why => exact why.rejects ok
+  | value why => exact why.rejects ok
+  | conversion nested raw read why =>
+    simp only [Child.run,destinationRun,nested,raw,read,Bool.and_self,↓reduceIte] at ok
+    exact why.rejects (splitRun ok).choose_spec.1
+  | spent =>
+    simp only [Child.run] at ok
+    exact nomatch (ok.symm.trans BodyLimits.Failure.expectedZero.choose_spec)
+  | direct fast why =>
+    simp only [Child.run,BodyLimits.Failure.expectedSucc,fast,↓reduceIte] at ok
+    exact why.rejects ok
+
+theorem ChildPath.passes (path : ChildPath d child k next) (ok : child.run d = .ok ()) :
+    next.run k = .ok () := by
+  induction path with
+  | here => exact ok
+  | down edge _ ih => exact ih (edge.passes ok)
+
+theorem ChildLimit.rejects (why : ChildLimit d child a s tag) : child.run d ≠ .ok () := by
+  obtain ⟨_,_,path,fault⟩ := why
+  exact fun ok => fault.rejects (path.passes ok)
+
+def Classified (depth : Nat) (source : Child) (err : Problem) :=
+  (∃ owner loc t, Located owner loc err ∧ err.kind = .limit t ∧ ChildLimit depth source owner loc t) ∨
+    ChildRest depth source err
+
+theorem Classified.up (edge : ChildEdge d child k next) (result : Classified k next p) :
+    Classified d child p := by
+  rcases result with ⟨_,_,_,loc,eq,_,_,path,why⟩ | ⟨_,_,path,more,bad⟩
+  · exact .inl ⟨_,_,_,loc,eq,_,_,.down edge path,why⟩
+  exact .inr ⟨_,_,.down edge path,more,bad⟩
+
+private theorem localFault (loc : Located a s p) (eq : p.kind = .limit tag)
+    (why : ChildFault d child a s tag) : Classified d child p :=
+  .inl ⟨_,_,_,loc,eq,_,_,.here,why⟩
+
+private theorem atExpected (hc : Check.checkModel g m true = .ok c.st)
+    (go : ∀ i, visit d c i (.value e) = .error p → Classified d (.job c i (.value e)) p)
+    (bad : expected d c n e = .error p) : Classified d (.expected c n e) p := by
+  cases n with
+  | zero =>
+    cases Except.error.inj (bad.symm.trans BodyLimits.Failure.expectedZero.choose_spec)
+    exact localFault ⟨rfl,rfl,rfl⟩ rfl .spent
+  | succ k =>
+    rw [BodyLimits.Failure.expectedSucc] at bad
+    split at bad
+    · rename_i fast
+      obtain ⟨loc,_,eq,why⟩ := siteFailure hc bad
+      exact localFault loc eq (.direct fast why)
+    rename_i slow
+    exact .up (.expected (Bool.eq_false_iff.mpr slow)) (go k bad)
+
+private theorem argumentFailure (hc : Check.checkModel g m true = .ok c.st)
+    (go : ∀ i, visit d c i (.value e) = .error p → Classified d (.job c i (.value e)) p)
+    (bad : destination d c n ty e = .error p) : Classified d (.argument c n ty e) p := by
+  rw [destinationRun] at bad
+  split at bad
+  case' isTrue yes =>
+    split at bad
+    case' h_1 src read =>
+      rcases failedBind bad with fail | ⟨_,_,later⟩
+      · obtain ⟨loc,eq,why⟩ := conversionFailure fail
+        obtain ⟨nested,raw⟩ := (Bool.and_eq_true _ _).mp yes
+        exact localFault loc eq (.conversion nested raw read why)
+      replace bad := later
+  all_goals exact .up .argument (atExpected hc go bad)
+
+private def AtDepth (st : Check.St) (i : Nat) (err : Problem) :=
+  ∀ x : Child, x.state = st → x.run i = .error err → Classified i x err
+
+private theorem atDepth {st} (hc : Check.checkModel g m true = .ok st)
+    (jobs : ∀ (cx : ScanCx) n j, cx.st = st → visit d cx n j = .error p →
+      Classified d (.job cx n j) p) : AtDepth st d p := by
+  intro x same bad
+  cases x with
+  | job => exact jobs _ _ _ same bad
+  | expected cx _ x =>
+    change cx.st = st at same
+    exact atExpected (hc.trans (congrArg Except.ok same.symm))
+      (fun i => jobs cx i (.value x) same) bad
+  | argument cx _ _ x =>
+    change cx.st = st at same
+    exact argumentFailure (hc.trans (congrArg Except.ok same.symm))
+      (fun i => jobs cx i (.value x) same) bad
+
+private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok rs) (go : AtDepth st d p) : AtDepth st (d+1) p := by
+  apply atDepth hc
+  intro cx n j same bad
+  subst st
+  cases j with
+  | value x =>
+    rcases valueFailure hc bad with ⟨loc,t,eq,why⟩ | more
+    · exact localFault loc eq (.value why)
+    exact .inr ⟨_,_,.here,.value more,bad⟩
+  | action x =>
+    cases n with
+    | zero =>
+      cases Except.error.inj (bad.symm.trans BodyLimits.Failure.actionZero.choose_spec)
+      exact localFault ⟨rfl,rfl,rfl⟩ rfl .action
+    | succ k =>
+      cases plain : directValue x.k with
+      | true =>
+        rw [BodyLimits.Failure.direct plain] at bad
+        exact .up (.returned plain) (go _ rfl bad)
+      | false =>
+        by_cases call : IsCall x
+        · obtain ⟨_,_,_,form⟩ := call
+          rcases dispatchFailure hc selected form bad with ⟨_,_,loc,eq,why⟩ | more
+          · exact localFault loc eq (.dispatch why)
+          obtain ⟨_,edge,fail⟩ := more.child form
+          exact .up (.call edge) (go _ edge.state fail)
+        rcases controlFailure plain call bad with ⟨_,_,loc,eq,why⟩ | ⟨_,edge,fail⟩ | more
+        · exact localFault loc eq (.choice why)
+        · have control := ChildEdge.control (d := d) edge
+          exact .up control (go _ control.state fail)
+        exact .inr ⟨_,_,.here,.action more,bad⟩
+  | block b blk =>
+    obtain ⟨ys,y,sp⟩ := blk
+    cases n with
+    | zero =>
+      cases Except.error.inj (bad.symm.trans blockZero.choose_spec)
+      exact localFault ⟨rfl,rfl,rfl⟩ rfl .block
+    | succ k =>
+      have fail := bad
+      rw [blockSucc] at fail
+      rcases splitSuffix fail with ⟨before,x,after,rfl,prior,stop⟩ | ⟨_,last⟩
+      · exact .inr ⟨_,_,.here,.statement prior stop,bad⟩
+      exact .up .tail (go _ rfl last)
+
+/-- At any recursion depth, follow the actual failing child down to
+a local limit or a remaining source construct with the original error. -/
+theorem childFailure {rs} (hc : Check.checkModel g m true = .ok child.state)
+    (selected : roots child.state = .ok rs) (bad : child.run d = .error p) :
+    Classified d child p := by
+  suffices all : AtDepth child.state d p from all child rfl bad
+  clear bad
+  induction d with
+  | zero =>
+    apply atDepth hc
+    intro cx n j _ fail
+    cases Except.error.inj (fail.symm.trans depthZero)
+    exact localFault ⟨rfl,rfl,rfl⟩ rfl .depth
+  | succ _ ih => exact nextDepth hc selected ih
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

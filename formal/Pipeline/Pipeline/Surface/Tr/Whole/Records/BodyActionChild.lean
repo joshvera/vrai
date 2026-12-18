@@ -15,10 +15,12 @@ variable {c : ScanCx} {e : Expr} {pos : Span} {recv : Option Expr} {args : List 
 
 inductive Child where
   | job (ctx : ScanCx) (fuel : Nat) (what : Job)
+  | expected (ctx : ScanCx) (fuel : Nat) (expr : Expr)
   | argument (ctx : ScanCx) (fuel : Nat) (ty : Check.Ty) (expr : Expr)
 
 def Child.run (d : Nat) : Child → Result
   | .job c n j => visit d c n j
+  | .expected c n x => BodyLimits.Failure.expected d c n x
   | .argument c n t x => destination d c n t x
 
 inductive InlineChild (a : ScanCx) (fuel : Nat) (k : String) (fn : FnItem)
@@ -110,7 +112,7 @@ theorem DispatchChild.passes {child : Child} (edge : DispatchChild c n e child)
     rw [run] at ok; contradiction
 
 def Child.state : Child → Check.St
-  | .job a _ _ | .argument a _ _ _ => a.st
+  | .job a _ _ | .expected a _ _ | .argument a _ _ _ => a.st
 
 theorem DispatchChild.state {child : Child} (edge : DispatchChild c n e child) :
     child.state = c.st := by
