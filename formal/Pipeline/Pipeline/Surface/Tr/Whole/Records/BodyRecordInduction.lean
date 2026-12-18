@@ -216,12 +216,12 @@ theorem scannedLocalSpread {spread : SExpr}
     exact pass.computedUpdate layout slots here.baseFrame.scope start rows (.update check)
       names locals run nonvar (computed nonvar)
 
-/-- Explicit rows need no name hypotheses. For construction with
-local abbreviations, distinct declarations identify the exact
-expectation used by each successful shorthand path. -/
-def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) (base : Option SExpr) : Prop :=
+/-- Explicit rows need no name hypotheses. With local abbreviations,
+distinct declarations identify the checked expectation for each
+shorthand path, independently of the presence of a spread. -/
+def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) : Prop :=
   AllExplicit gs ∨
-    (base = none ∧ (fs.map (·.name)).Nodup ∧
+    ((fs.map (·.name)).Nodup ∧
       ∀ {f : Check.Field} {x}, f ∈ fs →
         gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
 
@@ -233,9 +233,9 @@ structure StructInputs (d depth n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (�
   record : ∀ {a id fs m}, raw = {ty := .def_ id} → RowStart d p args b a →
     a.types[id]!.kind = .struct fs → RowChecks d fs a gs m → RowFinish d id fs gs m base mid →
     (gs.map (·.1.text)).Nodup → a.body = b.body → a.within = b.within →
-    (DirectRow b fs gs base →
+    (DirectRow b fs gs →
       IndexedRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs base) ∧
-    (¬DirectRow b fs gs base → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ)
+    (¬DirectRow b fs gs → BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ)
   variant : ∀ {a t i u cs m}, base = none → raw = {ty := t} → RowStart d p args b a →
     (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u) →
     (Check.variantCtors t).run u = .ok (cs,u) → RowChecks d (cs.getD [])[i]!.fields u gs m →
@@ -258,10 +258,10 @@ theorem scannedStruct
   cases construction with
   | @record a id fs m _ _ start decl rows finish =>
     obtain ⟨fields,short⟩ := inputs.record rfl start decl rows finish unique start.scope.1 start.scope.2
-    by_cases direct : DirectRow b fs gs base
+    by_cases direct : DirectRow b fs gs
     case neg => exact short direct
     have supplied := fields direct
-    rcases direct with explicit | ⟨rfl,names,locals⟩
+    rcases direct with explicit | ⟨names,locals⟩
     · refine scannedExplicit here selected plain scan rfl start decl rows finish explicit ?_
       intro _ _
       have close := closeWritten (depth := depth-1) here plain fits smaller rfl start decl finish
@@ -277,6 +277,9 @@ theorem scannedStruct
     | whole full =>
       exact scannedLocalRow here selected plain fits scan smaller rfl start decl rows
         full names locals supplied
+    | update check =>
+      exact scannedLocalSpread here selected plain fits scan smaller rfl start decl rows
+        (.update check) names locals supplied
   | variant start ctor ctors rows complete note =>
     exact inputs.variant rfl rfl start ctor ctors rows complete unique note
 

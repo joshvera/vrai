@@ -885,7 +885,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
   · intro a id fs m ty start decl _ _ _ _ _
     obtain ⟨names,locals⟩ := direct ty start decl
-    refine ⟨?_,fun bad => False.elim (bad (.inr ⟨rfl,names,fun mem _ => locals _ mem⟩))⟩
+    refine ⟨?_,fun bad => False.elim (bad (.inr ⟨names,fun mem _ => locals _ mem⟩))⟩
     intro _ f g x e σ site
     exact False.elim (shorthand x e (List.mem_of_find?_eq_some site.found))
   · intro a t i u cs m _ _ start ctor
@@ -941,11 +941,11 @@ example {b a m mid : Check.St} {d depth k id : Nat} {c : Cx}
   obtain ⟨v,t,eq,plain⟩ := bits x y (List.mem_of_find?_eq_some site.found)
   exact False.elim (pending v t eq plain (congrArg Check.Field.ty (site.sameDeclaration names)))
 
--- The same post-row checker visit works for either form of the
--- translated base. No extended scope or field translation is an input.
-example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+-- Go through StructInputs with no prediction of the spread term.
+-- The update cannot be a variant. Only its actual base needs a child.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
-    {d depth n fuel id : Nat} {raw result : Check.V} {p args s w gs fs spread}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs spread}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
       w raw mid result after fuel Γ c τ)
@@ -953,22 +953,26 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs (some spread)) s)))
     (smaller : SmallerValues rs Φ Γ c (d+1))
-    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
-    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
-    (finish : RowFinish d id fs gs m (some spread) mid)
-    (names : (fs.map (·.name)).Nodup) (short : ∀ x e, (x,some e) ∉ gs)
-    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
-      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
-    (child : ∀ {v}, (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid) →
+    (short : ∀ x e, (x,some e) ∉ gs)
+    (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
+      a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup ∧
+        ∀ {f : Check.Field} {x}, f ∈ fs →
+          gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f)
+    (child : ∀ {a id fs m v}, raw = {ty := .def_ id} → RowStart d p args b a →
+      a.types[id]!.kind = .struct fs → RowChecks d fs a gs m →
+      (Check.exprAt d spread (some (.def_ id))).run m = .ok (v,mid) →
       BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) spread →
       ∃ term, trAt (n-2+1) Φ Γ c τ spread = .ok term) :
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
-  refine scannedLocalSpread here selected plain fits scan smaller ty start decl rows finish
-    names locals ?_
-  intro v check passed
-  obtain ⟨term,run⟩ := child check passed
-  refine ⟨term,run,?_,?_⟩ <;> intro _ f g x e σ site <;>
-    exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
+  refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
+  · intro a id fs m ty start decl rows _ _ _ _
+    refine ⟨?_,fun bad => False.elim (bad (.inr (direct ty start decl)))⟩
+    intro _ v check passed
+    obtain ⟨term,run⟩ := child ty start decl rows check passed
+    refine ⟨term,run,?_,?_⟩ <;> intro _ f g x e σ site <;>
+      exact False.elim (short x e (List.mem_of_find?_eq_some site.found))
+  · intro a t i u cs m absent
+    contradiction
 
 -- The general struct case can never send an update to a variant
 -- obligation. With an empty row only the smaller base term remains.

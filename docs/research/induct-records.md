@@ -1247,6 +1247,18 @@ preserve every visible binding, including checker aliases.
 The gate audits 294 results, including the specialization through
 `ValuePath.baseSpace`.
 
+## Checkpoint 60
+
+`DirectRow` now depends only on the declarations, written entries
+and original checker locals. `StructInputs.record` and `scannedStruct`
+use indexed children for both construction and update with ordinary
+local abbreviations and distinct declared names. The update control
+passes through `scannedStruct` with only the checked spread as a child.
+It supplies no whole-update translation, variable witness or extended
+scope. Mixed rows still require the appropriate explicit children.
+Nonlocal shorthands and named variant payloads remain open. The
+existing 294-result audit includes this induction step.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
