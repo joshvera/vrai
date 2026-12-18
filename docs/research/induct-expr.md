@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 84
+# F0019 expression induction, #440 checkpoint 85
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,20 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 85, checking the two impl registries
+
+`Registry.Install.callables` follows the two file loops inside
+`declareCallables`. The built-in branch uses the successful
+`builtinHead` test to establish `monoImpl`. The generic branch uses
+the checker’s actual `monoImpl` result. Both results replay at the
+same unit using the preserved names, generic structs and source units.
+An insertion at an existing generic key retains all earlier origins.
+Checking the signatures can then enqueue methods using that index.
+
+The proof still needs the empty initial index and the environment
+agreement supplied by the surrounding declaration and body passes.
+There are 21 named obligations.
 
 ### Checkpoint 84, deriving both queue logs from registration
 

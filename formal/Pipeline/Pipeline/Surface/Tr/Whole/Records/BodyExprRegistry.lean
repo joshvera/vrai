@@ -48,9 +48,9 @@ theorem Indexed.pop {job : Check.Pending} {rest} (prior : Indexed st s)
   ⟨prior.2.2 job (by rw [head]; exact .head _),prior.1,prior.2.1,
     fun x mem => prior.2.2 x (by rw [head]; exact .tail _ mem)⟩
 
-private theorem members {α β : Type} {xs : List α} {init : β}
-    {step : α → β → M (ForInStep β)} (each : ∀ a ∈ xs, ∀ b, Keeps (Indexed st) (step a b)) :
-    Keeps (Indexed st) (forIn xs init step) := by
+private theorem members {P : St → Prop} {α β : Type} {xs : List α} {init : β}
+    {step : α → β → M (ForInStep β)} (each : ∀ a ∈ xs, ∀ b, Keeps P (step a b)) :
+    Keeps P (forIn xs init step) := by
   induction xs generalizing init with
   | nil => rw [List.forIn_nil]; exact ret
   | cons x xs ih =>
@@ -532,6 +532,138 @@ theorem schedule {g m} {h : History g m st} (p : Phases h)
   have model : Log st p.lowered p.early :=
     ⟨Safe.inUnit (Safe.lowerModel _) early.1 p.model,early.2⟩
   exact model.drain Safe.job p.second late
+
+private theorem readImpl (env : Pass.Env s st) (cur : s.cur = u) (imp : ImplItem) :
+    ∃ b m, (Check.builtinHead imp).run s = .ok (b,s) ∧
+      (Check.monoImpl imp).run s = .ok (m,s) ∧ (b = true → m = true) ∧
+      (Check.monoImpl imp).run {st with cur := u} = .ok (m,{st with cur := u}) := by
+  subst u
+  have head : ∃ b, (Check.builtinHead imp).run s = .ok (b,s) ∧
+      (Check.builtinHead imp).run {st with cur := s.cur} = .ok (b,{st with cur := s.cur}) := by
+    unfold Check.builtinHead
+    split
+    · exact ⟨_,rfl,rfl⟩
+    split
+    · exact ⟨_,rfl,rfl⟩
+    unfold Check.q Check.unit
+    simp only [StateT.run_bind,StateT.run_pure,StateT.run_get,pure_bind,env.names,env.units]
+    split <;> exact ⟨_,rfl,rfl⟩
+  obtain ⟨b,x,y⟩ := head
+  unfold Check.monoImpl Check.q Check.unit
+  simp only [StateT.run_bind,StateT.run_pure,StateT.run_get,pure_bind,x,y]
+  simp only [env.generic,env.units]
+  exact ⟨b,_,rfl,rfl,by intro h; simp [h],rfl⟩
+
+/-- Registration also reads the source, names and generic struct table.
+Keep these equal to the final tables across each iteration. -/
+def Installed (st s : St) := Indexed st s ∧ Stable s st ∧
+  st.names = s.names ∧ st.genericStructs = s.genericStructs
+
+theorem Installed.env (h : Installed st s) : Pass.Env s st :=
+  ⟨h.2.1,h.2.2.1,h.2.2.2⟩
+
+private theorem preserve {α} {f : M α} (safe : Pass.Safe f)
+    (keep : Keeps (Indexed st) f) : Keeps (Installed st) f := by
+  intro s pre v t ok
+  have env := (safe.run (b := true) ok).env
+  exact ⟨keep pre.1 ok,
+    ⟨pre.env.input.trans env.input.symm,pre.env.names.trans env.names.symm,
+      pre.env.generic.trans env.generic.symm⟩⟩
+
+namespace Install
+local notation "Ready" => Keeps (Installed st)
+
+theorem Safe.fnItems : Ready Check.fnItems := preserve Pass.Safe.fnItems Registry.Safe.fnItems
+
+open Lean Elab Tactic in
+elab "install_effect" : tactic => do
+  let g ← getMainGoal
+  Lexical.preserveProof (``Safe.fnItems).getPrefix (fun goal => goal.assumption) g
+  replaceMainGoal []
+
+theorem Safe.callableKey a b c : Ready (Check.callableKey a b c) :=
+  preserve (Pass.Safe.callableKey a b c) (Registry.Safe.callableKey a b c)
+theorem Safe.namedType a : Ready (Check.namedType a) :=
+  preserve (Pass.Safe.namedType _) (Registry.Safe.namedType _)
+theorem Safe.ty a : Ready (Check.ty a) :=
+  preserve (Pass.Safe.ty _) (Registry.Safe.ty _)
+theorem Safe.structFields a : Ready (Check.structFields a) :=
+  preserve (Pass.Safe.structFields _) (Registry.Safe.structFields _)
+theorem Safe.withSelfTy {α} {f : M α} {x} (h : Ready f) : Ready (Check.withSelfTy x f) := by
+  unfold Check.withSelfTy; install_effect
+
+/-- The first file loop registers impls. The second may instantiate
+methods while checking signatures, using the index just established. -/
+theorem callables : Ready Check.declareCallables := by
+  unfold Check.declareCallables
+  apply Lexical.read
+  intro start init
+  apply Lexical.seq
+  · apply members
+    intro u valid acc
+    apply Lexical.seq
+    · intro a prior v b ok
+      obtain ⟨z,body,rfl⟩ := Pass.inUnitEffect ok
+      obtain ⟨file,x,unit,rest⟩ := bindRun body
+      obtain ⟨returns,y,prep,checking⟩ := bindRun rest
+      cases unit
+      have lt : u < st.units.size := by rw [init.env.units]; exact List.mem_range.mp valid
+      clear body ok
+      have mid : Installed st y ∧ y.cur = u := by
+        refine (show Keeps (fun r => Installed st r ∧ r.cur = u) _ from ?_)
+          (s := {a with cur := u}) ⟨prior,rfl⟩ prep
+        apply members
+        intro item mem acc
+        cases item <;> dsimp only <;> try install_effect
+        case impl i =>
+          clear prep checking
+          intro r pre v z run
+          have src : Pass.HasImpl st.units u i := by
+            refine ⟨lt,?_⟩
+            rw [prior.env.units]
+            exact mem
+          obtain ⟨b,m,builtin,mono,yes,last⟩ := readImpl pre.1.env pre.2 i
+          rw [StateT.run_bind,builtin,okBind] at run
+          dsimp only at run
+          split at run
+          · rename_i h
+            have stamped : Stamped st u i := ⟨src,by rwa [yes h] at last⟩
+            cases run
+            refine ⟨⟨⟨pre.1.1.1,?_,pre.1.1.2.2⟩,pre.1.2⟩,pre.2⟩
+            intro j imp mem
+            rcases List.mem_append.mp mem with old | new
+            · exact pre.1.1.2.1 _ _ old
+            · cases List.mem_singleton.mp new; exact stamped
+          · rw [StateT.run_bind,mono,okBind] at run
+            dsimp only at run
+            split at run
+            · rename_i h
+              have stamped : Stamped st u i := ⟨src,by rwa [(Bool.and_eq_true _ _).mp h |>.2] at last⟩
+              obtain ⟨key,w,query,write⟩ := bindRun run
+              cases query
+              cases write
+              refine ⟨⟨⟨?_,pre.1.1.2⟩,pre.1.2⟩,pre.2⟩
+              intro k rows hit j imp mem
+              simp only [Std.HashMap.get?_insert] at hit
+              split at hit
+              · cases hit
+                rcases List.mem_append.mp mem with old | new
+                · rw [Std.HashMap.getD_eq_getD_getElem?] at old
+                  cases decl : r.genericImpls[r.units[r.cur]!.pre ++ i.ty.text]? <;> rw [decl] at old
+                  · contradiction
+                  · exact pre.1.1.1 _ _ decl _ _ old
+                · cases List.mem_singleton.mp new; exact stamped
+              · exact pre.1.1.1 _ _ hit _ _ mem
+            · cases run; exact pre
+      have endState : Installed st z := by
+        refine (show Ready _ from ?_) mid.1 checking
+        clear checking prep
+        install_effect
+      exact endState
+    · install_effect
+  · install_effect
+
+end Install
 
 /-- Only formula-shaped source syntax can survive the direct header
 test once declaration processing establishes the index. -/
