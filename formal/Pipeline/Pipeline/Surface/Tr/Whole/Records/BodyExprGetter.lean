@@ -455,31 +455,41 @@ theorem GetterInline.tailRoom {j p} {q : BodyLimits.ScanCx}
         have paid := (BodyLimits.Failure.valueSite seen).2
         omega
 
-/-- Read the destination at the callee key and unit. Receiver
-bindings and recursive signatures do not participate in that lookup. -/
-def GetterInline.BoolBody (c : Cx) (key : String) (home : Nat) (body : SBlock) (τ : Ty) : Prop :=
-  ∃ u s p, body = .mk [] (.mk (.bool u) s) p ∧ τ = .bool ∧
-    ({c with key} : Cx).wantAtRec home s = none
+/-- A self read returns the binding type. The ordinary call can
+retain a variable at a subtype, whereas retry unpacks its parameter. -/
+inductive GetterInline.Leaf (a : Cx) (ρ : Ty) : SExpr → Ty → Prop where
+  | boolean {s : Span} {u : Bool} (plain : a.wantAtRec a.unit s = none) : Leaf a ρ (.mk (.bool u) s) .bool
+  | selfValue {s : Span} (plain : a.wantAtRec a.unit s = none) : Leaf a ρ (.mk .selfValue s) ρ
 
-theorem GetterInline.BoolBody.ordinary {home j body} {q : BodyLimits.ScanCx}
+theorem GetterInline.Leaf.tail {Φ : FnTyEnv} {ρ τ : Ty}
+    (leaf : Leaf c ρ x τ) (recs : List (String × Ty × Ty)) :
+    Tail (n+1) Φ {c with recs} ρ x τ := by
+  cases leaf with
+  | boolean plain => exact Tail.boolean plain
+  | selfValue plain => exact Tail.selfValue plain
+
+def GetterInline.LeafBody (a : Cx) (ρ : Ty) (body : SBlock) (τ : Ty) : Prop :=
+  ∃ x p, body = .mk [] x p ∧ Leaf a ρ x τ
+
+theorem GetterInline.LeafBody.ordinary {j body} {q : BodyLimits.ScanCx}
     {ρ τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv} {recv : Tm Φ Γ ρ}
-    (leaf : BoolBody c key home body τ)
+    (leaf : LeafBody c (bindingType recv) body τ)
     (seen : BodyLimits.Failure.visit j q n (.block false body) = .ok ()) :
-    BodyTerm n (scope c key home) recv body τ := by
-  obtain ⟨u,s,p,rfl,rfl,plain⟩ := leaf
+    BodyTerm n c recv body τ := by
+  obtain ⟨x,p,rfl,kind⟩ := leaf
   have paid := tailRoom seen
   obtain ⟨m,rfl⟩ : ∃ m, n = m+2 := ⟨n-2,by omega⟩
-  exact Tail.ordinary (Tail.boolean plain)
+  exact Tail.ordinary (kind.tail c.recs)
 
-theorem GetterInline.BoolBody.retry {home j body} {q : BodyLimits.ScanCx}
+theorem GetterInline.LeafBody.retry {home j body} {q : BodyLimits.ScanCx}
     {ρ τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv}
-    (leaf : BoolBody c key home body τ)
+    (leaf : LeafBody (scope c key home) ρ body τ)
     (seen : BodyLimits.Failure.visit j q n (.block false body) = .ok ()) :
     RetryTerm n Φ Γ c key home ρ τ body := by
-  obtain ⟨u,s,p,rfl,rfl,plain⟩ := leaf
+  obtain ⟨x,p,rfl,kind⟩ := leaf
   have paid := tailRoom seen
   obtain ⟨m,rfl⟩ : ∃ m, n = m+2 := ⟨n-2,by omega⟩
-  exact Tail.retry (Tail.boolean plain)
+  exact Tail.retry (kind.tail [(key,ρ,τ)])
 
 /-- Reduce a visited field to the callee block and return conversion.
 An already active predicate takes the retry route immediately. An
@@ -506,13 +516,13 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
             (n-4) (.block false fn.body) = .ok () →
           (¬ ReplayOperand b c x →
             ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩) ∧
-          (¬ GetterInline.BoolBody c key home fn.body τ →
+          (¬ GetterInline.LeafBody a ρ fn.body τ →
             GetterInline.RetryTerm (n-4) Φ Γ c key home ρ τ fn.body)) ∧
       (∀ j, GetterInline.Inactive c key home → 2 < n →
         BodyLimits.Failure.visit j
           (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
             key fn home) (n-2) (.block false fn.body) = .ok () →
-        ¬ GetterInline.BoolBody c key home fn.body τ →
+        ¬ GetterInline.LeafBody a (GetterInline.bindingType recv) fn.body τ →
         (GetterInline.once (n-2) c a recv fn.body = .error (recErr key) ∧ done) ∨
           GetterInline.BodyTerm (n-2) a recv fn.body τ)) :
     ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
@@ -528,7 +538,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
   · obtain ⟨ret,arg,room,j,second,block⟩ := site.retry decl receiver path param layout localUnit same
     obtain ⟨computed,other⟩ := rest.1 localUnit same state boolean j room second block
     have term : GetterInline.RetryTerm (n-4) Φ Γ c key home ρ τ fn.body := by
-      by_cases leaf : GetterInline.BoolBody c key home fn.body τ
+      by_cases leaf : GetterInline.LeafBody (GetterInline.scope c key home) ρ fn.body τ
       · exact leaf.retry block
       exact other leaf
     have replay := retry j second computed
@@ -543,7 +553,8 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
       simpa only [layout,Option.some.injEq] using foreign other
     rw [← Nat.sub_add_cancel (Nat.le_of_lt room)]
     exact GetterInline.ordinary decl.item sig decl.kind receiver empty param layout allowed off scan body
-  by_cases leaf : GetterInline.BoolBody c key home fn.body τ
+  by_cases leaf : GetterInline.LeafBody (GetterInline.scope c key home)
+      (GetterInline.bindingType recv) fn.body τ
   · exact run (leaf.ordinary seen)
   exact (rest.2 j off room seen leaf).elim And.right run
 

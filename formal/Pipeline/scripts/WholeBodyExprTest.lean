@@ -45,6 +45,16 @@ theorem widenedGetterSelf {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {s p : Span} {v :
   rw [ok] at bad
   cases bad
 
+-- Retry installs and reads the declared receiver, even if the outer
+-- variable at the same name has a narrower type.
+open Surface Pipeline.Surface.Tr TypedTLA in
+theorem unpackedGetterSelf {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {s p : Span}
+    {key : String} {home : Nat} (plain : ({c with key} : Cx).wantAtRec home s = none) :
+    GetterInline.RetryTerm 2 Φ Γ c key home .int .int (.mk [] (.mk .selfValue s) p) := by
+  have leaf : GetterInline.Leaf (GetterInline.scope c key home) .int (.mk .selfValue s) .int :=
+    .selfValue plain
+  exact GetterInline.Tail.retry (leaf.tail [(key,.int,.int)])
+
 -- A keyed literal may narrow at exactly the protected ordinary address.
 -- The intrinsic body returns immediately, so the interval begins at entry.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -622,8 +632,10 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``GetterInline.Tail.retry,
     ``GetterInline.Tail.boolean,
     ``GetterInline.tailRoom,
-    ``GetterInline.BoolBody.ordinary,
-    ``GetterInline.BoolBody.retry,
+    ``GetterInline.Leaf.tail,
+    ``unpackedGetterSelf,
+    ``GetterInline.LeafBody.ordinary,
+    ``GetterInline.LeafBody.retry,
     ``GetterInline.installedCall,
     ``GetterInline.retry,
     ``GetterOwner.header,
