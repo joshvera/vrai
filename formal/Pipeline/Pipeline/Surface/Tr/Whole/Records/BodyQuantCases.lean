@@ -107,6 +107,29 @@ theorem guardPath (state : rs.state ≠ .bool) (path : BodyExpr.ValuePath rs c d
   | guard site => exact ⟨_,_,_,_,site.path⟩
   | guardLet => contradiction
 
+/-- At predicate depth, the Boolean expectation rules out the first
+let. Recover the exact value suffix, including the fuel after earlier
+bindings. No model-state assumption is needed at this depth. -/
+theorem predicatePath (path : BodyExpr.ValuePath rs c d b e w n)
+    (depth : d = checkDepth-1) (want : w = some .bool) :
+    ∃ Δ, BodyStmt.StmtPath rs e false d b [] n Δ c := by
+  have levels : checkDepth-2 ≠ checkDepth-1 := by decide
+  have later : d+1 ≠ checkDepth-1 := by omega
+  have shallow : ¬ PendingWrite d := by unfold PendingWrite; omega
+  cases ((visitPosition path).2 rfl).resolve_left shallow with
+  | root checked entry pos =>
+    cases pos with
+    | firstLet => contradiction
+    | returned | guard => exact (levels depth).elim
+    | predicate body =>
+      obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+      have replay := BodyStmt.stateEntry history
+        (BodyHistory.recordingStartOfStable (w := history) (BodyHistory.resolvedInputStability history)) entry
+      exact ⟨fun _ => none,.root replay body⟩
+  | predicate site => exact ⟨_,site.path⟩
+  | returned site _ _ | guard site => exact (later (statementDepth site.path)).elim
+  | guardLet => contradiction
+
 private theorem rootSlot {g : Graph} {model : String} {r : BodyLimits.Root}
     {ss tail s}
     (checked : Check.checkModel g model true = .ok st)

@@ -1429,6 +1429,17 @@ theorem guardAtActionDepth {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.R
   obtain ⟨_,_,_,_,path⟩ := guardPath state here.path rfl rfl
   exact reachedGuardReady here path lhs rhs
 
+/-- A predicate tail pays for membership directly at the residual
+fuel, even after earlier bindings. No statement path is an input. -/
+theorem predicateProbeBudget {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
+    {n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv} {raw v : Check.V}
+    {l : SExpr} {xs : List SExpr} {sp setPos : Span}
+    (here : BodyExpr.ExprReached rs (checkDepth-3) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) : 2 < n :=
+  membershipRoom (predicateMembershipScan here rfl lhs rhs)
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3714,7 +3725,7 @@ theorem tupleValueContexts :
     ``scheduledGuardReadyAfter, ``scheduledGuardReady, ``guardWithFollowingStatement,
     ``LiteralScan.member, ``membershipGuardScan, ``membershipRoom,
     ``pathGuardReady, ``reachedGuardReady, ``guardFromSuffix, ``guardPath, ``guardAtActionDepth,
-    ``literalGuardInputs,
+    ``literalGuardInputs, ``predicatePath, ``predicateMembershipScan, ``predicateProbeBudget,
     ``LiteralScan.restoreSite, ``LiteralScan.Restores.expectedAt, ``LiteralScan.restoreSet,
     ``LiteralScan.tree, ``LiteralTree.scan, ``LiteralTree.expectedScan, ``nestedMapScan,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,

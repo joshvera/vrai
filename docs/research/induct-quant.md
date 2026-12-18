@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 135, literal membership in a predicate tail
+
+[predicatePath](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+recognizes the root or suffix predicate by depth and expectation.
+[predicateMembershipScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+uses the tail scan at exactly its residual fuel and restores the
+translation context. The `predicateProbeBudget` control obtains
+the lower fuel bound without a statement or scan witness.
+The focused audit covers 614 declarations. The committed predicate
+prefix and the destination lookup are still open.
+
 ## Checkpoint 134, selected guards in the membership induction
 
 [literalGuardInputs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)

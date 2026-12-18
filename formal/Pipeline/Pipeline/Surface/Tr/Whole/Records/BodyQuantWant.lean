@@ -886,4 +886,23 @@ theorem literalGuardInputs {st mid out : St} {rs : BodyLimits.RequestRoots st} {
   cases Nat.succ.inj eq
   exact inputs.2
 
+/-- The value scan of a predicate tail already has the expression's
+fuel. Unlike a guard, it spends no expected-type step at the root. -/
+theorem predicateMembershipScan {st mid out : St} {rs : BodyLimits.RequestRoots st}
+    {raw : V} {τ : Ty}
+    (here : BodyExpr.ExprReached rs d b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (depth : d+2 = checkDepth-1)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyLimits.Scanned 1000 c n (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)) := by
+  obtain ⟨_,path⟩ := predicatePath here.path depth rfl
+  have scan := (path.scanned here.selected here.scan).tail
+  obtain ⟨g,m,checked⟩ := here.path.checkedModel
+  unfold BodyLimits.Scanned
+  refine LiteralScan.member (g := g) (m := m) ?_ lhs rhs 1000 n ?_
+  · rw [← here.finalState] at checked
+    exact checked
+  · exact scan
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
