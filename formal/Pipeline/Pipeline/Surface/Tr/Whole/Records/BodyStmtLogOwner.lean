@@ -79,8 +79,8 @@ theorem blockBoundary {i z} (selected : BodyLimits.roots st = .ok rs) (atQ : At 
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp atQ.position
   have mem := List.mem_of_getElem? pos
   obtain ⟨p⟩ := phases w
-  have pre := initial p
-  have idle : owner (BodyEntry.recordingStart st) = none := rfl
+  have pre := (initial p).1
+  have idle : owner {BodyEntry.recordingStart st with derived := p.declared.derived} = none := rfl
   have only : ∀ u ∈ w.visits, ∀ r, blockAt u = some r → owner r.start = some q.key → u = v := by
     intro u hu r y active
     obtain ⟨j,uj⟩ := List.mem_iff_getElem?.mp hu

@@ -11,20 +11,6 @@ open BodyHistory BodyHistory.Slots BodyLimits.Occurrence
 variable {s t st : St} {g : Graph} {m : String} {w : History g m st}
   {rs : BodyLimits.RequestRoots st} {v : Visit} {α β : Type}
 
-private theorem members {xs : List α} {init out : β} {step : α → β → M (ForInStep β)}
-    {P : St → Prop} (run : (forIn xs init step).run s = .ok (out,t)) (start : P s)
-    (h : ∀ x ∈ xs, ∀ b a r z, P a → (step x b).run a = .ok (r,z) → P z) : P t := by
-  induction xs generalizing init s with
-  | nil => rw [List.forIn_nil] at run; cases run; exact start
-  | cons x xs ih =>
-    rw [List.forIn_cons] at run
-    obtain ⟨r,z,first,rest⟩ := bindRun run
-    obtain ⟨head,tail⟩ := List.forall_mem_cons.mp h
-    have mid := head _ _ _ _ start first
-    cases r with
-    | done => cases rest; exact mid
-    | yield => exact ih rest mid tail
-
 private structure Valid (st s : St) : Prop where
   env : Classification s st
   src : Registry.Sources (InstanceSource st) s
@@ -32,6 +18,7 @@ private structure Valid (st s : St) : Prop where
 private theorem Valid.progress (h : Valid st s) (p : Log.Progress true s t) : Valid st t := by
   have tables := p.tables
   simp only [Log.indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at tables
+  have tables := tables.1
   exact ⟨⟨h.env.units.trans tables.1.symm,h.env.names.trans tables.2.2.1.symm,
     h.env.generic.trans tables.2.2.2.1.symm⟩,p.origins rfl _ h.src⟩
 
@@ -49,7 +36,7 @@ theorem declared (env : Pass.Env s st)
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨⟨⟩,_,loop,last⟩ := bindRun run
   cases last
-  refine (members (P := Valid st) loop ⟨⟨env.units,env.names,env.generic⟩,src⟩ ?_).src
+  refine (Log.forMembers (P := Valid st) loop ⟨⟨env.units,env.names,env.generic⟩,src⟩ ?_).src
   intro u hu acc a r b prior ok
   clear run loop
   dsimp only at ok
@@ -60,7 +47,7 @@ theorem declared (env : Pass.Env s st)
   obtain ⟨returns,y,prep,checking⟩ := bindRun afterUnit
   cases unit
   have mid : Valid st y ∧ y.cur = u := by
-    refine members (P := fun b => Valid st b ∧ b.cur = u) prep ⟨prior.cur u,rfl⟩ ?_
+    refine Log.forMembers (P := fun b => Valid st b ∧ b.cur = u) prep ⟨prior.cur u,rfl⟩ ?_
     intro item mem acc d res e start one
     obtain ⟨good,cur⟩ := start
     clear inside body afterUnit prep checking
@@ -69,7 +56,7 @@ theorem declared (env : Pass.Env s st)
       split at one
       · obtain ⟨_,_,methods,last⟩ := bindRun one
         cases last
-        refine members (P := fun b => Valid st b ∧ b.cur = u) methods ⟨good,cur⟩ ?_
+        refine Log.forMembers (P := fun b => Valid st b ∧ b.cur = u) methods ⟨good,cur⟩ ?_
         intros _ _ _ _ _ _ h eq
         cases eq; exact h
       · cases one; exact ⟨good,cur⟩
@@ -111,13 +98,13 @@ theorem sources (p : Phases w) : Registry.Sources (InstanceSource st) p.declared
     exact .start _
   have run := p.setup
   unfold declarations at run
-  obtain ⟨_,_,types,h⟩ := bindRun run
-  obtain ⟨_,_,consts,h⟩ := bindRun h
-  obtain ⟨_,_,givens,h⟩ := bindRun h
-  obtain ⟨_,d,defs,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,types,h⟩ := bindRun run
+  obtain ⟨⟨⟩,_,consts,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,givens,h⟩ := bindRun h
+  obtain ⟨⟨⟩,d,defs,h⟩ := bindRun h
   obtain ⟨⟨⟩,e,calls,h⟩ := bindRun h
-  obtain ⟨_,_,derived,h⟩ := bindRun h
-  obtain ⟨_,_,specs,finish⟩ := bindRun h
+  obtain ⟨⟨⟩,_,derived,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,specs,finish⟩ := bindRun h
   have before := (((Registry.types types).trans (Registry.consts consts)).trans
       ((Log.Safe.checkGivens.run givens).origins rfl)).trans ((Log.Safe.defineTypes.run defs).origins rfl)
   have tail : Pass.Progress true e p.declared :=
@@ -126,9 +113,10 @@ theorem sources (p : Phases w) : Registry.Sources (InstanceSource st) p.declared
   have env := ((Pass.declare calls).trail.env.trans tail.toEffect.env).trans
     ((Pass.direct p.calls).effect.toEffect.env.trans (Pass.logs p).1.env)
   have middle := declared env calls (before _ start)
-  have after := ((Log.Safe.declareDerived.run derived).trans (Log.Safe.declareSpecs.run specs)).trans
-    (Log.Safe.defineConsts.run finish)
-  exact after.origins rfl _ middle
+  have empty : w.source.derived = [] := by
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+    rfl
+  exact (Log.declarationLog empty types consts givens defs calls derived specs finish).2.2 _ middle
 
 theorem queuedSource (p : Phases w)
     (mem : v ∈ w.visits) (gen : Slots.generated v.job = true) :

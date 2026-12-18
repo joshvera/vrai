@@ -651,9 +651,14 @@ For derived fields, `RhsSuffix` also carries the resolution history.
 `Fields.dispatch` recovers the recorded method at the member span,
 the receiver scan and the invocation scan at the same budget.
 `derivedTerm` uses the translated receiver in that application.
-The receiver's slot survival, recursive receiver and inlining proofs,
-and agreement of the reconstructed method key remain inputs.
-The gate evaluates a derived field reading `self.n` in ordinary and
+`Log.declareFields` follows registration through both loops over source
+units and their declarations, then through each struct's methods.
+`Log.registeredFields` preserves those rows to the final state.
+`Fields.methodKey` uses the selected type registry to prove the translator
+reconstructs the checker's key. The receiver's slot survival and the
+recursive receiver and inlining proofs remain inputs.
+The gate registers `Box::extra` and `leaf::Box::extra` in the same run.
+It also evaluates a derived field reading `self.n` in ordinary and
 specialized contexts and rejects conflicting resolutions in both.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other

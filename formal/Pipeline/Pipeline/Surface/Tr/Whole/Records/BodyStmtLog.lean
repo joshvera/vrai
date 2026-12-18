@@ -11,11 +11,11 @@ open BodyHistory
 
 variable {s t u : St} {locked : Bool}
 
-/-- Type and constant registration precede every body. Only these
-registration passes run with the indexes unlocked. -/
+/-- The early passes can install types and constants. Only the
+separate derived-field pass can change the method rows. -/
 def indexes (locked : Bool) (s : St) :=
-  if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain)
-  else none
+  (if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain)
+   else none, s.derived)
 
 def target : Res → Option String
   | .fn k => some k
@@ -32,6 +32,9 @@ structure History (locked : Bool) (s t : St) : Prop where
   instances : ∀ k v, s.monoTypes.lookup k = some v → t.monoTypes.lookup k = some v
   ordinary : ∀ i r, s.resAt.get? i = some r → t.resClash.contains (none,i) = false →
     ∃ v, t.resAt.get? i = some v ∧ target v = target r
+
+theorem History.derived (h : History locked s t) : t.derived = s.derived :=
+  congrArg Prod.snd h.tables
 
 theorem History.trans (a : History locked s t) (b : History locked t u) : History locked s u := by
   refine ⟨b.tables.trans a.tables,b.ops.trans a.ops,fun i h => a.clean i (b.clean i h),

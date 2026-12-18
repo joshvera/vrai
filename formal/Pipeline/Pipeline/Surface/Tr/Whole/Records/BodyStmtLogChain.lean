@@ -128,13 +128,29 @@ theorem Chain.boundary {k} (chain : Chain s t xs) (done : ∀ u ∈ xs, Complete
       have unchanged := log.quiet active k fun b hit on => same (only u (.head _) b hit on)
       exact ⟨start,(gap.quiet off k).trans (unchanged.trans left),right⟩
 
-theorem initial (p : Phases w) : Progress false (BodyEntry.recordingStart st) p.declared := by
-  have h := Safe.declarations _ (.refl _) p.setup
-  rwa [recordingStartOfStable (w := w) (resolvedInputStability w)] at h
+theorem initial (p : Phases w) :
+    Progress false {BodyEntry.recordingStart st with derived := p.declared.derived} p.declared ∧
+    RegisteredFields p.declared := by
+  have h := p.setup
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at h
+  unfold declarations at h
+  obtain ⟨⟨⟩,_,types,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,consts,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,givens,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,defs,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,calls,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,derived,h⟩ := bindRun h
+  obtain ⟨⟨⟩,_,specs,finish⟩ := bindRun h
+  obtain ⟨pre,rows,_⟩ := declarationLog rfl types consts givens defs calls derived specs finish
+  exact ⟨pre,rows⟩
+
+theorem registeredFields (w : BodyHistory.History g m st) : RegisteredFields st := by
+  obtain ⟨p⟩ := phases w
+  exact (initial p).2.later ((sequence p).history w.completed)
 
 theorem noOperations (w : BodyHistory.History g m st) : st.fxOps = [] := by
   obtain ⟨p⟩ := phases w
-  exact ((sequence p).history w.completed).ops.trans (initial p).ops
+  exact ((sequence p).history w.completed).ops.trans (initial p).1.ops
 
 theorem afterBlock {i} (visit : At w i q) :
     ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧ History true z st ∧ Pass.Tables z st := by

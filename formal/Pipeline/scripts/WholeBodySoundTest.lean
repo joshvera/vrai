@@ -752,6 +752,21 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let .error ⟨.limit .siteConflict,0,"test",⟨825,829⟩,_⟩ := scanExtra { cx with st := conflict }
       | throw <| IO.userError "conflicting method resolution survived scanning"
   IO.println "Checked ordinary and specialized derived fields with a stored receiver projection"
+  let decl : _root_.Surface.Item := .struct ⟨⟨"Box",850,853⟩,[],
+    [⟨⟨"n",858,859⟩,fn.ret,⟨858,864⟩⟩],[fn],⟨844,919⟩⟩
+  let both := { seed with units := #[⟨⟨[decl]⟩,"root.spock","",none,[]⟩,
+                                      ⟨⟨[decl]⟩,"leaf.spock","leaf::",none,[]⟩] }
+  let .ok (_,declared) := BodyHistory.declarations.run both
+    | throw <| IO.userError "failed to register same-named structs in separate units"
+  let qualified := Cx.forCall declared 0 "test" "test"
+  for name in ["Box","leaf::Box"] do
+    let some (.def_ owner) := declared.names.get? name
+      | throw <| IO.userError s!"missing owner {name}"
+    let .ok (some (method,.int),_) := (Check.derivedField owner "extra").run declared
+      | throw <| IO.userError s!"missing registered field for {name}"
+    unless method == s!"{name}::extra" && qualified.derivedKey (.def_ owner) "extra" == some method do
+      throw <| IO.userError s!"incorrect derived method key for {name}"
+  IO.println "Checked derived method registration across same-named owners in distinct units"
 
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
@@ -788,6 +803,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Fields.fieldRun, ``BodyStmt.Fields.storedIndex, ``BodyStmt.Fields.missingIndex, ``BodyStmt.Fields.storedLayout, ``BodyStmt.Fields.storedScan,
   ``BodyStmt.StmtReached.rhsCaches, ``BodyStmt.StmtReached.rhsTables, ``BodyStmt.Fields.retained, ``BodyStmt.Fields.storedTerm, ``BodyStmt.Fields.rhsField,
   ``BodyStmt.RhsSuffix.before, ``BodyStmt.RhsTables.body, ``BodyStmt.Fields.derivedLayout, ``BodyStmt.Fields.derivedScan, ``BodyStmt.Fields.dispatch, ``BodyStmt.Fields.derivedTerm,
+  ``BodyStmt.Log.declareFields, ``BodyStmt.Log.declarationLog, ``BodyStmt.Log.registeredFields, ``BodyStmt.methodKeys, ``BodyStmt.Fields.methodKey,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -38,7 +38,7 @@ theorem contextEq {s t : St}
     (cur : t.cur = s.cur) (sub : t.tySubst = s.tySubst) (self : t.selfTy? = s.selfTy?) :
     context t = context s := by
   simp only [Log.indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at tables
-  obtain ⟨units,consts,names,gs,gt,plain⟩ := tables
+  obtain ⟨⟨units,consts,names,gs,gt,plain⟩,_⟩ := tables
   have eq : genericKey t = genericKey s := by
     funext key
     simp only [genericKey,gs,gt]

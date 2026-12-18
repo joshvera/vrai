@@ -15,8 +15,20 @@ variable {st b z u : St} {c : Cx} {Γ : TyEnv} {n d : Nat} {e x : SExpr}
   {f : Ident} {s : Span} {w : Option Check.Ty} {v : V} {σ : Ty}
   {mark : Option (Nat × Nat × Nat)}
 
+def MethodKeys (st : St) : Prop :=
+  ∀ owner field key ty, (owner,field,key,ty) ∈ st.derived →
+    ∃ name, (st.types[owner]?).map Check.TypeDef.name = some name ∧ key = s!"{name}::{field}"
+
+theorem methodKeys {g model} {rs : BodyLimits.RequestRoots st}
+    (w : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs) :
+    MethodKeys st := by
+  intro owner field key ty mem
+  obtain ⟨name,hit,eq⟩ := Log.registeredFields w _ _ _ _ mem
+  exact ⟨name,(Pass.registry w selected).names _ _ hit,eq⟩
+
 structure RhsTables (c : Cx) (u : St) : Prop extends RhsSuffix c u where
   visible : c.st.opaqueTys = []
+  methods : MethodKeys c.st
 
 theorem StmtReached.rhsTables {rs : BodyLimits.RequestRoots st} {step p ann xs tail}
     (here : StmtReached rs step (if step then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
@@ -28,7 +40,8 @@ theorem StmtReached.rhsTables {rs : BodyLimits.RequestRoots st} {step p ann xs t
   cases expr
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
-  exact ⟨later,by rw [here.finalState]; exact Pass.noOpaque history⟩
+  exact ⟨later,by rw [here.finalState]; exact Pass.noOpaque history,
+    by rw [here.finalState]; exact methodKeys history selected⟩
 
 theorem RhsTables.body {raw m}
     (h : RhsTables c z)
@@ -42,9 +55,34 @@ theorem RhsTables.body {raw m}
   obtain rfl : d = i := by omega
   rw [body] at check
   cases check
-  exact ⟨h.before later hist,h.visible⟩
+  exact ⟨h.before later hist,h.visible,h.methods⟩
 
 namespace Fields
+
+/-- Even if more than one row matches, the checker-selected row
+has the key reconstructed from the final owner's type declaration. -/
+theorem methodKey {owner field key ty} (tables : RhsTables c z)
+    (note : (Check.noteRes f.span (.fn key)).run u = .ok ((),z))
+    (lookup : (Check.derivedField owner field).run u = .ok (some (key,ty),u)) :
+    c.derivedKey (.def_ owner) field = some key := by
+  have eq := tables.retained.derived.trans ((Log.Safe.noteRes _ _).run note).derived
+  have hit : (c.st.derived.findSome? fun (o,n,k,t) =>
+      if o == owner && n == field then some (k,t) else none) = some (key,ty) := by
+    rw [eq]
+    exact (Prod.mk.inj (Except.ok.inj lookup)).1
+  obtain ⟨l,⟨o,n,k,t⟩,r,rows,found,_⟩ := List.findSome?_eq_some_iff.mp hit
+  simp only [Bool.and_eq_true,beq_iff_eq] at found
+  split at found
+  · rename_i same
+    obtain ⟨rfl,rfl⟩ := same
+    cases found
+    have mem : (o,n,key,ty) ∈ c.st.derived := by rw [rows]; simp
+    obtain ⟨name,slot,keyEq⟩ := tables.methods _ _ _ _ mem
+    obtain ⟨row,decl,rfl⟩ := Option.map_eq_some_iff.mp slot
+    have any : (c.st.derived.any fun (i,f,_) => i == o && f == n) = true :=
+      List.any_eq_true.mpr ⟨_,mem,by simp⟩
+    simp [Cx.derivedKey,any,decl,keyEq]
+  · contradiction
 
 theorem dispatch {q : ScanCx} {key : String}
     (tables : RhsTables c z)
@@ -118,9 +156,8 @@ theorem storedTerm {owner name fs fd}
 /-- The method induction receives the checked receiver term and the
 same scanner context, including the callable's original source. -/
 def Derived (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr) (f : Ident)
-    (base : V) (m : St) (owner : Nat) (key : String) (σ : Ty) : Prop :=
+    (base : V) (m : St) (key : String) (σ : Ty) : Prop :=
   TypeWrite.Survives a m x.sp ∧
-  a.derivedKey (.def_ owner) f.text = some key ∧
   ∀ {q : ScanCx} {ρ}, BodyExpr.Frame a.st b Γ a →
     (Check.exprAt d x none).run b = .ok (base,m) →
     q.toCx = scanCx { a with met := none } →
@@ -172,7 +209,7 @@ def Inputs (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     | none => ∀ {key ty z},
         (Check.derivedField owner f.text).run m = .ok (some (key,ty),m) →
         (Check.noteRes f.span (.fn key)).run m = .ok ((),z) →
-        Derived a Γ (n-1) d b x f base m owner key σ
+        Derived a Γ (n-1) d b x f base m key σ
 
 theorem rhsField (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -198,7 +235,8 @@ theorem rhsField (fresh : c.met = none)
     cases kind with
     | @derived key absent lookup note =>
       rw [absent] at children
-      obtain ⟨keep,method,terms⟩ := children lookup note
+      obtain ⟨keep,terms⟩ := children lookup note
+      have method := methodKey history note lookup
       obtain ⟨visible,name,record⟩ :=
         retained history ((Pass.Safe.noteRes _ _).tables note) decl
       obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording keep

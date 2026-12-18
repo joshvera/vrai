@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtDerived
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtLogStep
 
 /-! F0019, #440. Neither declarations nor the model pass can install
@@ -76,8 +77,6 @@ theorem Safe.monoImpl a : Safe (Check.monoImpl a) := by unfold Check.monoImpl; c
 theorem Safe.fnItems : Safe (Check.fnItems) := by unfold Check.fnItems; check_log
 
 theorem Safe.callableKey a b c : Safe (Check.callableKey a b c) := by unfold Check.callableKey; check_log
-
-theorem Safe.declareDerived : Safe (Check.declareDerived) := by unfold Check.declareDerived; check_log
 
 theorem Safe.resultParts a : Safe (Check.resultParts a) := by unfold Check.resultParts; check_log
 
@@ -165,9 +164,45 @@ theorem Safe.declareCallables : ∀ r, From false r Check.declareCallables := by
   unfold Check.declareCallables
   check_log
 
-theorem Safe.declarations : ∀ r, From false r declarations := by
-  unfold BodyHistory.declarations
-  check_log
+theorem RegisteredFields.later {s t : St} (h : RegisteredFields s) (post : History true s t) :
+    RegisteredFields t := by
+  have tables := post.tables
+  simp only [indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at tables
+  unfold RegisteredFields
+  rw [post.derived,tables.1.2.2.1]
+  exact h
+
+/-- Split the only writer out of the setup. The other log components
+progress across the whole setup, independently of the new rows. -/
+theorem declarationLog {s a b c d e f y t : St} {out}
+    (start : s.derived = [])
+    (types : Check.declareTypes.run s = .ok ((),a))
+    (consts : (Check.declareConsts false).run a = .ok ((),b))
+    (givens : Check.checkGivens.run b = .ok ((),c))
+    (defs : Check.defineTypes.run c = .ok ((),d))
+    (calls : Check.declareCallables.run d = .ok ((),e))
+    (derived : Check.declareDerived.run e = .ok ((),f))
+    (specs : Check.declareSpecs.run f = .ok ((),y))
+    (finish : Check.defineConsts.run y = .ok (out,t)) :
+    Progress false {s with derived := t.derived} t ∧ RegisteredFields t ∧ Registry.Keep e t := by
+  have pre := Safe.declareCallables s
+    (Safe.defineTypes false s (Safe.checkGivens false s
+      (Safe.declareConsts false s (Safe.declareTypes s (.refl _) types) consts) givens) defs) calls
+  obtain ⟨eq,rows⟩ := declareFields derived (by
+    unfold RegisteredFields
+    rw [pre.derived,start]
+    simp)
+  have post := (Safe.declareSpecs.run specs).trans (Safe.defineConsts.run finish)
+  refine ⟨?_,rows.later post.toHistory,?_⟩
+  · rw [post.derived]
+    have middle : Progress false {s with derived := f.derived} f := by
+      conv => rhs; rw [eq]
+      exact ⟨⟨rfl,pre.ops,pre.clean,pre.mono,pre.instances,pre.ordinary⟩,
+        pre.mode,pre.subst,pre.self,pre.other,by simp⟩
+    exact Safe.defineConsts false _ (Safe.declareSpecs false _ middle specs) finish
+  · apply Registry.Keep.trans _ (post.origins rfl)
+    conv => rhs; rw [eq]
+    exact .same rfl rfl rfl
 
 theorem Safe.lowerModel a : Safe (Check.lowerModel a) := by
   unfold Check.lowerModel
