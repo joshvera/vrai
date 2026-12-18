@@ -54,12 +54,12 @@ theorem SavedAddress.conversion {g model q}
 /-- Read a nominal receiver before deciding whether its syntax is
 self, a path, or a computed expression. The destination table cannot
 supply a conversion for that nominal type. -/
-theorem VisitPath.receiverPlain {f id j}
+theorem VisitPath.receiverPlain {f id j fuel}
     (path : ValuePath rs c (d+3) b (.mk (.field x f) s) w (n+1))
     (selected : BodyLimits.roots st = .ok rs)
     (child : (Check.exprAt d x none).run b = .ok (y,a)) (ty : y.ty = .def_ id)
     (base : c.tyAtRec c.unit x.sp = some y.ty)
-    (scan : BodyLimits.Scanned j c n (.value x)) :
+    (scan : BodyLimits.Scanned j c fuel (.value x)) :
     c.wantAtRec c.unit x.sp = none := by
   cases want : c.wantAtRec c.unit x.sp with
   | none => rfl
