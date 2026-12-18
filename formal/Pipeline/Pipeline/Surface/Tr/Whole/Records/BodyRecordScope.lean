@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 
@@ -47,16 +48,11 @@ private theorem afterExpected (run : (Check.expectedV e r w).run m = .ok (v,z)) 
       repeat' first | cases final | split at final
     all_goals exact ⟨rfl,rfl⟩
 
-private theorem afterNote {key : String} {s : Span}
-    (note : (Check.noteRes s (.fn key)).run m = .ok ((),z)) : Scope m z := by
-  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at note
-  repeat' first | cases note | split at note
-  all_goals exact ⟨rfl,rfl⟩
-
 /-- Syntax whose scope preservation follows directly from the
-record and tuple checker cases, even under expected types. -/
+checker, even under expected types and with pending name lookups. -/
 inductive ScopeValue : SExpr → Prop where
   | bool {x s} : ScopeValue (.mk (.bool x) s)
+  | path {p s} : ScopeValue (.mk (.path p) s)
   | self {s} : ScopeValue (.mk .selfValue s)
   | field {e f s} : ScopeValue e → ScopeValue (.mk (.field e f) s)
   | component {e i pos s} : ScopeValue e → ScopeValue (.mk (.component e i pos) s)
@@ -84,6 +80,9 @@ private theorem scopeRun (shape : ScopeValue e)
       contradiction
     obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero positive
   case bool => rw [Check.exprBodyAt.eq_def] at run; cases run; exact ⟨rfl,rfl⟩
+  case path =>
+    rw [Check.exprBodyAt.eq_def] at run
+    exact pathScope run
   case self =>
     have yes := (BodyExpr.selfRun run).1
     rw [Check.exprBodyAt.eq_def] at run
@@ -95,7 +94,7 @@ private theorem scopeRun (shape : ScopeValue e)
     · obtain ⟨_,_,_,rfl⟩ := stored
       exact ih base
     · obtain ⟨_,_,_,note⟩ := derived
-      exact (ih base).trans (afterNote note)
+      exact (ih base).trans (noteScope note)
   case component ih =>
     obtain ⟨_,_,base,_,_⟩ := BodyExpr.componentRun run
     exact ih base

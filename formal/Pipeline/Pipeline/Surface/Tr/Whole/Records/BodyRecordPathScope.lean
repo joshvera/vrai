@@ -1,0 +1,145 @@
+import Pipeline.Surface.Tr.Whole.Records.CheckerExpr
+import Pipeline.Surface.Tr.Whole.Records.CheckerAliases
+
+/-! F0019, #440. Ordinary paths may fill the alias or constant type
+cache. On success they preserve the enclosing lexical context. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
+open _root_.Surface
+open _root_.Surface.Check (M St)
+open BodyHistory (bindRun bindResult)
+open BodyHistory.Pass (step aliasRun uncatch inUnitEffect)
+
+variable {α β : Type} {d : Nat} {key : String} {s : Span} {p : _root_.Surface.Path}
+  {w : Option Check.Ty}
+
+def KeepsScope (f : M α) : Prop :=
+  ∀ {a x z}, f.run a = .ok (x,z) → z.body = a.body ∧ z.within = a.within
+
+private theorem KeepsScope.bind {f : M α} {k : α → M β}
+    (first : KeepsScope f) (next : ∀ x, KeepsScope (k x)) : KeepsScope (f >>= k) := by
+  intro a y z run
+  obtain ⟨x,m,h,t⟩ := bindRun run
+  exact ⟨(next x t).1.trans (first h).1,(next x t).2.trans (first h).2⟩
+
+private theorem declarationScope {i sub} {f : M α} :
+    KeepsScope (Check.inDeclaration i sub f) := by
+  intro a x z run
+  simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,
+    pure_bind,StateT.run_pure] at run
+  obtain ⟨⟨_,_⟩,inside,last⟩ := bindResult run
+  cases last
+  obtain ⟨_,h,rfl⟩ := inUnitEffect (uncatch inside (fun _ => ⟨_,rfl⟩))
+  simp only [Check.withSubst,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+    StateT.run_pure] at h
+  obtain ⟨⟨_,_⟩,subRun,last⟩ := bindResult h
+  cases last
+  have self := uncatch subRun (fun _ => ⟨_,rfl⟩)
+  simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+    StateT.run_pure] at self
+  obtain ⟨⟨_,_⟩,selfRun,last⟩ := bindResult self
+  cases last
+  have h := uncatch selfRun (fun _ => ⟨_,rfl⟩)
+  simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,
+    pure_bind,StateT.run_pure] at h
+  obtain ⟨⟨_,_⟩,_,finish⟩ := bindResult h
+  cases finish
+  exact ⟨rfl,rfl⟩
+
+private theorem aliasScope {x} : KeepsScope (Check.typeNamedAt d key x) := by
+  intro a v z run
+  cases d with
+  | zero => rw [Check.typeNamedAt] at run; contradiction
+  | succ i =>
+    obtain ⟨_,owner,body,_⟩ := aliasRun (step i).bareAliasStepAt (step i).tyAt run
+    exact ⟨body,owner⟩
+
+theorem noteScope {r} : KeepsScope (Check.noteRes s r) := by
+  intro a v z h
+  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at h
+  repeat' first | cases h | split at h
+  all_goals exact ⟨rfl,rfl⟩
+
+private theorem constantScope : KeepsScope (Check.constTyAt d key s) := by
+  intro a v z run
+  cases d with
+  | zero => rw [Check.constTyAt] at run; contradiction
+  | succ d =>
+    rw [Check.constTyAt.eq_def] at run
+    simp only [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · cases run; exact ⟨rfl,rfl⟩
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · obtain ⟨_,_,bad,_⟩ := bindRun run; contradiction
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    split at run
+    · rw [StateT.run_bind,StateT.run_modify,pure_bind] at run
+      obtain ⟨_,_,check,finish⟩ := bindRun run
+      cases finish
+      have restored := declarationScope check
+      exact restored
+    contradiction
+
+private theorem scopeGet : KeepsScope (get : M St) := by
+  intro a x z h; cases h; exact ⟨rfl,rfl⟩
+
+private theorem scopePure {x : α} : KeepsScope (pure x) := by
+  intro a v z h; cases h; exact ⟨rfl,rfl⟩
+
+private theorem scopeVariants {t} : KeepsScope (Check.variantCtors t) := by
+  intro a v z h
+  cases t <;> simp only [Check.variantCtors,Check.defOf,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,pure_bind] at h
+  all_goals repeat' first | cases h | split at h
+  all_goals exact ⟨rfl,rfl⟩
+
+private theorem scopePath : KeepsScope (Check.scopedPath p) := by
+  intro a x z h; cases h; exact ⟨rfl,rfl⟩
+
+local macro "path_scope" : tactic => `(tactic|
+  repeat' first
+    | with_reducible exact scopeGet
+    | with_reducible exact scopePure
+    | with_reducible exact aliasScope
+    | with_reducible exact constantScope
+    | with_reducible exact noteScope
+    | with_reducible exact scopeVariants
+    | with_reducible exact scopePath
+    | with_reducible apply KeepsScope.bind
+      rotate_left
+      intro a
+    | split
+    | solve | intro a v z h; contradiction)
+
+set_option maxHeartbeats 1000000 in
+private theorem resolverScope : KeepsScope (Check.resolveCtorAt d p w) := by
+  cases d with
+  | zero => intro a v z h; rw [Check.resolveCtorAt] at h; contradiction
+  | succ d =>
+    rw [Check.resolveCtorAt.eq_def]
+    dsimp only
+    path_scope
+
+private theorem qualifyScope : KeepsScope (Check.qualify p) := by
+  unfold Check.qualify
+  path_scope
+
+private theorem lookupScope : KeepsScope (Check.lookup key) := by
+  intro a v z h; cases h; exact ⟨rfl,rfl⟩
+
+private theorem usedScope : KeepsScope (Check.usedCtor key) := by
+  intro a v z h; cases h; exact ⟨rfl,rfl⟩
+
+set_option maxHeartbeats 1600000 in
+/-- Includes locals, atoms, lazy constants and resolved constructors.
+The input and output can differ in both type and resolution tables. -/
+theorem pathScope : KeepsScope (Check.pathExprAt d p w) := by
+  cases d with
+  | zero => intro a v z h; rw [Check.pathExprAt] at h; contradiction
+  | succ d =>
+    rw [Check.pathExprAt.eq_def]
+    dsimp only
+    path_scope
+    all_goals first | exact resolverScope | exact qualifyScope | exact lookupScope | exact usedScope
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -837,6 +837,21 @@ constructor. It supplies no resolver run or payload information.
 The audit covers 224 results in 37 modules. Recorded conversions still
 use the separate `meet` obligation.
 
+## Checkpoint 28
+
+`pathScope` proves that every successful ordinary path check leaves
+the enclosing body and callable owner unchanged. This covers all
+resolutions, including a lazy constant type check in its declaration
+and an alias lookup during constructor resolution. The proof allows
+writes to the type caches and resolution tables.
+
+`ScopeValue.path` now discharges the lexical obligation for earlier
+paths in tuples and beneath field or component access. The gate
+translates arbitrary length tuples of unconverted locals and nullary
+constructors without a supplied scope transition. The scope result
+also applies to constants and atoms, whose translation remains
+separate. The audit covers 226 results in 38 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
