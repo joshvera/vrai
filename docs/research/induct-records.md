@@ -2433,6 +2433,10 @@ NameHead.absent recovers the enclosing declaration and occurrence bound from the
 
 inferredHead splits the resolution budget across the pattern, annotation, callee and payload. The negative probe and the inferred value share the recorded intermediate state. The resulting proof follows the let's binding writes without treating the pattern as a match.
 
+## Checkpoint 210
+
+implicitAgreement retains the StmtPath when classifying direct calls to Some, Option::Some and the two rational builtins. The inferred branch uses the actual annotated input, negative probe, child run and post-binding state. Both resolution tables exclude a stale action lookup.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

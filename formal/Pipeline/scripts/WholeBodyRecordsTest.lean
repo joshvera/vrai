@@ -1615,6 +1615,25 @@ example {g model st} {rs : BodyLimits.RequestRoots st} {d b tail ss n Γ c}
     (post : t = ws.foldl BodyBindings.push z) : c.resAtRec c.unit p.span = none :=
   (inferredHead head (want := none) rfl test payload run body post).absent hc roots path
 
+-- A qualified option call cannot borrow the resolution of an action.
+example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
+    {g model d b tail ss n Γ c} {p : _root_.Surface.Path}
+    {loc args s pat ann sp t want u a key ps ty}
+    (hc : Check.checkModel g model true = .ok sc.st) (roots : BodyLimits.roots sc.st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true (d+1) b
+      (.let_ pat ann (.mk (.call (.mk (.path p) loc) args) s) sp :: ss) n Γ c)
+    (ctx : sc.toCx = BodyStmt.scanCx c)
+    (head : (Check.stepStmtAt (d+1)
+      (.let_ pat ann (.mk (.call (.mk (.path p) loc) args) s) sp)).run b = .ok ((),t))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (want,u))
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) args) s)).run u =
+      .ok (none,a))
+    (name : Check.pathText p = "Option::Some")
+    (clear : BodyStmt.Calls.Clear sc p.span)
+    (action : sc.st.callables.get? key = some (.action ps ty)) :
+    sc.resAtRec sc.unit p.span ≠ some (.fn key) :=
+  implicitAgreement hc roots path ctx head read test (by rw [name]; decide) clear action
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3421,6 +3440,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``NameHead.costSuffix, ``NameHead.suffix,
     ``NameHead.absent,
     ``inferredHead,
+    ``implicitAgreement,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

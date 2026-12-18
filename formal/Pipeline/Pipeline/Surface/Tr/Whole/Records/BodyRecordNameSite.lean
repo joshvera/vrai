@@ -191,4 +191,71 @@ theorem inferredHead {y raw last} {ws : List BodyBindings.Write}
   rw [post]
   exact nameWrites _ (inferredPreserves test payload run body start (good (.mk none x) (by simp)))
 
+open BodyLimits (ScanCx)
+open BodyLayout.StatementSlot
+open BodyStmt (StmtPath scanCx)
+
+private theorem stepMode {start} (pre : TailSlot.Prefix d true b start prior)
+    (off : start.staticOnly = false) : b.staticOnly = false := by
+  induction pre with
+  | here => exact off
+  | next first _ ih => exact ih ((BodyStmt.headEffect first).staticOnly.trans off)
+
+/-- Keep the statement path while classifying the direct value call.
+The inferred branch must use the very same annotation, probe and
+binding writes that produced this head's post-state. -/
+theorem implicitAgreement {sc : ScanCx} {rs : BodyLimits.RequestRoots sc.st}
+    {args : List Arg} {key ps ty}
+    (hc : Check.checkModel g model true = .ok sc.st)
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (path : StmtPath rs tail true (d+1) b
+      (.let_ pat ann (.mk (.call (.mk (.path p) loc) args) s) sp :: ss) n Γ c)
+    (ctx : sc.toCx = scanCx c)
+    (head : (Check.stepStmtAt (d+1)
+      (.let_ pat ann (.mk (.call (.mk (.path p) loc) args) s) sp)).run b = .ok ((),t))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (want,u))
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) args) s)).run u =
+      .ok (none,a))
+    (names : Check.pathText p ∈ ["Some","Option::Some","Rational::new","Rational::from_int"])
+    (clear : BodyStmt.Calls.Clear sc p.span)
+    (action : sc.st.callables.get? key = some (.action ps ty)) :
+    sc.resAtRec sc.unit p.span ≠ some (.fn key) := by
+  intro hit
+  have mode : b.staticOnly = false := by
+    obtain ⟨_,_,w,_,_,_,_,_,pos,_,_,_,_,enter,pre⟩ := actionPrefix hc selected path
+    have eq := Pass.modesAt pos
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at eq
+    apply stepMode pre
+    cases enter
+    exact congrArg (fun f => f.2.1) eq
+  have off := (((Pass.step d).actionCallAt _).run (b := true) test).staticOnly.trans
+    ((BodyBindings.annotationPass read).staticOnly.trans mode)
+  obtain ⟨checked,valid,home,later,registry,ready⟩ := actionFrame hc selected path ctx head
+  cases checked with
+  | step annRun intro post =>
+    rw [read] at annRun
+    cases annRun
+    cases intro with
+    | action probe | destruct probe => rw [test] at probe; cases probe
+    | choice draw one =>
+      obtain ⟨_,shape⟩ := draw
+      simp only [_root_.Surface.Expr.k] at shape
+      cases shape
+      rw [one] at names
+      contradiction
+    | value probe expr =>
+      rw [test] at probe
+      cases probe
+      rw [post] at later
+      obtain ⟨_,_,_,_,_,_,_,rfl,payload,run,body⟩ :=
+        inferredAt selected test expr off
+          ⟨registry,ready,(inputStart valid read).1,(BodyBindings.annotationPass read).cur.trans home,
+            (writesDuring _ _).trans later,fun site _ =>
+              actionSaved hc selected path ctx
+                (Inside.input site head read fun held => post.symm ▸ afterWrites _ held)⟩
+          clear action hit names
+      have miss := (inferredHead head read test payload run body post).absent hc selected path
+      rw [ctx] at hit
+      exact nomatch miss.symm.trans hit
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
