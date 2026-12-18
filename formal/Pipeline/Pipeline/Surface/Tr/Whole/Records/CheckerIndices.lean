@@ -118,23 +118,9 @@ theorem Homes.push {rows : Array Check.TypeDef} {units : Array Nat} {d u}
     (h : Homes rows units) : Homes (rows.push d) (units.push u) := by
   simpa only [Homes,Array.size_push,Nat.add_right_cancel_iff] using h
 
-/-- The actual fresh write for this payload. A repeated key need not
-come from the same unit, occurrence, substitution or receiver. -/
-def FirstWrite (st : St) (k : String) (b : Check.BoundPayload) (info : Option Check.BoundInfo) : Prop :=
-  ∃ d e dec s v post name out,
-    Stable s st ∧ Pass.modeBits st = Pass.modeBits s ∧
-    (Check.boundConstAt (d+1) e dec).run s = .ok (k,out) ∧
-    (Check.withBody (Check.freshBody (.const false))
-      (Check.exprAt d e (some .int))).run s = .ok (v,post) ∧
-    post.boundExprs.get? k = none ∧
-    Check.boundPayload e post.cur dec = b ∧
-    Check.recordBound post b name = .ok (k,out) ∧
-    info = some (post.boundInfo name)
-
-def Entries (s : St) : Prop :=
-  ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
-
-structure State (n : Extent) (s : St) : Prop where
+-- Separate the ordinary index fields from the evidence for earlier
+-- writes. This lets a first write retain the index at its own entry.
+structure Indexed (n : Extent) (s : St) (history : Prop) : Prop where
   types : Good n s.types
   names : Good n s.names
   ctors : Ids n s.ctors
@@ -150,11 +136,43 @@ structure State (n : Extent) (s : St) : Prop where
   origin : Good n s.monoOrigin
   pending : Good n s.pending
   homes : Homes s.types s.typeUnits
-  entries : Entries s
+  entries : history
   tyAt : Good n s.tyAt
   monoTy : Good n s.monoTy
   patTy : Good n s.patTy
   monoPat : Good n s.monoPat
+
+/-- Retain the actual entry snapshot, including the histories of
+endpoints already present there. The index only mentions the immutable
+source and checker modes of the final state. A later use of the same
+key may have different locals, receiver, unit and substitution. -/
+inductive WriteAt : BodyLimits.Cache.Source → (Bool × Bool × Bool) →
+    String → Check.BoundPayload → Option Check.BoundInfo → Prop where
+  | first {source flags k b info d e dec s v post name out}
+      (input : source = BodyLimits.Cache.source s) (modes : flags = Pass.modeBits s)
+      (run : (Check.boundConstAt (d+1) e dec).run s = .ok (k,out))
+      (checked : (Check.withBody (Check.freshBody (.const false))
+        (Check.exprAt d e (some .int))).run s = .ok (v,post))
+      (fresh : post.boundExprs.get? k = none)
+      (payload : Check.boundPayload e post.cur dec = b)
+      (write : Check.recordBound post b name = .ok (k,out))
+      (context : info = some (post.boundInfo name))
+      (valid : Indexed (extent s) s True)
+      (prior : ∀ j x, s.boundExprs.get? j = some x →
+        WriteAt (BodyLimits.Cache.source s) (Pass.modeBits s) j x (s.boundNames.get? j)) :
+      WriteAt source flags k b info
+
+def FirstWrite (st : St) :=
+  WriteAt (BodyLimits.Cache.source st) (Pass.modeBits st)
+
+def Entries (s : St) : Prop :=
+  ∀ k b, s.boundExprs.get? k = some b → FirstWrite s k b (s.boundNames.get? k)
+
+abbrev State (n : Extent) (s : St) := Indexed n s (Entries s)
+
+theorem Indexed.withEntries {n s P Q} (ok : Indexed n s P) (next : Q) : Indexed n s Q := by
+  cases ok
+  constructor <;> assumption
 
 instance : Bound St := ⟨State, by
   intro n m a h p
