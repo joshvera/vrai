@@ -277,8 +277,8 @@ private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
       obtain ⟨_,kind⟩ := decl
       cases kind <;> rfl
 
-/-- The remaining flat obligations concern the selected field writes
-and the recursive body in the context installed by those writes. -/
+/-- Flat bodies need distinct constructor names on the checked nominal
+row and a recursive translation in the installed scope. -/
 def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
     (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
     (w : Option Check.Ty) (target : Check.Ty) : Prop :=
@@ -289,7 +289,7 @@ def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
     ∀ {p site u z hint}, _root_.Surface.Arm.mk p e site ∈ arms →
       patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds) →
       BodyExpr.RowAt d arms t target a w p e u z hint → ArmIndices c.st t u z hint →
-      ConstructorNames c.st t ∧ NamedWrites c t k binds p n ∧
+      ConstructorNames c.st t ∧
       let role := if binds.isEmpty then "ignore" else "p"
       let pair := fieldLets (Φ := .empty) c ts (generated role) binds
       let env := letEnv pair.1 (Δ.extend (generated role) (Front.tupTy ts))
@@ -309,7 +309,7 @@ theorem flatHeads {cs} (same : q.toCx = scanCx { c with met := none })
   intro Δ k rest ts binds e reached fields pick scan
   obtain ⟨p,site,mem,found⟩ := BodyExpr.pickedArm pick
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
-  obtain ⟨names,payload,child⟩ := work reached fields pick scan mem found row valid
+  obtain ⟨names,child⟩ := work reached fields pick scan mem found row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   have opened := (after.transport pre.restore).entered entered
   obtain ⟨_,run⟩ := row.pattern
@@ -321,7 +321,7 @@ theorem flatHeads {cs} (same : q.toCx = scanCx { c with met := none })
     rw [← show Guard.rows (BodyLimits.ctors q t) = cs from rows]
     exact List.mem_map.mpr ⟨k,reached.source.2 _ List.mem_cons_self,rfl⟩
   obtain ⟨_,writes,exported⟩ := flatWrites flat found run depth empty valid.state valid.input
-    opened.unit valid.tables registry unit clear names table member payload
+    opened.unit valid.tables registry unit clear names table member
   let role := if binds.isEmpty then "ignore" else "p"
   have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
   have held := opened.held fresh (reached.source.1.keep fresh role kind (Front.tupTy ts))

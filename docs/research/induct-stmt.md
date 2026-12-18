@@ -680,8 +680,12 @@ identifies the checked fields at the resolved index using the selected
 tag and distinct constructor names. `payloadExports` reinstalls those
 writes over the caller's outer scopes. The gate evaluates both
 `A(false, true)` and `B(false, true)` against `A(x, _) | B(_, x) => x`.
-The remaining flat premises are `ConstructorNames` for nominal rows,
-`NamedWrites` for named payloads, and recursive translation of the body.
+[`namedChecked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatNamed.lean)
+uses the same `fieldStep` for shorthand, renamed binders and wildcards.
+It recovers the declaration index at each visit in pattern order. The
+gate checks both siblings of `A{y: _, x} | B{y: x, x: _} => x`.
+This discharges `NamedWrites`. The remaining flat premises are
+`ConstructorNames` for nominal rows and recursive translation of the body.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

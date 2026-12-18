@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatInstall
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatNamed
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 
 /-! F0019, #440. Follow the flat probe down to the selected alternative
@@ -91,19 +91,6 @@ theorem noBinding {path sp ip}
     unfold locals
     rw [same]
 
-/-- Only named payloads still require an ordered list of writes.
-The shared arm frame is derived for either payload spelling. -/
-def NamedWrites (c : Cx) (t : Check.Ty) (k : Check.Ctor) (binds : List (Nat × String))
-    (p : _root_.Surface.Pattern) (n : Nat) : Prop :=
-  ∀ {path xs other sp i j s ip u},
-    let leaf := _root_.Surface.Pattern.mk (.named path xs other) sp
-    Route leaf i n p → flatPattern c t leaf = true →
-    patBinds k.name (k.fields.map c.patternField) (i+1) leaf = some (.ok binds) →
-    i+3 ≤ j → locals s = [] →
-    (Check.patternAt j leaf t none).run s = .ok (ip,u) →
-    Guard.Prefixes c j s leaf t →
-    ∃ a, locals a = locals s ∧ BodyExpr.FieldWrites k.fields binds a u
-
 theorem flatWrites {ip} (flat : flatPattern c t p = true)
     (hit : patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds))
     (run : (Check.patternAt d p t none).run b = .ok (ip,z))
@@ -112,7 +99,7 @@ theorem flatWrites {ip} (flat : flatPattern c t p = true)
     (home : b.cur = c.unit) (later : Pass.Tables z c.st) (registry : Guard.Registry c.st)
     (unit : c.unit < c.st.units.size) (clear : c.st.opaqueTys = [])
     {cs} (names : ConstructorNames c.st t) (table : c.ctorInfo t = .ok cs)
-    (member : (k.name,k.fields) ∈ cs) (payload : NamedWrites c t k binds p n) :
+    (member : (k.name,k.fields) ∈ cs) :
     ∃ m, BodyExpr.FieldWrites k.fields binds b m ∧ BodyExpr.Exports m z := by
   obtain ⟨leaf,i,route,single,known,pick⟩ := flatRoute flat hit
   obtain ⟨j,s,v,u,depth,start,free,check,state,ty,post,agree⟩ :=
@@ -133,7 +120,10 @@ theorem flatWrites {ip} (flat : flatPattern c t p = true)
     obtain ⟨_,same,writes⟩ := positionalChecked names table member known unit clear check sites pick
     exact payloadExports run empty (same.trans free) writes agree
   case named =>
-    obtain ⟨_,same,writes⟩ := payload route known pick depth free check sites
+    rw [flatPattern] at known
+    obtain ⟨j,rfl⟩ := Nat.exists_eq_add_of_le (show 3 ≤ j by omega)
+    rw [Nat.add_comm 3] at check sites
+    obtain ⟨_,same,writes⟩ := namedChecked names table member known unit clear check sites pick
     exact payloadExports run empty (same.trans free) writes agree
   case or => exact False.elim (single _ _ rfl)
   case wild =>

@@ -60,6 +60,36 @@ theorem fieldBinding {x : Ident} {pos sp ip}
         rw [lookupAgreement _ unit,resolved,decl] at miss
         simp [hit,guard,rows,slot] at miss
 
+/-- Positional and named probes both consume a wildcard or one
+singleton binding at the field index recovered from the checker. -/
+theorem fieldStep {p : _root_.Surface.Pattern} {fs : List Check.Field} {f : Check.Field}
+    {i : Nat} {pat m value} {values : List (Option (Nat × String))}
+    (unit : c.unit < c.st.units.size) (index : fs[i]? = some f)
+    (sites : Prefixes c (d+2) b p f.ty)
+    (head : (Check.patternAt (d+2) p f.ty none).run b = .ok (pat,m))
+    (out : Probe.positional ((p,c.patternField f),i) = .ok value)
+    (after : BodyExpr.FieldWrites fs (values.filterMap id) m z) :
+    BodyExpr.FieldWrites fs ((value :: values).filterMap id) b z := by
+  obtain ⟨kind,sp⟩ := p
+  cases kind <;> try contradiction
+  case wild =>
+    cases out
+    rw [Check.patternAt.eq_def] at head
+    cases head
+    exact after
+  case path path =>
+    obtain ⟨_|⟨x,_|xs⟩,pos⟩ := path <;> try contradiction
+    cases hit : c.lookupCtor f.ty ⟨[x],x.span⟩ with
+    | some =>
+      simp [Probe.positional,Probe.bindField,Cx.patternField,hit] at out
+      cases out
+    | none =>
+      have eq := fieldBinding head sites unit hit
+      subst m
+      simp [Probe.positional,Probe.bindField,Cx.patternField,hit] at out
+      cases out
+      exact .cons index after
+
 /-- Follow the checker in source order while counting every payload
 position, including wildcard fields which emit no binding. -/
 theorem positionalWrites {all fs : List Check.Field} {ps : List _root_.Surface.Pattern}
@@ -104,25 +134,7 @@ theorem positionalWrites {all fs : List Check.Field} {ps : List _root_.Surface.P
           rw [others] at picked
           cases picked
           have after := ih next more tail others
-          obtain ⟨kind,sp⟩ := p
-          cases kind <;> try contradiction
-          case wild =>
-            cases out
-            rw [Check.patternAt.eq_def] at head
-            cases head
-            exact after
-          case path path =>
-            obtain ⟨_|⟨x,_|xs⟩,pos⟩ := path <;> try contradiction
-            cases hit : c.lookupCtor f.ty ⟨[x],x.span⟩ with
-            | some =>
-              simp [Probe.positional,Probe.bindField,Cx.patternField,hit] at out
-              cases out
-            | none =>
-              have eq := fieldBinding head sites.1 unit hit
-              subst m
-              simp [Probe.positional,Probe.bindField,Cx.patternField,hit] at out
-              cases out
-              exact .cons (cursor 0 f rfl) after
+          exact fieldStep unit (cursor 0 f rfl) sites.1 head out after
 
 theorem positionalAt {fs : List Check.Field} {ps : List _root_.Surface.Pattern}
     {path sp name n subs binds} (unit : c.unit < c.st.units.size)

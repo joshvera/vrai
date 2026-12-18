@@ -1358,6 +1358,30 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let .ok () := sites matched | throw <| IO.userError "flat sibling sites overlap"
     checkTyped matched none (.bool (index == 1)) (start := pairSeed)
   IO.println "Checked flat sibling exports at different constructor field indices"
+  let labels : List Check.Field := [⟨"x",.bool⟩,⟨"y",.bool⟩]
+  let labelled := { pairSeed with
+    types := #[⟨"Pair",.variant [⟨"A",labels⟩,⟨"B",labels⟩]⟩] }
+  let shorthand := _root_.Surface.Pattern.mk (.named (name "A" ⟨2080,2081⟩)
+    [(⟨"y",2082,2083⟩,some (.mk .wild ⟨2085,2086⟩)),(⟨"x",2088,2089⟩,none)] false) ⟨2080,2090⟩
+  let renamed := _root_.Surface.Pattern.mk (.named (name "B" ⟨2093,2094⟩)
+    [(⟨"y",2095,2096⟩,some (pat "x" ⟨2098,2099⟩)),(⟨"x",2101,2102⟩,some (.mk .wild ⟨2104,2105⟩))]
+    false) ⟨2093,2106⟩
+  let namedRows := [_root_.Surface.Arm.mk (.mk (.or [shorthand,renamed]) ⟨2080,2106⟩)
+    (read "x" ⟨2110,2111⟩) ⟨2080,2111⟩]
+  let namedCx := Cx.forCall labelled 0 "test" "test"
+  unless flatNames namedCx (.def_ 0) namedRows do
+    throw <| IO.userError "named siblings missed flat dispatch"
+  for (tag,index) in [("A",0),("B",1)] do
+    let .ok ([(i,"x")],_) := ctorArm tag (labels.map namedCx.patternField) 2 namedRows
+      | throw <| IO.userError "named sibling did not export x"
+    unless i == index do throw <| IO.userError "named sibling lost the declaration index"
+    let pair : SExpr := .mk (.struct (name tag ⟨2046,2047⟩) []
+      [(⟨"x",2048,2049⟩,some (.mk (.bool false) ⟨2051,2056⟩)),
+       (⟨"y",2058,2059⟩,some (.mk (.bool true) ⟨2061,2065⟩))] none) ⟨2046,2066⟩
+    let matched : SExpr := .mk (.match_ pair namedRows) ⟨2040,2113⟩
+    let .ok () := sites matched | throw <| IO.userError "named sibling sites overlap"
+    checkTyped matched none (.bool (index == 1)) (start := labelled)
+  IO.println "Checked named sibling exports with shorthand, renaming and reordered wildcards"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1591,6 +1615,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.ShortTables.singleton, ``BodyStmt.MatchRhs.fieldBinding,
   ``BodyStmt.MatchRhs.positionalAt,
   ``BodyStmt.MatchRhs.payloadExports, ``BodyStmt.MatchRhs.selectedFields, ``BodyStmt.MatchRhs.positionalChecked,
+  ``BodyStmt.MatchRhs.fieldStep, ``BodyStmt.MatchRhs.namedWrites, ``BodyStmt.MatchRhs.namedChecked,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

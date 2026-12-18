@@ -76,7 +76,7 @@ private theorem lookup (key : String) (i : Nat) :
     · simp [eq]
     simp only [beq_eq_false_iff_ne.mpr eq,beq_eq_false_iff_ne.mpr (Ne.symm eq),ih]
 
-private def named (name : String) (fields : List PatternField) :
+def named (name : String) (fields : List PatternField) :
     Ident × Option Pattern → E (Option (Nat × String)) := fun (f, pat) => do
   let some ((_, test), i) := fields.zipIdx.find? (·.1.1 == f.text)
     | throw s!"translator: pattern {name}: no field {f.text}"
