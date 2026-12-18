@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
 
 /-! F0019, #440. Arithmetic operands of a computed range bound.
 Keep the scanner's saved annotation scope through every descent. -/
@@ -57,8 +58,43 @@ theorem arithmeticVisits (kind : BodyExpr.Arithmetic op)
     have rhs := (operandValue right both.2).2
     exact ⟨Nat.succ_pos _,by change 3 < fuel; omega,lhs,rhs⟩
 
+/-- Without a fixed width, subtraction inspects the left value's type
+before choosing integer subtraction or set difference. Only the right
+operand pays for an expected type. -/
+theorem subtractionVisits (left : bvAt a x.sp = none) (right : bvAt a y.sp = none)
+    (scan : domainWalk d a n (.mk (.binary .sub x y) sp) = .ok ()) :
+    let fuel := n - Failure.charge a sp
+    0 < d ∧ 3 < fuel ∧ domainWalk (d-1) a (fuel-2) x = .ok () ∧
+      domainWalk (d-1) a (fuel-3) y = .ok () := by
+  cases d with
+  | zero => contradiction
+  | succ i =>
+    unfold domainWalk Failure.visit at scan
+    obtain ⟨_,_,rest⟩ := splitRun scan
+    obtain ⟨_,_,body⟩ := splitRun rest
+    let fuel := n - Failure.charge a sp
+    change (if probeBits a x y then
+        Failure.expected i a (fuel-2) x >>= fun _ => Failure.expected i a (fuel-2) y
+      else domainWalk i a (fuel-2) x >>= fun _ => Failure.expected i a (fuel-2) y) =
+        .ok () at body
+    rw [probeBits_eq,left,right,ite_eq_right (by decide)] at body
+    obtain ⟨_,one,two⟩ := splitRun body
+    obtain ⟨room,rhs⟩ := operandValue (d := i) (n := fuel-2) right two
+    exact ⟨Nat.succ_pos _,by change 3 < fuel; omega,one,rhs⟩
+
 /-- The translator clears locals and self, but reads the same owner
 and unit as the scanner. Neither change can select another width. -/
+private theorem endpointWidth (state : c.st = base.st) (s : Span) :
+    bvAt (boundScope base key u) s = bvAt (endpointCx c key u) s := by
+  simp only [bvAt,Cx.tyAtRec,boundScope,endpointCx,state]
+
+private theorem endpointCharge (state : c.st = base.st)
+    (plain : (endpointCx c key u).wantAtRec u sp = none) :
+    Failure.charge (boundScope base key u) sp = 0 := by
+  simp only [endpointCx,Cx.wantAtRec,state] at plain
+  simp only [Failure.charge,boundScope,Cx.wantAtRec,plain]
+  rfl
+
 private theorem endpointOperands (state : c.st = base.st)
     (kind : BodyExpr.Arithmetic op)
     (plain : (endpointCx c key u).wantAtRec u sp = none)
@@ -67,14 +103,9 @@ private theorem endpointOperands (state : c.st = base.st)
     (scan : domainWalk d (boundScope base key u) n (.mk (.binary op x y) sp) = .ok ()) :
     3 < n ∧ domainWalk (d-1) (boundScope base key u) (n-3) x = .ok () ∧
       domainWalk (d-1) (boundScope base key u) (n-3) y = .ok () := by
-  have width (s : Span) : bvAt (boundScope base key u) s = bvAt (endpointCx c key u) s := by
-    simp only [bvAt,Cx.tyAtRec,boundScope,endpointCx,state]
-  have off : Failure.charge (boundScope base key u) sp = 0 := by
-    simp only [endpointCx,Cx.wantAtRec,state] at plain
-    simp only [Failure.charge,boundScope,Cx.wantAtRec,plain]
-    rfl
-  have ok := arithmeticVisits kind ((width _).trans left) ((width _).trans right) scan
-  simpa only [off,Nat.sub_zero] using ok.2
+  have ok := arithmeticVisits kind ((endpointWidth state _).trans left)
+    ((endpointWidth state _).trans right) scan
+  simpa only [endpointCharge state plain,Nat.sub_zero] using ok.2
 
 /-- The same two operand translations work for all four integer
 operations checked by the arithmetic accumulator. -/
@@ -117,6 +148,57 @@ theorem EndpointWrite.literalArithmetic
   cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
   exact literalArithmeticValue state kind plain left right scan
 
+/-- A computed operand supplies its value at the scan's exact budget.
+A plain literal needs only the positive visit. -/
+def OperandValue (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c : Cx)
+    (x : SExpr) : Prop :=
+  domainWalk d a n x = .ok () → ¬ PlainEndpoint c x →
+    ∃ t, tr n Φ Γ c x = .ok ⟨.int,t⟩
+
+private theorem OperandValue.term (child : OperandValue d n Φ Γ a c x)
+    (positive : 0 < n) (paid : domainWalk d a n x = .ok ()) :
+    ∃ t, tr n Φ Γ c x = .ok ⟨.int,t⟩ := by
+  by_cases literal : PlainEndpoint c x
+  · obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt positive)
+    exact literal.value
+  · exact child paid literal
+
+private theorem integerSubtraction {k : Nat} (plain : c.wantAtRec c.unit sp = none)
+    (left : bvAt c x.sp = none) (right : bvAt c y.sp = none)
+    (lhs : ∃ t, tr (k+1) Φ Γ c x = .ok ⟨.int,t⟩)
+    (rhs : ∃ t, tr k Φ Γ c y = .ok ⟨.int,t⟩) :
+    ∃ t, tr (k+3) Φ Γ c (.mk (.binary .sub x y) sp) = .ok ⟨.int,t⟩ := by
+  obtain ⟨p,l⟩ := lhs
+  obtain ⟨q,r⟩ := rhs
+  have no : (bvAt c x.sp <|> bvAt c y.sp) = none := by rw [left,right]; rfl
+  rw [tr,plain,trBinary]
+  simp only [no,l,BodyExpr.intAt r]
+  exact ⟨_,rfl⟩
+
+/-- The left integer value excludes set difference. The right value
+is checked against Int by the translator at one unit less. -/
+theorem EndpointWrite.subtraction
+    (visit : EndpointWrite c key (.mk (.binary .sub x y) sp) u adjust)
+    (state : c.st = base.st)
+    (plain : (endpointCx c key u).wantAtRec u sp = none)
+    (left : bvAt (endpointCx c key u) x.sp = none)
+    (right : bvAt (endpointCx c key u) y.sp = none)
+    (lhs : OperandValue (d-1) (n-6) Φ Γ (boundScope base key u) (endpointCx c key u) x)
+    (rhs : OperandValue (d-1) (n-7) Φ Γ (boundScope base key u) (endpointCx c key u) y) :
+    EndpointInput d n Φ Γ base c key := by
+  apply visit.computed state (by intro i s h; cases h)
+  intro check scan σ layout
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr check
+  cases Option.some.inj ((trace.intLayout (st := c.st)).symm.trans layout)
+  have visits := subtractionVisits ((endpointWidth state _).trans left)
+    ((endpointWidth state _).trans right) scan
+  simp only [endpointCharge state plain,Nat.sub_zero] at visits
+  obtain ⟨_,room,one,two⟩ := visits
+  have l := lhs.term (by omega) one
+  rw [show n-6 = n-7+1 by omega] at l
+  have term := integerSubtraction plain left right l (rhs.term (by omega) two)
+  rwa [show n-7+3 = n-4 by omega] at term
+
 open _root_.Surface.Check (St V)
 open BodyExpr (CheckedPair PairPosition scalar ArithSpine)
 variable {i j : Nat} {b z : St} {w : Option Check.Ty} {v : V}
@@ -125,9 +207,7 @@ variable {i j : Nat} {b z : St} {w : Option Check.Ty} {v : V}
 operand needs a child translation, at its actual scan allowance. -/
 def OperandInput (d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c : Cx)
     (x : SExpr) (z : St) : Prop :=
-  BodyStmt.TypeWrite.Survives c z x.sp ∧
-  (domainWalk d a n x = .ok () → ¬ PlainEndpoint c x →
-    ∃ t, tr n Φ Γ c x = .ok ⟨.int,t⟩)
+  BodyStmt.TypeWrite.Survives c z x.sp ∧ OperandValue d n Φ Γ a c x
 
 private theorem operandRecord (run : (Check.exprAt i x w).run b = .ok (v,z))
     (on : b.record = true) : z.record = true :=
@@ -144,11 +224,8 @@ private theorem OperandInput.ordinary (input : OperandInput d n Φ Γ a c x z)
 private theorem OperandInput.term (input : OperandInput d n Φ Γ a c x z)
     (positive : 0 < n) (paid : domainWalk d a n x = .ok ()) :
     ∃ t, trAt (n+1) Φ Γ c .int x = .ok t := by
-  by_cases literal : PlainEndpoint c x
-  · obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt positive)
-    exact literal.term
-  · obtain ⟨t,child⟩ := input.2 paid literal
-    exact ⟨t,BodyExpr.intAt child⟩
+  obtain ⟨t,child⟩ := input.2.term positive paid
+  exact ⟨t,BodyExpr.intAt child⟩
 
 /-- The second operand starts in the first operand's post-state,
 including when the checker visits a nonliteral right side first. -/

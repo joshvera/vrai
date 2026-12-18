@@ -184,6 +184,24 @@ theorem rightFirstEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
   | inferred order prior =>
     exact ⟨(survival _ _ prior).2 _ _ _ order run,fun _ other => False.elim (other lit)⟩
 
+/-- A product on the left of a difference uses the larger value
+budget. Neither operand needs an assumed translation. -/
+theorem productDifferenceEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {key : String} {x y z : SExpr} {u d n : Nat} {pos root : Span} {adj : Bool}
+    (w : EndpointWrite c key
+      (.mk (.binary .sub (.mk (.binary .mul x y) pos) z) root) u adj)
+    (state : c.st = base.st)
+    (plain : (endpointCx c key u).wantAtRec u root = none)
+    (product : (endpointCx c key u).wantAtRec u pos = none)
+    (width : bvAt (endpointCx c key u) pos = none)
+    (first : PlainEndpoint (endpointCx c key u) x)
+    (second : PlainEndpoint (endpointCx c key u) y)
+    (third : PlainEndpoint (endpointCx c key u) z) :
+    EndpointInput d n Φ Γ base c key := by
+  apply w.subtraction state plain width third.2.2
+  · exact fun scan _ => literalArithmeticValue state .mul product first second scan
+  · exact fun _ other => False.elim (other third)
+
 /-- The checker visits three leaves in order and skips the prefix sum.
 The width and coercion of that prefix are reads, never invented writes. -/
 theorem threeTermEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
@@ -497,6 +515,48 @@ private def plainBound (c : Cx) (e : SExpr) : Bool :=
   let .error ⟨.limit .bodyFuel,1,"Chain",⟨111,112⟩,_⟩ := scan nat 7
     | throw <| IO.userError "skipped prefix did not pay its coercion"
   IO.println "Verified flattened arithmetic endpoint visits"
+
+#eval show IO Unit from do
+  let input := { ctx.st with
+    units := #[default,default], record := true, cur := 1, inMono := true, within := some "Diff" }
+  let x : SExpr := .mk (.int 4) ⟨121,122⟩
+  let y : SExpr := .mk (.int 5) ⟨125,126⟩
+  let z : SExpr := .mk (.int 6) ⟨129,130⟩
+  let lhs : SExpr := .mk (.binary .sub (.mk (.binary .mul x y) ⟨121,126⟩) z) ⟨121,130⟩
+  let rhs : SExpr := .mk (.binary .sub x (.mk (.binary .mul y z) ⟨125,130⟩)) ⟨121,130⟩
+  let .ok (kl,sl) := (Check.boundConstAt 32 lhs false).run input
+    | throw <| IO.userError "left product subtraction check failed"
+  let .ok (kr,sr) := (Check.boundConstAt 32 rhs false).run input
+    | throw <| IO.userError "right product subtraction check failed"
+  let l := { ctx with st := sl }
+  let r := { ctx with st := sr }
+  let left := fun n => domainWalk 3 (boundScope l kl 1) n lhs
+  let right := fun n => domainWalk 3 (boundScope r kr 1) n rhs
+  let .error ⟨.limit .bodyFuel,1,"Diff",⟨121,122⟩,_⟩ := left 5
+    | throw <| IO.userError "short left product did not stop at its first factor"
+  let .ok () := left 6 | throw <| IO.userError "left value paid for an extra conversion"
+  let .error ⟨.limit .bodyFuel,1,"Diff",⟨125,126⟩,_⟩ := right 6
+    | throw <| IO.userError "right operand bypassed its expected type"
+  let .ok () := right 7 | throw <| IO.userError "right product lost fuel"
+  let .error _ := trBound 7 .empty (fun _ => none) l kl
+    | throw <| IO.userError "short left subtraction translated"
+  let .ok (a,false) := trBound 8 .empty (fun _ => none) l kl
+    | throw <| IO.userError "left subtraction exceeded its visit"
+  let .ok (.int 14) := TypedTLA.evalM elabCfg .empty (fun _ => none) a.e
+    | throw <| IO.userError "left subtraction changed its value"
+  let .error _ := trBound 8 .empty (fun _ => none) r kr
+    | throw <| IO.userError "short right subtraction translated"
+  let .ok (b,false) := trBound 9 .empty (fun _ => none) r kr
+    | throw <| IO.userError "right subtraction exceeded its visit"
+  let .ok (.int (-26)) := TypedTLA.evalM elabCfg .empty (fun _ => none) b.e
+    | throw <| IO.userError "right subtraction changed its value"
+  let bits := { sl with monoTy := sl.monoTy.insert ("Diff",1,129,130) (.bv false 8) }
+  let changed := boundScope { l with st := bits } kl 1
+  let .error ⟨.limit .bodyFuel,1,"Diff",⟨121,122⟩,_⟩ := domainWalk 3 changed 6 lhs
+    | throw <| IO.userError "right width did not switch the left operand to an expected type"
+  let .ok () := domainWalk 3 changed 7 lhs
+    | throw <| IO.userError "width probe charged the left operand twice"
+  IO.println "Verified asymmetric subtraction endpoint visits"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -1255,9 +1315,10 @@ theorem tupleValueContexts :
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
-    ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
+    ``PlainEndpoint.value, ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
     ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
     ``EndpointWrite.arithmeticChain, ``threeTermEndpoint,
+    ``subtractionVisits, ``EndpointWrite.subtraction, ``productDifferenceEndpoint,
     ``arithmeticVisits, ``EndpointWrite.literalArithmetic,
     ``EndpointWrite.computed, ``sumEndpointInput,
     ``endpointWrite, ``EndpointWrite.plain, ``EndpointWrite.input, ``sharedEndpointRange,

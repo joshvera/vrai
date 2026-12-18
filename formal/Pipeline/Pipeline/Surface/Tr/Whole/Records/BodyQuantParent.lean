@@ -264,12 +264,12 @@ negation. Translation consults the outer span in either case. -/
 def PlainEndpoint (c : Cx) (e : SExpr) : Prop :=
   Check.untypedLiteral e = true ∧ c.wantAtRec c.unit e.sp = none ∧ bvAt c e.sp = none
 
-theorem PlainEndpoint.term {e : SExpr} (literal : PlainEndpoint c e) :
-    ∃ v, trAt (k+2) Φ Γ c .int e = .ok v := by
+theorem PlainEndpoint.value {e : SExpr} (literal : PlainEndpoint c e) :
+    ∃ v, tr (k+1) Φ Γ c e = .ok ⟨.int,v⟩ := by
   obtain ⟨shape,plain,ordinary⟩ := literal
   rw [Check.untypedLiteral.eq_def] at shape
   split at shape
-  · exact ⟨_,BodyExpr.intAt (BodyExpr.intValue _ plain ordinary)⟩
+  · exact ⟨_,BodyExpr.intValue _ plain ordinary⟩
   · rename_i i p pos
     have value : tr (k+1) Φ Γ c (.mk (.unary .neg (.mk (.int i) p)) pos) =
         .ok ⟨.int,Tm.intLit (-i)⟩ := by
@@ -277,8 +277,13 @@ theorem PlainEndpoint.term {e : SExpr} (literal : PlainEndpoint c e) :
       change bvAt c pos = none at ordinary
       rw [tr,plain]
       simp only [ordinary] <;> rfl
-    exact ⟨_,BodyExpr.intAt value⟩
+    exact ⟨_,value⟩
   · contradiction
+
+theorem PlainEndpoint.term {e : SExpr} (literal : PlainEndpoint c e) :
+    ∃ v, trAt (k+2) Φ Γ c .int e = .ok v := by
+  obtain ⟨v,t⟩ := literal.value (k := k) (Φ := Φ) (Γ := Γ)
+  exact ⟨v,BodyExpr.intAt t⟩
 
 open BodyHistory BodyHistory.Pass in
 private theorem drainRecord {xs : List Visit}

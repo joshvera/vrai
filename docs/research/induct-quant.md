@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 30, integer subtraction
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+uses the width probe on both operands. In the ordinary case, after
+any parent coercion, the left value gets two fewer units and the right
+value gets three fewer. Both are one level deeper. A translated
+integer on the left rules out set difference. The endpoint rule
+requires no parent coercion, no operand widths and the value
+translations of non-plain children at those exact visits. Plain
+literals supply their own values.
+
+The [product difference](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+needs no child translation premise. For `(4 * 5) - 6` the scan needs six
+units and `trBound` needs eight. For `4 - (5 * 6)` they need seven and
+nine. Each shorter scan stops at the first factor. Giving the right
+literal a fixed width in an altered recording forces the left product
+through an expected type and costs one extra unit. The audits cover
+243 local results and four integration results.
+
 ## Checkpoint 29, flattened arithmetic bounds
 
 [BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
