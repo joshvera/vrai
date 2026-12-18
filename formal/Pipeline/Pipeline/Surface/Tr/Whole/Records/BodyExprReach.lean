@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIf
 import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
@@ -556,6 +557,21 @@ theorem recordPreserves {i p args gs base s w b v z a}
   obtain ⟨body,unit,owner,record,mode⟩ := suffix
   exact ⟨body.symm.trans lex.1, unit.symm.trans pass.cur, owner.symm.trans lex.2,
     record.symm.trans pass.record,mode.symm.trans pass.staticOnly⟩
+
+/-- Both ways into an explicit field preserve its lexical scope.
+The checker table can grow through instantiation, constructor
+lookup, or evaluation of earlier entries. -/
+theorem writtenPrefix {d b p args gs base sp w a key e f}
+    (field : BodyRecords.WrittenField d b p args gs base sp w a key e f) :
+    BodyHistory.Pass.Progress true b a ∧ Preserves b a := by
+  obtain ⟨_,_,route,_,earlier,_,_,_⟩ := field
+  obtain ⟨pre,body,caller⟩ := route.before
+  have progress := pre.trans earlier.progress
+  obtain ⟨same,owner⟩ := earlier.scope (by
+    intro x y _ t u v z run
+    have held := exprPreserves run
+    exact ⟨held.1,held.2.2.1⟩)
+  exact ⟨progress,same.trans body,progress.cur,owner.trans caller,progress.record,progress.staticOnly⟩
 
 /-- A checked child passed through trAt. Its final index is the
 budget for trAt, before any shortcut for a fixed-width literal. -/
