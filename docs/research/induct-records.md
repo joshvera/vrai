@@ -336,6 +336,42 @@ remain.
 `experimental-whole-batch` includes seventeen records modules and
 checks the axiom reports for 104 public results.
 
+## Checkpoint 6
+
+[Pattern replay](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordReplay.lean)
+now follows the ordered queue for both kinds of match. At each expansion
+the checker depth and translator fuel both decrease. Skipping a
+conditional head spends translator fuel alone. `QueueAt.sites` retains
+the check of each remaining alternative, including its export constraint,
+fresh scope and table bounds. The first alternative inherits its parent's
+constraint. Each later one starts at its own scope entry.
+
+[Step matches](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordArmSites.lean)
+recover the source occurrence from the selected action and its checked
+scrutinee. [Value matches](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordValueSites.lean)
+use the source index and the checker's inference order. Both proofs
+derive constructor reads from the alternative's own check. Step tests
+read `c.matchVar`. Value tests read `c.temp "ms"` in `c.deeper`.
+
+[Ordered queues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordQueues.lean)
+supply the `OrderedSteps` and `OrderedInput` arguments or exhibit a
+reachable limit. A zero queue budget points to the scrutinee. A failed
+pattern scan retains the actual problem, limit tag and subpattern span.
+The branch induction uses the original checked body and the exact lets
+and context returned by the selected test. It never needs a branch
+after an unconditional test.
+
+These are local results. They still need a connection to the enclosing
+match scan, including the first flat refusal. The body induction must
+transport the original bindings to the selected alternative. The
+scrutinee recording and layout, and the enclosing value visit's index
+and table bounds, also remain to be proved.
+
+[WholeBodyRecordsTest](../../formal/Pipeline/scripts/WholeBodyRecordsTest.lean)
+checks the second alternative after a conditional first test and a
+fuel failure at the second pattern's span. The gate includes eighteen
+records modules and audits 115 public results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
