@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 275
+# F0019 expression induction, #440 checkpoint 276
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 276, active retry in the field case
+
+`GetterSite.inlineTerm` now invokes the recursive equation using
+the smaller receiver scan, the block scan and the active predicate
+facts. The sketch supplies `BodyUse.replayGetter`. The active branch
+still needs agreement of the receiver and parameter layouts,
+replay for computed receivers and translation of the unpacked body.
+The inactive branch retains the ordinary body, nested Nat return
+and body-triggered retry cases. 15 obligations remain.
+
+The merge of whole-bodies `68905d8d2` required refreshing stale
+slot and replay imports. Focused builds verified 563 layout and
+985 expression axiom reports.
 
 ### Checkpoint 275, recursive getter inline equation
 

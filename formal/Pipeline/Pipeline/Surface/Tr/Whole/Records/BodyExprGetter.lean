@@ -344,10 +344,23 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
     (receiver : fn.selfParam.isSome = true) (empty : fn.params = [])
     (path : ValuePath rs c (i+2) b e hint k) (finalState : c.st = st)
     (layout : Front.lay st Front.layDepth v.ty = some τ) (recv : Tm Φ Γ ρ)
+    (retry : ∀ j, BodyLimits.Scanned j c (n-1) (.value x) →
+      (¬ BodyRecords.DirectOperand b x →
+        ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩) →
+      ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩)
     (rest :
       let done := ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩
       let a := GetterInline.scope c key home
-      (home = c.unit → key = c.key → t = rs.state → v.ty = .bool → done) ∧
+      (home = c.unit → key = c.key → t = rs.state → v.ty = .bool →
+        ∀ σ j, Front.lay c.st Front.layDepth t = some σ → 4 < n →
+          BodyLimits.Scanned j c (n-1) (.value x) →
+          BodyLimits.Failure.visit j
+            {BodyLimits.Failure.callScope c key fn home with recs := [(key,σ,τ)]}
+            (n-4) (.block false fn.body) = .ok () →
+          ρ = σ ∧
+          (¬ BodyRecords.DirectOperand b x →
+            ∃ u, tr (n-1) (Φ.extend key σ τ) Γ c x = .ok ⟨ρ,u⟩) ∧
+          GetterInline.RetryTerm (n-4) Φ Γ c key home σ τ fn.body) ∧
       (∀ j, GetterInline.Inactive c key home → 2 < n →
         BodyLimits.Failure.visit j
           (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
@@ -357,16 +370,23 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
             GetterInline.BodyTerm (n-2) a recv fn.body τ))) :
     ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
   obtain ⟨_,⟨σ,param⟩,foreign,bodyScan⟩ := site.checks decl receiver
+  obtain ⟨ps,sig⟩ := site.signature
+  have one := decl.callable
+  rw [sig] at one
+  cases one
+  rw [← finalState] at layout
   rcases site.routes decl path finalState bodyScan with
     ⟨localUnit,same,state,boolean⟩ | ⟨off,room,j,seen⟩
-  · exact rest.1 localUnit same state boolean
+  · obtain ⟨ret,arg,room,j,second,block⟩ := site.retry decl receiver path param layout localUnit same
+    obtain ⟨rfl,computed,term⟩ := rest.1 localUnit same state boolean σ j param room second block
+    have replay := retry j second computed
+    have left : n-1 = n-4+3 := by omega
+    rw [left] at replay
+    rw [← Nat.sub_add_cancel (Nat.le_of_lt room)]
+    exact GetterInline.retry decl.item sig decl.kind receiver empty param layout localUnit
+      path.pureCaller.1 (by simp [path.matchScope.active,same]) ret arg replay term
   rcases rest.2 j off room seen with ⟨_,done⟩ | ⟨scan,body⟩
   · exact done
-  obtain ⟨ps,sig⟩ := site.signature
-  have same := decl.callable
-  rw [sig] at same
-  cases same
-  rw [← finalState] at layout
   have allowed (other : home ≠ c.unit) : τ = .int ∨ τ = .bool := by
     simpa only [layout,Option.some.injEq] using foreign other
   rw [← Nat.sub_add_cancel (Nat.le_of_lt room)]
