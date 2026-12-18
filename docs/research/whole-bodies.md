@@ -181,8 +181,22 @@ facts, frame stability, call probes, coercions, field children and the
 cases listed in `Pending`.
 `Remainder` needs the let rules, pattern bindings and remaining step forms.
 These are hypotheses of the composition theorem. The source grammar and
-the scan do not ask for child translations. The independent classification
-of scanner errors in `checkedCases` remains open.
+the scan do not ask for child translations.
+
+[BodyLayout.selectedCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+classifies every scan after a recording check, root selection and signature
+checks for the two actions. Success recovers the selected state layout.
+Failure keeps the exact diagnostic and a source witness for its tag,
+owner, unit and span. This proof needs no effect restriction or record
+frame. Given the record frame and input correspondence, `requestNamedCases`
+also constructs the covered input. `requestCoverage` proves that such an
+input exists exactly when the selected request has no `RequestLimit` witness.
+
+These are internal results. The proposed public `checkedCases` statement
+still needs dependency review under [#491](https://github.com/vrai-lang/vrai/pull/491).
+Even the smaller `selectedCases` statement uses `BodyLimits.roots`,
+`BodyLimits.scan` and `BodyLayout.Named`. The last definition retains
+the source witness independently of the reported tag.
 
 [BodyLayout.scanFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutFailure.lean)
 separates a failed state layout, a generated-check failure and a later
@@ -625,7 +639,7 @@ successful statement prefix leaves the exact budget for the suffix.
 A failed statement fails for every continuation. A Boolean tail at a
 fresh span distinguishes that case even when the tail has no fuel.
 
-[requestCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+[requestNamedCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
 keeps the covered input on success. On failure, `Named` pairs the reported
 owner, unit, span and tag with a source witness. `RequestLimit.rejects`
 rules out a successful scan using that witness alone after selection.
@@ -854,8 +868,18 @@ independent source witness. The remaining `OpenVisit` cases are exactly
 the missing-record errors. Each keeps the failed child or a `DispatchGap`
 at the recorded path or method span. The latter requires a conflict-free
 final lookup that disagrees with the checker's resolution write despite
-the surviving action signature. Ruling out missing records on checked
-inputs remains necessary for `checkedCases`.
+the surviving action signature.
+
+[BoundDispatch.impossible](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyBoundSignature.lean)
+closes the last missing-record case. An unsigned name read by a stored
+endpoint would have to come from a direct model or formula reference.
+The first writer of the bound locates the endpoint inside a checker
+operand. The occurrence budget separates that operand from all direct
+references, even in repeated visits to one formula. The same lowering
+traversal then preserves signatures at that slot, including through
+generic instantiation and imported fairness bodies. Ordinary expression
+visits can still write a function name there. Its signature survives
+the final queue, contradicting the missing signature.
 
 [recordedCall](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyCallRecorded.lean)
 recovers the committed suffix of a callee from its declaration, unit and
@@ -1368,7 +1392,8 @@ still select symbolic maps. The scanner distinguishes `{[1][0]}` from
 `{[1][1]}`. It conservatively limits a translatable tuple projection,
 including one in an unused let. Full agreement on closed domains, conflicting
 writes, recursive retries and the costs of all fallback paths remains
-to be established along with `checkedCases`.
+part of translation soundness. Classifying the scanner's refusals does
+not prove that every successful scan translates.
 The controls sample the tags and do not establish exhaustiveness.
 
 ICR #9 keeps the [observed receiver](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean)

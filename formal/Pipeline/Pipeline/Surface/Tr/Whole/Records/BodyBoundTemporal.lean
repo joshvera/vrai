@@ -12,16 +12,16 @@ open BodyExpr.Registry (Indexed Listed)
 
 namespace Lower
 
-variable {st s t : St} {k : FocusAt true} {key : String} {j u n : Nat}
+variable {st s t : St} {w : Watch} {j u n : Nat}
   {e : Expr} {α : Type} {work : M α}
-local notation "Tracks" => Keeps (Context st key k j)
+local notation "Tracks" => Keeps (Context st w j)
 
-def TemporalStep (st : St) (key : String) (k : FocusAt true) (n : Nat) : Prop :=
-  ∀ {j e}, Interior (k.home j) e → ∀ ty d around changes,
-    Keeps (Context st key k j) (Check.temporalAt n e ty d around changes)
+def TemporalStep (st : St) (w : Watch) (n : Nat) : Prop :=
+  ∀ {j e}, Region w j e → ∀ ty d around changes,
+    Keeps (Context st w j) (Check.temporalAt n e ty d around changes)
 
-theorem temporalProbability {args : List Arg} (ih : TemporalStep st key k n)
-    (src : ∀ a ∈ args, Interior (k.home j) a.value) (ty d pos) :
+theorem temporalProbability {args : List Arg} (ih : TemporalStep st w n)
+    (src : ∀ a ∈ args, Region w j a.value) (ty d pos) :
     Tracks (do
       let [.mk _ a] := args | Check.err pos "a probability property takes one `eventually(P)` argument"
       let goal ← match a.k with
@@ -43,7 +43,7 @@ theorem temporalProbability {args : List Arg} (ih : TemporalStep st key k n)
     split
     · split
       · rename_i v
-        have inner : Interior (k.home j) v := outer.child (.arg eq (.head _))
+        have inner : Region w j v := outer.child (.arg eq (.head _))
         rw [pure_bind]
         apply BodyExpr.Lexical.seq (ih inner _ _ _ _)
         intro result
@@ -53,15 +53,15 @@ theorem temporalProbability {args : List Arg} (ih : TemporalStep st key k n)
   · exact BodyExpr.Lexical.failure
 
 set_option maxHeartbeats 2000000 in
-theorem temporalCall {p pos args loc} (ih : TemporalStep st key k n)
-    (src : Interior (k.home j) (.mk (.call (.mk (.path p) pos) args) loc))
+theorem temporalCall {p pos args loc} (ih : TemporalStep st w n)
+    (src : Region w j (.mk (.call (.mk (.path p) pos) args) loc))
     (ty d around changes) :
     Tracks (Check.temporalAt (n+1) (.mk (.call (.mk (.path p) pos) args) loc)
       ty d around changes) := by
   have arg (i : Nat) := ih (src.arg rfl i) ty d true changes
-  have self := fair (st := st) (key := key) (ty := ty) (d := d) n src
-  have fairness {i e} (input : Interior (k.home i) e) :=
-    fair (st := st) (key := key) (ty := ty) (d := d+1) n input
+  have self := fair (st := st) (ty := ty) (d := d) n src
+  have fairness {i e} (input : Region w i e) :=
+    fair (st := st) (ty := ty) (d := d+1) n input
   rw [Check.temporalAt.eq_def]
   split
   case h_2 impossible => exact (impossible n rfl).elim
@@ -85,7 +85,7 @@ theorem temporalCall {p pos args loc} (ih : TemporalStep st key k n)
   formula_frame
 
 set_option maxHeartbeats 1800000 in
-theorem temporal (st key k n) : TemporalStep st key k n := by
+theorem temporal (st w n) : TemporalStep st w n := by
   induction n with
   | zero =>
     intro j e src ty d around changes s h v t run
@@ -103,7 +103,7 @@ theorem temporal (st key k n) : TemporalStep st key k n := by
     · rename_i count _ _ _ eq
       cases eq
       have inner := ih (src.child (.within rfl)) ty d around (some count)
-      refine (show Keeps (Context st key k j) _ from ?_) h shape
+      refine (show Keeps (Context st w j) _ from ?_) h shape
       formula_frame
     · rename_i callee args eq
       cases eq
@@ -116,38 +116,38 @@ theorem temporal (st key k n) : TemporalStep st key k n := by
     · rename_i _ eq
       cases eq
       have arg := ih (src.child (.unary rfl)) ty d around changes
-      refine (show Keeps (Context st key k j) _ from ?_) h shape
+      refine (show Keeps (Context st w j) _ from ?_) h shape
       formula_frame
     · rename_i _ _ _ eq
       cases eq
       have left := ih (src.child (.left rfl)) ty d around changes
       have right := ih (src.child (.right rfl)) ty d around changes
-      refine (show Keeps (Context st key k j) _ from ?_) h shape
+      refine (show Keeps (Context st w j) _ from ?_) h shape
       formula_frame
     · rename_i _ bs _ _ _ eq
       cases eq
-      have args : Good (k.home j) bs := src _ .here
+      have args : w.input j bs := src _ .here
       have inner := ih (src.child (.quant rfl)) ty d around changes
-      refine (show Keeps (Context st key k j) _ from ?_) h shape
+      refine (show Keeps (Context st w j) _ from ?_) h shape
       formula_frame
     · split at shape <;> contradiction
     · rename_i _ _ eq
       cases eq
       have inner := ih (src.child (.block rfl)) ty d around changes
-      refine (show Keeps (Context st key k j) _ from ?_) h shape
+      refine (show Keeps (Context st w j) _ from ?_) h shape
       formula_frame
     · rename_i ps body eq
       cases eq
-      have good : Good (k.home j) ps ∧ Good (k.home j) body := src _ .here
+      have good : w.input j ps ∧ w.input j body := src _ .here
       obtain ⟨params,operand⟩ := good
-      refine (show Keeps (Context st key k j) _ from ?_) h shape
+      refine (show Keeps (Context st w j) _ from ?_) h shape
       formula_frame
     · rename_i _ eq
       cases eq
-      have fairness {i e} (input : Interior (k.home i) e) :=
-        fair (st := st) (key := key) (ty := ty) (d := d+1) n input
+      have fairness {i e} (input : Region w i e) :=
+        fair (st := st) (ty := ty) (d := d+1) n input
       unfold TemporalStep at ih
-      refine (show Keeps (Context st key k j) _ from ?_) h shape
+      refine (show Keeps (Context st w j) _ from ?_) h shape
       formula_frame
     · split at shape <;> contradiction
 

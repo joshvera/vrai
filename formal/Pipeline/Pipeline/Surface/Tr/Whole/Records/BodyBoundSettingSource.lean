@@ -11,7 +11,7 @@ open BodyExpr.Registry (Indexed Listed)
 
 namespace Lower
 
-variable {st s t : St} {k : FocusAt true} {key : String} {j u n : Nat}
+variable {st s t : St} {w : Watch} {j u n : Nat}
   {e : Expr} {α : Type}
 
 def Supplied (entries : List ModelEntry) (settings : Slots.Entries) : Prop :=
@@ -29,7 +29,7 @@ theorem Supplied.more {entries settings id span} (src : Supplied entries setting
     exact ⟨id,span,mem,rfl⟩
 
 theorem Supplied.interior {entries settings} (src : Supplied entries settings)
-    (ok : ∀ id x span, ModelEntry.set id x span ∈ entries → Interior k x) : Settings k settings := by
+    (ok : ∀ id x span, ModelEntry.set id x span ∈ entries → Region w j x) : Settings w j settings := by
   intro pair seen
   obtain ⟨id,span,mem,_⟩ := src pair seen
   exact ok _ _ _ mem

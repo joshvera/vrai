@@ -92,21 +92,23 @@ theorem FormulaRun.origin {root} (run : FormulaRun n root s t)
       ∃ f, Listed st err.unit f ∧ Spent err (Check.blockTail f.body) := by
   apply Classical.byContradiction
   intro no
-  have ctx : Context st key (ordinaryName err.unit err.span) s.cur s := by
+  have ctx : Context st (.bound key (ordinaryName err.unit err.span)) s.cur s := by
     refine ⟨inputs.start hit.absent,idx,?_⟩
     intro u f listed
+    apply Interior.region
     apply interiorOf
     rintro rfl spent
     exact no (.inr ⟨f,listed,spent⟩)
   have first : Interior ((ordinaryName err.unit err.span).home s.cur) root :=
     interiorOf fun eq spent => no (.inl ⟨eq,spent⟩)
   apply used
-  have last : Context st key (ordinaryName err.unit err.span) s.cur t := by
+  have last : Context st (.bound key (ordinaryName err.unit err.span)) s.cur t := by
     cases run with
-    | fairness ok => exact Lower.fairness _ _ _ n first _ _ ctx ok
-    | fair ok => exact Lower.fair n first ctx ok
-    | temporal ok => exact Lower.temporal _ _ _ n first _ _ _ _ ctx ok
-  exact last.frame.payload hit.present
+    | fairness ok => exact Lower.fairness _ _ n first.region _ _ ctx ok
+    | fair ok => exact Lower.fair n first.region ctx ok
+    | temporal ok => exact Lower.temporal _ _ n first.region _ _ _ _ ctx ok
+  have frame : Frame key ((ordinaryName err.unit err.span).home s.cur) t := last.frame
+  exact frame.payload hit.present
 
 end Lower
 

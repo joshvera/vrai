@@ -2753,6 +2753,35 @@ theorem residualConstantReceiver {g m st key row x f args s j err fuel}
   rw [← unit] at clear
   exact used clear
 
+open _root_.Surface in
+/-- Even when the recording mixes shared, specialized and local range
+bounds, a refusal has the reported source location and a named tag. -/
+theorem selectedFailureSite {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {g m problem} (hc : Check.checkModel g m true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (init : st.callables.get? rs.initial.key = some (.action [] rs.state))
+    (next : st.callables.get? rs.next.key = some (.action [rs.state] rs.state))
+    (bad : BodyLimits.scan st = .error problem) :
+    ∃ c tag, problem.unit = c.unit ∧ problem.key = c.key ∧
+      problem.kind = .limit tag ∧ RequestLimit rs c problem.span tag := by
+  rcases selectedCases hc selected init next with ⟨_,_,ok⟩ | ⟨_,failed,why⟩
+  · exact nomatch bad.symm.trans ok
+  cases Except.error.inj (failed.symm.trans bad)
+  obtain ⟨c,s,tag,loc,kind,limit⟩ := why
+  exact ⟨c,tag,loc.unit,loc.owner,kind,loc.site.symm ▸ limit⟩
+
+theorem noMissingRecord {p : Input} {rs : BodyLimits.RequestRoots p.st}
+    {frame g m problem} (v : Valid frame g m p) (input : BodySound.InputFor p rs)
+    (selected : BodyLimits.roots p.st = .ok rs)
+    (bad : BodyLimits.scan p.st = .error problem) : problem.kind ≠ .missingRecord := by
+  have init : p.st.callables.get? rs.initial.key = some (.action [] rs.state) := by
+    rw [input.initial]; exact input.initSig
+  have next : p.st.callables.get? rs.next.key = some (.action [rs.state] rs.state) := by
+    rw [input.next]; exact input.nextSig
+  obtain ⟨_,_,_,_,kind,_⟩ := selectedFailureSite v.checked selected init next bad
+  rw [kind]
+  nofun
+
 /-- All body paths, including action probes, are covered when
 the recording contains no stored range endpoints. -/
 theorem withoutStoredBounds {p : Input} {rs : BodyLimits.RequestRoots p.st} {frame g m}
@@ -2966,7 +2995,7 @@ theorem modelGenericHead {s t : Check.St} {key ts m sp what result e adj depth}
   apply modelGenericReference entry _ run hit paid
   by_cases same : s.cur = err.unit
   · rw [same]
-    exact (Direct.arguments (err := err) (.generic rfl head) room).atKind rfl
+    exact Direct.arguments (err := err) (.generic rfl head) room _ .here
   exact Operand.other (x := .genericPath p ts (some m)) same
 
 open _root_.Surface BodyHistory.Slots BodyLimits.Occurrence BoundOrigin.Flow.Lower in
@@ -3009,6 +3038,19 @@ theorem modelSettingsApart {g m st} (h : History g m st)
   have src : Root st err.unit x := unit.symm ▸ Root.model one
   have free := paid.exterior h (BodyLimits.roots_spanInjective selected) src
   exact fun same => free _ _ (.model two) unit.symm ⟨_,.here,.generic head same⟩
+
+open _root_.Surface BodyHistory BoundOrigin.Flow.Lower NamedDispatch.HeaderName in
+/-- The inner endpoint of a named formula can itself call a function.
+Allow that resolution and demand its actual final signature. -/
+theorem formulaEndpointSignature {g m st} {h : History g m st} (p : Phases h)
+    {rs : BodyLimits.RequestRoots st} (selected : BodyLimits.roots st = .ok rs)
+    {err : BodyLimits.Problem} {f : _root_.Surface.FnItem} {name}
+    (listed : BodyExpr.Registry.Listed st err.unit f)
+    (paid : Spent err (Check.blockTail f.body))
+    (hit : st.resAt.get? (err.unit,err.span.lo,err.span.hi) = some (.fn name)) :
+    Lookup.Signed st name :=
+  (paid.exterior h (BodyLimits.roots_spanInjective selected) (.formula listed)).signed
+    p selected hit
 
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
@@ -3320,6 +3362,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``OutsideDispatch.compound, ``OutsideDispatch.actionCall, ``ChildEdge.away,
     ``VisitStart.away, ``ChildPath.dispatch, ``RemainingSite.boundPath,
     ``UnsignedRead.modelWrite, ``RemainingSite.modelWrite, ``RemainingSite.boundDispatch,
+    ``selectedFailure, ``selectedCases,
+    ``requestNamedCases, ``requestCoverage, ``selectedFailureSite, ``noMissingRecord,
     ``ModelWrite.notDeclaration, ``requestBoundCases, ``withoutStoredBounds,
     ``onlyDeclaredBounds,
     ``BoundOrigin.Inserted.cut, ``BoundOrigin.constantAt, ``BoundOrigin.job,
@@ -3432,6 +3476,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Flow.Lower.Root.apart, ``BoundOrigin.Flow.Lower.Spent.exterior,
     ``BoundOrigin.Flow.Lower.Exterior.free, ``BoundDispatch.exterior,
     ``importedFairnessApart, ``modelSettingsApart,
+    ``BoundOrigin.Flow.Lower.SignedAt.ordinary, ``BoundOrigin.Flow.Lower.SignedAt.noteRes,
+    ``BoundOrigin.Flow.Lower.SignedAt.callable, ``BoundOrigin.Flow.Lower.Interior.region,
+    ``BoundOrigin.Flow.Lower.Exterior.region, ``BoundOrigin.Flow.Lower.Exterior.signed,
+    ``formulaEndpointSignature, ``BoundDispatch.impossible,
     ``BoundDispatch.operand, ``BoundOrigin.Flow.Lower.Direct.arguments,
     ``BoundOrigin.Flow.Lower.Reference.used, ``BoundOrigin.Flow.Lower.Spent.used,
     ``BoundOrigin.Flow.Lower.charged, ``modelGenericHead,

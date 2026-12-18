@@ -11,11 +11,11 @@ open BodyExpr.Registry (Indexed Listed)
 
 namespace Lower
 
-variable {st s t : St} {k : FocusAt true} {key : String} {j u n : Nat}
+variable {st s t : St} {w : Watch} {j u n : Nat}
   {e : Expr} {α : Type} {work : M α}
-local notation "Tracks" => Keeps (Context st key k j)
+local notation "Tracks" => Keeps (Context st w j)
 
-local notation "Both" => Keeps (fun s => Context st key k j s ∧ Imports st s)
+local notation "Both" => Keeps (fun s => Context st w j s ∧ Imports st s)
 
 variable {settings : Slots.Entries} {choice : BodyRecords.SpecChoice}
 
@@ -23,7 +23,7 @@ theorem Rule.expectSetting a b c : Tracks (Check.expectSetting a b c) := by
   unfold Check.expectSetting
   formula_frame
 
-theorem finish (specs : SpecSources st k) (rs ty info) (settings : Slots.Entries) (noSt) :
+theorem finish (specs : SpecSources st w) (rs ty info) (settings : Slots.Entries) (noSt) :
     Both (do
       let out ← BodyRecords.refinementLoop rs ty info
       if let some v := settings.lookup "expect" then
@@ -38,11 +38,14 @@ theorem finish (specs : SpecSources st k) (rs ty info) (settings : Slots.Entries
     apply BodyExpr.Lexical.seq
     · intro s h _ t write
       cases write
-      exact ⟨⟨h.1.frame.move rfl rfl rfl rfl rfl rfl rfl rfl,h.1.index,h.1.bodies⟩,h.2⟩
+      refine ⟨⟨?_,h.1.index,h.1.bodies⟩,h.2⟩
+      cases w with
+      | bound key k => exact Frame.move h.1.frame rfl rfl rfl rfl rfl rfl rfl rfl
+      | reference u sp => exact h.1.frame
     exact fun _ => BodyExpr.Lexical.ret
   exact BodyExpr.Lexical.ret
 
-theorem modelFair (src : Settings (k.home j) settings) (ty) :
+theorem modelFair (src : Settings w j settings) (ty) :
     Both (forIn ((settings.lookup "fairness").map Check.listOf |>.getD [])
       PUnit.unit fun e _ => do
         Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)
@@ -50,11 +53,11 @@ theorem modelFair (src : Settings (k.home j) settings) (ty) :
   apply BodyExpr.Registry.members
   intro a mem _
   apply BodyExpr.Lexical.seq
-  · exact both (Rule.withBody (fairness st key k _ (src.fairnessItem mem) ty 0))
+  · exact both (Rule.withBody (fairness st w _ (src.fairnessItem mem) ty 0))
       (Imports.withBody (Imports.fairnessIn _ _ _))
   exact fun _ => BodyExpr.Lexical.ret
 
-theorem checks (src : Settings (k.home j) settings) (specs : SpecSources st k)
+theorem checks (src : Settings w j settings) (specs : SpecSources st w)
     (selected : Selected st choice) (rs ty noSt info) :
     Both (BodyRecords.modelSuffix settings choice rs ty noSt info) := by
   unfold BodyRecords.modelSuffix
@@ -76,13 +79,15 @@ theorem checks (src : Settings (k.home j) settings) (specs : SpecSources st k)
       exact fun _ => finish specs rs ty _ settings noSt
 
 theorem Rule.pushType a : Tracks (Check.pushType a) :=
-  Rule.leaf (by unfold Check.pushType; bound_leaf) (BodyExpr.Registry.Safe.pushType _)
+  Rule.leaf (fun _ _ => by unfold Check.pushType; bound_leaf)
+    (BodyExpr.Registry.Safe.pushType _) (Pass.Safe.pushType _)
+    (fun _ => NamedDispatch.HeaderName.Lookup.Safe.pushType _)
 
 theorem Rule.noStates a b : Tracks (Check.noStates a b) := by
   unfold Check.noStates
   formula_frame
 
-theorem behavior (src : Settings (k.home j) settings) (specs : SpecSources st k)
+theorem behavior (src : Settings w j settings) (specs : SpecSources st w)
     (selected : Selected st choice) {rs : List Refinement} {name : Ident} {noSt : Bool}
     {next : String × String × Check.Ty → M α} (after : ∀ x, Both (next x)) :
     Both (match choice with
@@ -100,7 +105,10 @@ theorem behavior (src : Settings (k.home j) settings) (specs : SpecSources st k)
 theorem stateType (ty : Check.Ty) : Both (modify fun s => {s with stateTy := some ty}) := by
   intro s h _ t write
   cases write
-  exact ⟨⟨h.1.frame.move rfl rfl rfl rfl rfl rfl rfl rfl,h.1.index,h.1.bodies⟩,h.2⟩
+  refine ⟨⟨?_,h.1.index,h.1.bodies⟩,h.2⟩
+  cases w with
+  | bound key k => exact Frame.move h.1.frame rfl rfl rfl rfl rfl rfl rfl rfl
+  | reference u sp => exact h.1.frame
 
 end Lower
 

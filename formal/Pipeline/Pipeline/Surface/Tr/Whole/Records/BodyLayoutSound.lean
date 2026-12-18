@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyBoundSite
+import Pipeline.Surface.Tr.Whole.Records.BodyBoundSignature
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
@@ -149,6 +149,69 @@ theorem requestBoundCases (v : Valid frame g m p) (input : InputFor p rs)
   refine miss.boundDispatch phases selected ?_ ?_ source path gap
   · rw [input.initial]; exact input.initSig
   rw [input.next]; exact input.nextSig
+
+/-- Error classification needs only the recording run, root selection
+and the two action signatures. In particular it does not use the record
+frame, an input layout, or even the effect restriction for translation. -/
+theorem selectedFailure {st : Check.St} {chosen : RequestRoots st} {problem}
+    (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok chosen)
+    (init : st.callables.get? chosen.initial.key = some (.action [] chosen.state))
+    (next : st.callables.get? chosen.next.key = some (.action [chosen.state] chosen.state))
+    (bad : BodyLimits.scan st = .error problem) : Named chosen problem := by
+  apply (visitFailure hc init selected bad (guardReads init next hc selected)).resolve_right
+  intro more
+  obtain ⟨_,_,_,_,source,_,path,gap,stop,whereAt⟩ :=
+    (more.pending hc selected).localize init next hc selected
+  obtain ⟨w⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨phases⟩ := BodyHistory.phases w
+  exact ((whereAt.route hc selected gap stop).boundDispatch phases selected init next
+    source path gap).impossible selected
+
+/-- The split before supplying a record frame. Recover the state layout
+from the very same checked request on the successful branch. -/
+theorem selectedCases {st : Check.St} {chosen : RequestRoots st}
+    (hc : Check.checkModel g m true = .ok st)
+    (selected : roots st = .ok chosen)
+    (init : st.callables.get? chosen.initial.key = some (.action [] chosen.state))
+    (next : st.callables.get? chosen.next.key = some (.action [chosen.state] chosen.state)) :
+    (∃ S, stateOf st = .ok (chosen.state,S) ∧ BodyLimits.scan st = .ok ()) ∨
+      ∃ problem, BodyLimits.scan st = .error problem ∧ Named chosen problem := by
+  cases scan : BodyLimits.scan st with
+  | error problem => exact .inr ⟨problem,rfl,selectedFailure hc selected init next scan⟩
+  | ok u =>
+    cases u
+    obtain ⟨S,layout⟩ := (BodyLimits.scanLayout selected scan).1
+    refine .inl ⟨S,?_,rfl⟩
+    simp only [stateOf,BodyLimits.roots_state selected,layout]
+    rfl
+
+/-- The only change to the input is the checker-derived layout. On
+failure retain the exact diagnostic and its independent source witness. -/
+theorem requestNamedCases (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) :
+    (∃ S, Covered (checkedBodies Source) { p with S }) ∨
+      ∃ problem, BodyLimits.scan p.st = .error problem ∧ Named rs problem := by
+  rcases casesOfScan v input selected with covered | ⟨problem,bad,_⟩
+  · exact .inl covered
+  refine .inr ⟨problem,bad,selectedFailure v.checked selected ?_ ?_ bad⟩
+  · rw [input.initial]; exact input.initSig
+  rw [input.next]; exact input.nextSig
+
+/-- The source judgment alone characterizes requests outside the grammar.
+It does not require an error from the scanner or translator. -/
+theorem requestCoverage (v : Valid frame g m p) (input : InputFor p rs)
+    (selected : roots p.st = .ok rs) :
+    (∃ S, Covered (checkedBodies Source) { p with S }) ↔
+      ¬ ∃ c s tag, RequestLimit rs c s tag := by
+  constructor
+  · rintro ⟨_,covered⟩ ⟨_,_,_,limit⟩
+    obtain ⟨_,request,_⟩ := covered.layout
+    exact limit.rejects selected request.scan
+  intro clear
+  apply (requestNamedCases v input selected).resolve_right
+  rintro ⟨_,_,c,s,tag,_,_,limit⟩
+  exact clear ⟨c,s,tag,limit⟩
 
 theorem result (request : Selected p rs)
     (shape : Front.lay p.st Front.layDepth rs.state = some p.S)

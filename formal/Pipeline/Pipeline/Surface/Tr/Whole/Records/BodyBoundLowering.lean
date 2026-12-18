@@ -12,28 +12,28 @@ open BodyExpr.Registry (Indexed Listed)
 
 namespace Lower
 
-variable {st s t : St} {k : FocusAt true} {key : String} {j u n : Nat}
+variable {st s t : St} {w : Watch} {j u n : Nat}
   {e : Expr} {α : Type} {work : M α}
 
-local notation "Both" => Keeps (fun s => Context st key k j s ∧ Imports st s)
+local notation "Both" => Keeps (fun s => Context st w j s ∧ Imports st s)
 
-local notation "AtEntry" => Keeps (fun z => Context st key k 0 z ∧ Imports st z)
+local notation "AtEntry" => Keeps (fun z => Context st w 0 z ∧ Imports st z)
 
-private theorem call (src : Interior (k.home j) e) (name) :
+private theorem call (src : Region w j e) (name) :
     Both (Check.callable e name) :=
   both (Rule.callable _ _ src) (Imports.callable _ _)
 
-private theorem actionsOf (src : Interior (k.home j) e) (name init next ty) :
+private theorem actionsOf (src : Region w j e) (name init next ty) :
     Both (Check.actionsOf e name init next ty) :=
   both (Rule.actionsOf _ _ _ _ _ src) (Imports.actionsOf _ _ _ _ _)
 
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 2500000 in
 theorem lowering {info} (model : ∀ id x sp, ModelEntry.set id x sp ∈ s.model.entries →
-      Interior (k.home 0) x) (specs : SpecSources st k)
-    (units : s.units = st.units) (h : Context st key k 0 s ∧ Imports st s)
+      Region w 0 x) (specs : SpecSources st w)
+    (units : s.units = st.units) (h : Context st w 0 s ∧ Imports st s)
     (run : (Check.lowerModel false).run s = .ok (info,t)) :
-    Context st key k 0 t ∧ Imports st t := by
+    Context st w 0 t ∧ Imports st t := by
   unfold Check.lowerModel at run
   rw [StateT.run_bind,StateT.run_get,pure_bind] at run
   obtain ⟨result,_,loop,rest⟩ := bindRun run
