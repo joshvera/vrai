@@ -254,6 +254,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested statement prefix fuel and missing guard records' "$log"
     grep -Fxq 'Verified 248 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
+    grep -Fxq 'Checked receiver and shadowed local map key counts at 1000, 46 and 1' "$log"
     grep -Fxq 'Checked first failing predicate after duplicate requests' "$log"
     grep -Fxq 'Checked both map keys, variant payload bounds and generated check depth' "$log"
     # A panic can return a default value and leave the evaluation successful.
