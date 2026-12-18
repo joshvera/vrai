@@ -58,4 +58,51 @@ theorem Visit.getterRoute {home mark}
   change ((c.recs.lookup key).isSome || c.active.contains key) = false
   simp [here.path.noRecBindings,here.frame.active,same]
 
+open BodyExpr.GetterInline
+
+/-- Retain the scanner's block and its actual budget. The translation
+caller has the same stacks but may carry bindings and a marker. -/
+def GetterBlock (c : Cx) (key : String) (fn : _root_.Surface.FnItem) (home n : Nat) : Prop :=
+  let q := scanCx c
+  let caller := if home != q.unit then {q with stack := [], recs := []} else q
+  ∃ j, BodyLimits.Failure.visit j (BodyLimits.Failure.callScope caller key fn home)
+    (n-2) (.block false fn.body) = .ok ()
+
+theorem DerivedSite.getterChecks {mark}
+    (site : DerivedSite c d b e f raw mid depth n id key σ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ) :
+    ∃ fn home t ρ, BodyHistory.Declaration c.st key fn home ⟨[t],false,raw.ty⟩ ∧
+      fn.selfParam.isSome = true ∧ fn.params = [] ∧
+      c.st.callables.get? key = some (.fn [t] raw.ty) ∧
+      Front.lay c.st Front.layDepth t = some ρ ∧
+      (home ≠ c.unit → τ = .int ∨ τ = .bool) ∧
+      ((home = c.unit ∧ key = c.key) ∨
+        Inactive {c with met := mark} key home ∧ 2 < n ∧ GetterBlock c key fn home n) := by
+  have g := site.getter selected here
+  obtain ⟨fn,home,t,decl,receiver,empty⟩ := g.declaration here.checked selected here.finalState
+  obtain ⟨_,⟨ρ,param⟩,foreign,body⟩ := g.checks decl receiver
+  obtain ⟨ps,sig⟩ := g.signature
+  have same := decl.callable
+  rw [sig] at same
+  cases same
+  refine ⟨fn,home,t,ρ,decl,receiver,empty,sig,param,?_,?_⟩
+  · intro other
+    have layout : Front.lay (scanCx c).st Front.layDepth raw.ty = some τ := by
+      change Front.lay c.st Front.layDepth raw.ty = some τ
+      rw [here.finalState]
+      exact here.rawLayout
+    simpa only [layout,Option.some.injEq] using foreign other
+  rcases here.getterRoute (home := home) (key := key) (mark := mark) with active | off
+  · exact .inl active
+  have inactive : Inactive (scanCx c) key home := by
+    unfold Inactive at off ⊢
+    split <;> rename_i h
+    · rfl
+    split at off
+    · exact False.elim (h (by assumption))
+    exact off
+  obtain ⟨j,seen⟩ := body inactive
+  exact .inr ⟨off,room seen,j,seen⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

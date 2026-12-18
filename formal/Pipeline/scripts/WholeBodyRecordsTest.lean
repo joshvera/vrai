@@ -2943,6 +2943,17 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     BodyExpr.GetterInline.Inactive {c with met := some (c.unit,s.lo,s.hi)} key home :=
   (here.getterRoute).resolve_left (fun eq => foreign eq.1)
 
+-- A different key always pays for the callee block.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e f s w raw mid result after fuel Γ τ depth k id key σ} {c : Cx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (site : DerivedSite c d b e f raw mid depth k id key σ) (different : key ≠ c.key) :
+    2 < k := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,route⟩ := site.getterChecks (mark := c.met) selected here
+  exact (route.resolve_left (fun same => different same.2)).2.1
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4843,6 +4854,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``DerivedSite.dispatch,
     ``DerivedSite.getter,
+    ``DerivedSite.getterChecks,
     ``ValuePath.noRecBindings, ``Visit.getterRoute,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,

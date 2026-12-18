@@ -3154,6 +3154,13 @@ follows records edges including marked receivers and computed spreads.
 Visit.getterRoute uses the actual frame's active list. A foreign getter
 or a different key is inactive even under a conversion marker.
 
+## Checkpoint 313
+
+DerivedSite.getterChecks combines the shared declaration and scan checks
+with the records caller. For inactive getters it recovers the block scan
+and strict budget bound. The caller and scan context agree on the
+stacks used to select the route.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
