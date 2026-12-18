@@ -462,6 +462,48 @@ theorem ConstantPairs.element {q : BodyLimits.ScanCx} {kind xs}
   exact pairs (y := y) (form.isolate (s := s) (y := y)
     (ls := ls) (rs := rs) (.refl _) cost).1
 
+/-- Keep the checker states of the tuple run. A hint from the
+original list is still allocated after each previous component. -/
+theorem Items.order {xs ws vs} (items : Items d b xs ws z vs)
+    (valid : Index.State (Index.extent b) b) (hints : Index.Good (Index.extent b) ws) :
+    Order b xs z := by
+  induction items with
+  | nil => exact .nil
+  | cons run _ ih =>
+    obtain ⟨head,tail⟩ := Index.Good.uncons hints
+    obtain ⟨le,next,_⟩ := (Index.step d).exprAt _ _ head (Index.Extent.refl _) valid run
+    exact .cons run head (ih next (Index.Bound.more le tail))
+
+/-- Locate the checks on both sides of this particular tuple
+component, using its run to fix the state where the suffix starts.
+The prefix length also gives its scanner index. -/
+theorem Element.surrounding {xs ws vs m u}
+    (pos : Element d b xs ws n a x w m) (items : Items d b xs ws z vs)
+    (valid : Index.State (Index.extent b) b) (hints : Index.Good (Index.extent b) ws)
+    (run : (Check.exprAt d x w).run a = .ok (v,u)) :
+    ∃ pre post, xs = pre ++ x :: post ∧ m = n-1-pre.length ∧
+      Order b pre a ∧ Order u post z := by
+  induction pos generalizing vs with
+  | here =>
+    cases items with
+    | cons first rest =>
+      rw [run] at first
+      cases first
+      obtain ⟨head,tail⟩ := Index.Good.uncons hints
+      obtain ⟨le,next,_⟩ := (Index.step d).exprAt _ _ head (Index.Extent.refl _) valid run
+      exact ⟨[],_,rfl,by simp,.nil,rest.order next (Index.Bound.more le tail)⟩
+  | later prev _ ih =>
+    cases items with
+    | cons first rest =>
+      rw [prev] at first
+      cases first
+      obtain ⟨head,tail⟩ := Index.Good.uncons hints
+      obtain ⟨le,next,_⟩ := (Index.step d).exprAt _ _ head (Index.Extent.refl _) valid prev
+      obtain ⟨pre,post,rfl,eq,before,after⟩ :=
+        ih rest next (Index.Bound.more le tail) run
+      exact ⟨_ :: pre,post,rfl,by simp only [List.length_cons]; omega,
+        .cons prev head before,after⟩
+
 theorem ConstantPairs.plain {q : BodyLimits.ScanCx}
     (pairs : ConstantPairs q x) (shape : NoMeetLayout τ)
     (layout : RecordedLayout q x.sp τ) (site : BodyLimits.site q x.sp = .ok ()) :
