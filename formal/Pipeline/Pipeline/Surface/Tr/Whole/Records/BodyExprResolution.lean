@@ -560,4 +560,64 @@ theorem IntervalGap.memberElement {p i s q} (gap : IntervalGap rs d a xs[j]! t)
 
 end Lists
 
+section NamedBlocks
+variable {tail : SExpr} {ss : List SStmt} {cx : Cx} {k : Nat} {start : St} {p : Span}
+
+private theorem remainingValues
+    (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) : Pass.During b z := by
+  induction ss generalizing b with
+  | nil =>
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+    exact intervalOf run ((Pass.step d).exprAt _ _)
+  | cons stmt _ ih =>
+    obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
+    refine (intervalOf head ?_).trans (ih rest)
+    have _ih := Pass.step d
+    cases stmt <;> unfold BodyStmt.binding <;> checker_effect
+
+/-- A binding's annotation has already run at the selected RHS.
+Its pattern and the entire remaining suffix still follow the read. -/
+theorem NameVisit.exitInterval (pos : NameVisit d tail w c b ss n cx a e t k)
+    (run : (BodyStmt.values d w ss tail).run b = .ok (v,z)) (post : Pass.During z st) :
+    ExitInterval st d a e t := by
+  induction pos with
+  | tailValue =>
+    simp only [BodyStmt.values,List.forIn_nil,pure_bind] at run
+    exact .ofFull run post
+  | rhs _ read =>
+    obtain ⟨_,head,rest⟩ := BodyStmt.valuesCons run
+    obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := BodyStmt.rhsRun head
+    rw [read] at ann
+    cases ann
+    exact .ofFull expr ((intervalOf pat ((Pass.step d).letPatternAt _ _ _)).trans
+      ((remainingValues rest).trans post))
+  | later head _ ih =>
+    obtain ⟨_,first,rest⟩ := BodyStmt.valuesCons run
+    rw [head] at first
+    cases first
+    exact ih rest
+
+theorem NameVisit.blockInterval (pos : NameVisit d tail w c b ss n cx a e t k)
+    (enter : Check.enter.run start = .ok ((),b))
+    (run : (Check.blockAt (d+1) (.mk ss tail p) w).run start = .ok (v,z))
+    (post : Pass.During z st) : ExitInterval st d a e t := by
+  rw [BodyStmt.blockRun] at run
+  obtain ⟨_,_,entered,loop,exit⟩ := scopeRun run
+  rw [enter] at entered
+  cases entered
+  obtain ⟨_,_,values,last⟩ := bindRun loop
+  cases last
+  exact pos.exitInterval values ((intervalOf exit Pass.Safe.leave).trans post)
+
+theorem IntervalGap.blockChild (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c (d+4) start (.mk (.block (.mk ss tail p)) sp) w (n+1))
+    (enter : Check.enter.run start = .ok ((),b))
+    (pos : NameVisit d tail w c b ss n cx a e t k) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  exact gap.missing (pos.blockInterval enter body post)
+
+end NamedBlocks
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
