@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 72
+# F0019 expression induction, #440 checkpoint 73
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,29 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+### Checkpoint 73, nested lexical contexts
+
+Review of checkpoints 68–72 found that the old coverage goal required
+a statement boundary with exactly the child's lexical context. That
+fails for a receiver predicate whose only expression is the block
+`{ let y = 1; y in 1..=2 }`. The outer predicate has no statements.
+The tail is reached with an extra binding for `y`.
+
+`CallerBoundary` keeps the original statement context and uses
+`BodyStmt.caller` to compare it with the child. This allows differences
+in locals and temporary depth while preserving the checker state, unit,
+owner and receiver. Both `Enclosed` and `InnerSite` use that relation.
+`Nested.letTail` follows scope entry, the actual binding and scope exit,
+using the shared `Slots.afterHead` proof for the statement.
+
+The audited `nestedLetRange` control starts from a reached predicate,
+proves that binding the name changes the context, and recovers the
+range's recorded set type under the new binding without assuming
+`VisitSites`. The concrete graph also passes selection and scanning,
+and its translated block evaluates to true. The sketch has 21 named
+holes, including general `typeHistory` coverage. Count 22 for review
+until the corrected use of that coverage for `rangeRecording` is accepted.
+
 ### Checkpoint 72, descendant writes at inner exits
 
 `VisitSite.lift` threads a descendant through either parent exit.
@@ -250,12 +273,12 @@ descendant. Their direct slot proofs specialize the same argument
 to the inner write itself. The gate puts range membership on the
 right of an equality, derives its checker order from `pairRhsAt` and
 recovers the container's final set type without assuming `VisitSites`.
-General coverage remains open. The count stays at 21.
+General coverage remains open. See the checkpoint 73 correction.
 
 ### Checkpoint 71, range container width
 
-**21 named obligations remain, down from 22.** `VisitSites.ranges`
-discharges `rangeRecording` from the shared coverage of value visits.
+`VisitSites.ranges` derives `rangeRecording` from shared visit coverage.
+Checkpoint 73 corrects its scope requirement.
 The checker always runs a range container first with no hint.
 `During.rangeContainer` carries its slot past the element and through
 either exit of the membership check. `VisitSite.rangeRead` uses the

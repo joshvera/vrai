@@ -157,6 +157,57 @@ theorem unaryEnd {op} (visit : op = UnaryOp.neg → ∀ i, e.k ≠ .int i)
       obtain ⟨_,_,_,bad⟩ := bindRun rest
       contradiction
 
+/-- Replay the nested scope through the actual binding, including
+the checker's pattern step, then expose the tail and scope exit. -/
+theorem letTailRun {stmt p tail}
+    (enter : Check.enter.run b = .ok ((),s))
+    (head : (BodyStmt.binding d stmt).run s = .ok ((),a))
+    (body : (Check.exprBodyAt (d+2) (.mk (.block (.mk [stmt] tail p)) sp) w).run b = .ok (v,z)) :
+    ∃ y m, (Check.exprAt d tail w).run a = .ok (y,m) ∧ Check.leave.run m = .ok ((),z) := by
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  rw [BodyStmt.blockRun] at body
+  obtain ⟨_,_,entered,loop,exit⟩ := scopeRun body
+  rw [enter] at entered
+  cases entered
+  obtain ⟨_,_,values,last⟩ := bindRun loop
+  cases last
+  obtain ⟨_,first,next⟩ := BodyStmt.valuesCons values
+  rw [head] at first
+  cases first
+  exact ⟨_,_,next,exit⟩
+
+theorem Nested.letTail {stmt p tail}
+    (slot : Nested d a tail w x u)
+    (enter : Check.enter.run b = .ok ((),s))
+    (head : (BodyStmt.binding d stmt).run s = .ok ((),a)) :
+    Nested (d+4) b (.mk (.block (.mk [stmt] tail p)) sp) w x u := by
+  apply enclose (sites := fun n => sitesOf n (.block (.mk [stmt] tail p)))
+    (by noAction) (fun _ => rfl)
+  · intro n
+    cases n with
+    | zero => intro a z h; contradiction
+    | succ n =>
+      rw [sitesOf,blockSites]
+      change Cost _ (suffixSites n [stmt] tail) 1
+      rw [suffixCons,suffixNil]
+      exact Cost.seq growsStmt (slot.cost n)
+  intro n m y z h active room body
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    rw [sitesOf,blockSites] at room
+    change Room _ (suffixSites n [stmt] tail) 1 at room
+    rw [suffixCons,suffixNil] at room
+    obtain ⟨first,rest⟩ := room.split growsStmt (slot.cost n)
+    have initial := (Safe.enter h enter).1
+    have flag : s.record = true := by cases enter; exact active
+    obtain ⟨prior,record⟩ := afterHead (act := false)
+      (child.stmt fun _ => first.none growsStmt) initial head
+    obtain ⟨_,_,checked,exit⟩ := letTailRun enter head body
+    obtain ⟨saved,snap⟩ := slot.keep prior (record.trans flag) rest checked
+    exact ⟨(Safe.leave saved exit).1,snap⟩
+
 theorem Nested.unary {op} (p : Nested d b e none x u)
     (visit : op = UnaryOp.neg → ∀ i, e.k ≠ .int i) :
     Nested (d+3) b (.mk (.unary op e) sp) w x u := by

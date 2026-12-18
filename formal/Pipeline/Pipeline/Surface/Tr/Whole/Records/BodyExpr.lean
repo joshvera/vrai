@@ -431,7 +431,7 @@ variable {b a : St} {x : SExpr} {w : Option Check.Ty} {c : Cx}
 /-- A path from the inner post-state to a committed statement.
 This records only local checker effects, with no final lookup premise. -/
 def InnerSite (rs : BodyLimits.RequestRoots st) (c : Cx) (x : SExpr) (a : St) : Prop :=
-  ∃ i start parent hint, Boundary rs c i start parent hint ∧
+  ∃ i start parent hint, CallerBoundary rs c i start parent hint ∧
     Nested i start parent hint x a
 
 theorem InnerSite.bitProbe {r}
@@ -543,6 +543,17 @@ theorem VisitSite.typedSibling {i op l start y}
     (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
     VisitSite rs c (d+2) b x (some (Check.siblingTy y.ty)) :=
   .inr fun slot => outer.lift fun full => During.typedSibling full kind prev inner slot
+
+theorem InnerSite.scope {child : Cx} (site : InnerSite rs c x a)
+    (same : BodyStmt.caller child = BodyStmt.caller c) : InnerSite rs child x a := by
+  obtain ⟨_,_,_,_,root,slot⟩ := site
+  exact ⟨_,_,_,_,root.scope same,slot⟩
+
+theorem VisitSite.scope {child : Cx} (site : VisitSite rs c d b x w)
+    (same : BodyStmt.caller child = BodyStmt.caller c) : VisitSite rs child d b x w := by
+  rcases site with full | lift
+  · exact .inl (full.scope same)
+  · exact .inr fun slot => (lift slot).scope same
 
 theorem VisitSite.exit (selected : BodyLimits.roots st = .ok rs)
     (path : ValuePath rs c (d+2) b x w n)

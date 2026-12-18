@@ -111,20 +111,6 @@ private theorem savePredicate (p : Nested d b tail (some .bool) x u) :
   cases trace with
   | value run => exact p.keep h active room run
 
-private theorem beforeHead {act : Bool} {stmt a} {k : Focus}
-    (head : (if act then Check.stepStmtAt d stmt else BodyStmt.binding d stmt).run b = .ok ((),a))
-    (good : Good k stmt) (h : State k b) : State k a := by
-  cases act with
-  | true => exact ((Slots.step d).stepStmtAt _ good h head).1
-  | false =>
-    cases stmt with
-    | require | requireLet => contradiction
-    | let_ _ _ _ span =>
-      obtain ⟨_,_,⟨_,_,_,ann,expr,_,pat⟩⟩ := BodyStmt.rhsRun (sp := span) head
-      have prior := (optMap good.1 (fun t ht => (Slots.step d).tyAt t ht) h ann).1
-      have last := ((Slots.step d).exprAt _ _ good.2 prior expr).1
-      exact ((Slots.step d).letPatternAt _ _ _ last pat).1
-
 private theorem savePrefix {act : Bool} {stmt a ret}
     (head : (if act then Check.stepStmtAt d stmt else BodyStmt.binding d stmt).run b = .ok ((),a))
     (later : SavedSuffix n d act ret x u a xs tail) :
@@ -134,8 +120,8 @@ private theorem savePrefix {act : Bool} {stmt a ret}
   intro mode z out trace h active room
   rw [suffixCons] at room
   obtain ⟨first,rest⟩ := room.split growsStmt later.1
-  have prior := beforeHead head (child.stmt fun _ => first.none growsStmt) h
-  have flag := (BodyStmt.headEffect head).record.trans active
+  obtain ⟨prior,record⟩ := afterHead (child.stmt fun _ => first.none growsStmt) h head
+  have flag := record.trans active
   cases trace with
   | cons run _ more =>
     rw [head] at run

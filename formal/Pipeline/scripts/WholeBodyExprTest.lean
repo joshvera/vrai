@@ -57,6 +57,46 @@ example {st start b z : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   exact VisitSite.rangeRead selected child checked
     (VisitSite.sibling (.inl root.enclosed) (.inr (.inl (.inl .eq))) order lhs inner)
 
+-- The predicate has no outer statements. The tail of the nested
+-- block has a different lexical context from its statement boundary.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+private theorem nestedLetRange {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {i n : Nat} {Γ : TypedTLA.TyEnv} {name : Ident} {p q s t u block outer : Span}
+    {rhs l lo hi : Expr} {e : Expr}
+    (shape : e = .mk (.block (.mk [.let_ (.mk (.path ⟨[name],q⟩) p) none rhs s]
+      (.mk (.binary .in_ l (.mk (.range lo hi true) t)) u) block)) outer)
+    (selected : BodyLimits.roots st = .ok rs)
+    (predicate : BodyStmt.StmtReached rs false (i+4+4) b [] e (n+1) Γ c)
+    (plain : c.wantAtRec c.unit outer = none) :
+    c.bind name.text ≠ c ∧
+    (c.bind name.text).tyAtRec c.unit t = some (.set .int) := by
+  subst e
+  constructor
+  · intro eq
+    have impossible := congrArg (fun cx : Cx => cx.locals.length) eq
+    simp [Cx.bind,Cx.bindVar] at impossible
+  have path := VisitPath.predicate predicate
+  have root := (Boundary.predicate predicate.path).enclosed
+  obtain ⟨_,_,run⟩ := root.checked
+  rw [Check.exprAt] at run
+  obtain ⟨_,_,inner,_⟩ := BodyHistory.bindRun run
+  obtain ⟨_,body⟩ := innerRun inner
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [Expr.k] at body
+  rw [BodyStmt.blockRun] at body
+  obtain ⟨_,_,enter,loop,_⟩ := BodyHistory.scopeRun body
+  obtain ⟨_,_,values,_⟩ := BodyHistory.bindRun loop
+  obtain ⟨_,head,_⟩ := BodyStmt.valuesCons values
+  have child := VisitPath.blockChild path plain enter (.later head .tailValue)
+  have tail := root.letTail enter head
+  obtain ⟨_,_,checked⟩ := tail.checked
+  rw [Check.exprAt] at checked
+  obtain ⟨_,_,inside,_⟩ := BodyHistory.bindRun checked
+  obtain ⟨_,member⟩ := innerRun inside
+  obtain ⟨_,_,_,_,_,_,_,depth,order⟩ := memberRun member
+  cases depth
+  exact VisitSite.rangeRead selected child order (.inl tail)
+
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
 example {b a z : Check.St} {x : Expr} {d : Nat} {v y : Check.V}
@@ -211,6 +251,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``During.bitProbe, ``During.sibling, ``During.typedSibling,
     ``VisitSite.lift, ``VisitSite.bitProbe, ``VisitSite.sibling,
     ``VisitSite.typedSibling,
+    ``CallerBoundary.committed, ``CallerBoundary.scope, ``Enclosed.scope,
+    ``Enclosed.letTail, ``InnerSite.scope, ``VisitSite.scope,
+    ``letTailRun, ``Nested.letTail, ``nestedLetRange,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
@@ -257,6 +300,50 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on {ax}"
   IO.println s!"Verified {proofs.length} expression axiom reports"
+
+-- State::test(self) { { let y = 1; y in 1..=2 } }
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+#eval show IO Unit from do
+  let id (x : String) (i : Nat) : Ident := ⟨x,i,i+x.length⟩
+  let path (x : String) (i : Nat) : Path := ⟨[id x i],(id x i).span⟩
+  let ty (x : String) (i : Nat) := TypeExpr.mk (.path (path x i) []) (id x i).span
+  let method (x : String) (i : Nat) :=
+    let p : Path := ⟨[id "State" i,id x (i+7)],⟨i,i+7+x.length⟩⟩
+    Expr.mk (.path p) p.span
+  let init : FnItem := ⟨false,.action,id "init" 80,none,[],ty "State" 90,
+    .mk [] (.mk (.struct (path "State" 101) [] [(id "x" 110,some (.mk (.int 1) ⟨115,116⟩))]
+      none) ⟨101,120⟩) ⟨99,122⟩,⟨75,122⟩,[]⟩
+  let next : FnItem := ⟨false,.action,id "next" 185,some ⟨.move,190,194⟩,[],ty "State" 199,
+    .mk [] (.mk .selfValue ⟨210,214⟩) ⟨208,216⟩,⟨178,216⟩,[]⟩
+  let bind := Stmt.let_ (.mk (.path (path "y" 387)) ⟨387,388⟩) none
+    (.mk (.int 1) ⟨391,392⟩) ⟨383,393⟩
+  let bounds := Expr.mk (.range (.mk (.int 1) ⟨400,401⟩) (.mk (.int 2) ⟨404,405⟩) true) ⟨400,405⟩
+  let member := Expr.mk (.binary .in_ (.mk (.path (path "y" 395)) ⟨395,396⟩) bounds) ⟨395,405⟩
+  let nested := Expr.mk (.block (.mk [bind] member ⟨381,407⟩)) ⟨381,407⟩
+  let test : FnItem := ⟨false,.fn,id "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
+    .mk [] nested ⟨378,409⟩,⟨347,409⟩,[]⟩
+  let items : List Item := [
+    .struct ⟨id "State" 33,[],[⟨id "x" 41,ty "Int" 45,⟨41,48⟩⟩],[],⟨26,62⟩⟩,
+    .impl { ty := id "State" 68, typeParams := [], traitPath := none, traitArgs := [],
+            tyArgs := [], span := ⟨63,410⟩, items := [init,next,test] },
+    .model ⟨id "demo" 425,none,[.set (id "init" 432) (method "init" 440) ⟨432,452⟩,
+      .set (id "next" 460) (method "next" 468) ⟨460,480⟩,
+      .set (id "invariants" 500) (.mk (.seq [method "test" 515]) ⟨514,527⟩) ⟨500,528⟩],
+      ⟨419,530⟩⟩]
+  let g : Graph := ⟨"nested.spock",".",["demo"],[("demo",none)],[⟨"nested.spock",some "nested",⟨items⟩⟩]⟩
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := BodyLimits.roots st | throw <| IO.userError "nested range lost root selection"
+  let .ok () := BodyLimits.scan st | throw <| IO.userError "nested range failed the selected scan"
+  let [⟨r,_⟩] := rs.tests | throw <| IO.userError "missing receiver predicate"
+  let outer := (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+  let child := outer.bind "y"
+  unless outer.self.isSome && outer.locals.isEmpty && child.locals.lookup "y" == some (outer.name "y") &&
+      child.tyAtRec child.unit bounds.sp == some (.set .int) && (bvAt child bounds.sp).isNone do
+    throw <| IO.userError "nested let lost receiver context or range recording"
+  let term ← IO.ofExcept (tr 998 .empty (fun _ => none) outer nested)
+  unless TypedTLA.evalM Pipeline.Surface.elabCfg .empty (fun _ => none) term.tm.e == .ok (.bool true) do
+    throw <| IO.userError "nested range membership did not evaluate to true"
+  IO.println "Checked a receiver predicate with range membership after a nested let"
 
 namespace ScalarPairs
 open Surface Pipeline.Surface.Tr

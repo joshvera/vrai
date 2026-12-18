@@ -9,16 +9,37 @@ open _root_.Surface.Check (St V)
 variable {st b a u : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   {d : Nat} {e l r : SExpr} {w t : Option Check.Ty} {sp : Span} {v : V}
 
+/-- A statement boundary belongs to the enclosing scope. Expression
+children can bind names and allocate temporaries, but must retain the
+same recording state, owner, unit and receiver. -/
+def CallerBoundary (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
+    (b : St) (e : SExpr) (w : Option Check.Ty) : Prop :=
+  ∃ outer, BodyStmt.caller c = BodyStmt.caller outer ∧ Boundary rs outer d b e w
+
+theorem CallerBoundary.committed {g model x} (h : BodyHistory.History g model st)
+    (selected : BodyLimits.roots st = .ok rs) (root : CallerBoundary rs c d b e w)
+    (p : Nested d b e w x u) :
+    c.st = st ∧ ∃ i q, BodyHistory.At h i q ∧ SavedAddress q x u st := by
+  obtain ⟨_,same,outer⟩ := root
+  obtain ⟨state,rest⟩ := outer.committed h selected p
+  exact ⟨(congrArg Cx.st same).trans state,rest⟩
+
+theorem CallerBoundary.scope {child : Cx}
+    (root : CallerBoundary rs c d b e w) (same : BodyStmt.caller child = BodyStmt.caller c) :
+    CallerBoundary rs child d b e w := by
+  obtain ⟨outer,eq,boundary⟩ := root
+  exact ⟨outer,same.trans eq,boundary⟩
+
 /-- A successful value check together with a way to lift an arbitrary
 descendant's occurrence proof back to one fixed statement boundary. -/
 structure Enclosed (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
     (b : St) (e : SExpr) (w : Option Check.Ty) : Prop where
   checked : ∃ v z, (Check.exprAt d e w).run b = .ok (v,z)
-  lift : ∃ i s parent hint, Boundary rs c i s parent hint ∧
+  lift : ∃ i s parent hint, CallerBoundary rs c i s parent hint ∧
     ∀ {x u}, Nested d b e w x u → Nested i s parent hint x u
 
 theorem Boundary.enclosed (root : Boundary rs c d b e w) : Enclosed rs c d b e w :=
-  ⟨root.checked,_,_,_,_,root,fun p => p⟩
+  ⟨root.checked,_,_,_,_,⟨c,rfl,root⟩,fun p => p⟩
 
 private theorem descend {i j x}
     (parent : Enclosed rs c (i+2) b e w)
@@ -31,6 +52,25 @@ private theorem descend {i j x}
   obtain ⟨_,_,inner,_⟩ := BodyHistory.bindRun full
   obtain ⟨_,body⟩ := innerRun inner
   exact ⟨run body,_,_,_,_,root,fun p => lift (step p)⟩
+
+theorem Enclosed.scope {child : Cx} (site : Enclosed rs c d b e w)
+    (same : BodyStmt.caller child = BodyStmt.caller c) : Enclosed rs child d b e w := by
+  obtain ⟨checked,_,_,_,_,root,lift⟩ := site
+  exact ⟨checked,_,_,_,_,root.scope same,lift⟩
+
+/-- The binding changes the tail's lexical context. Its recording is
+still committed by the boundary of the enclosing block. -/
+theorem Enclosed.letTail {p q name ann rhs site block tail}
+    (parent : Enclosed rs c (d+4) b (.mk (.block
+      (.mk [.let_ (.mk (.path ⟨[name],q⟩) p) ann rhs site] tail block)) sp) w)
+    (enter : Check.enter.run b = .ok ((),u))
+    (head : (BodyStmt.binding d (.let_ (.mk (.path ⟨[name],q⟩) p) ann rhs site)).run u =
+      .ok ((),a)) : Enclosed rs (c.bind name.text) d a tail w := by
+  refine Enclosed.scope (c := c) ?_ rfl
+  refine descend parent ?_ (fun slot => slot.letTail enter head)
+  intro v z body
+  obtain ⟨_,_,checked,_⟩ := letTailRun enter head body
+  exact ⟨_,_,checked⟩
 
 theorem Enclosed.component {i isp}
     (parent : Enclosed rs c (d+3) b (.mk (.component e i isp) sp) w) :
