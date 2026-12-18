@@ -1,8 +1,8 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyBoundAlias
 import Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
 
-/-! F0019, #440. The checker names both explicit type aliases and
-abstract types supplied by a use. A supplied target belongs to the
+/-! F0019, #440. Trace generic declarations, explicit type aliases
+and abstract types supplied by a use. A supplied target belongs to the
 importer's file even when its lookup key belongs to a nested unit. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface BodyHistory
@@ -42,8 +42,35 @@ private theorem links (hist : History g m st) : ∃ f, Slots.Linked f st.units :
   have eq : us = st.units := congrArg Check.St.units (Except.ok.inj last)
   exact ⟨f,eq ▸ link⟩
 
+/-- Keep the key as well as the home unit. Two modules can each
+declare a generic with the same unqualified name. -/
+def GenericRows {α : Type} (st : St) (item : α → Item) (name : α → Ident)
+    (rows : Std.HashMap String (α × Nat)) : Prop :=
+  ∀ k r u, rows.get? k = some (r,u) →
+    u < st.units.size ∧ item r ∈ st.units[u]!.file.items ∧ k = st.units[u]!.pre ++ (name r).text
+
+private theorem GenericRows.insert {α : Type} {item : α → Item} {name : α → Ident}
+    {rows : Std.HashMap String (α × Nat)} {r : α} (prior : GenericRows st item name rows)
+    (lt : u < st.units.size) (mem : item r ∈ st.units[u]!.file.items) :
+    GenericRows st item name (rows.insert (st.units[u]!.pre ++ (name r).text) (r,u)) := by
+  intro key x i hit
+  rw [Std.HashMap.get?_insert] at hit
+  split at hit
+  · rename_i eq
+    cases Option.some.inj hit
+    exact ⟨lt,mem,(eq_of_beq eq).symm⟩
+  · exact prior _ _ _ hit
+
 private def Rows (st s : St) :=
-  ∀ k te u, s.names.get? k = some (.alias te u) → AliasTarget st k u te
+  (∀ k te u, s.names.get? k = some (.alias te u) → AliasTarget st k u te) ∧
+  GenericRows st .type TypeItem.name s.genericTypes ∧
+  GenericRows st .struct StructItem.name s.genericStructs
+
+private theorem genericCheck {name params v}
+    (run : (Check.declareGeneric name params).run s = .ok (v,t)) : t = s := by
+  suffices Keeps (· = s) (Check.declareGeneric name params) from this rfl run
+  unfold Check.declareGeneric Check.q Check.unit
+  lexical_effect
 
 private theorem install {x : Ident} {row : Check.TypeName} (prior : Rows st s)
     (new : ∀ te u, row = .alias te u → AliasTarget st (s.units[s.cur]!.pre ++ x.text) u te)
@@ -55,11 +82,12 @@ private theorem install {x : Ident} {row : Check.TypeName} (prior : Rows st s)
   split at run
   · contradiction
   cases run
+  refine ⟨?_,prior.2⟩
   intro k te u hit
   rw [Std.HashMap.get?_insert] at hit
   split at hit
   · rename_i eq; rw [← eq_of_beq eq]; exact new _ _ (Option.some.inj hit)
-  · exact prior _ _ _ hit
+  · exact prior.1 _ _ _ hit
 
 private theorem supplied {f name x} (link : Slots.Linked f st.units) (us : s.units = st.units)
     (lt : s.cur < st.units.size) (run : (Check.givenType name).run s = .ok (x,t)) :
@@ -95,7 +123,8 @@ private theorem declared {f} (link : Slots.Linked f st.units)
   cases last
   have start : b.units = st.units ∧ Rows st b := by
     refine ⟨(pass.tables rfl).units,?_⟩
-    simp [Rows,(pass.tables rfl).names,BodyEntry.recordingStart]
+    simp [Rows,GenericRows,(pass.tables rfl).names,(pass.tables rfl).generic,
+      (pass.names rfl).2,BodyEntry.recordingStart]
   rw [start.1] at loop
   refine (BodyExpr.Registry.members (P := fun a => a.units = st.units ∧ Rows st a) ?_ start loop).2
   intro i inside acc a pre r z step
@@ -122,9 +151,13 @@ private theorem declared {f} (link : Slots.Linked f st.units)
   cases item <;> dsimp only at hit
   all_goals try cases hit; exact prior.2.2
   · split at hit
-    · refine (show Keeps (Rows st) _ from ?_) prior.2.2 hit
-      unfold Check.declareGeneric Check.q Check.unit
-      lexical_effect
+    · obtain ⟨_,_,check,rest⟩ := bindRun hit
+      cases genericCheck check
+      cases rest
+      refine ⟨prior.2.2.1,?_,prior.2.2.2.2⟩
+      dsimp only
+      rw [prior.1,prior.2.1]
+      exact prior.2.2.2.1.insert lt mem
     split at hit
     · rename_i te decl
       obtain ⟨_,_,read,more⟩ := bindRun hit
@@ -149,44 +182,76 @@ private theorem declared {f} (link : Slots.Linked f st.units)
       · refine (show Keeps (Rows st) _ from ?_) prior.2.2 hit
         unfold Check.modelHasInductive Check.pushType Check.q Check.unit
         lexical_effect
-  · refine (show Keeps (Rows st) _ from ?_) prior.2.2 hit
-    unfold Check.declareGeneric Check.pushType Check.q Check.unit
+  · split at hit
+    · obtain ⟨_,_,check,rest⟩ := bindRun hit
+      cases genericCheck check
+      cases rest
+      refine ⟨prior.2.2.1,prior.2.2.2.1,?_⟩
+      dsimp only
+      rw [prior.1,prior.2.1]
+      exact prior.2.2.2.2.insert lt mem
+    refine (show Keeps (Rows st) _ from ?_) prior.2.2 hit
+    unfold Check.pushType Check.q Check.unit
     lexical_effect
 
 /-- Filling reserved rows can extend the type and constructor tables.
 All lookups of aliases still use the map installed by declareTypes. -/
-theorem definitionNames (run : Check.defineTypes.run s = .ok ((),t)) : t.names = s.names := by
-  let same := fun a : St => a.names = s.names
+private theorem definitionFrame (run : Check.defineTypes.run s = .ok ((),t)) :
+    t.names = s.names ∧ t.genericTypes = s.genericTypes ∧ t.genericStructs = s.genericStructs := by
+  let same := fun a : St => a.names = s.names ∧ a.genericTypes = s.genericTypes ∧
+    a.genericStructs = s.genericStructs
   have locked {α} {work : M α} (safe : Pass.Safe work) : Keeps same work := by
     intro a prior v b check
-    exact ((safe.progress check).names rfl).1.trans prior
+    have step := safe.progress (b := true) check
+    exact ⟨(step.names rfl).1.trans prior.1,(step.tables rfl).generic.trans prior.2.1,
+      (step.names rfl).2.trans prior.2.2⟩
   have fields := fun fs => locked (Pass.Safe.fields fs)
   have ty := fun te => locked (Pass.Safe.ty te)
   have named := fun name => locked (Pass.Safe.namedType name)
-  suffices Keeps same Check.defineTypes from this rfl run
+  suffices Keeps same Check.defineTypes from this ⟨rfl,rfl,rfl⟩ run
   unfold Check.defineTypes Check.inUnit Check.setKind Check.q Check.unit
   lexical_effect
 
-/-- Final name lookup implies source membership, independently of
-whether the alias type was computed or retrieved from the cache. -/
-theorem aliasTarget (p : Phases w) (found : st.names.get? k = some (.alias target u)) :
-    AliasTarget st k u target := by
+theorem definitionNames (run : Check.defineTypes.run s = .ok ((),t)) : t.names = s.names :=
+  (definitionFrame run).1
+
+/-- Both generic maps survive registration, ordinary checks and queue
+drains. Env carries the struct map and Tables carries the type map. -/
+private theorem finalRows (p : Phases w) : Rows st st := by
   obtain ⟨file,link⟩ := links w
-  obtain ⟨j,start,_,later⟩ := ConstantRows.definition p
-  unfold ConstantRows.headers at start
+  have start := p.setup
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at start
+  unfold declarations at start
   obtain ⟨⟨⟩,a,types,h⟩ := bindRun start
   obtain ⟨⟨⟩,b,consts,h⟩ := bindRun h
   obtain ⟨⟨⟩,c,givens,h⟩ := bindRun h
   obtain ⟨⟨⟩,z,defs,h⟩ := bindRun h
   obtain ⟨⟨⟩,e,calls,h⟩ := bindRun h
-  obtain ⟨_,f,derived,specs⟩ := bindRun h
-  have post : Pass.Progress true e j :=
-    (Pass.Safe.declareDerived.progress derived).trans (Pass.Safe.declareSpecs.progress specs)
-  have headers := ((Pass.declare calls).after post).trail.env
-  obtain ⟨_,_,_,_,install⟩ := Pass.installConstants consts
-  rw [later.names,headers.names,definitionNames defs,
-    (Pass.Safe.checkGivens.tables givens).names,install.names] at found
-  exact declared link types _ _ _ found
+  obtain ⟨_,f,derived,h⟩ := bindRun h
+  obtain ⟨_,_,specs,finish⟩ := bindRun h
+  have post : Pass.Progress true e p.declared :=
+    ((Pass.Safe.declareDerived.progress derived).trans (Pass.Safe.declareSpecs.progress specs)).trans
+      (Pass.Safe.defineConsts.progress finish)
+  have headers := Pass.declare calls
+  have env := (headers.after post).trail.env.trans
+    ((Pass.direct p.calls).effect.toEffect.env.trans (Pass.logs p).1.env)
+  have tables := (headers.tables.trans (post.tables rfl)).trans (Pass.intervals p).total.toTables
+  have supplied := Pass.Safe.checkGivens.progress (b := true) givens
+  obtain ⟨ns,ts,ss⟩ := definitionFrame defs
+  have rows := declared link types
+  unfold Rows
+  rw [env.names,tables.generic,env.generic,ns,ts,ss,(supplied.names rfl).1,
+    (supplied.tables rfl).generic,(supplied.names rfl).2,(ConstantRows.install consts).1]
+  exact rows
+
+/-- Final name lookup implies source membership, independently of
+whether the alias type was computed or retrieved from the cache. -/
+theorem aliasTarget (p : Phases w) (found : st.names.get? k = some (.alias target u)) :
+    AliasTarget st k u target := (finalRows p).1 _ _ _ found
+
+theorem genericRows (p : Phases w) :
+    GenericRows st .type TypeItem.name st.genericTypes ∧
+    GenericRows st .struct StructItem.name st.genericStructs := (finalRows p).2
 
 theorem AliasWrite.source {d key value ty} (hit : AliasWrite s d key value ty)
     (p : Phases w) (later : st.names = s.names) :
