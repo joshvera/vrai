@@ -242,5 +242,96 @@ theorem arm {q : BodyLimits.ScanCx} {k : Check.Ctor} :
     | retry done => exact ⟨_,done,rfl⟩
     | spent => rfl
 
+/-- The output list tracks the input length and every selected
+element comes from a successful call on an actual input row. -/
+theorem mapped {α β : Type} {xs : List α} {ys : List β} {f : α → E β}
+    (ok : xs.mapM f = .ok ys) :
+    ys.length = xs.length ∧ ∀ y ∈ ys, ∃ x ∈ xs, f x = .ok y := by
+  induction xs generalizing ys with
+  | nil => cases ok; simp
+  | cons x xs ih =>
+    rw [List.mapM_cons] at ok
+    simp only [Bind.bind,Except.bind] at ok
+    split at ok <;> try contradiction
+    rename_i v head
+    split at ok <;> try contradiction
+    rename_i vs tail
+    cases ok
+    obtain ⟨len,origin⟩ := ih tail
+    refine ⟨by simp [len],?_⟩
+    intro y mem
+    rcases List.mem_cons.mp mem with rfl | rest
+    · exact ⟨x,List.mem_cons_self,head⟩
+    obtain ⟨a,hit,read⟩ := origin y rest
+    exact ⟨a,.tail _ hit,read⟩
+
+private theorem indexOf {α : Type} {xs : List α} {f : α → E (Option (Nat × String))}
+    {bs : List (Nat × String)} {b : Nat × String}
+    (ok : (do let rows ← xs.mapM f; pure (rows.filterMap id)) = (Except.ok bs : E _))
+    (mem : b ∈ bs) : ∃ x ∈ xs, f x = .ok (some b) := by
+  simp only [Bind.bind,Except.bind] at ok
+  split at ok <;> try contradiction
+  rename_i ys run
+  cases ok
+  obtain ⟨y,hit,eq⟩ := List.mem_filterMap.mp mem
+  change y = some b at eq
+  exact (mapped run).2 _ (eq ▸ hit)
+
+private theorem boundField {i : Nat} {test : Path → Bool} {x : Ident} {b : Nat × String}
+    (hit : bindField i test x = .ok (some b)) : b.1 = i := by
+  unfold bindField at hit
+  split at hit <;> cases hit
+  rfl
+
+private theorem indexPos {row : (Pattern × PatternField) × Nat} {b : Nat × String}
+    (ok : positional row = .ok (some b)) : b.1 = row.2 := by
+  unfold positional at ok
+  split at ok <;> first | exact boundField ok | cases ok
+
+private theorem indexNamed {row : Ident × Option Pattern} {b : Nat × String}
+    (ok : named name fields row = .ok (some b)) : b.1 < fields.length := by
+  obtain ⟨key,p⟩ := row
+  unfold named at ok
+  dsimp only at ok
+  split at ok <;> try contradiction
+  rename_i x test i hit
+  have pos := List.mem_zipIdx_iff_getElem?.mp (List.mem_of_find?_eq_some hit)
+  have lt := (List.getElem?_eq_some_iff.mp pos).choose
+  split at ok <;> first | (rw [boundField ok]; exact lt) | cases ok
+
+theorem bound {bs : List (Nat × String)} {b : Nat × String}
+    (ok : patBinds name fields n p = some (.ok bs)) (mem : b ∈ bs) :
+    b.1 < fields.length := by
+  induction n generalizing p with
+  | zero => rw [patBinds] at ok; cases ok
+  | succ n ih =>
+    obtain ⟨kind,sp⟩ := p
+    cases kind <;> rw [patBinds] at ok <;> try solve | cases ok
+    case wild => cases ok; contradiction
+    case path =>
+      dsimp only at ok
+      split at ok <;> cases ok
+      contradiction
+    case or =>
+      obtain ⟨_,_,_,_,picked,_⟩ := List.findSome?_eq_some_iff.mp ok
+      exact ih picked
+    case positional path ps =>
+      dsimp only at ok
+      split at ok <;> try contradiction
+      split at ok <;> try solve | cases ok
+      obtain ⟨row,h,read⟩ := indexOf (xs := (ps.zip fields).zipIdx) (f := positional)
+        (Option.some.inj ok) mem
+      rw [indexPos read]
+      have pos := List.mem_zipIdx_iff_getElem?.mp h
+      have lt := (List.getElem?_eq_some_iff.mp pos).choose
+      rw [List.length_zip] at lt
+      omega
+    case named path fs rest =>
+      dsimp only at ok
+      split at ok <;> try contradiction
+      obtain ⟨row,_,read⟩ := indexOf (xs := fs) (f := named name fields)
+        (Option.some.inj ok) mem
+      exact indexNamed read
+
 end Probe
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs

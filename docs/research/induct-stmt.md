@@ -575,6 +575,12 @@ refusal without visiting any remaining constructors. The option control
 evaluates both Boolean inputs with a flat payload binding and with a
 nested literal that triggers a retry after the first constructor.
 
+`Probe.bound` establishes the index bound for each successful binding.
+`projections` transfers it to the payload layout and reads each field
+under all earlier bindings. This leaves only `trAt` for a selected flat
+body. The gate reads the second field before the first, binds a source
+variable named `p`, and checks that the resulting term evaluates to 42.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.

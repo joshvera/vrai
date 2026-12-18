@@ -1233,6 +1233,25 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       let .ok () := sites expr | throw <| IO.userError "option match sites overlap"
       checkTyped expr none (.bool value)
   IO.println "Checked flat payload binding and ordered retry after a successful constructor"
+  let payload : Check.Ctor := ⟨"C",[⟨"flag",.bool⟩,⟨"p",.int⟩]⟩
+  let swap := _root_.Surface.Pattern.mk (.named ctorPath
+    [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
+  let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
+  let .ok (binds,_) := ctorArm payload.name (payload.fields.map q.toCx.patternField) 1 rows
+    | throw <| IO.userError "reordered field shorthand failed to bind"
+  unless binds == [(1,"p"),(0,"flag")] do
+    throw <| IO.userError "flat bindings used pattern order as payload order"
+  let pv := generated "p"
+  let ts : List TypedTLA.Ty := [.bool,.int]
+  let pair := fieldLets (Φ := .empty) q.toCx ts pv binds
+  let env : TypedTLA.TyEnv := fun _ => none
+  let .ok projected := wrapLets pair.1 (env.extend pv (Front.tupTy ts))
+      (fun _ => varAt (q.toCx.name "p") .int)
+    | throw <| IO.userError "source p shadowed the generated payload during projection"
+  let term := Tm.letIn pv (Tm.pair (.boolLit false) (.intLit 42)) projected
+  let .ok (.int 42) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.e
+    | throw <| IO.userError "flat binding read the wrong payload projection"
+  IO.println "Checked reordered flat projections under a source binder named p"
   let genericDef : _root_.Surface.TypeItem :=
     ⟨⟨"Maybe",1580,1585⟩,[⟨"T",1586,1587⟩],.variant [
       ⟨⟨"Absent",1590,1596⟩,.none,⟨1590,1596⟩⟩,
@@ -1429,6 +1448,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.orderedArms, ``BodyStmt.MatchRhs.dispatch,
   ``BodyStmt.MatchRhs.Probe.pattern, ``BodyStmt.MatchRhs.Probe.arm,
   ``BodyStmt.MatchRhs.flatChain,
+  ``BodyStmt.MatchRhs.Probe.bound, ``BodyStmt.MatchRhs.projections,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

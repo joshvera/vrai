@@ -13,6 +13,42 @@ variable {q : ScanCx} {c : Cx} {Γ Δ : TyEnv} {t : Check.Ty} {τ : Ty}
   {n : Nat} {arms : List _root_.Surface.Arm} {retry : BodyLayout.ArmPlan}
   {ks all : List Check.Ctor} {pts : List Ty}
 
+private theorem install {ts : List Ty} {binds : List (Nat × String)} {role : String}
+    {body : Open .empty τ}
+    (within : ∀ b ∈ binds, b.1 < ts.length)
+    (payload : Δ (generated role) = some (Front.tupTy ts))
+    (done : ∃ b, body (letEnv (fieldLets (Φ := .empty) c ts (generated role) binds).1 Δ) = .ok b) :
+    ∃ b, Matching.Bound body (fieldLets c ts (generated role) binds).1 Δ b := by
+  induction binds generalizing Δ with
+  | nil =>
+    obtain ⟨_,read⟩ := done
+    exact ⟨_,.done read⟩
+  | cons row rest ih =>
+    obtain ⟨i,name⟩ := row
+    have lt : i < ts.length := within _ List.mem_cons_self
+    have index : ts[i]? = some (ts.getD i .bool) := by
+      rw [List.getD_eq_getElem?_getD,List.getElem?_eq_getElem lt]; rfl
+    have keep : (Δ.extend (c.name name) (ts.getD i .bool)) (generated role) =
+        some (Front.tupTy ts) := by
+      rw [TyEnv.extend,Cx.name,ite_eq_right (generated_ne_source role "" c.fn name),payload]
+    obtain ⟨_,read⟩ := Guard.Reads.field (Guard.variableRead (Φ := .empty)) index payload
+    obtain ⟨_,tail⟩ := ih (fun b h => within b (.tail _ h)) keep done
+    exact ⟨_,.bind read tail⟩
+
+/-- The binding index refers to the same position in the constructor
+and its layout. Source variables cannot shadow the generated payload. -/
+theorem projections {k : Check.Ctor} {ts binds e} {role : String}
+    {body : Open .empty τ} (fields : k.fields.mapM (c.lay ·.ty) = .ok ts)
+    (pick : ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e))
+    (done : ∃ b, body (letEnv (fieldLets (Φ := .empty) c ts (generated role) binds).1
+      (Δ.extend (generated role) (Front.tupTy ts))) = .ok b) :
+    ∃ b, Matching.Bound body (fieldLets c ts (generated role) binds).1
+      (Δ.extend (generated role) (Front.tupTy ts)) b := by
+  obtain ⟨_,_,_,ok⟩ := BodyExpr.pickedArm pick
+  refine install ?_ (by simp [TyEnv.extend]) done
+  intro b mem
+  simpa only [List.length_map,(Probe.mapped fields).1] using Probe.bound ok mem
+
 /-- These are the recursive translations of the selected bodies, in
 the environment produced by the actual payload projection. -/
 def FlatBodies (q : ScanCx) (Γ : TyEnv) (c : Cx) (τ : Ty) (n : Nat)
@@ -23,8 +59,7 @@ def FlatBodies (q : ScanCx) (Γ : TyEnv) (c : Cx) (τ : Ty) (n : Nat)
     expected 999 q n e = .ok () →
     let x := if binds.isEmpty then generated "ignore" else generated "p"
     let pair := fieldLets (Φ := .empty) c ts x binds
-    ∃ b, Matching.Bound (fun env => trAt n .empty env pair.2 τ e)
-      pair.1 (Δ.extend x (Front.tupTy ts)) b
+    ∃ b, trAt n .empty (letEnv pair.1 (Δ.extend x (Front.tupTy ts))) pair.2 τ e = .ok b
 
 private theorem nextProbe {k : Check.Ctor}
     (same : q.toCx = scanCx { c with met := none })
@@ -82,7 +117,18 @@ theorem flatChain
           simp only [Bool.not_true,Bool.false_eq_true,↓reduceIte]
           erw [matchChain]
           simp only [fail,Bind.bind,Except.bind]
-      have ready := bodies env (inside k List.mem_cons_self) fields pick visited
+      let role := if binds.isEmpty then "ignore" else "p"
+      let pair := fieldLets (Φ := .empty) c ts (generated role) binds
+      have done := bodies env (inside k List.mem_cons_self) fields pick visited
+      have eq : (if binds.isEmpty then generated "ignore" else generated "p") = generated role := by
+        unfold role
+        split <;> rfl
+      dsimp only at done
+      rw [eq] at done
+      have ready := projections (Δ := Δ) (role := role)
+        (body := fun env => trAt n .empty env pair.2 τ e) fields pick done
+      unfold pair at ready
+      rw [← eq] at ready
       have branch : Matching.Branch .empty c τ n arms Δ (k.name,k.fields) (Front.tupTy ts) :=
         ⟨binds,e,ts,pick,fields,ready⟩
       cases ks with
