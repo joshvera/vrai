@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyProbeRecorded
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtInterval
-import Pipeline.Surface.Tr.Whole.Records.BodySiteFailure
+import Pipeline.Surface.Tr.Whole.Records.BodyActionChild
 import Pipeline.Surface.Tr.Whole.Records.BodyBindingKnown
 
 /-! F0019, #440. Isolate a failed visit in the selected request. The
@@ -58,13 +58,14 @@ theorem valueFailure (hc : Check.checkModel g m true = .ok c.st)
       exact .inl ⟨⟨rfl,rfl,rfl⟩,t,rfl,.terminal leaf⟩
   exact .inr ⟨clean,room,fun t ht => simple ⟨t,ht⟩⟩
 
-inductive TailLimit (a : Cx) (x : Expr) : Bool → Nat → BodyLimits.Tag → Prop where
-  | predicate (why : ValueLimit a k x t) : TailLimit a x false k t
-  | empty : TailLimit a x true 0 .bodyFuel
+inductive TailLimit (a : Cx) (x : Expr) : Bool → Nat → Span → BodyLimits.Tag → Prop where
+  | predicate (why : ValueLimit a k x t) : TailLimit a x false k x.sp t
+  | empty : TailLimit a x true 0 x.sp .bodyFuel
   | returned (plain : directValue x.k = true) (why : ValueLimit a k x t) :
-      TailLimit a x true (k+1) t
+      TailLimit a x true (k+1) x.sp t
+  | dispatch (why : DispatchIssue a k x loc t) : TailLimit a x true (k+1) loc t
 
-theorem TailLimit.rejects (why : TailLimit c e step n tag) :
+theorem TailLimit.rejects {loc} (why : TailLimit c e step n loc tag) :
     visit (d+2) c n (if step then .action e else .value e) ≠ .ok () := by
   cases why with
   | predicate bad => exact bad.rejects
@@ -74,33 +75,48 @@ theorem TailLimit.rejects (why : TailLimit c e step n tag) :
   | returned plain bad =>
     rw [ite_eq_left rfl,BodyLimits.Failure.direct plain]
     exact bad.rejects
+  | dispatch bad => exact bad.rejects (d := d+1)
 
-inductive TailRest (a : Cx) (x : Expr) : Bool → Nat → Prop where
-  | predicate (more : ValueRest a k x) : TailRest a x false k
-  | returned (plain : directValue x.k = true) (more : ValueRest a k x) : TailRest a x true (k+1)
-  | action (other : directValue x.k = false) : TailRest a x true (k+1)
+def IsCall (x : Expr) : Prop := ∃ pos recv args, BodyLimits.Failure.CallForm x pos recv args
 
-theorem tailFailure (hc : Check.checkModel g m true = .ok c.st)
+inductive TailRest (depth : Nat) (a : ScanCx) (x : Expr) (err : Problem) : Bool → Nat → Prop where
+  | predicate (more : ValueRest a k x) : TailRest depth a x err false k
+  | returned (plain : directValue x.k = true) (more : ValueRest a k x) :
+      TailRest depth a x err true (k+1)
+  | dispatch (edge : DispatchChild a k x child) (bad : Child.run (depth-1) child = .error err) :
+      TailRest depth a x err true (k+1)
+  | action (other : directValue x.k = false) (plain : ¬ IsCall x) : TailRest depth a x err true (k+1)
+
+theorem tailFailure {selectedRoots} (hc : Check.checkModel g m true = .ok c.st)
+    (selected : roots c.st = .ok selectedRoots)
     (bad : visit (d+2) c n (if step then .action e else .value e) = .error p) :
-    (Located c e.sp p ∧ ∃ t, p.kind = .limit t ∧ TailLimit c e step n t) ∨ TailRest c e step n := by
+    (∃ loc t, Located c loc p ∧ p.kind = .limit t ∧ TailLimit c e step n loc t) ∨
+      TailRest (d+2) c e p step n := by
   cases step with
   | false =>
     rcases valueFailure (d := d+1) (e := e) hc bad with ⟨loc,t,eq,why⟩ | more
-    · exact .inl ⟨loc,t,eq,.predicate why⟩
+    · exact .inl ⟨_,t,loc,eq,.predicate why⟩
     exact .inr (.predicate more)
   | true =>
     cases n with
     | zero =>
       obtain ⟨_,run⟩ := BodyLimits.Failure.actionZero (c := c) (d := d+1) (e := e)
       cases Except.error.inj (bad.symm.trans run)
-      exact .inl ⟨⟨rfl,rfl,rfl⟩,_,rfl,.empty⟩
+      exact .inl ⟨_,_,⟨rfl,rfl,rfl⟩,rfl,.empty⟩
     | succ k =>
       cases plain : directValue e.k with
-      | false => exact .inr (.action plain)
+      | false =>
+        by_cases call : IsCall e
+        · obtain ⟨_,_,_,form⟩ := call
+          rcases dispatchFailure (d := d+1) hc selected form bad with ⟨_,_,loc,eq,why⟩ | more
+          · exact .inl ⟨_,_,loc,eq,.dispatch why⟩
+          obtain ⟨_,edge,fail⟩ := more.child form
+          exact .inr (.dispatch edge fail)
+        exact .inr (.action plain call)
       | true =>
         rw [ite_eq_left rfl,BodyLimits.Failure.direct plain] at bad
         rcases valueFailure hc bad with ⟨loc,t,eq,why⟩ | more
-        · exact .inl ⟨loc,t,eq,.returned plain why⟩
+        · exact .inl ⟨_,t,loc,eq,.returned plain why⟩
         exact .inr (.returned plain more)
 
 /-- A cleared prefix can be removed before *any* continuation. -/
@@ -229,12 +245,23 @@ theorem Stops.notCleared (hc : Check.checkModel g m true = .ok c.st)
   change suffix (d+2) c n step ([x] ++ []) y = .error p at fail
   rw [pass,BodyLimits.Failure.empty] at fail
   generalize n - _ - 1 = k at fail
-  rcases tailFailure hc fail with ⟨loc,_⟩ | more
-  · have eq : p.span.lo = p.span.lo+1 := congrArg Span.lo loc.site
-    omega
-  cases more with
-  | predicate rest | returned _ rest => exact rest.more _ .boolean
-  | action other => contradiction
+  have literal {j k} (bad : visit (j+1) c k (.value y) = .error p) : False := by
+    rcases valueFailure hc bad with ⟨loc,_⟩ | rest
+    · have eq : p.span.lo = p.span.lo+1 := congrArg Span.lo loc.site
+      omega
+    exact rest.more _ .boolean
+  cases step with
+  | false => exact literal (j := d+1) fail
+  | true =>
+    cases k with
+    | zero =>
+      obtain ⟨_,bad⟩ := BodyLimits.Failure.actionZero (c := c) (d := d+1) (e := y)
+      have eq : p.span.lo = p.span.lo+1 :=
+        congrArg (fun a => a.span.lo) (Except.error.inj (fail.symm.trans bad))
+      omega
+    | succ k =>
+      rw [ite_eq_left rfl,BodyLimits.Failure.direct (e := y) rfl] at fail
+      exact literal fail
 
 theorem ValueRest.nonliteral {a : Cx} (more : ValueRest a n e) :
     ∀ i sp, e ≠ .mk (.int i) sp := by
@@ -376,16 +403,6 @@ theorem Ordinary.run (plain : Ordinary c step e) :
   · rfl
   simp only [operands,↓reduceIte,(plain rfl).1,(plain rfl).2,bindFuel]
 
-theorem boundSignature {key} (hit : boundKey c e = some key) :
-    ∃ ps t, c.st.callables.get? key = some (.action ps t) := by
-  unfold boundKey at hit
-  cases h : BodyLimits.Failure.keySite e <;> simp only [h,Bind.bind,Option.bind] at hit
-  · contradiction
-  split at hit <;> try contradiction
-  split at hit <;> try contradiction
-  cases hit
-  exact ⟨_,_,by assumption⟩
-
 variable {key : String} {t : Check.Ty} {ps : List Check.Ty} {dom : Expr}
 
 theorem boundRun (plain : draw? e = none) (hit : boundKey c e = some key)
@@ -500,8 +517,8 @@ inductive OperandLimit (a : ScanCx) (fuel : Nat) (mode : Bool)
       (why : PatternIssue a true (fuel-2) out pat atSite (.limit reason)) :
       OperandLimit a fuel mode pat want x atSite reason
   | action (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
-      (why : TailLimit a x true (fuel-1) reason) :
-      OperandLimit a fuel mode pat want x x.sp reason
+      (why : TailLimit a x true (fuel-1) atSite reason) :
+      OperandLimit a fuel mode pat want x atSite reason
 
 theorem OperandLimit.rejects (why : OperandLimit c n step q w e loc tag) :
     operands (d+2) c n step q w e ≠ .ok () := by
@@ -555,7 +572,7 @@ inductive OperandRest (depth : Nat) (a : ScanCx) (fuel : Nat) (mode : Bool)
   | maps (act : mode = true) (hit : draw? x = some y) (shape : Maps y k v)
       (more : PickRest depth a (fuel-1) k v err)
   | action (act : mode = true) (plain : draw? x = none) (hit : boundKey a x = some k)
-      (more : TailRest a x true (fuel-1)) (bad : visit depth a (fuel-1) (.action x) = .error err)
+      (more : TailRest depth a x err true (fuel-1)) (bad : visit depth a (fuel-1) (.action x) = .error err)
 
 theorem operandFailure {selectedRoots} (hc : Check.checkModel g m true = .ok c.st)
     (selected : roots c.st = .ok selectedRoots) (ok : Eligible c step q e)
@@ -616,7 +633,7 @@ theorem operandFailure {selectedRoots} (hc : Check.checkModel g m true = .ok c.s
           exact False.elim (known why)
         rw [kind] at why
         exact .inl ⟨_,_,whereAt,kind,.bound rfl draw hit sig why⟩
-      rcases tailFailure (step := true) (e := e) hc rest with ⟨whereAt,t,kind,why⟩ | more
+      rcases tailFailure (step := true) (e := e) hc selected rest with ⟨_,t,whereAt,kind,why⟩ | more
       · exact .inl ⟨_,_,whereAt,kind,.action rfl draw hit why⟩
       exact .inr (.action rfl draw hit more rest)
 
@@ -787,8 +804,8 @@ inductive RequestLimit (rs : RequestRoots st) : Cx → Span → BodyLimits.Tag �
       (why : OperandLimit (rootCx st r) (afterPrefix b before) b q w v loc t) :
       RequestLimit rs (rootCx st r) loc t
   | tail {r : Root} {x : Expr} (member : RootAt rs j b r) (body : r.fn.body = .mk ys x sp)
-      (why : TailLimit (rootCx st r) x b (afterPrefix b ys - 1) t) :
-      RequestLimit rs (rootCx st r) x.sp t
+      (why : TailLimit (rootCx st r) x b (afterPrefix b ys - 1) loc t) :
+      RequestLimit rs (rootCx st r) loc t
 
 theorem RequestLimit.rejects {a s} (why : RequestLimit rs a s tag)
     (selected : roots st = .ok rs) : scan st ≠ .ok () := by
@@ -836,7 +853,7 @@ inductive OpenVisit (rs : RequestRoots st) (p : Problem) : Prop where
       (more : GuardRest 1000 (rootCx st r) b (afterPrefix b before) p x)
   | tail {r : Root} (first : FirstRoot rs j b r p) (body : r.fn.body = .mk ys y sp)
       (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b ys)
-      (more : TailRest (rootCx st r) y b (afterPrefix b ys - 1))
+      (more : TailRest 1000 (rootCx st r) y p b (afterPrefix b ys - 1))
       (bad : visit 1000 (rootCx st r) (afterPrefix b ys - 1)
         (if b then .action y else .value y) = .error p)
 
@@ -866,7 +883,7 @@ theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
         | binding why => exact .inl ⟨_,loc,t,whereAt,eq,.binding first.member body why⟩
         | operand ok fit why => exact .inl ⟨_,loc,t,whereAt,eq,.operand first.member body ok fit why⟩
       exact .inr (.statement first body prior stop more)
-    rcases tailFailure (d := 998) (step := b) (e := y) hc last with ⟨loc,t,eq,why⟩ | more
+    rcases tailFailure (d := 998) (step := b) (e := y) hc selected last with ⟨_,t,loc,eq,why⟩ | more
     · exact .inl ⟨_,_,t,loc,eq,.tail first.member body why⟩
     exact .inr (.tail first body prior more last)
 

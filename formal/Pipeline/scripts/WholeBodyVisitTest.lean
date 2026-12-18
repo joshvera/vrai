@@ -173,6 +173,62 @@ positional constructor at the same child cannot pass the checker. -/
       | throw <| IO.userError "a value signature dispatched as an action"
   IO.println "Checked ordinary and specialized tuple action dispatch"
 
+#eval show IO Unit from do
+  let path : _root_.Surface.Path := ⟨[⟨"advance",12,19⟩],⟨12,19⟩⟩
+  let call := Expr.mk (.call (.mk (.path path) path.span) []) ⟨12,21⟩
+  let method := Expr.mk (.method (.mk .selfValue ⟨7,11⟩) ⟨"advance",12,19⟩ []) ⟨7,21⟩
+  let fn : FnItem := ⟨false,.action,⟨"advance",32,39⟩,none,[],
+    .mk (.path ⟨[⟨"Bool",43,47⟩],⟨43,47⟩⟩ []) ⟨43,47⟩,
+    .mk [] (.mk (.bool true) ⟨50,54⟩) ⟨49,55⟩,⟨28,55⟩,[]⟩
+  let start := emptyContext.st
+  let run := fun (ret : Check.Ty) (clash active : Bool) n e =>
+    let st := { start with
+      fnDefs := start.fnDefs.insert "advance" (fn,0)
+      callables := start.callables.insert "advance" (.action [] ret)
+      resAt := start.resAt.insert (0,12,19) (.fn "advance")
+      resClash := if clash then start.resClash.insert (none,0,12,19) else start.resClash }
+    let cx := { emptyContext with st, key := "run", stack := if active then ["run","advance"] else [] }
+    visit 1000 cx n (.action e)
+  let .error ⟨.limit .siteConflict,0,"run",⟨12,19⟩,_⟩ := run .bool true false 1 call
+    | throw <| IO.userError "dispatch should check the path before inlining"
+  let .error ⟨.limit .bodyFuel,0,"run",⟨12,21⟩,_⟩ := run .bool false false 1 call
+    | throw <| IO.userError "the inline budget belongs to the whole call"
+  let .error ⟨.limit .receiverForm,0,"run",⟨12,19⟩,_⟩ := run .bool false false 20 method
+    | throw <| IO.userError "receiver mismatch should name the member"
+  let .error ⟨.limit .natActionResult,0,"run",⟨12,21⟩,_⟩ := run .nat false false 20 call
+    | throw <| IO.userError "Nat action result not reported"
+  let .error ⟨.limit .staticScalar,0,"run",⟨12,21⟩,_⟩ := run .str false false 20 call
+    | throw <| IO.userError "signature layout failure not reported"
+  let .error ⟨.limit .actionCycle,0,"run",⟨12,21⟩,_⟩ := run .bool false true 20 call
+    | throw <| IO.userError "active action not reported"
+  let .ok () := run .bool false false 20 call
+    | throw <| IO.userError "fresh action should visit its body"
+  IO.println "Checked action lookup, inline budgets, signature limits and active calls"
+
+#eval show IO Unit from do
+  let boolTy := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",32,34⟩,none,
+    [.mk ⟨"x",35,36⟩ (boolTy 38) ⟨35,42⟩,.mk ⟨"y",44,45⟩ (boolTy 47) ⟨44,51⟩],
+    boolTy 55,.mk [] (.mk (.bool true) ⟨62,66⟩) ⟨61,67⟩,⟨25,67⟩,[]⟩
+  let path : _root_.Surface.Path := ⟨[⟨"go",1,3⟩],⟨1,3⟩⟩
+  let call := Expr.mk (.call (.mk (.path path) path.span)
+    [.mk none (.mk (.bool true) ⟨4,8⟩),.mk none (.mk (.bool false) ⟨10,15⟩)]) ⟨1,16⟩
+  let start := emptyContext.st
+  let st := { start with
+    fnDefs := start.fnDefs.insert "go" (fn,0)
+    callables := start.callables.insert "go" (.action [.bool,.bool] .bool)
+    resAt := start.resAt.insert (0,1,3) (.fn "go") }
+  let run := fun n => visit 1000 { emptyContext with st, key := "caller" } n (.action call)
+  let .error ⟨.limit .bodyFuel,0,"caller",⟨4,8⟩,_⟩ := run 5
+    | throw <| IO.userError "first actual did not run in caller scope"
+  let .error ⟨.limit .bodyFuel,0,"caller",⟨10,15⟩,_⟩ := run 6
+    | throw <| IO.userError "second actual did not spend the index offset"
+  let .error ⟨.limit .bodyFuel,0,"go",⟨62,66⟩,_⟩ := run 7
+    | throw <| IO.userError "action tail did not run in callee scope"
+  let .ok () := run 8
+    | throw <| IO.userError "action tail should fit at eight units"
+  IO.println "Checked indexed actuals and the transition to callee scope"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -203,6 +259,9 @@ end Bindings
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
     ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
+    ``BodyLimits.Failure.CallForm.dispatch, ``BodyLimits.Failure.inlineAction,
+    ``InlineIssue.rejects, ``inlineFailure, ``DispatchIssue.rejects, ``dispatchFailure,
+    ``InlineRest.child, ``InlineChild.passes, ``DispatchRest.child, ``DispatchChild.passes, ``DispatchChild.state,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
