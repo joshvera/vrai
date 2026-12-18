@@ -30,7 +30,7 @@ theorem EndpointRegion.element (region : EndpointRegion c cut b z)
     obtain ⟨_,run⟩ := ValueRun.full first
     have mid := (run.growth region.valid good).2
     rcases List.mem_cons.mp hit with rfl | tail
-    · exact (region.before (rest.trail mid) rest.progress.toEffect.calls).full first good
+    · exact (region.before (rest.trail mid) rest.progress.during).full first good
     obtain ⟨pre,mode⟩ := run.progressOwner
     exact ih (region.after pre mode mid) tail
 

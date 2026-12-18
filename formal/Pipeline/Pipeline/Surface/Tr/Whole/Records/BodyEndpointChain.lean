@@ -22,7 +22,7 @@ theorem lastOperand (reg : EndpointRegion c cut b z) (pre : Pass.Progress true b
     (run : ValueRun d a r w z) (dest : Index.Good (extent a) w) :
     EndpointValue c cut r ∧ EndpointRegion c cut b a :=
   ⟨⟨_,_,_,_,run,dest,reg.after pre owner mid⟩,
-    reg.before (Index.Extent.trail (run.growth mid dest).1) run.progressOwner.1.toEffect.calls⟩
+    reg.before (Index.Extent.trail (run.growth mid dest).1) run.progressOwner.1.during⟩
 
 /-- The implication case keeps both visits even if its left operand
 is itself an implication. For a flattened prefix recurse to its leaves. -/

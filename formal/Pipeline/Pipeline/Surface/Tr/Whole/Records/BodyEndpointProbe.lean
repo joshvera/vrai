@@ -25,7 +25,7 @@ theorem EndpointValue.enabled (seen : EndpointValue c cut (.mk (.call (.mk (.pat
   obtain ⟨_,valid,_⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) reg.valid probe
   have close := (Index.Safe.addRef _) (Index.Extent.refl _) valid last
   exact ⟨_,_,rfl,_,_,_,_,probe,reg.before (Index.Extent.trail close.1)
-    ((Pass.Safe.addRef _).run (b := true) last).calls⟩
+    ((Pass.Safe.addRef _).progress last).during⟩
 
 theorem EndpointValue.stepsTo (seen : EndpointValue c cut (.mk (.call (.mk (.path p) sp) args) s))
     (st : Check.pathText p = "steps_to") :
@@ -38,10 +38,10 @@ theorem EndpointValue.stepsTo (seen : EndpointValue c cut (.mk (.call (.mk (.pat
   obtain ⟨more,ready,_⟩ := (Index.step d).exprAt _ _ dest (Index.Extent.refl _) valid target
   have close := (Index.Safe.addRef _) (Index.Extent.refl _) ready last
   have pre := reg.before (Index.Extent.trail close.1)
-    ((Pass.Safe.addRef _).run (b := true) last).calls
+    ((Pass.Safe.addRef _).progress last).during
   have progress := ((Pass.step d).actionCallAt _).progress (b := true) probe
   exact ⟨_,_,_,_,rfl,⟨_,_,_,_,probe,pre.before (Index.Extent.trail more)
-    (((Pass.step d).exprAt _ _).run (b := true) target).calls⟩,
+    (((Pass.step d).exprAt _ _).progress target).during⟩,
     (pre.after progress (probeOwner probe) valid).full target dest⟩
 
 set_option maxHeartbeats 3500000 in

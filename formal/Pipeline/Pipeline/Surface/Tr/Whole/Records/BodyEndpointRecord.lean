@@ -35,7 +35,7 @@ theorem EndpointValue.recordInput (seen : EndpointValue c cut (.mk (.struct p ts
       keep (fun _ _ => Slots.AllowedAt.source (fun live => (off live).elim)) h
     have region := reg.after (start.trans pre.progress) (pre.ownerEq.trans owner) valid
     exact (region.before (post.trail.trans finish.trail)
-      (post.progress.trans finish.progress).toEffect.calls).full run dest
+      (post.progress.trans finish.progress).during).full run dest
 
 theorem EndpointValue.shorthand (seen : EndpointValue c cut (.mk (.struct p ts rows base) s))
     (hc : Check.checkModel g m true = .ok c.st)

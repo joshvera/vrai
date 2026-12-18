@@ -37,14 +37,37 @@ theorem publishedConstructor {id i : Nat} {key : String}
   rw [BodyLimits.ctors,found]
   exact ⟨_,List.getElem?_eq_getElem lt⟩
 
-/-- A remaining failure would have to be a local nominal lookup at
-an index never published under any global name. -/
+/-- A local tag may belong to a generic variant with no global entry.
+Read the allocated row at the actual endpoint exit, even if the row
+was allocated while checking an earlier argument. -/
+theorem EndpointRegion.localRow {id i : Nat} {rows row}
+    (reg : EndpointRegion c c.st b z) (later : Pass.Tables a z)
+    (valid : Index.Good (Index.extent a) (Check.Ty.def_ id))
+    (decl : BodyStmt.Guard.variants a (.def_ id) = some rows) (pos : rows[i]? = some row) :
+    ∃ key root depth start last result name, EndpointRun c key root depth start last result ∧
+      last.types[id]? = some ⟨name,.variant rows⟩ ∧ rows[i]? = some row := by
+  obtain ⟨_,_,_,_,_,_,writer,suffix⟩ := reg.exit
+  have lt : id < a.types.size := Index.Good.allocated valid
+  have same := (later.trans suffix).rows id lt
+  refine ⟨_,_,_,_,_,_,a.types[id].name,writer,?_,pos⟩
+  rw [same]
+  simp only [BodyStmt.Guard.variants,getElem!_def,Array.getElem?_eq_getElem lt] at decl
+  rw [Array.getElem?_eq_getElem lt]
+  generalize a.types[id] = r at decl ⊢
+  obtain ⟨name,kind⟩ := r
+  cases kind <;> try contradiction
+  cases decl
+  rfl
+
+/-- A remaining failure would require a previously populated local
+row to lose its index *after* the original bound was checked. -/
 def EndpointTagGap (c : ScanCx) (site : Span) : Prop :=
   ∃ id i, resolved c site = some (.ctor (.def_ id) i) ∧
     (BodyLimits.ctors c (.def_ id))[i]? = none ∧
     (∀ key, (id,i) ∉ c.st.ctors.getD key []) ∧
-    ∃ a rows row, BodyStmt.Guard.variants a (.def_ id) = some rows ∧
-      rows[i]? = some row ∧ Index.Good (Index.extent a) (Check.Ty.def_ id) ∧ Pass.CallFrame a c.st
+    ∃ key root depth start last result name rows row,
+      EndpointRun c key root depth start last result ∧
+      last.types[id]? = some ⟨name,.variant rows⟩ ∧ rows[i]? = some row
 
 theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
     (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (v,a))
@@ -79,7 +102,9 @@ theorem EndpointRegion.callGap (reg : EndpointRegion c c.st b z)
           rw [BodyLimits.ctors] at miss
           rw [pos] at miss
           contradiction
-        refine ⟨_,_,read,miss,?_,_,_,_,decl,pos,valid,after.calls.trans tail⟩
+        obtain ⟨_,_,_,_,_,_,_,writer,slot,atRow⟩ :=
+          (reg.body run body).localRow after.toTables valid decl pos
+        refine ⟨_,_,read,miss,?_,_,_,_,_,_,_,_,_,_,writer,slot,atRow⟩
         intro key present
         obtain ⟨_,hit⟩ := publishedConstructor (c := c) hc selected present
         rw [hit] at miss

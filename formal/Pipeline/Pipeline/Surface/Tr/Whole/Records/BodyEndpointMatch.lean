@@ -13,11 +13,11 @@ open BodyLimits (ScanCx)
 variable {cut : Check.St} {c sc : ScanCx} {d : Nat} {b a z : St} {t : Check.Ty}
   {x : Expr} {xs : List Arm} {s : Span}
 
-theorem ValueArms.Steps.calls (steps : ValueArms.Steps sc d t b xs a)
-    (finish : ValueArms.Finish a z) : Pass.CallFrame b z := by
+theorem ValueArms.Steps.during (steps : ValueArms.Steps sc d t b xs a)
+    (finish : ValueArms.Finish a z) : Pass.During b z := by
   obtain ⟨_,_,_,done⟩ := finish
-  exact steps.progress.toEffect.calls.trans
-    ((Pass.Safe.exhaustive _ _ _).run (b := true) done).calls
+  exact steps.progress.during.trans
+    ((Pass.Safe.exhaustive _ _ _).progress done).during
 
 /-- The suffix protects the current body's slots. The next arm starts
 after leaving the current pattern scope, with the same recording owner. -/
@@ -50,7 +50,7 @@ theorem ValueArms.Steps.endpoints (steps : ValueArms.Steps sc d t b xs a)
       rcases List.mem_cons.mp hit with eq | more
       · cases eq
         exact (inside.before ((Index.Extent.trail hi).trans later)
-          ((Pass.Safe.leave.run (b := true) leave).calls.trans (rest.calls finish))).full body dest
+          ((Pass.Safe.leave.progress leave).during.trans (rest.during finish))).full body dest
       have exit := (((Pass.step d).exprAt _ _).progress (b := true) body).trans
         (Pass.Safe.leave.progress leave)
       have owner := PathVisit.exprOwner body
@@ -72,7 +72,7 @@ theorem EndpointRegion.matchVisits {w v} (reg : EndpointRegion c cut b z)
   obtain ⟨le,start,_⟩ := plan.valid mid
   obtain ⟨trail,arms⟩ := steps.endpoints (c := c) (cut := cut) finish start (Bound.more le (Good.val sv))
   refine ⟨_,_,first,reg.before ((Index.Extent.trail le).trans trail)
-    (plan.interval.1.toEffect.calls.trans (steps.calls finish)),?_⟩
+    (plan.interval.1.during.trans (steps.during finish)),?_⟩
   intro p e loc hit
   have input := reg.after (((Pass.step d).exprAt _ _).progress first) (PathVisit.exprOwner first) mid
   have enter := input.after plan.interval.1
