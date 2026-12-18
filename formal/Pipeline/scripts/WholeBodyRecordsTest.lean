@@ -1125,11 +1125,11 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   apply missing
   exact ⟨⟨rfl,_,[],id,name,_,rfl,record,.inl ⟨_,path,self,owner⟩,by simp⟩,by rw [regular]; rfl⟩
 
--- Construction with local fields and written values needs no extra
--- hypothesis, even when instantiation changes the checker state.
+-- The final struct row excludes the named constructor fallback,
+-- even when instantiation changes the checker state.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
-    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w gs id name fs}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+2) b (.mk (.struct p args gs none) s)
       w raw mid result after fuel Γ c τ)
@@ -1137,17 +1137,12 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
       (.value (.mk (.struct p args gs none) s)))
     (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
-    (direct : ∀ {a id fs}, raw = {ty := .def_ id} → RowStart d p args b a →
-      a.types[id]!.kind = .struct fs → ∀ f ∈ fs, LocalShort b f)
-    (noCtor : ∀ {a t i u}, RowStart d p args b a →
-      (Check.resolveCtorAt d p w).run a ≠ .ok (some (t,i),u)) :
-    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
-  refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
-  · intro a id fs m ty start decl _ _ _ _ _
-    intro bad
-    exact (bad (.inr fun mem _ => direct ty start decl _ mem)).elim
-  · intro a t i u cs m _ _ start ctor
-    exact False.elim (noCtor start ctor)
+    (ty : raw.ty = .def_ id) (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (locals : ∀ {f : Check.Field} {x}, f ∈ fs →
+      gs.find? (·.1.text == f.name) = some (x,none) → LocalShort b f) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ :=
+  scannedStruct here selected plain fits scan smaller
+    (here.recordInputs selected plain ty decl (.inr locals))
 
 -- With only local overrides and a variable spread, the only
 -- recursive translation needed is the checked base after the row.
@@ -1929,6 +1924,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``instStructOrigin, ``instGenericOrigin,
     ``Visit.updateInputs,
     ``Visit.explicitUpdate,
+    ``Visit.namedPayload, ``Visit.recordInputs,
     ``DistinctPrefix.later, ``reservedNames, ``definedNames, ``ordinaryNames,
     ``updateOwner, ``updateSource, ``Visit.publications,
     ``Visit.registeredNames,

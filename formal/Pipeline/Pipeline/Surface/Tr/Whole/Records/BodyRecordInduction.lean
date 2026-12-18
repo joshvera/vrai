@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordCtor
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
@@ -431,6 +432,32 @@ theorem scannedLocalSpread {spread : SExpr}
       names locals run nonvar (closeComputed here plain fits smaller ty start decl rows check
         layout.lay run nonvar (computed nonvar))
 
+open BodyHistory in
+/-- The named fallback can follow an instantiation. Recover its payload
+at the final table using the exact checker suffix, including the path write. -/
+theorem Visit.namedPayload {t i u cs}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (t,i),u))
+    (ctors : (Check.variantCtors t).run u = .ok (cs,u))
+    (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (note : (Check.noteRes p.span (.ctor t i)).run m = .ok ((),mid)) :
+    c.literalCtor t (some (.ctor t i)) = some (i,(cs.getD [])[i]!.fields) := by
+  obtain ⟨valid,expect⟩ := here.path.index selected
+  have inputs : Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) w := by
+    rcases start with rfl | ⟨_,_,_,_,_,_,inst⟩
+    · exact ⟨valid,expect⟩
+    obtain ⟨le,ok,_⟩ := (Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) valid inst
+    exact ⟨ok,Index.Bound.more le expect⟩
+  have suffix := rows.tables.trans (((BodyHistory.Pass.Safe.noteRes _ _).tables note).trans
+    (here.tables selected))
+  obtain ⟨_,_,checked⟩ := here.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  have reg := BodyStmt.Guard.registered history selected
+  rw [← here.finalState] at reg
+  exact BodyLayout.RecordVisit.payload (c := ⟨c,Thunk.mk fun _ => some b⟩) ctor ctors inputs.1 inputs.2 suffix reg
+
 /-- Only supplied shorthand fields need a local path. -/
 def DirectRow (b : St) (fs : List Check.Field) (gs : Entries) : Prop :=
   AllExplicit gs ∨
@@ -537,6 +564,30 @@ theorem Visit.registeredNames {name key}
   have same := (before.trans (here.following selected).toTables).names
   rw [here.finalState] at row same
   exact ordinaryNames history (key := key) (by rwa [same]) row
+
+/-- The final row identifies an ordinary struct, even for an inferred
+or cached instance. No negative constructor lookup is required. -/
+theorem Visit.recordInputs {name}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none)
+    (ty : raw.ty = .def_ id) (decl : c.st.types[id]? = some ⟨name,.struct fs⟩)
+    (direct : DirectRow b fs gs) :
+    StructInputs d n Φ Γ c τ b p args gs none s w raw mid := by
+  constructor
+  · intro a j fields m tag _ row rows finish _ _ _ bad
+    rw [tag] at ty
+    cases ty
+    obtain ⟨_,_,_,layout,_⟩ := here.structLayout selected plain (by rw [tag]) row rows finish
+    have same := layout.decl
+    rw [decl] at same
+    cases same
+    exact (bad direct).elim
+  · intro a t i u cs m _ tag start ctor ctors rows _ _ note
+    have lookup := here.namedPayload selected start ctor ctors rows note
+    rw [tag] at ty
+    cases ty
+    simp [Cx.literalCtor,Cx.ctorInfo,decl] at lookup
 
 /-- A spread excludes the constructor branch. The only additional
 input for mixed updates is the interpretation of shorthand paths. -/

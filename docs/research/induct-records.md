@@ -1614,6 +1614,18 @@ successful shorthand lookup would contradict `AllExplicit`. The shared
 a shorthand. The gate checks arbitrary written rows and arbitrary bases.
 The records audit checks 352 results.
 
+## Checkpoint 100
+
+The named branch now recovers the payload selected at constructor
+resolution after any explicit generic arguments. `Visit.namedPayload`
+uses the shared checker index and follows the field checks and resolution
+write to the final table. It identifies the payload for the given tag.
+Reading that tag back at the path span is a separate obligation.
+
+`Visit.recordInputs` uses this result to exclude the named branch for a
+final struct row. The construction control now consumes that row and the
+supplied local shorthands. It no longer assumes a failed constructor lookup.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
