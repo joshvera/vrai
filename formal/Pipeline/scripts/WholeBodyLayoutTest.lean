@@ -192,6 +192,29 @@ private def checkOperandNames (pathAt : String → Nat → _root_.Surface.Expr)
   IO.println "Checked inferred Some before and after a resolved sibling in a projected bound"
 
 open _root_.Surface in
+private def checkNestedNames (scenario : _root_.Surface.Item → Graph)
+    (lo : _root_.Surface.Expr) (written vacant : List Nat) : IO Check.St := do
+  let ty := _root_.Surface.TypeExpr.mk (.range lo (.mk (.int 4) ⟨390,391⟩) true) ⟨235,391⟩
+  let graph := scenario (.const ⟨⟨"N",224,225⟩,ty,some (.mk (.int 3) ⟨394,395⟩),⟨222,396⟩⟩)
+  let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
+  let .ok _ := BodyLimits.roots final | throw <| IO.userError "endpoint graph failed selection"
+  let some (.range key _) := final.constTys.get? "N" | throw <| IO.userError "lost endpoint range"
+  let some (bound,0,false) := final.boundExprs.get? key | throw <| IO.userError "lost endpoint"
+  let scan (st : Check.St) := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope st 0) key 0) 100 bound
+  let .ok () := scan final | throw <| IO.userError s!"endpoint bound failed: {repr (scan final)}"
+  for i in written do
+    let some (.fn "shift") := final.resAt.get? (0,i,i+5)
+      | throw <| IO.userError s!"lost sibling resolution at {i}"
+  for i in vacant do
+    let site := (0,i,i+4)
+    unless (final.resAt.get? site).isNone do throw <| IO.userError s!"unexpected name at {i}"
+    let stale := {final with resAt := final.resAt.insert site (.fn "absent")}
+    let .error ⟨.missingRecord,0,"",loc,"absent"⟩ := scan stale
+      | throw <| IO.userError s!"missed stale endpoint name at {i}: {repr (scan stale)}"
+    unless loc == (⟨i,i+4⟩ : Span) do throw <| IO.userError s!"wrong callee span at {i}"
+  return final
+
+open _root_.Surface in
 private def checkBranchNames (pathAt : String → Nat → _root_.Surface.Expr)
     (scenario : _root_.Surface.Item → Graph) : IO Unit := do
   let call (name : String) (i : Nat) : _root_.Surface.Expr :=
@@ -211,25 +234,35 @@ private def checkBranchNames (pathAt : String → Nat → _root_.Surface.Expr)
   let nested := _root_.Surface.Expr.mk (.if_ (.mk (.bool false) ⟨306,311⟩)
     (.mk [] valueBlock ⟨313,347⟩) (some last)) ⟨303,385⟩
   let lo := _root_.Surface.Expr.mk (.if_ guard first (some nested)) ⟨235,385⟩
-  let ty := _root_.Surface.TypeExpr.mk (.range lo (.mk (.int 4) ⟨390,391⟩) true) ⟨235,391⟩
-  let graph := scenario (.const ⟨⟨"N",224,225⟩,ty,some (.mk (.int 3) ⟨394,395⟩),⟨222,396⟩⟩)
-  let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
-  let .ok _ := BodyLimits.roots final | throw <| IO.userError "branch graph failed selection"
-  let some (.range key _) := final.constTys.get? "N" | throw <| IO.userError "lost branch range"
-  let some (bound,0,false) := final.boundExprs.get? key | throw <| IO.userError "lost conditional"
-  let scan (st : Check.St) := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope st 0) key 0) 100 bound
-  let .ok () := scan final | throw <| IO.userError s!"branch bound failed: {repr (scan final)}"
-  for i in [286,336,372] do
-    let some (.fn "shift") := final.resAt.get? (0,i,i+5)
-      | throw <| IO.userError s!"lost sibling resolution at {i}"
-  for i in [240,274,324,360] do
-    let site := (0,i,i+4)
-    unless (final.resAt.get? site).isNone do throw <| IO.userError s!"unexpected name at {i}"
-    let stale := {final with resAt := final.resAt.insert site (.fn "absent")}
-    let .error ⟨.missingRecord,0,"",loc,"absent"⟩ := scan stale
-      | throw <| IO.userError s!"missed stale branch name at {i}: {repr (scan stale)}"
-    unless loc == (⟨i,i+4⟩ : Span) do throw <| IO.userError s!"wrong callee span at {i}"
+  let _ ← checkNestedNames scenario lo [286,336,372] [240,274,324,360]
   IO.println "Checked unwritten names in a guard, branch let, scoped block and final alternative"
+
+open _root_.Surface in
+private def checkMatchNames (pathAt : String → Nat → _root_.Surface.Expr)
+    (scenario : _root_.Surface.Item → Graph) : IO Unit := do
+  let call (name : String) (i : Nat) (arg : _root_.Surface.Expr) : _root_.Surface.Expr :=
+    .mk (.call (pathAt name i) [.mk none arg]) ⟨i,i+9⟩
+  let two (i : Nat) : _root_.Surface.Expr := .mk (.int 2) ⟨i,i+1⟩
+  let pair := _root_.Surface.Expr.mk (.tuple [call "Some" 244 (two 251),call "shift" 256 (two 263)]) ⟨243,266⟩
+  let src := _root_.Surface.Expr.mk (.component pair 1 ⟨267,268⟩) ⟨243,268⟩
+  let body (i : Nat) (arg : Nat → _root_.Surface.Expr) : _root_.Surface.Expr :=
+    let bind := _root_.Surface.Stmt.let_ (.mk .wild ⟨i-4,i-3⟩) none
+      (call "Some" i (arg (i+7))) ⟨i-8,i+10⟩
+    let tail := _root_.Surface.Expr.mk (.seq [call "shift" (i+12) (arg (i+19))]) ⟨i+11,i+22⟩
+    .mk (.block (.mk [bind] tail ⟨i-9,i+23⟩)) ⟨i-9,i+23⟩
+  for deferred in [false,true] do
+    let first := if deferred then _root_.Surface.Expr.mk (.seq []) ⟨281,283⟩ else body 290 two
+    let arms : List _root_.Surface.Arm := [
+      .mk (.mk (.or [.mk (.int 0) ⟨271,272⟩,.mk (.int 1) ⟨275,276⟩]) ⟨271,276⟩) first ⟨271,313⟩,
+      .mk (.mk (.path ⟨[⟨"y",315,316⟩],⟨315,316⟩⟩) ⟨315,316⟩) (body 330 (pathAt "y")) ⟨315,353⟩]
+    let xs := _root_.Surface.Expr.mk (.match_ src arms) ⟨236,355⟩
+    let lo := _root_.Surface.Expr.mk (.index xs (.mk (.int 0) ⟨356,357⟩)) ⟨235,358⟩
+    let final ← checkNestedNames scenario lo (if deferred then [256,342] else [256,302,342])
+      (if deferred then [244,330] else [244,290,330])
+    let .ok (some seed,_) := ((List.range 2).findM? (ValueArms.infer (ValueArms.plain arms))).run final
+      | throw <| IO.userError "missing match inference seed"
+    unless seed == (if deferred then 1 else 0) do throw <| IO.userError "wrong match inference order"
+  IO.println "Checked unwritten match names in scrutinees and arms across inference order"
 
 open _root_.Surface in
 private def checkNamedBounds (lo : _root_.Surface.FnItem)
@@ -247,6 +280,7 @@ private def checkNamedBounds (lo : _root_.Surface.FnItem)
     some (.mk (.int 3) ⟨263,264⟩),⟨222,265⟩⟩
   checkOperandNames pathAt (fun decl => scenario decl shift)
   checkBranchNames pathAt (fun decl => scenario decl shift)
+  checkMatchNames pathAt (fun decl => scenario decl shift)
   let graph := scenario declaration shift
   let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
   let .ok _ := BodyLimits.roots final
@@ -2532,6 +2566,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.BlockInputs.uniform, ``Conditions.Covered.uniform,
     ``NameInput.ofRun, ``NameInput.child, ``NameInput.block, ``NameInput.conditional,
     ``NameInput.branchPath, ``ChildPath.branchNames, ``ChildPath.boundBranchNames,
+    ``NamedDispatch.Vacant.scrutineeBody, ``StatementSlot.matchStep,
+    ``NameStep.branches, ``ChildPath.namesThrough, ``ChildPath.boundNamesThrough,
+    ``NamedDispatch.ChildVisit.scrutinee, ``NamedDispatch.ChildVisit.arm, ``NamedDispatch.ChildVisit.matchPath,
+    ``NameStep.matchesAt, ``ChildPath.boundMatchNames,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
