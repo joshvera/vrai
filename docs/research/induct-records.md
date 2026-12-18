@@ -2831,6 +2831,14 @@ Moved the existing field resolution split and `fieldCallScan` into
 field dispatch. A control extracts the receiver scan at one less unit
 without assuming the receiver is a direct read.
 
+## Checkpoint 262
+
+The records induction now follows a getter receiver at one less
+translation unit. The edge requires an unconverted parent and a
+function resolution at its field name. Slot, scope, table and scan
+transport follow the same checker child as a stored projection.
+The control descends through two getters with independent keys.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

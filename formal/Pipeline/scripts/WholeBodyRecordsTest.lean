@@ -2274,6 +2274,22 @@ example {c : Cx} {s : Span} {e : SExpr} {f : Ident} {d n key}
     BodyLimits.Scanned d (BodyStmt.scanCx c) n (.value e) :=
   ((fieldResolution scan).2.1 plain hit).1
 
+-- Each function field consumes one unit even when its receiver
+-- is another getter. The innermost value retains the caller's scan.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b x w Γ c n outer inner} {g f : Ident} {s t : Span}
+    (roots : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs Γ c (d+6) b (.mk (.field (.mk (.field x f) t) g) s) w (n+2))
+    (a : c.wantAtRec c.unit s = none) (b' : c.wantAtRec c.unit t = none)
+    (first : c.resAtRec c.unit g.span = some (.fn outer))
+    (second : c.resAtRec c.unit f.span = some (.fn inner))
+    (regular : BodyLimits.Failure.immediate c x = false)
+    (free : BodyLimits.Failure.boundKey c x = none) :
+    LocalScan c n x := by
+  have child : ValuePath rs Γ c (d+3) b (.mk (.field x f) t) none (n+1) :=
+    .getter path a first
+  exact ValuePath.scanned roots (.getter (i := d) child b' second) regular free
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

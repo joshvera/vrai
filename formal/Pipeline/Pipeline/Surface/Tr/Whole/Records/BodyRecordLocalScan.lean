@@ -377,6 +377,11 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     exact ⟨k+1,rfl,child⟩
   | field _ plain stored ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => fieldValue scan plain stored regular)
+  | getter _ plain resolved ih =>
+    refine descend (cost := 1) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    obtain ⟨room,call⟩ := fieldCallScan scan plain resolved
+    exact ⟨m-1,by omega,call.1⟩
   | component _ plain ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
   | spread _ plain _ ih =>
