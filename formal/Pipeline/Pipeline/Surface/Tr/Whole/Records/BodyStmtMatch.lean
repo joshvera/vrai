@@ -976,6 +976,19 @@ def PayloadLookups (cx : Cx) (d : Nat) (u z : St) (t : Check.Ty)
     (∀ id, t = .def_ id → cx.st.types[id]? = a.types[id]?) →
     ArmIntervals cx (j+2) a m leaf → Guard.Lookups cx (j+2) a leaf t
 
+/-- A tuple selected inside ordered alternatives only needs the
+recursive lookup step for children at the reached tuple input. -/
+theorem PayloadLookups.tuple {cx : Cx} {p : _root_.Surface.Pattern}
+    {ps : List _root_.Surface.Pattern} {us : List Check.Ty} {pos : Span}
+    (children : ∀ {j a m ip},
+      Sibling.Descent (.tuple us) (.mk (.tuple ps) pos) (j+2) a m d p u z →
+      (Check.patternAt (j+2) (.mk (.tuple ps) pos) (.tuple us) none).run a = .ok (ip,m) →
+      Index.State (Index.extent a) a → Index.Good (Index.extent a) (Check.Ty.tuple us) →
+      Guard.Each (j+1) (ChildStep cx (j+1)) a (ps.zip us)) :
+    PayloadLookups cx d u z (.tuple us) p (.mk (.tuple ps) pos) := by
+  intro _ level j a m ip descent facts run valid good _ window
+  exact window.tupleLookups run facts (children descent run valid good)
+
 /-- Follow only the route from a reached ordered head. The checker's
 spare step covers bare lookup even at the last translated head. -/
 theorem orderedRoute {level ip k} {p leaf : _root_.Surface.Pattern}

@@ -154,4 +154,50 @@ theorem ArmIntervals.tupleChildren
   · intro r mem sp cost
     exact outer.outside sp (tupleCharge (List.of_mem_zip mem).1 cost)
 
+/-- Recursive lookup is requested only at an actual child visit, with
+the recording intervals and replay facts derived at that input. -/
+def ChildStep (cx : Cx) (d : Nat) (b : St) (q : _root_.Surface.Pattern) (t : Check.Ty) : Prop :=
+  ∀ {ip m level}, (Check.patternAt d q t none).run b = .ok (ip,m) →
+    ReplayAt cx b q t level → ArmIntervals cx d b m q → Guard.Lookups cx d b q t
+
+theorem childCases
+    (valid : cx.unit < cx.st.units.size) (clear : cx.st.opaqueTys = [])
+    (active : b.record = true) (unit : b.cur = cx.unit) (owner : b.within = some cx.key)
+    (room : ∀ r ∈ qs, ∀ sp, ByRole.Room sp (visit level (.pat r.1)) 1 .pattern)
+    (windows : Guard.Each d (AtChild cx d) b qs)
+    (step : Guard.Each d (ChildStep cx d) b qs) :
+    Guard.Each d (ChildCase cx d (level+3)) b qs := by
+  induction qs generalizing b with
+  | nil => exact True.intro
+  | cons pair qs ih =>
+    obtain ⟨q,t⟩ := pair
+    rw [Guard.Each] at windows step ⊢
+    constructor
+    · intro ip m run replay
+      have sub := room (q,t) (.head _)
+      cases level with
+      | zero =>
+        obtain ⟨_,_,bad,_⟩ := sub q.sp
+        rw [BodyLimits.Occurrence.visit] at bad
+        contradiction
+      | succ l =>
+        exact step.1 run (level := l) ⟨sub,replay,valid,clear,active,unit,owner⟩ (windows.1 run)
+    · intro ip m run
+      have eff := ((Pass.step d).patternAt q t none).run (b := true) run
+      have keep := (BodyExpr.Lexical.step d).patternAt q t none b ⟨rfl,rfl⟩ run
+      exact ih (eff.record.trans active) (eff.cur.trans unit) (keep.owner.trans owner)
+        (fun r mem => room r (.tail _ mem)) (windows.2 ip m run) (step.2 ip m run)
+
+theorem ArmIntervals.tupleLookups
+    (outer : ArmIntervals cx (d+1) b z (.mk (.tuple ps) pos))
+    (run : (Check.patternAt (d+1) (.mk (.tuple ps) pos) (.tuple us) none).run b = .ok (pat,z))
+    (facts : ReplayAt cx b (.mk (.tuple ps) pos) (.tuple us) level)
+    (step : Guard.Each d (ChildStep cx d) b (ps.zip us)) :
+    Guard.Lookups cx (d+1) b (.mk (.tuple ps) pos) (.tuple us) := by
+  apply Guard.Observed.tupleLookups run facts.replayed
+  refine childCases facts.valid facts.clear facts.active facts.unit facts.owner ?_
+    (outer.tupleChildren run facts) step
+  intro r mem sp
+  exact (facts.tupleRoom sp).each (fun _ => ByRole.growsVisit) r.1 (List.of_mem_zip mem).1
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs

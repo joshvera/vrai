@@ -969,6 +969,11 @@ later checks in its suffix. It preserves each intermediate checker
 state, including any bindings introduced by earlier children. The
 pattern walk and resolver walks are still explicit outer premises.
 
+`PayloadLookups.tuple` applies that result at the selected tuple in an
+ordered alternative. The scanner's replay and occurrence bounds and the
+checker's recording flag, unit and owner are recovered for each child.
+Recursive lookup at that checked child remains the induction step.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs
