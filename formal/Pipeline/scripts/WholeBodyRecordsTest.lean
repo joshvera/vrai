@@ -1376,6 +1376,18 @@ example {u j sp ty d pos loc result} {s t : Check.St} (h : ModelInputs u sp s j)
   have out := modelTemporal u sp checkDepth src run nd h
   exact ⟨out.initial.cur,out.initial.protectedSite⟩
 
+-- The restored state can supply a later registered formula's tail.
+open BodyHistory.Slots in
+example {u j sp e ty key item b unit} {s t : Check.St} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) e)
+    (run : (Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup)
+    (found : t.callables.get? key = some (.formula item b unit)) :
+    t.resAt.get? (u,sp.lo,sp.hi) = none ∧
+      Good ((ordinaryName u sp).home unit) (Check.blockTail item.body) := by
+  have out := (modelFairnessBody src ty).preserve run nd h
+  exact ⟨out.initial.protectedSite,Good.blockTail (out.formulas _ _ _ _ found)⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3163,6 +3175,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``temporalRegistered,
     ``temporalProbability,
     ``temporalCall, ``modelTemporal,
+    ``ModelCheck.withBody, ``modelFairnessBody,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

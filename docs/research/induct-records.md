@@ -2357,6 +2357,10 @@ The probability branch obtains the inner predicate from the actual one-element a
 
 The path-call proof follows positional validation, qualification and the zero-argument formula test before probability, history, branching and linear operators. It covers bounded and unbounded leads_to, fairness primitives and the registered fallback. modelTemporal now discharges TemporalCalls for every checker budget. The control uses the public temporal checker with a zero-argument call named almost_surely, which can resolve to a registered formula.
 
+## Checkpoint 191
+
+ModelCheck.withBody follows the successful inner run and the checker's actual body restoration. The caller keeps the resulting registration log and watched name. A fairness setting uses the fresh formula body at depth zero. The control checks that the resulting table still supports registered formula tails.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -759,4 +759,30 @@ theorem modelTemporal (u sp n) : TemporalStep u sp n := by
   intro m ih j p pos args loc ty d around changes s result t src run
   exact (temporalCall ih src ty d around changes).preserve run
 
+private theorem changeBody (h : ModelInputs u sp s j) (b : Check.Body) :
+    ModelInputs u sp {s with body := b} j := by
+  refine ⟨?_,⟨h.log.ledger,h.log.signatures,h.log.previous⟩,h.formulas⟩
+  apply h.initial.plain <;> rfl
+
+/-- The formula body is temporary. Its registrations and resolution
+table survive restoration of the surrounding checker body. -/
+theorem ModelCheck.withBody (b : Check.Body) (inner : ModelCheck u sp j work) :
+    ModelCheck u sp j (Check.withBody b work) := by
+  refine ⟨fun bit r => Pass.Safe.withBody (inner.effect bit r),?_⟩
+  intro s x t run nd h
+  obtain ⟨z,body⟩ := BodyHistory.withBodyRun run
+  unfold Check.withBody at run
+  simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,StateT.run_pure] at run
+  obtain ⟨⟨a,y⟩,good,last⟩ := bindResult run
+  change tryCatch (work.run {s with body := b}) _ = _ at good
+  rw [body] at good
+  cases good
+  cases last
+  exact changeBody (inner.preserve body nd (changeBody h b)) s.body
+
+theorem modelFairnessBody {e : SExpr} (src : Good ((ordinaryName u sp).home j) e) (ty) :
+    ModelCheck u sp j (Check.withBody (Check.freshBody .formula) (Check.fairnessIn e ty 0)) :=
+  ModelCheck.withBody _ ⟨(formulaEffects checkDepth).fairnessInAt _ _ _,
+    by rintro _ ⟨⟩ _ run nd h; exact modelFairness u sp checkDepth src run nd h⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
