@@ -488,6 +488,22 @@ example {st b mid after a : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   obtain ⟨cs,k,decl,slot⟩ := here.resolvedIndex selected hit
   exact ⟨cs,by rw [BodyStmt.Guard.variantRun,decl],by simp [getElem!_def,slot]⟩
 
+-- In particular a recorded ordinary constructor needs no supplied
+-- resolver run, payload list, index bound or target sum layout.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n depth fuel i : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {t : Check.Ty} {p : _root_.Surface.Path} {s : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.path p) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (tag : c.resAtRec c.unit p.span = some (.ctor t i)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
+  apply scannedPath selected here scan plain
+  intro _ reads
+  simp [PendingPath,tag] at reads
+
 -- A generic value path pays for the path lookup, and the recorded
 -- resolution at the name cannot name a function.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -889,6 +905,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.registry, ``Visit.resolvedIndex,
+    ``Visit.constantWrite, ``scannedPath,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

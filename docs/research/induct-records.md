@@ -822,6 +822,21 @@ The gate checks that even with no expected type the partial read
 in 37 modules. The next step is to identify the resolver call in
 the ordinary value path after the local, constant and atom cases.
 
+## Checkpoint 27
+
+For an unconverted ordinary path, `scannedPath` closes both locals
+and nullary constructors. It follows the checker's actual branch order,
+uses `Visit.resolvedIndex` in the constructor branch and checks the
+fields at that index before applying the same injection proof as for
+generic paths. The remaining `OtherValue` obligation for paths requires
+a recorded constant or atom. `Visit.constantWrite` accounts for the
+definition check that can occur after a constant's name is recorded.
+
+The gate proves both translations for any checked path with a recorded
+constructor. It supplies no resolver run or payload information.
+The audit covers 224 results in 37 modules. Recorded conversions still
+use the separate `meet` obligation.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -17,8 +17,8 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
 
 /-- These cases have no direct rule below. Recorded conversions have
 their own obligation, and guarded matches fail the scan outright. -/
-def OtherValue (b : St) : ExprKind → Prop
-  | .path p => ¬ LocalPath b p
+def OtherValue (b : St) (c : Cx) : ExprKind → Prop
+  | .path p => ¬ LocalPath b p ∧ PendingPath c p
   | .genericPath .. => False
   | .bool .. | .selfValue | .field .. | .component .. | .tuple .. | .match_ .. | .guardedMatch .. => False
   | _ => True
@@ -40,7 +40,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv
   other : ∀ {d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
-    OtherValue b e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
+    OtherValue b c e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
   derived : ∀ {d b e field s w r m v z f τ depth n id key σ},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
@@ -79,10 +79,9 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
   case bool => exact scannedBool visit test plain
   case selfValue => exact scannedSelf visit test plain
   case genericPath => exact scannedGeneric selected visit test plain
-  case path p =>
-    by_cases seen : LocalPath a p
-    · exact scannedLocal selected visit seen test plain
-    exact laws.other visit room test plain seen go
+  case path =>
+    exact scannedPath selected visit test plain fun unseen reads =>
+      laws.other visit room test plain ⟨unseen,reads⟩ go
   case field =>
     refine scannedField selected visit room test plain ?_ ?_
     · intro run

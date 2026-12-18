@@ -125,4 +125,109 @@ theorem scannedGeneric
   obtain ⟨⟨x,rfl⟩,run⟩ := genericRun here.body
   exact scannedNullary selected here (.generic args x s) run scan plain
 
+/-- Nonlocal reads left for the constant and atom cases. Both record
+a name in the input state. Only a constant checks a definition next. -/
+private def OtherRun (d : Nat) (b : St) (p : _root_.Surface.Path) (raw : V) (mid : St) : Prop :=
+  (∃ key u pos, (Check.noteRes p.span (.const key)).run b = .ok ((),u) ∧
+    (Check.constTyAt d key pos).run u = .ok (raw.ty,mid)) ∨
+  (∃ id i, raw.ty = .def_ id ∧ (Check.noteRes p.span (.atom id i)).run b = .ok ((),mid))
+
+set_option maxHeartbeats 2500000 in
+private theorem ordinaryRun
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.path p) s) w raw mid result after fuel Γ c τ) :
+    LocalPath b p ∨ OtherRun d b p raw mid ∨ NullaryRun b mid p.span raw.ty := by
+  have h := here.body
+  rw [Check.exprBodyAt.eq_def] at h
+  dsimp only [Expr.k] at h
+  rw [Check.pathExprAt.eq_def] at h
+  dsimp only at h
+  split at h
+  case' h_1 x seg =>
+    simp only [Check.lookup,StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind] at h
+    split at h
+    case h_1 t info visible => exact .inl ⟨x,t,info,seg,visible⟩
+  all_goals
+    right
+    have scope : (Check.scopedPath p).run b = .ok (Check.scopedPath.go b b.cur p.segments,b) := rfl
+    simp only [StateT.run_bind,scope,BodyHistory.okBind] at h
+    generalize Check.scopedPath.go b b.cur p.segments = pair at h
+    obtain ⟨j,xs⟩ := pair
+    dsimp only at h
+    split at h
+    case' h_1 x =>
+      simp only [StateT.run_bind,StateT.run_get,pure_bind] at h
+      split at h
+      case isTrue =>
+        obtain ⟨_,_,note,tail⟩ := bindRun h
+        obtain ⟨_,_,checked,last⟩ := bindRun tail
+        cases last
+        exact .inl (.inl ⟨_,_,_,note,checked⟩)
+    all_goals
+      try
+        simp only [StateT.run_bind,StateT.run_get,pure_bind] at h
+        split at h
+        case' isTrue =>
+          simp only [StateT.run_bind,StateT.run_get,pure_bind] at h
+          split at h
+          case' h_1 =>
+            split at h
+            case h_1 =>
+              obtain ⟨_,_,note,last⟩ := bindRun h
+              cases last
+              exact .inl (.inr ⟨_,_,rfl,note⟩)
+      all_goals
+        obtain ⟨res,a,lookup,tail⟩ := bindRun h
+        clear h
+        split at tail
+        · rename_i vt i
+          obtain ⟨cs,k,decl,slot⟩ := here.resolvedIndex selected lookup
+          rw [StateT.run_bind,variantRun,BodyHistory.okBind,decl] at tail
+          split at tail <;> try contradiction
+          rename_i empty
+          obtain ⟨_,_,note,last⟩ := bindRun tail
+          cases last
+          obtain ⟨name,fs⟩ := k
+          simp [getElem!_def,slot] at empty
+          subst fs
+          exact .inr ⟨_,_,_,_,((step d).resolveCtorAt _ _).progress lookup,decl,slot,note⟩
+        · rw [StateT.run_bind,StateT.run_get,pure_bind] at tail
+          obtain ⟨_,_,_,fail⟩ := bindRun tail
+          split at fail <;> try contradiction
+          rw [StateT.run_bind,StateT.run_get,pure_bind] at fail
+          split at fail <;> try contradiction
+          obtain ⟨_,_,_,last⟩ := bindRun fail
+          split at last <;> contradiction
+
+def PendingPath (c : Cx) (p : _root_.Surface.Path) : Prop :=
+  (∃ key, c.resAtRec c.unit p.span = some (.const key)) ∨
+  (∃ id i, c.resAtRec c.unit p.span = some (.atom id i))
+
+/-- The fallback only handles recorded constants and atoms. The
+constructor case takes no resolution, tag, or layout assumption. -/
+theorem scannedPath
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (other : ¬ LocalPath b p → PendingPath c p → BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ) :
+    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
+  by_cases localHit : LocalPath b p
+  · exact scannedLocal selected here localHit scan plain
+  cases d with
+  | zero =>
+    have run := here.body
+    rw [Check.exprBodyAt.eq_def] at run
+    dsimp only [Expr.k] at run
+    rw [Check.pathExprAt] at run
+    contradiction
+  | succ d =>
+    rcases ordinaryRun selected here with seen | reads | ctor
+    · exact False.elim (localHit seen)
+    · apply other localHit
+      rcases reads with ⟨key,u,pos,note,checked⟩ | ⟨id,i,_,note⟩
+      · exact .inl ⟨key,(here.constantWrite selected scan note checked).2⟩
+      exact .inr ⟨id,i,(here.finalPathWrite selected .plain scan (.refl _) note).2⟩
+    exact scannedNullary selected here (.path s) ctor scan plain
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

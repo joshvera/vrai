@@ -108,6 +108,22 @@ theorem Visit.finalPathWrite {kind : ExprKind} {pos : Span} {a : St} {r : Check.
   exact here.pathWrite selected form scan pre note (here.during selected)
     ((expectedOwner meet).trans ((innerOwner here.body inner).trans (resOwner note)))
 
+/-- For a constant, the checker can visit the definition after writing
+the name resolution. The owner is restored before the enclosing visit. -/
+theorem Visit.constantWrite {key : String} {u : St} {j : Nat} {pos : Span}
+    (here : Visit rs d b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
+    (note : (Check.noteRes p.span (.const key)).run b = .ok ((),u))
+    (checked : (Check.constTyAt j key pos).run u = .ok (raw.ty,mid)) :
+    1 < n ∧ c.resAtRec c.unit p.span = some (.const key) := by
+  obtain ⟨_,inner,meet⟩ := here.recorded
+  have mode := (expectedOwner meet).trans (innerOwner here.body inner)
+  have later := ((BodyHistory.Pass.step j).constTyAt _ _).progress (b := true) checked
+  exact here.pathWrite selected .plain scan (.refl _) note
+    (later.during.trans (here.during selected))
+    (mode.trans ((BodyLayout.PathVisit.constOwner checked).trans (resOwner note)))
+
 /-- A selected path reads the resolution written during this check,
 including any work before the write and the expected-value check after it. -/
 theorem Visit.pathRead {kind : ExprKind} {pos : Span}
