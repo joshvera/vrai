@@ -1598,6 +1598,32 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       tr 16 .empty (fun _ => none) { cx with consts := ["K"] } row
     | throw <| IO.userError "field translation dropped the recursive constant stack"
 
+private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Failure Unit) : IO Unit := do
+  let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
+  let pat := fun n s => Pattern.mk (.path (name n s)) s
+  let parent : Span := ⟨2300,2320⟩
+  let left : Span := ⟨2303,2304⟩
+  let right : Span := ⟨2314,2315⟩
+  let field : Ident := ⟨"x",left⟩
+  let payloads := fun (second : Span) =>
+    let children := [pat "x" left,pat "y" second]
+    let ctor := name "A" ⟨2300,2301⟩
+    [_root_.Surface.Pattern.mk (.positional ctor children) parent,
+      .mk (.tuple children) parent,
+      .mk (.named ctor [(field,none),(⟨"y",2306,2307⟩,some (pat "y" second))] false) parent]
+  let matched := fun q => _root_.Surface.Expr.mk (.match_ (.mk (.bool true) ⟨2293,2297⟩)
+    [.mk q (.mk (.bool false) ⟨2324,2329⟩) ⟨2300,2329⟩]) ⟨2290,2330⟩
+  for q in payloads right do
+    let .ok () := sites (matched q)
+      | throw <| IO.userError "distinct pattern spans failed the source walk"
+  for collision in [left,parent] do
+    for q in payloads collision do
+      let .error (.alias 0 (.pattern,lo,hi)) := sites (matched q)
+        | throw <| IO.userError "source walk accepted conflicting pattern spans"
+      unless lo == collision.lo && hi == collision.hi do
+        throw <| IO.userError "source walk reported the wrong pattern collision"
+  IO.println "Checked pattern occurrence budget for positional, tuple and shorthand sibling collisions"
+
 #eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
@@ -1975,6 +2001,7 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   let expr : SExpr := .mk (.match_ (.mk (.bool true) ⟨1502,1506⟩)
     [.mk (.mk .wild ⟨1508,1509⟩) body ⟨1508,1550⟩]) matchSite
   let .ok () := sites expr | throw <| IO.userError "match and path sites overlap"
+  checkPayloadSpans sites
   for mono in [false,true] do
     let initial := { seed with
       inMono := mono
@@ -2945,6 +2972,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.positionalBindings,
   ``BodyStmt.Guard.Observed.namedBindings,
   ``BodyStmt.MatchRhs.asPositional, ``BodyStmt.Guard.Observed.singletonMiss, ``BodyStmt.Guard.Observed.probeChild, ``BodyStmt.Guard.Observed.positionalProbes, ``BodyStmt.Guard.Observed.namedProbes, ``BodyStmt.Guard.Observed.positionalPick, ``BodyStmt.Guard.Observed.namedPick,
+  ``BodyStmt.Guard.Observed.patternCost, ``BodyStmt.Guard.Observed.parentDistinct, ``BodyStmt.Guard.Observed.positionalDistinct, ``BodyStmt.Guard.Observed.tupleDistinct, ``BodyStmt.Guard.Observed.namedDistinct, ``BodyStmt.Guard.Observed.armRoom, ``BodyStmt.Guard.Observed.selectedArmRoom,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

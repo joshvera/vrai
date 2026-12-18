@@ -806,6 +806,16 @@ with the path rebuilt from the identifier, both at the final state.
 The control separates all three spans and checks that both probes bind
 `local` and reject the nested constructor `None`.
 
+[`selectedArmRoom`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleSites.lean)
+follows the reached suffix to its committed source declaration. The
+pattern budget there covers every source arm. `positionalDistinct`,
+`tupleDistinct` and `namedDistinct` project this budget onto the probe
+spans. The named case charges a shorthand field at its identifier.
+The source walk also charges wildcards, even though they have no role
+write. The shared-wildcard fixture exercises the local checker lemma.
+The occurrence control separately verifies that selection rejects
+parent and sibling span collisions for all three forms.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

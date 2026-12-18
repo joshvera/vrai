@@ -1,0 +1,223 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleProbe
+import Pipeline.Surface.Tr.Whole.Records.BodySlotFile
+import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
+
+/-! F0019, #440. Recover sibling and parent separation from the
+pattern-role budget of the source occurrence walk. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
+open _root_.Surface
+open BodyLimits.Occurrence
+open BodyHistory.Slots
+
+variable {α : Type} {sp : Span} {walk : α → Collect} {site : α → Span}
+  {items : List α} {d : Nat}
+
+private theorem addCost (s : Span) : ByRole.Cost s (add .pattern s) 1 .pattern := by
+  intro x y run
+  cases run
+  simp [ByRole.pin]
+
+theorem patternCost (q : _root_.Surface.Pattern) :
+    ByRole.Cost q.sp (visit d (.pat q)) 1 .pattern := by
+  cases d with
+  | zero => intro x y run; rw [visit] at run; contradiction
+  | succ d =>
+    obtain ⟨kind,s⟩ := q
+    rw [visit.eq_def]
+    dsimp only
+    apply ByRole.Cost.seq (j := 0) (addCost s)
+    cases kind <;> dsimp only <;> grow_keys
+
+private theorem absent (cost : ∀ x, ByRole.Cost (site x) (walk x) 1 .pattern)
+    (grow : ∀ s x, ByRole.Grows s (walk x) .pattern)
+    (zero : ByRole.Room sp (items.forM walk) 0 .pattern) :
+    sp ∉ items.map site := by
+  intro mem
+  obtain ⟨x,src,rfl⟩ := List.mem_map.mp mem
+  exact Nat.not_succ_le_zero 0 ((zero.each (grow _) x src).bound (cost x))
+
+private theorem rootsDistinct (cost : ∀ x, ByRole.Cost (site x) (walk x) 1 .pattern)
+    (grow : ∀ s x, ByRole.Grows s (walk x) .pattern)
+    (room : ∀ s, ByRole.Room s (items.forM walk) 1 .pattern) :
+    (items.map site).Nodup := by
+  induction items with
+  | nil => exact .nil
+  | cons x xs ih =>
+    rw [List.map_cons,List.nodup_cons]
+    have split (s : Span) : ByRole.Room s (walk x >>= fun _ => xs.forM walk) 1 .pattern := room s
+    exact ⟨absent cost grow ((split _).split (cost x) (ByRole.growsList (grow _))).2,
+      ih (fun s => ((split s).split (grow s x) (ByRole.growsList (grow s))).2)⟩
+
+theorem parentDistinct (cost : ∀ x, ByRole.Cost (site x) (walk x) 1 .pattern)
+    (grow : ∀ s x, ByRole.Grows s (walk x) .pattern)
+    (room : ∀ s, ByRole.Room s (add .pattern sp >>= fun _ => items.forM walk) 1 .pattern) :
+    (sp :: items.map site).Nodup := by
+  rw [List.nodup_cons]
+  exact ⟨absent cost grow ((room sp).split (addCost sp) (ByRole.growsList (grow sp))).2,
+    rootsDistinct cost grow (fun s =>
+      ((room s).split ByRole.growsAdd (ByRole.growsList (grow s))).2)⟩
+
+variable {ps : List _root_.Surface.Pattern} {us : List Check.Ty}
+  {p : _root_.Surface.Path} {fs : List Check.Field} {xs : Named}
+
+private theorem zipSubset : (probes (ps.zip us)).Sublist (ps.map (·.sp)) := by
+  induction ps generalizing us with
+  | nil => exact .slnil
+  | cons q ps ih =>
+    cases us with
+    | nil => simp [probes]
+    | cons t us =>
+      obtain ⟨kind,s⟩ := q
+      cases kind <;> first
+        | exact List.Sublist.cons_cons s (ih (us := us))
+        | exact List.Sublist.cons s (ih (us := us))
+
+theorem positionalDistinct
+    (room : ∀ s, ByRole.Room s (visit (d+1) (.pat (.mk (.positional p ps) sp))) 1 .pattern) :
+    (sp :: probes (ps.zip us)).Nodup := by
+  have atFields (s : Span) :
+      ByRole.Room s (add .pattern sp >>= fun _ => ps.forM (fun q => visit d (.pat q))) 1 .pattern := by
+    specialize room s
+    rw [visit.eq_def] at room
+    exact room
+  have all := parentDistinct (site := fun q : _root_.Surface.Pattern => q.sp)
+    (walk := fun q => visit d (.pat q)) patternCost (fun _ _ => ByRole.growsVisit) atFields
+  exact all.sublist (.cons_cons sp zipSubset)
+
+theorem tupleDistinct
+    (room : ∀ s, ByRole.Room s (visit (d+1) (.pat (.mk (.tuple ps) sp))) 1 .pattern) :
+    (probes (ps.zip us)).Nodup := by
+  have atFields (s : Span) :
+      ByRole.Room s (add .pattern sp >>= fun _ => ps.forM (fun q => visit d (.pat q))) 1 .pattern := by
+    specialize room s
+    rw [visit.eq_def] at room
+    exact room
+  have all := parentDistinct (site := fun q : _root_.Surface.Pattern => q.sp)
+    (walk := fun q => visit d (.pat q)) patternCost (fun _ _ => ByRole.growsVisit) atFields
+  exact all.tail.sublist zipSubset
+
+private def fieldRoot (row : Ident × Option _root_.Surface.Pattern) :=
+  (shorthand row.1 row.2).sp
+
+private def fieldWalk (d : Nat) : Ident × Option _root_.Surface.Pattern → Collect
+  | (_,some q) => visit d (.pat q)
+  | (x,none) => add .pattern x.span
+
+private theorem namedSubset :
+    (probes (namedSites fs xs)).Sublist (xs.map fieldRoot) := by
+  induction xs with
+  | nil => exact .slnil
+  | cons pair xs ih =>
+    obtain ⟨x,o⟩ := pair
+    cases hit : fs.find? (·.name == x.text) with
+    | none =>
+      have skip : namedSites fs ((x,o)::xs) = namedSites fs xs := by simp [namedSites,hit]
+      rw [skip,List.map_cons]
+      exact .cons _ ih
+    | some f =>
+      have use : namedSites fs ((x,o)::xs) = (shorthand x o,f.ty) :: namedSites fs xs := by
+        simp [namedSites,hit]
+      rw [use,List.map_cons]
+      unfold fieldRoot
+      dsimp only
+      obtain ⟨kind,s⟩ := shorthand x o
+      cases kind <;> first | exact List.Sublist.cons_cons s ih | exact List.Sublist.cons s ih
+
+theorem namedDistinct {other : Bool}
+    (room : ∀ s, ByRole.Room s (visit (d+1) (.pat (.mk (.named p xs other) sp))) 1 .pattern) :
+    (sp :: probes (namedSites fs xs)).Nodup := by
+  have atFields (s : Span) :
+      ByRole.Room s (add .pattern sp >>= fun _ => xs.forM (fieldWalk d)) 1 .pattern := by
+    specialize room s
+    rw [visit.eq_def] at room
+    dsimp only at room
+    rw [loop (g := fieldWalk d) (by rintro ⟨x,_|q⟩ <;> rfl)] at room
+    have done : (xs.forM (fieldWalk d) >>= fun _ => pure ()) = xs.forM (fieldWalk d) :=
+      bind_pure _
+    rw [done] at room
+    exact room
+  have cost : ∀ row, ByRole.Cost (fieldRoot row) (fieldWalk d row) 1 .pattern := by
+    rintro ⟨x,_|q⟩
+    · exact addCost x.span
+    · exact patternCost q
+  have grow : ∀ s row, ByRole.Grows s (fieldWalk d row) .pattern := by
+    rintro s ⟨x,_|q⟩
+    · exact ByRole.growsAdd
+    · exact ByRole.growsVisit
+  exact (parentDistinct cost grow atFields).sublist (.cons_cons sp namedSubset)
+
+/-- The match expression pays for every source arm once, even when
+flat dispatch chooses a different execution order. -/
+theorem armRoom {x body : SExpr} {arms : List _root_.Surface.Arm} {loc : Span}
+    {q : _root_.Surface.Pattern}
+    (room : ∀ s, ByRole.Room s (visit (d+2) (.expr (.mk (.match_ x arms) sp))) 1 .pattern)
+    (mem : _root_.Surface.Arm.mk q body loc ∈ arms) :
+    ∀ s, ByRole.Room s (visit d (.pat q)) 1 .pattern := by
+  intro s
+  specialize room s
+  rw [visit.eq_def] at room
+  dsimp only at room
+  have rows : ByRole.Grows s (arms.forM fun a => visit (d+1) (.arm a)) .pattern :=
+    ByRole.growsList fun _ => ByRole.growsVisit
+  have rest := (room.split ByRole.growsAdd (ByRole.Grows.seq ByRole.growsVisit rows)).2
+  have atArm := ((rest.split ByRole.growsVisit rows).2.each (fun _ => ByRole.growsVisit) _ mem)
+  rw [visit.eq_def] at atArm
+  exact (atArm.split ByRole.growsVisit ByRole.growsVisit).1
+
+private theorem suffixGrowth {ss tail} :
+    ByRole.Grows sp (suffixSites d ss tail) .pattern :=
+  ByRole.Grows.seq (ByRole.growsList fun _ => ByRole.growsStmt) ByRole.growsVisit
+
+private theorem slotRoom {e tail : SExpr} {u ret act n b xs}
+    (slot : SlotInSuffix e u ret tail act n b xs)
+    (room : ByRole.Room sp (suffixSites d xs tail) 1 .pattern) :
+    ByRole.Room sp (visit d (.expr e)) 1 .pattern := by
+  induction slot with
+  | next _ _ ih =>
+    rw [suffixCons] at room
+    exact ih (room.split ByRole.growsStmt suffixGrowth).2
+  | result eq _ => rw [suffixNil,eq] at room; exact room
+  | matching =>
+    rw [suffixCons] at room
+    have here := (room.split ByRole.growsStmt suffixGrowth).1
+    rw [statements] at here
+    exact (here.split ByRole.growsVisit ByRole.growsVisit).2
+  | @value _ _ _ ann | @step _ _ _ ann =>
+    rw [suffixCons] at room
+    have here := (room.split ByRole.growsStmt suffixGrowth).1
+    rw [statements] at here
+    have pair := ByRole.Grows.seq (ByRole.growsOpt (o := ann) (sp := sp)
+      (f := fun t => visit d (.ty t)) (fun _ => ByRole.growsVisit))
+      (ByRole.growsVisit (node := .expr e) (d := d) (role := .pattern))
+    exact ((here.split ByRole.growsVisit pair).2.split
+      (ByRole.growsOpt fun _ => ByRole.growsVisit) ByRole.growsVisit).2
+
+/-- Pull the pattern budget from the committed declaration. This also
+covers a suffix reached after other lets and an action initializer. -/
+theorem selectedArmRoom {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {act b xs tail n Γ c u} {x body : SExpr} {arms : List _root_.Surface.Arm}
+    {q : _root_.Surface.Pattern} {loc : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act d b xs tail n Γ c)
+    (slot : SlotInSuffix (.mk (.match_ x arms) sp) u (if act then rs.state else .bool)
+      tail act d b xs)
+    (mem : _root_.Surface.Arm.mk q body loc ∈ arms) :
+    ∀ s, ByRole.Room s (visit ((checkDepth-4)+1) (.pat q)) 1 .pattern := by
+  apply armRoom (sp := sp) (x := x) _ mem
+  intro s
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨witness⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨_,_,_,_,_,_,atJob,occ,_⟩ := here.path.slot witness selected slot
+  obtain ⟨_,_,_,_,_,_,_,bodyEq,_,_,pos,_⟩ := occ
+  obtain ⟨_,atIndex,hit⟩ := Option.bind_eq_some_iff.mp atJob.position
+  obtain ⟨ph⟩ := BodyHistory.phases witness
+  have row := lines ph (BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+    (List.mem_of_getElem? atIndex)
+  have file := ByRole.fileRoom (role := .pattern) (BodyLimits.roots_spanInjective selected) row.unit s
+  obtain ⟨item,src,decl⟩ := List.mem_flatMap.mp row.source
+  have room := ByRole.itemRoom (file.each (fun _ => ByRole.growsItem) item src) _ decl
+  rw [← (row.block _ hit).2.1,bodySites,bodyEq,show checkDepth = (checkDepth-1)+1 from rfl,
+    blockSites] at room
+  exact slotRoom (d := checkDepth-1) pos room
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
