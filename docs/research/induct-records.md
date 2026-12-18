@@ -1673,6 +1673,20 @@ constructor identifies the fields. `namedBudget` gives the same
 `RecordScan` as ordinary construction. The control derives the scan
 from the constructor run and enclosing visit for arbitrary supplied rows.
 
+## Checkpoint 107
+
+The lane-local `WrittenField` evidence now carries a `FieldRoute`.
+Its record case retains instantiation and the optional spread. Its
+named case fixes the post-resolution state, payload list and tag, and
+requires the matching resolution write after the complete row.
+
+The same indexed visit now protects the field's type and recording
+through either route. The input bounds come from the expected type,
+successful constructor resolution and checked payload list. The new
+control visits a match after a shorthand in a named literal and
+checks survival across the suffix and final path write. The shared
+statement judgments and checker lemmas are unchanged.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

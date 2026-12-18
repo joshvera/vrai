@@ -37,20 +37,20 @@ checks and generic instantiation. Its expectation comes from the
 checker's actual lookup, even if the requested declaration differs. -/
 theorem ExplicitSite.indexed (site : ExplicitSite d depth k c a m fs gs f g x e)
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
-    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
-    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid) :
+    (ty : raw.ty = .def_ id) (route : FieldRoute d b p args gs w id base fs a m mid) :
     ∃ u val v, WrittenField d b p args gs base s w u x e g ∧ BodyStmt.Frame u Γ c ∧
       (Check.exprAt d e (some g.ty)).run u = .ok (val,v) := by
   obtain ⟨pre,rest,u,v,val,pos,earlier,expr,later⟩ := site.checked
   have found := List.find?_some site.found
   have key : x.text = f.name := eq_of_beq found
-  refine ⟨u,val,v,.atEntry here.body ty start decl pos earlier (by rw [key]; exact site.decl)
-    expr later finish,?_,expr⟩
+  refine ⟨u,val,v,.atEntry here.body ty route pos earlier (by rw [key]; exact site.decl)
+    expr later,?_,expr⟩
   obtain ⟨body,within⟩ := earlier.scope (fieldScopes d pre)
-  have stable := body.trans start.scope.1
-  have effect := start.progress.trans earlier.progress
+  obtain ⟨preRow,same,caller⟩ := route.before
+  have stable := body.trans same
+  have effect := preRow.trans earlier.progress
   have lexical : BodyStmt.Guard.Lexical b u :=
-    ⟨within.trans start.scope.2,effect.cur,effect.record,by rw [stable],by rw [stable],by rw [stable]⟩
+    ⟨within.trans caller,effect.cur,effect.record,by rw [stable],by rw [stable],by rw [stable]⟩
   exact lexical.frame here.frame
 
 theorem ExplicitSite.value (site : ExplicitSite d depth k c a m fs gs f g x e)
@@ -165,11 +165,10 @@ has exactly the recorded signedness and width. -/
 theorem ExplicitSite.immediateType (site : ExplicitSite d depth k c a m fs gs f g x e)
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
-    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
-    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (ty : raw.ty = .def_ id) (route : FieldRoute d b p args gs w id base fs a m mid)
     (imm : immediate c e = true) :
     ∃ sign width, g.ty = .bv sign width ∧ c.tyAtRec c.unit e.sp = some g.ty := by
-  obtain ⟨u,val,v,field,frame,run⟩ := site.indexed here ty start decl finish
+  obtain ⟨u,val,v,field,frame,run⟩ := site.indexed here ty route
   obtain ⟨t,read,compat,_⟩ := BodyStmt.TypeWrite.agreement run frame.recording
     (here.path.writtenSurvives selected field run)
   have bits : ∃ sign width, t = .bv sign width := by
@@ -192,8 +191,7 @@ supplies this read even when the child is a leaf. -/
 theorem ExplicitSite.nestedScan (site : ExplicitSite d depth k c a m fs gs f g x e)
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
-    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
-    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (ty : raw.ty = .def_ id) (route : FieldRoute d b p args gs w id base fs a m mid)
     (nested : natNested g.ty = true) (plain : c.wantAtRec c.unit e.sp = none) :
     ∃ src j, c.tyAtRec c.unit e.sp = some src ∧
       BodyLimits.conversion (scanCx c) e.sp 64 src g.ty = .ok () ∧
@@ -202,11 +200,11 @@ theorem ExplicitSite.nestedScan (site : ExplicitSite d depth k c a m fs gs f g x
     cases imm : immediate c e with
     | false => rfl
     | true =>
-      obtain ⟨_,_,bits,_⟩ := site.immediateType here selected ty start decl finish imm
+      obtain ⟨_,_,bits,_⟩ := site.immediateType here selected ty route imm
       rw [bits] at nested
       contradiction
   obtain ⟨j,eq,scan⟩ := site.value regular
-  obtain ⟨u,val,v,field,frame,run⟩ := site.indexed here ty start decl finish
+  obtain ⟨u,val,v,field,frame,run⟩ := site.indexed here ty route
   obtain ⟨src,read,_,_⟩ := BodyStmt.TypeWrite.agreement run frame.recording
     (here.path.writtenSurvives selected field run)
   refine ⟨src,j,read,?_,eq,scan⟩
@@ -441,13 +439,12 @@ theorem ExplicitSite.visit {σ : Ty} {j : Nat}
     (site : ExplicitSite d depth k c a m fs gs f g x e)
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none)
-    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
-    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (ty : raw.ty = .def_ id) (route : FieldRoute d b p args gs w id base fs a m mid)
     (layout : c.lay g.ty = .ok σ) (room : j+4 ≤ fuel)
     (scan : Scanned depth (scanCx c) j (.value e)) :
     ∃ i u r q v z, d = i+2 ∧ WrittenField d b p args gs base s w u x e g ∧
       Visit rs i u e (some g.ty) r q v z (fuel-4) Γ c σ := by
-  obtain ⟨u,v,z,field,frame,expr⟩ := site.indexed here ty start decl finish
+  obtain ⟨u,v,z,field,frame,expr⟩ := site.indexed here ty route
   have path : ValuePath rs Γ c d u e (some g.ty) (fuel-4) := by
     refine .written ?_ plain field
     rw [Nat.sub_add_cancel (by omega : 4 ≤ fuel)]

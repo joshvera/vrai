@@ -138,7 +138,7 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
     (site : ExplicitSite d depth 2 c a m fs gs f g x (.mk (.unary .neg (.mk (.int i) t)) u))
     (read : c.tyAtRec c.unit u = some (.bv true 8)) : g.ty = .bv true 8 := by
-  obtain ⟨_,_,_,recorded⟩ := site.immediateType here selected ty start decl finish (by
+  obtain ⟨_,_,_,recorded⟩ := site.immediateType here selected ty (.record start decl finish) (by
     simp only [BodyLimits.Failure.immediate,BodyLimits.typed,_root_.Surface.Expr.sp,
       _root_.Surface.Expr.k,read])
   exact Option.some.inj (recorded.symm.trans read)
@@ -158,7 +158,7 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
       BodyLimits.conversion (BodyStmt.scanCx c) e.sp 64 src (.tuple [.nat,.int]) = .ok () ∧
       k = j+2 ∧ BodyLimits.Scanned depth (BodyStmt.scanCx c) j (.value e) := by
   rw [← target]
-  exact site.nestedScan here selected ty start decl finish (by rw [target]; rfl) plain
+  exact site.nestedScan here selected ty (.record start decl finish) (by rw [target]; rfl) plain
 
 -- A previously checked option of Nat still takes the nested
 -- destination branch even though the stored type is identical.
@@ -998,7 +998,7 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     have site : ExplicitSite d depth k c a m fs [(y,none),(x,some e)]
         ⟨x.text,.range lo hi⟩ ⟨x.text,.range lo hi⟩ x e :=
       ⟨List.mem_of_find?_eq_some hit,found,hit,⟨pre,rest,u,v,_,pos,first,run,last⟩,sc,same,child,dest⟩
-    exact site.indexed here ty start decl finish
+    exact site.indexed here ty (.record start decl finish)
 
 -- Reopen a nested match after a shorthand, using the site's
 -- own scan. The path also protects its recording through the spread.
@@ -1024,7 +1024,37 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
   obtain ⟨j,rfl,scan⟩ := site.value (by
     simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
     split <;> first | contradiction | rfl)
-  obtain ⟨i,u,r,q,v,z,eq,_,sub⟩ := site.visit here plain ty start decl finish layout room scan
+  obtain ⟨i,u,r,q,v,z,eq,_,sub⟩ := site.visit here plain ty (.record start decl finish) layout room scan
+  exact ⟨i,u,r,q,v,z,eq,sub,sub.survives selected trivial⟩
+
+-- A match after a named shorthand survives later fields and the
+-- final constructor write at the enclosing path.
+example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ σ : TypedTLA.Ty} {d depth k fuel id tag : Nat}
+    {raw result : Check.V} {p args s w t} {x y : Ident} {arg : SExpr} {arms : Arms}
+    {cs rest f g}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args
+      ((y,none)::(x,some (.mk (.match_ arg arms) t))::rest) none) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (room : k+2 ≤ fuel)
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,tag),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (complete : CompleteRow (cs.getD [])[tag]!.fields
+      ((y,none)::(x,some (.mk (.match_ arg arms) t))::rest))
+    (note : (Check.noteRes p.span (.ctor (.def_ id) tag)).run m = .ok ((),mid))
+    (site : ExplicitSite d depth k c u m (cs.getD [])[tag]!.fields
+      ((y,none)::(x,some (.mk (.match_ arg arms) t))::rest) f g x (.mk (.match_ arg arms) t))
+    (layout : c.lay g.ty = .ok σ) :
+    ∃ i u r q v z, d = i+2 ∧
+      Visit rs i u (.mk (.match_ arg arms) t) (some g.ty) r q v z (fuel-4) Γ c σ ∧
+      BodyStmt.TypeWrite.Survives c z t := by
+  obtain ⟨j,rfl,scan⟩ := site.value (by
+    simp only [BodyLimits.Failure.immediate,_root_.Surface.Expr.k]
+    split <;> first | contradiction | rfl)
+  obtain ⟨i,u,r,q,v,z,eq,_,sub⟩ := site.visit here plain ty
+    (.named start ctor ctors complete note) layout room scan
   exact ⟨i,u,r,q,v,z,eq,sub,sub.survives selected trivial⟩
 
 -- The same override under a computed base retains its match
@@ -1079,7 +1109,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs none) s) τ := by
   refine scannedExplicit here selected plain scan ty start decl rows (.whole full) explicit ?_
   intro _ _ f g x e σ site layout
-  refine closeWritten here plain fits smaller ty start decl (.whole full) ?_ site layout
+  refine closeWritten here plain fits smaller ty (.record start decl (.whole full)) ?_ site layout
   intro f g x e σ hit lay miss
   apply False.elim
   apply miss
@@ -1229,7 +1259,7 @@ example {st b a m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : C
     FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs := by
   refine closeComputed here plain room smaller ty start decl rows check layout run nonvar ?_
   intro f g x e σ site lay
-  refine here.otherFields (cx := c.deeper) selected ty start decl (.update check) names
+  refine here.otherFields (cx := c.deeper) selected ty (.record start decl (.update check)) names
     rfl ?_ site lay
   have held : ComputedBase Γ c d b p args gs s w spread τ fuel :=
     .checked (.atEnd here.body ty start decl rows check) layout room run nonvar
@@ -1981,6 +2011,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ExplicitSite.value, ``RecordScan.explicitFields,
     ``RowStart.progress, ``RowChecks.progress, ``ExplicitSite.indexed,
     ``ExplicitSite.visit,
+    ``FieldRoute.before, ``RowStart.index,
     ``ExplicitSite.computedVisit,
     ``ValuePath.writtenSurvives, ``ExplicitSite.immediateType,
     ``ExplicitSite.nestedScan,

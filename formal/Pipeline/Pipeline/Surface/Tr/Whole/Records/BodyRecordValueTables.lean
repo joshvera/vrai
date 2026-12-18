@@ -120,13 +120,16 @@ private theorem Ends.written {p args gs base u x g}
     (field : WrittenField d b p args gs base s want u x e g) :
     Ends st d u e (some g.ty) := by
   obtain ⟨_,_,body,post⟩ := Ends.body (d := d+2) done
-  obtain ⟨run,_,_,_,_,_,_,expr,later,finish⟩ := field
+  obtain ⟨run,_,route,_,_,_,expr,later⟩ := field
   rw [run] at body
   cases body
   refine ⟨_,_,expr,later.progress.during.trans ?_⟩
-  cases finish with
-  | whole => exact post
-  | update run => exact (tailInterval run ((Pass.step d).exprAt _ _)).trans post
+  cases route with
+  | named _ _ _ _ note => exact (tailInterval note (Pass.Safe.noteRes _ _)).trans post
+  | record _ _ finish =>
+    cases finish with
+    | whole => exact post
+    | update run => exact (tailInterval run ((Pass.step d).exprAt _ _)).trans post
 
 private theorem pathEnd (path : ValuePath rs Γ c d b e want n)
     (selected : BodyLimits.roots st = .ok rs) : Ends st d b e want := by

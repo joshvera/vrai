@@ -102,14 +102,13 @@ theorem closeWritten
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (smaller : SmallerValues rs Φ Γ c (d+1))
-    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
-    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (ty : raw.ty = .def_ id) (route : FieldRoute d b p args gs w id base fs a m mid)
     (other : OtherFields d depth (n-2) Φ Γ c a m fs gs) :
     FieldValues d depth (n-2) Φ Γ c a m fs gs := by
   apply closeOrdinary other
   intro f g x e σ j site layout cost scan
   obtain ⟨i,u,r,q,v,z,eq,_,sub⟩ :=
-    site.visit here plain ty start decl finish layout (by omega) scan
+    site.visit here plain ty route layout (by omega) scan
   exact smaller (by omega) sub (by omega) scan
 
 /-- Local shorthand construction shares the smaller value induction
@@ -131,7 +130,7 @@ theorem scannedLocalRow
   obtain ⟨k,rfl,pass⟩ := structBudget layout scan
   obtain ⟨_,written⟩ := pass.checkedRow (term := (none : Option (Tm Φ Γ (Front.tupTy ts))))
     layout slots here.frame.scope start rows (.whole full) rfl
-    (closeWritten here plain fits smaller ty start decl (.whole full) other) names locals
+    (closeWritten here plain fits smaller ty (.record start decl (.whole full)) other) names locals
   exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
     ⟨_,Families.Records.construct layout written p args⟩
 
@@ -162,7 +161,7 @@ theorem scannedLocalUpdate {spread : SExpr}
     obtain ⟨term,_,run,isVar⟩ := child check (pass.2 _ rfl)
     obtain ⟨_,written⟩ := pass.checkedRow (term := some term)
       layout slots here.frame.scope start rows (.update check) rfl
-      (closeWritten here plain fits smaller ty start decl (.update check) other) names locals
+      (closeWritten here plain fits smaller ty (.record start decl (.update check)) other) names locals
     exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
       ⟨_,Families.Records.update layout run isVar written p args⟩
 
@@ -184,8 +183,7 @@ locals, but the field's recorded type and conversion scan are shared. -/
 theorem Visit.otherFields {k : Nat} {Δ : TyEnv} {cx : Cx}
     (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
     (selected : BodyLimits.roots st = .ok rs)
-    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
-    (decl : a.types[id]!.kind = .struct fs) (finish : RowFinish d id fs gs m base mid)
+    (ty : raw.ty = .def_ id) (route : FieldRoute d b p args gs w id base fs a m mid)
     (names : (fs.map (·.name)).Nodup) (same : scanCx cx = scanCx c)
     (child : ∀ {f g x e σ j}, ExplicitSite d depth k cx a m fs gs f g x e →
       cx.lay g.ty = .ok σ → k = j+2 → Scanned depth (scanCx cx) j (.value e) →
@@ -207,7 +205,7 @@ theorem Visit.otherFields {k : Nat} {Δ : TyEnv} {cx : Cx}
     rw [same]
   cases imm : immediate cx rhs with
   | true =>
-    obtain ⟨_,_,bits,read⟩ := original.immediateType here selected ty start decl finish
+    obtain ⟨_,_,bits,read⟩ := original.immediateType here selected ty route
       (immCx.symm.trans imm)
     exact False.elim (pending (DirectBits.ofImmediate site bits layout (readCx.trans read) imm))
   | false =>
@@ -218,8 +216,7 @@ theorem Visit.otherFields {k : Nat} {Δ : TyEnv} {cx : Cx}
     rw [imm] at active
     rw [active,ite_eq_left rfl]
     simp only [Bool.false_or,Bool.and_eq_true,Option.isNone_iff_eq_none] at active
-    obtain ⟨src,j,read,scan,cost,value⟩ := original.nestedScan here selected ty start decl
-      finish active.1 (wantCx.symm.trans active.2)
+    obtain ⟨src,j,read,scan,cost,value⟩ := original.nestedScan here selected ty route active.1 (wantCx.symm.trans active.2)
     have lay : Front.lay cx.st Front.layDepth f.ty = some σ := by
       rw [Cx.lay] at layout
       split at layout <;> cases layout
@@ -249,7 +246,7 @@ theorem Visit.flatRow {k : Nat}
     cases imm : immediate c e with
     | false => rfl
     | true =>
-      obtain ⟨_,_,bits,read⟩ := site.immediateType here selected ty start decl finish imm
+      obtain ⟨_,_,bits,read⟩ := site.immediateType here selected ty (.record start decl finish) imm
       rw [← same] at bits read
       exact False.elim (pending (DirectBits.ofImmediate site bits layout read imm))
   cases base with
@@ -320,7 +317,7 @@ theorem ExplicitSite.computedVisit {f g x spread} {σ : Ty} {j k : Nat}
   have original : ExplicitSite d depth k c a m fs gs f g x e :=
     ⟨site.member,site.found,site.decl,site.checked,site.passed⟩
   obtain ⟨i,u,r,q,v,z,rfl,field,sub⟩ :=
-    original.visit here plain ty start decl finish layout room scan
+    original.visit here plain ty (.record start decl finish) layout room scan
   have path : ValuePath rs (Γ.extend (c.temp "base") τ) c.deeper (i+2) u e (some g.ty) (fuel-4) := by
     have cost := Nat.sub_add_cancel (by omega : 4 ≤ fuel)
     exact .computed (by rw [cost]; exact here.path) plain field (by rw [cost]; exact held)
@@ -356,10 +353,10 @@ theorem Visit.indexedFields
   have names := (here.publications layout.decl).names
   have ordinary : OtherFields d (depth-1) k Φ Γ c a m fs gs := by
     intro f g x e σ site lay
-    refine here.otherFields selected ty start decl finish names rfl ?_ site lay
+    refine here.otherFields selected ty (.record start decl finish) names rfl ?_ site lay
     intro f' g' x' e' σ' j hit slot cost value
     obtain ⟨i,u,r,q,v,z,level,_,sub⟩ :=
-      hit.visit here plain ty start decl finish slot (by omega) value
+      hit.visit here plain ty (.record start decl finish) slot (by omega) value
     exact smaller (by omega) sub (by omega) value
   cases base with
   | none => exact @ordinary
@@ -367,7 +364,7 @@ theorem Visit.indexedFields
     intro v check _ term run
     refine ⟨fun _ => @ordinary,?_⟩
     intro nonvar f g x e σ site lay
-    refine here.otherFields (cx := c.deeper) selected ty start decl finish names rfl ?_ site lay
+    refine here.otherFields (cx := c.deeper) selected ty (.record start decl finish) names rfl ?_ site lay
     have held : ComputedBase Γ c d b p args gs s w spread τ fuel :=
       .checked (.atEnd here.body ty start decl rows check) (by rw [eq]; exact layout.lay)
         fits run nonvar
@@ -446,9 +443,7 @@ theorem Visit.namedPayload {t i u cs}
     c.literalCtor t (some (.ctor t i)) = some (i,(cs.getD [])[i]!.fields) := by
   obtain ⟨valid,expect⟩ := here.path.index selected
   have inputs : Index.State (Index.extent a) a ∧ Index.Good (Index.extent a) w := by
-    rcases start with rfl | ⟨_,_,_,_,_,_,inst⟩
-    · exact ⟨valid,expect⟩
-    obtain ⟨le,ok,_⟩ := (Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) valid inst
+    obtain ⟨le,ok⟩ := start.index valid
     exact ⟨ok,Index.Bound.more le expect⟩
   have suffix := rows.tables.trans (((BodyHistory.Pass.Safe.noteRes _ _).tables note).trans
     (here.tables selected))
@@ -628,7 +623,7 @@ theorem scannedStruct
     rcases direct with explicit | locals
     · refine scannedExplicit here selected plain scan rfl start decl rows finish explicit ?_
       intro _ _
-      have close := closeWritten (depth := depth-1) here plain fits smaller rfl start decl finish
+      have close := closeWritten (depth := depth-1) here plain fits smaller rfl (.record start decl finish)
       cases base with
       | none =>
         intro f g x e σ site layout

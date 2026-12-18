@@ -290,7 +290,7 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
   | spread _ plain _ ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => spreadValue scan plain regular)
   | written _ plain field ih | computed _ plain field _ ih =>
-    obtain ⟨_,_,_,_,rfl,_,_,_,_,_⟩ := field
+    obtain ⟨_,_,_,rfl,_,_,_,_⟩ := field
     exact descend (ih (notImmediate trivial) rfl)
       (fun scan => writtenValue scan plain (List.mem_append_right _ (.head _)) regular)
   | firstField _ plain _ _ _ ih =>

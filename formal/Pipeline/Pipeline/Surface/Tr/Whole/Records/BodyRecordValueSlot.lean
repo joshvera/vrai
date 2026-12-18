@@ -336,7 +336,7 @@ theorem ValueSlot.written {p args gs base key g}
     (slot : ValueSlot x u d z e (some g.ty))
     (field : WrittenField d b p args gs base s w z key e g) :
     ValueSlot x u (d+4) b (.mk (.struct p args gs base) s) w := by
-  obtain @⟨pre,rest,a,fs,val,v,m,mid,raw,id,body,_,start,_,rfl,earlier,_,expr,later,finish⟩ := field
+  obtain @⟨pre,rest,a,fs,val,v,m,mid,raw,id,body,_,route,rfl,earlier,_,expr,later⟩ := field
   refine enclose (d := d+2) (sites := fun n => do
     add .resolution p.span
     args.forM fun t => visit n (.ty t)
@@ -372,23 +372,31 @@ theorem ValueSlot.written {p args gs base key g}
   obtain ⟨params,fields⟩ := more.split types (Cost.seq front cost)
   obtain ⟨prior,fields⟩ := fields.split front cost
   obtain ⟨one,post⟩ := fields.split (slot.cost n) (Grows.seq tail spread)
-  have atRow : State k a := by
+  have beginRow : ∀ {q}, RowStart d p args b q → State k q := by
+    intro q start
     rcases start with rfl | ⟨_,_,_,_,_,_,inst⟩
     · exact initial
     have good : Good k args := fun t mem => child.ty (d := n) (fun _ =>
       (params.none types).each (fun _ => growsVisit) t mem)
     exact ((step d).instGenericAt _ _ _ good initial inst).1
+  have atRow : State k a := by
+    cases route with
+    | record start => exact beginRow start
+    | named start ctor => exact ((step d).resolveCtorAt _ _ (beginRow start) ctor).1
   have first := otherFields earlier (prior.none front) atRow
-  have record := (start.progress.trans earlier.progress).record.trans active
+  have record := (route.before.1.trans earlier.progress).record.trans active
   obtain ⟨h,saved⟩ := slot.protect first record one expr
   obtain ⟨last,baseRoom⟩ := post.split tail spread
   have after := otherFields later (last.none tail) h
   refine ⟨?_,saved⟩
-  cases finish with
-  | whole => exact after
-  | update check =>
-    exact ((step d).exprAt _ _ (child.expr (d := n) (fun _ =>
-      (baseRoom.none spread).opt _ rfl)) after check).1
+  cases route with
+  | named _ _ _ _ note => exact (Safe.noteRes _ _ after note).1
+  | record _ _ finish =>
+    cases finish with
+    | whole => exact after
+    | update check =>
+      exact ((step d).exprAt _ _ (child.expr (d := n) (fun _ =>
+        (baseRoom.none spread).opt _ rfl)) after check).1
 
 /-- The enclosing wrappers follow the checked base immediately.
 Instantiation and all earlier explicit and shorthand writes must

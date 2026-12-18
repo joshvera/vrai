@@ -327,6 +327,33 @@ theorem RowChecks.progress {fields} (rows : RowChecks d fields b gs z) : Progres
     | explicit expr => exact (((step d).exprAt _ _).progress expr).trans ih
     | shorthand path _ => exact (((step d).pathExprAt _ _).progress path).trans ih
 
+/-- The effects around a checked row. A named payload resolves its
+constructor before the first entry and records that same tag after
+the last one. A spread is possible only on the record route. -/
+inductive FieldRoute (d : Nat) (b : St) (p : _root_.Surface.Path) (args : List TypeExpr)
+    (gs : Entries) (w : Option Check.Ty) (id : Nat) :
+    Option SExpr → List Check.Field → St → St → St → Prop where
+  | record {a fields m base mid} (start : RowStart d p args b a)
+      (decl : a.types[id]!.kind = .struct fields)
+      (finish : RowFinish d id fields gs m base mid) :
+      FieldRoute d b p args gs w id base fields a m mid
+  | named {a i u cs m mid} (start : RowStart d p args b a)
+      (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+      (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+      (complete : CompleteRow (cs.getD [])[i]!.fields gs)
+      (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid)) :
+      FieldRoute d b p args gs w id none (cs.getD [])[i]!.fields u m mid
+
+theorem FieldRoute.before {p args w id base fs a m mid}
+    (route : FieldRoute d b p args gs w id base fs a m mid) :
+    Progress true b a ∧ a.body = b.body ∧ a.within = b.within := by
+  cases route with
+  | record start => exact ⟨start.progress,start.scope⟩
+  | named start ctor =>
+    obtain ⟨scope,owner⟩ := resolverScope ctor
+    exact ⟨start.progress.trans (((step d).resolveCtorAt _ _).progress ctor),
+      scope.trans start.scope.1,owner.trans start.scope.2⟩
+
 /-- The selected field is checked at u, after instantiation and the
 written prefix. The suffix and optional spread end at the result of
 the enclosing checker call, before its recording wrappers. -/
@@ -336,14 +363,12 @@ inductive WrittenField (d : Nat) (b : St) (p : _root_.Surface.Path) (args : List
   | atEntry {pre rest a fields val v m mid raw} {id : Nat}
       (body : (Check.exprBodyAt (d+2) (.mk (.struct p args gs base) s) w).run b = .ok (raw,mid))
       (ty : raw.ty = .def_ id)
-      (start : RowStart d p args b a)
-      (record : a.types[id]!.kind = .struct fields)
+      (route : FieldRoute d b p args gs w id base fields a m mid)
       (position : gs = pre ++ (x,some e)::rest)
       (earlier : RowChecks d fields a pre u)
       (lookup : fields.find? (·.name == x.text) = some g)
       (expr : (Check.exprAt d e (some g.ty)).run u = .ok (val,v))
-      (later : RowChecks d fields v rest m)
-      (finish : RowFinish d id fields gs m base mid) :
+      (later : RowChecks d fields v rest m) :
       WrittenField d b p args gs base s w u x e g
 
 /-- Unlike an explicit field, the spread starts after *all* entries.

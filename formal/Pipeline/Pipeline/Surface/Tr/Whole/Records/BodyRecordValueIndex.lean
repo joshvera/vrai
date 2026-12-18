@@ -77,14 +77,18 @@ private theorem prefixIndex {fs gs} (rows : RowChecks d fs b gs z)
       obtain ⟨more,last⟩ := ih ok (Bound.more le fields)
       exact ⟨Extent.trans le more,last⟩
 
+theorem RowStart.index {p args a} (start : RowStart d p args b a)
+    (valid : State (extent b) b) : extent b ≤ extent a ∧ State (extent a) a := by
+  rcases start with rfl | ⟨_,_,_,_,_,_,run⟩
+  · exact ⟨Extent.refl _,valid⟩
+  obtain ⟨le,ok,_⟩ := (step d).instGenericAt _ _ _ (Extent.refl _) valid run
+  exact ⟨le,ok⟩
+
 private theorem rowIndex {p args a id fs gs} (start : RowStart d p args b a)
     (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs z)
     (valid : State (extent b) b) :
     State (extent z) z ∧ Good (extent z) fs ∧ Good (extent z) (Check.Ty.def_ id) := by
-  have first : State (extent a) a := by
-    rcases start with rfl | ⟨_,_,_,_,_,_,run⟩
-    · exact valid
-    exact ((step d).instGenericAt _ _ _ (Extent.refl _) valid run).2.1
+  have first := (start.index valid).2
   have kind := Good.kind (Good.arrayBang (i := id) first.types (by checker_index))
   rw [decl] at kind
   have fields := Good.records kind
@@ -98,11 +102,25 @@ private theorem rowIndex {p args a id fs gs} (start : RowStart d p args b a)
 
 private theorem writtenIndex {p args gs base s x g}
     (field : WrittenField d b p args gs base s want z x e g)
-    (valid : State (extent b) b) :
+    (valid : State (extent b) b) (expect : Good (extent b) want) :
     State (extent z) z ∧ Good (extent z) (some g.ty) := by
-  obtain @⟨_,_,a,fs,_,_,_,_,_,id,_,_,start,decl,_,earlier,lookup,_,_,_⟩ := field
-  obtain ⟨after,fields,_⟩ := rowIndex start decl earlier valid
-  exact ⟨after,Good.some (Good.field (fields _ (List.mem_of_find?_eq_some lookup)))⟩
+  obtain @⟨_,_,a,fs,_,_,_,_,_,id,_,_,route,_,earlier,lookup,_,_⟩ := field
+  have seen : State (extent z) z ∧ Good (extent z) fs := by
+    cases route with
+    | record start decl =>
+      obtain ⟨after,fields,_⟩ := rowIndex start decl earlier valid
+      exact ⟨after,fields⟩
+    | @named _ i _ cs _ _ start ctor ctors =>
+      obtain ⟨le,first⟩ := start.index valid
+      obtain ⟨_,ok,hit⟩ := (step d).resolveCtorAt _ _ (Bound.more le expect)
+        (Extent.refl _) first ctor
+      obtain ⟨_,_,values⟩ := Safe.variantCtors (.def_ id) (by checker_index)
+        (Extent.refl _) ok ctors
+      have fields : Good (extent a) (cs.getD [])[i]!.fields :=
+        Good.fields (Good.bang (Good.getD values Good.nil) (Good.makeCtor Good.nil))
+      obtain ⟨more,after⟩ := prefixIndex earlier ok fields
+      exact ⟨after,Bound.more more fields⟩
+  exact ⟨seen.1,Good.some (Good.field (seen.2 _ (List.mem_of_find?_eq_some lookup)))⟩
 
 theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
     (selected : BodyLimits.roots st = .ok rs) :
@@ -123,7 +141,7 @@ theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
     obtain ⟨_,_,start,decl,rows,_⟩ := last
     obtain ⟨after,_,owner⟩ := rowIndex start decl rows ih.1
     exact ⟨after,Good.some owner⟩
-  | written _ _ field ih | computed _ _ field _ ih => exact writtenIndex field ih.1
+  | written _ _ field ih | computed _ _ field _ ih => exact writtenIndex field ih.1 ih.2
   | firstField _ _ record _ lookup ih =>
     have row := ih.1.types _ (Array.mem_toList_iff.mpr (Array.mem_of_getElem? record))
     have fields := Good.records (Good.kind row)
