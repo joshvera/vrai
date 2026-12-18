@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 99
+# F0019 expression induction, #440 checkpoint 100
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,23 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 100, intrinsic stamps and sibling joins
+
+For an inner-only check, use `ordinaryInner` with the actual body
+and inner runs. The stamp preserves the recording mode and both
+ordinary observations under the same address support used for
+`Trace.ordinarySuffix`. It never writes a destination. A change to
+the ordinary type table requires ordinary mode and an insertion at
+the checked expression's own address.
+
+`ordinarySibling` applies this to a successful `pairRhsAt`. It
+recovers the actual intrinsic run, including its depth and sibling
+expectation. The join may coerce both values but leaves the state
+unchanged by `joinedState`. This covers the suffix without requiring
+a separate `expectedV` call. For the shared traversal, the body
+interval and support at its exit still need to come from descent.
+There are 21 open obligations.
 
 ### Checkpoint 99, value suffixes at the same address
 

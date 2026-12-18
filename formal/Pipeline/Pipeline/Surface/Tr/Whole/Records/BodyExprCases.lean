@@ -733,24 +733,26 @@ def ordinaryType (s : St) (j : Nat) (sp : Span) := s.tyAt.get? (j,sp.lo,sp.hi)
 def ordinaryWant (s : St) (j : Nat) (sp : Span) := s.wantAt.get? (j,sp.lo,sp.hi)
 
 set_option maxHeartbeats 1000000 in
-/-- At an instance or synthetic site the intrinsic stamp can set a
-keyed type or clash. Its diagnostic log is separate from tyAt. -/
-private theorem keyedInner {a : St}
+/-- Intrinsic recording preserves the recording mode and destination
+table. Only an ordinary stamp can change the ordinary type table. -/
+private theorem innerWrites {m : St}
     (body : (Check.exprBodyAt i e w).run b = .ok (r,u))
-    (inner : (Check.exprInnerAt (i+1) e w).run b = .ok (r,a))
-    (keyed : (u.inMono || u.synthetic) = true) :
-    (a.inMono || a.synthetic) = true ∧ a.tyAt = u.tyAt ∧ a.wantAt = u.wantAt := by
+    (inner : (Check.exprInnerAt (i+1) e w).run b = .ok (r,m)) :
+    Mode.ofState m = Mode.ofState u ∧ m.wantAt = u.wantAt ∧
+    (m.tyAt = u.tyAt ∨ (u.inMono || u.synthetic) = false ∧
+      m.tyAt = u.tyAt.insert (u.cur,e.sp.lo,e.sp.hi) r.ty) := by
   rw [Check.exprInnerAt,StateT.run_bind,body,BodyHistory.okBind] at inner
   dsimp only at inner
   cases recOn : u.record <;> cases inst : u.inMono <;> cases syn : u.synthetic
-  all_goals simp only [inst,syn,Bool.false_or,Bool.true_or,Bool.false_eq_true] at keyed
   all_goals
     repeat' first
       | split at inner
       | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
           Check.unit,pure_bind,recOn,inst,syn,Bool.false_and,Bool.true_and,Bool.false_or,
           Bool.true_or,Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at inner
-  all_goals cases inner <;> exact ⟨by simp [inst,syn],rfl,rfl⟩
+  all_goals
+    cases inner <;> refine ⟨by simp only [Mode.ofState, *],rfl,?_⟩
+    all_goals first | exact .inl rfl | exact .inr ⟨by simp [*],rfl⟩
 
 set_option maxHeartbeats 1000000 in
 private theorem keyedExpected (run : (Check.expectedV e r w).run u = .ok (v,z))
@@ -778,9 +780,66 @@ theorem Trace.keyedOrdinary (trace : Trace i b e w r u v z)
     (keyed : (u.inMono || u.synthetic) = true) :
     z.tyAt = u.tyAt ∧ z.wantAt = u.wantAt := by
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
-  obtain ⟨mode,ty,want⟩ := keyedInner trace.body inner keyed
+  obtain ⟨same,want,write⟩ := innerWrites trace.body inner
+  have mode := (congrArg (fun x : Mode => x.instance_ || x.synthetic) same).trans keyed
+  have ty := write.resolve_right (by rintro ⟨no,_⟩; rw [keyed] at no; contradiction)
   obtain ⟨ty',want'⟩ := keyedExpected meet mode
   exact ⟨ty'.trans ty,want'.trans want⟩
+
+private theorem ordinaryApart {a : Address}
+    (body : (Check.exprBodyAt i e w).run b = .ok (r,u))
+    (plain : a.owner = none) (supported : Good (⟨a,Mode.ofState u⟩ : Focus) e)
+    (ordinary : (u.inMono || u.synthetic) = false) :
+    (u.cur,e.sp.lo,e.sp.hi) ≠ (a.unit,a.span.lo,a.span.hi) := by
+  have real : e.k ≠ .hole := by
+    intro bad
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ => rw [Check.exprBodyAt.eq_def] at body; dsimp only at body; rw [bad] at body; contradiction
+  intro eq
+  obtain ⟨unit,span⟩ := Prod.mk.inj eq
+  apply Good.span supported real ⟨unit,by simp [Mode.owner,Mode.ofState,ordinary,plain]⟩
+  exact congrArg (fun p => Span.mk p.1 p.2) span
+
+/-- Paired operands and bit-vector probes can finish at the intrinsic
+stamp. This does not require any successful expected-value check. -/
+theorem ordinaryInner {a : Address} {m : St}
+    (body : (Check.exprBodyAt i e w).run b = .ok (r,u))
+    (inner : (Check.exprInnerAt (i+1) e w).run b = .ok (r,m))
+    (plain : a.owner = none) (supported : Good (⟨a,Mode.ofState u⟩ : Focus) e) :
+    Mode.ofState m = Mode.ofState u ∧
+    ordinaryType m a.unit a.span = ordinaryType u a.unit a.span ∧
+    ordinaryWant m a.unit a.span = ordinaryWant u a.unit a.span := by
+  obtain ⟨same,want,write⟩ := innerWrites body inner
+  refine ⟨same,?_,by simp [ordinaryWant,want]⟩
+  rcases write with ty | ⟨ordinary,ty⟩
+  · simp [ordinaryType,ty]
+  · have ne := ordinaryApart body plain supported ordinary
+    simp only [ordinaryType,ty,Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert,
+      beq_iff_eq,ne,↓reduceIte]
+
+/-- The successful sibling join can coerce both returned values.
+Its final state still has the observations from before the stamp. -/
+theorem ordinarySibling {a : Address} {l p q : V}
+    (run : (Check.pairRhsAt i l e).run b = .ok ((p,q),z)) (plain : a.owner = none) :
+    ∃ d x t, i = d+2 ∧
+      (Check.exprBodyAt d e (some (Check.siblingTy l.ty))).run b = .ok (x,t) ∧
+      Mode.ofState z = Mode.ofState t ∧
+      (Good (⟨a,Mode.ofState t⟩ : Focus) e →
+        ordinaryType z a.unit a.span = ordinaryType t a.unit a.span ∧
+        ordinaryWant z a.unit a.span = ordinaryWant t a.unit a.span) := by
+  cases i with
+  | zero => rw [Check.pairRhsAt] at run; contradiction
+  | succ i =>
+    rw [Check.pairRhsAt.eq_def] at run
+    obtain ⟨x,m,inner,join⟩ := bindRun run
+    cases i with
+    | zero => rw [Check.exprInnerAt] at inner; contradiction
+    | succ d =>
+      obtain ⟨t,body⟩ := innerRun inner
+      rw [joinedState join]
+      exact ⟨d,x,t,rfl,body,(innerWrites body inner).1,
+        fun supported => (ordinaryInner body inner plain supported).2⟩
 
 /-- Use actual mode support for both observations. A direct site
 must be disjoint only when it can write the ordinary table. -/
@@ -793,17 +852,7 @@ theorem Trace.ordinarySuffix {a : Address} (trace : Trace i b e w r u v z)
     obtain ⟨ty,want⟩ := trace.keyedOrdinary keyed
     simp [ordinaryType,ordinaryWant,ty,want]
   | false =>
-    have real : e.k ≠ .hole := by
-      intro bad
-      have body := trace.body
-      cases i with
-      | zero => rw [Check.exprBodyAt] at body; contradiction
-      | succ => rw [Check.exprBodyAt.eq_def] at body; dsimp only at body; rw [bad] at body; contradiction
-    have ne : (u.cur,e.sp.lo,e.sp.hi) ≠ (a.unit,a.span.lo,a.span.hi) := by
-      intro eq
-      obtain ⟨unit,span⟩ := Prod.mk.inj eq
-      apply Good.span supported real ⟨unit,by simp [Mode.owner,Mode.ofState,keyed,plain]⟩
-      exact congrArg (fun p => Span.mk p.1 p.2) span
+    have ne := ordinaryApart trace.body plain supported keyed
     have other := trace.otherSite (key := "") (u := a.unit) (sp := a.span) ne
     exact ⟨congrArg Prod.fst other,congrArg (fun x => x.2.2.1) other⟩
 
