@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Expr.Scalar
 import Pipeline.Surface.Tr.Whole.Records.BodySites
 
 /-! F0019, #440. Evaluate source observations needed for enumerations.
@@ -192,6 +193,16 @@ def member (sub : Cx → Env → Option Fact → Expr → Eval) (n : Nat)
       | _ => .error (.failed msg)
     | _ => .error (.failed msg)
 
+/-- The operand of an unsuffixed literal is an Int. Its negation is
+checked at the result width, so negating MIN can produce a valid u64.
+A fixed-width result cannot serve as a quoted Int key. -/
+def negate (c : Cx) (s : Span) (i : Int) : Eval :=
+  match bvAt c s with
+  | none => checked (-i)
+  | some (sg,w) =>
+    if TypedTLA.inBvBounds sg w (-i) then .ok .unquotable
+    else .error (.failed "negation outside fixed-width range")
+
 /-- Unfold one constructor with `rw [observe_mk, Observation.step]`. All recursive calls use the same predecessor depth. -/
 def step (n : Nat) (sub : Cx → Env → Option Fact → Expr → Eval)
     (c : Cx) (env : Env) (receiver : Option Fact) (s : Span) (k : ExprKind) : Eval := do
@@ -212,10 +223,10 @@ def step (n : Nat) (sub : Cx → Env → Option Fact → Expr → Eval)
       | _ => throw .unknown
     | .unary .neg (.mk (.int i) _) => do
       discard (checked i)
-      checked (-i)
+      negate c s i
     | .unary op a =>
       match op, ← go a with
-      | .neg, .int i => checked (-i)
+      | .neg, .int i => negate c s i
       | .not, .bool b => pure (.bool !b)
       | _, _ => throw .unknown
     | .binary op a b =>
