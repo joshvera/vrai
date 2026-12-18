@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 151
+# F0019 expression induction, #440 checkpoint 152
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,22 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 152, both ordinary fallback exclusions
+
+[BodyExprDispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprDispatch.lean)
+proves `Ordinary.intrinsic` by induction on checker fuel, with every
+expression constructor covered. It uses the shared binder and lifted
+action proofs from `BodyRecordingIntrinsic`. The same induction supplies
+the ordinary type and coercion observations for generated methods
+whose return syntax resembles a formula.
+
+`Ordinary.absentFallback` derives `SkippedWrites` and `BooleanFallback`
+from selection and final state agreement. `Ordinary.flatRecordings`
+combines these with the existing `VisitSites` premise. This discharges
+`flatArithmeticRecording` and `booleanMeet` in the induction sketch.
+There are 20 open obligations, including `typeHistory` for that site
+coverage and `typedPrefixRecording` for the separate typed fold.
 
 ### Checkpoint 151, binary recording
 
