@@ -114,7 +114,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
     · refine ⟨target,rawLayout,reached.getterTerm (scans c) plain stored ?_⟩
       intro id key ps ρ j q receiver layout method signature same seen call
-      sorry -- [derivedField] translate the scanned receiver and inline this registered getter
+      refine reached.getterArguments receiver layout seen ?_
+      sorry -- [derivedField] non-direct receivers and inlining the registered getter on the translated term
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩

@@ -290,7 +290,7 @@ theorem RecordScan.explicit {x : Ident} {e : SExpr}
   | explicit run =>
     exact ⟨pre,rest,u,v,g,_,j,pos,first,decl,run,last,eq,child _ _ _ passed⟩
 
-private theorem natField (x : Var) (value : Tm Φ Γ .int) :
+theorem natField (x : Var) (value : Tm Φ Γ .int) :
     ∃ a, toNat x value = .ok a := by
   obtain ⟨v,read⟩ := freshRead (Φ := Φ) (Γ := Γ) (τ := .int) x
   unfold toNat

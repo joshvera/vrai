@@ -143,23 +143,31 @@ private theorem projectionValue
   obtain ⟨k,room,child⟩ := expectedChild ((atType _ _ _).mpr passed) (by rw [same]; exact regular)
   exact ⟨k,room,(job _ _ _).mp child⟩
 
-private theorem componentValue {i pos}
+theorem componentBudget {i pos}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.component e i pos) s)))
-    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
-    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+    (regular : immediate c e = false) :
+    ∃ k, n - BodyLimits.Failure.charge c s = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
   obtain ⟨_,_,passed⟩ := splitRun rest
   refine projectionValue ((atType _ _ _).mp ?_) regular
-  rw [← Nat.sub_zero n,← free same plain]
+  rw [← show BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s by rw [same]; rfl]
   exact passed
 
-theorem fieldValue {f}
-    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
-    (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
-    (regular : immediate c e = false) :
+private theorem componentValue {i pos}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.component e i pos) s)))
+    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
     ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  have child := componentBudget scan regular
+  simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] using child
+
+theorem fieldBudget {f}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
+    (stored : c.resAtRec c.unit f.span = none)
+    (regular : immediate c e = false) :
+    ∃ k, n - BodyLimits.Failure.charge c s = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
@@ -174,8 +182,17 @@ theorem fieldValue {f}
   subst q
   cases ret
   refine projectionValue ((atType _ _ _).mp ?_) regular
-  rw [← Nat.sub_zero n,← free same plain]
+  rw [← show BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s by rw [same]; rfl]
   exact passed
+
+theorem fieldValue {f}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
+    (regular : immediate c e = false) :
+    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  have child := fieldBudget scan stored regular
+  simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] using child
 
 open BodyLayout in
 private theorem spreadValue {p args gs}
@@ -324,6 +341,55 @@ theorem Visit.rawLayout (here : Visit rs d b e w raw mid result after n Γ c τ)
     ⟨here.body,accepts,⟨q,inner,meet,here.effective⟩,by cases w <;> exact eq⟩
   exact trace.intrinsicLayout.trans here.layout
 
+/-- Keep the actual tuple check and index lookup together with
+the scan of its operand, before choosing the conversion branch. -/
+theorem Visit.componentBranch {j pos}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after pathFuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.component e j pos) s))) :
+    ∃ v cs k, (Check.exprAt d e none).run b = .ok (v,mid) ∧
+      v.ty = .tuple cs ∧ cs[j]? = some raw.ty ∧ c.tyAtRec c.unit e.sp = some v.ty ∧
+      n - BodyLimits.Failure.charge c s = k+2 ∧
+      Scanned (depth-1) (scanCx c) k (.value e) := by
+  obtain ⟨v,cs,run,ty,item⟩ := BodyExpr.componentRun here.body
+  have read := here.operandRead selected trivial run (fun slot => slot.component)
+  have base := read.trans (congrArg some ty)
+  have regular : immediate c e = false := by
+    simp only [immediate,BodyLimits.typed,base]
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨k,cost,test⟩ := componentBudget scan regular
+    exact ⟨v,cs,k,run,ty,item,read,cost,test⟩
+
+/-- Both branches project the same checked tuple index. The
+recursive branch skips the conversion at the marked address. -/
+theorem Visit.projectComponent {j pos cs σ k} {mark : Option (Nat × Nat × Nat)}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after pathFuel Γ c τ)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (base : c.tyAtRec c.unit e.sp = some (.tuple cs)) (item : cs[j]? = some raw.ty)
+    (layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ)
+    (child : ∃ term, trAt (k+1) Φ Γ {c with met := mark} σ e = .ok term) :
+    ∃ a, tr (k+2) Φ Γ {c with met := mark} (.mk (.component e j pos) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
+  rw [here.finalState,here.rawLayout] at field
+  cases field
+  obtain ⟨term,ok⟩ := child
+  rcases skip with plain | rfl
+  · exact BodyExpr.componentValue (cx := {c with met := mark}) plain base mapped slot ok
+  let cx := {c with met := some (c.unit,s.lo,s.hi)}
+  change cx.tyAtRec cx.unit e.sp = some (.tuple cs) at base
+  change cs.mapM cx.lay = .ok ts at mapped
+  change trAt (k+1) Φ Γ cx _ e = .ok term at ok
+  have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+  obtain ⟨a,proj⟩ := BodyExpr.fieldAt slot term
+  refine ⟨a,?_⟩
+  change tr (k+2) Φ Γ cx _ = _
+  rw [tr.eq_def]
+  simp only [marked,Bool.false_eq_true,↓reduceIte,Cx.checkTy,base,Bind.bind,
+    Except.bind,Pure.pure,Except.pure,mapped,ok,proj]
+  split <;> rfl
+
 /-- Projection pays once for the value and once for trAt. A recorded
 tuple base cannot take the immediate bit-vector shortcut. -/
 theorem scannedComponent {j : Nat} {pos : Span}
@@ -337,26 +403,19 @@ theorem scannedComponent {j : Nat} {pos : Span}
       Scanned (depth-1) (scanCx c) (n-2) (.value e) →
       BodyExpr.Ready (n-2) Φ Γ c e σ) :
     BodyExpr.Ready n Φ Γ c (.mk (.component e j pos) s) τ := by
-  obtain ⟨v,cs,run,ty,item⟩ := BodyExpr.componentRun here.body
-  have read := here.operandRead selected trivial run (fun slot => slot.component)
+  obtain ⟨v,cs,k,run,ty,item,read,cost,test⟩ := here.componentBranch selected scan
+  simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] at cost
+  subst n
   have base := read.trans (congrArg some ty)
-  have regular : immediate c e = false := by
-    simp only [immediate,BodyLimits.typed,base]
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    obtain ⟨k,rfl,test⟩ := componentValue scan plain regular
-    have path : ValuePath rs Γ c d b e none (pathFuel-2) :=
-      .component (j := j) (pos := pos) (s := s) (w := w)
-        (by rw [Nat.sub_add_cancel (by omega : 2 ≤ pathFuel)]; exact here.path) plain
-    obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
-    have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
-      rw [here.finalState,← ty]; exact sub.layout
-    obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
-    rw [here.finalState,here.rawLayout] at field
-    cases field
-    obtain ⟨_,term⟩ := (child (by omega) eq sub test).2
-    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      (BodyExpr.componentValue plain base mapped slot term)
+  have path : ValuePath rs Γ c d b e none (pathFuel-2) :=
+    .component (j := j) (pos := pos) (s := s) (w := w)
+      (by rw [Nat.sub_add_cancel (by omega : 2 ≤ pathFuel)]; exact here.path) plain
+  obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
+  have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
+    rw [here.finalState,← ty]; exact sub.layout
+  exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+    (here.projectComponent (mark := c.met) (.inl plain) base item layout
+      (child (by omega) eq sub test).2)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

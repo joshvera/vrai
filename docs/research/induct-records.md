@@ -2477,6 +2477,265 @@ Visit.orderedVariant uses the final declaration and recorded constructor index f
 
 Visit.orderedStruct follows the actual checker split and consumes the smaller value induction in the target scope selected by the spread. The lane-local ScanCases.translate now calls it directly for uncoerced struct syntax, including named payloads. The induction and its remaining callbacks moved to BodyRecordScanCases to avoid an import cycle. The frozen #440 judgments, selection and limits are unchanged. Recorded conversions still belong to meet.
 
+## Checkpoint 221
+
+A specialized type does not by itself rule out an ordinary conversion.
+`Visit.typeOverlap` uses both retained type slots at the same checked
+visit. The expression lane's saved address and registry proofs reduce
+a double hit to a queued method with formula return syntax omitted from
+direct headers. The control excludes this overlap for a direct body.
+
+## Checkpoint 222
+
+A conversion source must either support a checker coercion or have
+been retyped in place to Nat. Under this table invariant, a conversion
+at a nominal visit must be ordinary with a specialized type. The
+successful site check excludes both kinds of conflicting type write.
+`Visit.nominalOverlap` reduces this case to the queued formula overlap.
+The invariant still needs transport through the recording run.
+
+## Checkpoint 223
+
+The checker can write intermediate types when flattening an if-chain.
+An ordinary replacement that changes a recorded source sets the
+expression conflict flag. A keyed join keeps the previous source.
+`ConversionSources.inner` handles both recording modes, including
+intrinsic conflicts and checks with recording disabled.
+
+## Checkpoint 224
+
+An actual intrinsic check supplies both the active address and the
+type at a clean address. `ConversionSources.trace` uses these facts
+for the matching expected-value check, including keyed insertion
+without replacement, ordinary assignment and in-place literal narrowing.
+It needs the invariant only after the intrinsic body.
+
+## Checkpoint 225
+
+The declaration traversal now takes the observed property and the
+proofs for its writes as arguments. The same mutual checker inventory
+proves `checkedSources`, using the expression lane's lexical rules
+and the two actual wrapper depths. `Visit.conversionSources` starts
+from the checked model. Nominal structs at direct expression spans
+therefore need no conversion assumption. A possible ordinary fallback
+under a queued method with formula return syntax remains open.
+
+## Checkpoint 226
+
+The local scan determines a nominal owner for a record literal,
+an update or a named variant. This also handles contextual option
+constructors before assuming anything about conversions. An effective
+destination would require a missing keyed conversion and both ordinary
+slots at the very same span. The control checks the computed spread
+case without supplying its owner.
+
+## Checkpoint 227
+
+At a scanned struct with a conversion, both ordinary observations
+would have changed between resolution and the second drain. The
+interval proof supplies the expression lane's signature, registered
+formula and direct-write separation facts for that exact history.
+Either ordinary frame suffices to rule out the remaining fallback.
+
+## Checkpoint 228
+
+The expression lane's ordinary frame takes the signature, registered
+body and direct-write facts at the addressed span. `Visit.scannedStruct`
+uses the frame for either ordinary table to eliminate the possible
+fallback, then translates the actual declaration-ordered fields. This
+is conditional on the frame proof. The control uses only the type
+observation. No per-site conversion, lookup or owner fact is required.
+
+## Checkpoint 229
+
+The lane-local `ScanCases.translate` now dispatches structs before
+the generic conversion case. Its `meet` callback excludes all structs.
+The remaining ordinary frame obligation uses the type or destination
+observation over the real recording interval. The expression lane's
+frame proof still needs to be connected here. The frozen statement
+and checker judgments are unchanged.
+
+## Checkpoint 230
+
+The same interval proof covers enclosing expressions via
+`Visit.convertible`. Under the ordinary frame, `Visit.conversionRead`
+gives the conversion callback the actual recorded source and its
+eligibility. A field returning a nominal value cannot take that path.
+A component with a destination now supplies its source without a
+caller lookup. The source predicate still allows a Nat rewrite and
+does not assert that the recorded destination matches this visit.
+
+## Checkpoint 231
+
+A clean conversion pair records both the checker compatibility test
+and the coercion test, or a Nat source rewritten in place with the
+same Nat destination. `ConversionPair.narrow` rules out any other
+old destination during a literal rewrite, including for symbolic
+range bounds. A sequence with incompatible element conversions
+illustrates why the coercion test alone is insufficient.
+
+## Checkpoint 232
+
+The checker traversal now carries the actual destination in
+`CoveredWant`. A clean keyed or ordinary lookup witnesses a
+`ConversionPair`. A literal rewrite uses the preceding intrinsic
+write to identify the old source, and proves that the earlier
+destination must have been Nat. The control rejects a mismatched
+Bool destination even when the source is an eligible integer.
+
+## Checkpoint 233
+
+`ConversionSources.pairOrCrossed` classifies effective translator
+reads at a clean site. A mismatched pair requires a specialized
+type, a missing specialized destination and both ordinary hits.
+The earlier source-only exclusion now follows from this result.
+A control checks that even in a specialized context the ordinary
+type alone suffices when the specialized type is absent.
+
+## Checkpoint 234
+
+Under the same ordinary frame, `Visit.conversionPair` excludes
+independent fallback using the actual checker history.
+`Visit.destination` recovers the effective source and proves
+that the recorded destination has the layout of the checked result.
+The checker types may differ. This applies
+to projections with no expected type as well as explicit fields.
+
+## Checkpoint 235
+
+The conversion callback now receives the actual pair, the checked
+destination layout and the recursive comparison proof. The latter
+comes from the selected site for nested destinations. Scalar Nat
+ends the comparison immediately. The control runs `natMeet` on a
+projected tuple with a nested Nat destination. Translation of the
+underlying projection with the marker set is still open.
+
+## Checkpoint 236
+
+The root call context has no active conversion marker.
+`ValuePath.unmarked` transports that fact through each statement
+move and every ordinary value edge, including the extra temporary
+under a computed spread. A destination hit therefore starts the
+translator's marked recursive call at the first visit.
+
+## Checkpoint 237
+
+Given the marked recursive translation, `Visit.converted`
+provides both value and expected-layout translation one step up.
+It uses the recorded pair for nested `natMeet` and the same
+`natField` proof for scalar Nat as explicit and shorthand fields.
+The latter now share the proof instead of unfolding `toNat` twice.
+The marked recursive translation is still an open obligation.
+
+## Checkpoint 238
+
+The local scan induction now calls `Visit.converted` on enclosing
+expressions. `ScanCases.marked` requests just the inner translation
+at one less fuel with the same address set in the context.
+`ScanCases.meet` excludes all enclosing expressions. Structs
+still discharge before this split. The marked translation remains
+to be proved from the children.
+
+## Checkpoint 239
+
+The scan lemmas for stored fields and tuple components now retain
+the actual conversion charge. A destination hit costs one step
+before projection and expected-layout descent. The existing plain
+cases specialize the same argument to zero charge.
+
+## Checkpoint 240
+
+The shared `Visit.fieldBranch` separates the actual derived call
+from the stored receiver run, declaration and child scan. It
+supplies the plain projection proof and a control for the marked
+case. The latter consumes three steps before the receiver. The
+recursive translation at that smaller budget remains open.
+
+## Checkpoint 241
+
+The plain and marked projections share `Visit.projectStored`.
+`Visit.markedField` separates the derived call and obtains the
+stored receiver's exact checker run, intrinsic type, layout and
+smaller scan. Its child obligation is the receiver's expected-layout
+translation at the parent marker, without a field index or a
+translation of the projection. The control reconstructs the full
+converted field from that smaller call.
+
+## Checkpoint 242
+
+The same conversion-pair proof now follows a protected child slot.
+`Visit.receiverPlain` uses the receiver's checker run and the
+field edge to exclude a nominal conversion inside a converted
+projection. It uses the enclosing visit without manufacturing a
+plain `ValuePath` for the receiver. The ordinary frame remains
+the shared prerequisite.
+
+## Checkpoint 243
+
+A converted field of `self` now gets its receiver translation from
+the actual checker trace and receiver scope. The marker does not
+affect the variable lookup. A stored declaration rules out the
+derived branch, leaving no child translation obligation. The
+control exercises the Nat destination on a declared stored field.
+
+## Checkpoint 244
+
+The induction routes converted fields through `Visit.markedField`.
+The generic marked callback can take a field only with a derived
+checker run. The receiver callback takes the smaller projection
+base with its exact scan and state. It excludes self, which is
+translated from scope, and receives the proof that the nominal
+receiver has no conversion. Other receiver translations remain open.
+
+## Checkpoint 245
+
+The checked path lookup is shared between plain values, derived
+receivers and marked stored projections. `Visit.localBase` uses the
+actual receiver trace followed by the parent recording. The
+induction excludes both self and local paths from its remaining
+receiver callback. The control discharges a converted stored field
+of a local without a supplied resolution or child translation.
+
+## Checkpoint 246
+
+Both component branches use `Visit.componentBranch` to recover the
+base run, its recorded tuple type and the selected index from the
+actual checker visit. The scan accounts for the destination charge
+before the projection and its expected-layout child. The control
+checks the second component with a recorded destination.
+
+## Checkpoint 247
+
+The marked component shares its index and layout proof with the
+plain branch. `Visit.markedComponent` requires only the smaller
+operand translation at the marker. The operand can have its own
+destination. The control reconstructs the full converted result
+at the original fuel.
+
+## Checkpoint 248
+
+The checked local proof follows either field or component syntax
+to the same receiver run. `Visit.directTuple` discharges a direct
+operand whose own destination is absent. A tuple-valued local can
+itself have a conversion, so that case remains separate.
+
+## Checkpoint 249
+
+A tuple operand can have a destination independently of its
+component. `Visit.tupleDestination` follows its protected slot
+and recovers both the checked pair and its layout. The nested
+comparison follows from the operand's own scan using the same
+`PartsAt.ofSite` proof as the outer conversion.
+
+## Checkpoint 250
+
+The induction now excludes components from the generic marked
+callback. Direct operands use the receiver proof. For the others
+the only translation requested is the smaller expected-layout
+operand with the originating marker. Any operand conversion is
+accompanied by its actual pair, layout and comparison proof.
+The component control uses this dispatch to obtain trAt.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

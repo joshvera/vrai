@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
 
 /-! F0012, #440. Reconcile the field-name recording used by the
 scanner with the qualified getter key computed by translation. -/
@@ -126,7 +126,8 @@ theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
     (scan : ScanTrace rs c)
     (plain : c.wantAtRec c.unit s = none) (present : c.resAtRec c.unit f.span ≠ none)
     (invoke : ∀ {id key ps ρ j} {q : BodyLimits.ScanCx},
-      (∃ base m, (Check.exprAt d x none).run b = .ok (base,m) ∧ base.ty = .def_ id) →
+      (∃ base m, (Check.exprAt d x none).run b = .ok (base,m) ∧ base.ty = .def_ id ∧
+        (Check.noteRes f.span (.fn key)).run m = .ok ((),z)) →
       Front.lay c.st Front.layDepth (.def_ id) = some ρ →
       c.derivedKey (.def_ id) f.text = some key →
       c.st.callables.get? key = some (.fn ps v.ty) →
@@ -161,10 +162,154 @@ theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
     have site := (BodyLimits.Failure.valueSite ok).1
     rw [eq] at site
     obtain ⟨ρ,layout⟩ := siteLayout site read
-    obtain ⟨recv,translated,done⟩ := invoke ⟨_,_,child,ty⟩ layout method sig same seen call
+    obtain ⟨recv,translated,done⟩ := invoke ⟨_,_,child,ty,note⟩ layout method sig same seen call
     have visible : c.st.opaqueTys.contains owner = false := by
       rw [here.finalState,path.noOpaque]; rfl
     exact BodyStmt.Fields.derivedTerm (.inl plain) read visible decl layout miss method
       translated done
+
+open BodyHistory.Pass (ResFrame)
+open BodyLayout.PathVisit (resOwner innerOwner expectedOwner)
+
+/-- The receiver scan checks the path span even when the name and
+the full field expression have different source positions. -/
+theorem cleanReceiverPath {p : _root_.Surface.Path} {j}
+    (scan : BodyLimits.Scanned j c n (.value (.mk (.path p) s))) :
+    1 < n ∧ BodyLimits.Failure.resolutionClash c p.span = false := by
+  obtain ⟨q,same,ok,_⟩ := BodyRecords.openScan scan
+  cases j with
+  | zero => contradiction
+  | succ j =>
+    obtain ⟨site,room⟩ := BodyLimits.Failure.valueSite ok
+    have form : BodyLayout.PathVisit.Form (.path p) p.span := .plain
+    rw [form.run (s := s) site room,BodyLayout.PathVisit.run,BodyLayout.PathVisit.resolutionRun] at ok
+    obtain ⟨_,paid,rest⟩ := BodyLimits.splitRun ok
+    obtain ⟨_,read,_⟩ := BodyLimits.splitRun rest
+    split at read
+    · contradiction
+    rename_i clean
+    refine ⟨?_,by rw [← same]; exact Bool.eq_false_iff.mpr clean⟩
+    apply Nat.lt_of_not_ge
+    intro short
+    have empty : BodyLayout.valueBudget q n s = 0 := by
+      unfold BodyLayout.valueBudget
+      omega
+    rw [empty] at paid
+    contradiction
+
+/-- Carry the receiver's lookup through the receiver wrappers and
+the getter's subsequent resolution write at the field name. -/
+theorem VisitPath.receiverName {p : _root_.Surface.Path} {pos j name}
+    (path : ValuePath rs c (d+3) b (.mk (.field (.mk (.path p) pos) f) s) w (n+1))
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st)
+    (body : (Check.exprBodyAt (d+1) (.mk (.field (.mk (.path p) pos) f) s) w).run b =
+      .ok (v,z))
+    (write : (Check.noteRes p.span (.local_ name)).run b = .ok ((),a))
+    (later : Pass.During a z) (same : BodyLayout.PathVisit.owner z = BodyLayout.PathVisit.owner a)
+    (scan : BodyLimits.Scanned j c n (.value (.mk (.path p) pos))) :
+    1 < n ∧ c.resAtRec c.unit p.span = some (.local_ name) := by
+  obtain ⟨room,clean⟩ := cleanReceiverPath scan
+  have post : Pass.During a c.st := by
+    rw [finalState]
+    exact later.trans (path.afterExit selected body)
+  have active := (path.facts selected).recording.1
+  have wrote : ResFrame.Wrote b c.st (if b.inMono || b.synthetic then some c.key else none)
+      (c.unit,p.span.lo,p.span.hi) (.local_ name) := by
+    rw [← (path.facts selected).caller]
+    split
+    · exact (ResFrame.specialized write active (by assumption) path.owner).later post.resolutions
+    exact (ResFrame.ordinary write active (Bool.eq_false_iff.mpr (by assumption))).later
+      post.resolutions
+  refine ⟨room,BodyLayout.PathVisit.selected (c := ⟨c,Thunk.mk fun _ => some b⟩)
+    (sp := p.span) (a := b) wrote ?_ clean⟩
+  intro off
+  exact path.anchored.noShadow path selected body
+    ((Prod.mk.inj (same.trans (resOwner write))).2.trans off) _
+
+/-- On an unconverted receiver with a known layout, dropping the
+lexical environment preserves the self scan. The recording address
+is unchanged. -/
+theorem getterSelfScan {j ρ}
+    (scan : BodyLimits.Scanned (j+1) c n (.value (.mk .selfValue s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (read : c.tyAtRec c.unit s = some y.ty)
+    (layout : Front.lay c.st Front.layDepth y.ty = some ρ) :
+    BodyLimits.Scanned (j+1) (BodyStmt.scanCx c) n (.value (.mk .selfValue s)) := by
+  have ty : BodyLimits.typed c s = some y.ty := read
+  have ty' : BodyLimits.typed (BodyStmt.scanCx c) s = some y.ty := read
+  have view : BodyLimits.site (BodyStmt.scanCx c) s = BodyLimits.site c s := by
+    have want : (BodyStmt.scanCx c).wantAtRec (BodyStmt.scanCx c).unit s = none := plain
+    have lay : Front.lay (BodyStmt.scanCx c).st Front.layDepth y.ty = some ρ := layout
+    simp only [BodyLimits.site,ty,ty',want,plain,BodyLimits.layout,lay,layout,
+      Option.isNone_some,Bool.false_eq_true,↓reduceIte]
+    rfl
+  change (BodyLimits.site c s >>= fun _ => BodyLimits.budget c s
+    (n - (if (c.wantAtRec c.unit s).isSome then 1 else 0)) "expression" >>= fun _ =>
+    Except.ok ()) = .ok () at scan
+  change (BodyLimits.site (BodyStmt.scanCx c) s >>= fun _ => BodyLimits.budget c s
+    (n - (if (c.wantAtRec c.unit s).isSome then 1 else 0)) "expression" >>= fun _ =>
+    Except.ok ()) = .ok ()
+  rwa [view]
+
+/-- Read direct receivers in the enclosing lexical frame, with
+the receiver's own scan budget and lookup address. -/
+theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
+    (child : (Check.exprAt d x none).run b = .ok (y,a))
+    (note : (Check.noteRes f.span (.fn key)).run a = .ok ((),z))
+    (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
+    (scan : BodyLimits.Scanned j c n (.value x))
+    (direct : BodyRecords.DirectReceiver b c x) :
+    ∃ t, tr n Φ Γ c x = .ok ⟨ρ,t⟩ := by
+  cases direct with
+  | self plain =>
+    cases j with
+    | zero => contradiction
+    | succ j =>
+      have base : BodyRecords.ProjectionBase c d b (.mk .selfValue _) y a (j+1) n ρ :=
+        ⟨child,here.path.fieldBase here.selected child,
+          getterSelfScan scan plain (here.path.fieldBase here.selected child) layout,layout⟩
+      exact (base.selfValue (Φ := Φ) (mark := c.met) here.scope plain).1
+  | @path p pos seen plain =>
+    obtain ⟨x,t,info,seg,hit⟩ := seen
+    obtain ⟨i,r,m,eq,trace⟩ := traceExpr child
+    have raw := trace.body
+    have typed := trace.resultEq
+    have step : r.ty = t ∧ (Check.noteRes p.span (.local_ x.text)).run b = .ok ((),m) := by
+      cases i with
+      | zero => rw [Check.exprBodyAt] at raw; contradiction
+      | succ i =>
+        rw [Check.exprBodyAt.eq_def] at raw
+        exact BodyRecords.localPathRun seg hit raw
+    have later := (BodyRecords.bodyInterval trace).trans
+      ((Pass.Safe.noteRes _ _).progress (b := true) note).during
+    obtain ⟨_,inner,meet,_⟩ := trace.continuation
+    have same := (resOwner note).trans ((expectedOwner meet).trans (innerOwner trace.body inner))
+    obtain ⟨room,found⟩ := here.path.receiverName here.selected here.finalState here.finish.body
+      step.2 later same scan
+    obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+    obtain ⟨σ,lay,translated⟩ := lexicalRead (k := k) (Φ := Φ) here.toFrame plain found hit
+    rw [here.finalState,typed,step.1] at layout
+    cases lay.symm.trans layout
+    exact translated
+
+/-- Inlining consumes the exact translated receiver. The remaining
+receiver premise applies only outside the two direct forms. -/
+theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
+    (base : ∃ y a, (Check.exprAt d x none).run b = .ok (y,a) ∧ y.ty = .def_ id ∧
+      (Check.noteRes f.span (.fn key)).run a = .ok ((),z))
+    (layout : Front.lay c.st Front.layDepth (.def_ id) = some ρ)
+    (scan : BodyLimits.Scanned j c n (.value x))
+    (rest : BodyRecords.PendingCall Φ Γ c b n id x f key ρ τ) :
+    ∃ recv, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ ∧
+      ∃ t, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩ := by
+  have value : ∃ recv, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ := by
+    by_cases direct : BodyRecords.DirectReceiver b c x
+    · obtain ⟨y,a,child,ty,note⟩ := base
+      exact here.directGetter child note (by rw [ty]; exact layout) scan direct
+    exact rest.receiver direct
+  obtain ⟨recv,term⟩ := value
+  exact ⟨recv,term,rest.invoke recv term⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

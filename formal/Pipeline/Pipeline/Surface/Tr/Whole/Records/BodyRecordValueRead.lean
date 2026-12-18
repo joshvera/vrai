@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
 
@@ -144,7 +145,10 @@ private theorem SuffixSlot.returned (slot : ValueSlot x u d a e (some ret))
 -- are protected at every name span in the visit.
 private def Retained (c : Cx) (u : St) (sp : Span) : Prop :=
   BodyStmt.TypeWrite.Survives c u sp ∧
-  ((u.inMono || u.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
+  ((u.inMono || u.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none) ∧
+  (c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) ≠ none →
+    c.st.tyAt.get? (c.unit,sp.lo,sp.hi) ≠ none →
+    BodyExpr.Registry.FormulaOverlap c.st c.key c.unit sp)
 
 private theorem SuffixSlot.survives {g model}
     (selected : BodyLimits.roots st = .ok rs)
@@ -180,10 +184,23 @@ private theorem SuffixSlot.survives {g model}
     obtain ⟨cost,protect⟩ := fromOrdinarySuffix (BodyStmt.plainAt atQ) (ordinaryRoot ordinary)
       body entered (slot.cost _) (fun _ h flag room {_ _} run => slot.protect h flag room run)
     have saved := committed selected atQ cost protect
+    have address := BodyExpr.savedAddress selected atQ cost (u := u) (by
+      intro mode k input active room z run
+      obtain ⟨last,recorded⟩ := protect mode input active room z run
+      exact ⟨last,recorded.atNode,recorded.checked.active⟩)
     obtain ⟨state,unit,owner,_⟩ := BodySound.requestedContext entry.requested
     refine ⟨saved.survives state (unit.trans (saved.unit.trans home).symm) (owner.trans key.symm),?_⟩
-    rw [state,owner,← key]
-    exact saved.noShadow
+    refine ⟨?_,?_⟩
+    · rw [state,owner,← key]
+      exact saved.noShadow
+    rw [state,owner,← key,unit,← home,← address.unit]
+    intro specific ordinary
+    cases on : (u.inMono || u.synthetic) with
+    | false => exact (specific (address.plain on).1).elim
+    | true =>
+      cases inst : u.inMono with
+      | false => exact (ordinary (address.fallback inst on)).elim
+      | true => exact BodyExpr.Registry.formulaOnly selected (address.overlap inst ordinary)
   | suffix _ head move ih =>
     change Retained (BodyStmt.caller _) u x.sp
     rw [BodyStmt.moveCaller move]
@@ -246,7 +263,28 @@ theorem Visit.noShadow {raw result : V} {mid after : St} {τ : Ty}
     (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
     (ordinary : (after.inMono || after.synthetic) = false) :
     ∀ site, c.st.monoRes.get? (c.key,site) = none :=
-  (throughPath selected here.path kind (ValueSlot.here here.effective)).2 ordinary
+  (throughPath selected here.path kind (ValueSlot.here here.effective)).2.1 ordinary
+
+/-- Keep both lookup addresses for a child through its enclosing
+visit. This also applies when translation has marked the parent. -/
+theorem ValuePath.slotOverlap (path : ValuePath rs Γ c d b e w n)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (slot : ValueSlot x u d b e w)
+    (specific : c.st.monoTy.get? (c.key,c.unit,x.sp.lo,x.sp.hi) ≠ none)
+    (ordinary : c.st.tyAt.get? (c.unit,x.sp.lo,x.sp.hi) ≠ none) :
+    BodyExpr.Registry.FormulaOverlap c.st c.key c.unit x.sp :=
+  (throughPath selected path kind slot).2.2 specific ordinary
+
+/-- A specialized type can mask an ordinary type only in the queued
+formula case. This is the overlap relevant to a conversion lookup,
+which can fall back independently of the type lookup. -/
+theorem Visit.typeOverlap {raw result : V} {mid after : St} {τ : Ty}
+    (here : Visit rs d b e w raw mid result after n Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (specific : c.st.monoTy.get? (c.key,c.unit,e.sp.lo,e.sp.hi) ≠ none)
+    (ordinary : c.st.tyAt.get? (c.unit,e.sp.lo,e.sp.hi) ≠ none) :
+    BodyExpr.Registry.FormulaOverlap c.st c.key c.unit e.sp :=
+  here.path.slotOverlap selected kind (ValueSlot.here here.effective) specific ordinary
 
 /-- Expected-value conversion can change the type slot. Compatibility
 keeps its layout equal to the checked result at the selected node. -/
