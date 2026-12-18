@@ -207,6 +207,36 @@ theorem atUse {declared item value t}
   agree (st := z) run (atAssignment visit)
     (fun ty hit => later ty (afterValues visit hit)) (fun _ hit => hit)
 
+/-- An assignment can resolve a different constant before that
+constant's own value check. Preserve its cached type across the
+intrinsic recording and expected-type adjustment. -/
+theorem throughResult {key ty raw result mid}
+    (trace : Trace d b x w raw mid result z) (hit : Has key ty mid) :
+    Has key ty z := by
+  obtain ⟨_,inner,last,_⟩ := trace.continuation
+  refine Safe.expectedV _ _ _ ?_ last
+  rw [Check.exprInnerAt.eq_def] at inner
+  dsimp -zeta only at inner
+  obtain ⟨_,_,body,rest⟩ := bindRun inner
+  rw [trace.body] at body
+  cases body
+  exact (show Lexical.Keeps (Has key ty) _ from by constant_cache_effect) hit rest
+
+/-- Compare a path lookup and the referenced declaration at the end
+of the value pass. Either declaration may occur first. -/
+theorem atAlias {st declared outer row key item value raw i pos}
+    (visit : BodyLayout.ConstantRows.Visit st declared outer row x)
+    (target : BodyLayout.ConstantRows.Visit st declared key item value)
+    (trace : Trace d (BodyLayout.ConstantRows.entering visit.before row) x
+      (some (visit.before.constTys.get! outer)) raw z visit.result visit.after)
+    (run : (Check.constTyAt i key pos).run a = .ok (raw.ty,z)) :
+    target.before.constTys.get! key = raw.ty := by
+  apply agree (st := declared) run (atAssignment target)
+  · exact fun _ hit => afterValues target hit
+  · intro ty hit
+    have saved := throughResult trace hit
+    exact rows visit.suffixChecks valueRow saved
+
 end ConstantCache
 
 namespace ConstantPath

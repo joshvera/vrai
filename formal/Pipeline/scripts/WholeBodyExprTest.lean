@@ -791,6 +791,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantCache.atPath,
     ``ConstantCache.atAssignment,
     ``ConstantCache.afterValues,
+    ``ConstantCache.throughResult,
+    ``ConstantCache.atAlias,
     ``ConstantCache.atUse,
     ``ConstantRegion.assignment,
     ``ConstantPath.recorded,

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 375
+# F0019 expression induction, #440 checkpoint 376
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 376, Alias cache agreement
+
+`ConstantCache.atAlias` compares the path lookup and the referenced
+assignment at the end of the declaration pass. `throughResult` keeps
+the cached type through both recording and expected-type adjustment.
+This works in either declaration order. The audit checks 1222 reports
+and 13 obligations remain.
 
 ### Checkpoint 375, Committed name writes in constant assignments
 
