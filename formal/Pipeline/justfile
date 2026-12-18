@@ -189,7 +189,7 @@ experimental-whole-batch:
     #!/usr/bin/env bash
     set -euo pipefail
     lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
-    lake build Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries Pipeline.Surface.Tr.Whole.Records.BodyQuantSound Pipeline.Surface.Tr.Whole.Records.BodyQuantParent Pipeline.Surface.Tr.Whole.Records.BodyQuantArithmetic Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls Pipeline.Surface.Tr.Whole.Records.BodyQuantCases Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame Pipeline.Surface.Tr.Whole.Records.BodyQuantWant Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop Pipeline.Surface.Tr.Whole.Records.BodyQuantValues Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote Pipeline.Surface.Tr.Whole.Records.BodyQuantActions Pipeline.Surface.Tr.Whole.Records.BodyQuantSets Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals Pipeline.Surface.Tr.Whole.Records.BodyQuantEntries Pipeline.Surface.Tr.Whole.Records.BodyQuantSound Pipeline.Surface.Tr.Whole.Records.BodyQuantParent Pipeline.Surface.Tr.Whole.Records.BodyQuantArithmetic Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls Pipeline.Surface.Tr.Whole.Records.BodyQuantCases Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame Pipeline.Surface.Tr.Whole.Records.BodyQuantWant Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope Pipeline.Surface.Tr.Whole.Records.BodyQuantValues Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote Pipeline.Surface.Tr.Whole.Records.BodyQuantActions Pipeline.Surface.Tr.Whole.Records.BodyQuantSets Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyQuantMethodsTest.lean | tee "$log"
@@ -233,7 +233,7 @@ experimental-whole-batch:
     grep -Fxq 'Verified independent coercion recordings' "$log"
     grep -Fxq 'Verified quantifier and projection dispatch' "$log"
     grep -Fxq 'Verified map projection dispatch' "$log"
-    grep -Fxq 'Verified 437 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 443 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
     grep -Fxq 'Verified 4 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json

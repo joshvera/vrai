@@ -15,6 +15,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1218,6 +1219,34 @@ theorem givenAndSpecDestination {r : Address} {s t : Check.St}
   exact ⟨wantFrame interval,kept.sources.specs⟩
 
 end DeclarationFrame
+
+section ScopeFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- In an ordinary action with no synthetic copy the keyed observation
+is inactive. No invariant at the guard's output is an input here. -/
+theorem keyedGuardExit {g : Graph} {m : String} {st b z : Check.St}
+    {rs : BodyLimits.RequestRoots st} {w : BodyHistory.History g m st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {site pos : Span}
+    {xs : List SStmt} {tail : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Cost site (bodySites q.item) 1)
+    (plain : (localMode v.job q.key).owner = none)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    let r : Address := ⟨home v.job,some q.key,site,none,none⟩
+    Rules (wantPolicy r) r → wantSlot r b = wantSlot r w.source ∧ wantSlot r st = wantSlot r z := by
+  intro r rules
+  obtain ⟨_,pre,post⟩ := rules.action p selected mem hit cost rfl (.inr rfl) (fun _ => rfl)
+    action body enter loop
+  refine ⟨wantFrame pre,wantFrame (post ?_)⟩
+  intro live
+  have bad : (localMode v.job q.key).owner = some q.key := live.2
+  rw [plain] at bad; contradiction
+
+end ScopeFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2745,6 +2774,9 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.inUnit, ``BodyHistory.RecordingFrame.Walks.enter,
+    ``BodyHistory.RecordingFrame.Walks.leave, ``BodyHistory.RecordingFrame.Walks.scope,
+    ``BodyHistory.RecordingFrame.Rules.action, ``keyedGuardExit,
     ``BodyHistory.RecordingFrame.Walks.read, ``BodyHistory.RecordingFrame.Walks.pure,
     ``BodyHistory.RecordingFrame.Walks.loop, ``BodyHistory.RecordingFrame.Walks.edit,
     ``BodyHistory.RecordingFrame.declareSpecs, ``BodyHistory.RecordingFrame.Walks.arrayLoop,

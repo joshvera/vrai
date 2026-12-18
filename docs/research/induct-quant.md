@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 77, action scope boundaries
+
+[BodyRecordingScope](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingScope.lean)
+cuts a selected block at the actual entry and leave of its step loop.
+`Rules.action` accounts for the two scope edits independently of what
+the loop records. It derives the exit support itself for a slot
+inactive in that block. Only the active case requires outgoing mode
+and syntax support. `Walks.inUnit` restores the unit while retaining
+the effects of the checker call made in that unit.
+
+The [control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+recovers the keyed guard intervals in an ordinary action without an
+exit premise. The audits cover 443 local and four integration results.
+The checker rules, active exit and ordinary fallback for queued
+actions are still open.
+
 ## Checkpoint 76, declaration loops
 
 [BodyRecordingLoop](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingLoop.lean)
