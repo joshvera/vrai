@@ -1780,6 +1780,41 @@ last two reads are below the block tail, beyond both bindings. -/
     unless sp == x.sp do throw <| IO.userError "wrong specialized argument blamed"
   IO.println "Checked specialized constructor arguments under action predicate names"
 
+#eval show IO Unit from do
+  let boolTy := fun i => TypeExpr.mk (.path ⟨[⟨"Bool",i,i+4⟩],⟨i,i+4⟩⟩ []) ⟨i,i+4⟩
+  let fn : FnItem := ⟨false,.action,⟨"go",32,34⟩,none,
+    [.mk ⟨"x",35,36⟩ (boolTy 38) ⟨35,42⟩],
+    boolTy 55,.mk [] (.mk (.bool true) ⟨62,66⟩) ⟨61,67⟩,⟨25,67⟩,[]⟩
+  let start := emptyContext.st
+  let st := { start with
+    fnDefs := start.fnDefs.insert "go" (fn,0)
+    callables := start.callables.insert "go" (.action [.bool] .bool) }
+  let .ok (_,b) := (do
+    Check.bind "x" .bool
+    Check.bind "y" .bool).run st
+    | throw <| IO.userError "could not bind action predicate inputs"
+  let read := fun name off =>
+    let sp := Span.mk off (off+name.length)
+    Expr.mk (.path ⟨[⟨name,sp⟩],sp⟩) sp
+  let act := Expr.mk (.call (read "go" 9) [.mk none (read "x" 12)]) ⟨9,14⟩
+  for name in ["enabled","steps_to"] do
+    let two := name == "steps_to"
+    let args := [Arg.mk none act] ++ if two then [.mk none (read "y" 16)] else []
+    let root := Expr.mk (.call (read name 0) args) ⟨0,18⟩
+    let .ok (_,recorded) := (Check.exprAt 48 root none).run b
+      | throw <| IO.userError s!"{name} failed to check"
+    unless recorded.resAt.get? (0,9,11) == some (.fn "go") && !recorded.tyAt.contains (0,9,14) do
+      throw <| IO.userError s!"{name} did not probe go as an action"
+    let cx := { emptyContext with st := recorded, key := "caller" }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"{name} failed to scan"
+    for off in (if two then [12,16] else [12]) do
+      let broken := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
+      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
+        | throw <| IO.userError s!"{name} missed deleted resolution at {off}"
+      unless sp == Span.mk off (off+1) do throw <| IO.userError s!"{name} blamed the wrong child"
+  IO.println "Checked enabled and steps_to probes, action inputs and target recordings"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1873,6 +1908,10 @@ end Bindings
     ``Arguments.generic, ``Requirements.genericChildren, ``Specialized.writes,
     ``Specialized.committed, ``Specialized.argument, ``Specialized.edgeOf,
     ``ValueRecording.Named.children,
+    ``Arguments.positional, ``Arguments.region, ``Requirements.enabled,
+    ``Requirements.stepsTo, ``ActionPredicate.enabled, ``ActionPredicate.steps,
+    ``ActionPredicate.first, ``ActionPredicate.both, ``ActionPredicate.reduce,
+    ``ActionPredicate.Probe.dispatch, ``ValueRecording.namedOrPredicate,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

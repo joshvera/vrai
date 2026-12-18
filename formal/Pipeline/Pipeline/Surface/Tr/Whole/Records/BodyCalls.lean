@@ -385,6 +385,53 @@ theorem methodChildren : Routes (MethodChild c x f args) (method (source c) n s 
       · contradiction
   all_goals exact receiverChildren read more
 
+private theorem implicitLookup {b : Bool} (implicit : b = true) :
+    (∀ pos, ¬ (lookup (source c) s b).issue pos .missingRecord) ∧
+    (∀ r, (lookup (source c) s b).yields r → r = none) := by
+  subst b
+  unfold lookup resolve
+  simp only [source,Bind.bind,next,Pure.pure,done,fault]
+  split <;> simp
+  cases resolved c s <;> simp
+
+theorem enabled {sp id} (name : Check.pathText p = "enabled") :
+    let op := call (source c) n s (.mk (.path p) sp) [.mk id x]
+    (∀ pos, ¬ op.issue pos .missingRecord) ∧
+    (∀ child, op.needs child → child = .job c (n-1) (.action x)) := by
+  dsimp only [call,Expr.k,named]
+  have known := implicitLookup (c := c) (s := p.span) (b := inherited c
+    (.mk (.call (.mk (.path p) sp) [.mk id x]) s)) (by simp [inherited,Expr.k,name])
+  constructor
+  · rintro pos (bad | ⟨_,rfl,bad | ⟨r,hit,bad⟩⟩)
+    · contradiction
+    · exact known.1 _ bad
+    cases known.2 r hit
+    simp [name,source,require] at bad
+  rintro child (bad | ⟨_,rfl,bad | ⟨r,hit,need⟩⟩)
+  · contradiction
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  cases known.2 r hit
+  simpa [name,source,require] using need
+
+theorem stepsTo {sp id y other} (name : Check.pathText p = "steps_to") :
+    let op := call (source c) n s (.mk (.path p) sp) [.mk id x,.mk other y]
+    (∀ pos, ¬ op.issue pos .missingRecord) ∧
+    (∀ child, op.needs child → child = .job c n (.action x) ∨ child = .job c (n-1) (.value y)) := by
+  dsimp only [call,Expr.k,named]
+  have known := implicitLookup (c := c) (s := p.span) (b := inherited c
+    (.mk (.call (.mk (.path p) sp) [.mk id x,.mk other y]) s)) (by simp [inherited,Expr.k,name])
+  constructor
+  · rintro pos (bad | ⟨_,rfl,bad | ⟨r,hit,bad⟩⟩)
+    · contradiction
+    · exact known.1 _ bad
+    cases known.2 r hit
+    simp [name,source,require,Bind.bind,next] at bad
+  rintro child (bad | ⟨_,rfl,bad | ⟨r,hit,need⟩⟩)
+  · contradiction
+  · exact False.elim ((lookupSource (r := none)).1 bad)
+  cases known.2 r hit
+  simpa [name,source,require,Bind.bind,next] using need
+
 theorem rangeLength {lo hi closed} (len : f.text = "len")
     (range : x.k = .range lo hi closed) :
     (∀ pos, ¬ (method (source c) n s x f args).issue pos .missingRecord) ∧
