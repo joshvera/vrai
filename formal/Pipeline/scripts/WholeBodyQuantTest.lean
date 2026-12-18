@@ -3042,6 +3042,31 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified quantified intrinsic recordings"
 
 #eval show IO Unit from do
+  let base := { ctx.st with
+    units := #[default], record := true, cur := 0
+    tyAt := ∅, wantAt := ∅, monoTy := ∅, monoWant := ∅, within := some "act" }
+  let site : Span := ⟨2,3⟩
+  let guard : SStmt := .require (.mk (.binary .in_ (.mk (.int 1) site)
+    (.mk (.set [.mk (.int 1) ⟨8,9⟩]) ⟨7,10⟩)) ⟨2,10⟩) ⟨0,11⟩
+  let next : SStmt := .require (.mk (.bool true) ⟨14,18⟩) ⟨12,19⟩
+  let name : Ident := ⟨"y",27,28⟩
+  let xs : SExpr := .mk (.path ⟨[⟨"xs",32,34⟩],⟨32,34⟩⟩) ⟨32,34⟩
+  let binding : SBinder := .mk (.mk (.path ⟨[name],name.span⟩) name.span) (.in_ xs) ⟨27,34⟩
+  let pred := _root_.Surface.Block.mk [] (.mk (.bool true) ⟨37,41⟩) ⟨35,43⟩
+  for mono in [false,true] do
+    let (_,start) ← IO.ofExcept (((Check.bind "xs" (.set .int)).run
+      { base with inMono := mono }).mapError (·.msg))
+    let run := fun pos => IO.ofExcept (((BodyStmt.steps 32 .nat [guard,next]
+      (.mk (.quant .choose [binding] pred) pos)).run start).mapError (·.msg))
+    let (_,apart) ← run ⟨20,43⟩
+    let (_,overlap) ← run site
+    let slot := fun pos s => wantSlot ⟨0,if mono then some "act" else none,pos,none,none⟩ s
+    unless slot site apart == none && slot ⟨20,43⟩ apart == some .nat &&
+        slot site overlap == some .nat && (BodyBindings.visible apart "y").isNone do
+      throw (IO.userError "a choose return must narrow only at its own span after both guards")
+  IO.println "Verified guard suffix with quantified return"
+
+#eval show IO Unit from do
   let b := { ctx.st with units := #[default], cur := 0, record := true }
   let test := fun (n : Int) => _root_.Surface.Stmt.requireLet (.mk (.int n) ⟨1,4⟩)
     (.mk (.bitVec "255u8") ⟨6,11⟩) ⟨0,12⟩
@@ -3552,7 +3577,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.inDeclaration, ``generatedDeclaration,
     ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
     ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,
-    ``guardResume, ``GuardSite.ofVisit, ``scheduledGuardPlain,
+    ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
+    ``guardResume, ``guardSuffix, ``GuardSite.ofVisit, ``scheduledGuardPlain,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,

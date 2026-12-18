@@ -110,6 +110,27 @@ theorem BlockCalls.stepBranch (calls : BlockCalls policy k checkDepth) (ok : Pas
   have prev := actions (d := checkDepth-1) calls ok pat (by decide) ret
   exact Walks.stepBranchAt src prev.step prev.block
 
+/-- Resume an action inside the open block. The occurrence budget
+splits in the same order as the committed statement checks. The
+final return can itself be an action or a value. -/
+theorem BlockCalls.suffix {i : Nat} {ss : List SStmt} {tail : SExpr} {ret : Check.Ty}
+    (calls : BlockCalls policy k n) (ok : Passive policy)
+    (pat : ∀ j, j+1 < n → ∀ p t, Walks policy k (Check.patternAt j p t none)) (lt : d < n)
+    (away : Slots.Apart k.key.span (Slots.suffixSites i ss tail)) :
+    Walks policy k (BodyStmt.steps d ret ss tail) := by
+  induction ss with
+  | nil =>
+    rw [Slots.suffixNil] at away
+    simp only [BodyStmt.steps,List.forIn_nil,pure_bind]
+    exact (actions calls ok pat lt ret).step tail (Slots.child.expr fun _ => away)
+  | cons s ss ih =>
+    rw [Slots.suffixCons] at away
+    obtain ⟨first,rest⟩ := away.seq Slots.growsStmt Slots.growsSuffix
+    rintro b ⟨⟩ z run
+    obtain ⟨_,head,more⟩ := BodyStmt.stepsCons run
+    exact (calls.statement ok pat lt s (Slots.child.stmt fun _ => first) head).trans
+      (ih rest more)
+
 /-- One family of child calls gives the block rule for all jobs,
 including the full-depth Result loop and nested action dispatch. -/
 theorem Blocks.ofCalls (ok : Passive policy)

@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 116, an arbitrary action suffix
+
+`BlockCalls.suffix` follows the actual remaining loop and return.
+`Walks.actionSuffix` supplies the statement, step and pattern checks
+from `Intrinsic`. For the owner active during this visit, `guardSuffix`
+identifies the loop's intermediate state with the output of the
+guard and frames the rest of the action. The inactive owner and
+assembly of both lookups remain open.
+
+The regression checks a membership guard, a second guard and a
+`choose` return narrowed to `Nat`. In both ordinary and instance
+modes the destination stays separate until the return deliberately
+reuses the first operand's span. The audit covers 572 declarations.
+
 ## Checkpoint 115, resuming after a guard
 
 `actionStates` retains the selected slot state after action entry.

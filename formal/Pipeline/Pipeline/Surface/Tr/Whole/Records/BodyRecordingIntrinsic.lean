@@ -101,4 +101,19 @@ theorem mapBeforeStamp {d key value bs pos w s t v}
     (Walks.mapContents ih BodyExpr.Ordinary.passive (BodyExpr.Ordinary.pairValues plain)
       src run start).2
 
+/-- The same intrinsic induction runs the remaining action statements
+and return. Pattern checks can revisit a declaration in its home unit. -/
+theorem Walks.actionSuffix {ss : List SStmt} {tail : SExpr} {ret : Check.Ty}
+    (ok : Passive policy) (values : ValueRules policy k.key)
+    (bodies : Intrinsic policy k.key)
+    (away : Slots.Apart k.key.span (Slots.suffixSites n ss tail)) :
+    Walks policy k (BodyStmt.steps (checkDepth-1) ret ss tail) := by
+  have bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
+      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)) :=
+    fun d _ j e => bodies (quiet k.key j).mode d (by omega) e (some .int)
+  have calls := BlockCalls.ofExpressions (k := k) ok values bound (bodies.checked values k.mode)
+  apply calls.suffix ok _ (by decide) away
+  intro i lt p t
+  exact Walks.guardPattern ok values bound i (by omega) p t none
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

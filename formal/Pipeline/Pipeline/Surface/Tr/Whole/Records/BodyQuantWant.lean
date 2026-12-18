@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIntrinsic
 
 /-! F0019, #440. Frame a single coercion destination across committed
 checker calls. A different occurrence may genuinely need a coercion. -/
@@ -307,6 +307,32 @@ theorem guardResume {xs : List SStmt}
   rw [Slots.suffixCons,statements] at room
   obtain ⟨first,rest⟩ := room.split (child.cost _) Slots.growsSuffix
   exact ⟨activeOfSaved (child.protect start on first).1,rest.none Slots.growsSuffix⟩
+
+/-- The guard's live observation can continue through arbitrary
+steps. Match the first statement's exit with the complete guard
+check before applying the suffix traversal. -/
+theorem guardSuffix {xs : List SStmt} {owner : Option String}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require parent stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result (.require parent stmt :: xs) tail).run b =
+      .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u)
+    (live : (Slots.localMode job.job q.key).owner = owner)
+    (bodies : let a : Address := ⟨home job.job,owner,e.sp,none,none⟩
+      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a) :
+    CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) out z := by
+  obtain ⟨start,rest⟩ := guardResume p selected atPos hit action body enter loop run child
+  obtain ⟨_,first,last⟩ := BodyStmt.stepsCons loop
+  obtain ⟨_,test⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  rw [run] at test
+  cases test
+  unfold Slots.focus at start
+  rw [Slots.modeUnit,live] at start
+  exact (Walks.actionSuffix (wantPassive _) (wantValues _) bodies rest last start).2
 
 /-- Both sides of the guard come from the committed schedule. The
 return is disjoint because this occurrence already spends the block's
