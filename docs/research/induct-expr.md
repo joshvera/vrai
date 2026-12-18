@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 197
+# F0019 expression induction, #440 checkpoint 199
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,22 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 199, descending through skipped prefixes
+
+`FoldSite.left` protects the saved slot through the right sibling.
+`FoldSite.right` preserves the incoming slot through the left interval.
+The two prefix inductions carry the actual checker tree and exit
+state through any number of skipped left branches. There are 19 open
+obligations.
+
+### Checkpoint 198, left operands and skipped intervals
+
+`FoldSite` retains a committed boundary for an interval whose root
+may have no expression check. `Anchored.foldLeft` obtains it by
+protecting the left write across the right operand. For an actual
+Boolean leaf, `Anchored.logicLeft` recovers the full check there.
+There are 19 open obligations.
 
 ### Checkpoint 197, right operands of arithmetic chains
 
