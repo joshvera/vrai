@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 143, classify intrinsic finishes without a full trace
+
+[innerCause](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses the successful `pairCheckedV` call for each sibling finish. A
+sibling expectation cannot be Nat. When no coercion is needed,
+`expectedV` returns the same value and state, and the existing body
+and inner runs therefore give a full trace. The only remaining causes
+are a compatible sibling coercion or the fixed-width probe at Int.
+These are necessary conditions for a missing trace.
+
+`booleanReached` excludes both causes at any depth. The negative
+control `widthProbeNoTrace` checks that a bit-vector result cannot
+satisfy an Int-expected full trace. The focused run verified 632
+quantifier axiom reports and all 53 output checks.
+
 ## Checkpoint 142, recover the trace from the body induction
 
 [innerDepth](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

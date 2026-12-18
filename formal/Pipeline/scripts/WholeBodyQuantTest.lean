@@ -1468,6 +1468,15 @@ theorem predicateAfterLet {a b z u : Check.St} {mode : Mode} {n : Nat}
   exact wantFrame (predicatePrefix (k := k) ok values (BodyExpr.Ordinary.intrinsic ok values)
     (.next (stmt := .let_ pat ann rhs s) step .here) (child.cost n) room start).2.2.2
 
+/-- A width-setting probe cannot be completed as an ordinary
+Int-expected visit at the same intrinsic result. -/
+theorem widthProbeNoTrace {d : Nat} {b u z : Check.St} {r v : Check.V} {e : SExpr}
+    (width : Check.isBv r.ty = true) :
+    ¬ BodyExpr.Trace d b e (some .int) r u v z := by
+  intro trace
+  have accepts := trace.accepts _ rfl
+  cases ty : r.ty <;> rw [ty] at width accepts <;> contradiction
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3848,6 +3857,7 @@ theorem tupleValueContexts :
     ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
     ``visitSurvives, ``matchingCollectionLayout, ``returnedCollectionWrite, ``pendingCollectionWrites,
+    ``innerCause, ``noBooleanInner, ``booleanReached, ``widthProbeNoTrace,
     ``scannedMembership, ``innerDepth, ``statementReached, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
     ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,

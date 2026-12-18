@@ -1411,6 +1411,82 @@ theorem statementReached {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {�
   unfold PendingWrite at shallow
   omega
 
+/-- The two ways the intrinsic continuation can differ from a full
+visit. Keep the actual sibling expectation and the probe's Int hint. -/
+inductive InnerCause (t : Check.Ty) : Option Check.Ty → Prop where
+  | join {left} (accepts : Check.compatible t (Check.siblingTy left) = true)
+      (coerce : Check.needsCoerce t (Check.siblingTy left) = true) :
+      InnerCause t (some (Check.siblingTy left))
+  | width (bits : Check.isBv t = true) : InnerCause t (some .int)
+
+private theorem joinCause {l r p q : Check.V} {b u z a : St} {d : Nat} {e : SExpr}
+    (body : (Check.exprBodyAt d e (some (Check.siblingTy l.ty))).run b = .ok (r,u))
+    (inner : (Check.exprInnerAt (d+1) e (some (Check.siblingTy l.ty))).run b = .ok (r,z))
+    (join : (Check.pairCheckedV l r e.sp).run z = .ok ((p,q),a))
+    (missing : ¬ BodyExpr.Trace d b e (some (Check.siblingTy l.ty)) r u r z) :
+    InnerCause r.ty (some (Check.siblingTy l.ty)) := by
+  unfold Check.pairCheckedV at join
+  obtain ⟨_,_,expect,_⟩ := BodyHistory.bindRun join
+  have accepts : Check.compatible r.ty (Check.siblingTy l.ty) = true := by
+    unfold Check.expectTy at expect
+    split at expect
+    · assumption
+    · obtain ⟨_,_,_,next⟩ := BodyHistory.bindRun expect
+      obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun next
+      contradiction
+  refine .join accepts ?_
+  apply Classical.byContradiction
+  intro need
+  have off := Bool.eq_false_iff.mpr need
+  have nat : (Check.siblingTy l.ty == Check.Ty.nat) = false := by
+    cases l.ty <;> simp only [Check.siblingTy] <;> rfl
+  have narrow : Check.narrowsToNat r.ty (Check.siblingTy l.ty) = false := by
+    simp only [Check.narrowsToNat,nat,Bool.and_false]
+  have unchanged : (Check.expectedV e r (some (Check.siblingTy l.ty))).run z = .ok (r,z) := by
+    simp only [Check.expectedV,Check.expectTy,accepts,nat,narrow,off,Check.coerce,
+      Bool.not_true,Bool.not_false,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+    split <;> simp only [StateT.run_bind,StateT.run_get,pure_bind]
+    repeat' first | rfl | split
+  apply missing
+  refine ⟨body,by intro t eq; cases eq; exact accepts,⟨z,inner,unchanged,?_⟩,?_⟩
+  · rw [Check.exprAt.eq_def]
+    dsimp only
+    rw [StateT.run_bind,inner,BodyHistory.okBind]
+    exact unchanged
+  · simp only [Check.coerce,off,Bool.not_false,↓reduceIte]
+
+/-- If the expected call would leave the result and both recording
+tables unchanged, the very same states witness a full trace. -/
+theorem innerCause {r v : Check.V} {u : St}
+    (finish : BodyExpr.Finish rs c n d b e w r u v z)
+    (missing : ¬ BodyExpr.Trace d b e w r u v z) : InnerCause r.ty w := by
+  cases finish with
+  | full trace => exact (missing trace).elim
+  | sibling _ _ _ _ _ _ body inner join | typed _ _ _ _ _ body inner join =>
+    exact joinCause body inner join missing
+  | probe _ _ _ _ _ _ width _ => exact .width width
+
+/-- A Boolean result neither fixes a bit width nor coerces to a
+sibling type, including when an enclosing comparison checks it last. -/
+theorem noBooleanInner {w : Option Check.Ty} : ¬ InnerCause .bool w := by
+  intro cause
+  cases cause with
+  | width bits => contradiction
+  | join _ need =>
+    rw [Check.needsCoerce.eq_def] at need
+    split at need <;> contradiction
+
+/-- Boolean occurrences have a full trace even at nested depths. -/
+theorem booleanReached {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyUse rs d b e w r u v z n Φ Γ c τ) (boolean : r.ty = .bool) :
+    ExprReached rs d b e w r u v z n Φ Γ c τ := by
+  refine ⟨?_,here.toFrame,here.selected,here.scan,here.path,here.functions,here.site,here.layout⟩
+  apply Classical.byContradiction
+  intro missing
+  have cause := innerCause here.finish missing
+  rw [boolean] at cause
+  exact noBooleanInner cause
+
 /-- At the remaining expression cases, pass the induction hypothesis on
 exactly as the shared induction supplies it. The collection cases take
 scan and lookup evidence and the smaller operand obligations. -/
