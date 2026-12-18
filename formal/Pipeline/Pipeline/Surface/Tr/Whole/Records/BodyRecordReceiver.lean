@@ -239,16 +239,21 @@ private theorem Visit.midFree
 
 /-- A local scrutinee uses the name and type found by the checker,
 including the receiver fallback for a path spelled self. -/
-theorem scannedLocal
+theorem scannedLocal {mark fee}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs d b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
     (seen : LocalPath b p)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
-    (plain : c.wantAtRec c.unit s = none) :
-    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ :=
-  by simpa [BodyLimits.Failure.charge,plain] using
-    localValue (Φ := Φ) c.met here.frame seen here.body (by rw [here.finalState,here.rawLayout])
-      (here.during selected) (here.midFree selected trivial) scan (.inl plain)
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.path p) s)))
+    (entry : ValueEntry c s mark fee) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
+  have read := localValue (Φ := Φ) mark here.frame seen here.body
+    (by rw [here.finalState,here.rawLayout]) (here.during selected)
+    (here.midFree selected trivial) scan
+  rw [entry.charge,Nat.add_sub_cancel] at read
+  apply read
+  cases entry with
+  | plain miss => exact .inl miss
+  | marked => exact .inr rfl
 
 /-- Read an arm-local path at its checked input, after the pattern
 scope has been installed. The suffix begins at the child expression's

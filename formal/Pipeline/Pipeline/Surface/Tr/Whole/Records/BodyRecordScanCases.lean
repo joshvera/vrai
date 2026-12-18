@@ -1657,7 +1657,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   case selfValue => exact scannedSelf visit test plain
   case genericPath => exact visit.genericReady selected test
   case path =>
-    exact scannedPath selected visit test plain fun unseen reads =>
+    exact scannedPath selected visit test (.plain plain) fun unseen reads _ _ _ =>
       laws.other visit room test plain ⟨unseen,reads⟩ go
   case struct => exact False.elim (record ⟨_,_,_,_,rfl⟩)
   case field =>

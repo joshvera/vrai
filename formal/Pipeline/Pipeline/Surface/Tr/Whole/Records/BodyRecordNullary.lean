@@ -221,15 +221,16 @@ def PendingPath (c : Cx) (p : _root_.Surface.Path) : Prop :=
 
 /-- The fallback only handles recorded constants and atoms. The
 constructor case takes no resolution, tag, or layout assumption. -/
-theorem scannedPath
+theorem scannedPath {mark fee}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
-    (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
-    (plain : c.wantAtRec c.unit s = none)
-    (other : ¬ LocalPath b p → PendingPath c p → BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ) :
-    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
+    (scan : Scanned depth (scanCx c) (n+fee) (.value (.mk (.path p) s)))
+    (entry : ValueEntry c s mark fee)
+    (other : ¬ LocalPath b p → PendingPath c p → ∀ {i}, d = i+1 → OtherRun i b p raw mid →
+      BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
   by_cases localHit : LocalPath b p
-  · exact scannedLocal selected here localHit scan plain
+  · exact scannedLocal selected here localHit scan entry
   cases d with
   | zero =>
     have run := here.body
@@ -243,10 +244,10 @@ theorem scannedPath
     dsimp only [Expr.k] at run
     rcases pathAlternatives (here.registry selected) run with seen | reads | ctor
     · exact False.elim (localHit seen)
-    · apply other localHit
+    · refine other localHit ?_ rfl reads
       rcases reads with ⟨key,u,pos,note,checked⟩ | ⟨id,i,_,note⟩
       · exact .inl ⟨key,(here.constantWrite selected scan note checked).2⟩
       exact .inr ⟨id,i,(here.finalPathWrite selected .plain scan (.refl _) note).2⟩
-    exact scannedNullary selected here (.path s) ctor scan (.plain plain)
+    exact scannedNullary selected here (.path s) ctor scan entry
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

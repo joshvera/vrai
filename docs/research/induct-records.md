@@ -3329,6 +3329,14 @@ charged budget. The generic scrutinee control no longer assumes an
 absent conversion. ScanCases.translate now leaves only ordinary paths
 in ScanBranches.marked. The separate meet and other cases remain.
 
+## Checkpoint 336
+
+scannedPath dispatches from the checked path run under a plain or
+marked entry. scannedLocal and scannedNullary both use the remaining
+budget. The fallback retains the checker evidence for a constant or
+atom, and the ordinary constructor control no longer assumes a plain
+destination.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

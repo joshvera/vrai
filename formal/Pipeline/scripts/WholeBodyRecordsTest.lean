@@ -3561,7 +3561,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
       cases j with
       | zero => have bad := sub.body; rw [Check.exprBodyAt] at bad; contradiction
       | succ j =>
-        exact (scannedPath selected sub passed scrutinee (fun _ h => False.elim (paths h))).1
+        exact (scannedPath selected sub passed (.plain scrutinee) (fun _ h => False.elim (paths h))).1
 
 -- A successful spread must be a struct. Its expected type and starting
 -- state follow from the checked entries, including any shorthand.
@@ -4340,7 +4340,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
       contradiction
     | succ i =>
       rcases shape with ⟨_,_,rfl,noOther⟩ | ⟨_,_,_,_,rfl⟩
-      · exact (scannedPath selected visit test free (fun _ h => False.elim (noOther h))).1
+      · exact (scannedPath selected visit test (.plain free) (fun _ h => False.elim (noOther h))).1
       · exact (scannedGeneric selected visit test (.plain free)).1
 
 -- A singleton needs no frame agreement between elements. The projection
@@ -4416,15 +4416,15 @@ example {st b mid after a : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
 -- resolver run, payload list, index bound or target sum layout.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
-    {d n depth fuel i : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {d n depth fuel i fee : Nat} {mark} {raw result : Check.V} {w : Option Check.Ty}
     {t : Check.Ty} {p : _root_.Surface.Path} {s : Span}
     (selected : BodyLimits.roots st = .ok rs)
     (here : Visit rs (d+1) b (.mk (.path p) s) w raw mid result after fuel Γ c τ)
-    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) n (.value (.mk (.path p) s)))
-    (plain : c.wantAtRec c.unit s = none)
+    (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) (n+fee) (.value (.mk (.path p) s)))
+    (entry : ValueEntry c s mark fee)
     (tag : c.resAtRec c.unit p.span = some (.ctor t i)) :
-    BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ := by
-  apply scannedPath selected here scan plain
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
+  apply scannedPath selected here scan entry
   intro _ reads
   simp [PendingPath,tag] at reads
 
@@ -4461,7 +4461,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
   refine ⟨_,cost,(here.literalMatch (Φ := Φ) selected (.plain plain) (by omega) scan arms ?_).1⟩
   intro _ i a z v u σ eq sub test
-  exact (scannedLocal selected sub seen test base).1
+  exact (scannedLocal (fee := 0) selected sub seen test (.plain base)).1
 
 -- Neither a generic member nor its injection index is supplied by the caller.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
