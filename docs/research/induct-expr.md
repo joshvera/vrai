@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 65
+# F0019 expression induction, #440 checkpoint 66
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,16 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 66 proves how a completed child check keeps its write across
+a parent expression. `Nested.here` takes the actual post-`expectedV`
+slot. `Nested.unary`, `component` and `field` transport it through the
+parent write. `indexed`, `indexKey`, `endpoint` and `item` also account
+for the checks before and after the chosen child. In each case the
+source walk leaves no second occurrence at the same type address.
+`committedGuard` and `committedReturn` now accept the nested witness
+and carry its slot all the way to the final recording. The sketch still
+has 22 obligations, including `typeHistory` for general nested visits.
 
 Checkpoint 65 isolates nested checks in `typeHistory`.
 `RootSite.covered` classifies all four graph positions.

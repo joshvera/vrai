@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodySlotCommitted
+import Pipeline.Surface.Tr.Whole.Records.BodyExprNested
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtOccurrence
 
 /-! F0019, #440. Keep a type slot from an action suffix through the rest
@@ -9,7 +9,7 @@ open _root_.Surface.Check (St V)
 open BodyHistory BodyHistory.Slots BodyLimits.Occurrence
 open BodyStmt (Suffixes)
 
-variable {b u : St} {d n : Nat} {xs : List SStmt} {x tail : SExpr} {sp : Span} {v : V}
+variable {b u : St} {d n : Nat} {xs : List SStmt} {x tail : SExpr} {sp : Span}
 
 /-- The selected expression costs one occurrence. Its recorded type
 survives the remaining statements and the tail in the same action. -/
@@ -22,24 +22,20 @@ private def SavedSuffix (n d : Nat) (ret : Check.Ty) (x : SExpr) (u b : St)
     Room x.sp (suffixSites n xs tail) 1 →
     State (save (focus mode x.sp) u) z ∧ Recorded (focus mode x.sp) x u
 
-private theorem saveGuard {ret} (run : (Check.exprAt d x (some .bool)).run b = .ok (v,u)) :
-    SavedSuffix n (d+1) ret x u b (.require x sp :: xs) tail := by
+private theorem saveGuard {ret e} (p : Nested d b e (some .bool) x u) :
+    SavedSuffix n (d+1) ret x u b (.require e sp :: xs) tail := by
   constructor
   · rw [suffixCons,statements]
-    exact Cost.seq (costRoot n x) growsSuffix
+    exact Cost.seq (p.cost n) growsSuffix
   intro mode z trace h active room
   rw [suffixCons,statements] at room
-  obtain ⟨node,rest⟩ := room.split (costRoot n x) growsSuffix
-  have saved : Recorded (focus mode x.sp) x u :=
-    ⟨atExpression h ⟨rfl,rfl⟩ rfl rfl node
-      (fun r => (expectedResult r).1) run, d,_,b,v,active,run⟩
+  obtain ⟨node,rest⟩ := room.split (p.cost n) growsSuffix
   cases trace with
   | cons _ head more =>
     cases head with
     | guard test =>
-      rw [run] at test
-      cases test
-      exact ⟨afterSuffix more (rest.none growsSuffix) saved.atNode,saved⟩
+      obtain ⟨after,saved⟩ := p.keep h active node test
+      exact ⟨afterSuffix more (rest.none growsSuffix) after,saved⟩
 
 /-- A missed action call resumes ordinary value checking at the probe output. -/
 theorem returnedValue {a ret z} (ordinary : Ordinary x)
@@ -53,28 +49,22 @@ theorem returnedValue {a ret z} (ordinary : Ordinary x)
   obtain ⟨_,_,_,rhs⟩ := checked.continuation
   exact ⟨_,rhs⟩
 
-/-- A negative probe can check the receiver and change the state. Its
-children are disjoint from the tail slot. Take the snapshot only after
-the value check from that probe's output. -/
-private theorem saveReturn {a ret} (ordinary : Ordinary x)
-    (miss : (Check.actionCallAt d x).run b = .ok (none,a))
-    (run : (Check.exprAt d x (some ret)).run a = .ok (v,u)) :
-    SavedSuffix n (d+1) ret x u b [] x := by
+/-- The selected occurrence can be below the returned expression.
+A receiver probe may change the state before the actual value check. -/
+private theorem saveReturn {a ret e} (ordinary : Ordinary e)
+    (miss : (Check.actionCallAt d e).run b = .ok (none,a))
+    (p : Nested d a e (some ret) x u) :
+    SavedSuffix n (d+1) ret x u b [] e := by
   constructor
-  · rw [suffixNil]; exact costRoot n x
+  · rw [suffixNil]; exact p.cost n
   intro mode z trace h active room
   rw [suffixNil] at room
-  have prior := (Slots.probe (children room rfl) h miss).1
-  have flag := (((Pass.step d).actionCallAt x).run (b := true) miss).record.trans active
-  have saved : Recorded (focus mode x.sp) x u :=
-    ⟨atExpression prior ⟨rfl,rfl⟩ rfl rfl room
-      (fun r => (expectedResult r).1) run, d,_,a,v,flag,run⟩
+  have prior := p.probe room h miss
+  have flag := (((Pass.step d).actionCallAt e).run (b := true) miss).record.trans active
   cases trace with
   | action finish =>
     obtain ⟨_,rhs⟩ := returnedValue ordinary miss finish
-    rw [run] at rhs
-    cases rhs
-    exact ⟨saved.atNode,saved⟩
+    exact p.keep prior flag room rhs
 
 /-- Each earlier statement is disjoint from the selected occurrence.
 Transport its empty slot to the start of the selected suffix. -/
@@ -167,17 +157,17 @@ private theorem committedAction (w : History g model st) (selected : BodyLimits.
 
 /-- The guard is checked as a Boolean in the action selected by
 the actual statement path, including after a binding prefix. -/
-theorem committedGuard (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
-    (path : BodyStmt.StmtPath rs tail true (d+1) b (.require x sp :: xs) fuel Γ c)
-    (run : (Check.exprAt d x (some .bool)).run b = .ok (v,u)) :
+theorem committedGuard {e} (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true (d+1) b (.require e sp :: xs) fuel Γ c)
+    (p : Nested d b e (some .bool) x u) :
     ∃ i q, At w i q ∧ Committed q x u st :=
-  committedAction w selected path (saveGuard run)
+  committedAction w selected path (saveGuard p)
 
-theorem committedReturn {a} (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
-    (path : BodyStmt.StmtPath rs x true (d+1) b [] fuel Γ c)
-    (ordinary : Ordinary x) (miss : (Check.actionCallAt d x).run b = .ok (none,a))
-    (run : (Check.exprAt d x (some rs.state)).run a = .ok (v,u)) :
+theorem committedReturn {a e} (w : History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs e true (d+1) b [] fuel Γ c)
+    (ordinary : Ordinary e) (miss : (Check.actionCallAt d e).run b = .ok (none,a))
+    (p : Nested d a e (some rs.state) x u) :
     ∃ i q, At w i q ∧ Committed q x u st :=
-  committedAction w selected path (saveReturn ordinary miss run)
+  committedAction w selected path (saveReturn ordinary miss p)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

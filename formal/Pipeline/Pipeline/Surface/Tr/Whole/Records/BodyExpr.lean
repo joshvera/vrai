@@ -108,22 +108,6 @@ theorem interval {lo hi : SExpr} {a b : Tm Φ Γ .int} (inclusive : Bool)
   rw [tr,plain]
   simp only [left,right] <;> rfl
 
-/-- Recover both checked endpoints and their sequencing. Neither endpoint
-is inferred from the other's type. -/
-theorem intervalRun {lo hi : SExpr} {inclusive : Bool}
-    (run : (Check.exprBodyAt (d+1) (.mk (.range lo hi inclusive) sp) want).run before =
-      .ok (v,after)) :
-    v.ty = .set .int ∧ ∃ a mid b,
-      (Check.exprAt d lo (some .int)).run before = .ok (a,mid) ∧
-      (Check.exprAt d hi (some .int)).run mid = .ok (b,after) := by
-  rw [Check.exprBodyAt.eq_def] at run
-  simp only [_root_.Surface.Expr.k] at run
-  obtain ⟨a,mid,left,rest⟩ := BodyHistory.bindRun run
-  obtain ⟨b,last,right,doneEq⟩ := BodyHistory.bindRun rest
-  change Except.ok (ε := Check.Diag) (({ ty := .set .int } : V),last) = .ok (v,after) at doneEq
-  cases doneEq
-  exact ⟨rfl,a,mid,b,left,right⟩
-
 /-- Induct on the checker depth at a successful body. The caller can choose
 a motive generalizing over the target context, remaining budget and result.
 Use expectedRun to cross the two wrapper checks at child sites. -/

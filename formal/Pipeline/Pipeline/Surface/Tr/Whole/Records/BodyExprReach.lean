@@ -674,12 +674,12 @@ theorem ActionSlot.committed (h : BodyHistory.History g model st)
     obtain ⟨_,run⟩ := suffixRun path
     obtain ⟨_,head,_⟩ := BodyStmt.stepsCons run
     obtain ⟨_,test⟩ := BodyStmt.guardRun (d := d) (sp := sp) head
-    exact ⟨statementState path,_,_,test,committedGuard h selected path test⟩
+    exact ⟨statementState path,_,_,test,committedGuard h selected path (.here test)⟩
   | returned path ordinary miss =>
     obtain ⟨_,run⟩ := suffixRun path
     simp only [BodyStmt.steps,List.forIn_nil,pure_bind] at run
     obtain ⟨_,rhs⟩ := returnedValue ordinary miss run
-    exact ⟨statementState path,_,_,rhs,committedReturn h selected path ordinary miss rhs⟩
+    exact ⟨statementState path,_,_,rhs,committedReturn h selected path ordinary miss (.here rhs)⟩
 
 /-- Use the committed visit for this exact graph. Coverage alone may
 identify a later invocation of the same key. -/
