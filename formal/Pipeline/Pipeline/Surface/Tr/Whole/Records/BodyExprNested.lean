@@ -24,18 +24,34 @@ private theorem afterBody (h : State k a) (clear : k.clear e.sp)
   apply finish inner
   checker_slots
 
-/-- A descendant whose last type write survives a full enclosing check. The occurrence walk has
-its own depth, independent of checker recursion. -/
-structure Nested (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty)
-    (x : SExpr) (u : St) : Prop where
+/-- A descendant whose write survives the given checker computation.
+The occurrence walk has its own depth, independent of checker recursion. -/
+structure During (b : St) (e : SExpr) (check : Check.M V) (x : SExpr) (u : St) : Prop where
   probe : ∀ {n m i s a}, Room x.sp (sitesOf n (.expr e)) 1 →
     State (focus m x.sp) s → (Check.actionCallAt i e).run s = .ok (none,a) →
     State (focus m x.sp) a
   cost : ∀ n, Cost x.sp (sitesOf n (.expr e)) 1
   keep : ∀ {n m v z}, State (focus m x.sp) b → b.record = true →
     Room x.sp (sitesOf n (.expr e)) 1 →
-    (Check.exprAt d e w).run b = .ok (v,z) →
+    check.run b = .ok (v,z) →
     State (save (focus m x.sp) u) z ∧ Snapshot (focus m x.sp) u
+
+abbrev Nested (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) :=
+  During b e (Check.exprAt d e w)
+
+abbrev InnerNested (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) :=
+  During b e (Check.exprInnerAt d e w)
+
+theorem InnerNested.here (run : (Check.exprInnerAt (d+1) e w).run b = .ok (v,u)) :
+    InnerNested (d+1) b e w e u := by
+  refine ⟨?_,fun n => costRoot n e,?_⟩
+  · intro n m i s a room h miss
+    exact (Slots.probe (children room rfl) h miss).1
+  intro n m y z h active room other
+  rw [run] at other
+  cases other
+  have snap := snapshotInner h active room run
+  exact ⟨snap.1,snap⟩
 
 theorem Nested.here (run : (Check.exprAt d e w).run b = .ok (v,u)) :
     Nested d b e w e u := by
@@ -48,7 +64,7 @@ theorem Nested.here (run : (Check.exprAt d e w).run b = .ok (v,u)) :
   have snap := atExpression h ⟨rfl,rfl⟩ rfl rfl room (fun r => (expectedResult r).1) run
   exact ⟨snap,snap,(((Pass.step d).exprAt e w).run (b := true) run).record.trans active⟩
 
-private theorem enclose {kind : ExprKind} {sites : Nat → Collect}
+private theorem encloseEither (full : Bool) {kind : ExprKind} {sites : Nat → Collect}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
     (walk : ∀ n, sitesOf (n+1) (.expr (.mk kind sp)) =
       (add .expression sp >>= fun _ => sites n))
@@ -57,7 +73,9 @@ private theorem enclose {kind : ExprKind} {sites : Nat → Collect}
       Room x.sp (sites n) 1 →
       (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (y,a) →
       State (save (focus m x.sp) u) a ∧ Snapshot (focus m x.sp) u) :
-    Nested (d+2) b (.mk kind sp) w x u := by
+    During b (.mk kind sp)
+      (if full then Check.exprAt (d+2) (.mk kind sp) w
+       else Check.exprInnerAt (d+1) (.mk kind sp) w) x u := by
   constructor
   · intro n m i s a _ h miss
     exact (quiet miss).symm ▸ h
@@ -70,12 +88,31 @@ private theorem enclose {kind : ExprKind} {sites : Nat → Collect}
   rw [walk] at room
   obtain ⟨root,children⟩ := room.split growsAdd (cost n)
   have clear : (save (focus m x.sp) u).clear sp := fun _ => (root.none growsAdd).add
-  rw [Check.exprAt] at run
-  obtain ⟨y,s,inner,meet⟩ := bindRun run
-  obtain ⟨a,body⟩ := innerRun inner
-  obtain ⟨saved,recorded⟩ := keep h active children body
-  have inside := afterBody (e := .mk kind sp) saved clear body inner
-  exact ⟨(Safe.expectedV (.mk kind sp) _ _ clear inside meet).1,recorded⟩
+  have retain {y s} (inner : (Check.exprInnerAt (d+1) (.mk kind sp) w).run b = .ok (y,s)) :
+      State (save (focus m x.sp) u) s ∧ Snapshot (focus m x.sp) u := by
+    obtain ⟨a,body⟩ := innerRun inner
+    obtain ⟨saved,recorded⟩ := keep h active children body
+    exact ⟨afterBody (e := .mk kind sp) saved clear body inner,recorded⟩
+  cases full with
+  | false => exact retain run
+  | true =>
+    change (Check.exprAt (d+2) (.mk kind sp) w).run b = _ at run
+    rw [Check.exprAt] at run
+    obtain ⟨y,s,inner,meet⟩ := bindRun run
+    obtain ⟨inside,recorded⟩ := retain inner
+    exact ⟨(Safe.expectedV (.mk kind sp) _ _ clear inside meet).1,recorded⟩
+
+private theorem enclose {kind : ExprKind} {sites : Nat → Collect}
+    (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
+    (walk : ∀ n, sitesOf (n+1) (.expr (.mk kind sp)) =
+      (add .expression sp >>= fun _ => sites n))
+    (cost : ∀ n, Cost x.sp (sites n) 1)
+    (keep : ∀ {n m y a}, State (focus m x.sp) b → b.record = true →
+      Room x.sp (sites n) 1 →
+      (Check.exprBodyAt d (.mk kind sp) w).run b = .ok (y,a) →
+      State (save (focus m x.sp) u) a ∧ Snapshot (focus m x.sp) u) :
+    Nested (d+2) b (.mk kind sp) w x u :=
+  encloseEither true quiet walk cost keep
 
 local macro "noAction" : tactic =>
   `(tactic| (rintro (_|i) s a miss <;> cases miss <;> rfl))
@@ -131,6 +168,35 @@ theorem Nested.unary {op} (p : Nested d b e none x u)
 
 private def both (l r : SExpr) (n : Nat) : Collect :=
   sitesOf n (.expr l) >>= fun _ => sitesOf n (.expr r)
+
+/-- The checker always visits the range container first. A subsequent
+element check and either exit of the membership expression preserve
+the saved address, even when translation visits only the bounds. -/
+theorem During.rangeContainer {lo hi incl p} (full : Bool)
+    (childSlot : Nested d b (.mk (.range lo hi incl) p) none x u) :
+    During b (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) w) x u := by
+  apply encloseEither full (sites := both l (.mk (.range lo hi incl) p)) (by noAction)
+    (fun _ => rfl) (fun n => Cost.seq growsVisit (childSlot.cost n))
+  intro n m y z h active room body
+  obtain ⟨left,right⟩ := Room.split room growsVisit (childSlot.cost n)
+  rw [Check.exprBodyAt.eq_def] at body
+  simp only [_root_.Surface.Expr.k] at body
+  rw [Check.binaryAt.eq_def] at body
+  have probe : (Check.needsContext (.mk (.range lo hi incl) p)).run b = .ok (false,b) := rfl
+  dsimp only at body
+  rw [ite_eq_right (by intro h; contradiction)] at body
+  rw [StateT.run_bind,probe,okBind] at body
+  simp only [Bool.false_eq_true,↓reduceIte] at body
+  obtain ⟨_,_,range,more⟩ := bindRun body
+  obtain ⟨saved,snap⟩ := childSlot.keep h active right range
+  split at more
+  · obtain ⟨_,_,element,last⟩ := bindRun more
+    cases last
+    exact ⟨((Slots.step d).exprAt _ _ (child.expr fun _ => left.none growsVisit) saved element).1,snap⟩
+  · obtain ⟨_,_,_,bad⟩ := bindRun more
+    contradiction
 
 /-- A bit-vector probe ends at its inner write. The literal set is
 checked *after* the probe and under the width supplied by that write. -/

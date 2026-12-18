@@ -34,11 +34,13 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       fun i le b x w v m y z n τ h => ih i le b x w v m h.finish.body y z n Φ Δ cx τ h⟩
   have go := atScope c Γ
   have rawLayout := (reached.finish.layout st Front.layDepth).symm.trans reached.layout
-  have histories : ∀ scope, TypeHistory rs scope := by
+  have sites : ∀ scope, VisitSites rs scope := by
     intro scope
-    apply TypeHistory.ofSlots reached.selected reached.scan
-    intro i start x hint fuel raw recorded path inner nested outside missing
-    sorry -- [typeHistory] derive Enclosed or InnerSite through remaining parents and intermediate prefixes
+    apply VisitSites.ofNested
+    intro i start x hint fuel path nested outside child post slot
+    sorry -- [typeHistory] lift nested inner checks through remaining parents and flattened prefixes
+  have histories : ∀ scope, TypeHistory rs scope := fun scope =>
+    VisitSites.history (sites scope) reached.selected reached.scan
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
@@ -154,8 +156,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     | ge =>
       exact ⟨target,rawLayout,go.scalarTerm .ge recording plain reached.toFrame reached.path checked rawLayout⟩
     | in_ =>
-      have ranges : RangeRecording rs c := by
-        sorry -- [rangeRecording] skipped range container has no bit-vector layout at the final read
+      have ranges : RangeRecording rs c := VisitSites.ranges (sites c) reached.selected
       obtain ⟨ty,term⟩ := go.memberTerm recording ranges plain reached.toFrame reached.path checked
       exact ⟨.bool,by rw [ty]; rfl,term⟩
     | union | intersect | sub | concat =>

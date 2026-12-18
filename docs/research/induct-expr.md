@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 70
+# F0019 expression induction, #440 checkpoint 71
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,25 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+### Checkpoint 71, range container width
+
+**21 named obligations remain, down from 22.** `VisitSites.ranges`
+discharges `rangeRecording` from the shared coverage of value visits.
+The checker always runs a range container first with no hint.
+`During.rangeContainer` carries its slot past the element and through
+either exit of the membership check. `VisitSite.rangeRead` uses the
+committed address and the checker result to prove the final read is
+exactly `some (.set .int)`. Consequently `bvAt` returns `none`.
+The proof never requires a scanner visit to the container.
+
+The remaining `typeHistory` obligation has a stronger local induction
+goal. For nested value visits without a full enclosing check it must
+now lift any surviving descendant of the inner check to a committed
+boundary. Previously it needed only the exit slot for the visit itself.
+`VisitSites.history` recovers that result. This coverage still needs a
+general proof. The gate exercises the range lookup at a statement
+boundary without assuming general coverage. No shared judgment changes.
+
 ### Checkpoint 70, inner writes on the right of a pair
 
 `Nested.sibling` follows the actual left-first context probes, the
@@ -350,9 +369,9 @@ checker depth at most `checkDepth - 4`. A flattened intermediate can
 keep its parent's depth, but its visit has index `false`.
 `TypeHistory.ofSlots` now asks for retention only below that boundary.
 
-The 22 named obligations in `WholeBodyExprSketch` remain open.
-The first target is `typeHistory` for nested visits, including checks
-that end at the inner write. The related `rangeRecording` needs the
+At checkpoint 65, 22 named obligations remained open in `WholeBodyExprSketch`.
+The first target was `typeHistory` for nested visits, including checks
+that end at the inner write. The related `rangeRecording` needed the
 container's final width lookup even though only the bounds are visited.
 The other recording obligations are `booleanMeet`, `flatArithmeticRecording`,
 `typedPrefixRecording`, `effectiveMeet` and `pathRecorded`.

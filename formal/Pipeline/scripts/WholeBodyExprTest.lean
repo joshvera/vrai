@@ -23,6 +23,17 @@ example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     Enclosed rs c d b x none :=
   (root.enclosed.unary (by intro h; contradiction)).component
 
+-- A boundary membership records the container even when the scan skips it.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st b : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {i n : Nat} {l lo hi : Expr} {incl : Bool} {p s : Span} {w j a t u hint}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (i+4) b (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) s) w n)
+    (root : Boundary rs c (i+4) b (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) s) w)
+    (order : MemberOrder i b l (.mk (.range lo hi incl) p) j a t u hint) :
+    c.tyAtRec c.unit p = some (.set .int) :=
+  VisitSite.rangeRead selected path order (.inl root.enclosed)
+
 -- The bit-vector membership probe below cannot use the same descent.
 open Surface Pipeline.Surface.Tr.Fragment.Whole.Records in
 example {b a z : Check.St} {x : Expr} {d : Nat} {v y : Check.V}
@@ -170,6 +181,10 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``InnerSite.retained,
     ``Nested.sibling, ``InnerSite.sibling, ``Nested.typedSibling,
     ``InnerSite.typedSibling,
+    ``InnerNested.here, ``During.rangeContainer, ``VisitPath.location,
+    ``VisitSite.exit, ``VisitSites.ofNested, ``VisitSites.history,
+    ``MemberOrder.rangeRun, ``VisitSite.rangeSlot, ``VisitSite.rangeRead,
+    ``VisitSites.ranges,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

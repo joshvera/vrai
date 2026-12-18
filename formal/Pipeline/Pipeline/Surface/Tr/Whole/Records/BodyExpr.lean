@@ -502,6 +502,22 @@ theorem Enclosed.exit (selected : BodyLimits.roots st = .ok rs)
   rw [Check.exprAt,StateT.run_bind,inner,BodyHistory.okBind] at run
   exact .inr ⟨y,z,run,fun mode => (keep.1 mode).2,keep.2⟩
 
+/-- A completed parent or a checker branch that stops immediately
+after the inner write. In either case descendants can be carried to
+the same committed statement, even when translation skips their node. -/
+def VisitSite (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat)
+    (b : St) (x : SExpr) (w : Option Check.Ty) : Prop :=
+  Enclosed rs c d b x w ∨
+    ∀ {e u}, InnerNested (d-1) b x w e u → InnerSite rs c e u
+
+theorem VisitSite.exit (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs c (d+2) b x w n)
+    (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))
+    (site : VisitSite rs c (d+2) b x w) : ExitSlot c a x v w := by
+  rcases site with full | lift
+  · exact full.exit selected path inner
+  · exact .inl ((lift (.here inner)).retained selected path inner)
+
 theorem ActionSlot.exit (selected : BodyLimits.roots st = .ok rs)
     (path : ValuePath rs c (d+2) b x w n)
     (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))
@@ -528,6 +544,30 @@ theorem TypeHistory.ofSlots (selected : BodyLimits.roots st = .ok rs)
         · exact .inl (direct.retained selected path inner)
         · exact other path inner nested site direct
   exact exit.typeAt (path.innerRecording selected inner) (innerSlot inner)
+
+/-- Structural coverage of the actual value visits. The continuation
+works for any descendant. It makes no assertion about the final tables. -/
+def VisitSites (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
+  ∀ {i b e w n}, ValuePath rs c (i+2) b e w n → VisitSite rs c (i+2) b e w
+
+theorem VisitSites.ofNested
+    (other : ∀ {i b e w n}, ValuePath rs c (i+2) b e w n →
+      i+2+3 < checkDepth → ¬ Enclosed rs c (i+2) b e w →
+      ∀ {x u}, InnerNested (i+1) b e w x u → InnerSite rs c x u) :
+    VisitSites rs c := by
+  intro i b e w n path
+  rcases path.location.2 rfl with ⟨root,_⟩ | nested
+  · exact .inl root.enclosed
+  by_cases full : Enclosed rs c (i+2) b e w
+  · exact .inl full
+  · exact .inr (other path nested full)
+
+theorem VisitSites.history (sites : VisitSites rs c)
+    (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ()) :
+    TypeHistory rs c := by
+  apply TypeHistory.ofSlots selected scan
+  intro i b e w n raw u path inner _ _ _
+  exact (sites path).exit selected path inner
 
 end
 
@@ -2635,6 +2675,63 @@ def RangeRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     c.wantAtRec c.unit sp = none →
     MemberOrder i b l (.mk (.range lo hi incl) p) j a t u hint →
     bvAt c p = none
+
+/-- A range never requests contextual typing. Only the container-first
+schedule can produce this membership check. -/
+theorem MemberOrder.rangeRun {lo hi incl p j a t u hint}
+    (order : MemberOrder i before l (.mk (.range lo hi incl) p) j a t u hint) :
+    ∃ y z, (Check.exprAt i (.mk (.range lo hi incl) p) none).run before = .ok (y,z) := by
+  cases order with
+  | bits literal | ints literal => contradiction
+  | context _ probe =>
+    have no : (Check.needsContext (.mk (.range lo hi incl) p)).run before = .ok (false,before) := rfl
+    rw [no] at probe
+    cases probe
+  | container _ _ rhs => exact ⟨_,_,rhs⟩
+
+theorem VisitSite.rangeSlot {lo hi incl p z}
+    (site : VisitSite rs cx (i+4) before (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) want)
+    (run : (Check.exprAt i (.mk (.range lo hi incl) p) none).run before = .ok (v,z)) :
+    InnerSite rs cx (.mk (.range lo hi incl) p) z := by
+  rcases site with full | lift
+  · obtain ⟨_,_,_,_,root,lift⟩ := full.lift
+    exact ⟨_,_,_,_,root,lift (During.rangeContainer (l := l) (sp := sp) (w := want) true (.here run))⟩
+  · exact lift (During.rangeContainer (l := l) (sp := sp) (w := want) false (.here run))
+
+/-- Recover the exact recorded set type before testing the width. The
+range has no scanner site of its own on this translation branch. -/
+theorem VisitSite.rangeRead {lo hi incl p j a t u hint}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : ValuePath rs cx (i+4) before (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) want n)
+    (order : MemberOrder i before l (.mk (.range lo hi incl) p) j a t u hint)
+    (site : VisitSite rs cx (i+4) before (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) want) :
+    cx.tyAtRec cx.unit p = some (.set .int) := by
+  obtain ⟨y,z,run⟩ := order.rangeRun
+  obtain ⟨_,_,_,_,root,child⟩ := site.rangeSlot run
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  obtain ⟨state,_,q,_,saved⟩ := root.committed h selected child
+  obtain ⟨_,unit,owner,_⟩ := exprPreserves run
+  have key := Option.some.inj ((owner.trans path.owner).symm.trans saved.owner)
+  have same := (unit.trans (path.facts selected).caller).symm
+  obtain ⟨d,v,_,rfl,trace⟩ := traceExpr run
+  obtain ⟨_,inner,meet,_⟩ := trace.continuation
+  cases meet
+  have keep := saved.inner state same key inner
+  have body := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ d =>
+    have written := BodyStmt.TypeWrite.inner body inner cx.key saved.active
+      (fun on => ⟨owner.trans path.owner,keep.1 on⟩)
+    exact keep.2.trans (written.trans (congrArg some (intervalRun body).1))
+
+theorem VisitSites.ranges (sites : VisitSites rs cx)
+    (selected : BodyLimits.roots st = .ok rs) : RangeRecording rs cx := by
+  intro i b l lo hi incl p sp w n j a t u hint path _ order
+  have read := (sites path).rangeRead selected path order
+  rw [bvAt,read]
+  rfl
 
 private theorem Compared.width (left : Compared k Φ Γ cx l τ)
     (bits : bvAt cx l.sp ≠ none) : ∃ s w, τ = .bv s w := by

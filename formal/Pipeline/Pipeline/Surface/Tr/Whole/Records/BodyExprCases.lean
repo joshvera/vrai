@@ -674,10 +674,9 @@ that continuation as well as the full traces supplied by ExprReached. -/
 structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
   scans : ScanTrace rs c
   logic : LogicHistory rs c
-  history : TypeHistory rs c
+  sites : VisitSites rs c
   skipped : SkippedWrites rs c
   typedPrefix : FlatTyped rs c
-  ranges : RangeRecording rs c
   names : ∀ {i b p s w r u v z n Φ Γ τ},
     BodyUse rs i b (.mk (.path p) s) w r u v z n Φ Γ c τ →
     c.wantAtRec c.unit s = none → PathInfo b c p r.ty τ
@@ -816,7 +815,8 @@ theorem Cases.translate (casesAt : Cases rs c)
       fun j le b x w a m y z n t h => ih j le b x w a m h.finish.body y z n Δ cx t inScope h⟩
   have go := step under Γ
   have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
-  have recording : LayoutRecording rs c := TypeHistory.layouts laws.history here.selected go.budget
+  have history : TypeHistory rs c := VisitSites.history laws.sites here.selected here.scan
+  have recording : LayoutRecording rs c := TypeHistory.layouts history here.selected go.budget
   have read : RecordedLayout c sp target := here.directRead recording layout
   by_cases plain : c.wantAtRec c.unit sp = none
   case neg =>
@@ -856,16 +856,16 @@ theorem Cases.translate (casesAt : Cases rs c)
     | some => exact False.elim (pending trivial)
   | field x f =>
     have stored : c.resAtRec c.unit f.span = none := Classical.byContradiction pending
-    obtain ⟨_,lay,term⟩ := go.storedTerm laws.history laws.field plain stored here.toFrame here.path checked
+    obtain ⟨_,lay,term⟩ := go.storedTerm history laws.field plain stored here.toFrame here.path checked
     rw [layout] at lay
     cases lay
     exact term
   | struct p args gs base =>
-    refine here.recordTerm go laws.history plain pending ?_ (laws.row here go plain pending)
+    refine here.recordTerm go history plain pending ?_ (laws.row here go plain pending)
     rintro x rfl j a e t k visit
     exact step (.spread under here.path visit)
   | component =>
-    obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases laws.history here.selected go.budget) plain here.toFrame here.path checked
+    obtain ⟨σ,lay,term⟩ := go.componentTerm (TypeHistory.bases history here.selected go.budget) plain here.toFrame here.path checked
     rw [layout] at lay
     cases lay
     exact term
@@ -879,7 +879,7 @@ theorem Cases.translate (casesAt : Cases rs c)
   | unary op x =>
     cases op with
     | not =>
-      obtain ⟨ty,term⟩ := go.notTerm plain here.toFrame here.path checked laws.history
+      obtain ⟨ty,term⟩ := go.notTerm plain here.toFrame here.path checked history
       rw [ty] at layout
       cases layout
       exact term
@@ -912,7 +912,7 @@ theorem Cases.translate (casesAt : Cases rs c)
       exact go.typedTerm (by constructor) recording laws.typedPrefix plain
         here.toFrame here.path checked layout
     | in_ =>
-      obtain ⟨ty,term⟩ := go.memberTerm recording laws.ranges plain here.toFrame here.path checked
+      obtain ⟨ty,term⟩ := go.memberTerm recording (VisitSites.ranges laws.sites here.selected) plain here.toFrame here.path checked
       rw [ty] at layout
       cases layout
       exact term
@@ -925,7 +925,7 @@ theorem Cases.translate (casesAt : Cases rs c)
   | match_ =>
     have descend : ScopedDescent rs d Φ Γ c :=
       ⟨go,fun scope path => step (.enter under scope path)⟩
-    exact go.matchTerm laws.history plain here.toFrame here.path checked read
+    exact go.matchTerm history plain here.toFrame here.path checked read
       (descend.matchBranches plain here.toFrame here.path layout (laws.branches here plain))
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
@@ -933,7 +933,7 @@ theorem Cases.translate (casesAt : Cases rs c)
     apply go.namedBlock plain here.toFrame here.path checked layout names
     intro i a cx u e t n depth enter pos visit
     have nested := NestedScopes.named under here.path depth enter pos visit
-    exact ⟨TypeHistory.layouts (atScope nested).history here.selected (step nested Γ).budget,
+    exact ⟨TypeHistory.layouts (VisitSites.history (atScope nested).sites here.selected here.scan) here.selected (step nested Γ).budget,
       step nested⟩
   | seqOf x bs filter =>
     cases bs with
@@ -954,7 +954,7 @@ theorem Cases.translate (casesAt : Cases rs c)
       ((shape _ _).trans layout) last branches
     intro i ss tail p m cx z e t n shape inner enter pos visit
     have nested := NestedScopes.thenBody under here.path depth first shape inner enter pos visit
-    exact ⟨TypeHistory.layouts (atScope nested).history here.selected (step nested Γ).budget,
+    exact ⟨TypeHistory.layouts (VisitSites.history (atScope nested).sites here.selected here.scan) here.selected (step nested Γ).budget,
       step nested⟩
   | call | method | quant =>
     exact False.elim (pending trivial)

@@ -1173,44 +1173,55 @@ private theorem slotDepth {sp i kind n m t}
 set_option maxHeartbeats 1000000 in
 /-- Statement heads and tails occupy the two outermost checker depths.
 A flattened prefix may keep the parent depth, but is not a value check. -/
+theorem VisitPath.location {actual}
+    (path : VisitPath rs c actual d b x w fuel) :
+    d < checkDepth ∧ (actual = true →
+      (Boundary rs c d b x w ∧ (SuffixSlot rs c d b x w ∨ ActionSlot rs c d b x w)) ∨ d + 3 < checkDepth) := by
+  have positive : 0 < checkDepth := by decide
+  induction path with
+  | root checked entry pos =>
+    refine ⟨?_,fun _ => .inl ⟨pos.boundary checked entry,pos.covered checked entry⟩⟩
+    cases pos <;> decide
+  | predicate site =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ => .inl ⟨.predicate site.path,.inl (.predicate site)⟩⟩
+  | guardLet site =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ => .inl ⟨.matching site.path,.inl (.guardLet site)⟩⟩
+  | guard site =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ =>
+      .inl ⟨.action (.guard site.path),.inr (.guard site.path)⟩⟩
+  | returned site ordinary miss =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ =>
+      .inl ⟨.action (.returned site.path ordinary miss),.inr (.returned site.path ordinary miss)⟩⟩
+  | typedPrefix _ _ _ _ ih => exact ⟨ih.1,nofun⟩
+  | argument _ _ pos _ _ _ ih =>
+    have := slotDepth pos
+    exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | heldField _ _ pos _ ih _ =>
+    have := slotDepth pos
+    exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | probe _ _ order ih =>
+    cases order <;> exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | typedSibling _ _ _ prev ih =>
+    cases prev <;> exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | arithLeft _ _ _ _ left ih =>
+    cases left
+    · exact ⟨by omega,fun _ => .inr (by omega)⟩
+    · exact ⟨ih.1,by simp⟩
+  | logicLeft _ _ _ _ left ih =>
+    cases left
+    · exact ⟨by omega,fun _ => .inr (by omega)⟩
+    · exact ⟨ih.1,by simp⟩
+  | _ => exact ⟨by omega,fun _ => .inr (by omega)⟩
+
 theorem VisitPath.depth {actual}
     (path : VisitPath rs c actual d b x w fuel) :
     d < checkDepth ∧ (actual = true →
       SuffixSlot rs c d b x w ∨ ActionSlot rs c d b x w ∨ d + 3 < checkDepth) := by
-  have positive : 0 < checkDepth := by decide
-  induction path with
-  | root checked entry pos =>
-    refine ⟨?_,fun _ => (pos.covered checked entry).imp_right Or.inl⟩
-    cases pos <;> decide
-  | predicate site =>
-    exact ⟨by have := statementDepth site.path; omega,fun _ => .inl (.predicate site)⟩
-  | guardLet site =>
-    exact ⟨by have := statementDepth site.path; omega,fun _ => .inl (.guardLet site)⟩
-  | guard site =>
-    exact ⟨by have := statementDepth site.path; omega,fun _ => .inr (.inl (.guard site.path))⟩
-  | returned site ordinary miss =>
-    exact ⟨by have := statementDepth site.path; omega,fun _ =>
-      .inr (.inl (.returned site.path ordinary miss))⟩
-  | typedPrefix _ _ _ _ ih => exact ⟨ih.1,nofun⟩
-  | argument _ _ pos _ _ _ ih =>
-    have := slotDepth pos
-    exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
-  | heldField _ _ pos _ ih _ =>
-    have := slotDepth pos
-    exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
-  | probe _ _ order ih =>
-    cases order <;> exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
-  | typedSibling _ _ _ prev ih =>
-    cases prev <;> exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
-  | arithLeft _ _ _ _ left ih =>
-    cases left
-    · exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
-    · exact ⟨ih.1,by simp⟩
-  | logicLeft _ _ _ _ left ih =>
-    cases left
-    · exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
-    · exact ⟨ih.1,by simp⟩
-  | _ => exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
+  refine ⟨path.location.1,fun actual => ?_⟩
+  rcases path.location.2 actual with ⟨_,slot | action⟩ | nested
+  · exact .inl slot
+  · exact .inr (.inl action)
+  · exact .inr (.inr nested)
 
 section
 variable {s a : St} {v y : V}
