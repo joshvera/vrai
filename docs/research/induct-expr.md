@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 153
+# F0019 expression induction, #440 checkpoint 154
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 154, typed slot preservation
+
+`ArithPrefix.typed` follows the first pair and each subsequent
+accumulator check. `During.typed` rules out a fresh first pair when
+the left branch is already a prefix of the same operator.
+`VisitSites.typed` uses the actual ancestor check to recover
+`PrefixVacancy` at the skipped span. There are 20 open obligations.
 
 ### Checkpoint 153, parent of a skipped typed prefix
 

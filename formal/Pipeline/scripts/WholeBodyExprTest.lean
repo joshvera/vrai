@@ -409,6 +409,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.conditionalOperands, ``Ordinary.intrinsic, ``Ordinary.absentFallback,
     ``Ordinary.flatRecordings,
     ``VisitPath.typedParent,
+    ``ArithPrefix.typed, ``During.typed, ``VisitSites.typed,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
