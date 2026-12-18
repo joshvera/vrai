@@ -877,6 +877,80 @@ theorem blockFuel {b} (child : Jobs d) (le : n ≤ m) :
     apply child
     omega
 
+private theorem binderFuel {mode bs} (child : Jobs d) (le : n ≤ m) :
+    Preserves (domains ((scanner% value) (Failure.visit d)) q n mode bs)
+      (domains ((scanner% value) (Failure.visit d)) q m mode bs) := by
+  intro result ok
+  refine domainFuel (v := (scanner% value) (Failure.visit d)) ?_ le ok
+  intro a k l x h
+  exact child h
+
+theorem actionFuel (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% action) (Failure.visit d) q n e)
+      ((scanner% action) (Failure.visit d) q m e) := by
+  scan_delta [action]
+  scan_delta [value]
+  simp only [expectedEq]
+  repeat' first
+    | with_reducible apply stopped
+    | with_reducible apply branch
+    | (apply child; omega)
+    | (apply child.expected; omega)
+    | (apply binderFuel child; omega)
+    | (apply invokeFuel child; omega)
+    | (apply picksFuel child; omega)
+    | (apply matchFuel child; omega)
+    | grow_step
+
+theorem expressionFuel (child : Jobs d) (le : n ≤ m) :
+    Preserves ((scanner% expression) (Failure.visit d) q n e)
+      ((scanner% expression) (Failure.visit d) q m e) := by
+  scan_delta [expression]
+  scan_delta [value]
+  simp only [expectedEq]
+  repeat' first
+    | with_reducible apply stopped
+    | with_reducible apply branch
+    | (apply child; omega)
+    | (apply child.expected; omega)
+    | (apply binderFuel child; omega)
+    | (apply invokeFuel child; omega)
+    | (apply pathFuel child; omega)
+    | (apply recordFuel child; omega)
+    | (apply binaryFuel child; omega)
+    | (apply callFuel child; omega)
+    | (apply matchFuel child; omega)
+    | grow_step
+
+/-- Increase the translation allowance without changing the scanner's
+recursion depth. This also covers visits beneath a set element. -/
+theorem jobs (d : Nat) : Jobs d := by
+  induction d with
+  | zero =>
+    intro a k l job _ v ok
+    cases job <;> contradiction
+  | succ d ih =>
+    intro a k l job le
+    cases job with
+    | value e => exact expressionFuel ih le
+    | action e =>
+      change Preserves (budget a e.sp k "action" >>= fun _ =>
+        (scanner% action) (Failure.visit d) a (k-1) e)
+        (budget a e.sp l "action" >>= fun _ =>
+        (scanner% action) (Failure.visit d) a (l-1) e)
+      exact bind (room le) fun _ => actionFuel ih (by omega)
+    | block step b =>
+      obtain ⟨xs,x,sp⟩ := b
+      change Preserves (budget a sp k "block" >>= fun _ =>
+        (scanner% block) (Failure.visit d) a k step (.mk xs x sp))
+        (budget a sp l "block" >>= fun _ =>
+        (scanner% block) (Failure.visit d) a l step (.mk xs x sp))
+      exact bind (room le) fun _ => blockFuel ih le
+
+theorem expectedMore (le : n ≤ m) (ok : AtTypeScan d c n e) : AtTypeScan d c m e := by
+  obtain ⟨a,_,_,child,_⟩ := BodyRecords.contextOf c
+  exact (child _ _ _).mp (Jobs.expected (d := d) (jobs d) le ((child _ _ _).mpr ok))
+
 end Growth
 
 end Context
