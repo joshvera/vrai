@@ -1514,6 +1514,36 @@ theorem widthProbeDomain {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.Req
     widthAtUse here (widthProbeNoTrace width) rfl
   exact ⟨layout,domain,y,z,literal,rhs⟩
 
+/-- This named choice is pending, and the Int hint cannot produce a full
+trace at its fixed width. The selected scan and just the domain and
+predicate obligations suffice for its translation. -/
+theorem widthChoice {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {τ : Ty} {Φ : FnTyEnv} {Γ : TyEnv} {raw v : Check.V}
+    {x : _root_.Surface.Ident} {path pos binder bsp sp : Span} {dom : _root_.Surface.Domain}
+    {ss : List SStmt} {tail : SExpr}
+    (here : BodyExpr.BodyUse rs (d+2) b (.mk (.quant .choose
+      [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)
+      (some .int) raw mid v out (n+2) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit sp = none)
+    (width : Check.isBv raw.ty = true)
+    (scans : BodyExpr.ScanTrace rs c)
+    (children : ∀ j, BodyLimits.Scanned (j+1) c (n+2) (.value (.mk (.quant .choose
+      [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp)) →
+      ChooseChildren j d n Φ Γ c b mid x path pos dom binder ss tail bsp τ) :
+    let e : SExpr := .mk (.quant .choose
+      [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] (.mk ss tail bsp)) sp
+    BodyExpr.Pending c raw.ty e.k ∧
+      ¬ BodyExpr.Trace (d+2) b e (some .int) raw mid v out ∧
+      BodyExpr.Ready (n+2) Φ Γ c e τ := by
+  refine ⟨trivial,widthProbeNoTrace width,?_⟩
+  obtain ⟨j,scan⟩ := pendingScan (t := raw.ty) (by trivial) (scans.visits here.path)
+  apply widthPending here plain width scan
+  intro i k y p q a s depth fuel one
+  cases Nat.succ.inj depth
+  cases Nat.succ.inj fuel
+  cases one
+  exact children j scan
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3896,7 +3926,7 @@ theorem tupleValueContexts :
     ``visitSurvives, ``matchingCollectionLayout, ``returnedCollectionWrite, ``pendingCollectionWrites,
     ``directCollectionCases, ``setLiteralAtVisit, ``mapLiteralAtVisit,
     ``membershipReached, ``membershipAtUse, ``memberProbeAndExit,
-    ``widthAtUse, ``widthProbeDomain,
+    ``widthAtUse, ``widthProbeDomain, ``pendingScan, ``widthPending, ``widthChoice,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``widthProbeNoTrace,
     ``scannedMembership, ``innerDepth, ``statementReached, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,

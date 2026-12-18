@@ -1584,6 +1584,73 @@ theorem membershipAtUse {i j k : Nat} {l domain : SExpr} {sp : Span} {u : St}
   subst i
   exact probeChildrenAtVisit visit (children d rfl run)
 
+/-- A pending occurrence is never a direct integer literal. In particular
+an expected-site scan must continue into its value walk. -/
+theorem pendingScan {t : Check.Ty} (pending : Pending c t e.k)
+    (visit : BodyExpr.VisitScan c n e) : ∃ j, Scanned (j+1) c n (.value e) := by
+  have value : ∃ j, Scanned j c n (.value e) := by
+    cases visit with
+    | value h => exact ⟨_,h⟩
+    | expected h _ =>
+      unfold BodyLimits.AtTypeScan at h
+      obtain ⟨_,_,walk⟩ := BodyLimits.splitRun h
+      split at walk
+      · rw [‹e.k = _›] at pending
+        contradiction
+      · rw [‹e.k = _›] at pending
+        contradiction
+      · exact ⟨_,walk⟩
+  obtain ⟨_ | j,walk⟩ := value
+  · contradiction
+  exact ⟨j,walk⟩
+
+/-- Only a choice or a declared containment method in this family can
+supply a fixed width. Keep the remaining syntax in the shared induction. -/
+def WidthChildren (st : St) (i j n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
+    (b u : St) (e : SExpr) (τ : Ty) : Prop :=
+  match e with
+  | .mk (.quant .choose whole (.mk ss tail bsp)) _ =>
+      ∀ d k x path pos dom binder, i = d+1 → n = k+1 →
+        whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
+        ChooseChildren j d k Φ Γ c b u x path pos dom binder ss tail bsp τ
+  | .mk (.quant .all ..) _ | .mk (.quant .exists_ ..) _ | .mk (.quant .sum ..) _
+  | .mk (.setOf ..) _ | .mk (.mapOf ..) _
+  | .mk (.call (.mk (.path ⟨[⟨"maps",_⟩],_⟩) _) _) _ => True
+  | .mk (.method recv m args) _ =>
+      if m.text = "contains" ∨ m.text = "contains_key" then
+        ∀ d, i = d+1 → ContainsChildren st d j (n-1) Φ Γ c b u recv m args τ
+      else Ready (n+1) Φ Γ c e τ
+  | _ => Ready (n+1) Φ Γ c e τ
+
+theorem widthPending {i j : Nat} {u : St} {r v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit e.sp = none)
+    (bits : Check.isBv r.ty = true)
+    (scan : Scanned (j+1) c (n+1) (.value e))
+    (children : WidthChildren st i j n Φ Γ c b u e τ) :
+    Ready (n+1) Φ Γ c e τ := by
+  unfold WidthChildren at children
+  split at children
+  · exact chooseAtUse here plain scan children
+  · rw [booleanResult true here.finish.body] at bits
+    contradiction
+  · rw [booleanResult false here.finish.body] at bits
+    contradiction
+  · rcases sumResult here.finish.body with val | val <;> rw [val] at bits <;> contradiction
+  · obtain ⟨_,_,_,_,_,_,_,_,_,_,val,_⟩ := setRun here.finish.body
+    rw [val] at bits
+    contradiction
+  · obtain ⟨_,_,val⟩ := mapProjectionResult scan here.finish.body
+    rw [val] at bits
+    contradiction
+  · exact (mapsNotWidth plain scan here.finish.body bits).elim
+  · split at children
+    · rename_i name
+      exact containsAtUse here plain name scan children
+    · exact children
+  · exact children
+
 /-- At the remaining expression cases, pass the induction hypothesis on
 exactly as the shared induction supplies it. The collection cases take
 scan and lookup evidence and the smaller operand obligations. -/
@@ -1609,7 +1676,9 @@ structure ValueInputsAt (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
     ¬ BodyExpr.Trace (i+1) b e w r u v z → i+6 < checkDepth → InnerCause r.ty w →
-    Ready (n+1) Φ Γ c e τ
+    match w with
+    | some .int => ∀ j, Scanned (j+1) c (n+1) (.value e) → WidthChildren st i j n Φ Γ c b u e τ
+    | _ => Ready (n+1) Φ Γ c e τ
   remaining : ∀ {i b e w r u v z n Φ Γ τ},
     ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = none → Pending c r.ty e.k →
@@ -1657,8 +1726,12 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
     intro i b e w r u v z n Φ Γ τ use go plain pending
     by_cases trace : BodyExpr.Trace (i+1) b e w r u v z
     case neg =>
-      exact inputs.inner use go plain pending trace (innerDepth use.finish trace)
+      have children := inputs.inner use go plain pending trace (innerDepth use.finish trace)
         (innerCause use.finish trace)
+      split at children
+      · obtain ⟨j,scan⟩ := pendingScan pending (inputs.scans.visits use.path)
+        exact widthPending use plain (widthAtUse use trace rfl).1 scan (children j scan)
+      · exact children
     have here : ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ :=
       ⟨trace,use.toFrame,use.selected,use.scan,use.path,use.functions,use.site,use.layout⟩
     have children := inputs.remaining here go plain pending

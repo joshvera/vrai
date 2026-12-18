@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 150, discharge the width branch in the pending rules
+
+In `ValueInputsAt.rules` a missing trace at the Int hint determines
+a width probe. `pendingScan` recovers its positive-depth value scan
+from the existing visit, since neither immediate literal is pending.
+`widthPending` now uses `WidthChildren` in place of the parent
+translation. It rules out Boolean quantifiers, sums, set and map
+projections and `maps`. The named choice and containment cases take
+their smaller obligations. Other pending syntax stays with its owner.
+
+The `widthChoice` control proves pending membership, absence of a full
+trace and successful translation together for a named choice given
+the selected scan correspondence and its domain and predicate children.
+The focused gate verified 649 quantifier reports and 53 output checks.
+
+Still open are coercing sibling joins, `DomainIH`, picks, nested
+recording survival, `NeedsChildren`, frame preservation, the remaining
+child translations and the final `checkedSound` assembly.
+
 ## Checkpoint 149, intrinsic result types before the membership continuation
 
 The raw checker run gives `booleanResult` for universal and
