@@ -1941,6 +1941,16 @@ A method control applies #440’s `ProbedValue.receiver` and `Repeated.root`
 to the second receiver check, retaining both the saved type and clash
 branches. Excluding a clash still requires the scan.
 
+## Checkpoint 135
+
+`actionReceiverScan` extracts the receiver visit and intrinsic veto
+from the positive action scan. `negativeReceiverType` recovers this scan
+from the selected block, a member resolution and an action signature.
+The visit excludes the clash branch of #440’s replay. The control obtains
+the final type of the second receiver visit in a final let
+before the action tail. Ruling out a positive action resolution
+after a negative checker probe still requires dispatch agreement.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

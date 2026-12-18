@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables
 import Pipeline.Surface.Tr.Whole.Records.BodyReceiverReplay
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 
 /-! F0019, #440. Action classification before a free shorthand.
 Recover the input to a negative probe without assuming the translator
@@ -173,5 +174,84 @@ theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
           rw [expr] at visit
           cases visit
           exact ⟨finish.symm ▸ afterWrites _ held,snap⟩
+
+open BodyLimits.Failure (visit CallForm inlineAction boundKey inherited)
+open BodyLimits (splitRun Scanned)
+
+variable {x : SExpr} {f : Ident} {args : List Arg} {s : Span} {key : String}
+  {fn : FnItem} {unit : Nat} {ps : List Check.Ty} {t : Check.Ty}
+
+/-- A successful action dispatch both vetoes an intrinsic receiver and
+visits the receiver before scanning the inlined action body. -/
+theorem actionReceiverScan
+    (scan : Scanned (d+1) c (n+1) (.action (.mk (.method x f args) s)))
+    (hit : c.resAtRec c.unit f.span = some (.fn key))
+    (item : c.st.fnDefs.get? key = some (fn,unit))
+    (sig : c.st.callables.get? key = some (.action ps t)) :
+    inherited c (.mk (.method x f args) s) = false ∧ Scanned d c (n-1) (.value x) := by
+  obtain ⟨sc,same,ok,close⟩ := openScan scan
+  have read : BodyLimits.resolved sc f.span = some (.fn key) := by rw [same]; exact hit
+  have table : sc.st.callables.get? key = some (.action ps t) := by rw [same]; exact sig
+  have decl : sc.st.fnDefs.get? key = some (fn,unit) := by rw [same]; exact item
+  have bound : boundKey sc (.mk (.method x f args) s) = some key := by
+    simp only [boundKey,BodyLimits.Failure.keySite,_root_.Surface.Expr.k,Bind.bind,Option.bind,read,table]
+    rfl
+  have form : CallForm (.mk (.method x f args) s) f.span (some x) args := .method
+  rcases form.dispatch (c := sc) (d := d) (n := n) with ⟨clean,dispatch⟩ | ⟨_,_,_,bad⟩
+  · constructor
+    · rw [← same]
+      exact Bool.eq_false_iff.mpr fun bad =>
+        clean f.span ⟨rfl,.inr ⟨by rw [read]; rfl,bad⟩⟩
+    rw [dispatch,bound] at ok
+    simp only at ok
+    rw [inlineAction decl table] at ok
+    obtain ⟨_,_,rest⟩ := splitRun ok
+    dsimp only at rest
+    split at rest
+    · obtain ⟨_,bad,_⟩ := splitRun rest; contradiction
+    split at rest
+    · obtain ⟨_,bad,_⟩ := splitRun rest; contradiction
+    obtain ⟨_,_,rest⟩ := splitRun rest
+    obtain ⟨_,recv,_⟩ := splitRun rest
+    exact close _ _ _ recv
+  rw [bad] at ok
+  contradiction
+
+open BodyStmt.Calls (CallSite scannedKey keyRead classify)
+
+/-- Use the original block scan to discharge the replay's conflict
+alternative, even when the action is absent from the checker probe. -/
+theorem negativeReceiverType {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail true (d+1) b (.let_ p ann (.mk (.method x f args) s) sp :: ss) (n+2) Γ c)
+    (passed : BodyLimits.scan st = .ok ())
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann (.mk (.method x f args) s) sp)).run b = .ok ((),z))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
+    (probe : (Check.actionCallAt d (.mk (.method x f args) s)).run u = .ok (none,m))
+    (hit : c.resAtRec c.unit f.span = some (.fn key))
+    (sig : c.st.callables.get? key = some (.action ps t)) :
+    inherited (scanCx c) (.mk (.method x f args) s) = false ∧
+    ∃ sc : ScanCx, sc.toCx = scanCx c ∧ ∃ i a r v,
+      (Check.exprAt i x none).run a = .ok (r,v) ∧ a.cur = sc.unit ∧
+      Pass.During v sc.st ∧ Saved sc v x.sp ∧ BodyLimits.typed sc x.sp = some r.ty := by
+  have scanned := path.scanned selected passed
+  have plain : ∀ q loc a arg, (_root_.Surface.Expr.mk (.method x f args) s).k =
+      .call (.mk (.path q) loc) [.mk a arg] → Check.pathText q ≠ "one_of" := by
+    intro q loc a arg eq
+    cases eq
+  obtain ⟨k,found⟩ := scannedKey scanned plain
+  have site : CallSite (.mk (.method x f args) s) f.span (some x) args := .method
+  have same := (actionPrefix hc selected path).2.1
+  obtain ⟨classified,fn,unit,_,item⟩ := site.bound ⟨g,model,hc⟩ selected same hit sig
+  rw [(keyRead site found).1.trans classified] at found
+  have action := (scanned.bound plain found sig).2.2
+  obtain ⟨veto,receiver⟩ := actionReceiverScan action hit item sig
+  obtain ⟨sc,ctx,ok,_⟩ := openScan receiver
+  have twice := (negativeInput hc selected path ctx head read probe rfl).receiver
+  refine ⟨veto,sc,ctx,?_⟩
+  obtain ⟨i,a,r,v,second,home,later,saved | clash⟩ := twice.root
+  · exact ⟨i,a,r,v,second,home,later,saved⟩
+  exact False.elim ((SiteLimit.instanceClash clash).rejects (BodyLimits.Failure.valueSite ok).1)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

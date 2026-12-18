@@ -637,6 +637,27 @@ example {g : Graph} {model : String} {st b z : Check.St} {rs : BodyLimits.Reques
         sc.st.monoClash.contains (sc.key,sc.unit,x.sp.lo,x.sp.hi) = true) :=
   (negativeInput hc selected path ctx head read probe rfl).receiver.root
 
+-- A final action let checks the receiver's recording. No
+-- separate receiver scan or assumption that its type survived is needed.
+example {g : Graph} {model : String} {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {tail d n Γ c} {x : SExpr} {f : Ident} {args s key ps t}
+    {p ann sp w u m}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true (d+1) b (.let_ p ann (.mk (.method x f args) s) sp :: []) (n+2) Γ c)
+    (passed : BodyLimits.scan st = .ok ())
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann (.mk (.method x f args) s) sp)).run b = .ok ((),z))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
+    (probe : (Check.actionCallAt d (.mk (.method x f args) s)).run u = .ok (none,m))
+    (hit : c.resAtRec c.unit f.span = some (.fn key))
+    (sig : c.st.callables.get? key = some (.action ps t)) :
+    ∃ i a r v, (Check.exprAt i x none).run a = .ok (r,v) ∧
+      c.tyAtRec c.unit x.sp = some r.ty := by
+  obtain ⟨_,sc,ctx,i,a,r,v,second,_,_,_,typed⟩ :=
+    negativeReceiverType hc selected path passed head read probe hit sig
+  rw [ctx] at typed
+  exact ⟨i,a,r,v,second,typed⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2368,6 +2389,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.rowShorts,
     ``actionPrefix, ``actionSaved,
     ``rootEnd, ``actionFrame, ``negativeInput,
+    ``actionReceiverScan, ``negativeReceiverType,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
