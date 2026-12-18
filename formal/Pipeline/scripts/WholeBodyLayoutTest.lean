@@ -1408,12 +1408,44 @@ theorem endpointAnnotationMembers {g m c f act before after pat x loc tail bodyS
         ∀ {target : BodyLimits.ScanCx}, target.st = c.st → target.unit = c.unit →
           target.key = (if b.inMono || b.synthetic then c.key else "") →
           ∀ {fuel pos}, ¬ (Requirements.forValue target fuel e.sp e.k).issue pos .missingRecord := by
-  obtain ⟨lower,upper⟩ := annotationBounds evidence selected body
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,lower,upper⟩ := annotationBounds evidence selected body
   intro e which
   simp only [List.mem_cons,List.not_mem_nil,or_false] at which
   rcases which with rfl | rfl
-  · exact lower.noMember hc selected .field
-  exact upper.noMember hc selected .method
+  · obtain ⟨_,checked⟩ := lower.visit
+    obtain ⟨_,run⟩ := ValueRun.full checked
+    exact ⟨_,_,_,run,lower.noMember hc selected .field⟩
+  obtain ⟨_,checked⟩ := upper.visit
+  obtain ⟨_,run⟩ := ValueRun.full checked
+  exact ⟨_,_,_,run,upper.noMember hc selected .method⟩
+
+open _root_.Surface NamedDispatch in
+/-- For two field accesses that share a key, the
+second check cannot claim ownership. A reader in a different unit or
+specialization still uses the first writer's lookup. -/
+theorem sharedAnnotationMembers {g m c f act before after pat x loc tail bodySpan s
+    recv field lo other name hi rs} {reader : BodyLimits.ScanCx}
+    (evidence : RecordedSuffix g m c f act (before ++ .let_ pat (some (.mk (.range
+      (.mk (.field recv field) lo) (.mk (.field other name) hi) true) s)) x loc :: after) tail)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (body : f.body = .mk (before ++ .let_ pat (some (.mk (.range
+      (.mk (.field recv field) lo) (.mk (.field other name) hi) true) s)) x loc :: after)
+        tail bodySpan) (state : reader.st = c.st) :
+    ∃ d b mid z l r a t,
+      (Check.tyAt (d+2) (.mk (.range (.mk (.field recv field) lo)
+        (.mk (.field other name) hi) true) s)).run b = .ok (.range l r,z) ∧
+      ClearEndpoint c l false (.mk (.field recv field) lo) d (boundStart b) a ∧
+      ClearEndpoint c r false (.mk (.field other name) hi) d (boundStart mid) t ∧
+      (l = r → PriorEndpoint c r t) ∧
+      (PriorEndpoint c l a ∨
+        (c.st.boundExprs.get? l = some (.mk (.field recv field) lo,c.unit,false) ∧
+          ∀ {fuel pos}, ¬ (Requirements.forValue (endpoint reader l c.unit) fuel lo
+            (.field recv field)).issue pos .missingRecord)) := by
+  obtain ⟨_,_,_,_,_,_,_,_,ty,left,_,lower,upper⟩ := annotationBounds evidence selected body
+  refine ⟨_,_,_,_,_,_,_,_,ty,lower,upper,?_,lower.memberAtWriter hc selected .field state⟩
+  rintro rfl
+  obtain ⟨_,_,_,hit,_⟩ := endpointPresent left
+  exact upper.reused hit
 
 open _root_.Surface in
 /-- A specialized call retains its constructor row or its function
@@ -1755,7 +1787,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointRegion.fieldGap, ``endpointSpecializedCall, ``NamedDispatch.Implicit.inferredWith,
     ``ValueRun.methodName, ``NamedDispatch.boundVisit, ``NamedDispatch.Vacant.lower,
     ``NamedDispatch.Vacant.upper, ``NamedDispatch.VacantType.annotation, ``NamedDispatch.annotationVisit,
-    ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds, ``NamedDispatch.ClearEndpoint.noDispatch,
+    ``BodyHistory.Index.firstPayload, ``NamedDispatch.boundOrigin, ``NamedDispatch.ClearEndpoint.absent,
+    ``NamedDispatch.ClearEndpoint.reused, ``NamedDispatch.ClearEndpoint.memberAtWriter,
+    ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds, ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
     ``BodyHistory.Pass.Published.refl, ``BodyHistory.Pass.Published.trans,
     ``BodyHistory.Pass.Published.insert, ``BodyHistory.Pass.Published.singleton,
