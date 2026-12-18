@@ -104,7 +104,7 @@ theorem advance_typeNamedAt {n k} (_ih : Step n) a b :
   dsimp -zeta only
   checker_index
 
-private theorem firstPayload {s t k b name}
+theorem firstPayload {s t k b name}
     (write : Check.recordBound s b name = .ok (k,t))
     (fresh : s.boundExprs.get? k = none) : t.boundExprs.get? k = some b := by
   unfold Check.recordBound at write

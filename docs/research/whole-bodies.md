@@ -315,8 +315,13 @@ scanner first. For a range annotation on a value or action let,
 `NamedDispatch.annotationBounds` carries an unwritten resolution through
 both ends, the right-hand side and the remaining statements.
 `ClearEndpoint.noMember` rules out missing method and field records at
-the owner of that visit. A shared key can have an earlier owner. The
-absence proof for that first writer still needs its declaration history.
+the owner of that visit. `boundOrigin` checks the key after the expression
+returns, so it also detects a nested write. For a fresh key,
+`ClearEndpoint.absent` and `ClearEndpoint.memberAtWriter` use the saved
+owner even when another specialization reads the bound. For a reused
+key, `PriorEndpoint` preserves the earlier payload and scope. This
+includes the upper endpoint when the two keys agree. The earlier
+writer still needs an absence proof from its own declaration history.
 
 `Path.origin` follows the initializer result through the final rows to
 recover the range check. `Path.recorded` applies `intervalRecorded` to
