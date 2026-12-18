@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueues
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead
 
 /-! F0019, #440. The ordered scan can stop after a wildcard or
 a whole-value binder. The translator can only advance on an actual
@@ -277,8 +278,8 @@ theorem scannedStepMatch {v : V}
       exact False.elim ((limit.issue same same).rejects (failure.scan same paid known direct plan))
 
 /-- The scrutinee induction follows the checker call before inference
-reorders any arms. Its recorded type and layout determine the payload
-table or the direct ordered strategy. Both use the same checked visit.
+reorders any arms. The selected visit supplies the recorded type.
+Both strategies use the child's layout and translation at scan fuel.
 The scanner and translator may have paid for a destination at a let. -/
 theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     (selected : BodyLimits.roots st = .ok rs)
@@ -291,7 +292,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     (child : n-1 < n → ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
       ValuePath rs Γ c d b e none (pathFuel-1) →
       BodyLimits.Scanned (depth-1) (scanCx c) (n-1) (.value e) →
-      c.checkTy e.sp = .ok v.ty ∧ ∃ σ, Front.lay c.st Front.layDepth v.ty = some σ ∧
+      ∃ σ, Front.lay c.st Front.layDepth v.ty = some σ ∧
         ∃ x : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,x⟩)
     (payload : n-2 < n → ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
       ∀ {a : ScanCx}, a.toCx = scanCx c →
@@ -325,7 +326,8 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
   obtain ⟨v,u,_,_,_,_,expr,_⟩ := valueMatch here
   have path : ValuePath rs Γ c d b e none (pathFuel-1) :=
     .scrutinee (by rw [show pathFuel - 1 + 1 = pathFuel by omega]; exact here.path) plain
-  obtain ⟨read,σ,layout,x,term⟩ := child (by omega) expr path test
+  have read := valueScrutineeRead selected here expr
+  obtain ⟨σ,layout,x,term⟩ := child (by omega) expr path test
   have recorded : ∀ {w y}, (Check.exprAt d e none).run b = .ok (w,y) → w.ty = v.ty := by
     intro w y other
     rw [expr] at other

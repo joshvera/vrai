@@ -7,6 +7,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStorage
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueSites
@@ -287,7 +288,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     (valid : BodyHistory.Index.State (BodyHistory.Index.extent b) b)
     (post : BodyHistory.Pass.Tables mid c.st)
     (plain : c.wantAtRec c.unit ⟨0,25⟩ = none) (target : c.tyAt ⟨0,25⟩ = .ok .bool)
-    (read : c.checkTy ⟨6,10⟩ = .ok .bool) (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
+    (px : c.wantAtRec c.unit ⟨6,10⟩ = none)
     (py : c.wantAtRec c.unit ⟨18,23⟩ = none) :
     ∃ j m, (n = m ∨ n = m+2) ∧
       BodyLimits.Scanned j (BodyStmt.scanCx c) m (.value boolWildcard) ∧
@@ -305,7 +306,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     post plain target ?_ ?_ ?_
   · intro _ v u expr _ _
     rw [typed expr]
-    exact ⟨read,.bool,rfl,_,BodyExpr.boolValue (k := m) true px⟩
+    exact ⟨.bool,rfl,_,BodyExpr.boolValue (k := m) true px⟩
   · intro _ v u expr a same cs pts names
     rw [typed expr] at names
     contradiction
@@ -549,6 +550,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,
     ``scannedStepMatch,
     ``scannedValueMatch,
+    ``valueScrutineeRead,
     ``ValuePath.scanned, ``ValuePath.matchScan,
     ``expectedValueStart,
     ``ValueSlot.here, ``ValueSlot.scrutinee, ``ValueSlot.field, ``ValueSlot.component, ``ValueSlot.element, ``ValueSlot.firstField,

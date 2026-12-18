@@ -532,8 +532,30 @@ budgets agree in both the constructor and ordered proofs.
 The gate applies this induction to the Boolean wildcard at arbitrary
 path fuel. It derives the body budget from `expectedValueStart` and
 checks that translation succeeds at the recovered scan budget. The
-audit covers 161 results. The general proof still needs the recorded
-type and table facts at each visit and the child translations.
+audit at that point covered 161 results.
+
+## Checkpoint 11
+
+`valueScrutineeRead` derives the final type lookup from the selected
+`Visit` and the actual scrutinee check. The same proof covers both
+dispatch strategies. `scannedValueMatch` now asks the scrutinee
+induction for its layout and translation at the scanner's budget.
+It obtains the type lookup before choosing a strategy.
+
+`ValueSlot` follows the recorded write through all five expression
+edges of `ValuePath`. For a tuple it checks the prefix run before
+saving the slot and protects the write through the remaining elements.
+For the first explicit struct field it resolves the owner through
+`Self` or the scoped name and checks the field against its declared
+type. The occurrence count excludes a second write in a sibling or
+parent. The four statement cases then use the selected entry, its
+ordered statements and its scope exit. A let uses `letPatternAt`.
+An action return uses the recorded negative action probe.
+
+The gate exercises a match in a second tuple element. The Boolean
+wildcard control no longer supplies its scrutinee lookup. The audit
+covers 168 results in 27 modules. The enclosing target type, table
+facts, and general child translations at the smaller budget remain open.
 
 ## Enumeration from the checker
 
