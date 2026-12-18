@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 103
+# F0019 expression induction, #440 checkpoint 104
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,22 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 104, recording support during model lowering
+
+`Ordinary.modelInputs` supplies the resolved model settings, imports,
+impl signatures and executable formula support at the actual input
+to `lowerModel`. The settings and imports follow from source stability.
+The registries come from the end of the first drain, which can
+include work queued by direct checks.
+
+`Ordinary.formulaTail` uses a successful formula lookup to recover
+support for the tail in its source unit. `Ordinary.formula` gives
+that support and the actual registry to the recursive check.
+`Ordinary.inUnit` preserves the two observations through the unit
+switch and return, retaining the result state of the inner call.
+It still requires an interval for that call. There are 21 open
+obligations.
 
 ### Checkpoint 103, registry inputs at committed blocks
 

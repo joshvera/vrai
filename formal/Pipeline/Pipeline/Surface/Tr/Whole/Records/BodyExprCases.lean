@@ -947,6 +947,74 @@ theorem blockInputs {g m} {w : History g m st} (p : Phases w)
   obtain ⟨generic,builtin⟩ := sig.registries idx
   exact ⟨generic,builtin,registeredBodies (bodies.table idx.2.2.2),apart.committed plain mem hit⟩
 
+/-- Model lowering runs after the first drain, in unit zero. The
+source of the settings and imports is stable, but the registries must
+be taken from the state after the drain. -/
+theorem modelInputs {g m} {w : History g m st} (p : Phases w)
+    {k : Focus} (sig : Registry.SignatureSupport k st)
+    (bodies : Registry.RegisteredBodySupport k st) :
+    let s := {p.defined with cur := 0}
+    Good (k.home 0) s.model.entries ∧
+    (∀ j, Good (k.home j) s.units[j]!.used) ∧
+    (∀ name xs, s.genericImpls.get? name = some xs →
+      ∀ j imp, (j,imp) ∈ xs → RecordingFrame.SignatureSupport (k.home j) imp) ∧
+    (∀ j imp, (j,imp) ∈ s.builtinImpls → RecordingFrame.SignatureSupport (k.home j) imp) ∧
+    RecordingFrame.RegisteredBodySupport k s := by
+  have idx := (Registry.firstDrain p (Registry.registered p)).1
+  obtain ⟨generic,builtin⟩ := sig.registries idx
+  have env := (Pass.model p).env.trans (Pass.logs p).2.1.env
+  have model : st.model = p.defined.model := congrArg BodyLimits.Cache.Source.model env.input
+  obtain ⟨settings,imports⟩ := sig.resolved w
+  rw [model] at settings
+  rw [env.units] at imports
+  exact ⟨Good.settings settings,imports,generic,builtin,registeredBodies (bodies.table idx.2.2.2)⟩
+
+/-- A formula lookup switches the source unit but inherits the caller's
+recording flags. An ordinary address can be live there only if it was
+live at the registered declaration's home. -/
+theorem formulaTail {k : Focus} {name f fair j}
+    (plain : k.key.owner = none)
+    (calls : RecordingFrame.RegisteredBodySupport k b)
+    (hit : b.callables.get? name = some (.formula f fair j)) :
+    Good (⟨k.key,Mode.ofState {b with cur := j}⟩ : Focus) (Check.blockTail f.body) := by
+  have tail := Good.blockTail (calls name f fair j hit)
+  rcases tail with hole | away
+  · exact .inl hole
+  · exact .inr fun live => away ⟨live.1,plain.symm⟩
+
+private theorem changeUnit (j unit : Nat) (sp : Span) (s : St) :
+    CommittedInterval (policy j sp) s {s with cur := unit} := by
+  refine .checked (f := (modify fun (t : St) => {t with cur := unit} : M Unit)) (y := ()) rfl ?_
+  intro x t run
+  cases run
+  rfl
+
+/-- Only the inner call can change these two observations. The checker
+restores the unit while retaining any newly registered instances. -/
+theorem inUnit {α : Type} {work : M α} {x : α} {unit : Nat}
+    (run : (Check.inUnit unit work).run b = .ok (x,z))
+    (inside : ∀ {t}, work.run {b with cur := unit} = .ok (x,t) →
+      CommittedInterval (policy j sp) {b with cur := unit} t) :
+    CommittedInterval (policy j sp) b z := by
+  obtain ⟨t,body,rfl⟩ := Pass.inUnitEffect run
+  exact .seq (changeUnit _ _ _ _) (.seq (inside body) (changeUnit _ _ _ _))
+
+/-- Both temporal and fairness calls run the registered tail at its
+own unit. Give the child its actual input registry and source support. -/
+theorem formula {α : Type} {work : SExpr → M α} {x : α} {k : Focus}
+    {name f fair unit} (plain : k.key.owner = none)
+    (bodies : Registry.RegisteredBodySupport k st) (idx : Registry.Indexed st b)
+    (hit : b.callables.get? name = some (.formula f fair unit))
+    (run : (Check.inUnit unit (work (Check.blockTail f.body))).run b = .ok (x,z))
+    (inside : ∀ {t}, let s := {b with cur := unit}
+      Registry.Indexed st s → Good (⟨k.key,Mode.ofState s⟩ : Focus) (Check.blockTail f.body) →
+      (work (Check.blockTail f.body)).run s = .ok (x,t) →
+      CommittedInterval (policy k.key.unit k.key.span) s t) :
+    CommittedInterval (policy k.key.unit k.key.span) b z := by
+  have calls : RecordingFrame.RegisteredBodySupport k b :=
+    registeredBodies (bodies.table idx.2.2.2)
+  exact inUnit run (fun step => inside idx (formulaTail plain calls hit) step)
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.
