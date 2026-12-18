@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 639 named
+The `experimental-whole-batch` recipe builds it and checks all 647 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses and
@@ -127,6 +127,14 @@ endpoint before the block. The control observes this ordinary write
 and checks that the occurrence walk rejects a collision with the
 selected action. `Sites.Installs.note` ties the actual function write
 to its unit, span, recording flags and target.
+
+[`StmtReached.localWrite`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
+cuts the selected action at the checked prefix and suffix. For a skipped
+dispatch any ordinary target introduced in that block must come from
+a disjoint statement, tail, annotation, receiver or argument, or from
+instance setup during the probe. Each case retains checker progress from
+the block entry. The gate checks the ordinary writes before, inside and
+after a let and in its tail while the inferred `Some` site stays empty.
 
 [`Apart.ty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtApart.lean)
 reduces a write in a let annotation to an expression check in a

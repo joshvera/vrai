@@ -1237,6 +1237,16 @@ private def rangeAnn (incl : Bool) : TypeExpr :=
     | throw (IO.userError "an owner alias could supply the inferred Some target")
   let .ok () := BodyLimits.Occurrence.check [aliasSource ⟨501,505⟩] 0
     | throw (IO.userError "a disjoint owner alias was rejected")
+  let around : Block := .mk
+    [.require (branch 681) ⟨680,688⟩,stmt separate "read",.require (branch 691) ⟨690,698⟩]
+    (branch 701) ⟨0,708⟩
+  let .ok ((),afterBlock) := (Check.stepBlockAt 30 around .bool).run base
+    | throw (IO.userError "an ordinary skipped dispatch between guards failed")
+  for i in [681,separate.lo,691,701] do
+    let some (.fn "read") := afterBlock.resAt.get? (0,i,i+4)
+      | throw (IO.userError s!"the checked block lost its ordinary call at {i}")
+  unless (afterBlock.resAt.get? (0,key.lo,key.hi)).isNone do
+    throw (IO.userError "a sibling, argument or tail supplied the inferred Some target")
   let .ok ((),bad) := (Check.stepStmtAt 18 (stmt key "read")).run base
     | throw (IO.userError "aliased nested call did not reach recording")
   let some (.fn "read") := bad.resAt.get? (0,key.lo,key.hi)
@@ -1823,6 +1833,9 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Sites.Surrounds.run, ``Sites.through, ``Sites.writer,
     ``StmtReached.placed, ``StmtReached.ordinaryWriter,
     ``Sites.Installs.note, ``Sites.Installs.atVisit,
+    ``Sites.Flow.children, ``Sites.Flow.prefix, ``Sites.preceding,
+    ``Sites.Installs.earlier, ``Sites.Installs.head, ``Sites.Installs.children, ``Sites.Installs.later,
+    ``StmtReached.localWrite,
     ``Calls.probeChildren, ``Calls.builtinChildren, ``Calls.wrapperTables, ``Calls.valueChildren,
     ``Sites.AtMost.suffixCons, ``Sites.children, ``Sites.earlier, ``Sites.later, ``Sites.headChange,
     ``StmtReached.inherited, ``Calls.methodWrite, ``Calls.callWrite, ``Calls.notVeto, ``exprBodyOwner,

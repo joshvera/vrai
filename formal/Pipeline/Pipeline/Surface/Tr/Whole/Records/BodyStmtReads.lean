@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtApartIf
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSilent
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtInstall
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLocalWrite
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtValue
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtSubst
@@ -630,13 +630,7 @@ theorem StmtReached.placed {sp recv args g model} (witness : History g model st)
   rw [← (row.block _ hit).2.1] at src
   have bound := Sites.source (k := Sites.resolution sp)
     (BodyLimits.roots_spanInjective selected) row.unit src
-  have cut {ys u} (steps : Before (checkDepth-1) start ss u ys) : ∃ pre, ss = pre ++ ys := by
-    induction steps with
-    | here => exact ⟨[],rfl⟩
-    | @next _ _ x _ _ _ ih =>
-      obtain ⟨pre,rfl⟩ := ih
-      exact ⟨pre ++ [x],by simp⟩
-  obtain ⟨pre,rfl⟩ := cut before
+  obtain ⟨pre,rfl⟩ := Sites.preceding before
   unfold Sites.Placement
   rw [unit]
   have paid := Sites.reservedBody site body
@@ -737,6 +731,37 @@ private theorem pushed (ws : List BodyBindings.Write) (a : St) :
   induction ws generalizing a with
   | nil => rfl
   | cons x _ ih => exact ih (BodyBindings.push a x)
+
+private theorem ordinaryBindings (ws : List BodyBindings.Write) (a : St) :
+    (ws.foldl BodyBindings.push a).resAt = a.resAt := by
+  induction ws generalizing a with
+  | nil => rfl
+  | cons x _ ih => exact ih (BodyBindings.push a x)
+
+theorem Installs.head {a k j}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail j Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w none z)
+    (site : Calls.CallSite e sp recv args) (skip : Calls.MaySkip d z w e)
+    (allowed : ¬ Calls.Veto e) (sep : Separate sp n pre ann recv args xs tail)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e s)).run b = .ok ((),m))
+    (before : Flow a b) (change : Installs c.unit sp k b m) : LocalWrite a c.unit sp k := by
+  obtain ⟨v,u,expr,post⟩ := here.valueWrites selected head plain probe
+  obtain ⟨start,y,read,path,same,_⟩ := Calls.valueChildren site skip allowed probe expr
+  obtain ⟨miss,hit⟩ := change
+  rw [post,ordinaryBindings,same] at hit
+  cases ann with
+  | none =>
+    cases read
+    exact Installs.children sep path before ⟨miss,hit⟩
+  | some te =>
+    rw [Option.mapM_some,← bind_pure_comp] at read
+    obtain ⟨_,_,check,ret⟩ := bindRun read
+    cases ret
+    by_cases mid : start.resAt.get? (c.unit,sp.lo,sp.hi) = some (.fn k)
+    · exact .annotation before (sep.annotation _ rfl) check ⟨miss,mid⟩
+    · exact Installs.children sep path (before.trans ⟨((Log.step d).tyAt _).run check,
+        ((Pass.step d).tyAt _).progress check⟩) ⟨mid,hit⟩
 
 theorem headChange {k}
     (selected : BodyLimits.roots st = .ok rs)
@@ -869,6 +894,43 @@ theorem StmtReached.ordinaryWriter {sp recv args k g model}
   have hit := found.2
   rw [here.finalState] at hit
   exact Sites.writer selected ph atQ site body unit hit
+
+/-- A skipped dispatch cannot itself introduce an ordinary target.
+Locate the change in a disjoint child, a sibling or a declaration
+check, retaining the path from this block's actual entry. -/
+theorem StmtReached.localWrite {sp recv args k g model i q finish}
+    {history : History g model st}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs true (d+1) b (.let_ p ann e s :: xs) tail n Γ c)
+    (plain : ¬ Draw p e) (probe : Probe d b ann e w none z)
+    (site : Calls.CallSite e sp recv args) (skip : Calls.MaySkip d z w e)
+    (allowed : ¬ Calls.Veto e)
+    (placed : Sites.Placement history i b c p ann e s xs tail sp recv args)
+    (atQ : At history i q)
+    (block : (checkBlock q.sig q.item).run q.start = .ok ((),finish))
+    (change : Sites.Installs c.unit sp k q.start finish) :
+    Sites.LocalWrite q.start c.unit sp k := by
+  obtain ⟨r,pre,loc,start,atR,action,_,_,body,entered,prev,_,sep⟩ := placed
+  cases Option.some.inj (atQ.position.symm.trans atR.position)
+  have depth := (here.path.actionOccurrence history selected rfl).1
+  rw [checkBlock,ite_eq_left action,body,Check.stepBlock,
+    show checkDepth = (checkDepth-1)+1 from rfl,stepBlockRun] at block
+  obtain ⟨_,last,entry,run,leave⟩ := scopeRun block
+  rw [entered] at entry; cases entry
+  have beginFlow : Sites.Flow q.start start :=
+    ⟨Log.Safe.enter.run entered,Pass.Safe.enter.progress entered⟩
+  by_cases first : b.resAt.get? (c.unit,sp.lo,sp.hi) = some (.fn k)
+  · apply Sites.Installs.earlier prev rfl sep.earlier beginFlow
+    cases entered; exact ⟨change.1,first⟩
+  have before := beginFlow.trans (.prefix prev)
+  obtain ⟨a,head,rest⟩ := stepsCons (prev.rest run)
+  by_cases mid : a.resAt.get? (c.unit,sp.lo,sp.hi) = some (.fn k)
+  · rw [← depth] at head
+    exact Sites.Installs.head selected here plain probe site skip allowed sep head before ⟨first,mid⟩
+  · apply Sites.Installs.later sep.later rest (before.trans
+      ⟨((Log.step _).stepStmtAt _).run head,((Pass.step _).stepStmtAt _).progress head⟩)
+    cases leave
+    exact ⟨mid,change.2⟩
 
 /-- The remaining lookup obligation concerns inherited dispatch. -/
 structure LetLookups (rs : RequestRoots st) : Prop where
