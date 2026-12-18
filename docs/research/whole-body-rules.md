@@ -198,6 +198,14 @@ scanning, receiver agreement and `Declaration.arity` together imply that
 a getter has no explicit parameters. Recursive calls retain
 `RecursiveSignature` for mismatches.
 
+After an ordinary pure body succeeds, check its return in the callee's
+home unit under the callee key. A recorded destination has already been
+checked at the tail. For an unmarked result with nested Nat, require
+the recorded tail type and compare it to the declared result at depth
+64. An exhausted comparison gives `NatDepth` at the callee tail, including
+for derived getters. A missing source remains a recording error.
+`inlineReturnRecorded` rules that error out for selected checked calls.
+
 An active pure function without an installed signature needs a second
 body traversal. At `inlineFn` budget `n`, recheck the receiver at `n-1`
 and the arguments at that same expected-type budget in caller scope.

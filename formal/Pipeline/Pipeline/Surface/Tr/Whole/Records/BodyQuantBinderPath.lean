@@ -30,22 +30,41 @@ private theorem nextIndex
 
 variable {pat : Pattern} {loc : Span} {prior rest : List Binder}
 
+private theorem afterDomain {α} [Index.Bound α] {f : M α} {out}
+    (valid : Index.State (Index.extent a) a) (run : f.run a = .ok (out,z))
+    (safe : Index.Safe (Index.extent a) f) : Index.TypeTrail a z :=
+  Index.Extent.trail (safe (Index.Extent.refl _) valid run).1
+
 /-- Recording the pattern and extending the scope do not write either
 of the two protected expression slots. This includes tuple patterns. -/
 private theorem single {dom : Domain}
+    (valid : Index.State (Index.extent b) b) (init : Index.Good (Index.extent b) acc)
     (run : (bindersFrom d seq acc [.mk pat dom loc]).run b = .ok (out,z)) :
     ∃ t a, (match dom with
       | .in_ e => Check.valueDomainAt d e none seq
-      | .type ty => Check.domainWantAt d (.type ty) none).run b = .ok (t,a) ∧ Quiet a z := by
+      | .type ty => Check.domainWantAt d (.type ty) none).run b = .ok (t,a) ∧ BinderVisit.Passage a z := by
   cases dom <;> simp only [bindersFrom,List.forIn_cons,List.forIn_nil,bind_assoc] at run
   all_goals
     obtain ⟨t,a,domain,last⟩ := bindRun run
-    refine ⟨t,a,domain,quiet ?_ ?_ last⟩
+    have _ih := Index.step d
+    obtain ⟨le,ready,ty⟩ := by
+      first
+      | exact _ih.valueDomainAt _ _ _ Index.Good.none (Index.Extent.refl _) valid domain
+      | exact _ih.domainWantAt _ _ Index.Good.none (Index.Extent.refl _) valid domain
+    have good : Index.Good (Index.extent a) acc := Index.Bound.more le init
+    refine ⟨t,a,domain,⟨quiet ?_ ?_ last,?_⟩⟩
     · have _eff := Pass.step d
       checker_effect
-    intro names k
-    have _slots := Slots.step d
-    checker_slots
+    · intro names k
+      have _slots := Slots.step d
+      checker_slots
+    obtain ⟨_,_,note,more⟩ := bindRun last
+    obtain ⟨grow,mid,_⟩ := Index.Safe.notePat _ _ ty (Index.Extent.refl _) ready note
+    obtain ⟨step,_,bind,done⟩ := bindRun more
+    have elem : Index.Good _ t := Index.Bound.more grow ty
+    have prev : Index.Good _ acc := Index.Bound.more grow good
+    cases step <;> cases done
+    all_goals exact (Index.Extent.trail grow).trans (afterDomain mid bind (by checker_index))
 
 /-- Unlike the top-level binder pass, the suffix starts with the
 types and forbidden tuple names accumulated by the prefix. -/
@@ -59,10 +78,10 @@ private theorem suffix (valid : Index.State (Index.extent b) b)
     obtain ⟨pat,dom,loc⟩ := x
     obtain ⟨_,_,head,tail⟩ := bindersCons run
     obtain ⟨ready,good⟩ := nextIndex valid init head
-    obtain ⟨_,_,domain,post⟩ := single head
+    obtain ⟨_,_,domain,post⟩ := single valid init head
     refine .cons ?_ (.skip post (ih ready good tail))
     cases dom with
-    | type => exact .type domain
+    | type => exact BinderVisit.domainWant valid Index.Good.none domain
     | in_ => exact BinderVisit.valueDomain valid Index.Good.none domain
 
 /-- The checked binder list is bracketed by entry to its scope
@@ -90,11 +109,11 @@ theorem Path.atDomain
   rw [bindersRun] at checked
   obtain ⟨acc,a,pre,more⟩ := BodyQuant.bindersAppend checked
   obtain ⟨_,_,head,last⟩ := bindersCons more
-  obtain ⟨t,u,run,bind⟩ := single head
   obtain ⟨valid,good⟩ := nextIndex path.valid (by checker_index) pre
+  obtain ⟨t,u,run,bind⟩ := single valid good head
   obtain ⟨ready,next⟩ := nextIndex valid good head
   have before : Visits b (inputs prior) a :=
-    .skip (quiet Pass.Safe.enter (fun {_ _} => Safe.enter) path.enter) (BinderVisit.binders (d := d+1) (seq := seq) path.valid
+    .skip (.enter path.enter) (BinderVisit.binders (d := d+1) (seq := seq) path.valid
       (by rw [bindersRun]; exact pre))
   have after : Visits u (inputs rest ++ xs) z := .skip bind ((suffix ready next last).append tail)
   obtain ⟨source,perm,order⟩ := path.order
@@ -144,7 +163,7 @@ private theorem scopePath {f : BodyQuant.History → M V}
   obtain ⟨res,a,binders,rest⟩ := bindRun hit
   obtain ⟨later,good,_⟩ := (Index.step (d+1)).bindersAt _ _ (Index.Extent.refl _) ok binders
   exact ⟨enter,ok,⟨res,a,binders,(tail res a _ (Index.Extent.trans le later) good rest).finish
-    (quiet Pass.Safe.leave (fun {_ _} => Safe.leave) leave)⟩,order⟩
+    (.leave leave)⟩,order⟩
 
 def sequence : Quant → Bool
   | .sum => true

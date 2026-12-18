@@ -123,7 +123,7 @@ theorem picksAccounts :
   · intro p bad
     rcases pickCases bad with ⟨loc,tag,eq,why⟩ | ⟨child,edge,err⟩
     · exact .inl ⟨_,loc,⟨rfl,tag,eq,why⟩,.inr ⟨_,eq⟩⟩
-    exact .inr ⟨child,edge,by cases edge <;> rfl,err⟩
+    exact .inr (.inl ⟨child,edge,by cases edge <;> rfl,err⟩)
 
 def input (c : ScanCx) (n : Nat) (w : Option Check.Ty) (x : Expr) : Child :=
   match w with
@@ -242,6 +242,40 @@ theorem StatementPlan.passed (plan : StatementPlan c n step stmt req)
     rw [operandsRun ready fit] at ok
     exact (plan.accounts.ok (splitRun ok).choose_spec.1).2
 
+/-- A statement may ask for the action expression or its operands.
+Only a compound value visit directly enters a pure declaration. -/
+private theorem StatementPlan.noReturn (plan : StatementPlan c n step stmt req)
+    (h : ReturnFailure c.st req err) : False := by
+  cases h with
+  | tail _ _ _ _ edge _ _ _ _ =>
+    have noObservation {b n p x child} : ¬ (observed c b n p x).needs child := by
+      unfold observed
+      split <;> exact fun bad => bad
+    cases plan with
+    | guard => cases edge
+    | rejected => exact edge
+    | tested =>
+      rcases edge with eq | ⟨_,_,need⟩
+      · cases eq
+      exact noObservation need
+    | let_ _ _ form =>
+      cases form with
+      | draw => cases edge
+      | maps => cases edge
+      | action =>
+        rcases edge with bad | ⟨_,_,eq⟩
+        · exact bad
+        cases eq
+      | plain =>
+        rcases edge with eq | ⟨_,_,need⟩
+        · unfold require input at eq
+          split at eq
+          · split at eq <;> cases eq
+          cases eq
+        split at need
+        · exact noObservation need
+        exact need
+
 theorem stopAccounts (hc : Check.checkModel g model true = .ok c.st)
     (stop : Stops d c n step stmt err) :
     ∃ req, StatementPlan c n step stmt req ∧
@@ -250,12 +284,21 @@ theorem stopAccounts (hc : Check.checkModel g model true = .ok c.st)
       ∃ child, req.needs child ∧ child.state = c.st ∧ child.run d = .error err) := by
   cases stmt with
   | require y _ => exact ⟨_,.guard,.inr ⟨.expected c (n-1) y,rfl,rfl,stop.guard hc⟩⟩
-  | requireLet => exact ⟨_,.tested,guardAccounts.bad (stop.matchGuard hc)⟩
+  | requireLet q y sp =>
+    refine ⟨_,.tested,?_⟩
+    rcases guardAccounts.bad (stop.matchGuard hc) with localErr | child | ret
+    · exact .inl localErr
+    · exact .inr child
+    exact False.elim ((StatementPlan.tested (sp := sp) (step := step)).noReturn ret)
   | let_ q ann y sp =>
     rcases bindingCases c step q ann y with ⟨ok,w,fit⟩ | ⟨loc,t,msg,why,fail⟩
     · obtain ⟨req,plan⟩ := operandPlan (c := c) (n := n) (p := q) (w := w) (x := y) (step := step)
       have bad := stop.failed hc fun _ _ => operandsRun ok fit
-      exact ⟨req,.let_ ok fit plan,plan.accounts.bad bad⟩
+      refine ⟨req,.let_ ok fit plan,?_⟩
+      rcases plan.accounts.bad bad with localErr | child | ret
+      · exact .inl localErr
+      · exact .inr child
+      exact False.elim ((StatementPlan.let_ (sp := sp) ok fit plan).noReturn ret)
     have eq := (stop [] y).symm.trans (fail d n sp [] y)
     cases eq
     exact ⟨_,.rejected why,.inl ⟨_,⟨rfl,rfl,rfl⟩,⟨rfl,rfl⟩,.inr ⟨t,rfl⟩⟩⟩

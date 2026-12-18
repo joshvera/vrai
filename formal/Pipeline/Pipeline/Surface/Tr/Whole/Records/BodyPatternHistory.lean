@@ -102,12 +102,12 @@ private theorem beforeNote {prior : List Binder} {r m : St} {t : Check.Ty}
   have step : BinderVisit.Step r (.binder (.mk pat dom pat.sp)) a := by
     cases dom with
     | in_ => exact BinderVisit.valueDomain ready Index.Good.none domain
-    | type => exact .type domain
-  have visits : Visits start (inputs prior ++ [.binder (.mk pat dom pat.sp)]) m :=
-    (BinderVisit.binders loop.valid init).append
-      (.cons step (.skip (quiet (Pass.Safe.notePat _ _) (fun {_ _} => Safe.notePatOther _ _) note) .nil))
-  exact ⟨visits.progress,PathVisit.inactiveOwner fun {_} off =>
-    visits.safe (m := 0) (fun _ _ on => (off on).elim)⟩
+    | type => exact BinderVisit.domainWant ready Index.Good.none domain
+  have visits : Visits start (inputs prior ++ [.binder (.mk pat dom pat.sp)]) a :=
+    (BinderVisit.binders loop.valid init).append (.cons step .nil)
+  have last := quiet (Pass.Safe.notePat _ _) (fun {_ _} => Safe.notePatOther _ _) note
+  exact ⟨visits.progress.trans last.frame.progress,PathVisit.inactiveOwner fun {_} off h =>
+    last.frame.safe (visits.safe (m := 0) (fun _ _ on => (off on).elim) h)⟩
 
 theorem Loop.recorded {prior rest : List Binder}
     (loop : Loop c d seq bs start)
