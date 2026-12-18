@@ -196,6 +196,10 @@ experimental-whole-batch:
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
     grep -Fxq 'Verified 29 records and matches axiom reports' "$log"
+    lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
+    if grep -q '^PANIC ' "$log"; then exit 1; fi
+    grep -Fxq 'Checked contextual endpoints and one-key and ten-key ranges' "$log"
+    grep -Fxq 'Verified 20 contextual observation axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Checked wildcard, empty tuple, Wrap shadowing and nested struct bindings' "$log"
