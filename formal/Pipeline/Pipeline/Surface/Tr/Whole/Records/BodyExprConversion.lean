@@ -3,7 +3,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCachePath
-import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantOperand
+import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantRegion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 
@@ -256,7 +256,8 @@ theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
     (assigned : item.value = some value) :
     ∃ g model, ∃ (h : History g model st) (phase : Phases h)
         (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
-      BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item) value ∧
+      ConstantRegion (BodyLayout.PathVisit.home q key item)
+        (BodyLayout.ConstantRows.entering visit.before item) visit.after value true ∧
       ConstantPairs (BodyLayout.PathVisit.home q key item) value ∧
       ConstantSource (BodyLayout.PathVisit.home q key item) value.sp visit.result.ty ∧
       (Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
@@ -286,7 +287,11 @@ theorem BodyUse.constantRecording {q : BodyLimits.ScanCx} {key item value}
     change q.st.monoTy.get? (q.key,item.valueUnit,y.sp.lo,y.sp.hi) = none
     rw [state,callerKey]
     exact visit.valueLookup here.selected assigned cost (List.mem_of_getElem? pos) hit
-  refine ⟨_,_,h,phase,visit,visit.recording here.selected assigned caller state callerKey rfl,
+  have typed : CoercionsTyped home.st := by
+    change CoercionsTyped q.st
+    rw [state]
+    exact Coercion.checked checked
+  refine ⟨_,_,h,phase,visit,ConstantRegion.assignment visit here.selected assigned caller state callerKey rfl typed,
     pairs,⟨t,read,ok,fun _ site => pairs (y := value) (fun n => costRoot n value) site read⟩,?_⟩
   intro layout
   obtain ⟨_,_,_,_,trace⟩ := traceExpr visit.run
@@ -618,7 +623,8 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
         Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       t τ value = .ok tm := by
-  obtain ⟨_,_,_,phase,visit,saved,pairs,source,recorded⟩ := here.constantRecording same found assigned
+  obtain ⟨_,_,_,phase,visit,region,pairs,source,recorded⟩ := here.constantRecording same found assigned
+  have saved := region.slots.checked visit.run visit.indices.2
   have cached := ConstantCache.atUse visit look fun ty hit =>
     (ConstantCache.step key ty i).constTyAt key pos
       (ConstantCache.Safe.noteRes _ _

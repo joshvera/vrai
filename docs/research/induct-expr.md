@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 346
+# F0019 expression induction, #440 checkpoint 347
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 347, unwritten slots in constant assignments
+
+`ConstantRegion.assignment` derives the saved operand region and
+an empty-slot rule for the same committed checker interval. When
+that interval preserves an empty type slot, the declaration prefix,
+remaining assignments and callable queues leave it empty at the
+selected use. The specialized lookup is absent there too. The final
+coercion table therefore has no destination at the skipped span.
+
+`constantRecording` supplies this region. The literal proofs recover
+their existing recording from it. Applying the empty-slot rule inside
+a flattened binary check is still part of `constReplay`, one of 13
+named obligations.
 
 ### Checkpoint 346, Boolean literals under repeated negation
 
