@@ -72,10 +72,12 @@ inductive Schedule (xs : List Arm) (a : St) : Option Check.Ty → St → List Na
   | seed (run : ((List.range xs.length).findM? (infer (plain xs))).run a = .ok (some i,u)) :
       Schedule xs a none u (i :: (List.range xs.length).filter (· != i))
 
+def Finish (b z : St) := ∃ t ps sp, (Check.exhaustive t ps sp).run b = .ok ((),z)
+
 private theorem schedule (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z)) :
     ∃ sv u w order acc last, (Check.exprAt d x none).run b = .ok (sv,u) ∧
       Schedule xs u want w order ∧
-      (loop d sv.ty (plain xs) order (want,none,[])).run w = .ok (acc,last) ∧ Tables last z := by
+      (loop d sv.ty (plain xs) order (want,none,[])).run w = .ok (acc,last) ∧ Finish last z := by
   rw [Check.exprBodyAt.eq_def] at run
   dsimp only [_root_.Surface.Expr.k] at run
   simp only [List.length_map] at run
@@ -100,7 +102,7 @@ private theorem schedule (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) w
     split at final <;> obtain ⟨_,_,finish,ret⟩ := bindRun final
     all_goals
       try split at ret
-      all_goals first | contradiction | (cases ret; exact (Pass.Safe.exhaustive _ _ _).tables finish)
+      all_goals first | contradiction | (cases ret; exact ⟨_,_,_,finish⟩)
 
 
 variable {order : List Nat}
@@ -152,15 +154,32 @@ def Visit (c : BodyLimits.ScanCx) (d : Nat) (t : Check.Ty) (q : Pattern) (e : Ex
     Index.State (Index.extent u) u ∧ Good (Index.extent u) w ∧
     u.cur = c.unit ∧ Tables last c.st
 
+/-- One link keeps the state on both sides of a scoped arm. Retain
+the actual expected type, which may come from an earlier seed. -/
+inductive Scoped (c : BodyLimits.ScanCx) (d : Nat) (t : Check.Ty) : St → Arm → St → Prop where
+  | arm {b a u w z q e site p expected result}
+      (enter : Check.enter.run b = .ok ((),a))
+      (pattern : (Check.patternAt d q t none).run a = .ok (p,u))
+      (body : (Check.exprAt d e expected).run u = .ok (result,w))
+      (leave : Check.leave.run w = .ok ((),z))
+      (valid : Index.State (Index.extent u) u) (dest : Good (Index.extent u) expected)
+      (home : u.cur = c.unit) : Scoped c d t b (.mk q e site) z
+
+inductive Steps (c : BodyLimits.ScanCx) (d : Nat) (t : Check.Ty) : St → List Arm → St → Prop where
+  | nil : Steps c d t a [] a
+  | cons {b a z : St} (head : Scoped c d t b row a) (tail : Steps c d t a rows z) :
+      Steps c d t b (row :: rows) z
+
 private theorem trace {acc out : Acc}
     (run : (loop d t (plain xs) order acc).run b = .ok (out,z))
     (indices : ∀ i ∈ order, i < xs.length)
     (safe : Index.State (Index.extent b) b) (ty : Good (Index.extent b) t)
     (dest : Good (Index.extent b) acc.1)
     (unit : b.cur = c.unit) (later : Tables z c.st) :
-    Tables b c.st ∧ ∀ i ∈ order, ∀ q e site, xs[i]? = some (.mk q e site) → Visit c d t q e := by
+    Steps c d t b (order.map fun i => xs[i]!) z ∧ Tables b c.st ∧
+      ∀ i ∈ order, ∀ q e site, xs[i]? = some (.mk q e site) → Visit c d t q e := by
   induction order generalizing b acc with
-  | nil => cases run; exact ⟨later,by intro _ h; contradiction⟩
+  | nil => cases run; exact ⟨.nil,later,by intro _ h; contradiction⟩
   | cons i tail ih =>
     have lt := indices i List.mem_cons_self
     obtain ⟨q,e,sp,hit⟩ : ∃ q e sp, xs[i]? = some (.mk q e sp) := by
@@ -193,15 +212,17 @@ private theorem trace {acc out : Acc}
     have valid := Bound.more l₄ (Bound.more l₃ (Bound.more l₂ field))
     have atEnd := exit.cur.trans (branch.cur.trans localUnit)
     have shorter := fun j h => indices j (List.mem_cons_of_mem _ h)
-    have next : Tables m c.st ∧
+    have next : Steps c d t m (tail.map fun i => xs[i]!) z ∧ Tables m c.st ∧
         ∀ j ∈ tail, ∀ q e site, xs[j]? = some (.mk q e site) → Visit c d t q e := by
       split at last <;> cases last
       · exact ih rest shorter s₄ valid (Good.some (Good.siblingTy (Bound.more l₄ (Good.val val)))) atEnd
       exact ih rest shorter s₄ valid (Bound.more l₄ (Bound.more l₃ expected)) atEnd
-    obtain ⟨after,more⟩ := next
+    obtain ⟨steps,after,more⟩ := next
     have post := (exit.tables rfl).trans after
     have checked := (branch.tables rfl).trans post
-    refine ⟨(entry.tables rfl).trans ((test.tables rfl).trans checked),?_⟩
+    rw [List.map_cons,List.getElem!_eq_getElem?_getD,hit]
+    refine ⟨.cons (.arm en pat body ex s₂ expected localUnit) steps,
+      (entry.tables rfl).trans ((test.tables rfl).trans checked),?_⟩
     intro j mem p y site item
     rcases List.mem_cons.mp mem with rfl | later
     · cases Option.some.inj (hit.symm.trans item)
@@ -211,22 +232,33 @@ private theorem trace {acc out : Acc}
 
 /-- Search effects precede the first arm. Each source occurrence has
 its own visit, even if two arms contain identical expressions. -/
+theorem ordered (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
+    (safe : Index.State (Index.extent b) b) (dest : Good (Index.extent b) want)
+    (unit : b.cur = c.unit) (later : Tables z c.st) :
+    ∃ sv u w order, (Check.exprAt d x none).run b = .ok (sv,u) ∧ Tables u c.st ∧
+      Schedule xs u want w order ∧ order.Nodup ∧ (∀ i, i ∈ order ↔ i < xs.length) ∧
+      (∃ last, Steps c d sv.ty w (order.map fun i => xs[i]!) last ∧ Finish last z) ∧
+      ∀ (i : Nat) q e site, xs[i]? = some (Arm.mk q e site) → Visit c d sv.ty q e := by
+  obtain ⟨sv,u,w,indices,_,_,expr,plan,arms,finish⟩ := schedule run
+  obtain ⟨le,mid,val⟩ := (Index.step d).exprAt _ none Good.none (Index.Extent.refl _) safe expr
+  have start := (((Pass.step d).exprAt _ _).progress (b := true) expr).cur.trans unit
+  obtain ⟨more,atLoop,home,tables,once,all⟩ := plan.valid mid
+  obtain ⟨_,_,_,final⟩ := finish
+  obtain ⟨steps,post,visits⟩ := trace arms (fun i => (all i).mp) atLoop
+    (Bound.more more (Good.val val)) (Bound.more more (Bound.more le dest))
+    (home.trans start) (((Pass.Safe.exhaustive _ _ _).tables final).trans later)
+  refine ⟨sv,u,w,indices,expr,tables.trans post,plan,once,all,⟨_,steps,_,_,_,final⟩,?_⟩
+  intro i q e site hit
+  exact visits i ((all i).mpr (List.getElem?_eq_some_iff.mp hit).choose) q e site hit
+
 theorem checked (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
     (safe : Index.State (Index.extent b) b) (dest : Good (Index.extent b) want)
     (unit : b.cur = c.unit) (later : Tables z c.st) :
     ∃ sv u w order, (Check.exprAt d x none).run b = .ok (sv,u) ∧ Tables u c.st ∧
       Schedule xs u want w order ∧ order.Nodup ∧ (∀ i, i ∈ order ↔ i < xs.length) ∧
       ∀ (i : Nat) q e site, xs[i]? = some (Arm.mk q e site) → Visit c d sv.ty q e := by
-  obtain ⟨sv,u,w,indices,_,_,expr,plan,arms,finish⟩ := schedule run
-  obtain ⟨le,mid,val⟩ := (Index.step d).exprAt _ none Good.none (Index.Extent.refl _) safe expr
-  have start := (((Pass.step d).exprAt _ _).progress (b := true) expr).cur.trans unit
-  obtain ⟨more,atLoop,home,tables,once,all⟩ := plan.valid mid
-  obtain ⟨post,visits⟩ := trace arms (fun i => (all i).mp) atLoop
-    (Bound.more more (Good.val val)) (Bound.more more (Bound.more le dest))
-    (home.trans start) (finish.trans later)
-  refine ⟨sv,u,w,indices,expr,tables.trans post,plan,once,all,?_⟩
-  intro i q e site hit
-  exact visits i ((all i).mpr (List.getElem?_eq_some_iff.mp hit).choose) q e site hit
+  obtain ⟨_,_,_,_,first,after,plan,once,all,_,visits⟩ := ordered run safe dest unit later
+  exact ⟨_,_,_,_,first,after,plan,once,all,visits⟩
 
 theorem scrutineeGap {p : BodyLimits.Problem} {i fuel : Nat}
     (reg : BodyStmt.Guard.Registry c.st) (ready : c.unit < c.st.units.size ∧ c.st.opaqueTys = [])
