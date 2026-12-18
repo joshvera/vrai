@@ -482,6 +482,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Anchored.spread,
     ``Initializers.keep, ``RowEnd.keep, ``Anchored.initializer,
     ``StructSlot.enclosed, ``visitSites, ``typeHistory,
+    ``ScanTrace.CleanName, ``ScanTrace.pathClean,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

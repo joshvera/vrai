@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 208
+# F0019 expression induction, #440 checkpoint 209
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 209, path conflict checks
+
+`ScanTrace.pathClean` projects a successful scan to the resolution
+check at the path span for both simple and generic member paths.
+Expected-type shortcuts can only skip integer literals. The selected
+owner depends on final instance-table membership. Transport to the
+actual write still needs the recording interval and exclusion of
+shadowing entries for ordinary writes. There are 18 open obligations.
 
 ### Checkpoint 208, type history closed
 
