@@ -531,9 +531,10 @@ theorem StmtPath.entryFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step 
 uses m for a sum suffix and p or ignore for the payload. -/
 theorem StmtPath.matchFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
     (path : StmtPath rs e step d b xs n Γ c) :
-    c.temp "ms" ∉ c.live ∧ ∀ role ∈ ["m","ignore","p"], generated role ∉ c.live := by
+    (∀ a : Cx, a.temp "ms" ∉ c.live) ∧ ∀ role ∈ ["m","ignore","p"], generated role ∉ c.live := by
   constructor
-  · apply path.unusedRole
+  · intro a
+    apply path.unusedRole
     all_goals
       intro post eq
       have first := congrArg (fun v : String => v.toList[1]?) eq

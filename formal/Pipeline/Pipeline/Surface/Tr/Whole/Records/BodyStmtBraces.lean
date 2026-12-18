@@ -281,6 +281,52 @@ theorem nestedField {a m : St} {x : Ident} {e : SExpr} {f : Check.Field} {j}
   exact BodyRecords.nestedDestination nested plain read child
     (BodyRecords.PartsAt.ofScan checked layout)
 
+open BodyHistory.Index
+
+/-- Track the nominal owner together with the row. The next explicit
+field needs its declared type, while a final spread needs the owner. -/
+structure RowIndices (a : St) (id : Nat) (fs : List Check.Field) : Prop where
+  state : State (extent a) a
+  owner : Good (extent a) (Check.Ty.def_ id)
+  fields : Good (extent a) fs
+
+theorem rowIndices {a m mid}
+    (route : BodyRecords.FieldRoute d b p args gs w id base fs a m mid)
+    (valid : RhsIndices b w) : RowIndices a id fs := by
+  cases route with
+  | @record a fs _ _ _ start decl =>
+    have first := (start.index valid.1).2
+    have kind := Good.kind (Good.arrayBang (i := id) first.types (by checker_index))
+    rw [decl] at kind
+    refine ⟨first,Nominal.single ?_,Good.records kind⟩
+    by_cases allocated : id < a.types.size
+    · exact allocated
+    rw [getElem!_def,Array.getElem?_eq_none (Nat.le_of_not_gt allocated)] at decl
+    contradiction
+  | @named _ i _ cs _ _ start ctor ctors =>
+    obtain ⟨le,first⟩ := start.index valid.1
+    obtain ⟨_,ok,hit⟩ := (step d).resolveCtorAt _ _ (Bound.more le valid.2)
+      (Extent.refl _) first ctor
+    have owner : Good (extent a) (Check.Ty.def_ id) := (Good.unsome hit).1
+    obtain ⟨_,_,values⟩ := Safe.variantCtors (.def_ id) owner (Extent.refl _) ok ctors
+    exact ⟨ok,owner,Good.fields (Good.bang (Good.getD values Good.nil) (Good.makeCtor Good.nil))⟩
+
+theorem RowIndices.after {a m} (valid : RowIndices a id fs)
+    (rows : RowChecks d fs a gs m) : RowIndices m id fs := by
+  induction rows with
+  | nil => exact valid
+  | @cons b _ _ f m _ _ lookup checked _ ih =>
+    have want := Good.some (Good.field (valid.fields _ (List.mem_of_find?_eq_some lookup)))
+    have passed : extent b ≤ extent m ∧ State (extent m) m := by
+      cases checked with
+      | explicit run =>
+        obtain ⟨le,ok,_⟩ := (step d).exprAt _ _ want (Extent.refl _) valid.state run
+        exact ⟨le,ok⟩
+      | shorthand run _ =>
+        obtain ⟨le,ok,_⟩ := (step d).pathExprAt _ _ want (Extent.refl _) valid.state run
+        exact ⟨le,ok⟩
+    exact ih ⟨passed.2,Bound.more passed.1 valid.owner,Bound.more passed.1 valid.fields⟩
+
 /-- The selected explicit field uses its actual checker input, including
 all earlier row entries. Both name lookups pick the same declaration. -/
 def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Field)

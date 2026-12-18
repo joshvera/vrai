@@ -64,9 +64,8 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
       ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
-theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
-    (scope : BodyExpr.MatchScope c) (fresh : c.met = none)
-    (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
+theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c)
+    (fresh : c.met = none) (depth : n+5 ≤ d)
     (skip : c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi))
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ)
@@ -144,7 +143,8 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
   · rename_i x arms h
     change k = .match_ x arms at h
     subst k
-    exact MatchRhs.rhsMatch tags fresh scope bounds skip run frame tables indices slots seen read work
+    exact MatchRhs.rhsMatch ms.tags fresh ms.scope ⟨ms.unit,by omega⟩ skip run frame tables
+      indices slots seen read work
   · rename_i blk h
     change k = .block blk at h
     subst k

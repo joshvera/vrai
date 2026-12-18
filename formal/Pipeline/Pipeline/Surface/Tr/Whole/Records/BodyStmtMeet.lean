@@ -55,7 +55,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
   obtain ⟨unit,depth⟩ := here.path.matchBounds history selected
-  have bounds : c.unit < c.st.units.size ∧ n+3 ≤ d := ⟨unit,by split at depth <;> omega⟩
+  have bounds : n+5 ≤ d := by split at depth <;> omega
   have space : EntrySpace c := ⟨here.frame.active,here.path.entryFresh⟩
   have fresh := here.path.unmet
   have tags : MatchRhs.Tags.Valid c.st := by
@@ -88,7 +88,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     · simpa only [BodyLimits.Failure.charge,want,Option.isSome_none,Bool.false_eq_true,
         ↓reduceIte,Nat.sub_zero] using rhsEmpty (m := c.met) empty (.inl want) run frame slot seen layout
     have paid : n - BodyLimits.Failure.charge c e.sp = n := by simp [BodyLimits.Failure.charge,want]
-    have raw := rhsRaw (mark := c.met) tags space here.matchScope fresh bounds (.inl want)
+    have raw := rhsRaw (mark := c.met) space (here.matchScope tags unit) fresh bounds (.inl want)
       run frame seen layout read tables indices slots sites published
       (Braces.unmarked sides sep leaf (fun _ => rfl)) reads (by rw [paid]; exact work leaf empty)
     rw [paid] at raw
@@ -111,7 +111,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
       · simpa only [BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
       have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
-      have raw := rhsRaw tags space here.matchScope fresh bounds (.inr rfl)
+      have raw := rhsRaw space (here.matchScope tags unit) fresh bounds (.inr rfl)
         run frame seen layout read tables indices slots sites published
         (Braces.unmarked sides sep leaf (by intro eq; rw [want] at eq; contradiction)) reads
         (by rw [paid]; exact work target leaf empty)

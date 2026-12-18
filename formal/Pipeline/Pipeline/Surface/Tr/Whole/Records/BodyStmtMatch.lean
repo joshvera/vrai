@@ -32,7 +32,7 @@ theorem StmtPath.valid {rs : BodyLimits.RequestRoots st} {tail step xs} {g model
 theorem StmtPath.matchBounds {rs : BodyLimits.RequestRoots st} {tail step xs} {g model}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail step d b xs n Γ c) :
-    c.unit < c.st.units.size ∧ n + 4 ≤ d := by
+    c.unit < c.st.units.size ∧ n + 6 ≤ d := by
   induction path with
   | root entry _ =>
     obtain ⟨_,_,atBlock,_,_,_,_,final,unit,_⟩ := RhsSlots.selectedEntry history selected entry
@@ -63,10 +63,28 @@ theorem StmtReached.rhsIndices {rs : BodyLimits.RequestRoots st} {step p ann xs 
     obtain ⟨le,post,_⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) pre probe
     exact ⟨post,Index.Bound.more le dest⟩
 
+/-- A computed base extends the temporary environment before translating
+the overrides. The statement path excludes the match slot at every depth. -/
+structure MatchSpace (c : Cx) : Prop where
+  tags : MatchRhs.Tags.Valid c.st
+  unit : c.unit < c.st.units.size
+  scope : BodyExpr.MatchScope c
+  unused : ∀ a : Cx, a.temp "ms" ∉ c.live
+
+theorem MatchSpace.deeper (space : MatchSpace c) : MatchSpace c.deeper := by
+  have ms := space.unused c.deeper
+  have h := space.scope
+  refine ⟨space.tags,space.unit,⟨h.active,h.separate,h.spare.deeper,?_,?_,h.flat⟩,space.unused⟩
+  · change c.self ≠ some (c.deeper.temp "ms")
+    intro eq; exact ms (by simp [Cx.live,eq])
+  · intro x mem; exact ms (by simp [Cx.live]; exact .inl ⟨x,mem⟩)
+
 theorem StmtReached.matchScope {rs : BodyLimits.RequestRoots st} {step xs tail}
-    (here : StmtReached rs step d b xs tail n Γ c) : BodyExpr.MatchScope c := by
-  obtain ⟨ms,flat⟩ := here.path.matchFresh
-  refine ⟨here.frame.active,here.path.separate,here.path.spare,?_,?_,flat⟩
+    (here : StmtReached rs step d b xs tail n Γ c) (tags : MatchRhs.Tags.Valid c.st)
+    (unit : c.unit < c.st.units.size) : MatchSpace c := by
+  obtain ⟨unused,flat⟩ := here.path.matchFresh
+  have ms := unused c
+  refine ⟨tags,unit,⟨here.frame.active,here.path.separate,here.path.spare,?_,?_,flat⟩,unused⟩
   · intro eq; exact ms (by simp [Cx.live,eq])
   · intro x mem; exact ms (by simp [Cx.live]; exact .inl ⟨x,mem⟩)
 

@@ -2324,6 +2324,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.EntrySpace.deeper,
   ``BodyStmt.Binary.rhsBinary,
   ``BodyStmt.Braces.nestedSlot,
+  ``BodyStmt.MatchSpace.deeper, ``BodyStmt.Braces.rowIndices, ``BodyStmt.Braces.RowIndices.after,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
