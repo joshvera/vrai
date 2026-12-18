@@ -2537,6 +2537,15 @@ interval proof supplies the expression lane's signature, registered
 formula and direct-write separation facts for that exact history.
 Either ordinary frame suffices to rule out the remaining fallback.
 
+## Checkpoint 228
+
+The expression lane's ordinary frame takes the signature, registered
+body and direct-write facts at the addressed span. `Visit.scannedStruct`
+uses the frame for either ordinary table to eliminate the possible
+fallback, then translates the actual declaration-ordered fields. This
+is conditional on the frame proof. The control uses only the type
+observation. No per-site conversion, lookup or owner fact is required.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

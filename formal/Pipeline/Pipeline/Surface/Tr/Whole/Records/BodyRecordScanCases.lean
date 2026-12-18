@@ -77,6 +77,55 @@ theorem Visit.structInterval {p args gs base g model}
     (BodyHistory.resolvedInputStability h)]
   simpa [BodyEntry.recordingStart] using And.intro typed want
 
+/-- The expression lane's ordinary frame, specialized to either of
+the two observations. The caller need only preserve one table on
+the recorded interval, never an entire state. -/
+def OrdinarySlotFrame (st : St) (read : St → Nat → Span → Option Check.Ty) : Prop :=
+  ∀ {g model} {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h)
+    (unit : Nat) (sp : Span),
+    let k := quiet ⟨unit,none,sp,none,none⟩
+    SignatureSupport k st → RegisteredBodySupport k st → DirectWritesApart k h →
+      read ph.drained unit sp = read h.source unit sp
+
+def StructFrames (st : St) : Prop :=
+  OrdinarySlotFrame st (fun z u sp => z.tyAt.get? (u,sp.lo,sp.hi)) ∨
+  OrdinarySlotFrame st (fun z u sp => z.wantAt.get? (u,sp.lo,sp.hi))
+
+theorem Visit.structPlain {p args gs base}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (frames : StructFrames st) : c.wantAtRec c.unit s = none := by
+  apply Classical.byContradiction
+  intro hit
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨h⟩ := BodyHistory.checkedHistory hc
+  obtain ⟨ph⟩ := BodyHistory.phases h
+  obtain ⟨src,calls,direct,typed,wanted⟩ := here.structInterval selected scan hit ph
+  rcases frames with types | destinations
+  · exact typed (types ph _ _ src calls direct)
+  · exact wanted (destinations ph _ _ src calls direct)
+
+/-- A single ordinary frame suffices for records and variants.
+The checker supplies the owner, field order, spread and conversion
+information at the original visit. -/
+theorem Visit.scannedStruct {p args gs base}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (frames : StructFrames st) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx d) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
+  cases d with
+  | zero =>
+    have checked := here.body
+    rw [Check.exprBodyAt.eq_def] at checked
+    dsimp only [Expr.k] at checked
+    rw [Check.structExprAt] at checked
+    contradiction
+  | succ d =>
+    exact here.orderedStruct selected (here.structPlain selected scan frames) fits scan smaller
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

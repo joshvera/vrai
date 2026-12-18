@@ -1882,6 +1882,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   obtain ⟨_,_,_,changed,also⟩ := here.structInterval roots scan hit ph
   exact same.elim changed also
 
+-- The type frame alone covers clean literals and both spread paths.
+-- The conversion table need not be supplied by the caller.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs base s w raw mid result after fuel Γ c τ depth n}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (types : OrdinarySlotFrame st (fun z u sp => z.tyAt.get? (u,sp.lo,sp.hi)))
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx d) :
+    ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
+  (here.scannedStruct (Φ := Φ) roots (.inl types) fits scan smaller).1
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3706,6 +3720,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ConversionSources.pattern, ``checkedSources, ``Visit.conversionSources,
     ``Visit.scannedOwner, ``Visit.structConversion,
     ``Visit.structInterval,
+    ``Visit.structPlain, ``Visit.scannedStruct,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
