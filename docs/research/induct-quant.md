@@ -1,5 +1,26 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 168, use the reached site for the parent layout
+
+`layoutAtUse` specializes `BodyExpr.typeHistory` to the actual
+inner exit and applies `TypeAt.layout` with the site already in
+`BodyUse`. The recorded layout agrees with the result via
+`Finish.layout`. This covers intrinsic exits and full checks
+without a global `PathBudget` premise. The named map control now
+uses only its local scan and the domain child translation.
+
+`setLiteralAtVisit` and `mapLiteralAtVisit` no longer ask for a
+parent recording. The strengthened controls `atomicReachedSet`
+and `atomicReachedMap` prove readiness at arbitrary depth and with
+arbitrary expected types for plain scalar entries. The focused
+audit verified 677 reports and 53 output checks.
+
+The literal-tree shortcut for deeper nesting and the membership
+probe still use `PendingWrite`. General child translations,
+`NeedsChildren`, `DomainIH`, typed and general `PatternHistory`,
+tuple keys, temporary freshness, picks and `checkedSound` remain
+open.
+
 ## Checkpoint 167, recover set elements at their actual checker exits
 
 The set prefix determines a `StepPosition` for each fresh check.

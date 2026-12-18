@@ -1484,12 +1484,19 @@ theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid resu
       exact (LiteralTree.ready (Classical.byContradiction tree) order.right
         (order.rightRecord here.recording) rhs (saved shallow).2 scan).1
 
-private theorem collectionWrite {raw mid v n Φ Γ τ}
-    (here : ExprReached rs d b e w raw mid v z n Φ Γ c τ)
-    (other : PendingWrite (d+2) → BodyStmt.TypeWrite.Survives c z e.sp) :
-    BodyStmt.TypeWrite.Survives c z e.sp := by
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  exact visitSurvives here.selected here.scan here.path run other
+/-- Only this occurrence's site is needed for the layout read.
+The shared expression history covers full and intrinsic exits. -/
+theorem layoutAtUse {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyExpr.BodyUse rs d b e w r u v z n Φ Γ c τ) :
+    c.tyAt e.sp = .ok τ := by
+  obtain ⟨_,inner⟩ := here.finish.inner
+  have history := BodyExpr.typeHistory here.selected here.scan c here.path inner
+  obtain ⟨t,read,same⟩ := history.layout (st := st)
+    (here.path.innerRecording here.selected inner) here.site (BodyExpr.innerSlot inner)
+  apply BodyExpr.collectionRead
+  unfold BodyExpr.RecordedLayout
+  rw [read,here.finalState]
+  exact same.trans ((here.finish.layout st Front.layDepth).symm.trans here.layout)
 
 /-- At either statement depth, a collection of plain literals needs
 no per-child translation or recording premise. The scan still fixes
@@ -1527,14 +1534,14 @@ handles set literals directly, outside its pending cases. -/
 theorem setLiteralAtVisit {i j : Nat} {xs : List SExpr} {sp : Span} {r u v Φ Γ τ}
     (here : ExprReached rs (i+1) b (.mk (.set xs) sp) w r u v z (n+1) Φ Γ c τ)
     (plain : c.wantAtRec c.unit sp = none)
-    (keep : PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp)
     (scan : Scanned (j+1) c (n+1) (.value (.mk (.set xs) sp)))
     (items : NeedsChildren c (i+3) (.mk (.set xs) sp) → ∀ d, i = d+1 → xs ≠ [] →
       SetChildren st d j n Φ Γ c b u xs w r False) :
     Ready (n+1) Φ Γ c (.mk (.set xs) sp) τ := by
   apply collectionOfScan here (by intro leaf; cases leaf) scan
   intro need
-  apply scannedSetLiteral here plain (collectionWrite here keep) scan
+  apply setAtTrace rfl here.toTrace here.recording here.finalState here.layout plain
+    (layoutAtUse here.useBody) scan
   intro d eq nonempty
   subst i
   exact setChildrenAtVisit here (items need d rfl nonempty)
@@ -1543,15 +1550,14 @@ theorem setLiteralAtVisit {i j : Nat} {xs : List SExpr} {sp : Span} {r u v Φ Γ
 theorem mapLiteralAtVisit {i j : Nat} {pairs : List (SExpr × SExpr)} {sp : Span} {r u v Φ Γ τ}
     (here : ExprReached rs (i+1) b (.mk (.map pairs) sp) w r u v z (n+1) Φ Γ c τ)
     (plain : c.wantAtRec c.unit sp = none)
-    (keep : PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp)
     (scan : Scanned (j+1) c (n+1) (.value (.mk (.map pairs) sp)))
     (items : NeedsChildren c (i+3) (.mk (.map pairs) sp) →
       MapChildren st i j n Φ Γ c b u pairs w r False) :
     Ready (n+1) Φ Γ c (.mk (.map pairs) sp) τ := by
   apply collectionOfScan here (by intro leaf; cases leaf) scan
   intro need
-  exact scannedMapLiteral here plain (collectionWrite here keep) scan
-    (mapChildrenAtVisit here (items need))
+  exact mapAtTrace rfl here.toTrace here.recording here.finalState here.layout plain
+    (layoutAtUse here.useBody) scan (mapChildrenAtVisit here (items need))
 
 end Recording
 
@@ -1752,17 +1758,6 @@ theorem membershipAtUse {i j k : Nat} {l domain : SExpr} {sp : Span} {u : St}
   intro d eq run
   subst i
   exact probeChildrenAtVisit visit (children d rfl run)
-
-/-- A comprehension inspects only the recorded layout. The shared
-visit history gives that layout even when the parent uses the intrinsic
-result and there is no expected-site continuation. -/
-theorem layoutAtUse {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
-    (here : BodyUse rs d b e w r u v z n Φ Γ c τ)
-    (budget : BodyExpr.PathBudget rs c) :
-    c.tyAt e.sp = .ok τ := by
-  have history : BodyExpr.TypeHistory rs c := BodyExpr.typeHistory here.selected here.scan c
-  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
-  exact BodyExpr.collectionRead (here.directRead (history.layouts here.selected budget) layout)
 
 /-- A pending occurrence is never a direct integer literal. In particular
 an expected-site scan must continue into its value walk. -/
@@ -1989,10 +1984,10 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
       split at children
       · obtain ⟨j,scan⟩ := pendingScan pending (inputs.scans.visits use.path)
         exact widthPending use plain (widthAtUse use trace rfl).1 scan (children j scan)
-      · exact pendingAtUse use plain (layoutAtUse use go.budget) children
+      · exact pendingAtUse use plain (layoutAtUse use) children
     have here : ExprReached rs (i+1) b e w r u v z (n+1) Φ Γ c τ :=
       ⟨trace,use.toFrame,use.selected,use.scan,use.path,use.functions,use.site,use.layout⟩
-    exact pendingAtUse use plain (layoutAtUse use go.budget)
+    exact pendingAtUse use plain (layoutAtUse use)
       (inputs.remaining here go plain pending)
 
 structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends ValueInputsAt rs c where

@@ -195,24 +195,20 @@ theorem lastReturnedEntry {st b a z out : Check.St} {rs : BodyLimits.RequestRoot
   cases last
   exact ⟨h,s,k,m,t,prior,left,right,both⟩
 
-/-- At a returned map, the plain scalar entries need no recording
-hypothesis or recursive translation. -/
-theorem atomicReturnedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
-    {d l n : Nat} {pairs : List (SExpr × SExpr)} {sp : Span} {raw v : Check.V}
+/-- A reached map of plain scalar entries needs no recording
+hypothesis or recursive translation at any expression depth. -/
+theorem atomicReachedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d l n : Nat} {pairs : List (SExpr × SExpr)} {sp : Span} {raw v : Check.V} {w : Option Check.Ty}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
-    (here : BodyExpr.ExprReached rs (d+1) b (.mk (.map pairs) sp) (some rs.state)
+    (here : BodyExpr.ExprReached rs (d+1) b (.mk (.map pairs) sp) w
       raw mid v z (n+1) Φ Γ c τ)
-    (depth : d+3 = checkDepth-2)
     (plain : c.wantAtRec c.unit sp = none)
     (scan : BodyLimits.Scanned (l+1) c (n+1) (.value (.mk (.map pairs) sp)))
     (items : ∀ p ∈ pairs, Atomic p.1 ∧ c.wantAtRec c.unit p.1.sp = none ∧
       Atomic p.2 ∧ c.wantAtRec c.unit p.2.sp = none) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.map pairs) sp) τ := by
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  have top : ¬ PendingWrite (d+3) := by unfold PendingWrite; omega
-  have keep := visitSurvives here.selected here.scan here.path run fun low => False.elim (top low)
-  apply scannedMapLiteral here plain keep scan
-  apply mapChildrenAtVisit here
+  apply mapLiteralAtVisit here plain scan
+  intro _
   intro a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
   obtain ⟨kx,px,ky,py⟩ := items (x,y) (by simp [eq])
   constructor
@@ -295,21 +291,18 @@ theorem atomicSetElements {st b mid z : Check.St} {rs : BodyLimits.RequestRoots 
   exact ⟨fun p => False.elim p,fun _ recur => False.elim (recur leaf fresh)⟩
 
 /-- Plain integer and Boolean elements require no child translation
-or survival hypothesis at either statement depth. The checker is free
+or survival hypothesis at any expression depth. The checker is free
 to infer a pivot or use an expected element type. -/
-theorem atomicStatementSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+theorem atomicReachedSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     {d l n : Nat} {xs : List SExpr} {sp : Span} {raw v : Check.V} {w : Option Check.Ty}
     {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
     (here : BodyExpr.ExprReached rs (d+2) b (.mk (.set xs) sp) w raw mid v z (n+1) Φ Γ c τ)
-    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
     (plain : c.wantAtRec c.unit sp = none)
     (scan : BodyLimits.Scanned (l+1) c (n+1) (.value (.mk (.set xs) sp)))
     (items : ∀ x ∈ xs, Atomic x ∧ c.wantAtRec c.unit x.sp = none) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.set xs) sp) τ := by
-  obtain ⟨_,_,_,run⟩ := here.continuation
-  have top : ¬ PendingWrite (d+4) := by unfold PendingWrite; omega
-  have keep := visitSurvives here.selected here.scan here.path run fun low => False.elim (top low)
-  apply scannedSetLiteral here plain keep scan
+  apply setAtTrace rfl here.toTrace here.recording here.finalState here.layout plain
+    (layoutAtUse here.useBody) scan
   intro j eq _
   cases Nat.succ.inj eq
   exact atomicSetElements here items
@@ -1596,7 +1589,7 @@ theorem choiceAtJoin {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.Request
         ChooseChildren j d n Φ Γ c b mid x path pos dom binder ss tail bsp τ) :
     BodyExpr.Ready (n+2) Φ Γ c (.mk (.quant .choose whole (.mk ss tail bsp)) sp) τ := by
   obtain ⟨j,scan⟩ := pendingScan (t := .set (.option .nat)) (by trivial) (scans.visits here.path)
-  apply pendingAtUse here plain (layoutAtUse here scans.budgetAt)
+  apply pendingAtUse here plain (layoutAtUse here)
   refine ⟨j,scan,?_⟩
   intro i k x path pos dom binder depth fuel form
   cases Nat.succ.inj depth
@@ -1678,7 +1671,6 @@ theorem namedMapAtValueDomain {st b mid out : Check.St} {rs : BodyLimits.Request
         [.mk (.mk (.path ⟨[x],path⟩) pos) (.in_ e) binder]) sp) w raw mid v out (k+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none)
     (leaf : cx.wantAtRec cx.unit val = none)
-    (budget : BodyExpr.PathBudget rs cx)
     (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
       (.mapOf (.mk (.path ⟨[y],kp⟩) key) (.mk (.bool true) val)
         [.mk (.mk (.path ⟨[x],path⟩) pos) (.in_ e) binder]) sp)))
@@ -1688,7 +1680,7 @@ theorem namedMapAtValueDomain {st b mid out : Check.St} {rs : BodyLimits.Request
       BodyExpr.Ready k Φ Γ cx e (.set σ)) :
     BodyExpr.Ready (k+2) Φ Γ cx (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) (.mk (.bool true) val)
       [.mk (.mk (.path ⟨[x],path⟩) pos) (.in_ e) binder]) sp) τ := by
-  refine scannedMapName here plain (layoutAtUse here budget) scan ⟨?_,?_⟩
+  refine scannedMapName here plain (layoutAtUse here) scan ⟨?_,?_⟩
   · intro s t z m σ entry run note layout i a depth checked set paid
     exact (child s t z σ i a entry depth checked set layout paid).1
   · intro s t z m u a finish σ ξ entry run note bind leave keyTy frame separate op
@@ -4088,10 +4080,10 @@ theorem tupleValueContexts :
     ``LiteralOperand.mapChild, ``booleanMapEntry,
     ``LiteralOperand.read, ``ChildValue.ofReady, ``LiteralOperand.setChild, ``booleanSetEntry,
     ``mapNoDestination, ``setNoDestination, ``setTables, ``atomicMapTables, ``atomicSetTables, ``expectedMapWithoutDestination, ``setKeepsFallback,
-    ``elementWriteAtVisit, ``setChildrenAtVisit, ``atomicSetElements, ``atomicStatementSet,
+    ``elementWriteAtVisit, ``setChildrenAtVisit, ``atomicSetElements, ``atomicReachedSet,
     ``setCons, ``pivotSafe, ``elementCost, ``elementRoom, ``elementSnapshot, ``setElementInside, ``sharedElementSpan, ``indexedSetWrite,
     ``enclosedWrite, ``entryWritesAtVisit, ``inferredMapEntries,
-    ``mapChildrenAtVisit, ``atomicReturnedMap,
+    ``mapChildrenAtVisit, ``atomicReachedMap,
     ``returnedEntryWrite, ``lastReturnedEntry,
     ``entryCost, ``entryRoom, ``entrySnapshot, ``mapEntrySnapshot, ``sharedEntrySpan,
     ``ChildValue.term, ``LiteralOperand.argument, ``LiteralOperand.entry, ``ElementCheck.atPost, ``booleanSetChildren, ``atomicEntry,
