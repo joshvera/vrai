@@ -17,12 +17,12 @@ variable {b z : St} {bs : List Binder} {s : Span} {key e : Expr}
 private theorem after {α} [Index.Bound α] [Support α] {f : M α} {g : α → M V} {xs}
     (valid : Index.State (Index.extent b) b) (run : (f >>= g).run b = .ok (v,z))
     (index : Index.Safe (Index.extent b) f)
-    (eff : Pass.Safe f) (slots : ∀ {k : Focus}, Slots.Safe k f)
+    (eff : Pass.Safe f) (slots : ∀ {names} {k : FocusAt names}, Slots.Safe k f)
     (tail : ∀ x a, Index.extent b ≤ Index.extent a → Index.State (Index.extent a) a →
       (g x).run a = .ok (v,z) → Visits a xs z) : Visits b xs z := by
   obtain ⟨x,a,hit,rest⟩ := bindRun run
   obtain ⟨le,ok,_⟩ := index (Index.Extent.refl _) valid hit
-  exact .skip (frame eff (@slots) hit) (tail x a le ok rest)
+  exact .skip (NamedDispatch.quiet eff (@slots) hit) (tail x a le ok rest)
 
 private theorem mapValue {t : Check.Ty} (valid : Index.State (Index.extent b) b)
     (dest : Index.Good (Index.extent b) vw)
@@ -52,12 +52,12 @@ private theorem singleKey {q : _root_.Surface.Path} {sp dom pos name}
   apply after good last
   · checker_index
   · checker_effect
-  · intro k; checker_slots
+  · intro names k; checker_slots
   intro _ j more valid2 rest
   apply after valid2 rest
   · checker_index
   · checker_effect
-  · intro k; checker_slots
+  · intro names k; checker_slots
   intro _ y later valid3 endRun
   exact mapValue valid3 (by checker_index) endRun
 
@@ -105,12 +105,12 @@ private theorem tupleMap {names : List String} (valid : Index.State (Index.exten
   apply after good last
   · checker_index
   · checker_effect
-  · intro k; checker_slots
+  · intro names k; checker_slots
   intro _ j more valid2 rest
   apply after valid2 rest
   · checker_index
   · checker_effect
-  · intro k; checker_slots
+  · intro names k; checker_slots
   intro _ y later valid3 endRun
   exact mapValue valid3 (by checker_index) endRun
 
