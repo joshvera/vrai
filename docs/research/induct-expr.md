@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 225
+# F0019 expression induction, #440 checkpoint 226
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 226, declaration-order shorthand reads
+
+`BodyUse.shortSources` uses the actual prefix to identify the
+checker scope. A visible local writes its spelling, including
+`self`. With no checker local, the scan rules out constants and
+atoms. The remaining constructor uses a registered, empty payload
+at the recorded index. `BodyUse.orderedFields` instantiates
+`BodyRecords.RecordScan.orderedRow` for ordinary and computed
+spread scopes, including the receiver fallback and local precedence.
+
+This still takes `ReflectsLocals` for the free-name case, the row
+scan, and translations of the explicit children. The expression
+induction has to supply those inputs. There are 15 open obligations.
 
 ### Checkpoint 225, committed shorthand writes
 

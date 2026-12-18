@@ -516,6 +516,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ScanTrace.fieldClean, ``fieldOwner,
     ``FieldsBuilt.published, ``BodyUse.rowWork,
     ``BodyUse.nameWrite, ``rowSuffix, ``BodyUse.shortWrite,
+    ``BodyUse.entryRegistry, ``BodyUse.shortSources, ``BodyUse.orderedFields,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
