@@ -342,7 +342,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     (payload : ValuePayloadChildren Φ Γ c st b d e xs want τ depth n)
     (ordered : OrderedValueChildren Φ Γ c st b d e xs want τ depth n) :
     ∃ y, tr n Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,y⟩ := by
-  obtain ⟨j,k,rfl,rfl,test⟩ := valueMatchStart scan plain
+  obtain ⟨j,k,rfl,rfl,test⟩ := (ValueEntry.plain plain).matchStart scan
   obtain ⟨v,u,_,_,_,_,expr,_⟩ := valueMatch here
   obtain ⟨valid,expected⟩ := here.path.index selected
   have post := here.tables selected
@@ -365,7 +365,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
   cases names : c.ctorInfo v.ty with
   | error _ =>
     have miss := notVariant names
-    obtain ⟨a,same,_,plan⟩ := valueMatchScan scan plain read
+    obtain ⟨a,same,_,plan⟩ := (ValueEntry.plain plain).matchScan (k := k) scan read
     rw [orderedPlan same (.inl miss)] at plan
     exact sequentialValue here recorded plain target read term miss (queue a same plan)
   | ok cs =>

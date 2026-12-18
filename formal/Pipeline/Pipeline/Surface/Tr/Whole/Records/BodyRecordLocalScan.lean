@@ -311,11 +311,6 @@ private theorem writtenValue {owner args fs base} {f : Ident}
     simp [valueBudget,BodyLimits.Failure.charge,no] at eq
     exact ⟨k,by omega,(job _ _ _).mp child⟩
 
-theorem ValueEntry.charge {mark fee} (entry : ValueEntry c s mark fee) :
-    BodyLimits.Failure.charge c s = fee := by
-  cases entry with
-  | plain h | marked h => simp [BodyLimits.Failure.charge,h]
-
 theorem tupleRemaining {xs : List SExpr}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s))) :
     let budget := n - BodyLimits.Failure.charge c s
@@ -403,7 +398,7 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
   | scrutinee _ plain ih =>
     refine descend (cost := 1) (ih (notImmediate trivial) rfl) ?_
     intro j m scan
-    obtain ⟨_,k,eq,rfl,child⟩ := valueMatchStart scan plain
+    obtain ⟨_,k,eq,rfl,child⟩ := (ValueEntry.plain plain).matchStart scan
     cases eq
     exact ⟨k+1,rfl,child⟩
   | field _ plain stored ih =>
@@ -463,7 +458,7 @@ theorem ValuePath.matchScan {xs : Arms} (selected : BodyLimits.roots st = .ok rs
       Scanned (j+1) (scanCx c) (k+2) (.value (.mk (.match_ e xs) s)) ∧
       ValuePath rs Γ c d b e none (n-1) ∧ Scanned j (scanCx c) (k+1) (.value e) := by
   obtain ⟨depth,m,charge,scan⟩ := path.scanned selected (notImmediate trivial) rfl
-  obtain ⟨j,k,rfl,rfl,child⟩ := valueMatchStart scan plain
+  obtain ⟨j,k,rfl,rfl,child⟩ := (ValueEntry.plain plain).matchStart scan
   refine ⟨j,k,charge,scan,?_,child⟩
   exact .scrutinee (by rwa [show n - 1 + 1 = n by omega]) plain
 

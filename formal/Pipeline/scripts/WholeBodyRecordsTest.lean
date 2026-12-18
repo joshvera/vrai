@@ -2557,6 +2557,21 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     BodyExpr.Ready n Φ Γ c (.mk (.tuple [x,.mk (.tuple [y,z]) t]) s) τ :=
   here.tupleReady selected fits scan go
 
+-- Conversion spends one unit before the Boolean wildcard test.
+-- The scrutinee keeps five units and the arm gets four.
+example (s p : Span) (c : Cx) (e body : SExpr) (depth : Nat) {dst}
+    (hit : c.wantAtRec c.unit s = some dst) (read : c.checkTy e.sp = .ok .bool)
+    (scan : BodyLimits.Scanned (depth+1) (ValueScan.scanCx c) 7
+      (.value (.mk (.match_ e [.mk (.mk .wild p) body p]) s))) :
+    ∃ sc : BodyLimits.ScanCx, sc.toCx = ValueScan.scanCx c ∧
+      BodyLimits.Failure.visit depth sc 5 (.value e) = .ok () ∧
+      BodyLimits.Failure.expected depth sc 4 body = .ok () := by
+  obtain ⟨sc,same,test,arms⟩ := (ValueEntry.marked hit).matchScan (k := 4) scan read
+  have edge : BodyLayout.ArmPlan.Reaches
+      (BodyLayout.ArmPlan.plan sc e.sp false .bool 5 [.mk (.mk .wild p) body p])
+      4 body := .test .here
+  exact ⟨sc,same,test,edge.passes arms⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2727,7 +2742,7 @@ example (s : Span) (c : Cx) (e body : SExpr) (depth : Nat)
     ∃ sc : BodyLimits.ScanCx, sc.toCx = ValueScan.scanCx c ∧
       BodyLimits.Failure.visit depth sc 5 (.value e) = .ok () ∧
       BodyLimits.Failure.expected depth sc 4 body = .ok () := by
-  obtain ⟨sc,same,test,arms⟩ := valueMatchScan scan plain read
+  obtain ⟨sc,same,test,arms⟩ := (ValueEntry.plain plain).matchScan (k := 4) scan read
   have edge : BodyLayout.ArmPlan.Reaches
       (BodyLayout.ArmPlan.plan sc e.sp false (.option .bool) 5 [.mk (.mk .wild s) body s])
       4 body := .here
@@ -3955,7 +3970,7 @@ example (s : Span) (c : Cx) (e : SExpr) (depth : Nat)
     (plain : c.wantAtRec c.unit s = none)
     (scan : BodyLimits.Scanned depth (ValueScan.scanCx c) 1
       (.value (.mk (.match_ e []) s))) : False := by
-  obtain ⟨_,_,_,fuel,_⟩ := valueMatchStart scan plain
+  obtain ⟨_,_,_,fuel,_⟩ := (ValueEntry.plain plain).matchStart (k := 1) scan
   omega
 
 -- A step first translates None in the original target environment.
@@ -4198,8 +4213,8 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valuePayloadCount, ``scannedCtors, ``ProbeAt.planPrefix,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
-    ``valueMatchScan, ``stepMatchScan,
-    ``valueMatchStart,
+    ``ValueEntry.matchScan, ``stepMatchScan,
+    ``ValueEntry.matchStart,
     ``scanFlatNames, ``scannedValueDispatch,
     ``QueueAt.reaches, ``QueueLimit.issue,
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,

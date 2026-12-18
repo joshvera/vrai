@@ -2971,6 +2971,10 @@ ValueEntry.tupleTerm translates a tuple using the same item and layout induction
 
 Visit.tupleReady handles absent and present destinations using smaller visits under the recorded marker. ScanCases.translate handles tuple construction before the generic conversion split. ScanCases.marked excludes tuples, and the new control obtains both translations for a nested pair without assuming ScanCases.
 
+## Checkpoint 286
+
+Reuse ValueEntry for matches. Both the scrutinee scan and the arm plan use the post-conversion budget. The marked Boolean wildcard control follows the ordered test without requiring a successful constructor lookup.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
