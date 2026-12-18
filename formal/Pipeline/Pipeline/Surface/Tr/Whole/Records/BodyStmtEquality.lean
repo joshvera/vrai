@@ -12,7 +12,7 @@ open BodyExpr (NumericRead)
 open BodyHistory (bindRun)
 open Front (lay layDepth)
 
-variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
+variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {depth d n i : Nat}
   {v y p h : V} {σ τ : Ty} {w : Option Check.Ty} {s : Span}
   {x l r : SExpr} {op : BinaryOp} {mark : Option (Nat × Nat × Nat)}
 
@@ -99,22 +99,22 @@ theorem equalityTerms (kind : Equality op) (scanner : q.toCx = scanCx { c with m
     rcases kind with rfl | rfl <;> rw [trBinary] <;>
       simp only [fixed,lhs,rhs] <;> exact ⟨_,rfl⟩
 
-def EqualityChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
+def EqualityChildren (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (l r : SExpr) : Prop :=
   ∀ {z p h}, (Check.pairAt (d+1) l r).run b = .ok ((p,h),z) →
-    SiblingChildren (.inferred r) a Γ 999 n d b l r z
+    SiblingChildren (.inferred r) a Γ depth n d b l r z
 
 theorem rhsEquality (kind : Equality op) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.binary op l r) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.binary op l r) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.binary op l r) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : EqualityChildren { c with met := mark } Γ (n - charge c s - 2) (d-6) b l r) :
+    (children : EqualityChildren depth { c with met := mark } Γ (n - charge c s - 2) (d-6) b l r) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.binary op l r) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
   obtain ⟨caller,_,q,scanner,_,ok⟩ := operandScan mark fresh frame seen
-  obtain ⟨room,left,right⟩ := inferredScan (i := 999) (.inl kind) ok
+  obtain ⟨room,left,right⟩ := inferredScan (i := depth) (.inl kind) ok
   have cost : charge q s = charge c s := by rw [scanner]; rfl
   rw [cost] at room left right
   apply wrap (c := a) skip room

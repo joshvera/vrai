@@ -6,11 +6,11 @@ independently of the statement's own destination wrapper. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
 open _root_.Surface TypedTLA
 open _root_.Surface.Check (St)
-open BodyLimits (RequestRoots conversion splitRun)
+open BodyLimits (RequestRoots)
 open Front (lay layDepth)
 
 variable {st b : St} {rs : RequestRoots st} {Γ : TyEnv} {c : Cx} {d n : Nat}
-  {σ : Ty} {s : Span} {src dst : Check.Ty}
+  {σ : Ty}
 
 /-- Binder moves preserve the caller's marker even for destructuring
 and bound actions. No earlier statement can pay this conversion. -/
@@ -29,46 +29,6 @@ theorem StmtPath.unmet {step xs tail} (path : StmtPath rs tail step d b xs n Γ 
       · rfl
       · exact bound
   | suffix _ _ move ih => exact (congrArg Cx.met (moveCaller move)).trans ih
-
-private theorem conversionAt (site : BodyLimits.site (scanCx c) s = .ok ())
-    (read : c.tyAtRec c.unit s = some src) (want : c.wantAtRec c.unit s = some dst)
-    (nested : ¬ dst == .nat) : conversion (scanCx c) s 64 src dst = .ok () := by
-  have source : BodyLimits.typed (scanCx c) s = some src := read
-  have target : (scanCx c).wantAtRec (scanCx c).unit s = some dst := want
-  have other : (dst != .nat) = true := by simp [bne, nested]
-  unfold BodyLimits.site at site
-  obtain ⟨_,_,rest⟩ := splitRun site
-  obtain ⟨_,_,rest⟩ := splitRun rest
-  simp only [source,target,other,↓reduceIte] at rest
-  split at rest
-  · obtain ⟨_,bad,_⟩ := splitRun rest
-    contradiction
-  exact (splitRun rest).choose_spec.2
-
-/-- Only the inner value translation is recursive. Its marker prevents
-the same recorded conversion from being performed twice. -/
-theorem rhsMeet {k : ExprKind} (fresh : c.met = none)
-    (site : BodyLimits.site (scanCx c) s = .ok ())
-    (read : c.tyAtRec c.unit s = some src) (want : c.wantAtRec c.unit s = some dst)
-    (layout : lay c.st layDepth dst = some σ)
-    (inner : ∃ a, tr n .empty Γ { c with met := some (c.unit,s.lo,s.hi) }
-      (.mk k s) = .ok ⟨σ,a⟩) :
-    ∃ a, tr (n+1) .empty Γ c (.mk k s) = .ok ⟨σ,a⟩ := by
-  obtain ⟨a,raw⟩ := inner
-  have mark : (c.met != some (c.unit,s.lo,s.hi)) = true := by rw [fresh]; rfl
-  rw [tr.eq_def]
-  simp only [want,mark,read,↓reduceIte]
-  by_cases scalar : dst == .nat
-  · have eq := eq_of_beq scalar
-    subst dst
-    change some Ty.int = some σ at layout
-    cases layout
-    obtain ⟨b,converted⟩ := Destination.toNatTerm (c.temp "n") a
-    exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
-  · obtain ⟨b,converted⟩ := Destination.natMeetTerm (cx := c)
-      (conversionAt site read want scalar) layout a
-    exact ⟨b,by simp only [Bool.false_eq_true,↓reduceIte,raw,scalar,
-      converted,Bind.bind,Except.bind]⟩
 
 /-- For a matching conversion, the only recursive translation is the
 marked child. If the recorded target has a different layout, the
@@ -95,7 +55,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := BodyHistory.checkedHistory hc
   obtain ⟨unit,depth⟩ := here.path.matchBounds history selected
-  have bounds : c.unit < c.st.units.size ∧ n+3 ≤ d := ⟨unit,by split at depth <;> omega⟩
+  have bounds : n+5 ≤ d := by split at depth <;> omega
   have space : EntrySpace c := ⟨here.frame.active,here.path.entryFresh⟩
   have fresh := here.path.unmet
   have tags : MatchRhs.Tags.Valid c.st := by
@@ -113,6 +73,8 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
   have published : BodyRecords.PublishedRows c.st.types := by
     rw [frame.finalState]
     exact BodyRecords.checkedPublications history
+  have reads : Braces.RowSources c d z e w :=
+    Braces.rowSources selected here start run frame seen layout
   have sides := Want.outside selected here start run
   have sep := Want.separated selected here start run
   have read := rhsNumericRead run frame slot layout
@@ -126,9 +88,9 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     · simpa only [BodyLimits.Failure.charge,want,Option.isSome_none,Bool.false_eq_true,
         ↓reduceIte,Nat.sub_zero] using rhsEmpty (m := c.met) empty (.inl want) run frame slot seen layout
     have paid : n - BodyLimits.Failure.charge c e.sp = n := by simp [BodyLimits.Failure.charge,want]
-    have raw := rhsRaw (mark := c.met) tags space here.matchScope fresh bounds (.inl want)
+    have raw := rhsRaw (mark := c.met) space (here.matchScope tags unit) fresh bounds (.inl want)
       run frame seen layout read tables indices slots sites published
-      (Braces.unmarked sides sep leaf (fun _ => rfl)) (by rw [paid]; exact work leaf empty)
+      (Braces.unmarked sides sep leaf (fun _ => rfl)) reads (by rw [paid]; exact work leaf empty)
     rw [paid] at raw
     exact raw
   | some dst =>
@@ -149,9 +111,9 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
       · simpa only [BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
       have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
-      have raw := rhsRaw tags space here.matchScope fresh bounds (.inr rfl)
+      have raw := rhsRaw space (here.matchScope tags unit) fresh bounds (.inr rfl)
         run frame seen layout read tables indices slots sites published
-        (Braces.unmarked sides sep leaf (by intro eq; rw [want] at eq; contradiction))
+        (Braces.unmarked sides sep leaf (by intro eq; rw [want] at eq; contradiction)) reads
         (by rw [paid]; exact work target leaf empty)
       rw [paid] at raw
       exact raw

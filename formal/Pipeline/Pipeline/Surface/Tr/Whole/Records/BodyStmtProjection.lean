@@ -10,7 +10,7 @@ open BodyLimits.Failure (visit expected charge valueSite)
 open BodyLayout ValueOperands
 open Front (lay layDepth)
 
-variable {st b z : St} {Γ : TyEnv} {c : Cx} {d n j : Nat} {x : SExpr}
+variable {st b z : St} {Γ : TyEnv} {c : Cx} {depth d n j : Nat} {x : SExpr}
   {v : V} {σ : Ty} {w : Option Check.Ty} {s js : Span}
   {mark : Option (Nat × Nat × Nat)}
 
@@ -36,15 +36,15 @@ theorem rhsComponent (fresh : c.met = none)
     (run : (Check.exprAt d (.mk (.component x j js) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
     (slots : RhsSlots c b z (.mk (.component x j js) s))
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.component x j js) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.component x j js) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : EntryChild { c with met := mark } Γ (n - charge c s - 1) (d-3) b x none) :
+    (children : EntryChild { c with met := mark } Γ (n - charge c s - 1) (d-3) b x none depth) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.component x j js) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
   obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
-  have checked : expected 999 q (valueBudget q n s) x = .ok () :=
-    Edge.passes (d := 999) .projection (.one (atType := true)) ok
+  have checked : expected depth q (valueBudget q n s) x = .ok () :=
+    Edge.passes (d := depth) .projection (.one (atType := true)) ok
   rw [budget] at checked
   obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
@@ -82,31 +82,31 @@ theorem rhsComponent (fresh : c.met = none)
 
 /-- The base is translated directly. The domain determines the key
 check, and that check starts in the state returned by the base. -/
-def IndexChildren (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x key : SExpr) : Prop :=
+def IndexChildren (depth : Nat) (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x key : SExpr) : Prop :=
   ∀ {base u result k}, (Check.exprAt d x none).run b = .ok (base,u) →
     BodyExpr.Domain result base.ty k →
     (∀ {σ q}, BodyExpr.Frame a.st b Γ a → ScanCx.toCx q = scanCx { a with met := none } →
-      visit 999 q n (.value x) = .ok () → lay a.st layDepth base.ty = some σ →
+      visit depth q n (.value x) = .ok () → lay a.st layDepth base.ty = some σ →
       ∃ t, tr n .empty Γ a x = .ok ⟨σ,t⟩) ∧
-    EntryChild a Γ n d u key (some k)
+    EntryChild a Γ n d u key (some k) depth
 
 theorem rhsIndex {key : SExpr} (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.index x key) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
     (slots : RhsSlots c b z (.mk (.index x key) s))
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.index x key) s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.index x key) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : IndexChildren { c with met := mark } Γ (n - charge c s - 1) (d-3) b x key) :
+    (children : IndexChildren depth { c with met := mark } Γ (n - charge c s - 1) (d-3) b x key) :
     ∃ t, tr (n - charge c s) .empty Γ { c with met := mark }
       (.mk (.index x key) s) = .ok ⟨σ,t⟩ := by
   let a := { c with met := mark }
   obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
-  have left : visit 999 q (valueBudget q n s) (.value x) = .ok () :=
-    Edge.passes (d := 999) (child := .job q (valueBudget q n s) (.value x))
+  have left : visit depth q (valueBudget q n s) (.value x) = .ok () :=
+    Edge.passes (d := depth) (child := .job q (valueBudget q n s) (.value x))
       .index (.left (atType := false)) ok
-  have right : expected 999 q (valueBudget q n s) key = .ok () :=
-    Edge.passes (d := 999) .index (.right (atType := false)) ok
+  have right : expected depth q (valueBudget q n s) key = .ok () :=
+    Edge.passes (d := depth) .index (.right (atType := false)) ok
   rw [budget] at left right
   obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
@@ -125,7 +125,10 @@ theorem rhsIndex {key : SExpr} (fresh : c.met = none)
         (BodyHistory.Slots.child.expr fun _ => apart) h check).1) (.here child))
     obtain ⟨_,read,_,eq⟩ := TypeWrite.agreement child frame.recording slot
     rw [eq rfl] at read
-    have site := (valueSite (d := 998) left).1
+    have site : BodyLimits.site q.toCx x.sp = .ok () := by
+      cases depth with
+      | zero => contradiction
+      | succ i => exact (valueSite (d := i) left).1
     rw [scanner] at site
     obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
     change lay a.st layDepth base.ty = some ρ at baseLayout

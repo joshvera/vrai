@@ -20,22 +20,22 @@ inductive EmptyRhs : ExprKind → Prop where
   | seq : EmptyRhs (.seq [])
   | map : EmptyRhs (.map [])
 
-private theorem literalScan {a : CollectionLiteral}
+private theorem literalScan {depth : Nat} {a : CollectionLiteral}
     (read : BodyExpr.NumericRead c s σ)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk a.kind s))) :
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk a.kind s))) :
     a.count < n - charge c s - 1 ∧
       ∀ seq, a.requiresType = some seq →
        (match seq, some σ with
         | true, some (.seq _) | false, some (.set _) | false, some (.map ..) => true
         | _, _ => false) = true := by
   have scan : ∃ b : BodyLimits.ScanCx, b.toCx = scanCx c ∧
-      visit (999+1) b n (.value (.mk a.kind s)) = .ok () := by
+      visit (depth+1) b n (.value (.mk a.kind s)) = .ok () := by
     unfold Scanned at seen
     exact ⟨_,rfl,seen⟩
   obtain ⟨b,eq,ok⟩ := scan
   constructor
   · have enough : a.count < valueBudget b n s :=
-      Nat.lt_of_not_ge fun h => (CollectionLiteral.Issue.spent (a := a) h).rejects (d := 999) ok
+      Nat.lt_of_not_ge fun h => (CollectionLiteral.Issue.spent (a := a) h).rejects (d := depth) ok
     unfold valueBudget at enough
     rw [eq] at enough
     exact enough
@@ -52,7 +52,7 @@ private theorem literalScan {a : CollectionLiteral}
       | true => rfl
       | false =>
         exact False.elim ((CollectionLiteral.Issue.wrongType (a := a)
-          requires typed test).rejects (d := 999) ok)
+          requires typed test).rejects (d := depth) ok)
     have same : b.st = c.st := by rw [eq]; rfl
     unfold CollectionLiteral.fits at fits
     rw [same,read] at fits
@@ -84,13 +84,13 @@ private def EmptyLayout (σ : Ty) : ExprKind → Prop
   | .set [] => (∃ τ, σ = .set τ) ∨ ∃ κ υ, σ = .map κ υ
   | _ => False
 
-private theorem emptyLayout {k : ExprKind} (empty : EmptyRhs k)
+private theorem emptyLayout {depth : Nat} {k : ExprKind} (empty : EmptyRhs k)
     (read : BodyExpr.NumericRead c s σ)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk k s)))
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk k s)))
     (run : (Check.exprBodyAt (d+1) (.mk k s) w).run z = .ok (v,u))
     (layout : lay st layDepth v.ty = some σ) :
     1 < n - charge c s ∧ EmptyLayout σ k := by
-  have room {a : CollectionLiteral} (ok : Scanned 1000 (scanCx c) n (.value (.mk a.kind s))) :
+  have room {a : CollectionLiteral} (ok : Scanned (depth+1) (scanCx c) n (.value (.mk a.kind s))) :
       1 < n - charge c s := by
     have := (literalScan (a := a) read ok).1
     omega
@@ -146,12 +146,12 @@ private theorem emptyTerm {k : ExprKind} (empty : EmptyRhs k)
 
 /-- The same literal works unmarked or as the recursive call under
 a recorded destination. The scan has already charged that conversion. -/
-theorem rhsEmpty {m : Option (Nat × Nat × Nat)}
+theorem rhsEmpty {depth : Nat} {m : Option (Nat × Nat × Nat)}
     (empty : EmptyRhs e.k)
     (skip : c.wantAtRec c.unit e.sp = none ∨ m = some (c.unit,e.sp.lo,e.sp.hi))
     (run : (Check.exprAt d e w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
-    (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
+    (seen : Scanned (depth+1) (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := m } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,s⟩ := e
   have read := rhsNumericRead run frame slot layout

@@ -113,20 +113,20 @@ theorem block (frame : BodyExpr.Frame c.st b Γ c)
       rw [blockSucc] at ok
       exact sequence (Branches.entered frame enter) check ty scanner ok (children enter)
 
-theorem rhsBlock {blk : _root_.Surface.Block} (fresh : c.met = none)
+theorem rhsBlock {depth : Nat} {blk : _root_.Surface.Block} (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.block blk) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c)
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk (.block blk) s)))
+    (seen : Scanned (depth+3) (scanCx c) n (.value (.mk (.block blk) s)))
     (layout : lay st layDepth v.ty = some σ)
-    (children : Inputs { c with met := mark } Γ (n-charge c s-1) 998 (d-4) b w blk σ) :
+    (children : Inputs { c with met := mark } Γ (n-charge c s-1) (depth+1) (d-4) b w blk σ) :
     ∃ t, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.block blk) s) =
       .ok ⟨σ,t⟩ := by
   obtain ⟨xs,tail,pos⟩ := blk
   let a := { c with met := mark }
   obtain ⟨caller,room,q,scanner,budget,ok⟩ := operandScan mark fresh frame seen
-  have pass : visit 999 q (valueBudget q n s) (.block false (.mk xs tail pos)) = .ok () :=
-    BranchChild.passes (d := 999) .block ok
+  have pass : visit (depth+2) q (valueBudget q n s) (.block false (.mk xs tail pos)) = .ok () :=
+    BranchChild.passes (d := depth+2) .block ok
   rw [budget] at pass
   obtain ⟨j,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
@@ -137,7 +137,7 @@ theorem rhsBlock {blk : _root_.Surface.Block} (fresh : c.met = none)
     rw [Check.exprBodyAt.eq_def] at body
     simp only [_root_.Surface.Expr.k] at body
     rw [← frame.finalState] at intrinsic
-    obtain ⟨_,term⟩ := block (i := 997) (w := w) (d := j) caller body intrinsic scanner pass children
+    obtain ⟨_,term⟩ := block (i := depth) (w := w) (d := j) caller body intrinsic scanner pass children
     change trBlock _ .empty Γ a xs tail = .ok _ at term
     change ∃ t, tr _ .empty Γ a _ = .ok ⟨_,t⟩
     have bypass : a.wantAtRec a.unit s = none ∨
