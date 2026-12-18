@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 478
+# F0019 expression induction, #440 checkpoint 479
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 479, Hint independence for scoped constant reads
+
+`constHint` follows the local check and the actual scoped constant
+lookup. Both occur before atom and constructor selection. Changing
+the hint preserves the entire checker result even when a local
+shadows the scoped constant. The gate checks 1,437 reports. Twelve
+obligations remain.
 
 ### Checkpoint 478, Replay hint-independent inner operands
 

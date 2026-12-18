@@ -3659,6 +3659,31 @@ theorem ignoresHint (form : IgnoresHint x) :
     rename_i quant _ _
     cases quant <;> rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def] <;> rfl
 
+/-- Local and constant resolution precede contextual atoms and
+constructors. Once the scoped name is a constant, changing the hint
+cannot affect either the result or the resulting checker state. -/
+theorem constHint {p : _root_.Surface.Path} {unit : Nat} {name : Ident}
+    (home : (Check.scopedPath p).run b = .ok ((unit,[name]),b))
+    (found : b.consts.contains (b.units[unit]!.pre ++ name.text) = true) :
+    (Check.exprBodyAt d (.mk (.path p) s) w).run b =
+      (Check.exprBodyAt d (.mk (.path p) s) none).run b := by
+  match d with
+  | 0 => rw [Check.exprBodyAt,Check.exprBodyAt]
+  | 1 =>
+    rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
+    simp only [_root_.Surface.Expr.k,Check.pathExprAt]
+  | d+2 =>
+    rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
+    dsimp only [_root_.Surface.Expr.k]
+    rw [Check.pathExprAt.eq_def,Check.pathExprAt.eq_def]
+    dsimp only
+    split
+    · simp only [Check.lookup,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure]
+      split
+      · rfl
+      · simp only [StateT.run_bind,home,BodyHistory.okBind,StateT.run_get,pure_bind,found,↓reduceIte]
+    · simp only [StateT.run_bind,home,BodyHistory.okBind,StateT.run_get,pure_bind,found,↓reduceIte]
+
 /-- A left-first comparison records the intrinsic right type. Read it
 at the actual exit of pairRhsAt and recover the common layout from
 the expected visit, even when expectedV would change the recording. -/
