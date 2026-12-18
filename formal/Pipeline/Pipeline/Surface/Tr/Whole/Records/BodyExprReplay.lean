@@ -119,4 +119,29 @@ theorem ReplayOperand.directReady (direct : BodyRecords.DirectOperand b x)
     cases lay.symm.trans layout
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) term
 
+theorem ReplayOperand.componentReady {idx pos} (base : ReplayOperand b c x)
+    (free : c.wantAtRec c.unit x.sp = none) (ih : ReceiverReplay rs b c Γ Φ x)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
+    (scans : ScanTrace rs c) (history : TypeHistory rs c) :
+    ReceiverReplay rs b c Γ Φ (.mk (.component x idx pos) s) := by
+  intro i fuel y a ρ j n path run layout plain scan
+  obtain ⟨d,r,m,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at raw; contradiction
+  | succ d =>
+    obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (scans.budgetAt path).2.1)
+    obtain ⟨k,rfl,seen⟩ := base.componentScan plain scan
+    obtain ⟨v,cs,child,ty,item⟩ := componentRun raw
+    have edge := VisitPath.component path plain
+    have read := history.bases selected scans.budgetAt edge child ⟨cs,ty⟩
+    obtain ⟨_,lay⟩ := siteLayout (scans.budgetAt edge).1 read
+    rw [ty] at read lay
+    obtain ⟨ts,σ,rfl,mapped,atIndex,field⟩ := projectionLayout lay item
+    rw [frame.finalState] at lay field
+    rw [trace.resultEq] at layout
+    cases field.symm.trans layout
+    obtain ⟨_,term⟩ := (ih edge child (by rw [ty]; exact lay) free seen).2
+    exact readyOfValue (by simp [_root_.Surface.Expr.k]) (componentValue plain read mapped atIndex term)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

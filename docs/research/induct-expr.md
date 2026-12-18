@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 288
+# F0019 expression induction, #440 checkpoint 289
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 289, replay tuple components
+
+`componentReady` obtains the tuple layout and indexed result from
+the committed operand, then translates its base at the expected tuple
+type using the retry budget. This works at any projection depth.
+15 obligations remain.
 
 ### Checkpoint 288, replay leaves under an arbitrary function environment
 
