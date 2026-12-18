@@ -593,6 +593,34 @@ open _root_.Surface in
   let .error (.alias 0 (.resolution,127,130)) := BodyLimits.checkSpans collision
     | throw <| IO.userError "accepted a sibling call at the nested builtin's name"
   IO.println "Checked nested header names through cold and cached type arguments and a sibling alias"
+  for upper in [false,true] do
+    let receiver := Expr.mk (.set [.mk (.bool true) ⟨121,125⟩]) ⟨120,126⟩
+    let len := Expr.mk (.method receiver ⟨"len",127,130⟩ []) ⟨120,132⟩
+    let low := if upper then Expr.mk (.int 0) ⟨115,116⟩ else len
+    let high := if upper then len else Expr.mk (.int 5) ⟨135,136⟩
+    let ty := app "Option" [.mk (.tuple [int,.mk (.range low high true) ⟨114,137⟩]) ⟨111,138⟩]
+    let cell := {early with fields := [⟨⟨"x",95,96⟩,ty,⟨95,138⟩⟩]}
+    let graph := scenario "weakly_fair" "go" true "wf" (.struct cell)
+    let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
+    let .ok _ := BodyLimits.roots final
+      | throw <| IO.userError "nested field failed selection"
+    let some (.def_ id) := final.names.get? "Cell"
+      | throw <| IO.userError "missing nested field owner"
+    let some ⟨_,.struct [⟨"x",.option (.tuple [.int,.range l r])⟩]⟩ := final.types[id]?
+      | throw <| IO.userError "lost the range under Option and tuple"
+    let key := if upper then r else l
+    let some (e,0,false) := final.boundExprs.get? key
+      | throw <| IO.userError "missing field endpoint"
+    let scan (st : Check.St) := BodyLimits.boundVisit (endpoint (BodyLimits.stateScope st 0) key 0) 100 e
+    let .ok () := scan final
+      | throw <| IO.userError "failed to visit the original receiver"
+    let damaged := {final with tyAt := final.tyAt.erase (0,120,126)}
+    let .error ⟨.limit .unclassifiedIntrinsic,0,"",⟨127,130⟩,"len"⟩ := scan damaged
+      | throw <| IO.userError "an untyped receiver should stop at intrinsic dispatch"
+    let element := {final with monoClash := final.monoClash.insert (final.boundOwner key,0,121,125)}
+    let .error ⟨.limit .siteConflict,0,"",⟨121,125⟩,_⟩ := scan element
+      | throw <| IO.userError s!"conflicting element did not stop in the child: {repr (scan element)}"
+  IO.println "Checked both field range endpoints through tuple and Option arguments and distinguished receiver and element failures"
   let twin := {two with body := .mk [] (.mk (.int 2) ⟨211,212⟩) ⟨208,214⟩}
   let recv := Expr.mk (.set [.mk (.bool true) ⟨161,165⟩]) ⟨160,166⟩
   let len := Expr.mk (.method recv ⟨"len",127,130⟩ []) ⟨160,172⟩
@@ -2365,6 +2393,14 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Lookup.Separate.assignment,
     ``NamedDispatch.HeaderName.Lookup.Separate.givenType,
     ``NamedDispatch.HeaderName.Lookup.Separate.implArg,
+    ``NamedDispatch.HeaderName.Lookup.Separate.read,
+    ``EndpointValue.memberGap,
+    ``EndpointValue.memberPath, ``MemberChild.strict,
+    ``ChildPath.memberBound,
+    ``NamedDispatch.HeaderName.Nested.cost,
+    ``ChildPath.declarationMember,
+    ``ChildPath.fieldBound,
+    ``ChildPath.headerBound,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
