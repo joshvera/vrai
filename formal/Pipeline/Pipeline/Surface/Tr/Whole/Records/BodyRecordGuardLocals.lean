@@ -343,4 +343,107 @@ theorem guardNamedLocals {path xs other}
     exact matched
   exact (guardPayloadLocals child order runs children same unit mapped plan).before lex
 
+/-- No extra absence premise for a nested child. The depth decreases
+on the checker side even when a constructor introduces a temporary. -/
+theorem guardLocalsAt (a : Cx) (d : Nat) : GuardLocalStep a d := by
+  induction d with
+  | zero =>
+    intro b z p t pat checked
+    rw [Check.patternAt.eq_def] at checked
+    contradiction
+  | succ d child =>
+    rintro b z ⟨kind,s⟩ t pat checked sites Φ n c τ v r same unit layout matched
+    cases n with
+    | zero => rw [matchPat.eq_def] at matched; contradiction
+    | succ n =>
+      cases kind with
+      | path => exact guardPathLocals checked sites same unit layout matched
+      | positional => exact guardPositionalLocals child checked sites same unit layout matched
+      | named => exact guardNamedLocals child checked sites same unit layout matched
+      | tuple =>
+        have tuple : ∃ cs, t = .tuple cs := by
+          rw [Check.patternAt.eq_def] at checked
+          dsimp only at checked
+          split at checked
+          · cases t <;> first | contradiction | exact ⟨_,rfl⟩
+          · obtain ⟨_,_,_,bad⟩ := bindRun checked; contradiction
+        obtain ⟨_,rfl⟩ := tuple
+        exact guardTupleLocals child checked sites same unit layout matched
+      | wild =>
+        rw [Check.patternAt.eq_def] at checked
+        cases checked
+        rw [matchPat.eq_def] at matched
+        cases matched
+        exact fun _ miss => ⟨miss,rfl⟩
+      | bool =>
+        rw [Check.patternAt.eq_def] at checked
+        obtain ⟨_,_,test,last⟩ := bindRun checked
+        cases last
+        rw [matchPat.eq_def] at matched
+        cases matched
+        have body := ((BodyExpr.Lexical.Safe.expectTy _ _ _).run test).1
+        intro name absent
+        unfold visible at absent
+        rw [body] at absent
+        exact ⟨absent,rfl⟩
+      | int =>
+        obtain ⟨rfl,ty⟩ := intRun checked layout
+        rcases ty with rfl | ⟨_,_,rfl,_⟩ <;> rw [matchPat.eq_def] at matched <;>
+          cases matched <;> exact fun _ miss => ⟨miss,rfl⟩
+      | or | bitVec => rw [matchPat.eq_def] at matched; contradiction
+
+open BodyStmt (StmtPath Move)
+
+variable {st : St} {rs : BodyLimits.RequestRoots st} {g : Graph} {model : String}
+
+/-- A matching guard cannot be the first local disagreement, even
+when a later shorthand occurs under a different lexical frame. -/
+theorem matchingGuardLocals {tail e ss cost Γ Δ}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ())
+    (path : StmtPath rs tail true (d+1) b (.requireLet p e s :: ss) (n+cost) Γ c)
+    (head : (Check.stepStmtAt (d+1) (.requireLet p e s)).run b = .ok ((),z))
+    (move : Move Γ c n z true (.requireLet p e s) cost Δ next) : GuardLocals b z c next := by
+  rw [Check.stepStmtAt] at head
+  obtain ⟨value,_,expr,rest⟩ := bindRun head
+  obtain ⟨_,_,pattern,rest⟩ := bindRun rest
+  obtain ⟨miss,_,missing,finish⟩ := bindRun rest
+  cases miss
+  · contradiction
+  cases finish
+  cases move with
+  | matching read layout matched =>
+    have ty := guardPrefixRead hc selected scan path expr read
+    rw [ty] at layout matched
+    obtain ⟨lookup,_⟩ := guardPrefixLookups hc selected scan path expr pattern
+    have agree := guardLocalsAt (BodyStmt.scanCx c) d pattern lookup (c := c.deeper)
+      rfl rfl layout matched
+    have state := BodyStmt.missingState missing
+    intro name absent
+    unfold visible at absent
+    rw [state] at absent
+    obtain ⟨old,same⟩ := agree name absent
+    unfold visible at old
+    rw [(BodyExpr.exprPreserves expr).1] at old
+    exact ⟨old,same⟩
+
+theorem LocalConflict.step {name : String} (bad : LocalConflict rs name)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ()) :
+    name = "(step)" ∧ ∃ tail d b p ann e sp ss n cost Γ c z Δ next w u m,
+      StmtPath rs tail true (d+1) b (.let_ p ann e sp :: ss) (n+cost) Γ c ∧
+      (Check.stepStmtAt (d+1) (.let_ p ann e sp)).run b = .ok ((),z) ∧
+      Move Γ c n z true (.let_ p ann e sp) cost Δ next ∧
+      (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧
+      (Check.actionCallAt d e).run u = .ok (none,m) ∧ calledAction c e ≠ none := by
+  obtain ⟨_,_,_,stmt,_,_,_,_,_,_,_,_,path,head,move,old,absent,hit,kind⟩ := bad
+  cases stmt with
+  | require => exact False.elim kind
+  | requireLet =>
+    obtain ⟨before,same⟩ := matchingGuardLocals hc selected scan path head move _ absent
+    exact (hit (same.trans (old before))).elim
+  | let_ =>
+    obtain ⟨eq,called,_,_,_,read,probe⟩ := kind
+    exact ⟨eq,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,path,head,move,read,probe,called⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

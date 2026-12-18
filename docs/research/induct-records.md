@@ -1907,6 +1907,15 @@ source order, including shorthand expansion. `guardNamedLocals`
 pairs those runs with the shared projection order and actual payload
 plan. It uses the variant branch required by the shared guard lookups.
 
+## Checkpoint 131
+
+The checker-depth induction `guardLocalsAt` now covers every
+successful testing pattern. `matchingGuardLocals` combines it with
+the committed prefix reads and the post-pattern coverage calculation.
+The only remaining free-name obstruction is a translator action
+versus a negative checker probe at an action let spelling `(step)`.
+`LocalConflict.step` retains the original prefix and both runs.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

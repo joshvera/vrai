@@ -586,6 +586,16 @@ example {b z : Check.St} {k : Check.Ctor} {d acc last} {x y : Ident} {q : _root_
       [(x,none),(y,some q)])).run b = .ok (pats,z) :=
   namedGuardChecks checked
 
+-- A real action path can no longer produce a first conflict at a
+-- matching guard, including guards with nested named patterns.
+example {g : Graph} {model : String} {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (scan : BodyLimits.scan st = .ok ()) :
+    ¬ LocalConflict rs "(tuple)" := by
+  intro bad
+  have eq := (bad.step hc selected scan).1
+  contradiction
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2315,6 +2325,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortWrite, ``Visit.shortLocal,
     ``nullarySlot, ``Visit.shortConstructor,
     ``Visit.rowShorts,
+    ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
     ``guardPayloadLocals, ``guardPositionalLocals,
     ``guardFieldLocals, ``guardTupleLocals,
