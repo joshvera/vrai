@@ -1791,6 +1791,41 @@ theorem Anchored.pairLeft {t}
       (pre.progress.record.trans active) left lhs
     exact ⟨close.safe saved,snap⟩
 
+/-- In a right-first pair the left check receives the inferred hint.
+Its final join leaves the saved right-hand slot untouched. -/
+theorem Anchored.pairRight {t}
+    (parent : Anchored rs c (d+6) b (.mk (.binary op l r) sp) w)
+    (kind : UsesPair op l w) (order : RightFirst b l r y t)
+    (rhs : (Check.exprAt d r none).run b = .ok (y,a)) :
+    Enclosed rs c d b r none := by
+  refine parent.descend (fun _ => ⟨_,_,rhs⟩) ?_
+  intro full f post slot
+  have form : Pair l r (.mk (.binary op l r) sp) := .binary
+  apply encloseEither full (sites := fun i => walk i (.expr l) >>= fun _ => walk i (.expr r))
+    (by rintro (_|i) s out miss <;> cases miss <;> rfl) (fun _ => form.walks)
+    (fun i => Cost.seq growsVisit (slot.cost i))
+  intro i m v z h active room body
+  obtain ⟨left,right⟩ := room.split growsVisit (slot.cost i)
+  obtain ⟨_,_,_,pair,finish⟩ := kind.body body
+  obtain ⟨_,lhs⟩ := (pairOrder pair).rightRun order rhs
+  obtain ⟨saved,snap⟩ := slot.keep h active right rhs
+  have away : Good (save (focus m f.sp) post) l :=
+    child.expr (d := i) fun _ => left.none growsVisit
+  have held := ((Slots.step d).exprAt _ _ away saved lhs).1
+  exact ⟨((Slots.step (d+1)).binaryValuesAt _ _ _ _ held finish).1,snap⟩
+
+theorem Anchored.paired {left t}
+    (parent : Anchored rs c (d+6) b (.mk (.binary op l r) sp) w)
+    (kind : UsesPair op l w) (pos : PairPosition d b l r left a e t) :
+    Anchored rs c d a e t := by
+  cases pos with
+  | lhs order => exact (parent.pairLeft kind (.lhs order)).anchored
+  | inferred order rhs => exact (parent.pairLeft kind (.inferred order rhs)).anchored
+  | rhs order rhs => exact (parent.pairRight kind order rhs).anchored
+  | sibling order lhs =>
+    obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
+    exact parent.pairSibling kind order lhs
+
 end BinaryPairs
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
