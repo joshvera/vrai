@@ -36,6 +36,25 @@ theorem constantMixedArithmetic {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   apply ConstantArithmeticChain.replay
   exact .binary .add (.binary .add .suffix (.digits .pos)) (.binary .rem (.digits .pos) .suffix)
 
+-- The inner equality compares an integer comparison with a Boolean.
+-- The outer inequality replays that result against a negated literal.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantBooleanEquality {q : BodyLimits.ScanCx} {key item mark j n}
+    {Φ : FnTyEnv} {Γ : TyEnv} {a b c d e f g h : Span} :
+    let cmp := Expr.mk (.binary .le (.mk (.int 1) a) (.mk (.int 2) b)) c
+    let lhs := Expr.mk (.binary .eq cmp (.mk (.bool true) d)) e
+    let rhs := Expr.mk (.unary .not (.mk (.bool false) f)) g
+    let x := Expr.mk (.binary .ne lhs rhs) h
+    let home := BodyLayout.PathVisit.home q key item
+    ConstantBoolRun home x .bool → ConstantPairs home x →
+    BodyLimits.Failure.visit j home n (.value x) = .ok () →
+    Ready n Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) x .bool := by
+  intro cmp lhs rhs x home step pairs scan
+  refine ConstantBoolChain.ready (q := q) (key := key) (item := item) rfl ?_ step pairs scan
+  exact .equal .ne
+    (.equal .eq (.compare (.inr (.inr rfl)) (.digits .pos) (.digits .pos)) .literal)
+    (.invert .literal)
+
 -- The two typed operators each skip a left prefix. The right
 -- argument must supply the width at both outer operations.
 open Surface Pipeline.Surface.Tr TypedTLA in
@@ -861,6 +880,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``NumericComparison.term,
     ``comparisonRegular,
     ``ConstantArithmeticChain.compare,
+    ``constantBooleanEquality,
     ``constantComparisonChain,
     ``booleanEqualityScan,
     ``booleanEqualityTerm,
