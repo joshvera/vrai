@@ -2350,6 +2350,106 @@ private def withLeaf (g : Graph) (extra : List Item := [])
     ⟨ident "A" 9,.none,⟨9,10⟩⟩,second],⟨0,second.span.hi⟩⟩
   { g with files := g.files ++ [⟨"leaf.spock",some "leaf",⟨variant :: extra⟩⟩] }
 
+private def endpointCtorGraph (other : String) (p : Path) (bare : Bool) : Graph :=
+  let tag := Item.type ⟨ident "Tag" 2, [], .variant [
+    ⟨ident "leaf::A" 9,.none,⟨9,16⟩⟩],⟨0,17⟩⟩
+  let pat := Pattern.mk (if bare then .path p else .positional p []) ⟨520,if bare then 527 else 529⟩
+  let arm := Arm.mk pat (.mk (.int 2) ⟨533,534⟩) ⟨520,534⟩
+  let hi := Expr.mk (.match_ (ref "leaf::A" 510) [arm]) ⟨504,536⟩
+  let field := TypeExpr.mk (.range (.mk (.int 0) ⟨500,501⟩) hi true) ⟨500,536⟩
+  let g := graph field (some (.mk (.int 1) ⟨115,116⟩)) [useLeaf,tag]
+  let v := Item.type ⟨ident "V" 5, [], .variant [
+    ⟨ident other 9,.none,⟨9,10⟩⟩],⟨0,11⟩⟩
+  { g with files := g.files ++ [⟨"leaf.spock",some "leaf",⟨[v]⟩⟩] }
+
+-- #440 change request. Keep the failing observations explicit until the ruling.
+open Pipeline.Surface.Tr in
+private def checkEndpointCtor (other : String) (joined bare : Bool) : IO Unit := do
+  let p := if joined then path "leaf::A" 520 else leafPath "A" 520
+  let g := endpointCtorGraph other p bare
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "endpoint constructor selection failed"
+  let some (.action [] t) := st.callables.get? rs.initial.key
+    | throw <| IO.userError "wrong endpoint initial signature"
+  let some (.action [u] v) := st.callables.get? rs.next.key
+    | throw <| IO.userError "wrong endpoint next signature"
+  let (state,S) ← IO.ofExcept (stateOf st)
+  let owners := if other == "A" then [(0,0),(2,0)] else [(0,0)]
+  unless st.ctors.get? "leaf::A" == some owners &&
+      st.resAt.get? (0,510,517) == some (.ctor (.def_ 0) 0) &&
+      st.tyAt.get? (0,510,517) == some (.def_ 0) && state == .def_ 1 && rs.state == state &&
+      rs.initial.key == "State::init" && rs.next.key == "State::next" && rs.tests.isEmpty &&
+      t == state && u == state && v == state && st.effects.isEmpty && st.opaqueTys.isEmpty &&
+      st.wantAt.isEmpty && st.monoWant.isEmpty do
+    throw <| IO.userError "unexpected endpoint recording or action frame"
+  let .ok () := scanRoot st true rs.initial | throw <| IO.userError "endpoint init failed"
+  let .ok () := scanRoot st true rs.next | throw <| IO.userError "endpoint next failed"
+  let drift := other == "A" && !joined
+  match scan st with
+  | .error ⟨.missingRecord,0,"",⟨520,529⟩,"positional constructor"⟩ =>
+    unless drift && !bare do throw <| IO.userError "unexpected positional failure"
+  | .ok () => unless !drift || bare do throw <| IO.userError "lost positional failure"
+  | .error e => throw <| IO.userError s!"unexpected endpoint failure {repr e}"
+  match typeOkOf st state S rs.initial.unit, trModel st with
+  | .error "translator: pattern: unknown constructor", .error "translator: pattern: unknown constructor" =>
+    unless drift do throw <| IO.userError "stable endpoint lost constructor"
+  | .ok (some _), .ok _ => if drift then throw <| IO.userError "constructor drift disappeared"
+  | _, _ => throw <| IO.userError "unexpected endpoint translation result"
+  if drift then
+    -- Change only the global candidates. Leave the final nominal types in place.
+    let prior := { st with ctors := st.ctors.insert "leaf::A" [(0,0)] }
+    let .ok (some (.def_ 0,0),_) := (Check.resolveCtor p (some (.def_ 0))).run { prior with cur := 0 }
+      | throw <| IO.userError "earlier singleton did not resolve to Tag"
+    let .error _ := (Check.resolveCtor p (some (.def_ 0))).run { st with cur := 0 }
+      | throw <| IO.userError "final constructor key should be ambiguous"
+    let _ ← IO.ofExcept (trModel prior)
+
+#eval show IO Unit from do
+  for bare in [true,false] do
+    for (other,joined) in [("B",false),("A",true),("A",false)] do
+      checkEndpointCtor other joined bare
+  IO.println "Reproduced endpoint constructor drift across declarations in both pattern forms"
+
+private def forwardEndpointGraph (binder : String) (early : Bool) : Graph :=
+  let tag := Item.type ⟨ident "Tag" 2, [], .variant [
+    ⟨ident "A" 9,.none,⟨9,10⟩⟩,⟨ident "B" 13,.none,⟨13,14⟩⟩],⟨0,17⟩⟩
+  let k := Item.const ⟨ident "K" 460, ty "Tag" 470, some (ref "B" 490), ⟨450,505⟩⟩
+  let p := path binder 520
+  let cond := Expr.mk (.binary .eq (ref binder 540) (ref binder 545)) ⟨540,546⟩
+  let tail := Expr.mk (.if_ cond (.mk [] (.mk (.int 2) ⟨550,551⟩) ⟨549,552⟩)
+    (some (.mk (.int 1) ⟨560,561⟩))) ⟨537,561⟩
+  let arm := Arm.mk (.mk (.path p) ⟨520,521⟩) tail ⟨520,561⟩
+  let hi := Expr.mk (.match_ (ref "K" 510) [arm]) ⟨504,565⟩
+  let field := TypeExpr.mk (.range (.mk (.int 0) ⟨500,501⟩) hi true) ⟨500,565⟩
+  let g := graph field (some (.mk (.int 1) ⟨115,116⟩)) (if early then [k,tag] else [k])
+  if early then g else { g with files := g.files.map fun f => { f with ast := ⟨f.ast.items ++ [tag]⟩ } }
+
+open Pipeline.Surface.Tr in
+private def checkForwardEndpoint (binder : String) : IO Unit := do
+  let g := forwardEndpointGraph binder false
+  let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+  let .ok rs := roots st | throw <| IO.userError "forward endpoint selection failed"
+  let .ok () := scan st | throw <| IO.userError "forward endpoint failed scanning"
+  let (state,S) ← IO.ofExcept (stateOf st)
+  unless st.resAt.get? (0,540,541) == some (.local_ binder) &&
+      st.resAt.get? (0,545,546) == some (.local_ binder) &&
+      st.tyAt.get? (0,510,511) == some (.def_ 1) && st.ctors.get? "A" == some [(1,0)] &&
+      st.effects.isEmpty && st.opaqueTys.isEmpty && st.wantAt.isEmpty && st.monoWant.isEmpty do
+    throw <| IO.userError "lost forward endpoint binder or completed variant"
+  match typeOkOf st state S rs.initial.unit, trModel st with
+  | .error "translator: no local A", .error "translator: no local A" =>
+    unless binder == "A" do throw <| IO.userError "unrelated binder disappeared"
+  | .ok (some _), .ok _ => unless binder == "y" do throw <| IO.userError "lost forward drift"
+  | _, _ => throw <| IO.userError "unexpected forward endpoint translation result"
+
+#eval show IO Unit from do
+  checkForwardEndpoint "y"
+  checkForwardEndpoint "A"
+  let .error e := Check.checkModel (forwardEndpointGraph "A" true) "demo" true
+    | throw <| IO.userError "early variant failed to distinguish a constructor from a binder"
+  unless e.msg.contains "doesn't cover `B`" do throw <| IO.userError e.msg
+  IO.println "Reproduced endpoint binder drift after filling a forward variant"
+
 -- A tuple binder precedes the generic constructor. Its first field binds
 -- by shorthand, the second forces an alias in the imported unit. The
 -- following let allocates a second, unrelated instance.
