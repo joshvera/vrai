@@ -177,16 +177,15 @@ def Direct (op : BinaryOp) (l : Expr) : Prop :=
     (match l.k with | .binary op2 _ _ => op2 == op | _ => false) = false
   | _ => True
 
-theorem Region.direct (reg : Region c b z (.mk (.binary op l r) sp) false)
-    (good : Index.Good (Index.extent b) want) (direct : Direct op l)
+theorem Direct.defaultRun (direct : Direct op l)
     (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run b = .ok (v,z)) :
-    ValueRecording c l ∧ ValueRecording c r := by
+    ∃ i, (Check.defaultBinaryAt i op l r want sp).run b = .ok (v,z) := by
   rw [Check.exprBodyAt.eq_def] at run
   simp only [_root_.Surface.Expr.k] at run
   cases d with
   | zero => rw [Check.binaryAt] at run; contradiction
   | succ i =>
-    apply reg.defaultPair (d := i) (v := v) good
+    refine ⟨i,?_⟩
     rw [Check.binaryAt.eq_def] at run
     cases op <;> first | contradiction | exact run | skip
     all_goals
@@ -194,6 +193,13 @@ theorem Region.direct (reg : Region c b z (.mk (.binary op l r) sp) false)
       rcases ifRun run with ⟨yes,_⟩ | ⟨_,no⟩
       · exact False.elim ((Bool.eq_false_iff.mp direct) yes)
       · exact no
+
+theorem Region.direct (reg : Region c b z (.mk (.binary op l r) sp) false)
+    (good : Index.Good (Index.extent b) want) (direct : Direct op l)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) want).run b = .ok (v,z)) :
+    ValueRecording c l ∧ ValueRecording c r := by
+  obtain ⟨_,pair⟩ := direct.defaultRun run
+  exact reg.defaultPair good pair
 
 theorem Direct.other (h : Direct op l) : op ≠ .in_ := by
   intro eq
