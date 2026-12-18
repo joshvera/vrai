@@ -17,13 +17,15 @@ namespace Pass
 structure During (s t : St) : Prop extends Tables s t where
   clear : t.opaqueTys = s.opaqueTys
   bounds : BoundFrame s t
+  resolutions : ResFrame s t
 
-theorem Progress.during (e : Progress true s t) : During s t := ⟨e.tables rfl,e.clear,e.bounds⟩
+theorem Progress.during (e : Progress true s t) : During s t := ⟨e.tables rfl,e.clear,e.bounds,e.resolutions⟩
 
-theorem During.refl (s : St) : During s s := ⟨.refl _,rfl,.same rfl rfl⟩
+theorem During.refl (s : St) : During s s := ⟨.refl _,rfl,.same rfl rfl,.same rfl rfl rfl⟩
 
 theorem During.trans (a : During s t) (b : During t u) : During s u :=
-  ⟨a.toTables.trans b.toTables,b.clear.trans a.clear,a.bounds.trans b.bounds⟩
+  ⟨a.toTables.trans b.toTables,b.clear.trans a.clear,a.bounds.trans b.bounds,
+    a.resolutions.trans b.resolutions⟩
 
 structure Interval (s t : St) (xs : List Visit) : Prop where
   total : During s t
@@ -44,7 +46,7 @@ private theorem queueInterval {n} (run : (queue n).run s = .ok (xs,t))
     run ⟨.refl _,by simp⟩ visits).2
   intro b prev mb ms z _ before job
   have pop : During b {b with pending := ms} :=
-    ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl⟩
+    ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl⟩
   have check : Progress true {b with pending := ms} z :=
     (Safe.job (.instanceOf mb)).progress job
   exact before.append ⟨pop.trans check.during,by
@@ -65,7 +67,7 @@ theorem intervals (p : Phases w) : Interval p.declared st w.visits := by
     (show Pass.Safe Check.markRecursion by unfold Check.markRecursion; checker_effect).progress p.finish
   have out : During w.final st := by
     apply (show ∀ z : St, z = {w.final with effects := st.effects} → During w.final z from ?_) _ w.output
-    rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl⟩
+    rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl⟩
   have post := finish.during.trans out
   have endPart : Interval p.defined st p.late :=
     ⟨middle.during.trans (last.total.trans post),
@@ -153,14 +155,14 @@ theorem unitAt {i p} (pos : At w i p) : p.start.cur < st.units.size := by
 end Pass
 
 private theorem localEnd {v : Visit} (h : Completed v) :
-    ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧ Tables z v.after := by
+    ∃ z, v.job.definition.run (v.job.localState v.before) = .ok ((),z) ∧ During z v.after := by
   obtain ⟨j,b,a⟩ := v
   cases j with
   | ordinary unit hdr =>
     obtain ⟨o,i,f⟩ := hdr
     obtain ⟨z,run,rfl⟩ := inUnitEffect (i := unit) (f := Check.defineCallable o i f)
       (s := b) (t := a) (a := ()) h
-    exact ⟨z,run,.same rfl rfl rfl rfl rfl rfl rfl⟩
+    exact ⟨z,run,⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl⟩⟩
   | instanceOf mb =>
     obtain ⟨z,run,rfl⟩ := inUnitEffect (i := mb.unit)
       (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := a) (a := ()) h
@@ -168,13 +170,13 @@ private theorem localEnd {v : Visit} (h : Completed v) :
       StateT.run_pure] at run
     obtain ⟨⟨_,y⟩,good,last⟩ := bindResult run
     cases last
-    exact ⟨y,uncatch good (fun _ => ⟨_,rfl⟩),.same rfl rfl rfl rfl rfl rfl rfl⟩
+    exact ⟨y,uncatch good (fun _ => ⟨_,rfl⟩),⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl⟩⟩
 
 /-- Both the state before the block and its actual result lie between
 the visit endpoints. The checker restores body, Self and substitution. -/
-theorem callableTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p) :
+theorem callableInterval {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p) :
     Tables v.before p.start ∧ ∃ z, (checkBlock p.sig p.item).run p.start =
-      .ok ((),z) ∧ Tables z v.after := by
+      .ok ((),z) ∧ During z v.after := by
   obtain ⟨z,run,out⟩ := localEnd h
   rw [dispatch_eq,dispatch] at run
   obtain ⟨k,b,key,body⟩ := bindRun run
@@ -203,7 +205,7 @@ theorem callableTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt 
     rw [StateT.run_bind,StateT.run_modify,pure_bind] at h₂
     obtain ⟨⟨⟩,q,inside,clear⟩ := bindRun h₂
     have cleanup := (show Pass.Safe (Job.clear v.job) by cases v.job <;> unfold Job.clear <;>
-      checker_effect).tables clear
+      checker_effect).progress (b := true) clear
     simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,
       pure_bind,StateT.run_pure] at inside
     obtain ⟨⟨_,a⟩,called,reset⟩ := bindResult inside
@@ -215,8 +217,14 @@ theorem callableTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt 
     cases reset
     have actual := uncatch done (fun _ => ⟨_,rfl⟩)
     refine ⟨d,actual,?_⟩
-    apply Tables.trans _ (cleanup.trans out)
-    exact .same rfl rfl rfl rfl rfl rfl rfl
+    apply During.trans _ (cleanup.during.trans out)
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl⟩
+
+theorem callableTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p) :
+    Tables v.before p.start ∧ ∃ z, (checkBlock p.sig p.item).run p.start =
+      .ok ((),z) ∧ Tables z v.after := by
+  obtain ⟨before,z,run,after⟩ := callableInterval h pos
+  exact ⟨before,z,run,after.toTables⟩
 
 theorem blockTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p)
     (action : p.sig.action = true) :
