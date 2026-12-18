@@ -1969,16 +1969,56 @@ last two reads are below the block tail, beyond both bindings. -/
           let some (.local_ "b") := BodyLimits.resolved cx ⟨10,11⟩
             | throw <| IO.userError s!"lost {name} shorthand after later visits"
           let .ok () := scan | throw <| IO.userError s!"failed to scan {name} literal"
+          let erase (st : Check.St) i := {st with
+            resAt := st.resAt.erase (0,i,i+1)
+            monoRes := st.monoRes.erase ("caller",0,i,i+1)}
+          -- Keep spans fixed and reverse the rows. The first failing
+          -- field follows visitation order, even at the larger offset.
+          let both := {cx with st := erase (erase z 16) 7}
+          let rev := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] (rows false).reverse base) ⟨0,24⟩
+          for (lit,first) in [(root,7),(rev,16)] do
+            let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 both 64 (.value lit)
+              | throw <| IO.userError s!"missed simultaneous {name} field deletions"
+            unless sp == Span.mk first (first+1) do
+              throw <| IO.userError s!"wrong first failing {name} field, expected offset {first}"
           for i in [7,10,16] ++ (if base.isSome then [21] else []) do
-            let erased := {z with
-              resAt := z.resAt.erase (0,i,i+1)
-              monoRes := z.monoRes.erase ("caller",0,i,i+1)}
+            let erased := erase z i
             let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 {cx with st := erased} 64 (.value root)
               | throw <| IO.userError s!"missed erased literal input {name} at {i}"
             unless sp == Span.mk i (i+1) do
               throw <| IO.userError s!"wrong missing literal site for {name} at {i}"
   IO.println "Checked mixed literal fields and final spread recordings in checker order"
   IO.println "Checked ordinary, specialized and synthetic shorthand resolution and collisions"
+
+-- Inference selects A through its global key. At the same type an
+-- expectation can instead select the single identifier "leaf::A".
+#eval show IO Unit from do
+  let payload : List Check.Field := [⟨"flag",.bool⟩]
+  let st := { emptyContext.st with
+    units := #[⟨default,"main","",none,[("leaf",1)]⟩,⟨default,"leaf","leaf::",none,[]⟩]
+    types := #[⟨"leaf::V",.variant [⟨"A",[]⟩,⟨"leaf::A",payload⟩]⟩]
+    typeUnits := #[1]
+    names := .ofList [("leaf::V",.def_ 0)]
+    ctors := .ofList [("leaf::A",[(0,0)]),("leaf::leaf::A",[(0,1)])] }
+  let single : List Ident := [⟨"leaf::A",0,7⟩]
+  let qualified : List Ident := [⟨"leaf",0,4⟩,⟨"V",6,7⟩,⟨"A",9,10⟩]
+  let casesToCheck := [(single,none,0),(single,some (Check.Ty.def_ 0),1),(qualified,none,0)]
+  for (segments,want,index) in casesToCheck do
+    let path := _root_.Surface.Path.mk segments ⟨0,10⟩
+    let rows : List RecordVisit.Row := if index == 1 then
+      [(⟨"flag",13,17⟩,some (.mk (.bool true) ⟨19,23⟩))] else []
+    let root := Expr.mk (.struct path [] rows none) ⟨0,25⟩
+    let .ok (_,z) := (Check.exprAt 40 root want).run st
+      | throw <| IO.userError s!"checker failed on literal tag {index}"
+    let cx : BodyLimits.ScanCx := { emptyContext with st := z }
+    let some t := BodyLimits.typed cx root.sp | throw <| IO.userError "lost literal type"
+    let some (i,fs) := cx.literalCtor t (BodyLimits.resolved cx path.span)
+      | throw <| IO.userError "lost literal payload"
+    unless t == .def_ 0 && i == index && fs.map (·.name) == rows.map (·.1.text) do
+      throw <| IO.userError s!"wrong literal payload for tag {index}"
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError s!"scanner rejected literal tag {index}"
+  IO.println "Checked inferred, expected and qualified constructor payload selection"
 
 end Bindings
 
@@ -2092,6 +2132,7 @@ end Bindings
     ``PathVisit.inactiveOwner, ``RecordVisit.ShortRun.frame, ``RecordVisit.Visits.ownerEq,
     ``RecordVisit.Visits.shorthand, ``RecordVisit.committedShorthand, ``RecordVisit.noMissingShorthand,
     ``RecordVisit.remaining,
+    ``ValueRun.typedBody, ``RecordVisit.tag, ``RecordVisit.Tag.payload, ``RecordVisit.payload,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
