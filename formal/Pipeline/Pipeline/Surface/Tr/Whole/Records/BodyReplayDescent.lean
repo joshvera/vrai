@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyActionSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyActionBlock
 import Pipeline.Surface.Tr.Whole.Records.BodyCalleeDescent
 
 /-! F0019, #440. Descend through any number of repeated expression
@@ -278,6 +278,65 @@ theorem ActionSlot.dispatch {w : History g m c.st} {idx q}
           exact input.descend hit hc selected caller rfl key (Nat.le_of_succ_le (Nat.le_of_lt lt))
             rest gap bad
 
+theorem StatementSlot.Checked.follow {w : History g m c.st} {idx q stmt req}
+    (checked : Checked c true stmt) (hc : Check.checkModel g m true = .ok c.st)
+    {rootsAt : BodyLimits.RequestRoots c.st} (selected : roots c.st = .ok rootsAt)
+    (caller : At w idx q) (key : c.key = q.key) (lt : i < cap)
+    (plan : Requirements.StatementPlan c n true stmt req) (need : req.needs child)
+    (path : ChildPath i child j leaf) (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ValueFrontier g m c.st cap j leaf err := by
+  cases plan with
+  | rejected => exact False.elim need
+  | let_ ready _ how =>
+    cases how with
+    | plain plain =>
+      obtain ⟨_,tail⟩ := Conditions.assignmentPath need path gap
+      have input := checked.stepLet selected ready (plain rfl)
+      exact input.descend (plain rfl).2 hc selected caller rfl key
+        (Nat.le_of_lt lt) tail gap bad
+    | action noDraw hit _ =>
+      rcases need with impossible | ⟨_,_,same⟩
+      · exact False.elim impossible
+      cases same
+      exact followBound ((checked.probeInput selected noDraw).imp_left And.left) hit
+        hc selected caller key lt path gap bad
+    | draw hit _ =>
+      cases need
+      exact (checked.draw hit).afterCalls hc selected caller rfl key
+        (Nat.le_of_lt lt) path gap bad
+    | maps hit shape =>
+      obtain ⟨_,_,input,tail⟩ := checked.pick hit shape need path gap
+      exact input.afterCalls hc selected caller rfl key (Nat.le_of_lt lt) tail gap bad
+  | guard =>
+    cases need
+    obtain ⟨_,more⟩ := Operand.expected path gap
+    exact checked.guard.afterCalls hc selected caller rfl key (Nat.le_of_lt lt) more gap bad
+  | tested =>
+    rcases need with eq | ⟨_,_,why⟩
+    · cases eq
+      exact checked.matching.afterCalls hc selected caller rfl key (Nat.le_of_lt lt) path gap bad
+    unfold Requirements.observed at why
+    split at why <;> exact False.elim why
+
+theorem ActionBlock.follow {w : History g m c.st} {idx q block}
+    (ok : ActionBlock c block) (hc : Check.checkModel g m true = .ok c.st)
+    {rootsAt : BodyLimits.RequestRoots c.st} (selected : roots c.st = .ok rootsAt)
+    (caller : At w idx q) (key : c.key = q.key) (lt : i < cap)
+    (path : ChildPath i (.job c n (.block true block)) j leaf)
+    (gap : Frontier err j leaf) (bad : leaf.run j = .error err) :
+    ValueFrontier g m c.st cap j leaf err ∨
+      ∃ k f x, k < i ∧ ActionSlot c x ∧ ChildPath k (.job c f (.action x)) j leaf := by
+  cases path with
+  | here =>
+    cases gap with
+    | statement _ _ plan issue _ _ => exact False.elim (ok.statement.noIssue selected plan issue)
+  | down edge rest =>
+    cases edge with
+    | statement plan need _ =>
+      exact .inl (ok.statement.follow hc selected caller key (Nat.lt_trans (Nat.lt_succ_self _) lt)
+        plan need rest gap bad)
+    | tail => exact .inr ⟨_,_,_,Nat.lt_succ_self _,ok.returned,rest⟩
+
 /-- The remaining tail is a control expression. Its committed scope
 and protected interval are available before choosing a branch. -/
 inductive OpenBlock (g : Graph) (m : String) (c : ScanCx) (i j : Nat) (leaf : Child) : Prop where
@@ -302,28 +361,7 @@ theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
   | statement shape seen _ lt plan need path =>
     have checked := seen.statement selected shape
     obtain ⟨_,_,_,_,_,_,_,caller,key,_⟩ := seen
-    cases plan with
-    | rejected => exact False.elim need
-    | let_ ready _ how =>
-      cases how with
-      | plain plain =>
-        obtain ⟨_,tail⟩ := Conditions.assignmentPath need path gap
-        have input := checked.stepLet selected ready (plain rfl)
-        exact .inr (input.descend (plain rfl).2 hc selected caller rfl key.symm
-          (Nat.le_of_lt lt) tail gap bad)
-      | action noDraw hit _ =>
-        rcases need with impossible | ⟨_,_,same⟩
-        · exact False.elim impossible
-        cases same
-        exact .inr (followBound ((checked.probeInput noDraw).imp_left And.left) hit
-          hc selected caller key.symm lt path gap bad)
-      | draw hit _ =>
-        cases need
-        exact .inr ((checked.draw hit).afterCalls hc selected caller rfl key.symm
-          (Nat.le_of_lt lt) path gap bad)
-      | maps hit shape =>
-        obtain ⟨_,_,input,tail⟩ := checked.pick hit shape need path gap
-        exact .inr (input.afterCalls hc selected caller rfl key.symm (Nat.le_of_lt lt) tail gap bad)
+    exact .inr (checked.follow hc selected caller key.symm lt plan need path gap bad)
 
 /-- Alternate ordinary descent and replay at any number of nested
 negative probes. Restarting at a callee strictly lowers the depth. -/

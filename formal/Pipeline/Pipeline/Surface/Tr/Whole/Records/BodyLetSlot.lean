@@ -62,7 +62,7 @@ theorem Inside.input {depth : Nat} {act : Bool} {t : St} (site : InsideValue a z
 a value function's leading statements, pattern and remaining suffix. -/
 theorem Checked.valueLet (checked : Checked c false (.let_ p ann e sp)) :
     Conditions.LetRecording c (.let_ p ann e sp) := by
-  obtain ⟨b,t,head,actual,valid,home,later,_,keep⟩ := checked.head
+  obtain ⟨_,b,t,head,actual,valid,home,later,_,keep⟩ := checked.head
   cases head with
   | value read expr pat _ _ =>
     obtain ⟨before,dest⟩ := inputStart valid read
@@ -72,5 +72,6 @@ theorem Checked.valueLet (checked : Checked c false (.let_ p ann e sp)) :
       dest,(BodyBindings.annotationPass read).cur.trans home,bound.during.trans later,?_⟩
     intro y u site
     exact keep (Inside.input site actual read fun held => ((step _).letPatternAt _ _ _ held pat).1)
+      (site.later.trans bound.during)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
