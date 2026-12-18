@@ -372,6 +372,30 @@ open _root_.Surface in
   let .error (.alias 0 (.resolution,127,130)) := BodyLimits.checkSpans collision
     | throw <| IO.userError "accepted a sibling call at the nested builtin's name"
   IO.println "Checked nested header names through cold and cached type arguments and a sibling alias"
+  let twin := {two with body := .mk [] (.mk (.int 2) ⟨211,212⟩) ⟨208,214⟩}
+  let recv := Expr.mk (.set [.mk (.bool true) ⟨161,165⟩]) ⟨160,166⟩
+  let len := Expr.mk (.method recv ⟨"len",127,130⟩ []) ⟨160,172⟩
+  let shared := {twin with ret := .mk (.range len (.mk (.int 5) ⟨175,176⟩) true) ⟨160,176⟩}
+  for reverseOrder in [false,true] do
+    let pair (other : _root_.Surface.FnItem) := headers (if reverseOrder then [.fn other,.fn one] else [.fn one,.fn other])
+    let clean := pair twin
+    let .ok () := BodyLimits.checkSpans clean
+      | throw <| IO.userError "rejected distinct method names on equal bounds"
+    let (_,registered) ← IO.ofExcept (Check.declareCallables.run clean |>.mapError (·.msg))
+    unless registered.callables.contains "row" && registered.callables.contains "again" do
+      throw <| IO.userError "expected both ordinary headers to register"
+    let .error duplicate := Check.declareCallables.run registered
+      | throw <| IO.userError "registered the same header twice"
+    let first := if reverseOrder then twin.name else one.name
+    unless duplicate.msg == s!"{first.text} is defined twice" &&
+        duplicate.span.lo == first.span.lo && duplicate.span.hi == first.span.hi do
+      throw <| IO.userError s!"expected duplicate registration, got {duplicate.msg}"
+    let (_,both) ← IO.ofExcept (Check.declareCallables.run (pair shared) |>.mapError (·.msg))
+    unless both.callables.contains "row" && both.callables.contains "again" do
+      throw <| IO.userError "name collision did not reach both headers"
+    let .error (.alias 0 (.resolution,127,130)) := BodyLimits.checkSpans (pair shared)
+      | throw <| IO.userError "accepted two distinct headers sharing one method name site"
+  IO.println "Checked single registration of ordinary signature names in both header orders"
 
 /-- Neither endpoint can be missing under a variant and a map. The
 empty first row is skipped by the generated state predicate. -/
@@ -1939,6 +1963,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Index.monoHeader, ``BodyHistory.Index.monoWriteFrame,
     ``BodyHistory.Index.advance_declareMonoAt, ``BodyHistory.Index.advance_stampImplAt,
     ``endpointBeforeRegistration, ``BodyHistory.Pass.HeaderMeta.trans, ``BodyHistory.Pass.declareWalk,
+    ``BodyHistory.Pass.HeaderInput.types, ``BodyHistory.Pass.Registrations.walk,
+    ``BodyHistory.Pass.registrations,
     ``BodyHistory.Index.headerTypes, ``BodyHistory.Index.headerFresh,
     ``BodyHistory.Index.HeaderInterval.trans, ``BodyHistory.Index.headerInterval,
     ``BodyHistory.Index.ordinaryHeaders, ``BodyHistory.Index.Safe.declareCallables,
@@ -1985,6 +2011,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Nested.visit, ``NamedDispatch.HeaderName.Nested.range,
     ``NamedDispatch.HeaderName.Nested.header, ``NamedDispatch.HeaderName.Nested.letBounds,
     ``NamedDispatch.HeaderName.Nested.assignmentBounds, ``nestedHeaderPath,
+    ``NamedDispatch.HeaderName.uniqueHeader, ``NamedDispatch.HeaderName.trail,
+    ``NamedDispatch.HeaderName.noSecond, ``NamedDispatch.HeaderName.splitAt,
+    ``NamedDispatch.HeaderName.Away.free, ``NamedDispatch.HeaderName.Away.types,
+    ``NamedDispatch.HeaderName.Away.signature, ``NamedDispatch.HeaderName.checked,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

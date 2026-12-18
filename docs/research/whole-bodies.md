@@ -350,9 +350,12 @@ the earlier and later siblings and the final instantiation, including
 a cache hit. `Nested.letBounds` and `Nested.assignmentBounds` apply this
 to both endpoints inside callable bodies and constant assignments.
 For parameters and results, `Nested.header` identifies the enclosing
-signature. Excluding an inherited name across separate checks of that
-signature and through reusable declarations still requires tracing
-the earlier visit. The layout control makes a sibling call share the
+signature. [`HeaderName.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointOnce.lean)
+splits ordinary registration around the only signature that can use
+that occurrence. Two distinct headers cannot share its resolution span,
+and the same header cannot pass the fresh-key check twice, even across
+lazy specializations. A name inherited indirectly through reusable
+declarations still needs a separate exclusion proof. The layout control makes a sibling call share the
 name span of a nested builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
 
