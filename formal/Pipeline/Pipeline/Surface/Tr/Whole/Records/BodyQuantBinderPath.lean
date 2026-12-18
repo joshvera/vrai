@@ -128,5 +128,78 @@ theorem namesAt (part : PartSlice b z root a u (.expr e)) :
     NameSlice b z root a u e :=
   ⟨part.window.slice,fun hole => part.names ⟨hole.cost,hole.keep⟩⟩
 
+private theorem scopePath {f : BodyQuant.History → M V}
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (run : (Check.scope (Check.bindersAt (d+1) bs seq >>= f)).run b = .ok (v,z))
+    (order : ∃ source : List Node, source.Perm (inputs bs ++ xs) ∧ ∀ m,
+      walk (m+1) (.expr root) = (do add .expression root.sp; source.forM (walk m)))
+    (tail : ∀ res a u, Index.extent b ≤ Index.extent a → Index.State (Index.extent a) a →
+      (f res).run a = .ok (v,u) → Visits a xs u) :
+    Path d seq bs b z root start xs := by
+  obtain ⟨_,_,first,hit,leave⟩ := scopeRun run
+  rw [enter] at first
+  cases first
+  obtain ⟨le,ok,_⟩ := Index.Safe.enter (Index.Extent.refl _) valid enter
+  obtain ⟨res,a,binders,rest⟩ := bindRun hit
+  obtain ⟨later,good,_⟩ := (Index.step (d+1)).bindersAt _ _ (Index.Extent.refl _) ok binders
+  exact ⟨enter,ok,⟨res,a,binders,(tail res a _ (Index.Extent.trans le later) good rest).finish
+    (quiet Pass.Safe.leave (fun {_ _} => Safe.leave) leave)⟩,order⟩
+
+/-- All quantified blocks, including choose and sum, share the same
+binder entry. Only a successful return can supply the final visits. -/
+theorem quantified (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (run : (Check.exprBodyAt (d+2) (.mk (.quant q bs body) s) w).run b = .ok (v,z)) :
+    Path d (match q with | .sum => true | _ => false) bs b z (.mk (.quant q bs body) s) start [.block body] := by
+  cases q <;> rw [Check.exprBodyAt.eq_def] at run <;> dsimp only [Expr.k] at run
+  all_goals
+    apply scopePath valid enter run
+    · refine ⟨inputs bs ++ [.block body],.refl _,?_⟩
+      intro m
+      rw [BodyLimits.Occurrence.visit]
+      simp [Expr.sp,inputs,List.forM_append,List.forM_map]
+    intro res a u _ good rest
+    clear run
+    cases res
+    try dsimp only at rest
+    obtain ⟨_,_,item,last⟩ := bindRun rest
+    try split at last
+    all_goals first
+      | (cases last; exact .cons (.part (d := d+1) (x := .block body) item good (by checker_index)) .nil)
+      | (obtain ⟨_,_,_,bad⟩ := bindRun last; obtain ⟨_,_,bad,_⟩ := bindRun bad; contradiction)
+
+/-- The filter runs before the value even though the source starts
+with the value. Preserve both visits after the selected domain. -/
+theorem collection (valid : Index.State (Index.extent b) b)
+    (dest : Index.Good (Index.extent b) w) (enter : Check.enter.run b = .ok ((),start))
+    (run : (Check.exprBodyAt (d+2) (.mk (collect seq e bs g) s) w).run b = .ok (v,z)) :
+    Path d seq bs b z (.mk (collect seq e bs g) s) start (result g e) := by
+  cases seq <;> rw [Check.exprBodyAt.eq_def] at run <;>
+    dsimp only [collect,Expr.k,Bool.false_eq_true,↓reduceIte] at run
+  all_goals
+    apply scopePath valid enter run
+    · refine ⟨.expr e :: (inputs bs ++ g.toList.map Node.expr),?_,?_⟩
+      · simp only [result,← List.append_assoc]
+        exact List.perm_append_comm (l₁ := [Node.expr e])
+      intro m
+      cases g <;> simp only [collect,Bool.false_eq_true,↓reduceIte] <;>
+        rw [BodyLimits.Occurrence.visit] <;> simp [Expr.sp,inputs,List.forM_append,List.forM_map]
+    intro res a u le good rest
+    clear run
+    cases g <;> dsimp only at rest
+    case some f =>
+      obtain ⟨_,_,test,rest⟩ := bindRun rest
+      have bool : Index.Good (Index.extent a) (some Check.Ty.bool) := by checker_index
+      obtain ⟨more,next,_⟩ := (Index.step (d+1)).exprAt _ _ bool (Index.Extent.refl _) good test
+      obtain ⟨_,_,item,last⟩ := bindRun rest
+      cases last
+      refine .cons (.part (d := d+1) (x := .expr f) test good bool) (.cons (.part (d := d+1) (x := .expr e) item next ?_) .nil)
+      split <;> checker_index
+    obtain ⟨_,_,item,last⟩ := bindRun rest
+    cases last
+    refine .cons (.part (d := d+1) (x := .expr e) item good ?_) .nil
+    split <;> checker_index
+
 end BinderPath
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.NamedDispatch

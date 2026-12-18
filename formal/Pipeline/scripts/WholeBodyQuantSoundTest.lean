@@ -61,12 +61,46 @@ private theorem secondDomain {d : Nat} {seq : Bool} {pat : _root_.Surface.Patter
     NameSlice b z root a u e :=
   BinderPath.namesAt (path.along (pat := pat) (loc := loc) (rest := []) rfl first second)
 
+open BodyHistory BodyLayout in
+/-- A call in the second domain of a filtered sequence comprehension
+keeps its exact path through the filter, projection and scope exit. -/
+private theorem filteredCall {d : Nat} {b start a u z : St} {v w acc t}
+    {prior : SBinder} {pat : _root_.Surface.Pattern} {loc s pos sp : Span}
+    {val guard : SExpr} {p : _root_.Surface.Path} {args : List _root_.Surface.Arg}
+    (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w)
+    (enter : Check.enter.run b = .ok ((),start))
+    (run : (Check.exprBodyAt (d+2) (.mk (.seqOf val
+      [prior,.mk pat (.in_ (.mk (.call (.mk (.path p) pos) args) sp)) loc] (some guard)) s)
+      w).run b = .ok (v,z))
+    (pre : (bindersFrom d true ([],[]) [prior]).run start = .ok (acc,a))
+    (hit : (Check.valueDomainAt d (.mk (.call (.mk (.path p) pos) args) sp) none true).run a =
+      .ok (t,u))
+    (inferred : Inferred p pos args sp a u) :
+    NamedDispatch.Vacant (.mk (.seqOf val
+      [prior,.mk pat (.in_ (.mk (.call (.mk (.path p) pos) args) sp)) loc] (some guard)) s)
+      p.span b z := by
+  have path := BinderPath.collection (seq := true) (e := val) (g := some guard)
+    (bs := [prior,.mk pat (.in_ (.mk (.call (.mk (.path p) pos) args) sp)) loc])
+    (s := s) valid dest enter run
+  exact (BinderPath.namesAt (path.along (pat := pat) (loc := loc) (rest := []) rfl pre hit)).names
+    inferred.vacant
+
+open BodyHistory in
+/-- Sum accepts sequence domains, so its binder visit uses true. -/
+private theorem sumPath {d : Nat} {b start z : St} {v w} {bs : List SBinder} {s : Span}
+    {body : SBlock}
+    (valid : Index.State (Index.extent b) b) (enter : Check.enter.run b = .ok ((),start))
+    (run : (Check.exprBodyAt (d+2) (.mk (.quant .sum bs body) s) w).run b = .ok (v,z)) :
+    BinderPath.Path d true bs b z (.mk (.quant .sum bs body) s) start [.block body] :=
+  BinderPath.quantified valid enter run
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
     ``selectedMembership, ``selectedGuard, ``predicateBudget,
     ``bindersAppend, ``BinderPath.Path.atDomain, ``BinderPath.Path.along,
     ``BinderPath.namesAt, ``secondDomain,
+    ``BinderPath.quantified, ``BinderPath.collection, ``filteredCall, ``sumPath,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

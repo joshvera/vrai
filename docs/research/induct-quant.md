@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 178, derive both binder paths from checker entry
+
+`BodyLayout.NamedDispatch.BinderPath.quantified` and
+`BinderPath.collection` take the checked parent body and the actual
+scope entry. The first handles all quantifiers, with the sequence
+flag enabled for sum. The second restores checker order when a filter
+precedes the projection. Together with `Path.along` and `namesAt` they
+give #440 a name slice at specified prefix and domain endpoints.
+`ChildVisit.binder` remains sufficient for a syntax-only selection.
+
+`filteredCall` lifts a missing resolution through a prior binder,
+filter, projection and scope exit. `sumPath` checks the sequence flag.
+The focused integration audit verified 21 reports. The next consumer
+needs the reached parent's protected writes at the selected domain.
+
 ## Checkpoint 177, protect the selected binder occurrence
 
 The `BodyQuantBinderPath` module keeps both recording roles through
