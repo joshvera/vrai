@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 390
+# F0019 expression induction, #440 checkpoint 391
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 391, declaration provenance for every atom lookup
+
+`AtomTable.allocation` runs the candidate invariant over the model,
+unit and declaration loops. A successful local atoms branch contributes
+its actual type item, qualified name and row at the freshly allocated id.
+An imported abstract type declares an alias and adds no candidates.
+The definition pass can still change row kinds. There are 13 open
+obligations.
 
 ### Checkpoint 390, atom candidates retain their allocation
 

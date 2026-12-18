@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCache
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtDerived
 
 /-! F0019, #440. Recover the atom table at a constant visit from
 the original declaration pass, including through earlier assignments. -/
@@ -212,5 +213,146 @@ theorem Indexed.lookup {key entries} (old : Indexed st rows table)
     Row st rows id := by
   apply old key id idx
   rwa [Std.HashMap.getD_eq_getD_getElem?,← Std.HashMap.get?_eq_getElem?,found]
+
+open BodyStmt.Log (forMembers)
+open BodyHistory.Pass (inUnitEffect)
+
+private def Stage (st : St) (u : Nat) (s : St) : Prop :=
+  s.units = st.units ∧ s.cur = u ∧ Indexed st s.types s.atoms
+
+elab "preserve_stage" : tactic => do
+  Lexical.preserveProof ((``Indexed).getPrefix ++ `Rules) (fun goal => goal.assumption) (← getMainGoal)
+  replaceMainGoal []
+
+theorem Rules.q {p : St → Prop} {key} : Keeps p (Check.q key) := by
+  intro _ pre _ _ run; cases run; exact pre
+
+theorem Rules.unit {p : St → Prop} : Keeps p Check.unit := by
+  intro _ pre _ _ run; cases run; exact pre
+
+theorem Rules.givenType {p : St → Prop} {name} : Keeps p (Check.givenType name) := by
+  unfold Check.givenType
+  preserve_stage
+
+theorem Rules.declareGeneric {p : St → Prop} {name params} :
+    Keeps p (Check.declareGeneric name params) := by
+  unfold Check.declareGeneric
+  preserve_stage
+
+private theorem nameOnly {u name kind} :
+    Keeps (Stage st u) (Check.declareTypeName name kind) := by
+  unfold Check.declareTypeName
+  preserve_stage
+
+private theorem reserved {s t : St} {u name kind idx}
+    (pre : Stage st u s) (push : (Check.pushType ⟨name,kind⟩).run s = .ok (idx,t)) :
+    Stage st u t := by
+  cases push
+  exact ⟨pre.1,pre.2.1,pre.2.2.push⟩
+
+/-- Only a model-supplied atom declaration inserts labels. Each
+insertion follows the fresh push and names the row it just allocated. -/
+theorem allocation {s : St}
+    (run : Check.declareTypes.run (BodyEntry.recordingStart st) = .ok ((),s)) :
+    Indexed st s.types s.atoms := by
+  unfold Check.declareTypes at run
+  obtain ⟨_,_,read,next⟩ := bindRun run
+  cases read
+  obtain ⟨_,a,model,next⟩ := bindRun next
+  have empty : Stage st 0 (BodyEntry.recordingStart st) := by
+    refine ⟨rfl,rfl,?_⟩
+    intro key id idx hit
+    simp [BodyEntry.recordingStart] at hit
+  have start : Stage st 0 a := by
+    refine forMembers model empty ?_
+    intro e _ _ _ _ _ h step
+    dsimp only at step
+    split at step
+    · split at step
+      · contradiction
+      · cases step; exact h
+    · cases step; exact h
+  obtain ⟨_,_,read,next⟩ := bindRun next
+  cases read
+  obtain ⟨_,_,loop,last⟩ := bindRun next
+  dsimp only at last
+  split at last
+  · contradiction
+  cases last
+  suffices Stage st 0 s from this.2.2
+  refine forMembers loop start ?_
+  intro u inRange _ b _ _ prev step
+  rw [start.1] at inRange
+  obtain ⟨_,_,inside,done⟩ := bindRun step
+  cases done
+  obtain ⟨endState,body,rfl⟩ := inUnitEffect inside
+  obtain ⟨_,_,read,items⟩ := bindRun body
+  cases read
+  obtain ⟨_,_,loopItems,last⟩ := bindRun items
+  cases last
+  suffices Stage st u endState from ⟨this.1,prev.2.1,this.2.2⟩
+  refine forMembers (P := Stage st u) loopItems ⟨prev.1,rfl,prev.2.2⟩ ?_
+  intro i mem _ c _ z before one
+  change i ∈ b.units[u]!.file.items at mem
+  rw [prev.1] at mem
+  cases i <;> dsimp only at one <;> try (cases one; exact before)
+  case struct y =>
+    split at one
+    · refine (show Keeps (Stage st u) _ from ?_) before one; preserve_stage
+    obtain ⟨_,_,read,tail⟩ := bindRun one
+    cases read
+    obtain ⟨_,_,push,tail⟩ := bindRun tail
+    obtain ⟨⟨⟩,_,put,last⟩ := bindRun tail
+    cases last
+    exact nameOnly (reserved before push) put
+  case type y =>
+    split at one
+    · refine (show Keeps (Stage st u) _ from ?_) before one; preserve_stage
+    cases form : y.def_ <;> rw [form] at one <;> dsimp only at one
+    case alias =>
+      obtain ⟨_,_,read,tail⟩ := bindRun one
+      cases read
+      obtain ⟨⟨⟩,_,put,last⟩ := bindRun tail
+      cases last
+      exact nameOnly before put
+    case variant =>
+      obtain ⟨_,_,read,tail⟩ := bindRun one
+      cases read
+      obtain ⟨_,_,push,tail⟩ := bindRun tail
+      obtain ⟨⟨⟩,_,put,last⟩ := bindRun tail
+      cases last
+      exact nameOnly (reserved before push) put
+    case atoms =>
+      obtain ⟨_,_,read,tail⟩ := bindRun one
+      cases read
+      split at tail
+      · obtain ⟨⟨_,_⟩,_,given,tail⟩ := bindRun tail
+        obtain ⟨⟨⟩,_,put,last⟩ := bindRun tail
+        cases last
+        exact nameOnly (Rules.givenType before given) put
+      split at tail
+      · obtain ⟨_,_,read,tail⟩ := bindRun tail
+        cases read
+        obtain ⟨_,_,push,tail⟩ := bindRun tail
+        cases push
+        obtain ⟨⟨⟩,_,put,tail⟩ := bindRun tail
+        obtain ⟨_,_,atoms,last⟩ := bindRun tail
+        cases last
+        let P := fun t : St => Stage st u t ∧ Row st t.types c.types.size
+        refine (show P z from ?_).1
+        refine forMembers (P := P) atoms ?_ ?_
+        · have keep : Keeps P (Check.declareTypeName y.name (.def_ c.types.size)) := by
+            unfold Check.declareTypeName
+            preserve_stage
+          refine keep ?_ put
+          refine ⟨⟨before.1,before.2.1,before.2.2.push⟩,u,inRange,y,mem,form,?_⟩
+          simp only [Array.getElem?_push_size,before.1,before.2.1]
+          exact ⟨_,rfl⟩
+        · rintro ⟨_,_⟩ _ _ _ _ _ ⟨h,row⟩ action
+          cases action
+          exact ⟨⟨h.1,h.2.1,h.2.2.publish row⟩,row⟩
+      · obtain ⟨_,_,_,tail⟩ := bindRun tail
+        obtain ⟨_,_,_,tail⟩ := bindRun tail
+        split at tail <;> contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.AtomTable

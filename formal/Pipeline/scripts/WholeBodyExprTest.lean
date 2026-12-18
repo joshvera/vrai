@@ -901,6 +901,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``AtomTable.Indexed.push,
     ``AtomTable.Indexed.publish,
     ``AtomTable.Indexed.lookup,
+    ``AtomTable.allocation,
     ``AtomTable.atHeaders,
     ``AtomTable.atVisit,
     ``AtomTable.throughTypes,
