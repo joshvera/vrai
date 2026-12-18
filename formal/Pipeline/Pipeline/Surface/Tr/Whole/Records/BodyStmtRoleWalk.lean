@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleSites
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRolePattern
 
 /-! F0019, #440. The existing passive updates may replace the role
 table. Isolate the stronger traversal rule needed by a pattern observer.
@@ -10,21 +9,6 @@ open _root_.Surface.Check (M St)
 open BodyHistory.RecordingFrame
 open BodyHistory.Slots
 open BodyLimits.Occurrence
-
-def RolePassive (P : Policy) : Prop :=
-  ∀ f : St → St, (∀ b, (f b).tyAt = b.tyAt ∧ (f b).wantAt = b.wantAt ∧
-    (f b).monoWant = b.monoWant ∧ (f b).patternRoles = b.patternRoles) →
-    ∀ b, P.checked (modify f : M Unit) b
-
-/-- Open shared traversal rule. Each write must be justified at a
-source occurrence. Resolver effects have a separate induction premise. -/
-def WalksPatternRoles : Prop :=
-  ∀ {P : Policy} {k : Focus} {n d : Nat} {p : _root_.Surface.Pattern},
-    RolePassive P →
-    (∀ i, i < d → ∀ path w, Walks P k (Check.resolveCtorAt i path w)) →
-    (∀ s t r, ¬ ByRole.Apart s (visit n (.pat p)) .pattern →
-      Walks P k (modify (fun b => { b with patternRoles := b.observePattern s t r }) : M Unit)) →
-    ∀ t bound, Walks P k (Check.patternAt d p t bound)
 
 variable {c : Cx} {sp pos : Span} {k : Focus} {n d : Nat} {t : Check.Ty}
 
@@ -45,12 +29,11 @@ theorem apartWrite (diff : pos ≠ sp) (role : Check.PatternRole) :
     exact .inr ⟨pos,t,role,Safe.apart (.inr diff),rfl⟩
 
 theorem apartPattern {p : _root_.Surface.Pattern} {b z : St} {ip bound}
-    (walk : WalksPatternRoles)
     (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
     (away : ByRole.Apart sp (visit n (.pat p)) .pattern)
     (run : (Check.patternAt d p t bound).run b = .ok (ip,z)) (start : Active k b) :
     Active k z ∧ Interval c sp b z := by
-  refine walk (p := p) (n := n) rolePassive resolve ?_ t bound run start
+  refine patternRoles (p := p) (n := n) rolePassive resolve ?_ t bound run start
   intro s ty r charged
   exact apartWrite (by rintro rfl; exact charged away) r
 
@@ -69,7 +52,6 @@ theorem leaveScope : Walks (policy c sp) k Check.leave := by
 /-- Each sibling has its own temporary scope. Entering and leaving
 preserve the active sources and do not record a pattern role. -/
 theorem apartVisits {ps : List _root_.Surface.Pattern} {first b z : St}
-    (walk : WalksPatternRoles)
     (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
     (away : ∀ p ∈ ps, ByRole.Apart sp (visit n (.pat p)) .pattern)
     (runs : MatchRhs.Sibling.Visits d t first ps b z) (start : Active k b) :
@@ -78,7 +60,7 @@ theorem apartVisits {ps : List _root_.Surface.Pattern} {first b z : St}
   | nil => exact ⟨start,.empty⟩
   | @cons b z p ps a u m ip enter run _ leave _ ih =>
     obtain ⟨opened,left⟩ := enterScope (c := c) (sp := sp) enter start
-    obtain ⟨post,body⟩ := apartPattern walk resolve (away p (.head _)) run opened
+    obtain ⟨post,body⟩ := apartPattern resolve (away p (.head _)) run opened
     obtain ⟨closed,right⟩ := leaveScope (c := c) (sp := sp) leave post
     obtain ⟨last,tail⟩ := ih (fun q mem => away q (.tail _ mem)) closed
     exact ⟨last,.seq left (.seq body (.seq right tail))⟩
@@ -109,12 +91,11 @@ theorem separate (room : ByRole.Room sp (alternatives n (pre ++ p::post)) 1 .pat
 /-- Project only the active state through the selected check. Its
 own writes are allowed to affect the observation. -/
 theorem selectedActive {ip}
-    (walk : WalksPatternRoles)
     (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
     (run : (Check.patternAt d p t none).run a = .ok (ip,m)) (start : Active k a) :
     Active k m := by
   let anyRole : Policy := ⟨fun _ _ => True, fun _ _ _ _ _ => True⟩
-  refine (walk (P := anyRole) (k := k) (p := p) (n := 0) (d := d)
+  refine (patternRoles (P := anyRole) (k := k) (p := p) (n := 0) (d := d)
     (fun _ _ _ => True.intro) ?_ ?_ t none run start).1
   · intro i lt path w b x z ok active
     exact ⟨(resolve i lt path w ok active).1,.checked ok trivial⟩
@@ -123,7 +104,7 @@ theorem selectedActive {ip}
     cases ok
     exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
 
-theorem branchIntervals (walk : WalksPatternRoles)
+theorem branchIntervals
     (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
     (step : MatchRhs.Sibling.BranchAt d t b z p ps a m)
     (room : ByRole.Room sp (alternatives n ps) 1 .pattern)
@@ -133,17 +114,17 @@ theorem branchIntervals (walk : WalksPatternRoles)
   cases step with
   | @first qs u ip run tail =>
     have sides := separate (pre := []) (post := qs) room cost
-    have last := apartVisits walk resolve sides.2 tail (selectedActive walk resolve run start)
+    have last := apartVisits resolve sides.2 tail (selectedActive resolve run start)
     exact ⟨start,.empty,last.2⟩
   | @later q qs f _ _ ip head atChild =>
     obtain ⟨pre,post,v,y,_,rfl,prev,enter,run,_,leave,tail⟩ := atChild
     have sides := separate (pre := q::pre) (post := post) room cost
-    obtain ⟨first,h⟩ := apartPattern walk resolve (sides.1 q (.head _)) head start
-    obtain ⟨before,l⟩ := apartVisits walk resolve (fun r mem => sides.1 r (.tail _ mem)) prev first
+    obtain ⟨first,h⟩ := apartPattern resolve (sides.1 q (.head _)) head start
+    obtain ⟨before,l⟩ := apartVisits resolve (fun r mem => sides.1 r (.tail _ mem)) prev first
     obtain ⟨opened,left⟩ := enterScope (c := c) (sp := sp) enter before
-    have checked := selectedActive walk resolve run opened
+    have checked := selectedActive resolve run opened
     obtain ⟨closed,right⟩ := leaveScope (c := c) (sp := sp) leave checked
-    have last := apartVisits walk resolve sides.2 tail closed
+    have last := apartVisits resolve sides.2 tail closed
     exact ⟨opened,.seq h (.seq l left),.seq right last.2⟩
 
 variable {leaf : _root_.Surface.Pattern} {j : Nat} {s u : St}
@@ -171,7 +152,7 @@ theorem descentCharge (path : MatchRhs.Sibling.Descent t leaf j s u d p b z)
 
 /-- Compose the two outside intervals at every group on the way
 to the selected leaf. No assumption on the leaf's own writes. -/
-theorem descentIntervals (walk : WalksPatternRoles)
+theorem descentIntervals
     (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
     (path : MatchRhs.Sibling.Descent t leaf j s u d p b z)
     (room : ByRole.Room sp (visit n (.pat p)) 1 .pattern)
@@ -191,7 +172,7 @@ theorem descentIntervals (walk : WalksPatternRoles)
       have group := (room.split ByRole.growsAdd (ByRole.growsList (fun _ => ByRole.growsVisit))).2
       have child := group.each (fun _ => ByRole.growsVisit) p (branchMember step)
       have res := fun i (lt : i < d) => resolve i (Nat.lt_succ_of_lt lt)
-      obtain ⟨opened,l,r⟩ := branchIntervals walk res step group (descentCharge below cost n) start
+      obtain ⟨opened,l,r⟩ := branchIntervals res step group (descentCharge below cost n) start
       obtain ⟨active,left,right⟩ := ih res child opened
       exact ⟨active,.seq l left,.seq right r⟩
 

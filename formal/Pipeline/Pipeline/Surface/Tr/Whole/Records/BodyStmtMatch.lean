@@ -874,14 +874,14 @@ theorem ArmIntervals.ofSchedule {cx : Cx} {f : Slots.Focus} {p : _root_.Surface.
   have root := children p.sp (fun _ => Guard.Observed.patternCost p)
   have sides (sp) (cost : Charged sp p) :=
     (children sp cost).1.around (children sp cost).2 first schedule row cost (room sp)
-  refine ⟨root.1.walk,?_,f,((sides p.sp (fun _ => Guard.Observed.patternCost p)).1 start).1,
+  refine ⟨?_,f,((sides p.sp (fun _ => Guard.Observed.patternCost p)).1 start).1,
     fun sp cost => (children sp cost).1.resolve⟩
   intro sp cost
   obtain ⟨before,after⟩ := outside sp cost
   obtain ⟨left,right⟩ := sides sp cost
   obtain ⟨opened,l⟩ := left start
   obtain ⟨_,run⟩ := row.pattern
-  have checked := selectedActive root.1.walk root.1.resolve run opened
+  have checked := selectedActive root.1.resolve run opened
   exact ⟨.seq before l,.seq (right checked).2 after⟩
 
 open Guard.Observed RecordingFrame in
@@ -893,9 +893,9 @@ theorem ArmIntervals.descend {cx : Cx} {p leaf : _root_.Surface.Pattern} {level 
     ArmIntervals cx j a m leaf := by
   obtain ⟨f,start,walks⟩ := outer.active
   have sides (sp) (cost : Charged sp leaf) :=
-    descentIntervals outer.walk (walks sp (descentCharge descent cost)) descent
+    descentIntervals (walks sp (descentCharge descent cost)) descent
       (facts.room sp) cost start
-  refine ⟨outer.walk,?_,f,(sides leaf.sp (fun _ => Guard.Observed.patternCost leaf)).1,?_⟩
+  refine ⟨?_,f,(sides leaf.sp (fun _ => Guard.Observed.patternCost leaf)).1,?_⟩
   · intro sp cost
     obtain ⟨first,last⟩ := outer.outside sp (descentCharge descent cost)
     obtain ⟨_,l,r⟩ := sides sp cost

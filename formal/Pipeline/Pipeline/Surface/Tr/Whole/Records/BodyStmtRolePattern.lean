@@ -1,4 +1,5 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleWalk
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleSites
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingGuards
 
 /-! F0019, #440. Follow the role writes of a pattern through the
@@ -8,6 +9,21 @@ open _root_.Surface
 open _root_.Surface.Check (M St)
 open BodyHistory.RecordingFrame BodyHistory.Slots
 open BodyLimits.Occurrence
+
+def RolePassive (P : Policy) : Prop :=
+  ∀ f : St → St, (∀ b, (f b).tyAt = b.tyAt ∧ (f b).wantAt = b.wantAt ∧
+    (f b).monoWant = b.monoWant ∧ (f b).patternRoles = b.patternRoles) →
+    ∀ b, P.checked (modify f : M Unit) b
+
+/-- Each write is justified at a
+source occurrence. Resolver effects have a separate induction premise. -/
+def WalksPatternRoles : Prop :=
+  ∀ {P : Policy} {k : Focus} {n d : Nat} {p : _root_.Surface.Pattern},
+    RolePassive P →
+    (∀ i, i < d → ∀ path w, Walks P k (Check.resolveCtorAt i path w)) →
+    (∀ s t r, ¬ ByRole.Apart s (visit n (.pat p)) .pattern →
+      Walks P k (modify (fun b => { b with patternRoles := b.observePattern s t r }) : M Unit)) →
+    ∀ t bound, Walks P k (Check.patternAt d p t bound)
 
 variable {P : Policy} {k : Focus} {d : Nat} {p : _root_.Surface.Pattern}
   {t : Check.Ty} {sp : Span} {bound : Option (List (String × Check.Ty))}
@@ -322,7 +338,8 @@ private theorem recordedPattern (ok : RolePassive P)
       | zero => intro x y run; rw [visit] at run; contradiction
       | succ n =>
         rw [visit.eq_def]
-        exact ByRole.Cost.seq (i := 0) (j := 1) ByRole.growsAdd (charged mem (cost n))
+        exact ByRole.Cost.seq (i := 0) (j := 1) ByRole.growsAdd
+          (chargeAt mem (fun _ => ByRole.growsVisit) (cost n))
 
 /-- The shared walk consumes only charged role updates. Failed probes
 restart their handler at the original state. -/

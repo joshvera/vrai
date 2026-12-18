@@ -24,7 +24,6 @@ open Guard.Observed RecordingFrame in
 /-- The remaining recording inputs live at the outer arm. For each
 charged role, account for the surrounding calls and the resolver. -/
 structure ArmIntervals (cx : Cx) (d : Nat) (u z : St) (p : _root_.Surface.Pattern) : Prop where
-  walk : WalksPatternRoles
   outside : ∀ sp, Charged sp p →
     Interval cx sp (BodyEntry.recordingStart cx.st) u ∧ Interval cx sp z cx.st
   active : ∃ f : Slots.Focus, Active f u ∧ ∀ sp, Charged sp p →
@@ -35,7 +34,7 @@ open Guard.Observed RecordingFrame Slots BodyLimits.Occurrence
 variable {cx : Cx} {d n : Nat} {b z : St} {sp : Span} {f : Focus}
   {qs : List (_root_.Surface.Pattern × Check.Ty)} {pats : List Check.IPat}
 
-private theorem apartChecks (walk : WalksPatternRoles)
+private theorem apartChecks
     (resolve : ∀ i, i < d → ∀ path w, Walks (policy cx sp) f (Check.resolveCtorAt i path w))
     (away : ∀ r ∈ qs, ByRole.Apart sp (visit n (.pat r.1)) .pattern)
     (checks : (Guard.checkList d qs).run b = .ok (pats,z)) (start : Active f b) :
@@ -50,7 +49,7 @@ private theorem apartChecks (walk : WalksPatternRoles)
     obtain ⟨_,_,tail,last⟩ := bindRun rest
     cases last
     dsimp only at head
-    obtain ⟨active,left⟩ := apartPattern walk resolve (away _ (.head _)) head start
+    obtain ⟨active,left⟩ := apartPattern resolve (away _ (.head _)) head start
     exact .seq left (ih (fun r mem => away r (.tail _ mem)) tail active)
 
 def AtChild (cx : Cx) (d : Nat) (b : St) (q : _root_.Surface.Pattern) (t : Check.Ty) : Prop :=
@@ -58,7 +57,7 @@ def AtChild (cx : Cx) (d : Nat) (b : St) (q : _root_.Surface.Pattern) (t : Check
 
 /-- For the head, frame the remaining children. For any later child,
 frame the head and transfer the extended prefix to the tail. -/
-theorem childIntervals (walk : WalksPatternRoles)
+theorem childIntervals
     (checks : (Guard.checkList d qs).run b = .ok (pats,z))
     (room : ∀ sp, ByRole.Room sp (alternatives n (qs.map Prod.fst)) 1 .pattern)
     (start : Active f b)
@@ -78,17 +77,17 @@ theorem childIntervals (walk : WalksPatternRoles)
     cases last
     dsimp only at head
     have res := resolve (q,t) (.head _)
-    have active := selectedActive walk (res q.sp (fun _ => Guard.Observed.patternCost q)) head start
+    have active := selectedActive (res q.sp (fun _ => Guard.Observed.patternCost q)) head start
     rw [Guard.Each]
     constructor
     · intro pat' z' actual
       rw [head] at actual
       cases actual
-      refine ⟨walk,?_,f,start,res⟩
+      refine ⟨?_,f,start,res⟩
       intro sp cost
       obtain ⟨left,right⟩ := outside (q,t) (.head _) sp cost
       have sides := separate (pre := []) (post := qs.map Prod.fst) (room sp) (cost n)
-      exact ⟨left,.seq (apartChecks walk (res sp cost)
+      exact ⟨left,.seq (apartChecks (res sp cost)
         (fun r mem => sides.2 r.1 (List.mem_map_of_mem mem)) tail active) right⟩
     · intro pat' z' actual
       rw [head] at actual
@@ -105,7 +104,7 @@ theorem childIntervals (walk : WalksPatternRoles)
           alternatives n (qs.map Prod.fst)) 1 .pattern at h
         have later := charged (ps := qs.map Prod.fst) (List.mem_map_of_mem mem) (cost n)
         have away := (h.split ByRole.growsVisit later).1.none ByRole.growsVisit
-        have left := apartPattern walk (resolve r (.tail _ mem) sp cost) away head start
+        have left := apartPattern (resolve r (.tail _ mem) sp cost) away head start
         obtain ⟨before,after⟩ := outside r (.tail _ mem) sp cost
         exact ⟨.seq before left.2,after⟩
 
@@ -145,7 +144,7 @@ theorem ArmIntervals.tupleChildren
   obtain ⟨subs,m,checks,last⟩ := bindRun run
   cases last
   obtain ⟨f,start,resolve⟩ := outer.active
-  refine childIntervals (n := level) (pats := subs) outer.walk checks ?_ start ?_ ?_
+  refine childIntervals (n := level) (pats := subs) checks ?_ start ?_ ?_
   · intro sp
     rw [List.map_fst_zip (Nat.le_of_eq len.symm)]
     exact facts.tupleRoom sp
@@ -231,7 +230,7 @@ theorem ArmIntervals.payloadCases
       ByRole.Apart pos (visit level (.pat r.1)) .pattern :=
     (free.each (fun _ => ByRole.growsVisit) r.1 (List.mem_map_of_mem mem)).none ByRole.growsVisit
   obtain ⟨active,first⟩ := resolve pos root d (Nat.lt_succ_self _) path _ hit start
-  have checked := apartChecks outer.walk
+  have checked := apartChecks
     (fun j lt => resolve pos root j (Nat.lt_succ_of_lt lt)) away checks active
   have lex := resolvedScope hit
   refine ⟨.seq (outer.outside pos root).1 (.seq first checked),(outer.outside pos root).2,
@@ -239,7 +238,7 @@ theorem ArmIntervals.payloadCases
       (lex.unit.trans facts.unit) (lex.owner.trans facts.owner) ?_ ?_ step⟩
   · exact fun r mem sp => (fields sp).each (fun _ => ByRole.growsVisit) r.1
       (List.mem_map_of_mem mem)
-  · refine childIntervals outer.walk checks fields active ?_ ?_
+  · refine childIntervals checks fields active ?_ ?_
     · exact fun r mem sp charge j lt => resolve sp (lift r mem sp charge) j (Nat.lt_succ_of_lt lt)
     · intro r mem sp charge
       have parent := lift r mem sp charge

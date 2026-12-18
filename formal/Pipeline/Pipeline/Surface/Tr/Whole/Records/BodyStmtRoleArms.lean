@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRolePattern
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleWalk
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 
@@ -20,7 +20,6 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {n d : Nat} {t target : Check.Ty}
 walks at source arms whose body does not contain that pattern site. -/
 structure ArmCalls (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
     (arms : List _root_.Surface.Arm) : Prop where
-  walk : WalksPatternRoles
   resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w)
   body : ∀ row ∈ arms, ByRole.Apart sp (visit n (.expr (armBody row))) .pattern →
     ∀ w, Walks (policy c sp) k (Check.exprAt d (armBody row) w)
@@ -45,7 +44,7 @@ theorem ArmCalls.sibling {row : _root_.Surface.Arm} {ip y}
     Carries (policy c sp) (Active k) b z := by
   obtain ⟨left,right⟩ := armParts away
   have checked : Carries (policy c sp) (Active k) a u :=
-    apartPattern calls.walk calls.resolve left pat
+    apartPattern calls.resolve left pat
   exact (enterScope enter).trans (checked.trans
     ((calls.body row mem right w body).trans (leaveScope leave)))
 

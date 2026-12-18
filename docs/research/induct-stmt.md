@@ -863,7 +863,7 @@ induction hypothesis. Both the existing flat proof and the replay proof
 use this installation step. The latter still needs the outside intervals
 and the recursive body translation.
 
-[`BodyStmtRoleWalk`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleWalk.lean)
+[`BodyStmtRolePattern`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRolePattern.lean)
 states `WalksPatternRoles`. The shared
 `Passive` permits updates that replace the role table. Its use in
 pattern, scope and resolver traversal prevents applying it directly.
@@ -911,8 +911,7 @@ all fields read by a successful probe, including shorthand fields.
 the entry state, so only a successful lookup contributes writes.
 
 `ArmIntervals.route` derives `RouteIntervals` from the outer arm.
-`leafBody` takes the remaining inputs there. They are the open
-traversal rule, an active focus with resolver walks, and the intervals
+`leafBody` takes an active focus with resolver walks and the intervals
 before and after the entire pattern for each charged site. No caller
 has to supply an interval inside a selected alternative.
 
@@ -926,7 +925,8 @@ uses that separation at actual checker visits. `ArmCalls.sibling` follows
 entry, pattern, body and exit. `earlier` and `later` apply this step to
 the checked prefix and suffix with their actual inferred expectations.
 The expression premise is restricted to disjoint bodies of source arms.
-The traversal and resolver premises remain open.
+The pattern walk now follows from `patternRoles`. Resolver and disjoint
+expression walks remain open.
 
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows
