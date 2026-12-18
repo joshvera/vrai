@@ -28,6 +28,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIntrinsic
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPredicate
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1439,6 +1440,21 @@ theorem predicateProbeBudget {st b mid out : Check.St} {c : Cx} {rs : BodyLimits
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) : 2 < n :=
   membershipRoom (predicateMembershipScan here rfl lhs rhs)
+
+/-- The predicate let may change the lexical environment and coerce
+its RHS. Its committed check preserves the selected tail operand. -/
+theorem predicateAfterLet {a b z u : Check.St} {mode : Mode} {n : Nat}
+    {e tail rhs : SExpr} {pat : Pattern} {ann : Option TypeExpr} {s : Span}
+    (step : (BodyStmt.binding (checkDepth-1) (.let_ pat ann rhs s)).run a = .ok ((),b))
+    (child : BodyLayout.InsideValue b z tail e u)
+    (room : Room e.sp (suffixSites n [.let_ pat ann rhs s] tail) 1)
+    (start : Slots.State (focus mode e.sp) a) :
+    wantSlot (focus mode e.sp).key b = wantSlot (focus mode e.sp).key a := by
+  let k := focus mode e.sp
+  have ok := wantPassive k.key
+  have values := wantValues k.key
+  exact wantFrame (predicatePrefix (k := k) ok values (BodyExpr.Ordinary.intrinsic ok values)
+    (.next (stmt := .let_ pat ann rhs s) step .here) (child.cost n) room start).2.2.2
 
 end GuardSchedule
 
@@ -3715,6 +3731,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.inDeclaration, ``generatedDeclaration,
     ``guardLocalAfter, ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
     ``BodyHistory.RecordingFrame.activeOfState, ``BodyHistory.RecordingFrame.actionPrefix,
+    ``BodyHistory.RecordingFrame.predicatePrefix, ``predicateAfterLet,
     ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,
     ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
     ``BodyHistory.RecordingFrame.Rules.inactive, ``inactiveObservation,

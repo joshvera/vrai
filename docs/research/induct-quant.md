@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 136, preservation through committed predicate bindings
+
+[predicatePrefix](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPredicate.lean)
+follows the checked `TailSlot.Prefix` from block entry to the predicate
+tail. The occurrence charge excludes a competing write in each prior
+binding. The proof retains the recording flag, slot state, remaining
+budget and committed interval for any recording policy. The gate's
+`predicateAfterLet` applies this to the destination of a nested tail
+operand, without assuming the RHS leaves the tables unchanged.
+The focused audit covers 616 declarations.
+
 ## Checkpoint 135, literal membership in a predicate tail
 
 [predicatePath](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
