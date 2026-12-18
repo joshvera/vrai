@@ -1515,6 +1515,11 @@ The signed byte fixtures for 127 and −128 need five fuel each.
 An ordinary negative integer and a suffixed `255u8` still visit the
 value expression. Both controls need six fuel. The `-0` control needs
 six fuel bare and seven with a synthetic Nat conversion at the sign.
+For `-5i8`, the checker records the operand separately.
+`minusSuffixTerm` uses its surviving type slot and digit check both
+in assignments and in ordinary let initializers. In the constant match
+control the translator folds the sign at six fuel. The scanner needs
+seven to visit the digits, where it rejects `__i8`.
 
 `definitionChild` follows a nested path by induction on the scanner
 depth. Each `ConstantLink` uses the inner name resolution and outer

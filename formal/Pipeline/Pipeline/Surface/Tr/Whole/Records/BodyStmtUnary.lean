@@ -132,6 +132,54 @@ private theorem minusSuffixRun {arg : V} {u : St} {p : Span} {text : String}
     obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun rest
     contradiction
 
+/-- A suffixed operand is checked separately, then folded at the
+outer width. Only the recorded operand and its digit check are needed,
+so the same proof applies in an assignment without a callable owner. -/
+theorem minusSuffixTerm {q : ScanCx} {pos : Span} {text : String} {outer} {j : Nat}
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.unary .neg (.mk (.bitVec text) pos)) s) w).run b =
+      .ok (v,z))
+    (active : b.record = true)
+    (slots : RhsSlots c b z (.mk (.unary .neg (.mk (.bitVec text) pos)) s))
+    (read : BodyExpr.NumericRead c s σ)
+    (layout : lay c.st layDepth v.ty = some σ)
+    (scanner : q.toCx = scanCx { c with met := outer })
+    (ok : visit (depth+1) q n (.value (.mk (.unary .neg (.mk (.bitVec text) pos)) s)) = .ok ()) :
+    ∃ t, tr (j+1) .empty Γ { c with met := mark }
+      (.mk (.unary .neg (.mk (.bitVec text) pos)) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    have intrinsic := trace.intrinsicLayout.trans layout
+    obtain ⟨_,arg⟩ := BodyExpr.negativeLayout (BodyExpr.negativeRun body) intrinsic
+    obtain ⟨_,_,child,input⟩ := arg (fun _ h => nomatch h)
+    obtain ⟨_,_,_,_,digitsTrace⟩ := BodyExpr.traceExpr child
+    obtain ⟨sign,width,rfl⟩ := digitsTrace.bitLayout input
+    cases minusSuffixRun body child
+    have slot := slots.onlyChild trivial run body
+      (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (.here child)
+    obtain ⟨_,typed,_,eq⟩ := TypeWrite.agreement child active slot
+    cases eq rfl
+    have valid := minusDigits ok
+    rw [scanner] at valid
+    simp only [Expr.sp] at typed
+    have bits : bvAt c pos = some (sign,width) := by
+      have childLayout : (c.tyAtRec c.unit pos >>= lay c.st layDepth) = some (.bv sign width) := by
+        rw [typed]; exact input
+      rw [bvAt,childLayout]
+    obtain ⟨_,digits⟩ := BodyExpr.parsedMagnitude (c := c) bits valid
+    let a := { c with met := mark }
+    have bypass : a.wantAtRec a.unit s = none ∨
+        ∃ dst, a.wantAtRec a.unit s = some dst ∧ (a.met != some (a.unit,s.lo,s.hi)) = false :=
+      skipMeeting skip
+    change (a.tyAtRec a.unit s >>= lay a.st layDepth) = some _ at read
+    change ∃ t, tr _ .empty Γ a _ = .ok ⟨_,t⟩
+    rcases bypass with eq | ⟨_,eq,off⟩ <;>
+      simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;>
+      simp only [Bind.bind,Except.bind] <;> split <;> exact ⟨_,rfl⟩
+
 theorem rhsMinus (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.unary .neg x) s) w).run b = .ok (v,z))
@@ -182,20 +230,9 @@ theorem rhsMinus (fresh : c.met = none)
     · obtain ⟨k,p⟩ := x
       obtain ⟨text,h⟩ := fixed
       cases h
-      obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr child
-      obtain ⟨_,_,rfl⟩ := trace.bitLayout input
-      have same := minusSuffixRun body child
-      cases same
-      have slot := slots.onlyChild trivial run body
-        (fun _ => by rw [BodyLimits.Occurrence.visit.eq_def]; rfl) (.here child)
-      have childRead := rhsNumericRead child frame slot input
-      have valid := minusDigits ok
-      rw [scanner] at valid
-      simp only [BodyExpr.NumericRead,_root_.Surface.Expr.sp] at childRead
-      obtain ⟨_,digits⟩ := BodyExpr.parsedMagnitude (c := c) (by rw [bvAt,childRead]) valid
-      rcases bypass with eq | ⟨_,eq,off⟩ <;>
-        simp only [tr, *,bvAt,Bool.false_eq_true,↓reduceIte] <;>
-        simp only [Bind.bind,Except.bind] <;> split <;> exact ⟨_,rfl⟩
+      rw [← frame.finalState] at layout
+      exact minusSuffixTerm (c := c) (outer := none) skip run frame.recording
+        slots read layout scanner ok
     have unsuffixed := not_exists.mp fixed
     have checked := minusScan ok ordinary unsuffixed
     rw [budget] at checked

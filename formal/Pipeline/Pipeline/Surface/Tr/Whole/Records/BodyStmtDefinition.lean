@@ -112,6 +112,9 @@ inductive DirectDefinition (c : Cx) : SExpr → Ty → Prop where
   | suffixed {s raw sign width}
       (digits : BodyExpr.NumericRead c s (.bv sign width)) :
       DirectDefinition c (.mk (.bitVec raw) s) (.bv sign width)
+  | minusSuffix {s raw pos sign width}
+      (digits : BodyExpr.NumericRead c s (.bv sign width)) :
+      DirectDefinition c (.mk (.unary .neg (.mk (.bitVec raw) pos)) s) (.bv sign width)
 
 /-- The ordinary Boolean case needs only its syntax. Recover the
 source layout from the actual assignment before using the conversion. -/
@@ -120,7 +123,7 @@ theorem DirectDefinition.source (direct : DirectDefinition c e σ)
     (read : c.tyAtRec c.unit e.sp = some src) (ok : Check.compatible src v.ty = true) :
     BodyExpr.NumericRead c e.sp σ := by
   cases direct with
-  | integer numeric | negative numeric | suffixed numeric => exact numeric
+  | integer numeric | negative numeric | suffixed numeric | minusSuffix numeric => exact numeric
   | boolean =>
     obtain ⟨i,raw,mid,_,trace⟩ := BodyExpr.traceExpr run
     have checked := trace.body
@@ -134,7 +137,20 @@ theorem DirectDefinition.source (direct : DirectDefinition c e σ)
       cases checked
       exact Option.bind_eq_some_iff.mpr ⟨_,read,layout⟩
 
+/-- Recover the assignment result's layout without requiring the
+checker to preserve its type syntactically across coercion. -/
+theorem resultLayout {u : Check.Ty}
+    (read : c.tyAtRec c.unit s = some src) (ok : Check.compatible src u = true)
+    (numeric : BodyExpr.NumericRead c s σ) : lay c.st layDepth u = some σ := by
+  rw [← BodyExpr.compatibleLayout ok]
+  obtain ⟨_,hit,ly⟩ := Option.bind_eq_some_iff.mp numeric
+  cases Option.some.inj (hit.symm.trans read)
+  exact ly
+
 theorem DirectDefinition.term (direct : DirectDefinition c e σ)
+    {w z v} (run : (Check.exprAt d e w).run b = .ok (v,z))
+    (active : b.record = true) (slots : RhsSlots c b z e)
+    (ok : Check.compatible src v.ty = true)
     {outer : Option (Nat × Nat × Nat)} (same : q.toCx = scanCx { c with met := outer })
     (read : c.tyAtRec c.unit e.sp = some src) (pass : expected depth q (n+1) e = .ok ())
     (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ) :
@@ -142,8 +158,9 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
   have regular : BodyLimits.Failure.immediate q e = false := by
     rw [same]
     cases direct with
-    | boolean | suffixed =>
-      simp only [BodyLimits.Failure.immediate,Expr.k]; split <;> first | rfl | contradiction
+    | boolean | suffixed | minusSuffix =>
+      simp only [BodyLimits.Failure.immediate,Expr.k]
+      split <;> first | rfl | (rename_i bad; exact nomatch bad)
     | @integer s i ordinary | @negative s i _ ordinary =>
       simp only [BodyLimits.Failure.immediate,Expr.k,Expr.sp]
       split <;> first | rfl | contradiction | skip
@@ -181,6 +198,9 @@ theorem DirectDefinition.term (direct : DirectDefinition c e σ)
         simp only [Expr.sp] at bypass
         rcases bypass with eq | ⟨_,eq,off⟩ <;>
           simp only [tr, *, Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
+      | @minusSuffix s raw pos sign width numeric =>
+        exact minusSuffixTerm (c := c) (s := s) (mark := m) (outer := outer)
+          skip run active slots numeric (resultLayout read ok numeric) same pass
       | @suffixed s raw sign width numeric =>
         have digits : bvAt inner s = some (sign,width) := by
           change bvAt c s = _
@@ -400,11 +420,7 @@ theorem MemberDefinition.term (member : MemberDefinition c e σ)
     obtain ⟨room,clean⟩ := visited path pass
     rw [same] at room clean
     change 1 < n - BodyLimits.Failure.charge c s at room
-    have layout : lay c.st layDepth v.result.ty = some σ := by
-      rw [← BodyExpr.compatibleLayout ok]
-      obtain ⟨_,hit,ly⟩ := Option.bind_eq_some_iff.mp numeric
-      cases Option.some.inj (hit.symm.trans read)
-      exact ly
+    have layout := resultLayout read ok numeric
     apply (BodyExpr.readyOfValue (by cases form <;> simp [Expr.k]) ?_).2
     refine visitedValue (c := { c with met := outer }) (m := c.met) same pass read target ?_
     intro j inner enough _ skip
@@ -513,7 +529,13 @@ theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
     by_cases bits : ImmediateDefinition (home q key item) value σ
     · exact bits.term pass
     by_cases direct : DirectDefinition own value σ
-    · exact direct.term eq read pass (target (direct.source (d := checkDepth) assignment.run read ok))
+    · have active := ((Pass.step checkDepth).exprAt _ _).progress (b := true) assignment.run
+      have slots : RhsSlots own (BodyLayout.ConstantRows.entering assignment.before item)
+          assignment.after value :=
+        fun _ {_ _} site => (assignment.survives selected assigned site caller
+          (c := own) state owner rfl).2
+      exact direct.term (d := checkDepth) assignment.run (active.record.symm.trans assignment.active)
+        slots ok eq read pass (target (direct.source (d := checkDepth) assignment.run read ok))
     by_cases member : MemberDefinition own value σ
     · exact member.term assignment selected state rfl ok read eq pass (target member.1)
     have record : BodyLayout.ValueRecording (home q key item) value := by

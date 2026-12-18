@@ -2086,6 +2086,39 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
         BodyLimits.Failure.visit 1000 ⟨BodyStmt.scanCx busy,Thunk.mk fun _ => some back⟩
           24 (.value (matched nameA))
       | throw <| IO.userError "scanner missed the nested constant cycle site"
+  -- The translator folds the suffixed operand. The scanner still
+  -- charges the child's site, where malformed digits must be rejected.
+  for (raw,valid) in [("5i8",true),("__i8",false)] do
+    let digits : SExpr := .mk (.bitVec raw) ⟨1891,1895⟩
+    let value : SExpr := .mk (.unary .neg digits) ⟨1890,1895⟩
+    let setup := { table with
+      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+      constTys := table.constTys.insert "N" (.bv true 8)
+      body := Check.freshBody (.const false), inMono := false, within := none }
+    let .ok (_,assigned) := (Check.exprAt 32 value (some (.bv true 8))).run setup
+      | throw <| IO.userError "suffixed minus constant failed before digit validation"
+    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+    let subject := matched nameN
+    let .ok (_,post) := (Check.exprAt 32 subject none).run back
+      | throw <| IO.userError "match on suffixed minus constant did not check"
+    let cx := Cx.forCall post 0 "test" "test"
+    let scan := fun fuel => BodyLimits.Failure.visit 1000
+      ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some back⟩ fuel (.value subject)
+    let term := fun fuel => tr fuel .empty (fun _ => none) cx subject
+    if valid then
+      let .error ⟨.limit .bodyFuel,_,_,⟨1891,1895⟩,_⟩ := scan 6
+        | throw <| IO.userError "suffixed constant skipped the operand budget"
+      let .ok () := scan 7 | throw <| IO.userError "suffixed constant needed extra fuel"
+      let .error msg := term 5 | throw <| IO.userError "suffixed constant skipped the sign"
+      unless msg == exhausted do throw <| IO.userError "unexpected failure below six fuel"
+      let .ok result := term 6 | throw <| IO.userError "suffixed constant did not fold"
+      let .ok (.bv .signed .w8 bits) := TypedTLA.evalM elabCfg .empty (fun _ => none) result.tm.e
+        | throw <| IO.userError "suffixed constant lost its width"
+      unless bits == BitVec.ofNat 8 251 do throw <| IO.userError "suffixed constant lost its sign"
+    else
+      let .error ⟨.limit .bitDigits,_,_,⟨1891,1895⟩,_⟩ := scan 7
+        | throw <| IO.userError "suffixed constant hid the invalid digit site"
+      let .error _ := term 7 | throw <| IO.userError "suffixed constant accepted missing digits"
   let magnitude : SExpr := .mk (.int 128) ⟨1871,1874⟩
   let minimum : SExpr := .mk (.unary .neg magnitude) ⟨1870,1874⟩
   let negZero : SExpr := .mk (.unary .neg (.mk (.int 0) ⟨1871,1872⟩)) ⟨1870,1872⟩
@@ -5172,6 +5205,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.MemberDefinition.term,
   ``BodyStmt.Paths.constructorTerm,
   ``BodyStmt.Paths.definitionAtom,
+  ``BodyStmt.minusSuffixTerm,
+  ``BodyStmt.Paths.resultLayout,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
