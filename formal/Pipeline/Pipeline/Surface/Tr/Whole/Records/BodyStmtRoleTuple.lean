@@ -26,8 +26,8 @@ charged role, account for the surrounding calls and the resolver. -/
 structure ArmIntervals (cx : Cx) (d : Nat) (u z : St) (p : _root_.Surface.Pattern) : Prop where
   outside : ∀ sp, Charged sp p →
     Interval cx sp (BodyEntry.recordingStart cx.st) u ∧ Interval cx sp z cx.st
-  active : ∃ f : Slots.Focus, Active f u ∧ ∀ sp, Charged sp p →
-    ∀ i, i < d → ∀ path w, Walks (policy cx sp) f (Check.resolveCtorAt i path w)
+  active : ∃ f : Slots.Focus, Guard.Observed.Ready cx f u ∧ ∀ sp, Charged sp p →
+    ∀ i, i < d → ∀ path w, Walks (scopedRole cx sp) f (Check.resolveCtorAt i path w)
 
 open Guard.Observed RecordingFrame Slots BodyLimits.Occurrence
 
@@ -35,9 +35,9 @@ variable {cx : Cx} {d n : Nat} {b z : St} {sp : Span} {f : Focus}
   {qs : List (_root_.Surface.Pattern × Check.Ty)} {pats : List Check.IPat}
 
 private theorem apartChecks
-    (resolve : ∀ i, i < d → ∀ path w, Walks (policy cx sp) f (Check.resolveCtorAt i path w))
+    (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole cx sp) f (Check.resolveCtorAt i path w))
     (away : ∀ r ∈ qs, ByRole.Apart sp (visit n (.pat r.1)) .pattern)
-    (checks : (Guard.checkList d qs).run b = .ok (pats,z)) (start : Active f b) :
+    (checks : (Guard.checkList d qs).run b = .ok (pats,z)) (start : Guard.Observed.Ready cx f b) :
     Interval cx sp b z := by
   unfold Guard.checkList at checks
   induction qs generalizing b pats with
@@ -60,9 +60,9 @@ frame the head and transfer the extended prefix to the tail. -/
 theorem childIntervals
     (checks : (Guard.checkList d qs).run b = .ok (pats,z))
     (room : ∀ sp, ByRole.Room sp (alternatives n (qs.map Prod.fst)) 1 .pattern)
-    (start : Active f b)
+    (start : Guard.Observed.Ready cx f b)
     (resolve : ∀ row ∈ qs, ∀ sp, Charged sp row.1 →
-      ∀ i, i < d → ∀ path w, Walks (policy cx sp) f (Check.resolveCtorAt i path w))
+      ∀ i, i < d → ∀ path w, Walks (scopedRole cx sp) f (Check.resolveCtorAt i path w))
     (outside : ∀ row ∈ qs, ∀ sp, Charged sp row.1 →
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp z cx.st) :
     Guard.Each d (AtChild cx d) b qs := by
@@ -229,7 +229,7 @@ theorem ArmIntervals.payloadCases
   have away (r) (mem : r ∈ qs) :
       ByRole.Apart pos (visit level (.pat r.1)) .pattern :=
     (free.each (fun _ => ByRole.growsVisit) r.1 (List.mem_map_of_mem mem)).none ByRole.growsVisit
-  obtain ⟨active,first⟩ := resolve pos root d (Nat.lt_succ_self _) path _ hit start
+  obtain ⟨active,first⟩ := atSite (resolve pos root d (Nat.lt_succ_self _) path _) hit start
   have checked := apartChecks
     (fun j lt => resolve pos root j (Nat.lt_succ_of_lt lt)) away checks active
   have lex := resolvedScope hit
@@ -246,7 +246,7 @@ theorem ArmIntervals.payloadCases
         rintro rfl
         exact Nat.not_succ_le_zero 0 (free.bound (charged (ps := qs.map Prod.fst)
           (List.mem_map_of_mem mem) (charge level)))
-      have before := (resolve sp parent d (Nat.lt_succ_self _) path _ hit start).2
+      have before := (atSite (resolve sp parent d (Nat.lt_succ_self _) path _) hit start).2
       obtain ⟨left,right⟩ := outer.outside sp parent
       exact ⟨.seq left before,throughParent write diff .empty right⟩
 

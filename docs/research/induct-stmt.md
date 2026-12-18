@@ -932,6 +932,17 @@ scalar fallback, a direct type definition or an alias cache hit. Only
 successful uncached alias visits that fill their key still need a
 role interval. Disjoint expression walks also remain open.
 
+For a range alias `A` with lower bound `match true { x => 0 }` and
+upper bound `1`, the checker can resolve `A::K` to no constructor and
+still record `x`. The enclosing expression span says nothing about that
+binding. `ArmInputs.supported` checks the committed declaration tables
+at the watched pattern span. `MatchSteps.backed` carries that support
+into the initializer. `scopedRole` preserves support even across the
+selected pattern, whose own writes are allowed. `Backed.named` uses
+the shared slot traversal for subsequent lookups. The negative control
+reproduces the write, and `excludesAliasCollision` proves that a binding
+at the watched span in the same unit violates the alias premise.
+
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows
 and exhaustiveness check follow the pattern. `ArmIntervals.ofSchedule`
@@ -976,8 +987,9 @@ and recording intervals remain inputs to this theorem.
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
-`MatchSteps` still requires the uncached alias intervals, disjoint
-expression walks and two outer intervals for each charged pattern site.
+`MatchSteps` still requires pattern support at entry and in the final
+tables, uncached alias intervals, disjoint expression walks and two
+outer intervals for each charged pattern site.
 
 `ArmIntervals.descend` retains every charged role through expansion,
 including sites nested in a payload. `orderedRoute` pairs the reached
@@ -991,8 +1003,9 @@ uses `retainedAtLeaf` for its single scrutinee declaration.
 recover the full order of child visits. For each charged site inside a
 child, `childIntervals` frames the earlier checks in its prefix and the
 later checks in its suffix. It preserves each intermediate checker
-state, including any bindings introduced by earlier children. The
-pattern walk and resolver walks are still explicit outer premises.
+state, including any bindings introduced by earlier children.
+`patternRoles` proves the pattern walk. The resolver uses the
+supported alias visits described above.
 
 `scannedTuple` applies that result at the selected tuple in an
 ordered alternative. The scanner's replay and occurrence bounds and the

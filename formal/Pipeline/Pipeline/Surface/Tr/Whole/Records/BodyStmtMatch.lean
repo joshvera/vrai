@@ -870,10 +870,10 @@ theorem ArmIntervals.ofSchedule {cx : Cx} {f : Slots.Focus} {p : _root_.Surface.
     (row : BodyExpr.RowAt d arms y.ty target a w p e u z hint)
     (room : ∀ sp, Slots.ByRole.Room sp
       (BodyLimits.Occurrence.visit (level+2) (.expr (.mk (.match_ x arms) s))) 1 .pattern)
-    (start : Active f b)
+    (start : Guard.Observed.Ready cx f b)
     (children : ∀ sp, Charged sp p → ArmCalls cx sp f d level arms ∧
       (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit (level+1) (.expr x)) .pattern →
-        Walks (policy cx sp) f (Check.exprAt d x none)))
+        SiteWalk cx sp f (Check.exprAt d x none)))
     (outside : ∀ sp, Charged sp p →
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st) :
     ArmIntervals cx d u z p := by
@@ -916,7 +916,7 @@ theorem ArmIntervals.leaf {cx : Cx} {leaf : _root_.Surface.Pattern} {j}
   obtain ⟨f,start,walks⟩ := outer.active
   have frame (sp : Span) (cost : Charged sp leaf) :
       Interval cx sp (BodyEntry.recordingStart cx.st) a ∧ Interval cx sp m cx.st ∧
-      ∀ path, Walks (policy cx sp) f (Check.resolveCtorAt (j+2) path (some t)) :=
+      ∀ path, Walks (scopedRole cx sp) f (Check.resolveCtorAt (j+2) path (some t)) :=
     ⟨(outer.outside sp cost).1,(outer.outside sp cost).2,
       fun path => walks sp cost (j+2) (Nat.lt_succ_self _) path _⟩
   obtain ⟨kind,pos⟩ := leaf
@@ -927,7 +927,7 @@ theorem ArmIntervals.leaf {cx : Cx} {leaf : _root_.Surface.Pattern} {j}
     constructor
     · intro sp mem
       obtain ⟨before,_,resolve⟩ := frame sp (positionalCharge mem)
-      exact .seq before ((resolve path) atSite.hit start).2
+      exact .seq before (Guard.Observed.atSite (resolve path) atSite.hit start).2
     · intro sp mem
       exact (frame sp (positionalCharge mem)).2.1
   case named path xs other =>
@@ -935,7 +935,7 @@ theorem ArmIntervals.leaf {cx : Cx} {leaf : _root_.Surface.Pattern} {j}
     constructor
     · intro sp mem
       obtain ⟨before,_,resolve⟩ := frame sp (namedCharge mem)
-      exact .seq before ((resolve path) atSite.hit start).2
+      exact .seq before (Guard.Observed.atSite (resolve path) atSite.hit start).2
     · intro sp mem
       exact (frame sp (namedCharge mem)).2.1
 
@@ -1048,11 +1048,12 @@ open Guard.Observed RecordingFrame in
 All source arms run in the checker, even those skipped by dispatch. -/
 structure MatchSteps (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
     (arms : List _root_.Surface.Arm) (f : Slots.Focus) : Prop where
+  backed : Backed cx b
   calls : ∀ p e loc, _root_.Surface.Arm.mk p e loc ∈ arms →
     ∀ sp, Charged sp p →
       ArmInputs cx sp f d (checkDepth-3) arms ∧
       (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit ((checkDepth-3)+1) (.expr x)) .pattern →
-        Walks (policy cx sp) f (Check.exprAt d x none)) ∧
+        SiteWalk cx sp f (Check.exprAt d x none)) ∧
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st
 
 def MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
@@ -1077,7 +1078,7 @@ theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fu
   have calls := steps.calls p e loc mem
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   exact ArmIntervals.ofSchedule (level := checkDepth-3) first schedule row
-    (Guard.Observed.selectedSlotRoom selected here slot) active
+    (Guard.Observed.selectedSlotRoom selected here slot) ⟨active,steps.backed⟩
     (fun sp cost => ⟨⟨(calls sp cost).1,limit⟩,(calls sp cost).2.1⟩)
     (fun sp cost => by
       obtain ⟨left,right⟩ := (calls sp cost).2.2

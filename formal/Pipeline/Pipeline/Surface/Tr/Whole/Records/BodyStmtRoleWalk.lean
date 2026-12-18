@@ -12,50 +12,113 @@ open BodyLimits.Occurrence
 
 variable {c : Cx} {sp pos : Span} {k : Focus} {n d : Nat} {t : Check.Ty}
 
-theorem rolePassive : RolePassive (policy c sp) := by
-  intro f same b x z run
-  cases run
-  exact .inl (same b).2.2.2
+/-- A declaration can record an ordinary pattern even while the caller
+is specialized. Check its syntax at its own home and the watched span. -/
+def site (c : Cx) (sp : Span) : FocusFor .pattern :=
+  ⟨⟨c.unit,none,sp,none,none⟩,⟨c.unit,none,false,false⟩⟩
 
-theorem apartWrite (diff : pos ≠ sp) (role : Check.PatternRole) :
-    Walks (policy c sp) k
+/-- A child can need a different site from the parent. Retain support
+for every site supported by the committed declaration tables. -/
+def Backed (c : Cx) (s : St) : Prop :=
+  ∀ pos, Tables (site c pos) c.st → Tables (site c pos) s
+
+def Ready (c : Cx) (k : Focus) (s : St) := Active k s ∧ Backed c s
+
+def SiteWalk {α : Type} (c : Cx) (sp : Span) (k : Focus) (f : M α) :=
+  ∀ ⦃s x z⦄, f.run s = .ok (x,z) → Carries (policy c sp) (Ready c k) s z
+
+/-- Lift the extra invariant through the shared traversal. The selected
+pattern may write its own site, but must still preserve source support. -/
+def scopedRole (c : Cx) (sp : Span) (watch : Bool := true) : Policy where
+  checked f s := ∀ ⦃x z⦄, f.run s = .ok (x,z) →
+    Backed c s → Backed c z ∧ (watch = true → Interval c sp s z)
+  value _ _ _ _ _ := False
+
+theorem project {s z : St} {watch}
+    (steps : CommittedInterval (scopedRole c sp watch) s z) (src : Backed c s) :
+    Backed c z ∧ (watch = true → Interval c sp s z) := by
+  induction steps with
+  | empty => exact ⟨src,fun _ => .empty⟩
+  | checked run allow => exact allow run src
+  | finish _ _ _ allow => exact False.elim allow
+  | seq _ _ ih jh =>
+    obtain ⟨mid,left⟩ := ih src
+    obtain ⟨last,right⟩ := jh mid
+    exact ⟨last,fun h => .seq (left h) (right h)⟩
+
+theorem atSite {α : Type} {f : M α} (walk : Walks (scopedRole c sp) k f) :
+    SiteWalk c sp k f := by
+  intro b x z run start
+  obtain ⟨endState,steps⟩ := walk run start.1
+  obtain ⟨src,checked⟩ := project steps start.2
+  exact ⟨⟨endState,src⟩,checked rfl⟩
+
+theorem rolePassive {watch} : RolePassive (scopedRole c sp watch) := by
+  intro f same b x z run src
+  cases run
+  refine ⟨?_,fun _ => unchanged (f := modify f) (y := ()) rfl ?_⟩
+  · rw [same b]
+    intro pos h
+    have q := src pos h
+    exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
+  · rw [same b]
+
+theorem roleWrite {watch} (diff : watch = true → pos ≠ sp) (role : Check.PatternRole) :
+    Walks (scopedRole c sp watch) k
       (modify (fun b => { b with patternRoles := b.observePattern pos t role }) : M Unit) := by
   intro b x z run active
   refine ⟨?_,.checked run ?_⟩
   · cases run
     exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
-  · intro y a eq
-    cases eq
-    exact .inr ⟨pos,t,role,Safe.apart (.inr diff),rfl⟩
+  · intro y a eq src
+    refine ⟨?_,fun h => .checked eq ?_⟩
+    · cases eq
+      intro p hp
+      have q := src p hp
+      exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
+    · intro v m check
+      cases check
+      exact .inr ⟨pos,t,role,Safe.apart (.inr (diff h)),rfl⟩
+
+theorem apartWrite (diff : pos ≠ sp) (role : Check.PatternRole) :
+    Walks (scopedRole c sp) k
+      (modify (fun b => { b with patternRoles := b.observePattern pos t role }) : M Unit) :=
+  roleWrite (fun _ => diff) role
 
 theorem apartPattern {p : _root_.Surface.Pattern} {b z : St} {ip bound}
-    (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
+    (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
     (away : ByRole.Apart sp (visit n (.pat p)) .pattern)
-    (run : (Check.patternAt d p t bound).run b = .ok (ip,z)) (start : Active k b) :
-    Active k z ∧ Interval c sp b z := by
-  refine patternRoles (p := p) (n := n) rolePassive resolve ?_ t bound run start
+    (run : (Check.patternAt d p t bound).run b = .ok (ip,z)) (start : Ready c k b) :
+    Ready c k z ∧ Interval c sp b z := by
+  refine atSite (patternRoles (p := p) (n := n) rolePassive resolve ?_ t bound) run start
   intro s ty r charged
   exact apartWrite (by rintro rfl; exact charged away) r
 
-theorem enterScope : Walks (policy c sp) k Check.enter := by
+theorem enterScope : SiteWalk c sp k Check.enter := by
   intro b x a run active
   refine ⟨?_,unchanged run (by cases run; rfl)⟩
   cases run
-  exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
+  refine ⟨⟨active.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.1.mode⟩,?_⟩
+  intro p hp
+  have q := active.2 p hp
+  exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
 
-theorem leaveScope : Walks (policy c sp) k Check.leave := by
+theorem leaveScope : SiteWalk c sp k Check.leave := by
   intro b x a run active
   refine ⟨?_,unchanged run (by cases run; rfl)⟩
   cases run
-  exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
+  refine ⟨⟨active.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.1.mode⟩,?_⟩
+  intro p hp
+  have q := active.2 p hp
+  exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
 
 /-- Each sibling has its own temporary scope. Entering and leaving
 preserve the active sources and do not record a pattern role. -/
 theorem apartVisits {ps : List _root_.Surface.Pattern} {first b z : St}
-    (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
+    (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
     (away : ∀ p ∈ ps, ByRole.Apart sp (visit n (.pat p)) .pattern)
-    (runs : MatchRhs.Sibling.Visits d t first ps b z) (start : Active k b) :
-    Active k z ∧ Interval c sp b z := by
+    (runs : MatchRhs.Sibling.Visits d t first ps b z) (start : Ready c k b) :
+    Ready c k z ∧ Interval c sp b z := by
   induction runs with
   | nil => exact ⟨start,.empty⟩
   | @cons b z p ps a u m ip enter run _ leave _ ih =>
@@ -91,26 +154,27 @@ theorem separate (room : ByRole.Room sp (alternatives n (pre ++ p::post)) 1 .pat
 /-- Project only the active state through the selected check. Its
 own writes are allowed to affect the observation. -/
 theorem selectedActive {ip}
-    (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
-    (run : (Check.patternAt d p t none).run a = .ok (ip,m)) (start : Active k a) :
-    Active k m := by
-  let anyRole : Policy := ⟨fun _ _ => True, fun _ _ _ _ _ => True⟩
-  refine (patternRoles (P := anyRole) (k := k) (p := p) (n := 0) (d := d)
-    (fun _ _ _ => True.intro) ?_ ?_ t none run start).1
-  · intro i lt path w b x z ok active
-    exact ⟨(resolve i lt path w ok active).1,.checked ok trivial⟩
-  · intro s ty role _ b x z ok active
-    refine ⟨?_,.checked ok trivial⟩
-    cases ok
-    exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
+    (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
+    (run : (Check.patternAt d p t none).run a = .ok (ip,m)) (start : Ready c k a) :
+    Ready c k m := by
+  have skip : Walks (scopedRole c sp false) k (Check.patternAt d p t none) := by
+    refine patternRoles (n := 0) rolePassive ?_ ?_ t none
+    · intro i lt path w b x z ok active
+      refine ⟨(resolve i lt path w ok active).1,.checked ok ?_⟩
+      intro y u check src
+      exact ⟨(project (resolve i lt path w check active).2 src).1,by simp⟩
+    · intro s ty role _
+      exact roleWrite (by simp) role
+  obtain ⟨post,steps⟩ := skip run start.1
+  exact ⟨post,(project steps start.2).1⟩
 
 theorem branchIntervals
-    (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
+    (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
     (step : MatchRhs.Sibling.BranchAt d t b z p ps a m)
     (room : ByRole.Room sp (alternatives n ps) 1 .pattern)
     (cost : ByRole.Cost sp (visit n (.pat p)) 1 .pattern)
-    (start : Active k b) :
-    Active k a ∧ Interval c sp b a ∧ Interval c sp m z := by
+    (start : Ready c k b) :
+    Ready c k a ∧ Interval c sp b a ∧ Interval c sp m z := by
   cases step with
   | @first qs u ip run tail =>
     have sides := separate (pre := []) (post := qs) room cost
@@ -153,11 +217,11 @@ theorem descentCharge (path : MatchRhs.Sibling.Descent t leaf j s u d p b z)
 /-- Compose the two outside intervals at every group on the way
 to the selected leaf. No assumption on the leaf's own writes. -/
 theorem descentIntervals
-    (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
+    (resolve : ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w))
     (path : MatchRhs.Sibling.Descent t leaf j s u d p b z)
     (room : ByRole.Room sp (visit n (.pat p)) 1 .pattern)
-    (cost : Charged sp leaf) (start : Active k b) :
-    Active k s ∧ Interval c sp b s ∧ Interval c sp u z := by
+    (cost : Charged sp leaf) (start : Ready c k b) :
+    Ready c k s ∧ Interval c sp b s ∧ Interval c sp u z := by
   induction path generalizing n with
   | here => exact ⟨start,.empty,.empty⟩
   | @expand d ps pos b z p a m step below ih =>
@@ -184,8 +248,8 @@ theorem descentDepth (path : MatchRhs.Sibling.Descent t leaf j s u d p b z) : j 
 /-- A failed bare constructor lookup rolls back to the state at
 entry. Only a successful resolver run contributes to the prefix. -/
 theorem bareInterval {path : _root_.Surface.Path} {result}
-    (resolve : Walks (policy c sp) k (Check.resolveCtorAt d path (some t)))
-    (run : (bare d path t).run s = .ok (result,u)) (start : Active k s) :
+    (resolve : Walks (scopedRole c sp) k (Check.resolveCtorAt d path (some t)))
+    (run : (bare d path t).run s = .ok (result,u)) (start : Ready c k s) :
     Interval c sp s u := by
   rw [bare,StateT.run_bind,variantRun,BodyHistory.okBind] at run
   cases decl : variants s t with
@@ -200,6 +264,6 @@ theorem bareInterval {path : _root_.Surface.Path} {result}
       obtain ⟨x,m⟩ := pair
       rw [hit] at run
       cases run
-      exact (resolve hit start).2
+      exact (atSite resolve hit start).2
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

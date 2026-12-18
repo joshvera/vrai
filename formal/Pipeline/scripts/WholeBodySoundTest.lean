@@ -2702,6 +2702,58 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
       | throw <| IO.userError "wrong negated projection"
   IO.println "Checked nested index, component and negation operand slots"
 
+open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
+/-- A lower-bound match at home cannot bind the watched pattern in a
+supported alias, regardless of the spans of the surrounding expressions. -/
+theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : SExpr}
+    {loc s t : Span} {closed : Bool} :
+    ¬ Good ((BodyStmt.Guard.Observed.site c p.sp).home c.unit)
+      (TypeExpr.mk (.range (.mk (.match_ x [.mk p e loc]) s) hi closed) t) := by
+  intro src
+  rcases (Good.trange src).1 with bad | apart
+  · contradiction
+  obtain ⟨n,away⟩ := apart ⟨rfl,rfl⟩
+  rw [visit.eq_def] at away
+  dsimp only at away
+  have rows : ByRole.Grows p.sp
+      ([_root_.Surface.Arm.mk p e loc].forM fun a => visit n (.arm a)) .pattern :=
+    ByRole.growsList fun _ => ByRole.growsVisit
+  have rest := (away.seq ByRole.growsAdd (ByRole.Grows.seq ByRole.growsVisit rows)).2
+  have row := (rest.seq ByRole.growsVisit rows).2.each (fun _ => ByRole.growsVisit) _ (.head _)
+  cases n with
+  | zero =>
+    obtain ⟨_,_,run,_⟩ := row
+    rw [visit] at run
+    contradiction
+  | succ n =>
+    rw [visit.eq_def] at row
+    obtain ⟨a,b,run,same⟩ := (row.seq ByRole.growsVisit ByRole.growsVisit).1
+    have cost := patternCost p a b run
+    change b.count (ByRole.pin p.sp .pattern) = a.count (ByRole.pin p.sp .pattern) at same
+    omega
+
+#eval show IO Unit from do
+  let watched : Span := ⟨3110,3111⟩
+  let path : _root_.Surface.Path := ⟨[⟨"A",3130,3131⟩,⟨"K",3133,3134⟩],3130,3134⟩
+  for collision in [false,true] do
+    let pos := if collision then watched else (⟨3112,3113⟩ : Span)
+    let pat := Pattern.mk (.path ⟨[⟨"x",pos⟩],pos⟩) pos
+    let lo : SExpr := .mk (.match_ (.mk (.bool true) ⟨3105,3109⟩)
+      [.mk pat (.mk (.int 0) ⟨3117,3118⟩) ⟨3110,3118⟩]) ⟨3100,3120⟩
+    let ty := TypeExpr.mk (.range lo (.mk (.int 1) ⟨3123,3124⟩) true) ⟨3100,3124⟩
+    let b : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test"
+        names := ({} : Std.HashMap String Check.TypeName).insert "A" (.alias ty 0) }
+    let slot := fun (st : Check.St) (s : Span) => st.patternRoles.get? (none,0,s.lo,s.hi)
+    unless (slot b watched).isNone && (b.aliasTys.get? "A").isNone do
+      throw <| IO.userError "alias control requires empty role and alias slots"
+    let .ok (none,z) := (Check.resolveCtorAt 40 path none).run b
+      | throw <| IO.userError "A::K did not resolve to a non-constructor"
+    unless (z.aliasTys.get? "A").isSome && slot z pos == some (.bool,.binding) &&
+        (slot z watched).isSome == collision do
+      throw <| IO.userError "uncached alias bound recorded the wrong pattern site"
+  IO.println "Checked disjoint and colliding lower-bound patterns during uncached alias resolution"
+
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
@@ -3154,6 +3206,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.patternRoles,
   ``BodyStmt.Annotation.namedRoleMiss, ``BodyStmt.Guard.Observed.AliasIntervals.resolve,
   ``BodyStmt.StmtPath.checkerDepth,
+  ``BodyStmt.Guard.Observed.project,
+  ``BodyStmt.Guard.Observed.atSite,
+  ``BodyStmt.Guard.Observed.roleWrite,
+  ``BodyStmt.Guard.Observed.Backed.named,
+  ``excludesAliasCollision,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

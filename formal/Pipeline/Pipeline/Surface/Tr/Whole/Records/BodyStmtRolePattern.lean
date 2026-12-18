@@ -11,8 +11,7 @@ open BodyHistory.RecordingFrame BodyHistory.Slots
 open BodyLimits.Occurrence
 
 def RolePassive (P : Policy) : Prop :=
-  ∀ f : St → St, (∀ b, (f b).tyAt = b.tyAt ∧ (f b).wantAt = b.wantAt ∧
-    (f b).monoWant = b.monoWant ∧ (f b).patternRoles = b.patternRoles) →
+  ∀ f : St → St, (∀ b, f b = { b with body := (f b).body }) →
     ∀ b, P.checked (modify f : M Unit) b
 
 /-- Each write is justified at a
@@ -43,7 +42,7 @@ theorem RolePassive.bindName (ok : RolePassive P) (name ty plain) :
   refine ⟨?_,.checked run ?_⟩
   · cases run
     exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
-  · apply ok; intro; exact ⟨rfl,rfl,rfl,rfl⟩
+  · apply ok; intro; rfl
 
 private theorem writeStep {s b : St} {role : Check.PatternRole}
     (writes : RoleWrites P k p) (h : BodyHistory.RecordingFrame.Prefix P k s b) :
@@ -139,7 +138,7 @@ private theorem roleScope (ok : RolePassive P) (enter : Bool) :
     refine ⟨?_,.checked run ?_⟩
     · cases run
       exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
-    · apply ok; intro; exact ⟨rfl,rfl,rfl,rfl⟩
+    · apply ok; intro; rfl
 
 theorem alternativeRoles (ok : RolePassive P)
     (children : ∀ q ∈ ps, ∀ names, Walks P k (Check.patternAt d q t names)) :
