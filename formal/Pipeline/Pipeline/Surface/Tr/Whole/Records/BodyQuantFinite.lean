@@ -226,5 +226,35 @@ theorem Enumerates.symbolicPower {dom : Tm Φ Γ (.set τ)} (h : Enumerates dom 
   rw [Tm.powerset,evalM,h.run]
   simp only [IR.canonSet_inc h.ordered]
 
+/-- The allowance for a set field pays for both dispatches before
+entering the element type. Both translator branches denote all of
+its subsets, with the same saturated cardinality. -/
+theorem Domain.set (child : Domain d a Φ Γ c t) : Domain d a Φ Γ c (.set t) := by
+  intro n τ m lay scan
+  obtain ⟨σ,rfl,layout⟩ := setLayout lay
+  match n with
+  | 0 | 1 => have := scan.size; contradiction
+  | k+2 =>
+    change Counted d a ((Sizing.ofType a k .typeDom t).next
+      (fun i => Sizing.count (boundedPow 2 i))) m at scan
+    obtain ⟨i,element,done⟩ := scan.next
+    have size := done.size
+    change Except.ok (boundedPow 2 i) = _ at size
+    cases size
+    obtain ⟨dom,xs,run,values,len⟩ := child layout element
+    have count : cap (powersetVals xs).length = cap (boundedPow 2 i) := by
+      rw [powerCount values.ordered]
+      exact capPower rfl len
+    obtain ⟨ts,hit,_,runs⟩ := values.closed "a binder over sets"
+    rw [typeDom.eq_def]
+    change ∃ u ys, tyDom (k+1) Φ Γ c (.set t) = .ok ⟨.set (.set σ),u⟩ ∧
+      Enumerates u ys ∧ cap ys.length = _
+    rw [tyDom.eq_def]
+    simp only [run,Bind.bind,Except.bind,setElem,STm.at,Tm.at?,↓reduceDIte,Tm.cast,
+      pure,Except.pure,hit]
+    split
+    · exact ⟨_,_,rfl,values.symbolicPower,count⟩
+    · exact ⟨_,_,rfl,values.literalPower runs,count⟩
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

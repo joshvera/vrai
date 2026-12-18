@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 224, derive listed sets from the element domain
+
+The two dispatches in `Listed.Domain.set` leave exactly the element
+scan. Literal subsets and the symbolic powerset yield the same
+quotable values and capped count. `nestedBooleanSets` applies the
+result twice inside an option. A selected predicate enumerates the
+17 alternatives and translates under a shadowing second binder.
+The integration audit verified 157 reports.
+
 ## Checkpoint 223, equate literal and symbolic powerset evaluation
 
 The translator materializes sublists in a different order from the

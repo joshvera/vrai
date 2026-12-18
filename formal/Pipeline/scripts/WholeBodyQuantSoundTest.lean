@@ -49,6 +49,8 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
       (.in_ (.mk (.set [.mk (.bool true) ⟨i+5,i+9⟩]) ⟨i+4,i+10⟩)) ⟨i,i+10⟩
   let sets := TypeExpr.mk (.path (path "Set" 410) [ty "Bool" 414]) ⟨410,419⟩
   let maps := TypeExpr.mk (.path (path "Map" 400) [ty "Bool" 404,sets]) ⟨400,420⟩
+  let setsOfSets := TypeExpr.mk (.path (path "Set" 407) [sets]) ⟨407,420⟩
+  let optSets := TypeExpr.mk (.path (path "Option" 400) [setsOfSets]) ⟨400,421⟩
   let opt := TypeExpr.mk (.path (path "Option" 400) [ty "Bool" 407]) ⟨400,412⟩
   let typed (te : TypeExpr) : Binder :=
     .mk (.mk (.path (path "x" 396)) ⟨396,397⟩) (.type te) ⟨396,te.sp.hi⟩
@@ -69,6 +71,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
     ("single",[binder 396],some .bool), ("shadow",[binder 396,binder 426],some .bool),
     ("typed Bool",[typed (ty "Bool" 400),binder 426],some .bool),
     ("typed map",[typed maps,binder 426],some (.map .bool (.set .bool))),
+    ("optional sets of sets",[typed optSets,binder 426],some (.option (.set (.set .bool)))),
     ("listed option",[typed opt,binder 426],some (.option .bool)),
     ("option pair",[typed somePair,binder 426],some (.option (.tuple [.bool,.bool]))),
     ("nested tuple",[typed tuple,binder 426],some (.tuple [.bool,.tuple [.bool,.bool]])),
@@ -137,6 +140,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
         let count := match actual with
           | .option (.tuple [.bool,.def_ 1]) => 1 + 2 * (atoms.getD []).length
           | .option (.tuple _) => 5
+          | .option (.set (.set .bool)) => 17
           | .option _ => 3
           | .def_ 1 => 6
           | .def_ 2 => 7
@@ -985,6 +989,12 @@ private theorem twiceListed {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty} {xs : List Val
   obtain ⟨ys,hit,len,_⟩ := inner.symbolicPower.closed "a binder over a type"
   exact ⟨ts,ys,read,hit,by rw [len,Listed.powerCount inner.ordered,Listed.powerCount h.ordered]⟩
 
+/-- A listed option requests the set through tyVals, so this uses
+the closed-elements branch as well as the set-domain recursion. -/
+private theorem nestedBooleanSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {c : Cx} {d : Nat} : ListedValues d a Φ Γ c (.option (.set (.set .bool))) :=
+  ListedValues.option (Listed.Domain.listed (Listed.Domain.set (Listed.Domain.set Listed.Domain.bool)) .set)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1040,6 +1050,7 @@ private theorem twiceListed {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty} {xs : List Val
     ``Listed.capPower, ``subsetCount, ``partialMapCount,
     ``Listed.Enumerates.closed, ``Listed.Domain.listed, ``Listed.Domain.bool, ``quotedBooleanSet,
     ``Listed.powerCount, ``Listed.Enumerates.literalPower, ``Listed.Enumerates.symbolicPower, ``twiceListed,
+    ``Listed.Domain.set, ``nestedBooleanSets,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
