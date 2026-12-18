@@ -163,7 +163,7 @@ theorem ValueRecording.rootSlot (ok : ValueRecording c e) : RootRecording c e :=
 
 theorem ValueRun.checkedValue (run : ValueRun d b e want z) (saved : Saved c z e.sp) :
     CheckedValue c e := by
-  obtain ⟨record,stable,_⟩ := saved
+  obtain ⟨record,stable,_,_⟩ := saved
   obtain ⟨_,_,body,_⟩ := run.body
   refine ⟨⟨_,_,_,_,_,body⟩,?_⟩
   obtain ⟨_,run | run⟩ := run

@@ -41,7 +41,7 @@ theorem committedDeclaration (ok : RootRecording c (.mk (.struct p ts rows base)
   · exact .inl directHit
   refine .inr ⟨noStruct hit,?_⟩
   intro clean
-  obtain ⟨active,stable,free⟩ := saved
+  obtain ⟨active,stable,free,_⟩ := saved
   have eq := Prod.mk.inj (mode.trans (resOwner note))
   have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
   have on := wrote.record.symm.trans (post.record.symm.trans active)

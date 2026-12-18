@@ -51,7 +51,7 @@ theorem committedShorthand (ok : RootRecording c (.mk (.struct p ts rows base) s
   obtain ⟨d,b,w,z,run,valid,expect,unit,later,saved⟩ := ok.visit
   obtain ⟨_,_,body,_⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
-  obtain ⟨active,stable,free⟩ := saved
+  obtain ⟨active,stable,free,_⟩ := saved
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>

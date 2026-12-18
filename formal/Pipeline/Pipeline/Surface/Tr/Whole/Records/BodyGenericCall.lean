@@ -86,7 +86,7 @@ def ResolutionRoot (c : ScanCx) (e : Expr) : Prop :=
     ((z.inMono || z.synthetic) = false → NoOverlap c z)
 
 theorem RootRecording.resolution {c e} (ok : RootRecording c e) : ResolutionRoot c e := by
-  obtain ⟨_,_,_,_,run,_,_,unit,later,active,stable,free⟩ := ok.visit
+  obtain ⟨_,_,_,_,run,_,_,unit,later,active,stable,free,_⟩ := ok.visit
   exact ⟨_,_,_,_,run,unit,later,active,fun special => (stable.1 special).1,free⟩
 
 namespace Specialized

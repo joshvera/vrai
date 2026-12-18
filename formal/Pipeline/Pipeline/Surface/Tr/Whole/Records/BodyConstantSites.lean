@@ -243,7 +243,7 @@ theorem Visit.saved (v : Visit st p.declared k row x)
   have miss : v.after.monoTy.get? (c.key,row.valueUnit,x.sp.lo,x.sp.hi) = none := h.stored.1
   have unit : v.after.cur = row.valueUnit := h.cur
   refine ⟨v.active,⟨fun on => by rw [off] at on; contradiction,?_⟩,
-    fun _ site _ => h.vacant.owner site⟩
+    (fun _ site _ => h.vacant.owner site),fun _ => .inl h.within⟩
   simp only [Cx.tyAtRec,BodyStmt.TypeWrite.slot,off,miss,unit,Bool.false_eq_true,↓reduceIte]
   rfl
 

@@ -238,11 +238,8 @@ theorem interval {f : FnItem} {outer}
   intro x u charge protect
   obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := u) (e := x) (BodyStmt.plainAt visit)
     ordinary eq enter charge protect
-  have keep := committed selected visit cost localRun
-  refine ⟨keep.typed.active,keep.survives rfl (keep.unit.trans unit).symm key.symm,?_⟩
-  intro off name _
-  rw [← key]
-  exact keep.noShadow off name
+  obtain ⟨keep,empty⟩ := committedWithTables selected visit cost localRun
+  exact Saved.ofCommitted keep empty key unit
 
 theorem returned {f : FnItem} {outer}
     (evidence : RecordedSuffix g model c f act xs tail)
