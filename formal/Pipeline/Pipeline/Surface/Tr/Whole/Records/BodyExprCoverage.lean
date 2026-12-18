@@ -2719,6 +2719,48 @@ theorem Anchored.initializer {fs first m f y out}
     exact term.keep (fun x i => right x (List.mem_append_right _ i))
       (post.keep (fun x i => right x (List.mem_append_left _ i)) h)
 
+private theorem keepWritten {fs gs z} {k : Focus} (rows : BodyRecords.RowChecks d fs b gs z)
+    (ok : Good k gs) (h : State k b) : State k z := by
+  induction rows with
+  | nil => exact h
+  | cons _ checked _ ih =>
+    apply ih (fun _ mem => ok _ (.tail _ mem))
+    cases checked with
+    | explicit run =>
+      exact ((Slots.step d).exprAt _ _ ((ok _ (.head _)).2 _ rfl) h run).1
+    | shorthand run _ => exact ((Slots.step d).pathExprAt (k := k) _ _ trivial h run).1
+
+/-- The selected child can sit between shorthand fields in either a
+struct row or a variant payload. Keep its input through allocation
+and its output through the spread or the final constructor write. -/
+theorem Anchored.written {f}
+    (parent : Anchored rs c (d+4) b (.mk (.struct p args fields base) sp) w)
+    (field : BodyRecords.WrittenField d b p args fields base sp w a name e f) :
+    Enclosed rs c d a e (some f.ty) := by
+  obtain @⟨pre,tail,first,fs,_,_,_,_,_,_,body,_,route,rfl,earlier,_,run,later⟩ := field
+  refine parent.recordChild (ls := pre) (name := name) (rest := tail ++ spreadRows base)
+    body (by simp only [List.append_assoc,List.cons_append]) run
+    (route.before.1.trans earlier.progress).record ?_ ?_
+  · intro k types left h
+    apply keepWritten earlier left
+    have beginRow : ∀ {u}, BodyRecords.RowStart d p args b u → State k u := by
+      rintro _ (rfl | ⟨_,_,_,_,_,_,inst⟩)
+      · exact h
+      exact ((Slots.step d).instGenericAt _ _ _ types h inst).1
+    cases route with
+    | record start => exact beginRow start
+    | named start ctor => exact ((Slots.step d).resolveCtorAt _ _ (beginRow start) ctor).1
+  · intro k right h
+    have last := keepWritten later (fun x i => right x (List.mem_append_left _ i)) h
+    cases route with
+    | named _ _ _ _ note => exact (Slots.Safe.noteRes (k := k) _ _ trivial last note).1
+    | record _ _ finish =>
+      cases finish with
+      | whole => exact last
+      | update check =>
+        exact ((Slots.step d).exprAt _ _ ((right _ (List.mem_append_right _ (.head _))).2 _ rfl)
+          last check).1
+
 theorem StructSlot.enclosed (slot : StructSlot rs c d a e w) : Enclosed rs c d a e w := by
   obtain ⟨_,_,_,_,_,_,_,_,_,_,parent,pos⟩ := slot
   cases pos with

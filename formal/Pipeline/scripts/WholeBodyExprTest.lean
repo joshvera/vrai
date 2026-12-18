@@ -1354,6 +1354,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.braceTerm,
     ``BodyUse.braceConstruction,
     ``writtenIndices,
+    ``Anchored.written,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
