@@ -693,6 +693,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``constantAtPath,
     ``BodyUse.committedAddress,
     ``BodyUse.constantRecording,
+    ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,

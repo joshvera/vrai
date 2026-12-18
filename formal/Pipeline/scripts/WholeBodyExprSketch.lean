@@ -43,6 +43,16 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   have history : TypeHistory rs c := histories c
   have recording : LayoutRecording rs c := history.layouts reached.selected budget
   have read : RecordedLayout c s target := reached.directRead recording rawLayout
+  have constant : ∀ {p : _root_.Surface.Path} {key a pos}, kind = .path p →
+      (Check.noteRes p.span (.const key)).run b = .ok ((),a) →
+      (Check.constTyAt (depth-1) key pos).run a = .ok (r.ty,z) →
+      ConstantResult n Φ Γ c target p s := by
+    intro p key a pos eq write look
+    subst kind
+    apply reached.constantTerm (scans c) read write look
+    intro q j item x t same free found assigned slot layout pass
+    have saved := reached.constantRecording same found assigned
+    sorry -- [constReplay] translate the assigned value at its scanned destination in the caller environment
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain
@@ -61,10 +71,11 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       · obtain ⟨raw,rfl⟩ := suffix
         exact reached.markedSuffix budget read want room
       refine reached.markedPaths (scans c) want seen ?_
-      intro remaining
-      obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
-      refine reached.markedFields (scans c) want ?_
-      sorry -- [effectiveMeet] marked pending calls, constant replay and other remaining forms
+      rintro (remaining | ⟨p,key,a,pos,rfl,write,look⟩)
+      · obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+        refine reached.markedFields (scans c) want ?_
+        sorry -- [effectiveMeet] marked pending calls and other remaining non-path forms
+      simpa only [ConstantResult,want] using constant rfl write look
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
@@ -107,14 +118,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         have recorded := reached.path.bodyRecording reached.selected checked
         exact lexicalRead reached.toFrame plain (resolved.read recorded write) visible
       | const home name declared write look =>
-        have hit := reached.constantRead (scans c) write look
-        obtain ⟨_,seen⟩ := (scans c).pathValue .simple reached.path
         refine ⟨target,rawLayout,?_⟩
-        rw [tr,plain]
-        apply constantAtPath (mark := c.met) seen (by simp [BodyLimits.Failure.charge,plain]) hit read
-        intro q j item x t same free found assigned slot layout pass
-        have saved := reached.constantRecording same found assigned
-        sorry -- [constReplay] translate the assigned value at its scanned destination in the caller environment
+        simpa only [ConstantResult,plain] using constant rfl write look
       | atom _ _ _ _ ctx _ =>
         rw [reached.path.noModelConst] at ctx
         contradiction

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 332
+# F0019 expression induction, #440 checkpoint 333
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 333, one destination goal for both constant routes
+
+`BodyUse.constantTerm` reads the conversion marker and derives the
+exact path fuel from the scan. An ordinary read keeps the existing
+marker. A marked read spends the conversion step and marks the
+expression span before translating the assignment. Both routes
+now use the same `constReplay` step. The remaining `effectiveMeet`
+case excludes paths.
+
+The sketch has **13** named obligations. The checked modules have no
+admissions. All 1111 expression reports pass. The remaining constant
+step is to translate the assigned expression at its destination using
+the committed value recording.
 
 ### Checkpoint 332, recover the committed constant value check
 

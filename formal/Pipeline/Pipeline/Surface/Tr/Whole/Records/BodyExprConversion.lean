@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
-import Pipeline.Surface.Tr.Whole.Records.BodyExprResolution
+import Pipeline.Surface.Tr.Whole.Records.BodyExprShort
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 
@@ -315,6 +315,39 @@ theorem PathForm.marked {k} (form : PathForm p kind)
   have same : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked]
   change tr (k+1) Φ Γ marked _ = trPath k Φ Γ marked _ _
   cases form <;> rw [tr] <;> simp only [hit,same,Bool.false_eq_true,↓reduceIte]
+
+/-- A marked path owes the inner translation with the conversion
+already paid. An ordinary path keeps the original marker and fuel. -/
+def ConstantResult (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
+    (p : _root_.Surface.Path) (s : Span) : Prop :=
+  match c.wantAtRec c.unit s with
+  | none => ∃ t, tr (n+1) Φ Γ c (.mk (.path p) s) = .ok ⟨τ,t⟩
+  | some _ => ∃ t, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) s) = .ok ⟨τ,t⟩
+
+theorem BodyUse.constantTerm {key pos depth}
+    (here : BodyUse rs d b (.mk (.path p) s) w v z result out (n+1) Φ Γ c τ)
+    (trace : ScanTrace rs c) (read : RecordedLayout c s τ)
+    (note : (Check.noteRes p.span (.const key)).run b = .ok ((),a))
+    (lookup : (Check.constTyAt depth key pos).run a = .ok (v.ty,z))
+    (child : ConstantDestination Φ Γ c s key τ (n+1 - BodyLimits.Failure.charge c s - 2)
+      (if (c.wantAtRec c.unit s).isSome then some (c.unit,s.lo,s.hi) else c.met)) :
+    ConstantResult n Φ Γ c τ p s := by
+  obtain ⟨_,seen⟩ := trace.pathValue .simple here.path
+  have room := (PathForm.paid .simple seen).1
+  have hit := here.constantRead trace note lookup
+  unfold ConstantResult
+  cases want : c.wantAtRec c.unit s with
+  | none =>
+    simp [BodyLimits.Failure.charge,want] at room child
+    obtain ⟨k,rfl⟩ : ∃ k, n = k+1 := ⟨n-1,by omega⟩
+    simp only [Nat.add_sub_cancel] at child
+    rw [tr,want]
+    exact constantAtPath (mark := c.met) seen (by simp [BodyLimits.Failure.charge,want]) hit read child
+  | some dst =>
+    simp [BodyLimits.Failure.charge,want] at room child
+    obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+    rw [PathForm.marked .simple want]
+    exact constantAtPath seen (by simp [BodyLimits.Failure.charge,want]) hit read child
 
 /-- Resolve the local at its path span, preserving local shadowing of
 self when the enclosing expression has a conversion marker. -/
