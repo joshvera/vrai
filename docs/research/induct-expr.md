@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 277
+# F0019 expression induction, #440 checkpoint 278
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 278, unique getter owner source
+
+`GetterOwner.soleOwner` applies the selected declaration-key
+uniqueness twice, first across units and then within the file. Any
+declaration of the same nominal key must be the original struct,
+including when its parameters are nonempty. 15 open.
 
 ### Checkpoint 277, getter headers from concrete declarations
 
