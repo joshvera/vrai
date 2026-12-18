@@ -11,10 +11,16 @@ open BodyHistory
 
 variable {s t u : St} {locked : Bool}
 
+/-- Registration copies a spec out of its file. Track availability in
+either place across that pass and all subsequent checker visits. -/
+def available (s : St) (u : Nat) (spec : _root_.Surface.SpecItem) : Prop :=
+  _root_.Surface.Item.spec spec ∈ s.units[u]!.file.items ∨
+    ∃ key, s.specs.get? key = some (spec,u)
+
 /-- The early passes can install types and constants. Only the
 separate derived-field pass can change the method rows. -/
 def indexes (locked : Bool) (s : St) :=
-  (if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain)
+  (if locked then some (s.units,s.consts,s.names,s.genericStructs,s.genericTypes,s.plain,s.model,available s)
    else none, s.derived)
 
 def target : Res → Option String

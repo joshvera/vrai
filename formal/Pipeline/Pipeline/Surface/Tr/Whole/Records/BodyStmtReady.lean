@@ -38,7 +38,7 @@ private theorem drainSources {n vs} (run : (queue n).run s = .ok (vs,t))
   exact here
 
 private theorem visitSources (p : Phases w) :
-    Pass.Located p.defined ∧ ∀ v ∈ w.visits, Pass.Located v.before := by
+    Pass.Located p.defined ∧ Pass.Located p.drained ∧ ∀ v ∈ w.visits, Pass.Located v.before := by
   have init : Pass.Located w.source := by
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
     simp [Pass.Located,BodyEntry.recordingStart]
@@ -50,14 +50,20 @@ private theorem visitSources (p : Phases w) :
   have early := drainSources p.first (List.forall_mem_append.mp pre).2 (direct.effect.located first)
   have model : Pass.Progress true p.defined p.lowered :=
     (show Pass.Safe (Check.inUnit 0 (Check.lowerModel false)) by checker_effect).progress p.model
-  refine ⟨early.1,?_⟩
+  have last := drainSources p.second late (model.located early.1)
+  refine ⟨early.1,last.1,?_⟩
   exact List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr
     ⟨fun v h => (direct.steps v h).1.located first,early.2⟩,
-    (drainSources p.second late (model.located early.1)).2⟩
+    last.2⟩
+
+theorem Ready.final (p : Phases w) : Ready st st := by
+  refine ⟨rfl,?_⟩
+  rw [w.output,p.finished]
+  exact (visitSources p).2.1
 
 theorem Ready.visit (mem : v ∈ w.visits) : Ready st (v.job.localState v.before) := by
   obtain ⟨p⟩ := phases w
-  have located := (visitSources p).2 v mem
+  have located := (visitSources p).2.2 v mem
   obtain ⟨xs,ys,eq⟩ := List.append_of_mem mem
   have chain := Log.sequence p
   have all := w.completed

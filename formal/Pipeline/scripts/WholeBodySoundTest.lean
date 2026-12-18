@@ -3705,6 +3705,22 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
   IO.println "Checked caller and declaration pattern owners for the same range annotation"
 
 #eval show IO Unit from do
+  let sp : SpecItem := ⟨⟨"S",2100,2101⟩,[],⟨2095,2103⟩⟩
+  let unit : Check.SrcUnit := { (default : Check.SrcUnit) with pre := "lib::", file := ⟨[.spec sp]⟩ }
+  let start : Check.St := { units := #[default,unit], model := default }
+  let .ok ((),registered) := Check.declareSpecs.run start
+    | throw <| IO.userError "spec registration failed"
+  let some (decl,1) := registered.specs.get? "lib::S"
+    | throw <| IO.userError "registered spec lost its source unit"
+  unless decl.name.text == "S" && decl.span == sp.span do
+    throw <| IO.userError "registered spec lost its source declaration"
+  let .error diag := Check.declareSpecs.run registered
+    | throw <| IO.userError "spec registration overwrote a live key"
+  unless diag.msg == "spec S is declared twice" do
+    throw <| IO.userError "unexpected duplicate spec diagnostic"
+  IO.println "Checked spec origin after registration and rejected a duplicate key"
+
+#eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
   let q := Pattern.mk (.path ⟨[⟨"other",⟨2116,2121⟩⟩],⟨2116,2121⟩⟩) ⟨2116,2121⟩
@@ -4248,6 +4264,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.BodyCharge.other,
   ``BodyStmt.Guard.Observed.BodyCharge.assignment,
   ``matchAssignmentApart,
+  ``BodyStmt.Guard.Observed.transfer,
+  ``BodyStmt.Guard.Observed.backedOfReady,
+  ``BodyStmt.Guard.Observed.finalTables,
+  ``BodyStmt.Log.Safe.declareSpecs,
+  ``BodyStmt.Sites.Ready.final,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

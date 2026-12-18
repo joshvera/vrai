@@ -1135,7 +1135,12 @@ For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
 still record `x`. The enclosing expression span says nothing about that
 binding. `MatchSteps.calls` asks for support in the committed declaration
-tables at the watched pattern span. `MatchSteps.backed` carries that support
+tables at the watched pattern span. `finalTables` transfers support from
+the end of declarations to the final state. `Log.available` tracks each
+spec in the file or in the installed table. A fresh registration preserves
+that set, and a duplicate key fails before the update. `Sites.Ready.final`
+locates generic and builtin impls after both queue drains.
+`MatchSteps.backed` carries that support
 into the initializer. `scopedRole` preserves support even across the
 selected pattern, whose own writes are allowed. `Backed.named` uses
 the shared slot traversal for subsequent lookups. The negative control
