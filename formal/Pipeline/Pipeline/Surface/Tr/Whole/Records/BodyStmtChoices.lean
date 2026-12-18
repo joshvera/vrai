@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhs
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtKeys
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtConstants
 
 /-! F0019, #440. A map draw has two value children and, only when
 enumeration succeeds, one smaller visit to the value set. -/
@@ -78,7 +78,11 @@ def PlainRange (c : Cx) (keys : SExpr) : Prop :=
 def PlainSet (c : Cx) (keys : SExpr) (κ : Ty) : Prop :=
   ∃ es s, keys = .mk (.set es) s ∧ c.wantAtRec c.unit s = none ∧ c.tyAt s = .ok (.set κ)
 
-/-- Plain ranges and set literals need only their indexed child observations.
+def PlainConstant (c : Cx) (keys : SExpr) : Prop :=
+  ∃ k s sp key, keys = .mk k s ∧ ConstantPath k sp ∧ c.wantAtRec c.unit s = none ∧
+    c.resAtRec c.unit sp = some (.const key)
+
+/-- Plain ranges, set literals and constants need only their child observations.
 Keep the committed visit and scanner result available in every case. -/
 structure KeyChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
   bounds : ∀ {Γ c n d z e w l h incl s vals p m κ},
@@ -91,9 +95,15 @@ structure KeyChildren (rs : RequestRoots st) (Φ : FnTyEnv) : Prop where
     PicksScan (scanCx c) n (.mk (.set es) s) vals →
     Operand c Γ d z (.mk (.set es) s) none p m (n-1) κ →
     c.wantAtRec c.unit s = none → c.tyAt s = .ok (.set κ) → SetChildren Φ Γ c κ (n-1-1) es
+  constant : ∀ {Γ c n d z e w k s vals p m κ sp key},
+    DrawRun rs Γ c n (d+4) z e w → Maps e (.mk k s) vals →
+    PicksScan (scanCx c) n (.mk k s) vals →
+    Operand c Γ d z (.mk k s) none p m (n-1) κ →
+    ConstantPath k sp → c.wantAtRec c.unit s = none → c.resAtRec c.unit sp = some (.const key) →
+    ConstantValues Φ Γ c κ s key (n-1-2)
   other : ∀ {Γ c n d z e w keys vals p m κ}, DrawRun rs Γ c n (d+4) z e w → Maps e keys vals →
     PicksScan (scanCx c) n keys vals → Operand c Γ d z keys none p m (n-1) κ →
-    ¬ PlainRange c keys → ¬ PlainSet c keys κ →
+    ¬ PlainRange c keys → ¬ PlainSet c keys κ → ¬ PlainConstant c keys →
     ∀ dom : Tm Φ Γ (.set κ), tr (n-1) Φ Γ c keys = .ok ⟨.set κ,dom⟩ →
     dom.e ≠ .setEmpty → (∀ x, dom.e ≠ .var x) → Observed c keys dom
 
@@ -106,7 +116,11 @@ theorem observations (children : KeyChildren rs Φ) : KeyObservations rs Φ := b
   · obtain ⟨es,s,rfl,plain,layout⟩ := literal
     exact literalTranslation input plain layout term
       (children.literal source shape seen input plain layout)
-  exact children.other source shape seen input range literal dom term nonempty closed
+  by_cases named : PlainConstant c keys
+  · obtain ⟨k,s,sp,key,rfl,path,plain,read⟩ := named
+    exact constantTranslation input path plain read term
+      (children.constant source shape seen input path plain read)
+  exact children.other source shape seen input range literal named dom term nonempty closed
 
 theorem terms {p m q a} (expr : Expressions rs Φ) (observe : KeyObservations rs Φ)
     (source : DrawRun rs Γ c n (d+4) z e w) (shape : Maps e keys vals)

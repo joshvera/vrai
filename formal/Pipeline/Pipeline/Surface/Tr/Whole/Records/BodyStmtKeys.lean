@@ -157,7 +157,7 @@ theorem exclusive {lo hi : Tm Φ Γ .int} {xs : List Val}
 
 open BodyLimits (observe typed)
 
-private theorem setSlot {d b v u n} (input : Operand c Γ d b e none v u n κ) :
+theorem setSlot {d b v u n} (input : Operand c Γ d b e none v u n κ) :
     (typed (scanCx c) e.sp).any Check.isBv = false := by
   obtain ⟨raw,read,_,eq⟩ := TypeWrite.agreement input.run input.frame.recording input.slot
   have hit : typed (scanCx c) e.sp = some raw := read

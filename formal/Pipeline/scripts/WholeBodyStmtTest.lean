@@ -306,6 +306,42 @@ ordinary and instance recordings with a nonzero atom base. -/
       throw <| IO.userError "atom keys used the wrong base or index"
   IO.println "Checked ordinary and instance atom keys with a nonzero base"
 
+/- The reader and initializer have separate recording units.
+Only the initializer's unit resolves the repeated constant B. -/
+#eval show IO Unit from do
+  let home := { (default : Check.SrcUnit) with pre := "leaf::" }
+  let root := { (default : Check.SrcUnit) with uses := [("lib",1)] }
+  let ty := fun (x : String) (args : List TypeExpr) =>
+    TypeExpr.mk (.path ⟨[⟨x,default⟩],default⟩ args) default
+  let bool := ty "Bool" []
+  let flag : ConstItem := ⟨⟨"B",default⟩,bool,some literal,default⟩
+  let atB := fun (pos : Nat) => Expr.mk (.path ⟨[⟨"B",⟨pos,pos+1⟩⟩],⟨pos,pos+1⟩⟩) ⟨pos,pos+1⟩
+  let value : SExpr := .mk (.set [atB 40,atB 43]) ⟨39,45⟩
+  let item : ConstItem := ⟨⟨"K",default⟩,ty "Set" [bool],some value,default⟩
+  let defs := (start.consts.insert "leaf::B" ⟨flag,1,some literal,1,false⟩).insert
+    "leaf::K" ⟨item,1,some value,1,false⟩
+  let base := { start with units := #[root,home], cur := 1, consts := defs }
+  let .ok (_,first) := (Check.exprAt 16 literal (some .bool)).run base
+    | throw <| IO.userError "Bool initializer failed"
+  let .ok (_,second) := (Check.exprAt 24 value (some (.set .bool))).run first
+    | throw <| IO.userError "set initializer failed"
+  let keys : SExpr := .mk (.path ⟨[⟨"lib",⟨10,13⟩⟩,⟨"K",⟨15,16⟩⟩],⟨10,16⟩⟩) ⟨9,17⟩
+  let .ok (_,recorded) := (Check.exprAt 24 keys none).run { second with cur := 0 }
+    | throw <| IO.userError "imported constant failed"
+  let c := ctx recorded
+  let .error .unknown := BodyLimits.observe 999 (scanCx c) [] none value
+    | throw <| IO.userError "caller unexpectedly resolved the initializer's names"
+  let .ok (.closed 1) := BodyLimits.enumeration (scanCx c) keys
+    | throw <| IO.userError "imported constant did not count one distinct key"
+  let .ok ⟨.set .bool,dom⟩ := tr 24 noFns emptyΓ c keys
+    | throw <| IO.userError "imported set failed to translate"
+  let .ok [a] := closedElems (Φ := noFns) (Γ := emptyΓ) "maps" .bool dom.e
+    | throw <| IO.userError "imported keys did not close to a singleton"
+  unless a.e == .boolLit true do throw <| IO.userError "imported key lost its value"
+  let .error _ := tr 24 noFns emptyΓ { c with consts := ["leaf::K"] } keys
+    | throw <| IO.userError "recursive set lookup was accepted"
+  IO.println "Checked imported map keys and constant stack exclusion"
+
 /- Closed maps allocate one pick per key. A symbolic domain uses a
 single map-valued choice. All four continuations read the bound map. -/
 #eval show IO Unit from do
@@ -2196,6 +2232,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Picks.evaluated, ``Picks.intervalSize, ``Picks.observedRange, ``Picks.observedVariable,
     ``Picks.exclusive, ``Picks.rangeCount, ``Picks.literalEnd, ``Picks.observedInterval,
     ``Picks.rangeTranslation, ``Picks.observations,
+    ``Picks.setSlot, ``Picks.constantTerm, ``Picks.constantCount, ``Picks.constantTranslation,
     ``Picks.literalMembers, ``Picks.literalSize, ``Picks.atomElement, ``Picks.plainElement,
     ``Picks.scalarElements, ``Picks.observedLiteral, ``Picks.literalTranslation,
     ``Picks.observedEmpty, ``Picks.count, ``Picks.Operand.room,
