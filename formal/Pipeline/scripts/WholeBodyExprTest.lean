@@ -618,6 +618,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Enclosed.replayValue,
     ``Enclosed.replayName,
     ``ReplayOperand.directProjection,
+    ``ReplayOperand.componentProjection,
     ``GetterSite.declaration, ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments, ``BodyUse.markedFields,
