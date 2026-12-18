@@ -194,13 +194,30 @@ theorem atomicReturnedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots 
   apply mapChildrenAtVisit here
   intro a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
   obtain ⟨kx,px,ky,py⟩ := items (x,y) (by simp [eq])
-  have no : ¬ (PendingWrite (d+3) ∨ some rs.state = none) := by simp [top]
   constructor
   · intro _
-    exact ⟨fun p => False.elim (no p),fun recur => False.elim (recur kx px)⟩
+    exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur kx px)⟩
   · intro acc key _ _ _
     unfold EntryInput
-    split <;> exact ⟨fun p => False.elim (no p),fun recur => False.elim (recur ky py)⟩
+    split <;> exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur ky py)⟩
+
+/-- A matching guard or initial predicate let can infer its map
+type. Extract the actual entry checks and both surviving writes
+at an arbitrary position, with no expected map type. -/
+theorem inferredMapEntries {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {pre rest : List (SExpr × SExpr)} {x y : SExpr} {sp : Span}
+    {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs (d+1) b (.mk (.map (pre ++ (x,y)::rest)) sp)
+      none raw mid v z n Φ Γ c τ)
+    (depth : d+3 = checkDepth-2 ∨ d+3 = checkDepth-1) :
+    ∃ h s k m t u, (pairLoop d pre (firstPair none)).run b = .ok (h,s) ∧
+      (Check.exprAt d x h.1).run s = .ok (k,m) ∧
+      (Check.exprAt d y h.2.1).run m = .ok (t,u) ∧
+      BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
+  obtain ⟨_,_,_,_,loop⟩ := mapPairsRun here.body
+  obtain ⟨_,_,_,_,_,_,prior,left,right,last⟩ := pairVisit pre rest loop
+  have top : ¬ PendingWrite (d+3) := by unfold PendingWrite; omega
+  exact ⟨_,_,_,_,_,_,prior,left,right,entryWritesAtVisit here top prior left right last⟩
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -1594,6 +1611,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``entryWritesAtVisit, ``inferredMapEntries,
     ``mapChildrenAtVisit, ``atomicReturnedMap,
     ``returnedEntryWrite, ``lastReturnedEntry,
     ``entryCost, ``entryRoom, ``entrySnapshot, ``mapEntrySnapshot, ``sharedEntrySpan,

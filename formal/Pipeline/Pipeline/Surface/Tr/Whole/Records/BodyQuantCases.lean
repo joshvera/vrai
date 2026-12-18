@@ -49,25 +49,24 @@ private theorem rootSlot {g : Graph} {model : String} {r : BodyLimits.Root}
   rw [ctx]
   exact keep
 
-section Actions
+section Statements
 open BodyHistory BodyHistory.Slots BodyLimits.Occurrence
 open BodyStmt (Suffixes StmtPath)
 variable {xs : List SStmt} {tail : SExpr} {ret : Check.Ty}
 
-/-- A guard or an ordinary action return uses the existing occurrence
-count for the suffix. Preserve the exact post-state of its value
-check through every later statement. -/
-private structure ActionWrite (ret : Check.Ty) (d : Nat) (b : St) (xs : List SStmt)
+/-- Protect a particular expression write through the actual
+statement suffix, including pattern bindings and the tail. -/
+private structure SuffixWrite (act : Bool) (ret : Check.Ty) (d : Nat) (b : St) (xs : List SStmt)
     (tail e : SExpr) (z : St) : Prop where
   cost : ∀ n, Cost e.sp (suffixSites n xs tail) 1
   protect : ∀ {mode n u out}, let k := focus mode e.sp
     State k b → b.record = true → Room e.sp (suffixSites n xs tail) 1 →
-    Suffixes d ret tail u true out b xs → State (save k z) u ∧ Recorded k e z
+    Suffixes d ret tail u act out b xs → State (save k z) u ∧ Recorded k e z
 
-private theorem ActionWrite.next {a : St} {stmt : SStmt}
+private theorem SuffixWrite.next {a : St} {stmt : SStmt}
     (head : (Check.stepStmtAt d stmt).run a = .ok ((),b))
-    (slot : ActionWrite ret d b xs tail e z) :
-    ActionWrite ret d a (stmt :: xs) tail e z where
+    (slot : SuffixWrite true ret d b xs tail e z) :
+    SuffixWrite true ret d a (stmt :: xs) tail e z where
   cost n := by rw [suffixCons]; exact Cost.seq growsStmt (slot.cost n)
   protect := by
     intro mode n u out k h active room trace
@@ -82,9 +81,9 @@ private theorem ActionWrite.next {a : St} {stmt : SStmt}
       cases run
       exact slot.protect prior (flag.trans active) rest more
 
-private theorem ActionWrite.guard {s : Span} {v}
+private theorem SuffixWrite.guard {s : Span} {v}
     (run : (Check.exprAt d e (some .bool)).run b = .ok (v,z)) :
-    ActionWrite ret (d+1) b (.require e s :: xs) tail e z where
+    SuffixWrite true ret (d+1) b (.require e s :: xs) tail e z where
   cost n := by rw [suffixCons,statements]; exact Cost.seq (costRoot _ _) growsSuffix
   protect := by
     intro mode n u out k h active room trace
@@ -99,10 +98,10 @@ private theorem ActionWrite.guard {s : Span} {v}
         cases test
         exact ⟨afterSuffix more (rest.none growsSuffix) saved.atNode,saved⟩
 
-private theorem ActionWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary e)
+private theorem SuffixWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary e)
     (check : (Check.actionCallAt d e).run b = .ok (none,a))
     (run : (Check.exprAt d e (some ret)).run a = .ok (v,z)) :
-    ActionWrite ret (d+1) b [] e e z where
+    SuffixWrite true ret (d+1) b [] e e z where
   cost n := by rw [suffixNil]; exact costRoot _ _
   protect := by
     intro mode n u out k h active room trace
@@ -122,34 +121,79 @@ private theorem ActionWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary 
         cases last
         exact ⟨saved.atNode,saved⟩
 
-/-- A child recording protected through its parent expression can be
-lifted through a non-call return. The probe for a literal map reads
-no action signature and leaves the checker state unchanged. -/
-private theorem ActionWrite.returnedEntry {a out : St} {v sp pairs}
-    (check : (Check.actionCallAt d (.mk (.map pairs) sp)).run b = .ok (none,a))
-    (run : (Check.exprAt d (.mk (.map pairs) sp) (some ret)).run a = .ok (v,out))
-    (cost : ∀ n, Cost e.sp (BodyLimits.Occurrence.visit n (.expr (.mk (.map pairs) sp))) 1)
-    (protect : ∀ {mode n}, let k := focus mode e.sp
-      State k a → a.record = true →
-      Room e.sp (BodyLimits.Occurrence.visit n (.expr (.mk (.map pairs) sp))) 1 →
-      State (save k z) out ∧ Recorded k e z) :
-    ActionWrite ret (d+1) b [] (.mk (.map pairs) sp) e z where
-  cost n := by rw [suffixNil]; exact cost n
+/-- An operand recording protected through its enclosing check.
+Both the suffix and the expression use the same occurrence budget. -/
+private structure ChildWrite (b : St) (parent : SExpr) (out : St) (e : SExpr) (z : St) : Prop where
+  cost : ∀ n, Cost e.sp (BodyLimits.Occurrence.visit n (.expr parent)) 1
+  protect : ∀ {mode n}, let k := focus mode e.sp
+    State k b → b.record = true →
+    Room e.sp (BodyLimits.Occurrence.visit n (.expr parent)) 1 →
+    State (save k z) out ∧ Recorded k e z
+
+private theorem SuffixWrite.matching {parent : SExpr} {out : St} {p sp v}
+    (run : (Check.exprAt d parent none).run b = .ok (v,out))
+    (child : ChildWrite b parent out e z) :
+    SuffixWrite true ret (d+1) b (.requireLet p parent sp :: xs) tail e z where
+  cost n := by
+    rw [suffixCons,statements]
+    exact Cost.seq (Cost.seq growsVisit (child.cost n)) growsSuffix
+  protect := by
+    intro mode n u actual k h active room trace
+    rw [suffixCons,statements] at room
+    obtain ⟨head,rest⟩ := room.split (Cost.seq growsVisit (child.cost n)) growsSuffix
+    obtain ⟨after,saved⟩ := child.protect h active (head.split growsVisit (child.cost n)).2
+    cases trace with
+    | cons _ hd more =>
+      cases hd with
+      | matching rhs pat missing =>
+        rw [run] at rhs
+        cases rhs
+        have bound := ((step _).patternAt _ _ _ after pat).1
+        exact ⟨afterSuffix more (rest.none growsSuffix) (Safe.missing _ _ bound missing).1,saved⟩
+
+private theorem SuffixWrite.firstLet {parent : SExpr} {out : St} {p sp v}
+    (run : (Check.exprAt d parent none).run b = .ok (v,out))
+    (child : ChildWrite b parent out e z) :
+    SuffixWrite false ret d b (.let_ p none parent sp :: xs) tail e z where
+  cost n := by
+    rw [suffixCons,statements]
+    exact Cost.seq (Cost.seq growsVisit
+      (Cost.seq (growsOpt fun _ => growsVisit) (child.cost n))) growsSuffix
+  protect := by
+    intro mode n u actual k h active room trace
+    rw [suffixCons,statements] at room
+    have ann := growsOpt (sp := e.sp) (o := (none : BodyStmt.Ann))
+      (f := fun x => BodyLimits.Occurrence.visit n (.ty x)) fun _ => growsVisit
+    obtain ⟨head,rest⟩ := room.split (Cost.seq growsVisit (Cost.seq ann (child.cost n))) growsSuffix
+    have pair := (head.split growsVisit (Cost.seq ann (child.cost n))).2
+    obtain ⟨after,saved⟩ := child.protect h active (pair.split ann (child.cost n)).2
+    cases trace with
+    | cons _ hd more =>
+      cases hd with
+      | value read rhs pat _ _ =>
+        cases read
+        rw [run] at rhs
+        cases rhs
+        have bound := ((step _).letPatternAt _ _ _ after pat).1
+        exact ⟨afterSuffix more (rest.none growsSuffix) bound,saved⟩
+
+/-- A non-call action return with a state-preserving probe can
+reuse the operand history starting at the action's input. -/
+private theorem SuffixWrite.returnedChild {a out : St} {v parent}
+    (ordinary : BodyExpr.Ordinary parent)
+    (check : (Check.actionCallAt d parent).run b = .ok (none,a))
+    (same : b = a)
+    (run : (Check.exprAt d parent (some ret)).run a = .ok (v,out))
+    (child : ChildWrite a parent out e z) :
+    SuffixWrite true ret (d+1) b [] parent e z where
+  cost n := by rw [suffixNil]; exact child.cost n
   protect := by
     intro mode n u actual k h active room trace
     rw [suffixNil] at room
-    have same : b = a := by
-      cases d with
-      | zero => contradiction
-      | succ d =>
-        rw [Check.actionCallAt.eq_def] at check
-        simp only [_root_.Surface.Expr.k] at check
-        cases check
-        rfl
     subst a
     cases trace with
     | action step =>
-      rcases BodyExpr.stepValue step (by trivial) with ⟨_,_,test⟩ | ⟨_,_,test,j,r,m,eq,visit⟩
+      rcases BodyExpr.stepValue step ordinary with ⟨_,_,test⟩ | ⟨_,_,test,j,r,m,eq,visit⟩
       · rw [check] at test
         cases test
       · rw [check] at test
@@ -157,12 +201,23 @@ private theorem ActionWrite.returnedEntry {a out : St} {v sp pairs}
         obtain ⟨_,_,_,last⟩ := visit.continuation
         rw [← eq,run] at last
         cases last
-        exact protect h active room
+        exact child.protect h active room
 
-private theorem actionRoot {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
+private theorem mapProbe {a : St} {sp pairs}
+    (check : (Check.actionCallAt d (.mk (.map pairs) sp)).run b = .ok (none,a)) :
+    b = a := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Check.actionCallAt.eq_def] at check
+    simp only [_root_.Surface.Expr.k] at check
+    cases check
+    rfl
+
+private theorem committedRoot {action : Bool} {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
-    (entry : BodyEntry.Entry rs true r b c) (body : r.fn.body = .mk xs tail s)
-    (slot : ActionWrite rs.state (checkDepth-1) b xs tail e z) :
+    (entry : BodyEntry.Entry rs action r b c) (body : r.fn.body = .mk xs tail s)
+    (slot : SuffixWrite action (if action then rs.state else .bool) (checkDepth-1) b xs tail e z) :
     BodyStmt.TypeWrite.Survives c z e.sp := by
   obtain ⟨start,_,committedEntry,home,_,_,_,enter,_⟩ := entry.block
   obtain ⟨_,hit,_⟩ := BodySound.requestedArity entry.requested
@@ -177,17 +232,27 @@ private theorem actionRoot {g : Graph} {model : String} {r : BodyLimits.Root} {s
   rw [owner] at decl
   have item := (Prod.mk.inj (Option.some.inj (decl.item.symm.trans entry.installed))).1
   rw [← item] at body
-  have act : q.sig.action = true ∧ q.sig.result = rs.state := by
+  have act : q.sig.action = action ∧ q.sig.result = (if action then rs.state else .bool) := by
     have call := decl.callable
-    rcases entry.requested with ⟨_,init,_⟩ | ⟨_,next,_⟩
-    · rw [init] at call
-      rw [← Option.some.inj call]
-      exact ⟨rfl,rfl⟩
-    · rw [next] at call
+    have req := entry.requested
+    cases action with
+    | true =>
+      rcases req with ⟨_,init,_⟩ | ⟨_,next,_⟩
+      · rw [init] at call
+        rw [← Option.some.inj call]
+        exact ⟨rfl,rfl⟩
+      · rw [next] at call
+        rw [← Option.some.inj call]
+        exact ⟨rfl,rfl⟩
+    | false =>
+      obtain ⟨⟨_,test,_,rfl⟩,_⟩ := req
+      have sig := test.property
+      unfold BodyLimits.BooleanAt at sig
+      rw [sig] at call
       rw [← Option.some.inj call]
       exact ⟨rfl,rfl⟩
   obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := z) (BodyStmt.plainAt visit)
-    (ordinaryRoot (.inl act.1)) body enter (slot.cost _) (by
+    (ordinaryRoot (by rw [act.1,act.2]; cases action <;> simp)) body enter (slot.cost _) (by
       intro mode k h active room a v trace
       rw [act.1,act.2] at trace
       exact slot.protect h active room trace)
@@ -198,12 +263,12 @@ private theorem actionRoot {g : Graph} {model : String} {r : BodyLimits.Root} {s
 private theorem actionPath {g : Graph} {model : String} {Γ : TyEnv} {step : Bool}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail step d b xs n Γ c) (act : step = true)
-    (slot : ActionWrite rs.state d b xs tail e z) :
+    (slot : SuffixWrite true rs.state d b xs tail e z) :
     BodyStmt.TypeWrite.Survives c z e.sp := by
   induction path with
   | root entry body =>
     subst step
-    exact actionRoot history selected entry body slot
+    exact committedRoot history selected entry body slot
   | suffix _ head move ih =>
     have same := BodyStmt.moveCaller move
     rw [act] at head
@@ -212,15 +277,33 @@ private theorem actionPath {g : Graph} {model : String} {Γ : TyEnv} {step : Boo
     rw [same]
     exact keep
 
-private theorem graphAction {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
+private theorem graphRoot {action : Bool} {g : Graph} {model : String} {r : BodyLimits.Root} {s : Span}
     (checked : Check.checkModel g model true = .ok st) (selected : BodyLimits.roots st = .ok rs)
-    (entry : BodyEntry.Entry rs true r b c (.graph g model)) (body : r.fn.body = .mk xs tail s)
-    (slot : ActionWrite rs.state (checkDepth-1) b xs tail e z) :
+    (entry : BodyEntry.Entry rs action r b c (.graph g model)) (body : r.fn.body = .mk xs tail s)
+    (slot : SuffixWrite action (if action then rs.state else .bool) (checkDepth-1) b xs tail e z) :
     BodyStmt.TypeWrite.Survives c z e.sp := by
   obtain ⟨history⟩ := checkedHistory checked
   have replay := BodyStmt.stateEntry history
     (recordingStartOfStable (w := history) (resolvedInputStability history)) entry
-  exact actionRoot history selected replay body slot
+  exact committedRoot history selected replay body slot
+
+private theorem mapWrites {s m u last out : St} {sp : Span}
+    {x y : SExpr} {pre rest : List (SExpr × SExpr)} {h r : PairHistory}
+    {v t raw result : Check.V}
+    (visit : BodyExpr.Trace (d+1) b (.mk (.map (pre ++ (x,y)::rest)) sp) w raw last result out)
+    (prior : (pairLoop d pre (firstPair w)).run b = .ok (h,s))
+    (left : (Check.exprAt d x h.1).run s = .ok (v,m))
+    (right : (Check.exprAt d y h.2.1).run m = .ok (t,u))
+    (later : (pairLoop d rest (advancePair h v t)).run u = .ok (r,last)) :
+    ChildWrite b (.mk (.map (pre ++ (x,y)::rest)) sp) out x m ∧
+    ChildWrite b (.mk (.map (pre ++ (x,y)::rest)) sp) out y u := by
+  constructor
+  · refine ⟨fun _ => entryCost (.inl rfl),?_⟩
+    intro mode j k before active room
+    exact mapEntrySnapshot true visit prior left right later active before room
+  · refine ⟨fun _ => entryCost (.inr rfl),?_⟩
+    intro mode j k before active room
+    exact mapEntrySnapshot false visit prior left right later active before room
 
 /-- For an action tail, either operand of an indexed map entry is
 read at its own post-state, even after later committed checks. -/
@@ -242,17 +325,13 @@ theorem returnedEntryWrite {a s m u last out : St} {sp : Span} {Γ : TyEnv}
   obtain ⟨_,_,hc⟩ := checked
   obtain ⟨history⟩ := checkedHistory hc
   obtain ⟨_,_,_,run⟩ := visit.continuation
-  constructor
-  · apply actionPath history selected path rfl
-    apply ActionWrite.returnedEntry check run (fun _ => entryCost (.inl rfl))
-    intro mode j k before active room
-    exact mapEntrySnapshot true visit prior left right later active before room
-  · apply actionPath history selected path rfl
-    apply ActionWrite.returnedEntry check run (fun _ => entryCost (.inr rfl))
-    intro mode j k before active room
-    exact mapEntrySnapshot false visit prior left right later active before room
+  obtain ⟨key,value⟩ := mapWrites visit prior left right later
+  exact ⟨actionPath history selected path rfl
+      (.returnedChild (by trivial) check (mapProbe check) run key),
+    actionPath history selected path rfl
+      (.returnedChild (by trivial) check (mapProbe check) run value)⟩
 
-end Actions
+end Statements
 
 /-- A statement value is checked at one of the first two levels.
 Only recursive expression edges can lead to a lower depth. -/
@@ -274,8 +353,8 @@ theorem visitSurvives {v : Check.V}
     | predicate body => exact rootSlot checked selected scan entry body (.result rfl run)
     | firstLet body => exact rootSlot checked selected scan entry body (.value rfl run)
     | returned body ordinary probe =>
-      exact graphAction checked selected entry body (.returned ordinary probe run)
-    | guard body => exact graphAction checked selected entry body (.guard run)
+      exact graphRoot checked selected entry body (.returned ordinary probe run)
+    | guard body => exact graphRoot checked selected entry body (.guard run)
   | predicate site => exact site.survives selected (.result rfl run)
   | guardLet site => exact site.survives selected (.matching run)
   | returned site ordinary probe =>
@@ -297,30 +376,38 @@ theorem visitSurvives {v : Check.V}
     have depth := visitDepth parent
     exact other (by unfold PendingWrite; omega)
 
-/-- A shallow actual visit with a non-Boolean expectation can
-only be an ordinary return. Keep its probe, input and caller. -/
-private theorem actionReturn
-    (path : BodyExpr.ValuePath rs c d b e w n)
-    (shallow : ¬ PendingWrite d) (expected : w ≠ none) (other : w ≠ some .bool) :
-    w = some rs.state ∧ (∃ g model, Check.checkModel g model true = .ok st) ∧
-      ∃ a j Γ, BodyStmt.StmtPath rs e true (d+1) a [] j Γ c ∧
-        (Check.actionCallAt d e).run a = .ok (none,b) := by
+/-- At the first two levels a non-Boolean collection check is a
+return, a matching guard, or the first predicate let. Recover the
+exact suffix and the committed caller in each case. -/
+private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : BodyExpr.ValuePath rs c d b parent w n)
+    (run : (Check.exprAt d parent w).run b = .ok (v,out))
+    (shallow : ¬ PendingWrite d) (other : w ≠ some .bool)
+    (same : ∀ a, (Check.actionCallAt d parent).run a = .ok (none,b) → a = b)
+    (child : ChildWrite b parent out e z) :
+    BodyStmt.TypeWrite.Survives c z e.sp := by
   unfold PendingWrite at shallow
   unfold BodyExpr.ValuePath at path
   generalize actualEq : true = actual at path
   cases path with
   | root checked entry pos =>
     cases pos with
-    | returned body _ probe =>
-      obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-      have replay := BodyStmt.stateEntry history
-        (BodyHistory.recordingStartOfStable (w := history) (BodyHistory.resolvedInputStability history)) entry
-      exact ⟨rfl,⟨_,_,checked⟩,_,_,(fun _ => none),.root replay body,probe⟩
-    | firstLet => exact False.elim (expected rfl)
+    | returned body ordinary probe =>
+      exact graphRoot checked selected entry body
+        (.returnedChild ordinary probe (same _ probe) run child)
+    | firstLet body => exact graphRoot checked selected entry body (.firstLet run child)
     | predicate | guard => exact False.elim (other rfl)
-  | returned site _ probe => exact ⟨rfl,site.checked,_,_,_,site.path,probe⟩
+  | returned site ordinary probe =>
+    obtain ⟨_,_,checked⟩ := site.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    exact actionPath history selected site.path rfl
+      (.returnedChild ordinary probe (same _ probe) run child)
   | predicate | guard => exact False.elim (other rfl)
-  | guardLet => exact False.elim (expected rfl)
+  | guardLet site =>
+    obtain ⟨_,_,checked⟩ := site.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    exact actionPath history selected site.path rfl (.matching run child)
   | arithLeft parent _ _ _ _ | logicLeft parent _ _ _ _ =>
     have depth := visitDepth parent
     have eq := eq_of_beq actualEq.symm
@@ -353,30 +440,44 @@ private theorem completeEntry {l j : Nat} {Φ Γ kt vt} {p : Prop}
   · rw [ite_eq_right branch] at input
     exact completeArgument input committed
 
-/-- The child proof only supplies a missing write for a nested or
-inferred map. On a returned map the parent determines both writes
-before the key selects the translation environment of its value. -/
+/-- At a statement visit, the actual checker prefix determines
+the two operand post-states, including for inferred maps. -/
+theorem entryWritesAtVisit {s m u : St} {sp : Span} {x y : SExpr}
+    {pre rest : List (SExpr × SExpr)} {h r : PairHistory} {v t : Check.V}
+    {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+1) b (.mk (.map (pre ++ (x,y)::rest)) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+3))
+    (prior : (pairLoop d pre (firstPair w)).run b = .ok (h,s))
+    (left : (Check.exprAt d x h.1).run s = .ok (v,m))
+    (right : (Check.exprAt d y h.2.1).run m = .ok (t,u))
+    (later : (pairLoop d rest (advancePair h v t)).run u = .ok (r,mid)) :
+    BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
+  have other : w ≠ some .bool := by
+    intro same
+    have accepts := here.accepts .bool same
+    obtain ⟨_,_,_,kind,_⟩ := mapPairsRun here.body
+    rw [kind] at accepts
+    contradiction
+  obtain ⟨key,value⟩ := mapWrites here.toTrace prior left right later
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  exact ⟨childAtVisit here.selected here.path run shallow other (fun _ => mapProbe) key,
+    childAtVisit here.selected here.path run shallow other (fun _ => mapProbe) value⟩
+
+/-- For statement maps the committed visit determines both writes
+before the key selects the translation environment of its value.
+Only nested maps still require a child recording premise. -/
 theorem mapChildrenAtVisit {l : Nat} {pairs : List (SExpr × SExpr)} {sp : Span}
     {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+1) b (.mk (.map pairs) sp) w raw mid result z (n+1) Φ Γ c τ)
-    (children : MapChildren st d l n Φ Γ c b mid pairs w raw (PendingWrite (d+3) ∨ w = none)) :
+    (children : MapChildren st d l n Φ Γ c b mid pairs w raw (PendingWrite (d+3))) :
     MapChildren st d l n Φ Γ c b mid pairs w raw := by
   intro a t σ ξ r kind kl vl loop i x y pre rest h s k m v u eq len prior left right last
   obtain ⟨lhs,rhs⟩ := children a t σ ξ r kind kl vl loop i x y pre rest h s k m v u
     eq len prior left right last
-  have committed : ¬ (PendingWrite (d+3) ∨ w = none) →
-      BodyStmt.TypeWrite.Survives c m x.sp ∧ BodyStmt.TypeWrite.Survives c u y.sp := by
-    intro no
-    have other : w ≠ some .bool := by
-      intro same
-      have accepts := here.accepts .bool same
-      rw [kind] at accepts
-      contradiction
-    obtain ⟨rfl,checked,_,_,_,path,probe⟩ := actionReturn here.path
-      (fun low => no (.inl low)) (fun none => no (.inr none)) other
-    subst pairs
-    exact returnedEntryWrite here.selected path checked probe here.toTrace prior
-      left.checked right.checked last
+  subst pairs
+  have committed := fun shallow =>
+    entryWritesAtVisit here shallow prior left.checked right.checked last
   constructor
   · intro child
     exact completeArgument (lhs child) fun p => (committed p).1
@@ -438,7 +539,7 @@ structure ValueInputs (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.Ob
     | .mk (.map pairs) sp =>
         (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3) ∨ w = none)
+          MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3))
     | .mk (.binary .in_ a domain) _ =>
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
           ∀ d, i = d+1 → ProbeRun d b a domain u → ProbeChildren d j (n-1) Φ Γ c b u a domain

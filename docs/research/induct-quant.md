@@ -1,5 +1,23 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 40, inferred map entries
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+lifts the child recording through a matching guard or the first
+unannotated predicate let. A guard uses the refutable pattern check
+and missing-case computation. A predicate let uses `letPatternAt`.
+Both paths preserve the operand through later statements and the
+committed caller. `entryWritesAtVisit` also covers the returned map.
+The `MapChildren` recording condition is now just `PendingWrite`
+at the parent depth.
+
+The [inferred-map proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+extracts the actual checks and surviving writes for any pair at
+either statement depth. The audits cover 273 local results and four
+integration results. Nested maps, set elements and endpoint writes
+remain open, along with absence of coercions and recursive child
+translations.
+
 ## Checkpoint 39, specialize returned map children
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
