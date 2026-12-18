@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 239, recover the option child scan and product bound
+
+`Listed.optionScan` extracts the two dispatches, child scan,
+product guard and capped sum. Both `ListedValues.option` and the
+stronger `Listed.Values.option` consume it. The controls reject an
+oversized child and show that a doubly optional Boolean column
+retains four distinct values after canonicalization. The integration
+audit verified 204 reports.
+
 ## Checkpoint 238, identify the two translated option branches
 
 `Listed.optionTerms` proves the absent term and all present terms

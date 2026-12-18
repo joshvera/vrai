@@ -182,6 +182,22 @@ theorem Domain.values (dom : Domain d a Φ Γ c t) (route : ClosedRoute a c t) :
       simp only [decl,Bool.false_eq_true,↓reduceIte] at run
       simp only [decl,run]; exact read
 
+/-- The two option branches preserve the exact column consumed by
+a parent product or by a binder over these values. -/
+theorem Values.option (child : Values d a Φ Γ c t) : Values d a Φ Γ c (.option t) := by
+  intro n τ m lay scan
+  obtain ⟨k,σ,j,rfl,rfl,layout,paid,small,rfl⟩ := optionScan lay scan
+  obtain ⟨terms,xs,run,col,count⟩ := child layout paid
+  have field : c.lay t = .ok σ := by rw [Cx.lay,layout]; rfl
+  have fits : ¬ terms.length > maxTyVals := by
+    rw [col.length]
+    unfold cap at count small
+    omega
+  refine ⟨_,_,optionTerms field run fits,col.option,?_⟩
+  rw [List.length_cons,List.length_map]
+  unfold cap at count ⊢
+  omega
+
 theorem Domain.listed (dom : Domain d a Φ Γ c t) (direct : Direct t) :
     ListedValues d a Φ Γ c t :=
   Values.listed (dom.values (.direct direct))

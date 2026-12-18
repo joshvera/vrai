@@ -349,53 +349,59 @@ theorem optionTerms {terms : List (Tm Φ Γ τ)}
   rw [List.mapM_cons,List.mapM_cons,first,second]
   simp [Bind.bind,Except.bind,pure,Except.pure]
 
-end Listed
-
-theorem ListedValues.option (child : ListedValues d a Φ Γ c t) :
-    ListedValues d a Φ Γ c (.option t) := by
-  intro n τ m lay scan
+/-- The present constructor has a single product column. Its scan
+must be strictly below saturation, even when adding the absent
+constructor saturates the sum. -/
+theorem optionScan (lay : Front.lay c.st Front.layDepth (.option t) = some τ)
+    (scan : Counted d a (Sizing.ofType a n .tyVals (.option t)) m) :
+    ∃ k σ j, n = k+2 ∧ τ = .sum .bool σ ∧ Front.lay c.st Front.layDepth t = some σ ∧
+      Counted d a (Sizing.ofType a k .tyVals t) j ∧ cap j ≤ maxTyVals ∧ m = cap (1+j) := by
   rw [show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay] at lay
   obtain ⟨σ,h,out⟩ := Option.bind_eq_some_iff.mp lay
   cases out
-  have field : c.lay t = .ok σ := by
-    rw [Cx.lay,BodyExpr.layoutMore (Nat.sub_le ..) h]; rfl
   match n with
   | 0 | 1 => have := scan.size; contradiction
   | k+2 =>
     let fields := Sizing.product (Sizing.ofType a k .tyVals)
     change Counted d a ((fields []).next fun i => (fields [t]).next fun j =>
       Sizing.count (cap (cap (0+i)+j))) m at scan
-    obtain ⟨i,noneScan,rest⟩ := scan.next
-    obtain ⟨j,someScan,total⟩ := rest.next
-    let pts := [Ty.bool,σ]
-    obtain ⟨xs,first,lx⟩ := Listed.branchValues (pts := pts) (i := 0) (ts := [])
-      (Φ := Φ) (Γ := Γ) (c := c) (cs := []) rfl rfl (by simp) noneScan
-    have layout : [t].mapM c.lay = .ok [σ] := by rw [List.mapM_cons,field]; rfl
-    obtain ⟨ys,second,ly⟩ := Listed.branchValues (pts := pts) (i := 1)
-      (Φ := Φ) (Γ := Γ) layout rfl (by intro x mem; cases List.mem_singleton.mp mem; exact child) someScan
-    have count := total.size
-    change Except.ok (cap (cap (0+i)+j)) = _ at count
-    cases count
-    change ∃ vs, tyVals (k+2) Φ Γ c (.option t) (Front.sumTy pts) = .ok vs ∧ _
-    refine ⟨xs ++ ys,?_,?_⟩
-    · rw [tyVals.eq_def]
-      change variantVals (k+1) Φ Γ c (.option t) (Front.sumTy pts) = _
-      rw [variantVals.eq_def]
-      have payload : c.payloadTys (.option t) = .ok pts := by
-        simp only [Cx.payloadTys,Cx.ctors,pure,Except.pure,Bind.bind,Except.bind,
-          List.mapM_cons,List.mapM_nil,field]
-        rfl
-      simp only [payload]
-      change (do
-        let per ← [(([] : List Check.Ty),0),([t],1)].mapM
-          (Listed.branch k Φ Γ c pts (Front.sumTy pts))
-        return per.flatten) = _
-      rw [List.mapM_cons,List.mapM_cons,first,second]
-      simp [Bind.bind,Except.bind,pure,Except.pure]
-    · change cap (xs ++ ys).length = _
-      rw [List.length_append,lx,ly]
-      unfold cap
+    obtain ⟨i,empty,rest⟩ := scan.next
+    have one := empty.size
+    change Except.ok 1 = _ at one
+    cases one
+    obtain ⟨r,someScan,total⟩ := rest.next
+    obtain ⟨w,cols,guard⟩ := someScan.next
+    rw [Sizing.fold] at cols
+    obtain ⟨j,child,tail⟩ := cols.next
+    refine ⟨k,σ,j,rfl,rfl,BodyExpr.layoutMore (Nat.sub_le ..) h,child,?_⟩
+    have len := tail.size
+    change Except.ok (cap (1*j)) = _ at len
+    rw [Nat.one_mul] at len
+    cases len
+    have fit := guard.size
+    split at fit
+    · contradiction
+    · rename_i small
+      cases fit
+      have sum := total.size
+      change Except.ok (cap (cap (0+1)+cap j)) = _ at sum
+      cases sum
+      unfold cap at small ⊢
       omega
+
+end Listed
+
+theorem ListedValues.option (child : ListedValues d a Φ Γ c t) :
+    ListedValues d a Φ Γ c (.option t) := by
+  intro n τ m lay scan
+  obtain ⟨k,σ,j,rfl,rfl,layout,paid,small,rfl⟩ := Listed.optionScan lay scan
+  obtain ⟨terms,run,count⟩ := child layout paid
+  have field : c.lay t = .ok σ := by rw [Cx.lay,layout]; rfl
+  have fits : ¬ terms.length > maxTyVals := by unfold cap at count small; omega
+  refine ⟨_,Listed.optionTerms field run fits,?_⟩
+  rw [List.length_cons,List.length_map]
+  unfold cap at count ⊢
+  omega
 
 /-- Listed structural types dispatch to tyVals after one step.
 No equality of caller environments is required. -/

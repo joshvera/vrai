@@ -1313,6 +1313,40 @@ private theorem booleanOptionalColumn {c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} :
     simp only [dom]; rfl
   exact Listed.optionTerms rfl child (by change ¬ 2 > maxTyVals; decide)
 
+/-- A saturated child cannot pass the one-field product guard. -/
+private theorem saturatedOptionRejected {a : BodyLimits.ScanCx} {c : Cx}
+    {d n m : Nat} {t : Check.Ty} {τ : Ty}
+    (layout : Front.lay c.st Front.layDepth (.option t) = some τ)
+    (large : (BodyLayout.Sizing.ofType a n .tyVals t).result = .ok (maxTyVals + 1)) :
+    ¬ Counted d a (BodyLayout.Sizing.ofType a (n+2) .tyVals (.option t)) m := by
+  intro paid
+  obtain ⟨k,σ,j,eq,_,_,child,small,_⟩ := Listed.optionScan layout paid
+  have same : n = k := by omega
+  subst k
+  have size := child.size
+  rw [large] at size
+  cases size
+  unfold BodyLimits.cap at small
+  omega
+
+/-- Both layers contribute a distinct absent tag, even after
+the terms pass through set canonicalization. -/
+private theorem nestedOptionCount {a : BodyLimits.ScanCx}
+    {Φ : FnTyEnv} {Γ : TyEnv} :
+    ∃ ts xs, tyVals 6 Φ Γ a.toCx (.option (.option .bool)) (.sum .bool (.sum .bool .bool)) = .ok ts ∧
+      Listed.Enumerates (setLit _ ts) xs ∧ xs.length = 4 := by
+  have boolean : Listed.Values 0 a Φ Γ a.toCx .bool := Listed.Domain.values Listed.Domain.bool .bool
+  have opts : Listed.Values 0 a Φ Γ a.toCx (.option (.option .bool)) :=
+    Listed.Values.option (Listed.Values.option boolean)
+  have paid : Counted 0 a (BodyLayout.Sizing.ofType a 6 .tyVals (.option (.option .bool))) 4 :=
+    ⟨rfl,by change ∀ {key fuel}, (key,fuel) ∈ ([] : List (String × Nat)) → _; simp⟩
+  obtain ⟨ts,xs,run,col,count⟩ := opts (τ := .sum .bool (.sum .bool .bool)) rfl paid
+  obtain ⟨dom,len⟩ := col.domain
+  refine ⟨_,_,run,dom,?_⟩
+  rw [len]
+  unfold BodyLimits.cap maxTyVals at count
+  omega
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1383,6 +1417,7 @@ private theorem booleanOptionalColumn {c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} :
     ``Listed.Column.domain, ``Listed.Enumerates.column, ``Listed.Column.option, ``optionalSubsets,
     ``Listed.Column.length, ``Listed.Values.listed, ``Listed.Domain.values, ``emptyAtomColumn,
     ``Listed.optionTerms, ``emptyOptionalColumn, ``booleanOptionalColumn,
+    ``Listed.optionScan, ``Listed.Values.option, ``saturatedOptionRejected, ``nestedOptionCount,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
