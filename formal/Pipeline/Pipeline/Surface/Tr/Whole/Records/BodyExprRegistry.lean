@@ -26,27 +26,45 @@ theorem Origin.notDirect (src : Origin st u f) : ¬ DirectSource st u f := by
   rw [yes] at no
   cases no
 
+/-- Formula evaluation reads the callable table. Only the direct
+declaration loop can install this variant, never a queued method. -/
+def Listed (st : St) (u : Nat) (f : FnItem) : Prop :=
+  f ∈ (BodyHistory.Pass.items st u).map (·.2.2)
+
+def Formulas (st : St) (calls : Std.HashMap String Check.Callable) : Prop :=
+  ∀ k f b u, calls.get? k = some (.formula f b u) → Listed st u f
+
+theorem Formulas.write {calls k c} (prior : Formulas st calls)
+    (new : ∀ f b u, c = Check.Callable.formula f b u → Listed st u f) :
+    Formulas st (calls.insert k c) := by
+  intro name f b u hit
+  rw [Std.HashMap.get?_insert] at hit
+  split at hit
+  · exact new f b u (Option.some.inj hit)
+  · exact prior name f b u hit
+
 /-- Registry lookups supply impls. Pending entries remember which
 registered impl supplied their source method. -/
 def Indexed (st s : St) : Prop :=
   (∀ k is, s.genericImpls.get? k = some is → ∀ u j, (u,j) ∈ is → Stamped st u j) ∧
   (∀ u j, (u,j) ∈ s.builtinImpls → Stamped st u j) ∧
-  (∀ job ∈ s.pending, Origin st job.unit job.item)
+  (∀ job ∈ s.pending, Origin st job.unit job.item) ∧
+  Formulas st s.callables
 
 theorem Indexed.push {job : Check.Pending} (prior : Indexed st s)
     (src : Origin st job.unit job.item) :
     Indexed st {s with pending := s.pending ++ [job]} := by
-  refine ⟨prior.1,prior.2.1,?_⟩
+  refine ⟨prior.1,prior.2.1,?_,prior.2.2.2⟩
   intro x mem
   rcases List.mem_append.mp mem with old | last
-  · exact prior.2.2 x old
+  · exact prior.2.2.1 x old
   · cases List.mem_singleton.mp last; exact src
 
 theorem Indexed.pop {job : Check.Pending} {rest} (prior : Indexed st s)
     (head : s.pending = job :: rest) :
     Origin st job.unit job.item ∧ Indexed st {s with pending := rest} :=
-  ⟨prior.2.2 job (by rw [head]; exact .head _),prior.1,prior.2.1,
-    fun x mem => prior.2.2 x (by rw [head]; exact .tail _ mem)⟩
+  ⟨prior.2.2.1 job (by rw [head]; exact .head _),prior.1,prior.2.1,
+    (fun x mem => prior.2.2.1 x (by rw [head]; exact .tail _ mem)),prior.2.2.2⟩
 
 private theorem members {P : St → Prop} {α β : Type} {xs : List α} {init : β}
     {step : α → β → M (ForInStep β)} (each : ∀ a ∈ xs, ∀ b, Keeps P (step a b)) :
@@ -61,10 +79,29 @@ private theorem members {P : St → Prop} {α β : Type} {xs : List α} {init : 
     · exact ret
     · exact ih tail
 
+theorem Indexed.instanceWrite {key c f unit} (prior : Indexed st s)
+    (regular : ∀ g b u, c ≠ Check.Callable.formula g b u) :
+    Indexed st {s with
+      callables := s.callables.insert key c,
+      fnDefs := s.fnDefs.insert key (f,unit), callableOrder := key :: s.callableOrder} :=
+  ⟨prior.1,prior.2.1,prior.2.2.1,prior.2.2.2.write
+    (fun g b u eq => False.elim (regular g b u eq))⟩
+
+open Lean Elab Tactic in
+private def registryWrite (g : MVarId) : TacticM Unit := do
+  if (← observing? g.assumption).isSome then return
+  let gs ← g.applyConst ``Indexed.instanceWrite
+  for m in gs do
+    if (← observing? m.assumption).isSome then continue
+    let goals ← getGoals
+    setGoals [m]
+    evalTactic (← `(tactic| (intro g b u h; split at h <;> contradiction)))
+    setGoals goals
+
 open Lean Elab Tactic in
 elab "registry_effect" : tactic => do
   let g ← getMainGoal
-  Lexical.preserveProof ((``Indexed).getPrefix ++ `Safe) (fun goal => goal.assumption) g
+  Lexical.preserveProof ((``Indexed).getPrefix ++ `Safe) registryWrite g
   replaceMainGoal []
 
 local notation "Tracks" => Keeps (Indexed st)
@@ -519,16 +556,23 @@ theorem Safe.headers u hs : Tracks (headers u hs) := by unfold BodyHistory.heade
 theorem Safe.ordinary us : Tracks (ordinary us) := by
   induction us <;> rw [BodyHistory.ordinary] <;> registry_effect
 
+theorem firstDrain {g m} {h : History g m st} (p : Phases h)
+    (registered : Indexed st p.declared) : Log st p.defined p.early := by
+  have all := h.completed
+  rw [p.visits] at all
+  have pre := (List.forall_mem_append.mp all).1
+  have ready : Log st p.beforeEarly [] :=
+    ⟨Safe.ordinary _ registered p.calls,by simp⟩
+  exact ready.drain Safe.job p.first (List.forall_mem_append.mp pre).2
+
 /-- Registration suffices for the whole schedule, including jobs added
 by model lowering between the two queue drains. -/
 theorem schedule {g m} {h : History g m st} (p : Phases h)
     (registered : Indexed st p.declared) : Log st p.drained (p.early ++ p.late) := by
+  have early := firstDrain p registered
   have all := h.completed
   rw [p.visits] at all
-  obtain ⟨pre,late⟩ := List.forall_mem_append.mp all
-  have ready : Log st p.beforeEarly [] :=
-    ⟨Safe.ordinary _ registered p.calls,by simp⟩
-  have early := ready.drain Safe.job p.first (List.forall_mem_append.mp pre).2
+  have late := (List.forall_mem_append.mp all).2
   have model : Log st p.lowered p.early :=
     ⟨Safe.inUnit (Safe.lowerModel _) early.1 p.model,early.2⟩
   exact model.drain Safe.job p.second late
@@ -570,31 +614,56 @@ private theorem preserve {α} {f : M α} (safe : Pass.Safe f)
     ⟨pre.env.input.trans env.input.symm,pre.env.names.trans env.names.symm,
       pre.env.generic.trans env.generic.symm⟩⟩
 
-namespace Install
-local notation "Ready" => Keeps (Installed st)
+def Here (st : St) (u : Nat) (s : St) := Installed st s ∧ s.cur = u
 
-theorem Safe.fnItems : Ready Check.fnItems := preserve Pass.Safe.fnItems Registry.Safe.fnItems
+private theorem here {α} {f : M α} (safe : Pass.Safe f)
+    (keep : Keeps (Indexed st) f) : Keeps (Here st u) f := by
+  intro s pre v t ok
+  exact ⟨preserve safe keep pre.1 ok, (safe.run (b := true) ok).cur.trans pre.2⟩
+
+namespace Install
+local notation "Ready" => Keeps (Here st u)
+
+theorem Safe.callableKey a b c : Ready (Check.callableKey a b c) :=
+  here (Pass.Safe.callableKey a b c) (Registry.Safe.callableKey a b c)
+
+theorem insert {key c} (pre : Here st u s)
+    (valid : ∀ f b j, c = Check.Callable.formula f b j → Listed st j f) :
+    Here st u {s with callables := s.callables.insert key c} :=
+  ⟨⟨⟨pre.1.1.1,pre.1.1.2.1,pre.1.1.2.2.1,pre.1.1.2.2.2.write valid⟩,pre.1.2⟩,pre.2⟩
+
+theorem fromHeader {r : St} (pre : Here st u r) (listed : Listed st u f) :
+    Listed st r.cur f := pre.2.symm ▸ listed
+
+open Lean Elab Tactic in
+private def write (g : MVarId) : TacticM Unit := do
+  if (← observing? g.assumption).isSome then return
+  let gs ← g.applyConst ``insert
+  for m in gs do
+    if (← observing? m.assumption).isSome then continue
+    let goals ← getGoals
+    setGoals [m]
+    evalTactic (← `(tactic| (intro f b j eq; cases eq <;> apply fromHeader <;> assumption)))
+    setGoals goals
 
 open Lean Elab Tactic in
 elab "install_effect" : tactic => do
   let g ← getMainGoal
-  Lexical.preserveProof (``Safe.fnItems).getPrefix (fun goal => goal.assumption) g
+  Lexical.preserveProof (``Safe.callableKey).getPrefix write g
   replaceMainGoal []
 
-theorem Safe.callableKey a b c : Ready (Check.callableKey a b c) :=
-  preserve (Pass.Safe.callableKey a b c) (Registry.Safe.callableKey a b c)
 theorem Safe.namedType a : Ready (Check.namedType a) :=
-  preserve (Pass.Safe.namedType _) (Registry.Safe.namedType _)
+  here (Pass.Safe.namedType _) (Registry.Safe.namedType _)
 theorem Safe.ty a : Ready (Check.ty a) :=
-  preserve (Pass.Safe.ty _) (Registry.Safe.ty _)
+  here (Pass.Safe.ty _) (Registry.Safe.ty _)
 theorem Safe.structFields a : Ready (Check.structFields a) :=
-  preserve (Pass.Safe.structFields _) (Registry.Safe.structFields _)
+  here (Pass.Safe.structFields _) (Registry.Safe.structFields _)
 theorem Safe.withSelfTy {α} {f : M α} {x} (h : Ready f) : Ready (Check.withSelfTy x f) := by
   unfold Check.withSelfTy; install_effect
 
 /-- The first file loop registers impls. The second may instantiate
 methods while checking signatures, using the index just established. -/
-theorem callables : Ready Check.declareCallables := by
+theorem callables : Keeps (Installed st) Check.declareCallables := by
   unfold Check.declareCallables
   apply Lexical.read
   intro start init
@@ -609,8 +678,8 @@ theorem callables : Ready Check.declareCallables := by
       cases unit
       have lt : u < st.units.size := by rw [init.env.units]; exact List.mem_range.mp valid
       clear body ok
-      have mid : Installed st y ∧ y.cur = u := by
-        refine (show Keeps (fun r => Installed st r ∧ r.cur = u) _ from ?_)
+      have mid : Here st u y := by
+        refine (show Keeps (Here st u) _ from ?_)
           (s := {a with cur := u}) ⟨prior,rfl⟩ prep
         apply members
         intro item mem acc
@@ -655,11 +724,21 @@ theorem callables : Ready Check.declareCallables := by
                 · cases List.mem_singleton.mp new; exact stamped
               · exact pre.1.1.1 _ _ hit _ _ mem
             · cases run; exact pre
-      have endState : Installed st z := by
-        refine (show Ready _ from ?_) mid.1 checking
+      rw [StateT.run_bind,Pass.itemsRun,okBind] at checking
+      have endState : Here st u z := by
+        refine (show Keeps (Here st u) _ from ?_) mid checking
         clear checking prep
+        apply Lexical.seq
+        case y => install_effect
+        apply members
+        rintro ⟨o,i,f⟩ mem acc
+        have listed : Listed st u f := by
+          unfold Listed
+          rw [mid.1.env.itemsEq,← mid.2]
+          exact List.mem_map_of_mem (f := fun h : Header => h.2.2) mem
+        dsimp -zeta only
         install_effect
-      exact endState
+      exact endState.1
     · install_effect
   · install_effect
 
@@ -698,7 +777,7 @@ at registration follows backwards from the successful checker schedule. -/
 theorem registered {g m} {h : History g m st} (p : Phases h) : Indexed st p.declared := by
   have start : Indexed st h.source := by
     rw [recordingStartOfStable (w := h) (resolvedInputStability h)]
-    simp [Indexed,BodyEntry.recordingStart]
+    simp [Indexed,Formulas,BodyEntry.recordingStart]
   have ok := p.setup
   unfold declarations at ok
   obtain ⟨_,a,types,r⟩ := bindRun ok
@@ -758,5 +837,28 @@ theorem FormulaOverlap.headers {key sp f} (h : FormulaOverlap st key u sp)
     Slots.Apart sp (bodySites f) := by
   obtain ⟨_,_,_,_,q,_,_,_,_,_,cost,⟨imp,⟨⟨lt,src⟩,yes⟩,method⟩,_⟩ := h.source
   exact headerApart inj lt src method cost yes listed
+
+/-- At a formula lookup, only actual direct headers supply a body.
+The omitted method's return syntax therefore cannot cause a read of
+its body through the callable table. -/
+theorem FormulaOverlap.calls {key sp} {k : Focus} (h : FormulaOverlap st key u sp)
+    (inj : BodyLimits.SpanInjective st) (idx : Indexed st s)
+    (unit : k.key.unit = u) (span : k.key.span = sp) : Good k s.callables := by
+  intro name c hit
+  cases c <;> try trivial
+  case formula f fair j =>
+    have listed := idx.2.2.2 name f fair j hit
+    apply child.block (d := checkDepth)
+    intro live
+    have eq : j = u := live.1.trans unit
+    subst j
+    change Slots.Apart k.key.span (bodySites f)
+    rw [span]
+    exact h.headers inj listed
+
+theorem FormulaOverlap.beforeModel {key sp} {k : Focus} {g m} {w : History g m st}
+    (h : FormulaOverlap st key u sp) (inj : BodyLimits.SpanInjective st) (p : Phases w)
+    (unit : k.key.unit = u) (span : k.key.span = sp) : Good k p.defined.callables :=
+  h.calls inj (firstDrain p (registered p)).1 unit span
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Registry

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 87
+# F0019 expression induction, #440 checkpoint 88
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,22 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 88, tracing a registered formula to its direct header
+
+`Registry.Formulas` records membership in the direct header list at
+the unit stored in each formula callable. The header loop now follows
+`itemsRun` and the unit in effect at insertion. The mutual induction
+checks that a new instance installs only a function or action signature,
+so it cannot introduce a formula. This covers overwrites as well as
+fresh keys.
+
+`FormulaOverlap.beforeModel` establishes the shared callable-table
+support predicate immediately before model lowering, after the first
+queue drain. `FormulaOverlap.calls` gives the same result at any indexed
+state. The lookup cannot read the omitted source method. The separate
+file and impl table predicates still ask for its body. The arithmetic
+fallback remains one of 21 open obligations.
 
 ### Checkpoint 87, separating every direct header
 
