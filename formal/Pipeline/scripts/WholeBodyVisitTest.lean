@@ -780,20 +780,22 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
   let x := Expr.mk (.int 7) ⟨40,41⟩
-  -- Force the declaration schedule to follow a forward dependency.
+  -- The ordinary checker preserves declaration order even for a forward read.
   let dep := Item.const ⟨⟨"N",0,1⟩,natName,some (.mk (.path path) ⟨1,5⟩),⟨0,6⟩⟩
   let k : Ident := ⟨"K",10,11⟩
   let source := fun value => Item.const ⟨k,natName,value,⟨9,43⟩⟩
-  let declared := fun value entries =>
-    let unit : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨[dep,source value]⟩ }
+  let declared := fun (forward : Bool) value entries =>
+    let items := if forward then [dep,source value] else [source value,dep]
+    let unit : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨items⟩ }
     (Check.declareConsts false).run {start with units := #[unit], model := { start.model with entries }}
-  for fromModel in [false,true] do
-    let .ok (_,checked) := declared (if fromModel then none else some x)
+  for (fromModel,forward) in [(false,false),(false,true),(true,false),(true,true)] do
+    let order := if forward then ["N","K"] else ["K","N"]
+    let .ok (_,checked) := declared forward (if fromModel then none else some x)
         (if fromModel then [.const k x ⟨50,60⟩] else [])
-      | throw <| IO.userError "forward constant reference did not check"
+      | throw <| IO.userError "constant reference did not check in declaration order"
     let .ok (_,ready) := ConstantRows.headers.run (BodyEntry.recordingStart checked)
       | throw <| IO.userError "constant headers failed"
-    unless ready.constOrder == checked.constOrder do
+    unless checked.constOrder == order && ready.constOrder == order do
       throw <| IO.userError "header resolution reordered the constant checks"
     unless BodyLimits.Declaration.check ready &&
         !(BodyLimits.Declaration.check {ready with constOrder := ready.constOrder ++ ["K"]}) do
@@ -821,7 +823,7 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       callables := done.callables.insert owner (.fn [] .nat)
       callableOrder := [owner], pending := [⟨0,.def_ 0,owner,reader,[("T",.int)]⟩]}
     let .ok ([],both) := Check.drainPending.run queued
-      | throw <| IO.userError "specialized read of a forward constant did not check"
+      | throw <| IO.userError "specialized read of N did not check"
     let some rowN := both.consts.get? "N" | throw <| IO.userError "lost N"
     let home := PathVisit.home {emptyContext with st := both, key := owner} "N" rowN
     unless both.pending.isEmpty && !both.inMono && both.within.isNone &&
@@ -831,15 +833,45 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
         BodyLimits.typed home ⟨1,5⟩ == some .nat &&
         BodyLimits.resolved home path.span == some (.const "K") do
       throw <| IO.userError "specialized caller shadowed the ordinary constant assignment"
-    let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ["K"]}
+    -- Keep the two expression spans distinct. Only the method's name
+    -- span moves, first onto the type slot and then onto the name slot.
+    for clash in [false,true] do
+      let pos : Span := if clash then path.span else ⟨1,5⟩
+      let rhs := Expr.mk (.path {useN with span := pos}) ⟨71,74⟩
+      let method := {reader with body := .mk [] rhs ⟨70,75⟩}
+      let impl : ImplItem := ⟨[⟨"T",56,57⟩],[],none,[],⟨"G",58,59⟩,[],[method],⟨55,76⟩⟩
+      let unit := done.units[0]!
+      let file : File := ⟨unit.file.items ++ [.impl impl]⟩
+      let .ok ([],visited) := Check.drainPending.run {queued with
+          units := #[{unit with file}], pending := [⟨0,.def_ 0,owner,method,[("T",.int)]⟩]}
+        | throw <| IO.userError "specialized name-span control did not check"
+      let inside := {home with st := visited}
+      unless visited.monoRes.get? (owner,0,pos.lo,pos.hi) == some (.const "N") &&
+          visited.resAt.get? (0,2,3) == some (.const "K") &&
+          BodyLimits.typed inside ⟨1,5⟩ == some .nat do
+        throw <| IO.userError "control lost the two resolutions or the ordinary type"
+      if clash then
+        unless BodyLimits.resolved inside path.span == some (.const "N") do
+          throw <| IO.userError "aliased specialization did not shadow the assignment name"
+        let .error (.alias 0 (.resolution,2,3)) := BodyLimits.checkSpans visited
+          | throw <| IO.userError "shared name span passed occurrence selection"
+      else
+        let .ok () := BodyLimits.checkSpans visited
+          | throw <| IO.userError "distinct resolution and expression keys were rejected"
+        unless BodyLimits.resolved inside path.span == some (.const "K") do
+          throw <| IO.userError "a same-range type slot changed name resolution"
+    let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ready.constOrder.take 1}
       | throw <| IO.userError "single constant control failed"
     let .ok (_,intrinsic) := (Check.exprInnerAt checkDepth x (some .nat)).run ready
       | throw <| IO.userError "failed to observe the intrinsic constant type"
     let saved := fun st => BodyHistory.RecordingFrame.ordinarySlot 0 x.sp st
-    unless saved intrinsic == some .int && saved partialRun == some .nat &&
-        saved done == saved partialRun && saved both == saved partialRun &&
-        (partialRun.tyAt.get? (0,1,5)).isNone do
-      throw <| IO.userError "later checks lost K's post-expectedV Nat slot"
+    let first := if forward then (0,1,5) else (0,40,41)
+    let second := if forward then (0,40,41) else (0,1,5)
+    let initial := partialRun.tyAt.get? first
+    unless initial == some .nat && (partialRun.tyAt.get? second).isNone &&
+        done.tyAt.get? first == initial && both.tyAt.get? first == initial &&
+        saved intrinsic == some .int && saved done == some .nat && saved both == some .nat do
+      throw <| IO.userError "later checks lost the first assignment's post-expectedV slot"
     let overlap := { reader with body := .mk [] (.mk (.bool true) x.sp) ⟨70,75⟩ }
     let .ok ([],generated) := Check.drainPending.run {queued with
         callables := done.callables.insert owner (.fn [] .bool)
@@ -855,12 +887,12 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       | throw <| IO.userError "failed assignment did not collect one diagnostic"
     unless (recovered.tyAt.get? (0,40,41)).isNone && (recovered.tyAt.get? (0,1,5)).isSome do
       throw <| IO.userError "constant recovery kept a failed recording or lost a successful one"
-    unless checked.constOrder.contains "K" && checked.constOrder.contains "N" do
-      throw <| IO.userError "constant assignment missing from the checking schedule"
+    unless done.constOrder == order do
+      throw <| IO.userError "constant definitions changed the declaration schedule"
     unless row.fromModel == fromModel && row.value.isSome &&
         ((checked.consts.get? "N").bind (·.value)).isSome do
       throw <| IO.userError "constant schedule lost a value or its owner"
-  let .error _ := declared none []
+  let .error _ := declared true none []
     | throw <| IO.userError "constant without a value passed declaration checking"
   let item := { (default : Check.ConstDef) with value := some x, valueUnit := 1 }
   let st := { start with
@@ -939,7 +971,7 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
     resAt := st.resAt.insert (1,2,3) (.const "K") }
   let .error ⟨.limit .constantCycle,1,_,⟨2,3⟩,_⟩ := run cycle 10 (.path path)
     | throw <| IO.userError "constant recursion must be detected inside its assignment"
-  IO.println "Checked constant lookup spans, assignment unit, conflict and recursion"
+  IO.println "Checked both constant orders, specialized resolution collisions, assignment unit and recursion"
 
 /-- A rejected spread base is enough to refute a successful record
 visit, even when earlier fields may fail first. -/
@@ -2356,6 +2388,8 @@ end Bindings
     ``ConstantRows.Visit.ordinaryStable, ``ConstantRows.Visit.survives,
     ``ConstantRows.Visit.finalTyped, ``ConstantRows.Visit.ordinaryRecording,
     ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
+    ``ConstantRows.Visit.sourceRoomAt, ``ConstantRows.Assignment.roomAt, ``ConstantRows.separateAt,
+    ``ConstantRows.Visit.resolutionApart, ``PathVisit.Form.resolutionCost, ``ConstantRows.Visit.pathApart,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
     ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,

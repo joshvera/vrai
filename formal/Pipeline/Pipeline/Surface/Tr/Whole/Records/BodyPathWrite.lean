@@ -12,6 +12,22 @@ namespace PathVisit
 variable {sp : Span} {α β : Type} {f : M α} {k : α → M β} {d : Nat}
   {p : _root_.Surface.Path} {want : Option Check.Ty}
 
+/-- Charge the name span, independently of the surrounding type slot. -/
+theorem Form.resolutionCost {kind s} (n : Nat) (form : Form kind sp) :
+    Slots.ByRole.Cost sp (BodyLimits.Occurrence.visit n (.expr (.mk kind s))) 1 .resolution := by
+  open BodyLimits.Occurrence Slots.ByRole in
+    have one (t : Span) : Cost t (add .resolution t) 1 .resolution := by
+      intro a b r
+      cases r
+      change a.count (pin t .resolution) + 1 ≤ (pin t .resolution :: a).count (pin t .resolution)
+      simp
+    cases n with
+    | zero => intro _ _ r; contradiction
+    | succ n =>
+      cases form with
+      | plain => exact Cost.seq (i := 0) growsAdd (one _)
+      | generic => exact Cost.seq (i := 0) growsAdd ((one _).seq (growsList fun _ => growsVisit))
+
 def Present (s : Check.St) (r : Res) : Prop :=
   ∀ key, r = .const key → s.consts.contains key = true
 
@@ -227,6 +243,20 @@ end PathVisit
 namespace ConstantRows
 variable {g : Graph} {m : String} {st : Check.St} {w : History g m st}
   {p : Phases w} {k : String} {row : Check.ConstDef} {kind : ExprKind} {s sp : Span}
+
+/-- Exclude a competing method resolution at the constant's path.
+The method may share the byte range in a different observation table. -/
+theorem Visit.pathApart {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row (.mk kind s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some (.mk kind s))
+    (form : PathVisit.Form kind sp) (mem : j ∈ w.visits) (hit : blockAt j = some q)
+    (same : Slots.home j.job = row.valueUnit) :
+    ¬ Slots.ByRole.Cost sp (Slots.bodySites q.item) 1 .resolution := by
+  obtain ⟨a,b,run,eq⟩ := v.resolutionApart selected assigned (form.resolutionCost checkDepth) mem hit same
+  intro paid
+  have over := paid a b run
+  rw [eq] at over
+  exact Nat.not_succ_le_self _ over
 
 /-- A path used as a constant's value writes the ordinary table, even
 when a specialized caller later reads the constant. Carry that write
