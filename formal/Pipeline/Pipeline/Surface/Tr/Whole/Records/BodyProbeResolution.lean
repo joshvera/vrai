@@ -78,11 +78,10 @@ theorem Origin.written (h : Origin c e) :
       r.callables.get? key = some (.action ps t) ∧ BodyStmt.Calls.Link r a ∧ Pass.During a c.st ∧
       (resolutionClash c sp = false → resolved c sp = some (.fn key)) := by
   obtain ⟨p,loc,id,rest,s,pred,ok⟩ := h
-  obtain ⟨d,b,w,z,run,_,_,unit,later,keep⟩ := ok.visit
+  obtain ⟨d,b,w,z,run,_,_,unit,later,saved⟩ := ok.visit
   obtain ⟨_,_,body,_⟩ := run.body
   obtain ⟨post,mode⟩ := run.afterBody body
-  obtain ⟨active,stable,free⟩ := keep (u := z)
-    (run.choose_spec.elim (fun h => .here h) (fun h => .intrinsic h))
+  obtain ⟨active,stable,free⟩ := saved
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>

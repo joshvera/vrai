@@ -2474,9 +2474,10 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
 -- Wrap the whole call in a receiver. A top-level action probe
 -- alone would not visit the actuals of a pure call.
 private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (String × Nat))
-    (target : Option (Span × Check.Res) := none) : IO Unit := do
-  let recv := Expr.mk (.seq [call]) ⟨0,24⟩
-  let root := Expr.mk (.method recv ⟨"len",25,28⟩ []) ⟨0,30⟩
+    (target : Option (Span × Check.Res) := none) (probe : Option Expr := none) : IO Unit := do
+  let hi := call.sp.hi+1
+  let recv := Expr.mk (.seq [call]) ⟨0,hi⟩
+  let root := Expr.mk (.method recv ⟨"len",hi+1,hi+4⟩ []) ⟨0,hi+6⟩
   for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
     let initial := {bound with within := some "caller", inMono, synthetic}
     let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
@@ -2488,9 +2489,21 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
       for st in [probed,done] do
         unless BodyLimits.resolved (cx st) pos == some expected do
           throw <| IO.userError s!"wrong nested call target at {pos.lo}"
-    let retry := match target with
-      | some (_,.fn key) => [["caller",key]]
-      | _ => []
+        if let some act := probe then
+          unless (BodyLimits.typed (cx st) act.sp).isNone do
+            throw <| IO.userError "repeated probe acquired a value slot"
+          unless (boundKey (cx st) act).map Check.Res.fn == some expected do
+            throw <| IO.userError "repeated probe lost its action signature"
+      if probe.isSome then
+        let owner := if done.monoRes.contains ("caller",0,pos.lo,pos.hi) then some "caller" else none
+        let stale := {done with resClash := done.resClash.insert (owner,0,pos.lo,pos.hi)}
+        let .error ⟨.limit .siteConflict,0,"caller",conflict,_⟩ :=
+            visit 32 {emptyContext with st := stale, key := "caller"} 64 (.value root)
+          | throw <| IO.userError "repeated probe ignored a conflicting action resolution"
+        unless conflict == pos do throw <| IO.userError "wrong repeated action conflict site"
+    let retry := match target,probe with
+      | some (_,.fn key),none => [["caller",key]]
+      | _,_ => []
     for (name,off) in reads do
       replayRead probed root name ⟨off,off+1⟩
     for stack in [[]] ++ retry do
@@ -2821,6 +2834,8 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
     let cx := { emptyContext with st := recorded, key := "caller" }
     let .ok () := visit 32 cx 64 (.value root)
       | throw <| IO.userError s!"{name} failed to scan"
+    let inputs := if two then [("x",12),("y",16)] else [("x",12)]
+    replayCallInputs b root inputs (some (⟨9,11⟩,.fn "go")) (some act)
     for off in (if two then [12,16] else [12]) do
       let broken := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
       let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
@@ -2870,11 +2885,14 @@ private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (Str
     let cx := { emptyContext with st := recorded, key := "caller" }
     let .ok () := visit 32 cx 64 (.value root)
       | throw <| IO.userError s!"steps_to failed to scan (method={method})"
+    let inputs := (if method then [("r",9)] else []) ++ [("x",22),("y",26)]
+    replayCallInputs b root inputs (some (⟨site.2.1,site.2.2⟩,.fn key)) (some act)
     for off in (if method then [9,22,26] else [22,26]) do
       let broken := { recorded with resAt := recorded.resAt.erase (0,off,off+1) }
       let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st := broken } 64 (.value root)
         | throw <| IO.userError s!"missed erased resolution at {off} (method={method})"
       unless sp == Span.mk off (off+1) do throw <| IO.userError s!"wrong child for offset {off}"
+  IO.println "Checked repeated enabled and steps_to probes, dispatch conflicts and target visits"
   IO.println "Checked specialized action inputs and method receiver through steps_to"
 
 #eval show IO Unit from do
@@ -3476,6 +3494,14 @@ end Bindings
     ``StatementSlot.CheckedPiece.namedArgument,
     ``StatementSlot.CheckedPiece.specializedArgument,
     ``StatementSlot.Replayed.namedPath,
+    ``ActionPredicate.Probed.recorded,
+    ``ActionPredicate.route,
+    ``ActionPredicate.dispatchOf,
+    ``ActionPredicate.followInputs,
+    ``StatementSlot.ReplayRegion.probe,
+    ``StatementSlot.ReplayedProbe.inputs,
+    ``StatementSlot.Replayed.predicate,
+    ``StatementSlot.Replayed.predicatePath,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
