@@ -24,6 +24,23 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- A checked match can be the predicate tail. Neither the family
+-- inputs nor the lexical extensions carry separate pattern facts.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem predicateMatchOfCore {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n Γ c x arms s v}
+    (laws : ∀ {step d b ss tail n Γ c}, BodyStmt.StmtReached rs step d b ss tail n Γ c →
+      ∀ {cx}, NestedScopes rs c cx → CoreRules rs cx)
+    (probe : ∀ {d b e n Γ c u},
+      BodyStmt.StmtReached rs true (d+1) b [] e (n+1) Γ c → BodySound.CallForm e →
+      (Check.actionCallAt d e).run b = .ok (none,u) →
+      Preserves b u ∧ calledAction c e = none)
+    (modes : BodySound.Modes) (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ValueReached rs d (some .bool) b [] (.mk (.match_ x arms) s) v z n Γ c .bool)
+    (run : (Check.exprAt d (.mk (.match_ x arms) s) (some .bool)).run b = .ok (v,z)) :
+    ∃ t, tr n .empty Γ c (.mk (.match_ x arms) s) = .ok ⟨.bool,t⟩ :=
+  BodySound.predicateTail modes (expressionsOfCore laws probe) selected here run
+
 -- A widened term still reads the original range when used directly as self.
 open Surface Pipeline.Surface.Tr TypedTLA in
 theorem widenedGetterSelf {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {s p : Span} {v : Var}
@@ -667,6 +684,11 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitPath.indices,
     ``VisitPath.checkerRoom,
     ``statementRoom, ``VisitPath.entryRoom, ``BodyUse.checkedBranches,
+    ``matchHistory,
+    ``CoreRules.complete,
+    ``Cases.ofCore,
+    ``expressionsOfCore,
+    ``predicateMatchOfCore,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

@@ -4780,10 +4780,21 @@ structure Observations (rs : RequestRoots st) (c : Cx) : Prop where
     c.wantAtRec c.unit s = none → PathInfo b c p r.ty τ
   field : FieldRecording rs c
 
+/-- The match step consumes only the visited occurrence. In particular,
+it need not supply PatternHistory for arms skipped by dispatch. The
+implementation in BodyExprIndices uses statement proofs downstream
+of this induction. -/
+structure MatchHistory (d n : Nat) (c : Cx) (b : St) (x : SExpr) (arms : List Arm)
+    (sp : Span) (w : Option Check.Ty) (v : V) (z : St) : Prop where
+  translate : ∀ {st : St} {rs : RequestRoots st} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty} {result out},
+    BodyUse rs (d+1) b (.mk (.match_ x arms) sp) w v z result out (n+1) Φ Γ c τ →
+    ScopedDescent rs d Φ Γ c → TypeHistory rs c → c.wantAtRec c.unit sp = none →
+    RecordedLayout c sp τ → ∃ term, tr (n+1) Φ Γ c (.mk (.match_ x arms) sp) = .ok ⟨τ,term⟩
+
 /-- Each remaining expression rule gets the same strictly smaller
 induction hypothesis. Rows supply children only, including the base
 and the scoped field children for a computed spread. -/
-structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c where
+structure CoreRules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c where
   meet : ∀ {i b e w r u v z n Φ Γ τ dst},
     BodyUse rs (i+1) b e w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit e.sp = some dst → MeetInputs n Φ Γ c e τ dst
@@ -4796,13 +4807,15 @@ structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends Observations rs c
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none →
     IfScan walk c n test yes other → i = j+1 → IfFirst j b w test yes other a hint y →
     IfBranches n Φ Γ c τ yes other
-  branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
-    BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
-    c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
   row : ∀ {i b p args gs base s w r u v z n Φ Γ τ},
     BodyUse rs (i+1) b (.mk (.struct p args gs base) s) w r u v z (n+1) Φ Γ c τ →
     Descent rs i Φ Γ c → c.wantAtRec c.unit s = none → ¬ Pending c r.ty (.struct p args gs base) →
     RowWork u n c s r.ty τ gs base
+
+structure Rules (rs : RequestRoots st) (c : Cx) : Prop extends CoreRules rs c where
+  branches : ∀ {i b x arms s w raw u v z n Φ Γ τ},
+    BodyUse rs (i+1) b (.mk (.match_ x arms) s) w raw u v z (n+1) Φ Γ c τ →
+    c.wantAtRec c.unit s = none → MatchHistory i n c b x arms s w raw u
 
 /-- The induction extends its starting context only at visited pattern
 bodies, named lets, sequence accumulators, computed spreads, guarded map values and subset tests. -/
@@ -5024,8 +5037,7 @@ theorem Cases.translate (casesAt : Cases rs c)
   | match_ =>
     have descend : ScopedDescent rs d Φ Γ c :=
       ⟨go,fun scope path => step (.enter under scope path)⟩
-    exact go.matchTerm history plain here.toFrame here.path checked read
-      (descend.matchBranches plain here.toFrame here.path layout (laws.branches here plain))
+    exact (laws.branches here plain).translate here descend history plain read
   | block b =>
     obtain ⟨ss,tail,p⟩ := b
     have names : NamedLets c ss := Classical.byContradiction pending

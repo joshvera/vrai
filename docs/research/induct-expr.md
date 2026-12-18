@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 328
+# F0019 expression induction, #440 checkpoint 329
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,28 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 329, compose the checked match rule
+
+`expressionsOfCore` builds `BodySound.Expressions` from the other
+rules at reached scopes and the action probe. `Cases.ofCore` installs
+`BodyUse.checkedMatch` at the root and in every nested scope. The
+induction calls this step with its actual scoped descent. Loading the
+implementation directly in BodyExprCases would introduce a cycle
+through the statement proofs.
+
+The old all-row hypothesis is now called `PatternHistory` and still
+supports `ScopedDescent.matchBranches`. The local `MatchHistory` field
+instead packages the proved translation step for a visited occurrence.
+Quantifier composition can fill `ValueInputsAt.branches` with
+`fun _ _ => BodyExpr.matchHistory` downstream of BodyExprIndices.
+No change to the shared judgments is required.
+
+`predicateMatchOfCore` checks the predicate-tail consumer without a
+pattern premise. The two composition examples explicitly name
+`_root_.Surface.Arm` to distinguish the source syntax. All 1105
+expression, 27 composition and 691 quantifier reports pass. The
+sketch still has **13** named obligations.
 
 ### Checkpoint 328, close patternFacts
 

@@ -2317,7 +2317,7 @@ structure ScopedDescent (rs : BodyLimits.RequestRoots st) (d : Nat) (Φ : FnTyEn
 
 /-- The residual checker facts involve no translated scrutinee or
 branch terms. Flat binding correspondence is needed only on a name hit. -/
-def MatchHistory (d n : Nat) (c : Cx) (b : St) (x : SExpr) (arms : List Arm)
+def PatternHistory (d n : Nat) (c : Cx) (b : St) (x : SExpr) (arms : List Arm)
     (sp : Span) (w : Option Check.Ty) (v : V) (z : St) : Prop :=
   ∀ {k y a t}, n = k+1 →
     (Check.exprAt d x none).run b = .ok (y,a) → ArmSchedule d arms y.ty sp a w v z →
@@ -2332,7 +2332,7 @@ theorem ScopedDescent.matchBranches {x : SExpr} {arms : List Arm}
     (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
     (path : ValuePath rs cx (d+3) before (.mk (.match_ x arms) sp) want (n+1))
     (resultLayout : Front.lay st Front.layDepth v.ty = some τ)
-    (history : MatchHistory d n cx before x arms sp want v after) :
+    (history : PatternHistory d n cx before x arms sp want v after) :
     MatchBranches d n Φ Γ cx τ before x arms sp want v after := by
   intro k y a t σ s fuel child schedule origin recorded layout translated
   subst n

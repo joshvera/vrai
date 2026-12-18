@@ -632,4 +632,31 @@ theorem BodyUse.checkedMatch {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ : T
   exact descend.matchTerm history plain here.toFrame here.path here.finish.body read
     (here.checkedBranches descend plain (here.path.indices here.selected) (by omega))
 
+/-- Close the match rule independently of the other expression cases. -/
+theorem matchHistory {sp : Span} {v : V} : MatchHistory d n c b x arms sp w v z where
+  translate := fun here => here.checkedMatch
+
+theorem CoreRules.complete (laws : CoreRules rs c) : Rules rs c where
+  toCoreRules := laws
+  branches := fun _ _ => matchHistory
+
+/-- Use the same derived match step after each lexical extension. -/
+theorem Cases.ofCore (laws : ∀ {cx}, NestedScopes rs c cx → CoreRules rs cx) :
+    Cases rs c where
+  toRules := (laws .here).complete
+  nested := fun scope _ => (laws scope).complete
+
+/-- The family needs the non-match rules at reached scopes and the
+action probe. Pattern checks come from the visited match itself. -/
+theorem expressionsOfCore
+    (laws : ∀ {step d b ss tail n Γ c}, BodyStmt.StmtReached rs step d b ss tail n Γ c →
+      ∀ {cx}, NestedScopes rs c cx → CoreRules rs cx)
+    (probe : ∀ {d b e n Γ c u},
+      BodyStmt.StmtReached rs true (d+1) b [] e (n+1) Γ c → BodySound.CallForm e →
+      (Check.actionCallAt d e).run b = .ok (none,u) →
+      Preserves b u ∧ calledAction c e = none) :
+    BodySound.Expressions rs where
+  cases := fun site => Cases.ofCore (laws site)
+  probe := probe
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
