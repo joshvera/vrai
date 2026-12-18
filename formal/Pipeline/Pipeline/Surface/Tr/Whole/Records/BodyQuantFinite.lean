@@ -369,5 +369,75 @@ theorem quotePartialMap {kt vt : Ty} {ks vs : List Val}
   obtain ⟨term,hit,run⟩ := quoteEntries (Φ := Φ) (Γ := Γ) ordered each
   exact ⟨term,by rw [quoteAt]; exact hit,run⟩
 
+private def mapGroup (vs : List Val) : Val → Val
+  | .set ds => .set (mapsVals ds vs)
+  | _ => .set []
+
+private theorem mapGroups {ks vs : List Val} {f : Val → EvalRes}
+    (run : ∀ ds, ds.Sublist ks → f (.set ds) = .ok (.set (mapsVals ds vs)))
+    {domains : List Val} (all : ∀ d ∈ domains, d ∈ powersetVals ks) :
+    evalCompList (fun _ => .ok (.bool true)) f domains = some (domains.map (mapGroup vs)) := by
+  induction domains with
+  | nil => rfl
+  | cons d domains ih =>
+    obtain ⟨ds,rfl,sub⟩ := mem_powersetVals.mp (all d (.head _))
+    rw [evalCompList,run ds sub,ih (fun d h => all d (.tail _ h))]
+    rfl
+
+private theorem unionGroups (ks vs : List Val) :
+    ∃ rows, flattenSets (canonSet ((powersetVals ks).map (mapGroup vs))) = some rows ∧
+      canonSet rows = partialMaps ks vs := by
+  have groups {x : Val} :
+      x ∈ canonSet ((powersetVals ks).map (mapGroup vs)) ↔
+        ∃ ds, ds.Sublist ks ∧ x = .set (mapsVals ds vs) := by
+    rw [mem_canonSet,List.mem_map]
+    constructor
+    · rintro ⟨d,h,rfl⟩
+      obtain ⟨ds,rfl,sub⟩ := mem_powersetVals.mp h
+      exact ⟨ds,sub,rfl⟩
+    · rintro ⟨ds,sub,rfl⟩
+      exact ⟨_,mem_powersetVals.mpr ⟨ds,rfl,sub⟩,rfl⟩
+  obtain ⟨rows,h⟩ := flattenSets_isSome (fun x hx => by
+    obtain ⟨_,_,rfl⟩ := groups.mp hx
+    exact ⟨_,rfl⟩)
+  refine ⟨rows,h,IR.canonSet_eq_of (IR.inc_canonSet _) ?_⟩
+  intro v
+  rw [mem_flattenSets h,mem_partialMaps]
+  symm
+  constructor
+  · rintro ⟨xs,hit,mem⟩
+    obtain ⟨ds,sub,eq⟩ := groups.mp hit
+    cases eq
+    obtain ⟨es,rfl,rfl,vals⟩ := mem_mapsVals.mp mem
+    exact ⟨es,rfl,sub,vals⟩
+  · rintro ⟨es,rfl,sub,vals⟩
+    exact ⟨_,groups.mpr ⟨_,sub,rfl⟩,mem_mapsVals.mpr ⟨_,rfl,rfl,vals⟩⟩
+
+/-- Evaluate the same key-set comprehension as the map translator.
+Only the value domain under the generated variable contributes rows. -/
+theorem Enumerates.maps {kt vt : Ty} {ks vs : List Val} {x : Var}
+    {keys : Tm Φ Γ (.set kt)} {values : Tm Φ (Γ.extend x (.set kt)) (.set vt)}
+    {read : Tm Φ (Γ.extend x (.set kt)) (.set kt)}
+    (h : Enumerates keys ks) (g : Enumerates values vs) (variableKey : read.e = .var x) :
+    Enumerates (Tm.bigUnion (Tm.comp x (Tm.powerset keys) (Tm.boolLit true)
+      (Tm.setMaps read values))) (partialMaps ks vs) := by
+  refine ⟨?_,IR.inc_canonSet _,quotePartialMap h.ordered h.each g.each⟩
+  intro ρ
+  let body := fun v => evalM elabCfg .empty (ρ.extend x v) (Tm.setMaps read values).e
+  have run (ds : List Val) (sub : ds.Sublist ks) :
+      body (.set ds) = .ok (.set (mapsVals ds vs)) := by
+    unfold body
+    rw [Tm.setMaps,evalM,variableKey,evalM,g.run]
+    simp only [ValEnv.extend,↓reduceIte,IR.canonSet_inc (h.ordered.sublist sub),
+      IR.canonSet_inc g.ordered]
+  have rows := mapGroups run (domains := powersetVals ks) (fun _ hit => hit)
+  obtain ⟨zs,union,eq⟩ := unionGroups ks vs
+  rw [Tm.bigUnion,evalM,Tm.comp,evalM,h.symbolicPower.run]
+  change evalCompList (fun v => evalM elabCfg .empty (ρ.extend x v)
+      (Tm.boolLit (Φ := Φ) (Γ := Γ.extend x (.set kt)) true).e)
+    (fun v => evalM elabCfg .empty (ρ.extend x v) (Tm.setMaps read values).e)
+      (powersetVals ks) = _ at rows
+  simp only [rows,union,eq]
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

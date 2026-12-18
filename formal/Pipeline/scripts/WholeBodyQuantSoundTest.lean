@@ -1038,6 +1038,23 @@ private theorem repeatedSetValue {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} {ys : Lis
     exact ⟨_,rfl,List.Sublist.refl _,by simp⟩
   exact Listed.quotePartialMap keys bools sets _ member
 
+/-- Count the evaluated comprehension with a symbolic set value
+domain. Two keys and two base values give 25 maps. -/
+private theorem listedSetMaps {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} {kt vt : Ty}
+    {ks vs : List Val} {keys : Tm Φ Γ (.set kt)}
+    {read : Tm Φ (Γ.extend x (.set kt)) (.set kt)}
+    {base : Tm Φ (Γ.extend x (.set kt)) (.set vt)}
+    (key : Listed.Enumerates keys ks) (val : Listed.Enumerates base vs)
+    (var : read.e = .var x) :
+    ∃ ts : List (Tm Φ Γ (.map kt (.set vt))),
+      closedElems "a binder over a type" (.map kt (.set vt))
+        (Tm.bigUnion (Tm.comp x (Tm.powerset keys) (Tm.boolLit true)
+          (Tm.setMaps read (Tm.powerset base)))).e = .ok ts ∧
+      ts.length = (2 ^ vs.length + 1) ^ ks.length := by
+  obtain ⟨ts,hit,len,_⟩ := (key.maps val.symbolicPower var).closed "a binder over a type"
+  exact ⟨ts,hit,by rw [len,Listed.partialMapsCount key.ordered val.symbolicPower.ordered,
+    Listed.powerCount val.ordered]⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1096,6 +1113,7 @@ private theorem repeatedSetValue {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} {ys : Lis
     ``Listed.Domain.set, ``nestedBooleanSets,
     ``Listed.mem_partialMaps, ``Listed.partialMapsCount, ``noMapValues, ``reversedKeys,
     ``Listed.quotePartialMap, ``repeatedSetValue,
+    ``Listed.Enumerates.maps, ``listedSetMaps,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

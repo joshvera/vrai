@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 227, evaluate the partial-map union
+
+The comprehension over the powerset evaluates a total-map set for
+each sublist. `Listed.Enumerates.maps` proves that flattening and
+canonicalizing these sets produces precisely `Listed.partialMaps`.
+Only the value expression inside the generated scope supplies the
+values. `listedSetMaps` counts the resulting quoted maps when the
+value domain is itself a powerset. The integration audit verified
+165 reports.
+
 ## Checkpoint 226, quote partial maps without losing entries
 
 The evaluator updates the quoted tail at a strictly smaller key.
