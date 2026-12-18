@@ -523,7 +523,12 @@ and marked leaves need no recursive translation.
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
-Other non-leaves still need their value translation. When a recorded
+For nonempty tuples,
+[`rhsTuple`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtProducts.lean)
+requires translations only at the checked element positions. It derives
+the frame, scan and layout for each element. The parent marker remains
+in effect throughout the list. Other non-leaves still need their value
+translation. When a recorded
 target differs from the expectation and its layout disagrees, the
 translation follows by excluding that writer under
 [`Want.Outside`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtIntervals.lean).

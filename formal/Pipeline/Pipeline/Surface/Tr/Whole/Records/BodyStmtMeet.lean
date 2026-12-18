@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtIntervals
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtEmpty
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtProducts
 
 /-! F0019, #440. A recorded conversion spends one expression step,
 independently of the statement's own destination wrapper. -/
@@ -76,12 +76,12 @@ shared frames must exclude an incompatible writer. -/
 def RhsWork (F : Want.Frame) (n : Nat) (Γ : TyEnv) (c : Cx) (d : Nat) (z : St) (e : SExpr)
     (w : Option Check.Ty) (v : Check.V) (u : St) (σ : Ty) : Prop :=
   match c.wantAtRec c.unit e.sp with
-  | none => ¬ RhsLeaf e → ¬ EmptyRhs e.k → ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩
+  | none => ¬ RhsLeaf e → ¬ EmptyRhs e.k → RhsRaw n Γ c c.met d z e w σ
   | some dst =>
     (w ≠ some dst → lay c.st layDepth dst ≠ some σ →
       Want.Outside F c d z e w v u) ∧
     (lay c.st layDepth dst = some σ → ¬ RhsLeaf e → ¬ EmptyRhs e.k →
-      ∃ a, tr (n-1) .empty Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) } e = .ok ⟨σ,a⟩)
+      RhsRaw (n-1) Γ c (some (c.unit,e.sp.lo,e.sp.hi)) d z e w σ)
 
 theorem rhsValue {F : Want.Frame} {e : SExpr} {z u : St} {v w} (fresh : c.met = none)
     (run : (Check.exprAt d e w).run z = .ok (v,u))
@@ -98,7 +98,10 @@ theorem rhsValue {F : Want.Frame} {e : SExpr} {z u : St} {v w} (fresh : c.met = 
     by_cases empty : EmptyRhs e.k
     · simpa only [BodyLimits.Failure.charge,want,Option.isSome_none,Bool.false_eq_true,
         ↓reduceIte,Nat.sub_zero] using rhsEmpty (m := c.met) empty (.inl want) run frame slot seen layout
-    exact work leaf empty
+    have paid : n - BodyLimits.Failure.charge c e.sp = n := by simp [BodyLimits.Failure.charge,want]
+    have raw := rhsRaw (mark := c.met) (.inl want) run frame seen layout (by rw [paid]; exact work leaf empty)
+    rw [paid] at raw
+    exact raw
   | some dst =>
     rw [want] at work
     obtain ⟨conflict,child⟩ := work
@@ -116,7 +119,10 @@ theorem rhsValue {F : Want.Frame} {e : SExpr} {z u : St} {v w} (fresh : c.met = 
       by_cases empty : EmptyRhs e.k
       · simpa only [BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
-      exact child target leaf empty
+      have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
+      have raw := rhsRaw (.inr rfl) run frame seen layout (by rw [paid]; exact child target leaf empty)
+      rw [paid] at raw
+      exact raw
     obtain ⟨k,sp⟩ := e
     cases n with
     | zero =>
