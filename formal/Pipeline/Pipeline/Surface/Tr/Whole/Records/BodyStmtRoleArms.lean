@@ -31,7 +31,8 @@ structure ArmCalls (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
 
 theorem ArmCalls.resolve (calls : ArmCalls c sp k d n arms) :
     ∀ i, i < d → ∀ path w, Walks (scopedRole c sp) k (Check.resolveCtorAt i path w) :=
-  (calls.aliases.targets.intervals calls.supported calls.limit).resolve calls.supported calls.limit
+  let targets := calls.aliases.targets calls.supported calls.limit
+  (targets.intervals calls.supported calls.limit).resolve calls.supported calls.limit
 
 private theorem armParts {row : _root_.Surface.Arm}
     (away : ByRole.Apart sp (visit (n+1) (.arm row)) .pattern) :

@@ -943,7 +943,15 @@ expression and pattern support into that state. Only its successful
 successful function type. `Bounds.endpoint` opens the fresh constant
 body and keeps the role observations when the checker restores the
 caller and records a bound. The second endpoint starts in the first
-endpoint's output state. Path and trait dispatch and the disjoint
+endpoint's output state.
+
+`Alias.path` follows the checker through substitutions, built-in type
+arguments and both local and qualified lookups. `Alias.trait` uses the
+selected local implementation. A qualified name enters the alias loop
+directly. A local name first obtains its key. Both recurse on smaller
+checker depth, retaining both source checks at the declaration home.
+The control for `Result<any Witness, lib::B>` checks the two binding
+observations at distinct units. Generic instantiation and the disjoint
 endpoint expressions remain inputs.
 
 For a range alias `A` with lower bound `match true { x => 0 }` and
@@ -1002,7 +1010,7 @@ and recording intervals remain inputs to this theorem.
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
 `MatchSteps` still requires pattern support at entry and in the final
-tables, alias path and trait dispatch, disjoint expression walks
+tables, generic instantiation, disjoint expression walks
 (including range endpoints) and two outer intervals for each charged
 pattern site.
 

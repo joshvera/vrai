@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleAlias
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRolePath
 
 /-! F0019, #440. A declaration range evaluates each endpoint in a
 temporary constant body. Only the expression can record a pattern. -/
@@ -67,17 +67,16 @@ theorem Bounds.range {i lo hi closed loc} (calls : Bounds c sp k d) (lt : i+2 < 
     exact (calls.endpoint lt src.trange.1 away.trange.1 left).trans
       (calls.endpoint lt src.trange.2 away.trange.2 right)
 
-/-- Path and trait dispatch can visit additional declarations. They
-retain both source checks even when nested inside a tuple. -/
-def Named (c : Cx) (sp : Span) (k : Focus) (d : Nat) :=
-  ∀ i, i+2 < d → ∀ u (t : _root_.Surface.TypeExpr),
-    (match t with | .mk (.path ..) _ | .mk (.anyTrait ..) _ => True | _ => False) →
-    Good (quiet k.key u) t → Good ((site c sp).home u) t →
-    SiteWalk c sp (quiet k.key u) (Check.tyAt i t)
+/-- A generic path first checks its arguments at the use site.
+The declaration may then run at a different home. -/
+def Generic (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
+  ∀ i, i+3 < d → ∀ u key args loc, Good (quiet k.key u) args →
+    Good ((site c sp).home u) args →
+    SiteWalk c sp (quiet k.key u) (Check.instGenericAt i key args loc)
 
 structure Children (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop where
   bounds : Bounds c sp k d
-  named : Named c sp k d
+  generic : Generic c sp k d
 
 private theorem tuple {ts : List _root_.Surface.TypeExpr} {i}
     (all : ∀ t ∈ ts, SiteWalk c sp k (Check.tyAt i t)) :
@@ -95,26 +94,45 @@ private theorem tuple {ts : List _root_.Surface.TypeExpr} {i}
     cases last
     exact (all _ (.head _) first).trans (ih (fun x h => all x (.tail _ h)) after)
 
-theorem Children.type {i t} (calls : Children c sp k d) (lt : i+2 < d)
+theorem Children.type {i t} (calls : Children c sp k d)
+    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth) (lt : i+2 < d)
     (src : Good (quiet k.key home) (t : _root_.Surface.TypeExpr)) (away : Good ((site c sp).home home) t) :
     SiteWalk c sp (quiet k.key home) (Check.tyAt i t) := by
-  induction i generalizing t with
-  | zero => intro _ _ _ run; rw [Check.tyAt.eq_def] at run; contradiction
-  | succ i ih =>
-    obtain ⟨kind,loc⟩ := t
-    cases kind with
-    | range => exact calls.bounds.range lt src away
-    | path | anyTrait => exact calls.named _ lt _ _ trivial src away
-    | fnType => intro _ _ _ run; rw [Check.tyAt.eq_def] at run; contradiction
-    | tuple ts =>
-      intro b y z run
-      rw [Check.tyAt.eq_def] at run
-      obtain ⟨_,_,items,last⟩ := bindRun run
-      cases last
-      exact tuple (fun t h => ih (by omega) (src.ttuple t h) (away.ttuple t h)) items
+  induction i using Nat.strongRecOn generalizing t home with
+  | ind n ih =>
+    cases n with
+    | zero => intro _ _ _ run; rw [Check.tyAt.eq_def] at run; contradiction
+    | succ i =>
+      have resolved (j) (le : j ≤ i) (key nm) :
+          SiteWalk c sp (quiet k.key home) (Check.typeNamedAt j key nm) := by
+        cases j with
+        | zero => intro _ _ _ run; rw [Check.typeNamedAt.eq_def] at run; contradiction
+        | succ j =>
+          have nested : Targets c sp (quiet k.key home) (j+3) := by
+            intro n below b x target u m t _ _ _ _ source sites _ ready _ _ run
+            exact (ih n (by omega) (by omega) source sites run ready).2
+          exact atSite (nested.chain support (by omega) (by omega))
+      have localName (nm) : SiteWalk c sp (quiet k.key home) (Check.namedTypeAt i nm) :=
+        byName (fun j h => resolved j (Nat.le_of_lt h))
+      obtain ⟨kind,loc⟩ := t
+      cases kind with
+      | range => exact calls.bounds.range lt src away
+      | path p args =>
+        exact path (fun t h a => ih i (by omega) (by omega) h a) localName
+          (resolved i (Nat.le_refl _)) (fun key => calls.generic i lt home key args loc
+            src.tpath away.tpath) src.tpath away.tpath
+      | anyTrait => exact trait localName
+      | fnType => intro _ _ _ run; rw [Check.tyAt.eq_def] at run; contradiction
+      | tuple ts =>
+        intro b y z run
+        rw [Check.tyAt.eq_def] at run
+        obtain ⟨_,_,items,last⟩ := bindRun run
+        cases last
+        exact tuple (fun t h => ih i (by omega) (by omega) (src.ttuple t h) (away.ttuple t h)) items
 
-theorem Children.targets (calls : Children c sp k d) : Targets c sp k d := by
+theorem Children.targets (calls : Children c sp k d)
+    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth) : Targets c sp k d := by
   intro i lt b key target home m t _ _ _ _ src away _ ready _ _ run
-  exact (calls.type lt src away run ready).2
+  exact (calls.type support limit lt src away run ready).2
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Alias

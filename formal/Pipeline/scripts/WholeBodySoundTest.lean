@@ -2768,6 +2768,26 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
         slot last pos == some (.bool,.binding) && slot last second == some (.bool,.binding) &&
         (slot last watched).isSome == collision do
       throw <| IO.userError "alias chain lost a bound observation or left a pending key"
+    let localTrait := TypeExpr.mk (.anyTrait ⟨[⟨"Witness",3161,3168⟩],3161,3168⟩ []) ⟨3159,3168⟩
+    let imported := TypeExpr.mk (.path ⟨[⟨"lib",3170,3173⟩,⟨"B",3175,3176⟩],3170,3176⟩ [])
+      ⟨3170,3176⟩
+    let result := TypeExpr.mk (.path ⟨[⟨"Result",3090,3096⟩],3090,3096⟩ [localTrait,imported])
+      ⟨3090,3177⟩
+    let root : Check.SrcUnit := { (default : Check.SrcUnit) with uses := [("lib",1)] }
+    let lib : Check.SrcUnit := { (default : Check.SrcUnit) with pre := "lib::" }
+    let names := ((b.names.insert "A" (.alias result 0)).insert "B" (.alias ty 0)).insert
+      "lib::B" (.alias other 1)
+    let state := { b with names, units := #[root,lib], plain := [("Witness","B")] }
+    let okPath : _root_.Surface.Path := ⟨[⟨"A",3180,3181⟩,⟨"Ok",3183,3185⟩],3180,3185⟩
+    let .ok (some (.def_ 0,0),post) := (Check.resolveCtorAt 40 okPath none).run state
+      | throw <| IO.userError "trait and qualified alias arguments failed to resolve A::Ok"
+    let some (.def_ 0) := post.aliasTys.get? "A"
+      | throw <| IO.userError "alias did not allocate the Result variant"
+    unless slot post pos == some (.bool,.binding) && (slot post second).isNone &&
+        post.patternRoles.get? (none,1,second.lo,second.hi) == some (.bool,.binding) &&
+        (slot post watched).isSome == collision && post.cur == 0 && post.aliasStack.isEmpty do
+      throw <| IO.userError "trait or qualified alias recorded outside its declaration unit"
+  IO.println "Checked local trait and imported alias dispatch inside Result arguments"
   IO.println "Checked disjoint and colliding lower-bound patterns during uncached alias resolution"
 
 #eval show IO Unit from do
@@ -3236,6 +3256,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.Bounds.range,
   ``BodyStmt.Guard.Observed.Alias.Children.type,
   ``BodyStmt.Guard.Observed.Alias.Children.targets,
+  ``BodyStmt.Guard.Observed.Alias.byName,
+  ``BodyStmt.Guard.Observed.Alias.result,
+  ``BodyStmt.Guard.Observed.Alias.trait,
+  ``BodyStmt.Guard.Observed.Alias.path,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
