@@ -114,7 +114,7 @@ def matchPat {Φ} (use : PatternUse) : Nat → Cx → _root_.Surface.Pattern →
     | .int n =>
       if let .bv s w := τ then
         return { cond := fun Γ => do
-                   return Tm.eq (← (← v Γ).at? (.bv s w) "a fixed-width integer") (Tm.bvLit s w n),
+                   return Tm.eq (← (← v Γ).at? (.bv s w) "a fixed-width integer") (← checkedBvLit s w n),
                  isTrue := false, lets := [], cx }
       return { cond := fun Γ => do return Tm.eq (← (← v Γ).at? .int "an integer") (Tm.intLit n),
                isTrue := false, lets := [], cx }

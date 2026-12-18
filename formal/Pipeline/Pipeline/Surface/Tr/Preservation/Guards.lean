@@ -90,7 +90,7 @@ inductive ScopedScalar (target : Cx → String → Var) (id : Nat) (key : String
   | lit {cx Δ flags d k sp} (n : Int) (plain : bvAt cx sp = none) :
       ScopedScalar target id key cx Δ flags .int (d+1) (k+1) (.mk (.int n) sp) (Tm.intLit n)
   | negative {cx Δ flags d k p sp} (n : Int) (fits : i64 n = true) (plain : bvAt cx sp = none) :
-      ScopedScalar target id key cx Δ flags .int (d+2) (k+1) (.mk (.unary .neg (.mk (.int n) p)) sp) (Tm.intLit (-n))
+      ScopedScalar target id key cx Δ flags .int (d+2) (k+1) (.mk (.unary .neg (.mk (.int n) p)) sp) (negIntLit n)
   | read {cx Δ flags d k p sp} (x : Ident)
       (hit : cx.resAtRec cx.unit p = some (.local_ x.text))
       (bound : cx.locals.lookup x.text = some (target cx x.text))
@@ -436,11 +436,16 @@ theorem ScalarAt.agrees {parent ty t} (h : ScopedScalar (intTarget parent) id ke
     exact checked_result v
   | negative v fits =>
     simp only [ResultAt] at *
-    -- The source checks the operand before negating. Translation folds
-    -- the literal, so the independent operand bound is essential.
     have ok : checked v = some (.scalar (.int v)) := by simp [checked,fits]
     simp only [value,ok,Option.bind_eq_bind,Option.bind_some]
-    exact checked_result (-v)
+    have fit : inI64b v = true := fits
+    unfold negIntLit
+    split
+    · exact checked_result (-v)
+    · have operand := IntMode.chk_of elabCfg.ints (inI64b_iff.mp fit)
+      have zero : elabCfg.ints.chk 0 = .ok (.int 0) := rfl
+      simp only [Tm.sub, Tm.intLit, evalM, zero, operand, Int.zero_sub]
+      exact checked_result (-v)
   | read x _ bound typed =>
     simp only [ResultAt] at *
     obtain ⟨i,a,b⟩ := env.names x.text bound typed
