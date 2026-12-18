@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 222
+# F0019 expression induction, #440 checkpoint 223
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 223, stored and derived field recording
+
+`fieldOwner` uses the same interval for a stored field as for its
+base. This retains the owner's row even if the base allocated it.
+On a miss, `ScanTrace.fieldClean` obtains conflict freedom at the
+field identifier. The base check preserves the caller, recording flag
+and owner, so the derived function write reaches the effective read.
+This discharges `fieldOwner`. The translation of a derived call
+remains separate, as does deriving the scan trace. There are 15
+open obligations.
 
 ### Checkpoint 222, path recording and constructor rows
 

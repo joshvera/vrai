@@ -512,6 +512,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``IntervalGap.typedRight, ``IntervalGap.typedOrder, ``IntervalGap.typedSibling,
     ``IntervalGap.boundary, ``IntervalGap.impossible, ``VisitPath.afterExit,
     ``pathRecorded, ``ctorPayload,
+    ``ScanTrace.fieldClean, ``fieldOwner,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

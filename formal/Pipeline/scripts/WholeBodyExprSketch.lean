@@ -108,8 +108,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
         (reached.finalState.symm ▸ rawLayout) decl (.inr bound) empty write⟩
   | field x f =>
     by_cases stored : c.resAtRec c.unit f.span = none
-    · have fields : FieldRecording rs c := by
-        sorry -- [fieldOwner] unlisted owner row or effective resolution of the derived write
+    · have fields : FieldRecording rs c := fieldOwner reached.selected reached.finalState (scans c)
       exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
     · sorry -- [derivedField] selected derived key, receiver and inline function body
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
