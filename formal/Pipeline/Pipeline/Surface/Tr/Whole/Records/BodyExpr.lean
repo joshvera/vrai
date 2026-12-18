@@ -1725,28 +1725,41 @@ theorem flatAt {x : SExpr} (tree : ArithSpine op d t i before x v after)
   exact ⟨rfl,rfl⟩
 
 set_option maxHeartbeats 1200000 in
-theorem arithmeticBinary {a b : Tm Φ Γ τ} (kind : Arithmetic op)
-    (plain : cx.wantAtRec cx.unit sp = none) (source : ∃ u, scalar u = some t)
+/-- Both direct bit-vector literals and ordinary value checks can supply
+the expected-type translations consumed by a binary operator. -/
+theorem arithmeticAt {a b : Tm Φ Γ τ} (kind : Arithmetic op)
+    (source : ∃ u, scalar u = some t)
     (layout : Front.lay st Front.layDepth t = some τ)
     (left : RecordedLayout cx l.sp τ ∨ bvAt cx l.sp = none) (right : RecordedLayout cx r.sp τ)
-    (lhs : tr k Φ Γ cx l = .ok ⟨τ,a⟩) (rhs : tr k Φ Γ cx r = .ok ⟨τ,b⟩) :
-    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+    (lhs : trAt (k+1) Φ Γ cx τ l = .ok a) (rhs : trAt (k+1) Φ Γ cx τ r = .ok b) :
+    ∃ z, trBinary (k+2) Φ Γ cx op l r = .ok ⟨τ,z⟩ := by
   unfold RecordedLayout at left right
   rcases scalarShape source layout with ⟨_,rfl⟩ | ⟨s,w,rfl⟩
   · have no : (bvAt cx l.sp <|> bvAt cx r.sp) = none := by
       rcases left with read | skip
       · rw [bvAt,bvAt,read,right]; rfl
       · rw [skip,bvAt,right]; rfl
-    cases kind <;> rw [tr,plain,trBinary] <;>
-      simp only [no,intAt lhs,intAt rhs] <;> exact ⟨_,rfl⟩
-  · obtain ⟨_,la⟩ := bvArgument lhs
-    obtain ⟨_,ra⟩ := bvArgument rhs
-    have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by
+    cases kind <;> rw [trBinary] <;>
+      simp only [no,lhs,rhs] <;> exact ⟨_,rfl⟩
+  · have bits : (bvAt cx l.sp <|> bvAt cx r.sp) = some (s,w) := by
       rcases left with read | skip
       · rw [bvAt,read]; rfl
       · rw [skip,bvAt,right]; rfl
-    cases kind <;> rw [tr,plain,trBinary] <;>
-      simp only [bits,la,ra] <;> exact ⟨_,rfl⟩
+    cases kind <;> rw [trBinary] <;>
+      simp only [bits,lhs,rhs] <;> exact ⟨_,rfl⟩
+
+theorem arithmeticBinary {a b : Tm Φ Γ τ} (kind : Arithmetic op)
+    (plain : cx.wantAtRec cx.unit sp = none) (source : ∃ u, scalar u = some t)
+    (layout : Front.lay st Front.layDepth t = some τ)
+    (left : RecordedLayout cx l.sp τ ∨ bvAt cx l.sp = none) (right : RecordedLayout cx r.sp τ)
+    (lhs : tr k Φ Γ cx l = .ok ⟨τ,a⟩) (rhs : tr k Φ Γ cx r = .ok ⟨τ,b⟩) :
+    ∃ z, tr (k+3) Φ Γ cx (.mk (.binary op l r) sp) = .ok ⟨τ,z⟩ := by
+  rw [tr,plain]
+  rcases scalarShape source layout with ⟨_,rfl⟩ | ⟨_,_,rfl⟩
+  · exact arithmeticAt kind source layout left right (intAt lhs) (intAt rhs)
+  · obtain ⟨_,la⟩ := bvArgument lhs
+    obtain ⟨_,ra⟩ := bvArgument rhs
+    exact arithmeticAt kind source layout left right la ra
 
 /-- Translate the flattened part by induction on the checker accumulator.
 Only a real expression visit can use the smaller-depth hypothesis. -/

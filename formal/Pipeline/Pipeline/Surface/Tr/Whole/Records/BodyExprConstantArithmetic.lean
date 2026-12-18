@@ -172,4 +172,50 @@ theorem ConstantNumber.binary (step : ConstantNumber q (.mk (.binary op l r) s) 
         exact paired (pairOrder both) pair (reg.body trace) layout
       · exact (spine tree (reg.body trace) layout).2
 
+open BodyLimits.Failure (visit expected immediate valueSite charge)
+open ValueOperands
+variable {j m n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+
+/-- Unlike Boolean operands, an arithmetic operand may be an immediate
+bit-vector literal. Keep the expected-type scans, including at fuel one. -/
+theorem ConstantNumber.scan (kind : Arithmetic op)
+    (passed : visit (j+1) q n (.value (.mk (.binary op l r) s)) = .ok ()) :
+    ∃ k, n = charge q s + (k+3) ∧
+      expected j q (k+1) l = .ok () ∧ expected j q (k+1) r = .ok () := by
+  have other : op ≠ .in_ := by cases kind <;> decide
+  obtain ⟨site,room⟩ := valueSite passed
+  simp only [_root_.Surface.Expr.sp] at site room
+  rw [Form.run (.binary other) site room] at passed
+  have children :
+      (expected j q (valueBudget q n s - 1) l >>= fun _ =>
+       expected j q (valueBudget q n s - 1) r) = .ok () := by
+    cases kind <;> exact passed
+  obtain ⟨_,left,right⟩ := BodyLimits.splitRun children
+  cases eq : valueBudget q n s - 1 with
+  | zero =>
+    obtain ⟨_,fail⟩ := BodyLimits.Failure.expectedZero (d := j) (c := q) (e := l)
+    rw [eq,fail] at left
+    contradiction
+  | succ k =>
+    rw [eq] at left right
+    exact ⟨k,by unfold valueBudget at eq; omega,left,right⟩
+
+theorem ConstantNumber.argument (step : ConstantNumber q x τ)
+    (passed : expected j q (n+1) x = .ok ())
+    (child : immediate q x = false → visit j q n (.value x) = .ok () → Ready m Φ Γ c x τ) :
+    ∃ a, trAt (m+1) Φ Γ c τ x = .ok a := by
+  cases imm : immediate q x with
+  | false =>
+    rw [BodyLimits.Failure.expectedSucc,imm] at passed
+    exact (child imm passed).2
+  | true =>
+    cases step with
+    | actual _ _ _ read =>
+      obtain ⟨lit,fits⟩ := immediateBits passed imm read
+      exact lit.argument fits
+    | flattened =>
+      unfold immediate at imm
+      simp only [_root_.Surface.Expr.k] at imm
+      split at imm <;> contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
