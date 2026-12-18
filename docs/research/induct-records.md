@@ -3547,6 +3547,15 @@ exit. The induction only covers the actual sibling indices. A reversed
 pair of short paths with Boolean bodies preserves the selected read
 even if the body span coincides with the watched pattern span.
 
+## Checkpoint 363
+
+`ValueRuns.patternIntervals` uses the unique inference indices to
+exclude the selected arm from both sibling obligations. The prefix
+ends after entering its scope. The suffix begins at the actual body
+result. The control recovers the second pattern after a short path
+and a Boolean body without assuming that the target preserves its
+own role.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

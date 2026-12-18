@@ -3502,6 +3502,27 @@ example {c : Cx} {d : Nat} {t : Check.Ty} {b z : Check.St} {w rows}
   · cases hit; exact .shortBool short right
   · cases hit; exact .shortBool short left
 
+open BodyStmt.Guard.Observed in
+example {c : Cx} {d : Nat} {t : Check.Ty} {b z : Check.St} {w rows pat v}
+    {p q : _root_.Surface.Path} {sp l : Span} {body : SExpr}
+    (short : p.segments.length ≤ 1) (apart : l ≠ sp)
+    (runs : ValueRuns (d+2)
+      [.mk (.mk (.path p) l) (.mk (.bool true) l) l,
+       .mk (.mk (.path q) sp) body sp] t b w [0,1] rows z)
+    (row : (1,pat,v) ∈ rows) :
+    ∃ a m y target, slot c sp a = slot c sp b ∧
+      (Check.patternAt (d+2) (.mk (.path q) sp) t none).run a = .ok (pat,m) ∧
+      (Check.exprAt (d+2) body target).run m = .ok (v,y) ∧ slot c sp z = slot c sp y := by
+  obtain ⟨_,a,m,target,y,_,_,before,check,child,after⟩ :=
+    runs.patternIntervals (c := c) (sp := sp) (p := .mk (.path q) sp)
+      (body := body) (pos := sp) (by decide) row rfl (by
+        intro j mem ne r e loc hit
+        have : j = 0 := by simpa [ne] using mem
+        subst j
+        cases hit
+        exact .shortBool short apart)
+  exact ⟨a,m,y,target,survives before,check,child,survives after⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5153,6 +5174,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.patternAtIndex,
     ``checkedPathObservation,
     ``SiblingRole.shortBool, ``ValueRuns.roleInterval,
+    ``ValueRuns.patternIntervals,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
