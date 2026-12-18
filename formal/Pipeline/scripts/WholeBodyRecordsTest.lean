@@ -362,6 +362,14 @@ example {st b a u m mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c :
   here.namedReady selected plain fits scan smaller ty start ctor ctors rows complete note names
     (.inl written)
 
+-- Ordinary positional payloads are also addressable by field name.
+-- Check the actual map at declaration depth, including multi-digit keys.
+example {b z : Check.St} {ts : List _root_.Surface.TypeExpr} {fs : List Check.Field}
+    (run : ((ts.zip (List.range ts.length)).mapM fun (pair : _root_.Surface.TypeExpr × Nat) => do
+      return (⟨toString pair.2, ← Check.ty pair.1⟩ : Check.Field)).run b = .ok (fs,z)) :
+    (fs.map (·.name)).Nodup :=
+  payloadNames (p := .positional ts) (d := _root_.Surface.checkDepth) run
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2008,6 +2016,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valueMatchTrace,
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
     ``declaredNames, ``fieldNames,
+    ``payloadNames,
     ``declarationRun, ``genericFieldNames,
     ``freshStructNames,
     ``FieldOrigin.names, ``FieldOrigin.later,

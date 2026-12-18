@@ -73,6 +73,45 @@ theorem fieldNames (run : (Check.fields decls).run b = .ok (fs,z)) :
   unfold Check.fields at run
   exact declaredNames (d := checkDepth) (b := b) (z := z) run
 
+/-- Payload declarations share the same checks at ordinary and
+specialized depths. Positional fields use decimal indices as keys. -/
+def payloadFields (d : Nat) : Payload → M (List Field)
+  | .none => pure []
+  | .named fields => declaredAt d fields
+  | .positional ts => (ts.zip (List.range ts.length)).mapM fun (te,j) => do
+      return (⟨toString j, ← Check.tyAt d te⟩ : Field)
+
+private theorem positionalKeys {xs : List (TypeExpr × Nat)}
+    (run : (xs.mapM fun (pair : TypeExpr × Nat) => do
+      return (⟨toString pair.2, ← Check.tyAt d pair.1⟩ : Field)).run b = .ok (fs,z)) :
+    fs.map (·.name) = (xs.map Prod.snd).map toString := by
+  induction xs generalizing b fs with
+  | nil => cases run; rfl
+  | cons entry xs ih =>
+    rw [List.mapM_cons] at run
+    obtain ⟨_,_,one,rest⟩ := bindRun run
+    obtain ⟨_,_,_,out⟩ := bindRun one
+    cases out
+    obtain ⟨_,_,more,last⟩ := bindRun rest
+    cases last
+    simp only [List.map_cons,ih more]
+
+theorem payloadNames {p : Payload}
+    (run : (payloadFields d p).run b = .ok (fs,z)) :
+    (fs.map (·.name)).Nodup := by
+  cases p with
+  | none => cases run; exact .nil
+  | named => exact (declaredNames run).1
+  | positional ts =>
+    rw [positionalKeys (xs := ts.zip (List.range ts.length)) (d := d) run,
+      List.map_snd_zip (by simp)]
+    refine List.pairwise_map.mpr (List.Pairwise.imp ?_ List.nodup_range)
+    intro i j ne eq
+    apply ne
+    have h := congrArg String.toList eq
+    simp only [Nat.toString_eq_repr,Nat.toList_repr] at h
+    simpa using congrArg (fun xs => Nat.ofDigitChars 10 xs 0) h
+
 private theorem shownList {ts : List Check.Ty} {out : List String}
     (each : ∀ t ∈ ts, ∀ {s u v}, (Check.showTy t).run s = .ok (v,u) → u = s)
     (run : (ts.mapM Check.showTy).run b = .ok (out,z)) : z = b := by

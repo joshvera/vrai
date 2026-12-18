@@ -1700,6 +1700,15 @@ arbitrary written payloads without any field translation premise. The
 remaining tasks include deriving payload field uniqueness from the
 checker history and handling the remaining shorthand branches.
 
+## Checkpoint 109
+
+A successful `payloadFields` check gives unique names for every
+payload shape. Named declarations reuse `declaredNames`. Positional
+keys come from the zipped index list and decimal digit decoding
+proves injectivity of those spellings. The gate checks the ordinary
+positional map at checker depth for arbitrary argument lists.
+Publication in the final variant table is a separate step.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
