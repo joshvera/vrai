@@ -14,16 +14,34 @@ variable {r s t : St} {key : String} {α : Type}
 def Signed (s : St) (key : String) : Prop :=
   signature (s.callables.get? key) ≠ none
 
+def SignedGetters (s : St) : Prop :=
+  ∀ o name key ty, (o,name,key,ty) ∈ s.derived → Signed s key
+
 def Sound (s : St) : Prop :=
-  (∀ p key, s.resAt.get? p = some (.fn key) → Signed s key) ∧
-  (∀ o name key ty, (o,name,key,ty) ∈ s.derived → Signed s key)
+  (∀ p key, s.resAt.get? p = some (.fn key) → Signed s key) ∧ SignedGetters s
 
-def Frame (r s : St) : Prop := Sound s ∧ ∀ key, Signed r key → Signed s key
+/-- A name without a signature must already have occupied this exact
+slot on entry. This allows a drain to start after temporal formulas
+have been resolved, without treating those formulas as functions. -/
+def Frame (r s : St) : Prop :=
+  ((∀ p key, s.resAt.get? p = some (.fn key) →
+    Signed s key ∨ r.resAt.get? p = some (.fn key)) ∧ SignedGetters s) ∧
+  ∀ key, Signed r key → Signed s key
 
-theorem Frame.refl (h : Sound s) : Frame s s := ⟨h,fun _ => id⟩
+theorem Frame.start (h : SignedGetters s) : Frame s s :=
+  ⟨⟨fun _ _ hit => .inr hit,h⟩,fun _ => id⟩
 
-theorem Frame.trans (a : Frame r s) (b : Frame s t) : Frame r t :=
-  ⟨b.1,fun k h => b.2 k (a.2 k h)⟩
+theorem Frame.refl (h : Sound s) : Frame s s := .start h.2
+
+theorem Frame.sound (a : Frame r s) (initial : Sound r) : Sound s :=
+  ⟨fun p k hit => (a.1.1 p k hit).elim id (fun old => a.2 k (initial.1 p k old)),a.1.2⟩
+
+theorem Frame.trans (a : Frame r s) (b : Frame s t) : Frame r t := by
+  refine ⟨⟨?_,b.1.2⟩,fun k h => b.2 k (a.2 k h)⟩
+  intro p k hit
+  rcases b.1.1 p k hit with signed | old
+  · exact .inl signed
+  exact (a.1.1 p k old).imp_left (b.2 k)
 
 /-- Ordinary formula installation requires freshness. A function
 or action installation preserves the existence of a signature even
@@ -42,7 +60,7 @@ theorem Frame.put {k row} (h : Frame r s)
       cases eq_of_beq eq
       exact (old (by rw [absent]; rfl)).elim
     simpa only [Signed,Std.HashMap.get?_eq_getElem?] using old
-  exact ⟨⟨fun p n hit => keep n (h.1.1 p n hit),
+  exact ⟨⟨fun p n hit => (h.1.1 p n hit).imp_left (keep n),
     fun o name n ty mem => keep n (h.1.2 o name n ty mem)⟩,fun n old => keep n (h.2 n old)⟩
 
 theorem Frame.install {k c f u} (h : Frame r s)
@@ -71,7 +89,7 @@ theorem Safe.noteRes (sp : Span) (value : Res) (ok : Justified r value) :
   rw [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
   split at hit
   · cases Option.some.inj hit
-    exact h.2 _ ok
+    exact .inl (h.2 _ ok)
   exact h.1.1 site k (by rwa [Std.HashMap.get?_eq_getElem?])
 
 /-- Remember the lookup state until the following resolution write. -/
@@ -79,10 +97,10 @@ def snapshot (next : St → M α) : M α := get >>= next
 
 theorem snapshot_eq (next : St → M α) : (get >>= next) = snapshot next := rfl
 
-theorem Safe.snapshot {next : St → M α} (step : ∀ s, Sound s → Keeps (Frame s) (next s)) :
+theorem Safe.snapshot {next : St → M α} (step : ∀ s, SignedGetters s → Keeps (Frame s) (next s)) :
     Keeps (Frame r) (snapshot next) := by
   intro s h v t run
-  exact h.trans (step s h.1 (.refl h.1) run)
+  exact h.trans (step s h.1.2 (.start h.1.2) run)
 
 def getter (o : Nat) (name : String) (next : Option (String × Check.Ty) → M α) : M α :=
   Check.derivedField o name >>= next
@@ -97,7 +115,7 @@ theorem Safe.getter {o name} {next : Option (String × Check.Ty) → M α}
   obtain ⟨result,a,lookup,rest⟩ := bindRun run
   have eq : a = s := by unfold Check.derivedField at lookup; cases lookup; rfl
   subst a
-  refine h.trans (step s result ?_ (.refl h.1) rest)
+  refine h.trans (step s result ?_ (.start h.1.2) rest)
   rintro k ty rfl
   exact h.1.2 _ _ _ _ (Pass.derivedFieldRow lookup)
 
