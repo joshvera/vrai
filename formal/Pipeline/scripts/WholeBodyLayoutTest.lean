@@ -615,6 +615,64 @@ open _root_.Surface in
           throw <| IO.userError s!"unexpected nested arithmetic recording at {repr child.sp}"
   IO.println "Checked skipped prefixes across nested Result arguments and cached allocation"
 
+open _root_.Surface BodyHistory NamedDispatch in
+theorem definitionEndpoint {st z u} {t : Span} (h : Early.Passes st z)
+    (used : h.defined.tyAt.get? (u,t.lo,t.hi) ≠ none) :
+    ∃ n a x v b, n < checkDepth ∧ Early.Valid (boundStart a) ∧
+      (Check.exprAt n x (some .int)).run (boundStart a) = .ok (v,b) ∧
+      Early.Written u t (boundStart a) b := by
+  obtain ⟨n,a,_,x,_,lt,_,v,b,_,ok,visit,hit,_⟩ := (h.definitionWriter (t := t) used).endpoint
+  exact ⟨n,a,x,v,b,lt,ok,visit,hit⟩
+
+open _root_.Surface in
+private def checkInstanceSlots (ty : _root_.Surface.TypeExpr) (child sum : Span)
+    (skipped : Bool) : IO Unit := do
+  let ref (name : String) (i : Nat) (args : List _root_.Surface.TypeExpr := []) :
+      _root_.Surface.TypeExpr :=
+    let stop := match args.getLast? with
+      | some (.mk _ sp) => sp.hi+1
+      | none => i+name.length
+    .mk (.path ⟨[⟨name,i,i+name.length⟩],⟨i,i+name.length⟩⟩ args) ⟨i,stop⟩
+  let name : Ident := ⟨"Cell",190,194⟩
+  let ps : List Ident := [⟨"T",195,196⟩]
+  let decl (body : _root_.Surface.TypeDef) := _root_.Surface.Item.type ⟨name,ps,body,⟨185,269⟩⟩
+  -- The first field allocates another row before the range is checked.
+  let pair := ref "Result" 220 [ref "T" 227,ref "T" 230]
+  let fs : List _root_.Surface.FieldDecl :=
+    [⟨⟨"p",217,218⟩,pair,⟨217,232⟩⟩,⟨⟨"x",246,247⟩,ty,⟨246,264⟩⟩]
+  let variant (p : _root_.Surface.Payload) := decl (.variant [
+    ⟨⟨"A",202,203⟩,.none,⟨202,203⟩⟩,⟨⟨"B",208,209⟩,p,⟨208,268⟩⟩])
+  let via := _root_.Surface.Item.type ⟨⟨"Via",276,279⟩,[⟨"V",280,281⟩],
+    .alias (ref "Cell" 285 [ref "V" 290]),⟨271,293⟩⟩
+  let useDecl := _root_.Surface.Item.type ⟨⟨"Use",300,303⟩,[],
+    .alias (ref "Via" 306 [ref "Int" 310]),⟨295,315⟩⟩
+  for (label,item) in [("struct",_root_.Surface.Item.struct ⟨name,ps,fs,[],⟨185,269⟩⟩),
+      ("named",variant (.named fs)),("positional",variant (.positional [pair,ty])),
+      ("alias",decl (.alias (.mk (.tuple [pair,ty]) ⟨217,267⟩)))] do
+    let src : Check.St := { units := #[{ (default : Check.SrcUnit) with file := ⟨[item,via,useDecl]⟩ }],
+                            model := default, record := true }
+    let (_,defs) ← IO.ofExcept (BodyHistory.Index.beforeHeaders.run src |>.mapError (·.msg))
+    let some expected := defs.monoTypes.lookup ("Cell",[.int])
+      | throw <| IO.userError s!"{label} did not instantiate Cell<Int>"
+    unless (defs.monoTypes.lookup ("$Result",[.int,.int])).isSome do
+      throw <| IO.userError s!"{label} missed the earlier allocation"
+    let c := BodyLimits.stateScope defs 0
+    unless (BodyLimits.typed c sum).isSome && (BodyLimits.typed c child).isNone == skipped &&
+        (c.wantAtRec 0 child).isNone do
+      throw <| IO.userError s!"{label} generic declaration recorded the wrong child at {repr child}"
+    let key := (0,sum.lo,sum.hi)
+    let childKey := (0,child.lo,child.hi)
+    let coldSlot := {defs with tyAt := (defs.tyAt.erase key).erase childKey}
+    let (again,cached) ← IO.ofExcept ((Check.ty (ref "Cell" 320 [ref "Int" 325])).run coldSlot
+      |>.mapError (·.msg))
+    unless again == expected && (cached.tyAt.get? key).isNone && (cached.tyAt.get? childKey).isNone do
+      throw <| IO.userError s!"{label} cache hit rechecked its declaration"
+    let (_,fresh) ← IO.ofExcept ((Check.ty (ref "Via" 330 [ref "Bool" 334])).run cached
+      |>.mapError (·.msg))
+    unless (fresh.monoTypes.lookup ("Cell",[.bool])).isSome &&
+        (fresh.tyAt.get? key).isSome && (fresh.tyAt.get? childKey).isNone == skipped do
+      throw <| IO.userError s!"{label} fresh substitution did not revisit the range"
+
 open _root_.Surface in
 private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO Unit := do
   let x := _root_.Surface.Expr.mk (.int 1) ⟨250,251⟩
@@ -627,6 +685,7 @@ private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO
     let sum := _root_.Surface.Expr.mk
       (if left then .binary .add child z else .binary .add x child) ⟨250,259⟩
     let ty := _root_.Surface.TypeExpr.mk (.range sum (.mk (.int 9) ⟨263,264⟩) true) ⟨250,264⟩
+    checkInstanceSlots ty child.sp sum.sp left
     let field : _root_.Surface.FieldDecl := ⟨⟨"x",246,247⟩,ty,⟨246,264⟩⟩
     let name : _root_.Surface.Ident := ⟨"Cell",222,226⟩
     let decl (body : _root_.Surface.TypeDef) := _root_.Surface.Item.type ⟨name,[],body,⟨217,269⟩⟩
@@ -648,6 +707,7 @@ private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO
             (c.wantAtRec 0 child.sp).isNone do
           throw <| IO.userError s!"{label} recorded the wrong child at {repr child.sp}"
   IO.println "Checked skipped and visited arithmetic children across four declaration forms"
+  IO.println "Checked skipped prefixes in fresh and cached generic declarations"
 
 open _root_.Surface in
 private def checkDeclarationNames (pathAt : String → Nat → _root_.Surface.Expr)
@@ -3439,6 +3499,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Written.endpoint, ``Early.Written.range, ``Early.Written.nested, ``Early.skippedNested,
     ``Early.Environment.refl, ``Early.Environment.advance, ``Early.Environment.declaration,
     ``Early.Source.more, ``Early.Written.source, ``Early.FillWriter.source,
+    ``Early.Written.instanceVisit, ``Early.Environment.trans, ``Early.Located.declared,
+    ``Early.Source.resolve, ``Early.FillWriter.endpoint, ``definitionEndpoint,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
