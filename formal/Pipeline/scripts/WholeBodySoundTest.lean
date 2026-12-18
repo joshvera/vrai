@@ -2496,19 +2496,21 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   for inferredLeft in [true,false] do
     let l : SExpr := .mk (if inferredLeft then .int 2 else .bitVec "3u8") ⟨1880,1883⟩
     let r : SExpr := .mk (if inferredLeft then .bitVec "3u8" else .int 2) ⟨1886,1889⟩
-    let value : SExpr := .mk (.binary .lt l r) ⟨1880,1889⟩
-    let setup := { table with
-      consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
-      constTys := table.constTys.insert "N" .bool
-      body := Check.freshBody (.const false), inMono := false, within := none }
-    let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
-      | throw <| IO.userError "byte comparison in a constant failed to check"
-    let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
-    let cx := Cx.forCall back 0 "test" "test"
-    for operand in [l,r] do
-      unless cx.tyAtRec 0 operand.sp == some (.bv false 8) do
-        throw <| IO.userError "comparison operand lost its inferred unsigned byte width"
-    checkTyped (matched nameN) none (.bool inferredLeft) 9 (start := back)
+    for (op,answer) in [(_root_.Surface.BinaryOp.lt,inferredLeft),(.le,inferredLeft),
+        (.eq,false),(.ne,true)] do
+      let value : SExpr := .mk (.binary op l r) ⟨1880,1889⟩
+      let setup := { table with
+        consts := table.consts.insert "N" ⟨default,0,some value,0,false⟩
+        constTys := table.constTys.insert "N" .bool
+        body := Check.freshBody (.const false), inMono := false, within := none }
+      let .ok (_,assigned) := (Check.exprAt 32 value (some .bool)).run setup
+        | throw <| IO.userError "byte comparison in a constant failed to check"
+      let back := { assigned with body := table.body, inMono := table.inMono, within := table.within }
+      let cx := Cx.forCall back 0 "test" "test"
+      for operand in [l,r] do
+        unless cx.tyAtRec 0 operand.sp == some (.bv false 8) do
+          throw <| IO.userError "comparison operand lost its inferred unsigned byte width"
+      checkTyped (matched nameN) none (.bool answer) 9 (start := back)
   IO.println "Checked both operand orders and inferred byte widths in constant comparisons"
   -- The same right-first outer pair uses a width hint only in
   -- the byte case. Its inner product checks the left factor first.
@@ -5753,6 +5755,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.DefinitionSites.flat,
   ``BodyStmt.Paths.OperandSites.term,
   ``BodyStmt.Paths.ChainSites.term,
+  ``BodyStmt.Paths.DefinitionSites.siblings,
+  ``BodyStmt.Paths.SiblingSite.read,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

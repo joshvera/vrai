@@ -1665,6 +1665,13 @@ Its recursive hypotheses cover only the expressions checked in full.
 The byte division control also proves that the expression belongs to
 this branch of the constant grammar.
 
+For `eq`, `ne` and `le`, `DefinitionSites.siblings` also covers
+the left-first path where the right operand stops at `exprInnerAt`.
+`SiblingSite.read` uses the recorded intrinsic type there. Both
+checking orders supply the layout of the inferred pair. The constant
+controls check widths and results in both orders at nine fuel.
+The translation proof for these three operators remains open.
+
 `visitedEmpty` uses the scanner visit at the assignment or the let
 initializer to pay for the collection terminator. `emptyReady`
 provides both value and expected-type translations at any tuple
