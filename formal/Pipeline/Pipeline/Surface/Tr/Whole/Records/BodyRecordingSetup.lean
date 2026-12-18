@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingGuards
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingProbes
 
 /-! F0019, #440. Assemble the recording rules with the expression
 lane's type traversal. The only expression calls from type declarations
@@ -70,8 +70,40 @@ theorem Walks.guardPattern {k : Slots.Focus} (ok : Passive policy)
       exact BodyExpr.Ordinary.typeNamed ok
         (Walks.declarationType ok values bound i (by omega))
 
-/-- The parent need only supply expressions, local types and action
-probes for the current job. Both kinds of pattern are derived. -/
+/-- All action probes in this job use the same checks as the ordinary
+block traversal. A cache miss checks the instance's fields at home,
+whereas written type arguments use the surrounding job's mode. -/
+theorem BlockCalls.ofChildren {k : Slots.Focus} (ok : Passive policy)
+    (values : ValueRules policy k.key)
+    (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
+      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)))
+    (expr : ∀ d, d ≤ checkDepth → ∀ e w, Good k e → Walks policy k (Check.exprAt d e w))
+    (ty : ∀ d, d ≤ checkDepth → ∀ t, Good k t → Walks policy k (Check.tyAt d t)) :
+    BlockCalls policy k checkDepth := by
+  refine ⟨expr,ty,?_⟩
+  intro d lt e src
+  have home := Walks.declarationType ok values bound
+  cases d with
+  | zero => rw [Check.actionCallAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    apply Walks.actionCallAt ok src.ofExpr (fun a => expr d (by omega) a none)
+    · intro as good ps name sp
+      cases d with
+      | zero => rw [Check.callArgsAt.eq_def]; exact Walks.failure _
+      | succ d => exact Walks.callArgsAt good (expr d (by omega)) ps name sp
+    · intro base ts sp good
+      cases d with
+      | zero => rw [Check.instGenericAt.eq_def]; exact Walks.failure _
+      | succ d =>
+        apply BodyExpr.Ordinary.generic (ty d (by omega)) _ good
+        intro tys
+        cases d with
+        | zero => rw [Check.instTysAt.eq_def]; exact Walks.failure _
+        | succ d => exact BodyExpr.Ordinary.instanceTypes ok (home d (by omega))
+    · exact Walks.ensureMonoAt ok (fun i _ => home i (by omega))
+
+/-- Assemble the block induction with guard patterns checked at their
+actual declaration units. -/
 theorem Blocks.ofChildren (ok : Passive policy) (values : ValueRules policy r)
     (bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet r j) e →
       Walks policy (quiet r j) (Check.exprBodyAt d e (some .int)))

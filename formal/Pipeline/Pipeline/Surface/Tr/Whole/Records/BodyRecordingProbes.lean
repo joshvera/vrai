@@ -78,4 +78,94 @@ theorem Walks.actionCallAt {e : SExpr} (ok : Passive policy) (src : Good k e.k)
     recording_pattern
   · exact BodyExpr.Lexical.ret
 
+/-- A shallow impl match can succeed by binding a parameter. Both
+the recursive match and the fallback type check are out of depth. -/
+private theorem shallowMatch (ok : Passive policy) (lt : d < 2) (u names p t sub) :
+    Preserved (Check.matchPatAt d u names p t sub) := by
+  match d with
+  | 0 => rw [Check.matchPatAt.eq_def]; exact BodyExpr.Lexical.failure
+  | 1 =>
+    have recurse : ∀ a b c, Preserved (Check.matchPatAt 0 u names a b c) := by
+      intros; rw [Check.matchPatAt.eq_def]; exact BodyExpr.Lexical.failure
+    have fallback : Preserved (Check.inDeclaration u sub (Check.tyAt 0 p)) := by
+      apply Walks.extend
+      apply Walks.inDeclaration ok
+      rw [Check.tyAt.eq_def]
+      exact Walks.failure _
+    have home : ∀ x, Preserved (Check.inUnit u (Check.q x)) := by
+      intro x
+      apply Walks.extend
+      apply Walks.inUnit ok
+      apply Walks.query
+      intro _
+      unfold Check.q Check.unit
+      lexical_effect
+    rw [Check.matchPatAt.eq_def]
+    dsimp only
+    recording_pattern
+
+/-- At depth one a stamp can still succeed for an empty impl. Any
+attempt to declare a header runs at depth zero. -/
+private theorem shallowStamp (ok : Passive policy) (lt : d < 2) (u imp owner sub) :
+    Preserved (Check.stampImplAt d u imp owner sub) := by
+  match d with
+  | 0 => rw [Check.stampImplAt.eq_def]; exact BodyExpr.Lexical.failure
+  | 1 =>
+    rw [Check.stampImplAt.eq_def]
+    apply BodyExpr.Lexical.seq (Prefix.showTy _)
+    intro _
+    apply Walks.extend
+    apply Walks.inDeclaration ok
+    apply Walks.withSelfTy ok
+    apply Walks.bind
+    · apply Walks.loop
+      intro f _ _
+      apply Walks.read
+      intro _ _
+      split
+      · intro _ _ _ run; contradiction
+      intro _ _ _ run
+      obtain ⟨_,_,bad,_⟩ := bindRun run
+      rw [Check.declareMonoAt.eq_def] at bad
+      contradiction
+    intro _; exact Walks.pure _
+
+private theorem shallowEnsure (ok : Passive policy) (lt : d < 2) (id) :
+    Walks policy k (Check.ensureMonoAt (d+1) id) := by
+  rw [Check.ensureMonoAt.eq_def]
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.pure _
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _
+  apply Walks.fromEmpty
+  intro b
+  have matcher := shallowMatch (s := b) (k := k) ok lt
+  have stamp := shallowStamp (s := b) (k := k) ok lt
+  recording_pattern
+
+/-- A probe can register instance methods at any remaining depth.
+Their signatures and impl-head patterns run in the declaration unit. -/
+theorem Walks.ensureMonoAt (ok : Passive policy)
+    (ty : ∀ i, i < d → ∀ u a, Good (k.home u) a → Walks policy (k.home u) (Check.tyAt i a))
+    (id) : Walks policy k (Check.ensureMonoAt d id) := by
+  match d with
+  | 0 => rw [Check.ensureMonoAt.eq_def]; exact Walks.failure _
+  | 1 => exact shallowEnsure ok (by decide) id
+  | 2 => exact shallowEnsure ok (by decide) id
+  | n+3 =>
+    apply BodyExpr.Ordinary.ensureMethods ok _ (ty n (by omega))
+    suffices ∀ i, i < n+3 → ∀ u names p t sub, Good (k.home u) p →
+        Walks policy k (Check.matchPatAt i u names p t sub) from this _ (by omega)
+    intro i
+    induction i with
+    | zero => intros; rw [Check.matchPatAt.eq_def]; exact Walks.failure _
+    | succ i ih =>
+      intro lt u names p t sub good
+      exact BodyExpr.Ordinary.matchMethodType ok good (ty i (by omega) u)
+        (ih (by omega) u names)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

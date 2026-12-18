@@ -27,7 +27,6 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingComprehensions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingActions
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordingProbes
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1393,7 +1392,7 @@ theorem drawWrapper {k : Focus} {x one : Ident} {path pat fn pos arg sp}
   exact wantFrame ((pre.trans (Walks.bindName (wantPassive k.key) _ _ _ write)) start).2
 
 /-- Run both observations from the same recursive goals. There is
-no separate premise for callable registration, specs or alias misses. -/
+no separate premise for probes, callable registration, specs or alias misses. -/
 theorem ordinaryFromBodies (st : Check.St)
     (bounds : ∀ u sp d, d+3 < checkDepth → ∀ j e,
       let k := quiet ⟨u,none,sp,none,none⟩ j
@@ -1401,8 +1400,12 @@ theorem ordinaryFromBodies (st : Check.St)
     (assign : ∀ u sp j e ty,
       let k := quiet ⟨u,none,sp,none,none⟩ j
       Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt (checkDepth-2) e (some ty)))
-    (children : ∀ u sp j key, BlockCalls (BodyExpr.Ordinary.policy u sp)
-      ⟨⟨u,none,sp,none,none⟩,localMode j key⟩ checkDepth)
+    (expr : ∀ u sp j key d, d ≤ checkDepth → ∀ e w,
+      let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w))
+    (ty : ∀ u sp j key d, d ≤ checkDepth → ∀ a,
+      let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
+      Good k a → Walks (BodyExpr.Ordinary.policy u sp) k (Check.tyAt d a))
     (model : ∀ u sp, Walks (BodyExpr.Ordinary.policy u sp)
       (quiet ⟨u,none,sp,none,none⟩) (Check.lowerModel false)) :
     BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
@@ -1411,7 +1414,9 @@ theorem ordinaryFromBodies (st : Check.St)
   intro u sp
   have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
   exact Rules.ofBodies BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
-    (Blocks.ofChildren BodyExpr.Ordinary.passive values (bounds u sp) (children u sp)) (model u sp)
+    (Blocks.ofChildren BodyExpr.Ordinary.passive values (bounds u sp) fun j key =>
+      BlockCalls.ofChildren BodyExpr.Ordinary.passive values (bounds u sp)
+        (expr u sp j key) (ty u sp j key)) (model u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -2843,6 +2848,22 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified generic action probe miss and cached hit"
 
 #eval show IO Unit from do
+  let pat := TypeExpr.mk (.path ⟨[⟨"T",7,8⟩],⟨7,8⟩⟩ []) ⟨7,8⟩
+  let imp : ImplItem := ⟨[⟨"T",0,1⟩],[],none,[],⟨"Box",3,6⟩,[pat],[],⟨0,11⟩⟩
+  let st := { ctx.st with
+    units := #[default,default], cur := 1, inMono := true, within := some "caller"
+    types := #[⟨"Box<Int>",.struct []⟩], typeUnits := #[0], monoDone := []
+    monoOrigin := .ofList [(0,("Box",[.int]))], genericImpls := .ofList [("Box",[(0,imp)])] }
+  if ((Check.ensureMonoAt 1 0).run st).isOk then
+    throw (IO.userError "depth one cannot match the type parameter")
+  let .ok ((),after) := (Check.ensureMonoAt 2 0).run st
+    | throw (IO.userError "an empty implementation can finish at depth two")
+  unless after.monoDone == [0] && after.cur == 1 && after.inMono &&
+      after.within == some "caller" && after.pending.isEmpty do
+    throw (IO.userError "an empty implementation must return to the generated caller without jobs")
+  IO.println "Verified shallow generic registration"
+
+#eval show IO Unit from do
   let site : Span := ⟨1,9⟩
   let base := { ctx.st with
     units := #[default], record := true, cur := 0, patTy := ∅
@@ -3380,6 +3401,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.exhaustive, ``ifActionAtRoot,
     ``BodyHistory.RecordingFrame.Walks.expectTy, ``BodyHistory.RecordingFrame.Walks.actionReturn,
     ``BodyHistory.RecordingFrame.Walks.stepAt,
+    ``BodyHistory.RecordingFrame.Walks.ensureMonoAt, ``BodyHistory.RecordingFrame.BlockCalls.ofChildren,
     ``BodyHistory.RecordingFrame.Walks.callArgsAt, ``BodyHistory.RecordingFrame.Walks.actionCallAt,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
