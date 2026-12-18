@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 68, pending queues around model lowering
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses the checker’s drain induction to compose supported `LiteralJob`
+visits, including jobs enqueued during the drain. `earlyQueueTables`
+stops before model lowering. `lateQueueTables` starts with the output
+of lowering and includes the final effects restoration.
+
+The [queue controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exclude `NeedsChildren` at statement depth for a literal tree plain
+after lowering, and preserve a lookup introduced by lowering even if
+the same lookup was absent before it. The audits cover 363 local and
+four integration results. Direct visits, declarations, model lowering
+and unsupported jobs need their own proofs.
+
 ## Checkpoint 67, coercion tables across scheduled jobs
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

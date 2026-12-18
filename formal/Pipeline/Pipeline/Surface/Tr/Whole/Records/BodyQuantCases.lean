@@ -554,6 +554,37 @@ theorem scheduledVisitTables (pos : history.visits[i]? = some v) (job : LiteralJ
     obtain ⟨ordinary,mono⟩ := literalVisitTables visit pos mode body enter literal
     exact ⟨ordinary.trans first,mono.trans second⟩
 
+/-- Removing a pending job changes the queue only. Compose the exact
+input and output of each job in one successful drain. -/
+theorem literalQueueTables {jobs : List BodyHistory.Visit}
+    (run : (queue d).run b = .ok (jobs,z))
+    (all : ∀ u ∈ jobs, u ∈ history.visits ∧ LiteralJob u) :
+    z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
+  refine (drain (P := fun a _ => a.wantAt = b.wantAt ∧ a.monoWant = b.monoWant)
+    (Q := fun u => u ∈ history.visits ∧ LiteralJob u) (xs := [])
+    ?_ run ⟨rfl,rfl⟩ all).2
+  rintro s prev mb ms a _ ⟨before,prior⟩ ⟨mem,job⟩
+  obtain ⟨_,pos⟩ := List.getElem?_of_mem mem
+  obtain ⟨one,two⟩ := scheduledVisitTables pos job
+  exact ⟨one.trans before,two.trans prior⟩
+
+theorem earlyQueueTables (p : Phases history) (jobs : ∀ u ∈ p.early, LiteralJob u) :
+    p.defined.wantAt = p.beforeEarly.wantAt ∧ p.defined.monoWant = p.beforeEarly.monoWant := by
+  apply literalQueueTables (history := history) p.first
+  intro u mem
+  exact ⟨by rw [p.visits]; exact List.mem_append_left _ (List.mem_append_right _ mem),jobs u mem⟩
+
+/-- Model lowering can write coercions. Start with its actual output
+and follow the late jobs and final effects restoration to the model. -/
+theorem lateQueueTables (p : Phases history) (jobs : ∀ u ∈ p.late, LiteralJob u) :
+    st.wantAt = p.lowered.wantAt ∧ st.monoWant = p.lowered.monoWant := by
+  obtain ⟨ordinary,mono⟩ := literalQueueTables (history := history) p.second (by
+    intro u mem
+    exact ⟨by rw [p.visits]; exact List.mem_append_right _ mem,jobs u mem⟩)
+  have output := history.output
+  rw [p.finished] at output
+  exact ⟨(congrArg St.wantAt output).trans ordinary,(congrArg St.monoWant output).trans mono⟩
+
 end VisitTables
 
 /-- Protect a particular expression write through the actual

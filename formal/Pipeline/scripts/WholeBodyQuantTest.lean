@@ -903,6 +903,35 @@ theorem skippedMethodLookup {g : Graph} {model : String} {st b z : Check.St}
   have mono : z.monoWant = b.monoWant := right
   simpa only [Cx.wantAtRec,ordinary,mono] using missing
 
+/-- If no coercion is present after model lowering, a supported late
+queue preserves the plain literal tree used by membership induction. -/
+theorem lateTreeReady {g : Graph} {m : String} {st : Check.St}
+    {w : BodyHistory.History g m st} (p : BodyHistory.Phases w)
+    {c : Cx} {e : SExpr} {d : Nat}
+    (jobs : ∀ v ∈ p.late, LiteralJob v) (finalState : c.st = st)
+    (shallow : ¬ PendingWrite d)
+    (tree : LiteralTree (fun s => ({ c with st := p.lowered } : Cx).wantAtRec c.unit s = none) e) :
+    ¬ NeedsChildren c d e := by
+  obtain ⟨ordinary,mono⟩ := lateQueueTables p jobs
+  intro need
+  apply need.resolve_left shallow
+  simpa only [Cx.wantAtRec,finalState,ordinary,mono] using tree
+
+/-- A destination present after lowering is still visible in the final
+state, even with no writes from either pending queue. -/
+theorem loweringDestination {g : Graph} {m : String} {st : Check.St}
+    {w : BodyHistory.History g m st} (p : BodyHistory.Phases w)
+    {c : Cx} {pos : Span} {t : Check.Ty}
+    (early : ∀ v ∈ p.early, LiteralJob v) (late : ∀ v ∈ p.late, LiteralJob v)
+    (miss : ({ c with st := p.beforeEarly } : Cx).wantAtRec c.unit pos = none)
+    (hit : ({ c with st := p.lowered } : Cx).wantAtRec c.unit pos = some t) :
+    ({ c with st := p.defined } : Cx).wantAtRec c.unit pos = none ∧
+      ({ c with st := st } : Cx).wantAtRec c.unit pos = some t := by
+  obtain ⟨first,second⟩ := earlyQueueTables p early
+  obtain ⟨ordinary,mono⟩ := lateQueueTables p late
+  exact ⟨by simpa only [Cx.wantAtRec,first,second] using miss,
+    by simpa only [Cx.wantAtRec,ordinary,mono] using hit⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2381,6 +2410,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``literalQueueTables, ``earlyQueueTables, ``lateQueueTables, ``lateTreeReady, ``loweringDestination,
     ``skippedVisitTables, ``scheduledVisitTables, ``skippedMethodLookup,
     ``visitStartTables, ``instanceVisitLookup, ``freeVisitStart,
     ``literalVisitTables, ``literalEntryTables, ``committedGuardAbsence, ``predicateVisitFallback,
