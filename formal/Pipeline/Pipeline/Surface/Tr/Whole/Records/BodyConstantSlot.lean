@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyConstantSupport
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantOrder
 
 /-! F0019, #440. Carry the post-expectedV type through both sides of
 the actual assignment schedule and the two callable queues. -/
@@ -12,28 +12,29 @@ variable {g : Graph} {m : String} {st : St} {w : History g m st}
   {sp : Span} {rs : BodyLimits.RequestRoots st}
 
 theorem Visit.beforeValue (v : Visit st p.declared k row x)
-    (inj : BodyLimits.SpanInjective st) (assigned : row.value = some x)
-    (cost : Cost sp (exprSites x) 1) (prior : OutsideValues st row.valueUnit x v.left) :
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    (cost : Cost sp (exprSites x) 1) :
     Rest (slot row.valueUnit sp) v.before := by
+  have inj := BodyLimits.roots_spanInjective selected
   let a := quiet (slot row.valueUnit sp)
   have safe : Slots.Safe (a.home 0) headers := by
     unfold headers
     checker_slots
   have first := (safe (v.initial inj assigned cost) v.setup).1
   have same := ((Pass.step checkDepth).exprAt _ _).progress (b := true) v.run
-  refine v.otherValues inj assigned cost v.prefixChecks (v.later.constants.trans same.constants) prior ?_
+  refine v.otherValues inj assigned cost v.prefixChecks (v.later.constants.trans same.constants) (v.once selected).1 ?_
   refine v.types.keep (a := a) ?_ first
   intro b key h
   unfold checkType
   checker_slots
 
 theorem Visit.afterValue (v : Visit st p.declared k row x)
-    (inj : BodyLimits.SpanInjective st) (assigned : row.value = some x)
-    (prior : OutsideValues st row.valueUnit x v.left) :
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x) :
     Rest (slot row.valueUnit x.sp (RecordingFrame.ordinarySlot row.valueUnit x.sp v.after))
       {v.after with cur := v.before.cur, body := v.before.body} := by
+  have inj := BodyLimits.roots_spanInjective selected
   let a := quiet (slot row.valueUnit x.sp) row.valueUnit
-  have beginPass := v.beforeValue inj assigned (costRoot checkDepth x) prior
+  have beginPass := v.beforeValue selected assigned (costRoot checkDepth x)
   have h := beginPass.atUnit row.valueUnit
   have init : State a (entering v.before row) :=
     h.keep rfl rfl rfl rfl rfl rfl rfl rfl h.calls rfl h.stored rfl rfl
@@ -46,20 +47,16 @@ theorem Visit.afterValue (v : Visit st p.declared k row x)
   rfl
 
 theorem Visit.ordinaryStable (v : Visit st p.declared k row x)
-    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (prior : OutsideValues st row.valueUnit x v.left)
-    (later : OutsideValues st row.valueUnit x v.right) :
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x) :
     RecordingFrame.ordinarySlot row.valueUnit x.sp st =
       RecordingFrame.ordinarySlot row.valueUnit x.sp v.after := by
   have inj := BodyLimits.roots_spanInjective selected
   apply v.throughJobs selected assigned (costRoot checkDepth x)
   exact v.otherValues inj assigned (costRoot checkDepth x) v.suffixChecks
-    (Pass.intervals p).total.constants later (v.afterValue inj assigned prior)
+    (Pass.intervals p).total.constants (v.once selected).2 (v.afterValue selected assigned)
 
 theorem Visit.survives {j q} (v : Visit st p.declared k row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (prior : OutsideValues st row.valueUnit x v.left)
-    (later : OutsideValues st row.valueUnit x v.right)
     (caller : At w j q) {c : Cx} (state : c.st = st) (owner : c.key = q.key)
     (unit : c.unit = row.valueUnit) :
     BodyStmt.TypeWrite.Survives c v.after x.sp := by
@@ -69,6 +66,6 @@ theorem Visit.survives {j q} (v : Visit st p.declared k row x)
   refine ⟨fun on => by rw [off] at on; contradiction,?_⟩
   rw [unit,v.finalLookup selected assigned caller state owner (fun n => costRoot n x),
     BodyStmt.TypeWrite.slot,off,ite_eq_right (by decide),show v.after.cur = row.valueUnit from h.cur]
-  exact v.ordinaryStable selected assigned prior later
+  exact v.ordinaryStable selected assigned
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows
