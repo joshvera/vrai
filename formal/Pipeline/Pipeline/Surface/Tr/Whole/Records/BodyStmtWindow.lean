@@ -20,8 +20,8 @@ abbrev Across (k : Focus) := Carries (wantPolicy k.key) (Active k)
 probe may check the receiver before returning control to the value
 checker. Its children are separate even at a live parent. -/
 structure LocalRules (k : Focus) : Prop where
-  head : ∀ {act : Bool} {d stmt}, Good k stmt →
-    Walks (wantPolicy k.key) k (if act then Check.stepStmtAt d stmt else binding d stmt)
+  action : ∀ {d x}, Good k x → Walks (wantPolicy k.key) k (Check.actionCallAt d x)
+  pattern : ∀ {d p t}, Walks (wantPolicy k.key) k (Check.patternAt d p t none)
   expr : ∀ {d x w}, Good k x → Walks (wantPolicy k.key) k (Check.exprAt d x w)
   step : ∀ {d x ret}, Good k x → Walks (wantPolicy k.key) k (Check.stepAt d x ret)
   ty : ∀ {d t}, Good k t → Walks (wantPolicy k.key) k (Check.tyAt d t)
@@ -81,21 +81,6 @@ theorem LocalRules.probe (rules : LocalRules k) (good : Good k e.k)
         cases test
         exact Carries.refl _
 
-theorem remaining (rules : LocalRules k)
-    (trace : Suffixes d ret tail finish act out b xs)
-    (apart : Slots.Apart k.key.span (suffixSites n xs tail)) : Across k b finish := by
-  induction trace with
-  | value run =>
-    rw [suffixNil] at apart
-    exact rules.expr (child.expr fun _ => apart) run
-  | action run =>
-    rw [suffixNil] at apart
-    exact rules.step (child.expr fun _ => apart) run
-  | cons run _ _ ih =>
-    rw [suffixCons] at apart
-    obtain ⟨first,rest⟩ := apart.seq growsStmt growsSuffix
-    exact (rules.head (child.stmt fun _ => first) run).trans (ih rest)
-
 /-- Binding writes change only the lexical scopes, including the
 checker-generated slots in destructuring patterns. -/
 theorem installed (k : Focus) (b : St) (ws : List BodyBindings.Write) :
@@ -121,6 +106,63 @@ private theorem annotation (rules : LocalRules k) (good : Good k ann)
     obtain ⟨_,_,ty,ret⟩ := bindRun run
     cases ret
     exact rules.ty (good t rfl) ty
+
+private theorem edge {name} (run : (Check.addStep name).run b = .ok ((),a)) :
+    Across k b a := by
+  intro active
+  refine ⟨?_,.checked run ?_⟩
+  · cases key : b.within <;>
+      simp only [Check.addStep,Check.addRef,StateT.run_bind,StateT.run_get,pure_bind,
+        StateT.run_modify,StateT.run_pure,key] at run <;> cases run <;>
+      exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,by simpa only [Mode.ofState,key] using active.mode⟩
+  · intro s _ _ hit
+    cases key : s.within <;>
+      simp only [Check.addStep,Check.addRef,StateT.run_bind,StateT.run_get,pure_bind,
+        StateT.run_modify,StateT.run_pure,key] at hit <;> cases hit <;> exact ⟨rfl,rfl⟩
+
+/-- Every surrounding statement is already classified by the recorded
+head. A draw checks its argument, and a bound action adds its edge
+before installing the pattern. -/
+theorem LocalRules.head {stmt} (rules : LocalRules k) (good : Good k stmt)
+    (checked : Head b a act d stmt) : Across k b a := by
+  cases checked with
+  | value read rhs _ post _ =>
+    rw [post]
+    exact (annotation rules good.1 read).trans
+      ((rules.expr good.2 rhs).trans (installed _ _ _))
+  | guard test => exact rules.expr good test
+  | matching rhs pat miss =>
+    cases missingState miss
+    exact (rules.expr good rhs).trans (rules.pattern pat)
+  | step read intro post =>
+    rw [post]
+    refine (annotation rules good.1 read).trans (Carries.trans ?_ (installed _ _ _))
+    have src := good.2
+    cases intro with
+    | value test rhs _ => exact (rules.probe src.ofExpr test).trans (rules.expr src rhs)
+    | choice draw _ rhs _ _ =>
+      obtain ⟨name,eq⟩ := draw
+      have parts := src.ofExpr
+      rw [eq] at parts
+      have arg := (Good.takeExprKind_call parts).2 _ (.head _)
+      exact rules.expr arg rhs
+    | action test add _ | destruct test add _ _ _ =>
+      exact (rules.action src test).trans (edge add)
+
+theorem remaining (rules : LocalRules k)
+    (trace : Suffixes d ret tail finish act out b xs)
+    (apart : Slots.Apart k.key.span (suffixSites n xs tail)) : Across k b finish := by
+  induction trace with
+  | value run =>
+    rw [suffixNil] at apart
+    exact rules.expr (child.expr fun _ => apart) run
+  | action run =>
+    rw [suffixNil] at apart
+    exact rules.step (child.expr fun _ => apart) run
+  | cons _ hd _ ih =>
+    rw [suffixCons] at apart
+    obtain ⟨first,rest⟩ := apart.seq growsStmt growsSuffix
+    exact (rules.head (child.stmt fun _ => first) hd).trans (ih rest)
 
 private theorem beginRhs (rules : LocalRules k) (good : Good k ann) (sep : Good k e.k)
     (start : BeforeRhs (p := p) act d b ann e w z) : Across k b z := by
@@ -150,11 +192,11 @@ theorem Window.before {stmt}
     have free := front.none growsStmt
     rw [← same] at free
     cases trace with
-    | cons run _ more =>
+    | cons run hd more =>
       rw [head] at run
       cases run
       obtain ⟨pre,post⟩ := site.sides rules same rest more
-      exact ⟨(rules.head (child.stmt fun _ => free) head).trans pre,post⟩
+      exact ⟨(rules.head (child.stmt fun _ => free) hd).trans pre,post⟩
 
 theorem Window.binding
     (ordinary : ∀ path fn name arg, e.k = .call (.mk (.path path) fn) [.mk name arg] →

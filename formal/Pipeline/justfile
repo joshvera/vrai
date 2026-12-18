@@ -305,7 +305,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked interior range key conversion with distinct and aliased parent addresses' "$log"
     grep -Fxq 'Checked prefix and suffix conversions in value and action blocks' "$log"
     grep -Fxq 'Checked conversion placement on negative method and generic action probes' "$log"
-    grep -Fxq 'Verified 147 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 148 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"

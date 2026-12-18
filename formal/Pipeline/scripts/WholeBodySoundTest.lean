@@ -951,6 +951,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.boundary, ``BodyStmt.Want.resumeAt,
   ``BodyStmt.Want.remaining, ``BodyStmt.Want.installed, ``BodyStmt.Want.Window.binding, ``BodyStmt.Want.Window.intervals, ``BodyStmt.Want.alongPath, ``BodyStmt.Want.Pending.outside,
   ``BodyStmt.Calls.negativeGeneric, ``BodyStmt.Want.LocalRules.probe,
+  ``BodyStmt.Want.LocalRules.head,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

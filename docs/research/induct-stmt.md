@@ -695,10 +695,13 @@ miss can check its receiver and force its implementation. A generic
 miss can instantiate the type and force the implementation, but skips
 the value arguments. The controls observe a conversion inside a receiver
 and its absence when the same expression is a skipped argument.
-The suffix starts at the binding writes and
-continues through the return and scope exit. Both intervals still depend
+The suffix starts at the binding writes and continues through the return
+and scope exit. `LocalRules.head` discharges each checked statement from
+its calls. It handles the separate argument of a draw, restores the
+exhaustiveness check's input after matching and accounts for both
+reference and step edges on a bound action. Both intervals still depend
 on the shared checker rules (`Rules` for the schedule, `LocalRules` for
-the surrounding calls). The gate puts an Int initializer between two Nat
+expression, action, pattern and type checks). The gate puts an Int initializer between two Nat
 conversions in value and action blocks under both owners. Aliasing either
 neighbor to the middle span changes its destination and fails the source
 occurrence check.
