@@ -2417,6 +2417,10 @@ modelLowering now follows Check.lowerModel false directly. It derives settings, 
 
 modelExit uses the recorded model run at unit zero and obtains callable-order distinctness from the remaining checker history and selection. ordinaryAbsent joins this to setup, model entry and the late drain. The only local preservation hypothesis concerns the selected block when it is direct. Specialized resolution remains a separate obligation.
 
+## Checkpoint 206
+
+In BodyRecordNameSite, recordedAbsent follows the job at the recorded block index to identify its source unit. A single KeepsName proof over the two concrete addresses now protects both tables. The ordinary fallback uses the same occurrence charge even for queued bodies.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

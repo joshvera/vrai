@@ -37,6 +37,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBuiltin
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAbsence
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordModel
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordNameSite
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -1564,6 +1565,18 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
     rw [p.visits]
     exact List.mem_append_left _ (List.mem_append_left _ mem)
   exact ordinaryAbsent p roots full hit cost (fun _ => keep)
+
+-- An absent specialized slot falls back to the same absent ordinary site.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {i} {q : BodyHistory.Block} {sp : Span} {c : Cx}
+    (roots : BodyLimits.roots st = .ok rs) (pos : At w i q)
+    (state : c.st = st) (owner : c.key = q.key) (unit : c.unit = q.start.cur)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) (keep : KeepsName q sp) :
+    c.resAtRec c.unit sp = none := by
+  obtain ⟨specialized,ordinary⟩ := recordedAbsent roots pos cost keep
+  rw [Cx.resAtRec,state,owner,unit,specialized]
+  exact ordinary
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3367,6 +3380,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelPredicates,
     ``modelLowering,
     ``modelExit, ``ordinaryAbsent,
+    ``recordedAbsent,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
