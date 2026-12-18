@@ -3147,6 +3147,13 @@ write, dispatch, signature and actual inline scan at the scanner context.
 The control recovers the registered getter with self and no explicit
 parameters using GetterSite.declaration from induct-expr at 1e0a12c36.
 
+## Checkpoint 312
+
+ValuePath.noRecBindings starts at the selected statement path and
+follows records edges including marked receivers and computed spreads.
+Visit.getterRoute uses the actual frame's active list. A foreign getter
+or a different key is inactive even under a conversion marker.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

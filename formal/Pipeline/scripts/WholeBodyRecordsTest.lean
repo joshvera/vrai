@@ -2935,6 +2935,14 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
     (site.getter selected here).declaration here.checked selected here.finalState
   exact ⟨fn,home,decl.item,recv,noArgs⟩
 
+-- A foreign getter resets the stacks even under a conversion.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b e w raw mid result after fuel Γ τ key home} {c : Cx} {s : _root_.Surface.Span}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ) (foreign : home ≠ c.unit) :
+    BodyExpr.GetterInline.Inactive {c with met := some (c.unit,s.lo,s.hi)} key home :=
+  (here.getterRoute).resolve_left (fun eq => foreign eq.1)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4835,6 +4843,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``DerivedSite.dispatch,
     ``DerivedSite.getter,
+    ``ValuePath.noRecBindings, ``Visit.getterRoute,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,
     ``DerivedSite.receiverReady,
