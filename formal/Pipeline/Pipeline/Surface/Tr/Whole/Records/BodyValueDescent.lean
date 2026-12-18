@@ -115,7 +115,8 @@ theorem lookup {kind sp} (ok : ValueRecording c (.mk kind sp))
   cases gap with
   | path form missing loc why => exact False.elim (form.remaining ok hc bad missing why)
   | compound form => exact form
-  | record _ _ why => exact (RecordVisit.noDeclarationGap ok (RecordVisit.remaining ok why)).elim
+  | record _ _ why =>
+    exact (RecordVisit.noDeclarationGap ok.rootSlot (RecordVisit.remaining ok.rootSlot why)).elim
   | emptyType => exact False.elim (ok.checkedValue.noLiteral stuck)
   | nonValue form => exact False.elim (ok.checkedValue.isValue form)
   | missing _ _ why => cases why <;> exact False.elim (ok.scrutinee.2 stuck)
