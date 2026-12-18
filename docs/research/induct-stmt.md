@@ -1156,6 +1156,10 @@ pattern walk. Generated siblings can reuse syntax under their own key.
 `aroundJobs` cuts the shared recording schedule at the selected visit
 and handles queue pops and the final effects update. It still needs
 the intervals for setup, model lowering and the other jobs.
+`Log.VisitRoute` preserves the owner input, mark, block run and scope
+restoration. `aroundBlock` uses that route for the selected job and
+both lists of neighbors. The job wrappers are discharged, leaving the
+actual named receiver checks and neighboring block runs.
 
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows
