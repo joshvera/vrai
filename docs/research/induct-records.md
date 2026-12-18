@@ -3583,6 +3583,14 @@ result agrees with the final lookup for a short name. The constructor
 control recovers the index without assuming equality of constructor
 tables. Payload fields and the two outer intervals remain separate.
 
+## Checkpoint 367
+
+`Visit.shortRole` supplies the checked path, exact role result and
+body layout from outer history, scrutinee, sibling and body induction.
+The Boolean control needs just the outer intervals and a short path
+at the selected match. It derives the binding result at the checked
+input and does not assume a constructor lookup or a pattern run.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

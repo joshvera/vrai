@@ -175,4 +175,34 @@ theorem shortRoleResult {path : _root_.Surface.Path} {Γ : TyEnv} {n}
     | none => .binding) with | .binding => IPat.bind | .ctor _ i => .ctor i []) = _
   cases c.lookupCtor t path <;> rfl
 
+/-- The replayed path chooses the result of this checked arm, even
+when inference checked a later source row first. The outer intervals
+stop at the whole match, not at an assumed pattern visit. -/
+theorem Visit.shortRole {st mid : St} {rs : BodyLimits.RequestRoots st} {e : SExpr}
+    {raw result : V} {fuel loc} {Γ : TyEnv} {τ : Ty} {path : _root_.Surface.Path}
+    (here : Visit rs (d+3) b (.mk (.match_ e xs) pos) w raw mid result z fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (index : xs[i]? = some (.mk (.mk (.path path) sp) body loc))
+    (short : path.segments.length ≤ 1)
+    (before : Interval c sp (BodyEntry.recordingStart c.st) b)
+    (after : Interval c sp z c.st)
+    (scrutinee : ∀ {v u}, (Check.exprAt (d+2) e none).run b = .ok (v,u) → Interval c sp b u)
+    (siblings : ∀ {v u}, (Check.exprAt (d+2) e none).run b = .ok (v,u) →
+      ∀ j, j ≠ i → ∀ {q x s}, xs[j]? = some (.mk q x s) → SiblingRole c sp (d+2) v.ty q x)
+    (inside : ∀ {m target r y}, (Check.exprAt (d+2) body target).run m = .ok (r,y) →
+      Interval c sp m y) :
+    ∃ v u a pat m target r y,
+      (Check.exprAt (d+2) e none).run b = .ok (v,u) ∧
+      PatternPath rs (d+2) a (.mk (.path path) sp) v.ty ∧
+      (Check.patternAt (d+2) (.mk (.path path) sp) v.ty none).run a = .ok (pat,m) ∧
+      pat = (match c.lookupCtor v.ty path with
+        | none => .bind
+        | some (j,_,_) => .ctor j []) ∧
+      (Check.exprAt (d+2) body target).run m = .ok (r,y) ∧
+      lay st layDepth r.ty = some τ := by
+  obtain ⟨v,u,a,pat,m,target,r,y,expr,site,frame,pre,check,child,layout,post,_,_,ok⟩ :=
+    here.roleIntervals selected index scrutinee siblings
+  exact ⟨v,u,a,pat,m,target,r,y,expr,site,check,shortRoleResult short frame check
+    (.seq before pre) (.seq (inside child) (.seq post after)) ok,child,layout⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

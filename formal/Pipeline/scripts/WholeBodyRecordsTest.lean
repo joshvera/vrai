@@ -3564,6 +3564,39 @@ example {c : Cx} {Γ : TypedTLA.TyEnv} {a m : Check.St} {t : Check.Ty}
     cases agree
     exact ⟨name,fields,rfl⟩
 
+open BodyStmt.Guard.Observed in
+example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
+    {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st}
+    {p : _root_.Surface.Path} {s t l pos sp : Span} {d n w} {raw result : Check.V}
+    (short : p.segments.length ≤ 1)
+    (before : Interval c sp (BodyEntry.recordingStart c.st) b) (post : Interval c sp after c.st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+3) b (.mk (.match_ (.mk (.bool true) s)
+      [.mk (.mk (.path p) sp) (.mk (.bool false) t) l]) pos)
+      w raw mid result after n Γ c τ) :
+    ∃ a m, PatternPath rs (d+2) a (.mk (.path p) sp) .bool ∧
+      (Check.patternAt (d+2) (.mk (.path p) sp) .bool none).run a = .ok (.bind,m) := by
+  obtain ⟨v,_,a,pat,m,_,_,_,expr,path,run,agree,_⟩ :=
+    here.shortRole (i := 0) (body := .mk (.bool false) t) (loc := l)
+      selected rfl short before post (fun h => boolInterval h) (by
+        intro _ _ _ j ne q x u hit
+        cases j with
+        | zero => contradiction
+        | succ k => simp at hit) (fun h => boolInterval h)
+  have ty : v.ty = .bool := by
+    obtain ⟨i,x,_,depth,trace⟩ := BodyExpr.traceExpr expr
+    rw [trace.resultEq]
+    have lit := trace.body
+    cases i <;> rw [Check.exprBodyAt.eq_def] at lit
+    · contradiction
+    · change Except.ok (ε := Check.Diag) (({ ty := .bool } : Check.V),b) = .ok (x,_) at lit
+      cases lit
+      rfl
+  rw [ty] at path run agree
+  change pat = .bind at agree
+  subst pat
+  exact ⟨a,m,path,run⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5219,6 +5252,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``coverageState, ``Visit.roleIntervals,
     ``BeforeRow.frame, ``InferenceOrder.patternFrame,
     ``shortRoleResult,
+    ``Visit.shortRole,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
