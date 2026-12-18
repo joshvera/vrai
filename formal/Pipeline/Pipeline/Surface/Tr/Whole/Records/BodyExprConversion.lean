@@ -816,7 +816,7 @@ theorem ConstantPath.recording {q : BodyLimits.ScanCx} {key item value}
       (Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
         RecordedLayout (BodyLayout.PathVisit.home q key item) value.sp τ) := by
   let home := BodyLayout.PathVisit.home q key item
-  obtain ⟨t,read,ok⟩ := visit.finalTyped (c := home) selected assigned caller state callerKey rfl
+  obtain ⟨t,read,ok⟩ := visit.finalTyped (c := home) selected assigned state rfl
   have pairs : ConstantPairs home value := by
     intro y src dst cost site readAt want
     have valid : BodyRecords.ConversionSources home.st := by
@@ -836,7 +836,7 @@ theorem ConstantPath.recording {q : BodyLimits.ScanCx} {key item value}
     change CoercionsTyped q.st
     rw [state]
     exact coercions
-  refine ⟨ConstantRegion.assignment visit selected assigned caller state callerKey rfl typed,
+  refine ⟨ConstantRegion.assignment visit selected assigned state rfl typed,
     pairs,⟨t,read,ok,fun _ site => pairs (y := value) (fun n => costRoot n value) site read⟩,?_⟩
   intro layout
   obtain ⟨_,_,_,_,trace⟩ := traceExpr visit.run

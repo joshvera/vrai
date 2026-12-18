@@ -29,13 +29,13 @@ structure ConstantRegion (q : ScanCx) (b z : St) (x : SExpr) (full : Bool) : Pro
 namespace ConstantRegion
 
 /-- Enter the ordinary assignment with an empty slot, then carry it
-through later constants and both callable queues. The selected caller
-cannot supply an overriding specialized entry. -/
-theorem assignment {g model st key row j owner} {h : History g model st} {p : Phases h}
+through later constants and both callable queues. The shared lookup excludes
+a shadowing specialized entry for any caller key. -/
+theorem assignment {g model st key row} {h : History g model st} {p : Phases h}
     {rs : BodyLimits.RequestRoots st}
     (visit : ConstantRows.Visit st p.declared key row x)
     (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
-    (caller : At h j owner) (state : q.st = st) (name : q.key = owner.key)
+    (state : q.st = st)
     (unit : q.unit = row.valueUnit) (typed : CoercionsTyped q.st) :
     ConstantRegion q (entering visit.before row) visit.after x true := by
   constructor
@@ -44,12 +44,12 @@ theorem assignment {g model st key row j owner} {h : History g model st} {p : Ph
     · rw [state,unit]; exact ⟨(visit.location assigned).1,Pass.noOpaque h⟩
     · rw [state]; exact visit.later
     intro y u site _
-    obtain ⟨active,stable⟩ := visit.survives selected assigned site caller (c := q.toCx) state name unit
+    obtain ⟨active,stable⟩ := visit.survives selected assigned site (c := q.toCx) state unit
     exact ⟨active,stable,fun _ => (declaredNames p selected state).earlier (visit.toDeclared site),
       fun _ => .inl (visit.afterValue selected assigned site).2.atNode.within⟩
   intro y cost _ keep
   suffices empty : q.tyAtRec q.unit y.sp = none from ⟨empty,typed.absent empty⟩
-  rw [unit,visit.finalLookup selected assigned caller state name cost]
+  rw [unit,visit.finalLookup selected assigned state cost]
   have inj := BodyLimits.roots_spanInjective selected
   have first := visit.beforeValue selected assigned (cost checkDepth)
   have initial := first.atUnit row.valueUnit
