@@ -1967,6 +1967,27 @@ last two reads are below the block tail, beyond both bindings. -/
           | throw <| IO.userError "derived access failed to enter its body"
   IO.println "Checked direct and derived field receiver recordings through recursive dispatch"
 
+-- Change only the name resolution between the action probe and value visit.
+-- Ordinary writes replace the old value, instance writes retain it. Both must report the clash.
+private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : Span) : IO Unit := do
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  let some (.local_ found) := BodyLimits.resolved (cx probed) pos
+    | throw <| IO.userError "probe skipped the path resolution"
+  unless found == name do throw <| IO.userError "probe recorded the wrong local"
+  let specialized := probed.inMono || probed.synthetic
+  let stale := if specialized then
+      {probed with monoRes := probed.monoRes.insert ("caller",0,pos.lo,pos.hi) (.local_ "old")}
+    else {probed with resAt := probed.resAt.insert (0,pos.lo,pos.hi) (.local_ "old")}
+  let .ok (_,again) := (Check.exprAt 46 root none).run stale
+    | throw <| IO.userError "stale resolution stopped the second visit before the scan"
+  let some (.local_ winner) := BodyLimits.resolved (cx again) pos
+    | throw <| IO.userError "replay lost its local"
+  unless winner == (if specialized then "old" else name) do
+    throw <| IO.userError "replay selected the wrong resolution table"
+  let .error ⟨.limit .siteConflict,0,"caller",sp,_⟩ := visit 32 (cx again) 64 (.value root)
+    | throw <| IO.userError "scanner missed the resolution conflict"
+  unless sp == pos do throw <| IO.userError "scanner blamed a different name span"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -2008,6 +2029,7 @@ last two reads are below the block tail, beyond both bindings. -/
         let sp := Span.mk off (off+1)
         unless BodyLimits.typed (cx probed) sp == some .int && BodyLimits.typed (cx done) sp == some .int do
           throw <| IO.userError "range endpoint type missing in one of the passes"
+        replayRead probed len "i" sp
         let key := ("caller",0,off,off+1)
         if inMono || synthetic then
           let stale := {probed with monoTy := probed.monoTy.insert key .bool}
@@ -2069,6 +2091,20 @@ last two reads are below the block tail, beyond both bindings. -/
       | throw <| IO.userError "negative method probe did not visit its receiver"
     unless BodyLimits.typed (cx probed) ⟨0,1⟩ == some (.def_ 0) do
       throw <| IO.userError "negative method probe lost the receiver type"
+    -- Parenthesized receiver, with a wider type slot than the name resolution.
+    let receiver := Expr.mk (.path ⟨[⟨"r",0,1⟩],⟨0,1⟩⟩) ⟨0,2⟩
+    let method := Expr.mk (.method receiver ⟨"pick",2,6⟩ args) ⟨0,12⟩
+    let .ok (none,before) := (Check.actionCallAt 46 method).run initial
+      | throw <| IO.userError "receiver with distinct spans did not take the negative probe"
+    let .ok (_,after) := (Check.exprAt 46 method none).run before
+      | throw <| IO.userError "receiver with distinct spans did not replay"
+    for state in [before,after] do
+      unless BodyLimits.typed (cx state) ⟨0,2⟩ == some (.def_ 0) &&
+          BodyLimits.resolved (cx state) ⟨0,1⟩ == some (.local_ "r") do
+        throw <| IO.userError "receiver lost the name or type at its own span"
+    let .ok () := visit 32 (cx after) 64 (.value method)
+      | throw <| IO.userError "scanner refused equal receiver resolutions"
+    replayRead before method "r" ⟨0,1⟩
     -- Change only the first recording, then run the real second method check.
     if mono || synthetic then
       let stale := {probed with monoTy := probed.monoTy.insert ("caller",0,0,1) .int}
@@ -2111,6 +2147,7 @@ last two reads are below the block tail, beyond both bindings. -/
       let .error ⟨.missingRecord,0,"caller",pos,_⟩ := scan erased
         | throw <| IO.userError "method let missed a deleted receiver or argument"
       unless pos == Span.mk i (i+1) do throw <| IO.userError "wrong method let operand"
+  IO.println "Checked repeated path agreement and conflicts at distinct name and type spans"
   IO.println "Checked repeated receiver and single argument visits in action lets"
   for stack in [[],["caller",key]] do
     let cx := { emptyContext with st := recorded, key := "caller", stack }
@@ -2586,6 +2623,12 @@ end Bindings
     ``StatementSlot.ReplayRegion.split,
     ``StatementSlot.TwiceAt.endpoints,
     ``StatementSlot.TwiceAt.onPath,
+    ``PathVisit.Form.note,
+    ``PathVisit.Note.selected,
+    ``PathVisit.Issue.impossible,
+    ``StatementSlot.ReplayRegion.path,
+    ``StatementSlot.TwiceAt.pathRemaining,
+    ``StatementSlot.TwiceAt.pathChild,
     ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,

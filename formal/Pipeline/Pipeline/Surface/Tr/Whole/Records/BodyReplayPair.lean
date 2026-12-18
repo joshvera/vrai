@@ -71,20 +71,30 @@ theorem ReplayRegion.split (reg : ReplayRegion c b u a z e) (pair : Pair l r e)
     (first : ValueRun d b e w u) (firstBody : (Check.exprBodyAt d e w).run b = .ok (v,h))
     (second : ValueRun i a e w' z) (secondBody : (Check.exprBodyAt i e w').run a = .ok (y,q))
     (lo : Interval b m l) (hi : Interval m h r) (lo' : Interval a p l) (hi' : Interval p q r)
+    (prior : PathVisit.owner m = PathVisit.owner b)
     (owner : PathVisit.owner p = PathVisit.owner a) :
     ReplayRegion c b m a p l ∧ ReplayRegion c m h p q r := by
   obtain ⟨_,_,body,post⟩ := second.body
   rw [secondBody] at body
   cases body
+  obtain ⟨_,_,early,finish⟩ := first.body
+  rw [firstBody] at early
+  cases early
+  have bridge := finish.trans reg.between
   have later := post.trans reg.tables
   constructor
-  · refine ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.owner,hi'.progress.during.trans later,?_⟩
+  · refine ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.owner,
+      hi.progress.during.trans bridge,reg.sameUnit,reg.sameFlag,reg.sameOwner,
+      hi'.progress.during.trans later,?_⟩
     intro x t site
     obtain ⟨both,proper⟩ := site.left pair hi hi'
     exact reg.keep (both.wrap proper first firstBody second secondBody)
   obtain ⟨within,flags⟩ := Prod.mk.inj owner
   refine ⟨reg.registry,reg.ready,lo'.indices reg.valid,lo'.progress.cur.trans reg.home,
-    fun on => within.trans (reg.owner (flags.symm.trans on)),later,?_⟩
+    fun on => within.trans (reg.owner (flags.symm.trans on)),bridge.trans lo'.progress.during,
+    lo.progress.cur.trans (reg.sameUnit.trans lo'.progress.cur.symm),
+    lo.progress.record.trans (reg.sameFlag.trans lo'.progress.record.symm),
+    prior.trans (reg.sameOwner.trans owner.symm),later,?_⟩
   intro x t site
   obtain ⟨both,proper⟩ := site.right pair lo lo'
   exact reg.keep (both.wrap proper first firstBody second secondBody)
@@ -119,7 +129,7 @@ theorem TwiceAt.endpoints {closed} (twice : TwiceAt c (.mk (.range l r closed) s
     fun _ => Index.Good.some (Index.Nominal.scalar (by trivial))
   obtain ⟨left,right⟩ := reg.split .range first body second body'
     (interval lo (good _)) (interval hi (good _)) (interval lo' (good _)) (interval hi' (good _))
-    (PathVisit.exprOwner lo')
+    (PathVisit.exprOwner lo) (PathVisit.exprOwner lo')
   exact ⟨⟨_,_,_,_,_,_,_,_,lo,lo',left⟩,⟨_,_,_,_,_,_,_,_,hi,hi',right⟩⟩
 
 theorem TwiceAt.onPath {source n} (twice : TwiceAt c x w w')
