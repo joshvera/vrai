@@ -975,6 +975,30 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
             (cx.wantAtRec 0 container).isSome == aliasing do
           throw <| IO.userError "a collection conversion reached the wrong destination"
   IO.println "Checked tuple, sequence, set and map conversions before the parent stamp"
+  let accessSite : Span := ⟨1090,1132⟩
+  for aliasing in [false,true] do
+    let loc : Span := if aliasing then accessSite else ⟨1110,1114⟩
+    let nested : SExpr := .mk (.block (.mk [typed "inner" 1094 "Nat" loc]
+      (.mk .selfValue ⟨1117,1121⟩) ⟨1092,1123⟩)) ⟨1092,1123⟩
+    let base : SExpr := .mk (.seq [nested]) ⟨1091,1124⟩
+    let indexed : SExpr := .mk (.index base (.mk (.int 0) ⟨1125,1126⟩)) accessSite
+    if aliasing then
+      let .error (.alias 0 (.expression,1090,1132)) := sites indexed
+        | throw <| IO.userError "nested index alias escaped the occurrence check"
+    else
+      let .ok () := sites indexed
+        | throw <| IO.userError "separate nested index sites rejected"
+    for mono in [false,true] do
+      let initial : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test",
+          inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .int } }
+      let .ok (_,inside) := (Check.exprBodyAt 32 indexed (some .int)).run initial
+        | throw <| IO.userError "index with a scoped sequence element failed"
+      let cx := Cx.forCall inside 0 "test" "test"
+      unless cx.wantAtRec 0 loc == some .nat && (cx.wantAtRec 0 accessSite).isSome == aliasing &&
+          (cx.wantAtRec 0 base.sp).isNone && (cx.wantAtRec 0 nested.sp).isNone do
+        throw <| IO.userError "an inner conversion reached the wrong operand site"
+  IO.println "Checked conversion inside a block in an indexed sequence"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
@@ -1046,6 +1070,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.Inputs.expr, ``BodyStmt.Want.Inputs.schedule, ``BodyStmt.Want.Inputs.calls,
   ``BodyStmt.Want.ScopedBody.walk,
   ``BodyStmt.Want.collectionWalk, ``BodyStmt.Want.FramedBody.walk,
+  ``BodyStmt.Want.OperandBody.carries,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

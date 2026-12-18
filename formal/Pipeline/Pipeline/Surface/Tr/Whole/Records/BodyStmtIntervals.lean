@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWant
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFieldRun
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
@@ -15,7 +16,7 @@ open BodyQuant (wantPolicy wantFrame wantAddress wantSlot LiteralTree)
 abbrev Interval (k : Address) := CommittedInterval (wantPolicy k)
 
 open BodyHistory BodyHistory.Slots
-open BodyHistory.RecordingFrame (localFocus)
+open BodyHistory.RecordingFrame (localFocus Carries)
 open BodyQuant (DirectResult)
 
 def Separated (e : SExpr) : Prop := Good (localFocus e.sp) e.k
@@ -64,14 +65,16 @@ theorem separated {st : St} {rs : BodyLimits.RequestRoots st} {e b z d w v u p a
     blockSites] at room
   exact source pos room
 
-/-- These operations evaluate direct children, with at most a
+/-- These operations evaluate their operands, with at most a
 resolution write after the last child. -/
-inductive DirectBody : SExpr → Prop where
-  | unary {op x s} : DirectResult x → DirectBody (.mk (.unary op x) s)
-  | field {x f s} : DirectResult x → DirectBody (.mk (.field x f) s)
-  | component {x i p s} : DirectResult x → DirectBody (.mk (.component x i p) s)
-  | index {x y s} : DirectResult x → DirectResult y → DirectBody (.mk (.index x y) s)
-  | range {x y inc s} : DirectResult x → DirectResult y → DirectBody (.mk (.range x y inc) s)
+inductive OperandBody (accept : SExpr → Prop) : SExpr → Prop where
+  | unary {op x s} : accept x → OperandBody accept (.mk (.unary op x) s)
+  | field {x f s} : accept x → OperandBody accept (.mk (.field x f) s)
+  | component {x i p s} : accept x → OperandBody accept (.mk (.component x i p) s)
+  | index {x y s} : accept x → accept y → OperandBody accept (.mk (.index x y) s)
+  | range {x y inc s} : accept x → accept y → OperandBody accept (.mk (.range x y inc) s)
+
+abbrev DirectBody := OperandBody DirectResult
 
 private theorem operand {k : Address} {e : SExpr} {d w}
     (shape : DirectResult e) (source : Good (localFocus k.span) e) :
@@ -92,13 +95,22 @@ private theorem resolution {k : Address} {sp key b m}
   cases get
   repeat' first | (cases rest; exact ⟨rfl,rfl⟩) | split at rest
 
-theorem DirectBody.interval {c : Cx} {owner d x w b m v}
-    (shape : DirectBody x) (sep : Separated x)
+/-- The checker visits the same operands whether a direct-result
+proof supplies their intervals or a block traversal threads its
+source invariant through each operand. -/
+theorem OperandBody.carries {accept : SExpr → Prop} {d x w b m v}
+    {k : Focus} {r : Address} {ready : St → Prop}
+    (shape : OperandBody accept x) (sep : Good k x.k)
+    (child : ∀ {e i hint a y z}, i < d → accept e → Good k e →
+      (Check.exprAt i e hint).run a = .ok (y,z) → Carries (wantPolicy r) ready a z)
+    (note : ∀ {pos key a z}, (Check.noteRes pos (.fn key)).run a = .ok ((),z) →
+      Carries (wantPolicy r) ready a z)
     (run : (Check.exprBodyAt d x w).run b = .ok (v,m)) :
-    Interval (wantAddress c x.sp owner) b m := by
+    Carries (wantPolicy r) ready b m := by
   cases d with
   | zero => rw [Check.exprBodyAt] at run; contradiction
   | succ d =>
+    have lt := Nat.lt_succ_self d
     cases shape with
     | @unary op _ _ x =>
       have sep := Good.takeExprKind_unary sep
@@ -106,27 +118,37 @@ theorem DirectBody.interval {c : Cx} {owner d x w b m v}
       | not =>
         obtain ⟨_,_,hit,_⟩ := BodyExpr.notRun run
         cases notOperandRun run hit
-        exact operand x sep hit
+        exact child lt x sep hit
       | neg =>
         rcases minusRun run with rfl | ⟨_,hit⟩
-        · exact .empty
-        exact operand x sep hit
+        · exact Carries.refl _
+        exact child lt x sep hit
     | field x =>
       have sep := (Good.takeExprKind_field sep).1
       obtain ⟨_,_,_,_,hit,_,_,kind⟩ := Fields.fieldRun run
       cases kind with
-      | stored _ _ eq => subst m; exact operand x sep hit
-      | derived _ _ note => exact .seq (operand x sep hit) (resolution note)
+      | stored _ _ eq => subst m; exact child lt x sep hit
+      | derived _ _ write => exact Carries.trans (child lt x sep hit) (note write)
     | component x =>
       have sep := Good.takeExprKind_component sep
       obtain ⟨_,_,hit,_⟩ := BodyExpr.componentRun run
-      exact operand x sep hit
+      exact child lt x sep hit
     | index x y =>
       obtain ⟨_,_,_,_,base,_,arg⟩ := BodyExpr.indexRun run
-      exact .seq (operand x sep.1 base) (operand y sep.2 arg)
+      exact Carries.trans (child lt x sep.1 base) (child lt y sep.2 arg)
     | range x y =>
       obtain ⟨_,_,_,_,lo,hi⟩ := BodyExpr.intervalRun run
-      exact .seq (operand x sep.1 lo) (operand y sep.2 hi)
+      exact Carries.trans (child lt x sep.1 lo) (child lt y sep.2 hi)
+
+theorem DirectBody.interval {c : Cx} {owner d x w b m v}
+    (shape : DirectBody x) (sep : Separated x)
+    (run : (Check.exprBodyAt d x w).run b = .ok (v,m)) :
+    Interval (wantAddress c x.sp owner) b m := by
+  have frame := shape.carries (k := localFocus x.sp) (r := wantAddress c x.sp owner)
+    (ready := fun _ => True) sep
+    (fun _ leaf good checked _ => ⟨trivial,operand leaf good checked⟩)
+    (fun write _ => ⟨trivial,resolution write⟩) run
+  exact (frame trivial).2
 
 /-- Leave out the initializer's own stamp and expected-type check.
 Literal trees preserve both tables. Direct operands need only the

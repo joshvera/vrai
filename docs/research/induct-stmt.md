@@ -741,8 +741,12 @@ sibling schedules. For sets and sequences, the seed runs before the
 loop and its index reuses that result. The gate checks Nat conversions
 at both children of each literal under both owners, with distinct spans
 and with the last child sharing the parent's span. `Want.FramedBody.walk`
-supplies these and the scoped intervals. Other non-leaves still need
-the interval before the outer stamp.
+supplies these and the scoped intervals. It also applies
+`Want.OperandBody.carries` to arbitrary unary operands, field receivers,
+tuple projections, indices and range endpoints. Each child check carries
+the active sources to the next check. The gate tests an index whose
+sequence contains a block with a Nat conversion. Other non-leaves still
+need the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can

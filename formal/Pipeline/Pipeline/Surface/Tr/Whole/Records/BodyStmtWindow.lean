@@ -251,6 +251,7 @@ theorem collectionWalk (lit : BodyLayout.CollectionLiteral) (rules : LocalRules 
 
 inductive FramedBody : SExpr → Prop where
   | scope {e : SExpr} : ScopedBody e → FramedBody e
+  | operands {e : SExpr} : OperandBody (fun _ => True) e → FramedBody e
   | collection {s : Span} (lit : BodyLayout.CollectionLiteral) : FramedBody (.mk lit.kind s)
 
 theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
@@ -258,6 +259,13 @@ theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
     Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
   cases shape with
   | scope h => exact h.walk rules src le
+  | operands h =>
+    intro start value finish run
+    refine h.carries src ?_ ?_ run
+    · intro x i hint a y z smaller _ good hit
+      exact rules.expr i (Nat.le_trans (Nat.le_of_lt smaller) le) x hint good hit
+    · intro pos key a z write
+      exact BodyExpr.Ordinary.nameRecord (BodyQuant.wantPassive _) _ _ write
   | collection lit => exact collectionWalk lit rules src le
 
 /-- The cut follows the same heads as the checked suffix. The two

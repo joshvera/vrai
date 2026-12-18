@@ -126,14 +126,14 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     exact Window.intervals ph selected visit pos hit root body enter le (by rw [action]; exact site)
       run addr owner input
 
-/-- An interior outside the direct, scoped and collection cases remains a separate expression obligation.
+/-- An interior outside the framed cases remains a separate expression obligation.
 The caller supplies shared checker rules, never a prefix or suffix. -/
 def Pending (c : Cx) (d : Nat) (z : St) (e : SExpr)
     (w : Option Check.Ty) (x : V) (u : St) : Prop :=
   ∀ owner, owner = some c.key ∨ owner = none →
     let r := wantAddress c e.sp owner
     Inputs r ∧
-    (¬ RhsLeaf e → ¬ LiteralTree (fun _ => True) e → ¬ DirectBody e → ¬ FramedBody e →
+    (¬ RhsLeaf e → ¬ LiteralTree (fun _ => True) e → ¬ FramedBody e →
       ∀ {i v m}, d = i+2 → BodyExpr.Trace i z e w v m x u → Interval r z m)
 
 theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
@@ -157,9 +157,9 @@ theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
   have pair := alongPath (r := wantAddress c e.sp owner) witness selected here.path (by split <;> omega) site
     run rfl own.symm input
   refine ⟨pair.1,pair.2.1,?_⟩
-  intro leaf tree direct i v m depth trace
+  intro leaf tree _ i v m depth trace
   by_cases shape : FramedBody e
   · exact pair.2.2 shape depth trace.body
-  exact inner leaf tree direct shape depth trace
+  exact inner leaf tree shape depth trace
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want
