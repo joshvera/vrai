@@ -1093,11 +1093,11 @@ variable {k : Focus}
 
 private theorem zeroPart {p : Part} (zero : count k.key.span p = 0) :
     ∃ m, child k (walk m p.node) := by
-  unfold count at zero
+  unfold count countAt at zero
   split at zero
   · rename_i room
     obtain ⟨m,paid⟩ := room
-    exact ⟨m,fun _ => paid.none growsVisit⟩
+    exact ⟨m,fun _ => paid.none ByRole.growsVisit⟩
   split at zero <;> contradiction
 
 /-- Use the shared chain budget to exclude every flattened alternative
@@ -2547,7 +2547,7 @@ theorem VisitGap.remaining (gap : VisitGap rs c (d+2) b e w)
     cases depth
     exact (gap.noDirect (.ifThen parent first enter pos)).elim
   | blockChild parent _ enter pos => exact (gap.noDirect (.blockChild parent enter pos)).elim
-  | stored parent => exact (gap.noDirect (.field parent)).elim
+  | stored parent | getterReceiver parent => exact (gap.noDirect (.field parent)).elim
   | item parent _ pos => exact (gap.noDirect (.item parent pos)).elim
   | argument parent _ pos checked => exact gap.argument parent pos checked
   | @heldField cx i _ _ _ _ _ _ _ _ _ _ _ _ parent _ pos =>

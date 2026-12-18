@@ -16,6 +16,49 @@ variable {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {k d : Nat} {sp : Span}
 
 open BodyExpr (Ready readyOfValue)
 
+section
+variable {c : Cx} {n : Nat} {w : Option Check.Ty} {raw v : V} {z : St}
+
+/-- The checker recognizes both an unsuffixed integer and its direct
+negation. Translation consults the outer span in either case. -/
+def PlainEndpoint (c : Cx) (e : SExpr) : Prop :=
+  Check.untypedLiteral e = true ∧ c.wantAtRec c.unit e.sp = none ∧ bvAt c e.sp = none
+
+theorem PlainEndpoint.value {e : SExpr} (literal : PlainEndpoint c e) :
+    ∃ v, tr (k+1) Φ Γ c e = .ok ⟨.int,v⟩ := by
+  obtain ⟨shape,plain,ordinary⟩ := literal
+  rw [Check.untypedLiteral.eq_def] at shape
+  split at shape
+  · exact ⟨_,BodyExpr.intValue _ plain ordinary⟩
+  · rename_i i p pos
+    have value : tr (k+1) Φ Γ c (.mk (.unary .neg (.mk (.int i) p)) pos) =
+        .ok ⟨.int,negIntLit i⟩ := by
+      change c.wantAtRec c.unit pos = none at plain
+      change bvAt c pos = none at ordinary
+      rw [tr,plain]
+      simp only [ordinary] <;> rfl
+    exact ⟨_,value⟩
+  · contradiction
+
+theorem PlainEndpoint.term {e : SExpr} (literal : PlainEndpoint c e) :
+    ∃ v, trAt (k+2) Φ Γ c .int e = .ok v := by
+  obtain ⟨v,t⟩ := literal.value (k := k) (Φ := Φ) (Γ := Γ)
+  exact ⟨v,BodyExpr.intAt t⟩
+
+/-- A recorded type can differ from the effective result after a
+coercion. TypeWrite supplies compatibility, which preserves layout. -/
+theorem reachedLayout {e : SExpr}
+    (here : BodyExpr.ExprReached rs d before e w raw after v z n Φ Γ cx τ)
+    (keep : BodyStmt.TypeWrite.Survives cx z e.sp) : cx.tyAt e.sp = .ok τ := by
+  obtain ⟨_,_,_,expr⟩ := here.toTrace.continuation
+  obtain ⟨t,hit,compatible,_⟩ := BodyStmt.TypeWrite.agreement expr here.recording keep
+  have same : Front.lay st Front.layDepth t = some τ :=
+    (BodyExpr.compatibleLayout compatible).trans here.layout
+  simp only [Cx.tyAt,Cx.checkTy,hit,pure,Except.pure,Bind.bind,Except.bind,Cx.lay,
+    here.finalState,same]
+
+end
+
 /-- Preserve occurrences rather than set membership. Equal entries at
 different indices have different allowances. -/
 def Elements (k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty) (xs : List SExpr) : Prop :=

@@ -230,9 +230,10 @@ theorem mapNameRun (matchKey : y.text = x.text)
     exact ⟨s,t,b,m,u,a,_,enter,check,note,write,body,rfl,leave⟩
 
 /-- The post-frame follows from the checked key write. The only
-pattern lookup is the observation in DomainChild at this notePat. -/
+pattern lookup is the observation in DomainChild. Its stored type
+is used by type domains. Value domains use the checked key layout. -/
 theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.V} {τ : Ty}
-    (here : BodyExpr.ExprReached rs (d+2) before
+    (here : BodyExpr.BodyUse rs (d+2) before
       (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
         [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) want raw after v z (k+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
@@ -241,7 +242,7 @@ theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.
       (Check.domainWantAt d dom (mapWants want).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) →
       Front.lay st Front.layDepth t = some σ →
-      BodyStmt.Frame m Γ cx ∧ DomainChild k Φ Γ cx pos dom t σ)
+      BodyStmt.Frame m Γ cx ∧ ∃ stored, DomainChild k Φ Γ cx pos dom stored σ)
     (child : ∀ s t b m u a w σ ξ, Check.enter.run before = .ok ((),s) →
       (Check.domainWantAt d dom (mapWants want).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
@@ -253,11 +254,11 @@ theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.
       ∃ r, trAt (k+1) Φ (Γ.extend (cx.name x.text) σ) (cx.bind x.text) ξ value = .ok r) :
     BodyExpr.Ready (k+2) Φ Γ cx (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
       [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder]) sp) τ := by
-  obtain ⟨s,t,b,m,u,a,w,enter,check,note,write,body,result,leave⟩ := mapNameRun matchKey here.body
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
+  obtain ⟨s,t,b,m,u,a,w,enter,check,note,write,body,result,leave⟩ := mapNameRun matchKey here.finish.body
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [result] at layout
   obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout layout
-  obtain ⟨frame,term⟩ := domain s t b m σ enter check note keyTy
+  obtain ⟨frame,_,term⟩ := domain s t b m σ enter check note keyTy
   have post := frame.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write
     (show Front.lay cx.st Front.layDepth t = some σ by rw [here.finalState]; exact keyTy)
   exact mapOfName plain read matchKey term
@@ -479,12 +480,34 @@ theorem tupleBudget {n : Nat} (bs : List SBinder)
     cases scan
   exact ⟨n-bs.length-1,by omega,by omega,by omega,rfl⟩
 
+/-- The tuple projection sees the binder locals. Leaving that scope
+restores exactly the lexical frame that receives the key alias.
+The projection's recording tables may have changed. -/
+theorem keyScope {s u m z out : St} {r : History} {a : Check.V} {bs : List SBinder}
+    {e : SExpr} {w : Option Check.Ty}
+    (entry : Check.enter.run s = .ok ((),u))
+    (binders : (Check.bindersAt d bs false).run u = .ok (r,m))
+    (value : (Check.exprAt d e w).run m = .ok (a,z))
+    (leave : Check.leave.run z = .ok ((),out)) :
+    BodyStmt.Guard.Lexical s out := by
+  cases entry
+  cases leave
+  have lex := (BodyExpr.Lexical.step d).bindersAt bs false _ ⟨rfl,rfl⟩ binders
+  have eff := ((BodyHistory.Pass.step d).bindersAt bs false).run (b := true) binders
+  obtain ⟨body,unit,owner,record,_⟩ := BodyExpr.exprPreserves value
+  have outer : { z.body with scopes := z.body.scopes.tail } = s.body := by
+    rw [body]
+    exact lex.1
+  exact ⟨owner.trans lex.owner,unit.trans eff.cur,record.trans eff.record,
+    congrArg Check.Body.hasSelf outer,congrArg Check.Body.selfTy outer,
+    congrArg Check.Body.scopes outer⟩
+
 /-- Both scopes come from one reached map. The last union binder
 passes its remaining fuel directly to the key. The value spends one
 more unit on the empty trBinds suffix after all the field writes. -/
 theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.V} {τ : Ty}
     {keys : List SExpr} {bs : List SBinder}
-    (here : BodyExpr.ExprReached rs (d+3) before
+    (here : BodyExpr.BodyUse rs (d+3) before
       (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp)
       want raw after v z (k+bs.length+2) Φ Γ cx τ)
     (plain : cx.wantAtRec cx.unit sp = none) (read : cx.tyAt sp = .ok τ)
@@ -503,7 +526,7 @@ theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check
       Check.leave.run y = .ok ((),after) →
       Front.lay st Front.layDepth (.tuple cs) = some σ →
       Front.lay st Front.layDepth b.ty = some ξ →
-      BodyStmt.Guard.Lexical s w ∧ cx.checkTy key = .ok (.tuple cs) ∧
+      cx.checkTy key = .ok (.tuple cs) ∧
       UnionChildren rs d u bs (k+bs.length) Φ Γ cx ∧
       (∀ Δ c, LocalBinders rs d u bs (k+bs.length) Δ cx m r [] k Φ Δ c →
         UnionPrefix Φ Γ cx bs (k+bs.length) k Δ c [] →
@@ -512,11 +535,12 @@ theorem checkedTupleMap {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check
     BodyExpr.Ready (k+bs.length+2) Φ Γ cx
       (.mk (.mapOf (.mk (.tuple keys) key) value bs) sp) τ := by
   obtain ⟨s,u,r,m,a,z',w,cs,j,l,b,y,enter,inner,run,visit,shape,count,exit,slot,fields,
-    body,result,leave⟩ := tupleMapRun (d := d+1) check here.body
-  have layout := here.toTrace.intrinsicLayout.trans here.layout
+    body,result,leave⟩ := tupleMapRun (d := d+1) check here.finish.body
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [result] at layout
   obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout layout
-  obtain ⟨restore,keyRead,domains,project,child⟩ := children s u r m a z' w cs j l b y σ ξ
+  have restore := keyScope inner run visit exit
+  obtain ⟨keyRead,domains,project,child⟩ := children s u r m a z' w cs j l b y σ ξ
     enter inner run visit shape exit slot fields body leave keyTy valTy
   have outer : BodyStmt.Frame s Γ cx := by
     cases enter

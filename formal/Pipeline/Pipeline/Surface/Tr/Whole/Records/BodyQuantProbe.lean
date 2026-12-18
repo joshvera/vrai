@@ -372,6 +372,67 @@ private theorem LiteralTree.noIntrinsicWidth {plain : Span → Prop}
         obtain ⟨_,_,_,kind,_⟩ := mapPairsRun body
         rw [kind]; exact Bool.false_ne_true
 
+/-- Recover the checked probe interval and its embedding in the parent.
+A literal probe has a full interval only after its expected-value check.
+The bit-vector shortcut is excluded by the literal tree. -/
+private theorem ProbeOrder.literalVisit {v : V} {z : St} {p : Span → Prop}
+    (order : ProbeOrder d before l r after x m t start expected y u)
+    (visit : BodyExpr.Trace (d+2) before (.mk (.binary .in_ l r) sp) want raw after v z)
+    (tree : LiteralTree p l) :
+    ∃ i a target val out, (Check.exprAt i l target).run a = .ok (val,out) ∧
+      (∀ st n, Front.lay st n val.ty = Front.lay st n x.ty) ∧
+      (before.record = true → a.record = true) ∧
+      ∀ {e post}, InsideValue a out l e post →
+        InsideValue before z (.mk (.binary .in_ l r) sp) e post := by
+  obtain ⟨_,_,_,run⟩ := visit.continuation
+  have lift {a out : St}
+      (suffix : Pass.During out after)
+      (pre : ∀ {q : Focus}, Good q r → State q before → State q a)
+      (flag : before.record = true → a.record = true)
+      (later : ∀ {q : Focus}, Good q r → State q out → State q after) :
+      ∀ {e post}, InsideValue a out l e post →
+        InsideValue before z (.mk (.binary .in_ l r) sp) e post := by
+    intro e post site
+    obtain ⟨inside,proper⟩ := leftThrough (sp := sp) site suffix pre flag later
+    exact BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body inside proper
+  cases order with
+  | literal _ left width right =>
+    rcases literalProbe width with ⟨bits,_,_⟩ | ⟨_,_,value,meet⟩
+    · exact False.elim (tree.noIntrinsicWidth left bits)
+    have full : (Check.exprAt (d+1) l (some (Check.probeTy .int))).run before =
+        .ok (value,start) := by
+      rw [Check.exprAt,StateT.run_bind,left,BodyHistory.okBind]
+      exact meet
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr full
+    exact ⟨_,_,_,_,_,full,fun _ _ => trace.expectedLayout.trans
+      (BodyExpr.compatibleLayout ((BodyExpr.expectedResult meet).1 _ rfl)).symm,
+      id,lift (afterExpr right) (fun _ => id) id
+        (fun good h => ((Slots.step d).exprAt _ _ good h right).1)⟩
+  | infer _ test left right =>
+    exact ⟨_,_,_,_,_,left,fun _ _ => rfl,contextRecord test,
+      lift (afterExpr right) (fun _ h => (Slots.Safe.needsContext _ h test).1)
+        (contextRecord test) (fun good h => ((Slots.step d).exprAt _ _ good h right).1)⟩
+  | known _ test right _ left =>
+    have flag := fun h => exprRecord right (contextRecord test h)
+    exact ⟨_,_,_,_,_,left,fun _ _ => rfl,flag,
+      lift (.refl _) (fun good h => ((Slots.step d).exprAt _ _ good
+        (Slots.Safe.needsContext _ h test).1 right).1) flag (fun _ => id)⟩
+
+/-- An observation of reached descendants suffices for both operand
+trees, regardless of which side was checked first. -/
+theorem ProbeOrder.observe {v : V} {z : St} {p q : Span → Prop}
+    (order : ProbeOrder d before l r after x m t start expected y u)
+    (visit : BodyExpr.Trace (d+2) before (.mk (.binary .in_ l r) sp) want raw after v z)
+    (lhs : LiteralTree p l) (rhs : LiteralTree p r)
+    (read : ∀ {e post}, InsideValue before z (.mk (.binary .in_ l r) sp) e post → p e.sp → q e.sp) :
+    LiteralTree q l ∧ LiteralTree q r := by
+  obtain ⟨_,_,_,_,_,left,_,_,lift⟩ := order.literalVisit visit lhs
+  refine ⟨lhs.observe left fun child => read (lift child),rhs.observe order.right ?_⟩
+  intro e post child
+  obtain ⟨_,_,_,run⟩ := visit.continuation
+  obtain ⟨inside,proper⟩ := order.rightInside (sp := sp) child
+  exact read (BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body inside proper)
+
 /-- Translate a plain probe under the actual input state and
 expectation. In the literal-set branch use a full visit only after
 recovering the checker's expected-value call. -/
@@ -384,40 +445,10 @@ theorem ProbeOrder.literalArgument {v : V} {z : St} {j : Nat}
     (layout : Front.lay cx.st Front.layDepth x.ty = some τ)
     (scan : BodyLimits.AtTypeScan j cx k l) :
     ∃ a, trAt k Φ Γ cx τ l = .ok a := by
-  obtain ⟨_,_,_,run⟩ := visit.continuation
-  have applyLeft {a out : St} {i target val}
-      (left : (Check.exprAt i l target).run a = .ok (val,out))
-      (ty : Front.lay cx.st Front.layDepth val.ty = some τ)
-      (suffix : Pass.During out after)
-      (pre : ∀ {q : Focus}, Good q r → State q before → State q a)
-      (flag : before.record = true → a.record = true)
-      (later : ∀ {q : Focus}, Good q r → State q out → State q after) :
-      ∃ a, trAt k Φ Γ cx τ l = .ok a := by
-    have op : LiteralOperand i j k cx a l target val out τ := ⟨left,flag active,ty,scan⟩
-    apply op.atCaller rfl
-    apply tree.input op rfl
-    intro e post site
-    obtain ⟨inside,proper⟩ := leftThrough (sp := sp) site suffix pre flag later
-    exact keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body inside proper)
-  cases order with
-  | literal _ left width right =>
-    rcases literalProbe width with ⟨bits,_,_⟩ | ⟨_,_,value,meet⟩
-    · exact False.elim (tree.noIntrinsicWidth left bits)
-    have full : (Check.exprAt (d+1) l (some (Check.probeTy .int))).run before =
-        .ok (value,start) := by
-      rw [Check.exprAt,StateT.run_bind,left,BodyHistory.okBind]
-      exact meet
-    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr full
-    have actual := (BodyExpr.compatibleLayout ((BodyExpr.expectedResult meet).1 _ rfl)).symm.trans layout
-    exact applyLeft full (trace.expectedLayout.trans actual) (afterExpr right) (fun _ => id) id
-      (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
-  | infer _ test left right =>
-    exact applyLeft left layout (afterExpr right) (fun _ h => (Slots.Safe.needsContext _ h test).1)
-      (contextRecord test) (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
-  | known _ test right _ left =>
-    exact applyLeft left layout (.refl _) (fun good h => ((Slots.step d).exprAt _ _ good
-      (Slots.Safe.needsContext _ h test).1 right).1)
-      (fun h => exprRecord right (contextRecord test h)) (fun _ => id)
+  obtain ⟨i,a,target,val,out,left,ty,flag,lift⟩ := order.literalVisit visit tree
+  have op : LiteralOperand i j k cx a l target val out τ :=
+    ⟨left,flag active,(ty _ _).trans layout,scan⟩
+  exact op.atCaller rfl (tree.input op rfl fun site => keep (lift site))
 
 end Recording
 

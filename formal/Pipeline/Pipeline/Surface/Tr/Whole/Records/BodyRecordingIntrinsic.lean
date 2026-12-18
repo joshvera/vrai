@@ -101,6 +101,37 @@ theorem mapBeforeStamp {d key value bs pos w s t v}
     (Walks.mapContents ih BodyExpr.Ordinary.passive (BodyExpr.Ordinary.pairValues plain)
       src run start).2
 
+/-- Run just the statements preceding a charged suffix. Its occurrence
+leaves no room for the same span in an earlier statement. Preserve the
+local type state for descent and the policy interval for observation. -/
+theorem actionPrefix {ss xs : List SStmt} {tail : SExpr} {start b : Check.St}
+    (ok : Passive policy) (values : ValueRules policy k.key)
+    (bodies : Intrinsic policy k.key)
+    (prev : Before (checkDepth-1) start ss b xs)
+    (cost : Slots.Cost k.key.span (Slots.suffixSites n xs tail) 1)
+    (room : Slots.Room k.key.span (Slots.suffixSites n ss tail) 1)
+    (initial : Slots.State k start) :
+    Slots.State k b ∧ Slots.Room k.key.span (Slots.suffixSites n xs tail) 1 ∧
+      CommittedInterval policy start b := by
+  have bound : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet k.key j) e →
+      Walks policy (quiet k.key j) (Check.exprBodyAt d e (some .int)) :=
+    fun d _ j e => bodies (quiet k.key j).mode d (by omega) e (some .int)
+  have calls := BlockCalls.ofExpressions (k := k) ok values bound (bodies.checked values k.mode)
+  induction prev with
+  | here => exact ⟨initial,room,.empty⟩
+  | @next _ _ s _ _ head ih =>
+    obtain ⟨prior,available,interval⟩ := ih (by
+      rw [Slots.suffixCons]
+      exact Slots.Cost.seq Slots.growsStmt cost)
+    rw [Slots.suffixCons] at available
+    obtain ⟨front,rest⟩ := available.split Slots.growsStmt cost
+    have good : Good k s := Slots.child.stmt (d := n) fun _ => front.none Slots.growsStmt
+    have checked := calls.statement ok
+      (fun i _ p t => Walks.guardPattern ok values bound i (by omega) p t none)
+      (d := checkDepth-1) (by decide) s good
+    exact ⟨((Slots.step _).stepStmtAt _ good prior head).1,rest,
+      interval.seq (checked head (activeOfState prior)).2⟩
+
 /-- The same intrinsic induction runs the remaining action statements
 and return. Pattern checks can revisit a declaration in its home unit. -/
 theorem Walks.actionSuffix {ss : List SStmt} {tail : SExpr} {ret : Check.Ty}

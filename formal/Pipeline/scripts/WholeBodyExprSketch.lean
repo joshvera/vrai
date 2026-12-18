@@ -46,7 +46,22 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain
     have inputs : MeetInputs n Φ Γ c (.mk kind s) target dst := by
-      sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
+      refine reached.meetInputs read want ?_
+      obtain ⟨j,seen,room⟩ := reached.markedScan (scans c) want
+      by_cases literal : ScanLiteral kind
+      · exact reached.markedLiteral budget read want room literal
+      by_cases self : kind = .selfValue
+      · subst kind
+        exact reached.markedSelf want room
+      by_cases boolean : ∃ val, kind = .bool val
+      · obtain ⟨val,rfl⟩ := boolean
+        exact reached.markedBool want room
+      by_cases suffix : ∃ raw, kind = .bitVec raw
+      · obtain ⟨raw,rfl⟩ := suffix
+        exact reached.markedSuffix budget read want room
+      refine reached.markedPaths (scans c) want seen ?_
+      intro remaining
+      sorry -- [effectiveMeet] constant replay and remaining non-path forms under the marker
     exact inputs.ready reached.path.unmet reached.site read want
   obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := Ordinary.typedRecordings reached.selected (sites c) reached.finalState
@@ -113,8 +128,12 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     · have fields : FieldRecording rs c := fieldOwner reached.selected reached.finalState (scans c)
       exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
     · refine ⟨target,rawLayout,reached.getterTerm (scans c) plain stored ?_⟩
-      intro id key ps ρ j q receiver layout method signature same seen call
-      sorry -- [derivedField] translate the scanned receiver and inline this registered getter
+      intro id key ps ρ j q receiver layout hit method signature same seen call
+      refine reached.getterArguments (mark := c.met) receiver layout seen ?_
+      intro unconverted
+      refine reached.pendingGetter go receiver layout plain hit seen ?_
+      intro recv translated
+      sorry -- [derivedField] inline the registered getter on this translated receiver
   | component => exact go.componentTerm (history.bases reached.selected budget) plain reached.toFrame reached.path checked
   | index =>
     exact ⟨target,rawLayout,go.indexTerm recording plain reached.toFrame reached.path checked rawLayout⟩

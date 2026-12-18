@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 242
+# F0019 expression induction, #440 checkpoint 252
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,153 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 253, caller markers on direct getter operands
+
+`BodyUse.directGetter` reads self and local path receivers with the
+caller's marker. Only the marker changes, so the same bindings, layout
+and name recording suffice. As in the records lane at `dbc4702ee`,
+`getterArguments` now uses that marker for both the receiver and the
+pending inline call. The ordinary field branch specializes it to
+`c.met`. Applying the converted field scan to an expression visit is
+still part of `effectiveMeet`. There are 15 open obligations.
+
+### Checkpoint 252, marked suffixed literals
+
+`BodyUse.markedSuffix` uses the checked width and signedness for the
+literal lookup. The same scanner bounds check used by the ordinary
+case supplies the parsed magnitude under the marker. This proves the
+conditional re-entry result without assuming that the checker writes
+a conversion for a bitvector. There are 15 open obligations.
+
+The shared frame now projects domain support from the second
+component of `Good.takeBinder_mk`. The quantifier lane supplied this
+adaptation at `8f9e5e20a` after #440 added pattern protection.
+The shared judgment is unchanged.
+
+### Checkpoint 251, computed getter receivers
+
+The records lane's `DerivedSite.receiverReady` and `ScanCases.pending`
+at `e362ada9c` supply the descent for a records visit. A local
+expression visit can also finish at the inner check. Its matching
+`VisitPath.getterReceiver` edge requires the actual field resolution,
+an unconverted parent and the receiver scan at the exact remaining
+fuel. The field anchor and resolution interval already cover the
+receiver followed by the getter's name write.
+
+`BodyUse.pendingGetter` fills the receiver side of the shared
+`BodyRecords.PendingCall` from the expression induction. Only the
+inline call on the translated term remains in `derivedField`.
+There are 15 open obligations.
+
+Rechecking the traversal also required unfolding the role-indexed
+`countAt` for zero occurrences and qualifying the source `TypeExpr`
+in the shorthand proof. The shared judgment is unchanged.
+
+### Checkpoint 250, marked nullary constructors
+
+`ctorAtPath` uses the recorded declaration, index and payload
+for any conversion marker. The plain `ctorTerm` and the marked
+`BodyUse.markedCtor` share this proof. The latter pays for the
+conversion before the lookup.
+
+`BodyUse.markedPaths` handles both simple paths and generic members.
+It uses the local path rule, excludes model atoms and applies the
+constructor rule. Of these path forms, only a constant can reach
+the remaining obligation. The proof passes on its name write and
+subsequent type lookup. There are 15 open obligations.
+
+### Checkpoint 249, marked local paths
+
+`PathForm.paid` reads both path forms from the scanner. It keeps
+the extra unit paid for the path lookup after any conversion and
+the clean resolution at the path span. `cleanReceiverPath` now
+uses this same result. `PathForm.marked` reduces a re-entry to
+the lookup with the original marker.
+
+`BodyUse.markedLocal` uses the records family's `localPathRun`
+and the expression path recording to resolve the checked binding.
+It checks the local table before the receiver fallback, including
+a local named self. Nonlocal paths remain in `effectiveMeet`.
+There are 15 open obligations.
+
+### Checkpoint 248, marked Boolean and self reads
+
+`BodyUse.markedSelf` uses the receiver slot from the checked frame
+and its binding in the current target environment. It works for
+both finishing rules, including inner visits without a separate
+receiver projection. `BodyUse.markedBool` recovers the Boolean
+layout from the checker body. Both use the fuel left after the
+conversion charge and the marker at the actual occurrence.
+
+These are conditional translation results. They do not assert that
+the checker requests a Boolean conversion. There are 15 open
+obligations.
+
+### Checkpoint 247, marked value fuel and integers
+
+`BodyUse.markedScan` rules out the immediate bitvector shortcut
+using the conversion pair. Even an expected-type visit therefore
+supplies the actual value scan and positive remaining fuel after
+the conversion charge.
+
+`BodyUse.markedLiteral` uses that fuel and the scanner's bounds
+checks to translate integer literals and folded negatives with the
+marker set. The other marked translations remain in `effectiveMeet`.
+There are 15 open obligations.
+
+### Checkpoint 246, effective conversion inputs
+
+`BodyUse.conversion` follows both the full and inner checker paths to
+the committed address. `BodyUse.meetInputs` uses the resulting pair
+to prove the destination layout and supply a conversion witness. When
+a later write narrows the source to Nat, Int witnesses the existential
+without identifying the final read with the original writer.
+
+Only the marked translation at the remaining fuel is still requested
+by `effectiveMeet`. There are 15 open obligations.
+
+### Checkpoint 245, exclude a conversion on the receiver
+
+`SavedAddress.noCrossedType` separates the specialized type from
+an ordinary fallback address. It uses the ordinary recording frame
+for the queued formula case. `SavedAddress.conversion` then obtains
+the records family's checked source and destination pair.
+
+`VisitPath.receiverPlain` applies this to the actual receiver under
+the field. Its nominal type excludes every conversion source, so the
+direct proof covers self and visible local receivers without asking
+the caller to prove an empty conversion slot. This also supplies the
+absence fact for computed receivers. There are 15 open obligations.
+
+### Checkpoint 244, direct getter receivers
+
+`BodyUse.directGetter` translates an unconverted self or local
+receiver. For self, `getterSelfScan` uses the recorded layout to
+supply the records family's `ProjectionBase.selfValue`. For a local,
+`BodyRecords.localPathRun` identifies the lookup and write. The
+enclosing visit preserves the name through both resolution writes.
+
+The induction sketch uses `BodyUse.getterArguments` with the records
+family's `PendingCall`. It asks for receiver translation only outside
+`DirectReceiver`, and inlining must use the same term returned by
+that translation. The registered key is already available.
+
+There are 15 open obligations, including `derivedField` for those
+remaining receivers and the inline call.
+
+### Checkpoint 243, resolution of a local getter receiver
+
+`cleanReceiverPath` recovers the path budget and clash check from
+the actual receiver scan. `VisitPath.receiverName` uses the local
+write at that path, keeps it through the getter write, and excludes
+a shadowing specialization via the committed parent. The local name
+and field name need not share a span.
+
+The records merge includes the marked receiver proofs at 6e9a1d90.
+The predicate let proof now passes the arguments of this branch's
+`RhsChildren.translate`. Its separate lookup law still provides the
+destructuring read. There are 15 open obligations.
 
 ### Checkpoint 242, dispatch a resolved field
 
