@@ -433,6 +433,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Anchored.elements, ``Anchored.seqElement, ``Anchored.setElement,
     ``Anchored.memberElement,
     ``RowPosition.cost, ``RowPosition.run, ``RowPosition.keep,
+    ``Anchored.mapElement, ``DirectParent.guarded,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

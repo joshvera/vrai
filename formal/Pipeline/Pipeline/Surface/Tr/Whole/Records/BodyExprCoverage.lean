@@ -186,6 +186,11 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (parent : ValuePath rs c (d+4) b (.mk (.binary .in_ l r) sp) w n)
       (order : MemberOrder d b l r j a t u hint) :
       DirectParent rs c d u r hint
+  | mapElement {outer ps b sp w n j a e t}
+      (parent : ValuePath rs outer (d+3) b (.mk (.map ps) sp) w n)
+      (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t)
+      (same : BodyStmt.caller c = BodyStmt.caller outer) :
+      DirectParent rs c d a e t
   | seqElement {xs b sp w n j a t v z}
       (parent : ValuePath rs c (d+4) b (.mk (.seq xs) sp) w n)
       (pos : ListPosition d xs b (seqWant w) j a t)
@@ -641,6 +646,29 @@ theorem RowPosition.keep {m} (pos : RowPosition d b ps kw vw j a e t)
       obtain ⟨next,onValue⟩ := beforeRow value (two.none growsVisit) mid onKey
       exact ih rest slot tail next onValue
 
+/-- Both the direct entry and the value under the duplicate-key
+guard use the original row check. Neither needs a second run. -/
+theorem Anchored.mapElement (parent : Anchored rs c (d+3) b (.mk (.map ps) sp) w)
+    (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t) :
+    Enclosed rs c d a e t := by
+  refine parent.descend ?_ ?_
+  · intro y s body
+    obtain ⟨_,_,_,rows⟩ := mapRun body
+    exact pos.run rows
+  · intro full f post slot
+    apply encloseEither full (sites := fun n => rowSites n ps)
+      (by rintro (_|i) s out miss <;> cases miss <;> rfl)
+      (fun n => Elements.map.walks n) (pos.cost slot)
+    intro n m y u h active room body
+    obtain ⟨_,_,_,rows⟩ := mapRun body
+    exact pos.keep rows slot room h active
+
+theorem DirectParent.guarded
+    (parent : ValuePath rs c (d+3) b (.mk (.map ps) sp) w n)
+    (pos : RowPosition d b ps (mapWants w).1 (mapWants w).2 j a e t) :
+    DirectParent rs c.deeper d a e t :=
+  .mapElement parent pos rfl
+
 end Maps
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
@@ -659,6 +687,8 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
     exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
   | container parent order =>
     exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
+  | mapElement parent pos same =>
+    exact gap.missing (((gap.parents (by omega) parent).mapElement pos).scope same).anchored
   | seqElement parent pos checked =>
     exact gap.missing ((gap.parents (by omega) parent).seqElement pos checked).anchored
   | setElement parent pos checked =>
