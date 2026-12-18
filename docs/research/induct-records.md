@@ -3131,6 +3131,14 @@ row's actual body run and its suffix interval. Its control uses a marked
 match with a named payload. It assumes a successful local lookup at the
 selected row and no conversion on the read.
 
+## Checkpoint 310
+
+Both arms callbacks now ask for OtherArm. Visit.closeArm supplies the
+local-path case with the selected row and scope. Flat branches reuse
+ArmContext.sameCaller and ordered branches reuse patternCaller. The
+named payload control discharges the residual callback by exclusion.
+Converted local reads and general compound bodies remain open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

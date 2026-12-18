@@ -2917,7 +2917,9 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
       (.mk (.path path) pos) := by
   obtain ⟨_,_,_,_,row,_,frame,_,_⟩ := chain.payloadFrame (Φ := Φ)
     selected here context fits expr table flat hit fields slot
-  exact here.armLocal selected context expr row frame rfl same passed (seen row) plain
+  refine here.closeArm selected context expr row frame rfl same passed ?_
+    (by intro _ eq; cases eq) (by intro _ _ eq; cases eq)
+  exact fun skip => False.elim (skip path pos rfl (seen row) plain)
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -4587,6 +4589,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.armDuring,
     ``Visit.armFree,
     ``Visit.armLocal,
+    ``Visit.closeArm,
     ``ArmTrace.receiver,
     ``ArmTrace.pending,
     ``armPathScan,

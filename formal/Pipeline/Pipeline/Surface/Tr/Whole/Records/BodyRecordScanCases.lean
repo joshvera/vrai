@@ -1064,6 +1064,26 @@ theorem ArmTrace.pending {a : BodyLimits.ScanCx}
     exact fun _ => trace.receiver frame state passed plain
   exact other fun s eq free => self ⟨s,eq,free⟩
 
+/-- An unconverted local read is already handled at its checked row. -/
+def OtherArm (m : St) (Φ : FnTyEnv) (τ : Ty) (Γ : TyEnv) (c : Cx) (n : Nat) (body : SExpr) : Prop :=
+  (∀ p s, body = .mk (.path p) s → LocalPath m p → c.wantAtRec c.unit s ≠ none) →
+    RemainingArm Φ τ Γ c n body
+
+theorem Visit.closeArm {xs v u pat body a m hint Δ cx mark} {parent : Cx} {sc : BodyLimits.ScanCx}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (context : c = {parent with met := mark})
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint)
+    (frame : BodyStmt.Frame m Δ cx) (caller : BodyStmt.caller cx = BodyStmt.caller c)
+    (same : sc.toCx = scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc n body = .ok ())
+    (other : OtherArm m Φ τ Δ cx n body) : RemainingArm Φ τ Δ cx n body := by
+  by_cases localRead : ∃ p s, body = .mk (.path p) s ∧ LocalPath m p ∧ cx.wantAtRec cx.unit s = none
+  · obtain ⟨p,s,rfl,seen,plain⟩ := localRead
+    exact fun _ _ => here.armLocal selected context expr row frame caller same passed seen plain
+  exact other fun p s eq seen plain => localRead ⟨p,s,eq,seen,plain⟩
+
 /-- The remaining flat obligation is a body at the selected row, with
 the field lets already installed. -/
 def PayloadBodies (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : Nat)
@@ -1081,7 +1101,7 @@ def PayloadBodies (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (st b : St) (d : Nat)
     let pair := fieldLets (Φ := Φ) c ts x binds
     let Δ := BodyStmt.letEnv pair.1 (env.extend x p)
     BodyStmt.Frame m Δ pair.2 → ReflectsLocals m pair.2 → pair.2.st = st →
-    RemainingArm Φ τ Δ pair.2 k body
+    OtherArm m Φ τ Δ pair.2 k body
 
 theorem Visit.payloadChildren {caller : Cx} {mark xs}
     (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
@@ -1095,6 +1115,10 @@ theorem Visit.payloadChildren {caller : Cx} {mark xs}
     path.payloadFrame (Φ := Φ) selected here context fits expr names flat hit mapped target
   apply branch.atExpected passed
   apply (here.armTrace row).pending frame state passed
+  have mem : ctor ∈ cs := (List.of_mem_zip (path.member _ (.head _))).1
+  have scope : BodyExpr.ArmContext c v.ty p xs orig body (n-2)
+      (binds.foldl (fun scope item => scope.bind item.2) c) := .flat names mem hit
+  apply here.closeArm selected context expr row frame scope.sameCaller same passed
   exact child expr same names types flat path hit mapped target passed
     row (here.armTrace row) frame back state
 
@@ -1146,7 +1170,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
       BodyStmt.Ready r.lets (Γ.extend (c.temp "ms") σ) →
       BodyStmt.Frame m (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
       ReflectsLocals m r.cx →
-      RemainingArm Φ τ (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx k body
+      OtherArm m Φ τ (BodyStmt.letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx k body
 
 /-- The same arm induction applies after paying for a destination.
 Replay supplies the ordered body's checker row and reverse visibility. -/
@@ -1175,6 +1199,8 @@ theorem ScanCases.matchTerm {caller : Cx} {mark fee xs} (laws : ScanCases rs Φ)
     exact here.finalState
   apply branch.atExpected passed
   apply (here.armTrace row).pending frame state passed
+  apply here.closeArm selected context expr row frame
+    ((BodyStmt.patternCaller Φ k).1 c.deeper _ _ _ _ _ hit) same passed
   exact ordered expr layout same path le single passed mem route row
     (here.armTrace row) test hit ready frame back
 
