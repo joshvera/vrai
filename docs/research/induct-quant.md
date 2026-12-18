@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 225, count partial maps by their exact domain
+
+Each sublist of the ordered keys selects a disjoint group of
+`mapRows`. The row entries recover that sublist, so canonicalization
+keeps all the rows. `Listed.partialMapsCount` gives the exact count
+before saturation. The controls exclude reversed Boolean keys and
+show that an empty value type leaves just the empty map. Relating
+this enumeration to the evaluated union and quoting its rows remain
+open. The integration audit verified 161 reports.
+
 ## Checkpoint 224, derive listed sets from the element domain
 
 The two dispatches in `Listed.Domain.set` leave exactly the element

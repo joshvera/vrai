@@ -256,5 +256,79 @@ theorem Domain.set (child : Domain d a Φ Γ c t) : Domain d a Φ Γ c (.set t) 
     · exact ⟨_,_,rfl,values.symbolicPower,count⟩
     · exact ⟨_,_,rfl,values.literalPower runs,count⟩
 
+/-- Each partial map occurs in exactly one summand, the one at its
+domain. Use the evaluator's total rows for that domain. -/
+def partialMaps (ks vs : List Val) :=
+  canonSet (((subsets ks).flatMap fun ds => mapRows ds vs).map Val.map)
+
+theorem mem_partialMaps {ks vs : List Val} {v : Val} :
+    v ∈ partialMaps ks vs ↔ ∃ es, v = Val.map es ∧
+      (es.map Prod.fst).Sublist ks ∧ ∀ p ∈ es, p.2 ∈ vs := by
+  simp only [partialMaps,mem_canonSet,List.mem_map,List.mem_flatMap,memberSubsets,mem_mapRows]
+  constructor
+  · rintro ⟨es,⟨_,sub,rfl,vals⟩,rfl⟩
+    exact ⟨es,rfl,sub,vals⟩
+  · rintro ⟨es,rfl,sub,vals⟩
+    exact ⟨es,⟨_,sub,rfl,vals⟩,rfl⟩
+
+private theorem rowsUnique {vs : List Val} (unique : vs.Nodup) (ks : List Val) :
+    (mapRows ks vs).Nodup := by
+  induction ks with
+  | nil => simp [mapRows]
+  | cons k ks ih =>
+    rw [mapRows,List.nodup_iff_pairwise_ne,List.pairwise_flatMap]
+    constructor
+    · intro v _
+      rw [List.pairwise_map]
+      exact ih.imp fun ne eq => ne (List.cons.inj eq).2
+    · apply unique.imp
+      intro v w ne row h row' h' eq
+      obtain ⟨_,_,rfl⟩ := List.mem_map.mp h
+      obtain ⟨_,_,rfl⟩ := List.mem_map.mp h'
+      exact ne (congrArg Prod.snd (List.cons.inj eq).1)
+
+private theorem selectedRowsUnique {ks vs : List Val} (keys : ks.Nodup) (vals : vs.Nodup) :
+    ((subsets ks).flatMap fun ds => mapRows ds vs).Nodup := by
+  rw [List.nodup_iff_pairwise_ne,List.pairwise_flatMap]
+  refine ⟨fun ds _ => rowsUnique vals ds, (subsetsUnique keys).imp ?_⟩
+  intro ds ds' ne row h row' h' eq
+  subst row'
+  exact ne ((mem_mapRows.mp h).1.symm.trans (mem_mapRows.mp h').1)
+
+private theorem rowsConsCount (k : Val) (ks vs : List Val) :
+    (mapRows (k :: ks) vs).length = vs.length * (mapRows ks vs).length := by
+  rw [mapRows]
+  generalize mapRows ks vs = rows
+  induction vs with
+  | nil => simp
+  | cons v vs ih => rw [List.flatMap_cons,List.length_append,List.length_map,ih,
+      List.length_cons,Nat.succ_mul,Nat.add_comm]
+
+private theorem selectedRowsCount (ks vs : List Val) :
+    ((subsets ks).flatMap fun ds => mapRows ds vs).length = (vs.length + 1) ^ ks.length := by
+  induction ks with
+  | nil => simp [subsets,mapRows]
+  | cons k ks ih =>
+    have head (ss : List (List Val)) :
+        (ss.flatMap fun ds => mapRows (k :: ds) vs).length =
+          vs.length * (ss.flatMap fun ds => mapRows ds vs).length := by
+      induction ss with
+      | nil => simp
+      | cons ds ss step =>
+        rw [List.flatMap_cons,List.length_append,rowsConsCount,step,List.flatMap_cons,
+          List.length_append,Nat.mul_add]
+    rw [subsets,List.flatMap_append,List.length_append,List.flatMap_map,head,ih,List.length_cons,
+      Nat.pow_succ,Nat.mul_add,Nat.mul_one,Nat.add_comm,Nat.mul_comm]
+
+theorem partialMapsCount {ks vs : List Val} (keys : IR.Inc ks) (vals : IR.Inc vs) :
+    (partialMaps ks vs).length = (vs.length + 1) ^ ks.length := by
+  have unique : (((subsets ks).flatMap fun ds => mapRows ds vs).map Val.map).Nodup := by
+    rw [List.nodup_iff_pairwise_ne,List.pairwise_map]
+    exact (selectedRowsUnique keys.ne vals.ne).imp fun ne eq => ne (Val.map.inj eq)
+  unfold partialMaps
+  have perm := (List.perm_ext_iff_of_nodup (IR.inc_canonSet _).ne unique).mpr
+    (fun _ => mem_canonSet)
+  rw [perm.length_eq,List.length_map,selectedRowsCount]
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

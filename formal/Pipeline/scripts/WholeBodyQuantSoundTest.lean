@@ -995,6 +995,26 @@ private theorem nestedBooleanSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : T
     {c : Cx} {d : Nat} : ListedValues d a Φ Γ c (.option (.set (.set .bool))) :=
   ListedValues.option (Listed.Domain.listed (Listed.Domain.set (Listed.Domain.set Listed.Domain.bool)) .set)
 
+/-- With no possible values the empty map is the only row, even
+with a nonempty key domain. -/
+private theorem noMapValues {ks : List Val} (ordered : IR.Inc ks) :
+    Listed.partialMaps ks [] = [.map []] := by
+  have len := Listed.partialMapsCount ordered (vs := []) (by simp [IR.Inc])
+  have empty : Val.map [] ∈ Listed.partialMaps ks [] :=
+    Listed.mem_partialMaps.mpr ⟨[],rfl,List.nil_sublist _,by simp⟩
+  simp only [List.length_nil,Nat.zero_add,Nat.one_pow] at len
+  obtain ⟨row,h⟩ := List.length_eq_one_iff.mp len
+  rw [h,List.mem_singleton] at empty
+  rw [h,empty]
+
+private theorem reversedKeys {v : Val} (vs : List Val) :
+    Val.map [(.bool true,v),(.bool false,v)] ∉ Listed.partialMaps [.bool false,.bool true] vs := by
+  intro h
+  obtain ⟨_,eq,sub,_⟩ := Listed.mem_partialMaps.mp h
+  cases eq
+  have bad := sub.eq_of_length (by rfl)
+  contradiction
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1051,6 +1071,7 @@ private theorem nestedBooleanSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : T
     ``Listed.Enumerates.closed, ``Listed.Domain.listed, ``Listed.Domain.bool, ``quotedBooleanSet,
     ``Listed.powerCount, ``Listed.Enumerates.literalPower, ``Listed.Enumerates.symbolicPower, ``twiceListed,
     ``Listed.Domain.set, ``nestedBooleanSets,
+    ``Listed.mem_partialMaps, ``Listed.partialMapsCount, ``noMapValues, ``reversedKeys,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
