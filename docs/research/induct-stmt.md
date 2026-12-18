@@ -9,7 +9,128 @@ statement composition conditional on the indicated child hypotheses.
 The selected run supplies the let lookup equations. Neither induction
 asserts whole-model soundness.
 
-## Interface change request for #440, contextual key observations
+## Interface change request for #440, folded exclusive map keys
+
+At `9233bea9` (whole-bodies `4e7e9f1b`, ICR #10), `Picks.KeyObservations`
+is false. The scanner accepts a selected initializer whose map draw
+exhausts translation fuel. This blocks `ActionLetChildren.draw`.
+
+### Reproducer and controls
+
+Let `B = 9223372036854775808`. The initializer draws
+`let m = one_of(maps((B-1000)..<B, {1}))` and returns `State { x: 1 }`.
+Both bounds are integer literals in the graph. The upper bound exceeds
+the signed 64-bit maximum by one. The next action returns its receiver.
+
+All six graph controls below passed `Check.checkModel g "demo" true`,
+`roots`, `stateOf` and `entryAt` for both selected actions under
+`lane_lean.py`. The only requests are `State::init` and `State::next`,
+with no effects. The first five rows use exclusive upper bounds.
+
+| Lower literal | Upper expression | Enumeration | Quoted keys | Scan | Init and whole model |
+| --- | --- | --- | ---: | --- | --- |
+| B − 1001 | B − 1 | closed 1000 | 1000 | bodyFuel | out of fuel |
+| B − 1000 | B | fallback | 1000 | success | out of fuel |
+| B − 1000 | negation of literal −B | fallback | 1000 | success | out of fuel |
+| B − 1000 | block returning B | fallback | 1000 | success | out of fuel |
+| B − 1 | B | fallback | 1 | success | success |
+| B − 1000 | B (inclusive) | fallback | not closed | success | success |
+
+[Observation.step](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L135)
+evaluates both endpoints. `checked B` fails with `integer outside checked range`.
+[Enumeration](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L268)
+maps that failure to fallback, so [picks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L304)
+skips the key budget. But [rangeExcl](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L296)
+sees the **translated** upper term `.intLit B` and replaces it with
+`.intLit (B-1)` before evaluation. The resulting inclusive range is closed.
+[trOneOfMaps](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1286)
+enters `trPicks` with 998 fuel and 1,000 keys. Both `stepActOf` and
+`trModel` return `translator: out of fuel`. Even the one-key case refutes
+[`Observed`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtKeys.lean#L66),
+which rules out fallback for nonempty quotable results.
+
+### Proposed fix and impact
+
+Recommend a scanner-only fix in the contextual range observation. For an
+exclusive range, propagate an uncertain upper endpoint failure as
+`.unknown` unless the scanner can establish that translation still evaluates
+that endpoint. This gives the existing `openEnumeration` limit instead of
+silently accepting fallback. Retain ordinary inclusive behavior. To preserve
+coverage, count a provably folded literal using its predecessor when that
+predecessor fits, and keep the conservative case for other possible folds.
+A check on the surface literal constructor alone misses the negation and
+block controls. Apply the rule inside `observe` so nested ranges use it too.
+
+The large exclusive cases must produce a named limit. An exact count
+would give `bodyFuel` at unit 0, `State::init`, span `⟨11030,11038⟩`,
+and keep the one-key example accepted. Conservative rejection can lose
+coverage for small ranges. Changing `rangeExcl` instead would change existing
+translation behavior. No change to selection, judgments or graph inputs
+is needed.
+
+<details>
+<summary>Lean fixture using the WholeBodyLimits graph helpers</summary>
+
+Use the [imports and helpers through graph](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L58)
+inside `namespace WholeBodyLimits`. The control uses the model, provenance,
+limits and entry imports.
+
+```lean
+private def foldedGraph (keys : Expr) : Graph :=
+  let vals := Expr.mk (.set [.mk (.int 1) ⟨11042,11043⟩]) ⟨11041,11044⟩
+  let maps := Expr.mk (.call (ref "maps" 11025) [.mk none keys,.mk none vals]) ⟨11025,11045⟩
+  let pick := Expr.mk (.call (ref "one_of" 11018) [.mk none maps]) ⟨11018,11046⟩
+  let draw := Stmt.let_ (.mk (.path (path "m" 11014)) ⟨11014,11015⟩) none pick ⟨11010,11047⟩
+  let tail := Expr.mk (.struct (path "State" 12000) []
+    [(ident "x" 12008, some (.mk (.int 1) ⟨12011,12012⟩))] none) ⟨12000,12014⟩
+  graph (ty "Int" 45) none [] (initBody := some (.mk [draw] tail ⟨99,12016⟩))
+
+#eval show IO Unit from do
+  let top : Int := 9223372036854775808
+  let lit (i : Int) : Expr := .mk (.int i) ⟨11036,11037⟩
+  let neg := Expr.mk (.unary .neg (lit (-top))) ⟨11035,11037⟩
+  let nested := Expr.mk (.block (.mk [] (lit top) ⟨11034,11038⟩)) ⟨11034,11038⟩
+  for (label,hi,width,incl) in [("below",lit (top-1),1001,false),
+      ("limit",lit top,1000,false), ("neg",neg,1000,false),
+      ("block",nested,1000,false), ("small",lit top,1,false),
+      ("inclusive",lit top,1000,true)] do
+    let keys := Expr.mk (.range (.mk (.int (top-width)) ⟨11030,11031⟩)
+      hi incl) ⟨11030,11038⟩
+    let g := foldedGraph keys
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "selection failed"
+    let r := rs.initial
+    unless r.key == "State::init" && rs.next.key == "State::next" &&
+        rs.tests.isEmpty && st.effects.isEmpty do throw <| IO.userError "unexpected requests"
+    let c := Pipeline.Surface.Tr.Cx.forCall st r.unit r.key r.fn.name.text
+    let (_,ty) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+    for root in [rs.initial,rs.next] do
+      let _ ← IO.ofExcept ((entryAt st root.key).mapError (·.msg))
+    IO.println s!"{label} {repr (scan st)}"
+    match enumeration c keys with
+    | .error e => IO.println e
+    | .ok (.closed n) => IO.println s!"closed {n}"
+    | .ok (.fallback msg) => IO.println s!"fallback {msg}"
+    let .ok ⟨.set .int,a⟩ := Pipeline.Surface.Tr.tr 998 .empty (fun _ => none) c keys
+      | throw <| IO.userError "no keys"
+    match Pipeline.Surface.Tr.closedElems (Φ := .empty) (Γ := fun _ => none) "maps" .int a.e with
+    | .ok ks => IO.println s!"actual {ks.length}"
+    | .error msg => IO.println msg
+    let init := Pipeline.Surface.Tr.stepActOf st ty (r.fn,r.unit,r.key) (fun _ => none) false
+    match init with
+    | .ok _ => IO.println "init ok"
+    | .error msg => IO.println s!"init {msg}"
+    match Pipeline.Surface.Tr.trModel st with
+    | .ok _ => IO.println "translated"
+    | .error reason => IO.println reason
+```
+
+</details>
+
+## Contextual key observations, ICR #10
+
+Fixed in whole-bodies `4e7e9f1b`. The evaluator and its equations are
+public. The following records the original proof interface gap.
 
 At `abf252ab` (whole-bodies `676d0923`, including ICR #9), the statement
 proof needs a way to induct on the **source** observation of each key
@@ -27,7 +148,7 @@ one and ten keys respectively. Thus equal child projections do not give
 equal parent observations. The control runs in `experimental-whole-batch`.
 
 There is also no parameter for a receiver, lexical values or remaining
-observation depth in [`enumeration`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L187).
+observation depth in [`enumeration`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L268).
 It always starts at 1000 with empty locals and no receiver. In the ICR #9
 method below, evaluating the receiver node in isolation loses precisely
 the input supplied by the caller. Lean rejects references to the private
