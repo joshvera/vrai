@@ -695,6 +695,10 @@ miss can check its receiver and force its implementation. A generic
 miss can instantiate the type and force the implementation, but skips
 the value arguments. The controls observe a conversion inside a receiver
 and its absence when the same expression is a skipped argument.
+For successful dispatch, `LocalRules.action` follows the committed
+setup and argument checks. The control converts a receiver argument
+to Nat and checks that the action resolution leaves the destination
+on that argument alone.
 The suffix starts at the binding writes and continues through the return
 and scope exit. `LocalRules.head` discharges each checked statement from
 its calls. It handles the separate argument of a draw, restores the

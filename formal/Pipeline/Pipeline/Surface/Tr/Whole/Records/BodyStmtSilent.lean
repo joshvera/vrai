@@ -117,6 +117,34 @@ private theorem method (ty name : String) (r : V) : Query (Check.methodKey ty na
   dsimp only
   only_reads
 
+theorem Setup.directState {key p loc outer}
+    (setup : Setup d s (.mk (.call (.mk (.path p) loc) args) outer) key t) :
+    t = s := by
+  cases setup with
+  | direct lookup => exact qualify _ lookup
+
+theorem Setup.genericCalls {key p ts mem loc outer}
+    (setup : Setup d s (.mk (.call (.mk (.genericPath p ts (some mem)) loc) args) outer) key t) :
+    ∃ base id u, (Check.instGenericAt d base ts loc).run s = .ok (.def_ id,u) ∧
+      (Check.ensureMonoAt d id).run u = .ok ((),t) := by
+  cases setup with
+  | generic lookup inst ensure read =>
+    cases qualify _ lookup
+    cases read
+    exact ⟨_,_,_,inst,ensure⟩
+
+theorem Setup.methodCalls {key x name outer}
+    (setup : Setup d s (.mk (.method x name args) outer) key t) :
+    Children (some x) args s t := by
+  cases setup with
+  | method recv defn ensure lookup =>
+    cases defKey _ _ defn
+    cases Calls.method _ _ _ lookup
+    split at ensure
+    · exact .trans (.receiver rfl recv) (.ensure ensure)
+    cases ensure
+    exact .receiver rfl recv
+
 theorem negativeDirect {p loc outer}
     (probe : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) args) outer)).run s =
       .ok (none,t)) : t = s := by

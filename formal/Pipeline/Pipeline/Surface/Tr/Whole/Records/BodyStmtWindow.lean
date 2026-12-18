@@ -20,7 +20,6 @@ abbrev Across (k : Focus) := Carries (wantPolicy k.key) (Active k)
 probe may check the receiver before returning control to the value
 checker. Its children are separate even at a live parent. -/
 structure LocalRules (k : Focus) : Prop where
-  action : ∀ {d x}, Good k x → Walks (wantPolicy k.key) k (Check.actionCallAt d x)
   pattern : ∀ {d p t}, Walks (wantPolicy k.key) k (Check.patternAt d p t none)
   expr : ∀ {d x w}, Good k x → Walks (wantPolicy k.key) k (Check.exprAt d x w)
   step : ∀ {d x ret}, Good k x → Walks (wantPolicy k.key) k (Check.stepAt d x ret)
@@ -29,15 +28,18 @@ structure LocalRules (k : Focus) : Prop where
     Walks (wantPolicy k.key) k (Check.instGenericAt d base ts loc)
   ensure : ∀ {d id}, Walks (wantPolicy k.key) k (Check.ensureMonoAt d id)
 
-private theorem methodCalls {recv args} (rules : LocalRules k)
-    (children : Calls.Children (some recv) args b a)
+private theorem receiver {x : SExpr} (h : Good k x) : Good k (some x) := by
+  intro _ eq
+  cases Option.some.inj eq
+  exact h
+
+private theorem childCalls {recv args} (rules : LocalRules k)
+    (children : Calls.Children recv args b a)
     (good : Good k recv) (others : Good k args) : Across k b a := by
-  generalize hr : some recv = opt at children
   induction children with
   | refl => exact Carries.refl _
   | receiver eq run =>
-    cases Option.some.inj (hr.trans eq)
-    exact rules.expr good run
+    exact rules.expr (good _ eq) run
   | argument mem run => exact rules.expr (others _ mem) run
   | ensure run => exact rules.ensure run
   | trans _ _ ih jh => exact ih.trans jh
@@ -53,7 +55,7 @@ theorem LocalRules.probe (rules : LocalRules k) (good : Good k e.k)
   cases kind <;> try exact False.elim (plain trivial)
   case method recv name args =>
     have parts := Good.takeExprKind_method good
-    exact methodCalls rules (Calls.negativeMethod test) parts.1 parts.2
+    exact childCalls rules (Calls.negativeMethod test) (receiver parts.1) parts.2
   case call fn args =>
     cases d with
     | zero => contradiction
@@ -80,6 +82,46 @@ theorem LocalRules.probe (rules : LocalRules k) (good : Good k e.k)
         rw [Check.actionCallAt.eq_def] at test
         cases test
         exact Carries.refl _
+
+private theorem resolutionCall {sp key}
+    (run : (Check.noteRes sp (.fn key)).run b = .ok ((),a)) : Across k b a := by
+  intro active
+  refine ⟨?_,.checked run ?_⟩
+  · unfold Check.noteRes at run
+    obtain ⟨_,_,read,rest⟩ := bindRun run
+    cases read
+    repeat' first
+      | (cases rest; exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩)
+      | split at rest
+  · intro _ _ _ hit
+    unfold Check.noteRes at hit
+    obtain ⟨_,_,read,rest⟩ := bindRun hit
+    cases read
+    repeat' first | (cases rest; exact ⟨rfl,rfl⟩) | split at rest
+
+/-- A successful action check visits the receiver or generic setup,
+then the checked arguments and the resolution write. -/
+theorem LocalRules.action {call} (rules : LocalRules k) (good : Good k e)
+    (run : (Check.actionCallAt d e).run b = .ok (some call,a)) : Across k b a := by
+  obtain ⟨_,_,_,_,_,site,setup,_,_,_,note,_,_,_,args⟩ := Calls.probeTrace run
+  refine Carries.trans ?_ (resolutionCall note)
+  have clear := good.ofExpr
+  have visits := Calls.arguments (recv := none) args
+  have empty : Good k (none : Option SExpr) := by intro _ h; contradiction
+  cases site with
+  | direct =>
+    cases setup.directState
+    exact childCalls rules visits empty (Good.takeExprKind_call clear).2
+  | method =>
+    have pair := Good.takeExprKind_method clear
+    exact (childCalls rules setup.methodCalls (receiver pair.1) pair.2).trans
+      (childCalls rules visits empty pair.2)
+  | generic =>
+    have pair := Good.takeExprKind_call clear
+    have types := Good.takeExprKind_genericPath (Good.ofMk pair.1)
+    obtain ⟨_,_,_,inst,ensure⟩ := setup.genericCalls
+    exact (rules.inst types inst).trans ((rules.ensure ensure).trans
+      (childCalls rules visits empty pair.2))
 
 /-- Binding writes change only the lexical scopes, including the
 checker-generated slots in destructuring patterns. -/
@@ -114,7 +156,8 @@ private theorem edge {name} (run : (Check.addStep name).run b = .ok ((),a)) :
   · cases key : b.within <;>
       simp only [Check.addStep,Check.addRef,StateT.run_bind,StateT.run_get,pure_bind,
         StateT.run_modify,StateT.run_pure,key] at run <;> cases run <;>
-      exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,by simpa only [Mode.ofState,key] using active.mode⟩
+      exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
+        by simpa only [Mode.ofState,key] using active.mode⟩
   · intro s _ _ hit
     cases key : s.within <;>
       simp only [Check.addStep,Check.addRef,StateT.run_bind,StateT.run_get,pure_bind,

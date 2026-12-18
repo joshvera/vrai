@@ -177,6 +177,24 @@ destination takes two steps, then the conversion and receiver one each. -/
   IO.println "Checked conversion placement on negative method and generic action probes"
 
 #eval show IO Unit from do
+  let name : Span := ⟨44,48⟩
+  let receiver : SExpr := .mk .selfValue ⟨49,53⟩
+  let target : SExpr := .mk (.path ⟨[⟨"take",name⟩],name⟩) name
+  let call : SExpr := .mk (.call target [.mk none receiver]) ⟨44,54⟩
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test",
+        inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .int } }
+    let input := { start with callables := start.callables.insert "take" (.action [.nat] .int) }
+    let .ok (some action,after) := (Check.actionCallAt 16 call).run input
+      | throw <| IO.userError "bound action probe failed on a converted argument"
+    let c := Cx.forCall after 0 "test" "test"
+    unless action.key == "take" && c.resAtRec 0 name == some (.fn "take") &&
+        c.wantAtRec 0 receiver.sp == some .nat && (c.wantAtRec 0 call.sp).isNone do
+      throw <| IO.userError "action resolution displaced the argument conversion"
+  IO.println "Checked action argument conversion through resolution"
+
+#eval show IO Unit from do
   let start : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
   for (k,t) in [(ExprKind.tuple [],Check.Ty.tuple []),(.seq [],.seq .bool),
@@ -952,6 +970,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.remaining, ``BodyStmt.Want.installed, ``BodyStmt.Want.Window.binding, ``BodyStmt.Want.Window.intervals, ``BodyStmt.Want.alongPath, ``BodyStmt.Want.Pending.outside,
   ``BodyStmt.Calls.negativeGeneric, ``BodyStmt.Want.LocalRules.probe,
   ``BodyStmt.Want.LocalRules.head,
+  ``BodyStmt.Want.LocalRules.action,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
