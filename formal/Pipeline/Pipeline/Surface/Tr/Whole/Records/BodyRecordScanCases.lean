@@ -711,6 +711,41 @@ theorem QueueAt.route {σ : Ty} {t : Check.Ty} {xs : Arms} {k : Nat} {input : Op
     intro p body pos mem leaf j route
     exact ih (List.mem_cons_of_mem _ mem) (.skip route)
 
+open BodyHistory in
+/-- Reconcile the ordered translator's actual result with the checker's
+source row, including retries that bind a later alternative. -/
+theorem QueueAt.orderedRow {caller : Cx} {mark xs k p body pos rest v u σ} {r : PRes Φ}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ caller τ)
+    (context : c = {caller with met := mark}) (fits : n ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay c.st Front.layDepth v.ty = some σ)
+    (path : QueueAt c.deeper v.ty (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+      n xs (k+1) (.mk p body pos :: rest))
+    (scan : BodyLimits.pattern c false k v.ty p = .ok ())
+    (hit : matchPat .testing k c.deeper p v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok r) :
+    ∃ orig a m hint, _root_.Surface.Arm.mk orig body pos ∈ xs ∧ Route p k n orig ∧
+      BodyExpr.RowAt d xs v.ty raw.ty u w orig body a m hint ∧ ReflectsLocals m r.cx := by
+  obtain ⟨orig,mem,route⟩ := path.route (.head _) .here
+  obtain ⟨_,_,test,schedule⟩ := BodyExpr.matchRun here.body
+  rw [expr] at test
+  cases test
+  obtain ⟨valid,expected⟩ := here.path.index selected
+  obtain ⟨le,ok,val⟩ := (Index.step d).exprAt _ none Index.Good.none (Index.Extent.refl _) valid expr
+  obtain ⟨a,m,hint,row,indices⟩ := BodyStmt.MatchRhs.checkedRow schedule ok (Index.Good.val val)
+    (Index.Bound.more le expected) (here.tables selected) mem
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  obtain ⟨unit,room⟩ := here.path.room hc selected
+  have registry := BodyStmt.Guard.registered history selected
+  have clear := Pass.noOpaque history
+  rw [← here.finalState] at unit registry clear
+  have before := (here.path.reflectsLocals selected here.clear).restore (BodyExpr.exprPreserves expr).1
+  have home := (BodyExpr.exprPreserves expr).2.1.trans here.frame.unit
+  subst c
+  exact ⟨orig,a,m,hint,mem,route,row,row.orderedLocals (c := {caller with met := mark})
+    before route (by omega) indices home registry unit clear (.inl rfl) layout scan hit⟩
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where

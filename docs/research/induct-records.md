@@ -3013,6 +3013,14 @@ same marked caller. A Boolean wildcard control closes the scrutinee,
 ordered test and body under a recorded destination without a constructor
 lookup hypothesis.
 
+## Checkpoint 294
+
+`QueueAt.orderedRow` uses the recorded scrutinee and the expression
+lane's inference schedule. Statement replay locates the original
+checked row. `RowAt.orderedLocals` then transfers absence to the exact
+`matchPat` result, even for a later alternative. The control extracts
+the checked body and reverse visibility together after a skipped test.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

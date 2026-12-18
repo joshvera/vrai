@@ -2693,6 +2693,35 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     cases mem
     exact ⟨_,_,rfl,py⟩
 
+-- The body is checked in the original arm scope, even when the
+-- translated lets come from a later alternative under a marker.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e p q body pos s w raw mid result after fuel Γ τ k v u σ}
+    {caller c : Cx} {r first : PRes Φ}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e [.mk (.mk (.or [p,q]) pos) body pos]) s)
+      w raw mid result after fuel Γ caller τ)
+    (context : c = {caller with met := some (caller.unit,s.lo,s.hi)})
+    (fits : k+4 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay c.st Front.layDepth v.ty = some σ)
+    (one : ∀ ps a, p ≠ _root_.Surface.Pattern.mk (.or ps) a)
+    (head : matchPat .testing (k+1) c.deeper p v.ty σ
+      (fun _ => varAt (c.temp "ms") σ) = .ok first)
+    (test : first.isTrue = false)
+    (scan : BodyLimits.pattern c false k v.ty q = .ok ())
+    (hit : matchPat .testing k c.deeper q v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok r) :
+    ∃ m hint y z, (Check.exprAt d body hint).run m = .ok (y,z) ∧ ReflectsLocals m r.cx := by
+  have expanded := QueueAt.expand (QueueAt.start (c := c.deeper) (t := v.ty)
+    (input := fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+    (n := k+3) (xs := [.mk (.mk (.or [p,q]) pos) body pos]))
+  have later := QueueAt.next expanded one head test
+  obtain ⟨_,_,m,hint,_,_,row,back⟩ :=
+    later.orderedRow selected here context (by omega) expr layout scan hit
+  obtain ⟨y,z,run,_⟩ := row.body
+  exact ⟨m,hint,y,z,run,back⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4351,6 +4380,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueEntry.tupleTerm,
     ``Visit.tupleReady,
     ``QueueAt.route,
+    ``QueueAt.orderedRow,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,
