@@ -11,7 +11,7 @@ variable {s t u : St} {b : Bool} {n : Nat} {k : String} {x : Ident}
 
 theorem Progress.weaken (h : Progress true s t) : Progress b s t :=
   ⟨⟨h.input,h.cur,h.flags,fun _ => h.names rfl,h.order,h.outside,h.growth⟩,h.clear,h.ledger,h.located,
-    (fun _ => h.tables rfl),h.bounds⟩
+    (fun _ => h.tables rfl),h.bounds,h.resolutions⟩
 
 theorem uncatch {α : Type} {f : M α} {g : Diag → M α} {v}
     (run : (tryCatch f g).run s = .ok (v,t))
@@ -187,7 +187,7 @@ theorem aliasRun (bare : ∀ a, Safe (Check.bareAliasStepAt n a))
     cases finish
     have e := seen.effect
     refine ⟨⟨e.toEffect.trans (.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl),e.clear,e.ledger,e.located,
-      (fun _ => ?_),e.bounds⟩,seen.owner,seen.body,?_⟩
+      (fun _ => ?_),e.bounds,e.resolutions⟩,seen.owner,seen.body,?_⟩
     · have keep := e.tables rfl
       refine ⟨keep.units,keep.names,keep.generic,keep.globals,keep.size,keep.rows,keep.origin,?_⟩
       intro key a h
