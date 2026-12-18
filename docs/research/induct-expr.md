@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 267
+# F0019 expression induction, #440 checkpoint 268
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 268, getter return conversion
+
+`GetterInline.finishTerm` preserves the declared layout. It skips
+already marked tails and reuses the statement proofs for scalar
+and nested Nat. Only an unmarked nested Nat needs `ReturnScan`,
+which explicitly asks for the tail type under the callee key and
+a successful conversion check. The body scan alone has not proved
+this premise. 15 obligations remain.
 
 ### Checkpoint 267, binding the getter receiver
 
