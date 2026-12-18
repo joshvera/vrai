@@ -549,6 +549,11 @@ derives the Boolean input and result layouts from the checked operand
 and scan. A bit-vector operand requires survival of its recorded type
 to contradict the successful scan. The Boolean child still needs its
 expected-type translation.
+`rhsMinus` translates integer literals and suffixed bit-vector literals
+directly. The latter require the scanner’s digit check. Other operands
+need one expected-type translation at the same numeric layout. The
+controls exercise nested minus at two and three fuel and a signed
+suffix with and without digits.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

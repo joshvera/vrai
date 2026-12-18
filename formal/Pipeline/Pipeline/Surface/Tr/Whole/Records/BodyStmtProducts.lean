@@ -139,8 +139,8 @@ theorem checkedRhsForm (run : (Check.exprAt d e w).run b = .ok (v,z)) :
     obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun checked
     contradiction
 
-/-- For collections and ranges only child translations remain, with one expression
-step removed from the budget after the optional conversion. -/
+/-- Collections, ranges and unary operations pass the budget after the
+conversion and one expression step to their children. -/
 def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) (σ : Ty) : Prop :=
   match e.k with
@@ -151,6 +151,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
       RowChildren { c with met := mark } Γ (n-1) (d-3) b xs
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
   | .unary .not x => NotOperand { c with met := mark } Γ (n-1) (d-3) b x
+  | .unary .neg x => MinusOperand { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints { c with met := mark } Γ (n-1) (d-3) b lo hi
   | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
       ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
@@ -185,6 +186,10 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     change k = .unary .not x at h
     subst k
     exact rhsNot fresh skip run frame seen layout work
+  · rename_i x h
+    change k = .unary .neg x at h
+    subst k
+    exact rhsMinus fresh skip run frame read seen layout work
   · rename_i lo hi inclusive h
     change k = .range lo hi inclusive at h
     subst k

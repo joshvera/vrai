@@ -281,6 +281,41 @@ destination takes two steps, then the conversion and receiver one each. -/
         | throw <| IO.userError "not true did not evaluate to false"
   IO.println "Checked Boolean negation and the bit-vector not limit"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let inner : SExpr := .mk (.unary .neg (.mk (.int 2) ⟨83,84⟩)) ⟨81,85⟩
+  let nested : SExpr := .mk (.unary .neg inner) ⟨80,86⟩
+  let .ok (_,st) := (Check.exprAt 16 nested none).run start
+    | throw <| IO.userError "nested minus did not check"
+  let c := Cx.forCall st 0 "test" "test"
+  let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+  let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a 2 (.value nested)
+    | throw <| IO.userError "nested minus skipped its expected-type charge"
+  let .ok () := BodyLimits.Failure.visit 1000 a 3 (.value nested)
+    | throw <| IO.userError "nested minus rejected at three fuel"
+  let .ok ⟨.int,term⟩ := tr 3 .empty (fun _ => none) c nested
+    | throw <| IO.userError "nested minus did not translate at three fuel"
+  let .ok (.int 2) := TypedTLA.evalM elabCfg .empty (fun _ => none) term.e
+    | throw <| IO.userError "double negation changed the integer"
+  for (raw,valid) in [("1i8",true),("__i8",false)] do
+    let e : SExpr := .mk (.unary .neg (.mk (.bitVec raw) ⟨91,95⟩)) ⟨90,95⟩
+    let .ok (_,st) := (Check.exprAt 12 e none).run start
+      | throw <| IO.userError "negative bit literal failed before scanning"
+    let c := Cx.forCall st 0 "test" "test"
+    let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+    let scan := BodyLimits.Failure.visit 1000 a 2 (.value e)
+    let result := tr 2 .empty (fun _ => none) c e
+    if valid then
+      let .ok () := scan | throw <| IO.userError "negative bit literal needed extra fuel"
+      let .ok ⟨.bv .signed .w8,_⟩ := result
+        | throw <| IO.userError "negative bit literal lost its signed width"
+    else
+      let .error ⟨.limit .bitDigits,_,_,_,_⟩ := scan
+        | throw <| IO.userError "minus hid a missing magnitude"
+      let .error _ := result | throw <| IO.userError "minus translated a missing magnitude"
+  IO.println "Checked nested minus and signed literal magnitudes"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -298,6 +333,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.rhsRange,
   ``BodyStmt.checkedRhsForm,
   ``BodyStmt.rhsNot,
+  ``BodyStmt.rhsMinus,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
