@@ -352,12 +352,41 @@ private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
       obtain ⟨_,kind⟩ := decl
       cases kind <;> rfl
 
+/-- An independently affordable ordered scan does not establish that
+translation reached it. Record the dispatch decision for this term. -/
+inductive UsesOrdered (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty) (n : Nat)
+    (arms : List _root_.Surface.Arm) : {σ : Ty} → Tm .empty Γ σ → Prop where
+  | absent {σ : Ty} {term : Tm .empty Γ σ} {msg} (names : c.ctorInfo t = .error msg) :
+      UsesOrdered Γ c t τ n arms term
+  | declined {cs : List Matching.Constructor} {pts : List Ty} {term : Tm .empty Γ (Matching.sum (cs.zip pts))}
+      (names : c.ctorInfo t = .ok cs) (payload : c.payloadTys t = .ok pts)
+      (refusal : flatNames c t arms = false ∨ ∃ msg, msg ≠ exhausted ∧
+        trArms (n+1) .empty Γ c t τ (generated "m") (generated "p") arms (cs.zip pts) term =
+          .error msg) : UsesOrdered Γ c t τ n arms term
+
+theorem UsesOrdered.excludesCovered {cs pts} {term : Tm .empty Γ σ}
+    (use : UsesOrdered Γ c t τ n arms term)
+    (names : c.ctorInfo t = .ok cs) (read : c.payloadTys t = .ok pts)
+    (known : flatNames c t arms = true) :
+    ¬ Matching.Covered .empty c τ n arms Γ (cs.zip pts) := by
+  intro covered
+  cases use with
+  | absent miss => rw [names] at miss; contradiction
+  | @declined _ _ x found payload refusal =>
+    cases Except.ok.inj (found.symm.trans names)
+    cases Except.ok.inj (payload.symm.trans read)
+    rcases refusal with off | ⟨msg,_,error⟩
+    · rw [known] at off; contradiction
+    obtain ⟨_,success⟩ := Matching.flatArms known covered x
+    rw [success] at error
+    contradiction
+
 /-- Ordered arms require only the scanned pattern and its scoped body.
 Flat arms require the bodies at the selected payload projections. -/
 def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
-    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) (onRetry : Prop) : Prop :=
+    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) (term : Tm .empty Γ σ) (onRetry : Prop) : Prop :=
   let retry := ordered q s t (k+1) arms
-  (retry.run 999 q false t = .ok () → onRetry) ∧
+  (UsesOrdered Γ c t τ k arms term → retry.run 999 q false t = .ok () → onRetry) ∧
   ∀ {cs pts}, c.ctorInfo t = .ok cs → BodyExpr.Payloads c cs pts →
     flatNames c t arms = true → BodyLimits.ctors q t ≠ [] →
     (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run 999 q false t = .ok () →
@@ -368,7 +397,7 @@ theorem dispatch {term : Tm .empty Γ σ}
     (visible : c.st.opaqueTys = [])
     (layout : lay c.st layDepth t = some σ)
     (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run 999 q false t = .ok ())
-    (branches : Branches q Γ c t τ n arms s (Heads q Γ c t σ τ (n+1) arms)) :
+    (branches : Branches q Γ c t τ n arms s term (Heads q Γ c t σ τ (n+1) arms)) :
     BodyExpr.ArmPlan .empty Γ c t τ n arms term := by
   have table := tableAgreement (t := t) same
   unfold BodyLayout.ArmPlan.plan at ok
@@ -377,14 +406,15 @@ theorem dispatch {term : Tm .empty Γ σ}
   | error msg =>
     rw [names] at table
     simp only [table,List.isEmpty_nil,Bool.true_or,↓reduceIte] at ok
-    exact .ordered names (orderedArms same ok (branches.1 ok))
+    exact .ordered names (orderedArms same ok (branches.1 (.absent names) ok))
   | ok cs =>
     obtain ⟨pts,read,fields,rfl⟩ := BodyExpr.matchPayloads names (by simp [visible]) layout
     have align := fields.aligned.1
     cases known : flatNames c t arms with
     | false =>
       simp only [known,Bool.not_false,Bool.or_true,↓reduceIte] at ok
-      exact .retry names read align (.inl known) (orderedArms same ok (branches.1 ok))
+      exact .retry names read align (.inl known)
+        (orderedArms same ok (branches.1 (.declined names read (.inl known)) ok))
     | true =>
       cases ct : BodyLimits.ctors q t with
       | nil =>
@@ -392,10 +422,14 @@ theorem dispatch {term : Tm .empty Γ σ}
         change [] = cs at table
         subst cs
         simp only [ct,List.isEmpty_nil,Bool.true_or,↓reduceIte] at ok
-        refine .retry names read align (.inr ⟨"translator: a match on a type without constructors",
-          by decide,?_⟩) (orderedArms same ok (branches.1 ok))
-        rw [trArms,known]
-        rfl
+        have failed : ∃ msg, msg ≠ exhausted ∧
+            trArms (n+1) .empty Γ c t τ (generated "m") (generated "p") arms
+              ([].zip pts) term = .error msg := by
+          refine ⟨"translator: a match on a type without constructors",by decide,?_⟩
+          rw [trArms,known]
+          rfl
+        exact .retry names read align (.inr failed)
+          (orderedArms same ok (branches.1 (.declined names read (.inr failed)) ok))
       | cons h rest =>
         simp only [known,ct,List.isEmpty_cons,Bool.not_true,Bool.false_or,Bool.false_eq_true,
           ↓reduceIte,Nat.add_sub_cancel] at ok
@@ -406,10 +440,11 @@ theorem dispatch {term : Tm .empty Γ σ}
         rw [← ct] at ok
         have bodies : FlatBodies q Γ c τ n arms (BodyLimits.ctors q t) :=
           branches.2 names fields known someCtors ok
-        rcases flatChain same known ok fields someCtors (fun _ h => h) .root bodies term with
+        rcases flatChain same known ok fields someCtors .root bodies term with
           covered | ⟨retry,failed⟩
         · exact .flat names read align known covered
-        exact .retry names read align (.inr failed) (orderedArms same retry (branches.1 retry))
+        exact .retry names read align (.inr failed)
+          (orderedArms same retry (branches.1 (.declined names read (.inr failed)) retry))
 
 /-- The recursive calls use the checked scrutinee's intrinsic layout.
 The arm translation can use both the actual schedule and the recorded
@@ -429,7 +464,7 @@ def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     ArmVisits c b m x s arms →
     (BodyLayout.ArmPlan.plan q x.sp false y.ty (n-1) arms).run 999 q false y.ty = .ok () →
     ∃ term, tr (n-1) .empty Γ c x = .ok ⟨σ,term⟩ ∧
-      Branches q Γ c y.ty τ (n-2) arms x.sp
+      Branches q Γ c y.ty τ (n-2) arms x.sp term
         (OrderedChildren q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
 
 theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
@@ -479,10 +514,10 @@ theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     obtain ⟨le,state,val⟩ :=
       (Index.step i).exprAt _ none Index.Good.none (Index.Extent.refl _) valid.1 first
     have armsOk := dispatch (term := term) scanner tables.visible layout plan
-      ⟨fun retry => orderedHeads scanner marked after schedule
+      ⟨fun use retry => orderedHeads scanner marked after schedule
         ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
         (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
-        (by omega) layout (work.1 retry),work.2⟩
+        (by omega) layout (work.1 use retry),work.2⟩
     rw [show n-charge c s = n-charge c s-2+2 by omega]
     exact translate (c := { c with met := mark }) skip
       (BodyExpr.collectionRead (cx := c) result) checked child armsOk

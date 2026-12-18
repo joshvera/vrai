@@ -49,11 +49,30 @@ theorem projections {k : Check.Ctor} {ts binds e} {role : String}
   intro b mem
   simpa only [List.length_map,(Probe.mapped fields).1] using Probe.bound ok mem
 
+/-- The chain reaches a constructor only after translating every
+earlier branch. Each m binding uses the sum of the actual suffix. -/
+inductive FlatAt (Γ : TyEnv) (c : Cx) (τ : Ty) (n : Nat)
+    (arms : List _root_.Surface.Arm) (all : List Check.Ctor) :
+    TyEnv → List Check.Ctor → Prop where
+  | root : FlatAt Γ c τ n arms all Γ all
+  | next {Δ k j rest ts us}
+      (prev : FlatAt Γ c τ n arms all Δ (k::j::rest))
+      (done : Matching.Branch .empty c τ n arms Δ (k.name,k.fields) (Front.tupTy ts))
+      (layout : BodyExpr.Payloads c (Guard.rows (j::rest)) us) :
+      FlatAt Γ c τ n arms all
+        (Δ.extend (generated "m") (Matching.sum ((Guard.rows (j::rest)).zip us))) (j::rest)
+
+theorem FlatAt.source (atCtor : FlatAt Γ c τ n arms all Δ ks) :
+    BodyExpr.ChainEnv Γ Δ ∧ ∀ k ∈ ks, k ∈ all := by
+  induction atCtor with
+  | root => exact ⟨.root,fun _ h => h⟩
+  | next _ _ _ ih => exact ⟨.next ih.1,fun k h => ih.2 k (.tail _ h)⟩
+
 /-- These are the recursive translations of the selected bodies, in
 the environment produced by the actual payload projection. -/
 def FlatBodies (q : ScanCx) (Γ : TyEnv) (c : Cx) (τ : Ty) (n : Nat)
     (arms : List _root_.Surface.Arm) (all : List Check.Ctor) : Prop :=
-  ∀ {Δ} {k : Check.Ctor} {ts binds e}, BodyExpr.ChainEnv Γ Δ → k ∈ all →
+  ∀ {Δ} {k : Check.Ctor} {rest ts binds e}, FlatAt Γ c τ n arms all Δ (k::rest) →
     k.fields.mapM (c.lay ·.ty) = .ok ts →
     ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e) →
     expected 999 q n e = .ok () →
@@ -95,8 +114,8 @@ theorem flatChain
     (known : flatNames c t arms = true)
     (ok : (flat q n arms retry ks).run 999 q false t = .ok ())
     (table : BodyExpr.Payloads c (Guard.rows ks) pts)
-    (nonempty : ks ≠ []) (inside : ∀ k ∈ ks, k ∈ all)
-    (env : BodyExpr.ChainEnv Γ Δ) (bodies : FlatBodies q Γ c τ n arms all)
+    (nonempty : ks ≠ []) (atCtor : FlatAt Γ c τ n arms all Δ ks)
+    (bodies : FlatBodies q Γ c τ n arms all)
     (term : Tm .empty Δ (Matching.sum ((Guard.rows ks).zip pts))) :
     Matching.Covered .empty c τ n arms Δ ((Guard.rows ks).zip pts) ∨
       (retry.run 999 q false t = .ok () ∧ ∃ msg, msg ≠ exhausted ∧
@@ -119,7 +138,7 @@ theorem flatChain
           simp only [fail,Bind.bind,Except.bind]
       let role := if binds.isEmpty then "ignore" else "p"
       let pair := fieldLets (Φ := .empty) c ts (generated role) binds
-      have done := bodies env (inside k List.mem_cons_self) fields pick visited
+      have done := bodies atCtor fields pick visited
       have eq : (if binds.isEmpty then generated "ignore" else generated "p") = generated role := by
         unfold role
         split <;> rfl
@@ -140,7 +159,7 @@ theorem flatChain
         let x := generated "m"
         have get : Δ.extend x ty x = some ty := by simp [TyEnv.extend]
         obtain ⟨v,read⟩ := Guard.variableRead (Φ := .empty) get
-        rcases ih rest more (by simp) (fun k h => inside k (.tail _ h)) (.next env) v with
+        rcases ih rest more (by simp) (.next atCtor branch more) v with
           covered | ⟨later,msg,done,fail⟩
         · cases more
           exact .inl (.more branch covered)

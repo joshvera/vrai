@@ -612,9 +612,14 @@ pattern. Both facts use the allocation extent at that visit.
 callable. The statement budget leaves enough checker depth for
 `Guard.orderedPrefixes` and `Prefixes.lookups` at every direct head.
 Only expanded alternatives still need `AlternativeReplay`. The
-scrutinee and arm terms remain recursive obligations. The flat path
-still quantifies over selected constructor bodies beyond a possible
-earlier refusal.
+scrutinee and arm terms remain recursive obligations.
+
+`FlatAt` reaches a later constructor only through a translated branch
+and the actual sum layout of the remaining constructors. `UsesOrdered`
+requires missing constructor information, a non-flat pattern or a
+completed refusal on this scrutinee term. `UsesOrdered.excludesCovered`
+rules out the ordered obligation on a fully covered flat chain even
+if the ordered scan would independently succeed.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
