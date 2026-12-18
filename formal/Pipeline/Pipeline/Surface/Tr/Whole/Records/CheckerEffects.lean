@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyPatternTrail
 import Pipeline.Surface.Tr.Whole.Records.CheckerResolution
 
 /-! F0019, #440. Effects of a successful checker subcomputation. Read
@@ -180,22 +181,24 @@ structure Progress (locked : Bool) (s t : St) : Prop extends Effect locked s t w
   plan : constantPlan t = constantPlan s
   clashes : ClashFrame s t
   getters : GetterFrame s t
+  patterns : BodyQuant.PatternTrail s t
 
 theorem Progress.constants (h : Progress b s t) : t.consts = s.consts :=
   congrArg Prod.fst h.plan
 
-theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl,.same rfl,.same rfl rfl⟩
+theorem Progress.refl (s : St) : Progress b s s := ⟨.refl _,rfl,.same rfl rfl,id,(fun _ => .refl _),.same rfl rfl,.refl _,rfl,.same rfl,.same rfl rfl,.refl _⟩
 
 theorem Progress.trans (x : Progress b s t) (y : Progress b t u) : Progress b s u :=
   ⟨x.toEffect.trans y.toEffect,y.clear.trans x.clear,x.ledger.trans y.ledger,
     y.located ∘ x.located,(fun h => (x.tables h).trans (y.tables h)),x.bounds.trans y.bounds,
-    x.resolutions.trans y.resolutions,y.plan.trans x.plan,x.clashes.trans y.clashes,x.getters.trans y.getters y.order⟩
+    x.resolutions.trans y.resolutions,y.plan.trans x.plan,x.clashes.trans y.clashes,x.getters.trans y.getters y.order,
+    x.patterns.trans y.patterns⟩
 
 theorem Progress.mark (p : String × NameSite) :
     Progress b s {s with monoClash := s.monoClash.insert p} := by
   refine ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
     .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),
-    .same rfl rfl,.same rfl rfl rfl,rfl,?_,.same rfl rfl⟩
+    .same rfl rfl,.same rfl rfl rfl,rfl,?_,.same rfl rfl,.same rfl rfl rfl⟩
   intro q hit
   simp [Std.HashSet.contains_insert,hit]
 
@@ -333,7 +336,8 @@ theorem inUnitEffect {i} {a} (h : (Check.inUnit i f).run s = .ok (a,t)) :
 
 theorem Progress.atUnit (e : Progress b s t) (i : Nat) :
     Progress b {s with cur := i} {t with cur := i} := by
-  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.plan,e.clashes,⟨e.getters.keep,e.getters.valid⟩⟩
+  refine ⟨⟨e.input,rfl,e.flags,e.names,e.order,e.outside,?_⟩,e.clear,e.ledger,e.located,?_,e.bounds,e.resolutions,e.plan,e.clashes,⟨e.getters.keep,e.getters.valid⟩,
+    e.patterns.scope (.same rfl rfl rfl) (.same rfl rfl rfl)⟩
   · intro nd
     exact (Growth.unchanged (s := {s with cur := i}) (t := s) rfl rfl rfl).trans
       ((e.growth nd).trans (.unchanged rfl rfl rfl))
