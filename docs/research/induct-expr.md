@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 510
+# F0019 expression induction, #440 checkpoint 511
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,12 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 511, paired operand replay after qualified lookup
+
+`PairEdge.afterAlias` keeps the original left and intrinsic right checks and records the lookup and full right check at its exit. `Smaller.nonScalar` uses this edge with `afterLookup`, preserving the parent interval and the same decreasing fuel bound. Among calls, only a constructor hit with a newly appearing callable at that same key remains in `ComparisonRest.sibling`. Conditional operands are separate.
+
+The expression gate checks 1,483 reports. Twelve named obligations remain.
 
 ### Checkpoint 510, range origins at the qualified lookup exit
 

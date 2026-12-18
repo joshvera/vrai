@@ -1549,7 +1549,8 @@ theorem PairPlan.interval {l r parent i mid first one two h t}
       fun hit => ConstantCache.throughResult trace hit⟩
   | forward result _ | reverse result _ => exact result.interval
 
-/-- The state between operands is shared by the two checks. -/
+/-- The second operand starts at the first exit. A qualified call can
+also restart after its own constructor lookup, keeping the original exit. -/
 inductive PairEdge (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
     (l r : SExpr) : Nat → St → SExpr → Option Check.Ty → V → St → Prop where
   | first {i mid lv one two h t a rv}
@@ -1575,12 +1576,21 @@ inductive PairEdge (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v 
         ((hint = none ∨ hint = some rv.ty) ∧ (Check.exprAt i r hint).run a = .ok (rv,mid))) :
       PairEdge d b parent w v z l r i a r hint rv mid
 
+  | afterAlias {i mid lv a rv p sp args pos hit next}
+      (result : BinaryResult d b w v z l r i mid parent) (order : LeftFirst b l r)
+      (lhs : (Check.exprAt i l none).run b = .ok (lv,a))
+      (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run a = .ok (rv,mid))
+      (call : r = .mk (.call (.mk (.path p) sp) args) pos)
+      (pick : (Check.resolveCtorAt (i-4) p none).run a = .ok (hit,next))
+      (checked : (Check.exprAt i r (some rv.ty)).run next = .ok (rv,mid)) :
+      PairEdge d b parent w v z l r i next r (some rv.ty) rv mid
+
 theorem PairEdge.source {l r parent i hint u}
     (edge : PairEdge d b parent w v z l r i a x hint y u) : x = l ∨ x = r := by
   cases edge with
   | first plan _ _ | second plan _ _ => cases plan <;> simp
   | beforeInner => exact .inl rfl
-  | inner => exact .inr rfl
+  | inner | afterAlias => exact .inr rfl
 
 /-- Transport the lookup through later checker effects, but charge
 the occurrence on the original source side in either visit order. -/
@@ -1628,6 +1638,16 @@ theorem PairEdge.interval {l r parent i hint u}
     have same := run.progressOwner.2.trans (BodyLayout.PathVisit.exprOwner lhs)
     exact ⟨(exprPreserves lhs).1,((Pass.step _).exprAt _ _).progress lhs,
       later,owner.trans same.symm,keep,cost shape⟩
+
+  | afterAlias result _ lhs inner _ pick _ =>
+    obtain ⟨shape,later,owner,keep⟩ := result.interval
+    obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
+    have run : BodyLayout.ValueRun _ _ _ _ _ := ⟨_,.inr inner⟩
+    have same := run.progressOwner.2.trans (BodyLayout.PathVisit.exprOwner lhs)
+    have first := ((Pass.step _).exprAt _ _).progress (b := true) lhs
+    have lookup := ((Pass.step _).resolveCtorAt _ _).progress (b := true) pick
+    exact ⟨(BodyRecords.resolverScope pick).1.trans (exprPreserves lhs).1,
+      first.trans lookup,later,owner.trans same.symm,keep,cost shape⟩
 
 def PairChildren (q : BodyLimits.ScanCx) (Φ : FnTyEnv) (Γ : TyEnv)
     (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
@@ -5187,8 +5207,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
             Index.Origin (Index.extent mid) lo hi) ∧
           (∃ hit next, (Check.resolveCtorAt (i-4) p none).run u = .ok (hit,next) ∧
             Index.Good (Index.extent next) rv.ty ∧
-            ((next.callables.contains key = true → hit = none) →
-              (Check.exprAt i r (some rv.ty)).run next = .ok (rv,mid))) ∧
+            next.callables.contains key = true ∧ hit ≠ none) ∧
           ∀ i xid, Check.scopedPath.go u u.cur p.segments = (i,[xid]) → xid.text ≠ "Some")
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
@@ -5262,11 +5281,21 @@ theorem Smaller.nonScalar {domain}
           have pending := pendingSibling rhsScan inner ok need
             (by rw [Nat.sub_sub]; exact bare) contextual notPath
           rcases shadowReplay (d := i) pending inner need right.slots.valid with missing | ⟨valid,rhs⟩
-          · refine .inr (.sibling kind levels trace pair post other order lhs inner ok need
+          · by_cases ready : PairInput q d b (.mk (.binary op l r) s) w v z l r i r rv
+            · exact .inl (finish left ready same inferred)
+            refine .inr (.sibling kind levels trace pair post other order lhs inner ok need
               bare pending ?_ left edge right good hit layouts)
             intro path sp args pos eq
             obtain ⟨key,qual,absent,cold,bad,shift,scope⟩ := missing path sp args pos eq
-            exact ⟨key,qual,absent,cold,bad,newRangeAt inner right.slots.valid good ok bad,shift,scope⟩
+            obtain ⟨choice,next,pick,indexed,replay⟩ := shift
+            have clash : ¬ (next.callables.contains key = true → choice = none) := by
+              intro clear
+              have rhs := replay clear
+              exact ready ⟨_,_,_,.afterAlias result order lhs inner eq pick rhs,
+                rhs,Index.Good.some indexed,afterLookup right pick⟩
+            refine ⟨key,qual,absent,cold,bad,newRangeAt inner right.slots.valid good ok bad,
+              ⟨choice,next,pick,indexed,?_,fun miss => clash (fun _ => miss)⟩,scope⟩
+            exact Classical.byContradiction fun absent => clash fun found => (absent found).elim
           · exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨.inr rfl,rhs⟩),
               rhs,Index.Good.some valid,right⟩ same inferred)
         | false =>
