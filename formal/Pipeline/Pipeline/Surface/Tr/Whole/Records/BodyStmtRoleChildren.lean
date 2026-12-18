@@ -230,4 +230,102 @@ theorem tupleLookups {us : List Check.Ty}
   cases eq
   exact (tuple ok).lookups (pats := subs) checks ih
 
+/-- Drop the checker's slot array only after the successful loop has
+validated each name and rejected duplicate indices. The remaining
+checks give exactly the same state transitions, in source order. -/
+theorem namedChecks {k : Check.Ctor} {acc last : Slots}
+    (checks : (forIn xs acc (visitNamed d k)).run b = .ok (last,z)) :
+    ∃ pats, (checkList d (namedSites k.fields xs)).run b = .ok (pats,z) := by
+  induction xs generalizing b acc with
+  | nil => cases checks; exact ⟨[],rfl⟩
+  | cons pair xs more =>
+    obtain ⟨f,q⟩ := pair
+    rw [List.forIn_cons] at checks
+    obtain ⟨step,u,head,tail⟩ := bindRun checks
+    unfold visitNamed at head
+    dsimp only at head
+    split at head
+    · rename_i j index
+      obtain ⟨field,_,direct,_,read,_⟩ := fieldFound index
+      split at head
+      · contradiction
+      simp only [read] at head
+      have lifted : (do
+          let sp ← Check.patternAt d (shorthand f q) field.ty none
+          pure (ForInStep.yield (acc.set! j (some sp)))).run b = .ok (step,u) := by
+        cases q <;> exact head
+      obtain ⟨pat,m,checked,done⟩ := bindRun lifted
+      cases done
+      obtain ⟨pats,rest⟩ := more tail
+      have names : namedSites k.fields ((f,q)::xs) =
+          (shorthand f q,field.ty) :: namedSites k.fields xs := by simp [namedSites,direct]
+      refine ⟨pat :: pats,?_⟩
+      rw [names]
+      unfold checkList at rest ⊢
+      rw [List.mapM_cons,StateT.run_bind,checked,BodyHistory.okBind,
+        StateT.run_bind,rest,BodyHistory.okBind]
+      rfl
+    · contradiction
+
+structure NamedVisit (d : Nat) (b : St) (p : _root_.Surface.Path) (xs : Named)
+    (sp : Span) (t : Check.Ty) (i : Nat) (u v z : St) : Prop where
+  hit : (Check.resolveCtorAt d p (some t)).run b = .ok (some (t,i),u)
+  checks : ∃ pats, (checkList d (namedSites ((variants u t).getD [])[i]!.fields xs)).run u =
+    .ok (pats,v)
+  write : z = { v with patternRoles := v.observePattern sp t (.ctor t i) }
+
+variable {rest : Bool}
+
+theorem namedVisit
+    (run : (Check.patternAt (d+1) (.mk (.named p xs rest) sp) t none).run b = .ok (pat,z))
+    (miss : (Check.structFields t).run b = .ok (none,b)) :
+    ∃ i u v, NamedVisit d b p xs sp t i u v z := by
+  rw [Check.patternAt.eq_def,StateT.run_bind,miss,BodyHistory.okBind] at run
+  obtain ⟨result,m,resolve,flow⟩ := bindRun run
+  obtain _ | ⟨vt,j⟩ := result
+  · contradiction
+  dsimp only at flow
+  split at flow
+  · obtain ⟨_,_,_,bad⟩ := bindRun flow; contradiction
+  rename_i eq
+  have same : vt = t := by
+    apply Classical.byContradiction
+    intro diff
+    exact eq (bne_iff_ne.mpr diff)
+  subst vt
+  obtain ⟨cs,u,ctors,fields⟩ := bindRun flow
+  rw [variantRun] at ctors
+  cases ctors
+  obtain ⟨last,v,checks,done⟩ := bindRun fields
+  let k := ((variants m t).getD [])[j]!
+  refine ⟨j,m,v,resolve,namedChecks (k := k) (xs := xs) (last := last)
+    (acc := k.fields.toArray.map fun _ => none) checks,?_⟩
+  repeat' first | split at done | contradiction | (cases done; rfl)
+
+theorem namedOfIntervals
+    (run : (Check.patternAt (d+1) (.mk (.named p xs rest) sp) t none).run b = .ok (pat,z))
+    (miss : (Check.structFields t).run b = .ok (none,b))
+    (atSite : NamedVisit d b p xs sp t i u v z)
+    (active : b.record = true) (unit : b.cur = c.unit) (owner : b.within = some c.key)
+    (before : Interval c sp (BodyEntry.recordingStart c.st) v)
+    (after : Interval c sp z c.st)
+    (ok : BodyLimits.replayPattern c (n+1) t (.mk (.named p xs rest) sp) = none)
+    (clear : c.st.opaqueTys = []) (variant : (c.structFields t).isOk = false)
+    (payload : ∀ name fs, c.lookupCtor t p = some (i,name,fs) →
+      fs = ((variants u t).getD [])[i]!.fields)
+    (ih : Each d (ChildCase c d n) u (namedSites ((variants u t).getD [])[i]!.fields xs)) :
+    Lookups c (d+1) b (.mk (.named p xs rest) sp) t := by
+  have seen := writtenRole run atSite.write active unit owner before after
+  obtain ⟨name,fs,found,table,replayed⟩ := named ok seen clear variant
+  rw [payload _ _ found] at table replayed
+  obtain ⟨_,checks⟩ := atSite.checks
+  rw [Lookups]
+  refine ⟨miss,?_⟩
+  intro j m cs a actual rows
+  rw [atSite.hit] at actual
+  cases actual
+  rw [variantRun] at rows
+  cases rows
+  exact ⟨resolvedScope atSite.hit,table,replayed.lookups checks ih⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

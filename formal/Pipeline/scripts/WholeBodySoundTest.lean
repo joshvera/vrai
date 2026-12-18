@@ -2713,18 +2713,28 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     let start : Check.St :=
       { units := #[default], model := default, record := true, within := some "test", inMono := mono
         types := #[⟨"Pair",.variant [⟨"A",[⟨"x",.bool⟩,⟨"y",.int⟩]⟩,⟨"B",[]⟩]⟩] }
-    for p in [Pattern.mk (.positional path [q,r]) outer,
-        Pattern.mk (.named path [(y,none),(x,some q)] false) outer] do
+    let dup : Ident := ⟨"y",⟨2138,2139⟩⟩
+    let repeated := Pattern.mk (.named path [(y,none),(dup,some q)] true) outer
+    let .error diag := (Check.patternAt 9 repeated t none).run start
+      | throw <| IO.userError "duplicate named field was accepted"
+    unless diag.span == dup.span && diag.msg == "field y is matched twice" do
+      throw <| IO.userError "duplicate named field failed at the wrong site"
+    for (p,first) in [(Pattern.mk (.positional path [q,r]) outer,x.span),
+        (Pattern.mk (.named path [(y,none),(x,some q)] false) outer,y.span)] do
       let .ok (.ctor 0 _,z) := (Check.patternAt 9 p t none).run start
         | throw <| IO.userError "payload pattern failed"
       let replay := fun st => BodyLimits.replayPattern (Cx.forCall st 0 "test" "test") 9 t p
       unless (replay z).isNone do throw <| IO.userError "intact payload did not replay"
+      let keyAt := fun (s : Span) => (if mono then some "test" else none,0,s.lo,s.hi)
+      let neither := (z.patternRoles.erase (keyAt x.span)).erase (keyAt y.span)
+      unless replay { z with patternRoles := neither } == some first do
+        throw <| IO.userError "payload replay lost source order"
       for child in [x.span,y.span] do
-        let key := (if mono then some "test" else none,0,child.lo,child.hi)
-        let missing := { z with patternRoles := z.patternRoles.erase key }
+        let missing := { z with patternRoles := z.patternRoles.erase (keyAt child) }
         unless replay missing == some child do
           throw <| IO.userError "parent role concealed missing nested observation"
   IO.println "Checked positional, explicit and shorthand children with the parent observation intact"
+  IO.println "Checked first missing payload in source order and duplicate named fields"
 
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
@@ -2873,6 +2883,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Children.lookups,
   ``BodyStmt.Guard.Observed.positionalOfIntervals,
   ``BodyStmt.Guard.Observed.tupleLookups,
+  ``BodyStmt.Guard.Observed.namedChecks,
+  ``BodyStmt.Guard.Observed.namedVisit,
+  ``BodyStmt.Guard.Observed.namedOfIntervals,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

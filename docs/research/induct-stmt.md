@@ -765,6 +765,15 @@ the actual child prefixes. `Children.lookups` supplies the successful
 checks and replay to those cases. `tupleLookups` uses the same argument
 without a constructor lookup.
 
+`namedChecks` projects a successful named-field loop to those same
+child checks with both endpoints unchanged. `namedVisit` locates the
+parent write after the loop. `namedOfIntervals` handles the variant
+branch given the checker and translator struct misses, the selected
+payload agreement and the same interval and child premises. The gate
+removes both child roles and checks which one fails first when the
+named fields reverse declaration order. A duplicate is rejected at
+the second field.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state
