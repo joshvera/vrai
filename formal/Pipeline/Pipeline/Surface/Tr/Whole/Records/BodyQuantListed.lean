@@ -284,6 +284,71 @@ theorem branchValues {pts : List Ty} {i : Nat}
   simp only [branch,layout,Bind.bind,Except.bind,run,small,↓reduceIte]
   exact terms
 
+private theorem optionRows (terms : List (Tm Φ Γ τ)) :
+    (product [terms.map fun x => (⟨τ,x⟩ : STm Φ Γ)]).mapM
+      (variantRow [τ] [.bool,τ] 1 (.sum .bool τ)) = .ok (terms.map (Tm.inr .bool)) := by
+  induction terms with
+  | nil => rfl
+  | cons x xs ih =>
+    have row : variantRow [τ] [.bool,τ] 1 (.sum .bool τ) [⟨τ,x⟩] = .ok (Tm.inr .bool x) := by
+      have payload : payloadOf [τ] [⟨τ,x⟩] = .ok ⟨τ,x⟩ := by
+        simp only [payloadOf,List.isEmpty_cons,Bool.false_eq_true,↓reduceIte,
+          tupOf,List.map_cons,List.map_nil,↓reduceDIte,pure,Except.pure,Bind.bind,Except.bind]; rfl
+      have cast : x.at? τ "a constructor's payload" = .ok x := by
+        simp only [Tm.at?,↓reduceDIte]; rfl
+      have inj : Tm.inject [.bool,τ] 1 ⟨τ,x⟩ = .ok (Tm.inr .bool x) := by
+        let right : E (Tm Φ Γ τ) → E (Tm Φ Γ (.sum .bool τ)) :=
+          fun r => do return Tm.inr .bool (← r)
+        exact congrArg right cast
+      simp only [variantRow,payload,inj,Bind.bind,Except.bind,Front.sumTy,Tm.at?,↓reduceDIte]; rfl
+    change (_ :: product [xs.map fun v => (⟨τ,v⟩ : STm Φ Γ)]).mapM _ = _
+    rw [List.mapM_cons,row,ih]; rfl
+
+/-- Both branches of the option translation at the exact child fuel.
+The absent case is independent of whether the child is inhabited. -/
+theorem optionTerms {terms : List (Tm Φ Γ τ)}
+    (field : c.lay t = .ok τ) (child : tyVals n Φ Γ c t τ = .ok terms)
+    (small : ¬ terms.length > maxTyVals) :
+    tyVals (n+2) Φ Γ c (.option t) (.sum .bool τ) =
+      .ok (Tm.inl τ (Tm.boolLit false) :: terms.map (Tm.inr .bool)) := by
+  let pts := [Ty.bool,τ]
+  have first : branch n Φ Γ c pts (.sum .bool τ) ([],0) =
+      .ok [Tm.inl τ (Tm.boolLit false)] := by
+    change [([] : List (STm Φ Γ))].mapM (variantRow [] [.bool,τ] 0 (.sum .bool τ)) = _
+    have payload : payloadOf (Φ := Φ) (Γ := Γ) [] [] = .ok ⟨.bool,Tm.boolLit false⟩ := rfl
+    have inj : Tm.inject (Φ := Φ) (Γ := Γ) [.bool,τ] 0 ⟨.bool,Tm.boolLit false⟩ =
+        .ok (Tm.inl τ (Tm.boolLit false)) := by
+      let left : E (Tm Φ Γ .bool) → E (Tm Φ Γ (.sum .bool τ)) :=
+        fun r => do return Tm.inl τ (← r)
+      have cast : (Tm.boolLit (Φ := Φ) (Γ := Γ) false).at? .bool "a constructor's payload" =
+          .ok (Tm.boolLit false) := rfl
+      exact congrArg left cast
+    have row : variantRow (Φ := Φ) (Γ := Γ) [] [.bool,τ] 0 (.sum .bool τ) [] =
+        .ok (Tm.inl τ (Tm.boolLit false)) := by
+      simp only [variantRow,payload,inj,Bind.bind,Except.bind,Front.sumTy,Tm.at?,↓reduceDIte]; rfl
+    rw [List.mapM_cons,row]; rfl
+  have second : branch n Φ Γ c pts (.sum .bool τ) ([t],1) =
+      .ok (terms.map (Tm.inr .bool)) := by
+    have layout : [t].mapM c.lay = .ok [τ] := by rw [List.mapM_cons,field]; rfl
+    simp only [branch,layout,Bind.bind,Except.bind,List.zip_cons_cons,List.zip_nil_left,
+      List.mapM_cons,column,child,pure,Except.pure,List.mapM_nil,List.foldl_cons,
+      List.foldl_nil,List.length_map,Nat.one_mul,small,↓reduceIte]
+    exact optionRows terms
+  rw [tyVals.eq_def]
+  change variantVals (n+1) Φ Γ c (.option t) (.sum .bool τ) = _
+  rw [variantVals.eq_def]
+  have payload : c.payloadTys (.option t) = .ok pts := by
+    simp only [Cx.payloadTys,Cx.ctors,pure,Except.pure,Bind.bind,Except.bind,
+      List.mapM_cons,List.mapM_nil,field]
+    rfl
+  simp only [payload]
+  change (do
+    let per ← [(([] : List Check.Ty),0),([t],1)].mapM
+      (branch n Φ Γ c pts (.sum .bool τ))
+    return per.flatten) = _
+  rw [List.mapM_cons,List.mapM_cons,first,second]
+  simp [Bind.bind,Except.bind,pure,Except.pure]
+
 end Listed
 
 theorem ListedValues.option (child : ListedValues d a Φ Γ c t) :

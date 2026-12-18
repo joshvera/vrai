@@ -1290,6 +1290,29 @@ private theorem emptyAtomColumn {a : BodyLimits.ScanCx} {c : Cx}
     omega
   rwa [List.length_eq_zero_iff.mp empty] at read
 
+private theorem emptyOptionalColumn {a : BodyLimits.ScanCx} {c : Cx}
+    {Φ : FnTyEnv} {Γ : TyEnv} {id n : Nat} {name}
+    (same : c.st = a.st) (clear : c.st.opaqueTys = [])
+    (decl : c.st.types[id]? = some ⟨name,.atoms []⟩) :
+    tyVals (n+4) Φ Γ c (.option (.def_ id)) (.sum .bool .atom) =
+      .ok [Tm.inl .atom (Tm.boolLit false)] := by
+  have lay : c.lay (.def_ id) = .ok .atom := by
+    rw [Cx.lay,show Front.layDepth = (Front.layDepth-1)+1 from rfl,Front.lay.eq_def]
+    simp [clear,decl]; rfl
+  exact Listed.optionTerms lay (emptyAtomColumn same clear decl) (by change ¬ 0 > maxTyVals; decide)
+
+private theorem booleanOptionalColumn {c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} :
+    tyVals 4 Φ Γ c (.option .bool) (.sum .bool .bool) =
+      .ok [Tm.inl .bool (Tm.boolLit false),Tm.inr .bool (Tm.boolLit false),
+        Tm.inr .bool (Tm.boolLit true)] := by
+  have child : tyVals 2 Φ Γ c .bool .bool = .ok [Tm.boolLit false,Tm.boolLit true] := by
+    rw [tyVals.eq_def]
+    have dom : tyDom 1 Φ Γ c .bool =
+        .ok ⟨.set .bool,setLit .bool [Tm.boolLit false,Tm.boolLit true]⟩ := by
+      rw [tyDom.eq_def]; rfl
+    simp only [dom]; rfl
+  exact Listed.optionTerms rfl child (by change ¬ 2 > maxTyVals; decide)
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1359,6 +1382,7 @@ private theorem emptyAtomColumn {a : BodyLimits.ScanCx} {c : Cx}
     ``typedShadowChildren, ``rangeMapUnionChildren,
     ``Listed.Column.domain, ``Listed.Enumerates.column, ``Listed.Column.option, ``optionalSubsets,
     ``Listed.Column.length, ``Listed.Values.listed, ``Listed.Domain.values, ``emptyAtomColumn,
+    ``Listed.optionTerms, ``emptyOptionalColumn, ``booleanOptionalColumn,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

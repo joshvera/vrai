@@ -1,5 +1,13 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 238, identify the two translated option branches
+
+`Listed.optionTerms` proves the absent term and all present terms
+in constructor order from the actual child translation and the
+single-column product bound. The controls check exact outputs for
+an empty atom declaration and for both Boolean payloads. The
+integration audit verified 200 reports.
+
 ## Checkpoint 237, keep the column emitted by tyVals
 
 For Boolean, atom, range, set and map types, `Listed.Domain.values`
