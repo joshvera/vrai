@@ -15,7 +15,12 @@ variable {s t a z : St} {d : Nat} {te : TypeExpr} {ty : Check.Ty}
 private theorem display (ty : Check.Ty) : Keeps (· = s) (Check.showTy ty) := by
   induction ty using Check.showTy.induct <;> rw [Check.showTy]
   all_goals try unfold Check.defOf
-  all_goals lexical_effect
+  -- Use the local induction hypotheses even when expression imports
+  -- also provide Lexical.Safe.showTy, which only preserves scope.
+  all_goals run_tac
+    let g ← Lean.Elab.Tactic.getMainGoal
+    BodyExpr.Lexical.preserveProof `BoundOrigin.Display (fun goal => goal.assumption) g
+    Lean.Elab.Tactic.replaceMainGoal []
 
 theorem shownTypes {tys : List Check.Ty} {names}
     (run : (tys.mapM Check.showTy).run s = .ok (names,t)) : t = s :=
