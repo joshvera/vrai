@@ -190,6 +190,16 @@ theorem DerivedSite.operand {f k j id key σ}
   cases layout
   exact ⟨_,_,_,_,_,dep,sub,note⟩
 
+/-- The smaller checked value supplies both translations at the
+scanner's budget, including when the receiver is itself a call. -/
+theorem DerivedSite.receiverReady {f k j id key σ}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : k+1 ≤ fuel)
+    (go : SmallerValues rs Φ Γ c d) : BodyExpr.Ready k Φ Γ c e σ := by
+  obtain ⟨i,p,m,v,u,dep,sub,_⟩ := site.operand here plain fits
+  exact go (by omega) sub (by omega) site.scan.1
+
 theorem DerivedSite.finish {f} {k j id : Nat} {key : String} {σ : Ty}
     (site : DerivedSite c d b e f raw mid j k id key σ)
     (selected : BodyLimits.roots st = .ok rs)

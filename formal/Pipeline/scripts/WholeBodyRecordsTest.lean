@@ -2300,6 +2300,18 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
       (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) :=
   site.operand here plain (by omega)
 
+-- A getter on another field can pass the translated term directly.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x f g s t w raw mid result after Γ c τ depth k id key σ}
+    (here : Visit rs (d+1) b (.mk (.field (.mk (.field x g) t) f) s) w
+      raw mid result after (k+3) Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (site : DerivedSite c d b (.mk (.field x g) t) f raw mid depth k id key σ)
+    (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, tr k Φ Γ c (.mk (.field x g) t) = .ok ⟨σ,a⟩ :=
+  (site.receiverReady here plain (by omega) go).1
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4173,6 +4185,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DerivedSite.dispatch,
     ``DirectOperand.receiver, ``DerivedSite.receiverPlain,
     ``DerivedSite.operand,
+    ``DerivedSite.receiverReady,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
     ``Visit.writtenAt, ``Visit.namedRead,

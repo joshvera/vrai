@@ -2846,6 +2846,13 @@ layout used by dispatch. The child ends in the state consumed by
 `noteRes`. The control uses two units of slack between the selected
 path and the local scan, as at a let destination.
 
+## Checkpoint 264
+
+`DerivedSite.receiverReady` instantiates the smaller value induction
+at the exact receiver scan. This derives both `tr` and `trAt` with
+no restriction on receiver syntax. The control projects the computed
+receiver term when the selected path has extra fuel.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
