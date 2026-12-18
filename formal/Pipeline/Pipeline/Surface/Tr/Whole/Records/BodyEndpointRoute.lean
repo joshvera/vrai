@@ -170,6 +170,89 @@ inductive RemainingSite (g : Graph) (m : String) (st : Check.St)
       (same : leaf = .job (endpoint a key u) f (.value (.mk kind s))) (site : DispatchSite kind pos)
       (failure : Inherited (endpoint a key u) key x pos err) : RemainingSite g m st j leaf err
 
+open BodyHistory.Slots
+
+/-- The diagnostic address is fixed across a path. Its resolution
+occurrence can only be spent in the unit currently being visited. -/
+def Child.away (err : Problem) : Child → Prop
+  | .job a _ (.block _ b) => Good ((ordinaryName err.unit err.span).home a.unit) b
+  | .job a _ (.value x) | .job a _ (.action x) | .expected a _ x | .argument a _ _ x =>
+    Good ((ordinaryName err.unit err.span).home a.unit) x
+
+section
+variable {st : Check.St} {hist : History g m st} {selectedRoots : RequestRoots st}
+
+theorem OutsideDispatch.atBlock {idx q} (outside : OutsideDispatch hist err)
+    (atQ : At hist idx q) : Good ((ordinaryName err.unit err.span).home q.start.cur) q.item.body := by
+  obtain ⟨v,idx,hit⟩ := Option.bind_eq_some_iff.mp atQ.position
+  rw [(BodyExpr.Registry.blockMode hit).1]
+  exact outside.body (List.mem_of_getElem? idx) hit
+
+theorem OutsideDispatch.root {idx step r} (outside : OutsideDispatch hist err)
+    (selected : roots st = .ok selectedRoots)
+    (init : st.callables.get? selectedRoots.initial.key = some (.action [] selectedRoots.state))
+    (next : st.callables.get? selectedRoots.next.key = some (.action [selectedRoots.state] selectedRoots.state))
+    (member : RootAt selectedRoots idx step r) :
+    Good ((ordinaryName err.unit err.span).home r.unit) r.fn.body := by
+  obtain ⟨_,_,req,sig⟩ := member.request init next
+  have link := BodySound.rootLookup hist selected (BodySound.selectedTables selected) selected req sig
+  obtain ⟨j,q,_,atQ,key⟩ := pickRun hist link.hit
+  obtain ⟨item,unit,_⟩ := link.agree j q atQ key
+  rw [← item,← unit]
+  exact outside.atBlock atQ
+
+theorem OutsideDispatch.callee (outside : OutsideDispatch hist err)
+    (selected : roots st = .ok selectedRoots) (target : StatementSlot.BlockTarget st child) :
+    child.away err := by
+  cases target with
+  | @body fuel mode block a target =>
+    obtain ⟨_,fn,ps,r,found,called,rfl⟩ := target
+    have signed : signature (st.callables.get? a.key) = some ⟨ps,mode,r⟩ := by
+      rw [called]
+      cases mode <;> rfl
+    obtain ⟨_,q,atQ,key⟩ := callableCoverage hist selected signed
+    have seen := (declarationPreservation selected atQ).item
+    rw [key,found] at seen
+    obtain ⟨item,unit⟩ := Prod.mk.inj (Option.some.inj seen)
+    have clear := outside.atBlock atQ
+    rw [← item,← unit] at clear
+    exact clear
+
+end
+
+theorem DispatchSite.notAway {a : ScanCx} {pos}
+    (site : DispatchSite kind pos) (address : Located a pos err) :
+    ¬ Child.away err (.job a n (.value (.mk kind s))) := by
+  intro clear
+  have good := Good.ofMk (show Good ((ordinaryName err.unit err.span).home a.unit)
+    (Expr.mk kind s) from clear)
+  have named : ((ordinaryName err.unit err.span).home a.unit).named pos := by
+    cases site with
+    | member member =>
+      cases member with
+      | method => exact good.takeExprKind_method.2.1
+      | field => exact good.takeExprKind_field.2
+    | call => exact good.takeExprKind_call.1.ofMk.takeExprKind_path
+    | specialized => exact good.takeExprKind_call.1.ofMk.takeExprKind_genericPath.1
+  exact named ⟨address.unit.symm,rfl⟩ address.site.symm
+
+/-- Both residual routes must spend a name excluded from every
+committed block, constant value and declaration type. Use the
+diagnostic itself so a change of recording owner cannot hide the site. -/
+theorem RemainingSite.excluded {st : Check.St} {hist : History g m st} {rs : RequestRoots st}
+    (miss : RemainingSite g m st j leaf err) (p : Phases hist) (selected : roots st = .ok rs) :
+    OutsideDispatch hist err ∧ ¬ leaf.away err := by
+  cases miss with
+  | name _ state _ same _ plain address read _ _ =>
+    subst st leaf
+    refine ⟨read.outside p selected address,?_⟩
+    rcases plain with member | ⟨_,_,_,rfl,rfl⟩
+    · exact (DispatchSite.member member).notAway address
+    exact DispatchSite.call.notAway address
+  | inherited state _ same site failure =>
+    subst st leaf
+    exact ⟨failure.read.outside p selected failure.address,site.notAway failure.address⟩
+
 theorem RecursiveSite.route {st : Check.St} {chosen : RequestRoots st}
     (site : RecursiveSite g m st i j leaf err)
     (hc : Check.checkModel g m true = .ok st) (selected : roots st = .ok chosen)
