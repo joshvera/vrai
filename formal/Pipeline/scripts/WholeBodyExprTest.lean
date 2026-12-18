@@ -91,6 +91,21 @@ theorem constantNestedProjection {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   obtain rfl := List.mem_singleton.mp member
   exact .number (.digits .pos)
 
+-- The operand is outside the Boolean operator-chain induction.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantNotIndex {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e : Span} :
+    let values := Expr.mk (.seq [.mk (.bool false) a]) b
+    let selected := Expr.mk (.index values (.mk (.int 0) c)) d
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ
+      (.mk (.unary .not selected) e) := by
+  intro values selected
+  apply ConstantTree.replay
+  refine .invert (.index (.seq ?_) (.number (.digits .pos)))
+  intro x mem
+  obtain rfl := List.mem_singleton.mp mem
+  exact .boolean .literal
+
 -- A repeated key forces the second value under the guard. Replay
 -- supplies translation even though evaluating this map must fail.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1088,11 +1103,13 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantRegion.unhinted,
     ``ComponentReplay.index,
     ``ComponentReplay.component,
+    ``ComponentReplay.invert,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
     ``constantNestedIndex,
     ``constantNestedProjection,
+    ``constantNotIndex,
     ``ConstantTree.replay,
     ``constantNestedTuple,
     ``ConstantPath.replay,

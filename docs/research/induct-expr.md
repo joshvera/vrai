@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 418
+# F0019 expression induction, #440 checkpoint 419
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 419, Boolean negation over computed operands
+
+`ComponentReplay.invert` recovers the operand type from the unhinted
+check and the recorded Boolean slot. The scanner rules out bitwise
+negation. `constantNotIndex` exercises a sequence read outside the
+Boolean chain grammar. The gate checks 1,289 expression axiom reports
+with 13 obligations remaining.
 
 ### Checkpoint 418, replay tuple projections
 

@@ -1623,6 +1623,36 @@ theorem ComponentReplay.component {q : BodyLimits.ScanCx} {idx pos}
         Bind.bind,Except.bind,Pure.pure,Except.pure,mapped,translated]
       exact fieldAt atIndex t
 
+/-- A negated Boolean may come from a projection or an index.
+Use the scanner's exclusion of bitwise negation and the actual
+unhinted check, without requiring a Boolean operator chain. -/
+theorem ComponentReplay.invert {q : BodyLimits.ScanCx} (child : ComponentReplay q Φ Γ x) :
+    ComponentReplay q Φ Γ (.mk (.unary .not x) s) := by
+  intro d b w v z τ j n mark depth run good reg pairs layout scan
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    have read := reg.resultLayout run layout
+    obtain ⟨rfl,_,hit,_,m,cost,seen⟩ := constantNotChild (reg.slots.checked run good) read scan
+    have plain := pairs.plain .boolean read (BodyLimits.Failure.valueSite scan).1
+    simp only [_root_.Surface.Expr.sp] at plain
+    have fuel : n = m+2 := by
+      simp [valueBudget,BodyLimits.Failure.charge,plain] at cost
+      omega
+    subst n
+    obtain ⟨i,_,_,_,trace⟩ := traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      have form : BodyLayout.Operand.Single (.unary .not x) x := .unary
+      obtain ⟨arg,checked⟩ := form.visit (by intro _ eq; cases eq) body
+      have region := (reg.body trace).single form
+      have ty := Option.some.inj ((region.unhinted checked).symm.trans hit)
+      obtain ⟨_,term⟩ := (child (mark := mark) (depth := depth) checked Index.Good.none
+        region (pairs.single form) (τ := .bool) (by rw [ty]; rfl) seen).2
+      exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain term⟩
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
@@ -1993,6 +2023,7 @@ inductive ConstantTree : SExpr → Prop where
       ConstantTree (.mk (.range lo hi closed) s)
   | index {x key s} : ConstantTree x → ConstantTree key → ConstantTree (.mk (.index x key) s)
   | component {x i p s} : ConstantTree x → ConstantTree (.mk (.component x i p) s)
+  | invert {e sp} : ConstantTree e → ConstantTree (.mk (.unary .not e) sp)
   | map {ps s} : (∀ e ∈ entries ps, ConstantTree e) → ConstantTree (.mk (.map ps) s)
 
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
@@ -2001,6 +2032,7 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
   | range _ _ left right => exact ComponentReplay.range left right
   | index _ _ base key => exact ComponentReplay.index base key
   | component _ base => exact ComponentReplay.component base
+  | invert _ child => exact ComponentReplay.invert child
   | map _ ih => exact ComponentReplay.map (fun e mem Δ => ih e mem (Γ := Δ))
   | tuple _ ih => exact ComponentReplay.tuple (fun e mem => ih e mem)
   | @seq xs _ _ ih =>
