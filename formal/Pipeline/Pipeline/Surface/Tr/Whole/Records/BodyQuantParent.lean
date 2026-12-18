@@ -975,6 +975,18 @@ theorem binderEntry {e : SExpr}
   have entered := here.toFrame.entered entry
   exact ⟨entered.unit,entered.owner,(visitScope Γ here.path).1,entered.recording,entered.scope⟩
 
+/-- For a single name ranging over an expression, binderDom reads the
+pattern table but returns the translated set unchanged. Its caller
+already knows the layout from the checked result. -/
+theorem BinderScan.valueDomain {e : SExpr} {a : BodyLimits.ScanCx}
+    {pos : Span} {visit : BodyLimits.ValueVisit} {σ : Ty}
+    (site : BinderScan a visit (k+2) (.mk p (.in_ e) pos)) (same : a.toCx = cx)
+    (child : ∃ u, tr k Φ Γ cx e = .ok ⟨.set σ,u⟩) :
+    ∃ stored, DomainChild k Φ Γ cx p.sp (.in_ e) stored σ := by
+  obtain ⟨_,_,⟨stored,read,_⟩,_⟩ := site
+  subst cx
+  exact ⟨stored,read,child⟩
+
 structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
     (cx : Cx) (before after : St) (x : _root_.Surface.Ident) (pos : Span)
     (dom : _root_.Surface.Domain) (value : SExpr) (w : Option Check.Ty) : Prop where
@@ -982,13 +994,12 @@ structure NameMapInputs (st : St) (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv)
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) →
       Front.lay st Front.layDepth t = some σ →
-      PatternHistory m cx pos ∧
       match dom with
       | .in_ e => ∀ i a, d = i+2 →
           (Check.exprAt i e ((mapWants w).1.map .set)).run s = .ok (a,b) →
           a.ty = .set t → BodyLimits.Scanned l cx k (.value e) →
           ∃ u, tr k Φ Γ cx e = .ok ⟨.set σ,u⟩
-      | .type _ => TypedInputs l k Φ Γ cx cx t σ
+      | .type _ => PatternHistory m cx pos ∧ TypedInputs l k Φ Γ cx cx t σ
   body : ∀ s t b m u a y σ ξ, Check.enter.run before = .ok ((),s) →
       (Check.domainWantAt d dom (mapWants w).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
@@ -1018,16 +1029,18 @@ theorem scannedMapName {x y : _root_.Surface.Ident} {kp path binder : Span}
   obtain ⟨same,paid,a,base,site,child⟩ := nameMapScan plain scan
   refine checkedMapName here plain read same sep ?_ ?_
   · intro s t b m σ entry run note layout
-    obtain ⟨hist,ih⟩ := domain s t b m σ entry run note layout
+    have ih := domain s t b m σ entry run note layout
     have frame := afterNote (domainWantFrame (binderEntry here entry) run) note
-    obtain ⟨read,_,_⟩ := site.checked (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
-      (congrArg Cx.key base.symm) note frame.recording frame.unit frame.owner hist
-    refine ⟨frame,read,?_⟩
+    refine ⟨frame,?_⟩
     cases dom with
     | in_ e =>
       obtain ⟨i,u,depth,expr,set⟩ := mapDomainValue run
-      exact ih i u depth expr set (child k e (site.2.2.2.1 e rfl))
+      exact site.valueDomain base (ih i u depth expr set (child k e (site.2.2.2.1 e rfl)))
     | type te =>
+      obtain ⟨hist,ih⟩ := ih
+      obtain ⟨read,_,_⟩ := site.checked (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
+        (congrArg Cx.key base.symm) note frame.recording frame.unit frame.owner hist
+      refine ⟨t,read,?_⟩
       rw [← here.finalState] at layout
       exact typedChild site base (congrArg Cx.st base.symm) (congrArg Cx.unit base.symm)
         (congrArg Cx.key base.symm) read layout ih

@@ -1658,6 +1658,36 @@ theorem plainBooleanTupleValue {start finish : Check.St} {cx : Cx} {l d k : Nat}
   have same := congrArg (fun q : Cx => q.wantAtRec q.unit val) path.caller
   exact (need .boolean (same.trans plain)).elim
 
+/-- For a map over a checked set expression, the parent result
+determines the key layout. The scan supplies the pattern read.
+The sole recursive translation below is the set expression. -/
+theorem namedMapAtValueDomain {st b mid out : Check.St} {rs : BodyLimits.RequestRoots st}
+    {cx : Cx} {l d k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {x y : _root_.Surface.Ident} {pos val path kp key binder sp : Span}
+    {e : SExpr} {w : Option Check.Ty} {raw v : Check.V}
+    (here : BodyExpr.BodyUse rs (d+2) b
+      (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) (.mk (.bool true) val)
+        [.mk (.mk (.path ⟨[x],path⟩) pos) (.in_ e) binder]) sp) w raw mid v out (k+2) Φ Γ cx τ)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (leaf : cx.wantAtRec cx.unit val = none)
+    (budget : BodyExpr.PathBudget rs cx)
+    (scan : BodyLimits.Scanned (l+1) cx (k+2) (.value (.mk
+      (.mapOf (.mk (.path ⟨[y],kp⟩) key) (.mk (.bool true) val)
+        [.mk (.mk (.path ⟨[x],path⟩) pos) (.in_ e) binder]) sp)))
+    (child : ∀ s t z σ i a, Check.enter.run b = .ok ((),s) → d = i+2 →
+      (Check.exprAt i e ((mapWants w).1.map .set)).run s = .ok (a,z) → a.ty = .set t →
+      Front.lay st Front.layDepth t = some σ → BodyLimits.Scanned l cx k (.value e) →
+      BodyExpr.Ready k Φ Γ cx e (.set σ)) :
+    BodyExpr.Ready (k+2) Φ Γ cx (.mk (.mapOf (.mk (.path ⟨[y],kp⟩) key) (.mk (.bool true) val)
+      [.mk (.mk (.path ⟨[x],path⟩) pos) (.in_ e) binder]) sp) τ := by
+  refine scannedMapName here plain (layoutAtUse here budget) scan ⟨?_,?_⟩
+  · intro s t z m σ entry run note layout i a depth checked set paid
+    exact (child s t z σ i a entry depth checked set layout paid).1
+  · intro s t z m u a finish σ ξ entry run note bind leave keyTy frame separate op
+    refine ⟨fun _ h => by contradiction,?_⟩
+    intro _ need _
+    exact (need .boolean leaf).elim
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -4042,7 +4072,7 @@ theorem tupleValueContexts :
     ``membershipReached, ``membershipAtUse, ``memberProbeAndExit,
     ``widthAtUse, ``widthProbeDomain, ``pendingScan, ``widthPending, ``widthChoice,
     ``UnionPrefix.caller, ``FilterRun.frame, ``ProjectionVisits.inputs, ``plainBooleanProjection,
-    ``plainBooleanNameMap,
+    ``plainBooleanNameMap, ``BinderScan.valueDomain, ``namedMapAtValueDomain,
     ``pendingAtUse, ``optionSetJoin, ``choiceAtJoin,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``noSumInner, ``sumReached,
     ``widthProbeNoTrace,

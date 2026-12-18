@@ -230,7 +230,8 @@ theorem mapNameRun (matchKey : y.text = x.text)
     exact ⟨s,t,b,m,u,a,_,enter,check,note,write,body,rfl,leave⟩
 
 /-- The post-frame follows from the checked key write. The only
-pattern lookup is the observation in DomainChild at this notePat. -/
+pattern lookup is the observation in DomainChild. Its stored type
+is used by type domains. Value domains use the checked key layout. -/
 theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.V} {τ : Ty}
     (here : BodyExpr.BodyUse rs (d+2) before
       (.mk (.mapOf (.mk (.path ⟨[y],keyPath⟩) key) value
@@ -241,7 +242,7 @@ theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.
       (Check.domainWantAt d dom (mapWants want).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) →
       Front.lay st Front.layDepth t = some σ →
-      BodyStmt.Frame m Γ cx ∧ DomainChild k Φ Γ cx pos dom t σ)
+      BodyStmt.Frame m Γ cx ∧ ∃ stored, DomainChild k Φ Γ cx pos dom stored σ)
     (child : ∀ s t b m u a w σ ξ, Check.enter.run before = .ok ((),s) →
       (Check.domainWantAt d dom (mapWants want).1).run s = .ok (t,b) →
       (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
@@ -257,7 +258,7 @@ theorem checkedMapName {st z : St} {rs : BodyLimits.RequestRoots st} {v : Check.
   have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
   rw [result] at layout
   obtain ⟨σ,ξ,rfl,keyTy,valTy⟩ := mapLayout layout
-  obtain ⟨frame,term⟩ := domain s t b m σ enter check note keyTy
+  obtain ⟨frame,_,term⟩ := domain s t b m σ enter check note keyTy
   have post := frame.afterChoice (Δ := Γ) sep (fun _ _ => rfl) write
     (show Front.lay cx.st Front.layDepth t = some σ by rw [here.finalState]; exact keyTy)
   exact mapOfName plain read matchKey term

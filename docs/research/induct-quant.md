@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 164, use the scanned pattern read for expression-backed map keys
+
+For a named map, `layoutAtUse` supplies the parent read from
+`BodyExpr.typeHistory`. The checked map result fixes the key
+layout used for both the domain cast and the bound value. With an
+`in` domain, `binderDom` returns the set expression unchanged and
+the translator discards the accompanying pattern type.
+`BinderScan.valueDomain` supplies the required presence from the
+scan. The binder write and frame still use the checker's element
+type. Type domains still use `PatternHistory` for the type passed to
+`typeDom`.
+
+`namedMapAtValueDomain` proves readiness with only the domain
+child translation at a plain Boolean projection. The focused
+check verified 672 reports and 53 output checks.
+
 ## Checkpoint 163, derive tuple-map values after the last field write
 
 `KeyPrefix.caller` preserves the recording caller across the key
