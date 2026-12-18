@@ -372,6 +372,27 @@ checks the second alternative after a conditional first test and a
 fuel failure at the second pattern's span. The gate includes eighteen
 records modules and audits 115 public results.
 
+## Step scrutinee storage and dispatch
+
+[Step storage](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordStorage.lean)
+counts the scrutinee at the end of the selected statement prefix.
+The declaration walk has room for one occurrence of this expression
+key. The prefix leaves the slot free and all source arms preserve
+the write, including arms that translation skips. The result supplies
+`Slots.committed` with its local proof. `stepScrutineeRead` recovers
+the declaration key through the same statement path. Since the
+checker supplies no expected type, the final read agrees exactly
+with the type passed to the arm loop.
+
+[Step dispatch](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordQueues.lean)
+uses that read for both strategies. `orderedStepMatch` supplies a
+translation or a queue limit for a nonvariant or whole-value binder.
+`flatStepMatch` derives payload readiness at each visited constructor
+and only invokes the ordered induction on a completed refusal.
+The failure result retains the first rejected probe. A fuel failure
+there still needs a source span. Both proofs require the scrutinee
+term and layout and the smaller body translations.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
