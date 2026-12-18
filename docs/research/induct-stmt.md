@@ -1243,7 +1243,7 @@ equation for the initializer in both statement modes. It derives the
 checked scrutinee type, layout and arm plan from the selected scan.
 The result read follows from slot survival and the supplied layout.
 The conversion marker, caller frame, fuel bound, recursive translations
-and `PhaseInputs` remain inputs to this theorem.
+and declaration setup (`Model.Setup`) remain inputs to this theorem.
 
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
@@ -1311,9 +1311,9 @@ from a formula body even when the pattern has no resolution site.
 recover the mode after direct visits and the first queue drain. No
 assignment or checked body can have that home. `Model.modelInterval`
 uses the registry, that mode and the duplicate-free exit order from
-the selected run. Its remaining premise is the walk for
-`Check.lowerModel false`. The adapter `Model.phaseInputs` uses the
-source charge for declaration setup and the committed job for the
+the selected run. `Model.lowering` supplies the walk for
+`Check.lowerModel false`. The adapter `Model.phaseInputsOfSetup` uses
+the source charge for declaration setup and the committed job for the
 model interval.
 
 `Model.temporal` covers the recursive formula cases under
@@ -1356,6 +1356,13 @@ the same spec lookup and collection results. `Model.behaviorChoice`
 covers imported and local behavior and stateless allocation. The gate
 checks the selected action keys and fairness slots, all three conflicting
 settings and the synthetic state for assumptions alone.
+
+`Model.lowering` follows the checks between behavior selection and
+the model suffix, including the action settings and five predicate
+lists. `Inputs.translateLet` and the gate's `matchLetReads` now take
+`Model.Setup` alone for the outer phases. The control reaches an
+inline probability predicate after the setting checks, preserves a
+prior binding and rejects a one-state step constraint.
 
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`

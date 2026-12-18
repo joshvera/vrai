@@ -3524,7 +3524,7 @@ theorem matchAssignmentApart {rs : RequestRoots st} {act d b xs tail n Γ c endS
   exact charge.assignment ph (by rw [here.finalState]; exact BodyLimits.roots_spanInjective selected)
     found hit
 
-open BodyStmt BodyStmt.Guard.Observed BodyHistory BodyHistory.Slots in
+open BodyStmt BodyStmt.Guard.Observed in
 /-- At the boundary of a selected initializer the watched arm slot
 starts empty and its post-match read survives the entire suffix. -/
 theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat ann pos}
@@ -3534,15 +3534,11 @@ theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat
       (.let_ pat ann (.mk (.match_ x arms) s) pos :: xs) tail n Γ c)
     (start : BeforeRhs (p := pat) act d b ann (.mk (.match_ x arms) s) w z)
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run z = .ok (v,u))
-    (setup : ∀ {sp g m} {h : History g m c.st} (ph : Phases h), BodyCharge c.st c.unit sp →
-      BodyHistory.Slots.Tables (BodyStmt.Guard.Observed.site (scanCx c) sp) ph.declared ∧
-      Interval (scanCx c) sp h.source ph.declared)
-    (lower : ∀ {sp}, BodyHistory.Slots.Tables (BodyStmt.Guard.Observed.site (scanCx c) sp) c.st →
-      Model.Walk (scanCx c) sp 0 (Check.lowerModel false))
+    (setup : Model.Setup (scanCx c))
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms) :
     slot (scanCx c) p.sp z = none ∧ slot (scanCx c) p.sp c.st = slot (scanCx c) p.sp u := by
   obtain ⟨_,pre,post⟩ := matchIntervals selected here start run
-    (Model.phaseInputs (c := scanCx c) setup lower) mem (fun _ => patternCost p)
+    (Model.phaseInputsOfSetup setup) mem (fun _ => patternCost p)
   exact ⟨vacant pre,survives post⟩
 
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
@@ -4135,6 +4131,35 @@ open BodyHistory.Slots in
       out.stateTy == some (.def_ seed.types.size) && out.patternRoles.isEmpty do
     throw <| IO.userError "stateless behavior lost its synthetic type or recorded a pattern"
   IO.println "Checked imported behavior ownership, conflicting settings and stateless allocation"
+
+  let setting := fun (key target : String) (i : Nat) =>
+    _root_.Surface.ModelEntry.set ⟨key,i,i+key.length⟩
+      (name target ⟨i+20,i+20+target.length⟩) ⟨i,i+29⟩
+  let checks := [initEntry,nextEntry,assumptions,
+    setting "hidden" "hide" 5840,setting "inputs" "send" 5870,
+    setting "environment" "hide" 5900,setting "log" "line" 5930,
+    setting "invariants" "valid" 5960,setting "inductive" "valid" 5990,
+    setting "constraints" "valid" 6020,setting "step_properties" "pair" 6050,
+    setting "view" "valid" 6080,setting "terminal" "valid" 6110,
+    _root_.Surface.ModelEntry.set ⟨"properties",6140,6150⟩ prob ⟨6140,6170⟩]
+  let steps := (calls.insert "hide" (.action [.bool] .bool)).insert "send" (.action [.bool] .bool)
+  let funcs := (steps.insert "line" (.action [.bool,.int] .bool)).insert "assume" (.fn [] .bool)
+  let visit := fun key => (Check.lowerModel false).run { seed with
+    model := { seed.model with entries := checks ++ [setting "step_constraints" key 6170] }
+    stepped := seed.stepped.insert "step" ["hide","send"]
+    callables := (funcs.insert "valid" (.fn [.bool] .bool)).insert "pair" (.fn [.bool,.bool] .bool)
+    patternRoles := seed.patternRoles.insert (none,0,5347,5348) (.bool,.binding) }
+  let .ok (result,z) := visit "pair"
+    | throw <| IO.userError "model settings did not reach the inline probability property"
+  unless result.invariants == ["valid"] && result.inductive_ == ["valid"] &&
+      result.stepProperties == ["pair"] && result.properties == ["property 1"] &&
+      z.resAt.get? (0,6190,6194) == some (.fn "pair") &&
+      [5347,5266].all (fun i => z.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding)) do
+    throw <| IO.userError "model validation lost predicate results or a pattern observation"
+  let .error wrong := visit "valid" | throw <| IO.userError "one-state step constraint accepted"
+  unless wrong.msg == "valid must be fn(self, next: State) -> Bool to be one of the step_constraints" do
+    throw <| IO.userError s!"unexpected step constraint diagnostic: {wrong.msg}"
+  IO.println "Checked model setting visits, predicate arities and survival through property lowering"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4776,6 +4801,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.stateless,
   ``BodyStmt.Guard.Observed.Model.behaviorChoice,
   ``BodyStmt.Guard.Observed.Model.stateType,
+  ``BodyStmt.Guard.Observed.Model.predicates,
+  ``BodyStmt.Guard.Observed.Model.lowering,
+  ``BodyStmt.Guard.Observed.Model.phaseInputsOfSetup,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
