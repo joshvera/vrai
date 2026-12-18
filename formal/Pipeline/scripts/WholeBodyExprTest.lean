@@ -521,6 +521,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Element.lexicalEq, ``PairPosition.lexicalEq, ``MemberOrder.lexicalStates,
     ``Slot.lexicalEq, ``Spine.lexicalEq, ``ArithSpine.lexicalEq,
     ``TypedOp.Spine.lexicalEq, ``VisitPath.localsOrArm,
+    ``RowAt.absentBefore, ``flatLocalLoss, ``FieldWrites.boundNames,
+    ``FieldWrites.reflects,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

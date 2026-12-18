@@ -366,4 +366,79 @@ theorem VisitPath.localsOrArm {actual e} (path : VisitPath rs c actual d b e w n
       .arm parent direct child schedule recorded input row scope scan run layout visit,ih,bad⟩
   | _ => assumption
 
+/-- No arm check can erase a name that was visible after the
+scrutinee. The pattern writes only into the new head scope. -/
+theorem RowAt.absentBefore {arms input target pat e hint name}
+    (row : RowAt d arms input target b w pat e a u hint)
+    (absent : BodyBindings.visible u name = none) :
+    BodyBindings.visible b name = none := by
+  obtain ⟨_,_,_,start,_,_,before,_,entered⟩ := row.start
+  obtain ⟨_,run⟩ := row.pattern
+  cases entered
+  obtain ⟨added,changed,_⟩ := BodyRecords.patternBindings run (sc := [])
+    (rest := start.body.scopes) rfl
+  unfold BodyBindings.visible at absent ⊢
+  rw [changed] at absent
+  simp only [List.findSome?_cons,List.append_nil] at absent
+  rw [← before.restore.1]
+  cases h : added.lookup name <;> rw [h] at absent
+  · exact absent
+  · contradiction
+
+/-- A flat target can disagree only at a name in the selected
+constructor's binding list, regardless of duplicate spellings. -/
+theorem flatLocalLoss {arms input target pat e hint} {binds : List (Nat × String)}
+    (row : RowAt d arms input target b w pat e a u hint)
+    (prev : ReflectsLocals b c)
+    (lost : ¬ ReflectsLocals u (binds.foldl (fun scope item => scope.bind item.2) c)) :
+    ∃ item ∈ binds, BodyBindings.visible u item.2 = none := by
+  apply Classical.byContradiction
+  intro none
+  apply lost
+  intro name absent
+  have old := prev name (row.absentBefore absent)
+  clear row lost prev
+  induction binds generalizing c with
+  | nil => exact old
+  | cons item rest ih =>
+    have ne : name ≠ item.2 := by
+      rintro rfl
+      exact none ⟨_,.head _,absent⟩
+    apply ih (c := c.bind item.2)
+    · exact fun ⟨y,mem,miss⟩ => none ⟨y,.tail _ mem,miss⟩
+    · simp only [Cx.bind,Cx.bindVar,List.lookup_cons,beq_eq_false_iff_ne.mpr ne,old]
+
+theorem FieldWrites.boundNames {binds : List (Nat × String)}
+    (writes : FieldWrites fs binds a z) :
+    ∀ item ∈ binds, BodyBindings.visible z item.2 ≠ none := by
+  suffices ∀ name, BodyBindings.visible z name = none →
+      BodyBindings.visible a name = none ∧ ∀ item ∈ binds, name ≠ item.2 from
+    fun item mem absent => (this item.2 absent).2 item mem rfl
+  induction writes with
+  | nil => exact fun _ absent => ⟨absent,by simp⟩
+  | @cons i x f s u binds hit tail ih =>
+    intro name absent
+    obtain ⟨old,later⟩ := ih name absent
+    rw [BodyBindings.visiblePush] at old
+    split at old
+    · contradiction
+    rename_i ne
+    refine ⟨old,?_⟩
+    intro item mem
+    rcases List.mem_cons.mp mem with rfl | rest
+    · exact ne
+    exact later item rest
+
+/-- When the selected payload and checker row have the same visible
+names, shadowing in either order does not affect absence. -/
+theorem FieldWrites.reflects {binds : List (Nat × String)} {arms input target pat e hint}
+    (writes : FieldWrites fs binds a z) (row : RowAt d arms input target b w pat e a u hint)
+    (prev : ReflectsLocals b c) (back : ∀ name, BodyBindings.visible u name = none →
+      BodyBindings.visible z name = none) :
+    ReflectsLocals u (binds.foldl (fun scope item => scope.bind item.2) c) := by
+  apply Classical.byContradiction
+  intro lost
+  obtain ⟨item,mem,absent⟩ := flatLocalLoss row prev lost
+  exact writes.boundNames item mem (back _ absent)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
