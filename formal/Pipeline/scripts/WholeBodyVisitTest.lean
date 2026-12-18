@@ -1409,6 +1409,77 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
   check (.bv false 8) (.bv false 8) (.mk (.set [name "y" 6, name "y" 9]) ⟨5,11⟩) [6,9]
   IO.println "Checked membership through context, domain, range and bitvector set visits"
 
+#eval show IO Unit from do
+  let x := Expr.mk (.path ⟨[⟨"x",1,2⟩],⟨1,2⟩⟩) ⟨1,2⟩
+  let check := fun (t : Check.Ty) (kind : ExprKind) => do
+    let .ok (_,start) := (Check.bind "x" t).run emptyContext.st
+      | throw <| IO.userError "failed to bind the operand"
+    let root := Expr.mk kind ⟨0,4⟩
+    let .ok (_,st) := (Check.exprAt 48 root none).run start
+      | throw <| IO.userError "projection or unary operand did not check"
+    let cx := { emptyContext with st }
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "scanner rejected the recorded operand"
+    let broken := { cx with st := { st with resAt := st.resAt.erase (0,1,2) } }
+    let .error ⟨.missingRecord,0,_,⟨1,2⟩,_⟩ := visit 24 broken 32 (.value root)
+      | throw <| IO.userError "scanner missed the operand resolution"
+  check (.tuple [.int,.bool]) (.component x 0 ⟨3,4⟩)
+  check .int (.unary .neg x)
+  check .bool (.unary .not x)
+  let arg := Expr.mk (.int 128) ⟨1,4⟩
+  let root := Expr.mk (.unary .neg arg) ⟨0,4⟩
+  let .ok (_,st) := (Check.exprAt 48 root (some (.bv true 8))).run emptyContext.st
+    | throw <| IO.userError "the signed minimum did not check"
+  let cx := { emptyContext with st }
+  unless BodyLimits.typed cx.toCx arg.sp == none do
+    throw <| IO.userError "the signed minimum no longer skips the positive operand"
+  let .ok () := visit 24 cx 32 (.value root)
+    | throw <| IO.userError "scanner demanded the skipped positive operand"
+  IO.println "Checked projection and unary visits including the signed minimum"
+
+#eval show IO Unit from do
+  let name := fun text off =>
+    let pos := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨text,off,off+1⟩],pos⟩) pos
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the collection element"
+  let check := fun (kind : ExprKind) (want : Option Check.Ty) (ty : Check.Ty)
+      (sites : List Nat) => do
+    let root := Expr.mk kind ⟨0,19⟩
+    let .ok (v,st) := (Check.exprAt 64 root want).run start
+      | throw <| IO.userError "collection elements did not check"
+    unless v.ty == ty do throw <| IO.userError "unexpected inferred collection type"
+    let cx := { emptyContext with st }
+    let .ok () := visit 32 cx 64 (.value root)
+      | throw <| IO.userError "scanner rejected recorded collection elements"
+    for off in sites do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 32 broken 64 (.value root)
+        | throw <| IO.userError "scanner missed a deleted collection resolution"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "scanner lost the collection element's source span"
+    return cx
+  let empty := Expr.mk (.set []) ⟨1,3⟩
+  let .error _ := (Check.exprAt 64 empty none).run start
+    | throw <| IO.userError "the first element must need context"
+  let items := [empty,Expr.mk (.set [name "x" 6]) ⟨5,8⟩,Expr.mk (.set [name "x" 12]) ⟨11,14⟩]
+  for (kind,ty) in [(ExprKind.seq items,Check.Ty.seq (.set .bool)),(.set items,.set (.set .bool))] do
+    for want in [none,some ty] do
+      let cx ← check kind want ty [6,12]
+      unless BodyLimits.typed cx.toCx empty.sp == some (.set .bool) do
+        throw <| IO.userError "the empty first element lost its inferred type"
+      let broken := { cx with st := { cx.st with tyAt := cx.st.tyAt.erase (0,1,3) } }
+      let .error ⟨.missingRecord,0,_,⟨1,3⟩,_⟩ :=
+          visit 32 broken 64 (.value (.mk kind ⟨0,19⟩))
+        | throw <| IO.userError "scanner missed the deleted contextual type"
+  let x := name "x"
+  let pairs := [(x 1,x 5),(x 10,x 15)]
+  for (kind,ty) in [(ExprKind.map pairs,Check.Ty.map .bool .bool),
+      (.tuple [x 1,x 5,x 10,x 15],.tuple [.bool,.bool,.bool,.bool])] do
+    for want in [none,some ty] do
+      let _ ← check kind want ty [1,5,10,15]
+  IO.println "Checked reordered set and sequence inference, tuple slots and both map columns"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1470,6 +1541,11 @@ end Bindings
     ``Operand.Direct.other, ``ValueRecording.binary,
     ``Operand.recordedPair, ``Operand.rangePair, ``Operand.indexPair,
     ``ValueRecording.membership, ``MemberVisit.source, ``MemberVisit.edgeOf, ``ValueRecording.memberChild,
+    ``Operand.Single.region, ``Operand.Single.visit, ``Operand.Single.form, ``Operand.Single.step,
+    ``Operand.focusItem, ``Operand.Order.progress, ``Operand.Order.indices, ``Operand.Order.safe,
+    ``Operand.Order.select, ``Operand.Elements.walks, ``Operand.Elements.child, ``Operand.Elements.recorded,
+    ``Operand.Same.recorded, ``Operand.setItem, ``Operand.seqItem, ``Operand.tupleItem, ``Operand.mapItem,
+    ``CollectionLiteral.itemRecording, ``CollectionLiteral.fromEdge,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
