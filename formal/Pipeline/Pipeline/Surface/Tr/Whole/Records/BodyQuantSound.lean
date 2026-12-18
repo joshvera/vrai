@@ -79,12 +79,13 @@ theorem selectedMembership {p : Input} {rs : RequestRoots p.st} {d n : Nat} {c :
     {b mid out : St} {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
     {l : SExpr} {xs : List SExpr} {sp setPos : Span}
     (selected : BodySound.Selected p rs)
-    (here : BodyExpr.ExprReached rs d b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+    (here : BodyExpr.BodyUse rs d b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
       (some .bool) raw mid v out n Φ Γ c τ)
     (shallow : ¬ PendingWrite (d+2))
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
     BodyExpr.Ready n Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
+  have here := statementReached here shallow
   have top := here.path.depth.1
   unfold PendingWrite at shallow
   by_cases depth : d+2 = checkDepth-1
@@ -105,7 +106,7 @@ theorem selectedGuard {p : Input} {rs : RequestRoots p.st} {i n : Nat} {c : Cx}
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
     BodyExpr.Ready (n+1) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
-  exact selectedMembership selected here (by unfold PendingWrite; omega) lhs rhs
+  exact selectedMembership selected here.useBody (by unfold PendingWrite; omega) lhs rhs
 
 structure ExpressionInputs (rs : RequestRoots st) : Prop where
   cases : ∀ {step d b ss tail n Γ c}, StmtReached rs step d b ss tail n Γ c → ValueInputs rs c

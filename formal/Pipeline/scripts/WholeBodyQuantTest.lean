@@ -3848,7 +3848,7 @@ theorem tupleValueContexts :
     ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
     ``visitSurvives, ``matchingCollectionLayout, ``returnedCollectionWrite, ``pendingCollectionWrites,
-    ``scannedMembership, ``ValueInputs.cases,
+    ``scannedMembership, ``innerDepth, ``statementReached, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
     ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,
     ``mapDomainValue, ``visitScope, ``reachedLayout, ``tupleRead, ``UnionScan.children,

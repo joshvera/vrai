@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 142, recover the trace from the body induction
+
+[innerDepth](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+bounds every finish without a full trace using the actual parent visit.
+The typed case distinguishes the first pair from a later accumulator.
+Even a width probe requires a parent at depth `d+5`, strictly below
+`checkDepth`. Consequently `statementReached` obtains the full trace
+at either statement depth.
+
+`selectedMembership` now consumes `BodyUse` directly. The predicate
+control supplies only that form and the guard control uses the full
+visit projection. Both passed, along with 628 quantifier axiom reports,
+53 output checks and seven integration reports. Nested non-full
+finishes still need classification.
+
 ## Checkpoint 141, one rule for selected statement membership
 
 [selectedMembership](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)

@@ -11,12 +11,12 @@ open _root_.Surface.Check (St)
 open BodyLimits (RequestRoots)
 
 /-- Predicate-depth control. The combined proof must accept the
-residual fuel without a preselected guard path or a successor index. -/
+body induction's finishing rule and arbitrary residual fuel. -/
 private theorem predicateBudget {p : Input} {rs : RequestRoots p.st} {n : Nat} {c : Cx}
     {b mid out : St} {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
     {l : SExpr} {xs : List SExpr} {sp setPos : Span}
     (selected : BodySound.Selected p rs)
-    (here : BodyExpr.ExprReached rs (checkDepth-3) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+    (here : BodyExpr.BodyUse rs (checkDepth-3) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
       (some .bool) raw mid v out n Φ Γ c τ)
     (lhs : LiteralTree (fun _ => True) l)
     (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :

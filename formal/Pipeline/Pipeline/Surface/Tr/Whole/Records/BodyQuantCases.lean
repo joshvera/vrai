@@ -1382,6 +1382,35 @@ end Recording
 
 open BodyExpr (BodyUse IfScan IfFirst IfBranches MatchHistory MeetInputs RowWork NestedScopes)
 
+/-- A sibling join or a width probe consumes at least three checker
+levels below its parent. A flattened prefix still has the same upper
+bound on its depth, even when the parent is not a value check. -/
+theorem innerDepth {r v : Check.V} {u : St}
+    (finish : BodyExpr.Finish rs c n d b e w r u v z)
+    (missing : ¬ BodyExpr.Trace d b e w r u v z) :
+    d+5 < checkDepth := by
+  cases finish with
+  | full trace => exact (missing trace).elim
+  | sibling parent _ _ _ _ _ _ _ _ =>
+    have := parent.depth.1
+    omega
+  | typed parent _ _ prev _ _ _ _ =>
+    have := parent.depth.1
+    cases prev <;> omega
+  | probe parent _ _ _ _ _ _ _ => exact parent.depth.1
+
+/-- At statement depth the body induction carries a full checked
+visit, including the expected-value continuation. -/
+theorem statementReached {u : St} {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    (here : BodyUse rs d b e w r u v z n Φ Γ c τ) (shallow : ¬ PendingWrite (d+2)) :
+    ExprReached rs d b e w r u v z n Φ Γ c τ := by
+  refine ⟨?_,here.toFrame,here.selected,here.scan,here.path,here.functions,here.site,here.layout⟩
+  apply Classical.byContradiction
+  intro missing
+  have := innerDepth here.finish missing
+  unfold PendingWrite at shallow
+  omega
+
 /-- At the remaining expression cases, pass the induction hypothesis on
 exactly as the shared induction supplies it. The collection cases take
 scan and lookup evidence and the smaller operand obligations. -/
