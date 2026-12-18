@@ -1101,6 +1101,64 @@ theorem IfSeed.beforeGuard (seed : IfSeed d b w (#[(e,yes)] ++ rows) last a hint
         obtain ⟨_,early,_⟩ := alt
         exact ((Slots.step d).exprAt _ _ final h early).1
 
+/-- The first guard may contain the protected slot. Every later
+test and every block must be disjoint, even if a block was seeded. -/
+private theorem afterTest {i is acc out}
+    (run : (loop d rows (i :: is) acc).run b = .ok (out,z))
+    (test : ∀ {v m}, (Check.exprAt d rows[i]!.1 (some .bool)).run b = .ok (v,m) → State k m)
+    (head : Good k rows[i]!.2) (more : ∀ j ∈ is, Good k rows[j]!) : State k z := by
+  induction is generalizing b i acc
+  case' cons j js ih =>
+    have next {s next} (h : State k s)
+        (rest : (BodyLayout.Conditions.loop d rows (j :: js) next).run s = .ok (out,z)) : State k z := by
+      have ok := more j List.mem_cons_self
+      refine ih rest ?_ ok.2 (fun _ hit => more _ (List.mem_cons_of_mem _ hit))
+      intro v m visit
+      exact ((Slots.step d).exprAt _ _ ok.1 h visit).1
+  all_goals
+    rw [BodyLayout.Conditions.loop,List.forIn_cons] at run
+    obtain ⟨_,_,row,rest⟩ := bindRun run
+    obtain ⟨_,_,guard,branch⟩ := bindRun row
+    have saved := test guard
+    split at branch
+    case' isTrue =>
+      obtain ⟨_,_,block,done⟩ := bindRun branch
+      have kept := ((Slots.step d).blockAt _ _ head saved block).1
+      split at done <;> cases done
+    case' isFalse => cases branch
+  all_goals first
+    | cases rest; assumption
+    | exact next (by assumption) rest
+
+theorem afterGuardSlot {acc prior y}
+    (run : (complete d (#[(e,yes)] ++ rows) sites last acc prior).run b = .ok (v,z))
+    (guard : (Check.exprAt d e (some .bool)).run b = .ok (y,a)) (saved : State k a)
+    (head : Good k yes) (more : Good k rows) (stamps : Good k sites)
+    (final : Good k last) : State k z := by
+  unfold complete at run
+  obtain ⟨_,_,steps,rest⟩ := bindRun run
+  rw [Array.size_append,show #[(e,yes)].size = 1 from rfl,Nat.add_comm,
+    List.range_succ_eq_map] at steps
+  have held := afterTest (k := k) steps (by
+    intro v m first
+    have same : (#[(e,yes)] ++ rows)[0]! = (e,yes) := by simp [getElem!_def,← Array.getElem?_toList]
+    rw [same] at first
+    change (Check.exprAt d e (some .bool)).run b = _ at first
+    rw [guard] at first
+    cases first
+    exact saved) (by simpa [getElem!_def,← Array.getElem?_toList] using head) (by
+    intro j hit
+    obtain ⟨_,_,rfl⟩ := List.mem_map.mp hit
+    exact laterRow more)
+  cases prior with
+  | none =>
+    obtain ⟨_,_,alt,finish⟩ := bindRun rest
+    exact (closeSafe stamps ((Slots.step d).exprAt _ _ final held alt).1 finish).1
+  | some =>
+    obtain ⟨_,_,alt,finish⟩ := bindRun rest
+    cases alt
+    exact (closeSafe stamps held finish).1
+
 end Conditionals
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
