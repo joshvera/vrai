@@ -226,7 +226,7 @@ theorem collectionWant {value : SExpr} {g : Option SExpr}
 /-- A predicate can continue with a pattern and further statements
 after the observed expression. Retain the active mode at its exit so
 the same recording traversal can resume there. -/
-private def ResumingReads (c : Cx) (b z : St) (root : SExpr) : Prop :=
+def ResumingReads (c : Cx) (b z : St) (root : SExpr) : Prop :=
   ∀ ⦃y state⦄, InsideValue b z root y state →
     (∀ mode, let key := Slots.focus mode y.sp
       Slots.Room y.sp (walk (checkDepth-1) (.expr root)) 1 →
@@ -234,7 +234,9 @@ private def ResumingReads (c : Cx) (b z : St) (root : SExpr) : Prop :=
     c.wantAtRec c.unit y.sp = none
 
 open BodyHistory.Slots (Address Focus home localMode) in
-private theorem firstLetReads {raw result Φ Γ τ}
+/-- After a first unannotated let initializer, resume both destination
+reads across the remaining pattern and statement checks. -/
+theorem firstLetReads {raw result Φ Γ τ}
     (here : BodyExpr.ExprReached rs d b root none raw mid result z n Φ Γ c τ)
     (depth : d+2 = checkDepth-1) : ResumingReads c b z root := by
   have state := here.finalState
