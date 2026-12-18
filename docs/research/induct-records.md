@@ -2011,6 +2011,15 @@ member note. The selected action cannot have that key. The continuation
 lemma keeps this write when the method checker returns the fallback
 value and rejects a missing fallback.
 
+## Checkpoint 143
+
+`ValueDispatch.primary` follows the receiver check and definition-key
+lookup in `methodExprAt`. On a definition hit it follows instantiation,
+primary lookup and fallback self calls. The actual function signature
+survives by the shared `CallFrame.read` argument, so the member note
+differs from a selected action. A missing definition key leaves the
+exact receiver and lookup equations for builtin dispatch.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

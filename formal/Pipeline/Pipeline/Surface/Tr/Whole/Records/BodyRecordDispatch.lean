@@ -279,4 +279,70 @@ private theorem viaSelf {r : V} {f : Ident} {k : String} {ps t} {next : Option V
     obtain ⟨_,pre,ne,note⟩ := ValueDispatch.selfCall unique action test later
     exact ⟨_,_,pre,ne,note⟩
 
+variable {x : SExpr} {f : Ident}
+
+private theorem afterLookup {b u z : St} {v : V} {g : M V}
+    (run : g.run u = .ok (v,z)) (pre : Progress true b u) (later : During z st)
+    (writes : Writes st key pos g) :
+    ∃ a r, Progress true b a ∧ r ≠ .fn key ∧ (Check.noteRes pos r).run a = .ok ((),z) := by
+  obtain ⟨_,_,next,found⟩ := writes run later
+  exact ⟨_,_,pre.trans next,found⟩
+
+private theorem haltWrite {msg} {g : Unit → M V} :
+    Writes st key pos (Check.err s msg >>= g) := by
+  intro b v z run
+  obtain ⟨_,_,fail,_⟩ := bindRun run
+  contradiction
+
+private theorem writeIf {q : Prop} [Decidable q] {a b : M V}
+    (yes : Writes st key pos a) (no : Writes st key pos b) :
+    Writes st key pos (if q then a else b) := by split <;> assumption
+
+/- A receiver with a definition key takes primary dispatch, possibly
+instantiating methods before the lookup. A missing primary entry may
+still succeed through a separately registered self method. -/
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 600000 in
+theorem ValueDispatch.primary {ps t b v z}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    (run : (Check.methodExprAt (d+1) x f args s).run b = .ok (v,z))
+    (later : During z st) :
+    (∃ a r, Progress true b a ∧ r ≠ .fn key ∧ (Check.noteRes f.span r).run a = .ok ((),z)) ∨
+    ∃ r u a, (Check.exprAt d x none).run b = .ok (r,u) ∧
+      (Check.defKey?At d r.ty).run u = .ok (none,a) := by
+  rw [Check.methodExprAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨r,u,receiver,tail⟩ := bindRun run
+  obtain ⟨dn,a,lookup,rest⟩ := bindRun tail
+  clear tail run
+  cases dn with
+  | none => exact .inr ⟨r,u,a,receiver,lookup⟩
+  | some name =>
+    have _ih := Pass.step d
+    have pre := ((_ih.exprAt _ _).progress (b := true) receiver).trans
+      ((_ih.defKey?At _).progress lookup)
+    dsimp only at rest
+    left
+    refine afterLookup rest pre later ?_
+    clear rest
+    repeat' first
+      | with_reducible apply haltWrite
+      | with_reducible apply writeIf
+      | solve | intro b v z h; contradiction
+      | with_reducible apply noted
+        apply distinct _ unique action <;> assumption
+      | with_reducible apply viaSelf unique action
+        · intro b z v h; dsimp only at h; obtain ⟨_,_,_,bad⟩ := bindRun h
+          first | contradiction | (obtain ⟨_,_,fail,_⟩ := bindRun bad; contradiction)
+        · intro; rfl
+      | with_reducible apply reading
+        case safe => intro; checker_effect
+        intro x frame
+      | with_reducible apply before
+        · checker_effect
+        intro x
+      | split
+    done
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

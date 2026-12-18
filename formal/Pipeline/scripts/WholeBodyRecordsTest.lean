@@ -747,6 +747,27 @@ example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
   obtain ⟨_,_,ne,_⟩ := ValueDispatch.selfCall unique.order action run later
   exact fun eq => ne (congrArg Check.Res.fn eq)
 
+-- Primary method lookup or a successful fallback must write at the
+-- member, even when the definition lookup first instantiates a type.
+example {st b z u a : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d x f args s v r dn key ps t}
+    (selected : BodyLimits.roots st = .ok rs)
+    (action : st.callables.get? key = some (.action ps t))
+    (run : (Check.methodExprAt (d+1) x f args s).run b = .ok (v,z))
+    (later : BodyHistory.Pass.During z st)
+    (receiver : (Check.exprAt d x none).run b = .ok (r,u))
+    (definition : (Check.defKey?At d r.ty).run u = .ok (some dn,a)) :
+    ∃ start entry, entry ≠ Check.Res.fn key ∧
+      (Check.noteRes f.span entry).run start = .ok ((),z) := by
+  have unique := BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  rcases ValueDispatch.primary unique.order action run later with
+    ⟨_,_,_,ne,note⟩ | ⟨_,_,_,visit,miss⟩
+  · exact ⟨_,_,ne,note⟩
+  rw [receiver] at visit
+  cases visit
+  rw [definition] at miss
+  cases miss
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2486,6 +2507,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``LocalConflict.remaining,
     ``ValueDispatch.direct, ``directAgreement,
     ``ValueDispatch.selfCall,
+    ``ValueDispatch.primary,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
