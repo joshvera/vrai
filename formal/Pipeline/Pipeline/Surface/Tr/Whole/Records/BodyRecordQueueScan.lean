@@ -367,7 +367,7 @@ theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
     have miss := notVariant names
     obtain ⟨a,same,_,plan⟩ := (ValueEntry.plain plain).matchScan (k := k) scan read
     rw [orderedPlan same (.inl miss)] at plan
-    exact sequentialValue here recorded plain target read term miss (queue a same plan)
+    exact sequentialValue here recorded (.plain plain) rfl target read term miss (queue a same plan)
   | ok cs =>
     exact scannedValueDispatch here scan recorded plain target read layout names
       (fun _ _ _ => ⟨x,term⟩) (fun _ same _ types => payload (by omega) expr same names types) queue

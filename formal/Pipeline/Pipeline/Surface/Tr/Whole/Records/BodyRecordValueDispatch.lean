@@ -242,8 +242,8 @@ structure OrderedInput (Φ : FnTyEnv) (st : St) (d : Nat) (b : St) (e : SExpr) (
       Ready r.lets env ∧ (∃ test, r.cond env = .ok test) ∧
       ∃ a, trAt k Φ (letEnv r.lets env) r.cx τ body = .ok a
 
-theorem OrderedInput.ordered
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+theorem OrderedInput.ordered {caller : Cx}
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
     (input : OrderedInput Φ st d b e xs want t τ σ c k Γ) :
     ∃ a, Ordered c.deeper t (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
@@ -258,16 +258,30 @@ theorem OrderedInput.ordered
     cases matched
     exact child
 
-theorem sequentialValue {a : Tm Φ Γ σ}
-    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ c τ)
+/-- A marked non-variant still takes the ordered path at the caller's
+temporary name. The visit remains in the original checker context. -/
+theorem sequentialValue {a : Tm Φ Γ σ} {caller : Cx} {mark fee}
+    (visit : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after pathFuel Γ caller τ)
     (recorded : ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) → v.ty = t)
-    (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
+    (entry : ValueEntry caller s mark fee) (context : c = {caller with met := mark})
+    (target : c.tyAt s = .ok τ)
     (read : c.checkTy e.sp = .ok t) (child : tr k Φ Γ c e = .ok ⟨σ,a⟩)
     (refused : c.ctorInfo t = .error "translator: not a variant")
     (input : OrderedInput Φ st d b e xs want t τ σ c k Γ) :
     ∃ v, tr (k+1) Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,v⟩ := by
   obtain ⟨v,ordered⟩ := input.ordered visit recorded
-  exact ⟨_,Families.Matching.sequential plain target read child refused (by decide) ordered⟩
+  cases entry with
+  | plain absent =>
+    have plain : c.wantAtRec c.unit s = none := by rw [context]; exact absent
+    exact ⟨_,Families.Matching.sequential plain target read child refused (by decide) ordered⟩
+  | @marked dst hit =>
+    have marked : (c.met != some (c.unit,s.lo,s.hi)) = false := by simp [context]
+    have found : c.wantAtRec c.unit s = some dst := by rw [context]; exact hit
+    refine ⟨Tm.letIn (c.temp "ms") a v,?_⟩
+    rw [tr,found]
+    simp only [marked,Bool.false_eq_true,↓reduceIte,target,read,child,refused,
+      Bind.bind,Except.bind,tryTranslation,ordered.sound]
+    rfl
 
 /-- The scrutinee is evaluated before either strategy. Flat success
 uses one less unit of fuel for every payload. Only a completed refusal

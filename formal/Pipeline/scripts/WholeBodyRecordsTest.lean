@@ -2593,6 +2593,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   obtain ⟨term,ok⟩ := (go (by omega) sub (by omega) child).1
   exact ⟨σ,term,sub.layout,ok⟩
 
+-- A Boolean scrutinee forces ordered dispatch under the outer
+-- match marker. There is no constructor assumption.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x xs s w raw mid result after Γ c τ fuel k dst} {a : Tm Φ Γ .bool}
+    (here : Visit rs (d+1) b (.mk (.match_ x xs) s) w raw mid result after fuel Γ c τ)
+    (recorded : ∀ {v u}, (Check.exprAt d x none).run b = .ok (v,u) → v.ty = .bool)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (target : c.tyAt s = .ok τ) (read : c.checkTy x.sp = .ok .bool)
+    (child : tr k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨.bool,a⟩)
+    (queue : OrderedInput Φ st d b x xs w .bool τ .bool {c with met := some (c.unit,s.lo,s.hi)} k Γ) :
+    ∃ v, tr (k+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.match_ x xs) s) = .ok ⟨τ,v⟩ :=
+  sequentialValue here recorded (.marked hit) rfl target read child rfl queue
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=

@@ -2979,6 +2979,10 @@ Reuse ValueEntry for matches. Both the scrutinee scan and the arm plan use the p
 
 Use the same entry evidence in the scrutinee path, scan and checked visit. The control translates the scrutinee under the match marker from its actual checker result. The path can exceed the local scan by two units.
 
+## Checkpoint 288
+
+The ordered result is derived from the original checked visit and the actual target queue. sequentialValue now ties the translation context to the recorded entry. The Boolean control uses the translator's constructor refusal and does not assume a constructor table.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
