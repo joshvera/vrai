@@ -24,11 +24,14 @@ inductive ReplayOperand : St → Cx → SExpr → Prop where
       ReplayOperand b c (.mk (.component e idx pos) s)
   | block {b c u e p s} (enter : Check.enter.run b = .ok ((),u))
       (tail : ReplayOperand u c e) : ReplayOperand b c (.mk (.block (.mk [] e p)) s)
+  | tuple {b c xs s}
+      (children : ∀ {d u e m budget}, Element d b xs (tupleWants xs none) budget u e none m →
+        ReplayOperand u c e) : ReplayOperand b c (.mk (.tuple xs) s)
 
 theorem ReplayOperand.regular (seen : ReplayOperand b c x) : immediate c x = false := by
   cases seen with
   | direct h => cases h <;> simp [immediate, _root_.Surface.Expr.k]
-  | stored | component | block => simp [immediate, _root_.Surface.Expr.k]
+  | stored | component | block | tuple => simp [immediate, _root_.Surface.Expr.k]
 
 /-- The retry scanner enters the block at the paid budget and
 visits its tail one step later. Neither scope has a fixed root depth. -/
@@ -51,6 +54,37 @@ theorem replayBlockScan {p}
       rw [paid] at passed
       rw [same] at paid
       exact ⟨m,by omega,close j m (.value x) passed⟩
+
+open BodyLayout (CollectionLiteral)
+
+/-- Count list steps from the checked position, so duplicated source
+values do not conflate the fuel of two different tuple elements. -/
+theorem Element.retryIndex {xs ws t m} (pos : Element i b xs ws n a x t m) :
+    ∃ idx, xs[idx]? = some x ∧ m = n-1-idx := by
+  induction pos with
+  | here => exact ⟨0,rfl,by simp⟩
+  | later _ _ ih =>
+    obtain ⟨idx,hit,eq⟩ := ih
+    exact ⟨idx+1,by simpa using hit,by omega⟩
+
+/-- The tuple scanner pays the outer conversion even when the current
+translation marker already covers it. Retain its own budget on descent. -/
+theorem replayTupleScan {xs}
+    (scan : Scanned j c n (.value (.mk (.tuple xs) s))) :
+    xs.length < n - charge c s - 1 ∧
+    ∀ {d b ws u e w m}, Element d b xs ws (n - charge c s - 1) u e w m →
+      Scanned (j-1) c m (.value e) := by
+  obtain ⟨q,rfl,ok,close⟩ := BodyRecords.openScan scan
+  cases j with
+  | zero => contradiction
+  | succ j =>
+    let items := CollectionLiteral.values .tuple xs
+    refine ⟨Nat.lt_of_not_ge fun h =>
+      (CollectionLiteral.Issue.spent (a := items) h).rejects (d := j) ok,?_⟩
+    intro d b ws u e w m pos
+    obtain ⟨idx,hit,rfl⟩ := pos.retryIndex
+    have row : (e,idx) ∈ xs.zipIdx := List.mem_zipIdx_iff_getElem?.mpr hit
+    exact close _ _ _ ((CollectionLiteral.Entry.item (shape := .tuple) row).passes (d := j) ok)
 
 private theorem replayExpected {q : BodyLimits.ScanCx}
     (seen : ReplayOperand b c x) (same : q.toCx = c)
@@ -454,11 +488,95 @@ theorem ReplayOperand.blockProjection {g model p u}
     simp only [marked,Bool.false_eq_true,↓reduceIte]
     split <;> exact BodyStmt.valueNil ok
 
+/-- Translate an unhinted tuple in order. The tail runs after the
+head check, and the head recording survives the tail's interval. -/
+theorem Items.replayTuple {d xs vs ts z depth} {mark : Option (Nat × Nat × Nat)}
+    (items : Items d b xs (tupleWants xs none) z vs)
+    (frame : Frame st b Γ c) (facts : VisitFacts b st c.unit)
+    (later : BodyHistory.Pass.During z st)
+    (room : xs.length < n) (fits : n ≤ k)
+    (children : ∀ {u e m}, Element d b xs (tupleWants xs none) n u e none m →
+      Frame st u Γ c → VisitFacts u st c.unit →
+      Enclosed rs c d u e none ∧ Scanned j c m (.value e) ∧ ProjectionReplay rs u c Γ Φ e)
+    (le : depth ≤ Front.layDepth)
+    (layout : Front.layAll c.st depth (vs.map (·.ty)) = some ts) :
+    ∃ terms, trList k Φ Γ {c with met := mark} xs = .ok terms ∧ terms.map (·.ty) = ts := by
+  generalize hints : tupleWants xs none = ws at items
+  induction items generalizing n k depth ts with
+  | nil =>
+    cases k with
+    | zero => omega
+    | succ =>
+      cases depth with
+      | zero => contradiction
+      | succ => cases layout; exact ⟨[],by rw [trList]; rfl,rfl⟩
+  | @cons b e w v a xs ws z vs run rest ih =>
+    change none :: tupleWants xs none = _ at hints
+    obtain ⟨rfl,rfl⟩ := List.cons.inj hints
+    obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show n ≠ 0 by omega)
+    obtain ⟨q,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show k ≠ 0 by omega)
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      simp only [List.map_cons] at layout
+      obtain ⟨σ,_,head,tail,rfl⟩ := layoutCons layout
+      obtain ⟨edge,seen,replay⟩ := children .here frame facts
+      obtain ⟨t,term⟩ := (replay (mark := mark) (k := q) edge run
+        (rest.interval.trans later) (layoutMore (Nat.le_of_succ_le le) head) seen (by omega)).1
+      have step := ((BodyHistory.Pass.step d).exprAt _ _).progress (b := true) run
+      obtain ⟨terms,more,types⟩ := ih (frame.transport (exprPreserves run)) (facts.advance step) later
+        (Nat.lt_of_succ_lt_succ room) (Nat.le_of_succ_le_succ fits)
+        (fun pos => children (.later run pos)) (Nat.le_of_succ_le le) tail rfl
+      refine ⟨⟨σ,t⟩ :: terms,?_,by simp only [List.map_cons,types]⟩
+      rw [trList,term,more]
+      rfl
+
+/-- Rebuild a tuple under the retry signature, including when its
+outer projection installed a conversion marker. -/
+theorem ReplayOperand.tupleProjection {g model xs}
+    (ih : ∀ {d u e m budget}, Element d b xs (tupleWants xs none) budget u e none m →
+      Frame st u Γ c → VisitFacts u st c.unit → ProjectionReplay rs u c Γ Φ e)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (frame : Frame st b Γ c) (facts : VisitFacts b st c.unit) :
+    ProjectionReplay rs b c Γ Φ (.mk (.tuple xs) s) := by
+  intro i y a ρ j n k mark atSite run later layout scan room
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  apply atSite.replayValue checked selected frame run layout scan room
+  intro m fuel enough skip
+  obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at raw; contradiction
+  | succ d =>
+    obtain ⟨vs,items,ty⟩ := tupleRun raw
+    rw [trace.resultEq] at layout
+    change Front.lay c.st Front.layDepth r.ty = some ρ at layout
+    rw [ty] at layout
+    obtain ⟨ts,lay,rfl⟩ := tupleLayout layout
+    obtain ⟨fits,seen⟩ := replayTupleScan scan
+    obtain ⟨l,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show fuel ≠ 0 by omega)
+    obtain ⟨terms,translated,types⟩ := items.replayTuple (k := l) (mark := m)
+      (rs := rs) (j := j-1) (Φ := Φ) frame facts ((BodyRecords.bodyInterval trace).trans later)
+      fits (by omega) (fun pos fr ctx => ⟨atSite.item pos,seen pos,ih pos fr ctx⟩)
+      (Nat.sub_le _ _) lay
+    subst ts
+    rcases skip with plain | rfl
+    · have no : ({c with met := m} : Cx).wantAtRec c.unit s = none := plain
+      rw [tr]
+      simp only [no,translated]
+      exact ⟨_,rfl⟩
+    have marked : (some (c.unit,s.lo,s.hi) != some (c.unit,s.lo,s.hi)) = false := by simp
+    rw [tr.eq_def]
+    simp only [marked,Bool.false_eq_true,↓reduceIte,translated]
+    split <;> exact ⟨_,rfl⟩
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (facts : VisitFacts b st c.unit) : ProjectionReplay rs b c Γ Φ x := by
   induction chain with
+  | tuple _ ih => exact tupleProjection ih checked selected frame facts
   | direct leaf => exact directProjection leaf checked selected frame facts
   | component base ih => exact base.componentProjection (ih frame facts) checked selected frame
   | stored base absent ih => exact base.storedProjection absent (ih frame facts) checked selected frame facts
