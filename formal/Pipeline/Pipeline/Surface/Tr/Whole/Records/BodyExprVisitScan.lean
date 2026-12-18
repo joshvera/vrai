@@ -491,6 +491,111 @@ theorem move {cx : Cx} (same : scanCx cx = scanCx c)
     rw [← same] at pass
     exact .expected (canonicalExpected.mp pass) lit
 
+namespace Growth
+open BodyLimits
+
+/-- A successful computation returns the same result with more fuel.
+In particular a successful domain scan cannot change an empty-fold
+decision or the computed size of a finite domain. -/
+def Preserves {α : Type} (a b : Except Problem α) : Prop :=
+  ∀ {v}, a = .ok v → b = .ok v
+
+private theorem same {α : Type} (a : Except Problem α) : Preserves a a :=
+  fun h => h
+
+private theorem bind {α β : Type} {a b : Except Problem α} {f g : α → Except Problem β}
+    (first : Preserves a b) (next : ∀ v, Preserves (f v) (g v)) :
+    Preserves (a >>= f) (b >>= g) := by
+  intro v ok
+  obtain ⟨x,run,done⟩ := splitRun ok
+  rw [first run]
+  exact next x done
+
+private theorem loop {α β : Type} {xs : List α} {init : β}
+    {f g : α → β → Except Problem (ForInStep β)}
+    (step : ∀ x b, Preserves (f x b) (g x b)) :
+    Preserves (forIn xs init f) (forIn xs init g) := by
+  induction xs generalizing init with
+  | nil => exact same _
+  | cons x xs ih =>
+    rw [List.forIn_cons,List.forIn_cons]
+    apply bind (step x init)
+    intro r
+    cases r
+    · exact same _
+    · exact ih
+
+private theorem room {what m} (le : n ≤ m) :
+    Preserves (budget c s n what) (budget c s m what) := by
+  cases n with
+  | zero => intro v ok; contradiction
+  | succ n =>
+    cases m with
+    | zero => omega
+    | succ m => exact same _
+
+local macro "grow_step" : tactic =>
+  `(tactic| first
+    | with_reducible exact same _
+    | with_reducible apply bind
+    | with_reducible apply loop
+    | (apply room; omega)
+    | (with_reducible intro)
+    | split)
+
+theorem patternFuel {m b p} (le : n ≤ m) :
+    Preserves (pattern c b n t p) (pattern c b m t p) := by
+  induction n using Nat.strongRecOn generalizing m t p with
+  | ind n ih =>
+    cases n with
+    | zero => intro v ok; rw [pattern] at ok; contradiction
+    | succ n =>
+      cases m with
+      | zero => omega
+      | succ m =>
+        obtain ⟨k,sp⟩ := p
+        simp only [pattern.eq_def _ _ (n+1),pattern.eq_def _ _ (m+1)]
+        repeat' first | (apply ih <;> omega) | grow_step
+
+def Values (visit : ValueVisit) : Prop :=
+  ∀ {a k l x}, k ≤ l → Preserves (visit a k x) (visit a l x)
+
+variable {v : ValueVisit} {m : Nat}
+
+theorem rangeFuel {lo hi} (child : Values v) (le : n ≤ m) :
+    Preserves (rangeBounds v q s n lo hi) (rangeBounds v q s m lo hi) := by
+  unfold rangeBounds
+  repeat' first | (apply child; omega) | grow_step
+
+theorem sizeFuel {step} (child : Values v) (le : n ≤ m) :
+    Preserves (sizeOfDomain v q s n step t) (sizeOfDomain v q s m step t) := by
+  induction n generalizing m step t with
+  | zero => intro v ok; rw [sizeOfDomain] at ok; contradiction
+  | succ n ih =>
+    cases m with
+    | zero => omega
+    | succ m =>
+      simp only [sizeOfDomain.eq_def _ _ _ (n+1),sizeOfDomain.eq_def _ _ _ (m+1)]
+      repeat' first | (apply ih; omega) | (apply rangeFuel (v := v) child; omega) | grow_step
+
+private theorem discardSize {a b : Except Problem Nat} (h : Preserves a b) :
+    Preserves (discard a) (discard b) := by
+  cases a with
+  | error => intro v ok; contradiction
+  | ok x => rw [h rfl]; exact same _
+
+theorem domainFuel {mode bs} (child : Values v) (le : n ≤ m) :
+    Preserves (domains v q n mode bs) (domains v q m mode bs) := by
+  unfold domains
+  repeat' first
+    | (apply child; omega)
+    | apply discardSize
+    | (apply sizeFuel (v := v) child <;> omega)
+    | (apply patternFuel; omega)
+    | grow_step
+
+end Growth
+
 end Context
 
 

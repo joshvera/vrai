@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 433
+# F0019 expression induction, #440 checkpoint 434
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 434, successful binder scans with additional fuel
+
+`VisitScan.Growth.patternFuel` preserves checked pattern children at
+their respective offsets. `rangeFuel`, `sizeFuel` and `domainFuel`
+lift the recursive value hypothesis through bounds and binder lists,
+preserving cardinalities and the decision to stop an empty sequence.
+These are steps of the scanner fuel induction for the alternate set
+walk. The gate checks 1,335 expression reports. 13 obligations remain.
 
 ### Checkpoint 433, scanner fuel across all seven argument slots
 
