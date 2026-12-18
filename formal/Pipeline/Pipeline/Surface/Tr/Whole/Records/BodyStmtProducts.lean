@@ -179,7 +179,7 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
     (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ)
     (read : BodyExpr.NumericRead c e.sp σ)
-    (tables : RhsTables c z)
+    (tables : RhsTables c z) (slots : RhsSlots c b z e)
     (work : RhsRaw (n - charge c e.sp) Γ c mark d b e w σ) :
     ∃ t, tr (n - charge c e.sp) .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩ := by
   obtain ⟨k,sp⟩ := e
@@ -226,7 +226,7 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
   · rename_i x f h
     change k = .field x f at h
     subst k
-    exact Fields.rhsField fresh skip run frame tables seen layout work
+    exact Fields.rhsField fresh skip run frame tables slots seen layout work
   · rename_i x j js h
     change k = .component x j js at h
     subst k

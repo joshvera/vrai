@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFieldRun
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRhsSlots
 
 /-! F0019, #440. The field declaration used by a checked initializer
 survives the binding, the remaining statements and both drains. -/
@@ -157,7 +157,6 @@ theorem storedTerm {owner name fs fd}
 same scanner context, including the callable's original source. -/
 def Derived (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr) (f : Ident)
     (base : V) (m : St) (key : String) (σ : Ty) : Prop :=
-  TypeWrite.Survives a m x.sp ∧
   ∀ {q : ScanCx} {ρ}, BodyExpr.Frame a.st b Γ a →
     (Check.exprAt d x none).run b = .ok (base,m) →
     q.toCx = scanCx { a with met := none } →
@@ -205,16 +204,47 @@ def Inputs (a : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
   ∀ {base m owner fs}, (Check.exprAt d x none).run b = .ok (base,m) →
     base.ty = .def_ owner → m.types[owner]!.kind = .struct fs →
     match fs.find? (·.name == f.text) with
-    | some _ => TypeWrite.Survives a m x.sp ∧ EntryChild a Γ (n-1) d b x none
+    | some _ => EntryChild a Γ (n-1) d b x none
     | none => ∀ {key ty z},
         (Check.derivedField owner f.text).run m = .ok (some (key,ty),m) →
         (Check.noteRes f.span (.fn key)).run m = .ok ((),z) →
         Derived a Γ (n-1) d b x f base m key σ
 
+open BodyHistory.Slots BodyLimits.Occurrence in
+/-- Preserve a receiver recording across either the stored lookup or
+the derived resolution write, then through the field's type wrappers. -/
+theorem receiver {m mid raw owner fs} {y : SExpr} {post}
+  (run : (Check.exprAt (d+3) (.mk (.field x f) s) w).run b = .ok (v,z))
+  (body : (Check.exprBodyAt (d+1) (.mk (.field x f) s) w).run b = .ok (raw,mid))
+  (kind : Selection m owner fs f raw mid)
+  (child : BodyLayout.InsideValue b m x y post) :
+  BodyLayout.InsideValue b z (.mk (.field x f) s) y post := by
+  refine ⟨?_,?_⟩
+  · intro n
+    cases n with
+    | zero => intro _ _ h; contradiction
+    | succ n =>
+      rw [BodyLimits.Occurrence.visit.eq_def]
+      exact Cost.seq growsAdd (Cost.seq (child.cost n) growsAdd)
+  intro mode n k h active room
+  cases n with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ n =>
+    rw [BodyLimits.Occurrence.visit.eq_def] at room
+    have tail := Cost.seq (child.cost n) (growsAdd (r := .resolution) (t := f.span))
+    obtain ⟨pin,rest⟩ := room.split growsAdd tail
+    obtain ⟨saved,recorded⟩ := child.protect h active ((rest.split (child.cost n) growsAdd).1)
+    have checked : BodyLayout.ValueRun (d+1) b (.mk (.field x f) s) w z := ⟨v,.inl run⟩
+    refine ⟨checked.finish body ?_ (fun _ => (pin.none growsAdd).add),recorded⟩
+    cases kind with
+    | stored _ _ same => exact same.symm ▸ saved
+    | derived _ _ note => exact (Slots.Safe.noteRes _ _ saved note).1
+
 theorem rhsField (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.field x f) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c z)
+    (slots : RhsSlots c b z (.mk (.field x f) s))
     (seen : Scanned 1000 (scanCx c) n (.value (.mk (.field x f) s)))
     (layout : lay st layDepth v.ty = some σ)
     (children : Inputs { c with met := mark } Γ (n-charge c s) (d-3) b x f σ) :
@@ -232,15 +262,15 @@ theorem rhsField (fresh : c.met = none)
     obtain ⟨base,m,owner,fs,child,ty,decl,kind⟩ := fieldRun body
     specialize children child ty decl
     have history := tables.body run body
+    have keep := slots trivial (receiver run body kind (.here child))
+    obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording keep
+    rw [exactType rfl,ty] at read
     cases kind with
     | @derived key absent lookup note =>
       rw [absent] at children
-      obtain ⟨keep,terms⟩ := children lookup note
       have method := methodKey history note lookup
       obtain ⟨visible,name,record⟩ :=
         retained history ((Pass.Safe.noteRes _ _).tables note) decl
-      obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording keep
-      rw [exactType rfl,ty] at read
       have scanner' : q.toCx = scanCx c := by
         have eq : ({ a with met := none } : Cx) = c := by simp [a,← fresh]
         rw [scanner,eq]
@@ -250,16 +280,13 @@ theorem rhsField (fresh : c.met = none)
       rw [scanner] at site
       obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
       change lay a.st layDepth (.def_ owner) = some ρ at baseLayout
-      obtain ⟨recv,term,call⟩ := terms caller child scanner visit (ty.symm ▸ baseLayout)
+      obtain ⟨recv,term,call⟩ := children lookup note caller child scanner visit (ty.symm ▸ baseLayout)
       rw [show n-charge c s = (n-charge c s-1)+1 by omega]
       exact derivedTerm (c := a) skip read visible record baseLayout absent method term (call found invoke)
     | stored first result same =>
       rw [first] at children
-      obtain ⟨keep,recChild⟩ := children
       subst mid
       obtain ⟨visible,name,record⟩ := retained history (.refl _) decl
-      obtain ⟨_,read,_,exactType⟩ := TypeWrite.agreement child frame.recording keep
-      rw [exactType rfl,ty] at read
       have scan := storedScan ok (owner := owner) (name := name) (fs := fs)
         (by rw [scanner]; exact read) (by
           change q.toCx.st.types[owner]? = _
@@ -269,7 +296,7 @@ theorem rhsField (fresh : c.met = none)
       rw [scanner] at site
       obtain ⟨ρ,baseLayout⟩ := BodyExpr.siteLayout (c := scanCx { a with met := none }) site read
       change lay a.st layDepth (.def_ owner) = some ρ at baseLayout
-      have term := recChild caller child scanner scan (ty.symm ▸ baseLayout)
+      have term := children caller child scanner scan (ty.symm ▸ baseLayout)
       rw [result] at intrinsic
       rw [show n-charge c s = (n-charge c s-1)+1 by omega]
       exact storedTerm (c := a) skip read visible record first intrinsic baseLayout term

@@ -655,8 +655,16 @@ the receiver scan and the invocation scan at the same budget.
 units and their declarations, then through each struct's methods.
 `Log.registeredFields` preserves those rows to the final state.
 `Fields.methodKey` uses the selected type registry to prove the translator
-reconstructs the checker's key. The receiver's slot survival and the
-recursive receiver and inlining proofs remain inputs.
+reconstructs the checker's key.
+
+`StmtReached.rhsSlots` transports a nested `InsideValue` recording
+through a non-call initializer in either kind of block. The action
+probe leaves the state unchanged on this syntax. `Fields.receiver`
+preserves the receiver through the optional method resolution write
+and the field's own type writes. Both field cases now need only the
+recursive translations, including method inlining for a derived field.
+The gate checks receiver and field types after scope exit in ordinary
+and specialized recordings, and rejects a shared expression span.
 The gate registers `Box::extra` and `leaf::Box::extra` in the same run.
 It also evaluates a derived field reading `self.n` in ordinary and
 specialized contexts and rejects conflicting resolutions in both.

@@ -1,0 +1,177 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
+
+/-! F0019, #440. Lift a nested expression recording through the
+initializer's annotation, probe and binding to the committed block. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory BodyHistory.Slots BodyLimits.Occurrence
+open BodyLayout (InsideValue)
+
+variable {st b z u a : St} {e x tail : SExpr} {p : Pattern} {ann : Ann} {s : Span}
+  {d n : Nat} {act : Bool} {xs : List SStmt} {w : Option Check.Ty} {v : V}
+  {rs : BodyLimits.RequestRoots st} {c : Cx} {Γ : TyEnv}
+
+namespace RhsSlots
+
+private structure Capture (act : Bool) (d : Nat) (b : St) (xs : List SStmt)
+    (tail x : SExpr) (u : St) : Prop where
+  cost : ∀ n, Cost x.sp (suffixSites n xs tail) 1
+  protect : ∀ {mode n ret finish out}, let k := focus mode x.sp
+    Slots.State k b → b.record = true → Room x.sp (suffixSites n xs tail) 1 →
+    Suffixes d ret tail finish act out b xs →
+    Slots.State (save k u) finish ∧ Recorded k x u
+
+private theorem Capture.before {stmt}
+    (head : (if act then Check.stepStmtAt d stmt else binding d stmt).run b = .ok ((),a))
+    (site : Capture act d a xs tail x u) : Capture act d b (stmt :: xs) tail x u where
+  cost _ := by rw [suffixCons]; exact Cost.seq growsStmt (site.cost _)
+  protect := by
+    intro mode n ret finish out k h active room trace
+    rw [suffixCons] at room
+    obtain ⟨front,rest⟩ := room.split growsStmt (site.cost n)
+    obtain ⟨prior,flag⟩ := afterHead (child.stmt fun _ => front.none growsStmt) h head
+    cases trace with
+    | cons run _ more =>
+      rw [head] at run
+      cases run
+      exact site.protect prior (flag.trans active) rest more
+
+private theorem noProbe (plain : NonCall e)
+    (test : (Check.actionCallAt d e).run b = .ok (none,a)) : a = b := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [Check.actionCallAt.eq_def] at test
+    dsimp only at test
+    unfold NonCall at plain
+    split at test <;> first
+      | (rename_i eq; rw [eq] at plain; contradiction)
+      | (cases test; rfl)
+
+private theorem afterBinding {k : Focus} (ws : List BodyBindings.Write) (h : Slots.State k z) :
+    Slots.State k (ws.foldl BodyBindings.push z) := by
+  induction ws generalizing z with
+  | nil => exact h
+  | cons _ _ ih => exact ih (h.plain rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+
+private theorem Capture.binding (plain : NonCall e)
+    (start : BeforeRhs (p := p) act d b ann e w a)
+    (run : (Check.exprAt d e w).run a = .ok (v,z))
+    (site : InsideValue a z e x u) :
+    Capture act (if act then d+1 else d) b (.let_ p ann e s :: xs) tail x u where
+  cost n := by
+    rw [suffixCons,statements]
+    exact Cost.seq (Cost.seq growsVisit
+      (Cost.seq (growsOpt fun _ => growsVisit) (site.cost n))) growsSuffix
+  protect := by
+    intro mode n ret finish out k h active room trace
+    rw [suffixCons,statements] at room
+    have opt := growsOpt (sp := x.sp) (o := ann)
+      (f := fun t => BodyLimits.Occurrence.visit n (.ty t)) fun _ => growsVisit
+    obtain ⟨head,rest⟩ := room.split (Cost.seq growsVisit (Cost.seq opt (site.cost n))) growsSuffix
+    obtain ⟨prior,inner⟩ := (head.split growsVisit (Cost.seq opt (site.cost n))).2.split opt (site.cost n)
+    have good : Good k ann := fun _ i => child.ty fun _ => (prior.none opt).opt _ i
+    have read : (ann.mapM (Check.tyAt d)).run b = .ok (w,a) := by
+      cases act
+      · exact start
+      · obtain ⟨_,_,read,test⟩ := start
+        cases noProbe plain test
+        exact read
+    have before := (optMap good (fun t ht => (Slots.step d).tyAt t ht) h read).1
+    obtain ⟨held,saved⟩ := site.protect before ((annotationEffect read).record.trans active) inner
+    refine ⟨?_,saved⟩
+    cases act <;> simp only [Bool.false_eq_true,↓reduceIte] at trace
+    · cases trace with
+      | cons _ hd more =>
+        cases hd with
+        | value ann' rhs pat _ _ =>
+          rw [read] at ann'
+          cases ann'
+          rw [run] at rhs
+          cases rhs
+          exact afterSuffix more (rest.none growsSuffix) (((Slots.step d).letPatternAt _ _ _ held pat).1)
+    · obtain ⟨_,_,ann',probe⟩ := start
+      rw [read] at ann'
+      cases ann'
+      cases trace with
+      | cons _ hd more =>
+        cases hd with
+        | step check intro post =>
+          rw [read] at check
+          cases check
+          cases intro with
+          | action test | destruct test => rw [probe] at test; cases test
+          | choice draw _ =>
+            obtain ⟨_,eq⟩ := draw
+            unfold NonCall at plain
+            rw [eq] at plain
+            contradiction
+          | value test rhs _ =>
+            rw [probe] at test
+            cases test
+            rw [run] at rhs
+            cases rhs
+            exact afterSuffix more (rest.none growsSuffix) (post.symm ▸ afterBinding _ held)
+
+private theorem Capture.survives {g model}
+    (history : BodyHistory.History g model st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail act d b xs n Γ c)
+    (site : Capture act d b xs tail x u) : TypeWrite.Survives c u x.sp := by
+  induction path with
+  | suffix _ head move ih => exact .ofCaller (moveCaller move) (ih (site.before head))
+  | @root r _ _ _ _ _ entry body =>
+    obtain ⟨_,_,committedEntry,_,_,_,_,enter,_⟩ := entry.block
+    have sig : ∃ args, signature (st.callables.get? r.key) =
+        some ⟨args,act,if act then rs.state else .bool⟩ := by
+      have req := entry.requested
+      cases act with
+      | true =>
+        rcases req with ⟨_,init,_⟩ | ⟨_,next,_⟩
+        · exact ⟨[],by rw [init]; rfl⟩
+        · exact ⟨[rs.state],by rw [next]; rfl⟩
+      | false =>
+        obtain ⟨⟨_,test,_,rfl⟩,_⟩ := req
+        have hit := test.property
+        unfold BodyLimits.BooleanAt at hit
+        exact ⟨[rs.state],by rw [hit]; rfl⟩
+    obtain ⟨_,hit⟩ := sig
+    have link := BodySound.rootLookup history selected (BodySound.selectedTables selected)
+      selected entry.requested hit
+    obtain ⟨i,q,visit,key,replay⟩ := BodyEntry.committedOfSource history
+      (recordingStartOfStable (w := history) (resolvedInputStability history)) link.hit
+    rw [BodyEntry.entryUnique committedEntry replay] at enter
+    obtain ⟨item,home,_,action,result,_⟩ := link.agree i q visit key
+    dsimp only at action result
+    have mode : q.sig.action = true ∨ q.sig.result = .bool := by
+      rw [action,result]
+      cases act <;> simp
+    rw [← item] at body
+    obtain ⟨cost,localRun⟩ := fromOrdinarySuffix (u := u) (plainAt visit)
+      (ordinaryRoot mode) body enter (site.cost _) (by
+        intro mode k h active room a v trace
+        rw [action] at trace
+        exact site.protect h active room trace)
+    have keep := committed selected visit cost localRun
+    obtain ⟨state,unit,root,_⟩ := BodySound.requestedContext entry.requested
+    exact keep.survives state (unit.trans (keep.unit.trans home).symm) (root.trans key.symm)
+
+end RhsSlots
+
+/-- The nested slot belongs to this expression check. Non-calls have
+no earlier receiver probe at the same source occurrence. -/
+def RhsSlots (c : Cx) (a z : St) (e : SExpr) : Prop :=
+  NonCall e → ∀ {x u}, InsideValue a z e x u → TypeWrite.Survives c u x.sp
+
+theorem StmtReached.rhsSlots
+    (here : StmtReached rs act (if act then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (selected : BodyLimits.roots st = .ok rs)
+    (start : BeforeRhs (p := p) act d b ann e w a)
+    (run : (Check.exprAt d e w).run a = .ok (v,z)) : RhsSlots c a z e := by
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory hc
+  intro plain x u child
+  exact RhsSlots.Capture.survives history selected here.path (.binding plain start run child)
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

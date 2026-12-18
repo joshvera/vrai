@@ -767,6 +767,33 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     unless method == s!"{name}::extra" && qualified.derivedKey (.def_ owner) "extra" == some method do
       throw <| IO.userError s!"incorrect derived method key for {name}"
   IO.println "Checked derived method registration across same-named owners in distinct units"
+  let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
+  let pat := fun n s => Pattern.mk (.path (name n s)) s
+  let read := fun n s => _root_.Surface.Expr.mk (.path (name n s)) s
+  let ann : _root_.Surface.TypeExpr := .mk (.path (name "Int" ⟨795,798⟩) []) ⟨795,798⟩
+  let block := fun (rhs : SExpr) => _root_.Surface.Block.mk
+    [.let_ (pat "first" ⟨764,769⟩) none (.mk (.int 0) ⟨772,773⟩) ⟨760,774⟩,
+     .let_ (pat "value" ⟨788,793⟩) (some ann) rhs ⟨784,830⟩,
+     .let_ (pat "last" ⟨835,839⟩) none (read "value" ⟨842,847⟩) ⟨831,848⟩]
+    (read "last" ⟨849,853⟩) ⟨759,855⟩
+  let sites := fun e => BodyLimits.Occurrence.check
+    [⟨[.fn { fn with selfParam := none, body := block e }]⟩] 0
+  for rhs in [access "n",extra] do
+    let .ok () := sites rhs
+      | throw <| IO.userError "distinct receiver and field slots rejected"
+    let .error (.alias 0 (.expression,801,824)) := sites (.mk rhs.k box.sp)
+      | throw <| IO.userError "receiver aliased to its field passed the occurrence check"
+    for mono in [false,true] do
+      let caller := { recorded with within := some "test", body := start.body, inMono := mono }
+      let .ok (_,pred) := (Check.blockAt 32 (block rhs) (some .int)).run caller
+        | throw <| IO.userError "annotated field failed in value block"
+      let .ok (_,action) := (Check.stepBlockAt 32 (block rhs) .int).run caller
+        | throw <| IO.userError "annotated field failed in action block"
+      for post in [pred,action] do
+        let cx := Cx.forCall post 0 "test" "test"
+        unless cx.tyAtRec 0 box.sp == some (.def_ 0) && cx.tyAtRec 0 rhs.sp == some .int do
+          throw <| IO.userError "field initializer lost the receiver or field type in the suffix"
+  IO.println "Checked receiver slots through annotated value and action lets and rejected span aliases"
 
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
@@ -804,6 +831,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.StmtReached.rhsCaches, ``BodyStmt.StmtReached.rhsTables, ``BodyStmt.Fields.retained, ``BodyStmt.Fields.storedTerm, ``BodyStmt.Fields.rhsField,
   ``BodyStmt.RhsSuffix.before, ``BodyStmt.RhsTables.body, ``BodyStmt.Fields.derivedLayout, ``BodyStmt.Fields.derivedScan, ``BodyStmt.Fields.dispatch, ``BodyStmt.Fields.derivedTerm,
   ``BodyStmt.Log.declareFields, ``BodyStmt.Log.declarationLog, ``BodyStmt.Log.registeredFields, ``BodyStmt.methodKeys, ``BodyStmt.Fields.methodKey,
+  ``BodyStmt.StmtReached.rhsSlots, ``BodyStmt.Fields.receiver,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

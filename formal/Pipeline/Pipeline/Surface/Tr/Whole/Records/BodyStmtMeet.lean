@@ -89,6 +89,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (seen : BodyLimits.Scanned 1000 (scanCx c) n (.value e))
     (layout : lay st layDepth v.ty = some σ) (tables : RhsTables c u)
+    (slots : RhsSlots c z u e)
     (work : RhsWork n Γ c d z e w v u σ) :
     ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩ := by
   have read := rhsNumericRead run frame slot layout
@@ -102,7 +103,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     · simpa only [BodyLimits.Failure.charge,want,Option.isSome_none,Bool.false_eq_true,
         ↓reduceIte,Nat.sub_zero] using rhsEmpty (m := c.met) empty (.inl want) run frame slot seen layout
     have paid : n - BodyLimits.Failure.charge c e.sp = n := by simp [BodyLimits.Failure.charge,want]
-    have raw := rhsRaw (mark := c.met) space fresh (.inl want) run frame seen layout read tables (by rw [paid]; exact work leaf empty)
+    have raw := rhsRaw (mark := c.met) space fresh (.inl want) run frame seen layout read tables slots (by rw [paid]; exact work leaf empty)
     rw [paid] at raw
     exact raw
   | some dst =>
@@ -123,7 +124,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
       · simpa only [BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
           rhsEmpty (m := some (c.unit,e.sp.lo,e.sp.hi)) empty (.inr rfl) run frame slot seen layout
       have paid : n - BodyLimits.Failure.charge c e.sp = n-1 := by simp [BodyLimits.Failure.charge,want]
-      have raw := rhsRaw space fresh (.inr rfl) run frame seen layout read tables (by rw [paid]; exact child target leaf empty)
+      have raw := rhsRaw space fresh (.inr rfl) run frame seen layout read tables slots (by rw [paid]; exact child target leaf empty)
       rw [paid] at raw
       exact raw
     obtain ⟨k,sp⟩ := e
