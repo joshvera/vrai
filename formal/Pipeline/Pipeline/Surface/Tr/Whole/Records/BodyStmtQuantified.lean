@@ -56,9 +56,19 @@ structure Support (c : Cx) : Prop where
   scan : BodyLimits.scan c.st = .ok ()
   active : c.active = [c.key]
   recs : c.recs = []
+  space : BinderSpace c
 
 theorem Support.deeper (support : Support c) : Support c.deeper :=
-  ⟨support.selected,support.scan,support.active,support.recs⟩
+  ⟨support.selected,support.scan,support.active,support.recs,support.space.deeper⟩
+
+/-- Follow the translator's prefix. The checker and translator may
+choose different names for the same source pattern. -/
+theorem prefixSpace {Φ : FnTyEnv} {k Δ target rest}
+    (space : BinderSpace c) (path : QuantPrefix Φ Γ c bs n k Δ target rest) :
+    BinderSpace target := by
+  induction path with
+  | start => exact space
+  | step _ _ bind _ ih => exact (ih.scoped _).bindPat bind
 
 /-- A type domain uses the checked type, so aliases of Bool are
 included. Literal sets use the scanner's ordinary reads throughout. -/
@@ -78,15 +88,14 @@ def Domains (rs : RequestRoots c.st) (depth d : Nat) (start : St)
     (BodyQuant.bindersFrom d false acc [.mk p dom loc]).run a = .ok (result,m) →
     ∀ t b u, (BodyQuant.checkDomain d dom).run a = .ok (t,b) →
       (Check.notePat p.sp t).run b = .ok ((),u) → BodyQuant.BinderWrite d t u m p →
-      (¬ DirectDomain c dom t → BodyQuant.DomainIH depth d k .empty Δ (scanCx {c with met := none})
-        target a b dom t) ∧
-      (∀ ps sp, p = .mk (.tuple ps) sp → TupleTargets (target.quantScope p) ∧
-        (target.quantScope p).temp "b" ∉ (target.quantScope p).live)
+      ¬ DirectDomain c dom t → BodyQuant.DomainIH depth d k .empty Δ (scanCx {c with met := none})
+        target a b dom t
 
 /-- The domain scan is indexed by the checked prefix length. Repeated
 binder syntax and spans retain their distinct fuel budgets. -/
 theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
     {mid : St} {root : SExpr}
+    (space : BinderSpace c)
     (path : BinderPath.Path d false bs b mid root start [.block block])
     (loop : BinderPath.Loop ⟨c,Thunk.mk fun _ => none⟩ d false bs start)
     (owner : start.within = some c.key)
@@ -97,7 +106,7 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
     BinderChildren rs d start bs n Γ c .empty := by
   intro a m acc result p dom loc rest k Δ target suffix translated head
   obtain ⟨t,b,u,checked,note,write⟩ := BodyQuant.binderWrite head
-  obtain ⟨domain,slots⟩ := work _ _ _ _ _ _ _ _ _ _ _ suffix translated head
+  have domain := work _ _ _ _ _ _ _ _ _ _ _ suffix translated head
     t b u checked note write
   obtain ⟨q,done,same,entries,child⟩ := scan.entries
   obtain ⟨prior,split,pre,cost⟩ := suffix.prefixRun
@@ -148,8 +157,10 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
   cases write with
   | name bind => exact BodyQuant.quantNameBinding frame bind layout
   | @tuple u ps sp bind parts =>
-    obtain ⟨targets,free⟩ := slots ps sp rfl
     let inner := target.quantScope (.mk (.tuple ps) sp)
+    have safe : BinderSpace inner := (prefixSpace space translated).scoped _
+    have targets : TupleTargets inner := safe.tuples inner.fn
+    have free := safe.unused inner (Nat.le_refl _)
     have scope : Frame _ Δ inner :=
       ⟨frame.unit,frame.owner,frame.active,frame.recording,frame.scope.receiver,frame.scope.visible⟩
     have unused (x : String) : inner.name x ∉ target.live :=
@@ -235,7 +246,8 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     exact .inr ⟨frame.owner,tables.patterns (by simp [Log.owner,off])⟩
   have loop := path.loop known (tables.body run trace.body).during
   have owner : start.within = some cx.key := by cases enter; exact frame.owner
-  have domains := checkedDomains (c := cx) path loop owner (by
+  have space : BinderSpace cx := ⟨support.space.tuples,support.space.unused⟩
+  have domains := checkedDomains (c := cx) space path loop owner (by
     intro a u e slice y post child
     exact slots trivial ((slice.finish ⟨v,.inl run⟩ trace.body).inside child)) visit children
   obtain ⟨t,term⟩ := BodyQuant.quantify (ss := xs) (tail := tail) all binders initial domains

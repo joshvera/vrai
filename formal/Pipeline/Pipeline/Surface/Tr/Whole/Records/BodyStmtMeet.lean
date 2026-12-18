@@ -60,7 +60,8 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
   have fresh := BodyRecords.ValueScan.unmarkedStatements here.path
   have support : Quantified.Support c :=
     ⟨by rw [here.finalState]; exact ⟨rs,selected⟩,
-     by rw [here.finalState]; exact here.scan,here.frame.active,here.path.noRecs⟩
+     by rw [here.finalState]; exact here.scan,here.frame.active,here.path.noRecs,
+     here.path.binderSpace⟩
   have tags : MatchRhs.Tags.Valid c.st := by
     rw [here.finalState]
     exact MatchRhs.Tags.checked hc

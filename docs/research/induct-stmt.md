@@ -560,8 +560,13 @@ locates the exact write, so the binder no longer assumes pattern
 history. The gate accepts matching writes at a shared pattern span.
 Conflicting writes retain the last ordinary or the first specialized
 type and the scanner reports `siteConflict` in both cases.
-Other domain terms, tuple slot freshness and the scoped Boolean
-block remain child obligations. The one-binder fixture needs eight fuel.
+`StmtPath.binderSpace` tracks tuple alias targets under every function
+prefix. `Quantified.prefixSpace` carries this through each translated
+binder. A tuple consumes the current binder temporary, and `slotDepth`
+distinguishes all deeper ones even if the next binder renames its scope.
+The gate reads both a shadowed name and the second tuple's synthetic
+slot after a source binding named `(tuple)`. Other domain terms and the
+scoped Boolean block remain child obligations. The one-binder fixture needs eight fuel.
 The second fixture adds a binder whose domain reads the first and
 needs nine. Both reject one less in the scanner and translator.
 The checker also rejects the second binder alone and a non-Boolean

@@ -140,11 +140,11 @@ private theorem writesGood {P : String → Var → Prop} {root : Option Var} {p 
       obtain rfl := List.mem_singleton.mp mem
       exact name _
 
-private theorem planGood {P : String → Var → Prop} {p t σ bound} {r : PRes Φ}
+private theorem planGood {P : String → Var → Prop} {root : Var} {p t σ bound} {r : PRes Φ}
     (name : ∀ x, P x (c.name x)) (tuple : P "(tuple)" (c.deeper.temp "tuple"))
-    (alias : ∀ y, P y (c.temp "l"))
+    (alias : ∀ y, P y root)
     (start : ∀ x y, (x,y) ∈ c.locals → P x y)
-    (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) :
+    (run : matchBinding n c.deeper bound root p t σ = .ok r) :
     r.cx.self = c.self ∧ r.cx.fn = c.fn ∧ r.cx.tempDepth = c.tempDepth + 1 ∧
     ∀ x y, (x,y) ∈ r.cx.locals → P x y := by
   simp only [matchBinding,Bind.bind,Except.bind,pure,Except.pure] at run
@@ -187,11 +187,15 @@ theorem Separate.binding {p t σ bound} {r : PRes Φ}
   rw [self,fn]
   exact ⟨h.1,fun y x hit => all _ _ hit x rfl⟩
 
+private theorem bindingDepth {root p t σ bound} {r : PRes Φ}
+    (run : matchBinding n c.deeper bound root p t σ = .ok r) :
+    r.cx.tempDepth = c.tempDepth + 1 :=
+  (planGood (P := fun _ _ => True) (by simp) (by simp) (by simp) (by simp) run).2.2.1
+
 theorem Spare.binding {p t σ bound} {r : PRes Φ}
     (h : Spare c)
     (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : Spare r.cx := by
-  have depth : r.cx.tempDepth = c.tempDepth + 1 :=
-    (planGood (P := fun _ _ => True) (by simp) (by simp) (by simp) (by simp) run).2.2.1
+  have depth := bindingDepth run
   intro role hr j le
   rw [depth] at le
   obtain ⟨receiver,locals⟩ := h role hr j (by omega)
@@ -230,7 +234,8 @@ def TupleTargets (c : Cx) : Prop :=
   ∀ j, c.self ≠ some (slot c "tuple" j) ∧
     ∀ x, (x,slot c "tuple" j) ∈ c.locals → x = "(tuple)"
 
-theorem TupleTargets.bind (h : TupleTargets c) (x : String) : TupleTargets (c.bind x) := by
+private theorem TupleTargets.source (h : TupleTargets c) (a : Cx) (x : String) :
+    TupleTargets (c.bindVar x (a.name x)) := by
   intro j
   refine ⟨(h j).1,?_⟩
   intro y mem
@@ -238,40 +243,54 @@ theorem TupleTargets.bind (h : TupleTargets c) (x : String) : TupleTargets (c.bi
   · exact False.elim (generated_ne_source _ _ _ _ (congrArg Prod.snd same))
   · exact (h j).2 y old
 
-theorem TupleTargets.binding {p t σ bound} {r : PRes Φ}
-    (h : TupleTargets c)
-    (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : TupleTargets r.cx := by
-  intro j
-  obtain ⟨self,fn,_,all⟩ := planGood (P := fun y v => slot c "tuple" j = v → y = "(tuple)")
+theorem TupleTargets.bind (h : TupleTargets c) (x : String) : TupleTargets (c.bind x) :=
+  h.source c x
+
+/-- A quantifier may rename its scope. Track the origin of tuple
+temporaries under every possible function prefix. -/
+def TupleNamespaces (c : Cx) : Prop := ∀ fn, TupleTargets { c with fn := fn }
+
+theorem TupleNamespaces.bind (h : TupleNamespaces c) (x : String) : TupleNamespaces (c.bind x) :=
+  fun fn => (h fn).source c x
+
+theorem TupleNamespaces.binding {p t σ bound} {r : PRes Φ} {role : String}
+    (h : TupleNamespaces c) (source : role = "l" ∨ role = "b")
+    (run : matchBinding n c.deeper bound (c.temp role) p t σ = .ok r) : TupleNamespaces r.cx := by
+  intro fn j
+  let v := slot { c with fn := fn } "tuple" j
+  have apart : v ≠ c.temp role := by
+    intro eq
+    have first := congrArg (fun v : String => v.toList[1]?) eq
+    rcases source with rfl | rfl <;>
+      simp only [v,slot,Cx.temp,generated,String.toList_append] at first <;> cases first
+  obtain ⟨self,_,_,all⟩ := planGood (P := fun y w => v = w → y = "(tuple)")
     (fun x eq => False.elim (generated_ne_source _ _ _ x eq)) (fun _ => rfl)
-    (fun _ eq => by
-      have := slotRoles (c := c) (i := c.tempDepth) (.inl rfl) (.inr (.inr rfl)) eq.symm
-      contradiction)
-    (fun x v mem eq => (h j).2 x (eq.symm ▸ mem)) run
-  have id : slot r.cx "tuple" j = slot c "tuple" j := by simp [slot,fn]
-  rw [self,id]
-  exact ⟨(h j).1,fun x hit => all x _ hit rfl⟩
+    (fun _ eq => False.elim (apart eq))
+    (fun x w mem eq => (h fn j).2 x (by change (x,v) ∈ c.locals; rw [eq]; exact mem)) run
+  change r.cx.self ≠ some v ∧ ∀ x, (x,v) ∈ r.cx.locals → x = "(tuple)"
+  rw [self]
+  exact ⟨(h fn j).1,fun x hit => all x _ hit rfl⟩
 
 private theorem stateTupleTargets {st u k fn f} :
-    TupleTargets ((Cx.forCall st u k fn).bindState f) := by
+    TupleNamespaces ((Cx.forCall st u k fn).bindState f) := by
   unfold Cx.bindState
   split
-  · intro j
+  · intro _ j
     refine ⟨by simp [Cx.bindVar],?_⟩
     intro x hit
     exact False.elim ((generated_ne_state _ _).1 (congrArg Prod.snd (List.mem_singleton.mp hit)))
-  · intro j
+  · intro _ j
     exact ⟨fun eq => (generated_ne_state _ _).1 (Option.some.inj eq.symm),by simp⟩
 
-theorem StmtPath.tupleTargets {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
-    (path : StmtPath rs e step d b xs n Γ c) : TupleTargets c := by
+theorem StmtPath.tupleNamespaces {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) : TupleNamespaces c := by
   induction path with
   | root entry _ =>
     have req := entry.requested
     unfold BodyEntry.Requested at req
     split at req
     · rcases req with ⟨_,_,rfl⟩ | ⟨_,_,rfl⟩
-      · intro _; exact ⟨by simp,by simp⟩
+      · intro _ _; exact ⟨by simp,by simp⟩
       · exact stateTupleTargets
     · rw [req.2]
       exact stateTupleTargets
@@ -279,9 +298,13 @@ theorem StmtPath.tupleTargets {st : St} {rs : BodyLimits.RequestRoots st} {e ste
     cases move with
     | guard => exact h
     | name | choice => exact h.bind _
-    | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ => exact h.binding run
-    | matching _ _ run => exact (matchInvariant TupleTargets (fun _ a => a)
+    | pattern _ _ _ _ run _ | bound _ _ _ _ run _ _ => exact TupleNamespaces.binding h (.inl rfl) run
+    | matching _ _ run => exact (matchInvariant TupleNamespaces (fun _ a => a)
         (fun _ x a => a.bind x) _ _).1 _ _ _ _ _ _ run h
+
+theorem StmtPath.tupleTargets {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) : TupleTargets c :=
+  path.tupleNamespaces c.fn
 
 private theorem selfFresh (c : Cx) (x : String) : "self" ≠ c.name x := by
   intro eq
@@ -434,10 +457,10 @@ private theorem Avoids.bind {v} (h : Avoids v c) (x : String) (fresh : v ≠ c.n
     fresh,false_or] at *
   exact h
 
-private theorem Avoids.binding {v p t σ bound} {r : PRes Φ}
+private theorem Avoids.binding {v root : Var} {p t σ bound} {r : PRes Φ}
     (h : Avoids v c) (name : ∀ x, v ≠ c.name x)
-    (tuple : v ≠ c.deeper.temp "tuple") (localSlot : v ≠ c.temp "l")
-    (run : matchBinding n c.deeper bound (c.temp "l") p t σ = .ok r) : Avoids v r.cx := by
+    (tuple : v ≠ c.deeper.temp "tuple") (localSlot : v ≠ root)
+    (run : matchBinding n c.deeper bound root p t σ = .ok r) : Avoids v r.cx := by
   obtain ⟨self,_,_,all⟩ := planGood (P := fun _ y => v ≠ y) name tuple (fun _ => localSlot)
     (fun x y mem eq => h (by simp [Cx.live,List.mem_map]; exact .inl ⟨x,eq.symm ▸ mem⟩)) run
   have keep := congrArg Cx.reserved (bindingCaller run)
@@ -483,6 +506,64 @@ private theorem StmtPath.unusedRole {st : St} {rs : BodyLimits.RequestRoots st} 
     | matching _ _ run =>
       exact (matchInvariant (Avoids (generated role suffix)) (fun _ a => a)
         (fun _ x a => a.bind x (generated_ne_source _ _ _ x)) _ _).1 _ _ _ _ _ _ run h
+
+/-- A binder may rename its scope. All future binder temporaries are
+unused, including those generated after another scope rename. -/
+structure BinderSpace (c : Cx) : Prop where
+  tuples : TupleNamespaces c
+  unused : ∀ a : Cx, c.tempDepth ≤ a.tempDepth → a.temp "b" ∉ c.live
+
+theorem StmtPath.binderSpace {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
+    (path : StmtPath rs e step d b xs n Γ c) : BinderSpace c := by
+  refine ⟨path.tupleNamespaces,?_⟩
+  intro a _
+  apply path.unusedRole
+  all_goals
+    intro post eq
+    have first := congrArg (fun v : String => v.toList[1]?) eq
+    simp only [generated,String.toList_append] at first
+    cases first
+
+theorem BinderSpace.deeper (h : BinderSpace c) : BinderSpace c.deeper :=
+  ⟨h.tuples,fun a le => h.unused a (Nat.le_trans (Nat.le_succ _) le)⟩
+
+theorem BinderSpace.scoped (h : BinderSpace c) (p : _root_.Surface.Pattern) :
+    BinderSpace (c.quantScope p) := by
+  unfold Cx.quantScope
+  split <;> exact ⟨h.tuples,h.unused⟩
+
+private theorem BinderSpace.bind (h : BinderSpace c) (x : String) : BinderSpace (c.bind x) := by
+  refine ⟨h.tuples.bind x,?_⟩
+  intro a le
+  exact Avoids.bind (c := c) (h.unused a le) x (Cx.temp_ne_name _ _ _ _)
+
+private theorem BinderSpace.binding {p t σ} {r : PRes Φ} (h : BinderSpace c)
+    (run : matchBinding n c.deeper false (c.temp "b") p t σ = .ok r) : BinderSpace r.cx := by
+  refine ⟨TupleNamespaces.binding h.tuples (.inr rfl) run,?_⟩
+  intro a le
+  rw [bindingDepth run] at le
+  apply Avoids.binding (c := c) (h.unused a (by omega)) (fun x => Cx.temp_ne_name _ _ _ x) _ _ run
+  · intro eq
+    have first := congrArg (fun v : String => v.toList[1]?) eq
+    simp only [Cx.temp,generated,String.toList_append] at first
+    cases first
+  intro eq
+  have depth := slotDepth (c := a) (other := c) (role := "b")
+    (i := a.tempDepth) (j := c.tempDepth) eq
+  omega
+
+theorem BinderSpace.bindPat {x : Var} {ls : List (PLet Φ)} {p t σ next} (h : BinderSpace c)
+    (run : Tr.bindPat n c p t σ = .ok (x,ls,next)) : BinderSpace next := by
+  unfold Tr.bindPat at run
+  split at run
+  · cases run; exact h.bind _
+  · cases run; exact h.bind _
+  simp only [Bind.bind,Except.bind] at run
+  split at run <;> try contradiction
+  rename_i r hit
+  split at run <;> try contradiction
+  cases run
+  exact h.binding hit
 
 /-- Nested record updates may choose any deeper base slot. -/
 theorem StmtPath.recordBaseFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}

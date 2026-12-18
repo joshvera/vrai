@@ -919,6 +919,14 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
     let binders := [bind 4 "x" "y" true,bind 30 "z" "w" flag]
     let root : SExpr := .mk (.quant .all binders (.mk [] body ⟨57,65⟩)) ⟨0,65⟩
     checkTyped root none (.bool flag)
+    let second := bind 30 "x" "z" flag
+    let names := [bind 4 "x" "(tuple)" true,second]
+    let test := fun tail => _root_.Surface.Expr.mk
+      (.quant .exists_ names (.mk [] tail ⟨57,74⟩)) ⟨0,74⟩
+    checkTyped (test (read "x" ⟨58,59⟩)) none (.bool flag)
+    let alias : SExpr := .mk (.component (read "(tuple)" ⟨58,65⟩) 1 ⟨66,67⟩) ⟨58,67⟩
+    checkTyped (test alias) none (.bool (!flag))
+  IO.println "Checked quantified tuple shadowing and replacement of a tuple-named source local"
   IO.println "Checked successive tuple binders across renamed scopes"
 
 #eval show IO Unit from do
@@ -2478,6 +2486,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.scans, ``BodyStmt.Quantified.rhsBoolean,
   ``BodyStmt.Quantified.checkedDomains,
   ``BodyStmt.StmtPath.patterns, ``BodyStmt.BeforeRhs.logMode, ``BodyStmt.Braces.Short.beforeFields, ``BodyStmt.Braces.Short.rowLog,
+  ``BodyStmt.StmtPath.binderSpace, ``BodyStmt.BinderSpace.bindPat,
+  ``BodyStmt.Quantified.prefixSpace, ``BodyStmt.StmtPath.tupleNamespaces,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
