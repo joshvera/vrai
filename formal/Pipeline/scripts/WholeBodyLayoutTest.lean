@@ -369,17 +369,18 @@ open _root_.Surface in
      .set ⟨"fairness",190,198⟩ (pathAt "wf" 201) ⟨190,204⟩],⟨155,206⟩⟩
   let moduleName : _root_.Surface.Ident := ⟨"leaf",52,56⟩
   let useLeaf := _root_.Surface.Item.use ⟨⟨[],moduleName,moduleName.span⟩,none,.path,[],⟨48,57⟩⟩
-  let scenario (op action : String) (property : Bool) (target := "wf") : Graph :=
+  let scenario (op action : String) (property : Bool) (target := "wf")
+      (decl : _root_.Surface.Item := .fn row) (given : List _root_.Surface.ModelEntry := []) : Graph :=
     let wf := {fair with
       name := ⟨"wf",3,5⟩, ret := named "Fairness" 8,
       body := .mk [] (.mk (.call (pathAt op 18) [.mk none (pathAt action 32)]) ⟨18,35⟩)
         ⟨17,36⟩, span := ⟨0,36⟩}
     let entries : List _root_.Surface.ModelEntry :=
-      [.spec ⟨[⟨"leaf",76,80⟩,⟨"S",82,83⟩],⟨76,83⟩⟩ ⟨71,84⟩] ++
+      given ++ [.spec ⟨[⟨"leaf",76,80⟩,⟨"S",82,83⟩],⟨76,83⟩⟩ ⟨71,84⟩] ++
       if property then [.set ⟨"properties",86,96⟩
         (.mk (.path ⟨[⟨"leaf",99,103⟩,⟨"law",105,108⟩],⟨99,108⟩⟩) ⟨99,108⟩) ⟨86,109⟩] else []
     ⟨"main.spock","",["demo"],[],
-      [⟨"main.spock",none,⟨[.fn lo,.fn row,useLeaf,.model ⟨⟨"demo",64,68⟩,none,entries,⟨58,111⟩⟩]⟩⟩,
+      [⟨"main.spock",none,⟨[.fn lo,decl,useLeaf,.model ⟨⟨"demo",64,68⟩,none,entries,⟨58,111⟩⟩]⟩⟩,
        ⟨"leaf.spock",some "leaf",⟨[.fn wf,.fn initAct,.fn nextAct,.fn (temporal target),.spec rules,.struct stateRow]⟩⟩]⟩
   for (op,property) in [("weakly_fair",true),("strongly_fair",false)] do
     let (info,final) ← IO.ofExcept ((Check.checkModelInfo (scenario op "go" property) "demo" true false)
@@ -408,6 +409,37 @@ open _root_.Surface in
       nested.msg == "xx isn't a temporal formula" do
     throw <| IO.userError s!"failed before entering the temporal body: {nested.msg}"
   IO.println "Checked nested temporal and fairness paths through model lowering and retained the header signature"
+
+  let two := _root_.Surface.Expr.mk (.int 2) ⟨43,44⟩
+  let name : _root_.Surface.Ident := ⟨"K",21,22⟩
+  let typed := _root_.Surface.Item.const ⟨name,bounds,some two,⟨20,46⟩⟩
+  let assigned := _root_.Surface.Item.const ⟨name,named "Int" 24,none,⟨20,28⟩⟩
+  let localRange := _root_.Surface.Stmt.let_ (.mk (.path ⟨[⟨"z",30,31⟩],⟨30,31⟩⟩) ⟨30,31⟩)
+    (some bounds) two ⟨29,45⟩
+  let value := _root_.Surface.Expr.mk (.block (.mk [localRange] (.mk (.int 3) ⟨46,47⟩)
+    ⟨28,48⟩)) ⟨28,48⟩
+  let entry := _root_.Surface.ModelEntry.const name value ⟨27,48⟩
+  for (decl,given) in [(typed,[]),(assigned,[entry])] do
+    let graph := scenario "weakly_fair" "go" true "wf" decl given
+    let final ← IO.ofExcept ((Check.checkModel graph "demo" true) |>.mapError (·.msg))
+    let .ok _ := BodyLimits.roots final
+      | throw <| IO.userError "non-header endpoint failed root selection"
+    let some (.mk (.call ..) ⟨32,36⟩,0,false) := final.boundExprs.get? k
+      | throw <| IO.userError "lost the non-header endpoint writer"
+    let some (.fn "lo") := final.resAt.get? (0,32,34)
+      | throw <| IO.userError "model lowering replaced a declaration name"
+    let some (.fn [] .int) := final.callables.get? "lo"
+      | throw <| IO.userError "missing non-header endpoint signature"
+    let some (.fn "leaf::go") := final.resAt.get? (1,32,34)
+      | throw <| IO.userError "missing imported fairness resolution"
+  let clash := _root_.Surface.Expr.mk (.path ⟨[⟨"wf",32,34⟩],ref.sp⟩) ⟨54,57⟩
+  let setting := _root_.Surface.ModelEntry.set ⟨"fairness",49,53⟩ clash ⟨49,57⟩
+  let sameModel := _root_.Surface.Item.model ⟨⟨"demo",2,6⟩,none,[entry,setting],⟨0,59⟩⟩
+  let derived := {law with body := .mk [] clash ⟨53,58⟩}
+  for item in [sameModel,.struct {early with derived := [derived]}] do
+    let .error (.alias 0 (.resolution,32,34)) := BodyLimits.checkSpans (headers [item])
+      | throw <| IO.userError "accepted a second resolution inside the declaration item"
+  IO.println "Checked declaration endpoints through constant types and model assignments and rejected setting and derived aliases"
 
   for firstAction in [true,false] do
     let pair := if firstAction then [move,row] else [row,move]
@@ -2325,6 +2357,14 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Lookup.lowered, ``NamedDispatch.HeaderName.Lookup.headerSignature,
     ``NamedDispatch.HeaderName.Lookup.noMember, ``NamedDispatch.HeaderName.Lookup.noField,
     ``NamedDispatch.HeaderName.Lookup.noMethod,
+    ``NamedDispatch.HeaderName.Lookup.siteSignature,
+    ``NamedDispatch.HeaderName.Lookup.Separate.header,
+    ``NamedDispatch.HeaderName.Lookup.Separate.constant,
+    ``NamedDispatch.HeaderName.Lookup.Separate.typeDecl,
+    ``NamedDispatch.HeaderName.Lookup.Separate.field,
+    ``NamedDispatch.HeaderName.Lookup.Separate.assignment,
+    ``NamedDispatch.HeaderName.Lookup.Separate.givenType,
+    ``NamedDispatch.HeaderName.Lookup.Separate.implArg,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

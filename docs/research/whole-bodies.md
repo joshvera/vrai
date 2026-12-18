@@ -431,6 +431,16 @@ the entry file's endpoint occupy the same offsets in different units.
 Both names survive lowering and root selection. Changing the nested
 action to a missing name fails at the action path in the imported file.
 
+[Lookup.siteSignature](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointModel.lean)
+also applies to non-header declarations. The
+[separation proofs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointSites.lean)
+use the resolution occurrence in a constant type, type declaration,
+struct field, imported type argument, impl argument or assigned value.
+They separate fields from derived methods in the same struct and model
+assignments from settings in the same model. The controls check the
+first writer in a constant type and in an annotation inside a model
+assignment, then reject aliases in both kinds of shared item.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
