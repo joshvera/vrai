@@ -960,20 +960,27 @@ and actual type substitution, then restores the caller. Named fields
 and positional payloads use the recursive type proof. The gate primes
 the instance with recording off. With recording on, the cached alias
 leaves both pattern slots empty. A second alias for the same instance
-records the argument alone. The only expression inputs left inside
-alias resolution are the disjoint integer bounds.
+records the argument alone. The expression checks inside alias
+resolution come from the disjoint integer bounds.
 
-`Alias.Other.intrinsic` handles nested matches in those bounds by
+`Alias.supportedIntrinsic` handles nested matches in those bounds by
 induction on checker depth. `ArmCalls.whole` visits the scrutinee and
 all arms in inference order. `unitPattern` permits coincident pattern
 spans in another unit while tracking resolver calls back into the
 watched unit. The gate checks that the second unit records the binding
-and leaves the caller's slot empty. `Alias.Other.bounds` reduces the
-remaining endpoint obligation to the forms in `Alias.Remaining`.
-`nonValueRoles` removes impossible value checks, including `try_` in
-expression position and generic paths with no member. `remainingRoleCases`
-checks the exact list still delegated to `Other` by cases on `ExprKind`.
-Only calls remain.
+and leaves the caller's slot empty. `Alias.supportedBounds` derives
+the endpoint walks from table support and the depth limit. The
+`Branches` definition enumerates every `ExprKind` without a default
+case at recursive depth. `nonValueRoles` covers impossible value checks,
+including `try_` in expression position and generic paths with no member.
+
+[BodyStmtRoleCall](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleCall.lean)
+covers direct arguments, parameter checks and the action probes used by
+`enabled` and `steps_to`. `callBranchRoles` checks the receiver and argument
+depths for a method in probe position. The gate checks an ordinary function
+and both probes on a hinted empty set. A target at a shared pattern span
+preserves the first binding. A distinct span records the target type.
+The gate also checks that `enabled` rejects an ordinary function.
 
 [BodyStmtRoleMethod](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleMethod.lean)
 follows receiver-first dispatch. `methodBranchRoles` checks the three
@@ -1100,11 +1107,11 @@ the extra inference step for the first pair without a collection hint.
 Later operands use the accumulator depth in either mode.
 `typedBranchRoles` checks those depths on a union with three calls.
 The gate checks all four operators with three match operands, with
-and without a hint. No binary operator remains in `Alias.Remaining`.
+and without a hint.
 
 `Alias.valueBlock` follows scope entry, each let and the tail through
 scope exit. `Alias.letNames` proves that irrefutable binding preserves
-the watched pattern slot. In a declaration bound, `Other.branches` uses
+the watched pattern slot. In a declaration bound, `Alias.supportedBranches` uses
 `Bounds.type` at smaller depth for annotations, with support for both
 the declaration and the watched pattern site. For blocks in the
 initializer itself, `Branches` still asks for the annotation check in

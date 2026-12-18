@@ -1191,6 +1191,40 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked receiver-first recording for builtin, implicit self and reachable arguments"
 
 #eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test"
+      callables := (({} : Std.HashMap String Check.Callable).insert "step"
+        (.action [.set .int] .int)).insert "value" (.fn [.set .int] .int) }
+  let call := fun (key : String) (pos : Span) args =>
+    _root_.Surface.Expr.mk (.call (.mk (.path ⟨[⟨key,pos⟩],pos⟩) pos) args) ⟨pos.lo,4380⟩
+  let pat := fun (n : String) (s : Span) => Pattern.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let shared : Span := ⟨4320,4321⟩
+  let arg : SExpr := .mk (.match_ (.mk (.bool true) ⟨4315,4319⟩)
+    [.mk (pat "a" shared) (.mk (.set []) ⟨4325,4327⟩) ⟨4320,4327⟩]) ⟨4309,4329⟩
+  for pos in [shared,⟨4360,4361⟩] do
+    let target : SExpr := .mk (.match_ (.mk (.int 1) ⟨4355,4356⟩)
+      [.mk (pat "b" pos) (.mk (.int 2) ⟨4365,4366⟩) ⟨4360,4366⟩]) ⟨4349,4368⟩
+    for name in ["value","enabled","steps_to"] do
+      let key := if name == "value" then name else "step"
+      let inner := call key ⟨4302,4307⟩ [.mk none arg]
+      let root := if name == "value" then inner else call name ⟨4292,4300⟩
+        ([.mk none inner] ++ if name == "enabled" then [] else [.mk none target])
+      let .ok (v,post) := (Check.exprAt 40 root none).run start
+        | throw <| IO.userError s!"call failed on {name}"
+      let expected := if pos.lo == shared.lo then some (Check.Ty.bool,Check.PatternRole.binding)
+        else if name == "steps_to" then some (.int,.binding) else none
+      unless v.ty == (if name == "value" then .int else .bool) &&
+          post.refs.get? "test" == some [key] &&
+          (Cx.forCall post 0 "test" "test").resAtRec 0 ⟨4302,4307⟩ == some (.fn key) &&
+          post.patternRoles.get? (none,0,4320,4321) == some (.bool,.binding) &&
+          post.patternRoles.get? (none,0,pos.lo,pos.hi) == expected do
+        throw <| IO.userError s!"call resolution or argument order changed on {name}"
+    let .error _ := (Check.exprAt 40 (call "enabled" ⟨4292,4300⟩
+      [.mk none (call "value" ⟨4302,4307⟩ [.mk none arg])]) none).run start
+      | throw <| IO.userError "enabled accepted an ordinary value call"
+  IO.println "Checked value calls and action probes through arguments and steps_to targets"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let pairPat := fun x y (k : Nat) =>
     Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
@@ -3048,9 +3082,9 @@ theorem nestedBranchRoles (c : Cx) (s t : Span) (k : Focus) (p q : _root_.Surfac
     rw [Alias.Branches]
     simp only [inner,_root_.Surface.Expr.k,List.mem_singleton,forall_eq,BodyExpr.armBody]
     constructor
-    · rw [Alias.Branches]; intro bad; contradiction
+    · rw [Alias.Branches]; exact True.intro
     · intro w
-      rw [Alias.Branches]; intro bad; contradiction
+      rw [Alias.Branches]; exact True.intro
   rw [Alias.Branches]
   simp only [_root_.Surface.Expr.k,List.mem_singleton,forall_eq,BodyExpr.armBody]
   exact ⟨leaves none,leaves⟩
@@ -3068,7 +3102,7 @@ theorem indexedBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.P
   simp only [_root_.Surface.Expr.k,List.mem_cons,List.not_mem_nil,or_false]
   intro e mem hint
   rcases mem with rfl | rfl <;> rw [Alias.Branches]
-  · simp [zero,_root_.Surface.Expr.k,Alias.Branches,Intrinsic,Recursive]
+  · simp [zero,_root_.Surface.Expr.k,Alias.Branches]
   · constructor
     · rw [Alias.Branches]; exact True.intro
     · intro t
@@ -3076,7 +3110,7 @@ theorem indexedBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.P
       simp only [key,_root_.Surface.Expr.k]
       rw [Alias.Branches]
       simp only [_root_.Surface.Expr.k,List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
-      simp [zero,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+      simp [zero,Alias.Branches,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- The signed minimum may skip its magnitude. The other negation
@@ -3093,7 +3127,7 @@ theorem unaryFieldRoles (c : Cx) (s : Span) (k : Focus) (f : _root_.Surface.Iden
     apply Intrinsic.walk
     intro impossible
     exact False.elim impossible
-  · simp [Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+  · simp [Alias.Branches,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pattern)
@@ -3110,13 +3144,13 @@ theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surfac
     simp only [seed,_root_.Surface.Expr.k,List.mem_singleton,forall_eq,BodyExpr.armBody]
     constructor
     · rw [Alias.Branches]
-      intro bad; contradiction
+      exact True.intro
     · intro w
       rw [Alias.Branches]
       simp only [full,_root_.Surface.Expr.k,List.mem_singleton,forall_eq]
       intro hint
       rw [Alias.Branches]
-      intro bad; contradiction
+      exact True.intro
   have item (e : SExpr) (mem : e ∈ [empty,seed]) (hint) : Alias.Branches c s k 14 e hint := by
     simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
     rcases mem with rfl | rfl
@@ -3135,7 +3169,7 @@ theorem collectionBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surfac
   refine ⟨?_,values⟩
   intro hint
   rw [Alias.Branches]
-  intro bad; contradiction
+  exact True.intro
 
 #eval show IO Unit from do
   -- Deliberately collide pattern spans so the first recorded type reveals
@@ -3179,9 +3213,9 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (x : SExpr)
   intro zero
   constructor <;> rw [Alias.Branches]
   · refine ⟨regular,?_,literal⟩
-    simp [zero,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+    simp [zero,Alias.Branches,_root_.Surface.Expr.k]
   · refine ⟨paired,?_⟩
-    simp [zero,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+    simp [zero,Alias.Branches,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- The receiver and reachable's starting node skip callArgsAt.
@@ -3316,17 +3350,30 @@ theorem quantBranchRoles (c : Cx) (s : Span) (k : Focus) (p q : _root_.Surface.P
     · cases h; exact ty
     · contradiction
 
-open BodyStmt.Guard.Observed in
-/-- Enumerate the recursive endpoints still delegated by the alias
-walk, independently of its exclusion list. -/
-theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
-    Alias.Remaining kind ↔
-    match kind with
-    | .call .. => True
-    | _ => False := by
-  cases kind <;> try rfl
-  case if_ _ _ alt => cases alt <;> rfl
-  case genericPath _ _ name => cases name <;> rfl
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- A method inside a call can be checked directly, as a parameter,
+or as an action with separate receiver and argument depths. -/
+theorem callBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Path)
+    (m : _root_.Surface.Ident) (recv arg : SExpr) (w : Option Check.Ty)
+    (direct : ∀ hint, Alias.Branches c s k 10 (.mk (.method recv m [.mk none arg]) s) hint)
+    (params : ∀ t, Alias.Branches c s k 9 (.mk (.method recv m [.mk none arg]) s) (some t))
+    (input : Alias.Branches c s k 9 recv none)
+    (actual : ∀ t, Alias.Branches c s k 8 arg (some t)) :
+    let action : SExpr := .mk (.method recv m [.mk none arg]) s
+    Alias.Branches c s k 14 (.mk (.call (.mk (.path p) s) [.mk none action]) s) w := by
+  intro action
+  rw [Alias.Branches]
+  refine ⟨?_,?_,?_⟩
+  · intro _ _ _ h; contradiction
+  · intro label x mem
+    cases List.mem_singleton.mp mem
+    exact params
+  · intro label x mem
+    cases List.mem_singleton.mp mem
+    refine ⟨direct,input,?_⟩
+    intro label x mem
+    cases List.mem_singleton.mp mem
+    exact actual
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 theorem nonValueRoles (c : Cx) (s : Span) (k : Focus) (d : Nat)
@@ -3390,8 +3437,8 @@ open BodyHistory.Slots BodyStmt.Guard.Observed in
 theorem typedBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface.Path)
     (w : Option Check.Ty)
     (pair : ∀ pos, pos = s ∨ pos = t → ∀ hint,
-      Intrinsic c s k (11-BodyStmt.Want.firstCost w) (.mk (.call (.mk (.path p) p.span) []) pos) hint)
-    (last : ∀ hint, Intrinsic c s k 9 (.mk (.call (.mk (.path p) p.span) []) u) hint) :
+      Alias.Branches c s k (11-BodyStmt.Want.firstCost w) (.mk (.call (.mk (.path p) p.span) []) pos) hint)
+    (last : ∀ hint, Alias.Branches c s k 9 (.mk (.call (.mk (.path p) p.span) []) u) hint) :
     let x : SExpr := .mk (.call (.mk (.path p) p.span) []) s
     let y : SExpr := .mk (.call (.mk (.path p) p.span) []) t
     let z : SExpr := .mk (.call (.mk (.path p) p.span) []) u
@@ -3405,27 +3452,22 @@ theorem typedBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface
   unfold l x at leaf
   cases leaf with
   | start stop => exact (stop rfl).elim
-  | later => rw [Alias.Branches]; exact last hint
+  | later => exact last hint
   | left prior =>
     cases prior with
     | later bad => contradiction
     | left prev => cases prev
     | start _ side =>
       rcases side with rfl | rfl
-      all_goals
-        unfold BodyStmt.Want.firstCost at pair ⊢
-        split <;> rename_i h <;> simp only [h,↓reduceIte] at pair <;> rw [Alias.Branches]
       · exact pair s (.inl rfl) hint
-      · exact pair s (.inl rfl) hint
-      · exact pair t (.inr rfl) hint
       · exact pair t (.inr rfl) hint
 
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- A call at the head of a flattened sum is visited at the same depth
 as the last literal. A single addition reaches it through pairAt. -/
 theorem chainBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface.Path)
-    (flat : ∀ hint, Intrinsic c s k 10 (.mk (.call (.mk (.path p) p.span) []) s) hint)
-    (pair : ∀ hint, Intrinsic c s k 8 (.mk (.call (.mk (.path p) p.span) []) s) hint) :
+    (flat : ∀ hint, Alias.Branches c s k 10 (.mk (.call (.mk (.path p) p.span) []) s) hint)
+    (pair : ∀ hint, Alias.Branches c s k 8 (.mk (.call (.mk (.path p) p.span) []) s) hint) :
     let x : SExpr := .mk (.call (.mk (.path p) p.span) []) s
     let y : SExpr := .mk (.int 1) t
     let z : SExpr := .mk (.int 2) u
@@ -3442,14 +3484,14 @@ theorem chainBranchRoles (c : Cx) (s t u : Span) (k : Focus) (p : _root_.Surface
       unfold l x at leaf
       cases leaf with
       | first stop => exact (stop.elim (by nofun) (fun bad => bad rfl)).elim
-      | left _ prior => cases prior; rw [Alias.Branches]; exact flat hint
-      | right => simp [y,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
-    · simp [z,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+      | left _ prior => cases prior; exact flat hint
+      | right => simp [y,Alias.Branches,_root_.Surface.Expr.k]
+    · simp [z,Alias.Branches,_root_.Surface.Expr.k]
   · rw [Alias.Branches]
     change (∀ hint, Alias.Branches c s k 8 x hint) ∧ (∀ hint, Alias.Branches c s k 8 y hint)
     constructor
-    · intro hint; rw [Alias.Branches]; exact pair hint
-    · simp [y,Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive]
+    · exact pair
+    · simp [y,Alias.Branches,_root_.Surface.Expr.k]
 
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
@@ -4114,10 +4156,10 @@ private def audited : List Lean.Name := [
   ``sameSpanRoles, ``nestedBranchRoles,
   ``BodyStmt.Guard.Observed.unitPattern,
   ``BodyStmt.Guard.Observed.ArmCalls.whole,
-  ``BodyStmt.Guard.Observed.Alias.Other.intrinsic,
-  ``BodyStmt.Guard.Observed.Alias.Other.bounds,
+  ``BodyStmt.Guard.Observed.Alias.supportedIntrinsic,
+  ``BodyStmt.Guard.Observed.Alias.supportedBounds,
   ``BodyStmt.Guard.Observed.Alias.Branches.intrinsic,
-  ``BodyStmt.Guard.Observed.Alias.Other.branches,
+  ``BodyStmt.Guard.Observed.Alias.supportedBranches,
   ``BodyStmt.Guard.Observed.Alias.Sources.calls,
   ``indexedBranchRoles,
   ``BodyStmt.Guard.Observed.SiteWalk.note, ``BodyStmt.Guard.Observed.SiteWalk.unary,
@@ -4145,7 +4187,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.conditionalSteps,
   ``BodyStmt.Guard.Observed.Alias.closeIf,
   ``ifBranchRoles,
-  ``remainingRoleCases, ``nonValueRoles,
+  ``callBranchRoles, ``nonValueRoles,
   ``BodyStmt.Guard.Observed.Alias.binderNote,
   ``BodyStmt.Guard.Observed.Alias.binderSteps,
   ``BodyStmt.Guard.Observed.Alias.typedDomain,
@@ -4165,6 +4207,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.Bounds.pureMethod,
   ``BodyStmt.Guard.Observed.Alias.arguments, ``BodyStmt.Guard.Observed.Alias.selfCall,
   ``BodyStmt.Guard.Observed.Alias.methodSteps, ``methodBranchRoles,
+  ``BodyStmt.Guard.Observed.Alias.callSteps,
+  ``BodyStmt.Guard.Observed.Alias.probeSteps,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleMethod
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleCall
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
@@ -12,18 +12,6 @@ open BodyExpr (armBody)
 
 variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
   {arms : List _root_.Surface.Arm} {w : Option Check.Ty}
-
-def Remaining : _root_.Surface.ExprKind → Prop
-  | .path .. | .match_ .. | .guardedMatch .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
-  | .method .. | .struct .. | .map .. | .mapOf .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
-  | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
-  | .try_ _ | .genericPath _ _ none | .genericPath _ _ (some _) | .quant .. | .setOf .. | .seqOf .. => False
-  | kind => Recursive kind
-
-def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
-  ∀ i, i+4 < d → ∀ u (e : SExpr) w, Good (quiet k.key u) e →
-    Good ((site c sp).home u) e → Remaining e.k →
-    Intrinsic c sp (quiet k.key u) i e w
 
 /-- letPatternAt installs local names directly. Even a path spelled
 like a constructor has no pattern-role observation on this route. -/
@@ -592,12 +580,15 @@ theorem comparison {l r : SExpr} {op} (kind : (Binary.Equality op ∨ op = .le) 
     | zero => intro _ _ _ _ h; rw [Check.exprInnerAt] at h; contradiction
     | succ i => exact fun {hint _ _ _} h => (right hint).inner h
 
-/-- Only ask the caller about recursive expressions outside the match
-tree. At depth two or below no intrinsic body can succeed. -/
+/-- Record the type checks for every expression form at the depths used
+by the checker. At depth two or below no intrinsic body can succeed. -/
 def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.Ty → Prop
   | d+3,e,w =>
     match e.k with
     | .path _ => True
+    | .call callee args =>
+        CallInputs c sp k (d-1) (Branches c sp k (d-1)) (Branches c sp k (d-2))
+          (Branches c sp k (d-2)) (Branches c sp k (d-3)) callee args
     | .method recv _ args =>
         Branches c sp k (d-1) recv none ∧ Singleton (Branches c sp k (d-1)) args ∧
         Arguments (Branches c sp k (d-2)) args ∧ Arguments (Branches c sp k (d-3)) args
@@ -652,7 +643,7 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
           ∀ hint, Branches c sp k (d-cost) x hint
     | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
     | .try_ _ | .genericPath _ _ none => True
-    | _ => Intrinsic c sp k (d+3) e w
+    | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .hole | .selfValue => True
   | _,_,_ => True
 
 theorem Branches.intrinsic (calls : Branches c sp k d e w)
@@ -720,6 +711,39 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
       case _ p =>
         rw [Check.exprBodyAt.eq_def]
         exact (bounds (j+1) (by omega)).readPath support (by omega) (by omega)
+      case _ callee args =>
+        rw [Check.exprBodyAt.eq_def]
+        change SiteWalk c sp k (Check.callExprAt j callee args w loc)
+        cases j with
+        | zero => rw [Check.callExprAt.eq_def]; exact atSite (Walks.failure _)
+        | succ i =>
+          have actual {m : Nat} {xs : List _root_.Surface.Arg} (le : m ≤ i+1)
+              (good : Good ((site c sp).home k.mode.cur) xs)
+              (items : Arguments (Branches c sp k m) xs) :
+              Arguments (fun x h => SiteWalk c sp k (Check.exprAt m x h)) xs :=
+            fun l x mem t => (below le (items l x mem t) (good _ mem).takeArg_mk).walk
+          have children := away.ofExpr.takeExprKind_call.2
+          refine callSteps (bounds (i+2) (by omega)) support (by omega)
+            ⟨calls.1,actual (m := i-1) (by omega) children calls.2.1,?_⟩
+          intro label x mem
+          have good := (children _ mem).takeArg_mk
+          obtain ⟨direct,probe⟩ := calls.2.2 label x mem
+          refine ⟨fun hint => (below (Nat.le_succ i) (direct hint) good).walk,?_⟩
+          have form := good.ofExpr
+          unfold ProbeInputs at probe ⊢
+          split
+          · rename_i a m xs shape
+            rw [shape] at form probe
+            obtain ⟨base,_,items⟩ := form.takeExprKind_method
+            exact ⟨(below (i := i-1) (by omega) probe.1 base).walk,
+              actual (m := i-2) (by omega) items probe.2⟩
+          · rename_i p pos xs shape
+            rw [shape] at form probe
+            exact actual (m := i-2) (by omega) form.takeExprKind_call.2 probe
+          · rename_i p ts member pos xs shape
+            rw [shape] at form probe
+            exact ⟨probe.1,actual (m := i-2) (by omega) form.takeExprKind_call.2 probe.2⟩
+          · exact True.intro
       case _ recv m args =>
         rw [Check.exprBodyAt.eq_def]
         change SiteWalk c sp k (Check.methodExprAt j recv m args loc)
@@ -943,10 +967,10 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
         simp only [_root_.Surface.Expr.k] at run
         obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun run
         contradiction
-      exact calls recurs _ rfl
+      all_goals exact (show False from recurs).elim
 
-theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.st)
-    (limit : d ≤ checkDepth) {n i} (lt : n+4 < d) (bounds : Bounds c sp k n) (le : i ≤ n)
+theorem supportedBranches (support : Tables (site c sp) c.st)
+    {n i} (limit : n ≤ checkDepth) (bounds : Bounds c sp k n) (le : i ≤ n)
     (src : Good (quiet k.key u) e) (away : Good ((site c sp).home u) e) :
     Branches c sp (quiet k.key u) i e w := by
   induction i using Nat.strongRecOn generalizing e w with
@@ -984,6 +1008,44 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
       dsimp only [_root_.Surface.Expr.k]
       split <;> try subst kind
       case _ p => exact True.intro
+      case _ callee args =>
+        have actual {m : Nat} {xs : List _root_.Surface.Arg} (le : m ≤ j)
+            (good : Good (quiet k.key u) xs) (apart : Good ((site c sp).home u) xs) :
+            Arguments (Branches c sp (quiet k.key u) m) xs :=
+          fun _ _ mem _ => ih m (by omega) (by omega) (good _ mem).takeArg_mk (apart _ mem).takeArg_mk
+        obtain ⟨fn,items⟩ := src.ofExpr.takeExprKind_call
+        obtain ⟨name,sites⟩ := away.ofExpr.takeExprKind_call
+        refine ⟨?_,actual (Nat.sub_le _ _) items sites,?_⟩
+        · intro p ts member shape key
+          have good := fn.ofExpr
+          have apart := name.ofExpr
+          rw [shape] at good apart
+          exact bounds.instantiate support (by omega) (by omega)
+            good.takeExprKind_genericPath.2 apart.takeExprKind_genericPath.2
+        intro label x mem
+        have good := (items _ mem).takeArg_mk
+        have apart := (sites _ mem).takeArg_mk
+        refine ⟨fun _ => ih (j-1) (by omega) (by omega) good apart,?_⟩
+        have form := good.ofExpr
+        have place := apart.ofExpr
+        unfold ProbeInputs
+        split
+        · rename_i a m xs shape
+          rw [shape] at form place
+          obtain ⟨base,_,values⟩ := form.takeExprKind_method
+          obtain ⟨input,_,args⟩ := place.takeExprKind_method
+          exact ⟨ih (j-2) (by omega) (by omega) base input,actual (Nat.sub_le _ _) values args⟩
+        · rename_i p pos xs shape
+          rw [shape] at form place
+          exact actual (Nat.sub_le _ _) form.takeExprKind_call.2 place.takeExprKind_call.2
+        · rename_i p ts member pos xs shape
+          rw [shape] at form place
+          obtain ⟨a,values⟩ := form.takeExprKind_call
+          obtain ⟨b,args⟩ := place.takeExprKind_call
+          exact ⟨fun _ => bounds.instantiate support (by omega) (by omega)
+            a.ofMk.takeExprKind_genericPath.2 b.ofMk.takeExprKind_genericPath.2,
+            actual (Nat.sub_le _ _) values args⟩
+        · exact True.intro
       case _ recv m args =>
         obtain ⟨base,_,values⟩ := src.ofExpr.takeExprKind_method
         obtain ⟨input,_,sites⟩ := away.ofExpr.takeExprKind_method
@@ -1102,36 +1164,30 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
             fun _ => ih (j-1) (by omega) (by omega) form.2 sites.2⟩
         · intro x cost leaf hint
           exact ih (j-cost) (by omega) (by omega) (leaf.good src.ofExpr) (leaf.good away.ofExpr)
-      all_goals try exact True.intro
-      intro recurs
-      apply calls _ (by omega) u _ w src away _ recurs
-      dsimp only [_root_.Surface.Expr.k] at recurs ⊢
-      unfold Remaining
-      split <;> first | exact recurs | grind
+      all_goals exact True.intro
 
-theorem Other.intrinsic (calls : Other c sp k d) (support : Tables (site c sp) c.st)
-    (limit : d ≤ checkDepth) {i} (lt : i+4 < d)
+theorem supportedIntrinsic (support : Tables (site c sp) c.st)
+    {i} (limit : i ≤ checkDepth)
     (src : Good (quiet k.key u) e) (away : Good ((site c sp).home u) e) :
     Intrinsic c sp (quiet k.key u) i e w := by
   induction i using Nat.strongRecOn generalizing e w u with
   | ind i ih =>
     have bounds : Bounds c sp k i :=
       fun h child _ _ good disjoint => ih h (by omega) (by omega) good disjoint
-    refine (calls.branches support limit lt bounds (Nat.le_refl _) src away).intrinsic
+    refine (supportedBranches support limit bounds (Nat.le_refl _) src away).intrinsic
       support (by omega) ?_ away
     intro j smaller h child home term good disjoint
     exact ih h (by omega) (by omega) good disjoint
 
-theorem Other.bounds (calls : Other c sp k d) (support : Tables (site c sp) c.st)
+theorem supportedBounds (support : Tables (site c sp) c.st)
     (limit : d ≤ checkDepth) : Bounds c sp k d :=
-  fun _ lt _ _ src away => calls.intrinsic support limit lt src away
+  fun _ lt _ _ src away => supportedIntrinsic (k := k) support (by omega) src away
 
 /-- The bodies still needed from the enclosing initializer are local
 to its own scrutinee and arms. Only declarations can change units. -/
 structure Sources (c : Cx) (sp : Span) (k : Focus) (d : Nat) (x : SExpr)
     (arms : List _root_.Surface.Arm) : Prop where
   supported : Tables (site c sp) c.st
-  other : Other c sp k d
   subject : Good ((site c sp).home k.mode.cur) x → Branches c sp k d x none
   body : ∀ row ∈ arms, Good ((site c sp).home k.mode.cur) (armBody row) →
     ∀ hint, Branches c sp k d (armBody row) hint
@@ -1139,7 +1195,7 @@ structure Sources (c : Cx) (sp : Span) (k : Focus) (d : Nat) (x : SExpr)
 theorem Sources.calls {n : Nat} (src : Sources c sp k d x arms) (limit : d ≤ checkDepth) :
     ArmCalls c sp k d (n+1) arms ∧
       (ByRole.Apart sp (visit ((n+1)+1) (.expr x)) .pattern → Intrinsic c sp k d x none) := by
-  have bounds := src.other.bounds src.supported limit
+  have bounds := supportedBounds (k := k) src.supported limit
   have smaller : ∀ i, i < d → Bounds c sp k i :=
     fun i lt h child => bounds h (by omega)
   refine ⟨⟨⟨src.supported,?_⟩,limit,bounds⟩,?_⟩
