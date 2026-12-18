@@ -20,6 +20,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingBlocks
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingStatements
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
@@ -1368,6 +1369,22 @@ theorem propagatingOperand {k : Focus} {x : Ident} {path pat inner loc failure}
       .ok ((),t)) :
     wantSlot k.key t = wantSlot k.key s :=
   wantFrame (Walks.propagate (wantPassive k.key) child run start).2
+
+/-- The one_of wrapper is at the protected span. Only the actual
+set check can write after the annotation. In particular no expression
+or action-probe premise at the wrapper is available here. -/
+theorem drawWrapper {k : Focus} {x one : Ident} {path pat fn pos arg sp}
+    {d : Nat} {s t : Check.St} {ann : Option TypeExpr} (name : one.text = "one_of")
+    (start : Active k s) (source : Good k ann)
+    (ty : ∀ a, Good k a → Walks (wantPolicy k.key) k (Check.tyAt d a))
+    (value : ∀ w : Option Check.Ty, Walks (wantPolicy k.key) k (Check.exprAt d arg (w.map .set)))
+    (run : (Check.stepStmtAt (d+1) (.let_ (.mk (.path ⟨[x],path⟩) pat) ann
+      (.mk (.call (.mk (.path ⟨[one],pos⟩) fn) [.mk none arg]) k.key.span) sp)).run s =
+      .ok ((),t)) :
+    wantSlot k.key t = wantSlot k.key s := by
+  obtain ⟨_,w,_,_,_,_,read,expr,_,write⟩ := BodyStmt.choiceRun name run
+  have pre := (Walks.annotation source ty read).trans (value w expr)
+  exact wantFrame ((pre.trans (Walks.bindName (wantPassive k.key) _ _ _ write)) start).2
 
 /-- Run both observations from the same recursive goals. There is
 no separate premise for declarations, spec registration or alias misses. -/
@@ -3028,6 +3045,9 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.annotation, ``BodyHistory.RecordingFrame.Walks.binding,
+    ``BodyHistory.RecordingFrame.Walks.addStep, ``BodyHistory.RecordingFrame.Walks.stepStmtAt,
+    ``drawWrapper,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
