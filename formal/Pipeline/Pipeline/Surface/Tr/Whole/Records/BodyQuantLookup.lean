@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyPatternTrail
 import Pipeline.Surface.Tr.Whole.Records.BodyLimits
 import Pipeline.Surface.Tr.Whole.Records.BodyDomainSize
 
@@ -25,17 +26,6 @@ private def stored (s : St) (owner : Option String) (k : Site) :=
 private def seen (s : St) (owner : Option String) (k : Site) (t : Check.Ty) : Prop :=
   ∃ v, stored s owner k = some v ∧
     (v = t ∨ s.typeClash.contains (.pattern,owner,k) = true)
-
-/-- The remaining history obligation concerns the interval after this
-write. Steps outside notePat may add conflicts in any table. -/
-inductive PatternTrail : St → St → Prop where
-  | other {s z : St} (plain : z.patTy = s.patTy) (mono : z.monoPat = s.monoPat)
-      (keep : ∀ k, s.typeClash.contains k = true → z.typeClash.contains k = true) :
-      PatternTrail s z
-  | note {s z : St} {p a} (run : (Check.notePat p a).run s = .ok ((),z)) : PatternTrail s z
-  | trans {s m z : St} (left : PatternTrail s m) (right : PatternTrail m z) : PatternTrail s z
-
-theorem PatternTrail.refl (s : St) : PatternTrail s s := .other rfl rfl (fun _ h => h)
 
 private theorem keepClash {p : Span} {a : Check.Ty} {o : Option String} {key}
     (h : s.typeClash.contains key = true) :
