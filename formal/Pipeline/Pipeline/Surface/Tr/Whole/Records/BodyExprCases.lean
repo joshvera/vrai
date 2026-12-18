@@ -290,6 +290,89 @@ theorem FieldsBuilt.concrete {ds a fs z} (run : (Check.fields ds).run a = .ok (f
     FieldsBuilt fs :=
   ⟨checkDepth,ds,a,z,run⟩
 
+section
+open BodyHistory (bindRun bindResult)
+open BodyHistory.Pass (uncatch inUnitEffect listMap)
+
+private theorem declarationFields {i sub d ds fs}
+    (run : (Check.inDeclaration i sub (buildFields d ds [])).run b = .ok (fs,z)) :
+    FieldsBuilt fs := by
+  simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,
+    pure_bind,StateT.run_pure] at run
+  obtain ⟨⟨_,_⟩,good,last⟩ := bindResult run
+  cases last
+  obtain ⟨_,inside,rfl⟩ := inUnitEffect (uncatch good (fun _ => ⟨_,rfl⟩))
+  simp only [Check.withSubst,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+    StateT.run_pure] at inside
+  obtain ⟨⟨_,_⟩,step,endRun⟩ := bindResult inside
+  cases endRun
+  have h := uncatch step (fun _ => ⟨_,rfl⟩)
+  simp only [Check.withSelfTy,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+    StateT.run_pure] at h
+  obtain ⟨⟨_,_⟩,bodyRun,endBody⟩ := bindResult h
+  cases endBody
+  have wrapped := uncatch bodyRun (fun _ => ⟨_,rfl⟩)
+  simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,pure_bind,
+    StateT.run_pure] at wrapped
+  obtain ⟨⟨_,_⟩,loop,last⟩ := bindResult wrapped
+  cases last
+  have ok := uncatch loop (fun _ => ⟨_,rfl⟩)
+  exact ⟨d,ds,_,_,ok⟩
+
+private theorem fieldsSafe (d i sub ds) :
+    BodyHistory.Pass.Safe (Check.inDeclaration i sub (buildFields d ds [])) := by
+  have _ih := BodyHistory.Pass.step d
+  unfold buildFields
+  intro lock r
+  checker_effect
+
+/-- On a miss, the checker reserves a row before elaborating the fields.
+Nested instantiations may grow the table but preserve that reservation. -/
+theorem FieldsBuilt.specialized {d key tys sp t item unit}
+    (miss : b.monoTypes.lookup (key,tys) = none)
+    (entry : b.genericStructs.get? key = some (item,unit))
+    (run : (Check.instTysAt (d+1) key tys sp).run b = .ok (t,z)) :
+    ∃ id name fs, t = .def_ id ∧ z.types[id]? = some ⟨name,.struct fs⟩ ∧ FieldsBuilt fs := by
+  rw [Check.instTysAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨_,_,read,rest⟩ := bindRun run
+  clear run
+  cases read
+  rw [miss] at rest
+  dsimp only at rest
+  obtain ⟨shown,a,showRun,after⟩ := bindRun rest
+  have safe : BodyHistory.Pass.Safe (tys.mapM Check.showTy) :=
+    fun _ _ => listMap fun x _ => BodyHistory.Pass.Safe.showTy x _ _
+  have same := ((safe.run showRun).names rfl).2
+  obtain ⟨_,_,again,branch⟩ := bindRun after
+  clear after rest
+  cases again
+  rw [same,entry] at branch
+  dsimp only at branch
+  obtain ⟨id,m,first,rest⟩ := bindRun branch
+  clear branch
+  obtain ⟨fs,w,body,last⟩ := bindRun rest
+  clear rest
+  let sub := (item.typeParams.map (·.text)).zip tys
+  have fieldRun : (Check.inDeclaration unit sub
+      (buildFields d item.fields [])).run m = .ok (fs,w) := by
+    unfold buildFields
+    dsimp only [sub]
+    exact body
+  clear body
+  have keep := (fieldsSafe d unit sub item.fields).tables (s := m) (a := fs) (t := w) fieldRun
+  have built := declarationFields (b := m) (z := w) (d := d) (i := unit)
+    (sub := sub) (ds := item.fields) (fs := fs) fieldRun
+  cases first
+  cases last
+  let name := if tys.isEmpty then key else s!"{key}<{", ".intercalate shown}>"
+  refine ⟨a.types.size,name,fs,rfl,?_,built⟩
+  dsimp only at keep ⊢
+  rw [Array.getElem?_modify,ite_eq_left rfl,keep.rows _ (by simp)]
+  simp [name]
+
+end
+
 theorem FieldsBuilt.unique {fs} (built : FieldsBuilt fs) :
     (fs.map (·.name)).Nodup := by
   obtain ⟨d,ds,a,z,run⟩ := built

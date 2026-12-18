@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 45
+# F0019 expression induction, #440 checkpoint 46
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,16 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 46 proves `FieldsBuilt.specialized` for a successful
+`instTysAt` on a cache miss with a generic struct entry. The proof
+recovers the declaration loop under the actual substitution and the
+completed row at the reserved index. The control checks two distinct
+substitutions in the same table and rejection of a duplicate field.
+
+A cache hit still needs the origin of the earlier reservation. This
+step also leaves the link from a completed row to the final table
+open. There are 22 named obligations.
 
 Checkpoint 45 retains the owner and the actual result of `defOf` at
 the start of the initializer loop. `Initializers.tables` composes the

@@ -112,7 +112,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
     ``TypeAt.exactType, ``TypeHistory.unhinted, ``TypeHistory.layouts, ``TypeHistory.bases,
-    ``FieldsBuilt.concrete, ``FieldsBuilt.unique, ``FieldsBuilt.lookup, ``FieldsBuilt.reads,
+    ``FieldsBuilt.concrete, ``FieldsBuilt.specialized, ``FieldsBuilt.unique, ``FieldsBuilt.lookup, ``FieldsBuilt.reads,
     ``bitLayoutNoNat, ``LayoutRecording.argument,
     ``Initializers.tables, ``Initializers.declaration,
     ``Initializers.cut, ``Initializers.before, ``BodyUse.overrides,
@@ -1166,6 +1166,26 @@ private def checkStored (fs : List Check.Field) (ts : List TypedTLA.Ty) : IO Uni
     unless diag.msg == "field y is declared twice" && diag.span == repeated.name.span do
       throw <| IO.userError diag.msg
   IO.println "Checked declaration lookup order and duplicate name rejection"
+  let payload := field "value" "T" 19
+  let box : StructItem := ⟨⟨"Box",0,3⟩,[⟨"T",4,5⟩],[first,payload],[],⟨0,26⟩⟩
+  let registry (item : StructItem) : Check.St :=
+    { start with genericStructs := .ofList [("Box",(item,0))] }
+  let specialize (t : Check.Ty) := Check.instTysAt 32 "Box" [t] box.name.span
+  let (left,one) ← IO.ofExcept (((specialize .int).run (registry box)).mapError (·.msg))
+  let (right,two) ← IO.ofExcept (((specialize .nat).run one).mapError (·.msg))
+  unless left == .def_ 0 && right == .def_ 1 do
+    throw <| IO.userError "distinct type arguments shared a specialization"
+  for (i,t) in [(0,Check.Ty.int),(1,.nat)] do
+    let some (Check.TypeDef.mk _ (.struct fields)) := two.types[i]?
+      | throw <| IO.userError "missing specialized row"
+    unless fields.map (·.name) == ["y","value"] && fields.map (·.ty) == [.bool,t] do
+      throw <| IO.userError "specialized field used the wrong substitution"
+  let bad := { box with fields := [first,payload,repeated] }
+  let .error diag := (specialize .int).run (registry bad)
+    | throw <| IO.userError "accepted a duplicate generic field"
+  unless diag.msg == "field y is declared twice" && diag.span == repeated.name.span do
+    throw <| IO.userError diag.msg
+  IO.println "Checked distinct generic field substitutions and duplicate rejection"
   let item : StructItem := ⟨⟨"G",3,4⟩,[⟨"T",5,6⟩],[],[],⟨3,10⟩⟩
   let owner : List Check.Field := [⟨"x",.int⟩,⟨"y",.bool⟩]
   let initial : Check.St := { start with
