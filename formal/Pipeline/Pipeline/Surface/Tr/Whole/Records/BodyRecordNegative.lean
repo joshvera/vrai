@@ -254,4 +254,53 @@ theorem negativeReceiverType {p : Pattern} {ann : Option TypeExpr} {sp : Span} {
   · exact ⟨i,a,r,v,second,home,later,saved⟩
   exact False.elim ((SiteLimit.instanceClash clash).rejects (BodyLimits.Failure.valueSite ok).1)
 
+/-- An ordinary action move cannot use the one_of branch of the scanner. -/
+theorem notDrawn {p ann sp}
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ())
+    (path : StmtPath rs tail true d b (.let_ p ann e sp :: ss) n Γ c)
+    (plain : ¬ BodyStmt.Draw p e) : BodyLimits.Failure.draw? e = none := by
+  unfold BodyLimits.Failure.draw?
+  split
+  · rename_i q fn a arg eq
+    split
+    · rename_i key
+      replace key := eq_of_beq key
+      obtain ⟨one,pos,rfl,name⟩ := BodyStmt.oneOfPath key
+      obtain ⟨_,s⟩ := e
+      cases eq
+      have simple := ((path.scanned selected passed).oneOf key).1
+      refine (plain ⟨?_,one,pos,fn,a,arg,s,rfl,name⟩).elim
+      unfold BodyLimits.simple at simple
+      split at simple
+      · exact ⟨_,_,_,rfl⟩
+      · contradiction
+    rfl
+  rfl
+
+theorem LocalConflict.bound {name : String} (bad : LocalConflict rs name)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    name = "(step)" ∧ ∃ tail d b p ann e sp ss n Γ c z w u m key recv args fn unit ps t,
+      StmtPath rs tail true (d+1) b (.let_ p ann e sp :: ss) (n+2) Γ c ∧
+      (Check.stepStmtAt (d+1) (.let_ p ann e sp)).run b = .ok ((),z) ∧
+      (ann.mapM (Check.tyAt d)).run b = .ok (w,u) ∧
+      (Check.actionCallAt d e).run u = .ok (none,m) ∧ BodyLimits.Failure.draw? e = none ∧
+      calledAction c e = some (key,recv,args) ∧ actionOf c key = .ok (fn,unit,ps,t) := by
+  obtain ⟨_,_,_,stmt,_,_,_,_,c,_,_,_,path,head,move,old,absent,hit,kind⟩ := bad
+  cases stmt with
+  | require => exact False.elim kind
+  | requireLet =>
+    obtain ⟨before,same⟩ := matchingGuardLocals hc selected passed path head move _ absent
+    exact (hit (same.trans (old before))).elim
+  | let_ =>
+    obtain ⟨eq,called,_,_,_,read,probe⟩ := kind
+    cases move with
+    | name _ value | pattern _ value => exact (called (value rfl)).elim
+    | choice draw =>
+      obtain ⟨before,same⟩ := choiceLocal (c := c) draw head absent
+      exact (hit (same.trans (old before))).elim
+    | bound plain found sig =>
+      exact ⟨eq,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,path,head,read,probe,
+        notDrawn selected passed path plain,found,sig⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

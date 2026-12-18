@@ -658,6 +658,17 @@ example {g : Graph} {model : String} {st b z : Check.St} {rs : BodyLimits.Reques
   rw [ctx] at typed
   exact ⟨i,a,r,v,second,typed⟩
 
+-- Choice syntax cannot add an invisible step alias.
+example {b z : Check.St} {c : Cx} {x : Ident} {path pat ann e sp d}
+    (draw : BodyStmt.Draw (.mk (.path ⟨[x],path⟩) pat) e)
+    (head : (Check.stepStmtAt (d+1)
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e sp)).run b = .ok ((),z))
+    (prior : BodyBindings.visible b "(step)" = none → c.locals.lookup "(step)" = none)
+    (absent : BodyBindings.visible z "(step)" = none) :
+    (c.bind x.text).locals.lookup "(step)" = none := by
+  obtain ⟨before,same⟩ := choiceLocal (c := c) draw head absent
+  exact same.trans (prior before)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2390,6 +2401,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``actionPrefix, ``actionSaved,
     ``rootEnd, ``actionFrame, ``negativeInput,
     ``actionReceiverScan, ``negativeReceiverType,
+    ``choiceLocal, ``notDrawn, ``LocalConflict.bound,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

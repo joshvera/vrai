@@ -242,6 +242,27 @@ private theorem simpleLookup {x : Ident} {path pat name}
   have ne : x.text ≠ name := by simpa [origins,BindingOrigin.name,Check.pathText] using miss
   simp only [Cx.bind,Cx.bindVar,List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm ne)]
 
+/-- A choice never installs an action alias, even if a separate call
+lookup for the spelling of the choice operator would find an action. -/
+theorem choiceLocal {x : Ident} {path pat ann e sp name}
+    (draw : BodyStmt.Draw (.mk (.path ⟨[x],path⟩) pat) e)
+    (head : (Check.stepStmtAt (d+1)
+      (.let_ (.mk (.path ⟨[x],path⟩) pat) ann e sp)).run b = .ok ((),z))
+    (absent : visible z name = none) :
+    visible b name = none ∧ (c.bind x.text).locals.lookup name = c.locals.lookup name := by
+  obtain ⟨_,_,_,_,_,_,_,rfl,one⟩ := draw
+  obtain ⟨_,_,_,_,u,t,read,rhs,_,bind⟩ := BodyStmt.choiceRun one head
+  cases bind
+  change visible (push u ⟨.source x.text,t,.none⟩) name = none at absent
+  rw [BodyBindings.visiblePush] at absent
+  split at absent
+  · contradiction
+  rename_i ne
+  unfold visible at absent
+  rw [(BodyExpr.exprPreserves rhs).1,annotationBody read] at absent
+  exact ⟨absent,by simp only [Cx.bind,Cx.bindVar,List.lookup_cons,
+    beq_eq_false_iff_ne.mpr (show name ≠ x.text from ne)]⟩
+
 /-- The only possible extra action-let local is the step alias when
 the target selected an action but the checker probe returned none. -/
 theorem actionLetLocal {p ann e sp cost Δ next name}

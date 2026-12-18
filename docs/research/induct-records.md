@@ -1951,6 +1951,15 @@ the final type of the second receiver visit in a final let
 before the action tail. Ruling out a positive action resolution
 after a negative checker probe still requires dispatch agreement.
 
+## Checkpoint 136
+
+`LocalConflict.bound` rules out a choice move by applying
+`choiceLocal` to the checker’s actual binder and the prior lookup.
+The selected scan excludes a draw for the remaining bound move.
+The witness includes the two units of fuel, the negative probe, the
+successful target call and its action signature. The control checks
+that a choice cannot invent a missing step alias.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
