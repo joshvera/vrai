@@ -1,5 +1,16 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 221, preserve saturated powers for set and map fields
+
+`Listed.capPower` derives the scanner's bounded power from equality
+of the capped child sizes. Once the base is at least two, every
+exponent from thirteen onward exceeds the product limit. The zero
+and one bases retain the untruncated exponent, including the empty
+key case. Controls check the length of the translator's sublist
+enumeration and the partial-map count with an extra choice to omit
+each key. The integration audit verified 147 reports. Evaluating
+and quoting these collection fields remains open.
+
 ## Checkpoint 220, check atom probes under the union temporary
 
 `atomOuterCount` transfers the exact label count into the quote

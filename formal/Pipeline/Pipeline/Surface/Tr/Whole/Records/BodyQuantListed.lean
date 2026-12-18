@@ -72,6 +72,43 @@ theorem capProduct {i j k l : Nat} (x : cap i = cap j) (y : cap k = cap l) :
     cap (i*k) = cap (j*l) := by
   rw [← capLeft i,x,capLeft,Nat.mul_comm j k,← capLeft k,y,capLeft,Nat.mul_comm l j]
 
+private theorem cappedExponent (b n : Nat) (large : 2 ≤ b) :
+    cap (b ^ n) = cap (b ^ min n 13) := by
+  by_cases small : n ≤ 13
+  · rw [Nat.min_eq_left small]
+  have cut : maxTyVals + 1 ≤ b ^ 13 :=
+    Nat.le_trans (show maxTyVals + 1 ≤ 2 ^ 13 by decide) (Nat.pow_le_pow_left large _)
+  have more : 13 ≤ n := by omega
+  have high := Nat.le_trans cut (Nat.pow_le_pow_right (by omega : 0 < b) more)
+  unfold cap
+  rw [Nat.min_eq_right more,Nat.min_eq_right high,Nat.min_eq_right cut]
+
+/-- A powerset uses base two and a partial map uses one plus the
+value count. The scan may already have saturated either operand. -/
+theorem capPower {b b' n n' : Nat} (base : cap b = cap b') (exponent : cap n = cap n') :
+    cap (b ^ n) = cap (BodyLimits.boundedPow b' n') := by
+  have replaceBase : cap (b ^ n) = cap (b' ^ n) := by
+    clear exponent
+    induction n with
+    | zero => rfl
+    | succ i ih =>
+      rw [Nat.pow_succ,Nat.pow_succ]
+      exact capProduct ih base
+  rw [replaceBase,BodyLimits.boundedPow]
+  unfold cap maxTyVals at exponent
+  split
+  · rename_i small
+    match b' with
+    | 0 =>
+      by_cases empty : n = 0
+      · rw [empty,show n' = 0 by omega]
+      rw [Nat.zero_pow (by omega : 0 < n),Nat.zero_pow (by omega : 0 < n')]
+    | 1 => simp
+    | _+2 => omega
+  · rename_i large
+    rw [cappedExponent b' n (by omega),show min n 13 = min n' 13 by omega]
+    simp [cap]
+
 def column (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx)
     (p : Check.Ty × Ty) : E (List (STm Φ Γ)) := do
   return (← tyVals n Φ Γ c p.1 p.2).map fun x => ⟨p.2,x⟩

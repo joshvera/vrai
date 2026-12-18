@@ -931,6 +931,32 @@ private theorem emptyAtomProbe {c : Cx} {id : Nat} {name : String}
   rw [List.eq_nil_of_length_eq_zero len] at read
   exact read
 
+/-- The literal branch of tyDom emits one set for each sublist.
+A child can supply only its saturated size. -/
+private theorem subsetCount {α : Type} (xs : List α) {m : Nat}
+    (child : BodyLimits.cap xs.length = BodyLimits.cap m) :
+    BodyLimits.cap (Pipeline.Surface.subsets xs).length =
+      BodyLimits.cap (BodyLimits.boundedPow 2 m) := by
+  have count : (Pipeline.Surface.subsets xs).length = 2 ^ xs.length := by
+    clear child
+    induction xs with
+    | nil => rfl
+    | cons x xs ih =>
+      rw [Pipeline.Surface.subsets,List.length_append,List.length_map,ih,List.length_cons,
+        Nat.pow_succ,Nat.mul_two]
+  rw [count]
+  exact Listed.capPower rfl child
+
+/-- Omitting each key is a choice even when the value domain is
+empty. Both child sizes may already have saturated. -/
+private theorem partialMapCount {k k' v v' : Nat}
+    (keys : BodyLimits.cap k = BodyLimits.cap k')
+    (values : BodyLimits.cap v = BodyLimits.cap v') :
+    BodyLimits.cap ((v+1) ^ k) = BodyLimits.cap (BodyLimits.boundedPow (v'+1) k') := by
+  apply Listed.capPower _ keys
+  unfold BodyLimits.cap at values ⊢
+  omega
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -983,6 +1009,7 @@ private theorem emptyAtomProbe {c : Cx} {id : Nat} {name : String}
     ``ListedValues.atoms, ``listedAtomPair, ``atomValuesShort,
     ``atomProjectionDomain,
     ``atomOuterCount, ``emptyAtomProbe,
+    ``Listed.capPower, ``subsetCount, ``partialMapCount,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
