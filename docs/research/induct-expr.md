@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 136
+# F0019 expression induction, #440 checkpoint 137
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 137, fairness entries and formulas
+
+`fairnessEntries` follows lists, quantified tails, paths and calls by
+induction on checker fuel. The argument loop carries the support of
+the action and optional changes view independently. Registered
+formulas get support from the installed row at their home unit.
+`fairFormula` consumes one more level of fuel. Both depend on the
+expression, type and step-branch runs in `FormulaCalls`. There are
+22 open obligations.
 
 ### Checkpoint 136, closures and quantified names in formulas
 

@@ -4157,6 +4157,143 @@ theorem formulaNames {bs : List SBinder} (ok : Passive pol) (src : Good k bs)
   Walks.namesAt (Walks.binderDomains ok src expr ty (fun p t => Walks.letPatternAt ok _ p t .none))
 end
 
+section
+variable {pol : Policy}
+
+/-- The calls out of formula recursion. Only quantifier domains
+use reduced expression and type depth. -/
+structure FormulaCalls (pol : Policy) (a : Address) : Prop where
+  expr : ∀ j d, d ≤ checkDepth → ∀ e w, Good (quiet a j) e →
+    Walks pol (quiet a j) (Check.exprAt d e w)
+  ty : ∀ j d, d ≤ checkDepth → ∀ t, Good (quiet a j) t →
+    Walks pol (quiet a j) (Check.tyAt d t)
+  branch : ∀ j e state, Good (quiet a j) e →
+    Walks pol (quiet a j) (Check.stepBranch e state)
+
+/-- Lists and quantifiers descend at the same reference depth.
+A path or a zero-argument call follows an installed formula at its
+declaring unit. Both fairness primitives select supported arguments. -/
+theorem fairnessEntries (ok : Passive pol) (calls : FormulaCalls pol a)
+    (n : Nat) (state : Check.Ty) (j e depth) (src : Good (quiet a j) e) :
+    Walks pol (quiet a j) (Check.fairnessInAt n e state depth) := by
+  induction n generalizing j e depth with
+  | zero => rw [Check.fairnessInAt.eq_def]; exact Walks.failure _
+  | succ n ih =>
+    rw [Check.fairnessInAt.eq_def]
+    dsimp only
+    split
+    · intro _ _ _ run; contradiction
+    have h := src.ofExpr
+    split
+    · rename_i items eq
+      rw [eq] at h
+      apply Walks.bind
+      · apply Walks.loop
+        intro x mem _
+        apply Walks.bind (ih j x depth (h.takeExprKind_seq _ mem))
+        intro _; exact Walks.pure _
+      intro _; exact Walks.pure _
+    · rename_i bs stmts tail pos eq
+      rw [eq] at h
+      obtain ⟨binders,body⟩ := h.takeExprKind_quant
+      split
+      · apply Walks.bind (formulaNames ok binders
+          (fun e good => calls.expr j _ (Nat.sub_le _ _) e none good)
+          (calls.ty j _ (Nat.sub_le _ _)) _)
+        intro _; exact ih j tail depth body.unwrapBlock.2
+      · intro _ _ _ run; contradiction
+    · apply Walks.bind (readPath _)
+      intro key
+      apply Walks.bind (nameRecord ok _ _)
+      intro _
+      apply Walks.read
+      intro s live
+      split
+      · rename_i item u hit
+        exact Walks.inUnit ok (ih u _ _ (Good.blockTail (live.sources.calls _ _ _ _ hit)))
+      · exact Walks.failure _
+    · rename_i p pos args eq
+      rw [eq] at h
+      have inputs := h.takeExprKind_call.2
+      split
+      case h_3 =>
+        apply Walks.read
+        intro s live
+        apply Walks.bind (readPath _)
+        intro key
+        split
+        · rename_i item u hit
+          split
+          · exact Walks.inUnit ok (ih u _ _ (Good.blockTail (live.sources.calls _ _ _ _ hit)))
+          · exact Walks.failure _
+        · exact Walks.failure _
+      all_goals
+        intro s x t run
+        obtain ⟨⟨act,view⟩,_,collect,rest⟩ := bindRun run
+        clear run
+        -- Argument collection is read-only. Retain the provenance
+        -- of both outputs across the loop, including named changes.
+        have selected := readLoop collect
+          (fun pair => Good (quiet a j) pair.1 ∧ Good (quiet a j) pair.2)
+          ⟨Good.none,Good.none⟩
+        obtain ⟨rfl,action,changes⟩ := selected (by
+          rintro ⟨name,value⟩ mem ⟨first,second⟩ y t ⟨one,two⟩ hit
+          have val := (inputs _ mem).takeArg_mk
+          dsimp only at hit
+          repeat' first | split at hit | contradiction | (cases hit; exact ⟨rfl,Good.some val,two⟩)
+                        | (cases hit; exact ⟨rfl,one,Good.some val⟩))
+        dsimp only at rest action changes
+        refine (show Walks pol (quiet a j) _ from ?_) rest
+        clear rest
+        split
+        · have valid := action.unsome.ofExpr
+          split
+          case' h_1 =>
+            apply Walks.bind (readPath _)
+            intro key
+            apply Walks.bind (nameRecord ok _ _)
+            intro _
+            apply Walks.read
+            intro s _
+            split
+            case' h_1 =>
+              split
+              case isFalse => intro _ _ _ run; contradiction
+            case h_2 => intro _ _ _ run; contradiction
+          case' h_2 ps body shape =>
+            rw [shape] at valid
+            obtain ⟨params,source⟩ := valid.takeExprKind_closure
+            apply Walks.bind (formulaAction ok params state (calls.ty j _ (Nat.le_refl _))
+              (calls.branch j body state source))
+            intro _
+          case h_3 => intro _ _ _ run; contradiction
+          all_goals
+            split
+            · split
+              · rename_i ps body shape
+                have valid := changes.unsome.ofExpr
+                rw [shape] at valid
+                obtain ⟨params,source⟩ := valid.takeExprKind_closure
+                split
+                · intro _ _ _ run; contradiction
+                · exact Walks.withBody ok (formulaFunction ok params state none _
+                    (calls.ty j _ (Nat.le_refl _)) (calls.expr j _ (Nat.le_refl _) _ _ source))
+              · exact Walks.failure _
+            · exact Walks.pure _
+        · exact Walks.failure _
+    all_goals exact Walks.failure _
+
+theorem fairFormula (ok : Passive pol) (calls : FormulaCalls pol a)
+    (n : Nat) (state : Check.Ty) (j e depth) (src : Good (quiet a j) e) :
+    Walks pol (quiet a j) (Check.fairAt n e state depth) := by
+  rw [Check.fairAt.eq_def]
+  cases n with
+  | zero => exact Walks.failure _
+  | succ n =>
+    apply Walks.bind (fairnessEntries ok calls n state j e depth src)
+    intro _; exact Walks.pure _
+end
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.

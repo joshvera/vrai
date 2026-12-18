@@ -387,6 +387,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Ordinary.refinementStep,
     ``Ordinary.modelExpectation, ``Ordinary.modelLowering,
     ``Ordinary.formulaFunction, ``Ordinary.formulaAction, ``Ordinary.formulaNames,
+    ``Ordinary.fairnessEntries, ``Ordinary.fairFormula,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
