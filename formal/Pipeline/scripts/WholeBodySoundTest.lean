@@ -129,6 +129,23 @@ destination takes two steps, then the conversion and receiver one each. -/
       if converted.e == raw.tm.e then
         throw <| IO.userError "conversion left the receiver unchecked"
   IO.println "Checked scalar and set receiver conversions at three and four fuel"
+  let access := fun (sp : Span) =>
+    let key : SExpr := .mk (.range (.mk (.int 1) ⟨24,25⟩) (.mk (.int 3) ⟨27,28⟩) true) sp
+    _root_.Surface.Expr.mk (.index (.mk .selfValue ⟨19,23⟩) key) ⟨19,29⟩
+  for mono in [false,true] do
+    let start : Check.St :=
+      { units := #[default], model := default, record := true, within := some "test",
+        inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .map (.set .nat) .bool } }
+    for aliasing in [false,true] do
+      let site : Span := if aliasing then ⟨19,29⟩ else ⟨24,28⟩
+      let idx := access site
+      let .ok (_,mid) := (Check.exprBodyAt 32 idx none).run start
+        | throw <| IO.userError "range key did not check at a Nat-set domain"
+      let cx := Cx.forCall mid 0 "test" "test" (self := some "self")
+      unless cx.wantAtRec 0 site == some (.set .nat) &&
+          (cx.wantAtRec 0 idx.sp).isSome == aliasing do
+        throw <| IO.userError "range key conversion did not follow its source address"
+  IO.println "Checked interior range key conversion with distinct and aliased parent addresses"
 
 #eval show IO Unit from do
   let start : Check.St :=
@@ -853,6 +870,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Log.declareFields, ``BodyStmt.Log.declarationLog, ``BodyStmt.Log.registeredFields, ``BodyStmt.methodKeys, ``BodyStmt.Fields.methodKey,
   ``BodyStmt.StmtReached.rhsSlots, ``BodyStmt.Fields.receiver,
   ``BodyStmt.RhsSlots.insideFirst, ``BodyStmt.RhsSlots.onlyChild,
+  ``BodyStmt.Want.separated, ``BodyStmt.Want.DirectBody.interval,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

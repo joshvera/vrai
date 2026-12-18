@@ -1,4 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWant
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFieldRun
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtReads
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantWant
 
 /-! F0019, #440. Destination frames needed at an initializer. -/
@@ -12,15 +14,119 @@ open BodyQuant (wantPolicy wantFrame wantAddress wantSlot LiteralTree)
 
 abbrev Interval (k : Address) := CommittedInterval (wantPolicy k)
 
+open BodyHistory BodyHistory.Slots
+open BodyHistory.RecordingFrame (localFocus)
+open BodyQuant (DirectResult)
+
+def Separated (e : SExpr) : Prop := Good (localFocus e.sp) e.k
+
+private theorem source {e tail : SExpr} {u ret act d b xs n}
+    (slot : SlotInSuffix e u ret tail act d b xs)
+    (room : Room e.sp (suffixSites n xs tail) 1) : Separated e := by
+  refine Slots.children (k := localFocus e.sp) (e := e) (d := n) ?_ rfl
+  induction slot with
+  | next _ _ ih =>
+    rw [suffixCons] at room
+    exact ih (room.split growsStmt growsSuffix).2
+  | result eq _ => rw [suffixNil,eq] at room; exact room
+  | matching =>
+    rw [suffixCons,statements] at room
+    exact ((room.split (Cost.seq growsVisit (costRoot n e)) growsSuffix).1.split
+      growsVisit (costRoot n e)).2
+  | @value _ _ _ ann | @step _ _ _ ann =>
+    rw [suffixCons,statements] at room
+    have pair := Cost.seq (growsOpt (o := ann) (sp := e.sp) (f := fun t =>
+      BodyLimits.Occurrence.visit n (.ty t)) (fun _ => growsVisit)) (costRoot n e)
+    have head := (room.split (Cost.seq growsVisit pair) growsSuffix).1
+    exact ((head.split growsVisit pair).2.split (growsOpt fun _ => growsVisit) (costRoot n e)).2
+
+theorem separated {st : St} {rs : BodyLimits.RequestRoots st} {e b z d w v u p ann s xs tail n Γ c act}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act (if act then d+1 else d) b (.let_ p ann e s :: xs) tail n Γ c)
+    (start : BeforeRhs (p := p) act d b ann e w z)
+    (expr : (Check.exprAt d e w).run z = .ok (v,u)) : Separated e := by
+  have slot : SlotInSuffix e u (if act then rs.state else .bool) tail act
+      (if act then d+1 else d) b (.let_ p ann e s :: xs) := by
+    cases act
+    · exact .value start expr
+    · obtain ⟨plain,_,read,probe⟩ := start
+      exact .step (here.notChoice selected plain) read probe expr
+  obtain ⟨_,_,hc⟩ := here.checked
+  obtain ⟨witness⟩ := checkedHistory hc
+  obtain ⟨_,_,_,q,_,_,visit,occ,_⟩ := here.path.slot witness selected slot
+  obtain ⟨_,_,_,_,_,_,_,body,_,_,pos,_⟩ := occ
+  obtain ⟨job,atJob,hit⟩ := Option.bind_eq_some_iff.mp visit.position
+  obtain ⟨ph⟩ := phases witness
+  have row := lines ph (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+    (List.mem_of_getElem? atJob)
+  have room := sourceRoom (BodyLimits.roots_spanInjective selected) row.unit row.source e.sp
+  rw [← (row.block _ hit).2.1,bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,
+    blockSites] at room
+  exact source pos room
+
+/-- These operations evaluate direct children, with at most a
+resolution write after the last child. -/
+inductive DirectBody : SExpr → Prop where
+  | field {x f s} : DirectResult x → DirectBody (.mk (.field x f) s)
+  | component {x i p s} : DirectResult x → DirectBody (.mk (.component x i p) s)
+  | index {x y s} : DirectResult x → DirectResult y → DirectBody (.mk (.index x y) s)
+  | range {x y inc s} : DirectResult x → DirectResult y → DirectBody (.mk (.range x y inc) s)
+
+private theorem operand {k : Address} {e : SExpr} {d w}
+    (shape : DirectResult e) (source : Good (localFocus k.span) e) :
+    BodyQuant.KeepsWant k (Check.exprAt d e w) := by
+  refine shape.keeps (sp := k.span) ?_ ?_ source
+  · intro x i w tree _ s v t run
+    exact .checked run fun _ _ _ ok => tree.tables ok
+  · intro _ _ _ _ _ ne hit
+    exact False.elim (ne hit.2.2.1)
+
+private theorem resolution {k : Address} {sp key b m}
+    (note : (Check.noteRes sp (.fn key)).run b = .ok ((),m)) : Interval k b m := by
+  refine .checked note ?_
+  intro a u z run
+  cases u
+  unfold Check.noteRes at run
+  obtain ⟨_,_,get,rest⟩ := bindRun run
+  cases get
+  repeat' first | (cases rest; exact ⟨rfl,rfl⟩) | split at rest
+
+theorem DirectBody.interval {c : Cx} {owner d x w b m v}
+    (shape : DirectBody x) (sep : Separated x)
+    (run : (Check.exprBodyAt d x w).run b = .ok (v,m)) :
+    Interval (wantAddress c x.sp owner) b m := by
+  cases d with
+  | zero => rw [Check.exprBodyAt] at run; contradiction
+  | succ d =>
+    cases shape with
+    | field x =>
+      have sep := Good.takeExprKind_field sep
+      obtain ⟨_,_,_,_,hit,_,_,kind⟩ := Fields.fieldRun run
+      cases kind with
+      | stored _ _ eq => subst m; exact operand x sep hit
+      | derived _ _ note => exact .seq (operand x sep hit) (resolution note)
+    | component x =>
+      have sep := Good.takeExprKind_component sep
+      obtain ⟨_,_,hit,_⟩ := BodyExpr.componentRun run
+      exact operand x sep hit
+    | index x y =>
+      obtain ⟨_,_,_,_,base,_,arg⟩ := BodyExpr.indexRun run
+      exact .seq (operand x sep.1 base) (operand y sep.2 arg)
+    | range x y =>
+      obtain ⟨_,_,_,_,lo,hi⟩ := BodyExpr.intervalRun run
+      exact .seq (operand x sep.1 lo) (operand y sep.2 hi)
+
 /-- Leave out the initializer's own stamp and expected-type check.
-Literal trees already preserve both destination tables. -/
+Literal trees preserve both tables. Direct operands need only the
+shared pointwise frame inside the initializer. -/
 def Outside (c : Cx) (d : Nat) (b : St) (x : SExpr)
     (w : Option Check.Ty) (y : V) (z : St) : Prop :=
   ∃ start : St, start.wantAt = ∅ ∧ start.monoWant = ∅ ∧
     ∀ owner, owner = some c.key ∨ owner = none →
       let k := wantAddress c x.sp owner
       Interval k start b ∧ Interval k z c.st ∧
-      (¬ RhsLeaf x → ¬ LiteralTree (fun _ => True) x → ∀ {i v m}, d = i+2 → BodyExpr.Trace i b x w v m y z → Interval k b m)
+      (¬ RhsLeaf x → ¬ LiteralTree (fun _ => True) x → ¬ DirectBody x →
+        ∀ {i v m}, d = i+2 → BodyExpr.Trace i b x w v m y z → Interval k b m)
 
 private theorem read {c : Cx} {sp : Span} {b z : St}
     (runs : ∀ owner, owner = some c.key ∨ owner = none → Interval (wantAddress c sp owner) b z) :
@@ -31,7 +137,8 @@ private theorem read {c : Cx} {sp : Span} {b z : St}
 
 theorem Outside.exclude {c : Cx} {d : Nat} {b z : St} {x : SExpr}
     {w : Option Check.Ty} {y : V} {dst : Check.Ty}
-    (frames : Outside c d b x w y z) (want : c.wantAtRec c.unit x.sp = some dst)
+    (frames : Outside c d b x w y z) (sep : Separated x)
+    (want : c.wantAtRec c.unit x.sp = some dst)
     (run : (Check.exprAt d x w).run b = .ok (y,z))
     (source : Origin c d b x w y z dst) : False := by
   obtain ⟨start,ordinary,keyed,runs⟩ := frames
@@ -48,7 +155,12 @@ theorem Outside.exclude {c : Cx} {d : Nat} {b z : St} {x : SExpr}
   rcases source with later | ⟨_,earlier | ⟨_,nonleaf,i,v,m,depth,trace,hit⟩⟩
   · exact later after
   · rw [prior] at earlier; contradiction
-  · rw [read (b := b) (fun o h => (runs o h).2.2 nonleaf tree depth trace),prior] at hit
+  · have inside : ∀ o, o = some c.key ∨ o = none → Interval (wantAddress c x.sp o) b m := by
+      intro o h
+      by_cases direct : DirectBody x
+      · exact direct.interval sep trace.body
+      exact (runs o h).2.2 nonleaf tree direct depth trace
+    rw [read inside,prior] at hit
     contradiction
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want

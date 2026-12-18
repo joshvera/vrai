@@ -89,7 +89,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
     (seen : BodyLimits.Scanned 1000 (scanCx c) n (.value e))
     (layout : lay st layDepth v.ty = some σ) (tables : RhsTables c u)
-    (slots : RhsSlots c z u e)
+    (slots : RhsSlots c z u e) (sep : Want.Separated e)
     (work : RhsWork n Γ c d z e w v u σ) :
     ∃ a, tr n .empty Γ c e = .ok ⟨σ,a⟩ := by
   have read := rhsNumericRead run frame slot layout
@@ -115,7 +115,7 @@ theorem rhsValue {e : SExpr} {z u : St} {v w}
         rintro rfl
         obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
         exact target (by rw [frame.finalState,← trace.expectedLayout]; exact layout)
-      exact ((conflict different target).exclude want run (Want.origin run seen different)).elim
+      exact ((conflict different target).exclude sep want run (Want.origin run seen different)).elim
     have inner : ∃ a, tr (n-1) .empty Γ { c with met := some (c.unit,e.sp.lo,e.sp.hi) }
         e = .ok ⟨σ,a⟩ := by
       by_cases leaf : RhsLeaf e

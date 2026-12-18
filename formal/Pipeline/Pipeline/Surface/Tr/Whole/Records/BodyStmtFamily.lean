@@ -84,6 +84,7 @@ theorem rhsChildren (selected : BodyLimits.roots st = .ok rs) (expr : Expression
     · exact ((expr.cases here).atVisit selected here.scan path frame run layout).1
     refine rhsValue ⟨here.frame.active,here.path.entryFresh⟩ here.path.unmet
       run frame slot visit layout (here.rhsTables selected start run) (here.rhsSlots selected start run)
+      (Want.separated selected here start run)
       (other here start run frame slot visit layout ?_ path)
     cases step
     · by_cases annNone : ann = none

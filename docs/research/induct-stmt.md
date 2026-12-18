@@ -682,7 +682,13 @@ the intervals for both the caller key and the ordinary fallback.
 Each covers the prefix from empty tables and the suffix after the check.
 Leaves and literal trees need no interior interval. For literal sets
 and maps, `LiteralTree.tables` protects the complete initializer check.
-Other non-leaves still need the interval before the outer stamp.
+For fields, tuple projections, indexing and ranges with direct operands,
+`Want.separated` recovers disjoint child occurrences from the selected
+source. `Want.DirectBody.interval` applies the shared `Direct.keeps`
+frame to each operand, including a key that needs its own conversion.
+The gate checks that a range key converted to a set of Nat changes
+the parent's destination only in a fabricated span alias. Other
+non-leaves still need the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can
