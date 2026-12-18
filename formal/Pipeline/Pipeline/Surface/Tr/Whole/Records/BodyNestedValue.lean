@@ -83,7 +83,7 @@ structure ValueRecording (c : ScanCx) (e : Expr) : Prop where
   ready : c.unit < c.st.units.size ∧ c.st.opaqueTys = []
   visit : ∃ d b w v z, (Check.exprAt d e w).run b = .ok (v,z) ∧
     Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧ b.cur = c.unit ∧
-    Pass.Tables z c.st ∧
+    Pass.During z c.st ∧
     ∀ {y u}, InsideValue b z e y u → u.record = true ∧ BodyStmt.TypeWrite.Survives c.toCx u y.sp
 
 theorem RecordedSuffix.valueRecording {g m} {f : FnItem} {rs : RequestRoots c.st} {act ss}
@@ -102,7 +102,8 @@ theorem RecordedSuffix.actionScrutinee {g m} {f : FnItem} {rs : RequestRoots c.s
   obtain ⟨_,_,_,_,trace,valid,ret,home,tables,reg,ready,keep⟩ := evidence.returned selected body
   cases trace with
   | action run =>
-    obtain ⟨_,_,first,after,_⟩ := ActionArms.checked (d := checkDepth-2) run valid ret home tables
+    obtain ⟨_,_,first,_,_⟩ := ActionArms.checked (d := checkDepth-2) run valid ret home tables.toTables
+    have after := (MatchSlot.actionAfter run first).trans tables
     exact ⟨reg,ready,_,_,_,_,_,first,valid,Index.Good.none,home,after,
       fun site => keep (site.actionScrutinee first)⟩
 
@@ -121,14 +122,15 @@ theorem scrutinee (ok : ValueRecording c (.mk (.match_ x xs) s)) :
   cases d with
   | zero => have bad := t.body; rw [Check.exprBodyAt] at bad; contradiction
   | succ d =>
-    obtain ⟨_,_,expr,post⟩ := expressionTables run
+    obtain ⟨_,_,expr,post⟩ := expressionInterval run
     constructor
-    · obtain ⟨_,_,_,_,first,after,_⟩ := ValueArms.checked expr valid dest home (post.trans tables)
+    · obtain ⟨_,_,_,_,first,_,_⟩ := ValueArms.checked expr valid dest home (post.trans tables).toTables
+      have after := (MatchSlot.valueAfter expr first).trans (post.trans tables)
       exact ⟨ok.registry,ok.ready,_,_,_,_,_,first,valid,Index.Good.none,home,after,
         fun site => keep (site.scrutinee run first)⟩
     intro p i n bad
     obtain ⟨_,_,first,_,gap⟩ := ValueArms.scrutineeGap
-      ok.registry ok.ready expr valid dest home (post.trans tables) bad
+      ok.registry ok.ready expr valid dest home (post.trans tables).toTables bad
     exact gap (MatchSlot.read first (keep ((InsideValue.here first).scrutinee run first)))
 
 variable {p : BodyLimits.Problem} {i j n : Nat} {leaf : Child}
@@ -141,8 +143,8 @@ theorem arm {q body site} (ok : ValueRecording c (.mk (.match_ x xs) s))
   cases d with
   | zero => have bad := t.body; rw [Check.exprBodyAt] at bad; contradiction
   | succ d =>
-    obtain ⟨_,_,expr,post⟩ := expressionTables run
-    obtain ⟨_,_,_,_,first,_,_,_,_,visits⟩ := ValueArms.checked expr valid dest home (post.trans tables)
+    obtain ⟨_,_,expr,post⟩ := expressionInterval run
+    obtain ⟨_,_,_,_,first,_,_,_,_,visits⟩ := ValueArms.checked expr valid dest home (post.trans tables).toTables
     obtain ⟨idx,row⟩ := List.mem_iff_getElem?.mp hit
     exact ⟨_,_,MatchSlot.read first (keep ((InsideValue.here first).scrutinee run first)),
       visits idx q body site row⟩

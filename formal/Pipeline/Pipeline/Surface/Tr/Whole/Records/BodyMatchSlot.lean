@@ -150,19 +150,52 @@ theorem read {c : BodyLimits.ScanCx}
 
 end MatchSlot
 
+namespace MatchSlot
+variable {d : Nat} {b u z : St} {x : Expr} {xs : List Arm} {s : Span}
+  {v sv : V} {want : Option Check.Ty} {state : Check.Ty}
+
+private theorem later {α} {f : M V} {g : V → M α} {a}
+    (run : (f >>= g).run b = .ok (a,z)) (first : f.run b = .ok (sv,u))
+    (safe : Pass.Safe (g sv)) : Pass.During u z := by
+  obtain ⟨_,_,checked,rest⟩ := bindRun run
+  rw [first] at checked
+  cases checked
+  exact (safe.progress (b := true) rest).during
+
+theorem actionAfter (run : (Check.stepAt (d+1) (.mk (.match_ x xs) s) state).run b = .ok ((),z))
+    (first : (Check.exprAt d x none).run b = .ok (sv,u)) : Pass.During u z := by
+  have _ih := Pass.step d
+  rw [Check.stepAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  exact later run first (by checker_effect)
+
+theorem valueAfter (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
+    (first : (Check.exprAt d x none).run b = .ok (sv,u)) : Pass.During u z := by
+  have _ih := Pass.step d
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  exact later run first (by checker_effect)
+end MatchSlot
+
 /-- Move the final table comparison back through the two recording
 steps surrounding an expression body. -/
-theorem expressionTables {b z : St} {d : Nat} {e : Expr} {want v}
+theorem expressionInterval {b z : St} {d : Nat} {e : Expr} {want v}
     (run : (Check.exprAt (d+2) e want).run b = .ok (v,z)) :
-    ∃ raw a, (Check.exprBodyAt d e want).run b = .ok (raw,a) ∧ Pass.Tables a z := by
+    ∃ raw a, (Check.exprBodyAt d e want).run b = .ok (raw,a) ∧ Pass.During a z := by
   rw [Check.exprAt] at run
   obtain ⟨_,_,inner,last⟩ := bindRun run
   rw [Check.exprInnerAt.eq_def] at inner
   dsimp -zeta only at inner
   obtain ⟨raw,a,body,rest⟩ := bindRun inner
-  refine ⟨raw,a,body,Pass.Tables.trans ?_ ((Pass.Safe.expectedV _ _ _).tables last)⟩
-  refine Pass.Safe.tables ?_ rest
-  checker_effect
+  refine ⟨raw,a,body,Pass.During.trans ?_
+    ((Pass.Safe.expectedV _ _ _).progress (b := true) last).during⟩
+  exact (Pass.Safe.progress (b := true) (by checker_effect) rest).during
+
+theorem expressionTables {b z : St} {d : Nat} {e : Expr} {want v}
+    (run : (Check.exprAt (d+2) e want).run b = .ok (v,z)) :
+    ∃ raw a, (Check.exprBodyAt d e want).run b = .ok (raw,a) ∧ Pass.Tables a z := by
+  obtain ⟨raw,a,body,post⟩ := expressionInterval run
+  exact ⟨raw,a,body,post.toTables⟩
 
 theorem RecordedSuffix.noMatchGap {g m} {c : BodyLimits.ScanCx} {f : FnItem}
     {rs : BodyLimits.RequestRoots c.st} {act ss sp} {x : Expr} {xs : List Arm} {s : Span}
@@ -176,12 +209,12 @@ theorem RecordedSuffix.noMatchGap {g m} {c : BodyLimits.ScanCx} {f : FnItem}
   cases trace with
   | action run =>
     obtain ⟨_,_,first,_,gap⟩ := ActionArms.scrutineeGap (d := checkDepth-2)
-      reg ready run valid ret home tables bad
+      reg ready run valid ret home tables.toTables bad
     exact gap (MatchSlot.read first (keep (MatchSlot.insideAction first)))
   | value run =>
     obtain ⟨_,_,expr,post⟩ := expressionTables (d := checkDepth-3) run
     obtain ⟨_,_,first,_,gap⟩ := ValueArms.scrutineeGap (d := checkDepth-4)
-      reg ready expr valid (Index.Good.some ret) home (post.trans tables) bad
+      reg ready expr valid (Index.Good.some ret) home (post.trans tables.toTables) bad
     exact gap (MatchSlot.read first (keep (MatchSlot.insideValue first)))
 
 open BodyLimits.Failure (rootCx)
