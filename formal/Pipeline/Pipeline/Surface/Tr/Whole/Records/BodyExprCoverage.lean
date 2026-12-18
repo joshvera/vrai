@@ -190,4 +190,71 @@ theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d
   | memberBound parent order pos =>
     exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
 
+section Membership
+open BodyHistory
+variable {l r : SExpr} {j : Nat} {t hint : Option Check.Ty}
+
+/-- The order in a value path names both inputs. Recover the exact end
+of the second operand as well, for either exit of the parent. -/
+def MemberEnd (d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
+  ∀ {sp w v out}, (Check.exprBodyAt (d+2) (.mk (.binary .in_ l r) sp) w).run b =
+    .ok (v,out) → out = z
+
+theorem MemberOrder.stages (order : MemberOrder d b l r j a t u hint) :
+    ∃ y z, (Check.exprAt d r hint).run u = .ok (y,z) ∧
+      ((a = b ∧ MemberEnd d b l r z ∧
+        ((∃ p, (Check.exprAt j l t).run b = .ok (p,u)) ∨
+         (j = d+1 ∧ t = some .int ∧ Check.literalSet r = true ∧
+           ∃ p, (Check.exprInnerAt d l (some .int)).run b = .ok (p,u) ∧ Check.isBv p.ty = true))) ∨
+       (u = b ∧ a = z ∧ ∃ p last, (Check.exprAt j l t).run z = .ok (p,last) ∧
+         MemberEnd d b l r last)) := by
+  cases order with
+  | bits literal inner width rhs =>
+    refine ⟨_,_,rhs,.inl ⟨rfl,?_,.inr ⟨rfl,rfl,literal,_,inner,width⟩⟩⟩
+    intro sp w v out body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.binaryAt.eq_def] at body
+    simp only [literal,↓reduceIte,Check.probeTy,StateT.run_bind,inner,okBind,width,pure_bind,rhs] at body
+    cases body; rfl
+  | ints literal lhs rhs =>
+    refine ⟨_,_,rhs,.inl ⟨rfl,?_,.inl ⟨_,lhs⟩⟩⟩
+    rw [Check.exprAt] at lhs
+    obtain ⟨raw,_,inner,meet⟩ := bindRun lhs
+    have width : Check.isBv raw.ty = false := by
+      have compat := (expectedResult meet).1 _ rfl
+      generalize raw.ty = ty at *
+      cases ty <;> first | rfl | contradiction
+    intro sp w v out body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.binaryAt.eq_def] at body
+    simp only [literal,↓reduceIte,Check.probeTy,StateT.run_bind,inner,okBind,width,
+      Bool.false_eq_true,meet,pure_bind,rhs] at body
+    cases body; rfl
+  | context other ctx lhs rhs =>
+    refine ⟨_,_,rhs,.inl ⟨rfl,?_,.inl ⟨_,lhs⟩⟩⟩
+    intro sp w v out body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.binaryAt.eq_def] at body
+    dsimp only at body
+    rw [ite_eq_right other] at body
+    rw [StateT.run_bind,ctx,okBind] at body
+    simp only [↓reduceIte,StateT.run_bind,okBind,lhs,rhs] at body
+    cases body; rfl
+  | container other ctx rhs elem lhs =>
+    refine ⟨_,_,rhs,.inr ⟨rfl,rfl,_,_,lhs,?_⟩⟩
+    intro sp w v out body
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    rw [Check.binaryAt.eq_def] at body
+    dsimp only at body
+    rw [ite_eq_right other] at body
+    rw [StateT.run_bind,ctx,okBind] at body
+    simp only [↓reduceIte,StateT.run_bind,okBind,Bool.false_eq_true,rhs,elem,lhs] at body
+    cases body; rfl
+
+end Membership
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
