@@ -22,7 +22,7 @@ private theorem mappedIndex {fs : List Check.Field} {i j : Nat} {f : Ident} {a}
     · cases found; rfl
     · exact ih found
 
-private theorem asPositional {fs : List Check.Field} {j : Nat} {f : Ident} {q a name}
+theorem asPositional {fs : List Check.Field} {j : Nat} {f : Ident} {q a name}
     (found : fs.zipIdx.find? (·.1.name == f.text) = some (a,j)) :
     Probe.named name (fs.map c.patternField) (f,q) =
       Probe.positional ((shorthand f q,c.patternField a),j) := by

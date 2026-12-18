@@ -798,6 +798,14 @@ up to the resolver result and from the parent result onwards. They
 retain the selected field agreement and require the parent span to
 differ from the binding spans.
 
+[`positionalPick` and `namedPick`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleProbe.lean)
+supply the binder shapes and misses from a successful `patBinds` call
+at a valid unit, given distinct probe spans. Named fields reuse
+`MatchRhs.asPositional`. `singletonMiss` compares the original field path
+with the path rebuilt from the identifier, both at the final state.
+The control separates all three spans and checks that both probes bind
+`local` and reject the nested constructor `None`.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

@@ -2769,6 +2769,24 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
       throw <| IO.userError "later binder replaced an earlier sibling type"
   IO.println "Checked middle binder between sibling probes, shared wildcard spans and colliding path writes"
 
+#eval show IO Unit from do
+  let st : Check.St := { units := #[default], model := default }
+  let cx := Cx.forCall st 0 "test" "test"
+  let parent : _root_.Surface.Path := ⟨[⟨"A",⟨2260,2261⟩⟩],⟨2260,2261⟩⟩
+  let field : Ident := ⟨"arg",⟨2262,2265⟩⟩
+  let item : Check.Field := ⟨"arg",.option .bool⟩
+  for key in ["local","None"] do
+    let id : Ident := ⟨key,⟨2269,2274⟩⟩
+    let path : _root_.Surface.Path := ⟨[id],⟨2268,2275⟩⟩
+    let q := Pattern.mk (.path path) ⟨2267,2276⟩
+    for p in [Pattern.mk (.positional parent [q]) ⟨2260,2277⟩,
+        Pattern.mk (.named parent [(field,some q)] false) ⟨2260,2277⟩] do
+      match key,cx.lookupCtor item.ty path,patBinds "A" [cx.patternField item] 1 p with
+      | "local",none,some (.ok [(0,"local")]) => pure ()
+      | "None",some (0,"None",[]),some (.error "translator: nested constructor pattern") => pure ()
+      | _,_,_ => throw <| IO.userError "flat probe disagreed with original singleton path"
+  IO.println "Checked flat binding and constructor rejection with distinct identifier, path and pattern spans"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -2926,6 +2944,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.payloadChildren,
   ``BodyStmt.Guard.Observed.positionalBindings,
   ``BodyStmt.Guard.Observed.namedBindings,
+  ``BodyStmt.MatchRhs.asPositional, ``BodyStmt.Guard.Observed.singletonMiss, ``BodyStmt.Guard.Observed.probeChild, ``BodyStmt.Guard.Observed.positionalProbes, ``BodyStmt.Guard.Observed.namedProbes, ``BodyStmt.Guard.Observed.positionalPick, ``BodyStmt.Guard.Observed.namedPick,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
