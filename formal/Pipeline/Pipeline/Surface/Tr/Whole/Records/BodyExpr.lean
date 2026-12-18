@@ -630,10 +630,10 @@ theorem CtorSource.bound {t i cs u}
 
 end
 
-theorem GlobalCtors.body {b z : St} {x w}
-    (start : GlobalCtors b st) (run : (Check.exprBodyAt d x w).run b = .ok (v,z)) :
-    GlobalCtors z st :=
-  start.later (((BodyHistory.Pass.step d).exprBodyAt _ _).tables run)
+theorem VisitFacts.body {b z : St} {x w}
+    (start : VisitFacts b st) (run : (Check.exprBodyAt d x w).run b = .ok (v,z)) :
+    VisitFacts z st :=
+  start.advance (((BodyHistory.Pass.step d).exprBodyAt _ _).progress run)
 
 /-- Only owners absent from both registries need a separate argument. -/
 def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
@@ -660,16 +660,16 @@ theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
   have enough := (budget path).2.2.1 p form
   have resolved := (writes form path run).read write
   have atExit := variantAfter decl write
-  have global := (path.globalCtors selected).body run
+  have global := (path.facts selected).body run
   rw [← state] at global
-  have row := global.retains (ctors form path run resolved atExit)
+  have row := global.toGlobalCtors.retains (ctors form path run resolved atExit)
   have bound : j < (cs.getD []).length := by
     rcases index with ⟨_,hit⟩ | found
     · obtain ⟨_,_,checked⟩ := path.checkedModel
       obtain ⟨h⟩ := BodyHistory.checkedHistory checked
       have registry := BodyStmt.Guard.registered h selected
       rw [← state] at registry
-      exact (ctorSource hit).bound registry decl write global
+      exact (ctorSource hit).bound registry decl write global.toGlobalCtors
     · exact found
   have same := row.constructors (by rw [state,path.noOpaque]) atExit bound
   obtain ⟨ts,payload,rfl,hit⟩ := same.payload bound empty layout
@@ -1692,7 +1692,7 @@ theorem Descent.storedTerm {x : SExpr} {f : Ident}
     contradiction
   | stored hit result _ =>
     simp only [hit,Option.isSome_some,↓reduceIte] at record
-    have global := (path.globalCtors selected).later (((BodyHistory.Pass.step d).exprAt _ _).tables child)
+    have global := (path.facts selected).toGlobalCtors.later (((BodyHistory.Pass.step d).exprAt _ _).tables child)
     rw [← frame.finalState] at global
     obtain ⟨name,decl⟩ := (global.retains record).declaration kind (by intro bad; contradiction)
     have visible : cx.st.opaqueTys.contains owner = false := by rw [frame.finalState,path.noOpaque]; rfl

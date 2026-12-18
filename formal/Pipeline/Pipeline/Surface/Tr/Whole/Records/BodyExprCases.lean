@@ -454,10 +454,10 @@ theorem Initializers.declaration {decls first gs a base id name fs}
     cases base with
     | none =>
       change a = u at term
-      exact term ▸ steps.tables
+      exact term ▸ steps.progress.tables rfl
     | some x =>
       obtain ⟨_,term⟩ := term
-      exact steps.tables.trans (((BodyHistory.Pass.step i).exprAt _ _).tables term)
+      exact (steps.progress.tables rfl).trans (((BodyHistory.Pass.step i).exprAt _ _).tables term)
   rw [ty] at stable
   have kept : RetainsType first st (.def_ id) := fun k hit bound =>
     (stable k hit (Nat.lt_of_lt_of_le bound tables.size)).trans (tables.rows k bound)
@@ -621,9 +621,9 @@ theorem BodyUse.recordTerm {p args gs base}
   refine RowValues.children ?_ reads full spread
   by_cases work : gs ≠ [] ∨ (base = none ∧ fs ≠ [])
   · obtain ⟨built,rest⟩ := kids rfl ty rfl row work
-    have global := (here.path.globalCtors here.selected).body here.finish.body
+    have global := (here.path.facts here.selected).body here.finish.body
     rw [← here.finalState] at global
-    have stable := global.retains rest
+    have stable := global.toGlobalCtors.retains rest
     have branch : base = none → ∀ j, i = j+1 → ¬ BraceCtor (recordStart j p args gs w s) b j p w r u := by
       intro _ j _
       obtain ⟨_,_,checked⟩ := here.path.checkedModel

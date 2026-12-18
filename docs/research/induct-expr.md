@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 55
+# F0019 expression induction, #440 checkpoint 56
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -241,6 +241,14 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+Checkpoint 56 uses `VisitPath.facts` to carry the recording flags
+alongside the constructor tables. The committed entry gives the
+flags from the start of the recording pass. Checker progress carries
+them through statement prefixes, nested scopes, probes and operand
+visits, including the saved state before the first record initializer.
+This proves recording is on. It does not identify an instance key or
+exclude a later conflicting write.
+
 Checkpoint 55 derives owner row stability for any ID in the type-name
 or constructor registry. The visit snapshot bounds each listed ID.
 The job and its suffix preserve that row in the final model, and the
@@ -253,7 +261,7 @@ record construction and stored field reads. Only unlisted owners
 need the separate row premise, for example a generic instance
 allocated during the visit. There are 22 named obligations.
 
-Checkpoint 54 derives `VisitPath.globalCtors` in
+Checkpoint 54 derives `VisitPath.facts` in
 `BodyExprVisitTables.lean`. It follows the checker order through
 collection elements, operand spines, branch probes, match prefixes,
 record initializers and nested scopes. Both the allocation bound and
@@ -264,18 +272,18 @@ premises no longer ask for these facts. Row stability for nominal
 types is still open, including types allocated during specialization.
 There are 22 named obligations.
 
-Checkpoint 53 proves `recordStartTables` from the successful checker
+Checkpoint 53 proves `recordStartProgress` from the successful checker
 prefix. It relates the state at the record expression to the saved
 state before the first initializer. Generic specialization can allocate
 types on this path. The proof preserves previous rows and constructor
 lookups without requiring equality of the two type tables. For the spread base,
-`recordEndTables` carries the same facts past the full initializer loop,
+`recordEndProgress` carries the same facts past the full initializer loop,
 including any shorthand fields.
 
 Checkpoint 52 carries the global constructor facts through a
 `StmtPath`. It recovers the committed occurrence using the graph's
 recording input and handles each action step or predicate binding.
-`NameVisit.tables` also covers prior named lets and the type annotation
+`NameVisit.progress` also covers prior named lets and the type annotation
 of the current right-hand side. The remaining work is to propagate
 these facts through the expression child visits. There are 22 named
 obligations.
@@ -284,7 +292,7 @@ Checkpoint 51 derives the global constructor facts at every direct
 `RootSite`. The committed visit supplies both the allocation bound
 and an interval from the shared declaration table. Lookup, owner and
 parameter setup preserve the table. The returned action case also
-accounts for the probe before its value check. `GlobalCtors.body`
+accounts for the probe before its value check. `VisitFacts.body`
 carries these facts to the end of the expression body.
 
 Statement prefixes and nested visits still need this transport.
@@ -357,7 +365,7 @@ step also leaves the link from a completed row to the final table
 open. There are 22 named obligations.
 
 Checkpoint 45 retains the owner and the actual result of `defOf` at
-the start of the initializer loop. `Initializers.tables` composes the
+the start of the initializer loop. `Initializers.progress` composes the
 checker effects in source order. `Initializers.declaration` includes
 the base check and uses `RetainsType` for the continuation after the
 record body. This derives agreement with the final row even when

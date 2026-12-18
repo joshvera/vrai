@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprReach
 
-/-! F0019, #440. Global constructor tables at selected expression visits. -/
+/-! F0019, #440. Recording flags and constructor tables at selected expression visits. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 open _root_.Surface
 open _root_.Surface.Check (St)
@@ -80,10 +80,28 @@ theorem GlobalCtors.entry {g m i q} {h : History g m st} (visit : At h i q) :
       apply (ready.later (localState.trans (one.trans (two.trans three)))).later
       cases v.job <;> exact .same rfl rfl rfl rfl rfl rfl rfl
 
-theorem RootSite.globalCtors {g m r b c step d u x w fuel}
+/-- A selected visit inherits the three recording flags from the start
+of the recording pass. The active instance and its key are separate. -/
+structure VisitFacts (b st : St) : Prop extends GlobalCtors b st where
+  modes : BodyHistory.Pass.modeBits b = BodyHistory.Pass.modeBits (BodyEntry.recordingStart st)
+
+theorem VisitFacts.recording (h : VisitFacts b st) : b.record = true :=
+  congrArg Prod.fst h.modes
+
+theorem VisitFacts.entry {g m i q} {h : History g m st} (visit : At h i q) :
+    VisitFacts q.start st := by
+  have modes := BodyHistory.Pass.modesAt visit
+  rw [BodyStmt.replayInput h] at modes
+  exact ⟨GlobalCtors.entry visit,modes⟩
+
+theorem VisitFacts.advance {z : St} (h : VisitFacts b st)
+    (run : BodyHistory.Pass.Progress true b z) : VisitFacts z st :=
+  ⟨h.toGlobalCtors.later (run.tables rfl),run.flags.trans h.modes⟩
+
+theorem RootSite.facts {g m r b c step d u x w fuel}
     (checked : Check.checkModel g m true = .ok st) (selected : BodyLimits.roots st = .ok rs)
     (entry : BodyEntry.Entry rs step r b c (.graph g m))
-    (site : RootSite rs r b step d u x w fuel) : GlobalCtors u st := by
+    (site : RootSite rs r b step d u x w fuel) : VisitFacts u st := by
   obtain ⟨h⟩ := BodyHistory.checkedHistory checked
   obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
   obtain ⟨_,found,_⟩ := BodySound.requestedArity entry.requested
@@ -91,23 +109,23 @@ theorem RootSite.globalCtors {g m r b c step d u x w fuel}
   obtain ⟨_,_,visit,_,first,_⟩ := (BodySound.dispatch pos).2
   rw [key] at first
   rw [BodyEntry.entryUnique committed first] at entered
-  have ready := (GlobalCtors.entry visit).later (BodyHistory.Pass.Safe.enter.tables entered)
+  have ready := (VisitFacts.entry visit).advance (BodyHistory.Pass.Safe.enter.progress entered)
   cases site with
-  | returned _ _ probe => exact ready.later (((BodyHistory.Pass.step _).actionCallAt _).tables probe)
+  | returned _ _ probe => exact ready.advance (((BodyHistory.Pass.step _).actionCallAt _).progress probe)
   | _ => exact ready
 
-private theorem bindingTables {b z : St} {stmt}
-    (head : (BodyStmt.binding d stmt).run b = .ok ((),z)) : BodyHistory.Pass.Tables b z := by
+private theorem bindingProgress {b z : St} {stmt}
+    (head : (BodyStmt.binding d stmt).run b = .ok ((),z)) : BodyHistory.Pass.Progress true b z := by
   have safe : BodyHistory.Pass.Safe (BodyStmt.binding d stmt) := by
     have _ih := BodyHistory.Pass.step d
     cases stmt <;> unfold BodyStmt.binding <;> checker_effect
-  exact safe.tables head
+  exact safe.progress head
 
-/-- Predicate bindings and action steps preserve the registry, including
+/-- Predicate bindings and action steps preserve the registry and recording flags, including
 when a previous statement allocated new types. -/
-theorem GlobalCtors.statement {g m b tail step xs n Γ c}
+theorem VisitFacts.statement {g m b tail step xs n Γ c}
     (h : History g m st) (selected : BodyLimits.roots st = .ok rs)
-    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : GlobalCtors b st := by
+    (path : BodyStmt.StmtPath rs tail step d b xs n Γ c) : VisitFacts b st := by
   induction path with
   | root entry _ =>
     obtain ⟨_,_,committed,_,_,_,_,entered,_⟩ := entry.block
@@ -117,40 +135,40 @@ theorem GlobalCtors.statement {g m b tail step xs n Γ c}
     rw [key] at hit
     obtain ⟨_,_,visit,_,first⟩ := BodyEntry.committedOfSource h (BodyStmt.replayInput h) hit
     rw [BodyEntry.entryUnique committed first] at entered
-    exact (GlobalCtors.entry visit).later (BodyHistory.Pass.Safe.enter.tables entered)
+    exact (VisitFacts.entry visit).advance (BodyHistory.Pass.Safe.enter.progress entered)
   | @suffix d b m stmt rest j cost Γ c Δ cx parent head move ih =>
-    apply ih.later
+    apply ih.advance
     cases step with
-    | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).tables head
-    | false => exact bindingTables head
+    | true => exact ((BodyHistory.Pass.step d).stepStmtAt stmt).progress head
+    | false => exact bindingProgress head
 
-theorem GlobalCtors.atStatement {b tail step xs n Γ c}
+theorem VisitFacts.atStatement {b tail step xs n Γ c}
     (site : BodyStmt.StmtReached rs step d b xs tail n Γ c)
-    (selected : BodyLimits.roots st = .ok rs) : GlobalCtors b st := by
+    (selected : BodyLimits.roots st = .ok rs) : VisitFacts b st := by
   obtain ⟨_,_,checked⟩ := site.checked
   obtain ⟨h⟩ := BodyHistory.checkedHistory checked
-  exact GlobalCtors.statement h selected site.path
+  exact VisitFacts.statement h selected site.path
 
-theorem NameVisit.tables {tail want c b ss fuel cx a y w k}
-    (visit : NameVisit d tail want c b ss fuel cx a y w k) : BodyHistory.Pass.Tables b a := by
+theorem NameVisit.progress {tail want c b ss fuel cx a y w k}
+    (visit : NameVisit d tail want c b ss fuel cx a y w k) : BodyHistory.Pass.Progress true b a := by
   induction visit with
   | tailValue => exact .refl _
   | rhs _ read =>
     have _ih := BodyHistory.Pass.step d
-    refine BodyHistory.Pass.Safe.tables ?_ read
+    refine BodyHistory.Pass.Safe.progress ?_ read
     checker_effect
-  | later head _ ih => exact (bindingTables head).trans ih
+  | later head _ ih => exact (bindingProgress head).trans ih
 
 end
 
 section
-open BodyHistory.Pass (Tables Safe step)
+open BodyHistory.Pass (Progress Safe step)
 
-private theorem exprTables {x w v} (run : (Check.exprAt d x w).run b = .ok (v,a)) :
-    Tables b a := ((step d).exprAt x w).tables run
+private theorem exprProgress {x w v} (run : (Check.exprAt d x w).run b = .ok (v,a)) :
+    Progress true b a := ((step d).exprAt x w).progress run
 
-private theorem IfPrefix.tables {w test yes other hint}
-    (start : IfPrefix d b w test yes other a hint) : Tables b a := by
+private theorem IfPrefix.progress {w test yes other hint}
+    (start : IfPrefix d b w test yes other a hint) : Progress true b a := by
   obtain ⟨_,_,_,_,seed⟩ := start
   cases seed with
   | direct => exact .refl _
@@ -158,7 +176,7 @@ private theorem IfPrefix.tables {w test yes other hint}
     cases pick with
     | some i =>
       obtain ⟨_,_,block,_⟩ := first
-      exact ((step d).blockAt _ _).tables block
+      exact ((step d).blockAt _ _).progress block
     | none =>
       obtain ⟨flag,_,fallback⟩ := first
       cases flag with
@@ -168,157 +186,157 @@ private theorem IfPrefix.tables {w test yes other hint}
         exact .refl _
       | false =>
         obtain ⟨_,run,_⟩ := fallback
-        exact exprTables run
+        exact exprProgress run
 
-private theorem IfFirst.tables {w test yes other hint y}
-    (first : IfFirst d b w test yes other a hint y) : Tables b a := by
+private theorem IfFirst.progress {w test yes other hint y}
+    (first : IfFirst d b w test yes other a hint y) : Progress true b a := by
   obtain ⟨_,_,_,start,guard,_⟩ := first
-  exact start.tables.trans (exprTables guard)
+  exact start.progress.trans (exprProgress guard)
 
-private theorem ElsePosition.tables {w test yes other u hint y t result}
+private theorem ElsePosition.progress {w test yes other u hint y t result}
     (pos : ElsePosition d b w yes other u hint y a t result)
-    (first : IfFirst d b w test yes other u hint y) : Tables b a := by
+    (first : IfFirst d b w test yes other u hint y) : Progress true b a := by
   cases pos with
   | early => exact .refl _
-  | later _ block _ => exact first.tables.trans (((step d).blockAt _ _).tables block)
+  | later _ block _ => exact first.progress.trans (((step d).blockAt _ _).progress block)
 
-private theorem Element.tables {xs ws e t m} (pos : Element d b xs ws n a e t m) : Tables b a := by
+private theorem Element.progress {xs ws e t m} (pos : Element d b xs ws n a e t m) : Progress true b a := by
   induction pos with
   | here => exact .refl _
-  | later run _ ih => exact (exprTables run).trans ih
+  | later run _ ih => exact (exprProgress run).trans ih
 
-private theorem RowPosition.tables {xs kw vw j e t} (pos : RowPosition d b xs kw vw j a e t) :
-    Tables b a := by
+private theorem RowPosition.progress {xs kw vw j e t} (pos : RowPosition d b xs kw vw j a e t) :
+    Progress true b a := by
   induction pos with
   | key => exact .refl _
-  | value run => exact exprTables run
-  | later key value _ ih => exact (exprTables key).trans ((exprTables value).trans ih)
+  | value run => exact exprProgress run
+  | later key value _ ih => exact (exprProgress key).trans ((exprProgress value).trans ih)
 
-private theorem StepPosition.tables {xs pre is w j t} (pos : StepPosition d xs pre b is w j a t) :
-    Tables b a := by
+private theorem StepPosition.progress {xs pre is w j t} (pos : StepPosition d xs pre b is w j a t) :
+    Progress true b a := by
   induction pos with
   | here => exact .refl _
-  | next _ run _ ih => exact (exprTables run).trans ih
+  | next _ run _ ih => exact (exprProgress run).trans ih
   | skip _ _ ih => exact ih
 
-private theorem ListPosition.tables {xs w j t} (pos : ListPosition d xs b w j a t) :
-    Tables b a := by
+private theorem ListPosition.progress {xs w j t} (pos : ListPosition d xs b w j a t) :
+    Progress true b a := by
   cases pos with
   | first => exact .refl _
-  | direct _ seen => exact seen.tables
-  | later _ run seen => exact (exprTables run).trans seen.tables
+  | direct _ seen => exact seen.progress
+  | later _ run seen => exact (exprProgress run).trans seen.progress
 
-private theorem PairPosition.tables {l r left e t} (pos : PairPosition d b l r left a e t) :
-    Tables b a := by
+private theorem PairPosition.progress {l r left e t} (pos : PairPosition d b l r left a e t) :
+    Progress true b a := by
   cases pos with
   | lhs | rhs => exact .refl _
-  | inferred _ run | sibling _ run => exact exprTables run
+  | inferred _ run | sibling _ run => exact exprProgress run
 
-private theorem MemberOrder.tables {l r j t u w} (order : MemberOrder d b l r j a t u w) :
-    Tables b a ∧ Tables b u := by
+private theorem MemberOrder.progress {l r j t u w} (order : MemberOrder d b l r j a t u w) :
+    Progress true b a ∧ Progress true b u := by
   cases order with
-  | bits _ run _ _ => exact ⟨.refl _,((step _).exprInnerAt _ _).tables run⟩
-  | ints _ run _ | context _ _ run _ => exact ⟨.refl _,exprTables run⟩
-  | container _ _ run _ _ => exact ⟨exprTables run,.refl _⟩
+  | bits _ run _ _ => exact ⟨.refl _,((step _).exprInnerAt _ _).progress run⟩
+  | ints _ run _ | context _ _ run _ => exact ⟨.refl _,exprProgress run⟩
+  | container _ _ run _ _ => exact ⟨exprProgress run,.refl _⟩
 
-private theorem Slot.tables {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
-    Tables b a := by
+private theorem Slot.progress {sp i kind w e t m} (pos : Slot c sp i b kind w n d a e t m) :
+    Progress true b a := by
   cases pos with
-  | initializer _ start _ pre _ _ _ => exact (recordStartTables start).trans pre.tables
-  | spread _ start _ => exact recordEndTables start
-  | fallback first _ pos => exact pos.tables first
-  | entry seen => exact seen.tables
-  | seq seen | set seen _ => exact seen.tables
-  | member order _ seen => exact order.tables.2.trans seen.tables
+  | initializer _ start _ pre _ _ _ => exact (recordStartProgress start).trans pre.progress
+  | spread _ start _ => exact recordEndProgress start
+  | fallback first _ pos => exact pos.progress first
+  | entry seen => exact seen.progress
+  | seq seen | set seen _ => exact seen.progress
+  | member order _ seen => exact order.progress.2.trans seen.progress
 
-private theorem Spine.tables {op j e} (tree : Spine op d j b e a) : Tables b a := by
+private theorem Spine.progress {op j e} (tree : Spine op d j b e a) : Progress true b a := by
   induction tree with
-  | leaf _ run => exact exprTables run
-  | branch _ _ run ih => exact ih.trans (exprTables run)
+  | leaf _ run => exact exprProgress run
+  | branch _ _ run ih => exact ih.trans (exprProgress run)
 
-private theorem ArithSpine.tables {op t j e v} (tree : ArithSpine op d t j b e v a) : Tables b a := by
+private theorem ArithSpine.progress {op t j e v} (tree : ArithSpine op d t j b e v a) : Progress true b a := by
   induction tree with
-  | leaf _ run _ => exact exprTables run
-  | branch _ run _ _ ih => exact ih.trans (exprTables run)
+  | leaf _ run _ => exact exprProgress run
+  | branch _ run _ _ ih => exact ih.trans (exprProgress run)
 
-private theorem TypedOp.Spine.tables {op w e v} (tree : TypedOp.Spine op d w b e v a) :
-    Tables b a := by
+private theorem TypedOp.Spine.progress {op w e v} (tree : TypedOp.Spine op d w b e v a) :
+    Progress true b a := by
   have _ih := step d
   induction tree with
   | start _ pair combine =>
-    refine Tables.trans ?_ (((step d).binaryValuesAt _ _ _ _).tables combine)
-    refine Safe.tables ?_ pair
+    refine Progress.trans ?_ (((step d).binaryValuesAt _ _ _ _).progress combine)
+    refine Safe.progress ?_ pair
     unfold TypedOp.first
     checker_effect
   | extend _ pair combine ih =>
-    refine ih.trans (.trans ?_ (((step d).binaryValuesAt _ _ _ _).tables combine))
-    refine Safe.tables ?_ pair
+    refine ih.trans (.trans ?_ (((step d).binaryValuesAt _ _ _ _).progress combine))
+    refine Safe.progress ?_ pair
     unfold TypedOp.next
     checker_effect
 
-private theorem Prefix.tables {arms input is w hint}
-    (pre : Prefix d arms input b is w a hint) : Tables b a := by
+private theorem Prefix.progress {arms input is w hint}
+    (pre : Prefix d arms input b is w a hint) : Progress true b a := by
   induction pre with
   | nil => exact .refl _
   | cons enter pat body leave _ ih =>
-    exact (Safe.enter.tables enter).trans ((((step d).patternAt _ _ _).tables pat).trans
-      ((exprTables body).trans ((Safe.leave.tables leave).trans ih)))
+    exact (Safe.enter.progress enter).trans ((((step d).patternAt _ _ _).progress pat).trans
+      ((exprProgress body).trans ((Safe.leave.progress leave).trans ih)))
 
-private theorem RowAt.tables {arms input target w p e u hint}
-    (row : RowAt d arms input target b w p e u a hint) : Tables b a := by
+private theorem RowAt.progress {arms input target w p e u hint}
+    (row : RowAt d arms input target b w p e u a hint) : Progress true b a := by
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   obtain ⟨_,run⟩ := row.pattern
-  exact pre.tables.trans ((Safe.enter.tables entered).trans (((step d).patternAt _ _ _).tables run))
+  exact pre.progress.trans ((Safe.enter.progress entered).trans (((step d).patternAt _ _ _).progress run))
 
-/-- The selected recording supplies each callable's initial registry.
+/-- The selected recording supplies each callable's registry and recording flags.
 Carry it to the child in checker order, even when that order differs
 from expression syntax or a seed is checked early. -/
-theorem VisitPath.globalCtors {actual e w} (path : VisitPath rs c actual d b e w n)
-    (selected : BodyLimits.roots st = .ok rs) : GlobalCtors b st := by
+theorem VisitPath.facts {actual e w} (path : VisitPath rs c actual d b e w n)
+    (selected : BodyLimits.roots st = .ok rs) : VisitFacts b st := by
   induction path with
-  | root checked entry pos => exact pos.globalCtors checked selected entry
-  | predicate site | guard site | guardLet site => exact GlobalCtors.atStatement site selected
+  | root checked entry pos => exact pos.facts checked selected entry
+  | predicate site | guard site | guardLet site => exact VisitFacts.atStatement site selected
   | returned site _ probe =>
-    exact (GlobalCtors.atStatement site selected).later (((step _).actionCallAt _).tables probe)
-  | seqFilter _ _ enter ih => exact ih.later (Safe.enter.tables enter)
+    exact (VisitFacts.atStatement site selected).advance (((step _).actionCallAt _).progress probe)
+  | seqFilter _ _ enter ih => exact ih.advance (Safe.enter.progress enter)
   | seqValue _ _ enter guard _ _ _ ih =>
-    have start := ih.later (Safe.enter.tables enter)
+    have start := ih.advance (Safe.enter.progress enter)
     cases guard with
     | absent => exact start
-    | present checked => exact start.later (exprTables checked)
-  | ifGuard _ _ start _ ih => exact ih.later start.tables
-  | ifElseTail _ _ _ first pos ih => exact ih.later (pos.tables first)
+    | present checked => exact start.advance (exprProgress checked)
+  | ifGuard _ _ start _ ih => exact ih.advance start.progress
+  | ifElseTail _ _ _ first pos ih => exact ih.advance (pos.progress first)
   | ifThen _ _ _ first enter pos ih =>
-    exact ((ih.later first.tables).later (Safe.enter.tables enter)).later pos.tables
-  | blockChild _ _ enter pos ih => exact (ih.later (Safe.enter.tables enter)).later pos.tables
-  | item _ _ pos ih => exact ih.later pos.tables
-  | argument _ _ pos _ _ _ ih => exact ih.later pos.tables
+    exact ((ih.advance first.progress).advance (Safe.enter.progress enter)).advance pos.progress
+  | blockChild _ _ enter pos ih => exact (ih.advance (Safe.enter.progress enter)).advance pos.progress
+  | item _ _ pos ih => exact ih.advance pos.progress
+  | argument _ _ pos _ _ _ ih => exact ih.advance pos.progress
   | heldField _ _ _ _ _ ih | guarded _ _ _ _ _ _ ih => exact ih
-  | indexKey _ _ run _ _ _ ih => exact ih.later (exprTables run)
+  | indexKey _ _ run _ _ _ ih => exact ih.advance (exprProgress run)
   | endpoint _ _ child ih =>
     rcases child with ⟨_,rfl⟩ | ⟨_,_,run⟩
     · exact ih
-    · exact ih.later (exprTables run)
+    · exact ih.advance (exprProgress run)
   | operand _ _ _ _ pos ih | compared _ _ _ _ pos ih
-  | subset _ _ _ pos _ _ ih | typedOrder _ _ _ _ _ _ pos ih => exact ih.later pos.tables
-  | probe _ _ order ih => exact ih.later order.tables.1
-  | container _ _ order _ _ ih => exact ih.later order.tables.2
+  | subset _ _ _ pos _ _ ih | typedOrder _ _ _ _ _ _ pos ih => exact ih.advance pos.progress
+  | probe _ _ order ih => exact ih.advance order.progress.1
+  | container _ _ order _ _ ih => exact ih.advance order.progress.2
   | memberBound _ _ order pos ih =>
-    have start := ih.later order.tables.2
+    have start := ih.advance order.progress.2
     rcases pos with ⟨_,rfl⟩ | ⟨_,_,run⟩
     · exact start
-    · exact start.later (exprTables run)
+    · exact start.advance (exprProgress run)
   | typedRight _ _ _ _ prev ih =>
     rcases prev with ⟨_,run⟩ | tree
-    · exact ih.later (exprTables run)
-    · exact ih.later tree.tables
+    · exact ih.advance (exprProgress run)
+    · exact ih.advance tree.progress
   | typedSibling _ _ _ prev ih =>
     cases prev with
-    | head _ _ _ run => exact ih.later (exprTables run)
-    | later _ tree => exact ih.later tree.tables
-  | arithRight _ _ _ _ tree ih | logicRight _ _ _ _ tree ih => exact ih.later tree.tables
+    | head _ _ _ run => exact ih.advance (exprProgress run)
+    | later _ tree => exact ih.advance tree.progress
+  | arithRight _ _ _ _ tree ih | logicRight _ _ _ _ tree ih => exact ih.advance tree.progress
   | arm _ _ child _ _ _ row _ _ _ _ _ ih =>
-    exact (ih.later (exprTables child)).later row.tables
+    exact (ih.advance (exprProgress child)).advance row.progress
   | _ => assumption
 
 end

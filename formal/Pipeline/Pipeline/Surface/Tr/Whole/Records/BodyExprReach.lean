@@ -160,7 +160,7 @@ def recordStart (depth : Nat) (p : Path) (targs : List TypeExpr)
 
 private def BeforeFields (first a : St) (fs : List Check.Field) (b : St)
     (m : Check.M (Option (List Check.Field × St))) : Prop :=
-  m.run b = .ok (some (fs,first),a) → BodyHistory.Pass.Tables b first
+  m.run b = .ok (some (fs,first),a) → BodyHistory.Pass.Progress true b first
 
 private theorem BeforeFields.bind {α} {b first a fs} {m : Check.M α}
     {k : α → Check.M (Option (List Check.Field × St))}
@@ -169,12 +169,12 @@ private theorem BeforeFields.bind {α} {b first a fs} {m : Check.M α}
     BeforeFields first a fs b (m >>= k) := by
   intro run
   obtain ⟨t,u,head,tail⟩ := bindRun run
-  exact (safe.tables head).trans (next t u tail)
+  exact (safe.progress head).trans (next t u tail)
 
-open BodyHistory.Pass (Tables) in
+open BodyHistory.Pass (Progress) in
 /-- Generic specialization may extend the type table before the first field. -/
-theorem recordStartTables {i p args gs w s b fs first a}
-    (run : (recordStart i p args gs w s).run b = .ok (some (fs,first),a)) : Tables b first := by
+theorem recordStartProgress {i p args gs w s b fs first a}
+    (run : (recordStart i p args gs w s).run b = .ok (some (fs,first),a)) : Progress true b first := by
   unfold recordStart at run
   extract_lets selfName stop named cont at run
   have got : ∀ arg u, BeforeFields first a fs u (named arg) := by
@@ -211,22 +211,21 @@ theorem recordStartTables {i p args gs w s b fs first a}
     | none => exact BeforeFields.bind (by checker_effect) more
     | some ty => cases ty <;> exact BeforeFields.bind (by checker_effect) more
 
-
-open BodyHistory.Pass (Tables) in
+open BodyHistory.Pass (Progress) in
 /-- A spread base is checked after every override, including shorthand fields. -/
-theorem recordEndTables {i p args gs w s b fs first a}
-    (run : (recordStart i p args gs w s).run b = .ok (some (fs,first),a)) : Tables b a := by
+theorem recordEndProgress {i p args gs w s b fs first a}
+    (run : (recordStart i p args gs w s).run b = .ok (some (fs,first),a)) : Progress true b a := by
   have _ih := BodyHistory.Pass.step i
-  refine BodyHistory.Pass.Safe.tables ?_ run
+  refine BodyHistory.Pass.Safe.progress ?_ run
   unfold recordStart initializerStep
   checker_effect
 
-theorem Initializers.tables {i fs b gs z} (steps : Initializers i fs b gs z) :
-    BodyHistory.Pass.Tables b z := by
+theorem Initializers.progress {i fs b gs z} (steps : Initializers i fs b gs z) :
+    BodyHistory.Pass.Progress true b z := by
   induction steps with
   | nil => exact .refl _
   | cons _ checked _ ih =>
-    exact (((BodyHistory.Pass.step i).exprAt _ _).tables checked).trans ih
+    exact (((BodyHistory.Pass.step i).exprAt _ _).progress checked).trans ih
 
 /-- A named constructor can also use braces. Retain its actual lookup
 so it cannot be confused with a struct initializer loop. -/
