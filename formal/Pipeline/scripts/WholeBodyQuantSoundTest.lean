@@ -20,17 +20,13 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
   let sp : Span := ⟨o + 8, o + 15 + x.length⟩
   .set (ident x o) (.mk (.path ⟨[ident "State" (o + 8), ident x (o + 15)], sp⟩) sp) ⟨o, sp.hi + 1⟩
 
--- State::test begins with let s = {x for x in {true} ...}.
--- Keep the two declarations of x at distinct source positions.
-private def sample (shadow : Bool) : Graph :=
-  let binder (i : Nat) : Binder :=
-    .mk (.mk (.path (path "x" i)) ⟨i,i+1⟩)
-      (.in_ (.mk (.set [.mk (.bool true) ⟨i+5,i+9⟩]) ⟨i+4,i+10⟩)) ⟨i,i+10⟩
-  let bs := if shadow then [binder 396,binder 410] else [binder 396]
-  let rhs := Expr.mk (.setOf (.mk (.path (path "x" 389)) ⟨389,390⟩) bs none) ⟨388,422⟩
+-- State::test projects x in the first unannotated let. When a second
+-- binder shadows x, its name and domain have distinct source spans.
+private def sample (bs : List Binder) : Graph :=
+  let rhs := Expr.mk (.setOf (.mk (.path (path "x" 389)) ⟨389,390⟩) bs none) ⟨388,442⟩
   let pred : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
-    .mk [.let_ (.mk (.path (path "s" 383)) ⟨383,384⟩) none rhs ⟨379,423⟩]
-      (.mk (.bool true) ⟨425,429⟩) ⟨377,430⟩,⟨345,430⟩,[]⟩
+    .mk [.let_ (.mk (.path (path "s" 383)) ⟨383,384⟩) none rhs ⟨379,443⟩]
+      (.mk (.bool true) ⟨445,449⟩) ⟨377,450⟩,⟨345,450⟩,[]⟩
   let init : FnItem := ⟨false,.action,ident "init" 80,none,[],ty "State" 90,
     .mk [] (.mk (.struct (path "State" 101) [] [(ident "x" 110,some (.mk (.int 1) ⟨115,116⟩))]
       none) ⟨101,117⟩) ⟨99,120⟩,⟨75,120⟩,[]⟩
@@ -42,31 +38,58 @@ private def sample (shadow : Bool) : Graph :=
   let items : List Item := [
     .struct ⟨ident "State" 33,[],[⟨ident "x" 41,ty "Int" 45,⟨41,60⟩⟩],[],⟨26,62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
-            tyArgs := [], span := ⟨63,431⟩, items := [init,next,pred] },
+            tyArgs := [], span := ⟨63,451⟩, items := [init,next,pred] },
     .model ⟨ident "demo" 475,none,[entry "init" 482,entry "next" 510,test],⟨469,580⟩⟩]
   ⟨"sets.spock",".",["demo"],[("demo",none)],[⟨"sets.spock",some "sets",⟨items⟩⟩]⟩
 
 #eval show IO Unit from do
-  for shadow in [false,true] do
-    let st ← IO.ofExcept ((Check.checkModel (sample shadow) "demo" true).mapError (·.msg))
+  let binder (i : Nat) : Binder :=
+    .mk (.mk (.path (path "x" i)) ⟨i,i+1⟩)
+      (.in_ (.mk (.set [.mk (.bool true) ⟨i+5,i+9⟩]) ⟨i+4,i+10⟩)) ⟨i,i+10⟩
+  let sets := TypeExpr.mk (.path (path "Set" 410) [ty "Bool" 414]) ⟨410,419⟩
+  let maps := TypeExpr.mk (.path (path "Map" 400) [ty "Bool" 404,sets]) ⟨400,420⟩
+  let opt := TypeExpr.mk (.path (path "Option" 400) [ty "Bool" 407]) ⟨400,412⟩
+  let typed (te : TypeExpr) : Binder :=
+    .mk (.mk (.path (path "x" 396)) ⟨396,397⟩) (.type te) ⟨396,te.sp.hi⟩
+  let cases : List (String × List Binder × Check.Ty) := [
+    ("single",[binder 396],.bool), ("shadow",[binder 396,binder 426],.bool),
+    ("typed Bool",[typed (ty "Bool" 400),binder 426],.bool),
+    ("typed map",[typed maps,binder 426],.map .bool (.set .bool)),
+    ("listed option",[typed opt,binder 426],.option .bool)]
+  for (label,bs,expected) in cases do
+    let st ← IO.ofExcept ((Check.checkModel (sample bs) "demo" true).mapError (·.msg))
     let .ok rs := BodyLimits.roots st | throw <| IO.userError "missing request roots"
     let [test] := rs.tests | throw <| IO.userError "expected one requested predicate"
     let r := test.val
     unless r.key == "State::test" && st.effects.isEmpty && (BodyLimits.scan st).isOk do
-      throw <| IO.userError s!"predicate failed selection or scan (shadow={shadow})"
+      throw <| IO.userError s!"predicate failed selection or scan ({label})"
     let .mk [.let_ _ none rhs _] _ _ := r.fn.body | throw <| IO.userError "wrong predicate body"
     let .ok start := BodyEntry.entryAt st r.key | throw <| IO.userError "missing predicate entry"
     let .ok (_,b) := Check.enter.run start | throw <| IO.userError "no predicate scope"
     let run := fun w => (Check.exprAt (checkDepth-1) rhs w).run b
     let .ok (v,_) := run none | throw <| IO.userError "unhinted initializer failed"
     unless v.ty == .set .bool && !(run (some .bool)).isOk && !(run (some rs.state)).isOk do
-      throw <| IO.userError s!"wrong first-let expectation (shadow={shadow})"
+      throw <| IO.userError s!"wrong first-let expectation ({label})"
     let (_,layout) ← IO.ofExcept (stateOf st)
     let c := (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn
+    unless c.patTyRec c.unit ⟨396,397⟩ == some expected do
+      throw <| IO.userError s!"wrong outer binder type ({label})"
+    if let .mk _ (.type _) _ :: _ :: _ := bs then
+      let Γ := Pipeline.Model.selfTy layout
+      let σ ← IO.ofExcept (c.lay expected)
+      match expected, BodyQuant.outerElems 995 .empty Γ c expected σ Γ with
+      | .bool, .ok [_,_] => pure ()
+      | .map .., .ok xs =>
+        -- For each Boolean key, omit it or choose one of four sets.
+        unless xs.length == 25 do throw <| IO.userError s!"expected 25 maps, got {xs.length}"
+      | .option .., .error msg =>
+        if msg == exhausted then throw <| IO.userError "listed option probe exhausted"
+      | _, _ => throw <| IO.userError s!"unexpected probe branch ({label})"
     let .ok ⟨.set .bool,_⟩ := tr 997 .empty (Pipeline.Model.selfTy layout) c rhs
-      | throw <| IO.userError s!"initializer did not translate (shadow={shadow})"
+      | throw <| IO.userError s!"initializer did not translate ({label})"
     let _ ← IO.ofExcept (trModel st)
   IO.println "Verified selected singleton and shadowing set initializers"
+  IO.println "Verified mixed typed and literal union binders"
 
 end QuantProjectionControl
 
@@ -465,10 +488,9 @@ private theorem selectedProjection {p : Input} {rs : RequestRoots p.st} {r : Who
     (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
     (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
     (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf value bs g) sp) loc :: ss) tail pos)
-    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
-      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
-        dom = .in_ (.mk (.set values) atSet) ∧
-        LiteralTree (fun _ => True) (.mk (.set values) atSet)) :
+    (each : ∀ ⦃q dom site⦄, _root_.Surface.Binder.mk q dom site ∈ bs →
+      ∃ x path name, q = .mk (.path ⟨[x],path⟩) name ∧ ProjectionDomain
+          ((Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl) q dom) :
     CheckedUnion p rs r bs := by
   obtain ⟨graph,model,hc⟩ := selected.checked
   obtain ⟨i,pos⟩ := List.getElem?_of_mem mem
@@ -494,7 +516,7 @@ private theorem singleUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Wh
   intro q dom site member
   simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at member
   cases member
-  refine ⟨_,_,_,_,_,rfl,rfl,.set trivial ?_⟩
+  refine ⟨_,_,_,rfl,_,_,rfl,.set trivial ?_⟩
   simp only [List.mem_singleton,forall_eq]
   exact .atom .boolean trivial
 
@@ -550,7 +572,34 @@ private theorem shadowingUnionChildren {p : Input} {rs : RequestRoots p.st} {r :
   simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at member
   rcases member with eq | eq <;> cases eq
   all_goals
-    refine ⟨_,_,_,_,_,rfl,rfl,.set trivial ?_⟩
+    refine ⟨_,_,_,rfl,_,_,rfl,.set trivial ?_⟩
+    simp only [List.mem_singleton,forall_eq]
+    exact .atom .boolean trivial
+
+/-- A nonfinal typed map domain is followed by a Boolean binder of
+the same name. Only the type actually recorded at the first binder
+is needed, with no probe, layout or translation premise for the map. -/
+private theorem mixedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr} {te : _root_.Surface.TypeExpr}
+    {sp loc pos value p₁ b₁ p₂ e₂ s₂ b₂ : Span}
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (recorded : let c := (Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl
+      c.patTyRec c.unit p₁ = some (.map .bool (.set .bool)))
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
+      [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+       boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] none) sp) loc :: ss) tail pos) :
+    CheckedUnion p rs r [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+      boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] := by
+  apply selectedProjection selected mem lay body
+  intro q dom site member
+  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at member
+  rcases member with eq | eq <;> cases eq
+  · refine ⟨_,_,_,rfl,?_⟩
+    intro t read
+    rw [Option.some.inj (read.symm.trans recorded)]
+    exact .map .bool (.set .bool)
+  · refine ⟨_,_,_,rfl,_,_,rfl,.set trivial ?_⟩
     simp only [List.mem_singleton,forall_eq]
     exact .atom .boolean trivial
 
@@ -617,6 +666,7 @@ private theorem refusedUnionProbe {st : St} {rs : RequestRoots st}
     ``UnionPrefix.namedSpace, ``middleUnionSpace,
     ``namedProjectionInputs, ``shadowingUnionChildren,
     ``UnionScan.probeAt, ``refusedUnionProbe,
+    ``BinderScan.recorded, ``BooleanCollection.inputs, ``mixedUnionChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

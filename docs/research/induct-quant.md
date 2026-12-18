@@ -1,5 +1,27 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 205, use both probes in selected predicate initializers
+
+`checkedProjectionInputs` now handles named binders mixing literal
+sets with typed domains built from Booleans, sets and maps.
+`BinderScan.recorded` identifies the checked pattern type in the
+scanner's context. `BooleanCollection.inputs` supplies the recursive
+`TypedInputs` for that type, including a map's value under the
+temporary for its keys. `UnionScan.probeAt` discharges the probe
+from the first translation for a typed binder and from the scan
+for a closed expression binder. Only the latter can need a free
+mapDomain slot.
+
+`mixedUnionChildren` uses a recorded map type followed by a
+shadowing Boolean binder. It recovers the completed binder prefix
+without assuming a probe budget. In the executable controls the
+outer probes produced two Booleans and 25 partial maps from
+Booleans to sets of Booleans. A listed option refused enumeration
+without exhausting fuel and the whole model translated. That last
+control exercises the fallback only. General listed-value translation,
+computed endpoints and `ProjectionInputs.body` remain open.
+The integration audit verified 110 reports.
+
 ## Checkpoint 204, combine both probe paths at a union prefix
 
 `UnionScan.probeAt` fills the budget and preservation part
@@ -7,7 +29,8 @@ of `UnionInputs`. It requests a free mapDomain slot only after
 a nonfinal expression binder successfully enumerates its closed
 element type. `refusedUnionProbe` uses a failed enumeration to
 discharge this condition and proves that the failure was not
-exhaustion. The integration audit verified 107 reports after the first-let correction.
+exhaustion. The integration audit verified 107 reports after the
+first-let correction.
 
 ## Checkpoint 203, read the typed probe from binderDom
 
