@@ -78,9 +78,8 @@ theorem TwiceAt.replayed (twice : TwiceAt c x w w') : Replayed c x := by
   obtain ⟨_,second⟩ := ValueRun.full two
   exact ⟨_,_,_,_,_,_,_,_,first,second,g,g',reg⟩
 
-theorem Replayed.onPath {source} (twice : Replayed c x)
-    (path : ChildPath i source (d+1) (.job c n (.value x))) :
-    ChildLimit i source c x.sp .siteConflict ∨ CheckedValue c x := by
+theorem Replayed.atSite (twice : Replayed c x) :
+    SiteLimit c x.sp 64 .siteConflict ∨ CheckedValue c x := by
   obtain ⟨_,_,a,z,_,j,_,_,first,second,_,_,reg⟩ := twice
   by_cases clash : Clash z x.sp
   · have mode : z.cur = a.cur ∧ PathVisit.owner z = PathVisit.owner a := by
@@ -89,8 +88,7 @@ theorem Replayed.onPath {source} (twice : Replayed c x)
       exact ⟨(((Pass.step _).exprInnerAt _ _).run (b := true) run).cur,
         PathVisit.inactiveOwner fun {_} off h =>
           ((Slots.step _).exprInnerAt _ _ (Or.inr (fun on => (off on).elim)) h run).1⟩
-    exact .inl ⟨_,_,path,.value (.recorded (.instanceClash
-      (clash.later mode.1 mode.2 reg.home reg.owner reg.tables)))⟩
+    exact .inl (.instanceClash (clash.later mode.1 mode.2 reg.home reg.owner reg.tables))
   obtain ⟨record,stable,_⟩ := reg.keep (.atValue first second clash)
   obtain ⟨_,_,body,_⟩ := second.body
   refine .inr ⟨⟨_,_,_,_,_,body⟩,?_⟩
@@ -100,6 +98,26 @@ theorem Replayed.onPath {source} (twice : Replayed c x)
     exact ⟨_,hit⟩
   obtain ⟨_,checked⟩ := BodyExpr.innerRun run
   exact ⟨_,stable.2.trans (BodyStmt.TypeWrite.inner checked run _ record stable.1)⟩
+
+theorem Replayed.onPath {source} (twice : Replayed c x)
+    (path : ChildPath i source (d+1) (.job c n (.value x))) :
+    ChildLimit i source c x.sp .siteConflict ∨ CheckedValue c x := by
+  exact twice.atSite.imp_left fun why => ⟨_,_,path,.value (.recorded why)⟩
+
+/-- A frontier at the repeated node itself cannot have stopped at a
+conflicting slot. Such a conflict already has a named failure. -/
+theorem Replayed.atFrontier {g m} (twice : Replayed c x)
+    (hc : Check.checkModel g m true = .ok c.st)
+    (gap : Frontier err i (.job c n (.value x)))
+    (bad : Child.run i (.job c n (.value x)) = .error err) : CheckedValue c x := by
+  rcases twice.atSite with clash | checked
+  · cases i with
+    | zero => cases gap
+    | succ i =>
+      rcases valueFailure hc (d := i) (n := n) (e := x) bad with ⟨_,_,tag,_⟩ | good
+      · rw [gap.missingRecord] at tag; contradiction
+      exact False.elim (clash.rejects good.clean)
+  exact checked
 
 def CheckedPiece (e x : Expr) : Prop :=
   ∀ {d b v w z}, Index.State (Index.extent b) b → Index.Good (Index.extent b) w →

@@ -2220,6 +2220,81 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
     check .int .int (.mk (.range y z closed) ⟨8,13⟩) [y,z]
   IO.println "Checked repeated membership probes, range endpoints and bitvector set entries"
 
+-- Check inferred literals, expected map keys and the intrinsic RHS of
+-- equality. All three must visit every key and value on both passes.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let key := read "k" 3
+  let value := read "v" 7
+  let key' := read "k" 11
+  let value' := read "v" 15
+  let empty := Expr.mk (.set []) ⟨3,5⟩
+  let seed := read "s" 8
+  let tail := read "s" 12
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  let direct := fun (lit : Expr) =>
+    if let .tuple _ := lit.k then Expr.mk (.component lit 1 ⟨18,19⟩) ⟨2,19⟩ else lit
+  let index := fun lit => Expr.mk (.index (read "m" 0) lit) ⟨0,18⟩
+  let equal := fun lit =>
+    let eq := Expr.mk (.binary .eq (read "a" 1) lit) ⟨1,17⟩
+    Expr.mk (.index (read "b" 0) eq) ⟨0,18⟩
+  let check := fun (kind : ExprKind) (ty : Check.Ty) (items : List (Expr × Check.Ty))
+      (receiver : Expr → Expr) => do
+    let .ok (_,bound) := (do
+      Check.bind "k" .bool
+      Check.bind "v" (.seq .int)
+      Check.bind "s" (.set .bool)
+      Check.bind "a" ty
+      Check.bind "b" (.map .bool (.seq .int))
+      Check.bind "m" (.map ty (.seq .int))).run emptyContext.st
+      | throw <| IO.userError "binding the collection inputs failed"
+    let lit := Expr.mk kind ⟨2,17⟩
+    let root := Expr.mk (.method (receiver lit) ⟨"len",20,23⟩ []) ⟨0,25⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "collection did not take the negative action probe"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "collection failed on the second visit"
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "recorded collection was refused"
+      let mark := fun (st : Check.St) (sp : Span) =>
+        {st with monoClash := st.monoClash.insert ("caller",0,sp.lo,sp.hi)}
+      let mut later := done
+      for (e,t) in ((lit,ty) :: items).reverse do
+        for st in [probed,done] do
+          unless BodyLimits.typed (cx st) e.sp == some t do
+            throw <| IO.userError s!"wrong collection recording at {e.sp.lo}"
+        if let .path p := e.k then replayRead probed root (Check.pathText p) e.sp
+        if (e.k matches .set []) || (e.k matches .seq []) then
+          let lost := {done with
+            monoTy := done.monoTy.erase ("caller",0,e.sp.lo,e.sp.hi)
+            tyAt := done.tyAt.erase (0,e.sp.lo,e.sp.hi)}
+          let .error ⟨.missingRecord,0,"caller",pos,_⟩ := scan lost
+            | throw <| IO.userError "scanner skipped a missing empty literal type"
+          unless pos == e.sp do throw <| IO.userError "wrong missing empty literal span"
+        -- Keep all later conflicts, so each column must precede the next.
+        later := mark later e.sp
+        let .error ⟨.limit .siteConflict,0,"caller",pos,_⟩ := scan later
+          | throw <| IO.userError s!"missed conflicting collection slot at {e.sp.lo}"
+        unless pos == e.sp do throw <| IO.userError "collection conflict order changed"
+  let rows := [(key,value),(key',value')]
+  let cols := [(key,Check.Ty.bool),(value,.seq .int),(key',.bool),(value',.seq .int)]
+  let nested := [empty,seed,tail]
+  let sites := nested.map fun e => (e,Check.Ty.set .bool)
+  for wrap in [direct,index,equal] do
+    check (.map rows) (.map .bool (.seq .int)) cols wrap
+    check (.tuple (cols.map Prod.fst)) (.tuple (cols.map Prod.snd)) cols wrap
+    check (.set nested) (.set (.set .bool)) sites wrap
+    check (.seq nested) (.seq (.set .bool)) sites wrap
+  for wrap in [index,equal] do
+    check (.seq []) (.seq .int) [] wrap
+    check (.set []) (.set .bool) [] wrap
+    check (.set []) (.map .bool .int) [] wrap
+  IO.println "Checked repeated collection inference, empty literals and key-before-value map order"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -2928,6 +3003,16 @@ end Bindings
     ``StatementSlot.Replayed.rangePath,
     ``StatementSlot.Replayed.memberPath,
     ``StatementSlot.Replayed.operator,
+    ``Operand.Same.setRun,
+    ``Operand.Same.seqRun,
+    ``Operand.Tuple.order,
+    ``Operand.Map.order,
+    ``CollectionLiteral.Entry.position,
+    ``StatementSlot.Replayed.atSite,
+    ``StatementSlot.Replayed.atFrontier,
+    ``StatementSlot.CheckedPiece.item,
+    ``StatementSlot.Replayed.item,
+    ``StatementSlot.Replayed.collectionPath,
     ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,
