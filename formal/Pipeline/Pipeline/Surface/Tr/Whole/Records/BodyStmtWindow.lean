@@ -341,7 +341,45 @@ theorem comparisonWalk {op l r} (kind : Binary.Equality op ∨ op = .le)
     · obtain ⟨i,_,_,rfl,_,pair,_⟩ := Binary.orderRun run
       exact pairWalk rules (by omega) left right pair
 
+private theorem operandCarries {first t} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (src : Good k e) (item : Binary.Operand first d t b e z) : Across k b z := by
+  cases item with
+  | logic _ run | numeric _ run _ => exact rules.expr d le e _ src run
+
+private theorem chainCarries {op t j} (rules : LocalRules k) (le : d ≤ checkDepth)
+    (src : Good k e) (tree : Binary.Chain op d t b j e z) : Across k b z := by
+  induction tree with
+  | first _ item => exact operandCarries rules le src item
+  | step _ _ item ih =>
+    obtain ⟨left,right⟩ := Good.takeExprKind_binary src.ofExpr
+    exact (ih left).trans (operandCarries rules le right item)
+
+/-- A flattened node has no operand stamp. Start with its two children,
+then follow the checked spine down to the first actual operand. -/
+theorem chainWalk {op l r} (kind : BodyExpr.Logical op ∨ BodyExpr.Arithmetic op)
+    (other : ¬ BodyExpr.Paired op l)
+    (rules : LocalRules k) (src : Good k (ExprKind.binary op l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary op l r) s) w) := by
+  cases d with
+  | zero => rw [Check.exprBodyAt]; exact Walks.failure _
+  | succ d =>
+    intro b value z run
+    have data : ∃ i t, d = i+1 ∧ Binary.Chain op i t b (i+4) (.mk (.binary op l r) s) z := by
+      rcases kind with logic | arith
+      · obtain ⟨i,depth,_,tree⟩ := BodyExpr.logicRun logic run
+        exact ⟨i,_,depth,Binary.logicalChain tree⟩
+      · obtain ⟨t,_,⟨single,_⟩ | ⟨_,i,depth,tree⟩⟩ := BodyExpr.arithmeticRun arith run
+        · exact (other (.inr ⟨arith,single⟩)).elim
+        exact ⟨i,t,depth,Binary.arithmeticChain arith tree⟩
+    obtain ⟨i,t,rfl,tree⟩ := data
+    obtain ⟨left,right⟩ := src.takeExprKind_binary
+    cases tree with
+    | step _ rest item =>
+      exact (chainCarries rules (by omega) left rest).trans (operandCarries rules (by omega) right item)
+
 inductive FramedBody : SExpr → Prop where
+  | chain {op l r sp} : (BodyExpr.Logical op ∨ BodyExpr.Arithmetic op) → ¬ BodyExpr.Paired op l →
+      FramedBody (.mk (.binary op l r) sp)
   | comparison {op l r sp} : (Binary.Equality op ∨ op = .le) → FramedBody (.mk (.binary op l r) sp)
   | membership {l r sp} : FramedBody (.mk (.binary .in_ l r) sp)
   | conditional {test yes other sp} : FramedBody (.mk (.if_ test yes (some other)) sp)
@@ -353,6 +391,7 @@ theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
     (src : Good k e.k) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
   cases shape with
+  | chain kind other => exact chainWalk kind other rules src le
   | comparison kind => exact comparisonWalk kind rules src le
   | membership => exact membershipWalk rules src le
   | conditional => exact conditionalWalk rules src le

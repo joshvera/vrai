@@ -761,6 +761,9 @@ inequality and `<=`. After the left operand runs first, the right
 operand stops at the intrinsic stamp. When the right runs first, both
 calls run the full expected-value check. The control pairs a nested
 conversion with an integer literal or an empty set on either side.
+`Want.chainWalk` uses the checked logical and arithmetic spines.
+The gate checks all three operand stamps, the nested conversion and
+the absence of a stamp at the flattened intermediate node.
 Other non-leaves still need the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and

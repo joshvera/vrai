@@ -1076,6 +1076,29 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
               (cx.tyAtRec 0 l.sp).isSome && (cx.tyAtRec 0 r.sp).isSome do
             throw <| IO.userError "comparison lost an operand stamp or changed the destination"
   IO.println "Checked comparison destinations in both sibling orders"
+  let chainSite : Span := ⟨1400,1498⟩
+  let intermediate : Span := ⟨1401,1464⟩
+  let localSite : Span := ⟨1430,1434⟩
+  for (op,atom) in [(_root_.Surface.BinaryOp.and,ExprKind.bool true),(.add,.int 1)] do
+    let first : SExpr := .mk atom ⟨1402,1406⟩
+    let nested : SExpr := .mk (.block (.mk [typed "inner" 1410 "Nat" localSite]
+      (.mk atom ⟨1442,1446⟩) ⟨1408,1450⟩)) ⟨1408,1450⟩
+    let left : SExpr := .mk (.binary op first nested) intermediate
+    let last : SExpr := .mk atom ⟨1480,1484⟩
+    let expr : SExpr := .mk (.binary op left last) chainSite
+    let .ok () := sites expr | throw <| IO.userError "chain sites overlap"
+    for mono in [false,true] do
+      let initial := { seed with
+        inMono := mono
+        body := { ctx := .action, hasSelf := true, selfTy := .int } }
+      let .ok (_,inside) := (Check.exprBodyAt 32 expr none).run initial
+        | throw <| IO.userError "flattened initializer failed to check"
+      let cx := Cx.forCall inside 0 "test" "test"
+      unless cx.wantAtRec 0 localSite == some .nat && (cx.wantAtRec 0 chainSite).isNone &&
+          (cx.tyAtRec 0 intermediate).isNone && (cx.tyAtRec 0 first.sp).isSome &&
+          (cx.tyAtRec 0 nested.sp).isSome && (cx.tyAtRec 0 last.sp).isSome do
+        throw <| IO.userError "flattened initializer stamped the wrong operands"
+  IO.println "Checked actual operand stamps inside logical and arithmetic chains"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
@@ -1151,6 +1174,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.conditionalWalk,
   ``BodyStmt.Want.LocalRules.inner, ``BodyStmt.Want.membershipWalk,
   ``BodyStmt.Want.pairWalk, ``BodyStmt.Want.comparisonWalk,
+  ``BodyStmt.Want.chainWalk,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
