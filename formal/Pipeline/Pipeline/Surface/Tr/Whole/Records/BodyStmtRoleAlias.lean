@@ -27,9 +27,9 @@ def restore (b s : St) : St :=
 
 /-- Project both ends of a successful declaration call. Restoration
 keeps the inner tables, including observations made in a range bound. -/
-theorem declared {f : M α} {x : α}
-    (run : (Check.inDeclaration home [] f).run b = .ok (x,z)) :
-    ∃ m, f.run (enter home b) = .ok (x,m) ∧ z = restore b m := by
+theorem declared {f : M α} {x : α} {sub}
+    (run : (Check.inDeclaration home sub f).run b = .ok (x,z)) :
+    ∃ m, f.run { enter home b with tySubst := sub } = .ok (x,m) ∧ z = restore b m := by
   simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,
     pure_bind,StateT.run_pure] at run
   obtain ⟨⟨_,_⟩,scope,last⟩ := bindResult run

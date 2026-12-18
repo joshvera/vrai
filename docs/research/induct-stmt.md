@@ -939,7 +939,7 @@ the actual declaration state, and `Alias.Targets.visit` carries both
 expression and pattern support into that state. Only its successful
 `tyAt` interval needs a recursive type proof.
 
-`Alias.Children.type` proves tuple and range cases and rules out a
+`Alias.Bounds.type` proves tuple and range cases and rules out a
 successful function type. `Bounds.endpoint` opens the fresh constant
 body and keeps the role observations when the checker restores the
 caller and records a bound. The second endpoint starts in the first
@@ -951,8 +951,15 @@ selected local implementation. A qualified name enters the alias loop
 directly. A local name first obtains its key. Both recurse on smaller
 checker depth, retaining both source checks at the declaration home.
 The control for `Result<any Witness, lib::B>` checks the two binding
-observations at distinct units. Generic instantiation and the disjoint
-endpoint expressions remain inputs.
+observations at distinct units.
+
+`Alias.genericAt` visits arguments before the instance cache check.
+On a miss, `Alias.instanceAt` selects the struct, alias or variant row
+from the checker tables. `SiteWalk.declaration` switches to its unit
+and actual type substitution, then restores the caller. Named fields
+and positional payloads use the recursive type proof. The only
+expression inputs left inside alias resolution are the disjoint
+integer bounds.
 
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
@@ -1010,7 +1017,7 @@ and recording intervals remain inputs to this theorem.
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
 `MatchSteps` still requires pattern support at entry and in the final
-tables, generic instantiation, disjoint expression walks
+tables, disjoint expression walks
 (including range endpoints) and two outer intervals for each charged
 pattern site.
 

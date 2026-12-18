@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRolePath
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleGeneric
 
 /-! F0019, #440. A declaration range evaluates each endpoint in a
 temporary constant body. Only the expression can record a pattern. -/
@@ -67,34 +67,7 @@ theorem Bounds.range {i lo hi closed loc} (calls : Bounds c sp k d) (lt : i+2 < 
     exact (calls.endpoint lt src.trange.1 away.trange.1 left).trans
       (calls.endpoint lt src.trange.2 away.trange.2 right)
 
-/-- A generic path first checks its arguments at the use site.
-The declaration may then run at a different home. -/
-def Generic (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
-  ∀ i, i+3 < d → ∀ u key args loc, Good (quiet k.key u) args →
-    Good ((site c sp).home u) args →
-    SiteWalk c sp (quiet k.key u) (Check.instGenericAt i key args loc)
-
-structure Children (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop where
-  bounds : Bounds c sp k d
-  generic : Generic c sp k d
-
-private theorem tuple {ts : List _root_.Surface.TypeExpr} {i}
-    (all : ∀ t ∈ ts, SiteWalk c sp k (Check.tyAt i t)) :
-    SiteWalk c sp k (ts.mapM (Check.tyAt i)) := by
-  induction ts with
-  | nil =>
-    intro b y z run
-    cases run
-    exact .refl _
-  | cons t ts ih =>
-    intro b y z run
-    rw [List.mapM_cons] at run
-    obtain ⟨_,_,first,rest⟩ := bindRun run
-    obtain ⟨_,_,after,last⟩ := bindRun rest
-    cases last
-    exact (all _ (.head _) first).trans (ih (fun x h => all x (.tail _ h)) after)
-
-theorem Children.type {i t} (calls : Children c sp k d)
+theorem Bounds.type {i t} (calls : Bounds c sp k d)
     (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth) (lt : i+2 < d)
     (src : Good (quiet k.key home) (t : _root_.Surface.TypeExpr)) (away : Good ((site c sp).home home) t) :
     SiteWalk c sp (quiet k.key home) (Check.tyAt i t) := by
@@ -116,11 +89,21 @@ theorem Children.type {i t} (calls : Children c sp k d)
         byName (fun j h => resolved j (Nat.le_of_lt h))
       obtain ⟨kind,loc⟩ := t
       cases kind with
-      | range => exact calls.bounds.range lt src away
+      | range => exact calls.range lt src away
       | path p args =>
-        exact path (fun t h a => ih i (by omega) (by omega) h a) localName
-          (resolved i (Nat.le_refl _)) (fun key => calls.generic i lt home key args loc
-            src.tpath away.tpath) src.tpath away.tpath
+        refine path (fun t h a => ih i (by omega) (by omega) h a) localName
+          (resolved i (Nat.le_refl _)) ?_ src.tpath away.tpath
+        intro key
+        cases i with
+        | zero => intro _ _ _ run; rw [Check.instGenericAt.eq_def] at run; contradiction
+        | succ i =>
+          have below (j) (h : j ≤ i) (u) : AtHome c sp k j u :=
+            fun t good sites => ih j (by omega) (by omega) good sites
+          apply genericAt (below i (Nat.le_refl _) home) _ src.tpath away.tpath
+          intro tys
+          cases i with
+          | zero => intro _ _ _ run; rw [Check.instTysAt.eq_def] at run; contradiction
+          | succ j => exact instanceAt support (below j (Nat.le_succ j))
       | anyTrait => exact trait localName
       | fnType => intro _ _ _ run; rw [Check.tyAt.eq_def] at run; contradiction
       | tuple ts =>
@@ -128,9 +111,9 @@ theorem Children.type {i t} (calls : Children c sp k d)
         rw [Check.tyAt.eq_def] at run
         obtain ⟨_,_,items,last⟩ := bindRun run
         cases last
-        exact tuple (fun t h => ih i (by omega) (by omega) (src.ttuple t h) (away.ttuple t h)) items
+        exact SiteWalk.list (fun t h => ih i (by omega) (by omega) (src.ttuple t h) (away.ttuple t h)) items
 
-theorem Children.targets (calls : Children c sp k d)
+theorem Bounds.targets (calls : Bounds c sp k d)
     (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth) : Targets c sp k d := by
   intro i lt b key target home m t _ _ _ _ src away _ ready _ _ run
   exact (calls.type support limit lt src away run ready).2

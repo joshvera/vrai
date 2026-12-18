@@ -2787,6 +2787,31 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
         post.patternRoles.get? (none,1,second.lo,second.hi) == some (.bool,.binding) &&
         (slot post watched).isSome == collision && post.cur == 0 && post.aliasStack.isEmpty do
       throw <| IO.userError "trait or qualified alias recorded outside its declaration unit"
+    let useG := TypeExpr.mk (.path ⟨[⟨"lib",3190,3193⟩,⟨"G",3195,3196⟩],3190,3196⟩ [ty])
+      ⟨3190,3199⟩
+    let param := TypeExpr.mk (.path ⟨[⟨"T",3211,3212⟩],3211,3212⟩ []) ⟨3211,3212⟩
+    let item : _root_.Surface.TypeItem :=
+      ⟨⟨"G",3200,3201⟩,[⟨"T",3202,3203⟩],.variant [
+        ⟨⟨"K",3209,3210⟩,.positional [param],3209,3213⟩,
+        ⟨⟨"P",3215,3216⟩,.named [⟨⟨"n",3217,3218⟩,other,3217,3220⟩],3215,3221⟩],3200,3221⟩
+    let generic := { state with
+      names := (state.names.insert "A" (.alias useG 0)).insert "D" (.alias useG 0)
+      genericTypes := state.genericTypes.insert "lib::G" (item,1) }
+    let .ok (some (.def_ 0,0),cold) := (Check.resolveCtorAt 40 path none).run generic
+      | throw <| IO.userError "generic alias A::K failed on a cache miss"
+    let some ⟨_,.variant [⟨"K",[⟨_,.range ..⟩]⟩,⟨"P",[⟨"n",.range ..⟩]⟩]⟩ := cold.types[0]?
+      | throw <| IO.userError "generic alias lost its positional substitution or named payload"
+    unless slot cold pos == some (.bool,.binding) && (slot cold second).isNone &&
+        cold.patternRoles.get? (none,1,second.lo,second.hi) == some (.bool,.binding) &&
+        cold.tySubst.isEmpty && cold.cur == 0 do
+      throw <| IO.userError "generic alias confused argument and payload units or leaked its substitution"
+    let dPath : _root_.Surface.Path := ⟨[⟨"D",3222,3223⟩,⟨"P",3225,3226⟩],3222,3226⟩
+    let .ok (some (.def_ 0,1),warm) := (Check.resolveCtorAt 40 dPath none).run cold
+      | throw <| IO.userError "second alias failed to use the existing generic instance"
+    unless warm.types.size == 1 && warm.aliasTys.get? "D" == some (.def_ 0) &&
+        warm.patternRoles.size == cold.patternRoles.size do
+      throw <| IO.userError "generic cache hit duplicated a type or binding"
+  IO.println "Checked generic alias arguments and both payload forms on a miss and a hit"
   IO.println "Checked local trait and imported alias dispatch inside Result arguments"
   IO.println "Checked disjoint and colliding lower-bound patterns during uncached alias resolution"
 
@@ -3254,12 +3279,20 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.Targets.intervals,
   ``BodyStmt.Guard.Observed.Alias.Bounds.endpoint,
   ``BodyStmt.Guard.Observed.Alias.Bounds.range,
-  ``BodyStmt.Guard.Observed.Alias.Children.type,
-  ``BodyStmt.Guard.Observed.Alias.Children.targets,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.type,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.targets,
   ``BodyStmt.Guard.Observed.Alias.byName,
   ``BodyStmt.Guard.Observed.Alias.result,
   ``BodyStmt.Guard.Observed.Alias.trait,
   ``BodyStmt.Guard.Observed.Alias.path,
+  ``BodyStmt.Guard.Observed.SiteWalk.bind,
+  ``BodyStmt.Guard.Observed.SiteWalk.read,
+  ``BodyStmt.Guard.Observed.SiteWalk.ret,
+  ``BodyStmt.Guard.Observed.SiteWalk.loop,
+  ``BodyStmt.Guard.Observed.SiteWalk.list,
+  ``BodyStmt.Guard.Observed.SiteWalk.declaration,
+  ``BodyStmt.Guard.Observed.Alias.instanceAt,
+  ``BodyStmt.Guard.Observed.Alias.genericAt,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
