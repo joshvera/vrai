@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 459
+# F0019 expression induction, #440 checkpoint 460
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 460, Bound all nested assignment visits by the original budget
+
+`ValueSite.fuel` proves `k + 2 ≤ budget` by mutual induction on
+assignment routes and value sites. It covers transitions between
+paired operands, single operands and nested aliases in other units.
+The gate checks 1,412 reports. 12 obligations remain, including
+`constReplay` for the other visited forms.
 
 ### Checkpoint 459, Descend through range and index jobs
 

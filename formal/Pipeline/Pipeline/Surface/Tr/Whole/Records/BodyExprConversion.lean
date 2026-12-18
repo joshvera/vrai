@@ -2969,6 +2969,19 @@ end
 variable {declared : St} {start q : BodyLimits.ScanCx} {first : String}
   {initial : Check.Ty} {budget k : Nat}
 
+/-- Even after alternating operand visits and aliases, the two steps
+spent entering an assignment are never reclaimed. This bound is on
+the original destination budget, independent of the current unit. -/
+theorem ValueSite.fuel
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k) :
+    k + 2 ≤ budget := by
+  induction site using ValueSite.rec (motive_1 := fun _ _ _ fuel _ => fuel ≤ budget) with
+  | root => exact Nat.le_refl _
+  | alias _ _ _ _ _ _ _ _ less ih => exact Nat.le_trans (Nat.le_of_lt less) ih
+  | nested _ _ _ _ _ _ _ _ less ih => omega
+  | assignment _ _ _ _ _ _ _ _ _ _ _ _ spent ih => omega
+  | operand _ _ _ _ _ less ih | paired _ _ _ _ less ih => omega
+
 theorem ValueSite.origin
     (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k) :
     (∃ root key item, q = home root key item) ∧ c.locals = [] ∧ c.tempDepth = q.tempDepth := by
