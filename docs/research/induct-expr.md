@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 59
+# F0019 expression induction, #440 checkpoint 60
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,13 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 60 covers both direct predicate positions with
+`RootSite.suffixSlot`. The successful model check identifies the graph
+input with the statement replay input. Transporting the two committed
+entry equations keeps the entire entry state. The actual root trace
+then supplies the predicate tail or the first unannotated let RHS at
+its post-check state. Action roots remain separate.
 
 Checkpoint 59 derives the intrinsic type history from the slot retained
 after a check. `ExitSlot.typeAt` follows `expectedV` for ordinary and

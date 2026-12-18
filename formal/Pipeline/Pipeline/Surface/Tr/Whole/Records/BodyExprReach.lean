@@ -579,6 +579,36 @@ theorem rootTrace (entry : Entry rs step r b c (.graph g model))
     cases ann
     exact ⟨_,_,traceExpr run⟩
 
+/-- Use the recording input of the checked graph, retaining
+the entire checker state at entry, including its substitutions. -/
+private theorem replayEntry (checked : Check.checkModel g model true = .ok st)
+    (entry : Entry rs step r b c (.graph g model)) : Entry rs step r b c := by
+  obtain ⟨h⟩ := BodyHistory.checkedHistory checked
+  have same : BodyEntry.Recording.input st .fromState =
+      BodyEntry.Recording.input st (.graph g model) := by
+    rw [BodyEntry.Recording.input,BodyEntry.Recording.input,h.input,BodyStmt.replayInput h]
+  obtain ⟨start,finish,committed,rest⟩ := entry.block
+  refine ⟨entry.requested,entry.installed,start,finish,⟨?_,?_⟩,rest⟩
+  · obtain ⟨s,info,last,input,run,out⟩ := committed.recorded
+    exact ⟨s,info,last,same.trans input,run,out⟩
+  · rw [BodyEntry.entryAt,same]
+    exact committed.atEntry
+
+/-- Both non-action root positions have statement slots. The root
+path has no preceding target bindings, so it can use the empty
+environment. The source entry and the actual RHS run are fixed. -/
+theorem RootSite.suffixSlot (checked : Check.checkModel g model true = .ok st)
+    (entry : Entry rs false r b c (.graph g model))
+    (pos : RootSite rs r b false d u x w fuel) : SuffixSlot rs c d u x w := by
+  obtain ⟨_,_,_,_,_,rfl,trace⟩ := rootTrace entry pos
+  obtain ⟨_,_,_,run⟩ := trace.continuation
+  have replay := replayEntry checked entry
+  cases pos with
+  | predicate body =>
+    exact ⟨_,_,run,_,_,_,_,_,_,(fun _ => none),.root replay body,.result rfl run⟩
+  | firstLet body =>
+    exact ⟨_,_,run,_,_,_,_,_,_,(fun _ => none),.root replay body,.value rfl run⟩
+
 structure Frame (st b : St) (Γ : TyEnv) (c : Cx) : Prop where
   scope : Scope b Γ c
   finalState : c.st = st
