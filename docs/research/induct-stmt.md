@@ -618,6 +618,9 @@ relates every completed result to the original block visit. The final
 alternative can also run before any test. The gate exercises both orders,
 an explicit annotation, and rejection without a seed. The schedule keeps
 the actual sibling join for the separate layout proof.
+`Schedule.layouts` proves that each completed branch and the final
+alternative have the joined layout, including after coercion and
+integer widening. The gate evaluates both sides of a Nat and Int join.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

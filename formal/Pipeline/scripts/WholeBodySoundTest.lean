@@ -594,6 +594,19 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | throw <| IO.userError "a chain of empty sets inferred a type without a seed"
   IO.println "Checked conditional inference from later blocks and the final alternative"
 
+#eval show IO Unit from do
+  let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
+  let ann : _root_.Surface.TypeExpr := .mk (.path (name "Nat" ⟨620,623⟩) []) ⟨620,623⟩
+  let pat := Pattern.mk (.path (name "n" ⟨617,618⟩)) ⟨617,618⟩
+  let binding : SStmt := .let_ pat (some ann) (.mk (.int 4) ⟨626,627⟩) ⟨613,628⟩
+  let yes := _root_.Surface.Block.mk [binding]
+    (.mk (.path (name "n" ⟨629,630⟩)) ⟨629,630⟩) ⟨611,632⟩
+  for flag in [true,false] do
+    let e : SExpr := .mk (.if_ (.mk (.bool flag) ⟨604,609⟩) yes
+      (some (.mk (.int 9) ⟨638,639⟩))) ⟨600,640⟩
+    checkTyped e none (.int (if flag then 4 else 9))
+  IO.println "Checked both alternatives of a Nat and Int sibling join"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -623,6 +636,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Binary.Member.bitTerm, ``BodyStmt.Binary.Member.memberLayouts, ``BodyStmt.Binary.Member.rhsMember,
   ``BodyStmt.Nested.sequence, ``BodyStmt.Nested.block, ``BodyStmt.Nested.rhsBlock,
   ``BodyStmt.Conditional.start, ``BodyStmt.Conditional.Prefix.pending, ``BodyStmt.Conditional.Prefix.past, ``BodyStmt.Conditional.fromBody,
+  ``BodyStmt.Conditional.blockLayout, ``BodyStmt.Conditional.Prefix.aligned, ``BodyStmt.Conditional.Schedule.layouts,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
