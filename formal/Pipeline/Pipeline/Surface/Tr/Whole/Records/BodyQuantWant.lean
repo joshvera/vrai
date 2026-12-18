@@ -285,7 +285,7 @@ theorem guardChildren {mid : St}
   refine ⟨fun h => False.elim (shallow h),?_⟩
   split
   · exact ⟨fun h => False.elim (shallow h),fun _ h => False.elim (done lhs h),
-      fun _ _ h => False.elim (done rhs h)⟩
+      fun _ h => False.elim (done rhs h)⟩
   · exact fun _ _ _ => ⟨fun h => False.elim (done lhs h),fun h => False.elim (done rhs h)⟩
 
 /-- At the reached guard, recover the parent lookup as well. The suffix

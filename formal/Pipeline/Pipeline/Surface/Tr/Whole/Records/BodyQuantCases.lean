@@ -1048,10 +1048,9 @@ theorem mapChildrenAtVisit {l : Nat} {pairs : List (SExpr × SExpr)} {sp : Span}
   have committed := fun shallow =>
     entryWritesAtVisit here shallow prior left.checked right.checked last
   constructor
-  · intro child
-    exact completeArgument (lhs child) fun p => (committed p).1
-  · intro acc key translated found child
-    exact completeEntry (rhs acc key translated found child) fun p => (committed p).2
+  · exact completeArgument lhs fun p => (committed p).1
+  · intro acc key translated found
+    exact completeEntry (rhs acc key translated found) fun p => (committed p).2
 
 private theorem setProbe {a : St} {sp xs}
     (check : (Check.actionCallAt d (.mk (.set xs) sp)).run b = .ok (none,a)) :
@@ -1081,9 +1080,9 @@ private theorem completeSet {l : Nat} {xs : List SExpr} {sp : Span}
     (keep : ¬ p → WritesInside c b z (.mk (.set xs) sp))
     (children : SetChildren st d l n Φ Γ c b mid xs w raw p) :
     SetChildren st d l n Φ Γ c b mid xs w raw := by
-  intro vs t σ p s r kind lay run init loop done i x pre rest h a v u hit order len prior op last child
+  intro vs t σ p s r kind lay run init loop done i x pre rest h a v u hit order len prior op last
   apply completeArgument (children vs t σ p s r kind lay run init loop done
-    i x pre rest h a v u hit order len prior op last child)
+    i x pre rest h a v u hit order len prior op last)
   intro shallow
   have checked : ElementCheck d xs b s p i x a h.1 v u := by
     cases op with
@@ -1184,9 +1183,9 @@ theorem probeChildrenAtVisit {j k : Nat} {l r : SExpr} {sp : Span} {raw mid resu
       refine ⟨fun _ => Classical.byCases probe fun h => (saved h).1,?_,?_⟩
       · intro layout _ scan child
         exact completeProbe here order layout scan fun need => left layout need scan child
-      intro layout nonliteral _
+      intro layout _
       by_cases need : NeedsChildren c (d+4) r
-      · exact completeBits (fun h => (saved h).2) (right layout nonliteral need)
+      · exact completeBits (fun h => (saved h).2) (right layout need)
       obtain ⟨shallow,tree⟩ := not_or.mp need
       exact (Classical.byContradiction tree).bitInputs order.right
         (order.rightRecord here.recording) layout (saved shallow).2

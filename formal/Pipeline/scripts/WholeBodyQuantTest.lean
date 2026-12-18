@@ -119,11 +119,11 @@ theorem booleanSetChildren {d l n : Nat} {st b z : Check.St} {Φ : FnTyEnv} {Γ 
     {c scanCx : Cx} {xs : List SExpr} {w : Option Check.Ty} {raw : Check.V}
     (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
     SetChildren st d l n Φ Γ c b z xs w raw True scanCx := by
-  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a v u hit _ _ _ _ _ _
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a v u hit _ _ _ _ _
   obtain ⟨⟨q,kind⟩,plain⟩ := items x (List.mem_of_getElem? hit)
   cases x
   cases kind
-  exact ⟨by intro _ lit; contradiction,fun recur => False.elim (recur .boolean plain)⟩
+  exact ⟨by intro _ lit; contradiction,fun _ recur => False.elim (recur .boolean plain)⟩
 
 /-- With the checker post-state as the recording source, both entry
 branches use absence from before the leaf. The integer write still
@@ -140,9 +140,8 @@ theorem atomicEntry {d l k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt vt : 
   have plain : c.wantAtRec c.unit x.sp = none := by
     simpa only [Cx.wantAtRec,finalState,ordinary,instanceEq] using fresh
   apply op.entry
-  intro _
   unfold EntryInput
-  split <;> exact ⟨fun _ => keep,fun recur => False.elim (recur leaf plain)⟩
+  split <;> exact ⟨fun _ => keep,fun _ recur => False.elim (recur leaf plain)⟩
 
 open BodyHistory.Slots in
 /-- Even when the checker sees the same integer twice, a map key
@@ -204,11 +203,10 @@ theorem atomicReturnedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots 
   intro a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
   obtain ⟨kx,px,ky,py⟩ := items (x,y) (by simp [eq])
   constructor
-  · intro _
-    exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur kx px)⟩
-  · intro acc key _ _ _
+  · exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur kx px)⟩
+  · intro acc key _ _
     unfold EntryInput
-    split <;> exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur ky py)⟩
+    split <;> exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur ky py)⟩
 
 /-- A matching guard or initial predicate let can infer its map
 type. Extract the actual entry checks and both surviving writes
@@ -291,9 +289,9 @@ theorem atomicStatementSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
   intro j eq _
   cases Nat.succ.inj eq
   apply setChildrenAtVisit here
-  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _ _
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _
   obtain ⟨leaf,fresh⟩ := items x (List.mem_of_getElem? hit)
-  exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur leaf fresh)⟩
+  exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur leaf fresh)⟩
 
 /-- An expected map, even with nested types, leaves all previously
 absent operand destinations absent through the whole visit. -/
@@ -333,12 +331,11 @@ theorem booleanSetEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
     (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
     EntryValue (n+2) c acc key (.mk (.set xs) sp) := by
   apply op.entry
-  intro _
   unfold EntryInput
   split
-  · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
+  · refine ⟨by intro _ lit; contradiction,fun _ _ _ => ?_⟩
     exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren items
-  · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
+  · refine ⟨by intro _ lit; contradiction,fun _ _ _ => ?_⟩
     exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren (c := c.deeper) items
 
 /-- A nested map of Boolean pairs needs no recursive translation
@@ -368,15 +365,13 @@ theorem booleanMapEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
     cases kx
     cases ky
     constructor
-    · intro _
-      exact ⟨by intro _ lit; contradiction, fun recur => False.elim (recur .boolean lhs)⟩
-    · intro prior key _ _ _
+    · exact ⟨by intro _ lit; contradiction, fun _ recur => False.elim (recur .boolean lhs)⟩
+    · intro prior key _ _
       unfold EntryInput
-      split <;> exact ⟨by intro _ lit; contradiction, fun recur => False.elim (recur .boolean rhs)⟩
+      split <;> exact ⟨by intro _ lit; contradiction, fun _ recur => False.elim (recur .boolean rhs)⟩
   apply op.entry
-  intro _
   unfold EntryInput
-  split <;> exact ⟨by intro _ lit; contradiction,fun _ _ => inner rfl⟩
+  split <;> exact ⟨by intro _ lit; contradiction,fun _ _ _ => inner rfl⟩
 
 /-- Select a set element inside the value of an arbitrary map entry.
 Its post-state comes from the actual element check, even for a reused
@@ -658,10 +653,14 @@ theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
   refine ⟨fun h => False.elim (shallow h),?_⟩
   split
   · exact ⟨fun h => False.elim (shallow h),probe _ _ _ _ _ _ _ _ order,
-      fun _ _ need => False.elim (complete need)⟩
+      fun _ need => False.elim (complete need)⟩
   · intro σ layout _
-    exact ⟨fun need lhs => probeArgument lhs (probe _ _ _ _ _ _ _ σ order layout need lhs),
-      fun need => False.elim (complete need)⟩
+    obtain ⟨keep,_⟩ := order.writes here.toTrace (membershipInsideAtVisit here shallow)
+    obtain ⟨_,read,equal⟩ := (order.probe here.recording).1 keep
+    have numeric : BodyExpr.NumericRead c l.sp σ := by
+      simp only [BodyExpr.NumericRead,read,Bind.bind,Option.bind,equal,layout]
+    exact ⟨fun need lhs => probeArgument lhs (fun _ => numeric)
+      (probe _ _ _ _ _ _ _ σ order layout need lhs),fun need => False.elim (complete need)⟩
 
 /-- A plain tree on each side needs neither operand translation
 as a hypothesis, even when the probe itself is a collection. -/
@@ -2388,6 +2387,14 @@ guarded branch. The duplicate must take it. -/
     | throw (IO.userError "the fixed-width override must pay for the element")
   let .error _ := trAt 3 .empty Γ ctx (.set byte) (.mk (.set []) ⟨54,57⟩)
     | throw (IO.userError "the empty set still needs ordinary translation")
+  let c := { ctx with st.tyAt := ctx.st.tyAt.insert (0,55,56) (.bv true 8) }
+  for (i,expected) in [(127,true),(128,false),(-128,true),(-129,false)] do
+    let e : SExpr := if i < 0 then .mk (.unary .neg (.mk (.int (-i)) ⟨56,57⟩)) ⟨55,56⟩
+                     else .mk (.int i) ⟨55,56⟩
+    let set : SExpr := .mk (.set [e]) ⟨54,57⟩
+    unless (BodyLimits.immediateCheck c e).isOk == expected &&
+        (trAt 3 .empty Γ c (.set byte) set).isOk == expected do
+      throw (IO.userError s!"signed byte set lost its width check at {i}")
   IO.println "Verified literal argument allowances"
 
 #eval show IO Unit from do
@@ -2774,6 +2781,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``scannedFits, ``LiteralOperand.atCaller,
     ``BodyHistory.RecordingFrame.Walks.inUnit, ``BodyHistory.RecordingFrame.Walks.enter,
     ``BodyHistory.RecordingFrame.Walks.leave, ``BodyHistory.RecordingFrame.Walks.scope,
     ``BodyHistory.RecordingFrame.Rules.action, ``keyedGuardExit,

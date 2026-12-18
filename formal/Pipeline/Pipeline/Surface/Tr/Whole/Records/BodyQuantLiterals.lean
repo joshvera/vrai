@@ -456,8 +456,10 @@ theorem ChildValue.term {x : SExpr} (value : ChildValue n Φ Γ cx τ x) :
     ∃ a, trAt (n+1) Φ Γ cx τ x = .ok a := by
   simp only [trAt.eq_def]
   split
-  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
-  · simp [bvLitAt,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+  · obtain ⟨_,run⟩ := value
+    simpa only [trAt.eq_def] using BodyExpr.bvArgument run
+  · obtain ⟨_,run⟩ := value
+    simpa only [trAt.eq_def] using BodyExpr.bvArgument run
   · rename_i s w es pos
     cases es with
     | nil =>
@@ -488,7 +490,7 @@ actual coercion at the leaf. -/
 def ArgumentInput (l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (scanCx c : Cx)
     (τ : Ty) (x : SExpr) (z : St) (pending : Prop := True) : Prop :=
   (pending → Check.untypedLiteral x = true → BodyStmt.TypeWrite.Survives scanCx z x.sp) ∧
-  ((Atomic x → c.wantAtRec c.unit x.sp ≠ none) →
+  (¬ BodyExpr.BVLiteral τ x → (Atomic x → c.wantAtRec c.unit x.sp ≠ none) →
     Scanned l scanCx (k-1) (.value x) → ChildValue (k-1) Φ Γ c τ x)
 
 private theorem LiteralOperand.leaf {k : Nat} {x : SExpr} {c : Cx}
@@ -538,7 +540,7 @@ private theorem LiteralOperand.inCaller {k : Nat} {x : SExpr} {c : Cx}
   by_cases bare : Atomic x ∧ c.wantAtRec c.unit x.sp = none
   · rw [eq]
     exact op.leaf scope child keep bare.1 bare.2
-  · have term := (input.2 (fun a h => bare ⟨a,h⟩) scan).term
+  · have term := (input.2 child (fun a h => bare ⟨a,h⟩) scan).term
     rwa [show k-1+1 = k by omega] at term
 
 theorem LiteralOperand.argument {k : Nat} {x : SExpr} {c : Cx}
@@ -548,16 +550,22 @@ theorem LiteralOperand.argument {k : Nat} {x : SExpr} {c : Cx}
     ∃ t, trAt k Φ Γ c τ x = .ok t := by
   exact op.inCaller (by rcases scope with rfl | rfl <;> rfl) child input
 
-private theorem LiteralOperand.atCaller {k : Nat} {x : SExpr} {c : Cx}
+theorem LiteralOperand.atCaller {k : Nat} {x : SExpr} {c : Cx}
     (op : LiteralOperand d l k cx before x w v after τ)
     (scope : BodyStmt.caller c = BodyStmt.caller cx)
-    (input : ¬ BodyExpr.BVLiteral τ x → ArgumentInput l k Φ Γ cx c τ x after) :
+    (input : ArgumentInput l k Φ Γ cx c τ x after) :
     ∃ t, trAt k Φ Γ c τ x = .ok t := by
   by_cases lit : BodyExpr.BVLiteral τ x
   · cases k with
     | zero => have := op.scan; contradiction
-    | succ _ => exact lit.argument
-  · exact op.inCaller scope lit (input lit)
+    | succ _ =>
+      have keep := input.1 trivial (by cases lit <;> rfl)
+      obtain ⟨_,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement op.checked op.recording keep
+      apply lit.argument
+      apply scannedFits op.scan lit
+      unfold BodyExpr.NumericRead
+      simp only [hit,Bind.bind,Option.bind,(BodyExpr.compatibleLayout ok).trans op.layout]
+  · exact op.inCaller scope lit input
 
 private theorem pairsSafe (d : Nat) (pairs : List (SExpr × SExpr)) (a : PairHistory) :
     BodyHistory.Pass.Safe (pairLoop d pairs a) := by
@@ -580,25 +588,20 @@ private theorem LiteralOperand.entryInCaller {c : Cx} {k : Nat} {kt vt : Ty} {x 
     {acc : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt}
     (op : LiteralOperand d l k cx before x w v after vt)
     (scope : BodyStmt.caller c = BodyStmt.caller cx)
-    (child : ¬ BodyExpr.BVLiteral vt x → EntryInput l k c acc key x after True cx) :
+    (child : EntryInput l k c acc key x after True cx) :
     EntryValue k c acc key x := by
-  by_cases lit : BodyExpr.BVLiteral vt x
-  · cases k with
-    | zero => have := op.scan; contradiction
-    | succ _ => unfold EntryValue; split <;> exact lit.argument
-  · specialize child lit
-    unfold EntryInput at child
-    unfold EntryValue
-    split
-    · rw [ite_eq_left (by assumption)] at child
-      exact op.inCaller scope lit child
-    · rw [ite_eq_right (by assumption)] at child
-      exact op.inCaller scope lit child
+  unfold EntryInput at child
+  unfold EntryValue
+  split
+  · rw [ite_eq_left (by assumption)] at child
+    exact op.atCaller scope child
+  · rw [ite_eq_right (by assumption)] at child
+    exact op.atCaller scope child
 
 theorem LiteralOperand.entry {k : Nat} {kt vt : Ty} {x : SExpr}
     {acc : Tm Φ Γ (.map kt vt)} {key : Tm Φ Γ kt}
     (op : LiteralOperand d l k cx before x w v after vt)
-    (child : ¬ BodyExpr.BVLiteral vt x → EntryInput l k cx acc key x after) :
+    (child : EntryInput l k cx acc key x after) :
     EntryValue k cx acc key x := by
   exact op.entryInCaller rfl child
 
@@ -617,9 +620,9 @@ def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       LiteralOperand d l (n-1-i) scanCx s x h.1 k m σ →
       LiteralOperand d l (n-1-i) scanCx m y h.2.1 v u ξ →
       (pairLoop d rest (advancePair h k v)).run u = .ok (r,after) →
-      (¬ BodyExpr.BVLiteral σ x → ArgumentInput l (n-1-i) Φ Γ scanCx cx σ x m pending) ∧
+      ArgumentInput l (n-1-i) Φ Γ scanCx cx σ x m pending ∧
       ∀ acc key, trEntries n Φ Γ cx σ ξ pre (Tm.mapEmpty σ ξ) = .ok acc →
-        trAt (n-1-i) Φ Γ cx σ x = .ok key → ¬ BodyExpr.BVLiteral ξ y →
+        trAt (n-1-i) Φ Γ cx σ x = .ok key →
         EntryInput l (n-1-i) cx acc key y u pending scanCx
 
 theorem mapAtTrace {c : Cx}
@@ -1051,7 +1054,6 @@ def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       ElementCheck d xs before s p i x b h.1 v u
         (fun a t z => LiteralOperand d l (n-1-i) scanCx a x t v z σ) →
       (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) →
-      ¬ BodyExpr.BVLiteral σ x →
       ArgumentInput l (n-1-i) Φ Γ scanCx cx σ x (elementPost p i s u) pending
 
 private theorem elementsInCaller {c : Cx} {t : Check.Ty} {vs : List V}
@@ -1070,9 +1072,8 @@ private theorem elementsInCaller {c : Cx} {t : Check.Ty} {vs : List V}
   have op := check.operand active init prior (by rw [finalState]; exact childLayout) scan
   obtain ⟨_,_,operand⟩ := op.atPost
   apply operand.atCaller scope
-  intro child
   exact children vs t τ p s r kind layout run init loop done
-    i x pre rest h b v u hit eq len prior op last child
+    i x pre rest h b v u hit eq len prior op last
 
 /-- A set used by membership can bypass translation of the outer set.
 It still uses the same checked prefix, element and suffix as a value
