@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 382
+# F0019 expression induction, #440 checkpoint 383
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 383, Recursive alias replay
+
+`ConstantPath.replay` uses strong induction on destination fuel. Each
+edge in `Route` carries the supplying declaration and the actual
+checker trace, name write and type lookup. The proof changes units
+but retains the caller key, compares caches and recurses only at a
+strictly smaller budget. `Remaining` is restricted to terminal visits.
+The audit checks 1229 reports. 13 obligations remain.
 
 ### Checkpoint 382, Alias dispatch from the declaration check
 

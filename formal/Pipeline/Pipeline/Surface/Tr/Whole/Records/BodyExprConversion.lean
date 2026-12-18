@@ -1328,6 +1328,81 @@ theorem ready {g : Graph} {model key target : String} {h : History g model st}
     exact readyOfValue (by simp [_root_.Surface.Expr.k])
       (parts.convert stored want dstLayout (by simpa using same) inner)
 
+/-- The remaining assignment is reached from this use by checked
+constant reads. Each step changes to the supplying unit, pushes the
+actual key and spends fuel. Keep the original cache type at the root. -/
+inductive Route (st declared : St) (start : BodyLimits.ScanCx) (first : String)
+    (initial : Check.Ty) (budget : Nat) : BodyLimits.ScanCx → String → Check.Ty → Nat → Prop where
+  | root : Route st declared start first initial budget start first initial budget
+  | alias {q : BodyLimits.ScanCx} {key row fuel k target depth loc}
+      {s : Span} {p : _root_.Surface.Path} {raw : V} {a z : St}
+      (visit : Visit st declared key row (.mk (.path p) s))
+      (prior : Route st declared start first initial budget q key (visit.before.constTys.get! key) fuel)
+      (found : q.st.consts.get? key = some row) (assigned : row.value = some (.mk (.path p) s))
+      (trace : Trace (depth+2) (entering visit.before row) (.mk (.path p) s)
+        (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+      (write : (Check.noteRes p.span (.const target)).run (entering visit.before row) = .ok ((),a))
+      (look : (Check.constTyAt depth target loc).run a = .ok (raw.ty,z))
+      (free : (home q key row).consts.contains target = false) (less : k < fuel) :
+      Route st declared start first initial budget (home q key row) target raw.ty k
+
+/-- Only terminal assignments outside the literal and operator
+inductions still need a value proof. -/
+def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
+    (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) : Prop :=
+  ∀ {q : BodyLimits.ScanCx} {key item value fuel j mark t}
+      (visit : Visit st declared key item value),
+    let atValue := home q key item
+    Route st declared start first initial budget q key (visit.before.constTys.get! key) fuel →
+    q.st = st → q.key = start.key → q.st.consts.get? key = some item → item.value = some value →
+    Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
+    BodyLimits.Failure.destination j atValue fuel t value = .ok () →
+    BodyLayout.ValueRecording atValue value → ConstantPairs atValue value →
+    ConstantSource atValue value.sp visit.result.ty → RecordedLayout atValue value.sp τ →
+    BodyLimits.Failure.immediate atValue value = false →
+    ¬ ConstantBoolChain value → ¬ ConstantArithmeticChain value →
+    Terminal (entering visit.before item) (some (visit.before.constTys.get! key))
+      visit.result visit.after value →
+    ∀ k, fuel = k+2 → BodyLimits.Failure.visit j atValue k (.value value) = .ok () →
+      Ready k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) value τ
+
+theorem replay {g model} {h : History g model st} {phase : Phases h}
+    {start q : BodyLimits.ScanCx} {first initial budget i job key item value fuel j mark t}
+    (selected : BodyLimits.roots st = .ok rs) (caller : At h i job)
+    (name : start.key = job.key) (coercions : CoercionsTyped st)
+    (work : Remaining st phase.declared start first initial budget Φ Γ τ)
+    (visit : Visit st phase.declared key item value)
+    (route : Route st phase.declared start first initial budget q key (visit.before.constTys.get! key) fuel)
+    (state : q.st = st) (owner : q.key = start.key)
+    (found : q.st.consts.get? key = some item) (assigned : item.value = some value)
+    (cached : Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ)
+    (layout : Front.lay q.st Front.layDepth t = some τ)
+    (scan : BodyLimits.Failure.destination j (home q key item) fuel t value = .ok ()) :
+    ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+      t τ value = .ok tm := by
+  induction fuel using Nat.strongRecOn generalizing q key item value j mark t with
+  | ind fuel ih =>
+    obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller
+      state (owner.trans name) coercions
+    have read := record cached
+    apply destination visit region pairs read layout scan
+    intro atValue saved regular nonBool nonNumber k spent seen
+    rcases dispatch visit with terminal | ⟨p,s,d,raw,z,a,target,loc,rfl,trace,note,lookup⟩
+    · exact work visit route state owner found assigned cached scan saved pairs source read
+        regular nonBool nonNumber terminal k spent seen
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+    | succ j =>
+      refine ready (q := home q key item) visit selected assigned caller state (owner.trans name) rfl
+        trace note lookup source read seen ?_
+      intro i m row x u next other less free hit body _ lay actual pass
+      have smaller : m < fuel := by omega
+      have link := Route.alias visit route found assigned trace note lookup free smaller
+      rw [← ConstantCache.atAlias visit other trace lookup] at link
+      change Front.lay q.st Front.layDepth _ = _ at actual
+      rw [state] at actual
+      exact ih m smaller other link state owner hit body actual lay pass
+
 end ConstantPath
 
 /-- A marked path owes the inner translation with the conversion
