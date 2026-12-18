@@ -33,8 +33,8 @@ theorem constantFrame {idx q} (visit : ConstantRows.Visit st phase.declared key 
   · intro y u site
     obtain ⟨active,stable⟩ :=
       visit.survives selected assigned site caller (c := c.toCx) state owner unit
-    exact ⟨active,stable,fun _ => (declaredNames phase selected state).earlier
-      (visit.toDeclared site)⟩
+    exact ⟨active,stable,(fun _ => (declaredNames phase selected state).earlier
+      (visit.toDeclared site)),fun _ => .inl (visit.afterValue selected assigned site).2.atNode.within⟩
   intro name site
   obtain ⟨job,mem,hit⟩ := Option.bind_eq_some_iff.mp caller.position
   have mono := visit.resolutionAbsent selected assigned (site.cost checkDepth)

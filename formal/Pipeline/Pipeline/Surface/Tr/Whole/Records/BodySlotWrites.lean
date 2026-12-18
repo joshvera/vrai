@@ -22,7 +22,7 @@ theorem State.keep (h : State k s)
     (model : t.model = s.model) (specs : t.specs = s.specs)
     (calls : Good k t.callables) (mode : Mode.ofState t = Mode.ofState s)
     (value : Protected ρ k.key t) (units : t.units = s.units)
-    (res : t.monoRes = s.monoRes) : State k t :=
+    (res : reservedTables t = reservedTables s) : State k t :=
   ⟨⟨names.symm ▸ h.names,consts.symm ▸ h.consts,structs.symm ▸ h.structs,types.symm ▸ h.types,
     impls.symm ▸ h.impls,builtin.symm ▸ h.builtin,model.symm ▸ h.model,specs.symm ▸ h.specs,calls,units.symm ▸ h.files⟩,
     mode.trans h.mode,value,h.outside,h.vacant.same res⟩
