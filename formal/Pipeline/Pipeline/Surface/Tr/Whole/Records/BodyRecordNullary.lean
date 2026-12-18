@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFlat
 
 /-! F0019, #440. Recover a nullary constructor's slot from the
@@ -51,13 +52,11 @@ private theorem genericRun
     cases finish
     have pre : Progress true b a :=
       ((Safe.qualify _).progress path).trans (((step d).instGenericAt _ _ _).progress inst)
-    rw [List.findIdx?_eq_fst_find?_zipIdx] at index
-    obtain ⟨⟨k,j⟩,found,rfl⟩ := Option.map_eq_some_iff.mp index
-    have hit : cs[j]? = some k := List.mem_zipIdx_iff_getElem?.mp (List.mem_of_find?_eq_some found)
+    obtain ⟨k,hit⟩ := BodyStmt.Guard.foundIndex index
     obtain ⟨name,fs⟩ := k
     simp [getElem!_def,hit] at empty
     subst fs
-    exact ⟨a,cs,j,name,pre,decl,hit,note⟩
+    exact ⟨a,cs,i,name,pre,decl,hit,note⟩
 
 private theorem laterVariants {a z : St} {t : Check.Ty} {cs : List Check.Ctor}
     (later : Tables a z) (decl : variants a t = some cs) :

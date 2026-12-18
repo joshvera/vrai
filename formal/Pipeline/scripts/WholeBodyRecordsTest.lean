@@ -26,6 +26,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
@@ -475,6 +476,18 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     cases mem
     exact ⟨_,_,rfl,py⟩
 
+-- An ordinary value can resolve a bare global name without an expected
+-- type. The checker's partial read cannot use the default constructor.
+example {st b mid after a : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {τ : TypedTLA.Ty}
+    {d fuel i : Nat} {raw result : Check.V} {p : _root_.Surface.Path} {s : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.path p) s) none raw mid result after fuel Γ c τ)
+    (hit : (Check.resolveCtorAt d p none).run b = .ok (some (raw.ty,i),a)) :
+    ∃ cs, (Check.variantCtors raw.ty).run a = .ok (some cs,a) ∧ cs[i]? = some cs[i]! := by
+  obtain ⟨cs,k,decl,slot⟩ := here.resolvedIndex selected hit
+  exact ⟨cs,by rw [BodyStmt.Guard.variantRun,decl],by simp [getElem!_def,slot]⟩
+
 -- A generic value path pays for the path lookup, and the recorded
 -- resolution at the name cannot name a function.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -875,6 +888,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``Visit.following, ``Visit.pathRead,
     ``Visit.finalPathWrite, ``scannedGeneric,
+    ``Visit.registry, ``Visit.resolvedIndex,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

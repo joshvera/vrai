@@ -807,6 +807,21 @@ layout or index premise. The audit covers 220 results in 36 modules.
 Ordinary constructor paths still need the successful `resolveCtorAt`
 branch and its index bound.
 
+## Checkpoint 26
+
+A singleton global registry hit identifies a real constructor in the
+input state of a selected visit. `Visit.registry` uses the input
+allocation bound from `ValuePath.index` and the preserved row in the
+final registry. `Visit.resolvedIndex` follows `resolveCtorAt` for a
+supplied successful lookup, including an expected type, no expected
+type, a generic owner, an ordinary declaration and an alias. The
+row is read in the state returned by the resolver.
+
+The gate checks that even with no expected type the partial read
+`cs[i]!` agrees with an actual slot. The audit covers 222 results
+in 37 modules. The next step is to identify the resolver call in
+the ordinary value path after the local, constant and atom cases.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
