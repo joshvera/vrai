@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 232, reuse saved integer bounds at a projection
+
+`Listed.LiteralBound` records an actual integer payload and its plain
+annotation at the bound owner and unit. In another binder scope the
+same final state reproduces those reads. This gives both the ordinary
+`EndpointInput` and the `Listed.Endpoint` used for closed enumeration.
+The upper adjustment cannot be used on the lower side. The integration
+audit verified 181 reports, including both uses beneath a key variable.
+
 ## Checkpoint 231, reuse atom domains under generated key variables
 
 `Listed.Domain.atoms` lifts the declaration's label count and final

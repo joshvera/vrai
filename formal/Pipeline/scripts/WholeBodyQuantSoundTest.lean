@@ -1128,6 +1128,16 @@ private theorem nestedAtomMap {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv
       (Listed.Domain.atoms state clear decl)
       (fun _ => Listed.Domain.atoms (c := c.deeper) state clear decl)) .map)
 
+/-- Under a map's key variable the caller may have a different
+owner, locals, and receiver. Both paths use the saved bound owner. -/
+private theorem nestedBoundInputs {a : BodyLimits.ScanCx} {base c : Cx} {x : Var}
+    {Γ : TyEnv} {Φ : FnTyEnv} {σ : Ty} {d k : Nat} {key : String}
+    (saved : Listed.LiteralBound base.st key true)
+    (state : c.st = base.st) (same : c.st = a.st) :
+    Listed.Endpoint d a Φ (Γ.extend x (.set σ)) c.deeper key true ∧
+    EndpointInput d k Φ (Γ.extend x (.set σ)) base c.deeper key :=
+  ⟨saved.endpoint (c := c.deeper) state same, saved.input (c := c.deeper) state⟩
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1191,6 +1201,7 @@ private theorem nestedAtomMap {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv
     ``Listed.Integer.lit, ``Listed.intervalSize, ``Listed.Integer.range, ``Listed.Integer.exclusive, ``belowMinimum,
     ``Listed.Domain.range, ``Listed.Endpoint.literal, ``nestedLiteralRange,
     ``Listed.Domain.atoms, ``nestedAtomMap,
+    ``Listed.LiteralBound.read, ``Listed.LiteralBound.endpoint, ``Listed.LiteralBound.input, ``nestedBoundInputs,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

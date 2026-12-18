@@ -666,5 +666,36 @@ theorem Domain.atoms {id : Nat} {name labels}
       obtain ⟨i,_,rfl⟩ := List.mem_map.mp mem
       exact ⟨Tm.atomLit i,by rw [quoteAt],fun _ => rfl⟩
 
+/-- The endpoint annotation is read at the saved owner and unit.
+A generated binder can change locals, the receiver and the temporary
+depth without changing those two reads. -/
+inductive LiteralBound (st : Check.St) (key : String) (upper : Bool) : Prop where
+  | saved {src : Cx} {i : Int} {s : Span} {u : Nat} {dec : Bool}
+      (state : src.st = st)
+      (hit : src.st.boundExprs.get? key = some (.mk (.int i) s,u,dec))
+      (side : dec = true → upper = true)
+      (plain : PlainEndpoint (endpointCx src key u) (.mk (.int i) s))
+
+variable {st : Check.St} {key : String} {upper : Bool}
+
+theorem LiteralBound.read (saved : LiteralBound st key upper) (state : c.st = st) :
+    ∃ i s u dec, c.st.boundExprs.get? key = some (.mk (.int i) s,u,dec) ∧
+      (dec = true → upper = true) ∧ PlainEndpoint (endpointCx c key u) (.mk (.int i) s) := by
+  obtain ⟨same,hit,side,plain⟩ := saved
+  refine ⟨_,_,_,_,by rw [state,← same]; exact hit,side,?_⟩
+  simpa only [PlainEndpoint,endpointCx,Cx.wantAtRec,bvAt,Cx.tyAtRec,state,same] using plain
+
+theorem LiteralBound.endpoint (saved : LiteralBound st key upper)
+    (state : c.st = st) (same : c.st = a.st) : Endpoint d a Φ Γ c key upper := by
+  obtain ⟨_,_,_,_,hit,side,plain⟩ := saved.read state
+  exact Endpoint.literal same hit side plain
+
+theorem LiteralBound.input {base : Cx} (saved : LiteralBound st key upper)
+    (state : c.st = st) : EndpointInput d n Φ Γ base c key := by
+  obtain ⟨_,_,_,_,hit,_,plain⟩ := saved.read state
+  intro e u adjust found _ other
+  cases Option.some.inj (found.symm.trans hit)
+  exact False.elim (other plain)
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
