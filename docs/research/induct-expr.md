@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 364
+# F0019 expression induction, #440 checkpoint 365
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 365, paired bitwise constant operands
+
+`ScalarOp.bitsRun` specializes `scalarRun` to XOR and both shifts.
+`ConstantNumber.bitwise` uses the checked pair at its actual exit
+to recover operand visits at the fixed result layout. This handles
+either order and rules out a skipped arithmetic or subtraction
+prefix at the operator itself. Translation is still pending.
 
 ### Checkpoint 364, numeric subtraction inside constant trees
 

@@ -532,6 +532,43 @@ theorem ConstantRegion.beforeBinary {p y}
   exact reg.vacant (y := child) cost proper fun h room =>
     ((Slots.step d).binaryValuesAt _ _ _ _ (keep h room) post).1
 
+/-- XOR and the two shifts have a fixed-width result of the same
+source type as both operands, in either checker order. -/
+theorem ScalarOp.bitsRun (kind : ScalarOp op false)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
+    ∃ i, d = i+3 ∧ (∃ sign width, v.ty = .bv sign width) ∧ CheckedPair i b l r v.ty := by
+  obtain ⟨i,t,depth,out,pair⟩ := scalarRun kind body
+  change Check.isBv t = true ∧ v.ty = t at out
+  obtain ⟨bits,rfl⟩ := out
+  refine ⟨i,depth,?_,pair⟩
+  cases eq : v.ty <;> rw [eq] at bits <;> first | contradiction | exact ⟨_,_,rfl⟩
+
+/-- The operator has a real recording even inside arithmetic or
+subtraction. Keep the actual order and exit of the paired checks. -/
+theorem ConstantNumber.bitwise (step : ConstantNumber q (.mk (.binary op l r) s) τ)
+    (kind : ScalarOp op false) :
+    (∃ sign width, τ = .bv sign width) ∧ RecordedLayout q s τ ∧
+    ConstantNumber q l τ ∧ RecordedLayout q l.sp τ ∧ ConstantNumber q r τ := by
+  cases step with
+  | flattened ar => cases ar <;> cases kind
+  | subtracted => cases kind
+  | actual run _ reg read =>
+    obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨_,rfl,⟨_,_,ty⟩,checked⟩ := kind.bitsRun body
+      obtain ⟨_,_,_,pair,post⟩ := UsesPair.body (.inl (.inl ⟨_,kind⟩)) body
+      obtain ⟨lhs,rhs⟩ := paired (pairOrder pair) checked ((reg.body trace).beforeBinary post)
+      obtain ⟨src,hit,ok⟩ := reg.read run
+      have layout : Front.lay q.st Front.layDepth raw.ty = some τ := by
+        unfold RecordedLayout at read
+        rw [hit] at read
+        exact trace.intrinsicLayout.trans ((compatibleLayout ok).symm.trans read)
+      obtain ⟨left,rl⟩ := lhs.number layout
+      exact ⟨bitsLayout layout ty,read,left,rl,(rhs.number layout).1⟩
+
 theorem ConstantBoolRun.comparison
     (step : ConstantBoolRun q (.mk (.binary op l r) s) τ)
     (kind : NumericComparison op) (numeric : ConstantArithmeticChain l) :

@@ -793,6 +793,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantNumber.width,
     ``ConstantNumber.binary,
     ``arithmeticAt,
+    ``ScalarOp.bitsRun,
+    ``ConstantNumber.bitwise,
     ``ConstantNumber.subSpine,
     ``ConstantNumber.subtraction,
     ``ConstantNumber.scan,
