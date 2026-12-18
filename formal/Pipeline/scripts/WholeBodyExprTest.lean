@@ -891,6 +891,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``booleanEqualityTerm,
     ``ConstantBoolChain.ready,
     ``BodyUse.constantAssignment,
+    ``ConstantPath.ready,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,
     ``BodyUse.checkedMatch,

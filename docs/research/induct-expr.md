@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 378
+# F0019 expression induction, #440 checkpoint 379
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 379, Direct alias replay step
+
+`ConstantPath.ready` reduces a direct alias to a strictly smaller
+destination translation for the committed target. It supplies the
+target cache layout, follows the scanner to the new declaration unit
+and handles both fresh and inherited conversion markers. The recursive
+application in `BodyUse.constantAssignment` remains to be connected.
+The audit checks 1225 reports. 13 obligations remain, including
+`constReplay`.
 
 ### Checkpoint 378, Path translation in the assignment context
 

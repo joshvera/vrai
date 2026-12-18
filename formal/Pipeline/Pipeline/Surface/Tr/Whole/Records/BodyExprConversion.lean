@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprCachePath
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantArithmetic
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
 
 /-! F0019, #440. The effective source and destination of a
 conversion must come from compatible recordings. -/
@@ -1162,6 +1163,84 @@ theorem PathForm.marked {k} (form : PathForm p kind)
   have same : (marked.met != some (marked.unit,s.lo,s.hi)) = false := by simp [marked]
   change tr (k+1) Φ Γ marked _ = trPath k Φ Γ marked _ _
   cases form <;> rw [tr] <;> simp only [hit,same,Bool.false_eq_true,↓reduceIte]
+
+namespace ConstantPath
+open BodyLayout.ConstantRows
+open BodyLayout.PathVisit (home)
+open BodyLimits.Failure (charge)
+
+/-- Replay a direct alias in the assignment environment. The only
+remaining translation is the target's smaller destination scan. Its
+committed type has the layout of the alias, even across a conversion. -/
+theorem ready {g : Graph} {model key target : String} {h : History g model st}
+    {phase : Phases h} {item : Check.ConstDef} {q : BodyLimits.ScanCx}
+    {i job mark depth loc} {raw : V}
+    (visit : Visit st phase.declared key item (.mk (.path p) s))
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some (.mk (.path p) s))
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (trace : Trace d (entering visit.before item) (.mk (.path p) s)
+      (some (visit.before.constTys.get! key)) raw z visit.result visit.after)
+    (note : (Check.noteRes p.span (.const target)).run (entering visit.before item) = .ok ((),a))
+    (lookup : (Check.constTyAt depth target loc).run a = .ok (raw.ty,z))
+    (source : ConstantSource q s visit.result.ty) (read : RecordedLayout q s τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.path p) s)) = .ok ())
+    (child : ∀ {i k row value t next} (other : Visit st phase.declared target row value),
+      k < n → q.consts.contains target = false → q.st.consts.get? target = some row →
+      row.value = some value → q.tyAtRec q.unit s = some t →
+      Front.lay q.st Front.layDepth t = some τ →
+      Front.lay q.st Front.layDepth (other.before.constTys.get! target) = some τ →
+      BodyLimits.Failure.destination i (home q target row) k t value = .ok () →
+      ∃ tm, trDest k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := next} target row.valueUnit)
+        t τ value = .ok tm) :
+    Ready n Φ Γ {q.toCx with met := mark, locals := [], self := none} (.mk (.path p) s) τ := by
+  obtain ⟨hit,cached⟩ := alias visit selected assigned caller state name unit trace note lookup scan
+  obtain ⟨src,stored,ok,pair⟩ := source
+  have srcLayout : Front.lay q.st Front.layDepth src = some τ := by
+    unfold RecordedLayout at read
+    rwa [stored] at read
+  have rawLayout := (trace.intrinsicLayout (st := q.st)).trans
+    ((compatibleLayout ok).symm.trans srcLayout)
+  have room : BodyLayout.valueBudget q n s ≠ 0 := fun h =>
+    (BodyLayout.PathVisit.Issue.spent h).rejects .plain scan
+  change n - charge q s - 1 ≠ 0 at room
+  obtain ⟨k,paid⟩ : ∃ k, n - charge q s = k+2 := ⟨n - charge q s - 2,by omega⟩
+  have term (next) : ∃ t, trPath (k+1) Φ Γ
+      {q.toCx with met := next, locals := [], self := none} p.span s = .ok ⟨τ,t⟩ := by
+    refine constantAtVisit scan paid hit read ?_
+    intro i row value t free found body slot layout pass
+    have final := found
+    rw [state] at final
+    obtain ⟨other⟩ := committed phase final body
+    exact child other (by omega) free found body slot layout (by rw [cached other]; exact rawLayout) pass
+  let cx := {q.toCx with met := mark, locals := [], self := none}
+  change Ready n Φ Γ cx _ _
+  change n - charge cx s = k+2 at paid
+  cases want : cx.wantAtRec cx.unit s with
+  | none =>
+    simp [charge,want] at paid
+    subst n
+    apply readyOfValue (by simp [_root_.Surface.Expr.k])
+    rw [tr,want]
+    exact term mark
+  | some dst =>
+    simp [charge,want] at paid
+    obtain rfl : n = k+3 := by omega
+    have inner : ∃ t, tr (k+2) Φ Γ {cx with met := some (cx.unit,s.lo,s.hi)}
+        (.mk (.path p) s) = .ok ⟨τ,t⟩ := by
+      rw [PathForm.marked .simple want]
+      exact term _
+    by_cases same : cx.met = some (cx.unit,s.lo,s.hi)
+    · rw [← same] at inner
+      exact BodyRecords.Enclosing.more (by trivial) inner
+    have site := (BodyLimits.Failure.valueSite scan).1
+    have dstLayout := (compatibleLayout (pair dst site want).compatible).symm.trans srcLayout
+    have parts : BodyRecords.PartsAt cx 64 src dst τ :=
+      BodyRecords.PartsAt.ofSite (sc := q.toCx) (c := cx) (s := s) site stored want dstLayout
+    exact readyOfValue (by simp [_root_.Surface.Expr.k])
+      (parts.convert stored want dstLayout (by simpa using same) inner)
+
+end ConstantPath
 
 /-- A marked path owes the inner translation with the conversion
 already paid. An ordinary path keeps the original marker and fuel. -/
