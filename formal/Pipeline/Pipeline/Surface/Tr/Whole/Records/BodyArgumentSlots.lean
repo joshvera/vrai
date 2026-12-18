@@ -26,8 +26,8 @@ theorem walks {m : Nat} :
 
 /-- Isolate an argument interval even when the checker probes it as
 an action. Only its siblings and the callee precede or follow it. -/
-theorem region {head : Nat → Collect} {ls rs : List Expr} {u : St}
-    (reg : Region c b z (.mk kind s) false)
+theorem region {full : Bool} {head : Nat → Collect} {ls rs : List Expr} {u : St}
+    (reg : Region c b z (.mk kind s) full)
     (form : ∀ m, walk (m+1) (.expr (.mk kind s)) = (do
       BodyLimits.Occurrence.add .expression s
       head m
@@ -76,8 +76,8 @@ theorem region {head : Nat → Collect} {ls rs : List Expr} {u : St}
       change (pin y.sp :: before).count (pin y.sp) = _ at apart
       simp at apart
 
-theorem recorded {head : Nat → Collect}
-    (reg : Region c b z (.mk kind s) false)
+theorem recorded {full : Bool} {head : Nat → Collect}
+    (reg : Region c b z (.mk kind s) full)
     (form : ∀ m, walk (m+1) (.expr (.mk kind s)) = (do
       BodyLimits.Occurrence.add .expression s
       head m
@@ -99,6 +99,23 @@ theorem recorded {head : Nat → Collect}
   · intro k right h
     exact finish.safe (post.safe right h)
 
+theorem fromMethod {full : Bool} {d v}
+    (reg : Region c b z (.mk (.method x f args) s) full)
+    (run : (Check.exprAt d x none).run b = .ok (v,a))
+    (trace : Trace args a z) (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
+  have recv := interval run Index.Good.none
+  refine recorded (head := fun m => do
+      walk m (.expr x)
+      BodyLimits.Occurrence.add .resolution f.span)
+    reg ?_ (fun _ => Grows.seq growsVisit growsAdd) recv.progress ?_ trace hit
+  · intro m
+    rw [BodyLimits.Occurrence.visit]
+    dsimp only
+    rw [bind_assoc,← walks]
+    rfl
+  · intro k m away
+    exact recv.safe (away.split growsVisit growsAdd).1.expr
+
 theorem methodArgument (ok : ValueRecording c (.mk (.method x f args) s))
     (hit : Arg.mk name e ∈ args) : ValueRecording c e := by
   obtain ⟨d,_,_,_,_,body,_,reg⟩ := Region.body ok
@@ -108,18 +125,7 @@ theorem methodArgument (ok : ValueRecording c (.mk (.method x f args) s))
   | zero => rw [Check.methodExprAt] at body; contradiction
   | succ d =>
     obtain ⟨_,_,run,trace⟩ := method body reg.valid
-    have recv := interval run Index.Good.none
-    refine recorded (head := fun m => do
-        walk m (.expr x)
-        BodyLimits.Occurrence.add .resolution f.span)
-      reg ?_ (fun _ => Grows.seq growsVisit growsAdd) recv.progress ?_ trace hit
-    · intro m
-      rw [BodyLimits.Occurrence.visit]
-      dsimp only
-      rw [bind_assoc,← walks]
-      rfl
-    · intro k m away
-      exact recv.safe (away.split growsVisit growsAdd).1.expr
+    exact fromMethod reg run trace hit
 
 variable {p : _root_.Surface.Path} {sp : Span}
 
