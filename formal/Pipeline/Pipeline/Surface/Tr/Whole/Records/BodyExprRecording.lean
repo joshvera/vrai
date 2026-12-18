@@ -123,13 +123,13 @@ theorem Below.genericAt (ih : Below pol k.key n) (ok : Passive pol)
 records resolution, without checking a callable body. -/
 theorem genericReference {p ts member pos w}
     (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
-    (src : Good k (_root_.Surface.Expr.mk (.genericPath p ts member) pos)) :
+    (src : Good k (ExprKind.genericPath p ts member)) :
     Walks pol k (Check.exprBodyAt (n+1) (.mk (.genericPath p ts member) pos) w) := by
   apply Walks.fromEmpty
   intro start
   have inst : ∀ key, Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.instGenericAt n key ts pos) :=
     fun key => (Below.genericAt (k := k) ih ok values n (Nat.le_refl _) key ts pos
-      src.ofExpr.takeExprKind_genericPath.2).extend
+      src.takeExprKind_genericPath.2).extend
   have note : ∀ span res, Lexical.Keeps (RecordingFrame.Prefix pol k start) (Check.noteRes span res) :=
     fun _ _ => (nameRecord ok _ _).extend
   rw [Check.exprBodyAt.eq_def]
@@ -335,9 +335,9 @@ pathExprAt. Only explicit fields and a struct update's base go through
 exprAt. The shorthand check consumes no outer expression fuel. -/
 theorem structOperands {p ts fields base pos w}
     (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
-    (src : Good k (_root_.Surface.Expr.mk (.struct p ts fields base) pos)) :
+    (src : Good k (ExprKind.struct p ts fields base)) :
     Walks pol k (Check.exprBodyAt (n+1) (.mk (.struct p ts fields base) pos) w) := by
-  obtain ⟨_,types,rows,spread⟩ := src.ofExpr.takeExprKind_struct
+  obtain ⟨_,types,rows,spread⟩ := src.takeExprKind_struct
   rw [Check.exprBodyAt.eq_def]
   dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
   cases n with
@@ -477,9 +477,9 @@ private theorem reference (ok : Passive pol) (key) : Walks pol k (Check.addRef k
 
 theorem callOperands {callee args pos w}
     (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
-    (src : Good k (_root_.Surface.Expr.mk (.call callee args) pos)) :
+    (src : Good k (ExprKind.call callee args)) :
     Walks pol k (Check.exprBodyAt (n+1) (.mk (.call callee args) pos) w) := by
-  obtain ⟨fn,inputs⟩ := src.ofExpr.takeExprKind_call
+  obtain ⟨fn,inputs⟩ := src.takeExprKind_call
   rw [Check.exprBodyAt.eq_def]
   dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
   cases n with
@@ -814,9 +814,9 @@ dispatch or an impl fallback. Only `reachable` checks its starting
 node directly after decomposing the singleton argument list. -/
 theorem methodOperands {recv m args pos w}
     (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
-    (src : Good k (_root_.Surface.Expr.mk (.method recv m args) pos)) :
+    (src : Good k (ExprKind.method recv m args)) :
     Walks pol k (Check.exprBodyAt (n+1) (.mk (.method recv m args) pos) w) := by
-  obtain ⟨base,_,inputs⟩ := src.ofExpr.takeExprKind_method
+  obtain ⟨base,_,inputs⟩ := src.takeExprKind_method
   rw [Check.exprBodyAt.eq_def]
   dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
   cases n with
