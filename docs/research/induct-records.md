@@ -445,10 +445,33 @@ induction a successful run only on ordinary refusal.
 At checkpoint 8 the gate audits 148 public results in 23 modules. It
 checks a second constructor after a success, exhaustion inside an
 alternative, an ordered retry for `Some(None)`, and the two different
-child budgets of an enclosing value match. The ordered induction still
-needs to connect each actual pattern result to the scanned queue.
-Step dispatch still needs to carry that scan through the first refusal.
-The general value induction must supply the local scan at each visit.
+child budgets of an enclosing value match.
+
+## Checkpoint 9
+
+[Ordered scans](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordQueueScan.lean)
+follow the actual `QueueAt` derivation. Expansion spends one unit before
+testing any alternative. Only a successful conditional `matchPat` can
+advance to the next arm. A wildcard or a name binding the whole value
+cannot produce that result. `QueueAt.reaches` recovers the body at its
+remaining budget. `QueueLimit.issue` preserves the failing pattern's
+location and limit through each earlier test, including a nested failure
+when the scanner has cleared the target locals.
+
+`scannedValueQueue` supplies the ordered input from the successful run
+and the child induction at the exact returned context and let bindings.
+`scannedStepMatch` uses the selected statement tail for both strategies.
+`FirstRefusal.scan` keeps the earlier action terms in their original
+environment. Only the constructor tests are needed to recover the
+ordered suffix. A spent probe or failed queue contradicts the selected
+scan. The remaining step hypotheses are the checked scrutinee, its
+layout, and the smaller translations.
+
+The gate audits 156 public results in 24 records modules. It checks
+conditional fallthrough from `None` to a whole-value binder, the inner
+span of a spent alternative, and ordered step retry after translating
+the first constructor. Value dispatch still needs the common induction
+for variants and nonvariants, and a local scan at each visit.
 
 ## Enumeration from the checker
 

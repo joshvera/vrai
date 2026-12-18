@@ -207,4 +207,72 @@ theorem scannedOrderedStepMatch {v : V}
   · exact result
   exact False.elim ((why.issue same same).rejects plan)
 
+open Families.Matching (Constructor)
+
+private theorem notVariant {msg : String} (miss : c.ctorInfo t = .error msg) :
+    c.ctorInfo t = .error "translator: not a variant" := by
+  cases t <;> simp only [Cx.ctorInfo] at miss ⊢ <;> try contradiction
+  all_goals try rfl
+  split
+  · rename_i hit
+    rw [hit] at miss
+    contradiction
+  · rfl
+
+/-- The selected statement tail supplies the scrutinee and every
+visited action scan. A spent probe or ordered queue would contradict
+that same run, even if an earlier action has already translated. -/
+theorem scannedStepMatch {v : V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e xs) s) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (layout : Front.lay st Front.layDepth v.ty = some σ)
+    (child : ∀ a : ScanCx, a.toCx = scanCx c → BodyLimits.Failure.visit 999 a n (.value e) = .ok () →
+      ∃ x : Tm Φ Γ σ, tr n Φ Γ c e = .ok ⟨σ,x⟩)
+    (payload : ∀ {a : ScanCx}, a.toCx = scanCx c →
+      ∀ {cs}, c.ctorInfo v.ty = .ok cs → flatNames c v.ty xs = true →
+      ∀ {ctor : Constructor} {i ts binds body p pos fuel},
+      ProbeAt (ctorProbe c n xs) cs.zipIdx (ctor,i) →
+      ctorProbe c n xs (ctor,i) = .ok (binds,body) →
+      BodyLimits.Failure.visit 999 a n (.action body) = .ok () →
+      Origin d v.ty rs.state u xs (.mk p body pos) →
+      (∀ ps a, p ≠ Pattern.mk (.or ps) a) →
+      fuel ≤ n → patBinds ctor.1 (ctor.2.map c.patternField) fuel p = some (.ok binds) →
+      ctor.2.mapM (c.lay ·.ty) = .ok ts →
+      BodyStmt.Guard.Layouts c (ctor.2.map (·.ty)) ts →
+      let env := Γ.extend c.matchVar σ
+      if binds.isEmpty then ∃ r, trA n Φ env c F alg out body = .ok r else
+        let pair := fieldLets (Φ := Φ) c ts (generated "p") binds
+        let branch := env.extend (generated "p") (Front.payloadTy ts)
+        ∃ r, trA n Φ (letEnv pair.1 branch) pair.2 F alg out body = .ok r)
+    (branches : OrderedStepChildren Γ c alg out d v.ty rs.state u xs σ n) :
+    ∃ result, trA (n+2) Φ Γ c F alg out (.mk (.match_ e xs) s) = .ok result := by
+  cases names : c.ctorInfo v.ty with
+  | error msg =>
+    exact scannedOrderedStepMatch selected here expr layout child (.inl (notVariant names)) branches
+  | ok cs =>
+    cases flat : flatNames c v.ty xs with
+    | false =>
+      exact scannedOrderedStepMatch selected here expr layout child (.inr ⟨cs,names,flat⟩) branches
+    | true =>
+      have read := stepScrutineeRead selected here expr
+      obtain ⟨a,same,test,plan⟩ := stepMatchScan selected here.site read
+      obtain ⟨x,term⟩ := child a same test
+      have known : a.toCx.ctorInfo v.ty = .ok cs := by rw [same]; exact names
+      have direct : flatNames a.toCx v.ty xs = true := by rw [scanFlatNames same,flat]
+      have probe : ctorProbe a n xs = ctorProbe c n xs := by rw [same]; rfl
+      rcases flatStepMatch selected here expr layout term names flat
+          (fun path hit => payload same names flat path hit
+            ((ProbeAt.stepReaches (sc := a) (by rw [probe]; exact path)
+              known direct (by rw [probe]; exact hit)).passes plan))
+          (fun _ failure paid => fun path le single => branches same path le single
+            ((path.reaches same single).passes (failure.scan same paid known direct plan)))
+          with result | ⟨_,_,_,failure,why⟩
+      · exact result
+      rcases why with ⟨_,loc,spent⟩ | ⟨paid,loc,tag,limit⟩
+      · have stop : StepSpent a n xs cs d v.ty rs.state u loc := by rw [same]; exact spent
+        exact False.elim ((stop.issue known direct).rejects plan)
+      exact False.elim ((limit.issue same same).rejects (failure.scan same paid known direct plan))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
