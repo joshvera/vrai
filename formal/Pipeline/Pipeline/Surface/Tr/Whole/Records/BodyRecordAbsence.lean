@@ -411,4 +411,78 @@ theorem resolutionOther (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
     exact (Slots.Safe.checkBlock good initial run).1
   exact resolutionInactive checked h (.inl same)
 
+private theorem tailCost (f : FnItem) : ∃ pos : Span, Cost pos (bodySites f) 1 := by
+  cases body : f.body with
+  | mk ss tail s =>
+    refine ⟨tail.sp,?_⟩
+    rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
+    exact Cost.seq (i := 0) (growsList fun _ => growsStmt) (costRoot _ _)
+
+private theorem directOrdinary (p : Phases w) (mem : v ∈ p.direct) :
+    Slots.generated v.job = false := by
+  have pos := List.mem_map_of_mem (f := BodyHistory.Visit.job) mem
+  rw [(Pass.direct p.calls).jobs] at pos
+  obtain ⟨_,_,job⟩ := List.mem_map.mp pos
+  rw [← job]
+  rfl
+
+private theorem equalCharge {j l : Job} (a : Target)
+    (left : Slots.generated j = false) (right : Slots.generated l = false)
+    (same : home j = home l) (item : j.item = l.item) :
+    a.charge j = a.charge l := by
+  cases j <;> cases l <;> try contradiction
+  simp only [home,Job.item] at same item
+  simp only [Target.charge,same,item]
+
+private theorem zeroCharge {a : Target} (none : a.total xs = 0) (mem : v ∈ xs) :
+    a.charge v.job = 0 := by
+  obtain ⟨front,back,rfl⟩ := List.append_of_mem mem
+  change a.total (front ++ ([v] ++ back)) = 0 at none
+  rw [Target.add,Target.add,Target.single] at none
+  omega
+
+private theorem directMem (p : Phases w) (mem : v ∈ p.direct) : v ∈ w.visits := by
+  rw [p.visits]
+  exact List.mem_append_left _ (List.mem_append_left _ mem)
+
+/-- Charge the tail expression only to distinguish visits. The name
+itself can use a different span and is paid for in the resolution role. -/
+private theorem directNeighbors (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (schedule : p.direct = xs ++ v :: ys) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) :
+    ∀ j ∈ xs ++ ys, State (ordinaryName (home v.job) sp) j.before →
+      State (ordinaryName (home v.job) sp) j.after := by
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have mem : v ∈ p.direct := by rw [schedule]; simp
+  have line := directLine p uniq mem
+  obtain ⟨pos,paid⟩ := tailCost q.item
+  have one := (chosenFacts line hit paid).1
+  have total := bounded (a := chosen v q pos) p (BodyLimits.roots_spanInjective selected) uniq
+  rw [p.visits,schedule] at total
+  change (chosen v q pos).total (xs ++ ([v] ++ ys) ++ p.early ++ p.late) ≤ 1 at total
+  simp only [Target.add,Target.single,one] at total
+  have zero : (chosen v q pos).total (xs ++ ys) = 0 := by rw [Target.add]; omega
+  rw [(line.block _ hit).2.1] at cost
+  intro j before
+  have also : j ∈ p.direct := by
+    rw [schedule]
+    simp only [List.mem_append,List.mem_cons] at before ⊢
+    exact before.imp_right Or.inr
+  apply resolutionOther p selected line.source cost (directMem p also)
+  intro same gen item
+  have free := zeroCharge zero before
+  rw [equalCharge _ gen (directOrdinary p mem) same item.symm,one] at free
+  contradiction
+
+/-- The ordinary slot is empty at the recorded block entry, with no
+assumptions on the names resolved by earlier declarations. -/
+theorem directInitial (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.direct) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) :
+    State (ordinaryAt v q (home v.job) sp) q.start := by
+  have initial := resolutionSetup p selected (directMem p mem) hit cost
+  obtain ⟨xs,ys,schedule⟩ := List.append_of_mem mem
+  exact resolutionPrefix p schedule hit initial fun j m =>
+    directNeighbors p selected schedule hit cost j (List.mem_append_left _ m)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

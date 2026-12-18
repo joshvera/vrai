@@ -2191,6 +2191,15 @@ items, sibling methods and derived fields. `resolutionOther`
 therefore protects the slot through every visit except an ordinary
 check of the very same source function at its home unit.
 
+## Checkpoint 165
+
+The selected body pays once for its tail expression. The shared
+visit bound leaves zero for any other ordinary check of the same
+function in the same unit. `directInitial` uses this fact for visit
+identity and the separate resolution occurrence for sibling bodies.
+The control observes the empty slot at the recorded start with no
+restriction on preceding visits or equality of the two spans.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

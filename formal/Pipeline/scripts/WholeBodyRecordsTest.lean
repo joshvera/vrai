@@ -1057,6 +1057,16 @@ example {st : Check.St} {u} {sp : Span} {impl : ImplItem} {f other : _root_.Surf
   otherBody inj lt (List.mem_flatMap.mpr ⟨_,mem,one⟩) cost
     (List.mem_flatMap.mpr ⟨_,mem,two⟩) diff
 
+-- Arbitrary direct prefix, including siblings from the same file.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.direct) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) :
+    q.start.resAt.get? (home v.job,sp.lo,sp.hi) = none :=
+  (directInitial p roots mem hit cost).protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2818,6 +2828,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``resolutionDrain,
     ``resolutionPrefix, ``resolutionDirect,
     ``otherBody, ``resolutionOther,
+    ``directInitial,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
