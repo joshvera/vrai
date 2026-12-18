@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 162
+# F0019 expression induction, #440 checkpoint 252
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,937 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 252, marked suffixed literals
+
+`BodyUse.markedSuffix` uses the checked width and signedness for the
+literal lookup. The same scanner bounds check used by the ordinary
+case supplies the parsed magnitude under the marker. This proves the
+conditional re-entry result without assuming that the checker writes
+a conversion for a bitvector. There are 15 open obligations.
+
+The shared frame now projects domain support from the second
+component of `Good.takeBinder_mk`. The quantifier lane supplied this
+adaptation at `8f9e5e20a` after #440 added pattern protection.
+The shared judgment is unchanged.
+
+### Checkpoint 251, computed getter receivers
+
+The records lane's `DerivedSite.receiverReady` and `ScanCases.pending`
+at `e362ada9c` supply the descent for a records visit. A local
+expression visit can also finish at the inner check. Its matching
+`VisitPath.getterReceiver` edge requires the actual field resolution,
+an unconverted parent and the receiver scan at the exact remaining
+fuel. The field anchor and resolution interval already cover the
+receiver followed by the getter's name write.
+
+`BodyUse.pendingGetter` fills the receiver side of the shared
+`BodyRecords.PendingCall` from the expression induction. Only the
+inline call on the translated term remains in `derivedField`.
+There are 15 open obligations.
+
+Rechecking the traversal also required unfolding the role-indexed
+`countAt` for zero occurrences and qualifying the source `TypeExpr`
+in the shorthand proof. The shared judgment is unchanged.
+
+### Checkpoint 250, marked nullary constructors
+
+`ctorAtPath` uses the recorded declaration, index and payload
+for any conversion marker. The plain `ctorTerm` and the marked
+`BodyUse.markedCtor` share this proof. The latter pays for the
+conversion before the lookup.
+
+`BodyUse.markedPaths` handles both simple paths and generic members.
+It uses the local path rule, excludes model atoms and applies the
+constructor rule. Of these path forms, only a constant can reach
+the remaining obligation. The proof passes on its name write and
+subsequent type lookup. There are 15 open obligations.
+
+### Checkpoint 249, marked local paths
+
+`PathForm.paid` reads both path forms from the scanner. It keeps
+the extra unit paid for the path lookup after any conversion and
+the clean resolution at the path span. `cleanReceiverPath` now
+uses this same result. `PathForm.marked` reduces a re-entry to
+the lookup with the original marker.
+
+`BodyUse.markedLocal` uses the records family's `localPathRun`
+and the expression path recording to resolve the checked binding.
+It checks the local table before the receiver fallback, including
+a local named self. Nonlocal paths remain in `effectiveMeet`.
+There are 15 open obligations.
+
+### Checkpoint 248, marked Boolean and self reads
+
+`BodyUse.markedSelf` uses the receiver slot from the checked frame
+and its binding in the current target environment. It works for
+both finishing rules, including inner visits without a separate
+receiver projection. `BodyUse.markedBool` recovers the Boolean
+layout from the checker body. Both use the fuel left after the
+conversion charge and the marker at the actual occurrence.
+
+These are conditional translation results. They do not assert that
+the checker requests a Boolean conversion. There are 15 open
+obligations.
+
+### Checkpoint 247, marked value fuel and integers
+
+`BodyUse.markedScan` rules out the immediate bitvector shortcut
+using the conversion pair. Even an expected-type visit therefore
+supplies the actual value scan and positive remaining fuel after
+the conversion charge.
+
+`BodyUse.markedLiteral` uses that fuel and the scanner's bounds
+checks to translate integer literals and folded negatives with the
+marker set. The other marked translations remain in `effectiveMeet`.
+There are 15 open obligations.
+
+### Checkpoint 246, effective conversion inputs
+
+`BodyUse.conversion` follows both the full and inner checker paths to
+the committed address. `BodyUse.meetInputs` uses the resulting pair
+to prove the destination layout and supply a conversion witness. When
+a later write narrows the source to Nat, Int witnesses the existential
+without identifying the final read with the original writer.
+
+Only the marked translation at the remaining fuel is still requested
+by `effectiveMeet`. There are 15 open obligations.
+
+### Checkpoint 245, exclude a conversion on the receiver
+
+`SavedAddress.noCrossedType` separates the specialized type from
+an ordinary fallback address. It uses the ordinary recording frame
+for the queued formula case. `SavedAddress.conversion` then obtains
+the records family's checked source and destination pair.
+
+`VisitPath.receiverPlain` applies this to the actual receiver under
+the field. Its nominal type excludes every conversion source, so the
+direct proof covers self and visible local receivers without asking
+the caller to prove an empty conversion slot. This also supplies the
+absence fact for computed receivers. There are 15 open obligations.
+
+### Checkpoint 244, direct getter receivers
+
+`BodyUse.directGetter` translates an unconverted self or local
+receiver. For self, `getterSelfScan` uses the recorded layout to
+supply the records family's `ProjectionBase.selfValue`. For a local,
+`BodyRecords.localPathRun` identifies the lookup and write. The
+enclosing visit preserves the name through both resolution writes.
+
+The induction sketch uses `BodyUse.getterArguments` with the records
+family's `PendingCall`. It asks for receiver translation only outside
+`DirectReceiver`, and inlining must use the same term returned by
+that translation. The registered key is already available.
+
+There are 15 open obligations, including `derivedField` for those
+remaining receivers and the inline call.
+
+### Checkpoint 243, resolution of a local getter receiver
+
+`cleanReceiverPath` recovers the path budget and clash check from
+the actual receiver scan. `VisitPath.receiverName` uses the local
+write at that path, keeps it through the getter write, and excludes
+a shadowing specialization via the committed parent. The local name
+and field name need not share a span.
+
+The records merge includes the marked receiver proofs at 6e9a1d90.
+The predicate let proof now passes the arguments of this branch's
+`RhsChildren.translate`. Its separate lookup law still provides the
+destructuring read. There are 15 open obligations.
+
+### Checkpoint 242, dispatch a resolved field
+
+`VisitPath.fieldBase` reads the unhinted receiver from the enclosing
+field's committed slot before choosing the stored or derived branch.
+`ScanTrace.resolvedField` rules out an inherited resolution on a
+stored field. For a function it recovers both scans at the same
+budget in the original expression context.
+
+The sketch uses `BodyUse.getterTerm` with the committed signature
+from checkpoint 241 and the statement family's `Fields.derivedTerm`.
+The remaining `derivedField` goal needs the receiver term and
+`inlineFn` applied to that exact term. The stored-field visit consumes
+a different amount of fuel and requires an absent resolution, so it
+cannot serve as the getter's receiver visit.
+
+There are 15 open obligations.
+
+### Checkpoint 241, committed getter signature and key
+
+`VisitPath.getter` follows the field-name write through the remainder
+of the visit. `Pass.During.derivedField` supplies a final function
+signature with the checked result type. The same preserved row and
+`BodyStmt.methodKeys` identify the translator's qualified getter key
+with the scanner's effective resolution. This covers a derived lookup
+after a stored-field miss. The signature alone does not translate the
+receiver or inline the getter body.
+
+There are 15 open obligations.
+
+### Checkpoint 240, match plans at statement depth
+
+`BodyUse.checkedBranches` obtains the final tables, registry and
+constructor names from the committed visit. Its child proof receives
+the selected checker row in both dispatches. Local absence is passed
+as a preservation implication so a caller can use the forward frame
+without assuming reverse visibility at an arbitrary nested scope.
+
+`BodyUse.entryBranches` supplies both the indices and the extra
+resolver depth for matches at statement boundaries. The induction
+sketch uses it there. The remaining `patternFacts` case is nested.
+`VisitPath.arm` accepts a scanned child without relating its fuel
+to its parent's budget. The nested proof needs the actual queue or
+flat selection budget before it can use the same resolver bound.
+There are 15 open obligations.
+
+### Checkpoint 239, checker indices through match prefixes
+
+`matchIndices` reads the scrutinee type from the state that checked
+it. `Prefix.indices` retains that type and the actual arm hint through
+scope entry, pattern checking, the body and scope exit. When the first
+arm supplies the hint, `inferredIndex` uses its sibling type. This
+also covers a seed arm visited out of source order. `RowAt.indices`
+then gives the selected body's entry state and hint bounds.
+
+The target is `patternFacts`. There are 15 open obligations.
+
+### Checkpoint 238, committed checker indices
+
+`Boundary.indices` obtains the checker state and hint bounds from
+the selected statement path. `actionIndices` reads the result of
+the committed declaration and follows each action step. The final
+negative action probe may extend the table again before the value
+check. `VisitPath.unitBound` transports the unit bound through caller
+agreement, including in nested lexical contexts.
+
+These are inputs to `patternFacts`. The nested checker states and
+their actual hints still need to be reached from these boundaries.
+There are 15 open obligations.
+
+### Checkpoint 237, shared arm continuation
+
+`ArmScan.checkedPlan` supplies both the forward frame and reverse
+visibility to one child continuation. It uses the queue proof on
+an ordered dispatch or retry, and `ArmSchedule.selectedFlat` on
+a constructor hit. Neither case takes an abstract pattern history
+or assumes that an arbitrary `ArmContext` identifies its row.
+
+This proves the arm plan given the checker indices, table suffix,
+registry, caller scope, type and fuel facts in its signature.
+Supplying them from the committed visit and carrying local absence
+to shorthand reads are still open. There are 15 open obligations.
+
+### Checkpoint 236, route costs from the queue
+
+`QueueScan.orderedFrom` lets the existing ordered induction retain
+source information at the remaining queue fuel. The original
+`QueueScan.ordered` specializes it to `FromArms`. The new
+`QueueScan.routed` lifts a route from a pending queue item back
+to its source arm, accounting for both skip and expansion steps.
+
+`QueueScan.checkedOrdered` applies the selected-row result at each
+visited head. It supplies the original row, actual arm context,
+body scan, frame and reverse visibility to the child translation.
+It needs depth for the initial queue only. There are 15 open
+obligations.
+
+### Checkpoint 235, checked ordered heads
+
+`ArmSchedule.selectedOrdered` selects the row by source membership
+and route. It uses `Sibling.Route.checked` and `Sibling.installed`
+for the guard frame over the caller's outer scopes, and
+`RowAt.orderedLocals` for reverse visibility. Both directions use
+the same row and the same translated pattern. This avoids requiring
+the later sibling's temporary checker stack to equal the arm entry.
+
+The existing queue induction still forgets the route cost when
+expanding alternatives. There are 15 open obligations.
+
+### Checkpoint 234, ordered pattern bindings
+
+`orderedLookup` follows the statement lane's ordered route. Skips
+spend queue fuel, and expansions descend one checker level.
+For the first alternative it uses restoration of the sibling suffix.
+For a later alternative it carries absence through `laterSibling`.
+At the leaf it reuses `BodyRecords.guardLocalsAt` with the actual
+checked pattern and ordered lookups.
+
+`RowAt.orderedLocals` handles the recorded narrowing to Nat and
+composes with the parent scope. It requires a scanned pattern and
+a route to that leaf with enough depth. There are 15 open obligations.
+
+### Checkpoint 233, missing names in a later sibling's full stack
+
+An ordered pattern uses the record lane's guard proof on the
+actual checker stack. The statement replay's head agreement
+alone says nothing about the temporary stack below that head.
+`siblingAbsent` combines agreement with the saved first stack.
+`laterSibling` follows `Sibling.Visits` to retain this absence
+implication with the checked pattern, indices and table suffix.
+It uses the statement lane's restoration theorem for each suffix.
+There are 15 open obligations.
+
+### Checkpoint 232, one checked row for both directions
+
+`ArmSchedule.selectedFlat` follows `pickedArm` to its pattern hit,
+then uses the statement lane's `checkedRow` to obtain that row's
+indices. It returns `FieldWrites`, forward `Exports` and preservation
+of local absence for the same checker input and arm body. This
+avoids identifying an arm by its body when expressions repeat.
+
+`ArmSchedule.flatHistory` projects the existing flat-history goal,
+including the narrowing case. These results require the checker
+index, registry, table suffix, constructor-name and depth facts.
+They do not exclude arbitrary crossed rows in `ArmContext.flat`.
+Ordered arms and integration into shorthand reads still remain.
+There are 15 open obligations.
+
+### Checkpoint 231, selected alternative payloads
+
+`RowAt.flatLocals` discharges the sibling agreement and write
+premises for a successful flat probe on a checked row. It uses
+`flatRoute` and `Sibling.Route.visit` from the statement lane,
+including the checker depth left after nested alternatives.
+`positionalChecked` and `namedChecked` supply the actual field
+writes. An empty binding list needs only `RowAt.absentBefore`.
+
+The row has to be selected by this probe, with the checker indices,
+depth, constructor table and registry facts in scope. There are
+15 open obligations.
+
+### Checkpoint 230, reverse visibility across siblings
+
+`BodyExprArmNames` uses the statement lane's `Sibling.Agrees` in
+reverse. A later alternative has a private scope above the first
+alternative's bindings. `FieldWrites.under` transports its writes
+over the arm caller's outer scopes using `Guard.underPush`.
+`RowAt.siblingLocals` then applies `Sibling.exportsOf` with the
+checker row as the source. A missing checker name is absent in
+the transported writes, so the translated payload cannot bind it.
+
+The start of `FieldWrites.reflects` is now independent of the row's
+entry, since the transported writes can start in a different state.
+The selected leaf still needs to supply these writes and the sibling
+agreement. There are 15 open obligations.
+
+### Checkpoint 229, flat payload names
+
+`RowAt.absentBefore` uses the checker pattern scope to recover absence
+before a row. With a parent reflecting absence, `flatLocalLoss` then
+locates any new conflict in the selected constructor's binding list.
+`FieldWrites.boundNames` proves that every spelling on that list
+remains visible after all writes, including repeated spellings.
+
+`FieldWrites.reflects` still needs absence in the checker row to
+imply absence after the selected field writes. The existing
+`Exports` direction alone does not give that implication. No new
+assumption was added to the sketch. There are 15 open obligations.
+
+### Checkpoint 228, isolate the match-arm scope transition
+
+The sibling proofs in `BodyExprVisitContext` now retain the full
+checker body and owner. Projecting that pair gives the existing
+caller conclusions. `VisitPath.localsOrArm` uses the same equalities
+for tuples, arguments, pairs, membership probes and skipped prefixes.
+
+A failure to reflect local absence implies an `ArmLocalConflict`.
+The witness includes a parent that reflects absence, a checker
+row, an arm context and a child that fails to reflect absence.
+This is a disjunction, with no assumed exclusion of such witnesses.
+In particular a flat arm selection still needs to line up its
+bindings with the original checker row. There are 15 open obligations.
+
+### Checkpoint 227, local absence at statement and block boundaries
+
+`statementLocals` follows the actual suffix and uses the records
+lane's exclusion of `LocalConflict` at an action move. `Boundary.locals`
+covers predicate results, initializers, guards, require-let scrutinees
+and returned values, including a failed action probe.
+`NameVisit.locals` transports the invariant through named block
+prefixes, preserving the old scope for an initializer and adding the
+name for later visits. There are 15 open obligations.
+
+### Checkpoint 226, declaration-order shorthand reads
+
+`BodyUse.shortSources` uses the actual prefix to identify the
+checker scope. A visible local writes its spelling, including
+`self`. With no checker local, the scan rules out constants and
+atoms. The remaining constructor uses a registered, empty payload
+at the recorded index. `BodyUse.orderedFields` instantiates
+`BodyRecords.RecordScan.orderedRow` for ordinary and computed
+spread scopes, including the receiver fallback and local precedence.
+
+This still takes `ReflectsLocals` for the free-name case, the row
+scan, and translations of the explicit children. The expression
+induction has to supply those inputs. There are 15 open obligations.
+
+### Checkpoint 225, committed shorthand writes
+
+Merged the records proofs at `41fd69ecb`. Their `Visit` requires
+a full expression check. `BodyUse.nameWrite` uses the body endpoint
+instead, so the same argument applies on a left-first inner check.
+`BodyUse.shortWrite` takes the records lane's `RowChecks`, `FieldRoute`
+and `RecordScan.shortResolution` and follows the identifier write
+through source-order siblings, a spread or constructor tag, and
+the enclosing run. There are 15 open obligations.
+
+### Checkpoint 224, explicit struct fields
+
+`FieldsBuilt.published` recovers the checker loop for ordinary and
+specialized declarations from the records lane's `FieldPublication`.
+A reserved row uses the empty loop. `BodyUse.rowWork` combines
+`checkedPublications` at the final table with `VisitPath.afterExit`
+at the struct body. This supplies both parts of `RowWork` for the
+existing explicit-field and spread translation, including fresh owners.
+
+The sketch now invokes that proof directly. Only variants and
+shorthand remain in `recordFields`. There are 15 open obligations.
+
+### Checkpoint 223, stored and derived field recording
+
+`fieldOwner` uses the same interval for a stored field as for its
+base. This retains the owner's row even if the base allocated it.
+On a miss, `ScanTrace.fieldClean` obtains conflict freedom at the
+field identifier. The base check preserves the caller, recording flag
+and owner, so the derived function write reaches the effective read.
+This discharges `fieldOwner`. The translation of a derived call
+remains separate, as does deriving the scan trace. There are 15
+open obligations.
+
+### Checkpoint 222, path recording and constructor rows
+
+`IntervalGap.impossible` exhausts the visit constructors.
+`VisitPath.afterExit` places each successful expression body exit
+before the final state of the selected run. It applies to full and
+intrinsic checks and needs no scan premise.
+
+This closes two obligations. `pathRecorded` transports the actual
+resolution write using the existing `ScanTrace` for conflict
+freedom. Deriving that trace remains the separate `scanVisits`
+obligation. `ctorPayload` transports every allocated constructor
+row, including a fresh unlisted owner, from the body exit. Neither
+proof changes a judgment or the selection. There are 16 open
+obligations.
+
+### Checkpoint 221, typed prefix resolution intervals
+
+`VisitPath.typedInterval` handles each typed accumulator from
+its enclosing run, including a skipped left prefix. A kept hint
+checks both operands in source order. An inferred pair or sibling
+uses the actual full or intrinsic check. There are 18 open obligations.
+
+### Checkpoint 220, Boolean and arithmetic prefix intervals
+
+`VisitPath.logicalInterval` and `VisitPath.arithmeticInterval`
+recover the enclosing check for skipped prefixes. The continuation
+includes all right operands still to run. The coverage and interval
+proofs share `VisitPath.logicalFlat` to rule out skipped implication
+nodes. There are 18 open obligations.
+
+### Checkpoint 219, match arms and paired operands
+
+`IntervalGap.arm` follows the selected row through scope exit,
+the remaining arms in checker order and exhaustiveness. For
+`PairOrder.exitInterval`, a left-first pair uses the intrinsic
+right check. A right-first pair uses both full wrappers. The
+interval for an ordinary pair includes the final binary operation.
+There are 18 open obligations.
+
+### Checkpoint 218, argument and sequence intervals
+
+`IntervalGap.argument` covers every `Slot` constructor. An explicit
+initializer crosses later fields and any spread check. A spread
+uses its own terminal check. For a binder-free sequence accumulator
+the filter precedes the value, and both precede scope exit.
+There are 18 open obligations.
+
+### Checkpoint 217, conditional resolution intervals
+
+`IfPrefix.blockAfter` locates the first then-block after the
+actual guard and follows the rest of the flattened chain. Both
+the guard and nested then-block visits inherit that interval.
+`ElsePosition.exitInterval` accounts for a terminal else that
+supplied the seed before the guard or ran after the block.
+There are 18 open obligations.
+
+### Checkpoint 216, nested block resolution intervals
+
+`NameVisit.exitInterval` follows the exact binding prefix to a
+right-hand side or tail. For an initializer it accounts for the
+pattern and all remaining statements. `NameVisit.blockInterval`
+also crosses the matching scope exit, so it applies to a standalone
+block and a then-block. There are 18 open obligations.
+
+### Checkpoint 215, seeded collection resolution intervals
+
+`ListPosition.exitInterval` locates a sequence or set element
+in the actual inferred order. A selected seed must survive the
+entire loop. A later element needs its own suffix, with no new
+check at the reused seed. The set result also covers direct
+membership descent through a literal set. There are 18 open
+obligations.
+
+### Checkpoint 214, tuple and map resolution intervals
+
+`Element.exitInterval` follows the remaining tuple elements from
+the chosen check. `RowPosition.exitInterval` also includes the
+current value when the selected expression is a map key. It works
+for a direct value and for a value under the duplicate-key guard.
+There are 18 open obligations.
+
+### Checkpoint 213, membership resolution intervals
+
+`MemberOrder.intervals` gives the probe's body interval and the
+full container check in both evaluation orders. For a bit-vector
+probe it uses the actual intrinsic exit. A range bound can use
+the container's continuation even if translation jumps straight
+to the bound. These cases still need the final nested-visit split
+for `pathRecorded`. There are 18 open obligations.
+
+### Checkpoint 212, nested resolution intervals
+
+`VisitPath.intervalOfGaps` rules out all statement boundaries as
+first failures, using the successful checker run and selection. The
+remaining `pathRecorded` goal in the sketch concerns a nested
+visit whose enclosing value checks already have their intervals.
+Both full and intrinsic checks supply a body interval. The direct
+lemmas cover projection, unary, index, range and scrutinee visits,
+including the resolution write after a derived-field lookup. There
+are 18 open obligations.
+
+### Checkpoint 211, statement continuations for path reads
+
+`Boundary.followed` places the actual expression exit before the
+end of the selected recording. It uses `BodyRecords.rootEnd` for
+the committed visit, then cuts the statement suffix at the expression
+check. This includes the pattern check after a let, the refutability
+check after a matching guard, and the action probe before a returned
+value. Nested visits still need the interval to their enclosing
+boundary. There are 18 open obligations.
+
+### Checkpoint 210, path writes and instance conflicts
+
+`VisitPath.pathWrite` obtains the resolution write at the path span
+in either recording mode, including the constant check after the
+write. `VisitPath.anchored` exposes the actual full or intrinsic
+check used by the slot proof. That same committed address excludes
+instance shadowing for ordinary writes. For specialized writes, a
+missing final entry would itself be uncontested, contradicting
+preservation. `VisitPath.resolution` still needs a resolution frame
+from the body exit to the final state. There are 18 open obligations.
+
+### Checkpoint 209, path conflict checks
+
+`ScanTrace.pathClean` projects a successful scan to the resolution
+check at the path span for both simple and generic member paths.
+Expected-type shortcuts can only skip integer literals. The selected
+owner depends on final instance-table membership. Transport to the
+actual write still needs the recording interval and exclusion of
+shadowing entries for ordinary writes. There are 18 open obligations.
+
+### Checkpoint 208, type history closed
+
+`Initializers.keep` threads the incoming slot through the earlier
+fields and the saved slot through later ones. `RowEnd.keep` covers
+both exits, with or without a final spread. `StructSlot.enclosed`
+therefore covers the two positions left by `VisitGap.remaining`.
+
+`visitSites` eliminates the first missing boundary at every expression
+scope. `typeHistory` uses the selected roots and successful scan to
+recover the recorded type for each successful inner visit. Both are
+audited. The sketch now has 18 named obligations, down from 19.
+`recordFields` still concerns translation of the struct itself,
+including shorthand and unlisted declaration owners.
+
+### Checkpoint 207, struct preparation and spread bases
+
+`Anchored.recordChild` isolates a source field or the last spread in
+the occurrence walk using `BodyLayout.Operand.focusItem`. It uses the
+checker input and depth from the expression slot. `recordStartSlots`
+carries the saved address past the overrides, including shorthand, so
+`Anchored.spread` covers the base. `recordFirstSlots` stops before the
+overrides for the remaining explicit initializer case. There are
+19 open obligations.
+
+### Checkpoint 206, exhaustive first-gap reduction
+
+`VisitGap.remaining` splits every `VisitPath` constructor. It eliminates
+the typed cases, including skipped parents, and all non-struct slots.
+A guarded map value reuses its row position. A held field changes the
+scope but keeps the caller and struct slot. The sketch now invokes
+this reduction before the single `typeHistory` admission.
+
+Exactly two `Slot` constructors remain in `StructSlot`.
+
+* `initializer` needs preservation past the other fields and optional
+  spread, starting at the explicit field's checker input.
+* `spread` needs the state after record preparation and the initializer
+  list, then preservation of the checked base through the parent exit.
+
+The enclosing caller and parent check are already available in both
+cases. There are 19 open obligations, including `typeHistory`.
+
+### Checkpoint 205, inferred pairs and sibling checks
+
+`PairSite.ordered` handles all four operand positions, including a
+right-first check that supplies the left hint. `FoldSite.sibling`
+uses the actual inner check and the state preserved by the join.
+`VisitGap.typedOrder` and `VisitGap.typedSibling` apply those arguments
+at the first pair and at later accumulators, including skipped parents.
+There are 19 open obligations.
+
+### Checkpoint 204, typed operands with a kept hint
+
+`VisitGap.typedLeft` and `VisitGap.typedRight` cover both parent forms.
+The right check starts after either the first left check or the full
+typed prefix. The latter has a unique value and exit by
+`TypedOp.Spine.sameExit`. The existing recording proof now lives beside
+that theorem, so both sibling and expected-type visits can reuse it.
+There are 19 open obligations.
+
+### Checkpoint 203, shared binary child intervals
+
+`VisitPath.typedPair` recovers the checker spine and the same two
+source intervals for a regular parent or a skipped accumulator.
+`PairSite` factors the left and right slot arguments used by the
+logical and arithmetic chains. It retains the original caller even
+when the immediate parent has no wrapper. There are 19 open obligations.
+
+### Checkpoint 202, skipped typed accumulators
+
+`FoldStep` covers both a direct right check and a typed step followed
+by its binary value check. `VisitPath.typedSite` uses that preservation
+to recover the actual typed accumulator at a skipped prefix with its
+original expectation and depth. Individual typed operand positions
+still need to use that interval. There are 19 open obligations.
+
+### Checkpoint 201, operand gaps under skipped binary parents
+
+`VisitGap.noDirect` now excludes left and right operand gaps for
+Boolean and arithmetic chains even when the parent is skipped.
+The left leaf of a flattened arithmetic chain must belong to a
+skipped node. Each right operand uses the prefix exit and the
+recording mode of its own checker run. Typed chains remain separate.
+There are 19 open obligations.
+
+### Checkpoint 200, checker depth at skipped visits
+
+`VisitPath.flatParent` and `VisitPath.typedAncestor` retain equality
+of the skipped and enclosing checker depths. The earlier projections
+keep their signatures. `VisitPath.logicalSite` and
+`VisitPath.arithmeticSite` use the actual parent to recover the
+skipped interval and branch at precisely that depth. A skipped
+implication contradicts the ordinary left depth. There are 19 open
+obligations.
+
+### Checkpoint 199, descending through skipped prefixes
+
+`FoldSite.left` protects the saved slot through the right sibling.
+`FoldSite.right` preserves the incoming slot through the left interval.
+The two prefix inductions carry the actual checker tree and exit
+state through any number of skipped left branches. There are 19 open
+obligations.
+
+### Checkpoint 198, left operands and skipped intervals
+
+`FoldSite` retains a committed boundary for an interval whose root
+may have no expression check. `Anchored.foldLeft` obtains it by
+protecting the left write across the right operand. For an actual
+Boolean leaf, `Anchored.logicLeft` recovers the full check there.
+There are 19 open obligations.
+
+### Checkpoint 197, right operands of arithmetic chains
+
+`ArithSpine.sameExit` proves agreement on the scalar hint and
+the state left by a prefix. `Anchored.arithRight` uses the shared
+arithmetic replay spine with the same slot proof as Boolean chains.
+`VisitGap.noDirect` rules out right operands for both kinds when
+the parent is a value visit. Descents through skipped intermediate
+nodes are still open. There are 19 open obligations.
+
+### Checkpoint 196, right operands of Boolean chains
+
+`Anchored.foldRight` uses the replay spine at `8d73e117` and its
+`intervalSpine` to preserve the incoming slot across a flattened
+prefix. `Spine.sameExit` recovers the precise state for the logical
+right operand. An implication's left operand keeps its ordinary
+depth even when it is itself an implication. There are 19 open
+obligations.
+
+### Checkpoint 195, paired visits in type history
+
+`VisitGap.noDirect` now excludes paired arithmetic, comparisons,
+subset under its temporary, and inferred typed operands with a direct
+value parent. Caller agreement transfers the boundary for either exit.
+The replay proof at `8d73e117` uses the same occurrence split and
+checker intervals. Its existential operand does not identify the
+input required by `PairPosition`, so we keep that position throughout.
+Flattened typed prefixes still need their own descent. There are
+19 open obligations.
+
+### Checkpoint 194, all paired positions
+
+`Anchored.pairRight` keeps a right-first write through the left check.
+`Anchored.paired` covers all four `PairPosition` constructors. The
+successful left run supplies the sibling depth, so this requires
+no added fuel premise. There are 19 open obligations.
+
+### Checkpoint 193, left operand slot preservation
+
+`Anchored.pairLeft` splits the source walk once for both orders.
+A right-first interval preserves the incoming slot. A later sibling
+check preserves the saved left write. The shared binary result frame
+covers the final value check. There are 19 open obligations.
+
+### Checkpoint 192, actual sibling checks
+
+`UsesPair.body` exposes the pair check already used for sibling
+retention. `Anchored.bodyRun` uses the shared `ValueRun` to recover
+the body for either exit. `Anchored.pairSibling` now gets the right
+operand's inner check from that run and the left position, without a
+full expected-value check. There are 19 open obligations.
+
+### Checkpoint 191, order of paired operand checks
+
+`PairOrder.leftRuns` and `PairOrder.rightRun` rule out conflicting
+orders using the checker's context probes. For a right-first pair,
+the right check fixes the state and the exact hint for the left,
+including the bit-vector literal case. There are 19 open obligations.
+
+### Checkpoint 190, first then-block visits
+
+`Anchored.ifThen` covers a name initializer or tail under the first
+guard of a flattened conditional. The parent supplies the committed
+boundary and the occurrence budget, while `NameVisit` supplies the
+lexical scope and slot. `VisitGap.noDirect` now rules out that missing
+child for either checker exit. There are 19 open obligations.
+
+### Checkpoint 189, first then-block in flattened conditionals
+
+`IfSeed.laterIndex` rules out seeding row zero. Consequently
+`IfSeed.beforeGuard` no longer needs the first block to be disjoint.
+`afterThenSlot` follows the pending check through the remaining rows,
+the optional final check and the closing writes. It shares the last
+two steps with the guard proof. There are 19 open obligations.
+
+### Checkpoint 188, nested value blocks
+
+`NameVisit.blockKeep` carries the saved address through scope exit.
+`Anchored.blockChild` and `VisitGap.noDirect` now cover initializers
+and tails in value blocks under either parent exit. The child keeps
+its extended lexical context. There are 19 open obligations.
+
+### Checkpoint 187, slot survival through value statements
+
+`NameVisit.keep` splits the occurrence budget at the visited name.
+For an initializer the annotation preserves the incoming slot, then
+pattern binding and the remaining statements preserve the saved write.
+For a tail every binding precedes the write. Neither case requires an
+expected block type. There are 19 open obligations.
+
+### Checkpoint 186, checked positions inside named blocks
+
+`NameVisit.checked` follows successful bindings to the exact initializer
+or tail check. `NameVisit.sameCaller` permits changes to the bound names
+while retaining the caller. `NameVisit.cost` accounts for a nested
+occurrence in the statement suffix. There are 19 open obligations.
+
+### Checkpoint 185, terminal alternative coverage
+
+`Anchored.terminalElse` uses the shared chain cost to pay for the
+expression the checker visits. `DirectParent.fallback` covers a direct
+alternative and `DirectParent.ifElseTail` covers the tail of a stripped
+empty block. Both now contradict a missing visit in `typeHistory`.
+There are 19 open obligations.
+
+### Checkpoint 184, early and late alternative writes
+
+`ElsePosition.keep` protects a nested write across the guard and
+then-block for an early alternative. For a late alternative, those
+checks instead preserve the incoming slot until the alternative runs.
+Both orders include the final `Closing` check. There are 19 open
+obligations.
+
+### Checkpoint 183, terminal conditional suffix
+
+`IfPrefix.finish` follows the single loop iteration through the guard
+and then-block. When the hint changed, the remaining work is exactly
+`Closing` with no nested spans. Otherwise the checker first evaluates
+the alternative under the expectation inferred from the block.
+There are 19 open obligations.
+
+### Checkpoint 182, first row and final alternative at loop entry
+
+The expression-local `IfSeed.resume` and `IfChain.resume` now retain
+an empty first then-block slot. In a single-row chain, the final
+alternative is pending exactly when the hint equals the original
+expectation. Both facts reuse `IfSeed.laterIndex`, the checker proof
+that the first block cannot win the seed search. There are 19 open
+obligations.
+
+### Checkpoint 181, terminal alternative input
+
+`IfPrefix.terminal` excludes an early then-block when the conditional
+has just one guard. `ElsePosition.guardInput` identifies the state
+at that guard. It is the early alternative’s output when that
+alternative supplied the sibling type, and the initial state otherwise.
+The alternative’s recording still needs to survive the suffix.
+There are 19 open obligations.
+
+### Checkpoint 180, first conditional guard coverage
+
+`Anchored.ifGuard` connects the prefix, guard and suffix at both
+parent exits. `VisitGap.noDirect` excludes `VisitPath.ifGuard`,
+including nested guard writes when inference ran another branch
+first. The conditional branch bodies and flattened prefixes still
+need coverage for `typeHistory`. There are 19 open obligations.
+
+### Checkpoint 179, guard slot through the conditional suffix
+
+`afterGuardSlot` starts at the selected guard’s output and follows
+the shared `Conditions.loop` through both checked and reused blocks.
+The final alternative may already have supplied the seed. The shared
+`closeSafe` handles the writes to nested conditional spans.
+There are 19 open obligations.
+
+### Checkpoint 178, conditional seed preservation
+
+`IfChain.away` uses #440’s `Chain.cost` to exclude all flattened
+rows, nested type writes and the final alternative from a protected
+slot. `IfSeed.beforeGuard` applies that separation to the block or
+expression checked before the guard. There are 19 open obligations.
+
+### Checkpoint 177, conditional guard input
+
+`IfChain.shared` converts the visit cursor to #440’s `Chain`.
+`IfChain.resume` uses `Chain.unique` to align the flattened rows,
+nested spans and stripped alternative with the actual checker run.
+`IfSeed.resume` recovers the continuation at the guard input even
+when a later block or the final alternative ran first. The remaining
+`typeHistory` proof needs slot preservation through this continuation.
+There are 19 open obligations.
+
+### Checkpoint 176, sequence comprehension leaves
+
+At a binder-free `seqOf` leaf the occurrence walk counts the value
+before the optional filter. `Anchored.seqFilter` preserves the filter
+write across the value check. `Anchored.seqValue` recovers the input
+after the filter, including when it is absent. Both proofs follow
+the checker through scope exit and retain the enclosing caller.
+There are 19 open obligations.
+
+### Checkpoint 175, recording through match arms
+
+`Anchored.arm` applies #440’s `ValueArms.separate` to the actual
+arm order. The prefix and suffix preserve the nested write through
+pattern scopes and the exhaustiveness check. `ArmContext.sameCaller`
+retains the enclosing caller through ordered and flat bindings.
+`VisitGap.noDirect` excludes these arm visits. There are 19 open
+obligations.
+
+### Checkpoint 174, match arm schedule alignment
+
+`armOrder.unique` fixes the checker order for one input state and
+expectation. `Prefix.remaining` and `RowAt.suffix` recover the
+remaining checks after the chosen arm, including its scope exit and
+the final exhaustiveness check. The proof works for a later source
+arm selected first for inference. There are 19 open obligations.
+
+### Checkpoint 173, match scrutinee recording
+
+`Anchored.scrutinee` uses the shared `MatchSlot` cost, separation and
+value lemmas from #440. `During.viaValueRun` carries a nested snapshot
+through either checker exit via `ValueRun.finish`. `VisitGap.noDirect`
+now excludes scrutinees independently of the order in which the checker
+visits the arms. There are 19 open obligations.
+
+### Checkpoint 172, map visit coverage
+
+`Anchored.mapElement` derives the selected run from the map body
+for either parent exit. `VisitGap.noDirect` excludes both direct
+entries and the deeper context of the #493 value guard. The latter
+uses caller agreement in `DirectParent.guarded`. The guard adds no
+checker visit. There are 19 open obligations.
+
+### Checkpoint 171, key and value recording through map rows
+
+`RowPosition.run` recovers the exact key or value check from `Rows`,
+including the inferred expectations after each preceding row.
+`RowPosition.keep` carries the selected write through the rest of
+the row and the map. `RowPosition.cost` counts the two visits per
+row separately. There are 19 open obligations.
+
+### Checkpoint 170, set and sequence visit coverage
+
+`VisitGap.noDirect` excludes the sequence and set cases of
+`VisitPath.argument`, including `Slot.member` when translation
+jumps to a set entry. `Anchored.memberElement` recovers the
+intermediate container from the checker order before applying the
+set element proof. There are 19 open obligations.
+
+### Checkpoint 169, sequence and set elements
+
+`Anchored.elements` uses the shared collection walk to take a
+descendant through either parent exit. The sequence and set cases
+recover the actual schedule from the checker body. The position
+excludes an empty list and `VisitPath.argument` supplies the
+successful child check. There are 19 open obligations.
+
+### Checkpoint 168, collection seed preservation
+
+`ListPosition.keep` compares the recorded position with the successful
+schedule. The seed's descendants survive the entire loop because a
+fresh check cannot use the cached index. For a later element, the
+seed must be at a different index, so its check preserves the input
+slot and recording flag. Conflicting seed choices contradict the
+same search result. There are 19 open obligations.
+
+### Checkpoint 167, collection loop preservation
+
+`StepPosition.keep` aligns the selected visit with the committed
+loop. Earlier checks preserve the input and recording flag, and
+later checks preserve the saved address. `Steps.preserve` requires
+disjointness only for fresh indices. The cached seed has no second
+checker call. There are 19 open obligations.
+
+### Checkpoint 166, collection occurrence isolation
+
+`ListPosition.index` recovers a valid index for both the ordinary
+loop and its inference seed. `ListPosition.isolate` uses #440's
+`Operand.focusItem` with a permutation of indices. The remaining
+occurrences must be disjoint even if another element has the same
+syntax. This is the occurrence part of the set and sequence proof.
+The checker schedule still needs to carry the slot through each
+other element. There are 19 open obligations.
+
+### Checkpoint 165, membership containers and integration
+
+`Anchored.memberContainer` derives a full check at the domain's
+actual input. It reuses the shared `Operand.intrinsicInterval` for
+a preceding bit-vector probe and preserves descendants through a
+later probe in the reverse order. `VisitGap.noDirect` now eliminates
+both `VisitPath.probe` and `VisitPath.container` from the sketch's
+remaining cases. No translation of the container is assumed. There
+are 19 open obligations.
+
+### Checkpoint 164, membership probes
+
+`Anchored.memberProbe` handles every `MemberOrder`. For full probes
+the shared `Operand.Pair.walks` separates the two occurrences. The
+container check preserves the probe's descendants when it runs last,
+and carries the initial state and recording flag when it runs first.
+The bit-vector branch instead uses `Anchored.bitProbe`. There are
+19 open obligations.
+
+### Checkpoint 163, membership checker order
+
+`MemberOrder.stages` ties the path's two inputs to the final state
+of the checker body. The bit-vector case stops at the inner probe.
+For an integer literal set with a full probe, the successful expected
+value check rules out a bit-vector type. The contextual and
+container-first cases retain opposite orders. The proof keeps the
+path's depth indices, which the shared replay result existentially
+hides. There are 19 open obligations.
 
 ### Checkpoint 162, statement initializer interiors
 

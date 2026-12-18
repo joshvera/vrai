@@ -5,15 +5,15 @@ open _root_.Surface
 open BodyLimits.Occurrence
 
 open _root_.Surface.Check (St M)
-variable {ρ : Bool}
-variable {k : FocusAt ρ} {s t : St} {u : Nat}
+variable {ρ : SlotRole}
+variable {k : FocusFor ρ} {s t : St} {u : Nat}
 
 /-- Declarations may install a new syntax source but cannot edit
 the input units or a recording during that installation. -/
 theorem State.register (h : State k s)
     (units : t.units = s.units) (mode : Mode.ofState t = Mode.ofState s)
     (ordinary : t.tyAt = s.tyAt) (mono : t.monoTy = s.monoTy)
-    (clash : t.monoClash = s.monoClash) (res : t.monoRes = s.monoRes) (ordinaryRes : t.resAt = s.resAt)
+    (clash : t.monoClash = s.monoClash) (res : reservedTables t = reservedTables s) (ordinaryRes : t.resAt = s.resAt)
     (names : Good k t.names) (consts : Good k t.consts)
     (structs : Good k t.genericStructs) (types : Good k t.genericTypes)
     (impls : Good k t.genericImpls) (builtin : Good k t.builtinImpls)

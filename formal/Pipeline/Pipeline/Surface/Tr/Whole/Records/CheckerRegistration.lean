@@ -52,24 +52,26 @@ private theorem register {mb : Check.Pending} {c : Check.Callable} {a : Signatur
     (impl : t.genericImpls = z.genericImpls) (builtin : t.builtinImpls = z.builtinImpls)
     (values : t.boundExprs = z.boundExprs) (owners : t.boundNames = z.boundNames)
     (resolutions : ResFrame z t) (plan : constantPlan t = constantPlan z)
-    (marks : t.monoClash = z.monoClash) :
+    (marks : t.monoClash = z.monoClash) (rows : t.derived = z.derived)
+    (patterns : BodyQuant.PatternTrail z t) :
     Progress b r t := by
+  have growth (nd : t.callableOrder.Nodup) : Growth z t := by
+    rw [order] at nd
+    have fresh := (prior.outside mb.key (List.nodup_cons.mp nd).1).1.trans absent
+    exact Growth.register fresh sig kind arity items calls queue
   have all := base.trans prior
   refine ⟨all.toEffect.trans ⟨input,cur,flags,fun _ => ⟨names,generic⟩,
-    by rw [order]; exact List.suffix_cons _ _,?_,?_⟩,
+    by rw [order]; exact List.suffix_cons _ _,?_,growth⟩,
     clear.trans all.clear,?_,?_,(fun h => (all.tables h).trans tables),
     all.bounds.trans (.same values owners),all.resolutions.trans resolutions,plan.trans all.plan,
-    all.clashes.trans (.same marks)⟩
+    all.clashes.trans (.same marks),all.getters.trans
+      ⟨by rw [rows]; exact List.Subset.refl _,fun nd h => h.transfer rows (growth nd).read⟩
+      (by rw [order]; exact List.suffix_cons _ _),all.patterns.trans patterns⟩
   · intro k hk
     have ne : mb.key ≠ k := by intro e; apply hk; rw [order,e]; exact .head _
     rw [calls,items,Std.HashMap.get?_insert,Std.HashMap.get?_insert,
       ite_eq_right (by simpa using ne),ite_eq_right (by simpa using ne)]
     exact ⟨rfl,rfl⟩
-  · intro nd
-    rw [order] at nd
-    have fresh := (prior.outside mb.key (List.nodup_cons.mp nd).1).1.trans absent
-    exact Growth.register fresh sig kind arity items calls queue
-
   · intro xs h
     rw [order,queue,List.reverse_cons,all.ledger _ h,List.map_append,List.append_assoc]
     rfl
@@ -108,7 +110,7 @@ private theorem install {n} (safe : ∀ a, Safe (Check.tyAt n a)) {u o k f sub}
     refine register (mb := mb) (a := ⟨ps,f.kind == .action,ret⟩)
       (c := match f.kind with | .fn => .fn ps ret | .action => .action ps ret)
       base valid miss pre ?_ ?_ h.2 ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl (.same rfl rfl rfl rfl rfl rfl rfl) rfl rfl rfl rfl
-      (.same rfl rfl rfl) rfl rfl
+      (.same rfl rfl rfl) rfl rfl rfl (.same rfl rfl rfl)
     · cases f.kind <;> rfl
     · dsimp only [mb]; cases f.kind <;> rfl
     · dsimp only [mb] at *

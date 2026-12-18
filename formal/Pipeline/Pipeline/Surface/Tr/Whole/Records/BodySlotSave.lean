@@ -53,7 +53,7 @@ theorem absent (p : Phases w) (inj : BodyLimits.SpanInjective st) (uniq : Pass.U
         have bad : (localMode v.job q.key).owner = some q.key := on.2
         rw [ordinary] at bad
         contradiction
-    have quiet : Safe (ρ := false) ⟨addr,localMode v.job q.key⟩ (checkBlock q.sig q.item) := by
+    have quiet : Safe (ρ := .expression) ⟨addr,localMode v.job q.key⟩ (checkBlock q.sig q.item) := by
       unfold checkBlock
       split
       · exact Safe.stepBlock _ _ off
@@ -77,9 +77,9 @@ structure Committed (q : Block) (e : Expr) (u st : St) : Prop where
   noShadow : (u.inMono || u.synthetic) = false →
     ∀ site, st.monoRes.get? (q.key,site) = none
 
-theorem committed (selected : BodyLimits.roots st = .ok rs)
+theorem committedWithTables (selected : BodyLimits.roots st = .ok rs)
     (visit : At w i q) (cost : Cost e.sp (bodySites q.item) 1) (localRun : Local q e u) :
-    Committed q e u st := by
+    Committed q e u st ∧ ((u.inMono || u.synthetic) = false → Vacant (some (q.key,none)) st) := by
   obtain ⟨v,pos,hit⟩ := Option.bind_eq_some_iff.mp visit.position
   have mem := List.mem_of_getElem? pos
   obtain ⟨p⟩ := phases w
@@ -124,7 +124,9 @@ theorem committed (selected : BodyLimits.roots st = .ok rs)
     have same : Mode.ofState u = m := snap.mode
     rw [← same,Mode.owner]
     simp only [Mode.ofState,key]
-  refine ⟨unit.trans eq.symm,key,checked,?_,?_,?_⟩
+  have tables (plain : (u.inMono || u.synthetic) = false) :=
+    ordinaryTables p inj uniq mem hit (show m.owner = none by simp [mode,plain])
+  refine ⟨⟨unit.trans eq.symm,key,checked,?_,?_,fun plain => (tables plain).owner⟩,tables⟩
   · intro active
     have own : m.owner = some q.key := by simp [mode,active]
     have clear := snap.clear q.key own
@@ -137,7 +139,10 @@ theorem committed (selected : BodyLimits.roots st = .ok rs)
     simp only [save,focus,Focus.expect,Address.stored,Address.value,k,off] at saved
     rw [unit]
     exact ⟨by simpa [m] using miss,saved⟩
-  · intro plain
-    exact ordinaryVacant p inj uniq mem hit (show m.owner = none by simp [mode,plain])
+
+theorem committed (selected : BodyLimits.roots st = .ok rs)
+    (visit : At w i q) (cost : Cost e.sp (bodySites q.item) 1) (localRun : Local q e u) :
+    Committed q e u st := by
+  exact (committedWithTables selected visit cost localRun).1
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

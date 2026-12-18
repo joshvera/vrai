@@ -86,44 +86,77 @@ def Covers (n : Index.Extent) (args : List Arg) (p : M α) :=
   ∀ ⦃b : St⦄, n ≤ Index.extent b → Index.State (Index.extent b) b →
     ∀ ⦃v z⦄, p.run b = .ok (v,z) → Trace args b z
 
+-- Argument expressions cannot occupy the dispatch name. Unlike the
+-- type-only frame, the interval after the last argument can include
+-- noteRes at precisely this span.
+structure FrameAt (loc : Span) (b z : St) : Prop where
+  progress : Pass.Progress true b z
+  safe : ∀ {names} {k : FocusAt names}, k.named loc → State k b → State k z
+
+variable {loc : Span}
+
+theorem FrameAt.refl (s : St) : FrameAt loc s s := ⟨.refl _,fun _ h => h⟩
+theorem FrameAt.trans (h : FrameAt loc b a) (t : FrameAt loc a z) : FrameAt loc b z :=
+  ⟨h.progress.trans t.progress,fun away s => t.safe away (h.safe away s)⟩
+
+theorem FrameAt.types (h : FrameAt loc b z) : Frame b z :=
+  ⟨h.progress,fun s => h.safe trivial s⟩
+
+theorem frameAt [Support α] {p : M α} {v}
+    (early : Pass.Safe p) (later : ∀ {names} {k : FocusAt names}, k.named loc → Slots.Safe k p)
+    (run : p.run b = .ok (v,z)) : FrameAt loc b z :=
+  ⟨early.progress run,fun away h => (later away h run).1⟩
+
+def TraceAt (loc : Span) (args : List Arg) (b z : St) :=
+  ∃ a u, FrameAt loc b a ∧ Index.State (Index.extent a) a ∧ Order a (values args) u ∧ FrameAt loc u z
+
+theorem TraceAt.types (h : TraceAt loc args b z) : Trace args b z := by
+  obtain ⟨_,_,first,valid,order,last⟩ := h
+  exact ⟨_,_,first.types,valid,order,last.types⟩
+
+def CoversAt (loc : Span) (n : Index.Extent) (args : List Arg) (p : M α) :=
+  ∀ ⦃b : St⦄, n ≤ Index.extent b → Index.State (Index.extent b) b →
+    ∀ ⦃v z⦄, p.run b = .ok (v,z) → TraceAt loc args b z
+
 namespace Covers
 variable {p : M α} {f : α → M β}
 
 theorem before [Support α] [Index.Bound α] (index : Index.Safe n p)
-    (early : Pass.Safe p) (later : ∀ {k : Focus}, Slots.Safe k p)
-    (next : ∀ x m, n ≤ m → Index.Good m x → Covers m args (f x)) :
-    Covers n args (p >>= f) := by
+    (early : Pass.Safe p) (later : ∀ {names} {k : FocusAt names}, k.named loc → Slots.Safe k p)
+    (next : ∀ x m, n ≤ m → Index.Good m x → CoversAt loc m args (f x)) :
+    CoversAt loc n args (p >>= f) := by
   intro b le valid v z run
   obtain ⟨x,_,pre,rest⟩ := bindRun run
   obtain ⟨big,ok,h⟩ := index le valid pre
   obtain ⟨_,_,start,tail⟩ := next x _ big h (Index.Extent.refl _) ok rest
-  exact ⟨_,_,(frame early (@later) pre).trans start,tail⟩
+  exact ⟨_,_,(frameAt early (@later) pre).trans start,tail⟩
 
 theorem read {f : St → M α}
     (next : ∀ b, n ≤ Index.extent b → Index.State (Index.extent b) b →
-      Covers (Index.extent b) args (f b)) :
-    Covers n args (get >>= f) :=
+      CoversAt loc (Index.extent b) args (f b)) :
+    CoversAt loc n args (get >>= f) :=
   fun {b} le valid => next b le valid (Index.Extent.refl _) valid
 
-theorem after [Support β] (hit : Covers n args p)
-    (early : ∀ x, Pass.Safe (f x)) (later : ∀ {k : Focus} x, Slots.Safe k (f x)) :
-    Covers n args (p >>= f) := by
+theorem after [Support β] (hit : CoversAt loc n args p)
+    (early : ∀ x, Pass.Safe (f x))
+    (later : ∀ {names} {k : FocusAt names}, k.named loc → ∀ x, Slots.Safe k (f x)) :
+    CoversAt loc n args (p >>= f) := by
   intro b le valid v z run
   obtain ⟨x,_,start,post⟩ := bindRun run
   obtain ⟨_,_,first,ready,ord,tail⟩ := hit le valid start
-  exact ⟨_,_,first,ready,ord,tail.trans (frame (early x) (fun {k} => @later k x) post)⟩
+  exact ⟨_,_,first,ready,ord,tail.trans (frameAt (early x) (fun away => later away x) post)⟩
 
 theorem checked (types : Index.Good n ps) :
-    Covers n args (Check.callArgsAt d args ps name s) := by
+    CoversAt loc n args (Check.callArgsAt d args ps name s) := by
   intro b le valid vs z run
   exact ⟨_,_,.refl _,valid,order run valid (Index.Bound.more le types),.refl _⟩
 
-theorem failure {msg} : Covers n args (Check.err (α := α) s msg) := by
+theorem failure {msg} : CoversAt loc n args (Check.err (α := α) s msg) := by
   intro b le valid v z run; contradiction
 
 theorem selfCall {v : V} {m : Ident} {key : String} {out}
     (run : (Check.selfCallAt d v m key args s).run b = .ok (some out,z))
-    (valid : Index.State (Index.extent b) b) : Trace args b z := by
+    (valid : Index.State (Index.extent b) b) : TraceAt m.span args b z := by
   cases d with
   | zero => rw [Check.selfCallAt] at run; contradiction
   | succ d =>
@@ -137,50 +170,51 @@ theorem selfCall {v : V} {m : Ident} {key : String} {out}
     · cases rest
     obtain ⟨_,_,argsRun,post⟩ := bindRun rest
     have types : Index.Good (Index.extent b) ps.tail := by checker_index
-    refine ⟨_,_,.refl _,valid,order argsRun valid types,frame ?_ ?_ post⟩
+    refine ⟨_,_,.refl _,valid,order argsRun valid types,frameAt ?_ ?_ post⟩
     · checker_effect
-    intro k
+    intro names k clear
     checker_slots
 
 theorem viaSelf {v : V} {m : Ident} {key : String} {f : Option V → M V}
     (none : ∀ (b z : St) (a : V), (f .none).run b ≠ .ok (a,z))
-    (some : ∀ x, Pass.Safe (f (.some x))) (safe : ∀ {k : Focus} x, Slots.Safe k (f (.some x))) :
-    Covers n args (Check.selfCallAt d v m key args s >>= f) := by
+    (some : ∀ x, Pass.Safe (f (.some x)))
+    (safe : ∀ {names} {k : FocusAt names}, k.named m.span → ∀ x, Slots.Safe k (f (.some x))) :
+    CoversAt m.span n args (Check.selfCallAt d v m key args s >>= f) := by
   intro b le valid a z run
   obtain ⟨x,_,first,last⟩ := bindRun run
   cases x with
   | none => exact False.elim (none _ _ _ last)
   | some x =>
     obtain ⟨_,_,pre,start,ord,tail⟩ := selfCall first valid
-    exact ⟨_,_,pre,start,ord,tail.trans (frame (some x) (fun {k} => @safe k x) last)⟩
+    exact ⟨_,_,pre,start,ord,tail.trans (frameAt (some x) (fun away => safe away x) last)⟩
 
 theorem single {e : Expr} {id : Option Ident} {w}
     (types : Index.Good n w) :
-    Covers n [.mk id e] (Check.exprAt d e w) := by
+    CoversAt loc n [.mk id e] (Check.exprAt d e w) := by
   intro b le valid a z run
   exact ⟨_,_,.refl _,valid,.cons run (Index.Bound.more le types) .nil,.refl _⟩
 
-theorem stopped {msg} : Covers n args (Check.err s msg >>= f) := by
+theorem stopped {msg} : CoversAt loc n args (Check.err s msg >>= f) := by
   intro b le valid v z run
   obtain ⟨_,_,bad,_⟩ := bindRun run
   contradiction
 
-theorem positions {f : Unit → M α} (next : Covers n args (f ())) :
-    Covers n args (Check.positional args >>= f) := by
+theorem positions {f : Unit → M α} (next : CoversAt loc n args (f ())) :
+    CoversAt loc n args (Check.positional args >>= f) := by
   intro b le valid v z run
   obtain ⟨⟨⟩,_,start,rest⟩ := bindRun run
   cases positional start
   exact next le valid rest
 
 theorem branch {q : Prop} [Decidable q] {p' : M α}
-    (yes : Covers n args p) (no : Covers n args p') :
-    Covers n args (if q then p else p') := by split <;> assumption
+    (yes : CoversAt loc n args p) (no : CoversAt loc n args p') :
+    CoversAt loc n args (if q then p else p') := by split <;> assumption
 
 /-- The maps intrinsic checks its two set arguments directly, in order. -/
 theorem pair {x y : Expr} {i j} {f : V → V → M V}
     (early : ∀ a b, Pass.Safe (f a b))
-    (later : ∀ {k : Focus} a b, Slots.Safe k (f a b)) :
-    Covers n [.mk i x,.mk j y] (do
+    (later : ∀ {names} {k : FocusAt names}, k.named loc → ∀ a b, Slots.Safe k (f a b)) :
+    CoversAt loc n [.mk i x,.mk j y] (do
       let a ← Check.exprAt d x none
       let b ← Check.exprAt d y none
       f a b) := by
@@ -188,15 +222,15 @@ theorem pair {x y : Expr} {i j} {f : V → V → M V}
   obtain ⟨a,_,first,rest⟩ := bindRun run
   obtain ⟨u,_,second,last⟩ := bindRun rest
   exact ⟨_,_,.refl _,valid,.cons first Index.Good.none (.cons second Index.Good.none .nil),
-    frame (early a u) (fun {k} => @later k a u) last⟩
+    frameAt (early a u) (fun away => later away a u) last⟩
 
 end Covers
 
 private theorem start {x : Expr} {g : V → M V} {v}
     (run : (Check.exprAt d x none >>= g).run b = .ok (v,z))
     (valid : Index.State (Index.extent b) b)
-    (rest : ∀ r n, Index.Good n r → Covers n args (g r)) :
-    ∃ a w, (Check.exprAt d x none).run b = .ok (w,a) ∧ Trace args a z := by
+    (rest : ∀ r n, Index.Good n r → CoversAt loc n args (g r)) :
+    ∃ a w, (Check.exprAt d x none).run b = .ok (w,a) ∧ TraceAt loc args a z := by
   obtain ⟨w,_,recv,post⟩ := bindRun run
   obtain ⟨_,ok,good⟩ := (Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) valid recv
   exact ⟨_,_,recv,rest w _ good (Index.Extent.refl _) ok post⟩
@@ -208,7 +242,7 @@ open Lean Meta Elab Tactic in
 local elab "argument_step" : tactic => withMainContext do
   let g ← getMainGoal
   let t := (← instantiateMVars (← g.getType)).consumeMData.headBeta.consumeMData
-  unless t.isAppOf ``Covers do throwError "expected Covers {t.getAppFn.constName?}"
+  unless t.isAppOf ``CoversAt do throwError "expected CoversAt {t.getAppFn.constName?}"
   let e := t.appArg!.consumeMData.headBeta.consumeMData
   if (← matchMatcherApp? e).isSome then
     return ← replaceMainGoal (← Split.splitMatch g e)
@@ -224,17 +258,17 @@ local elab "argument_step" : tactic => withMainContext do
       (refine Covers.after (Covers.checked ?_) ?_ ?_
        · checker_index
        · intro _; checker_effect
-       · intro _ _; checker_slots)))
+       · intro _ _ away _; checker_slots)))
   | ``Check.exprAt => evalTactic (← `(tactic|
       (subst_vars
        first
        | refine Covers.after (Covers.single ?_) ?_ ?_
          · checker_index
          · intro _; checker_effect
-         · intro _ _; checker_slots
+         · intro _ _ away _; checker_slots
        | refine Covers.pair ?_ ?_
          · intro _ _; split <;> checker_effect
-         · intro _ _ _
+         · intro _ _ away _ _
            split
            · checker_slots
            · intro _ _ _ _ run
@@ -247,21 +281,21 @@ local elab "argument_step" : tactic => withMainContext do
          first | contradiction | (obtain ⟨_,_,bad,_⟩ := bindRun bad; contradiction)
        · intro _; try dsimp only
          checker_effect
-       · intro _ _; try dsimp only
+       · intro _ _ away _; try dsimp only
          checker_slots)))
   | _ => evalTactic (← `(tactic|
       (refine Covers.before ?_ ?_ ?_ ?_
        · checker_index
        · checker_effect
-       · intro _; checker_slots
+       · intro _ _ away; checker_slots
        intro val u inc good)))
 
 set_option maxHeartbeats 1700000 in
 set_option maxRecDepth 4096 in
-theorem method {x : Expr} {f : Ident} {v}
+theorem methodAt {x : Expr} {f : Ident} {v}
     (run : (Check.methodExprAt (d+1) x f args s).run b = .ok (v,z))
     (valid : Index.State (Index.extent b) b) :
-    ∃ a w, (Check.exprAt d x none).run b = .ok (w,a) ∧ Trace args a z := by
+    ∃ a w, (Check.exprAt d x none).run b = .ok (w,a) ∧ TraceAt f.span args a z := by
   rw [Check.methodExprAt.eq_def] at run
   dsimp only at run
   refine start run valid ?_
@@ -269,19 +303,26 @@ theorem method {x : Expr} {f : Ident} {v}
   intro r n good
   have _ih := Index.step d
   refine Covers.before ((Index.step d).defKey?At _ (Index.Good.val good))
-    ((Pass.step d).defKey?At _) (fun {_} => (Slots.step d).defKey?At _) ?_
+    ((Pass.step d).defKey?At _) (fun _ => (Slots.step d).defKey?At _) ?_
   intro defKey m le _
   have _eff := Pass.step d
   have _slots := Slots.step d
   repeat' argument_step
   done
 
+theorem method {x : Expr} {f : Ident} {v}
+    (run : (Check.methodExprAt (d+1) x f args s).run b = .ok (v,z))
+    (valid : Index.State (Index.extent b) b) :
+    ∃ a w, (Check.exprAt d x none).run b = .ok (w,a) ∧ Trace args a z := by
+  obtain ⟨_,_,first,trace⟩ := methodAt run valid
+  exact ⟨_,_,first,trace.types⟩
+
 set_option maxHeartbeats 1500000 in
 set_option maxRecDepth 4096 in
-theorem named {p : _root_.Surface.Path} {sp w}
+theorem namedAt {p : _root_.Surface.Path} {sp w}
     (enabled : Check.pathText p ≠ "enabled") (steps : Check.pathText p ≠ "steps_to")
     (expect : Index.Good n w) :
-    Covers n args (Check.callExprAt (d+1) (.mk (.path p) sp) args w s) := by
+    CoversAt p.span n args (Check.callExprAt (d+1) (.mk (.path p) sp) args w s) := by
   rw [Check.callExprAt.eq_def]
   dsimp only [_root_.Surface.Expr.k]
   have _ih := Index.step d
@@ -290,32 +331,45 @@ theorem named {p : _root_.Surface.Path} {sp w}
   repeat' first | argument_step | contradiction
   done
 
+theorem named {p : _root_.Surface.Path} {sp w}
+    (enabled : Check.pathText p ≠ "enabled") (steps : Check.pathText p ≠ "steps_to")
+    (expect : Index.Good n w) :
+    Covers n args (Check.callExprAt (d+1) (.mk (.path p) sp) args w s) := by
+  intro b le valid v z run
+  exact (namedAt enabled steps expect le valid run).types
+
 /-- Instantiation visits the callee's type arguments before the value
 arguments. Preserve a slot when it lies outside those type arguments. -/
 def Prepared (ts : List TypeExpr) (args : List Arg) (b z : St) : Prop :=
   ∃ a, Pass.Progress true b a ∧ (∀ {k : Focus}, Good k ts → State k b → State k a) ∧ Trace args a z
 
+def PreparedAt (loc : Span) (ts : List TypeExpr) (args : List Arg) (b z : St) : Prop :=
+  ∃ a, Pass.Progress true b a ∧
+    (∀ {names} {k : FocusAt names}, Good k ts → State k b → State k a) ∧ TraceAt loc args a z
+
 private theorem instantiate {key : String} {ts : List TypeExpr} {sp : Span}
     {g : Check.Ty → M V} {u : St} {v}
-    (start : Frame b u) (valid : Index.State (Index.extent u) u)
+    (progress : Pass.Progress true b u)
+    (start : ∀ {names} {k : FocusAt names}, State k b → State k u)
+    (valid : Index.State (Index.extent u) u)
     (run : (Check.instGenericAt d key ts sp >>= g).run u = .ok (v,z))
-    (rest : ∀ t n, Index.Good n t → Covers n args (g t)) : Prepared ts args b z := by
+    (rest : ∀ t n, Index.Good n t → CoversAt loc n args (g t)) : PreparedAt loc ts args b z := by
   obtain ⟨t,_,first,last⟩ := bindRun run
   obtain ⟨_,ok,good⟩ := (Index.step d).instGenericAt _ _ _ (Index.Extent.refl _) valid first
-  refine ⟨_,start.progress.trans (((Pass.step d).instGenericAt _ _ _).progress first),?_,
+  refine ⟨_,progress.trans (((Pass.step d).instGenericAt _ _ _).progress first),?_,
     rest t _ good (Index.Extent.refl _) ok last⟩
-  intro k clean state
-  exact ((Slots.step d).instGenericAt _ _ _ clean (start.safe state) first).1
+  intro names k clean state
+  exact ((Slots.step d).instGenericAt _ _ _ clean (start state) first).1
 
 set_option maxHeartbeats 1500000 in
 set_option maxRecDepth 4096 in
-theorem generic {p : _root_.Surface.Path} {ts mem sp w v}
+theorem genericAt {p : _root_.Surface.Path} {ts mem sp w v}
     (run : (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) sp) args w s).run b =
-      .ok (v,z)) (valid : Index.State (Index.extent b) b) : Prepared ts args b z := by
+      .ok (v,z)) (valid : Index.State (Index.extent b) b) : PreparedAt p.span ts args b z := by
   rw [Check.callExprAt.eq_def] at run
   dsimp only [_root_.Surface.Expr.k, _root_.Surface.Expr.sp] at run
   obtain ⟨key,_,first,rest⟩ := bindRun run
-  have start := frame (Pass.Safe.qualify p) (fun {_} => Slots.Safe.qualify p) first
+  have start := (Pass.Safe.qualify p).progress (b := true) first
   have ok := ((Index.Safe.qualify p) (Index.Extent.refl _) valid first).2.1
   have _ih := Index.step d
   have _eff := Pass.step d
@@ -328,12 +382,18 @@ theorem generic {p : _root_.Surface.Path} {ts mem sp w v}
     cases read
     split at last
     case isFalse => contradiction
-    refine instantiate start ok last ?_
-  case' isTrue => refine instantiate start ok more ?_
+    refine instantiate start (fun h => (Slots.Safe.qualify p h first).1) ok last ?_
+  case' isTrue => refine instantiate start (fun h => (Slots.Safe.qualify p h first).1) ok more ?_
   all_goals
     intro t m good
     repeat' argument_step
     done
+
+theorem generic {p : _root_.Surface.Path} {ts mem sp w v}
+    (run : (Check.callExprAt (d+1) (.mk (.genericPath p ts (some mem)) sp) args w s).run b =
+      .ok (v,z)) (valid : Index.State (Index.extent b) b) : Prepared ts args b z := by
+  obtain ⟨_,pre,keep,trace⟩ := genericAt run valid
+  exact ⟨_,pre,fun good h => keep good h,trace.types⟩
 
 end Arguments
 

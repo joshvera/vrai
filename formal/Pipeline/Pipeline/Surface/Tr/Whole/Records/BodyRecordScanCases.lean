@@ -1,4 +1,6 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun
 
 /-! F0019, #440. Induction over checked values with a local scan
 budget. The struct case uses the ordered field proof for all rows. -/
@@ -12,27 +14,699 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
   {depth d n fuel : Nat} {e : SExpr} {s : Span}
 
+private theorem unmarkedRequest {step r} (req : BodyEntry.Requested rs step r c) :
+    c.met = none := by
+  have bound : c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn → c.met = none := by
+    rintro rfl
+    unfold Cx.bindState
+    split <;> rfl
+  cases step with
+  | false => exact bound req.2
+  | true =>
+    rcases req with ⟨_,_,rfl⟩ | ⟨_,_,ctx⟩
+    · rfl
+    exact bound ctx
+
+private theorem unmarkedStatements {tail step ss}
+    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c) : c.met = none := by
+  induction path with
+  | root entry _ => exact unmarkedRequest entry.requested
+  | suffix _ _ move ih => exact (congrArg Cx.met (BodyStmt.moveCaller move)).trans ih
+
+/-- Ordinary descent has not yet entered the translator's marked
+recursive call. Binding a computed base changes only temporary depth. -/
+theorem ValuePath.unmarked (path : ValuePath rs Γ c d b e w fuel) : c.met = none := by
+  induction path with
+  | predicate site | returned site _ _ | rhs site _ | guard site =>
+    exact unmarkedStatements site.path
+  | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | component _ _ ih | spread _ _ _ ih
+  | written _ _ _ ih | computed _ _ _ _ ih | firstField _ _ _ _ _ ih
+  | element _ _ _ _ ih => exact ih
+
+/-- The option constructor can be resolved with braces, but the
+record scan rules it out, even when a destination is recorded. -/
+theorem Visit.scannedOwner {p args gs base}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s))) :
+    ∃ id, raw.ty = .def_ id := by
+  have checked := here.body
+  rw [Check.exprBodyAt.eq_def] at checked
+  dsimp only [Expr.k] at checked
+  cases d with
+  | zero => rw [Check.structExprAt] at checked; contradiction
+  | succ d =>
+    obtain ⟨construction,_⟩ := structChecks checked
+    cases construction with
+    | record => exact ⟨_,rfl⟩
+    | variant start ctor ctors rows complete note =>
+      have payload := here.namedPayload selected start ctor ctors rows note
+      exact here.namedOwner selected scan rfl payload
+
+/-- A conversion at a selected struct must come from an ordinary
+fallback under a specialized type. The checker cannot have written
+that destination while checking the nominal value. -/
+theorem Visit.structConversion {p args gs base}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (hit : c.wantAtRec c.unit s ≠ none) :
+    BodyExpr.Registry.FormulaOverlap c.st c.key c.unit s ∧
+    c.st.monoWant.get? (c.key,c.unit,s.lo,s.hi) = none ∧
+    c.st.wantAt.get? (c.unit,s.lo,s.hi) ≠ none ∧
+    c.st.tyAt.get? (c.unit,s.lo,s.hi) ≠ none := by
+  obtain ⟨_,ty⟩ := here.scannedOwner selected scan
+  obtain ⟨specific,miss,ordinary,written⟩ := here.conversionSources.crossed here.site
+    (here.readDef selected trivial ty) nominalSource hit
+  exact ⟨here.typeOverlap selected trivial specific ordinary,miss,written,ordinary⟩
+
+open BodyExpr.Registry BodyHistory.Slots
+
+/-- Both ordinary observations must have changed by the end of the
+second queue drain. The same history supplies the signature, formula
+and direct-body separation needed for the expression frame proof. -/
+private theorem changedSlots {g model}
+    (selected : BodyLimits.roots st = .ok rs)
+    (overlap : FormulaOverlap st c.key c.unit s)
+    (want : st.wantAt.get? (c.unit,s.lo,s.hi) ≠ none)
+    (typed : st.tyAt.get? (c.unit,s.lo,s.hi) ≠ none)
+    {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h) :
+    let k := quiet ⟨c.unit,none,s,none,none⟩
+    let a := (c.unit,s.lo,s.hi)
+    SignatureSupport k st ∧ RegisteredBodySupport k st ∧ DirectWritesApart k h ∧
+      ph.drained.tyAt.get? a ≠ h.source.tyAt.get? a ∧
+      ph.drained.wantAt.get? a ≠ h.source.wantAt.get? a := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := BodyHistory.Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  refine ⟨overlap.signatureSupport inj rfl rfl,overlap.registeredBodySupport inj rfl rfl,
+    overlap.directWritesApart ph uniq rfl rfl,?_⟩
+  rw [h.output] at typed want
+  rw [← ph.finished,BodyHistory.recordingStartOfStable (w := h)
+    (BodyHistory.resolvedInputStability h)]
+  simpa [BodyEntry.recordingStart] using And.intro typed want
+
+theorem Visit.structInterval {p args gs base g model}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (hit : c.wantAtRec c.unit s ≠ none)
+    {h : BodyHistory.History g model st} (ph : BodyHistory.Phases h) :
+    let k := quiet ⟨c.unit,none,s,none,none⟩
+    let a := (c.unit,s.lo,s.hi)
+    SignatureSupport k st ∧ RegisteredBodySupport k st ∧ DirectWritesApart k h ∧
+      ph.drained.tyAt.get? a ≠ h.source.tyAt.get? a ∧
+      ph.drained.wantAt.get? a ≠ h.source.wantAt.get? a := by
+  obtain ⟨overlap,_,want,typed⟩ := here.structConversion selected scan hit
+  rw [here.finalState] at overlap want typed
+  exact changedSlots selected overlap want typed ph
+
+open BodyExpr.Ordinary BodyHistory BodyHistory.RecordingFrame in
+/-- A child recording remains tied to the same checked path even
+when the translation context is about to change its marker. -/
+theorem Visit.slotPair {t dst u} {x : SExpr}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (slot : ValueSlot x u (d+2) b e w)
+    (site : BodyLimits.site c x.sp = .ok ()) (hit : c.wantAtRec c.unit x.sp = some dst)
+    (read : c.checkTy x.sp = .ok t) : ConversionPair t dst := by
+  apply (here.conversionSources.pairOrCrossed site read hit).resolve_right
+  rintro ⟨specific,_,ordinary,_⟩
+  have overlap := here.path.slotOverlap selected kind slot specific ordinary
+  rw [here.finalState] at overlap ordinary
+  have keep := ordinaryFrames st fun j pos =>
+    let values := pairValues (a := ⟨j,none,pos,none,none⟩) rfl
+    RecordingFrame.Rules.ofIntrinsic passive values (intrinsic passive values)
+  exact ordinary (overlap.absent selected (.inl rfl) keep.1)
+
+/-- The effective type and destination form a checked conversion
+pair. The only possible mismatch would change both ordinary slots. -/
+theorem Visit.conversionPair {t dst}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (hit : c.wantAtRec c.unit e.sp = some dst)
+    (read : c.checkTy e.sp = .ok t) : ConversionPair t dst := by
+  exact here.slotPair selected kind (ValueSlot.here here.effective) here.site hit read
+
+private theorem nominalReceiver {x : SExpr} {f v id u k}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (run : (Check.exprAt d x none).run b = .ok (v,u))
+    (scan : Scanned depth (scanCx c) k (.value x))
+    (read : c.checkTy x.sp = .ok (.def_ id)) : c.wantAtRec c.unit x.sp = none := by
+  cases hit : c.wantAtRec c.unit x.sp with
+  | none => rfl
+  | some dst =>
+    obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+    have site := scannedValueSite same ((job _ _ _).mpr scan)
+    have pair := here.slotPair selected trivial (ValueSlot.here run).field site hit read
+    exact (nominalSource pair.source).elim
+
+/-- The getter writes its resolution after the receiver returns.
+Use the receiver's own post-state for the protected child slot. -/
+theorem DerivedSite.receiverPlain {f k j id key σ}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ) :
+    c.wantAtRec c.unit e.sp = none := by
+  obtain ⟨_,_,_,_,run,_⟩ := site.checked
+  exact nominalReceiver here selected run site.scan.1 site.base
+
+/-- The child finishes immediately before the field writes its key.
+The path budget can exceed the local scan budget at a let binding. -/
+theorem DerivedSite.operand {f k j id key σ}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : k+1 ≤ fuel) :
+    ∃ i p m v u, d = i+2 ∧ Visit rs i b e none p m v u (fuel-1) Γ c σ ∧
+      (Check.noteRes f.span (.fn key)).run u = .ok ((),mid) := by
+  obtain ⟨v,u,_,_,run,ty,_,_,_,note,_⟩ := site.checked
+  have path : ValuePath rs Γ c d b e none (fuel-1) := by
+    refine .getter (f := f) (s := s) (w := w) ?_ plain site.resolved
+    rw [Nat.sub_add_cancel (by omega : 1 ≤ fuel)]
+    exact here.path
+  obtain ⟨i,p,m,ρ,dep,sub⟩ := here.operand path run (by rw [ty]; exact site.base) site.scan.1
+  have layout := site.layout
+  rw [here.finalState,← ty,sub.layout] at layout
+  cases layout
+  exact ⟨_,_,_,_,_,dep,sub,note⟩
+
+/-- The smaller checked value supplies both translations at the
+scanner's budget, including when the receiver is itself a call. -/
+theorem DerivedSite.receiverReady {f k j id key σ}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none) (fits : k+1 ≤ fuel)
+    (go : SmallerValues rs Φ Γ c d) : BodyExpr.Ready k Φ Γ c e σ := by
+  obtain ⟨i,p,m,v,u,dep,sub,_⟩ := site.operand here plain fits
+  exact go (by omega) sub (by omega) site.scan.1
+
+theorem DerivedSite.finish {f} {k j id : Nat} {key : String} {σ : Ty}
+    (site : DerivedSite c d b e f raw mid j k id key σ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (pending : c.wantAtRec c.unit e.sp = none → ∀ {ps}, c.st.callables.get? key = some (.fn ps raw.ty) →
+      PendingCall Φ Γ c b k e key σ τ) :
+    DerivedCall Φ Γ c k id e f key σ τ := by
+  obtain ⟨method,ps,sig⟩ := site.dispatch selected here
+  have free := site.receiverPlain selected here
+  have rest := pending free sig
+  have recv : ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩ := by
+    by_cases direct : DirectOperand b e
+    · exact site.receiver selected here (direct.receiver free)
+    exact rest.receiver direct
+  obtain ⟨base,term⟩ := recv
+  exact ⟨method,base,term,rest.invoke base term⟩
+
+/-- Nominal receivers cannot carry a second conversion under the
+parent's marker. The field edge supplies the recorded slot. -/
+theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ) (ty : v.ty = .def_ id) :
+    c.wantAtRec c.unit x.sp = none := by
+  exact nominalReceiver here selected base.run base.scan (by rw [Cx.checkTy,base.read,ty]; rfl)
+
+/-- The checker obtains self from the receiver slot, independent
+of the conversion marker at the enclosing projection. -/
+theorem ProjectionBase.selfInner {v σ mark}
+    (base : ProjectionBase c d b (.mk .selfValue s) v mid depth n σ)
+    (scope : BodyEntry.Scope b Γ c)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi)) :
+    BodyExpr.Ready (n - BodyLimits.Failure.charge c s) Φ Γ {c with met := mark}
+      (.mk .selfValue s) σ := by
+  obtain ⟨j,r,m,_,trace⟩ := BodyExpr.traceExpr base.run
+  have checked := trace.body
+  cases j with
+  | zero => rw [Check.exprBodyAt] at checked; contradiction
+  | succ j =>
+    obtain ⟨has,ty⟩ := BodyExpr.selfRun checked
+    have result : v = r := trace.resultEq
+    obtain ⟨x,t,name,layout,bound⟩ := scope.receiver has
+    rw [← ty,← result,base.layout] at layout
+    cases layout
+    obtain ⟨a,same,ok,_⟩ := openScan base.scan
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      have paid := (BodyLimits.Failure.valueSite ok).2
+      rw [same] at paid
+      obtain ⟨k,budget⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (Nat.sub_pos_of_lt paid))
+      change n - BodyLimits.Failure.charge c s = _ at budget
+      rw [budget]
+      refine BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨⟨.var x,.var bound⟩,?_⟩
+      rcases skip with plain | rfl
+      · exact BodyExpr.receiver (cx := {c with met := mark}) plain name bound
+      let cx := {c with met := some (c.unit,s.lo,s.hi)}
+      have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+      change cx.self = some x at name
+      change tr (k+1) Φ Γ cx _ = _
+      rw [tr]
+      simp only [marked,Bool.false_eq_true,↓reduceIte,name]
+      have value : Tm.var (Φ := Φ) (Γ := Γ) x = .ok ⟨σ,⟨.var x,.var bound⟩⟩ := by
+        unfold Tm.var
+        split <;> rename_i eq <;> rw [bound] at eq <;> cases eq
+        rfl
+      split <;> exact value
+
+theorem ProjectionBase.selfValue {v σ mark}
+    (base : ProjectionBase c d b (.mk .selfValue s) v mid depth n σ)
+    (scope : BodyEntry.Scope b Γ c) (plain : c.wantAtRec c.unit s = none) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk .selfValue s) σ := by
+  simpa [BodyLimits.Failure.charge,plain] using
+    base.selfInner (Φ := Φ) (mark := mark) scope (.inl plain)
+
+/-- Both direct receivers are read from the same checked scope.
+The converted parent supplies the marker for the smaller call. -/
+theorem Visit.directBase {x f v σ k}
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ) (direct : DirectReceiver b c x) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
+  cases direct with
+  | self plain => exact base.selfValue here.frame.scope plain
+  | path seen plain =>
+    simpa [BodyLimits.Failure.charge,plain] using
+      here.localBase (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected (.inl ⟨_,rfl⟩) base seen (.inl plain)
+
+/-- Translation needs the destination's layout at this visit. The
+checker permits distinct source and destination types at that layout. -/
+theorem Visit.destination {dst}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (hit : c.wantAtRec c.unit e.sp = some dst) :
+    ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
+      Front.lay c.st Front.layDepth dst = some τ := by
+  obtain ⟨src,stored,ok,_⟩ := BodyStmt.TypeWrite.agreement here.effective here.frame.recording
+    (here.survives selected kind)
+  have read : c.checkTy e.sp = .ok src := by rw [Cx.checkTy,stored]; rfl
+  have pair := here.conversionPair selected kind hit read
+  refine ⟨src,stored,pair,?_⟩
+  rw [here.finalState,← BodyExpr.compatibleLayout pair.compatible,
+    BodyExpr.compatibleLayout ok,here.layout]
+
+/-- The site charges every recursive conversion except the scalar
+Nat case. For Nat the comparison terminates at the first step. -/
+theorem PartsAt.ofSite {sc : Cx} {src dst}
+    (site : BodyLimits.site sc s = .ok ()) (stored : sc.tyAtRec sc.unit s = some src)
+    (hit : sc.wantAtRec sc.unit s = some dst)
+    (layout : Front.lay c.st Front.layDepth dst = some τ) : PartsAt c 64 src dst τ := by
+  refine PartsAt.ofScan (sc := sc) (s := s) ?_ layout
+  by_cases nat : dst = .nat
+  · subst dst
+    cases src <;> rfl
+  have clean := BodyExpr.siteNoClash site
+  unfold BodyLimits.site at site
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun site
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun rest
+  simp only [clean,Bool.false_eq_true,↓reduceIte,
+    BodyLimits.typed,stored] at rest
+  obtain ⟨_,_,last⟩ := BodyLimits.splitRun rest
+  simpa only [hit,bne_iff_ne.mpr nat,↓reduceIte] using last
+
+theorem Visit.conversionParts {dst}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (hit : c.wantAtRec c.unit e.sp = some dst) :
+    ∃ src, c.tyAtRec c.unit e.sp = some src ∧ ConversionPair src dst ∧
+      Front.lay c.st Front.layDepth dst = some τ ∧ PartsAt c 64 src dst τ := by
+  obtain ⟨src,stored,pair,layout⟩ := here.destination selected kind hit
+  exact ⟨src,stored,pair,layout,PartsAt.ofSite here.site stored hit layout⟩
+
+private theorem missingItem {cs : List Check.Ty} {t : Check.Ty}
+    (item : t ∈ cs) (missing : ∀ i < n, Front.lay st i t = none) :
+    Front.layAll st n cs = none := by
+  induction cs generalizing n with
+  | nil => contradiction
+  | cons v vs ih =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      rw [Front.layAll]
+      rcases List.mem_cons.mp item with rfl | tail
+      · rw [missing n (by omega)]; rfl
+      rw [ih tail (fun i h => missing i (by omega))]
+      cases Front.lay st n v <;> rfl
+
+/-- Even a singleton tuple spends depth before reaching its item,
+although the two final layouts can be equal. -/
+private theorem tupleDepth {cs : List Check.Ty} {t : Check.Ty}
+    (item : t ∈ cs)
+    (same : ∀ i, Front.lay st i (.tuple cs) = Front.lay st i t) :
+    Front.lay st n (.tuple cs) = none := by
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      have miss : Front.layAll st n cs = none := missingItem item fun i h =>
+        (same i).symm.trans (ih i (by omega))
+      rw [Front.lay,miss]; rfl
+
+/-- The component and operand cannot share a recording address.
+Agreement there would give identical layout results at every
+depth, contradicting the successful layout of the tuple. -/
+theorem Visit.tupleFresh {x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty) :
+    (some (c.unit,s.lo,s.hi) != some (c.unit,x.sp.lo,x.sp.hi)) = true := by
+  apply bne_iff_ne.mpr
+  intro eq
+  obtain ⟨lo,hi⟩ := Prod.mk.inj (Prod.mk.inj (Option.some.inj eq)).2
+  have read : c.checkTy s = .ok (.tuple cs) := by
+    have hit := base.read.trans (congrArg some ty)
+    unfold Cx.checkTy Cx.tyAtRec
+    unfold Cx.tyAtRec at hit
+    rw [lo,hi,hit]; rfl
+  have ok := (BodyStmt.TypeWrite.read here.effective here.frame.recording
+    (here.survives selected trivial) read).1
+  obtain ⟨_,_,meet⟩ := here.recorded
+  obtain ⟨accepts,eq⟩ := BodyExpr.expectedResult meet
+  have compat : Check.compatible raw.ty result.ty = true := by
+    rw [eq]
+    cases w with
+    | none => exact BodyStmt.TypeWrite.compatibleSelf _
+    | some t => exact BodyStmt.TypeWrite.coerced (accepts t rfl)
+  have miss : Front.lay c.st Front.layDepth (.tuple cs) = none :=
+    tupleDepth (List.mem_of_getElem? item) fun _ =>
+      (BodyExpr.compatibleLayout ok).trans (BodyExpr.compatibleLayout compat).symm
+  rw [← ty,base.layout] at miss
+  contradiction
+
+/-- The tuple operand has its own conversion address. Even under
+a marked projection, its actual pair must have the operand layout. -/
+theorem Visit.tupleDestination {x j pos v σ k dst}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (hit : c.wantAtRec c.unit x.sp = some dst) :
+    ConversionPair v.ty dst ∧ Front.lay c.st Front.layDepth dst = some σ ∧
+      PartsAt c 64 v.ty dst σ := by
+  obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+  have site := scannedValueSite same ((job _ _ _).mpr base.scan)
+  have read : c.checkTy x.sp = .ok v.ty := by rw [Cx.checkTy,base.read]; rfl
+  have pair := here.slotPair selected trivial (ValueSlot.here base.run).component site hit read
+  have layout := (BodyExpr.compatibleLayout pair.compatible).symm.trans base.layout
+  exact ⟨pair,layout,PartsAt.ofSite site base.read hit layout⟩
+
+/-- Re-enter a conversion when the current marker differs from
+this address. The marker can belong to an enclosing projection. -/
+theorem PartsAt.convert {k src dst}
+    (parts : PartsAt c 64 src dst τ)
+    (stored : c.tyAtRec c.unit s = some src) (hit : c.wantAtRec c.unit s = some dst)
+    (layout : Front.lay c.st Front.layDepth dst = some τ)
+    (fresh : (c.met != some (c.unit,s.lo,s.hi)) = true)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k s) = .ok ⟨τ,a⟩) :
+    ∃ a, tr (n+1) Φ Γ c (.mk k s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨a,run⟩ := inner
+  rw [tr.eq_def]
+  simp only [hit,fresh,stored,↓reduceIte]
+  by_cases scalar : dst == .nat
+  · have eq := eq_of_beq scalar
+    subst dst
+    change some Ty.int = some τ at layout
+    cases layout
+    obtain ⟨z,ok⟩ := natField (c.temp "n") a
+    exact ⟨z,by simp [run,ok,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
+  obtain ⟨z,ok⟩ := parts.meet a
+  exact ⟨z,by simp only [run,scalar,Bool.false_eq_true,↓reduceIte,ok,Bind.bind,Except.bind]⟩
+
+/-- An unannotated set literal cannot be a nominal receiver or a
+tuple. In particular the empty literal has no expected type here. -/
+theorem ProjectionBase.ready {x v σ k mark}
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (other : ∀ t, v.ty ≠ .set t)
+    (term : ∃ a, tr k Φ Γ {c with met := mark} x = .ok ⟨σ,a⟩) :
+    BodyExpr.Ready k Φ Γ {c with met := mark} x σ := by
+  refine BodyExpr.readyOfValue ?_ term
+  obtain ⟨kind,pos⟩ := x
+  rintro ⟨xs,rfl⟩
+  obtain ⟨i,r,m,_,trace⟩ := BodyExpr.traceExpr base.run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases xs with
+    | nil =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [Expr.k,List.isEmpty_nil,↓reduceIte] at body
+      contradiction
+    | cons x xs =>
+      obtain ⟨_,t,_,ty,_⟩ := BodyExpr.setRun body
+      exact other t (by rw [trace.resultEq]; exact ty)
+
+/-- The smaller call translates the operand at its own address
+only when the checker recorded a destination there. -/
+theorem Visit.tupleArgument {x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
+    (inner : let sp := if (c.wantAtRec c.unit x.sp).isSome then x.sp else s
+      ∃ a, tr (k - BodyLimits.Failure.charge c x.sp) Φ Γ
+        {c with met := some (c.unit,sp.lo,sp.hi)} x = .ok ⟨σ,a⟩) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
+  apply base.ready (fun t => by rw [ty]; intro h; contradiction)
+  cases hit : c.wantAtRec c.unit x.sp with
+  | none => simpa only [BodyLimits.Failure.charge,hit,Option.isSome_none,
+      Bool.false_eq_true,↓reduceIte,Nat.sub_zero] using inner
+  | some dst =>
+    obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom base.scan).2)
+    obtain ⟨kind,p⟩ := x
+    obtain ⟨_,layout,_⟩ := here.tupleDestination selected base hit
+    obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
+    have site := scannedValueSite same ((job _ _ _).mpr base.scan)
+    have parts : PartsAt {c with met := some (c.unit,s.lo,s.hi)} 64 v.ty dst σ :=
+      PartsAt.ofSite (c := {c with met := some (c.unit,s.lo,s.hi)}) (s := p)
+        site base.read hit layout
+    refine parts.convert base.read hit layout (here.tupleFresh selected base ty item) ?_
+    change c.wantAtRec c.unit p = some dst at hit
+    simpa only [Expr.sp,BodyLimits.Failure.charge,hit,Option.isSome_some,↓reduceIte,
+      Nat.succ_sub_one] using inner
+
+/-- A local tuple operand reads the path resolution even when
+its own destination changes both the marker and the value budget. -/
+theorem Visit.tupleLocal {p x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component (.mk (.path p) x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b (.mk (.path p) x) v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty)
+    (seen : LocalPath b p) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.path p) x) σ := by
+  apply here.tupleArgument selected base ty item
+  dsimp only [Expr.sp]
+  apply (here.localBase (Φ := Φ) selected (.inr ⟨_,_,rfl⟩) base seen ?_).1
+  by_cases plain : c.wantAtRec c.unit x = none
+  · exact .inl plain
+  right
+  simp [Option.isSome_iff_ne_none,plain]
+
+/-- A tuple-valued self expression uses the receiver slot even if
+the checker recorded a destination at the operand's address. -/
+theorem Visit.tupleSelf {x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component (.mk .selfValue x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b (.mk .selfValue x) v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk .selfValue x) σ := by
+  apply here.tupleArgument selected base ty item
+  dsimp only [Expr.sp]
+  apply (base.selfInner (Φ := Φ) here.frame.scope ?_).1
+  by_cases plain : c.wantAtRec c.unit x = none
+  · exact .inl plain
+  right
+  simp [Option.isSome_iff_ne_none,plain]
+
+theorem Visit.directTuple {x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b x v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty) (direct : DirectOperand b x) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x σ := by
+  cases direct with
+  | self => exact here.tupleSelf selected base ty item
+  | path seen => exact here.tupleLocal selected base ty item seen
+
+/-- Reassemble the translator's conversion wrapper from its marked
+recursive call. Scalar Nat and nested conversions share the same
+destination proof and consume a single translation step. -/
+theorem Visit.converted {k dst}
+    (here : Visit rs d b (.mk k s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing k)
+    (hit : c.wantAtRec c.unit s = some dst)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k s) = .ok ⟨τ,a⟩) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk k s) τ := by
+  apply BodyExpr.readyOfValue
+  · rintro ⟨es,eq⟩
+    change k = .set es at eq
+    subst k
+    contradiction
+  obtain ⟨src,stored,_,layout,parts⟩ := here.conversionParts selected kind hit
+  exact parts.convert stored hit layout (by rw [here.path.unmarked]; rfl) inner
+
+/-- A stored self projection needs no recursive translation
+hypothesis, even if the projected field has a destination. -/
+theorem Visit.convertedSelfField {x f dst}
+    (here : Visit rs (d+1) b (.mk (.field (.mk .selfValue x) f) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field (.mk .selfValue x) f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) :
+    DerivedRun d b (.mk .selfValue x) f raw mid ∨
+      BodyExpr.Ready n Φ Γ c (.mk (.field (.mk .selfValue x) f) s) τ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom scan).2)
+  refine (here.markedField (Φ := Φ) selected scan hit ?_).imp_right
+    (here.converted selected trivial hit)
+  intro v σ id base ty
+  exact (base.selfValue (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) here.frame.scope
+    (here.receiverPlain selected base ty)).2
+
+/-- At an enclosing visit the effective source of a recorded
+conversion is eligible, even when the lookups use different tables. -/
+theorem Visit.convertible {t}
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs) (kind : Enclosing e.k)
+    (hit : c.wantAtRec c.unit e.sp ≠ none)
+    (read : c.checkTy e.sp = .ok t) : ConversionSource t := by
+  obtain ⟨_,eq⟩ := Option.ne_none_iff_exists'.mp hit
+  exact (here.conversionPair selected kind eq read).source
+
+theorem Visit.conversionRead
+    (here : Visit rs d b e w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (hit : c.wantAtRec c.unit e.sp ≠ none) (kind : Enclosing e.k) :
+    ∃ t, c.checkTy e.sp = .ok t ∧ ConversionSource t := by
+  obtain ⟨_,eq⟩ := Option.ne_none_iff_exists'.mp hit
+  obtain ⟨_,stored,pair,_⟩ := here.destination selected kind eq
+  exact ⟨_,by rw [Cx.checkTy,stored]; rfl,pair.source⟩
+
+theorem Visit.structPlain {p args gs base}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s))) : c.wantAtRec c.unit s = none := by
+  apply Classical.byContradiction
+  intro hit
+  obtain ⟨_,ty⟩ := here.scannedOwner selected scan
+  exact nominalSource (here.convertible selected trivial hit (here.readDef selected trivial ty))
+
+/-- For records and variants the checker supplies the owner,
+field order, spread and conversion information at the original visit. -/
+theorem Visit.scannedStruct {p args gs base}
+    (here : Visit rs (d+1) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx d) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
+  cases d with
+  | zero =>
+    have checked := here.body
+    rw [Check.exprBodyAt.eq_def] at checked
+    dsimp only [Expr.k] at checked
+    rw [Check.structExprAt] at checked
+    contradiction
+  | succ d =>
+    exact here.orderedStruct selected (here.structPlain selected scan) fits scan smaller
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
+  receiver : ∀ {Γ c d b x field s w r m v z f τ depth n dst y σ id},
+    Visit rs (d+1) b (.mk (.field x field) s) w r m v z f Γ c τ → n+1 ≤ f →
+    Scanned depth (scanCx c) (n+1) (.value (.mk (.field x field) s)) →
+    c.wantAtRec c.unit s = some dst → ¬ DirectOperand b x →
+    ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .def_ id →
+    c.wantAtRec c.unit x.sp = none → SmallerValues rs Φ Γ c d →
+    ∃ term, tr (n-2) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} x = .ok ⟨σ,term⟩
+  tupleBase : ∀ {Γ c d b x j pos s w r m v z f τ depth n dst y σ cs},
+    Visit rs (d+1) b (.mk (.component x j pos) s) w r m v z f Γ c τ → n+1 ≤ f →
+    Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)) →
+    c.wantAtRec c.unit s = some dst → ¬ DirectOperand b x →
+    ProjectionBase c d b x y m (depth-1) (n-2) σ → y.ty = .tuple cs → cs[j]? = some r.ty →
+    SmallerValues rs Φ Γ c d →
+    let sp := if (c.wantAtRec c.unit x.sp).isSome then x.sp else s
+    ∃ term, tr (n-2 - BodyLimits.Failure.charge c x.sp) Φ Γ
+      {c with met := some (c.unit,sp.lo,sp.hi)} x = .ok ⟨σ,term⟩
+  marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
+    Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
+    Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
+    Enclosing e.k → (¬ ∃ p args gs base, e.k = .struct p args gs base) →
+    (¬ ∃ x j pos, e.k = .component x j pos) →
+    (∀ x field, e.k = .field x field → DerivedRun d b x field r m) →
+    SmallerValues rs Φ Γ c d →
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,e.sp.lo,e.sp.hi)} e = .ok ⟨τ,a⟩
   meet : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp ≠ none →
+    ¬ Enclosing e.k →
     SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
   other : ∀ {Γ c d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
     OtherValue b c e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
-  derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ},
+  derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ ps},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
     1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
-    SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) id e field key σ τ
+    c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
+    ∀ base : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,base⟩ →
+      ∃ a, inlineFn (n-1) Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
   arms : ∀ {Γ c d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
     ValuePayloadChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ) ∧
     OrderedValueChildren Φ Γ c st b d e xs w τ depth n (PendingArm Φ τ)
+
+/-- Supply the receiver side of the shared call interface locally.
+Only inlining on the very term returned by tr remains external. -/
+theorem ScanCases.pending {f id key σ ps} (laws : ScanCases rs Φ)
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none) (enough : 1 < n)
+    (site : DerivedSite c d b e f raw mid (depth-1) (n-1) id key σ)
+    (free : c.wantAtRec c.unit e.sp = none)
+    (sig : c.st.callables.get? key = some (.fn ps raw.ty))
+    (go : SmallerValues rs Φ Γ c d) : PendingCall Φ Γ c b (n-1) e key σ τ :=
+  ⟨fun _ => (site.receiverReady here plain (by omega) go).1,
+    laws.derived here fits scan plain enough site free sig⟩
+
+theorem ScanCases.component {x j pos dst} (laws : ScanCases rs Φ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.component x j pos) s) w raw mid result after fuel Γ c τ)
+    (fits : n+1 ≤ fuel)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.component x j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (go : SmallerValues rs Φ Γ c d) :
+    ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.component x j pos) s) =
+      .ok ⟨τ,a⟩ := by
+  refine here.markedComponent selected scan hit ?_
+  intro v σ cs base ty item
+  by_cases direct : DirectOperand b x
+  · exact (here.directTuple (Φ := Φ) selected base ty item direct).2
+  exact (here.tupleArgument (Φ := Φ) selected base ty item
+    (laws.tupleBase here fits scan hit direct base ty item go)).2
+
+/-- The stored branch needs only a smaller value call. A method
+still carries the actual derived checker run into dispatch. -/
+theorem ScanCases.field {x f dst} (laws : ScanCases rs Φ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.field x f) s) w raw mid result after fuel Γ c τ)
+    (fits : n+1 ≤ fuel)
+    (scan : Scanned depth (scanCx c) (n+1) (.value (.mk (.field x f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (go : SmallerValues rs Φ Γ c d) :
+    DerivedRun d b x f raw mid ∨
+      ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk (.field x f) s) =
+        .ok ⟨τ,a⟩ := by
+  refine here.markedField selected scan hit ?_
+  intro v σ id base ty
+  have free := here.receiverPlain selected base ty
+  by_cases direct : DirectOperand b x
+  · exact (here.directBase (Φ := Φ) selected base (direct.receiver free)).2
+  exact (base.ready (fun t => by rw [ty]; intro h; contradiction)
+    (laws.receiver here fits scan hit direct base ty free go)).2
 
 /-- Quantify the target environment inside the checker-depth induction.
 A computed spread can now use the same induction hypothesis at a
@@ -53,8 +727,25 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   by_cases guard : ∃ a xs, kind = .guardedMatch a xs
   · obtain ⟨a,xs,rfl⟩ := guard
     exact False.elim test.notGuarded
+  by_cases record : ∃ path args gs base, kind = .struct path args gs base
+  · obtain ⟨path,args,gs,base,rfl⟩ := record
+    exact visit.scannedStruct selected room test go
   by_cases plain : c.wantAtRec c.unit sp = none
-  case neg => exact laws.meet visit room test plain go
+  case neg =>
+    by_cases form : Enclosing kind
+    · obtain ⟨dst,hit⟩ := Option.ne_none_iff_exists'.mp plain
+      obtain ⟨n,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom test).2)
+      apply visit.converted selected form hit
+      by_cases component : ∃ x j pos, kind = .component x j pos
+      · obtain ⟨x,i,pos,rfl⟩ := component
+        exact laws.component selected visit room test hit go
+      by_cases field : ∃ x f, kind = .field x f
+      · obtain ⟨x,f,rfl⟩ := field
+        refine (laws.field selected visit room test hit go).elim (fun call => ?_) id
+        exact laws.marked visit room test hit form record component (by rintro _ _ eq; cases eq; exact call) go
+      exact laws.marked visit room test hit form record component
+        (fun x f eq => (field ⟨x,f,eq⟩).elim) go
+    exact laws.meet visit room test plain form go
   cases kind <;> try exact laws.other visit room test plain trivial go
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain
@@ -63,21 +754,14 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   case path =>
     exact scannedPath selected visit test plain fun unseen reads =>
       laws.other visit room test plain ⟨unseen,reads⟩ go
-  case struct path args gs base =>
-    cases j with
-    | zero =>
-      rw [Check.exprBodyAt.eq_def] at checked
-      dsimp only [Expr.k] at checked
-      rw [Check.structExprAt] at checked
-      contradiction
-    | succ d =>
-      exact visit.orderedStruct selected plain room test go
+  case struct => exact False.elim (record ⟨_,_,_,_,rfl⟩)
   case field =>
     refine scannedField selected visit room test plain ?_ ?_
     · intro run
       refine scannedDerived selected visit test plain run ?_
       intro id key σ enough site
-      exact site.finish selected visit (laws.derived visit room test plain enough site go)
+      exact site.finish selected visit fun free _ sig =>
+        laws.pending visit room test plain enough site free sig go
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
   case component =>

@@ -95,7 +95,8 @@ theorem installConstants (h : (Check.declareConsts false).run s = .ok ((),t)) :
 
 /-- Before declareTypes finishes, header resolution can still change.
 Start the ordinary book only once the type names are available. -/
-theorem setupWithLedger (ok : declarations.run s = .ok ([],t)) :
+theorem setupWithGetters (ok : declarations.run s = .ok ([],t)) :
+    (Unique t → Getters s → Getters t) ∧
     Ledger s t ∧ Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
     (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) := by
   unfold declarations at ok
@@ -114,14 +115,27 @@ theorem setupWithLedger (ok : declarations.run s = .ok ([],t)) :
     (((Safe.declareDerived.progress derived).trans (Safe.declareSpecs.progress specs)).trans
       (Safe.defineConsts.progress finish))
   have middle := (declare calls).after post
-  refine ⟨init.ledger.trans (log.trans (definitions.ledger.trans middle.ledger)),
+  refine ⟨?_,init.ledger.trans (log.trans (definitions.ledger.trans middle.ledger)),
     Eq.trans middle.trail.env.input pre.input,middle.flags.trans pre.flags,
     middle.clear.trans (definitions.clear.trans (clear.trans init.clear)),
     middle.located ∘ definitions.located ∘ located ∘ init.located,?_⟩
+  · intro distinct known
+    have nd := (middle.trail.unique distinct).order
+    have constants : GetterFrame a b := by
+      rw [(BodyLayout.ConstantRows.install consts).1]
+      exact .same rfl rfl
+    intro o n k ty row
+    exact middle.getters distinct (((init.getters.trans constants install.order).trans
+      definitions.getters definitions.order).valid nd known) row
   intro empty unique
   rw [middle.trail.env.units,middle.trail.env.slotsEq]
   have h := Book.start (empty.grow (pre.growth (middle.trail.unique unique).order))
   exact middle.run unique h
+
+theorem setupWithLedger (ok : declarations.run s = .ok ([],t)) :
+    Ledger s t ∧ Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
+    (Located s → Located t) ∧ (Account s [] → Unique t → Book t (slots t (List.range t.units.size))) :=
+  (setupWithGetters ok).2
 
 theorem setupRun (ok : declarations.run s = .ok ([],t)) :
     Stable s t ∧ modeBits t = modeBits s ∧ t.opaqueTys = s.opaqueTys ∧
@@ -169,8 +183,8 @@ private theorem queueModes {n} {flags : Bool × Bool × Bool} (run : (queue n).r
   cases List.mem_singleton.mp mem
   exact pre.1
 
-private theorem visitModes (w : History g m st) :
-    ∀ v ∈ w.visits, modeBits v.before = modeBits w.source := by
+theorem historyModes (w : History g m st) :
+    modeBits st = modeBits w.source ∧ ∀ v ∈ w.visits, modeBits v.before = modeBits w.source := by
   obtain ⟨p⟩ := phases w
   have declared := (setupRun p.setup).2.1
   have jobs := direct p.calls
@@ -181,6 +195,8 @@ private theorem visitModes (w : History g m st) :
   have early := queueModes p.first (jobs.effect.flags.trans declared)
     (List.forall_mem_append.mp pre).2
   have last := queueModes p.second ((model p).flags.trans early.1) late
+  refine ⟨?_,?_⟩
+  · exact (congrArg modeBits w.output).trans ((congrArg modeBits p.finished).trans last.1)
   exact List.forall_mem_append.mpr ⟨List.forall_mem_append.mpr
     ⟨fun v hv => (jobs.steps v hv).1.flags.trans declared,early.2⟩,last.2⟩
 
@@ -189,7 +205,7 @@ actual visit. No uniqueness, selection or layout assumption is needed. -/
 theorem modesAt {i p} (pos : At w i p) :
     modeBits p.start = modeBits w.source := by
   obtain ⟨v,atPos,hit⟩ := Option.bind_eq_some_iff.mp pos.position
-  have before := visitModes w v (List.mem_of_getElem? atPos)
+  have before := (historyModes w).2 v (List.mem_of_getElem? atPos)
   obtain ⟨k,sig,z,read,_⟩ := checkedAt w atPos
   rw [blockAt,read] at hit
   cases sig with

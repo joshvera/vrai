@@ -453,7 +453,7 @@ theorem During.boolean {x} (full : Bool) (flat : op = .and ∨ op = .or)
   | branch _ prev run =>
     exact ⟨_,_,_,p.boolean flat prev left h,run⟩
 
-private theorem pairBody (kind : UsesPair op l w)
+theorem UsesPair.body (kind : UsesPair op l w)
     (run : (Check.exprBodyAt (d+4) (.mk (.binary op l r) sp) w).run b = .ok (y,z)) :
     ∃ p q a, (Check.pairAt (d+1) l r).run b = .ok ((p,q),a) ∧
       (Check.binaryValuesAt (d+1) op p q sp).run a = .ok (y,z) := by
@@ -516,7 +516,7 @@ theorem During.sibling {post : St} (full : Bool) (kind : UsesPair op l w) (order
   have prior := ((Slots.step (d+2)).exprAt _ _ (by exact child.expr (d := n) fun _ => left.none growsVisit) h lhs).1
   have flag := (((Pass.step (d+2)).exprAt _ _).run (b := true) lhs).record.trans active
   obtain ⟨saved,snap⟩ := slot.keep prior flag right inner
-  obtain ⟨_,_,_,pair,last⟩ := pairBody kind body
+  obtain ⟨_,_,_,pair,last⟩ := kind.body body
   rw [siblingEnd order lhs inner pair] at last
   exact ⟨((Slots.step (d+3)).binaryValuesAt _ _ _ _ saved last).1,snap⟩
 
@@ -526,7 +526,7 @@ theorem Nested.sibling (kind : UsesPair op l w) (order : LeftFirst b l r)
     Nested (d+8) b (.mk (.binary op l r) sp) w r u :=
   During.sibling true kind order lhs inner (.here inner)
 
-private theorem typedNext {p q} (input : Good k r) (h : State k b)
+theorem typedNext {p q} (input : Good k r) (h : State k b)
     (run : (TypedOp.next op d w v r).run b = .ok ((p,q),a)) :
     State k a := by
   unfold TypedOp.next at run
@@ -538,7 +538,7 @@ private theorem typedNext {p q} (input : Good k r) (h : State k b)
 
 /-- The first step reads two source expressions. Later steps read
 only the right operand and combine it with the accumulator. -/
-private theorem typedChildren (tree : TypedOp.Spine op d w b e v z)
+theorem typedChildren (tree : TypedOp.Spine op d w b e v z)
     (good : Good k e.k) (h : State k b) : State k z := by
   induction tree with
   | start _ pair combine =>
@@ -607,18 +607,15 @@ theorem During.typed {x} (full : Bool) (kind : TypedOp op)
     rw [save,empty]
     exact ⟨saved,h,active⟩
 
-private theorem spineSame (tree : TypedOp.Spine op d w b l v a) : sameLeft op l = true := by
+theorem spineSame (tree : TypedOp.Spine op d w b l v a) : sameLeft op l = true := by
   cases tree <;> simp [sameLeft,Expr.k] <;> cases op <;> rfl
 
-/-- When the right operand is checked against an accumulator, replay
-the entire prefix at its original depth. It fixes the accumulator and
-cannot write the address of the right operand. -/
-private theorem beforeSibling (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
-    (tree : TypedOp.Spine op d w b l v a) (other : TypedOp.Spine op d w b l y z)
-    (good : Good k l) (h : State k b) (active : b.record = true) :
-    v = y ∧ a = z ∧ State k a ∧ a.record = true := by
+/-- A typed prefix has a unique accumulator and exit even when its
+parent skips the expected-value wrapper. -/
+theorem TypedOp.Spine.sameExit (tree : TypedOp.Spine op d w b l v a)
+    (other : TypedOp.Spine op d w b l y z) : v = y ∧ a = z := by
   induction tree generalizing y z with
-  | @start s a l r sp p q v atomic pair next =>
+  | start atomic pair next =>
     cases other with
     | extend left => exact False.elim (atomic (spineSame left))
     | start _ both finish =>
@@ -626,27 +623,33 @@ private theorem beforeSibling (infer : (w.map Check.isSetOrSeq).getD false ≠ t
       cases both
       rw [next] at finish
       cases finish
-      have kids : Good k l ∧ Good k r := good.ofExpr
-      rw [TypedOp.first,ite_eq_right infer] at pair
-      have pre := ((Slots.step d).pairAt _ _ kids.1 kids.2 h pair).1
-      have flag := (((Pass.step d).pairAt _ _).run (b := true) pair).record.trans active
-      exact ⟨rfl,rfl,((Slots.step d).binaryValuesAt _ _ _ _ pre next).1,
-        (((Pass.step d).binaryValuesAt _ _ _ _).run (b := true) next).record.trans flag⟩
-  | @extend t s a l r sp prev p q v tree pair next ih =>
+      exact ⟨rfl,rfl⟩
+  | extend tree pair next ih =>
     cases other with
     | start atomic => exact False.elim (atomic (spineSame tree))
     | extend left both finish =>
-      have kids : Good k l ∧ Good k r := good.ofExpr
-      obtain ⟨rfl,rfl,prior,on⟩ := ih left kids.1
+      obtain ⟨rfl,rfl⟩ := ih left
       rw [pair] at both
       cases both
       rw [next] at finish
       cases finish
-      rw [TypedOp.next,ite_eq_right infer] at pair
-      have pre := ((Slots.step d).pairRhsAt _ _ kids.2 prior pair).1
-      have flag := (((Pass.step d).pairRhsAt _ _).run (b := true) pair).record.trans on
-      exact ⟨rfl,rfl,((Slots.step d).binaryValuesAt _ _ _ _ pre next).1,
-        (((Pass.step d).binaryValuesAt _ _ _ _).run (b := true) next).record.trans flag⟩
+      exact ⟨rfl,rfl⟩
+
+open BodyHistory.Pass (Progress) in
+theorem TypedOp.Spine.progress {op w e v} (tree : TypedOp.Spine op d w b e v a) :
+    Progress true b a := by
+  have _ih := Pass.step d
+  induction tree with
+  | start _ pair combine =>
+    refine Progress.trans ?_ (((Pass.step d).binaryValuesAt _ _ _ _).progress combine)
+    refine Pass.Safe.progress ?_ pair
+    unfold TypedOp.first
+    checker_effect
+  | extend _ pair combine ih =>
+    refine ih.trans (.trans ?_ (((Pass.step d).binaryValuesAt _ _ _ _).progress combine))
+    refine Pass.Safe.progress ?_ pair
+    unfold TypedOp.next
+    checker_effect
 
 theorem During.typedSibling {post : St} (full : Bool) {i} (kind : TypedOp op)
     (prev : TypedOp.Sibling op w b l r i (d+2) v a)
@@ -669,7 +672,9 @@ theorem During.typedSibling {post : St} (full : Bool) {i} (kind : TypedOp op)
     | start atomic => exact False.elim (atomic (spineSame prefixRun))
     | extend other pair last =>
       have good : Good (focus m x.sp) l := child.expr fun _ => left.none growsVisit
-      obtain ⟨rfl,rfl,prior,flag⟩ := beforeSibling infer prefixRun other good h active
+      obtain ⟨rfl,rfl⟩ := prefixRun.sameExit other
+      have prior := typedChildren prefixRun good.ofExpr h
+      have flag := prefixRun.progress.record.trans active
       obtain ⟨saved,snap⟩ := slot.keep prior flag right inner
       rw [TypedOp.next,ite_eq_right infer,Check.pairRhsAt.eq_def] at pair
       dsimp only at pair

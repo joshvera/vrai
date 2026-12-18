@@ -20,12 +20,13 @@ theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.c
     (origin : t.monoOrigin = s.monoOrigin) (cache : t.aliasTys = s.aliasTys)
     (values : t.boundExprs = s.boundExprs) (owners : t.boundNames = s.boundNames)
     (plain : t.resAt = s.resAt) (mono : t.monoRes = s.monoRes) (clash : t.resClash = s.resClash)
-    (plan : constantPlan t = constantPlan s) (marks : t.monoClash = s.monoClash) :
+    (plan : constantPlan t = constantPlan s) (marks : t.monoClash = s.monoClash)
+    (rows : t.derived = s.derived) (patterns : BodyQuant.PatternTrail s t) :
     Progress b s t :=
   ⟨.same input cur flags (fun _ => ⟨names,generic⟩) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,
     (fun _ => .same (congrArg BodyLimits.Cache.Source.units input) names kinds globals types origin cache),
-    .same values owners,.same plain mono clash,plan,.same marks⟩
+    .same values owners,.same plain mono clash,plan,.same marks,.same rows calls,patterns⟩
 
 theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
     (h : ∀ a, From b r (step a)) : From b r (xs.mapM step) := by
@@ -40,11 +41,12 @@ theorem beforeHeaders {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
     (clear : t.opaqueTys = s.opaqueTys)
     (values : t.boundExprs = s.boundExprs) (owners : t.boundNames = s.boundNames)
     (plain : t.resAt = s.resAt) (mono : t.monoRes = s.monoRes) (clash : t.resClash = s.resClash)
-    (plan : constantPlan t = constantPlan s) (marks : t.monoClash = s.monoClash) :
+    (plan : constantPlan t = constantPlan s) (marks : t.monoClash = s.monoClash)
+    (rows : t.derived = s.derived) (patterns : BodyQuant.PatternTrail s t) :
     Progress false s t :=
   ⟨.same input cur flags (by simp) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,by simp,
-    .same values owners,.same plain mono clash,plan,.same marks⟩
+    .same values owners,.same plain mono clash,plan,.same marks,.same rows calls,patterns⟩
 
 theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
     (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by
@@ -52,9 +54,23 @@ theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α �
   exact loop h
 
 open Lean Meta Elab Tactic in
+private def closeField (g : MVarId) : TacticM Unit := do
+  unless (← g.getType).isAppOf ``BodyQuant.PatternTrail do return ← g.refl
+  if let some _ ← observing? (do
+      for h in ← g.applyConst ``BodyQuant.PatternTrail.same do h.refl) then return
+  let goal ← instantiateMVars (← g.getType)
+  let target := goal.appArg!
+  let field ← mkAppM ``St.typeClash #[target]
+  let flags ← withReducible (whnf field)
+  unless flags.isAppOfArity ``St.afterType 5 do throwError "expected a type conflict update, found {flags}"
+  let rule := mkAppN (mkConst ``BodyQuant.PatternTrail.after)
+    (goal.getAppArgs ++ flags.getAppArgs.extract 1 5)
+  for h in ← g.apply rule do h.refl
+
+open Lean Meta Elab Tactic in
 private def writeStep (g : MVarId) : TacticM Unit := do
   if let some [] ← observing? (g.applyConst ``Progress.mark) then return
-  for goal in ← g.applyConst ``sameFields do goal.refl
+  for goal in ← g.applyConst ``sameFields do closeField goal
 
 open Lean Meta Elab Tactic in
 private def writeProof (g : MVarId) : TacticM Unit := do
@@ -72,7 +88,7 @@ private def writeProof (g : MVarId) : TacticM Unit := do
         return
       catch _ => continue
   if t.getAppArgs[0]!.isConstOf ``Bool.false then
-    for goal in ← g.applyConst ``beforeHeaders do goal.refl
+    for goal in ← g.applyConst ``beforeHeaders do closeField goal
     return
   writeStep g
 

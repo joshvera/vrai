@@ -136,7 +136,7 @@ theorem ValuePath.index (path : ValuePath rs Γ c d b e want n)
     have ok : BodyHistory.Index.Safe (extent b) (ann.mapM (Check.tyAt i)) :=
       optMap (fun _ _ => trivial) fun _ _ => (step i).tyAt _
     exact (ok (Extent.refl _) (atStatement selected site).1 annotation).2
-  | scrutinee _ _ ih | field _ _ _ ih | component _ _ ih => exact ⟨ih.1,Good.none⟩
+  | scrutinee _ _ ih | field _ _ _ ih | getter _ _ _ ih | component _ _ ih => exact ⟨ih.1,Good.none⟩
   | spread _ _ last ih =>
     obtain ⟨_,_,start,decl,rows,_⟩ := last
     obtain ⟨after,_,owner⟩ := rowIndex start decl rows ih.1

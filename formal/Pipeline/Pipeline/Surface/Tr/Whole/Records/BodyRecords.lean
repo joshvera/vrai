@@ -335,6 +335,11 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) :
       (plain : c.wantAtRec c.unit s = none)
       (stored : c.resAtRec c.unit f.span = none) :
       ValuePath rs Γ c i b e none n
+  | getter {Γ c i b e f s w n key}
+      (parent : ValuePath rs Γ c (i+3) b (.mk (.field e f) s) w (n+1))
+      (plain : c.wantAtRec c.unit s = none)
+      (resolved : c.resAtRec c.unit f.span = some (.fn key)) :
+      ValuePath rs Γ c i b e none n
   | component {Γ c i b e j pos s w n}
       (parent : ValuePath rs Γ c (i+3) b (.mk (.component e j pos) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none) :

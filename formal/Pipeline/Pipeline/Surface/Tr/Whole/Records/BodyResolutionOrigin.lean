@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodySlotChain
 
-/-! F0019, #440. Trace a specialized resolution back through both
+/-! F0019, #440. Trace a specialized resolution or pattern back through both
 queue drains, model lowering and the direct declaration checks.
 Other names in the selected instance need not be absent. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
@@ -11,28 +11,32 @@ open Pass (NameSite)
 variable {g : Graph} {m : String} {st s t : St} {w : History g m st}
   {xs : List Visit} {v : Visit} {q : Block} {key : String} {site : NameSite}
 
-/-- The type address is above every callable home. Only the resolution
-site is live, even for a body that writes to the same byte range. -/
-private def watch (st : St) (key : String) (site : NameSite) : Address :=
-  {reserve key with unit := st.units.size, reserved := some (key,some site)}
+variable {point : Watch}
+
+/-- The type address lies above all callable homes. Only one
+specialized observation at the chosen role and span is protected. -/
+private def watch (st : St) (key : String) (point : Watch) : Address :=
+  {reserve key with unit := st.units.size, reserved := some (key,some point)}
 
 private theorem watched :
-    Vacant (some (key,some site)) s ↔ s.monoRes.get? (key,site) = none := by
+    Vacant (some (key,some point)) s ↔ Watch.empty s key point := by
   constructor
   · exact fun h => h _ rfl _ (fun _ eq => (Option.some.inj eq).symm)
   · intro h k same p allowed
     have eq : key = k := Option.some.inj same
-    subst k
-    rwa [← allowed site rfl]
+    rwa [← eq,← allowed point rfl]
 
 /-- An actual transition from absent to present, before the checker
 restores its caller scope. This includes synthetic law copies. -/
-structure ResolutionWrite (v : Visit) (q : Block) (site : NameSite) : Prop where
+structure ObservedWrite (v : Visit) (q : Block) (point : Watch) : Prop where
   mode : Mode.ofState q.start = localMode v.job q.key
   active : (localMode v.job q.key).owner = some q.key
-  empty : q.start.monoRes.get? (q.key,site) = none
+  empty : Watch.empty q.start q.key point
   created : ∃ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) ∧
-    z.monoRes.get? (q.key,site) ≠ none
+    ¬ Watch.empty z q.key point
+
+abbrev ResolutionWrite (v : Visit) (q : Block) (site : NameSite) :=
+  ObservedWrite v q (.name site)
 
 /-- Every new specialized name belongs to a resolution occurrence in
 this block. The checker may also inspect declarations, but their home
@@ -55,6 +59,27 @@ theorem ResolutionWrite.occurrence {u : Nat} {sp : Span}
     intro bad
     apply needed
     exact .inl fun live => (bad ((congrArg Mode.cur write.mode).trans live.1)).elim
+  · exact fun apart => needed (.inl fun _ => ⟨checkDepth - 1,apart⟩)
+
+/-- Only binders spend pattern slots. A name at the same coordinates
+in a different table gives no evidence for this write. -/
+theorem ObservedWrite.pattern {u : Nat} {sp : Span}
+    (write : ObservedWrite v q (.pattern (u,sp.lo,sp.hi))) :
+    q.start.cur = u ∧ ¬ ByRole.Apart sp (bodySites q.item) .pattern := by
+  let a : Address := ⟨u,some q.key,sp,none,none⟩
+  let k : FocusFor .pattern := ⟨a,localMode v.job q.key⟩
+  have initial : State k q.start := by
+    refine ⟨Tables.inactive _ (fun _ h => nomatch h.2),write.mode,?_,.free,fun _ h => nomatch h⟩
+    intro key same
+    cases Option.some.inj same
+    exact write.empty
+  obtain ⟨z,run,created⟩ := write.created
+  have needed : ¬ Good k q.item.body := fun away =>
+    created ((Safe.checkBlock away initial run).1.protectedSite q.key rfl)
+  constructor
+  · apply Classical.byContradiction
+    intro bad
+    exact needed (.inl fun live => (bad ((congrArg Mode.cur write.mode).trans live.1)).elim)
   · exact fun apart => needed (.inl fun _ => ⟨checkDepth - 1,apart⟩)
 
 theorem ResolutionWrite.source (write : ResolutionWrite v q site)
@@ -117,12 +142,12 @@ theorem ResolutionWrite.throughAssignments {u : Nat} {sp : Span}
   exact held.protectedSite
 
 private theorem keepVisitSite (line : Line st v) (run : Completed v)
-    (away : ∀ b, blockAt v = some b → b.key = key → ¬ ResolutionWrite v b site)
-    (input : Rest (watch st key site) v.before) : Rest (watch st key site) v.after := by
-  refine (transferOpen (out := watch st key site) (fact := True) input run
+    (away : ∀ b, blockAt v = some b → b.key = key → ¬ ObservedWrite v b point)
+    (input : Rest (watch st key point) v.before) : Rest (watch st key point) v.after := by
+  refine (transferOpen (out := watch st key point) (fact := True) input run
     (fun _ => ⟨rfl,trivial⟩) ?_).1
   intro b hit before free z done
-  let k : Focus := ⟨suspend (watch st key site),localMode v.job b.key⟩
+  let k : Focus := ⟨suspend (watch st key point),localMode v.job b.key⟩
   have good : Good k b.item.body := by
     left
     intro live
@@ -136,28 +161,28 @@ private theorem keepVisitSite (line : Line st v) (run : Completed v)
     apply watched.mpr
     exact Classical.byContradiction fun bad =>
       away b hit rfl ⟨before.mode,on,watched.mp free,z,done,bad⟩
-  have off : Outside (watch st key site).reserved k.mode := by
+  have off : Outside (watch st key point).reserved k.mode := by
     intro name eq
     cases Option.some.inj (show some key = some name from eq)
     exact on
-  exact (Safe.checkBlock (k := ⟨watch st key site,k.mode⟩) good (before.resume off free) done).1.vacant
+  exact (Safe.checkBlock (k := ⟨watch st key point,k.mode⟩) good (before.resume off free) done).1.vacant
 
 private theorem Chain.keepSite (trace : Chain s t xs)
     (jobs : ∀ v ∈ xs, Line st v ∧ Completed v ∧
-      ∀ q, blockAt v = some q → q.key = key → ¬ ResolutionWrite v q site)
-    (input : Rest (watch st key site) s) : Rest (watch st key site) t := by
+      ∀ q, blockAt v = some q → q.key = key → ¬ ObservedWrite v q point)
+    (input : Rest (watch st key point) s) : Rest (watch st key point) t := by
   induction trace with
   | stop link => exact link _ input
   | next link _ ih =>
     obtain ⟨line,run,away⟩ := jobs _ (.head _)
     exact ih (fun j mem => jobs j (.tail _ mem)) (keepVisitSite line run away (link _ input))
 
-theorem resolutionOrigin (p : Phases w) (inj : BodyLimits.SpanInjective st)
-    (uniq : Pass.Unique st) (present : st.monoRes.get? (key,site) ≠ none) :
-    ∃ v ∈ w.visits, ∃ q, blockAt v = some q ∧ q.key = key ∧ ResolutionWrite v q site := by
+theorem observationOrigin (p : Phases w) (inj : BodyLimits.SpanInjective st)
+    (uniq : Pass.Unique st) (present : ¬ Watch.empty st key point) :
+    ∃ v ∈ w.visits, ∃ q, blockAt v = some q ∧ q.key = key ∧ ObservedWrite v q point := by
   apply Classical.byContradiction
   intro miss
-  let a := watch st key site
+  let a := watch st key point
   have source : Rest a w.source := by
     apply startAt (k := quiet a) w.input rfl
     · rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
@@ -165,20 +190,30 @@ theorem resolutionOrigin (p : Phases w) (inj : BodyLimits.SpanInjective st)
     · intro bad; contradiction
   have first := BodyLayout.ConstantRows.setupSlots (a := quiet a) p inj
     (by intro bad; contradiction) source
-  have last := (sequence p).keepSite (st := st) (key := key) (site := site)
+  have last := (sequence p).keepSite (st := st) (key := key) (point := point)
     (fun j mem => ⟨lines p uniq mem,w.completed j mem,fun b hit eq wrote =>
       miss ⟨j,mem,b,hit,eq,wrote⟩⟩) first
   exact present (watched.mp last.vacant)
 
 /-- Visit-key uniqueness pins the write to the selected callable,
 even if other specializations checked the same source body. -/
-theorem resolutionAt (p : Phases w) (inj : BodyLimits.SpanInjective st)
+theorem observationAt (p : Phases w) (inj : BodyLimits.SpanInjective st)
     (uniq : Pass.Unique st) (mem : v ∈ w.visits) (hit : blockAt v = some q)
-    (present : st.monoRes.get? (q.key,site) ≠ none) : ResolutionWrite v q site := by
-  obtain ⟨j,other,b,body,eq,wrote⟩ := resolutionOrigin p inj uniq present
+    (present : ¬ Watch.empty st q.key point) : ObservedWrite v q point := by
+  obtain ⟨j,other,b,body,eq,wrote⟩ := observationOrigin p inj uniq present
   have name := ((lines p uniq other).block _ body).1
   cases sameVisit p uniq other mem (name.symm.trans (eq.trans ((lines p uniq mem).block _ hit).1))
   cases Option.some.inj (body.symm.trans hit)
   exact wrote
+
+theorem resolutionOrigin (p : Phases w) (inj : BodyLimits.SpanInjective st)
+    (uniq : Pass.Unique st) (present : st.monoRes.get? (key,site) ≠ none) :
+    ∃ v ∈ w.visits, ∃ q, blockAt v = some q ∧ q.key = key ∧ ResolutionWrite v q site :=
+  observationOrigin (point := .name site) p inj uniq present
+
+theorem resolutionAt (p : Phases w) (inj : BodyLimits.SpanInjective st)
+    (uniq : Pass.Unique st) (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (present : st.monoRes.get? (q.key,site) ≠ none) : ResolutionWrite v q site :=
+  observationAt (point := .name site) p inj uniq mem hit present
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots

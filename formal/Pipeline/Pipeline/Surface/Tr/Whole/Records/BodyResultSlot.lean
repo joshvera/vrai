@@ -201,12 +201,9 @@ theorem RecordedResult.interval (seen : RecordedResult g m c (.mk ss tail sp))
     have first := (Safe.enter ((Safe.resultParts _ h parts).1) enter).1
     obtain ⟨held,snap⟩ := protect mode first (entry.record.trans (pre.record.trans active)) room
     exact ⟨(Safe.leave held leave).1,snap⟩
-  have keep := committed selected visit (by
+  obtain ⟨keep,empty⟩ := committedWithTables selected visit (by
     rw [bodySites,body,show checkDepth = (checkDepth-1)+1 from rfl,blockSites]
     exact cost) localRun
-  refine ⟨keep.typed.active,keep.survives rfl (keep.unit.trans unit).symm key.symm,?_⟩
-  intro off p _
-  rw [← key]
-  exact keep.noShadow off p
+  exact Saved.ofCommitted keep empty key unit
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

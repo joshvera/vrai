@@ -13,9 +13,9 @@ variable {k : FocusAt true} {owner f : FnItem} {fs : List FnItem} {a b : Collect
 /-- The selected body occupies the only available name occurrence.
 Subwalks that omit it have a budget of zero. -/
 structure Budget (k : FocusAt true) (owner : FnItem) (a : Collect) (fs : List FnItem) : Prop where
-  used : k.live → ¬ ByRole.Room k.key.span (bodySites owner) 0 .resolution
-  room : k.live → ByRole.Room k.key.span a 1 .resolution
-  other : k.live → owner ∉ fs → ByRole.Room k.key.span a 0 .resolution
+  used : FocusFor.live k → ¬ ByRole.Room k.key.span (bodySites owner) 0 .resolution
+  room : FocusFor.live k → ByRole.Room k.key.span a 1 .resolution
+  other : FocusFor.live k → owner ∉ fs → ByRole.Room k.key.span a 0 .resolution
 
 theorem Budget.prefix (h : Budget k owner (a >>= fun _ => b) fs)
     (left : ByRole.Grows k.key.span a .resolution)

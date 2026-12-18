@@ -1086,10 +1086,11 @@ def CtorRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
     (Check.variantCtors raw.ty).run z = .ok (cs,z) →
     UnlistedRows z c.st raw.ty
 
-theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
-    (form : PathForm p kind) (budget : PathBudget rs cx)
+/-- A nullary constructor reads the same recorded index and payload
+under any conversion marker. The path lookup itself needs one step. -/
+theorem ctorAtPath {p kind a u cs j} (mark : Option (Nat × Nat × Nat)) (selected : BodyLimits.roots st = .ok rs)
+    (form : PathForm p kind)
     (writes : PathRecording rs cx) (ctors : CtorRecording rs cx) (state : cx.st = st)
-    (plain : cx.wantAtRec cx.unit sp = none)
     (path : ValuePath rs cx (d+2) before (.mk kind sp) want n)
     (run : (Check.exprBodyAt d (.mk kind sp) want).run before = .ok (v,after))
     (layout : Front.lay cx.st Front.layDepth v.ty = some τ)
@@ -1098,8 +1099,7 @@ theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
       (Check.resolveCtorAt (d-2) p want).run before = .ok (some (v.ty,j),a)) ∨ j < (cs.getD []).length)
     (empty : (cs.getD [])[j]!.fields.isEmpty = true)
     (write : (Check.noteRes p.span (.ctor v.ty j)).run u = .ok ((),after)) :
-    ∃ t, tr n Φ Γ cx (.mk kind sp) = .ok ⟨τ,t⟩ := by
-  have enough := (budget path).2.2.1 p form
+    ∃ t, trPath (k+1) Φ Γ {cx with met := mark} p.span sp = .ok ⟨τ,t⟩ := by
   have global := (path.facts selected).body run
   have resolved := (writes form path run).read (path.bodyRecording selected run) write
   have atExit := variantAfter decl write
@@ -1116,11 +1116,32 @@ theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
   have same := row.constructors (by rw [state,path.noOpaque]) atExit bound
   obtain ⟨ts,payload,rfl,hit⟩ := same.payload bound empty layout
   obtain ⟨tm,ok⟩ := nullaryAt (Φ := Φ) (Γ := Γ) hit
-  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  let target := {cx with met := mark}
+  change target.resAtRec target.unit p.span = some (.ctor v.ty j) at resolved
+  change target.payloadTys v.ty = .ok ts at payload
   refine ⟨tm,?_⟩
-  have value : trPath (k+1) Φ Γ cx p.span sp = .ok ⟨Front.sumTy ts,tm⟩ := by
-    rw [trPath]
-    simp only [Cx.res,resolved,Bind.bind,Except.bind,Pure.pure,Except.pure,payload,ok]
+  change trPath (k+1) Φ Γ target _ _ = _
+  rw [trPath]
+  simp only [Cx.res,resolved,Bind.bind,Except.bind,Pure.pure,Except.pure,payload,ok]
+
+theorem ctorTerm {p kind a u cs j} (selected : BodyLimits.roots st = .ok rs)
+    (form : PathForm p kind) (budget : PathBudget rs cx)
+    (writes : PathRecording rs cx) (ctors : CtorRecording rs cx) (state : cx.st = st)
+    (plain : cx.wantAtRec cx.unit sp = none)
+    (path : ValuePath rs cx (d+2) before (.mk kind sp) want n)
+    (run : (Check.exprBodyAt d (.mk kind sp) want).run before = .ok (v,after))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some τ)
+    (decl : (Check.variantCtors v.ty).run a = .ok (cs,u))
+    (index : (kind = .path p ∧
+      (Check.resolveCtorAt (d-2) p want).run before = .ok (some (v.ty,j),a)) ∨ j < (cs.getD []).length)
+    (empty : (cs.getD [])[j]!.fields.isEmpty = true)
+    (write : (Check.noteRes p.span (.ctor v.ty j)).run u = .ok ((),after)) :
+    ∃ t, tr n Φ Γ cx (.mk kind sp) = .ok ⟨τ,t⟩ := by
+  have enough := (budget path).2.2.1 p form
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  obtain ⟨tm,value⟩ := ctorAtPath (Φ := Φ) (Γ := Γ) (k := k) cx.met selected form
+    writes ctors state path run layout decl index empty write
+  refine ⟨tm,?_⟩
   cases form <;> rw [tr,plain] <;> exact value
 
 theorem atomTerm {p : _root_.Surface.Path} {id j name names}
@@ -1185,6 +1206,29 @@ theorem suffixTerm {raw : String}
   unfold NumericRead at read
   obtain ⟨m,ok⟩ := parsedMagnitude (c := cx) (by rw [bvAt,read]) digits
   exact ⟨_,suffixedValue plain (by rw [bvAt,read]) ok⟩
+
+/-- Preserve the checked width and signedness when translating a
+suffixed bitvector literal under its own conversion marker. -/
+theorem BodyUse.markedSuffix {raw : String} {dst : Check.Ty} {hint : Option Check.Ty}
+    (here : BodyUse rs (d+1) before (.mk (.bitVec raw) sp) hint v after result out (n+1) Φ Γ cx τ)
+    (budget : PathBudget rs cx) (read : RecordedLayout cx sp τ)
+    (want : cx.wantAtRec cx.unit sp = some dst) (room : 0 < n) :
+    ∃ t, tr n Φ Γ {cx with met := some (cx.unit,sp.lo,sp.hi)} (.mk (.bitVec raw) sp) = .ok ⟨τ,t⟩ := by
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt room)
+  obtain ⟨_,_,ty⟩ := bitRun here.finish.body
+  have layout := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  obtain ⟨sg,width,rfl⟩ := bitsLayout layout ty
+  unfold RecordedLayout at read
+  have bits : bvAt cx sp = some (sg,width) := by rw [bvAt,read]
+  obtain ⟨i,ok⟩ := parsedMagnitude bits (PathBudget.digits budget here.path)
+  let marked := {cx with met := some (cx.unit,sp.lo,sp.hi)}
+  have hit : marked.wantAtRec marked.unit sp = some dst := want
+  have same : (marked.met != some (marked.unit,sp.lo,sp.hi)) = false := by simp [marked]
+  change bvAt marked sp = some (sg,width) at bits
+  change ∃ t, tr (k+1) Φ Γ marked (.mk (.bitVec raw) sp) = .ok ⟨.bv sg width,t⟩
+  rw [tr]
+  simp only [hit,same,Bool.false_eq_true,↓reduceIte,bits,ok]
+  exact ⟨_,rfl⟩
 
 section
 

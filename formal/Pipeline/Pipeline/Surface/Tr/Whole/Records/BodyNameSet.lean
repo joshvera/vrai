@@ -17,7 +17,7 @@ variable {b a u z h t : St} {e x y l r : Expr} {sp s : Span} {kind : ExprKind}
 open Operand
 variable {xs ys ls rs : List Expr}
 
-private theorem safe {k : FocusAt true} (order : Order b xs z)
+theorem orderNames {k : FocusAt true} (order : Order b xs z)
     (ok : Good k xs) : State k b → State k z := by
   induction order with
   | nil => exact id
@@ -48,7 +48,7 @@ theorem NameSlice.item (form : Elements kind xs) (valid : Index.State (Index.ext
       fun _ => away t (List.mem_append_left _ hit)
     have after : Good k rs := fun t hit => Slots.child.expr (d := m)
       fun _ => away t (List.mem_append_right _ hit)
-    exact safe post after (site.keep eq here (safe pre before start))
+    exact orderNames post after (site.keep eq here (orderNames pre before start))
 
 theorem NamePiece.item (form : Elements kind xs) (valid : Index.State (Index.extent b) b)
     (perm : xs.Perm ys) (order : Order b ys z) (hit : x ∈ xs) :

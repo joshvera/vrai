@@ -14,7 +14,7 @@ variable {c : ScanCx} {d : Nat} {xs ls rs : List Arm} {b a u z : St} {row : Arm}
 
 private theorem probe {is : List Nat} {found}
     (run : (is.findM? (infer (plain xs))).run b = .ok (found,z)) :
-    Pass.Progress true b z ∧ ∀ {k : Focus}, State k b → State k z := by
+    Pass.Progress true b z ∧ ∀ {names : Bool} {k : FocusAt names}, State k b → State k z := by
   induction is generalizing b with
   | nil => cases run; exact ⟨.refl _,fun h => h⟩
   | cons i is ih =>
@@ -26,7 +26,7 @@ private theorem probe {is : List Nat} {found}
       rw [eq] at head
       obtain ⟨_,_,check,last⟩ := bindRun head
       cases last
-      have keep : ∀ {k : Focus}, State k b → State k a :=
+      have keep : ∀ {names : Bool} {k : FocusAt names}, State k b → State k a :=
         fun h => (Safe.needsContext _ h check).1
       have progress := (Pass.Safe.needsContext _).progress (b := true) check
       split at rest
@@ -34,11 +34,15 @@ private theorem probe {is : List Nat} {found}
       obtain ⟨more,held⟩ := ih rest
       exact ⟨progress.trans more,fun h => held (keep h)⟩
 
-theorem Schedule.interval (plan : Schedule xs b want z order) :
-    Pass.Progress true b z ∧ ∀ {k : Focus}, State k b → State k z := by
+theorem Schedule.intervalAt (plan : Schedule xs b want z order) :
+    Pass.Progress true b z ∧ ∀ {names : Bool} {k : FocusAt names}, State k b → State k z := by
   cases plan with
   | expected => exact ⟨.refl _,fun h => h⟩
   | unseeded run | seed run => exact probe run
+
+theorem Schedule.interval (plan : Schedule xs b want z order) :
+    Pass.Progress true b z ∧ ∀ {k : Focus}, State k b → State k z :=
+  ⟨plan.intervalAt.1,fun h => plan.intervalAt.2 h⟩
 
 theorem Schedule.keeps (plan : Schedule xs b want z order) (h : State k b) :
     State k z ∧ z.record = b.record :=
@@ -55,7 +59,8 @@ theorem Steps.progress (steps : Steps c d t b xs z) : Pass.Progress true b z := 
           ((((Pass.step d).exprAt _ _).progress body).trans
             ((Pass.Safe.leave.progress leave).trans ih)))
 
-theorem Steps.safe (steps : Steps c d t b xs z) (ok : Good k xs) (h : State k b) : State k z := by
+theorem Steps.safeAt {names : Bool} {k : FocusAt names}
+    (steps : Steps c d t b xs z) (ok : Good k xs) (h : State k b) : State k z := by
   induction steps with
   | nil => exact h
   | cons head _ ih =>
@@ -65,6 +70,9 @@ theorem Steps.safe (steps : Steps c d t b xs z) (ok : Good k xs) (h : State k b)
       have ready := ((step d).patternAt _ _ _ start pat).1
       have held := ((step d).exprAt _ _ (ok _ List.mem_cons_self) ready body).1
       exact ih (fun _ hit => ok _ (List.mem_cons_of_mem _ hit)) (Safe.leave held leave).1
+
+theorem Steps.safe (steps : Steps c d t b xs z) (ok : Good k xs) (h : State k b) : State k z :=
+  steps.safeAt ok h
 
 theorem Steps.select (steps : Steps c d t b (ls ++ row :: rs) z) :
     ∃ a u, Steps c d t b ls a ∧ Scoped c d t a row u ∧ Steps c d t u rs z := by
@@ -92,22 +100,22 @@ private theorem permuted (once : order.Nodup) (all : ∀ i, i ∈ order ↔ i < 
 local notation "walk" => BodyLimits.Occurrence.visit
 variable {q : Pattern} {sp : Span} {y : Expr} {n : Nat}
 
-private theorem armCost (cost : ∀ n, Cost sp (walk n (.expr e)) 1) :
-    Cost sp (walk n (.arm (.mk q e s))) 1 := by
+private theorem armCost {names : Bool} (cost : ∀ n, ByRole.Cost sp (walk n (.expr e)) 1 (role names)) :
+    ByRole.Cost sp (walk n (.arm (.mk q e s))) 1 (role names) := by
   cases n with
   | zero => intro _ _ bad; contradiction
   | succ n =>
     rw [BodyLimits.Occurrence.visit]
-    exact Cost.seq growsVisit (cost n)
+    exact ByRole.Cost.seq ByRole.growsVisit (cost n)
 
 /-- The checker may visit a later arm first. Cut the source walk at
 that arm only after transporting its index through the permutation. -/
-theorem separate {site} (perm : xs.Perm (ls ++ Arm.mk q e site :: rs))
-    (cost : ∀ n, Cost sp (walk n (.expr e)) 1) :
-    Cost sp (walk n (.expr (.mk (.match_ x xs) s))) 1 ∧
-    (Room sp (walk n (.expr (.mk (.match_ x xs) s))) 1 →
-      s ≠ sp ∧ (∃ m, Room sp (walk m (.expr e)) 1) ∧
-      ∀ {k : Focus}, k.key.span = sp → Good k x ∧ Good k ls ∧ Good k rs) := by
+theorem separateAt {names : Bool} {site} (perm : xs.Perm (ls ++ Arm.mk q e site :: rs))
+    (cost : ∀ n, ByRole.Cost sp (walk n (.expr e)) 1 (role names)) :
+    ByRole.Cost sp (walk n (.expr (.mk (.match_ x xs) s))) 1 (role names) ∧
+    (ByRole.Room sp (walk n (.expr (.mk (.match_ x xs) s))) 1 (role names) →
+      (names = false → s ≠ sp) ∧ (∃ m, ByRole.Room sp (walk m (.expr e)) 1 (role names)) ∧
+      ∀ {k : FocusAt names}, k.key.span = sp → Good k x ∧ Good k ls ∧ Good k rs) := by
   cases n with
   | zero =>
     constructor
@@ -116,41 +124,52 @@ theorem separate {site} (perm : xs.Perm (ls ++ Arm.mk q e site :: rs))
     contradiction
   | succ n =>
     have rot := perm.trans List.perm_middle
-    have cut := Operand.focusItem (f := fun a => walk n (.arm a)) rot
-      (fun _ => growsVisit) (armCost cost)
+    have cut := Operand.focusByRole (role := role names) (f := fun a => walk n (.arm a)) rot
+      (fun _ => ByRole.growsVisit) (armCost (names := names) cost)
     rw [BodyLimits.Occurrence.visit]
-    refine ⟨Cost.seq growsAdd (Cost.seq growsVisit cut.1),?_⟩
+    refine ⟨ByRole.Cost.seq ByRole.growsAdd (ByRole.Cost.seq ByRole.growsVisit cut.1),?_⟩
     intro room
-    obtain ⟨parent,rest⟩ := room.split growsAdd (Cost.seq growsVisit cut.1)
-    obtain ⟨scrut,arms⟩ := rest.split growsVisit cut.1
+    obtain ⟨parent,rest⟩ := room.split ByRole.growsAdd (ByRole.Cost.seq ByRole.growsVisit cut.1)
+    obtain ⟨scrut,arms⟩ := rest.split ByRole.growsVisit cut.1
     obtain ⟨here,away⟩ := cut.2 arms
     refine ⟨?_,?_,?_⟩
-    · intro eq
-      obtain ⟨before,_,hit,apart⟩ := parent.none growsAdd
+    · rintro rfl eq
+      obtain ⟨before,_,hit,apart⟩ := parent.none ByRole.growsAdd
       cases hit
       change s = sp at eq
       rw [eq] at apart
-      change (pin sp :: before).count (pin sp) = _ at apart
+      change (pin sp :: before).count (pin sp) = before.count (pin sp) at apart
       simp at apart
     · cases n with
       | zero => obtain ⟨_,_,bad,_⟩ := here; contradiction
       | succ n =>
         rw [BodyLimits.Occurrence.visit] at here
-        exact ⟨n,(here.split growsVisit (cost n)).2⟩
+        exact ⟨n,(here.split ByRole.growsVisit (cost n)).2⟩
     · intro k same
       subst sp
-      exact ⟨child.expr (d := n) fun _ => scrut.none growsVisit,
+      exact ⟨child.expr (d := n) fun _ => scrut.none ByRole.growsVisit,
         fun a h => child.arm (d := n) fun _ => away a (List.mem_append_left _ h),
         fun a h => child.arm (d := n) fun _ => away a (List.mem_append_right _ h)⟩
 
+theorem separate {site} (perm : xs.Perm (ls ++ Arm.mk q e site :: rs))
+    (cost : ∀ n, Cost sp (walk n (.expr e)) 1) :
+    Cost sp (walk n (.expr (.mk (.match_ x xs) s))) 1 ∧
+    (Room sp (walk n (.expr (.mk (.match_ x xs) s))) 1 →
+      s ≠ sp ∧ (∃ m, Room sp (walk m (.expr e)) 1) ∧
+      ∀ {k : Focus}, k.key.span = sp → Good k x ∧ Good k ls ∧ Good k rs) := by
+  obtain ⟨charge,cut⟩ := separateAt (names := false) (s := s) (x := x) (n := n) perm cost
+  exact ⟨charge,fun room => ⟨(cut room).1 rfl,(cut room).2⟩⟩
+
 /-- Isolate this arm in one checker pass, retaining the state on
 both sides of its body. A second pass can choose a different seed. -/
-theorem entered {site}
+theorem enteredFramed {site}
     (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
     (initial : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) want)
     (unit : b.cur = c.unit) (tables : Pass.Tables z c.st)
     (hit : Arm.mk q e site ∈ xs) :
-    Conditions.Entered b z (.expr (.mk (.match_ x xs) s)) e := by
+    ∃ a u d w v, Conditions.Window b z (.expr (.mk (.match_ x xs) s)) a u (.expr e) ∧
+      (Check.exprAt d e w).run a = .ok (v,u) ∧ Index.Good (Index.extent a) w ∧
+      Conditions.PartFrame true b z (.mk (.match_ x xs) s) a u (.expr e) := by
   obtain ⟨_,_,_,_,first,_,plan,once,all,⟨_,steps,_,_,_,finish⟩,_⟩ :=
     ordered run initial dest unit tables
   have perm := permuted once all
@@ -158,14 +177,32 @@ theorem entered {site}
   rw [eq] at steps perm
   obtain ⟨_,_,pre,arm,post⟩ := steps.select
   cases arm with
-  | arm enter pat body leave valid expected _ =>
+  | @arm _ start stop _ _ _ _ _ _ _ enter pat body leave valid expected _ =>
     have later := (Pass.Safe.leave.progress (b := true) leave).trans post.progress
     have final := (Pass.Safe.exhaustive _ _ _).progress (b := true) finish
     have input := Operand.interval first Index.Good.none
     have entry := (Pass.Safe.enter.progress (b := true) enter).trans
       (((Pass.step d).patternAt _ _ _).progress pat)
     have prior := input.progress.trans (plan.interval.1.trans (pre.progress.trans entry))
-    refine ⟨_,_,_,_,_,⟨prior,(later.trans final).during,?_,valid,?_⟩,body,expected⟩
+    have protect : ∀ names, Conditions.PartFrame names b z (.mk (.match_ x xs) s)
+        start stop (.expr e) := by
+      intro names pos cost
+      have cut := fun n => separateAt (names := names) (n := n) (x := x) (s := s) perm cost
+      refine ⟨fun n => (cut n).1,?_⟩
+      intro n room
+      obtain ⟨clear,child,away⟩ := (cut n).2 room
+      refine ⟨clear,child,?_⟩
+      intro k same
+      obtain ⟨good,left,right⟩ := away (k := k) same
+      constructor
+      · intro state
+        have mid := plan.intervalAt.2 (((step d).exprAt _ _ good state first).1)
+        have entering := (Safe.enter (pre.safeAt left mid) enter).1
+        exact ((step d).patternAt _ _ _ entering pat).1
+      intro held
+      have after := post.safeAt right (Safe.leave held leave).1
+      exact (Safe.exhaustive _ _ _ after finish).1
+    refine ⟨_,_,_,_,_,⟨prior,(later.trans final).during,?_,valid,?_⟩,body,expected,protect true⟩
     · intro k off state
       have start := input.safe (Or.inr (fun on => (off on).elim)) state
       have unused : Good k ls := by
@@ -173,22 +210,20 @@ theorem entered {site}
       have entering := (Safe.enter (pre.safe unused (plan.interval.2 start)) enter).1
       exact ((step d).patternAt _ _ _ entering pat).1
     intro y cost
-    have cut := fun n => separate (n := n) (x := x) (s := s) perm cost
-    refine ⟨fun n => (cut n).1,?_,?_⟩
-    · intro parent eq; cases eq; exact fun n room => ((cut n).2 room).1
-    intro n room
-    obtain ⟨_,child,away⟩ := (cut n).2 room
-    refine ⟨child,?_⟩
-    intro k same
-    obtain ⟨good,left,right⟩ := away (k := k) same
-    constructor
-    · intro state
-      have mid := (plan.keeps (input.safe good state)).1
-      have entering := (Safe.enter (pre.safe left mid) enter).1
-      exact ((step d).patternAt _ _ _ entering pat).1
-    intro held
-    have after := post.safe right (Safe.leave held leave).1
-    exact (Safe.exhaustive _ _ _ after finish).1
+    obtain ⟨whole,cut⟩ := protect false (pos := y.sp) cost
+    refine ⟨whole,?_,fun n room => (cut n room).2⟩
+    intro parent eq
+    cases eq
+    exact fun n room => (cut n room).1 rfl
+
+theorem entered {site}
+    (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b = .ok (v,z))
+    (initial : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) want)
+    (unit : b.cur = c.unit) (tables : Pass.Tables z c.st)
+    (hit : Arm.mk q e site ∈ xs) :
+    Conditions.Entered b z (.expr (.mk (.match_ x xs) s)) e := by
+  obtain ⟨_,_,_,_,_,part,body,good,_⟩ := enteredFramed run initial dest unit tables hit
+  exact ⟨_,_,_,_,_,part,body,good⟩
 
 /-- The selected body inherits the recording guarantee of the whole
 match, including occurrences arbitrarily far below the arm root. -/

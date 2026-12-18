@@ -1,0 +1,214 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
+
+/-! F0019, #440. Allocation bounds at the checker states used by
+expression matches. A type must already be allocated when it is
+passed as a hint, even if a later operand extends the type table. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St V)
+open BodyHistory
+open BodyHistory.Index (extent Good Bound Extent)
+open BodyStmt (RhsIndices StmtPath)
+open BodyStmt.MatchRhs (ConstructorNames)
+open BodyRecords (ReflectsLocals)
+
+variable {st a b u z : St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+  {d n k : Nat} {x e : SExpr} {w : Option Check.Ty} {g : Graph} {model : String}
+
+/-- For an action, use the selected declaration's result at block
+entry. A suffix can grow the table without invalidating that result. -/
+theorem actionIndices {tail ss Γ}
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail true d b ss n Γ c) :
+    Index.State (extent b) b ∧ Good (extent b) rs.state := by
+  generalize act : true = step at path
+  induction path with
+  | root entry _ =>
+    subst step
+    obtain ⟨_,hit,_⟩ := BodySound.requestedArity entry.requested
+    obtain ⟨_,_,_,atQ,_,_,_,same,_,_,entered⟩ := BodyRecords.committedVisit checked selected entry hit
+    obtain ⟨le,valid,_⟩ := Index.Safe.enter (Extent.refl _) (Index.stateAt atQ) entered
+    refine ⟨valid,?_⟩
+    have good := Bound.more le ((Index.signatureAt atQ).2)
+    rw [same] at good
+    rcases entry.requested with ⟨_,init,_⟩ | ⟨_,next,_⟩
+    · rw [init] at hit; cases hit; exact good
+    · rw [next] at hit; cases hit; exact good
+  | suffix _ head _ ih =>
+    subst step
+    obtain ⟨valid,good⟩ := ih
+    obtain ⟨le,after,_⟩ := (Index.step _).stepStmtAt _ (Extent.refl _) valid head
+    exact ⟨after,Bound.more le good⟩
+
+theorem Boundary.indices (root : Boundary rs c d b x w)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) :
+    RhsIndices b w ∧ c.unit < c.st.units.size := by
+  obtain ⟨history⟩ := checkedHistory checked
+  cases root with
+  | predicate path =>
+    exact ⟨⟨path.valid history selected,Good.some (by checker_index)⟩,(path.matchBounds history selected).1⟩
+  | binding path | matching path =>
+    exact ⟨⟨path.valid history selected,Good.none⟩,(path.matchBounds history selected).1⟩
+  | action pos =>
+    cases pos with
+    | guard path =>
+      exact ⟨⟨path.valid history selected,Good.some (by checker_index)⟩,(path.matchBounds history selected).1⟩
+    | returned path _ probe =>
+      obtain ⟨valid,ty⟩ := actionIndices checked selected path
+      obtain ⟨le,after,_⟩ := (Index.step d).actionCallAt _ (Extent.refl _) valid probe
+      exact ⟨⟨after,Good.some (Bound.more le ty)⟩,(path.matchBounds history selected).1⟩
+
+/-- The lexical context may have changed under an arm or let.
+Only caller agreement is needed for the final unit bound. -/
+theorem VisitPath.unitBound (path : ValuePath rs c (d+2) b x w n)
+    (selected : BodyLimits.roots st = .ok rs) : c.unit < c.st.units.size := by
+  obtain ⟨_,_,_,_,_,_,⟨outer,same,root⟩,_⟩ := path.anchored
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  change (BodyStmt.caller c).unit < (BodyStmt.caller c).st.units.size
+  rw [same]
+  exact (root.indices checked selected).2
+
+variable {input target : Check.Ty} {arms : List _root_.Surface.Arm} {hint : Option Check.Ty}
+  {y : V}
+
+/-- The match supplies its outer hint only to arms. The scrutinee
+is checked without a hint and may allocate the input type itself. -/
+theorem matchIndices (valid : RhsIndices b w)
+    (child : (Check.exprAt d x none).run b = .ok (y,a)) :
+    RhsIndices a w ∧ Good (extent a) y.ty := by
+  obtain ⟨le,state,val⟩ := (Index.step d).exprAt _ _ Good.none (Extent.refl _) valid.1 child
+  exact ⟨⟨state,Bound.more le valid.2⟩,Good.val val⟩
+
+theorem inferredIndex {i : Extent} (dest : Good i w) (val : Good i y) :
+    Good i (some (inferred w y)) := by
+  cases w with
+  | some => exact dest
+  | none => exact Good.some (Good.siblingTy (Good.val val))
+
+/-- An existing row witness fixes the exact prefix. This includes a
+seed arm checked out of source order to establish the next hint. -/
+theorem Prefix.indices {pre}
+    (path : Prefix d arms input b pre w a hint) (valid : RhsIndices b w)
+    (ty : Good (extent b) input) : RhsIndices a hint ∧ Good (extent a) input := by
+  induction path with
+  | nil => exact ⟨valid,ty⟩
+  | cons enter pattern body leave _ ih =>
+    obtain ⟨l₁,s₁,_⟩ := Index.Safe.enter (Extent.refl _) valid.1 enter
+    obtain ⟨l₂,s₂,_⟩ := (Index.step d).patternAt _ _ none (Bound.more l₁ ty) Good.none
+      (Extent.refl _) s₁ pattern
+    have dest := Bound.more l₂ (Bound.more l₁ valid.2)
+    obtain ⟨l₃,s₃,val⟩ := (Index.step d).exprAt _ _ dest (Extent.refl _) s₂ body
+    obtain ⟨l₄,s₄,_⟩ := Index.Safe.leave (Extent.refl _) s₃ leave
+    exact ih ⟨s₄,Bound.more l₄ (inferredIndex (Bound.more l₃ dest) val)⟩
+      (Bound.more l₄ (Bound.more l₃ (Bound.more l₂ (Bound.more l₁ ty))))
+
+theorem RowAt.indices {pat m}
+    (row : RowAt d arms y.ty target a w pat e u m hint)
+    (valid : RhsIndices b w) (child : (Check.exprAt d x none).run b = .ok (y,a)) :
+    RhsIndices m hint := by
+  obtain ⟨first,ty⟩ := matchIndices valid child
+  obtain ⟨_,_,_,_,_,_,pre,_,enter⟩ := row.start
+  obtain ⟨before,arg⟩ := pre.indices first ty
+  obtain ⟨l₁,s₁,_⟩ := Index.Safe.enter (Extent.refl _) before.1 enter
+  obtain ⟨_,pat⟩ := row.pattern
+  obtain ⟨l₂,s₂,_⟩ := (Index.step d).patternAt _ _ none (Bound.more l₁ arg) Good.none
+    (Extent.refl _) s₁ pat
+  exact ⟨s₂,Bound.more l₂ (Bound.more l₁ before.2)⟩
+
+theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
+    n+4 ≤ d ∧ d < checkDepth := by
+  induction path with
+  | root => cases step <;> decide
+  | suffix _ _ _ ih => omega
+
+set_option maxHeartbeats 1000000 in
+/-- The two entry depths are fixed by the declaration and statement
+path. No bound on the fuel of an arbitrary nested arm is assumed. -/
+theorem VisitPath.entryRoom {actual} (path : VisitPath rs c actual d b x w n) :
+    d < checkDepth ∧ (actual = true → n+3 ≤ d ∨ d+3 < checkDepth) := by
+  have positive : 0 < checkDepth := by decide
+  have slot : ∀ {c : Cx} {sp i b kind w n d u x t m},
+      Slot c sp i b kind w n d u x t m → d+3 ≤ i := by
+    intro _ _ _ _ _ _ _ _ _ _ _ _ pos
+    cases pos <;> omega
+  induction path with
+  | root _ _ pos => cases pos <;> decide
+  | predicate site | guardLet site | guard site | returned site _ _ =>
+    have := statementRoom site.path
+    exact ⟨by omega,fun _ => .inl (by omega)⟩
+  | typedPrefix _ _ _ _ ih => exact ⟨ih.1,nofun⟩
+  | argument _ _ pos _ _ _ ih | heldField _ _ pos _ ih _ =>
+    have := slot pos
+    exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | probe _ _ order ih =>
+    cases order <;> exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | typedSibling _ _ _ prev ih =>
+    cases prev <;> exact ⟨by omega,fun _ => .inr (by omega)⟩
+  | arithLeft _ _ _ _ left ih | logicLeft _ _ _ _ left ih =>
+    cases left
+    · exact ⟨by omega,fun _ => .inr (by omega)⟩
+    · exact ⟨ih.1,by simp⟩
+  | _ => exact ⟨by omega,fun _ => .inr (by omega)⟩
+
+/-- Recover the arm translation directly from the committed match,
+including the checker state after the arms and the final tag table.
+Only the input indices and the relative fuel bound are local. -/
+theorem BodyUse.checkedBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.match_ x arms) sp) w y z result out (n+1) Φ Γ c τ)
+    (descend : ScopedDescent rs d Φ Γ c)
+    (plain : c.wantAtRec c.unit sp = none)
+    (valid : RhsIndices b w) (room : n+1 ≤ d) :
+    MatchBranches d n Φ Γ c τ b x arms sp w y z := by
+  intro k v a t σ s fuel child schedule origin recorded layout _
+  subst n
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  have registry : BodyStmt.Guard.Registry c.st := by
+    rw [here.finalState]
+    exact BodyStmt.Guard.registered history here.selected
+  have names : ConstructorNames c.st v.ty := by
+    rw [here.finalState]
+    exact (BodyStmt.MatchRhs.Tags.checked checked).names _
+  have clear : c.st.opaqueTys = [] := by rw [here.finalState]; exact here.path.noOpaque
+  have later : Pass.Tables z c.st := by
+    rw [here.finalState]
+    exact (here.path.afterExit here.selected here.finish.body).toTables
+  obtain ⟨first,ty⟩ := matchIndices valid child
+  have scan : ArmScan c t k arms :=
+    (descend.budget here.path).2.2.2 plain k t rfl recorded
+  refine scan.checkedPlan schedule first.1 ty first.2 later here.path.matchScope
+    (here.toFrame.transport (exprPreserves child)) registry (here.path.unitBound here.selected)
+    clear names origin layout room ?_ s
+  intro p e u m hint fuel j Δ cx row scope scanned frame _
+  obtain ⟨r,last,run,lay⟩ := row.body
+  have target := (lay st Front.layDepth).trans
+    ((here.finish.layout st Front.layDepth).symm.trans here.layout)
+  cases fuel with
+  | zero => contradiction
+  | succ i =>
+    by_cases lit : BVLiteral τ e
+    · exact lit.argument (descend.bounds.arm here.path plain child schedule recorded layout
+        row scope scanned run target lit)
+    have visit := VisitPath.arm here.path plain child schedule recorded layout row scope
+      scanned run target lit
+    exact ((descend.arm scope visit Δ).ready (Nat.le_refl _) visit frame run
+      (fun _ _ _ _ => target)).2
+
+/-- A match at statement depth has both inputs to checkedBranches.
+The action sites sit one checker level below the predicate sites. -/
+theorem BodyUse.entryBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ : Ty}
+    (here : BodyUse rs (d+1) b (.mk (.match_ x arms) sp) w y z result out (n+1) Φ Γ c τ)
+    (descend : ScopedDescent rs d Φ Γ c)
+    (plain : c.wantAtRec c.unit sp = none) (outer : ¬ d+3+3 < checkDepth) :
+    MatchBranches d n Φ Γ c τ b x arms sp w y z := by
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  have root := ((here.path.location.2 rfl).resolve_right outer).1
+  have room := (here.path.entryRoom.2 rfl).resolve_right outer
+  intro _ _ _ _ _ _ fuel child schedule origin recorded layout translated
+  exact here.checkedBranches descend plain (root.indices checked here.selected).1
+    (by omega) fuel child schedule origin recorded layout translated
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

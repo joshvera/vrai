@@ -136,7 +136,7 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
       cases Option.some.inj (hit.symm.trans later)
       rw [scope]
       have earlierWrite := valid.entries _ _ old
-      unfold FirstWrite Stable at earlierWrite ⊢
+      unfold FirstWrite at earlierWrite ⊢
       rw [show BodyLimits.Cache.source t = BodyLimits.Cache.source post from frame.input,
         frame.flags]
       exact earlierWrite
@@ -148,8 +148,8 @@ theorem advance_boundConstAt {n k} (ih : Step n) a b :
         contradiction
       subst j
       cases Option.some.inj (hit.symm.trans (firstPayload write old))
-      exact ⟨n,a,b,s,v,post,name,t,start.input,start.flags,run,checked,old,rfl,write,
-        (BodyLimits.recordBound_preserves write).2.2 old⟩
+      exact .first start.input start.flags run checked old rfl write
+        ((BodyLimits.recordBound_preserves write).2.2 old) (ok.withEntries trivial) ok.entries
   have prior := newer grew valid
   refine ⟨Extent.trans le grew,?_,trivial⟩
   unfold Check.recordBound at write

@@ -452,20 +452,30 @@ theorem boundLets {ls : List (PLet Φ)} {body : Open Φ τ}
 
 /-- Ordered matching needs a body only at a scanned head. Pattern
 translation determines both the lets and whether to visit the tail. -/
-def HeadReady (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
-    (arms : List Arm) : Prop :=
-  ∀ {p e n j}, FromArms arms p e → (∀ ps sp, p ≠ Pattern.mk (.or ps) sp) →
+def HeadReadyAt (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (source : Nat → Pattern → SExpr → Prop) : Prop :=
+  ∀ {p e n j}, source (n+1) p e → (∀ ps sp, p ≠ Pattern.mk (.or ps) sp) →
     BodyLimits.pattern c false n t p = .ok () → BodyLimits.AtTypeScan j c n e →
     ∃ r : PRes Φ, matchPat .testing n c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r ∧
       (∃ a, r.cond (Γ.extend (c.temp "ms") σ) = .ok a) ∧
       ∃ b, Matching.Bound (fun Δ => trAt n Φ Δ r.cx τ e) r.lets (Γ.extend (c.temp "ms") σ) b
 
-theorem QueueScan.ordered (scan : QueueScan c t k arms)
-    (heads : HeadReady Φ Γ c t σ τ arms) : OrderedArms Φ Γ c t σ τ k arms := by
+def HeadReady (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
+    (arms : List Arm) : Prop :=
+  HeadReadyAt Φ Γ c t σ τ (fun _ => FromArms arms)
+
+/-- Retain the chosen source information at the remaining queue fuel.
+Both expansions and ordinary tail steps consume a unit. -/
+theorem QueueScan.orderedFrom (scan : QueueScan c t k arms)
+    (source : Nat → Pattern → SExpr → Prop)
+    (initial : ∀ p e asp, Arm.mk p e asp ∈ arms → source k p e)
+    (skip : ∀ {n p e}, source (n+1) p e → source n p e)
+    (child : ∀ {n ps sp e p}, source (n+1) (.mk (.or ps) sp) e → p ∈ ps → source n p e)
+    (heads : HeadReadyAt Φ Γ c t σ τ source) : OrderedArms Φ Γ c t σ τ k arms := by
   suffices ∀ {n queue}, QueueScan c t n queue →
-      (∀ p e asp, Arm.mk p e asp ∈ queue → FromArms arms p e) →
+      (∀ p e asp, Arm.mk p e asp ∈ queue → source n p e) →
       OrderedArms Φ Γ c t σ τ n queue from
-    this scan (fun p e asp mem => ⟨p,asp,mem,.same⟩)
+    this scan initial
   intro n queue q
   induction q with
   | empty => exact fun _ => ⟨_,.empty⟩
@@ -476,9 +486,8 @@ theorem QueueScan.ordered (scan : QueueScan c t k arms)
       rcases List.mem_append.mp mem with alt | later
       · obtain ⟨a,hit,eq⟩ := List.mem_map.mp alt
         cases eq
-        obtain ⟨q,t,old,trail⟩ := fromQueue _ _ _ List.mem_cons_self
-        exact ⟨q,t,old,.pick trail hit⟩
-      · exact fromQueue _ _ _ (.tail _ later))
+        exact child (fromQueue _ _ _ List.mem_cons_self) hit
+      · exact skip (fromQueue _ _ _ (.tail _ later)))
     exact ⟨_,.alternatives done⟩
   | visit single pattern body later ih =>
     intro fromQueue
@@ -488,8 +497,15 @@ theorem QueueScan.ordered (scan : QueueScan c t k arms)
     | true => exact ⟨_,.stop single test ready cond⟩
     | false =>
       have more := fun stop => Bool.false_ne_true (cond.symm.trans (Stops.always stop test))
-      obtain ⟨_,tail⟩ := ih more (fun p e s mem => fromQueue p e s (.tail _ mem))
+      obtain ⟨_,tail⟩ := ih more (fun p e s mem => skip (fromQueue p e s (.tail _ mem)))
       exact ⟨_,.test single test ready cond read tail⟩
+
+theorem QueueScan.ordered (scan : QueueScan c t k arms)
+    (heads : HeadReady Φ Γ c t σ τ arms) : OrderedArms Φ Γ c t σ τ k arms := by
+  refine scan.orderedFrom (fun _ => FromArms arms) (fun p e asp mem => ⟨p,asp,mem,.same⟩)
+    (fun h => h) ?_ heads
+  rintro _ _ _ _ _ ⟨q,t,old,trail⟩ hit
+  exact ⟨q,t,old,.pick trail hit⟩
 
 /-- The recorded narrowing does not introduce a constructor table or
 a tuple layout. Pattern dispatch is otherwise independent of this type. -/

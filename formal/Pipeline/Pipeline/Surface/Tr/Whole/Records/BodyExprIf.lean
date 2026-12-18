@@ -133,7 +133,7 @@ theorem IfFirst.preserves {u hint y} (first : IfFirst d b w test yes other u hin
 
 /-- The probe that starts a search and its first iteration inspect
 the same tail in the same state. Index zero therefore cannot win. -/
-private theorem laterSeed {rows : IfRows} {j}
+theorem IfSeed.laterIndex {rows : IfRows} {j}
     (probe : (Check.needsContext (ifTail rows[0]!.2)).run b = .ok (true,b))
     (choice : (ifIndex rows).run b = .ok (some j,b)) : 0 < j := by
   unfold ifIndex at choice
@@ -426,7 +426,7 @@ theorem valueChainRun
         subst t
         cases pick
         case' some j =>
-          have later := laterSeed (rows := #[(test,yes)] ++ rows) probe choice
+          have later := IfSeed.laterIndex (rows := #[(test,yes)] ++ rows) probe choice
           obtain ⟨y,a,block,rest⟩ := bindRun body
           have seed : IfPrefix d b none test yes other a (some (Check.siblingTy y.ty)) :=
             ⟨_,_,_,chain,.search probe rfl choice ⟨List.mem_range.mp (index j rfl),y,block,rfl⟩⟩

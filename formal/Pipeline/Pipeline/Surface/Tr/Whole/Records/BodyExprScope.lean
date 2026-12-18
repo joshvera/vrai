@@ -249,6 +249,11 @@ theorem ArmContext.caller {t σ arms p e k cx} (scope : ArmContext c t σ arms p
   scope.preserves (fun a => a.unit = c.unit ∧ a.key = c.key)
     (fun h => h) (fun h _ => h) ⟨rfl,rfl⟩
 
+theorem ArmContext.sameCaller {t σ arms p e k cx} (scope : ArmContext c t σ arms p e k cx) :
+    BodyStmt.caller cx = BodyStmt.caller c :=
+  scope.preserves (fun a => BodyStmt.caller a = BodyStmt.caller c)
+    (fun h => h) (fun h _ => h) rfl
+
 theorem NameVisit.caller {i tail w a ss cx u y t k}
     (pos : NameVisit i tail w c a ss n cx u y t k) : cx.unit = c.unit ∧ cx.key = c.key := by
   induction pos with

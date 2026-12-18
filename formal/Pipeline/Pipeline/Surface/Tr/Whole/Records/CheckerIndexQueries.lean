@@ -15,7 +15,7 @@ theorem Safe.noteRes a b : Safe k (Check.noteRes a b) := by
   unfold Check.noteRes
   checker_index
 
-theorem Safe.notePat a b : Safe k (Check.notePat a b) := by
+theorem Safe.notePat a b (_t : Good k b) : Safe k (Check.notePat a b) := by
   unfold Check.notePat
   checker_index
 
@@ -183,7 +183,7 @@ theorem Safe.resultTy a b (va : Good k a) (vb : Good k b) : Safe k (Check.result
     old.names,old.ctors,old.atoms,old.aliases,old.consts,old.callables,old.derived,old.body,
     old.self,old.subst,Good.cons (Good.makePair args fresh) old.monoTypes,
     Good.insert old.origin args,old.pending,old.homes.push,old.entries,
-      old.tyAt,old.monoTy⟩
+      old.tyAt,old.monoTy,old.patTy,old.monoPat⟩
 
 theorem Safe.heads a : Safe k (Check.heads a) := by
   intro s h hs v t run

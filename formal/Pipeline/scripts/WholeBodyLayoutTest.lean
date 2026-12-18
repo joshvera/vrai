@@ -247,6 +247,134 @@ theorem cycleRejects {st : _root_.Surface.Check.St} {i d}
     .inl (.field visible (by simp) row (.head _) (.option (.cycle visible (.head _))))
   exact why.missing
 
+open _root_.Surface NamedDispatch in
+/-- A call in a spread's explicit field crosses both literals, with a
+shorthand write before the spread and another after the field. -/
+theorem spreadCall {c : BodyLimits.ScanCx} {outer inner callee : _root_.Surface.Path}
+    {before field after : Ident} {a b loc sp : Span} {args : List _root_.Surface.Arg}
+    {g : Graph} {m : String} {rs : BodyLimits.RequestRoots c.st} {n i err}
+    (seen : Framed c (.mk (.struct outer [] [(before,none)] (some
+      (.mk (.struct inner [] [(field,some (.mk (.call (.mk (.path callee) sp) args) loc)),
+        (after,none)] none) b))) a))
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (lookup : CompoundLookup c n (.call (.mk (.path callee) sp) args) loc err)
+    (gap : Frontier err i (.job c n (.value (.mk (.call (.mk (.path callee) sp) args) loc))))
+    (bad : Child.run i (.job c n (.value (.mk (.call (.mk (.path callee) sp) args) loc))) = .error err) :
+    False := by
+  refine Framed.noCall (seen.child ?_) hc selected lookup gap bad
+  exact ChildVisit.trans (ChildVisit.recordInput (name := default) (.tail _ (.head _)))
+    (ChildVisit.recordInput (name := field) (.head _))
+
+open _root_.Surface NamedDispatch in
+/-- Follow an ordinary call inside a generic argument, itself an
+argument to the receiver of a second method. Both neighboring
+actuals and both dispatch writes must leave the inner slot alone. -/
+theorem nestedCallSlots {generic plain : _root_.Surface.Path} {ts : List _root_.Surface.TypeExpr}
+    {first last x recv : _root_.Surface.Expr} {outer inner member : Ident}
+    {a b c d e f : Span}
+    (enabled : Check.pathText plain ≠ "enabled") (steps : Check.pathText plain ≠ "steps_to") :
+    ChildVisit (.mk (.method (.mk (.method recv inner [.mk none first,
+      .mk none (.mk (.call (.mk (.genericPath generic ts (some member)) c)
+        [.mk none (.mk (.call (.mk (.path plain) e) [.mk none x]) f)]) d),
+      .mk none last]) b) outer []) a) x :=
+  ChildVisit.trans ChildVisit.receiver
+    (ChildVisit.trans (ChildVisit.methodArgument (.tail _ (.head _)))
+      (ChildVisit.trans (ChildVisit.specializedArgument (.head _))
+        (ChildVisit.namedArgument enabled steps (.head _))))
+
+open _root_.Surface NamedDispatch in
+/-- A specialized action has no receiver. Its actual still belongs
+to the caller, even when the checker instantiates the callee. -/
+theorem enabledActual {c : BodyLimits.ScanCx} {p generic : _root_.Surface.Path}
+    {ts : List _root_.Surface.TypeExpr} {member : Ident} {arg : _root_.Surface.Expr}
+    {s sp a h : Span} (en : Check.pathText p = "enabled")
+    (seen : Framed c (.mk (.call (.mk (.path p) sp)
+      [.mk none (.mk (.call (.mk (.genericPath generic ts (some member)) h) [.mk none arg]) a)]) s)) :
+    Framed c arg := by
+  obtain ⟨_,_,eq,probe⟩ := seen.enabled en
+  cases eq
+  exact (probe.inputs .function).2 (.head _)
+
+open _root_.Surface NamedDispatch in
+/-- The method receiver and actual precede the target. The target's
+own interval crosses the entire probe in the opposite direction. -/
+theorem stepsToInputs {c : BodyLimits.ScanCx} {p : _root_.Surface.Path} {f : Ident}
+    {recv arg target : _root_.Surface.Expr} {s sp a : Span} (st : Check.pathText p = "steps_to")
+    (seen : Framed c (.mk (.call (.mk (.path p) sp)
+      [.mk none (.mk (.method recv f [.mk none arg]) a),.mk none target]) s)) :
+    Framed c recv ∧ Framed c arg ∧ Framed c target := by
+  obtain ⟨_,_,_,_,eq,probe,last⟩ := seen.stepsTo st
+  cases eq
+  obtain ⟨first,actual⟩ := probe.inputs .method
+  exact ⟨first rfl,actual (.head _),last⟩
+
+open _root_.Surface NamedDispatch BodyHistory in
+/-- A call under two projections in a constant can be supplied by
+another file. Resolve it there with the original caller's key. -/
+theorem suppliedReceiver {c : BodyLimits.ScanCx} {callee : _root_.Surface.Path}
+    {row : Check.ConstDef} {key : String} {outer inner : Ident}
+    {a b loc sp : Span} {args : List _root_.Surface.Arg}
+    {g : Graph} {m : String} {rs : BodyLimits.RequestRoots c.st} {n i err}
+    {hist : History g m c.st} {phase : Phases hist} {idx q}
+    (caller : At hist idx q) (owner : c.key = q.key)
+    (visit : ConstantRows.Visit c.st phase.declared key row
+      (.mk (.field (.mk (.field (.mk (.call (.mk (.path callee) sp) args) loc) inner) b) outer) a))
+    (assigned : row.value = some
+      (.mk (.field (.mk (.field (.mk (.call (.mk (.path callee) sp) args) loc) inner) b) outer) a))
+    (hc : Check.checkModel g m true = .ok c.st) (selected : BodyLimits.roots c.st = .ok rs)
+    (lookup : CompoundLookup (PathVisit.home c key row) n (.call (.mk (.path callee) sp) args) loc err)
+    (gap : Frontier err i (.job (PathVisit.home c key row) n
+      (.value (.mk (.call (.mk (.path callee) sp) args) loc))))
+    (bad : Child.run i (.job (PathVisit.home c key row) n
+      (.value (.mk (.call (.mk (.path callee) sp) args) loc))) = .error err) :
+    False := by
+  have seen := constantFrame (c := PathVisit.home c key row) visit selected assigned caller rfl owner rfl
+  exact Framed.noCall (seen.child (ChildVisit.trans ChildVisit.field ChildVisit.field))
+    hc selected lookup gap bad
+
+open _root_.Surface NamedDispatch in
+/-- The same visit supplies both slots for the second domain, the
+filter and the value. The value comes first in the source walk. -/
+theorem filteredSlots {seq : Bool} {first : _root_.Surface.Binder} {pat : _root_.Surface.Pattern}
+    {dom keep value : _root_.Surface.Expr} {s loc : Span} :
+    let root := _root_.Surface.Expr.mk (BinderVisit.collect seq value
+      [first,.mk pat (.in_ dom) loc] (some keep)) s
+    ChildVisit root dom ∧ ChildVisit root keep ∧ ChildVisit root value := by
+  obtain ⟨ds,project,filter⟩ := BinderVisit.collection (seq := seq) (s := s)
+    (bs := [first,.mk pat (.in_ dom) loc]) (e := value) (g := some keep)
+  exact ⟨ChildVisit.binder (ds (.tail _ (.head _))),ChildVisit.binder (filter _ rfl),
+    ChildVisit.binder project⟩
+
+open _root_.Surface NamedDispatch in
+/-- The tuple key is checked before leaving the binder scope.
+The value is checked after installing the tuple components. -/
+theorem tupleMapSlots {bs : List _root_.Surface.Binder} {xs : List _root_.Surface.Expr}
+    {value : _root_.Surface.Expr} {s loc : Span} :
+    let key := _root_.Surface.Expr.mk (.tuple xs) loc
+    let root := _root_.Surface.Expr.mk (.mapOf key value bs) s
+    ChildVisit root key ∧ ChildVisit root value := by
+  obtain ⟨_,project,keyed⟩ := BinderVisit.map (s := s) (bs := bs) (e := value)
+    (key := .mk (.tuple xs) loc)
+  exact ⟨ChildVisit.binder (keyed xs rfl),ChildVisit.binder project⟩
+
+open _root_.Surface NamedDispatch in
+/-- Follow a sequence element in a sum domain and a membership
+operand inside the sum block. Neither child needs a new visit. -/
+theorem sumSlots {c : BodyLimits.ScanCx} {pat localPat : _root_.Surface.Pattern}
+    {x y l r result : _root_.Surface.Expr} {s loc dom b m stmt : Span}
+    (seen : Framed c (.mk (.quant .sum [.mk pat (.in_ (.mk (.seq [x,y]) dom)) loc]
+      (.mk [.let_ localPat none (.mk (.binary .in_ l r) m) stmt] result b)) s)) :
+    Framed c y ∧ Framed c l ∧ Framed c r ∧ Framed c result := by
+  obtain ⟨ds,block⟩ := BinderVisit.quantified (q := .sum) (s := s)
+    (bs := [.mk pat (.in_ (.mk (.seq [x,y]) dom)) loc])
+    (body := .mk [.let_ localPat none (.mk (.binary .in_ l r) m) stmt] result b)
+  have input := seen.child (ChildVisit.binder (ds (.head _)))
+  obtain ⟨tail,locals⟩ := seen.quantified block
+  obtain ⟨_,_,_,_,eq,_,member⟩ := locals _ (.head _)
+  cases eq
+  exact ⟨input.child (ChildVisit.item .seq (.tail _ (.head _))),
+    member.child ChildVisit.membership.1,member.child ChildVisit.membership.2,tail⟩
+
 open _root_.Surface in
 /-- The second tuple child spends an extra unit. Child zero still has
 one unit at this budget, while child one fails at its own span. -/
@@ -332,6 +460,206 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
   cases Option.some.inj (hit.symm.trans read)
   exact known bad rfl
 
+open _root_.Surface NamedDispatch in
+/-- The second binder is followed by both a filter and a projection.
+Deleting its pattern slot contradicts the committed visit, without any
+assumption that the type-site scan succeeded. -/
+theorem missingFilteredPattern {seq : Bool} {first : _root_.Surface.Binder}
+    {pat : _root_.Surface.Pattern} {dom keep value : _root_.Surface.Expr}
+    {s loc : Span} {c : BodyLimits.ScanCx}
+    (seen : Framed c (.mk (BinderVisit.collect seq value
+      [first,.mk pat (.in_ dom) loc] (some keep)) s))
+    (miss : c.patTyRec c.unit pat.sp = none) : False := by
+  obtain ⟨_,read⟩ := (seen.collectionPatterns (.tail _ (.head _))).present
+  exact nomatch (read.symm.trans miss)
+
+open _root_.Surface NamedDispatch in
+/-- A single named key is not evaluated as an expression. Its binding
+still carries a pattern type after the value and scope exit. -/
+theorem missingMapPattern {c : BodyLimits.ScanCx} {p : _root_.Surface.Path}
+    {dom : _root_.Surface.Domain} {pos sp key s : Span} {value : _root_.Surface.Expr}
+    (seen : Framed c (.mk (.mapOf (.mk (.path p) key) value
+      [.mk (.mk (.path p) sp) dom pos]) s))
+    (miss : c.patTyRec c.unit sp = none) : False := by
+  obtain ⟨_,read⟩ := (seen.mapPatterns (.head _)).present
+  exact nomatch (read.symm.trans miss)
+
+open _root_.Surface NamedDispatch in
+theorem missingChoicePattern {c : BodyLimits.ScanCx} {s pos : Span}
+    {pat : _root_.Surface.Pattern} {dom : _root_.Surface.Domain} {body : _root_.Surface.AnyBody}
+    (slot : ActionSlot c (.mk (.any [.mk pat dom pos] body) s))
+    (miss : c.patTyRec c.unit pat.sp = none) : False := by
+  obtain ⟨_,read⟩ := (BinderPath.actionPatterns slot (.head _)).present
+  exact nomatch (read.symm.trans miss)
+
+open _root_.Surface NamedDispatch in
+/-- For an action choice the clean pattern slot must contain the type
+returned by this domain check, even for an ordinary callable. -/
+theorem choicePatternType {c : BodyLimits.ScanCx} {s pos : Span}
+    {pat : _root_.Surface.Pattern} {dom : _root_.Surface.Domain} {body : _root_.Surface.AnyBody}
+    (slot : ActionSlot c (.mk (.any [.mk pat dom pos] body) s))
+    (clean : BodyLimits.typeSite c pat.sp .pattern = .ok ()) :
+    ∃ d start t a, (BinderPath.domainAt d false dom).run start = .ok (t,a) ∧
+      c.patTyRec c.unit pat.sp = some t := by
+  obtain ⟨d,start,loop,within⟩ := BinderPath.choice (Choices.trace slot)
+  have split : [_root_.Surface.Binder.mk pat dom pos] = [] ++ [.mk pat dom pos] := rfl
+  obtain ⟨_,_,_,_,_,pre,domain,_⟩ := loop.recorded (prior := []) (rest := [])
+    (pat := pat) (dom := dom) (loc := pos) split
+  exact ⟨_,_,_,_,domain,loop.read within (prior := []) (rest := [])
+    (pat := pat) (dom := dom) (loc := pos) split pre domain clean⟩
+
+open _root_.Surface NamedDispatch in
+/-- A second binder shadows the first under a fresh function name.
+Only a constant assignment can lack a callable owner. -/
+theorem shadowedPatternType {seq : Bool} {first : _root_.Surface.Binder}
+    {pat : _root_.Surface.Pattern} {dom value : _root_.Surface.Expr}
+    {s pos : Span} {c : BodyLimits.ScanCx} {visit : BodyLimits.ValueVisit} {n : Nat}
+    (seen : Framed c (.mk (BinderVisit.collect seq value
+      [first,.mk pat (.in_ dom) pos] none) s))
+    (scan : BodyQuant.BinderScan c visit n (.mk pat (.in_ dom) pos))
+    (name scope : String) :
+    let cx := ({ c.toCx with fn := scope } : Cx).bind name
+    ∃ d b t a m, (Check.valueDomainAt d dom none seq).run b = .ok (t,a) ∧
+      (Check.notePat pat.sp t).run a = .ok ((),m) ∧ BodyHistory.Pass.During m c.st ∧
+      (m.within = none ∨ cx.patTyRec cx.unit pat.sp = some t) := by
+  obtain ⟨_,_,_,_,path,known,later⟩ := seen.comprehensionPath
+  obtain ⟨_,_,_,_,hit,_,note,record,post⟩ := path.valueWrite (prior := [first])
+    (rest := []) (pat := pat) (e := dom) (loc := pos) rfl known later
+  refine ⟨_,_,_,_,_,hit,note,post,?_⟩
+  rcases record.origin with outside | owner
+  · exact .inl outside
+  right
+  exact (record.checked (cx := ({ c.toCx with fn := scope } : Cx).bind name)
+    post owner rfl note scan).1
+
+open _root_.Surface BodyHistory NamedDispatch in
+/-- The second binder shares the caller's lookup key, even when its
+assignment lives in a different file. No callable owns the actual write. -/
+theorem assignedSecondPattern {g : Graph} {model : String} {st : Check.St}
+    {hist : History g model st} {phase : Phases hist} {key : String} {row : Check.ConstDef}
+    {rs : BodyLimits.RequestRoots st} {idx : Nat} {q : BodyHistory.Block}
+    {first : _root_.Surface.Binder} {dom value keep : _root_.Surface.Expr} {s pos : Span}
+    {pat : _root_.Surface.Pattern} {c : BodyLimits.ScanCx}
+    (visit : ConstantRows.Visit st phase.declared key row
+      (.mk (.setOf value [first,.mk pat (.in_ dom) pos] (some keep)) s))
+    (selected : BodyLimits.roots st = .ok rs)
+    (assigned : row.value = some (.mk (.setOf value [first,.mk pat (.in_ dom) pos] (some keep)) s))
+    (caller : At hist idx q) (state : c.st = st) (owner : c.key = q.key)
+    (clean : BodyLimits.typeSite (PathVisit.home c key row) pat.sp .pattern = .ok ()) :
+    ∃ d b t a m, (Check.valueDomainAt d dom none false).run b = .ok (t,a) ∧
+      (Check.notePat pat.sp t).run a = .ok ((),m) ∧ m.within = none ∧
+      (PathVisit.home c key row).patTyRec row.valueUnit pat.sp = some t := by
+  obtain ⟨_,_,_,_,_,hit,note,empty,_,read⟩ := constantCollectionRead
+    (c := PathVisit.home c key row) (seq := false) (prior := [first]) (rest := [])
+    (e := value) (filter := some keep) (pat := pat) (dom := .in_ dom) (loc := pos)
+    (bs := [first,.mk pat (.in_ dom) pos]) (s := s) visit selected assigned caller state owner rfl rfl clean
+  exact ⟨_,_,_,_,_,hit,note,empty,read⟩
+
+open _root_.Surface BodyHistory NamedDispatch in
+/-- Single-key maps bypass the general binder loop. A competing
+specialized write for their key is impossible before any scan. -/
+theorem assignedMapShadow {g : Graph} {model : String} {st : Check.St}
+    {hist : History g model st} {phase : Phases hist} {key : String} {row : Check.ConstDef}
+    {rs : BodyLimits.RequestRoots st} {idx : Nat} {q : BodyHistory.Block}
+    {p : _root_.Surface.Path} {dom : _root_.Surface.Domain} {value : _root_.Surface.Expr}
+    {s pos sp name : Span} {other : Check.Ty}
+    (visit : ConstantRows.Visit st phase.declared key row
+      (.mk (.mapOf (.mk (.path p) name) value [.mk (.mk (.path p) sp) dom pos]) s))
+    (selected : BodyLimits.roots st = .ok rs)
+    (assigned : row.value = some (.mk (.mapOf (.mk (.path p) name) value
+      [.mk (.mk (.path p) sp) dom pos]) s))
+    (caller : At hist idx q)
+    (shadow : st.monoPat.get? (q.key,row.valueUnit,sp.lo,sp.hi) = some other) : False := by
+  obtain ⟨_,mem,hit⟩ := Option.bind_eq_some_iff.mp caller.position
+  have site := PatternSite.map (key := .mk (.path p) name) (e := value) (s := s)
+    (pat := .mk (.path p) sp) (dom := dom) (loc := pos) (bs := [.mk (.mk (.path p) sp) dom pos]) (.head _)
+  exact nomatch shadow.symm.trans (visit.patternAbsent selected assigned site.cost (List.mem_of_getElem? mem) hit)
+
+open _root_.Surface NamedDispatch in
+/-- For a one-name choice, even a local layout or size failure cannot
+be a missing record. No premise about the selected pattern type. -/
+theorem choiceNameGap {c : BodyLimits.ScanCx} {s sp loc pos : Span}
+    {p : _root_.Surface.Path} {dom : _root_.Surface.Domain} {body : _root_.Surface.AnyBody} {g m}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (slot : ActionSlot c (.mk (.any [.mk (.mk (.path p) sp) dom pos] body) s))
+    (gap : Requirements.BinderGap c [.mk (.mk (.path p) sp) dom pos] loc) : False := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  apply (BinderPath.actionPatterns slot).patternOnly (BodyHistory.Index.recorded history) gap
+  intro pat domain atSite t depth hit _ _ why
+  cases List.mem_singleton.mp hit
+  cases why with
+  | child fs _ _ => cases fs
+
+open _root_.Surface in
+/-- The first constructor has no fields. The second reaches a range
+through the option payload, with two units left for its lower bound. -/
+theorem optionLowerKey {c : BodyLimits.ScanCx} {sp : Span} {lo hi : String} {g m}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (read : c.patTyRec c.unit sp = some (.option (.range lo hi)))
+    (missing : c.st.boundExprs.get? lo = none) : False := by
+  obtain ⟨history⟩ := BodyHistory.checkedHistory hc
+  have inv := BodyHistory.Index.recorded history
+  apply Sizing.retained (c := c) inv.types 9 .typeDom _ (recordedPattern inv read)
+    (key := lo) (fuel := 2) _ missing
+  have absent : lo ∉ c.st.boundExprs := by simpa using missing
+  simp [Sizing.ofType, BodyLimits.ctors, Sizing.fold, Sizing.product, Sizing.next,
+    Sizing.interval, Sizing.bound, Sizing.count, absent, BodyLimits.cap, maxTyVals]
+
+open _root_.Surface NamedDispatch in
+/-- The second component of a later binder contains a positional
+constructor. Even an otherwise well-recorded loop cannot accept it. -/
+theorem nestedConstructorBinder {c : BodyLimits.ScanCx} {d seq start} {first : _root_.Surface.Binder}
+    {dom : _root_.Surface.Domain} {pos outer inner wild loc : Span} {p : _root_.Surface.Path}
+    (loop : BinderPath.Loop c d seq [first, .mk (.mk (.tuple [.mk .wild wild,
+      .mk (.tuple [.mk (.positional p []) loc]) inner]) outer) dom pos] start) : False := by
+  have bad : PatternIssue c true 8 (.tuple [.bool,.tuple [.bool]])
+      (.mk (.tuple [.mk .wild wild,.mk (.tuple [.mk (.positional p []) loc]) inner]) outer)
+      loc .missingRecord :=
+    .child .tuple (i := 1) (u := .tuple [.bool])
+      (pat := .mk (.tuple [.mk (.positional p []) loc]) inner) (.tail _ (.head _))
+      (.child .tuple (i := 0) (u := .bool) (pat := .mk (.positional p []) loc)
+        (.head _) (.positional rfl))
+  exact loop.checkedPatterns.known (.tail _ (.head _)) bad
+
+open _root_.Surface in
+/-- An arbitrary inner pattern needs no extra lookup premise at an
+action choice. The checker visit supplies its nested binding proof. -/
+theorem nestedChoiceGap {c : BodyLimits.ScanCx} {pos s loc outer inner : Span}
+    {p : _root_.Surface.Pattern} {dom : _root_.Surface.Domain} {body : _root_.Surface.AnyBody} {g m}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (trace : Choices.Trace c [.mk (.mk (.tuple [.mk (.tuple [p]) inner]) outer) dom pos] body s)
+    (gap : Requirements.BinderGap c [.mk (.mk (.tuple [.mk (.tuple [p]) inner]) outer) dom pos] loc) :
+    False :=
+  trace.noGap hc gap
+
+open _root_.Surface in
+/-- A shared key read from another specialization still identifies
+the original expression visit, in the writer's unit and owner. -/
+theorem borrowedEndpoint {c : BodyLimits.ScanCx} {g m u adj key} {e : _root_.Surface.Expr}
+    {i n j leaf err}
+    (hc : Check.checkModel g m true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (e,u,adj))
+    (named : c.st.boundOwner key ≠ "") (other : c.key ≠ c.st.boundOwner key)
+    (path : ChildPath i (.job (endpoint c key u) n (.value e)) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ d b z v, EndpointRun (endpoint c key u) key e d b z v ∧ b.cur = u ∧
+      b.within = some (c.st.boundOwner key) ∧ b.within ≠ some c.key ∧
+      BodyHistory.Slots.Write e z := by
+  obtain ⟨d,b,z,v,run⟩ := path.endpointRun hc hit gap
+  have owner := (run.specialized named).2
+  exact ⟨_,_,_,_,run,run.unit,owner,fun eq => other (Option.some.inj (eq.symm.trans owner)),
+    run.recorded.1⟩
+
+/-- A key visible before the visit has its own first writer and
+retains its payload through the check of this endpoint. -/
+theorem earlierEndpoint {c key e d b z v earlier payload}
+    (run : EndpointRun c key e d b z v) (first : b.boundExprs.get? earlier = some payload) :
+    earlier ≠ key ∧ BodyHistory.Index.FirstWrite b earlier payload (b.boundNames.get? earlier) ∧
+      z.boundExprs.get? earlier = some payload := by
+  refine ⟨?_,run.valid.entries _ _ first,(run.progress.bounds _ _ first).1⟩
+  rintro rfl
+  exact nomatch first.symm.trans run.absent
+
 #eval show Lean.CoreM Unit from do
   let names := [
     ``nothing, ``Reads.variable, ``Stable.here, ``Stable.less,
@@ -399,6 +727,85 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``NamedDispatch.NamePiece.item, ``NamedDispatch.NamePiece.same, ``NamedDispatch.ChildVisit.item,
     ``NamedDispatch.Both.member, ``NamedDispatch.ChildVisit.membership, ``NamedDispatch.Framed.memberPath,
     ``NamedDispatch.Framed.checked, ``NamedDispatch.Framed.collectionPath, ``NamedDispatch.Framed.collections,
+    ``Conditions.OrderedInput.next, ``Conditions.OrderedInput.entered, ``Conditions.orderedInputs,
+    ``NamedDispatch.Vacant.sequence, ``NamedDispatch.PartSlice.block, ``NamedDispatch.PartSlice.input,
+    ``NamedDispatch.PartSlice.inputs, ``NamedDispatch.Framed.body, ``NamedDispatch.Framed.block,
+    ``NamedDispatch.BlockInputs.descend,
+    ``Conditions.closeSafeAt, ``Conditions.countCostAt, ``Conditions.countPositiveAt,
+    ``Conditions.countRoomAt, ``Conditions.Chain.costAt, ``Conditions.Visits.safeAt,
+    ``Conditions.Chain.isolateAt, ``Conditions.selectFramed, ``NamedDispatch.PartSlice.ofFrame,
+    ``NamedDispatch.PartSlice.expr, ``NamedDispatch.Quiet.probes, ``NamedDispatch.Framed.conditional,
+    ``NamedDispatch.Framed.branchPath, ``NamedDispatch.Framed.branches,
+    ``MatchSlot.valueAt, ``MatchSlot.costOfAt, ``MatchSlot.separateAt,
+    ``ValueArms.Schedule.intervalAt, ``ValueArms.Steps.safeAt, ``ValueArms.separateAt,
+    ``ValueArms.enteredFramed, ``StatementSlot.matchDescent, ``NamedDispatch.Framed.bodyInterval,
+    ``NamedDispatch.Vacant.scrutinee, ``NamedDispatch.Framed.scrutinee, ``NamedDispatch.Framed.arm,
+    ``NamedDispatch.Framed.recording, ``NamedDispatch.Framed.matchPath, ``NamedDispatch.Framed.matches,
+    ``NamedDispatch.tailMatches,
+    ``RecordVisit.traceAt, ``RecordVisit.Visits.safeAt, ``RecordVisit.enteredFramed,
+    ``NamedDispatch.ChildVisit.recordInput, ``NamedDispatch.Framed.recordPath,
+    ``NamedDispatch.Framed.records, ``spreadCall,
+    ``Arguments.FrameAt.refl, ``Arguments.FrameAt.trans, ``Arguments.FrameAt.types,
+    ``Arguments.TraceAt.types, ``Arguments.methodAt, ``Arguments.namedAt, ``Arguments.genericAt,
+    ``NamedDispatch.orderNames, ``NamedDispatch.NamePiece.argument, ``NamedDispatch.NamePiece.receiver,
+    ``NamedDispatch.ChildVisit.receiver, ``NamedDispatch.ChildVisit.methodArgument,
+    ``NamedDispatch.ChildVisit.namedArgument, ``NamedDispatch.ChildVisit.specializedArgument,
+    ``Frontier.compoundIssue, ``NamedDispatch.methodInput, ``NamedDispatch.namedInput,
+    ``NamedDispatch.Framed.calls, ``nestedCallSlots,
+    ``Arguments.frameAt, ``ActionPredicate.callBody, ``ActionPredicate.directTrace,
+    ``ActionPredicate.specializedTrace, ``ActionPredicate.methodTrace,
+    ``NamedDispatch.NameSlice.argument, ``NamedDispatch.NamePiece.methodArgument,
+    ``NamedDispatch.NamePiece.namedArgument, ``NamedDispatch.NamePiece.specializedArgument,
+    ``NamedDispatch.FramedProbe.inputs, ``NamedDispatch.NameSlice.probe,
+    ``NamedDispatch.Framed.enabled, ``NamedDispatch.Framed.stepsTo,
+    ``NamedDispatch.Framed.predicatePath, ``NamedDispatch.Framed.probes,
+    ``enabledActual, ``stepsToInputs,
+    ``FieldVisit.checkAt, ``NamedDispatch.ChildVisit.field,
+    ``ConstantRows.Assignment.otherAt, ``ConstantRows.Assignment.supportAt, ``ConstantRows.Visit.apartAt,
+    ``NamedDispatch.nameStart, ``NamedDispatch.otherNames, ``NamedDispatch.declaredVacancy,
+    ``NamedDispatch.constantAbsent, ``NamedDispatch.constantFrame, ``NamedDispatch.constantPath,
+    ``NamedDispatch.Framed.fields, ``suppliedReceiver,
+    ``BinderVisit.Step.safeAt, ``BinderVisit.Visits.safeAt, ``BinderVisit.Uses.costAt, ``BinderVisit.Uses.roomAt,
+    ``NamedDispatch.PartSlice.binder, ``NamedDispatch.ChildVisit.binder, ``NamedDispatch.Framed.quantified,
+    ``NamedDispatch.Framed.binderPath, ``NamedDispatch.Framed.binders,
+    ``filteredSlots, ``tupleMapSlots, ``sumSlots,
+    ``NamedDispatch.Framed.noMethod, ``NamedDispatch.Framed.fieldGetter,
+    ``NamedDispatch.Framed.noField, ``BodyHistory.Pass.registeredGetters,
+    ``BodyHistory.Pass.During.getter, ``BodyHistory.Pass.During.derivedField,
+    ``BodyQuant.patternPresent, ``BodyQuant.patternLookup, ``BodyQuant.BinderScan.checked,
+    ``NamedDispatch.BinderPath.Path.loop, ``NamedDispatch.BinderPath.Path.valueWrite,
+    ``NamedDispatch.BinderPath.Loop.write, ``NamedDispatch.BinderPath.Loop.recorded,
+    ``NamedDispatch.BinderPath.Loop.sites, ``NamedDispatch.BinderPath.Noted.present,
+    ``NamedDispatch.BinderPath.choice, ``NamedDispatch.BinderPath.actionPatterns,
+    ``NamedDispatch.Framed.patternEntry, ``NamedDispatch.Framed.comprehensionPath,
+    ``NamedDispatch.Framed.quantifierPath, ``NamedDispatch.Framed.mapPatterns,
+    ``NamedDispatch.Framed.collectionPatterns, ``NamedDispatch.Framed.quantifierPatterns,
+    ``NamedDispatch.BinderPath.Recorded.resolve,
+    ``missingFilteredPattern, ``missingMapPattern, ``missingChoicePattern,
+    ``BodyHistory.Slots.ordinaryTables, ``BodyHistory.Slots.tablesAt, ``BodyHistory.Slots.committedWithTables,
+    ``Saved.ofCommitted, ``NamedDispatch.BinderPath.Recording.history,
+    ``NamedDispatch.BinderPath.Recording.origin, ``NamedDispatch.BinderPath.Recording.checked,
+    ``NamedDispatch.BinderPath.Loop.afterDomain, ``NamedDispatch.BinderPath.Loop.read,
+    ``choicePatternType, ``shadowedPatternType,
+    ``BodyHistory.Slots.child.pattern, ``BodyHistory.Slots.Protected.pattern,
+    ``BodyHistory.Slots.ObservedWrite.pattern, ``BodyHistory.Slots.observationOrigin,
+    ``BodyHistory.Slots.observationAt, ``ConstantRows.Visit.patternAbsent,
+    ``BodyQuant.patternLookupAt, ``NamedDispatch.BinderPath.collectionRun,
+    ``NamedDispatch.PatternSite.cost, ``NamedDispatch.PatternSite.collection,
+    ``NamedDispatch.PatternSite.quantifier, ``NamedDispatch.PatternSite.map,
+    ``NamedDispatch.PatternSite.absent, ``NamedDispatch.PatternSite.read,
+    ``NamedDispatch.constantCollectionRead, ``assignedSecondPattern, ``assignedMapShadow,
+    ``recordedPattern, ``Sizing.constructors, ``Sizing.retained,
+    ``NamedDispatch.BinderPath.Recorded.patternOnly, ``choiceNameGap, ``optionLowerKey,
+    ``NamedDispatch.BinderPath.Loop.checkedPatterns, ``NamedDispatch.Framed.checkedMap,
+    ``NamedDispatch.BinderPath.CheckedPatterns.noGap, ``Choices.Trace.noGap,
+    ``NamedDispatch.Framed.noCollectionGap, ``NamedDispatch.Framed.noQuantifierGap,
+    ``NamedDispatch.Framed.noLookup, ``NamedDispatch.Framed.exit,
+    ``nestedConstructorBinder, ``nestedChoiceGap,
+    ``BodyHistory.Pass.historyModes, ``BodyHistory.Index.Indexed.withEntries, ``endpointSnapshot,
+    ``endpointRun, ``ChildPath.endpointRun, ``EndpointRun.indices, ``EndpointRun.progress,
+    ``EndpointRun.absent, ``EndpointRun.recorded, ``EndpointRun.entryOwner, ``EndpointRun.specialized,
+    ``borrowedEndpoint, ``earlierEndpoint,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,

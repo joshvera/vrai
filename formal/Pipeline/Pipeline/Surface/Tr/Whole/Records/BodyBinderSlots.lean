@@ -30,28 +30,41 @@ theorem Step.progress (step : Step b n a) : Pass.Progress true b a := by
   | value run _ dest => exact (interval run dest).progress
   | @type _ d _ _ _ _ _ run => exact ((Pass.step d).domainWantAt _ _).progress run
 
-theorem Step.safe (step : Step b n a) (off : child k (walk m n)) (h : State k b) : State k a := by
+theorem Step.safeAt {names} {k : FocusAt names} (step : Step b n a)
+    (off : child k (walk m n)) (h : State k b) : State k a := by
   cases step with
   | @part _ d _ x _ run _ _ =>
     cases x with
     | expr => exact ((Slots.step d).exprAt _ _ (child.expr (d := m) off) h run).1
     | block => exact ((Slots.step d).blockAt _ _ (child.block (d := m) off) h run).1
-  | value run _ dest => exact (interval run dest).safe off.binder h
-  | @type _ d _ _ _ _ _ run => exact ((Slots.step d).domainWantAt _ _ off.binder h run).1
+  | @value _ d _ _ _ _ _ run _ _ => exact ((Slots.step d).exprAt _ _ off.binder.2 h run).1
+  | @type _ d _ _ _ _ _ run => exact ((Slots.step d).domainWantAt _ _ off.binder.2 h run).1
+
+theorem Step.safe (step : Step b n a)
+    (off : child k (walk m n)) (h : State k b) : State k a :=
+  step.safeAt off h
 
 theorem Visits.progress (visits : Visits b xs z) : Pass.Progress true b z := by
   induction visits with
   | nil => exact .refl _
-  | skip frame _ ih => exact frame.progress.trans ih
+  | skip pass _ ih => exact pass.frame.progress.trans ih
   | cons step _ ih => exact step.progress.trans ih
 
-theorem Visits.safe (visits : Visits b xs z) (off : ∀ n ∈ xs, child k (walk m n)) :
-    State k b → State k z := by
+theorem Visits.safeAt {names} {k : FocusAt names} (visits : Visits b xs z)
+    (off : ∀ n ∈ xs, child k (walk m n)) : State k b → State k z := by
   induction visits with
   | nil => exact id
-  | skip frame _ ih => exact ih off ∘ frame.safe
+  | skip frame _ ih =>
+    apply Function.comp (ih off)
+    cases names
+    · exact frame.frame.safe
+    · exact frame.names
   | cons step _ ih =>
-    exact ih (fun n h => off n (.tail _ h)) ∘ step.safe (off _ List.mem_cons_self)
+    exact ih (fun n h => off n (.tail _ h)) ∘ step.safeAt (off _ List.mem_cons_self)
+
+theorem Visits.safe (visits : Visits b xs z)
+    (off : ∀ n ∈ xs, child k (walk m n)) : State k b → State k z :=
+  visits.safeAt off
 
 theorem Visits.select (visits : Visits b (ls ++ n :: rs) z) :
     ∃ a u, Visits b ls a ∧ Step a n u ∧ Visits u rs z := by
@@ -78,17 +91,19 @@ theorem Step.extract (step : Step b n z) (use : Uses n p) :
   | value run valid dest => cases use; exact ⟨_,_,_,run,valid,dest⟩
   | type => cases use
 
-theorem Uses.cost (use : Uses n p) (cost : ∀ i, Cost y.sp (walk i p.node) 1) :
-    Cost y.sp (walk m n) 1 := by
+theorem Uses.costAt {role : BodyLimits.Occurrence.Role} {pos : Span} (use : Uses n p)
+    (cost : ∀ i, ByRole.Cost pos (walk i p.node) 1 role) :
+    ByRole.Cost pos (walk m n) 1 role := by
   cases use with
   | expr | block => exact cost _
   | domain =>
     cases m with
     | zero => intro _ _ bad; contradiction
-    | succ m => rw [BodyLimits.Occurrence.visit]; exact Cost.seq growsVisit (cost m)
+    | succ m => rw [BodyLimits.Occurrence.visit]; exact ByRole.Cost.seq ByRole.growsVisit (cost m)
 
-theorem Uses.room (use : Uses n p) (cost : ∀ i, Cost y.sp (walk i p.node) 1)
-    (room : Room y.sp (walk m n) 1) : ∃ d, Room y.sp (walk d p.node) 1 := by
+theorem Uses.roomAt {role : BodyLimits.Occurrence.Role} {pos : Span} (use : Uses n p)
+    (cost : ∀ i, ByRole.Cost pos (walk i p.node) 1 role)
+    (room : ByRole.Room pos (walk m n) 1 role) : ∃ d, ByRole.Room pos (walk d p.node) 1 role := by
   cases use with
   | expr | block => exact ⟨m,room⟩
   | domain =>
@@ -96,7 +111,15 @@ theorem Uses.room (use : Uses n p) (cost : ∀ i, Cost y.sp (walk i p.node) 1)
     | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
     | succ m =>
       rw [BodyLimits.Occurrence.visit] at room
-      exact ⟨m,(room.split growsVisit (cost m)).2⟩
+      exact ⟨m,(room.split ByRole.growsVisit (cost m)).2⟩
+
+theorem Uses.cost (use : Uses n p) (cost : ∀ i, Cost y.sp (walk i p.node) 1) :
+    Cost y.sp (walk m n) 1 :=
+  use.costAt (role := .expression) (pos := y.sp) cost
+
+theorem Uses.room (use : Uses n p) (cost : ∀ i, Cost y.sp (walk i p.node) 1)
+    (room : Room y.sp (walk m n) 1) : ∃ d, Room y.sp (walk d p.node) 1 :=
+  use.roomAt (role := .expression) (pos := y.sp) cost room
 
 structure Schedule (b z : St) (root : Expr) (xs : List Node) : Prop where
   checked : Visits b xs z
@@ -105,11 +128,18 @@ structure Schedule (b z : St) (root : Expr) (xs : List Node) : Prop where
 
 variable {root : Expr}
 
+/-- The order proof and the surrounding visits refer to the very
+same interval as the type window, including reordered projections. -/
+def Surrounds (b z : St) (root : Expr) (a u : St) (p : Part) : Prop :=
+  ∃ ls n rs source extra, Visits b ls a ∧ Uses n p ∧ Visits u rs z ∧
+    List.Perm source ((ls ++ n :: rs) ++ extra) ∧ ∀ m,
+      walk (m+1) (.expr root) = (do add .expression root.sp; source.forM (walk m))
+
 /-- Retain the actual interval so a second visit can be paired
 with it before committing to a final recording. -/
 def Selected (b z : St) (root : Expr) (p : Part) : Prop :=
   ∃ a u d w v, Conditions.Window b z (.expr root) a u p ∧ (Part.run d w p).run a = .ok (v,u) ∧
-    Index.Good (Index.extent a) w
+    Index.Good (Index.extent a) w ∧ Surrounds b z root a u p
 
 /-- The siblings of a selected node may include action visits. Only
 their progress and preservation away from the selected slot matter. -/
@@ -172,7 +202,8 @@ theorem Schedule.select (schedule : Schedule b z root xs) (hit : n ∈ xs) (use 
   obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp hit
   obtain ⟨a,u,pre,step,post⟩ := visits.select
   obtain ⟨d,w,v,run,valid,dest⟩ := step.extract use
-  exact ⟨a,u,d,w,v,pre.segment.window post.segment valid use perm order,run,dest⟩
+  exact ⟨a,u,d,w,v,pre.segment.window post.segment valid use perm order,run,dest,
+    _,_,_,_,_,pre,use,post,perm,order⟩
 
 /-- The same source part is visited in every successful run, even
 when the destination type or remaining checker depth changes. -/
@@ -185,7 +216,7 @@ theorem CheckedPart.recorded (hit : CheckedPart root p) (ok : ValueRecording c r
     | .expr e => ValueRecording c e
     | .block t => Conditions.BlockRecording c t := by
   obtain ⟨_,_,_,_,_,body,dest,reg⟩ := Region.body ok
-  obtain ⟨_,_,_,_,_,part,run,good⟩ := hit reg.valid dest body
+  obtain ⟨_,_,_,_,_,part,run,good,_⟩ := hit reg.valid dest body
   cases p with
   | expr => exact (part.operand reg).checked run good
   | block =>

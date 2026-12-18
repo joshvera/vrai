@@ -101,20 +101,31 @@ theorem Replayed.scrutinee (twice : Replayed c (.mk (.match_ x xs) s)) :
   · exact absent (MatchSlot.read r saved)
   exact conflictAtMatch hc gap bad (.instanceClash clash)
 
+/-- Both the replay proof and the name proof follow the same source
+arm, including the expected-type step on its body. -/
+theorem matchDescent {P : Expr → Prop}
+    (scrutinee : P x) (arm : ∀ {q y pos}, Arm.mk q y pos ∈ xs → P y)
+    (localGap : ¬ Frontier err i (.job c n (.value (.mk (.match_ x xs) s))))
+    (path : ChildPath i (.job c n (.value (.mk (.match_ x xs) s))) j leaf)
+    (gap : Frontier err j leaf) :
+    ∃ k fuel y, k < i ∧ P y ∧ ChildPath k (.job c fuel (.value y)) j leaf := by
+  cases path with
+  | here => exact False.elim (localGap gap)
+  | down edge rest =>
+    obtain ⟨depth,child⟩ := MatchSlot.source (act := false) edge
+    cases depth
+    rcases child with ⟨_,rfl⟩ | ⟨_,_,_,_,hit,rfl⟩
+    · exact ⟨_,_,_,Nat.lt_succ_self _,scrutinee,rest⟩
+    obtain ⟨_,tail⟩ := Operand.expected rest gap
+    exact ⟨_,_,_,Nat.lt_succ_self _,arm hit,tail⟩
+
 theorem Replayed.matchPath {g model} (twice : Replayed c (.mk (.match_ x xs) s))
     (hc : Check.checkModel g model true = .ok c.st)
     (bad : Child.run i (.job c n (.value (.mk (.match_ x xs) s))) = .error err)
     (path : ChildPath i (.job c n (.value (.mk (.match_ x xs) s))) j leaf)
     (gap : Frontier err j leaf) :
-    ∃ k fuel y, k < i ∧ Replayed c y ∧ ChildPath k (.job c fuel (.value y)) j leaf := by
-  cases path with
-  | here => exact False.elim (twice.scrutinee.2 hc gap bad)
-  | down edge rest =>
-    obtain ⟨depth,child⟩ := MatchSlot.source (act := false) edge
-    cases depth
-    rcases child with ⟨_,rfl⟩ | ⟨_,_,_,_,hit,rfl⟩
-    · exact ⟨_,_,_,Nat.lt_succ_self _,twice.scrutinee.1,rest⟩
-    obtain ⟨_,tail⟩ := Operand.expected rest gap
-    exact ⟨_,_,_,Nat.lt_succ_self _,twice.arm hit,tail⟩
+    ∃ k fuel y, k < i ∧ Replayed c y ∧ ChildPath k (.job c fuel (.value y)) j leaf :=
+  matchDescent (P := Replayed c) twice.scrutinee.1 (fun hit => twice.arm hit)
+    (fun stop => twice.scrutinee.2 hc stop bad) path gap
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot

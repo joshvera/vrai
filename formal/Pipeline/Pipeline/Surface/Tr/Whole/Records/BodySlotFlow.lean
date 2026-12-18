@@ -6,9 +6,9 @@ open _root_.Surface
 open BodyLimits.Occurrence
 open _root_.Surface.Check (St M)
 
-variable {α β : Type} [Support α] [Support β] {ρ : Bool} {n : FocusAt ρ}
+variable {α β : Type} [Support α] [Support β] {ρ : SlotRole} {n : FocusFor ρ}
 
-def Safe (n : FocusAt ρ) (f : M α) : Prop :=
+def Safe (n : FocusFor ρ) (f : M α) : Prop :=
   ∀ ⦃s : St⦄, State n s → ∀ ⦃a t⦄, f.run s = .ok (a,t) → State n t ∧ Good n a
 
 variable {f : M α} {k : α → M β}

@@ -1,5 +1,1077 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 195, discharge the final named union step
+
+`singleProjectionInputs` recovers the selected suffix from the
+singleton binder list. The tail is empty, so `unionBase` keeps
+the incoming environment and there is no enumeration charge.
+`singleUnionChildren` passes this proof to `UnionScan.children`
+for a filtered projection over a Boolean set. The integration
+audit verified 93 reports. Nonfinal steps still need the probe
+budget and preservation of live names when installing mapDomain.
+
+## Checkpoint 194, recover both records at a union prefix
+
+`projectionBinderInputs` derives `PatternHistory` and `DomainIH`
+from a reached set projection with a statement expectation, using
+the same checker suffix and `UnionPrefix`. A tuple still requires
+target separation and a fresh binder temporary. `projectedBinder`
+checks the unfiltered case at any named Boolean-set binder, without
+either tuple premise. The integration audit verified 91 reports.
+
+## Checkpoint 193, protect literal domains through filtered projections
+
+The shared `binderDomainPlain` uses the actual binder visit to
+charge each descendant to its parent. `collectionWant` splits the
+remaining source allowance between the other binders, the optional
+filter and the projection. It handles both sequence settings.
+`collectionDomainPlain` specializes the shared proof. A filtered
+set comprehension with a map inside a literal domain exercises
+the action-return case in `filteredDomain`. The integration audit
+verified 89 reports.
+
+## Checkpoint 192, supply named literal children to the parent induction
+
+`literalBinderInputs` obtains `PatternHistory` and `DomainIH`
+at the same checked prefix. For a tuple it still asks for target
+separation and freshness of the binder temporary at that prefix.
+
+`namedLiteralChildren` proves `QuantChildren` for all and exists
+with named binders over literal sets at Boolean statement sites.
+The caller only classifies the binders by syntax. `twoNamedChildren`
+passes two Boolean-set binders through `scannedChildren` to obtain
+the parent induction's `BinderChildren` input, including the second
+binder after the first scope change. The integration audit verified
+85 reports.
+
+## Checkpoint 191, recover pattern history at a checked binder prefix
+
+`binderRecording` uses the expression lane's `VisitPath.anchored`
+and `VisitPath.afterExit`. They identify the active owner at the
+enclosing statement and the committed interval after the expression
+body, including an operand checked only through its intrinsic exit.
+
+`historyAtPrefix` matches the checker prefix and the domain run
+to #440's `BinderPath.Loop.afterDomain`. It supplies `PatternHistory`
+for value and listed domains in non-sequence binder loops. The
+translation must preserve the source unit. The checked suffix
+supplies the final state and key. `listedAtPrefix` uses a listed
+domain under a quantified predicate. The integration audit verified
+82 reports.
+
+## Checkpoint 190, supply single-binder translations at expected sites
+
+`expectedSingleDomain` supplies `DomainIH` under an arbitrary
+function environment and a target with the same caller. The
+literal shape is enough at an expected statement site, including
+when the translator revisits a sum domain in a deeper scope.
+`expectedNamedDomain` instantiates the named choice and sum input.
+`guardedChoiceDomain` uses a singleton Boolean set.
+
+After the slot-role update, `takeBinder_mk` returns a pattern
+reservation together with domain evidence. The frame traversal
+projects the latter for each expression or listed domain, including
+the first binder of a map. The checker and selection are unchanged.
+
+The focused checks verified 691 quantifier and 79 integration
+reports and both collection dispatch controls. Nested expressions
+and unhinted bindings still need destination proofs. Other open
+inputs include nested entry indices, pattern history, general
+child and domain translations, tuple keys, fresh temporaries and
+picks. The full `checkedSound` assembly remains conditional.
+
+## Checkpoint 189, frame expected values at ordinary action returns
+
+`returnOccurrence` identifies the actual result type after the
+statement prefix. `returnDestinationAt` matches the final step to
+the checked value after a state-preserving probe. The protected
+descendant pays for the prefix and the same block's scope exit.
+
+`statementReads` handles an expected predicate, guard or ordinary
+return. Only the last branch asks for a state-preserving probe.
+`choiceReturnReads` supplies that proof for a state-valued choice.
+A probe that changes state still requires its own interval. The
+integration audit verified 76 reports.
+
+## Checkpoint 188, recover the guard from the action form
+
+`actionValuePath` distinguishes a guard from a return by retaining
+the ordinary-form check and the state before the return probe.
+`nonReturnReads` rules that return out for expressions with dedicated
+action syntax. `statementLiteralDomain` now derives the destination
+and entry indices for both Boolean quantifiers at statement depth.
+
+The Boolean-state regression `booleanGuardDomain` no longer takes a
+guard path. The existing guard proof for non-Boolean states uses the
+same classification. The focused checks verified 691 quantifier and
+71 integration reports.
+
+## Checkpoint 187, retain pattern reservations through nested visits
+
+The shared `Saved` now includes `PatternFree`. `nestedMode` uses
+the committed lift to recover the recording mode of the enclosing
+statement. `nestedTables` follows that statement back to its actual
+selected entry, including the probe on an action return, to exclude
+specialized pattern records for an ordinary visit.
+
+`savedInRuns` feeds this guarantee into `Saved.ofCommitted`.
+`nestedProbe` now checks pattern freedom for a call inside two
+membership probes, whether or not inference succeeds. The integration
+audit verified 68 reports and both dispatch controls passed.
+
+## Checkpoint 186, derive literal destination absence in action guards
+
+`guardWindow` retains the occurrence budget at the end of a
+committed statement prefix. `guardPlainAt` uses it to frame an
+arbitrary guard descendant. Membership and quantified domains use
+the same rule, including guards after other statements.
+
+`quantifiedDomainPlain` and `framedLiteralDomain` share the predicate
+and guard proofs below the statement boundary. `guardLiteralDomain`
+takes the actual guard path. `booleanGuardDomain` checks a nested map
+when the action itself returns Bool. The focused integration audit
+verified 66 reports. Action returns and nested expressions remain.
+
+## Checkpoint 185, derive literal destination absence at quantified predicate tails
+
+`predicateDestinationAt` exposes the charged tail's active mode
+and remaining occurrence count. `predicatePlainAt` supplies that
+context from the reached path, including the preceding lets. The
+earlier membership proof uses the same rule.
+
+`predicateDomainPlain` takes the expression run from the selected
+binder and follows every literal descendant through the actual
+parent. `predicateLiteralDomain` now supplies `DomainIH` for an all
+or exists predicate with just the literal shape, scope entry,
+checked suffix, translation prefix and domain run. `existsMapDomain`
+uses a set containing a map, with no destination or index premise.
+
+The focused lane checks verified 691 quantifier and 58 integration
+reports, plus both collection dispatch controls. Action and nested
+destination reads, nested entry indices, general child translations,
+pattern lookup, tuple keys, temporary freshness and picks remain.
+
+## Checkpoint 184, separate the other binders and quantified body
+
+`Walks.bindersAtBy` accepts a proof per domain occurrence. The
+previous all-disjoint rule follows by projection. `literalBinders`
+uses the literal proof only at the selected binder and the existing
+checker induction for arbitrary siblings, including listed types.
+
+`domainApart` places the charge at a descendant of the domain and
+separates the parent stamp, other binders and remaining visits using
+the binder path's source order. `quantifiedWant` covers the whole
+quantifier check, with the sequence setting taken from its constructor.
+`duplicateDestination` rules out paying for a parent and a descendant
+at the same span. The integration audit verified 53 reports.
+
+## Checkpoint 183, retain the recording context through a selected literal
+
+A type stamp at the selected literal prevents treating the entire
+domain as disjoint. `Walks.exprAtBy` separates the active registry
+from the interval proof. `LiteralTree.walks` uses the existing
+two-table neutrality theorem for the full visit and carries the
+mode and declaration sources through set pivots and map entries.
+`Walks.exprAtClear` only asks for separation at a parent's own stamp.
+
+`nestedDestination` protects a Boolean map value inside a set at
+the value's own address. It assumes neither a fresh slot nor
+separation inside the tree. The integration audit verified 48
+reports. Other binders and the containing block still need framing.
+
+## Checkpoint 182, derive binder entry indices at statement depth
+
+`statementBoundary` projects the original check from the expression
+family's `VisitPath.location`. `statementIndices` applies the shared
+`Boundary.indices` to that check. Literal named domains,
+Boolean quantifiers and set comprehensions now need index evidence
+only below the statement levels. The action rule covers a guard and
+a return even when the model state is Boolean.
+
+`predicateDomain` proves the later-domain translation without an
+index premise. `actionDomainIndices` checks both indices at action
+depth. The focused integration audit verified 44 reports. Nested
+indices, destination reads and general child obligations remain.
+
+## Checkpoint 181, read literal domains after quantifier shadowing
+
+`literalSource` projects the checker state, unit and recording key.
+`literalReads` proves that the recorded type, bit width and destination
+depend only on these fields. The literal tree induction now uses this
+projection throughout, including guarded map values. The old caller
+equality still supplies it at existing call sites.
+
+`literalBooleanDomain` recovers this projection from the reached
+parent, `LocalBinders` and `QuantPrefix.unit`. `shadowDomain` proves
+the old caller equality impossible when a live name forces a fresh
+prefix, and still obtains the domain translation. `changedKey`
+rejects a different recording owner. The focused checks verified
+691 quantifier reports and 40 integration reports. Entry indices
+and destination absence are still inputs.
+
+## Checkpoint 180, translate literal domains from the reached parent
+
+`literalNamedDomain` supplies the named-domain obligation for a
+plain literal set in choose or sum. `sumFromParent` checks both the
+ordinary and recursive sum translations with no separate child
+visit. `literalProjectionDomain` combines the checked prefix in
+`LocalBinders` and the caller proof from `UnionPrefix` for any set
+comprehension suffix. These results keep the entry index, applicable
+destination validity and the literal tree's plain reads explicit.
+
+The focused checks verified 691 quantifier reports, 53 expected
+output lines, 34 integration reports and both method controls.
+A later Boolean quantifier binder can change the function name.
+`literalAtPrefix` still requires caller equality there. The general
+nonliteral translations, pattern history, tuple targets, temporary
+freshness, picks and final soundness assembly remain open.
+
+## Checkpoint 179, follow domain writes past distinct parent exits
+
+`savedInRuns` protects one snapshot through the intrinsic and full
+visits separately. The original `savedAtExit` follows when both visits
+end in the same state. `sliceWrites` completes a checked slice at each
+exit, including an expected-type write on the parent. The public
+`quantifiedWrites` and `collectionWrites` use the prefix paths to
+recover every enclosed write and the domain's recording flag.
+
+`singleDomainWrites` also accepts an expression check before
+determining the type of the domain. The `sumKeep` control supplies
+the full `SumChildren.keep` obligation without excluding a sequence
+in advance. Entry index validity remains explicit. The focused
+integration audit verified 29 reports.
+
+## Checkpoint 178, derive both binder paths from checker entry
+
+`BodyLayout.NamedDispatch.BinderPath.quantified` and
+`BinderPath.collection` take the checked parent body and the actual
+scope entry. The first handles all quantifiers, with the sequence
+flag enabled for sum. The second restores checker order when a filter
+precedes the projection. Together with `Path.along` and `namesAt` they
+give #440 a name slice at specified prefix and domain endpoints.
+`ChildVisit.binder` remains sufficient for a syntax-only selection.
+
+`filteredCall` lifts a missing resolution through a prior binder,
+filter, projection and scope exit. `sumPath` checks the sequence flag.
+The focused integration audit verified 21 reports. The next consumer
+needs the reached parent's protected writes at the selected domain.
+
+## Checkpoint 177, protect the selected binder occurrence
+
+The `BodyQuantBinderPath` module keeps both recording roles through
+the actual binder loop. `bindersAppend` splits the loop without
+dropping the types or the names forbidden by earlier tuple binders.
+`BinderPath.Path.atDomain` returns the checked prefix and the domain
+interval together. `Path.along` identifies that interval with the
+one already held by a binder induction. `BinderPath.namesAt` uses
+the shared `PartSlice.binder` result at those exact endpoints.
+For membership alone, #440 supplies `ChildVisit.binder`.
+
+The `secondDomain` control fixes the second occurrence of identical
+syntax by its input state. The focused integration audit verified
+17 reports. Constructing the enclosing paths and discharging the
+domain write premise remain open.
+
+## Checkpoint 176, translate a literal set in both sum environments
+
+`DomainIH.literalSet` handles a value domain checked without a
+hint. The surviving type at its scanned site supplies the layout of
+the whole set. The element layout alone would leave a depth gap.
+`LiteralTree.setInputsIn` threads the original scanner context into
+the actual target environment.
+
+`sumSetTranslations` starts with one reached set and verifies the
+ordinary translation and the second translation under the recursive
+sum function in the deeper context. The focused audit verified
+691 reports and 53 output checks. The general binder proof still
+needs the domain's protected writes and plain destination reads
+from the parent path. A changed function name after a quantifier
+prefix also requires separate scope reasoning.
+
+## Checkpoint 175, translate plain collection trees from the expression induction
+
+`LiteralTree.collectionAtUse` consumes the actual `BodyUse` and
+`VisitScan`. The scan rules out a zero value budget, including
+when an expected check leads to the value walk. The checker body
+rules out zero depth. The recursion needs no child translation or
+recording assumption for plain literal trees.
+
+`nestedReachedMap` now starts from the two induction inputs with
+unrestricted depth and fuel. `expectedSetTree` starts with an expected
+scan and permits arbitrary nested literal elements. Local checks
+verified 688 quantifier reports, 53 output checks, 12 integration
+reports and both method controls.
+
+Remaining work includes the destination reads for unframed paths,
+the entry index and enclosing name frame for nested implicit calls,
+general child translations including `NeedsTranslation`, `DomainIH`,
+typed and general `PatternHistory`, tuple-key translation and
+recording, temporary freshness, picks and `checkedSound`.
+
+## Checkpoint 174, recover checked set and map traces from body uses
+
+`mapReached` and `setReached` recover a full expression trace from
+the induction's `BodyUse`. The loop targets rule out a coercing sibling.
+Neither collection can produce a bit-vector under the Int probe.
+In particular, the empty braces checker adopts the Int hint. The
+scanner still rejects an empty literal with that recorded type.
+
+Both nested entry recording controls now start from `BodyUse`.
+`emptyIntProbe` checks the empty case directly. The focused audit
+verified 686 reports and 53 output checks.
+
+## Checkpoint 173, remove the collection depth cutoff
+
+`mapInsideAtVisit` and `setInsideAtVisit` now use the committed
+exit at arbitrary depth. This retires the private statement-only
+descent and its three unused suffix cases. Both literal translators
+now request children only under `NeedsTranslation`. The depth
+alternative in `NeedsChildren` is gone.
+
+The gate checks a set inside a map entry and a map at either a
+prechecked or fresh set index, all without a statement restriction.
+`nestedReachedMap` uses the public map translator. A recorded
+child destination and a receiver still require translation.
+The focused audit verified 683 reports and 53 output checks.
+
+## Checkpoint 172, prove collection exits preserve the entire checker state
+
+`setNoCoerce` and `mapNoCoerce` expose the equality established by
+the loop targets. `unchangedExit` uses it to rule out both a destination
+write and in-place Nat narrowing. The checker can still have recorded
+coercions inside the body. Membership now uses this same exit proof.
+
+The gate checks empty braces with a map expectation and retains the
+literal narrowing control, where absence of a destination alone would
+be insufficient. The focused audit verified 683 reports and 53 output
+checks.
+
+## Checkpoint 171, pair nested probe types with implicit callee absence
+
+The committed write at the Boolean exit also supplies recording
+activity and the ordinary no-shadow guarantee. `savedAtExit` and
+`membershipSavedAtVisit` retain these facts as `BodyLayout.Saved`.
+They work for any annotation source. The existing type projections
+still use only the stable slot.
+
+`membershipProbeRecording` follows #440's `ChildVisit` from the
+actual reached check. The enclosing Boolean result supplies the
+expected-type bound. The resulting `NameSlice` and saved type use
+the same child interval. The caller still supplies the index
+invariant at entry. The `nestedProbe` control recovers a call's
+recorded type inside a test in an outer literal set. If the call
+inferred Some, it also transports vacancy at the callee path through
+both membership probes. A final absence read still requires the
+enclosing name frame. The focused integration audit covers 12 reports.
+
+## Checkpoint 170, translate plain membership operands at arbitrary depth
+
+`NeedsTranslation` restricts recursion to expressions outside the
+plain literal tree. Membership supplies every write from its own
+committed interval, so neither a statement cutoff nor an operand
+recording assumption appears in `membershipAtUse`. The direct
+bit-set path retains its own element budget. The ordinary path
+retains the actual scanner budget for the domain.
+
+`literalSetGuardReady` now starts with a `BodyUse` at an arbitrary
+depth and expectation. It proves readiness without a translation
+premise for either operand. The computed upper bound control needs
+only the upper child, and the guard with a later Nat narrowing
+still checks. The focused audit verified 679 reports and 53
+output checks.
+
+Remaining obligations include nested collection trees outside
+membership (`NeedsChildren`), plain destination reads beyond the
+covered paths, nonliteral child translations, `DomainIH`, typed
+and general `PatternHistory`, tuple-key translation and recording,
+temporary freshness, picks and `checkedSound`.
+
+## Checkpoint 169, recover nested membership recordings at the Boolean exit
+
+`writesAtExit` lifts a protected recording through either form of
+the reached visit when its full and intrinsic states agree.
+`VisitSite.input` supplies a real state and occurrence budget.
+The actual protection proof yields a typed write in the caller's
+unit and owner. The enclosing statement commits that write.
+
+Membership returns Bool, so its expected check cannot narrow or
+coerce it. `membershipInsideAtVisit` now works at every depth.
+`ProbeOrder` retains the exact operand endpoints, including the
+intrinsic probe, the set loop, and the reversed range visit.
+`membershipAtUse` no longer requests any operand write.
+
+The controls exercise a fixed-width probe, both endpoint writes,
+plain range translation and a nested literal domain without a
+statement-depth assumption. The focused audit verified 678 reports
+and 53 output checks.
+
+## Checkpoint 168, use the reached site for the parent layout
+
+`layoutAtUse` specializes `BodyExpr.typeHistory` to the actual
+inner exit and applies `TypeAt.layout` with the site already in
+`BodyUse`. The recorded layout agrees with the result via
+`Finish.layout`. This covers intrinsic exits and full checks
+without a global `PathBudget` premise. The named map control now
+uses only its local scan and the domain child translation.
+
+`setLiteralAtVisit` and `mapLiteralAtVisit` no longer ask for a
+parent recording. The strengthened controls `atomicReachedSet`
+and `atomicReachedMap` prove readiness at arbitrary depth and with
+arbitrary expected types for plain scalar entries. The focused
+audit verified 677 reports and 53 output checks.
+
+The literal-tree shortcut for deeper nesting and the membership
+probe still use `PendingWrite`. General child translations,
+`NeedsChildren`, `DomainIH`, typed and general `PatternHistory`,
+tuple keys, temporary freshness, picks and `checkedSound` remain
+open.
+
+## Checkpoint 167, recover set elements at their actual checker exits
+
+The set prefix determines a `StepPosition` for each fresh check.
+A reused pivot instead has a `ListPosition.first` at the original
+input. The index lookup does not change the checker state.
+`elementWriteAtVisit` combines these positions with
+`BodyExpr.Anchored.setElement` and `enclosedWrite` to supply the
+recording at the precheck exit or the fresh loop exit.
+
+`setChildrenAtVisit` now supplies all element writes at any depth.
+`atomicSetElements` discharges those child obligations for plain
+integer and Boolean literals without a statement premise.
+The focused audit verified 677 reports and 53 output checks.
+
+## Checkpoint 166, derive nested map operand writes from the committed visit
+
+The reached map anchors the actual row through
+`BodyExpr.VisitPath.anchored` and `BodyExpr.Anchored.mapElement`.
+The checker prefix fixes the occurrence, both expected types and
+the caller of each operand. `enclosedWrite` then reads the full
+operand's saved address at its own exit. The value uses the state
+after the key check, including when translation guards a duplicate.
+
+`entryWritesAtVisit` and the `inferredMapEntries` control no longer
+need a statement depth. `mapChildrenAtVisit` supplies both writes
+even for nested maps. Child translation and the parent map's own
+recording remain separate. The focused audit verified 675 reports
+and 53 output checks.
+
+## Checkpoint 165, use the checked element layout for choice and sum
+
+`NamedDomain` requires `PatternHistory` only for type domains.
+For an expression domain, `namedBinding` uses the recorded entry
+from the scan and the checked element layout for the new variable.
+Choice supplies that layout from the intrinsic result. Sum obtains
+it from the existing surviving set visit, which also rules out
+sequences. The two translations in sum use the same stored entry.
+For type domains the proof retains equality with the checked type.
+
+`namedValueBinding` verifies the post-binding frame for a checked
+set child without assuming a pattern history. The focused audit
+verified 674 reports and 53 output checks.
+
+Open obligations include `DomainIH`, `PatternHistory` for type and
+general pattern domains, tuple-key translation and recording,
+temporary freshness, picks, nested operand recordings, nonliteral
+children, `NeedsChildren` and `checkedSound`. Expression history
+covers `exprInnerAt`. The remaining pattern writes use separate
+`patTy`, `monoPat` and conflict entries.
+
+## Checkpoint 164, use the scanned pattern read for expression-backed map keys
+
+For a named map, `layoutAtUse` supplies the parent read from
+`BodyExpr.typeHistory`. The checked map result fixes the key
+layout used for both the domain cast and the bound value. With an
+`in` domain, `binderDom` returns the set expression unchanged and
+the translator discards the accompanying pattern type.
+`BinderScan.valueDomain` supplies the required presence from the
+scan. The binder write and frame still use the checker's element
+type. Type domains still use `PatternHistory` for the type passed to
+`typeDom`.
+
+`namedMapAtValueDomain` proves readiness with only the domain
+child translation at a plain Boolean projection. The focused
+check verified 672 reports and 53 output checks.
+
+## Checkpoint 163, derive tuple-map values after the last field write
+
+`KeyPrefix.caller` preserves the recording caller across the key
+alias and every projected field, including shadowing. `KeyOperand.term`
+takes its recording flag from the frame at the end of that exact
+prefix. It consumes the value scan at its own remaining fuel and
+uses `ArgumentInput` in the projected environment.
+
+`plainBooleanTupleValue` needs no child translation. The constant
+cycle and captured-receiver controls still run. The focused check
+verified 670 reports and 53 output checks. Key translation, key
+type survival and temporary freshness remain separate obligations.
+
+## Checkpoint 162, derive the named map value in the bound environment
+
+The single-name branch of `scannedMapName` packages the value check,
+the post-bind recording flag, the final layout and the paid expected
+walk as a `LiteralOperand`. The caller is unchanged by `cx.bind`.
+`NameMapInputs.body` now asks for `ArgumentInput` in the extended
+environment at that exact write. The separate key history, recursive
+values, literal recordings and coercion cases stay explicit.
+
+`PlainEndpoint` and `reachedLayout` moved unchanged to
+`BodyQuantValues` so that parent rules can import the literal operand
+proofs. `plainBooleanNameMap` exercises the typed domain branch with
+a literal value and no child term. The focused check verified 667
+quantifier reports and 53 output checks.
+
+## Checkpoint 161, derive collection layouts from the selected checker history
+
+Both the full visit and the sibling join now use
+`BodyExpr.typeHistory` in `layoutAtUse`. Selection and the successful
+scan supply the history. The path budget still ties the read to
+the reached occurrence. The shared expression rules still take
+`Observations`, including their existing `sites` field.
+
+The `choiceAtJoin` control takes only `ScanTrace` for the walk
+and budget. It exercises the intrinsic set-of-option layout at
+the numeric join. The focused checks verified 666 quantifier
+reports, 53 output checks, seven integration reports and both
+method controls.
+
+## Checkpoint 160, derive projection operands in the final binder scope
+
+`UnionPrefix.caller` preserves the caller used for lookup even when
+a tuple binding changes local names and temporary depth. The filter
+runs in the final prefix frame. `FilterRun.frame` transports that
+frame to the actual start of the projected value.
+
+`ProjectionVisits.inputs` uses the two expected-site scans and
+checker runs to apply the existing `LiteralOperand.atCaller` proof.
+The pending set comprehension now asks for `ArgumentInput` at each
+operand, including the relevant literal recordings, coercion cases
+and nonliteral children. `plainBooleanProjection` discharges both
+operands for a plain true filter and false value with no premise
+about either translation. The focused gate verified 666 reports
+and 53 output checks.
+
+Open work includes `DomainIH`, `PatternHistory`, tuple and temporary
+freshness, picks, operand recordings, nonliteral child translations,
+`NeedsChildren` and `checkedSound`. The caller and filter results do
+not establish absence of coercions at an arbitrary nested site.
+
+## Checkpoint 159, restore the outer frame after a tuple key
+
+`keyScope` composes the binding view of `bindersAt` with
+lexical preservation of the key expression and the exact scope
+exit. `checkedTupleMap` derives the frame that receives the key
+alias, so `TupleMapInputs.children` drops its restoration premise.
+The union and the value translations still use their own ordered
+prefixes. The separate tuple type recording remains explicit.
+The focused audit verified 662 reports.
+
+## Checkpoint 158, carry action frames through map draws and random domains
+
+A map draw in `AnyInputs` now keeps the frame from the actual
+binder prefix through its checked domain. `RandomInputs.domain`
+supplies the layout and set translation. `actionChildren` passes
+the reached action frame to `scannedRandom`, which derives the
+post-domain frame before entering the body. Key and value writes,
+picks and both child translations stay explicit.
+
+The focused controls verified 661 quantifier reports, 53 output
+checks, seven integration reports and both method checks.
+
+## Checkpoint 157, carry the prefix frame through ordinary binders
+
+`BinderInputs` no longer supplies a post-domain frame. Boolean
+quantifiers, set projections, tuple map keys and ordinary action
+binders use the frame of the actual `LocalBinders` prefix.
+`binderEntry` recovers the first scope for a choice, a sum or
+a name-keyed map. A sum's recursive scope follows from that same
+entry and its checked write. No argument requires the post-binder
+environment to extend all of the original bindings.
+
+Pattern history, tuple targets, temporary freshness and `DomainIH`
+remain explicit. The focused audit verified 661 reports.
+
+## Checkpoint 156, preserve the frame across domain checks
+
+The lexical and checker pass lemmas give `domainWantFrame`
+for a domain checked with the map's key expectation. For an ordinary
+binder `checkDomainFrame` uses that result for a typed domain and
+the actual expression run for a value domain. Both preserve the
+lexical body, owner, unit and recording flag while allowing the
+checker tables to change.
+
+The name-keyed map now derives its post-domain frame from the
+actual `enter` step. `NameMapInputs.domain` still supplies pattern
+history and the typed or value-domain children. The focused audit
+verified 660 reports and 53 output checks.
+
+## Checkpoint 155, share the pending translation across sibling joins
+
+`PendingChildren` carries the same scanned children for a full
+visit and a coercing sibling join. `pendingAtUse` translates both
+from the actual finish. Boolean quantifiers and sums recover a full
+trace. For all other family cases the intrinsic result suffices.
+The parent layout follows from the shared visit sites and budget.
+The separate Int width branch retains its smaller `WidthChildren`
+obligations. Other families' pending syntax stays explicit.
+
+`optionSetJoin` checks a real pair conversion from a set of optional
+Nat values to a set of optional Int values, and rules out a full
+trace that returns the unchanged right operand. `choiceAtJoin`
+uses just the existing observations and scanned choice children
+at that pairing. The focused gate verified 658 quantifier reports
+and 53 output checks.
+
+Still open are the child obligations in `PendingChildren` and
+`WidthChildren`, including domains, predicate and projection bodies,
+tuple-key and method recordings and declared calls. The other open
+work includes `DomainIH`, picks, nested recording and frame
+preservation, `NeedsChildren` and `checkedSound` assembly.
+
+## Checkpoint 154, translate a maps call before a sibling join
+
+`mapsAtUse` obtains both set layouts from the intrinsic call
+result. The second operand still starts at the exit of the first.
+This makes the same argument available when a sibling check paired
+the result directly. The full `scannedMaps` theorem specializes it.
+The focused audit verified 655 reports.
+
+## Checkpoint 153, recover the full trace of a sum
+
+A sum computes Nat or Int. A width probe requires a bit vector.
+For a sibling join, even a Nat left operand yields an Int hint,
+which cannot narrow the sum to Nat. `noSumInner` rules out both
+missing continuations. `sumReached` recovers the full visit with its
+original states and fuel. The focused audit verified 654 reports.
+
+## Checkpoint 152, derive the map projection read for both key forms
+
+The name and tuple routes now take the actual body finish and the
+parent layout. `mapProjectionAtUse` keeps the two scope transitions,
+ordered tuple fields and the original key visit. As for sets, the
+pending map projection obtains its parent read from `layoutAtUse`.
+This removes the separate parent survival premise. The tuple key
+still needs its own type read. The full `scannedMapProjection` rule
+remains available. The focused audit verified 652 reports.
+
+## Checkpoint 151, read the set projection layout from visit sites
+
+The shared `VisitSites.history` and the descent budget already
+supply the layout of an intrinsic body result. `layoutAtUse`
+turns that evidence into the exact `tyAt` read used by the
+translator. `setAtUse` consumes this read while retaining the
+binder prefix, guard and value obligations. The pending set
+projection therefore drops its extra nested `TypeWrite.Survives`
+premise. `scannedSet` still supports a separate full check and
+surviving type write. The focused audit verified 651 reports.
+
+## Checkpoint 150, discharge the width branch in the pending rules
+
+In `ValueInputsAt.rules` a missing trace at the Int hint determines
+a width probe. `pendingScan` recovers its positive-depth value scan
+from the existing visit, since neither immediate literal is pending.
+`widthPending` now uses `WidthChildren` in place of the parent
+translation. It rules out Boolean quantifiers, sums, set and map
+projections and `maps`. The named choice and containment cases take
+their smaller obligations. Other pending syntax stays with its owner.
+
+The `widthChoice` control proves pending membership, absence of a full
+trace and successful translation together for a named choice given
+the selected scan correspondence and its domain and predicate children.
+The focused gate verified 649 quantifier reports and 53 output checks.
+
+Still open are coercing sibling joins, `DomainIH`, picks, nested
+recording survival, `NeedsChildren`, frame preservation, the remaining
+child translations and the final `checkedSound` assembly.
+
+## Checkpoint 149, intrinsic result types before the membership continuation
+
+The raw checker run gives `booleanResult` for universal and
+existential expressions and `sumResult` for sums. `mapProjectionResult`
+uses the actual scan to distinguish a name key from a tuple key,
+then inverts the corresponding checker run. Alongside `setRun`,
+these facts exclude fixed-width results for these constructors
+without assuming any later type-table survival or term translation.
+The focused audit verified 646 reports and 53 output checks.
+
+## Checkpoint 148, collection calls under a width probe
+
+A method named `contains` or `contains_key` can dispatch to a
+declaration. `containsAtUse` takes the actual finish and preserves
+the receiver write, resolved call and built-in key obligations.
+It does not assume every such method returns Bool. For `maps`,
+`mapsNotWidth` uses the scanned arity and checker dispatch to
+exclude a bit-vector result before asking for child translations.
+The quantifier audit verified 643 reports and 53 output checks.
+
+## Checkpoint 147, choice at an intrinsic visit
+
+The choice proof now uses `chooseAtUse` with the actual checker
+finish and raw layout. The binder visit and predicate still occur at
+the scanned fuel under the fresh binder, including under shadowing.
+A full `scannedChoose` visit specializes this proof. An intrinsic choice
+no longer needs a fabricated full trace to use the same children.
+The quantifier audit covers both entry points (641 reports).
+
+## Checkpoint 146, identify a width probe by its missing continuation
+
+[widthAtUse](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+excludes both sibling finishes at an Int expectation. Their missing
+trace would require coercion to Int, which the checker never records.
+The remaining probe supplies the actual parent path, three units of
+fuel spent from that parent, the fixed-width layout, the inner result
+and the right operand check starting at that exact state.
+
+The `widthProbeDomain` control uses the incompatible Int expectation
+to recover the literal domain's typed check from the body use alone
+and a bit-vector result. The focused gate verified 640 quantifier
+axiom reports and all 53 output checks. Translation of a pending
+width-setting operand still needs its own syntax proof.
+
+## Checkpoint 145, distinguish direct expression cases from pending cases
+
+Correction to the integration notes for checkpoints 134, 140 and 144.
+[BodyExpr.Pending](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean)
+excludes binary membership and both collection literal forms. The
+expression induction already uses `Descent.memberTerm`, `setTerm` and
+`mapTerm` for those constructors. The local `ValueInputsAt.remaining`
+clauses for them could never be invoked. Removing them leaves the
+shared rules and the actual quantifier and comprehension cases intact.
+
+The separate proofs `selectedMembership`, `membershipAtUse`,
+`setLiteralAtVisit` and `mapLiteralAtVisit` take no `Pending` premise.
+The control `directCollectionCases` proves all three exclusions.
+The focused controls verified 638 quantifier axiom reports, 53 output
+checks, seven integration reports and both method checks.
+
+Nested recordings and `NeedsChildren` remain premises of the separate
+collection results. The pending lane still needs coercing joins and
+width probes for applicable syntax, `DomainIH`, picks, comprehension
+recordings, frame preservation, child translations and `checkedSound`.
+
+## Checkpoint 144, discharge the intrinsic membership case
+
+[membershipReached](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+recovers the Boolean result from the actual binary dispatch. At any
+depth, a membership parent therefore has the full trace, even when
+the left operand only supplied a width. `membershipAtUse` consumes the
+body induction, scan, parent lookup and probe-order children. The new
+control recovers the actual probe schedule and full exit for arbitrary
+hint, domain and depth.
+
+This is a standalone membership rule. The shared expression induction
+uses `Descent.memberTerm` directly (see checkpoint 145).
+
+The lane-local `ValueInputsAt.inner` now asks for a translation only
+at a proven nested depth with an `InnerCause`. Its caller derives
+both facts from the finish. The remaining cases are coercing joins
+and width probes. The shared expression rule is unchanged.
+
+The focused controls verified 635 quantifier axiom reports, 53 output
+checks, seven integration reports and both method checks. Fuzz run
+50255472113 at `a7c5b982` had no unknown disagreement across 400 main
+and 400 binder programs.
+
+Still open are the remaining inner cases, nested and nonliteral
+membership inputs, nested `TypeWrite.Survives`, `NeedsChildren`,
+`DomainIH`, picks, frame preservation, general child translations and
+`checkedSound`. The stronger standalone interval lemmas still take
+registry inputs.
+
+## Checkpoint 143, classify intrinsic finishes without a full trace
+
+[innerCause](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+uses the successful `pairCheckedV` call for each sibling finish. A
+sibling expectation cannot be Nat. When no coercion is needed,
+`expectedV` returns the same value and state, and the existing body
+and inner runs therefore give a full trace. The only remaining causes
+are a compatible sibling coercion or the fixed-width probe at Int.
+These are necessary conditions for a missing trace.
+
+`booleanReached` excludes both causes at any depth. The negative
+control `widthProbeNoTrace` checks that a bit-vector result cannot
+satisfy an Int-expected full trace. The focused run verified 632
+quantifier axiom reports and all 53 output checks.
+
+## Checkpoint 142, recover the trace from the body induction
+
+[innerDepth](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+bounds every finish without a full trace using the actual parent visit.
+The typed case distinguishes the first pair from a later accumulator.
+Even a width probe requires a parent at depth `d+5`, strictly below
+`checkDepth`. Consequently `statementReached` obtains the full trace
+at either statement depth.
+
+`selectedMembership` now consumes `BodyUse` directly. The predicate
+control supplies only that form and the guard control uses the full
+visit projection. Both passed, along with 628 quantifier axiom reports,
+53 output checks and seven integration reports. Nested non-full
+finishes still need classification.
+
+## Checkpoint 141, one rule for selected statement membership
+
+[selectedMembership](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
+uses the reached visit's depth bound and the absence of a pending
+nested write to select the guard or predicate proof. The selected
+state excludes a Boolean action return. The caller supplies neither an
+exact depth nor a successor budget. Both cases require the Boolean
+expectation, a literal probe and a set of literal trees.
+
+The existing action specialization and a predicate control with
+arbitrary residual fuel use the same rule. The focused integration
+gate verified seven axiom reports. Recovering the full trace from
+`BodyUse` at those depths remains separate.
+
+## Checkpoint 140, discharge literal membership at predicate depth
+
+[literalPredicateInputs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+supplies the scan, operand obligations and parent lookup at predicate
+depth for the standalone membership proof. The predicate and guard proofs now
+share the traversal of the actual probe order. In the predicate case
+each operand lookup follows from `predicateMemberPlain`.
+
+`reachedPredicateReady` takes arbitrary residual fuel and obtains its
+lower bound from the suffix scan. Its inputs are the reached Boolean
+expectation at predicate depth and the two literal trees. The focused
+control verified 626 axiom reports and all 53 output checks. Combining
+the two depths under selection and handling nested tests remain open.
+
+## Checkpoint 139, preserve predicate destinations across the committed call
+
+[predicateBlock](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPredicate.lean)
+matches the committed prefix and the actual Boolean tail against the
+completed block. It recovers the exit, the occurrence charge and the
+protected recording for any operand inside that tail.
+[predicateMemberPlain](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+uses the reached visit, with no schedule or registry arguments.
+The guard and predicate proofs share the active and inactive lookups,
+including the generated ordinary fallback. The control queries the
+membership node itself, where source separation alone cannot apply.
+
+The focused runs verified 624 quantifier axiom reports, 53 output
+checks, five integration reports and both method controls. Fuzz run
+50252563208 at `02c569fd` found no unknown disagreement across the
+400 main and 400 binder programs.
+
+The next step is consuming the operand equalities in the probe order
+and proving predicate readiness. Nested tests and nonliteral operands,
+`ValueInputsAt.inner`, nested `TypeWrite.Survives`, `NeedsChildren`,
+`DomainIH`, picks, frame preservation, general child translations and
+`checkedSound` remain open. The stronger standalone interval lemmas
+still take registry facts.
+
+## Checkpoint 138, share the committed scope boundaries
+
+The checker entry and `ExitAt` pin both ends of the body to one
+completed call. `loopStates` recovers the charged observation at entry
+and the active mode at exit. `Rules.chargedLoop` splits the surrounding
+interval there, leaving the body to its own proof. Existing action
+callers discharge the exit using their step-loop run.
+
+Focused scope, intrinsic, predicate, expression dispatch and quantifier
+destination builds passed. The control verified 619 axiom reports and
+all 53 output checks. The predicate needs its own exit proof.
+
+## Checkpoint 137, recover the committed predicate prefix
+
+At the empty value suffix, `predicateOccurrence` follows the reached
+statement path back to the selected entry. Each earlier head is the
+checker run stored on that edge. The resulting `TailSlot.Prefix` ends at
+the reached state even when bindings change the locals. The root
+declaration and signature recovery is shared with `committedRoot`.
+
+The focused quantifier control verified 617 axiom reports and all 53
+output checks. Composing this prefix with the exit and destination
+proofs remains open.
+
+## Checkpoint 136, preservation through committed predicate bindings
+
+[predicatePrefix](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPredicate.lean)
+follows the checked `TailSlot.Prefix` from block entry to the predicate
+tail. The occurrence charge excludes a competing write in each prior
+binding. The proof retains the recording flag, slot state, remaining
+budget and committed interval for any recording policy. The gate's
+`predicateAfterLet` applies this to the destination of a nested tail
+operand, without assuming the RHS leaves the tables unchanged.
+The focused audit covers 616 declarations.
+
+## Checkpoint 135, literal membership in a predicate tail
+
+[predicatePath](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+recognizes the root or suffix predicate by depth and expectation.
+[predicateMembershipScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+uses the tail scan at exactly its residual fuel and restores the
+translation context. The `predicateProbeBudget` control obtains
+the lower fuel bound without a statement or scan witness.
+The focused audit covers 614 declarations. The committed predicate
+prefix and the destination lookup are still open.
+
+## Checkpoint 134, selected guards in the membership induction
+
+[literalGuardInputs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+supplies the standalone membership scan, operand obligations
+and parent destination equality. It keeps operand fuel tied to
+the actual expression visit.
+[selectedGuard](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
+uses `Selected.input.state` to exclude an action return and consumes
+these inputs with the same child induction as the general rule.
+The focused audits cover 611 declarations and five integration results.
+
+This covers Boolean expectations at action depth for a literal
+probe and a set literal whose elements are literal trees. Predicate
+tails, nested tests and nonliteral operands remain separate cases.
+The outstanding general obligations include `ValueInputsAt.inner`,
+nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, picks,
+frame preservation, general child translations and `checkedSound`.
+The stronger standalone interval lemmas still take registry facts.
+
+## Checkpoint 133, identifying guards by their reached occurrence
+
+[guardPath](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+retains translator fuel in the private statement classification.
+A Boolean expectation at action depth cannot be a predicate tail
+or nested expression. Excluding a Boolean model state also rules
+out action returns. This condition follows from `InputFor.state`.
+The gate's `guardAtActionDepth` now takes only an expression witness,
+the state distinction and the two literal shapes. Both root and
+suffix paths keep the actual fuel. The focused audit covers 610
+declarations.
+
+## Checkpoint 132, fuel and result at the original guard indices
+
+[membershipRoom](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
+uses the expected left operand to rule out translator fuel at or
+below two. The statement depth bound then gives room for the
+checker steps. `reachedGuardReady` recovers the result layout
+from the actual Boolean expectation. The `guardFromSuffix` control
+now quantifies over arbitrary depth, fuel and target type.
+The focused audit covers 608 declarations.
+
+## Checkpoint 131, guard scans from reached paths
+
+[membershipGuardScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
+uses the expected-type scan at the statement and the scanner's
+membership dispatch. The bitvector branch restores the indexed
+checks of a nonempty set without requiring a separate value visit.
+`reachedGuardReady` and the gate control `guardFromSuffix` now need
+only the reached expression and statement path and the two literal
+shapes. No separate expression scan is required. The focused audit
+covers 607 declarations.
+
+## Checkpoint 130, literal scans under the translation bindings
+
+[LiteralTree.scan and LiteralTree.expectedScan](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantScan.lean)
+recover the value and expected-type scans in the actual context
+from scans in `BodyStmt.scanCx`. A site failure would contradict
+the original checked site. A collection failure either concerns the
+same empty-literal or fuel check, or identifies an indexed child
+that passed in the original loop. The gate's `nestedMapScan` uses
+both projections for a map with set keys and set values. The focused
+audit covers 604 declarations.
+
+## Checkpoint 129, membership readiness from the reached statement path
+
+[pathGuardReady](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+uses `StmtPath.actionOccurrence` and the successful checker history
+to locate the job and recover its entry and loop. The guard state
+fixes the unit and key. The gate's `guardFromSuffix` uses the
+statement witness carried by the guard branch of `VisitPath`.
+No caller-supplied schedule or registry premise remains. The
+focused audit covers 597 declarations.
+
+The expression scan is still an input. The statement scan uses
+`BodyStmt.scanCx`, which clears the local environment and receiver.
+The earlier standalone interval results still accept registry facts.
+Outside literal guards the open obligations include
+`ValueInputsAt.inner`, nested `TypeWrite.Survives`, `NeedsChildren`,
+`DomainIH`, picks, frame preservation, general child translations
+and composition into `checkedSound`.
+
+## Checkpoint 128, destination lookups after earlier statements
+
+[membershipDestinationAfter](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+joins the action prefix, checked guard, remaining statements and
+later jobs for a literal membership guard. It protects the parent
+and any reached operand, accounting separately for the instance
+and ordinary reads. The gate's `guardAfterLet` takes a real first
+step from the checked loop before the membership test. It needs
+no table equality from the let. The focused audit covers 594
+declarations.
+
+## Checkpoint 127, local state at a reached guard
+
+[guardLocalAfter](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+lifts a nested guard occurrence through the exact checked prefix.
+[guardResumeAfter](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+recovers its local state, the prefix interval, the active observation
+after the guard and separation from all later statements. The original
+first-guard proofs specialize these results at the empty prefix.
+The focused audit covers 590 declarations.
+
+## Checkpoint 126, framing the actual action prefix
+
+[actionPrefix](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIntrinsic.lean)
+uses `BodyHistory.Before` to reach a suffix in the committed loop.
+Its single source occurrence excludes a competing write in each
+earlier statement. The traversal keeps the type state needed for
+descent, the remaining occurrence budget and the policy interval
+from entry. It permits new bindings along the way.
+The focused audit covers 588 declarations.
+
+## Checkpoint 125, generated guards without fallback premises
+
+[generatedOrdinaryEmpty](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+rules out both ordinary lookups at the charged span of a generated
+method. For a regular method the stamped impl excludes direct
+registration. Formula-shaped methods use the proven ordinary frame
+through `Registry.formulaOnly`. The checker covers every ordinary
+coercion with an ordinary type at that address.
+
+`guardDestination`, `membershipDestination` and `scheduledGuardReady`
+now need no `FallbackInputs`. The gate's `guardWithFollowingStatement`
+covers both generated and direct jobs. The stronger interval result
+`inactiveObservation` and the older `GuardSite.ofVisit` still accept
+registry facts. The focused audit covers 586 declarations.
+The schedule and action entry remain explicit. The other open
+obligations from checkpoint 124 are unchanged.
+
+## Checkpoint 124, literal membership in a scheduled guard
+
+[scheduledGuardReady](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+proves `Ready` for a reached first membership guard with a literal
+set domain and plain literal trees. It uses the schedule, the scan
+and the actual entry and loop. The suffix may contain arbitrary
+statements and return. The gate's `directGuardReady` needs no
+registry inputs and includes a following statement. Both variants
+derive the nested `InsideValue` witnesses, destination lookups and
+child obligations. The focused audit covers 585 declarations.
+
+Generated guards still take `FallbackInputs` for the root and each
+operand site. Connecting the schedule to general reached statement
+paths is open. Outside this guard class the outstanding work includes
+`ValueInputsAt.inner`, nested `TypeWrite.Survives`, `NeedsChildren`,
+`DomainIH`, picks, frame preservation, general child translations
+and composition into `checkedSound`.
+
+## Checkpoint 123, actual probe visits on both sides
+
+[ProbeOrder.observe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+applies the literal observation to both sides of membership in all
+three checking orders. The literal branch joins the inner call with
+the actual expected-value call. Its width argument excludes the
+fixed-width shortcut, which remains separate. The existing
+`ProbeOrder.literalArgument` now uses the same visit and layout
+proof. The focused audit covers 583 declarations.
+
+## Checkpoint 122, nested observations from a single literal check
+
+[LiteralTree.observe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+lifts an observation of checked sites to every span of a literal
+tree. The set case distinguishes a reused pivot from a fresh loop
+check. Both map children use the real entry prefix. The gate's
+`nestedMapWrites` recovers a surviving type write at every site of
+an arbitrary nested literal map from one reached statement visit.
+The focused audit covers 582 declarations.
+
 ## Checkpoint 121, using the completed expression induction
 
 The expression dispatch merged from induct-expr at `27b2fef3`
@@ -550,8 +1622,8 @@ Only a matching write needs `NoDestination`. The proof handles the
 ordinary insertion and the first instance insertion separately.
 
 For a literal membership guard and a direct return, `guardChildren`
-discharges the `ProbeChildren` case of `ValueInputs.remaining` at
-statement depth. `framedGuardReady` obtains the parent and both operand
+supplies the standalone `ProbeChildren` obligations at statement
+depth. `framedGuardReady` obtains the parent and both operand
 lookups without assuming final absence or either operand translation.
 `GuardSite` still requires source separation and the prefix and suffix
 intervals outside this action at the instance key and ordinary fallback.
@@ -1173,8 +2245,8 @@ matching guards. The proof bounds checker depth by induction on
 `VisitPath`. A flattened left prefix can retain its parent's depth
 only at a skipped visit. The true visit index excludes that case.
 
-`ValueInputs.remaining` now asks for the outer type write for set and
-map literals and comprehensions only under `PendingWrite`, at deeper
+The literal and comprehension rules ask for the outer type write
+only under `PendingWrite`, at deeper
 positions or at an action guard or return with an expected type.
 The [layout check](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
 uses the recorded type at a matching guard with no survival hypothesis.
@@ -1718,9 +2790,9 @@ selects the same branch as the translator's first available bit width.
 
 [BodyQuantSound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
 now derives `BodySound.Expressions` from `ExpressionInputs`.
-`ValueInputs.cases` discharges plain set literals, map literals and
-membership inside `BodyExpr.Cases.remaining` using the reached parent,
-lookup and scan facts and the child premises. Changed expectations,
+The standalone proofs for set literals, map literals and membership
+use the reached parent, lookup and scan facts and the child premises.
+The current expression induction handles these directly (see checkpoint 145). Changed expectations,
 the other pending expressions, observation laws and action probes remain
 inputs. The selected result is conditional on these and the remaining
 statement and layout premises.

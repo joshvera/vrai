@@ -10,7 +10,24 @@ open BodyHistory BodyHistory.Slots Arguments
 open BodyLimits.Occurrence (Node)
 open Conditions (Part)
 
+namespace NamedDispatch
+variable {b z : St}
+
+/-- Scope, binding and context operations preserve both roles. A
+type-only frame can still include a dispatch resolution. -/
+structure Quiet (b z : St) : Prop where
+  frame : Arguments.Frame b z
+  names : ∀ {k : FocusAt true}, State k b → State k z
+
+theorem quiet {α} [Support α] {p : Check.M α} {out}
+    (progress : Pass.Safe p) (safe : ∀ {names} {k : FocusAt names}, Slots.Safe k p)
+    (run : p.run b = .ok (out,z)) : Quiet b z :=
+  ⟨Arguments.frame progress (fun {_} => safe) run,fun start => (safe start run).1⟩
+
+end NamedDispatch
+
 namespace BinderVisit
+open NamedDispatch (Quiet)
 variable {b a z : St} {bs : List Binder} {p : Pattern} {s : Span} {e : Expr}
   {w : Option Check.Ty} {d : Nat} {t : Check.Ty} {seq : Bool} {dom : Domain}
 
@@ -26,7 +43,7 @@ inductive Step : St → Node → St → Prop where
 
 inductive Visits : St → List Node → St → Prop where
   | nil {b : St} : Visits b [] b
-  | skip {b a z xs} (frame : Frame b a) (rest : Visits a xs z) : Visits b xs z
+  | skip {b a z xs} (frame : Quiet b a) (rest : Visits a xs z) : Visits b xs z
   | cons {b a z x xs} (first : Step b x a) (rest : Visits a xs z) : Visits b (x :: xs) z
 
 theorem Visits.append {xs ys} (left : Visits b xs a) (right : Visits a ys z) :
@@ -36,7 +53,7 @@ theorem Visits.append {xs ys} (left : Visits b xs a) (right : Visits a ys z) :
   | skip h _ ih => exact .skip h (ih right)
   | cons h _ ih => exact .cons h (ih right)
 
-theorem Visits.finish {xs} (left : Visits b xs a) (right : Frame a z) : Visits b xs z := by
+theorem Visits.finish {xs} (left : Visits b xs a) (right : Quiet a z) : Visits b xs z := by
   simpa using left.append (.skip right .nil)
 
 def inputs (bs : List Binder) := bs.map Node.binder
@@ -93,17 +110,17 @@ private theorem many {out acc : Acc} {f : Binder → Acc → M (ForInStep Acc)}
 private def Finish (acc : Acc) (t : Check.Ty) (f : M (ForInStep Acc)) :=
   ∀ ⦃b⦄, Index.State (Index.extent b) b → Index.Good (Index.extent b) acc → Index.Good (Index.extent b) t →
     ∀ ⦃out a⦄, f.run b = .ok (out,a) →
-      (∃ next, out = .yield next ∧ Index.Good (Index.extent a) next) ∧ Index.State (Index.extent a) a ∧ Frame b a
+      (∃ next, out = .yield next ∧ Index.Good (Index.extent a) next) ∧ Index.State (Index.extent a) a ∧ Quiet b a
 
 private theorem finishStep {acc : Acc} {f : M (ForInStep Acc)}
     (index : ∀ {n}, Index.Good n acc → Index.Good n t → Index.Safe n f)
-    (eff : Pass.Safe f) (slots : ∀ {k : Focus}, Slots.Safe k f)
+    (eff : Pass.Safe f) (slots : ∀ {names} {k : FocusAt names}, Slots.Safe k f)
     (yielded : ∀ b a result, f.run b = .ok (result,a) → ∃ acc, result = .yield acc) :
     Finish acc t f := by
   intro b valid init good out a run
   obtain ⟨_,ready,hit⟩ := index init good (Index.Extent.refl _) valid run
   obtain ⟨_,rfl⟩ := yielded _ _ _ run
-  exact ⟨⟨_,rfl,hit⟩,ready,frame eff (@slots) run⟩
+  exact ⟨⟨_,rfl,hit⟩,ready,NamedDispatch.quiet eff (@slots) run⟩
 
 private theorem oneValue {acc : Acc} {g : Check.Ty → M (ForInStep Acc)}
     (next : ∀ t, Finish acc t (g t)) :
@@ -149,7 +166,7 @@ theorem binders {out} (valid : Index.State (Index.extent b) b)
       apply finishStep (acc := acc) (t := t)
       · intro n init good; checker_index
       · checker_effect
-      · intro k; checker_slots
+      · intro names k; checker_slots
       intro b a result checked
       repeat' first | split at checked | (obtain ⟨_,_,_,checked⟩ := bindRun checked)
       all_goals first | contradiction | cases checked; exact ⟨_,rfl⟩

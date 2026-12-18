@@ -32,7 +32,7 @@ theorem State.capture (h : State k s)
     (impls : t.genericImpls = s.genericImpls) (builtin : t.builtinImpls = s.builtinImpls)
     (model : t.model = s.model) (specs : t.specs = s.specs) (calls : t.callables = s.callables)
     (units : t.units = s.units) (clash : t.monoClash = s.monoClash)
-    (res : t.monoRes = s.monoRes) :
+    (res : reservedTables t = reservedTables s) :
     State (k.expect (k.key.value t)) t := by
   refine ⟨Tables.expect (k := k) ?_,mode.trans h.mode,?_,h.outside,h.vacant.same res⟩
   · exact ⟨names.symm ▸ h.names,consts.symm ▸ h.consts,structs.symm ▸ h.structs,

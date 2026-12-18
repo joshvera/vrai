@@ -19,8 +19,8 @@ theorem Replayed.binderPart (twice : Replayed c root) (hit : BinderVisit.Checked
   obtain ⟨_,_,_,_,_,_,_,_,one,two,g,g',reg⟩ := twice
   obtain ⟨_,_,_,first,body,_⟩ := checkedBody one
   obtain ⟨_,_,_,second,body',_⟩ := checkedBody two
-  obtain ⟨_,_,_,_,_,left,early,dest⟩ := hit reg.priorValid g body
-  obtain ⟨_,_,_,_,_,right,late,dest'⟩ := hit reg.valid g' body'
+  obtain ⟨_,_,_,_,_,left,early,dest,_⟩ := hit reg.priorValid g body
+  obtain ⟨_,_,_,_,_,right,late,dest',_⟩ := hit reg.valid g' body'
   cases p <;> exact reg.contents (left.contents early dest (.refl _) first body)
     (right.contents late dest' (.refl _) second body')
 

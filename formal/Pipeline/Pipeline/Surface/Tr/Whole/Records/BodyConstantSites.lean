@@ -194,6 +194,28 @@ theorem Visit.resolutionAbsent {rs : BodyLimits.RequestRoots st} {j q}
   obtain ⟨unit,used⟩ := write.occurrence (sp := sp)
   exact used (apart unit)
 
+/-- The assignment is checked without a callable owner, but translation
+retains the caller key. Even a generated caller cannot supply a competing
+pattern at a span paid for by the assignment. -/
+theorem Visit.patternAbsent {rs : BodyLimits.RequestRoots st} {j q}
+    (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    {sp : Span} (cost : ByRole.Cost sp (BodyLimits.Occurrence.exprSites x) 1 .pattern)
+    (mem : j ∈ w.visits) (hit : blockAt j = some q) :
+    st.monoPat.get? (q.key,row.valueUnit,sp.lo,sp.hi) = none := by
+  apply Classical.byContradiction
+  intro shadow
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have write := observationAt (point := .pattern (row.valueUnit,sp.lo,sp.hi))
+    p inj uniq mem hit shadow
+  obtain ⟨unit,used⟩ := write.pattern (sp := sp)
+  have line := lines p uniq mem
+  have same := ((congrArg Mode.cur write.mode).trans (modeUnit _ _)).symm.trans unit
+  have src := line.source
+  rw [same,← (line.block _ hit).2.1] at src
+  exact used ((v.sourceRoomAt inj assigned sp .pattern).2 cost q.item src)
+
 /-- A value lookup under any committed caller falls back to the
 ordinary type table, including generated methods and law copies. -/
 theorem Visit.valueLookup {rs : BodyLimits.RequestRoots st} {j q}
@@ -243,7 +265,7 @@ theorem Visit.saved (v : Visit st p.declared k row x)
   have miss : v.after.monoTy.get? (c.key,row.valueUnit,x.sp.lo,x.sp.hi) = none := h.stored.1
   have unit : v.after.cur = row.valueUnit := h.cur
   refine ⟨v.active,⟨fun on => by rw [off] at on; contradiction,?_⟩,
-    fun _ site _ => h.vacant.owner site⟩
+    (fun _ site _ => h.vacant.owner site),fun _ => .inl h.within⟩
   simp only [Cx.tyAtRec,BodyStmt.TypeWrite.slot,off,miss,unit,Bool.false_eq_true,↓reduceIte]
   rfl
 

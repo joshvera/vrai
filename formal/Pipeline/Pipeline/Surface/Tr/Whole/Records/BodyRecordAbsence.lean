@@ -164,7 +164,7 @@ theorem resolutionEntry (hit : blockAt v = some q)
         generalize v.job = job at prior ⊢
         cases job <;> refine prior.restore ?_ rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
         all_goals simp [Mode.ofState,Job.mark,localMode,prior.cur,prior.instance_,
-          ordinaryName,FocusAt.home,home]
+          ordinaryName,FocusFor.home,home]
 
 /-- A name budget is preserved by a visit if the checked block
 preserves it. The skipped-signature branch performs only key lookup. -/

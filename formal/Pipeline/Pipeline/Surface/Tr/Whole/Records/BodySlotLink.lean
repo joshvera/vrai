@@ -134,11 +134,12 @@ theorem start {g m s} (src : resolve g m = .ok s)
   have link := linked units
   have entry : Good (k.home 0) f := link.entry ▸ fileOK 0 link.head
   refine ⟨⟨Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.emptyTable, Good.nil,
-    Good.resolveModel entry model, Good.emptyTable,Good.emptyTable,link.files fileOK⟩,rfl,?_,.plain rfl,by intro key _ p _; simp⟩
+    Good.resolveModel entry model, Good.emptyTable,Good.emptyTable,link.files fileOK⟩,rfl,?_,.plain rfl,by intro key _ p _; cases p <;> simp [Watch.empty]⟩
   cases ρ
   case true =>
-    simp only [Protected,Pass.resolution,↓reduceIte]
-    cases (k.home 0).key.owner <;> simp
+    simp only [Protected,role,Pass.resolution,↓reduceIte]
+    simp only [FocusFor.home]
+    cases k.key.owner <;> simp
   change k.key.stored _
   unfold Address.stored
   rw [fresh]

@@ -117,7 +117,7 @@ theorem Visit.recordingOfDeclared {j q} (v : Visit st p.declared k row x)
   · rw [state]; exact v.later
   · intro y u site
     obtain ⟨active,stable⟩ := v.survives selected assigned site caller (c := c.toCx) state owner unit
-    refine ⟨active,stable,?_⟩
+    refine ⟨active,stable,?_,fun _ => .inl (v.afterValue selected assigned site).2.atNode.within⟩
     exact fun _ => free.earlier (v.toDeclared site)
 
 /-- The selected run separates every ordinary name recorded by setup

@@ -89,9 +89,11 @@ theorem Walks.domainWantAt {dom : Domain} {want : Option Check.Ty}
 /-- Each successful binder first checks its own domain, records the
 pattern type, then installs the names used by the next iteration.
 A value domain takes the sequence flag directly. -/
-theorem Walks.bindersAt (ok : Passive policy) (src : Good k bs)
-    (value : ∀ e, Good k e → Walks policy k (Check.valueDomainAt d e none seq))
-    (listed : ∀ t, Good k t → Walks policy k (Check.domainWantAt d (.type t) none))
+theorem Walks.bindersAtBy (ok : Passive policy)
+    (value : ∀ p e s, .mk p (.in_ e) s ∈ bs →
+      Walks policy k (Check.valueDomainAt d e none seq))
+    (listed : ∀ p t s, .mk p (.type t) s ∈ bs →
+      Walks policy k (Check.domainWantAt d (.type t) none))
     (tuple : ∀ p t, Walks policy k (Check.letPatternAt d p t .none)) :
     Walks policy k (Check.bindersAt (d+1) bs seq) := by
   rw [Check.bindersAt.eq_def]
@@ -99,10 +101,9 @@ theorem Walks.bindersAt (ok : Passive policy) (src : Good k bs)
   apply Walks.bind
   · apply Walks.loop
     rintro ⟨pat,dom,pos⟩ mem ⟨tys,parts⟩
-    have input := (src _ mem).takeBinder_mk
     cases dom <;> dsimp only
-    case' in_ e => apply Walks.bind (value e input.takeDomain_in_)
-    case' type t => apply Walks.bind (listed t input.takeDomain_type)
+    case' in_ e => apply Walks.bind (value pat e pos mem)
+    case' type t => apply Walks.bind (listed pat t pos mem)
     all_goals
       intro t
       apply Walks.bind (Walks.notePat ok _ _)
@@ -121,6 +122,16 @@ theorem Walks.bindersAt (ok : Passive policy) (src : Good k bs)
       · intro _ _ _ run; cases run
   · rintro ⟨_,_⟩
     exact Walks.pure _
+
+theorem Walks.bindersAt (ok : Passive policy) (src : Good k bs)
+    (value : ∀ e, Good k e → Walks policy k (Check.valueDomainAt d e none seq))
+    (listed : ∀ t, Good k t → Walks policy k (Check.domainWantAt d (.type t) none))
+    (tuple : ∀ p t, Walks policy k (Check.letPatternAt d p t .none)) :
+    Walks policy k (Check.bindersAt (d+1) bs seq) :=
+  Walks.bindersAtBy ok
+    (fun _ e _ mem => value e (src _ mem).takeBinder_mk.2.takeDomain_in_)
+    (fun _ t _ mem => listed t (src _ mem).takeBinder_mk.2.takeDomain_type)
+    tuple
 
 theorem Walks.namesAt {whose : String}
     (children : Walks policy k (Check.bindersAt d bs false)) :

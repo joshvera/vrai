@@ -1,13 +1,435 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantSound
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinderPath
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantDomainWant
 
-/-! F0019, #440. These four results depend on the whole-model imports.
+/-! F0019, #440. These results depend on the whole-model imports.
 Keep them in the same gate as the independent collection cases. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
 
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St)
+open BodyLimits (RequestRoots)
+
+/-- Predicate-depth control. The combined proof must accept the
+body induction's finishing rule and arbitrary residual fuel. -/
+private theorem predicateBudget {p : Input} {rs : RequestRoots p.st} {n : Nat} {c : Cx}
+    {b mid out : St} {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+    {l : SExpr} {xs : List SExpr} {sp setPos : Span}
+    (selected : BodySound.Selected p rs)
+    (here : BodyExpr.BodyUse rs (checkDepth-3) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out n Φ Γ c τ)
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) τ := by
+  exact selectedMembership selected here (by unfold PendingWrite; decide) lhs rhs
+
+open BodyHistory BodyLayout BodyLayout.NamedDispatch in
+/-- A membership test inside a literal set can itself probe a call.
+Recover its type and exclude pattern shadows even without inference.
+When the call inferred Some, lift its vacant path through both tests
+and the set traversal. -/
+private theorem nestedProbe {st : St} {rs : RequestRoots st} {d n : Nat}
+    {c : BodyLimits.ScanCx} {b mid z : St} {w raw result Φ Γ τ}
+    {l r : SExpr} {xs : List SExpr} {outer inner setPos loc sp : Span}
+    {p : _root_.Surface.Path} {args : List _root_.Surface.Arg}
+    (here : BodyExpr.ExprReached rs (d+2) b
+      (.mk (.binary .in_ l (.mk (.set xs) setPos)) outer) w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (item : _root_.Surface.Expr.mk
+      (.binary .in_ (.mk (.call (.mk (.path p) loc) args) sp) r) inner ∈ xs) :
+    ∃ i a t u, ValueRun i a (.mk (.call (.mk (.path p) loc) args) sp) t u ∧
+      (∃ ty, BodyLimits.typed c sp = some ty) ∧ PatternFree c u ∧
+      (Inferred p loc args sp a u →
+        NamedDispatch.Vacant (.mk (.binary .in_ l (.mk (.set xs) setPos)) outer) p.span b z) := by
+  have path : ChildVisit (.mk (.binary .in_ l (.mk (.set xs) setPos)) outer)
+      (.mk (.call (.mk (.path p) loc) args) sp) :=
+    ChildVisit.trans ChildVisit.membership.2
+      (ChildVisit.trans (ChildVisit.item .set item) ChildVisit.membership.1)
+  obtain ⟨_,_,_,_,run,_,slice,keep⟩ := membershipProbeRecording here valid path
+  exact ⟨_,_,_,_,run,(run.checkedValue (keep c.source)).recorded,
+    (keep c.source).patterns,fun inferred => slice.names inferred.vacant⟩
+
+open BodyLayout.NamedDispatch
+
+/-- Two syntactically identical domains. Select the second using its
+actual post-prefix state, even if checking the first changed it. -/
+private theorem secondDomain {d : Nat} {seq : Bool} {pat : _root_.Surface.Pattern}
+    {e root : SExpr} {loc : Span} {b z start a u : St} {xs acc t}
+    (path : BinderPath.Path d seq [.mk pat (.in_ e) loc,.mk pat (.in_ e) loc] b z root start xs)
+    (first : (bindersFrom d seq ([],[]) [.mk pat (.in_ e) loc]).run start = .ok (acc,a))
+    (second : (Check.valueDomainAt d e none seq).run a = .ok (t,u)) :
+    NameSlice b z root a u e :=
+  BinderPath.namesAt (path.along (pat := pat) (loc := loc) (rest := []) rfl first second)
+
+open BodyHistory BodyLayout in
+/-- A call in the second domain of a filtered sequence comprehension
+keeps its exact path through the filter, projection and scope exit. -/
+private theorem filteredCall {d : Nat} {b start a u z : St} {v w acc t}
+    {prior : SBinder} {pat : _root_.Surface.Pattern} {loc s pos sp : Span}
+    {val guard : SExpr} {p : _root_.Surface.Path} {args : List _root_.Surface.Arg}
+    (valid : Index.State (Index.extent b) b) (dest : Index.Good (Index.extent b) w)
+    (enter : Check.enter.run b = .ok ((),start))
+    (run : (Check.exprBodyAt (d+2) (.mk (.seqOf val
+      [prior,.mk pat (.in_ (.mk (.call (.mk (.path p) pos) args) sp)) loc] (some guard)) s)
+      w).run b = .ok (v,z))
+    (pre : (bindersFrom d true ([],[]) [prior]).run start = .ok (acc,a))
+    (hit : (Check.valueDomainAt d (.mk (.call (.mk (.path p) pos) args) sp) none true).run a =
+      .ok (t,u))
+    (inferred : Inferred p pos args sp a u) :
+    NamedDispatch.Vacant (.mk (.seqOf val
+      [prior,.mk pat (.in_ (.mk (.call (.mk (.path p) pos) args) sp)) loc] (some guard)) s)
+      p.span b z := by
+  have path := BinderPath.collection (seq := true) (e := val) (g := some guard)
+    (bs := [prior,.mk pat (.in_ (.mk (.call (.mk (.path p) pos) args) sp)) loc])
+    (s := s) valid dest enter run
+  exact (BinderPath.namesAt (path.along (pat := pat) (loc := loc) (rest := []) rfl pre hit)).names
+    inferred.vacant
+
+open BodyHistory in
+/-- Sum accepts sequence domains, so its binder visit uses true. -/
+private theorem sumPath {d : Nat} {b start z : St} {v w} {bs : List SBinder} {s : Span}
+    {body : SBlock}
+    (valid : Index.State (Index.extent b) b) (enter : Check.enter.run b = .ok ((),start))
+    (run : (Check.exprBodyAt (d+2) (.mk (.quant .sum bs body) s) w).run b = .ok (v,z)) :
+    BinderPath.Path d true bs b z (.mk (.quant .sum bs body) s) start [.block body] :=
+  BinderPath.quantified valid enter run
+
+open BodyHistory in
+/-- The scanner can now exclude a sequence using just the surviving
+domain write, even if the enclosing sum was coerced. -/
+private theorem sumKeep {st : St} {rs : RequestRoots st} {d n : Nat} {c : Cx}
+    {b mid z : St} {w raw result Φ Γ τ} {body : SBlock} {sp loc : Span}
+    {pat : _root_.Surface.Pattern} {dom : _root_.Surface.Domain}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant .sum [.mk pat dom loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b) :
+    ∀ s e i a u, Check.enter.run b = .ok ((),s) → dom = .in_ e → d = i+1 →
+      (Check.exprAt i e none).run s = .ok (a,u) → BodyStmt.TypeWrite.Survives c u e.sp := by
+  intro s e i a u enter kind depth checked
+  exact (singleDomainWrites here valid enter kind depth checked).2 (.here checked)
+
+open BodyHistory in
+/-- Start with the sum itself. No child BodyUse, surviving writes
+or equality between the parent's two exits is supplied. -/
+private theorem sumFromParent {st b start mid z u : St} {rs : RequestRoots st}
+    {d j n k : Nat} {xs : List SExpr} {sp pos loc name path : Span} {x : _root_.Surface.Ident}
+    {w raw result Φ Γ τ} {c : Cx} {σ : Ty} {t : Check.Ty} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.quant .sum
+      [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set xs) pos)) loc] body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (valid : Index.State (Index.extent b) b)
+    (enter : Check.enter.run b = .ok ((),start))
+    (domain : (checkDomain d (.in_ (.mk (.set xs) pos))).run start = .ok (t,u))
+    (layout : Front.lay c.st Front.layDepth t = some σ)
+    (scan : BodyLimits.Scanned j c k (.value (.mk (.set xs) pos)))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set xs) pos)) :
+    (∃ a, tr k Φ Γ c (.mk (.set xs) pos) = .ok ⟨.set σ,a⟩) ∧
+    (∃ a, tr k (Φ.extend (c.temp "sum") (.pair .int (.set σ)) .int) Γ c.deeper
+      (.mk (.set xs) pos) = .ok ⟨.set σ,a⟩) := by
+  obtain ⟨i,v,depth,checked,kind⟩ := domainValue domain
+  have both (Ω : FnTyEnv) (target : Cx) (same : BodyStmt.caller target = BodyStmt.caller c) :
+      DomainIH j d k Ω Γ c target start u (.in_ (.mk (.set xs) pos)) t :=
+    singleLiteralDomain here valid enter domain tree same
+  exact ⟨both Φ c rfl σ layout i v depth checked kind scan,
+    both _ c.deeper rfl σ layout i v depth checked kind scan⟩
+
+/-- A live outer name forces quantVar to pick a new prefix. The full
+caller changes, but nested sets and maps keep all three reads. -/
+private theorem shadowDomain {c : Cx} {x : String} {a u : St}
+    {l d k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {items : List SExpr} {pos : Span} {t : Check.Ty}
+    (shadow : c.name x ∈ c.live)
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set items) pos))
+    (active : a.record = true) (keep : WritesInside c a u (.mk (.set items) pos)) :
+    let next := (c.quantVar x).bind x
+    BodyStmt.caller next ≠ BodyStmt.caller c ∧
+      DomainIH l d k Φ Γ c next a u (.in_ (.mk (.set items) pos)) t := by
+  refine ⟨?_,DomainIH.literalSet tree rfl active keep⟩
+  intro same
+  have fn := congrArg Cx.fn same
+  change (c.quantVar x).fn = c.fn at fn
+  apply c.quantVar_avoids x
+  unfold Cx.name
+  rw [fn]
+  exact shadow
+
+private theorem changedKey {c : Cx} {key : String} (other : key ≠ c.key) :
+    literalSource { c with key := key } ≠ literalSource c := by
+  exact fun same => other (congrArg (fun r => r.2.2) same)
+
+/-- A quantified predicate can follow preceding bindings. Its
+statement path supplies the entry index for a later literal domain. -/
+private theorem predicateDomain {st : St} {rs : RequestRoots st}
+    {b start mid z a u : St} {n budget l k : Nat} {c target : Cx} {Δ : TyEnv}
+    {w raw result Φ Γ τ acc t} {sp pos loc : Span} {body : SBlock}
+    {pat : _root_.Surface.Pattern} {bs rest : List SBinder} {xs : List SExpr}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.quant .all bs body) sp)
+      w raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-5) start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set xs) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set xs) pos)) loc :: rest))
+    (domain : (checkDomain (checkDepth-5) (.in_ (.mk (.set xs) pos))).run a = .ok (t,u))
+    (tree : LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set xs) pos)) :
+    DomainIH l (checkDepth-5) k Φ Δ c target a u (.in_ (.mk (.set xs) pos)) t :=
+  literalBooleanDomain true here (by intro low; unfold PendingWrite at low; omega)
+    enter suffix translation domain tree
+
+/-- Recover both indices at action depth without assuming that the
+model state differs from Bool or first classifying the action form. -/
+private theorem actionDomainIndices {st : St} {rs : RequestRoots st}
+    {b mid z : St} {n : Nat} {c : Cx} {raw result Φ Γ τ}
+    {bs : List SBinder} {body : SBlock} {sp : Span}
+    (here : BodyExpr.ExprReached rs (checkDepth-4) b (.mk (.quant .exists_ bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ) :
+    BodyStmt.RhsIndices b (some .bool) :=
+  statementIndices here (by unfold PendingWrite; decide)
+
+private def mapDomain (outer inner key value : Span) : SExpr :=
+  .mk (.set [.mk (.map [(.mk (.int 7) key, .mk (.bool true) value)]) inner]) outer
+
+private theorem mapDomainTree (outer inner key value : Span) :
+    LiteralTree (fun _ => True) (mapDomain outer inner key value) := by
+  refine .set trivial ?_
+  simp only [List.mem_singleton, forall_eq]
+  refine .map trivial ?_ ?_
+  · simp only [List.mem_singleton, forall_eq]
+    exact .atom .integer trivial
+  · simp only [List.mem_singleton, forall_eq]
+    exact .atom .boolean trivial
+
+open BodyHistory BodyHistory.RecordingFrame in
+/-- Protect the value of a map inside the selected binder. Later
+binders still have the same recording mode and declaration sources. -/
+private theorem nestedDestination {mode : Slots.Mode} {d : Nat} {s t : St}
+    {outer inner key value : Span} {v : Check.V} {w : Option Check.Ty}
+    (active : Active (Slots.focus mode value) s)
+    (run : (Check.exprAt d (mapDomain outer inner key value) w).run s = .ok (v,t)) :
+    Active (Slots.focus mode value) t ∧
+      wantSlot (Slots.focus mode value).key t = wantSlot (Slots.focus mode value).key s := by
+  have tree := mapDomainTree outer inner key value
+  obtain ⟨later,interval⟩ := tree.walks run active
+  exact ⟨later,wantFrame interval⟩
+
+open BodyHistory BodyLayout in
+/-- When the parent and the selected occurrence share a span, the
+source budget cannot authorize a separated parent write. -/
+private theorem duplicateDestination {d m : Nat} {b mid start a u post : St}
+    {e root x : SExpr} {seq : Bool} {loc : Span} {pat : _root_.Surface.Pattern}
+    {bs prior rest : List SBinder} {xs : List BodyLimits.Occurrence.Node}
+    (path : BinderPath.Path d seq bs b mid root start xs)
+    (split : bs = prior ++ .mk pat (.in_ e) loc :: rest)
+    (child : InsideValue a u e x post) (same : root.sp = x.sp) :
+    ¬ Slots.Room x.sp (BodyLimits.Occurrence.visit m (.expr root)) 1 := by
+  intro room
+  have away := (domainApart (Slots.Mode.ofState a) path split child room).1
+  exact away ⟨rfl,rfl⟩ same
+
+/-- The predicate occurrence pays for the Boolean inside the map,
+the map itself and its enclosing set. No destination lookup is given. -/
+private theorem existsMapDomain {st : St} {rs : RequestRoots st}
+    {b start mid z a u : St} {n budget l k : Nat} {c target : Cx} {Δ : TyEnv}
+    {raw result Φ Γ τ acc t} {sp pos loc : Span} {body : SBlock}
+    {pat : _root_.Surface.Pattern} {bs rest : List SBinder} {inner key value : Span}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.quant .exists_ bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-5) start bs budget Δ c a acc
+      (.mk pat (.in_ (mapDomain pos inner key value)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (mapDomain pos inner key value)) loc :: rest))
+    (domain : (checkDomain (checkDepth-5) (.in_ (mapDomain pos inner key value))).run a = .ok (t,u)) :
+    DomainIH l (checkDepth-5) k Φ Δ c target a u (.in_ (mapDomain pos inner key value)) t := by
+  apply predicateLiteralDomain false here (by decide) enter suffix translation domain
+  exact mapDomainTree _ _ _ _
+
+/-- The action also returns Bool. The reached value alone identifies
+the guard, without a separate statement witness. -/
+private theorem booleanGuardDomain {st : St} {rs : RequestRoots st}
+    {b start mid z a u : St} {n budget l k : Nat} {c target : Cx} {Δ : TyEnv}
+    {raw result Φ Γ τ acc t} {sp pos loc : Span} {body : SBlock}
+    {pat : _root_.Surface.Pattern} {bs rest : List SBinder} {inner key value : Span}
+    (state : rs.state = .bool)
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.quant .exists_ bs body) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-6) start bs budget Δ c a acc
+      (.mk pat (.in_ (mapDomain pos inner key value)) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (mapDomain pos inner key value)) loc :: rest))
+    (domain : (checkDomain (checkDepth-6) (.in_ (mapDomain pos inner key value))).run a = .ok (t,u)) :
+    DomainIH l (checkDepth-6) k Φ Δ c target a u (.in_ (mapDomain pos inner key value)) t := by
+  rw [state] at here
+  apply statementLiteralDomain false here (by unfold PendingWrite; decide) enter suffix translation domain
+  exact mapDomainTree _ _ _ _
+
+/-- A state-valued choice can be an ordinary action return. Recover
+its recording interval without a caller-supplied probe or prefix. -/
+private theorem choiceReturnReads {st : St} {rs : RequestRoots st}
+    {b mid z : St} {n : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp : Span} {bs : List SBinder} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (checkDepth-4) b (.mk (.quant .choose bs body) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ) :
+    DestinationReads c b z (.mk (.quant .choose bs body) sp) := by
+  apply statementReads here (by unfold PendingWrite; decide) (by simp)
+  intro _ a miss
+  cases miss
+  rfl
+
+/-- A choice in a guard uses a literal set of Booleans. There is
+no independent index, recording or destination premise. -/
+private theorem guardedChoiceDomain {st : St} {rs : RequestRoots st}
+    {b start mid z last : St} {n l k : Nat} {c : Cx} {raw result Φ Γ τ t}
+    {sp loc path name item pos : Span} {x : _root_.Surface.Ident} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.quant .choose
+      [.mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set [.mk (.bool true) item]) pos)) loc]
+      body) sp) (some .bool) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start)) :
+    NamedDomain l (checkDepth-6) k Φ Γ c start last x name
+      (.in_ (.mk (.set [.mk (.bool true) item]) pos)) t := by
+  apply expectedNamedDomain here (by unfold PendingWrite; decide) (by simp) enter
+  refine .set trivial ?_
+  simp only [List.mem_singleton, forall_eq]
+  exact .atom .boolean trivial
+
+/-- A listed binder after a checked prefix can read its recorded
+pattern under the translator's renamed scope. No equality of local
+environments, or pattern history supplied by the caller, is needed. -/
+private theorem listedAtPrefix {st : St} {rs : RequestRoots st}
+    {b start mid z a u post : St} {n budget k : Nat} {c target : Cx} {Δ : TyEnv}
+    {raw result Φ Γ τ acc t} {sp loc : Span} {body : SBlock}
+    {pat : _root_.Surface.Pattern} {bs rest : List SBinder} {ty : _root_.Surface.TypeExpr}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.quant .all bs body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-5) start bs budget Δ c a acc
+      (.mk pat (.type ty) loc :: rest) (k+1) Φ Δ target)
+    (translation : QuantPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.type ty) loc :: rest))
+    (domain : (checkDomain (checkDepth-5) (.type ty)).run a = .ok (t,u))
+    (note : (Check.notePat pat.sp t).run u = .ok ((),post)) :
+    PatternHistory post target pat.sp := by
+  have valid := (statementIndices here (by unfold PendingWrite; decide)).1
+  exact historyAtPrefix here (BinderPath.quantified valid enter here.body)
+    suffix domain note translation.unit
+
+private def boolBinder (x : _root_.Surface.Ident) (path name item pos loc : Span) : SBinder :=
+  .mk (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set [.mk (.bool true) item]) pos)) loc
+
+/-- The second domain starts in the scope produced by the first
+binder. The caller supplies the scan, with no per-binder premises. -/
+private theorem twoNamedChildren {st : St} {rs : RequestRoots st}
+    {b start mid z : St} {n l budget : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp s₁ s₂ p₁ p₂ a₁ a₂ e₁ e₂ b₁ b₂ : Span}
+    {x y : _root_.Surface.Ident} {body : SBlock}
+    (here : BodyExpr.ExprReached rs (checkDepth-5+2) b (.mk (.quant .all
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder y p₂ a₂ e₂ s₂ b₂] body) sp)
+      (some .bool) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (scan : BooleanScan c (budget+2) l
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder y p₂ a₂ e₂ s₂ b₂] body) :
+    BinderChildren rs (checkDepth-5) start
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder y p₂ a₂ e₂ s₂ b₂] budget Γ c Φ := by
+  apply scannedChildren here.finalState scan
+  apply namedLiteralChildren true here (by unfold PendingWrite; decide) enter
+  intro p dom loc mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at mem
+  rcases mem with eq | eq <;> cases eq
+  all_goals
+    refine ⟨_,_,_,_,_,rfl,rfl,.set trivial ?_⟩
+    simp only [List.mem_singleton,forall_eq]
+    exact .atom .boolean trivial
+
+/-- The filter and the projection can write unrelated destinations.
+Observe even the map value inside a later set domain. -/
+private theorem filteredDomain {st : St} {rs : RequestRoots st}
+    {b start mid z : St} {n : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp loc pos inner key value : Span} {f e : SExpr}
+    {pat : _root_.Surface.Pattern} {bs prior rest : List SBinder}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e bs (some f)) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (split : bs = prior ++ .mk pat (.in_ (mapDomain pos inner key value)) loc :: rest) :
+    LiteralTree (fun p => c.wantAtRec c.unit p = none) (mapDomain pos inner key value) := by
+  have shallow : ¬ PendingWrite (checkDepth-6+4) := by unfold PendingWrite; decide
+  have idx := statementIndices here shallow
+  have path := BinderPath.collection (seq := false) (bs := bs) (g := some f) (e := e) (s := sp)
+    idx.1 idx.2 enter here.body
+  have read := statementReads here shallow (by simp) (by intro _ a miss; cases miss; rfl)
+  exact collectionDomainPlain here read path split (mapDomainTree _ _ _ _)
+
+/-- No filter, after an arbitrary translated prefix. The caller
+does not need to prove temporary freshness for this name. -/
+private theorem projectedBinder {st : St} {rs : RequestRoots st}
+    {b start mid z a last : St} {n l k budget : Nat} {c target : Cx} {Δ : TyEnv}
+    {raw result Φ Γ τ acc} {sp loc path name item pos : Span}
+    {x : _root_.Surface.Ident} {e : SExpr} {bs rest : List SBinder}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e bs none) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-6) start bs budget Δ c a acc
+      (boolBinder x path name item pos loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (boolBinder x path name item pos loc :: rest)) :
+    BinderInputs l (checkDepth-6) k Φ Δ c target target a last
+      (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set [.mk (.bool true) item]) pos)) := by
+  apply projectionBinderInputs here (by unfold PendingWrite; decide) (by simp)
+    enter suffix translation
+  · refine .set trivial ?_
+    simp only [List.mem_singleton,forall_eq]
+    exact .atom .boolean trivial
+  · intro _ _ eq; cases eq
+
+/-- A closed Boolean domain is eligible for enumeration only on
+nonfinal steps. The scan suffices for the entire binder list here. -/
+private theorem singleUnionChildren {st : St} {rs : RequestRoots st}
+    {b start mid z : St} {n budget l : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp loc path name item pos : Span} {x : _root_.Surface.Ident} {e f : SExpr}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b
+      (.mk (.setOf e [boolBinder x path name item pos loc] (some f)) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (scan : UnionScan c (budget+1) l [boolBinder x path name item pos loc] e) :
+    UnionChildren rs (checkDepth-6) start [boolBinder x path name item pos loc] budget Φ Γ c := by
+  apply scan.children here.finalState
+  apply singleProjectionInputs here (by unfold PendingWrite; decide) (by simp) enter
+  refine .set trivial ?_
+  simp only [List.mem_singleton,forall_eq]
+  exact .atom .boolean trivial
+
 #eval show Lean.CoreM Unit from do
-  let names := [``domainInconclusive, ``actionChildren,
+  let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
+    ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
+    ``selectedMembership, ``selectedGuard, ``predicateBudget,
+    ``bindersAppend, ``BinderPath.Path.atDomain, ``BinderPath.Path.along,
+    ``BinderPath.namesAt, ``secondDomain,
+    ``BinderPath.quantified, ``BinderPath.collection, ``filteredCall, ``sumPath,
+    ``nestedMode, ``nestedTables,
+    ``actionValuePath, ``nonReturnReads, ``statementLiteralDomain,
+    ``savedInRuns, ``sliceWrites, ``domainWrites, ``quantifiedWrites, ``collectionWrites,
+    ``BinderPath.Path.atValue, ``singleDomainWrites, ``sumKeep,
+    ``singleLiteralDomain, ``literalNamedDomain, ``literalAtPrefix, ``literalProjectionDomain,
+    ``sumFromParent,
+    ``literalReads, ``literalSourceOfCaller, ``LiteralOperand.atSource, ``literalBooleanDomain,
+    ``shadowDomain, ``changedKey,
+    ``statementBoundary, ``statementIndices, ``predicateDomain, ``actionDomainIndices,
+    ``BodyHistory.RecordingFrame.Walks.exprAtBy, ``BodyHistory.RecordingFrame.Walks.exprAtClear,
+    ``LiteralTree.walks, ``nestedDestination,
+    ``BodyHistory.RecordingFrame.Walks.bindersAtBy, ``domainApart, ``literalBinders,
+    ``quantifiedWant, ``duplicateDestination,
+    ``predicateDestinationAt, ``predicatePlainAt, ``predicateDomainPlain,
+    ``predicateLiteralDomain, ``existsMapDomain,
+    ``statementDepth, ``guardWindow, ``guardPlainAt, ``quantifiedDomainPlain,
+    ``guardDomainPlain, ``framedLiteralDomain, ``guardLiteralDomain, ``booleanGuardDomain,
+    ``returnOccurrence, ``returnDestinationAt, ``returnPlainAt, ``statementReads, ``choiceReturnReads,
+    ``expectedSingleDomain, ``expectedNamedDomain, ``guardedChoiceDomain,
+    ``binderRecording, ``historyAtPrefix, ``listedAtPrefix,
+    ``literalBinderInputs, ``namedLiteralChildren, ``twoNamedChildren,
+    ``binderDomainPlain, ``collectionWant, ``collectionDomainPlain, ``filteredDomain,
+    ``projectionBinderInputs, ``projectedBinder,
+    ``singleProjectionInputs, ``singleUnionChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

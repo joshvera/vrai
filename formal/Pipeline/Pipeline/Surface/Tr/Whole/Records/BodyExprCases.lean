@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPatterns
@@ -323,6 +324,19 @@ private theorem declarationFields {i sub d ds fs}
   cases last
   have ok := uncatch loop (fun _ => ⟨_,rfl⟩)
   exact ⟨d,ds,_,_,ok⟩
+
+/-- Reuse the publication invariant for both declaration passes.
+Even a reserved row has the empty field-building run. -/
+theorem FieldsBuilt.published (initial : St) {id fs} (pub : BodyRecords.FieldPublication id fs) :
+    FieldsBuilt fs := by
+  cases pub with
+  | reserved empty =>
+    subst fs
+    exact ⟨0,[],initial,initial,rfl⟩
+  | ordinary checked _ => exact FieldsBuilt.concrete checked
+  | @specialized a m _ unit sub d decls checked _ =>
+    exact declarationFields (b := a) (z := m) (i := unit) (sub := sub)
+      (d := d) (ds := decls) checked
 
 private theorem fieldsSafe (d i sub ds) :
     BodyHistory.Pass.Safe (Check.inDeclaration i sub (buildFields d ds [])) := by

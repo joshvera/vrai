@@ -523,6 +523,60 @@ context. The translation context may have additional entry bindings. -/
 def WritesInside (cx : Cx) (b z : St) (x : SExpr) : Prop :=
   ∀ {e post}, BodyLayout.InsideValue b z x e post → BodyStmt.TypeWrite.Survives cx post e.sp
 
+/-- Read a property of every literal occurrence from one completed
+check. Each descent carries the actual child interval, including a
+reused pivot and both sides of an entry in the map loop. -/
+theorem LiteralTree.observe {p q : Span → Prop} {w : Option Check.Ty}
+    (tree : LiteralTree p x)
+    (run : (Check.exprAt d x w).run b = .ok (v,z))
+    (read : ∀ {e post}, BodyLayout.InsideValue b z x e post → p e.sp → q e.sp) :
+    LiteralTree q x := by
+  induction tree generalizing d b w v z with
+  | atom leaf h => exact .atom leaf (read (.here run) h)
+  | @set xs pos h _ ih =>
+    refine .set (read (.here run) h) ?_
+    intro item mem
+    obtain ⟨i,hit⟩ := List.mem_iff_getElem?.mp mem
+    obtain ⟨depth,_,_,_,visit⟩ := BodyExpr.traceExpr run
+    cases depth with
+    | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+    | succ depth =>
+      obtain ⟨_,_,same,_⟩ := nonemptySetRun (List.ne_nil_of_mem mem) visit.body
+      cases depth with
+      | zero => rw [Check.sameTypeAt] at same; contradiction
+      | succ depth =>
+        obtain ⟨_,_,_,init,loop,_⟩ := setLoopRun same
+        obtain ⟨_,_,_,_,_,_,order,_,prior,elem,last⟩ := elementVisit hit init loop
+        cases elem with
+        | reused pivot skip find checked =>
+          apply ih item mem checked
+          intro e post site
+          exact read (setDescendantInside visit hit init loop order prior
+            (.reused pivot skip find ⟨checked,site⟩) last)
+        | fresh diff checked =>
+          apply ih item mem checked
+          intro e post site
+          exact read (setDescendantInside visit hit init loop order prior
+            (.fresh diff ⟨checked,site⟩) last)
+  | @map pairs pos h _ _ keys values =>
+    have each : ∀ pair ∈ pairs, LiteralTree q pair.1 ∧ LiteralTree q pair.2 := by
+      intro pair mem
+      obtain ⟨key,value⟩ := pair
+      obtain ⟨pre,rest,rfl⟩ := List.mem_iff_append.mp mem
+      obtain ⟨depth,_,_,_,visit⟩ := BodyExpr.traceExpr run
+      cases depth with
+      | zero => have bad := visit.body; rw [Check.exprBodyAt] at bad; contradiction
+      | succ depth =>
+        obtain ⟨_,_,_,_,loop⟩ := mapPairsRun visit.body
+        obtain ⟨_,_,_,_,_,_,prior,left,right,last⟩ := pairVisit pre rest loop
+        constructor
+        · exact keys _ mem left fun site =>
+            read (mapEntryInside true visit prior left right last site)
+        · exact values _ mem right fun site =>
+            read (mapEntryInside false visit prior left right last site)
+    exact .map (read (.here run) h) (fun pair mem => (each pair mem).1)
+      (fun pair mem => (each pair mem).2)
+
 private theorem operandRoom {l k : Nat} {cx : Cx} {w : Option Check.Ty} {τ : Ty}
     (op : LiteralOperand d l k cx b x w v z τ)
     (scan : BodyLimits.Scanned l cx (k-1) (.value x)) :
@@ -546,12 +600,12 @@ variable {cx c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} {l : Nat} {w : Option Check.Ty}
 
 private abbrev TreeStep (cx : Cx) (Φ : FnTyEnv) (x : SExpr) : Prop :=
   ∀ {d : Nat} {b z : St} {v : V} {l k : Nat} {c : Cx} {w : Option Check.Ty} {τ : Ty} {Γ : TyEnv},
-    LiteralOperand d l k cx b x w v z τ → BodyStmt.caller c = BodyStmt.caller cx →
+    LiteralOperand d l k cx b x w v z τ → literalSource c = literalSource cx →
       WritesInside cx b z x → ArgumentInput l k Φ Γ cx c τ x z
 
 private theorem setTreeInputs (ih : ∀ x ∈ xs, TreeStep cx Φ x)
     (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid v z)
-    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (scope : literalSource c = literalSource cx)
     (keep : WritesInside cx b z (.mk (.set xs) sp)) :
     SetChildren st d l n Φ Γ c b mid xs w raw True cx := by
   intro vs t σ p s r kind lay run init loop done
@@ -577,7 +631,7 @@ private theorem setTreeInputs (ih : ∀ x ∈ xs, TreeStep cx Φ x)
 private theorem mapTreeInputs (leftIH : ∀ p ∈ pairs, TreeStep cx Φ p.1)
     (rightIH : ∀ p ∈ pairs, TreeStep cx Φ p.2)
     (visit : BodyExpr.Trace (d+1) b (.mk (.map pairs) sp) w raw mid v z)
-    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (scope : literalSource c = literalSource cx)
     (keep : WritesInside cx b z (.mk (.map pairs) sp)) :
     MapChildren st d l n Φ Γ c b mid pairs w raw True cx := by
   intro a t σ ξ r kind kl vl loop i x y pre rest h s key m val u
@@ -600,15 +654,13 @@ theorem LiteralTree.input {l k : Nat} {cx c : Cx} {w : Option Check.Ty} {τ : Ty
     {Φ : FnTyEnv} {Γ : TyEnv}
     (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none) x)
     (op : LiteralOperand d l k cx b x w v z τ)
-    (scope : BodyStmt.caller c = BodyStmt.caller cx)
+    (scope : literalSource c = literalSource cx)
     (keep : WritesInside cx b z x) :
     ArgumentInput l k Φ Γ cx c τ x z := by
   induction tree generalizing d l k b w v z τ Γ c with
   | atom leaf plain =>
     refine ⟨fun _ _ => keep (.here op.checked),fun _ recur => False.elim (recur leaf ?_)⟩
-    change (BodyStmt.caller c).wantAtRec (BodyStmt.caller c).unit _ = none
-    rw [scope]
-    exact plain
+    exact (literalReads scope _).2.2.trans plain
   | set plain items ih =>
     have saved := keep (.here op.checked)
     refine ⟨fun _ _ => saved,fun _ _ scan => ?_⟩
@@ -625,15 +677,24 @@ theorem LiteralTree.input {l k : Nat} {cx c : Cx} {w : Option Check.Ty} {τ : Ty
     intro raw mid visit
     exact mapTreeInputs leftIH rightIH visit scope keep
 
-/-- The same induction supplies the outer set's actual element inputs. -/
+/-- A value domain can be translated under the recursive sum
+function. Its scanner and recording owner stay at the parent. -/
+theorem LiteralTree.setInputsIn (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none)
+      (.mk (.set xs) sp))
+    (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid v z)
+    (scope : literalSource c = literalSource cx)
+    (keep : WritesInside cx b z (.mk (.set xs) sp)) :
+    SetChildren st d l n Φ Γ c b mid xs w raw True cx := by
+  cases tree with
+  | atom leaf _ => cases leaf
+  | set _ items => exact setTreeInputs (fun x mem => (items x mem).input) visit scope keep
+
 theorem LiteralTree.setInputs (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none)
       (.mk (.set xs) sp))
     (visit : BodyExpr.Trace (d+2) b (.mk (.set xs) sp) w raw mid v z)
     (keep : WritesInside cx b z (.mk (.set xs) sp)) :
     SetChildren st d l n Φ Γ cx b mid xs w raw := by
-  cases tree with
-  | atom leaf _ => cases leaf
-  | set _ items => exact setTreeInputs (fun x mem => (items x mem).input) visit rfl keep
+  exact tree.setInputsIn visit rfl keep
 
 /-- Supply both actual entry branches without operand translation
 or per-entry survival hypotheses. -/

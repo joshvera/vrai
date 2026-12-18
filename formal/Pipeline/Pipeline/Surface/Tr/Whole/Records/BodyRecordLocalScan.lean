@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyPathWrite
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead
@@ -143,23 +144,105 @@ private theorem projectionValue
   obtain ⟨k,room,child⟩ := expectedChild ((atType _ _ _).mpr passed) (by rw [same]; exact regular)
   exact ⟨k,room,(job _ _ _).mp child⟩
 
-private theorem componentValue {i pos}
+theorem componentBudget {i pos}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.component e i pos) s)))
-    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
-    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+    (regular : immediate c e = false) :
+    ∃ k, n - BodyLimits.Failure.charge c s = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
   obtain ⟨_,_,passed⟩ := splitRun rest
   refine projectionValue ((atType _ _ _).mp ?_) regular
-  rw [← Nat.sub_zero n,← free same plain]
+  rw [← show BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s by rw [same]; rfl]
   exact passed
 
-theorem fieldValue {f}
-    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
-    (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
-    (regular : immediate c e = false) :
+private theorem componentValue {i pos}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.component e i pos) s)))
+    (plain : c.wantAtRec c.unit s = none) (regular : immediate c e = false) :
     ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  have child := componentBudget scan regular
+  simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] using child
+
+/-- A successful field call scans both the base expression and the
+inline call in the caller's context at the same remaining budget. -/
+def FieldCall (depth : Nat) (c : Cx) (k : Nat) (e : SExpr) (f : Ident) (key : String) : Prop :=
+  Scanned depth (scanCx c) k (.value e) ∧
+  ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧
+    BodyLimits.Failure.visit depth a k (.value e) = .ok () ∧
+    BodyLimits.Failure.inlineCall depth a k f.span key (some e) [] = .ok ()
+
+private theorem fallthrough {p : Prop} [Decidable p] {α : Type} {x r : α} {err : BodyLimits.Problem}
+    (ok : (if p then Except.error err else .ok x) = .ok r) : x = r := by
+  split at ok
+  · contradiction
+  exact Except.ok.inj ok
+
+theorem fieldResolution {depth : Nat} {f : Ident}
+    (scan : Scanned (depth+1) (scanCx c) n (.value (.mk (.field e f) s))) :
+    (∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ BodyLimits.Failure.resolutionClash a f.span = false) ∧
+    (∀ {key}, c.wantAtRec c.unit s = none → c.resAtRec c.unit f.span = some (.fn key) →
+      FieldCall depth c (n-1) e f key) ∧
+    ∀ {id : Nat} {name : String} {fs : List Check.Field} {fd : Check.Field},
+      c.tyAtRec c.unit e.sp = some (.def_ id) →
+      c.st.types[id]? = some ⟨name,.struct fs⟩ →
+      fs.find? (·.name == f.text) = some fd → c.resAtRec c.unit f.span = none := by
+  obtain ⟨a,same,ok,close⟩ := openScan scan
+  obtain ⟨_,_,rest⟩ := BodyLimits.splitRun ok
+  obtain ⟨_,_,passed⟩ := BodyLimits.splitRun rest
+  obtain ⟨r,dispatch,branch⟩ := BodyLimits.splitRun passed
+  obtain ⟨q,read,ret⟩ := BodyLimits.splitRun dispatch
+  change BodyLimits.resolution a f.span = .ok q at read
+  rw [BodyLayout.PathVisit.resolutionRun] at read
+  split at read
+  · contradiction
+  rename_i clean
+  cases read
+  refine ⟨⟨a,same,Bool.eq_false_iff.mpr clean⟩,?_,?_⟩
+  · intro key plain hit
+    have resolved : BodyLimits.resolved a f.span = some (.fn key) := by rw [same]; exact hit
+    rw [resolved] at ret
+    simp only [_root_.Surface.Expr.k,Option.isSome_some,↓reduceIte] at ret
+    cases fallthrough ret
+    have free : a.wantAtRec a.unit s = none := by rw [same]; exact plain
+    simp only [_root_.Surface.Expr.sp,free,Option.isSome_none,Bool.false_eq_true,
+      ↓reduceIte,Nat.sub_zero] at branch
+    obtain ⟨_,child,call⟩ := BodyLimits.splitRun branch
+    exact ⟨close _ _ _ child,a,same,child,call⟩
+  intro id name fs fd base decl hit
+  have valid := List.find?_some hit
+  have any : fs.any (·.name == f.text) = true :=
+    List.any_eq_true.mpr ⟨_,List.mem_of_find?_eq_some hit,valid⟩
+  have eq : BodyLimits.resolved a f.span = c.resAtRec c.unit f.span := by rw [same]; rfl
+  rw [← eq]
+  cases q : BodyLimits.resolved a f.span with
+  | none => rfl
+  | some r =>
+    rw [q] at ret
+    have ty : BodyLimits.typed a e.sp = some (.def_ id) := by rw [same]; exact base
+    have row : a.st.types[id]? = some ⟨name,.struct fs⟩ := by rw [same]; exact decl
+    simp only [_root_.Surface.Expr.k,ty,row,any] at ret
+    cases ret
+
+/-- At an unconverted function field, both scans have exactly one
+less unit than the parent. The base must have room for its own value. -/
+theorem fieldCallScan {depth : Nat} {f : Ident} {key : String}
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none)
+    (hit : c.resAtRec c.unit f.span = some (.fn key)) :
+    1 < n ∧ FieldCall (depth-1) c (n-1) e f key := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    have passed := (fieldResolution scan).2.1 plain hit
+    have room := (valueRoom passed.1).2
+    exact ⟨by omega,passed⟩
+
+theorem fieldBudget {f}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
+    (stored : c.resAtRec c.unit f.span = none)
+    (regular : immediate c e = false) :
+    ∃ k, n - BodyLimits.Failure.charge c s = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,atType,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
@@ -174,8 +257,17 @@ theorem fieldValue {f}
   subst q
   cases ret
   refine projectionValue ((atType _ _ _).mp ?_) regular
-  rw [← Nat.sub_zero n,← free same plain]
+  rw [← show BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s by rw [same]; rfl]
   exact passed
+
+theorem fieldValue {f}
+    (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.field e f) s)))
+    (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
+    (regular : immediate c e = false) :
+    ∃ k, n = k+2 ∧ Scanned d (scanCx c) k (.value e) := by
+  have child := fieldBudget scan stored regular
+  simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] using child
 
 open BodyLayout in
 private theorem spreadValue {p args gs}
@@ -285,6 +377,11 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
     exact ⟨k+1,rfl,child⟩
   | field _ plain stored ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => fieldValue scan plain stored regular)
+  | getter _ plain resolved ih =>
+    refine descend (cost := 1) (ih (notImmediate trivial) rfl) ?_
+    intro j m scan
+    obtain ⟨room,call⟩ := fieldCallScan scan plain resolved
+    exact ⟨m-1,by omega,call.1⟩
   | component _ plain ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => componentValue scan plain regular)
   | spread _ plain _ ih =>
@@ -324,6 +421,55 @@ theorem Visit.rawLayout (here : Visit rs d b e w raw mid result after n Γ c τ)
     ⟨here.body,accepts,⟨q,inner,meet,here.effective⟩,by cases w <;> exact eq⟩
   exact trace.intrinsicLayout.trans here.layout
 
+/-- Keep the actual tuple check and index lookup together with
+the scan of its operand, before choosing the conversion branch. -/
+theorem Visit.componentBranch {j pos}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after pathFuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.component e j pos) s))) :
+    ∃ v cs k, (Check.exprAt d e none).run b = .ok (v,mid) ∧
+      v.ty = .tuple cs ∧ cs[j]? = some raw.ty ∧ c.tyAtRec c.unit e.sp = some v.ty ∧
+      n - BodyLimits.Failure.charge c s = k+2 ∧
+      Scanned (depth-1) (scanCx c) k (.value e) := by
+  obtain ⟨v,cs,run,ty,item⟩ := BodyExpr.componentRun here.body
+  have read := here.operandRead selected trivial run (fun slot => slot.component)
+  have base := read.trans (congrArg some ty)
+  have regular : immediate c e = false := by
+    simp only [immediate,BodyLimits.typed,base]
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨k,cost,test⟩ := componentBudget scan regular
+    exact ⟨v,cs,k,run,ty,item,read,cost,test⟩
+
+/-- Both branches project the same checked tuple index. The
+recursive branch skips the conversion at the marked address. -/
+theorem Visit.projectComponent {j pos cs σ k} {mark : Option (Nat × Nat × Nat)}
+    (here : Visit rs (d+1) b (.mk (.component e j pos) s) w raw mid result after pathFuel Γ c τ)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (base : c.tyAtRec c.unit e.sp = some (.tuple cs)) (item : cs[j]? = some raw.ty)
+    (layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ)
+    (child : ∃ term, trAt (k+1) Φ Γ {c with met := mark} σ e = .ok term) :
+    ∃ a, tr (k+2) Φ Γ {c with met := mark} (.mk (.component e j pos) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
+  rw [here.finalState,here.rawLayout] at field
+  cases field
+  obtain ⟨term,ok⟩ := child
+  rcases skip with plain | rfl
+  · exact BodyExpr.componentValue (cx := {c with met := mark}) plain base mapped slot ok
+  let cx := {c with met := some (c.unit,s.lo,s.hi)}
+  change cx.tyAtRec cx.unit e.sp = some (.tuple cs) at base
+  change cs.mapM cx.lay = .ok ts at mapped
+  change trAt (k+1) Φ Γ cx _ e = .ok term at ok
+  have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+  obtain ⟨a,proj⟩ := BodyExpr.fieldAt slot term
+  refine ⟨a,?_⟩
+  change tr (k+2) Φ Γ cx _ = _
+  rw [tr.eq_def]
+  simp only [marked,Bool.false_eq_true,↓reduceIte,Cx.checkTy,base,Bind.bind,
+    Except.bind,Pure.pure,Except.pure,mapped,ok,proj]
+  split <;> rfl
+
 /-- Projection pays once for the value and once for trAt. A recorded
 tuple base cannot take the immediate bit-vector shortcut. -/
 theorem scannedComponent {j : Nat} {pos : Span}
@@ -337,26 +483,19 @@ theorem scannedComponent {j : Nat} {pos : Span}
       Scanned (depth-1) (scanCx c) (n-2) (.value e) →
       BodyExpr.Ready (n-2) Φ Γ c e σ) :
     BodyExpr.Ready n Φ Γ c (.mk (.component e j pos) s) τ := by
-  obtain ⟨v,cs,run,ty,item⟩ := BodyExpr.componentRun here.body
-  have read := here.operandRead selected trivial run (fun slot => slot.component)
+  obtain ⟨v,cs,k,run,ty,item,read,cost,test⟩ := here.componentBranch selected scan
+  simp only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
+    ↓reduceIte,Nat.sub_zero] at cost
+  subst n
   have base := read.trans (congrArg some ty)
-  have regular : immediate c e = false := by
-    simp only [immediate,BodyLimits.typed,base]
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    obtain ⟨k,rfl,test⟩ := componentValue scan plain regular
-    have path : ValuePath rs Γ c d b e none (pathFuel-2) :=
-      .component (j := j) (pos := pos) (s := s) (w := w)
-        (by rw [Nat.sub_add_cancel (by omega : 2 ≤ pathFuel)]; exact here.path) plain
-    obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
-    have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
-      rw [here.finalState,← ty]; exact sub.layout
-    obtain ⟨ts,t,rfl,mapped,slot,field⟩ := BodyExpr.projectionLayout layout item
-    rw [here.finalState,here.rawLayout] at field
-    cases field
-    obtain ⟨_,term⟩ := (child (by omega) eq sub test).2
-    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      (BodyExpr.componentValue plain base mapped slot term)
+  have path : ValuePath rs Γ c d b e none (pathFuel-2) :=
+    .component (j := j) (pos := pos) (s := s) (w := w)
+      (by rw [Nat.sub_add_cancel (by omega : 2 ≤ pathFuel)]; exact here.path) plain
+  obtain ⟨i,p,m,σ,eq,sub⟩ := here.operand path run (by rw [Cx.checkTy,read]; rfl) test
+  have layout : Front.lay c.st Front.layDepth (.tuple cs) = some σ := by
+    rw [here.finalState,← ty]; exact sub.layout
+  exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+    (here.projectComponent (mark := c.met) (.inl plain) base item layout
+      (child (by omega) eq sub test).2)
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

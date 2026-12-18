@@ -31,9 +31,20 @@ def Trace (ts : List TypeExpr) (rows : List Row) (base : Option Expr) (b z : St)
   ∃ a u, Pass.Progress true b a ∧ (∀ {k : Focus}, Good k ts → State k b → State k a) ∧
     Visits a (inputs rows base) u ∧ Frame u z
 
+-- A variant writes its constructor after the last field. The name
+-- belongs to the literal path, even when its type was inferred.
+structure Finish (loc : Span) (b z : St) : Prop where
+  progress : Pass.Progress true b z
+  safeAt : ∀ {names} {k : FocusAt names}, k.named loc → State k b → State k z
+
+def TraceAt (loc : Span) (ts : List TypeExpr) (rows : List Row) (base : Option Expr) (b z : St) :=
+  ∃ a u, Pass.Progress true b a ∧
+    (∀ {names} {k : FocusAt names}, Good k ts → State k b → State k a) ∧
+    Visits a (inputs rows base) u ∧ Finish loc u z
+
 variable {b a z : St} {x : Expr} {d : Nat} {w : Option Check.Ty}
   {name : Ident} {rows : List Row} {ts : List TypeExpr} {base : Option Expr}
-  {p : _root_.Surface.Path} {s : Span} {n : Index.Extent}
+  {p : _root_.Surface.Path} {s loc : Span} {n : Index.Extent}
 
 private def One (n : Index.Extent) (r : Row) (step : M (ForInStep (List String))) :=
   ∀ ⦃b : St⦄, n ≤ Index.extent b → Index.State (Index.extent b) b →
@@ -90,32 +101,32 @@ private theorem many {f : Row → List String → M (ForInStep (List String))}
     exact ⟨last,ok,fun more => push (next more)⟩
 
 
-private def Covers (n : Index.Extent) (ts : List TypeExpr) (rows : List Row) (base : Option Expr)
+private def Covers (loc : Span) (n : Index.Extent) (ts : List TypeExpr) (rows : List Row) (base : Option Expr)
     (f : M V) :=
   ∀ ⦃b : St⦄, n ≤ Index.extent b → Index.State (Index.extent b) b →
-    ∀ ⦃v z⦄, f.run b = .ok (v,z) → Trace ts rows base b z
+    ∀ ⦃v z⦄, f.run b = .ok (v,z) → TraceAt loc ts rows base b z
 
-private def Tail (n : Index.Extent) (base : Option Expr) (f : M V) :=
+private def Tail (loc : Span) (n : Index.Extent) (base : Option Expr) (f : M V) :=
   ∀ ⦃b : St⦄, n ≤ Index.extent b → Index.State (Index.extent b) b →
     ∀ ⦃v z⦄, f.run b = .ok (v,z) →
-      ∃ a, Visits b (inputs [] base) a ∧ Frame a z
+      ∃ a, Visits b (inputs [] base) a ∧ Finish loc a z
 
 private theorem spread {v : V} {ty : Check.Ty} (good : Index.Good n ty) :
-    Tail n (some x) (Check.exprAt d x (some ty) >>= fun _ => pure v) := by
+    Tail loc n (some x) (Check.exprAt d x (some ty) >>= fun _ => pure v) := by
   intro b le valid _ z run
   obtain ⟨_,_,expr,last⟩ := bindRun run
   cases last
-  exact ⟨_,.value expr valid (Index.Good.some (Index.Bound.more le good)) .nil,.refl _⟩
+  exact ⟨_,.value expr valid (Index.Good.some (Index.Bound.more le good)) .nil, .refl _, fun _ h => h⟩
 
-private theorem done {f : M V} (eff : Pass.Safe f) (safe : ∀ {k : Focus}, Slots.Safe k f) :
-    Tail n none f := by
+private theorem done {f : M V} (eff : Pass.Safe f) (safe : ∀ {names} {k : FocusAt names}, k.named loc → Slots.Safe k f) :
+    Tail loc n none f := by
   intro b le valid _ z run
-  exact ⟨_,.nil,frame eff (@safe) run⟩
+  exact ⟨_,.nil,eff.progress run,fun clean h => (safe clean h run).1⟩
 
 private theorem fields {f : Row → List String → M (ForInStep (List String))}
     {g : List String → M V} (step : ∀ r names, One n r (f r names))
-    (tail : ∀ names, Tail n base (g names)) :
-    Covers n ts rows base (forIn rows [] f >>= g) := by
+    (tail : ∀ names, Tail loc n base (g names)) :
+    Covers loc n ts rows base (forIn rows [] f >>= g) := by
   intro b le valid _ z run
   obtain ⟨names,_,first,last⟩ := bindRun run
   obtain ⟨big,ready,push⟩ := many step first le valid
@@ -124,9 +135,9 @@ private theorem fields {f : Row → List String → M (ForInStep (List String))}
 
 private theorem before {α} [Support α] [Index.Bound α] {p : M α} {g : α → M V}
     (index : Index.Safe n p) (eff : Pass.Safe p)
-    (safe : ∀ {k : Focus}, Good k ts → Slots.Safe k p)
-    (next : ∀ x m, n ≤ m → Index.Good m x → Covers m ts rows base (g x)) :
-    Covers n ts rows base (p >>= g) := by
+    (safe : ∀ {names} {k : FocusAt names}, Good k ts → Slots.Safe k p)
+    (next : ∀ x m, n ≤ m → Index.Good m x → Covers loc m ts rows base (g x)) :
+    Covers loc n ts rows base (p >>= g) := by
   intro b le valid v z run
   obtain ⟨val,_,first,last⟩ := bindRun run
   obtain ⟨big,ready,hit⟩ := index le valid first
@@ -136,8 +147,8 @@ private theorem before {α} [Support α] [Index.Bound α] {p : M α} {g : α →
 private theorem lookup {i : Nat} {g : Check.TypeDef → M V}
     (next : ∀ t m, n ≤ m → Index.Good m t →
       (∀ {fs}, t.kind = .struct fs → Index.Good m (Check.Ty.def_ i)) →
-      Covers m ts rows base (g t)) :
-    Covers n ts rows base (Check.defOf i >>= g) := by
+      Covers loc m ts rows base (g t)) :
+    Covers loc n ts rows base (Check.defOf i >>= g) := by
   intro b le valid v z run
   obtain ⟨_,_,hit,last⟩ := bindRun run
   cases hit
@@ -152,23 +163,23 @@ private theorem lookup {i : Nat} {g : Check.TypeDef → M V}
 
 private theorem read {g : St → M V}
     (next : ∀ b, n ≤ Index.extent b → Index.State (Index.extent b) b →
-      Covers (Index.extent b) ts rows base (g b)) :
-    Covers n ts rows base (get >>= g) :=
+      Covers loc (Index.extent b) ts rows base (g b)) :
+    Covers loc n ts rows base (get >>= g) :=
   fun {b} le valid => next b le valid (Index.Extent.refl _) valid
 
 private theorem stopped {α} {msg} {g : α → M V} :
-    Covers n ts rows base (Check.err s msg >>= g) := by
+    Covers loc n ts rows base (Check.err s msg >>= g) := by
   intro b le valid v z run
   obtain ⟨_,_,bad,_⟩ := bindRun run
   contradiction
 
 private theorem skip {α} {x : α} {g : α → M V}
-    (next : Covers n ts rows base (g x)) :
-    Covers n ts rows base (pure x >>= g) := by rwa [pure_bind]
+    (next : Covers loc n ts rows base (g x)) :
+    Covers loc n ts rows base (pure x >>= g) := by rwa [pure_bind]
 
 private theorem branch {q : Prop} [Decidable q] {f g : M V}
-    (yes : q → Covers n ts rows base f) (no : ¬ q → Covers n ts rows base g) :
-    Covers n ts rows base (if q then f else g) := by split <;> solve_by_elim
+    (yes : q → Covers loc n ts rows base f) (no : ¬ q → Covers loc n ts rows base g) :
+    Covers loc n ts rows base (if q then f else g) := by split <;> solve_by_elim
 
 open Lean Meta Elab Tactic in
 local elab "literal_step" : tactic => withMainContext do
@@ -207,19 +218,19 @@ local elab "literal_step" : tactic => withMainContext do
          cases ‹Option _root_.Surface.Expr›
          · refine RecordVisit.done ?_ ?_
            · checker_effect
-           · intro _; checker_slots
+           · intro _ _ clear; checker_slots
          · first | contradiction | (refine spread ?_; solve_by_elim))))
   | _ => evalTactic (← `(tactic|
       (refine RecordVisit.before ?_ ?_ ?_ ?_
        · checker_index
        · checker_effect
-       · intro _ clean; first | exact (Slots.step _).instGenericAt _ _ _ clean | checker_slots
+       · intro _ _ clean; first | exact (Slots.step _).instGenericAt _ _ _ clean | checker_slots
        intro val m inc good)))
 
 set_option maxHeartbeats 5000000 in
 set_option maxRecDepth 4096 in
 private theorem covers (expect : Index.Good n w) :
-    Covers n ts rows base (Check.structExprAt (d+1) p ts rows base w s) := by
+    Covers p.span n ts rows base (Check.structExprAt (d+1) p ts rows base w s) := by
   rw [Check.structExprAt.eq_def]
   dsimp only
   have _ih := Index.step d
@@ -228,10 +239,16 @@ private theorem covers (expect : Index.Good n w) :
   repeat' first | literal_step | contradiction
   done
 
+theorem traceAt {v} (run : (Check.structExprAt (d+1) p ts rows base w s).run b = .ok (v,z))
+    (valid : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w) :
+    TraceAt p.span ts rows base b z :=
+  covers expect (Index.Extent.refl _) valid run
+
 theorem trace {v} (run : (Check.structExprAt (d+1) p ts rows base w s).run b = .ok (v,z))
     (valid : Index.State (Index.extent b) b) (expect : Index.Good (Index.extent b) w) :
-    Trace ts rows base b z :=
-  covers expect (Index.Extent.refl _) valid run
+    Trace ts rows base b z := by
+  obtain ⟨_,_,start,keep,order,finish⟩ := traceAt run valid expect
+  exact ⟨_,_,start,fun good h => keep good h,order,finish.progress,fun h => finish.safeAt trivial h⟩
 
 end RecordVisit
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
