@@ -1368,6 +1368,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.checkedRecord,
     ``VisitScan.nestedScan,
     ``BodyUse.nestedTerm,
+    ``VisitScan.bindingHead,
     ``BodyUse.checkedMatch,
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,

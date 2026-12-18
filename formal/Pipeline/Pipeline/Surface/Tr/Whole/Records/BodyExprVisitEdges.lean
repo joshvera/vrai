@@ -160,24 +160,45 @@ theorem minus (selected : roots st = .ok rs)
 section Blocks
 open BodyLimits.Failure (suffix)
 
-private theorem nameHead {q : ScanCx} {ann : Option _root_.Surface.TypeExpr} {x : Ident} {p r ss tail}
-    (ok : suffix d q n false (.let_ (.mk (.path ⟨[x],p⟩) r) ann e s :: ss) tail = .ok ()) :
-    (∃ w, Option.Rel (fun te t => PlainReplay q te e t) ann w ∧
-      Failure.rhs d q (n-2) w e = .ok ()) ∧ suffix d q (n-1) false ss tail = .ok () := by
-  rcases Failure.bindingCases q false (.mk (.path ⟨[x],p⟩) r) ann e with
+/-- Split a checked value let before the translation chooses a name
+or a destructuring pattern. Both initializers have the same budget.
+The continuation pays the actual cost of the selected pattern. -/
+theorem bindingHead {q : ScanCx} {ann : Option _root_.Surface.TypeExpr} {p ss tail}
+    (ok : suffix d q n false (.let_ p ann e s :: ss) tail = .ok ()) :
+    (∃ w, Failure.Accepted q e false ann w ∧ Failure.rhs d q (n-2) w e = .ok () ∧
+      (¬ Simple p → ∃ t, typed q e.sp = some t ∧ pattern q true (n-1) t p = .ok ())) ∧
+      suffix d q (n-stmtCost false (.let_ p ann e s)) false ss tail = .ok () := by
+  rcases Failure.bindingCases q false p ann e with
     ⟨eligible,w,accepted⟩ | ⟨_,_,_,why,_⟩
   · rw [Failure.operandsRun eligible accepted] at ok
     obtain ⟨_,head,rest⟩ := splitRun ok
-    refine ⟨⟨w,?_,?_⟩,rest⟩
-    · cases accepted with
-      | none => exact .none
-      | some h =>
-        obtain ⟨⟨_,_,_,_,read⟩,_⟩ := h
-        exact .some read
-    · simp only [Failure.operands,Failure.ordinary,Bool.false_eq_true,↓reduceIte] at head
-      obtain ⟨_,pass,_⟩ := splitRun head
-      rwa [show n-2 = n-1-1 by omega]
+    simp only [Failure.operands,Failure.ordinary,Bool.false_eq_true,↓reduceIte] at head
+    obtain ⟨_,pass,check⟩ := splitRun head
+    refine ⟨⟨w,accepted,by rwa [show n-2 = n-1-1 by omega],?_⟩,rest⟩
+    intro complex
+    have absent : (BodyLimits.simple p).isNone = true := by
+      unfold BodyLimits.simple
+      split
+      · exact False.elim (complex ⟨_,_,_,rfl⟩)
+      · rfl
+    rw [ite_eq_left absent] at check
+    split at check
+    · exact ⟨_,by assumption,check⟩
+    · contradiction
   exact False.elim (why.rejects ok)
+
+private theorem nameHead {q : ScanCx} {ann : Option _root_.Surface.TypeExpr} {p ss tail}
+    (ok : suffix d q n false (.let_ p ann e s :: ss) tail = .ok ()) :
+    (∃ w, Option.Rel (fun te t => PlainReplay q te e t) ann w ∧
+      Failure.rhs d q (n-2) w e = .ok ()) ∧
+      suffix d q (n-stmtCost false (.let_ p ann e s)) false ss tail = .ok () := by
+  obtain ⟨⟨w,accepted,rhs,_⟩,rest⟩ := bindingHead ok
+  refine ⟨⟨w,?_,rhs⟩,rest⟩
+  cases accepted with
+  | none => exact .none
+  | some h =>
+    obtain ⟨⟨_,_,_,_,read⟩,_⟩ := h
+    exact .some read
 
 private theorem destinationVisit {t σ}
     (nat : mentionsNat t = true) (layout : Front.lay c.st Front.layDepth t = some σ)
