@@ -659,4 +659,35 @@ theorem expressionsOfCore
   cases := fun site => Cases.ofCore (laws site)
   probe := probe
 
+section NamedRow
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty} {p : _root_.Surface.Path} {sp : Span}
+  {args : List _root_.Surface.TypeExpr} {gs : Families.Records.Entries}
+  {raw result : V} {mid m : St} {cs : Option (List Check.Ctor)} {i id : Nat}
+
+/-- Recover the named constructor at the final table, even for an
+inner check with no subsequent expected-value pass. The checker
+indices are those after type arguments have been resolved. -/
+theorem BodyUse.bracePayload
+    (here : BodyUse rs (d+2) b (.mk (.struct p args gs none) sp) w raw mid result z n Φ Γ c τ)
+    (start : BodyRecords.RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : BodyRecords.RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid)) :
+    c.literalCtor (.def_ id) (some (.ctor (.def_ id) i)) = some (i,(cs.getD [])[i]!.fields) := by
+  obtain ⟨valid,expect⟩ := here.path.indices here.selected
+  obtain ⟨le,allocated⟩ := start.index valid
+  have after := here.path.afterExit here.selected here.finish.body
+  rw [← here.finalState] at after
+  have suffix := rows.tables.trans (((Pass.Safe.noteRes _ _).tables note).trans after.toTables)
+  obtain ⟨_,_,checked⟩ := here.path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  have registry := BodyStmt.Guard.registered history here.selected
+  rw [← here.finalState] at registry
+  exact BodyLayout.RecordVisit.payload (c := ⟨c,Thunk.mk fun _ => some b⟩) ctor ctors
+    allocated (Index.Bound.more le expect) suffix registry
+
+end NamedRow
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

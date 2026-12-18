@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 517
+# F0019 expression induction, #440 checkpoint 518
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 518, recordFields, named payload at the final declaration
+
+BodyUse.bracePayload applies the shared payload proof after the
+initializer type arguments. It uses the expression path indices and
+the suffix from the end of the body, so it also covers an inner
+operand. This starts the named-variant branch of recordFields. The
+gate checks 1,493 expression reports. Twelve obligations remain.
 
 ### Checkpoint 517, constReplay, constructor scan and argument fuel
 
