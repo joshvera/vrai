@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtArmScope
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtArmReplay
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
@@ -174,21 +174,25 @@ inductive HeadAt (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
       HeadAt Γ c t σ τ p e k j rest →
       HeadAt Γ c t σ τ p e k (j+1) (.mk pat x sp :: rest)
 
-theorem HeadAt.source {p k} (atHead : HeadAt Γ c t σ τ p e k n arms) :
-    k < n ∧ BodyLayout.ArmPlan.SourceArm arms p e := by
+theorem HeadAt.route {p k} (atHead : HeadAt Γ c t σ τ p e k n arms) :
+    ∃ original site, _root_.Surface.Arm.mk original e site ∈ arms ∧ Sibling.Route p k n original := by
   induction atHead with
-  | here => exact ⟨Nat.lt_succ_self _,_,_,List.mem_cons_self,.here⟩
+  | here => exact ⟨_,_,List.mem_cons_self,.here⟩
   | expand _ ih =>
-    obtain ⟨lt,original,site,mem,trail⟩ := ih
-    refine ⟨Nat.lt_succ_of_lt lt,?_⟩
+    obtain ⟨original,site,mem,trail⟩ := ih
     rcases List.mem_append.mp mem with hit | later
     · obtain ⟨_,inPs,eq⟩ := List.mem_map.mp hit
       cases eq
-      exact ⟨_,_,List.mem_cons_self,.or inPs trail⟩
-    exact ⟨_,_,.tail _ later,trail⟩
+      exact ⟨_,_,List.mem_cons_self,.expand inPs trail⟩
+    exact ⟨_,_,.tail _ later,.skip trail⟩
   | next _ _ _ _ _ _ ih =>
-    obtain ⟨lt,original,site,mem,trail⟩ := ih
-    exact ⟨Nat.lt_succ_of_lt lt,_,_,.tail _ mem,trail⟩
+    obtain ⟨original,site,mem,trail⟩ := ih
+    exact ⟨_,_,.tail _ mem,.skip trail⟩
+
+theorem HeadAt.source {p k} (atHead : HeadAt Γ c t σ τ p e k n arms) :
+    k < n ∧ BodyLayout.ArmPlan.SourceArm arms p e := by
+  obtain ⟨_,_,mem,route⟩ := atHead.route
+  exact ⟨route.source.1,_,_,mem,route.source.2⟩
 
 /-- The scanner runs in the caller context. Translation keeps the
 current locals, temporary depth, receiver and conversion marker. -/
@@ -202,16 +206,7 @@ def Heads (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
       (∃ a, r.cond (Γ.extend (c.temp "ms") σ) = .ok a) ∧
       ∃ b, Matching.Bound (fun Δ => trAt k .empty Δ r.cx τ e) r.lets (Γ.extend (c.temp "ms") σ) b
 
-/-- Later alternatives must recover the same incoming scope and the
-exports of the original row. Direct and leading heads use the actual run. -/
-def AlternativeReplay (q : ScanCx) (u z : St) (original p : _root_.Surface.Pattern)
-    (t : Check.Ty) (n k : Nat) : Prop :=
-  ¬ Leading p k n original → ∃ j start pat last,
-    Sibling.header start = Sibling.header u ∧ Sibling.locals start = [] ∧
-    (Check.patternAt j p t none).run start = .ok (pat,last) ∧
-    Guard.Lookups q.toCx j start p t ∧ Sibling.Agrees last z
-
-/-- Only a reached, scanned head requests a replay or a child term.
+/-- Only a reached, scanned head requests a child term.
 The body sees the pattern's actual bindings and checker input. -/
 def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
     (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
@@ -221,10 +216,9 @@ def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : T
     BodyLimits.pattern q false k t p = .ok () →
     BodyLimits.Failure.expected 999 q k e = .ok () →
     ∀ {original site u z hint}, _root_.Surface.Arm.mk original e site ∈ arms →
-      BodyLayout.ArmPlan.Alternative original p →
+      Sibling.Route p k n original →
       BodyExpr.RowAt d arms t target a w original e u z hint →
       ArmIndices c.st t u z hint →
-      AlternativeReplay q u z original p t n k ∧
       ∀ {r : PRes .empty} {y m},
         matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r →
         BodyExpr.Frame c.st z (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
@@ -242,27 +236,17 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
     (work : OrderedChildren q Γ c t σ τ n arms d a w raw.ty) :
     Heads q Γ c t σ τ n arms := by
   intro p e k reached single scan expected
-  obtain ⟨_,original,site,mem,choice⟩ := reached.source
+  obtain ⟨original,site,mem,route⟩ := reached.route
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
-  obtain ⟨replay,child⟩ := work reached single scan expected mem choice row valid
+  have child := @work p e k reached single scan expected original site u z hint mem route row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   have start := (after.transport pre.restore).entered entered
   obtain ⟨_,run⟩ := row.pattern
   have empty : Sibling.locals u = [] := by cases entered; rfl
-  have checked : ∃ j b pat last, Sibling.header b = Sibling.header u ∧ Sibling.locals b = [] ∧
-      (Check.patternAt j p t none).run b = .ok (pat,last) ∧
-      Guard.Lookups q.toCx j b p t ∧ Sibling.Agrees last z := by
-    by_cases path : Leading p k n original
-    · obtain ⟨j,pat,last,check,look,lex,_⟩ :=
-        path.checked (c := q.toCx) run depth valid.state valid.input
-          (by rw [same]; exact start.unit) (by rw [same]; exact valid.tables)
-          (by rw [same]; exact registry) (by rw [same]; exact unit) (by rw [same]; exact clear) scan
-      refine ⟨j,u,pat,last,rfl,empty,check,look,?_⟩
-      unfold Sibling.Agrees Sibling.locals
-      rw [lex]
-      exact fun _ => rfl
-    exact replay path
-  obtain ⟨j,b,pat,last,home,clearScope,test,look,agree⟩ := checked
+  obtain ⟨j,b,pat,last,home,clearScope,test,look,agree⟩ :=
+    route.checked (c := q.toCx) empty run depth valid.state valid.input
+      (by rw [same]; exact start.unit) (by rw [same]; exact valid.tables)
+      (by rw [same]; exact registry) (by rw [same]; exact unit) (by rw [same]; exact clear) scan
   obtain ⟨initial,exported⟩ := Sibling.installed run home clearScope empty
     ((Sibling.patternFrame test).1.trans (home.trans (Sibling.patternFrame run).1.symm)) agree
   let v : Open .empty σ := fun _ => varAt (c.temp "ms") σ

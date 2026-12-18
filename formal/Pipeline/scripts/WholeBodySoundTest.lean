@@ -1220,6 +1220,20 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       changed.msg == "every alternative must bind b, with one type" do
     throw <| IO.userError s!"unexpected sibling rejection {missing.msg}, {changed.msg}"
   IO.println "Checked reordered sibling bindings and rejected missing or mistyped exports"
+  let deep := Pattern.mk (.or [
+    .mk (.tuple [.mk (.bool true) ⟨2171,2175⟩,pat "ms" ⟨2177,2179⟩]) ⟨2170,2180⟩,
+    .mk (.or [
+      .mk (.tuple [pat "ms" ⟨2185,2187⟩,.mk (.bool true) ⟨2189,2193⟩]) ⟨2184,2194⟩,
+      .mk (.tuple [.mk (.bool false) ⟨2198,2203⟩,pat "ms" ⟨2205,2207⟩]) ⟨2197,2208⟩
+    ]) ⟨2183,2209⟩]) ⟨2170,2209⟩
+  for (l,r) in [(true,true),(true,false),(false,true),(false,false)] do
+    let pair : SExpr := .mk (.tuple [.mk (.bool l) ⟨2154,2159⟩,
+      .mk (.bool r) ⟨2161,2166⟩]) ⟨2153,2167⟩
+    let expr : SExpr := .mk (.match_ pair [
+      .mk deep (read "ms" ⟨2213,2215⟩) ⟨2170,2215⟩]) ⟨2146,2217⟩
+    let .ok () := sites expr | throw <| IO.userError "nested sibling sites overlap"
+    checkTyped expr none (.bool (l && r))
+  IO.println "Checked a nested later sibling with both outer alternatives shadowing ms"
   let q : BodyLimits.ScanCx := ⟨BodyStmt.scanCx (Cx.forCall seed 0 "test" "test"),
     Thunk.mk fun _ => some seed⟩
   let ctor : Check.Ctor := ⟨"C",[⟨"x",.bool⟩,⟨"x",.option .bool⟩,⟨"None",.option .bool⟩]⟩
@@ -1506,6 +1520,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.Leading.checked,
   ``BodyStmt.MatchRhs.Sibling.types, ``BodyStmt.MatchRhs.Sibling.agreement, ``BodyStmt.MatchRhs.Sibling.visits,
   ``BodyStmt.Guard.underPush, ``BodyStmt.MatchRhs.Sibling.installed,
+  ``BodyStmt.MatchRhs.HeadAt.route, ``BodyStmt.MatchRhs.Sibling.chosen,
+  ``BodyStmt.MatchRhs.Sibling.Route.checked,
+  ``BodyStmt.MatchRhs.Sibling.Visits.select,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

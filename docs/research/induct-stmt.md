@@ -556,7 +556,7 @@ followed by that wildcard in an alternative needs six, and wrapping
 that alternative again needs seven. The scanner and translator both
 reject each fixture one unit below its minimum.
 `MatchRhs.Inputs` still requires the recursive scrutinee translation,
-the ordered pattern and scoped body results at scanned sites, and
+the scoped body terms at reached ordered heads, and
 the selected flat bodies under their payload bindings.
 
 [`Probe.arm`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatProbe.lean)
@@ -595,7 +595,7 @@ Replacing the wildcard with a conditional test reaches the negation
 and raises the minimum to seven.
 
 `orderedHeads` selects the original checker row, restores its prefix
-and enters the arm scope. Given the pattern replay, it derives the
+and enters the arm scope. It replays the pattern and derives the
 condition read, sequential binding reads and the frame at the body's
 checker input. The remaining child supplies `trAt` there. The gate
 checks all four Boolean pairs with `(true, ms) | (ms, true)` and a
@@ -615,9 +615,7 @@ For a chain of first alternatives, `Leading.checked` follows the
 actual pattern checks. Each expansion spends one unit of fuel. The
 remaining sibling checks restore the first alternative's lexical
 state and preserve its constructor tables. The gate repeats the
-two-position `ms` control inside an outer alternative. Later siblings
-still need `AlternativeReplay` to relate their temporary scopes to the
-shared body. Scrutinee and arm terms remain recursive obligations.
+two-position `ms` control inside an outer alternative.
 
 `FlatAt` reaches a later constructor only through a translated branch
 and the actual sum layout of the remaining constructors. `UsesOrdered`
@@ -641,6 +639,15 @@ uses the arm caller's stack under the sibling's own innermost scope.
 This removes the first alternative's locals from the input frame
 and transports the result to the shared body by lookup agreement.
 All checker runs and constructor lookups retain their actual states.
+
+[`Sibling.Route.checked`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtArmReplay.lean)
+derives the pattern run and lookup facts at a reached leaf. Skipping
+a row spends translation fuel. Expanding an alternative also descends
+one checker level. At each later sibling, the proof carries the
+actual index extent through the preceding checks and composes lookup
+agreement through enclosing alternatives. This discharges
+`AlternativeReplay`. The gate exercises both levels of a nested later
+sibling over all four Boolean pairs.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
