@@ -1,5 +1,21 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 56, value scans of nested literals
+
+[BodyQuantEntries](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantEntries.lean)
+proves `LiteralTree.ready` for a value scan using the checker run,
+layout, recording flag and protected writes. This also applies to
+a child without a statement path of its own. Boolean and integer
+leaves use the actual recorded layout. Sets and maps use the same
+trace proofs as the collection parent and each nested argument.
+
+The [membership control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+derives a plain literal domain's element layout and both translations
+in every probe order. The audits cover 332 local results and four
+integration results. The next step is to use the result directly
+in the membership induction, including when the scanner visits
+only elements of a fixed-width set.
+
 ## Checkpoint 55, membership in the parent induction
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

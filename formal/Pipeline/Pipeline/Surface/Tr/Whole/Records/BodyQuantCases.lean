@@ -611,18 +611,14 @@ theorem LiteralTree.collection {l : Nat} {raw mid result Φ Γ τ}
     (shallow : ¬ PendingWrite (d+3))
     (scan : Scanned (l+1) c (n+1) (.value e)) :
     Ready (n+1) Φ Γ c e τ := by
-  have keep := collectionWrite here (fun p => False.elim (shallow p))
-  have shape := tree
-  cases shape with
-  | atom leaf _ => exact False.elim (group leaf)
-  | set plain _ =>
-    apply scannedSetLiteral here plain keep scan
-    intro j eq _
-    subst d
-    exact tree.setInputs here.toTrace fun site => setInsideAtVisit here shallow site
-  | map plain _ _ =>
-    apply scannedMapLiteral here plain keep scan
-    exact tree.mapInputs here.toTrace fun site => mapInsideAtVisit here shallow site
+  have saved : WritesInside c b z e := by
+    intro x post site
+    cases tree with
+    | atom leaf _ => exact False.elim (group leaf)
+    | set => exact setInsideAtVisit here shallow site
+    | map => exact mapInsideAtVisit here shallow site
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  exact tree.ready run here.recording (by rw [here.finalState]; exact here.layout) saved scan
 
 /-- At statement depth an ordinary literal tree has no residual
 child obligation. Other syntax and recorded coercions still use

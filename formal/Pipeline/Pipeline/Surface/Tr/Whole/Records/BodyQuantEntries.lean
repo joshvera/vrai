@@ -631,6 +631,58 @@ theorem LiteralTree.mapInputs (tree : LiteralTree (fun pos => cx.wantAtRec cx.un
     exact mapTreeInputs (fun p mem => (keys p mem).input)
       (fun p mem => (values p mem).input) visit rfl keep
 
+/-- A literal tree visited as a value uses the scanner's own budget.
+The checker trace and protected writes suffice even when this is a
+child with no separate statement path. -/
+theorem LiteralTree.ready {τ : Ty}
+    (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none) x)
+    (checked : (Check.exprAt d x w).run b = .ok (v,z))
+    (record : b.record = true)
+    (layout : Front.lay cx.st Front.layDepth v.ty = some τ)
+    (keep : WritesInside cx b z x)
+    (scan : BodyLimits.Scanned l cx n (.value x)) :
+    BodyExpr.Ready n Φ Γ cx x τ := by
+  obtain ⟨i,raw,mid,_,visit⟩ := BodyExpr.traceExpr checked
+  cases i
+  · have bad := visit.body
+    rw [Check.exprBodyAt] at bad
+    contradiction
+  cases l
+  · contradiction
+  cases n
+  · unfold BodyLimits.Scanned at scan
+    have room := (BodyLimits.Failure.valueSite scan).2
+    omega
+  obtain ⟨t,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement checked record (keep (.here checked))
+  have same := (BodyExpr.compatibleLayout ok).trans layout
+  have read : cx.tyAt x.sp = .ok τ := by
+    simp only [Cx.tyAt,Cx.checkTy,hit,pure,Except.pure,Bind.bind,Except.bind,Cx.lay,same]
+  have shape := tree
+  cases shape with
+  | atom leaf plain =>
+    apply BodyExpr.readyOfValue (by cases leaf <;> rintro ⟨_,h⟩ <;> contradiction)
+    have actual := visit.intrinsicLayout.trans layout
+    have body := visit.body
+    cases leaf with
+    | boolean =>
+      rw [Check.exprBodyAt.eq_def] at body
+      simp only [_root_.Surface.Expr.k] at body
+      cases body
+      obtain rfl := Option.some.inj (show some Ty.bool = some τ from actual)
+      exact ⟨_,BodyExpr.boolValue _ plain⟩
+    | integer =>
+      apply BodyExpr.integerTerm body actual _ plain
+      unfold BodyExpr.NumericRead
+      erw [hit]
+      exact same
+  | set plain _ =>
+    apply setAtTrace rfl visit record rfl layout plain read scan
+    intro j eq _
+    cases eq
+    exact tree.setInputs visit keep
+  | map plain _ _ =>
+    exact mapAtTrace rfl visit record rfl layout plain read scan (tree.mapInputs visit keep)
+
 end Trees
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

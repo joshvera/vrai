@@ -622,7 +622,7 @@ def MapChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
         trAt (n-1-i) Φ Γ cx σ x = .ok key → ¬ BodyExpr.BVLiteral ξ y →
         EntryInput l (n-1-i) cx acc key y u pending scanCx
 
-private theorem mapAtTrace {c : Cx}
+theorem mapAtTrace {c : Cx}
     (scope : BodyStmt.caller c = BodyStmt.caller cx)
     (visit : BodyExpr.Trace (d+1) before (.mk (.map pairs) sp) w raw after v z)
     (active : before.record = true) (finalState : cx.st = st)
@@ -1086,7 +1086,7 @@ theorem setElementTerms {t : Check.Ty} {vs : List V}
     Elements n Φ Γ cx τ xs := by
   exact elementsInCaller rfl active finalState run kind layout each children
 
-private theorem setAtTrace {c : Cx}
+theorem setAtTrace {c : Cx}
     (scope : BodyStmt.caller c = BodyStmt.caller cx)
     (visit : BodyExpr.Trace (d+1) before (.mk (.set xs) sp) w raw after v z)
     (active : before.record = true) (finalState : cx.st = st)

@@ -603,6 +603,24 @@ theorem plainRangeGuard {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st
   exact ⟨fun h => False.elim (shallow h),fun h => False.elim (shallow h),
     fun _ => lhs.term (k := n),fun _ => lower.term (k := n),fun _ => upper.term (k := n)⟩
 
+/-- A scanned domain with nested literal sets or maps gets its element
+layout and value translation from the actual checker order. -/
+theorem guardDomainValue {st b mid z m start u : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d j n k : Nat} {sp : Span} {l r : SExpr} {raw v x y : Check.V}
+    {w target : Option Check.Ty} {t : Check.Ty} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
+      w raw mid v z n Φ Γ c .bool)
+    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
+    (order : ProbeOrder d b l r mid x m t start target y u)
+    (tree : LiteralTree (fun pos => c.wantAtRec c.unit pos = none) r)
+    (scan : BodyLimits.Scanned j c k (.value r)) :
+    ∃ σ, Front.lay c.st Front.layDepth x.ty = some σ ∧
+      BodyExpr.Ready k Φ Γ c r (.set σ) := by
+  obtain ⟨_,keep⟩ := order.writes here.toTrace
+    (membershipInsideAtVisit here (by unfold PendingWrite; omega))
+  obtain ⟨σ,left,right⟩ := order.layouts here.recording (keep (.here order.right)) (.inl scan)
+  exact ⟨σ,left,tree.ready order.right (order.rightRecord here.recording) right keep scan⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2034,6 +2052,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``mapAtTrace, ``setAtTrace, ``LiteralTree.ready, ``guardDomainValue,
     ``probeChildrenAtVisit, ``plainRangeGuard,
     ``ProbeOrder.writes, ``RangeVisit.writes, ``RangeVisit.endpoints, ``rangeGuardRecordings,
     ``membershipInsideAtVisit, ``guardProbeWrite,
