@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 119
+# F0019 expression induction, #440 checkpoint 120
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 120, preliminary type declarations
+
+`Ordinary.preliminaryTypes` proves the declaration walk for every
+passive policy. Generic structs and types retain their file unit.
+A local alias records its current unit, while an abstract type bound
+through a use clause records the importing unit. The import search
+preserves the checker state and returns a supported binding even
+when the matching given ends the search early.
+
+`Ordinary.setupActive` now supplies this walk directly. Preliminary
+constant declarations, intrinsic checks of range bounds, callable
+registration and constant definitions still need proofs in setup.
+There are 22 open obligations.
 
 ### Checkpoint 119, recording through the type pass
 

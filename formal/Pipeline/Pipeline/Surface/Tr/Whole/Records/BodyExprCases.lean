@@ -2558,12 +2558,240 @@ theorem definitionBodies {pol : Policy} (ok : Passive pol) (rules : ValueRules p
     omega
   | d+2 => exact Walks.exprAt rules good (body d (by omega) j e good)
 
+section
+variable {pol : Policy} {k : Focus} {α β : Type}
+
+/-- Early exit from an import search returns a binding of the
+importing unit. No iteration changes the checker state. -/
+private theorem readLoop {xs : List α} {init out : β} {step : α → β → M (ForInStep β)}
+    (run : (forIn xs init step).run b = .ok (out,z)) (P : β → Prop) (base : P init)
+    (one : ∀ x ∈ xs, ∀ a y t, P a → (step x a).run b = .ok (y,t) →
+      t = b ∧ (match y with | .yield v | .done v => P v)) : z = b ∧ P out := by
+  induction xs generalizing init with
+  | nil => rw [List.forIn_nil] at run; cases run; exact ⟨rfl,base⟩
+  | cons x xs ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨v,t,first,rest⟩ := bindRun run
+    obtain ⟨rfl,next⟩ := one x (.head _) init v t base first
+    cases v with
+    | done => cases rest; exact ⟨rfl,next⟩
+    | yield => exact ih rest next (fun y mem => one y (.tail _ mem))
+
+private theorem importedAlias {name x} (live : Active k b)
+    (run : (Check.givenType name).run b = .ok (x,z)) :
+    z = b ∧ Good (k.home x.2) x.1 := by
+  unfold Check.givenType at run
+  simp only [Check.unit,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure] at run
+  split at run
+  · obtain ⟨y,t,loop,last⟩ := bindRun run
+    rename_i imp parent used
+    have source := Good.givens (Good.fromUse (live.sources.used b.cur _ used))
+    have saved : t = b ∧ ∀ r, y.1 = some r → Good (k.home r.2) r.1 := by
+      refine readLoop loop (fun y => ∀ r, y.1 = some r → Good (k.home r.2) r.1) (by simp) ?_
+      intro g mem a v s _ step
+      cases g with
+      | const => cases step; exact ⟨rfl,by simp⟩
+      | type =>
+        dsimp only at step
+        split at step
+        · cases step
+          refine ⟨rfl,?_⟩
+          intro r eq
+          cases eq
+          exact Good.typedGiven (source _ mem)
+        · cases step; exact ⟨rfl,by simp⟩
+    split at last
+    · cases last; exact ⟨saved.1,saved.2 _ (by assumption)⟩
+    · contradiction
+  · contradiction
+
+private theorem typeName {name : Ident} {value : Check.TypeName}
+    (ok : Passive pol) (good : Good (quiet k.key) value) :
+    Walks pol k (Check.declareTypeName name value) := by
+  unfold Check.declareTypeName
+  split
+  · exact Walks.failure _
+  unfold Check.q Check.unit
+  apply Walks.read
+  intro _ _
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.failure _
+  apply Walks.edit ok
+  · exact fun _ => ⟨rfl,rfl,rfl⟩
+  intro s h
+  have src := h.sources
+  exact ⟨⟨Good.insert src.names good,src.consts,src.structs,src.types,src.impls,src.builtin,
+    src.model,src.specs,src.calls,src.files,src.used⟩,h.mode⟩
+
+private theorem allocate {d : Check.TypeDef} (ok : Passive pol) :
+    Walks pol k (Check.pushType d) := by
+  unfold Check.pushType
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _; exact Walks.pure _
+
+private theorem checkParams {name params} : Walks pol k (Check.declareGeneric name params) := by
+  unfold Check.declareGeneric Check.q Check.unit
+  apply Walks.read
+  intro _ _
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.failure _
+  apply Walks.bind
+  · apply Walks.loop
+    intro p _ seen
+    dsimp only
+    split
+    · exact Walks.failure _
+    · exact Walks.pure _
+  intro _; exact Walks.pure _
+
+set_option maxHeartbeats 2000000 in
+/-- Declaring a generic item preserves its file unit. An abstract type
+supplied via a use clause carries the importing unit instead. -/
+theorem preliminaryTypes (ok : Passive pol) : Walks pol k Check.declareTypes := by
+  unfold Check.declareTypes
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · apply Walks.loop
+    intro e _ given
+    dsimp only
+    split
+    · split
+      · exact Walks.failure _
+      · exact Walks.pure _
+    · exact Walks.pure _
+  intro _
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · apply Walks.loop
+    intro u _ given
+    apply Walks.bind
+    · apply Walks.inUnit ok
+      unfold Check.unit
+      apply Walks.read
+      intro b active
+      have cur : b.cur = u := congrArg Mode.cur active.mode
+      apply Walks.bind
+      · apply Walks.loop
+        intro item mem names
+        have good := active.sources.files b.cur item mem
+        rw [cur] at good
+        cases item <;> try exact Walks.pure _
+        case struct =>
+          dsimp only
+          split
+          · apply Walks.bind checkParams
+            intro _
+            apply Walks.read
+            intro s h
+            have atUnit : s.cur = u := congrArg Mode.cur h.mode
+            rw [atUnit]
+            apply Walks.bind
+            · apply Walks.edit ok
+              · exact fun _ => ⟨rfl,rfl,rfl⟩
+              intro t live
+              have src := live.sources
+              exact ⟨⟨src.names,src.consts,Good.insert src.structs (Good.putStruct good),
+                src.types,src.impls,src.builtin,src.model,src.specs,src.calls,src.files,src.used⟩,live.mode⟩
+            intro _; exact Walks.pure _
+          unfold Check.q Check.unit
+          apply Walks.read
+          intro _ _
+          apply Walks.bind (allocate ok)
+          intro _
+          apply Walks.bind (typeName ok Good.putId)
+          intro _; exact Walks.pure _
+        case type t =>
+          dsimp only
+          split
+          · apply Walks.bind checkParams
+            intro _
+            apply Walks.read
+            intro s h
+            have atUnit : s.cur = u := congrArg Mode.cur h.mode
+            rw [atUnit]
+            apply Walks.bind
+            · apply Walks.edit ok
+              · exact fun _ => ⟨rfl,rfl,rfl⟩
+              intro t live
+              have src := live.sources
+              exact ⟨⟨src.names,src.consts,src.structs,
+                Good.insert src.types (Good.putType good),src.impls,src.builtin,src.model,src.specs,src.calls,src.files,src.used⟩,live.mode⟩
+            intro _; exact Walks.pure _
+          have src : Good (quiet k.key u) t.def_ := good
+          cases form : t.def_ with
+          | alias =>
+            rw [form] at src
+            apply Walks.read
+            intro s h
+            have atUnit : s.cur = u := congrArg Mode.cur h.mode
+            rw [atUnit]
+            apply Walks.bind (typeName (k := {k with mode.cur := u}) ok (Good.putName src))
+            intro _; exact Walks.pure _
+          | variant =>
+            unfold Check.q Check.unit
+            apply Walks.read
+            intro _ _
+            apply Walks.bind (allocate ok)
+            intro _
+            apply Walks.bind (typeName ok Good.putId)
+            intro _; exact Walks.pure _
+          | atoms =>
+            apply Walks.read
+            intro _ _
+            split
+            · intro s x z run live
+              obtain ⟨⟨te,parent⟩,out,first,rest⟩ := bindRun run
+              obtain ⟨rfl,alias⟩ := importedAlias live first
+              obtain ⟨_,_,install,last⟩ := bindRun rest
+              cases last
+              exact typeName (k := {k with mode.cur := u}) ok (Good.putName alias) install live
+            split
+            · unfold Check.q Check.unit
+              apply Walks.read
+              intro _ _
+              apply Walks.bind (allocate ok)
+              intro _
+              apply Walks.bind (typeName ok Good.putId)
+              intro _
+              apply Walks.bind
+              · apply Walks.loop
+                rintro ⟨_,_⟩ _ _
+                apply Walks.bind
+                · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+                    (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+                intro _; exact Walks.pure _
+              intro _; exact Walks.pure _
+            · apply Walks.read
+              intro _ _
+              unfold Check.modelHasInductive
+              apply Walks.read
+              intro _ _
+              split <;> exact Walks.failure _
+      intro _; exact Walks.pure _
+    intro _; exact Walks.pure _
+  intro _
+  dsimp only
+  split
+  · exact Walks.failure _
+  · exact Walks.pure _
+
+end
+
 /-- Replay the committed declaration stages at their actual inputs.
 The callables pass receives headers only after type definitions. -/
 theorem setupActive {g m} {w : History g m st} (p : Phases w)
     (sig : Registry.SignatureSupport (quiet a) st)
     (plain : a.owner = none) (registration : AtRegistration (quiet a) w.source st)
-    (types : Walks (policy a.unit a.span) (quiet a) Check.declareTypes)
     (consts : Walks (policy a.unit a.span) (quiet a) (Check.declareConsts false))
     (body : ∀ d, d+3 < checkDepth → ∀ j e, Good (quiet a j) e →
       Walks (policy a.unit a.span) (quiet a j) (Check.exprBodyAt d e (some .int)))
@@ -2575,7 +2803,7 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
       CommittedInterval (policy a.unit a.span) w.source p.declared := by
   obtain ⟨r,h,pre,reg,env,headers⟩ := registration
   obtain ⟨_,_,_,fields,spec,last⟩ := afterRegistration p pre reg
-  have prefixRun := registrationPrefix types consts
+  have prefixRun := registrationPrefix (preliminaryTypes passive) consts
     (definitionBodies passive (pairValues plain) body) pre
   apply prefixRun.trans ((calls env headers reg).trans ((derived passive fields).trans
     ((specs passive spec).trans (finish last))))
