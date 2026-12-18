@@ -730,6 +730,70 @@ open Pipeline.Surface.Tr in
   IO.println "Checked derived getter registration and missing signature at the field name"
   IO.println "Checked getter arity at the caller and explicit method arguments"
 
+private def returnSet (n : Nat) (leaf : String) (i : Nat) : TypeExpr :=
+  let base := TypeExpr.mk (.tuple [ty "Nat" (i+320),ty leaf (i+325)]) ⟨i+319,i+329⟩
+  (List.range n).foldl (fun t j => .mk (.path (path "Set" (i+315-5*j)) [t])
+    ⟨i+315-5*j,i+330+j⟩) base
+
+private def returnGraph (n : Nat) (leaf : String) : Graph :=
+  let tail := Expr.mk (.field (.mk .selfValue ⟨1462,1466⟩) (ident "data" 1467)) ⟨1462,1471⟩
+  let fn : FnItem := ⟨false,.fn,ident "extra" 1005,some ⟨.move,1011,1015⟩,[],returnSet n leaf 1050,
+    .mk [] tail ⟨1460,1473⟩,⟨1002,1473⟩,[]⟩
+  let decl := Item.struct ⟨ident "R" 560,[],[⟨ident "data" 565,returnSet n "Nat" 580,⟨565,980⟩⟩],
+    [fn],⟨553,1474⟩⟩
+  let recv := Expr.mk (.struct (path "R" 386) []
+    [(ident "data" 388,some (.mk (.set []) ⟨393,395⟩))] none) ⟨386,396⟩
+  let access := Expr.mk (.field recv (ident "extra" 397)) ⟨386,402⟩
+  let bind := Stmt.let_ (.mk (.path (path "y" 384)) ⟨384,385⟩) none access ⟨380,403⟩
+  let pred := Expr.mk (.block (.mk [bind] (.mk (.bool true) ⟨403,407⟩) ⟨379,408⟩)) ⟨379,408⟩
+  let test : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
+    .mk [] pred ⟨378,409⟩,⟨347,409⟩,[]⟩
+  graph (ty "Int" 45) (some (.mk (.int 1) ⟨115,116⟩)) [decl] (predicate := some test)
+
+open Pipeline.Surface.Tr in
+#eval show IO Unit from do
+  for (n,leaf) in [(2,"Int"),(62,"Int"),(63,"Nat"),(63,"Int")] do
+    let st ← IO.ofExcept ((Check.checkModel (returnGraph n leaf) "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "nested getter failed selection"
+    let [⟨r,_⟩] := rs.tests | throw <| IO.userError "nested getter lost its invariant"
+    let some (.fn _ dst) := st.callables.get? "R::extra" | throw <| IO.userError "getter missing"
+    let a := Cx.forCall st 0 "R::extra" "extra"
+    let pos : Span := ⟨1462,1471⟩
+    let some src := a.tyAtRec 0 pos | throw <| IO.userError "missing getter tail type"
+    unless r.key == "State::test" && st.resAt.get? (0,397,402) == some (.fn "R::extra") &&
+        (a.wantAtRec 0 pos).isNone && natNested dst do
+      throw <| IO.userError "expected an unmarked nested Nat getter return"
+    let (_,layout) ← IO.ofExcept (stateOf st)
+    let test := statePredFn st layout (fun _ => none) (r.fn,r.unit,r.key)
+    if n == 63 && leaf == "Int" then
+      let .error "translator: out of fuel" := test | throw <| IO.userError "predicate depth changed"
+      let .error "translator: out of fuel" := trModel st | throw <| IO.userError "model depth changed"
+      let .error ⟨.limit .natDepth,0,"R::extra",⟨1462,1471⟩,_⟩ := conversion a pos 64 src dst
+        | throw <| IO.userError "explicit nested comparison did not exhaust"
+      let .error ⟨.limit .natDepth,0,"R::extra",⟨1462,1471⟩,_⟩ := scan st
+        | throw <| IO.userError s!"unmarked getter depth escaped the scan: {repr (scan st)}"
+      -- Mutate only the tail recording. A caller marker cannot discharge
+      -- the getter's conversion, and an existing getter marker owns it.
+      let slot := ("R::extra",0,1462,1471)
+      let caller := { st with monoWant := st.monoWant.insert (r.key,0,1462,1471) src }
+      let .error ⟨.limit .natDepth,0,"R::extra",⟨1462,1471⟩,_⟩ := scanRoot caller false r
+        | throw <| IO.userError "caller marker masked a callee conversion"
+      let marked := { st with monoWant := st.monoWant.insert slot src }
+      let .ok () := scanRoot marked false r
+        | throw <| IO.userError "marked return repeated the unmarked conversion"
+      let absent := { st with tyAt := st.tyAt.erase (0,1462,1471), monoTy := st.monoTy.erase slot }
+      let .error ⟨.missingRecord,0,"R::extra",⟨1462,1471⟩,"return type"⟩ := scanRoot absent false r
+        | throw <| IO.userError "missing tail type escaped or lost its location"
+      let owned := { absent with monoTy := absent.monoTy.insert slot src }
+      let .error ⟨.limit .natDepth,0,"R::extra",⟨1462,1471⟩,_⟩ := scanRoot owned false r
+        | throw <| IO.userError "getter source did not follow the callee key"
+    else
+      let .ok () := conversion a pos 64 src dst | throw <| IO.userError "shallow or equal return rejected"
+      let .ok () := scan st | throw <| IO.userError s!"getter scan failed at {n} sets with {leaf}"
+      let _ ← IO.ofExcept test
+      let _ ← IO.ofExcept (trModel st)
+  IO.println "Checked unmarked getter return depth at 2, 62 and 63 sets with widening and equal types"
+
 -- The graph can spell the empty name with zero segments or one empty
 -- segment. The suffix always reads a singleton identifier.
 private def pathGuard (p : Path) (name : String) : Graph :=

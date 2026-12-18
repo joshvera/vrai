@@ -3978,6 +3978,8 @@ end Bindings
     ``Requirements.invokeRun, ``Requirements.invokeAccounts, ``Requirements.fieldClash,
     ``Requirements.invokeArity, ``Requirements.localCallArity, ``Requirements.fieldArity,
     ``Requirements.getterParams, ``extraGetterParameter,
+    ``Requirements.invokeReturn, ``inlineReturnRecorded,
+    ``Requirements.Accounts.afterPure, ``Requirements.ReturnFailure.map,
     ``Requirements.callsRun, ``Requirements.callsAccounts,
     ``Requirements.slotAccounts, ``Requirements.sizeAccounts, ``Requirements.testAccounts,
     ``Requirements.domainsRun, ``Requirements.domainsAccounts,

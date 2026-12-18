@@ -7,7 +7,7 @@ The rules inspect the source and its recordings only. The correspondence
 proof relates them to the actual visit at any recursion depth. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
-open BodyLimits (Problem ScanCx Kind splitRun stop missing budget layout pattern typeSite sizeOfDomain)
+open BodyLimits (Problem ScanCx typed Kind splitRun stop missing budget layout pattern typeSite sizeOfDomain)
 open BodyLimits.Failure (visit)
 
 structure Requirements (α : Type) where
@@ -31,13 +31,39 @@ instance : Monad Requirements where
   pure := done
   bind := next
 
+/-- An inline return belongs to the callee, after its block child has
+succeeded. Keep its exact declaration and the source comparison apart
+from ordinary issues located in the caller. -/
+inductive ReturnFailure (st : Check.St) (req : Requirements α) (p : Problem) : Prop where
+  | tail {a : ScanCx} {f : FnItem} {ss : List Stmt} {e : Expr} {sp ps r fuel}
+      (same : a.st = st) (item : st.fnDefs.get? a.key = some (f,a.unit))
+      (sig : st.callables.get? a.key = some (.fn ps r))
+      (body : f.body = .mk ss e sp)
+      (edge : req.needs (.job a fuel (.block false f.body)))
+      (raw : a.wantAtRec a.unit e.sp = none) (nested : natNested r = true)
+      (loc : Located a e.sp p)
+      (why : (typed a e.sp = none ∧ p.kind = .missingRecord) ∨
+        ∃ src, typed a e.sp = some src ∧ Comparison 64 src r ∧
+          req.issue e.sp (.limit .natDepth) ∧ p.kind = .limit .natDepth) :
+      ReturnFailure st req p
+
+theorem ReturnFailure.map {st p} {x : Requirements α} {y : Requirements β}
+    (h : ReturnFailure st x p) (child : ∀ j, x.needs j → y.needs j)
+    (issue : ∀ s k, x.issue s k → y.issue s k) : ReturnFailure st y p := by
+  cases h with
+  | tail same item sig body edge raw nested loc why =>
+    refine .tail same item sig body (child _ edge) raw nested loc ?_
+    rcases why with miss | ⟨src,read,path,bad,eq⟩
+    · exact .inl miss
+    exact .inr ⟨src,read,path,issue _ _ bad,eq⟩
+
 structure Accounts (d : Nat) (c : ScanCx) (a : Requirements α) (run : Except Problem α) : Prop where
   ok : ∀ {x}, run = .ok x → a.yields x ∧ (∀ s k, ¬ a.issue s k) ∧
     ∀ child, a.needs child → child.run d = .ok ()
   unique : ∀ {x y}, a.yields x → a.yields y → x = y
   bad : ∀ {p}, run = .error p →
     (∃ s, Located c s p ∧ a.issue s p.kind ∧ (p.kind = .missingRecord ∨ ∃ t, p.kind = .limit t)) ∨
-    ∃ child, a.needs child ∧ child.state = c.st ∧ child.run d = .error p
+    (∃ child, a.needs child ∧ child.state = c.st ∧ child.run d = .error p) ∨ ReturnFailure c.st a p
 
 variable {a : Requirements α} {r : Except Problem α}
 
@@ -70,13 +96,38 @@ theorem Accounts.bind {f : α → Requirements β} {g : α → Except Problem β
     exact (right x).unique hy hz
   · intro p fail
     rcases failedBind fail with first | ⟨x,h,last⟩
-    · rcases left.bad first with ⟨s,loc,why,k⟩ | ⟨v,edge,st,err⟩
+    · rcases left.bad first with ⟨s,loc,why,k⟩ | ⟨v,edge,st,err⟩ | ret
       · exact .inl ⟨s,loc,.inl why,k⟩
-      exact .inr ⟨v,.inl edge,st,err⟩
+      · exact .inr (.inl ⟨v,.inl edge,st,err⟩)
+      exact .inr (.inr (ret.map (fun _ => Or.inl) (fun _ _ => Or.inl)))
     have hx := (left.ok h).1
-    rcases (right x).bad last with ⟨s,loc,why,k⟩ | ⟨v,edge,st,err⟩
+    rcases (right x).bad last with ⟨s,loc,why,k⟩ | ⟨v,edge,st,err⟩ | ret
     · exact .inl ⟨s,loc,.inr ⟨x,hx,why⟩,k⟩
-    exact .inr ⟨v,.inr ⟨x,hx,edge⟩,st,err⟩
+    · exact .inr (.inl ⟨v,.inr ⟨x,hx,edge⟩,st,err⟩)
+    exact .inr (.inr (ret.map (fun _ h => .inr ⟨x,hx,h⟩) (fun _ _ h => .inr ⟨x,hx,h⟩)))
+
+/-- A pure lookup fixes the signature used by its continuation. -/
+theorem Accounts.afterPure {x : α} {f : α → Requirements β} {g : α → Except Problem β}
+    (rest : Accounts d c (f x) (g x)) :
+    Accounts d c (Pure.pure x >>= f) (Pure.pure x >>= g) := by
+  simp only [pure_bind]
+  constructor
+  · intro y pass
+    obtain ⟨hy,clear,children⟩ := rest.ok pass
+    refine ⟨⟨x,rfl,hy⟩,?_,?_⟩
+    · rintro s k (bad | ⟨z,rfl,bad⟩)
+      · contradiction
+      exact clear s k bad
+    rintro child (edge | ⟨z,rfl,edge⟩)
+    · contradiction
+    exact children _ edge
+  · rintro y z ⟨_,rfl,hy⟩ ⟨_,rfl,hz⟩
+    exact rest.unique hy hz
+  · intro p fail
+    rcases rest.bad fail with ⟨s,loc,why,k⟩ | ⟨v,edge,st,err⟩ | ret
+    · exact .inl ⟨s,loc,.inr ⟨x,rfl,why⟩,k⟩
+    · exact .inr (.inl ⟨v,.inr ⟨x,rfl,edge⟩,st,err⟩)
+    exact .inr (.inr (ret.map (fun _ h => .inr ⟨x,rfl,h⟩) (fun _ _ h => .inr ⟨x,rfl,h⟩)))
 
 theorem Accounts.loop {xs : List α} {b : β} {f : α → β → Requirements (ForInStep β)}
     {g : α → β → Except Problem (ForInStep β)}
@@ -107,7 +158,7 @@ theorem Accounts.child {x : Child} (same : x.state = c.st) :
     change y = x at eq
     exact eq.symm ▸ h
   · exact fun _ _ => Subsingleton.elim _ _
-  · exact fun h => .inr ⟨x,rfl,same,h⟩
+  · exact fun h => .inr (.inl ⟨x,rfl,same,h⟩)
 
 theorem Accounts.fault {s k msg} (valid : k = Kind.missingRecord ∨ ∃ t, k = .limit t) :
     Accounts d c (fault (α := α) s k) (.error ⟨k,c.unit,c.key,s,msg⟩) := by
@@ -153,13 +204,22 @@ structure Ops (c : ScanCx) (M : Type → Type) where
   absent : {α : Type} → Span → String → M α
   pay : Span → Nat → String → M Unit
   check : Span → Check.Ty → M Unit
+  returned : ScanCx → Nat → Block → Check.Ty → M Unit
   ask : (x : Child) → x.state = c.st → M Unit
+
+def returnPlan (a : ScanCx) (n : Nat) (body : Block) (r : Check.Ty) : Requirements Unit :=
+  let .mk _ e _ := body
+  ⟨fun _ => True, fun s k => s = e.sp ∧ k = .limit .natDepth ∧
+    a.wantAtRec a.unit e.sp = none ∧ natNested r = true ∧
+    ∃ src, typed a e.sp = some src ∧ Comparison 64 src r,
+   (· = .job a n (.block false body))⟩
 
 def source (c : ScanCx) : Ops c Requirements where
   limit := fun s tag _ => fault s (.limit tag)
   absent := fun s _ => fault s .missingRecord
   pay := fun s n _ => room s n
   check := shape c
+  returned := returnPlan
   ask := fun x _ => require x
 
 def actual (d : Nat) (c : ScanCx) : Ops c (Except Problem) where
@@ -167,6 +227,9 @@ def actual (d : Nat) (c : ScanCx) : Ops c (Except Problem) where
   absent := missing c
   pay := budget c
   check := layout c
+  returned := fun a n b r => do
+    visit d a n (.block false b)
+    BodyLimits.checkReturn a r b
   ask := fun x _ => x.run d
 
 theorem Accounts.limit {s tag msg} :
