@@ -579,6 +579,38 @@ private def checkGenericRows (seed : Check.St) (intrinsic : Nat → _root_.Surfa
   IO.println "Checked generic field and payload endpoint writes and cached instance reuse"
 
 open _root_.Surface in
+private def checkRecursiveWriters (seed : Check.St) (inner : _root_.Surface.TypeExpr)
+    (wrap : _root_.Surface.TypeItem) (int : _root_.Surface.TypeExpr) : IO Unit := do
+  let ref (n : String) (i : Nat) (args : List _root_.Surface.TypeExpr := []) :
+      _root_.Surface.TypeExpr :=
+    .mk (.path ⟨[⟨n,i,i+n.length⟩],⟨i,i+n.length⟩⟩ args) ⟨i,i+n.length⟩
+  let rows : List _root_.Surface.Item :=
+    [.type ⟨⟨"Band",280,284⟩,[],.alias inner,⟨275,318⟩⟩,
+     .type {wrap with def_ := .alias (ref "Band" 204), span := ⟨185,209⟩},
+     .type ⟨⟨"Via",222,225⟩,[],.alias (ref "Wrap" 228 [int]),⟨217,240⟩⟩]
+  let src := {seed with units := #[{ (default : Check.SrcUnit) with file := ⟨rows⟩ }]}
+  let (_,decl) ← IO.ofExcept (Check.declareTypes.run src |>.mapError (·.msg))
+  let localRange := _root_.Surface.Stmt.let_ (.mk .wild ⟨341,342⟩) (some (ref "Via" 344))
+    (.mk (.int 2) ⟨348,349⟩) ⟨337,350⟩
+  let block := _root_.Surface.Expr.mk (.block (.mk [localRange] (.mk (.int 6) ⟨351,352⟩)
+    ⟨335,353⟩)) ⟨335,353⟩
+  for lower in [true,false] do
+    let outer : _root_.Surface.TypeExpr := if lower then
+        .mk (.range block (.mk (.int 9) ⟨356,357⟩) true) ⟨335,357⟩
+      else .mk (.range (.mk (.int 0) ⟨331,332⟩) block true) ⟨331,353⟩
+    let (.range lo hi,out) ← IO.ofExcept ((Check.ty outer).run decl |>.mapError (·.msg))
+      | throw <| IO.userError "missing outer range"
+    let some (.range k _) := out.aliasTys.get? "Via"
+      | throw <| IO.userError "nested generic alias was not checked"
+    let some (.mk (.method _ m _) _,0,false) := out.boundExprs.get? k
+      | throw <| IO.userError "missing nested alias endpoint"
+    let some (.mk (.block _) ⟨335,353⟩,0,false) := out.boundExprs.get? (if lower then lo else hi)
+      | throw <| IO.userError "outer endpoint lost its block"
+    unless m.span == Span.mk 307 310 && (decl.boundExprs.get? k).isNone do
+      throw <| IO.userError "nested writer was not the range in Band"
+  IO.println "Checked a nested alias and generic range write inside either outer endpoint"
+
+open _root_.Surface in
 private def checkNestedWriters (seed : Check.St) (intrinsic : Nat → _root_.Surface.TypeExpr)
     (app : String → List _root_.Surface.TypeExpr → _root_.Surface.TypeExpr)
     (wrap : _root_.Surface.TypeItem) (int : _root_.Surface.TypeExpr) : IO Unit := do
@@ -606,6 +638,7 @@ private def checkNestedWriters (seed : Check.St) (intrinsic : Nat → _root_.Sur
   unless m.span == Span.mk 267 270 && (decl.boundExprs.get? key).isNone do
     throw <| IO.userError "expected a fresh endpoint in the generic target"
   checkCachedWriter inst (app "Wrap" [int]) (.range key hi) key
+  checkRecursiveWriters seed (intrinsic 300) wrap int
   checkGenericHomes intrinsic int
   checkGenericRows seed intrinsic (app "Wrap" [int]) wrap
   IO.println "Checked first nested Result argument in both orders and a later generic target write"
@@ -3146,6 +3179,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NamedDispatch.HeaderName.Segment.origin, ``NamedDispatch.HeaderName.Source.preserve,
     ``NamedDispatch.HeaderName.Children.Ordered.children, ``NamedDispatch.HeaderName.Children.orderedTuple,
     ``NamedDispatch.HeaderName.Children.orderedGeneric, ``NamedDispatch.HeaderName.Children.orderedPath,
+    ``BoundOrigin.Inserted.rangeOrigin, ``BoundOrigin.RangeOrigin.endpoint,
+    ``BoundOrigin.RangeOrigin.exclusion, ``BoundOrigin.chargedName,
+    ``BoundOrigin.Inserted.expressionWrite, ``BoundOrigin.constantWrite,
     ``BoundOrigin.genericRows, ``BoundOrigin.GenericWrite.source,
     ``BoundOrigin.Inserted.instantiation, ``BoundOrigin.GenericPart.source,
     ``BoundOrigin.Inserted.nested, ``BoundOrigin.Inserted.record, ``BoundOrigin.Inserted.endpoint,
