@@ -1499,14 +1499,18 @@ constant returns true with an empty stack and fails on the active stack.
 definition translation. `destinationMore` lifts the latter when a
 matching conversion marker leaves extra fuel. At selected lets, `subjectTerm`
 discharges the constant path under the exact inherited or installed
-marker. `SubjectWork` asks only for the definition translation in the
-value unit on the extended stack.
+marker. For both direct let paths and match subjects, `definitionChild`
+uses the committed block to recover the scheduled assignment and its
+surviving source type. `definitionDest` handles scalar and nested Nat
+checks. `DirectDefinition.term` covers unconverted Boolean and integer
+literals at their matching layouts. The gate reads 300 from unit one
+with a signed byte recorded at the same span in unit zero.
 
-`MatchRhs.Inputs` still needs the definition child and other nonleaf,
-nonpath subjects at selected lets, all nested field scrutinees, and
-the scoped body terms at
-reached ordered heads and the selected flat bodies under their payload
-bindings.
+`DefinitionWork` retains the expected-type translation of other
+definitions in the value unit on the extended stack. `MatchRhs.Inputs`
+also needs other nonleaf, nonpath subjects at selected lets, all nested
+field scrutinees, scoped body terms at reached ordered heads and the
+selected flat bodies under their payload bindings.
 
 [`Probe.arm`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtFlatProbe.lean)
 compares the scanner's first matching constructor probe to `ctorArm`.

@@ -1977,6 +1977,26 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
   for input in [withGeneric,warm] do
     checkTyped (matched member) none (.inl (.bool false)) (start := input)
   checkTyped (matched keyExpr) none (.bool true) (start := warm)
+  -- A byte literal in the caller occupies the assignment's span.
+  -- Reading 300 there would fail its fixed-width check.
+  let shared : Span := ⟨1850,1853⟩
+  let number : SExpr := .mk (.int 300) shared
+  let nameN : SExpr := .mk (.path (name "N" ⟨1861,1862⟩)) ⟨1860,1863⟩
+  let .ok (_,caller) := (Check.exprAt 32 (.mk (.int 3) shared) (some (.bv true 8))).run warm
+    | throw <| IO.userError "constant caller byte failed to check"
+  for ty in [Check.Ty.int,.nat] do
+    let home := { caller with
+      units := #[default,default], cur := 1, inMono := false, within := none
+      consts := caller.consts.insert "N" ⟨default,0,some number,1,false⟩
+      constTys := caller.constTys.insert "N" ty }
+    let .ok (_,assigned) := (Check.exprAt 32 number (some ty)).run home
+      | throw <| IO.userError "constant assignment failed to check"
+    let back := { assigned with cur := 0, inMono := warm.inMono, within := warm.within }
+    let cx := Cx.forCall back 0 "test" "test"
+    unless cx.tyAtRec 0 shared == some (.bv true 8) && bvAt cx shared == some (.signed,.w8)
+        && (bvAt { cx with unit := 1 } shared).isNone do
+      throw <| IO.userError "the distinct constant units lost their conflicting layouts"
+    checkTyped (matched nameN) none (.int 300) (start := back)
   let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
     | throw <| IO.userError "constant scrutinee failed to check"
   let cx := Cx.forCall post 0 "test" "test"
@@ -5026,6 +5046,10 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.subjectPath,
   ``BodyStmt.Paths.destinationMore,
   ``BodyStmt.Paths.constantVisit,
+  ``BodyStmt.StmtPath.definitionCaller,
+  ``BodyStmt.Paths.definitionDest,
+  ``BodyStmt.Paths.DirectDefinition.term,
+  ``BodyStmt.Paths.definitionChild,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1,0 +1,158 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtPaths
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantSlot
+
+/-! F0019, #440. A constant definition has an ordinary assignment
+visit even when a specialized caller reads the constant. -/
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
+open _root_.Surface TypedTLA
+open _root_.Surface.Check (St)
+open BodyHistory
+open BodyLimits (ScanCx)
+open BodyLimits.Failure (expected destination)
+open BodyLayout.PathVisit (home)
+open Front (lay layDepth)
+
+variable {st b : St} {d n depth : Nat} {Γ : TyEnv} {c : Cx} {σ : Ty}
+  {q : ScanCx} {t src : Check.Ty} {e : SExpr} {s : Span}
+  {p : _root_.Surface.Path} {mark : Option (Nat × Nat × Nat)}
+
+theorem StmtPath.definitionCaller {rs : BodyLimits.RequestRoots st} {tail step xs g model}
+    (history : History g model st) (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail step d b xs n Γ c) :
+    ∃ i block, At history i block ∧ c.key = block.key := by
+  induction path with
+  | root entry _ =>
+    obtain ⟨i,block,atJob,_,_,_,_,_,_,key⟩ := RhsSlots.selectedEntry history selected entry
+    exact ⟨i,block,atJob,key⟩
+  | suffix _ _ move ih =>
+    obtain ⟨i,block,atJob,key⟩ := ih
+    exact ⟨i,block,atJob,(congrArg Cx.key (moveCaller move)).trans key⟩
+
+namespace Paths
+
+/-- The definition scan uses the path's declared destination and
+the assignment's own source slot. Its at-type budget is one smaller. -/
+theorem definitionDest {outer : Option (Nat × Nat × Nat)} (same : q.toCx = scanCx { c with met := outer })
+    (scan : destination depth q n t e = .ok ())
+    (read : c.tyAtRec c.unit e.sp = some src)
+    (layout : lay c.st layDepth t = some σ)
+    (child : ∀ k, n = k+2 → expected depth q (k+1) e = .ok () →
+      ∃ a, trAt (k+1) .empty Γ c σ e = .ok a) :
+    ∃ a, trDest n .empty Γ c t σ e = .ok a := by
+  have pass := BodyRecords.destinationExpected scan
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := by
+    have room : n-1 ≠ 0 := by
+      intro exhausted
+      obtain ⟨_,err⟩ := BodyLimits.Failure.expectedZero (d := depth) (c := q) (e := e)
+      rw [exhausted,err] at pass
+      contradiction
+    exact ⟨n-2,by omega⟩
+  obtain ⟨a,atTy⟩ := child k rfl pass
+  rw [trDest]
+  by_cases met : (c.wantAtRec c.unit e.sp).isSome
+  · simp only [met,↓reduceIte,atTy]; exact ⟨_,rfl⟩
+  have plain : c.wantAtRec c.unit e.sp = none := by
+    cases h : c.wantAtRec c.unit e.sp <;> simp_all only [Option.isSome_some,not_true_eq_false]
+  simp only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte]
+  by_cases nested : natNested t
+  · have conversion : BodyLimits.conversion q e.sp 64 src t = .ok () := by
+      rw [BodyLimits.Failure.destinationRun] at scan
+      have typed : BodyLimits.typed q e.sp = some src := by rw [same]; exact read
+      have noWant : q.wantAtRec q.unit e.sp = none := by rw [same]; exact plain
+      simp only [nested,noWant,Option.isNone_none,Bool.and_self,typed,↓reduceIte] at scan
+      exact (BodyLimits.splitRun scan).choose_spec.1
+    obtain ⟨term,ok⟩ := Destination.natMeetTerm conversion layout a
+    exact ⟨term,by simp [nested,read,atTy,ok,Bind.bind,Except.bind,pure,Except.pure,Tm.at?,Tm.cast]⟩
+  by_cases scalar : t == .nat
+  · cases eq_of_beq scalar
+    change some Ty.int = some σ at layout
+    cases layout
+    obtain ⟨term,ok⟩ := BodyExpr.toNatTerm (c.temp "n") a
+    exact ⟨term,by simp [natNested,natDest,atTy,ok,Bind.bind,Except.bind,pure,Except.pure,Tm.at?,Tm.cast]⟩
+  exact ⟨a,by simp [nested,natDest,scalar,atTy,Bind.bind,Except.bind,pure,Except.pure]⟩
+
+/-- Ordinary scalar definitions which need no recursive value. The
+integer case excludes a fixed-width read at the assignment site. -/
+inductive DirectDefinition (c : Cx) : SExpr → Ty → Prop where
+  | boolean {s flag} (plain : c.wantAtRec c.unit s = none) :
+      DirectDefinition c (.mk (.bool flag) s) .bool
+  | integer {s i} (plain : c.wantAtRec c.unit s = none) (ordinary : BodyExpr.NumericRead c s .int) :
+      DirectDefinition c (.mk (.int i) s) .int
+
+theorem DirectDefinition.term (direct : DirectDefinition c e σ)
+    {outer : Option (Nat × Nat × Nat)} (same : q.toCx = scanCx { c with met := outer }) (pass : expected depth q (n+1) e = .ok ()) :
+    ∃ a, trAt (n+1) .empty Γ c σ e = .ok a := by
+  have regular : BodyLimits.Failure.immediate q e = false := by
+    rw [same]
+    cases direct with
+    | boolean => simp only [BodyLimits.Failure.immediate,Expr.k]; split <;> first | rfl | contradiction
+    | @integer s i _ ordinary =>
+      simp only [BodyLimits.Failure.immediate,Expr.k,Expr.sp]
+      split
+      · rename_i hit _
+        change c.tyAtRec c.unit s = some _ at hit
+        obtain ⟨t,read,ly⟩ := Option.bind_eq_some_iff.mp ordinary
+        obtain ⟨_,_,impossible⟩ := BodyExpr.bitsLayout ly (Option.some.inj (read.symm.trans hit))
+        contradiction
+      · contradiction
+      · rfl
+  rw [BodyLimits.Failure.expectedSucc,regular] at pass
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show n ≠ 0 by
+    cases depth with
+    | zero => contradiction
+    | succ j => have h := (BodyLimits.Failure.valueSite pass).2; omega)
+  apply (BodyExpr.readyOfValue ?_ ?_).2
+  · cases direct <;> simp [Expr.k]
+  · cases direct with
+    | boolean plain => simp [tr,plain,pure,Except.pure]
+    | integer plain read =>
+      unfold BodyExpr.NumericRead at read
+      simp [tr,plain,bvAt,read,pure,Except.pure]
+
+/-- Only the assignment's expected-type translation recurses. Its
+ordinary recording survives under the actual caller's key. -/
+def DefinitionWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat × Nat))
+    (n : Nat) (p : _root_.Surface.Path) (s : Span) (σ : Ty) : Prop :=
+  ∀ {q : ScanCx} {key item value t k}, q.toCx = scanCx c →
+    c.resAtRec c.unit p.span = some (.const key) → c.consts.contains key = false →
+    c.st.consts.get? key = some item → item.value = some value →
+    c.tyAtRec c.unit s = some t → lay c.st layDepth t = some σ →
+    n = k+2 → BodyLayout.ValueRecording (home q key item) value →
+    expected depth (home q key item) (k+1) value = .ok () →
+    let own := Picks.constantCx { c with met := mark } key item.valueUnit
+    ¬ DirectDefinition own value σ → ∃ a, trAt (k+1) .empty Γ own σ value = .ok a
+
+theorem definitionChild {rs : BodyLimits.RequestRoots st} {tail step xs fuel}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs step d b xs tail fuel Γ c)
+    (work : DefinitionWork depth c Γ mark n p s σ) :
+    ConstantChild depth c Γ mark n p s σ := by
+  intro q key item value t same hit free found assigned slot layout scan
+  obtain ⟨_,_,checked⟩ := here.checked
+  obtain ⟨history⟩ := checkedHistory checked
+  obtain ⟨phase⟩ := phases history
+  obtain ⟨_,block,caller,owner⟩ := here.path.definitionCaller history selected
+  have table := found
+  rw [here.finalState] at table
+  obtain ⟨assignment⟩ := BodyLayout.ConstantRows.committed phase table assigned
+  let own := Picks.constantCx { c with met := mark } key item.valueUnit
+  have eq : (home q key item).toCx = scanCx { own with met := c.met } := by
+    unfold home
+    simp only [same]
+    rfl
+  obtain ⟨src,read,_⟩ := assignment.finalTyped selected assigned caller
+    (c := own) here.finalState owner rfl
+  refine definitionDest eq scan read layout ?_
+  intro k length pass
+  by_cases direct : DirectDefinition own value σ
+  · exact direct.term eq pass
+  have record : BodyLayout.ValueRecording (home q key item) value := by
+    apply assignment.recording selected assigned caller
+    · rw [eq]; exact here.finalState
+    · rw [eq]; exact owner
+    · rfl
+  exact work same hit free found assigned slot layout length record pass direct
+
+end Paths
+end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

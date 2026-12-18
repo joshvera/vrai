@@ -19,7 +19,7 @@ conversion and one expression step to their children. -/
 def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
     (d : Nat) (b : St) (e : SExpr) (w : Option Check.Ty) (σ : Ty) : Prop :=
   match e.k with
-  | .path p => Paths.ConstantChild 999 c Γ mark (n-2) p e.sp σ
+  | .path p => Paths.DefinitionWork 999 c Γ mark (n-2) p e.sp σ
   | .genericPath _ _ (some _) => True
   | .struct p args gs none => Braces.Inputs Γ { c with met := mark } (n-2) (d-4) b p args gs e.sp w
   | .struct p args gs (some x) =>
@@ -37,7 +37,8 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .unary .not x => EntryChild { c with met := mark } Γ (n-1) (d-3) b x none
   | .unary .neg x => MinusOperand 999 { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints 999 { c with met := mark } Γ (n-1) (d-3) b lo hi
-  | .match_ x arms => MatchRhs.Inputs 999 { c with met := mark } Γ n (d-3) b x arms e.sp w σ (MatchRhs.SubjectWork 999 c Γ mark (n-1) b x)
+  | .match_ x arms => MatchRhs.Inputs 999 { c with met := mark } Γ n (d-3) b x arms e.sp w σ
+      (MatchRhs.SubjectWork 999 c Γ mark (n-1) b x)
   | .quant .all bs block =>
     Quantified.Inputs 999 { c with met := mark } Γ n (d-4) b true bs block e.sp
   | .quant .exists_ bs block =>
@@ -77,7 +78,7 @@ theorem rhsRaw {rs : BodyLimits.RequestRoots st} {act before p ann pos rest tail
   · rename_i p h
     change k = .path p at h
     subst k
-    exact Paths.plain skip run frame tables seen layout read work
+    exact Paths.plain skip run frame tables seen layout read (Paths.definitionChild selected here work)
   · rename_i p ts name h
     change k = .genericPath p ts (some name) at h
     subst k

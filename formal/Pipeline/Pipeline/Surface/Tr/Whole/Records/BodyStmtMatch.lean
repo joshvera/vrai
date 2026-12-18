@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtLocalPath
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtDefinition
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleCallables
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleLookup
@@ -1276,7 +1277,7 @@ def SubjectWork (depth : Nat) (c : Cx) (Γ : TyEnv) (mark : Option (Nat × Nat �
     (n : Nat) (start : St) (x : SExpr) (σ : Ty) : Prop :=
   ¬ SubjectLeaf start c x →
     match x.k with
-    | .path p => Paths.ConstantChild (depth-1) c Γ (valueMarker c x.sp mark)
+    | .path p => Paths.DefinitionWork (depth-1) c Γ (valueMarker c x.sp mark)
         (n-charge c x.sp-2) p x.sp σ
     | _ => ∃ term, tr n .empty Γ { c with met := mark } x = .ok ⟨σ,term⟩
 
@@ -1315,7 +1316,8 @@ theorem subjectTerm {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel po
           subst inner
           have ly : lay st layDepth y.ty = some σ := by rw [← frame.finalState]; exact layout
           exact Paths.plainTerm skip first frame tables clean ly fun hit =>
-            Paths.constantVisit hit same subject enough (rhsNumericRead first frame slot ly) work
+            Paths.constantVisit hit same subject enough (rhsNumericRead first frame slot ly)
+              (Paths.definitionChild selected here work)
       · exact work
     cases leaf with
     | literal lit =>
