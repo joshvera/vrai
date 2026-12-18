@@ -53,7 +53,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     intro q j item x t same free found assigned slot layout pass
     apply reached.constantAssignment same found assigned write look rawLayout layout pass
     intro g model h phase visit cached saved pairs source recorded regular nonBoolChain nonDigits nonSuffix nonMinus k fuel seen
-    sorry -- [constReplay] replay assignments beyond negated Boolean chains and numeric literal forms
+    sorry -- [constReplay] replay assignments beyond literal Boolean formulas and numeric literal forms
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain

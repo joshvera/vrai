@@ -156,4 +156,96 @@ theorem logicalScan {j n} (kind : Logical op)
   omega
 
 end ConstantRegion
+
+variable {τ : Ty} {n j : Nat}
+
+/-- A logical operand either returned from its own check or belongs
+to the unchecked left spine. Only the latter lacks a recorded layout. -/
+inductive ConstantBoolRun (q : ScanCx) : SExpr → Ty → Prop where
+  | actual {d e w b z v τ} (run : (Check.exprAt d e w).run b = .ok (v,z))
+      (good : Index.Good (Index.extent b) w) (reg : ConstantRegion q b z e true)
+      (layout : RecordedLayout q e.sp τ) : ConstantBoolRun q e τ
+  | flattened {op d b l r sp z} (flat : op = .and ∨ op = .or)
+      (tree : Spine op d (d+4) b (.mk (.binary op l r) sp) z)
+      (reg : ConstantRegion q b z (.mk (.binary op l r) sp) true) :
+      ConstantBoolRun q (.mk (.binary op l r) sp) .bool
+
+theorem ConstantRegion.read (reg : ConstantRegion q b z x true)
+    (run : (Check.exprAt d x w).run b = .ok (v,z)) :
+    ∃ src, q.tyAtRec q.unit x.sp = some src ∧ Check.compatible src v.ty = true := by
+  have held := reg.slots.keep (.here run) (by simp)
+  have active := (((Pass.step d).exprAt _ _).run (b := true) run).record.symm.trans held.active
+  obtain ⟨src,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement run active held.stable
+  exact ⟨src,hit,ok⟩
+
+namespace ConstantBoolRun
+
+theorem expected (run : (Check.exprAt d x (some .bool)).run b = .ok (v,z))
+    (reg : ConstantRegion q b z x true) : ConstantBoolRun q x .bool := by
+  obtain ⟨_,hit,ok⟩ := reg.read run
+  obtain ⟨_,_,_,_,trace⟩ := traceExpr run
+  refine .actual run (wantBool _) reg ?_
+  unfold RecordedLayout
+  rw [hit]
+  exact (compatibleLayout ok).trans trace.boolLayout
+
+theorem operands {full} (logic : Logical op)
+    (tree : Spine op d (d+4) b (.mk (.binary op l r) s) z)
+    (reg : ConstantRegion q b z (.mk (.binary op l r) s) full) :
+    ConstantBoolRun q l .bool ∧ ConstantBoolRun q r .bool := by
+  cases tree with
+  | branch ordinary left right =>
+    obtain ⟨lhs,rhs⟩ := reg.split .binary (intervalSpine (logicalVisits left))
+      (BodyLayout.Operand.interval right (wantBool _))
+    refine ⟨?_,expected right rhs⟩
+    cases left with
+    | leaf _ run => exact expected run lhs
+    | branch ord a v =>
+      have flat : op = .and ∨ op = .or := by
+        rcases logic with h|h|h
+        · exact .inl h
+        · exact .inr h
+        · have := ordinary h; omega
+      exact .flattened flat (.branch ord a v) lhs
+
+theorem logical (step : ConstantBoolRun q (.mk (.binary op l r) s) τ) (logic : Logical op) :
+    τ = .bool ∧ (RecordedLayout q s .bool ∨ q.wantAtRec q.unit s = none) ∧
+    ConstantBoolRun q l .bool ∧ ConstantBoolRun q r .bool := by
+  cases step with
+  | flattened flat tree reg => exact ⟨rfl,.inr (reg.skipped flat tree).2,operands logic tree reg⟩
+  | actual run good reg layout =>
+    obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨_,_,ty,tree⟩ := logicRun logic body
+      obtain ⟨_,hit,ok⟩ := reg.read run
+      have lay : Front.lay q.st Front.layDepth raw.ty = some τ := by
+        unfold RecordedLayout at layout
+        rw [hit] at layout
+        exact trace.intrinsicLayout.trans ((compatibleLayout ok).symm.trans layout)
+      rw [ty] at lay
+      cases (Option.some.inj (show some Ty.bool = some τ from lay))
+      exact ⟨rfl,.inl layout,operands logic tree (reg.body trace)⟩
+
+theorem invert (step : ConstantBoolRun q (.mk (.unary .not x) s) τ)
+    (scan : BodyLimits.Failure.visit (j+1) q n (.value (.mk (.unary .not x) s)) = .ok ()) :
+    τ = .bool ∧ RecordedLayout q s .bool ∧ ConstantBoolRun q x .bool ∧
+      ∃ m, valueBudget q n s = m+1 ∧ BodyLimits.Failure.visit j q m (.value x) = .ok () := by
+  cases step with
+  | actual run good reg layout =>
+    obtain ⟨rfl,_,hit,_,rest⟩ := constantNotChild (reg.slots.checked run good) layout scan
+    obtain ⟨i,_,_,_,trace⟩ := traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      have form : Single (.unary .not x) x := .unary
+      obtain ⟨_,child⟩ := form.visit (by intro _ eq; cases eq) body
+      refine ⟨rfl,layout,.actual child Index.Good.none ((reg.body trace).single form) ?_,rest⟩
+      unfold BodyLimits.typed at hit
+      rw [RecordedLayout,hit]; rfl
+
+end ConstantBoolRun
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

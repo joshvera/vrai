@@ -565,44 +565,61 @@ theorem constantMinusSuffix {q : BodyLimits.ScanCx} {key item mark j text p resu
       (Nat.lt_of_le_of_lt (Nat.zero_le _) room))
     exact minusSuffixValue (source.bitsPlain layout site) layout child (minusSuffixDigits scan)
 
-/-- The Boolean literal case is closed under any number of negations. -/
+/-- Boolean constants built from literals, negation and logical binaries.
+The checker can flatten consecutive left operands of the same operator. -/
 inductive ConstantBoolChain : SExpr → Prop where
   | literal {flag sp} : ConstantBoolChain (.mk (.bool flag) sp)
   | invert {e sp} (child : ConstantBoolChain e) : ConstantBoolChain (.mk (.unary .not e) sp)
+  | binary {op l r sp} (logic : Logical op) (left : ConstantBoolChain l)
+      (right : ConstantBoolChain r) : ConstantBoolChain (.mk (.binary op l r) sp)
+
+theorem ConstantBoolChain.regular {q : Cx} (chain : ConstantBoolChain x) :
+    BodyLimits.Failure.immediate q x = false := by
+  unfold BodyLimits.Failure.immediate
+  cases BodyLimits.typed q x.sp with
+  | none => rfl
+  | some t => cases t <;> first | rfl | cases chain <;> rfl
 
 theorem ConstantBoolChain.ready {q : BodyLimits.ScanCx} {key item mark j}
     (same : q.toCx = c) (chain : ConstantBoolChain x)
-    (checked : (Check.exprAt d x w).run a = .ok (v,z))
-    (source : ConstantSource (BodyLayout.PathVisit.home q key item) x.sp v.ty)
-    (saved : BodyLayout.ValueRecording (BodyLayout.PathVisit.home q key item) x)
+    (step : ConstantBoolRun (BodyLayout.PathVisit.home q key item) x τ)
     (pairs : ConstantPairs (BodyLayout.PathVisit.home q key item) x)
-    (layout : RecordedLayout (BodyLayout.PathVisit.home q key item) x.sp τ)
     (scan : BodyLimits.Failure.visit j (BodyLayout.PathVisit.home q key item) n
       (.value x) = .ok ()) :
     Ready n Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) x τ := by
   subst c
-  induction chain generalizing n j τ d w a v z with
-  | literal => exact constantBool rfl checked source layout scan
+  induction chain generalizing n j τ with
+  | @literal flag sp =>
+    cases step with
+    | actual run _ reg layout =>
+      obtain ⟨src,read,ok⟩ := reg.read run
+      exact constantBool rfl run ⟨src,read,ok,fun _ site =>
+        pairs (y := .mk (.bool flag) sp) (fun i => costRoot i _) site read⟩ layout scan
   | @invert e sp _ ih =>
     cases j with
     | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
     | succ j =>
-      obtain ⟨rfl,child,hit,⟨_,_,u,_,run,arg⟩,m,cost,seen⟩ := constantNotChild saved layout scan
+      obtain ⟨rfl,layout,child,m,cost,seen⟩ := step.invert scan
       have plain := pairs.plain .boolean layout (BodyLimits.Failure.valueSite scan).1
       simp only [_root_.Surface.Expr.sp] at plain
       have fuel : n = m+2 := by
         simp [BodyLayout.valueBudget,BodyLimits.Failure.charge,plain] at cost
         omega
       subst n
-      have inner : ConstantPairs (BodyLayout.PathVisit.home q key item) e := pairs.single .unary
-      have src : ConstantSource (BodyLayout.PathVisit.home q key item) e.sp u.ty := by
-        rw [arg]
-        exact ⟨.bool,hit,rfl,fun _ site => inner (y := e) (fun i => costRoot i e) site hit⟩
-      have read : RecordedLayout (BodyLayout.PathVisit.home q key item) e.sp .bool := by
-        unfold BodyLimits.typed at hit
-        rw [RecordedLayout,hit]; rfl
-      obtain ⟨a,term⟩ := (ih run src child inner read seen).2
+      obtain ⟨_,term⟩ := (ih child (pairs.single .unary) seen).2
       exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain term⟩
+  | @binary op l r sp logic left right il ir =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨rfl,dispatch,childL,childR⟩ := step.logical logic
+      have plain := dispatch.elim
+        (fun layout => pairs.plain .boolean layout (BodyLimits.Failure.valueSite scan).1) id
+      obtain ⟨m,rfl,ls,rs⟩ := ConstantRegion.logicalScan logic plain left.regular right.regular scan
+      obtain ⟨lp,rp⟩ := pairs.split .binary
+      obtain ⟨_,lt⟩ := (il childL lp ls).2
+      obtain ⟨_,rt⟩ := (ir childR rp rs).2
+      exact readyOfValue (by simp [_root_.Surface.Expr.k]) (logicTerm logic plain lt rt)
 
 /-- The assignment is checked in its own declaration pass. Immediate
 literals need only the layout of that check's expected type. All other
@@ -648,7 +665,7 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     apply constantOfReady same saved layout scan imm
     by_cases flag : ConstantBoolChain value
     · intro k _ seen
-      exact flag.ready same visit.run source saved pairs read seen
+      exact flag.ready same (.actual visit.run visit.indices.2 region read) pairs seen
     by_cases digits : ScanLiteral value.k
     · obtain ⟨kind,sp⟩ := value
       intro k _ seen

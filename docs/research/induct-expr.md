@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 348
+# F0019 expression induction, #440 checkpoint 349
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,21 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 349, Boolean formulas in constant assignments
+
+`ConstantBoolChain.ready` now covers expressions built from Boolean
+literals using negation, conjunction, disjunction and implication.
+`BodyUse.constantAssignment` starts with the committed assignment.
+`ConstantBoolRun.operands` follows the checker spine. Implication
+checks its left child directly. For a skipped conjunction or
+disjunction prefix, `ConstantRegion.skipped` rules out a conversion
+without requiring a layout at that span. The two recursive results
+then supply the terms at the fuel required by `logicTerm`.
+
+There are 13 named obligations. `constReplay` still covers other
+assignments, including references to other constants and arithmetic
+expressions. The frozen interface and executable semantics are unchanged.
 
 ### Checkpoint 348, split constant operands at the checker boundary
 
