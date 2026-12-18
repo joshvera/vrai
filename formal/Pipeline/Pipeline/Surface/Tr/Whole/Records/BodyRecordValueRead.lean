@@ -105,10 +105,10 @@ private theorem SuffixSlot.rhs {p : Pattern} {ann : BodyStmt.Ann}
       have last := ((step d).letPatternAt _ _ _ h pat).1
       exact ⟨afterSuffix later (rest.none growsSuffix) last,saved⟩
 
--- These are exactly the enclosing forms of a value match on ValuePath.
--- An action may return one through a value check. None is a call probe.
+-- These forms can be returned through an ordinary value check.
+-- A path can be the operand itself. None of these is a call probe.
 def Enclosing : ExprKind → Prop
-  | .match_ .. | .field .. | .component .. | .tuple .. | .struct .. => True
+  | .match_ .. | .field .. | .component .. | .tuple .. | .struct .. | .path .. => True
   | _ => False
 
 private theorem SuffixSlot.returned (slot : ValueSlot x u d a e (some ret))

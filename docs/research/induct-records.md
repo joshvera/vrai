@@ -762,6 +762,21 @@ receiver term and the inline result. The induction supplies the
 actual receiver check, final row and layout, resolution and both
 scans. The audit covers 212 results in 34 modules.
 
+## Checkpoint 23
+
+`scannedLocal` follows a single-segment path through the actual
+checker scope, name write, later visits and the scanner's resolution
+check. It proves both translations at the local budget, including
+the receiver fallback for a path spelled `self`. A gate example uses
+a local scrutinee with arbitrary Boolean-literal arms and independent
+expression and path spans. It supplies no target variable or resolution.
+
+For derived fields, `DerivedSite.receiver` also handles an unconverted
+local or `self` at the call budget. The local name write survives
+the later method name write. `PendingCall` asks for a receiver term
+only in the remaining cases. The method key and inline result are
+still open. The audit covers 216 results in 35 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -95,7 +95,7 @@ private theorem suffixFinish {ret out} (trace : Suffixes d ret tail z act out b 
 
 -- The checker first records the inferred type, then applies the
 -- expected type. Neither continuation can invalidate a layout.
-private theorem bodyInterval {raw result : V} {mid : St}
+theorem bodyInterval {raw result : V} {mid : St}
     (trace : BodyExpr.Trace d b e want raw mid result z) : During mid z := by
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   rw [Check.exprInnerAt] at inner

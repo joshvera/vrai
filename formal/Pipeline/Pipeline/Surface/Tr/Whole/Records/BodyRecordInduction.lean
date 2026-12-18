@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 
 /-! F0019, #440. The induction decreases the checker's body depth.
@@ -16,7 +17,8 @@ variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
 
 /-- These cases have no direct rule below. Recorded conversions have
 their own obligation, and guarded matches fail the scan outright. -/
-def OtherValue : ExprKind → Prop
+def OtherValue (b : St) : ExprKind → Prop
+  | .path p => ¬ LocalPath b p
   | .bool .. | .selfValue | .field .. | .component .. | .tuple .. | .match_ .. | .guardedMatch .. => False
   | _ => True
 
@@ -37,12 +39,12 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) (Γ : TyEnv
   other : ∀ {d b e w r m v z f τ depth n},
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
-    OtherValue e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
+    OtherValue b e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
   derived : ∀ {d b e field s w r m v z f τ depth n id key σ},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
     1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
-    SmallerValues rs Φ Γ c d → DerivedCall Φ Γ c (n-1) id e field key σ τ
+    SmallerValues rs Φ Γ c d → PendingCall Φ Γ c b (n-1) id e field key σ τ
   earlier : ∀ {d b xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.tuple xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.tuple xs) s)) → c.wantAtRec c.unit s = none →
@@ -75,12 +77,16 @@ theorem ScanCases.translate (laws : ScanCases rs Φ Γ c)
   case guardedMatch => exact False.elim (guard ⟨_,_,rfl⟩)
   case bool => exact scannedBool visit test plain
   case selfValue => exact scannedSelf visit test plain
+  case path p =>
+    by_cases seen : LocalPath a p
+    · exact scannedLocal selected visit seen test plain
+    exact laws.other visit room test plain seen go
   case field =>
     refine scannedField selected visit room test plain ?_ ?_
     · intro run
       refine scannedDerived selected visit test plain run ?_
       intro id key σ enough site
-      exact laws.derived visit room test plain enough site go
+      exact site.finish selected visit (laws.derived visit room test plain enough site go)
     intro _ i r m v τ eq sub child
     exact go (by omega) sub (by omega) child
   case component =>

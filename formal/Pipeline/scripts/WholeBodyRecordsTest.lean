@@ -25,6 +25,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
@@ -473,6 +474,28 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     cases mem
     exact ⟨_,_,rfl,py⟩
 
+-- A local scrutinee needs neither a resolution premise nor a target
+-- variable. In particular the source path and expression spans may differ.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {p : _root_.Surface.Path} {xs : Arms} {q s : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ (.mk (.path p) q) xs) s)
+      w raw mid result after fuel Γ c τ)
+    (seen : LocalPath b p)
+    (plain : c.wantAtRec c.unit s = none)
+    (base : c.wantAtRec c.unit q = none)
+    (arms : ∀ {i : Nat} {pat body pos}, xs[i]? = some (.mk pat body pos) →
+      ∃ x sp, body = .mk (.bool x) sp ∧ c.wantAtRec c.unit sp = none) :
+    ∃ k, (fuel = k ∨ fuel = k+2) ∧ ∃ t, tr k Φ Γ c
+      (.mk (.match_ (.mk (.path p) q) xs) s) = .ok ⟨τ,t⟩ := by
+  obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
+  refine ⟨_,cost,scannedValueMatch selected here (by omega) scan plain ?_
+    (booleanArms arms).1 (booleanArms arms).2⟩
+  intro _ i a z v u σ eq sub test
+  exact (scannedLocal selected sub seen test base).1
+
 -- A missing resolution at the field name leaves only the stored case,
 -- even without a declaration table or restrictions on the base syntax.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -809,6 +832,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``openScan, ``fieldCallScan,
     ``Visit.noShadow,
     ``scannedDerived,
+    ``bodyInterval, ``scannedLocal, ``DerivedSite.receiver, ``DerivedSite.finish,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,
