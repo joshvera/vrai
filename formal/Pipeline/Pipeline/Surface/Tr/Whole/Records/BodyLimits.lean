@@ -91,6 +91,11 @@ private def pathValue (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path) 
   | some (.local_ _) | some (.ctor ..) | some (.atom ..) => pure ()
   | _ => missing c p.span "value resolution"
 
+/-- A forward declaration can gain fields after its literal was checked.
+Use the completed row in declaration order. Shorthand supplies its name. -/
+def firstMissingField (decl : List Check.Field) (fs : List (Ident × Option Expr)) :=
+  decl.find? fun f => !fs.any (fun r => r.1.text == f.name)
+
 private def record (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path)
     (fs : List (Ident × Option Expr)) (base : Option Expr) : Result := do
   let some t := typed c s | missing c s "record type"
@@ -111,7 +116,10 @@ private def record (go : Visit) (c : ScanCx) (n : Nat) (s : Span) (p : Path)
           conversion c x.span 64 src f.ty
       | some (.ctor ..) => budget c x.span (n-1) "constructor shorthand"
       | _ => missing c x.span "shorthand resolution"
-  if let some b := base then atType go c n b
+  match base with
+  | some b => atType go c n b
+  | none =>
+    if let some f := firstMissingField decl fs then stop c s .literalFields f.name
 
 /-- A missing declaration alone is insufficient evidence of an intrinsic.
 Check the receiver, method and arity against the ordinary checker rules. -/

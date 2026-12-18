@@ -50,7 +50,7 @@ theorem EndpointValue.shorthand (seen : EndpointValue c cut (.mk (.struct p ts r
 
 theorem EndpointValue.recordGap {n pos} (seen : EndpointValue c cut (.mk (.struct p ts rows base) s))
     (hc : Check.checkModel g m true = .ok c.st)
-    (why : RecordVisit.Issue c n s p rows pos .missingRecord) :
+    (why : RecordVisit.Issue c n s p rows base pos .missingRecord) :
     DeclarationGap c s (.struct p ts rows base) :=
   remainingWith seen.checked (fun hit => seen.shorthand hc hit) why
 

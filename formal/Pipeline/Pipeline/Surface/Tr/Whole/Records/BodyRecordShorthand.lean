@@ -118,7 +118,7 @@ inductive DeclarationGap (cx : ScanCx) (sp : Span) : ExprKind → Prop where
 theorem remainingWith {n pos} (ok : CheckedValue c (.mk (.struct p ts rows base) s))
     (short : ∀ {id : Ident}, (id,none) ∈ rows → resolutionClash c id.span = false →
       ∃ r, resolved c id.span = some r ∧ ∀ key, r ≠ Res.fn key)
-    (why : Issue c n s p rows pos .missingRecord) : DeclarationGap c s (.struct p ts rows base) := by
+    (why : Issue c n s p rows base pos .missingRecord) : DeclarationGap c s (.struct p ts rows base) := by
   cases why with
   | absent miss =>
     obtain ⟨_,hit⟩ := ok.recorded
@@ -131,7 +131,7 @@ theorem remainingWith {n pos} (ok : CheckedValue c (.mk (.struct p ts rows base)
     | shorthand _ bad => exact (bad.excludes (short mem)).elim
 
 theorem remaining {n pos} (ok : RootRecording c (.mk (.struct p ts rows base) s))
-    (why : Issue c n s p rows pos .missingRecord) : DeclarationGap c s (.struct p ts rows base) :=
+    (why : Issue c n s p rows base pos .missingRecord) : DeclarationGap c s (.struct p ts rows base) :=
   remainingWith ok.checkedValue (fun hit => committedShorthand ok hit) why
 
 end RecordVisit
