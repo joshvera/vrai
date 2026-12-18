@@ -415,6 +415,7 @@ inductive OperandRest (depth : Nat) (a : ScanCx) (fuel : Nat) (mode : Bool)
   | rhs (plain : Ordinary a mode x)
       (cost : k = bindFuel mode fuel - 1 ∨ bindFuel mode fuel - 1 - 1 = k+1)
       (more : PendingValue depth a k x err)
+      (bad : rhs depth a (bindFuel mode fuel - 1) want x = .error err)
   | probe (act : mode = true) (gap : DispatchGap a x)
       (plain : Ordinary a mode x) (unpack : (simple pat).isNone = true)
       (miss : typed a x.sp = none) (whereAt : Located a x.sp err) (kind : err.kind = .missingRecord)
@@ -437,7 +438,7 @@ theorem operandFailure {selectedRoots} (hc : Check.checkModel g m true = .ok c.s
     rcases failedBind bad with fail | ⟨_,_,rest⟩
     · rcases rhsFailure hc fail with ⟨whereAt,t,kind,why⟩ | ⟨_,cost,more⟩
       · exact .inl ⟨_,_,whereAt,kind,.rhs plain why⟩
-      exact .inr (.rhs plain cost more)
+      exact .inr (.rhs plain cost more fail)
     split at rest <;> try contradiction
     rename_i unpack
     split at rest
@@ -598,28 +599,67 @@ theorem guardFailure {selectedRoots} (hc : Check.checkModel g m true = .ok c.st)
 
 end Guards
 
-open BodyLimits.Failure (draw? boundKey)
+open BodyLimits.Failure (draw? boundKey rhs)
 
-/-- A bound action is scanned after its annotation and pattern.
-A successful scan must therefore pass its entire call path. -/
-inductive BoundJob (c : ScanCx) : Bool → Stmt → Expr → Prop where
-  | action (plain : draw? y = none) (hit : boundKey c y = some k) :
-      BoundJob c true (.let_ q ann y sp) y
+/-- The one local recording gap left by the statement inversion.
+The action probe wrote a callable, but the final ordinary lookup
+cannot recover it for this destructuring let. -/
+inductive ProbeGap (c : ScanCx) (err : Problem) : Bool → Stmt → Prop where
+  | binding {y : Expr} (gap : DispatchGap c y) (plain : Ordinary c true y)
+      (unpack : (BodyLimits.simple q).isNone = true) (miss : BodyLimits.typed c y.sp = none)
+      (loc : Located c y.sp err) (kind : err.kind = .missingRecord) :
+      ProbeGap c err true (.let_ q ann y sp)
 
-theorem GuardRest.follow {v : Expr} (more : GuardRest d c step n p x)
-    (job : BoundJob c step x v) :
-    (∃ q ann sp, x = .let_ q ann v sp ∧ Eligible c step q v ∧
-      ∃ w, Accepted c v (restricted c step v) ann w) ∧
-    visit d c (n-1) (.action v) = .error p := by
-  cases job with
-  | action plain hit =>
-    cases more with
-    | binding ok fit rest =>
-      refine ⟨⟨_,_,_,rfl,ok,_,fit⟩,?_⟩
-      cases rest with
-      | rhs ordinary | probe _ _ ordinary => exact nomatch ((ordinary rfl).2.symm.trans hit)
-      | draw _ draw | maps _ draw => exact nomatch (plain.symm.trans draw)
-      | action _ _ _ _ bad => exact bad
+private theorem expectedError {k} (room : n = k+1) (slow : immediate c e = false)
+    (bad : visit d c k (.value e) = .error p) :
+    Child.run d (.expected c n e) = .error p := by
+  simp only [Child.run,room,BodyLimits.Failure.expectedSucc,slow,Bool.false_eq_true,↓reduceIte,bad]
+
+theorem Requirements.inputRun {w} :
+    Child.run d (Requirements.input c n w e) = rhs d c n w e := by
+  cases w with
+  | none => rfl
+  | some ty => simp only [Requirements.input,rhs]; split <;> rfl
+
+/-- Follow the exact operand that failed. A converted RHS starts at
+its destination, and a map's final value starts at its expected type. -/
+theorem GuardRest.follow (more : GuardRest d c step n p x) :
+    ProbeGap c p step x ∨
+    ∃ req child, Requirements.StatementPlan c n step x req ∧ req.needs child ∧
+      child.state = c.st ∧ child.run d = .error p := by
+  cases more with
+  | expected room slow _ bad =>
+    exact .inr ⟨_,_,.guard,rfl,rfl,expectedError room slow bad⟩
+  | scrutinee _ bad =>
+    exact .inr ⟨_,_,.tested,.inl rfl,rfl,bad⟩
+  | binding ok fit rest =>
+    cases rest with
+    | rhs ordinary _ _ bad =>
+      refine .inr ⟨_,_,.let_ ok fit (.plain ordinary),.inl rfl,?_,?_⟩
+      · unfold Requirements.input
+        split
+        · split <;> rfl
+        rfl
+      rw [Requirements.inputRun]
+      exact bad
+    | probe act gap ordinary unpack miss loc kind =>
+      subst step
+      exact .inl (.binding gap ordinary unpack miss loc kind)
+    | draw act hit single pending =>
+      subst step
+      exact .inr ⟨_,_,.let_ ok fit (.draw hit single),rfl,rfl,pending.bad⟩
+    | maps act hit shape pending =>
+      subst step
+      cases pending with
+      | keys bad => exact .inr ⟨_,_,.let_ ok fit (.maps hit shape),PickChild.keys,rfl,bad.bad⟩
+      | vals bad => exact .inr ⟨_,_,.let_ ok fit (.maps hit shape),PickChild.vals,rfl,bad.bad⟩
+      | last size many cost slow bad =>
+        exact .inr ⟨_,_,.let_ ok fit (.maps hit shape),PickChild.last size many,rfl,
+          expectedError cost slow bad.bad⟩
+    | action act plain hit _ bad =>
+      subst step
+      obtain ⟨_,_,sig⟩ := boundSignature hit
+      exact .inr ⟨_,_,.let_ ok fit (.action plain hit sig),.inr ⟨(),trivial,rfl⟩,rfl,bad⟩
 
 /-- Source of a bound visit. The budget and key come from the same
 generated state check, even for an adjusted or shared endpoint. -/
@@ -654,13 +694,10 @@ inductive RequestLimit (rs : RequestRoots st) : Cx → Span → BodyLimits.Tag �
       (why : ChildLimit 1000 (.job (rootCx st r) (afterPrefix b ys - 1)
         (if b then .action x else .value x)) owner loc t) :
       RequestLimit rs owner loc t
-  | action {r : Root} (member : RootAt rs j true r)
-      (body : r.fn.body = .mk (before ++ .let_ q ann v s :: after) y sp)
-      (ok : Eligible (rootCx st r) true q v)
-      (fit : Accepted (rootCx st r) v (restricted (rootCx st r) true v) ann w)
-      (plain : draw? v = none) (hit : boundKey (rootCx st r) v = some k)
-      (why : ChildLimit 1000 (.job (rootCx st r) (afterPrefix true before - 1)
-        (.action v)) owner loc t) :
+  | child {r : Root} {x : Stmt} (member : RootAt rs j b r)
+      (body : r.fn.body = .mk (before ++ x :: after) y sp)
+      (plan : Requirements.StatementPlan (rootCx st r) (afterPrefix b before) b x req)
+      (need : req.needs target) (why : ChildLimit 1000 target owner loc t) :
       RequestLimit rs owner loc t
 
 theorem RequestLimit.rejects {a s} (why : RequestLimit rs a s tag)
@@ -691,15 +728,10 @@ theorem RequestLimit.rejects {a s} (why : RequestLimit rs a s tag)
     rw [rootRun body] at pass
     exact why.stops (d := 998) active fit (suffixAfter pass)
   | tail member body why => exact why.rejects (member.tail selected ok body)
-  | action member body active fit plain hit why =>
+  | child member body plan need why =>
     have pass := member.scanned selected ok
     rw [rootRun body] at pass
-    have rest := suffixAfter pass
-    rw [operandsRun active fit] at rest
-    obtain ⟨_,run,_⟩ := BodyLimits.splitRun rest
-    obtain ⟨_,_,sig⟩ := boundSignature hit
-    rw [boundRun plain hit sig] at run
-    exact why.rejects (BodyLimits.splitRun run).choose_spec.2
+    exact why.rejects ((plan.passed (suffixAfter pass)).2 _ need)
 
 def Named (rs : RequestRoots st) (p : Problem) : Prop :=
   ∃ a s t, Located a s p ∧ p.kind = .limit t ∧ RequestLimit rs a s t
@@ -717,14 +749,23 @@ inductive OpenVisit (rs : RequestRoots st) (p : Problem) : Prop where
       (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b before)
       (bad : Stops 1000 (rootCx st r) (afterPrefix b before) b x p)
       (more : GuardRest 1000 (rootCx st r) b (afterPrefix b before) p x)
-      (followed : ∀ v, BoundJob (rootCx st r) b x v →
-        ChildRest 1000 (.job (rootCx st r) (afterPrefix b before - 1) (.action v)) p)
+      (followed : ProbeGap (rootCx st r) p b x ∨
+        ∃ req child, Requirements.StatementPlan (rootCx st r) (afterPrefix b before) b x req ∧
+          req.needs child ∧ child.state = st ∧ child.run 1000 = .error p ∧ ChildRest 1000 child p)
   | tail {r : Root} (first : FirstRoot rs j b r p) (body : r.fn.body = .mk ys y sp)
       (prior : Cleared 1000 (rootCx st r) (if b then 1000 else 999) b ys)
       (more : ChildRest 1000 (.job (rootCx st r) (afterPrefix b ys - 1)
         (if b then .action y else .value y)) p)
       (bad : visit 1000 (rootCx st r) (afterPrefix b ys - 1)
         (if b then .action y else .value y) = .error p)
+
+theorem OpenVisit.missingRecord (more : OpenVisit rs p) : p.kind = .missingRecord := by
+  cases more with
+  | bound _ _ rest | tail _ _ _ rest => exact rest.missingRecord
+  | statement _ _ _ _ _ followed =>
+    rcases followed with gap | ⟨_,_,_,_,_,_,rest⟩
+    · cases gap; assumption
+    exact rest.missingRecord
 
 theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
     (initial : st.callables.get? key = some (.action [] rs.state))
@@ -752,17 +793,15 @@ theorem visitFailure {key} (hc : Check.checkModel g m true = .ok st)
         | guard why => exact .inl ⟨_,loc,t,whereAt,eq,.guard first.member body why⟩
         | binding why => exact .inl ⟨_,loc,t,whereAt,eq,.binding first.member body why⟩
         | operand ok fit why => exact .inl ⟨_,loc,t,whereAt,eq,.operand first.member body ok fit why⟩
-      by_cases bound : ∃ v, BoundJob (rootCx st a) b x v
-      · obtain ⟨v,job⟩ := bound
-        obtain ⟨⟨q,ann,s,rfl,ok,w,fit⟩,bad⟩ := more.follow job
-        cases job with
-        | action plain hit =>
-          rcases childFailure (d := 1000) (child := .job (rootCx st a)
-              (afterPrefix true before - 1) (.action v)) hc selected bad with
-              ⟨_,_,_,loc,eq,why⟩ | rest
-          · exact .inl ⟨_,_,_,loc,eq,.action first.member body ok fit plain hit why⟩
-          exact .inr (.statement first body prior stop more (by intro v' job'; cases job'; exact rest))
-      exact .inr (.statement first body prior stop more fun v job => False.elim (bound ⟨v,job⟩))
+      rcases more.follow with gap | ⟨req,child,plan,need,same,err⟩
+      · exact .inr (.statement first body prior stop more (.inl gap))
+      change child.state = st at same
+      have check := hc.trans (congrArg Except.ok same.symm)
+      have roots' : ∃ rs', roots child.state = .ok rs' := by rw [same]; exact ⟨_,selected⟩
+      obtain ⟨_,found⟩ := roots'
+      rcases childFailure check found err with ⟨_,_,_,loc,eq,why⟩ | rest
+      · exact .inl ⟨_,_,_,loc,eq,.child first.member body plan need why⟩
+      exact .inr (.statement first body prior stop more (.inr ⟨_,_,plan,need,same,err,rest⟩))
     rcases childFailure (d := 1000) (child := .job (rootCx st a) (afterPrefix b ys - 1)
         (if b then .action y else .value y)) hc selected last with ⟨_,_,_,loc,eq,why⟩ | more
     · exact .inl ⟨_,_,_,loc,eq,.tail first.member body why⟩

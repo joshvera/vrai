@@ -830,6 +830,43 @@ theorem secondGuardLimit {c : BodyLimits.ScanCx} {d : Nat} {x y tail : Expr} {s 
     | throw <| IO.userError "absent scrutinee type should remain a missing record"
   IO.println "Checked nested statement prefix fuel and missing guard records"
 
+/-- An initial guard reaches its own value after the expected-type wrapper.
+The diagnostic retains the span of the expression. -/
+theorem initialGuardTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {x tail : Expr} {s a sp : Span} {ys : List Stmt}
+    (body : rs.initial.fn.body = .mk (.require (.mk (.try_ x) s) a :: ys) tail sp) :
+    RequestLimit rs (rootCx st rs.initial) s .resultTry := by
+  have slow : immediate (rootCx st rs.initial) (.mk (.try_ x) s) = false := by
+    unfold immediate
+    split <;> first | contradiction | rfl
+  refine .child (before := []) .initial body .guard rfl ?_
+  exact ⟨1000,_,.down (.expected (n := 998) slow) .here,.value (.terminal .result)⟩
+
+/-- A predicate let reaches the RHS as a value without a step-action probe. -/
+theorem predicateLetTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {j : Nat} {q} {x tail : Expr} {s a sp : Span} {ys : List Stmt}
+    (hit : rs.tests[j]? = some q)
+    (body : q.val.fn.body = .mk (.let_ drawName none (.mk (.try_ x) s) a :: ys) tail sp) :
+    RequestLimit rs (rootCx st q.val) s .resultTry := by
+  refine .child (before := []) (.predicate hit) body
+    (.let_ ⟨by intro h; contradiction,by intro h; contradiction⟩ .none
+      (.plain (by intro h; contradiction))) (.inl rfl) ?_
+  exact ⟨1000,_,.here,.value (e := .mk (.try_ x) s) (.terminal .result)⟩
+
+/-- Charging for the keys leaves just the expected-type wrapper
+and no fuel for the value at the last pick. -/
+theorem nextMapPick {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {keys vals dom tail : Expr} {a sp : Span} {ys : List Stmt}
+    (shape : Maps dom keys vals)
+    (size : BodyLimits.enumeration (rootCx st rs.next) keys = .ok (.closed 997))
+    (slow : immediate (rootCx st rs.next) vals = false)
+    (body : rs.next.fn.body = .mk (.let_ drawName none (drawLet dom) a :: ys) tail sp) :
+    RequestLimit rs (rootCx st rs.next) vals.sp .bodyFuel := by
+  refine .child (before := []) .next body
+    (.let_ ⟨fun _ _ => rfl,fun _ h => by contradiction⟩ .none (.maps rfl shape))
+    (PickChild.last size (by decide)) ?_
+  exact ⟨1000,_,.down (.expected (n := 0) slow) .here,.value (.spent (Nat.zero_le _))⟩
+
 /-- A later predicate occurrence still supplies a real refusal at its
 own tail, without requiring successful scans of earlier occurrences. -/
 theorem predicateTry {st : Check.St} {rs : BodyLimits.RequestRoots st}
@@ -965,7 +1002,8 @@ end Bindings
     ``Requirements.StatementPlan.passed, ``Requirements.stopAccounts,
     ``Frontier.missingRecord, ``ChildRest.missingRecord, ``secondGuardLimit,
     ``ControlRest.missingRecord, ``controlFailure, ``secondArmLimit,
-    ``GuardRest.follow, ``nestedCallLimit,
+    ``Requirements.inputRun, ``GuardRest.follow, ``OpenVisit.missingRecord, ``nestedCallLimit,
+    ``initialGuardTry, ``predicateLetTry, ``nextMapPick,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do

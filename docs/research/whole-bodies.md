@@ -489,14 +489,21 @@ pattern. An ordinary binding, a draw and a bound action select
 different children. `ChildRest.missingRecord` proves that the only
 remaining recursive failures are missing records.
 
-`OpenVisit` keeps the failed leaf of each such path with its original
-diagnostic. At a selected root, a failing statement can still
-require a recursive visit of its guard or operand. There is also a
-possible `DispatchGap` at the recorded path or method span. This case
-requires a conflict-free final lookup that disagrees with the checker's
-resolution write despite the surviving action signature.
-Proving named limits or checker impossibility for these cases remains
-necessary for `checkedCases`.
+[GuardRest.follow](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyVisitFailure.lean)
+connects a selected root's first failing statement to the same child
+paths. It preserves the expected-type wrapper on a guard, the destination
+on a converted RHS and the final pick on a closed map draw. For 997 keys
+at the first statement of the successor, the final pick has one unit for
+the wrapper and none for the value.
+
+[requestFailure](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLayoutSound.lean)
+proves that on a selected, checked request each reported limit has an
+independent source witness. The remaining `OpenVisit` cases are exactly
+the missing-record errors. Each keeps the failed child or a `DispatchGap`
+at the recorded path or method span. The latter requires a conflict-free
+final lookup that disagrees with the checker's resolution write despite
+the surviving action signature. Ruling out missing records on checked
+inputs remains necessary for `checkedCases`.
 
 `experimental-whole-batch` audits [the composition proofs](../../formal/Pipeline/scripts/WholeBodyFamiliesTest.lean)
 and evaluates a guarded record update at fields 1, 2 and 3. Switching the
