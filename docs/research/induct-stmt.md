@@ -1243,7 +1243,7 @@ equation for the initializer in both statement modes. It derives the
 checked scrutinee type, layout and arm plan from the selected scan.
 The result read follows from slot survival and the supplied layout.
 The conversion marker, caller frame, fuel bound, recursive translations
-and two setup intervals (`Registration.HeaderChecks`) remain inputs.
+and callable registration (`Registration.CallChecks`) remain inputs.
 
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
@@ -1377,10 +1377,16 @@ passes preserve the full pattern table. `Runs.constantInterval` follows
 the two committed constant loops, using the declaration unit for the
 type and the assignment unit for the value. A control checks both
 units with matches in the type bound and the supplied value.
-`Inputs.translateLet` and `matchLetReads` still require intervals for
-type definitions and callable signatures. The gate checks a constant match that
+`Inputs.translateLet` and `matchLetReads` still require the callable interval.
+The gate checks a constant match that
 binds during setup, leaving the selected site empty until init runs.
 Moving only the constant binder to the init site fails selection.
+
+Before type definitions, `Runs.beforeTypes` uses the installed names,
+generic types and constant rows. Specs are still absent. The definition
+walk covers struct fields, positional and named constructor arguments,
+empty constructors and aliases. The gate observes four bound patterns
+in the definition pass and none during name reservation.
 
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`

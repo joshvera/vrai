@@ -84,21 +84,24 @@ theorem expressionInterval {s t : St} {d e hint val}
   obtain ⟨next,steps⟩ := intrinsic.walk run ⟨expressionActive c s,backed⟩
   exact ⟨next.2,steps⟩
 
+theorem namedWalk {k : Focus} (support : Tables (site c sp) c.st) (name : Ident) :
+    SiteWalk c sp k (Check.namedType name) := by
+  unfold Check.namedType
+  apply Alias.byName
+  intro i lt key nm
+  cases i with
+  | zero => intro _ _ _ h; rw [Check.typeNamedAt.eq_def] at h; contradiction
+  | succ i =>
+    have work := Alias.supportedBounds (k := k) (d := checkDepth+3) support (by omega)
+    exact atSite ((work.targets support (by omega)).chain support (by omega) (by omega))
+
 /-- The receiver uses namedType at the full checker depth. Only an
 uncached alias target can demand a recursive type check here. -/
 theorem ownerAtVisit {g m} {w : History g m c.st}
     (mem : v ∈ w.visits) (support : Tables (site c sp) c.st) : OwnerSteps c sp v := by
   intro name pair t z _ run
   let k := expressionFocus c (v.job.localState v.before)
-  have walk : SiteWalk c sp k (Check.namedType name) := by
-    unfold Check.namedType
-    apply Alias.byName
-    intro i lt key nm
-    cases i with
-    | zero => intro _ _ _ h; rw [Check.typeNamedAt.eq_def] at h; contradiction
-    | succ i =>
-      have work := Alias.supportedBounds (k := k) (d := checkDepth+3) support (by omega)
-      exact atSite ((work.targets support (by omega)).chain support (by omega) (by omega))
+  have walk := namedWalk (k := k) support name
   exact (walk run ⟨expressionActive c _,backedOfReady (Sites.Ready.visit mem)⟩).2
 
 theorem OwnerSteps.owner {o y} (steps : OwnerSteps c sp v)

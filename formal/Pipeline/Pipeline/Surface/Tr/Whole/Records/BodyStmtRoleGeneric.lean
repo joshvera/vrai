@@ -73,7 +73,7 @@ end SiteWalk
 
 namespace Alias
 
-private theorem cache {f : St → St}
+theorem cache {f : St → St}
     (roles : ∀ s, (f s).patternRoles = s.patternRoles)
     (keep : ∀ s, Ready c k s → Ready c k (f s)) :
     SiteWalk c sp k (modify f : M Unit) := by
@@ -141,7 +141,7 @@ theorem constantType {key loc} (support : Tables (site c sp) c.st)
     exact SiteWalk.ret _
   · exact atSite (Walks.failure _)
 
-private theorem fields {ds : List _root_.Surface.FieldDecl} (ty : AtHome c sp k n home)
+theorem fields {ds : List _root_.Surface.FieldDecl} (ty : AtHome c sp k n home)
     (src : Good (quiet k.key home) ds) (away : Good ((site c sp).home home) ds) :
     SiteWalk c sp (quiet k.key home) (do
       let mut out : List Check.Field := []

@@ -11,26 +11,77 @@ open BodyLayout.ConstantRows
 variable {c : Cx} {sp : Span} {s t : St} {ks : List String}
   {g : Graph} {m : String} {w : History g m c.st}
 
-theorem Runs.ready (ph : Phases w) (r : Runs w.source ph.declared)
-    (init : State ((site c sp).home 0) w.source) :
-    Ready c (modelFocus c 0) r.installed := by
+theorem Runs.suppliedLocated {ph : Phases w} (r : Runs w.source ph.declared) :
+    Pass.Located r.supplied := by
   have start : Pass.Located w.source := by
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
     simp [Pass.Located,BodyEntry.recordingStart]
   have named := (Pass.Safe.declareTypes _ (.refl _) r.names).located start
-  have assigned := (Pass.installConstants r.constants).2.2.1 named
-  have defs := (Pass.Safe.checkGivens.progress r.givens).trans
-    (Pass.Safe.defineTypes _ (.refl _) r.types)
+  exact (Pass.Safe.checkGivens.progress (b := true) r.givens).located
+    ((Pass.installConstants r.constants).2.2.1 named)
+
+private theorem ordinaryReady (mode : Mode.ofState s = (modelFocus c 0).mode) (back : Backed c s) :
+    Ready c (modelFocus c 0) s := by
+  refine ⟨Want.resumeSources (Tables.inactive _ ?_) mode,back⟩
+  intro j live
+  have bad : none = some c.key := live.2
+  contradiction
+
+theorem Runs.ready (ph : Phases w) (r : Runs w.source ph.declared)
+    (init : State ((site c sp).home 0) w.source) :
+    Ready c (modelFocus c 0) r.installed := by
+  have defs := Pass.Safe.defineTypes _ (.refl _) r.types
   have after : Pass.Progress true r.registered r.installed :=
     (Pass.Safe.declareDerived.progress r.fields).trans (Pass.Safe.declareSpecs.progress r.specs)
-  have located := ((Pass.declare r.calls).after after).located (defs.located assigned)
-  refine ⟨Want.resumeSources (Tables.inactive _ ?_) (r.headerState init).mode,?_⟩
-  · intro j live
-    have bad : none = some c.key := live.2
-    contradiction
-  · intro pos support
-    exact transfer support (((Log.Safe.defineConsts.run r.values).tables.symm).trans
-      ((Log.sequence ph).history w.completed).tables.symm) located
+  have located := ((Pass.declare r.calls).after after).located (defs.located r.suppliedLocated)
+  apply ordinaryReady (r.headerState init).mode
+  intro pos support
+  exact transfer support ((Log.Safe.defineConsts.run r.values).tables.symm.trans
+    ((Log.sequence ph).history w.completed).tables.symm) located
+
+/-- Before the type-definition pass, specs are still empty. Names,
+generics, and constants already have their installed lookup tables.
+Impl rows are justified by their own source locations. -/
+theorem Runs.beforeTypes (ph : Phases w) (r : Runs w.source ph.declared)
+    (init : State ((site c sp).home 0) w.source) :
+    Ready c (modelFocus c 0) r.supplied := by
+  have named := (typeHeaders init r.names).1
+  have assigned := (constHeaders named r.constants).1
+  apply ordinaryReady (givenHeaders assigned r.givens).1.mode
+  intro pos support
+  have src := (r.ready ph init).2 pos support
+  have after : Pass.Progress true r.registered r.installed :=
+    (Pass.Safe.declareDerived.progress r.fields).trans (Pass.Safe.declareSpecs.progress r.specs)
+  have frame := (Pass.declare r.calls).after after
+  have stable := frame.trail.env
+  have files : Files (site c pos) r.defined.units := by rw [← stable.units]; exact src.files
+  have spec : r.supplied.specs = ∅ := by
+    have a : r.named.specs = w.source.specs := congrArg Prod.snd (SameRoles.declareTypes rfl r.names)
+    have b : r.assigned.specs = r.named.specs :=
+      congrArg Prod.snd (SameRoles.declareConsts false rfl r.constants)
+    rw [givenState rfl r.givens,b,a,recordingStartOfStable (w := w) (resolvedInputStability w)]
+    rfl
+  have eq := (Log.Safe.defineTypes.run r.types).tables
+  simp only [Log.indexes,↓reduceIte,Option.some.injEq,Prod.mk.injEq] at eq
+  obtain ⟨⟨units,consts,names,structs,types,_,model,_⟩,_⟩ := eq
+  rw [units] at files
+  have located := r.suppliedLocated
+  constructor
+  · rw [← names,← stable.names]; exact src.names
+  · rw [← consts,← show r.installed.consts = r.defined.consts from congrArg Prod.fst frame.plan]
+    exact src.consts
+  · rw [← structs,← stable.generic]; exact src.structs
+  · rw [← types,← frame.tables.generic]; exact src.types
+  · rintro key xs hit ⟨u,i⟩ mem
+    exact (files u).1 (.impl i) (located.1 key xs hit u i mem).2
+  · rintro ⟨u,i⟩ mem
+    exact (files u).1 (.impl i) (located.2.1 u i mem).2
+  · rw [← model,← show r.installed.model = r.defined.model from
+      congrArg BodyLimits.Cache.Source.model stable.input]
+    exact src.model
+  · rw [spec]; exact Good.emptyTable
+  · intro _ v _; cases v <;> exact True.intro
+  · exact files
 
 abbrev Keep (c : Cx) (sp : Span) :=
   Carries (policy c sp) (Ready c (modelFocus c 0))

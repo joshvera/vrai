@@ -3534,11 +3534,11 @@ theorem matchLetReads {rs : RequestRoots st} {act d b xs tail n Γ c z u v w pat
       (.let_ pat ann (.mk (.match_ x arms) s) pos :: xs) tail n Γ c)
     (start : BeforeRhs (p := pat) act d b ann (.mk (.match_ x arms) s) w z)
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run z = .ok (v,u))
-    (checks : Registration.HeaderChecks (scanCx c))
+    (checks : Registration.CallChecks (scanCx c))
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms) :
     slot (scanCx c) p.sp z = none ∧ slot (scanCx c) p.sp c.st = slot (scanCx c) p.sp u := by
   obtain ⟨_,pre,post⟩ := matchIntervals selected here start run
-    (Registration.phases (by
+    (Registration.withDefinitions (by
       change BodyLimits.SpanInjective c.st
       rw [here.finalState]
       exact BodyLimits.roots_spanInjective selected) checks) mem (fun _ => patternCost p)
@@ -4225,6 +4225,32 @@ open BodyHistory.Slots in
       unless collision do throw <| IO.userError "disjoint constant blocked selection"
     | _ => throw <| IO.userError "unexpected constant occurrence diagnostic"
   IO.println "Checked declaration writes before the selected match-let and rejected a shared pattern slot"
+  let rangeAt := fun (i : Nat) =>
+    let lo : SExpr := .mk (.match_ (.mk (.bool true) ⟨i+6,i+10⟩)
+      [.mk (bindAt "x" (i+13)) (.mk (.int 0) ⟨i+18,i+19⟩) ⟨i+13,i+19⟩]) ⟨i,i+21⟩
+    TypeExpr.mk (.range lo (.mk (.int 1) ⟨i+24,i+25⟩) true) ⟨i,i+25⟩
+  let typeItems : List _root_.Surface.Item := [
+    .struct ⟨⟨"Box",6400,6403⟩,[],[⟨⟨"value",6404,6409⟩,rangeAt 6412,6404,6437⟩],[],6393,6439⟩,
+    .type ⟨⟨"Choice",6446,6452⟩,[],.variant [
+      ⟨⟨"Empty",6455,6460⟩,.none,6455,6460⟩,
+      ⟨⟨"One",6463,6466⟩,.positional [rangeAt 6467],6463,6493⟩,
+      ⟨⟨"Two",6496,6499⟩,.named [⟨⟨"v",6502,6503⟩,rangeAt 6505,6502,6530⟩],6496,6532⟩],
+      6441,6533⟩,
+    .type ⟨⟨"Limit",6540,6545⟩,[],.alias (rangeAt 6548),6535,6574⟩]
+  let typesIn : Check.St :=
+    { units := #[{ (default : Check.SrcUnit) with file := ⟨typeItems⟩ }]
+      model := default, record := true }
+  let .ok ((),reserved) := Check.declareTypes.run typesIn
+    | throw <| IO.userError "type reservations failed"
+  let .ok ((),defined) := Check.defineTypes.run reserved
+    | throw <| IO.userError "field, payload or alias type failed"
+  unless reserved.patternRoles.isEmpty && defined.patternRoles.size == 4 &&
+      (defined.patternRoles.get? (none,0,5347,5348)).isNone do
+    throw <| IO.userError "range patterns escaped the type-definition interval"
+  for i in [6412,6467,6505,6548] do
+    unless defined.patternRoles.get? (none,0,i+13,i+14) == some (.bool,.binding) do
+      throw <| IO.userError s!"missing pattern in the range at {i}"
+  IO.println "Checked range pattern visits in fields, payloads and aliases during type definition"
 
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
@@ -4882,6 +4908,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Registration.valueLoop,
   ``BodyStmt.Guard.Observed.Registration.Runs.constantInterval,
   ``BodyStmt.Guard.Observed.Registration.phases,
+  ``BodyStmt.Guard.Observed.Registration.Runs.beforeTypes,
+  ``BodyStmt.Guard.Observed.Registration.definitions,
+  ``BodyStmt.Guard.Observed.Registration.withDefinitions,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

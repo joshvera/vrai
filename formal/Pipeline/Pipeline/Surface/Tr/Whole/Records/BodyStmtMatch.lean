@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleConstants
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleDefinitions
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleNested
@@ -1368,7 +1368,7 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
     (budget : n-charge c s ≤ fuel)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (output : lay st layDepth v.ty = some τ)
-    (checks : Guard.Observed.Registration.HeaderChecks (scanCx c)) :
+    (checks : Guard.Observed.Registration.CallChecks (scanCx c)) :
     ∃ term, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.match_ x arms) s) = .ok ⟨τ,term⟩ := by
   obtain ⟨i,r,m,depth,trace⟩ := BodyExpr.traceExpr run
@@ -1376,7 +1376,7 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
   subst i
   obtain ⟨y,a,first,schedule⟩ := BodyExpr.matchRun trace.body
   have outside : Guard.Observed.PhaseInputs (scanCx c) :=
-    Guard.Observed.Registration.phases (by
+    Guard.Observed.Registration.withDefinitions (by
       change BodyLimits.SpanInjective c.st
       rw [here.finalState]
       exact BodyLimits.roots_spanInjective selected) checks

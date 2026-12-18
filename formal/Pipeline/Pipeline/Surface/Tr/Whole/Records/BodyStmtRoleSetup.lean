@@ -16,7 +16,9 @@ set_option maxHeartbeats 2500000
 set_option maxRecDepth 4096
 
 variable {base : St}
-local notation "Same" => Keeps (fun z => z.patternRoles = base.patternRoles)
+-- Before specs are installed, an earlier lookup can use only the files.
+local notation "Same" => Keeps (fun z =>
+  (z.patternRoles,z.specs) = (base.patternRoles,base.specs))
 
 open Lean Elab Tactic in
 local elab "keep_roles" : tactic => do
@@ -90,7 +92,8 @@ theorem SameRoles.declareDerived : Same (Check.declareDerived) := by
   unfold Check.declareDerived
   keep_roles
 
-theorem SameRoles.declareSpecs : Same (Check.declareSpecs) := by
+theorem SameRoles.declareSpecs : Keeps (fun z => z.patternRoles = base.patternRoles)
+    Check.declareSpecs := by
   unfold Check.declareSpecs
   keep_roles
 
@@ -101,14 +104,14 @@ theorem reserved {a b}
     (types : Check.declareTypes.run s = .ok ((),a))
     (consts : (Check.declareConsts false).run a = .ok ((),b))
     (givens : Check.checkGivens.run b = .ok ((),t)) : Interval c sp s t :=
-  .seq (unchanged types (SameRoles.declareTypes rfl types))
-    (.seq (unchanged consts (SameRoles.declareConsts false rfl consts))
+  .seq (unchanged types (congrArg Prod.fst (SameRoles.declareTypes rfl types)))
+    (.seq (unchanged consts (congrArg Prod.fst (SameRoles.declareConsts false rfl consts)))
       (unchanged givens (congrArg St.patternRoles (givenState rfl givens))))
 
 /-- Derived fields and specs are installed between signatures and values. -/
 theorem installed {a} (derived : Check.declareDerived.run s = .ok ((),a))
     (specs : Check.declareSpecs.run a = .ok ((),t)) : Interval c sp s t :=
-  .seq (unchanged derived (SameRoles.declareDerived rfl derived))
+  .seq (unchanged derived (congrArg Prod.fst (SameRoles.declareDerived rfl derived)))
     (unchanged specs (SameRoles.declareSpecs rfl specs))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed.Registration
