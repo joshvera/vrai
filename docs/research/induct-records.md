@@ -3532,6 +3532,13 @@ index. The empty-set control derives the nonempty sibling's earlier
 visit from the selected match and proves the first body's expectation
 is present.
 
+## Checkpoint 361
+
+`checkedPathObservation` recovers the actual probe and role-table
+update for a binding or a nullary constructor. It covers later
+alternatives via the existing export proof. An update preserves an
+earlier entry, so this result alone does not identify the final lookup.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

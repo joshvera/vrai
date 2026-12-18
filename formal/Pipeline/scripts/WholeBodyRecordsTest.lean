@@ -3473,6 +3473,18 @@ example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
     | here => exact ⟨scr.ty,a,pat,m,_,v,y,path,run,child⟩
     | next _ _ _ _ _ stop => cases stop
 
+-- A later alternative that bound a name attempted the binding
+-- observation even if the checker already had a role at that key.
+example {b z : Check.St} {p : _root_.Surface.Path} {s : Span} {t : Check.Ty}
+    {d : Nat} {names : Exports}
+    (checked : (Check.patternAt (d+1) (.mk (.path p) s) t (some names)).run b =
+      .ok (.bind,z)) :
+    ∃ m, (BodyStmt.Guard.bare d p t).run b = .ok (none,m) ∧
+      z.patternRoles = m.observePattern s t .binding := by
+  rcases checkedPathObservation checked with ⟨m,miss,_,write⟩ | ⟨_,_,_,_,_,_,bad,_⟩
+  · exact ⟨m,miss,write⟩
+  cases bad
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5122,6 +5134,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmLeaf.stepSource,
     ``ArmLeaf.valueSource,
     ``Visit.patternAtIndex,
+    ``checkedPathObservation,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

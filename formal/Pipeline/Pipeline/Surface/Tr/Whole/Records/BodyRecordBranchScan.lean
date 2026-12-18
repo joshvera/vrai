@@ -200,6 +200,47 @@ theorem PatternPath.tupleReplay {rs : BodyLimits.RequestRoots st} {ps ts s pat z
   refine ⟨_,_,_,_,_,before,.tuple parent position before,child,tail,?_⟩
   exact replayField (bind := false) .tuple pass (by rw [position]; simp)
 
+open BodyStmt.Guard (bare probeThen) in
+/-- Recover the attempted observation at the actual checker state.
+Insertion keeps any earlier recording at the same key. -/
+theorem checkedPathObservation {p : _root_.Surface.Path} {bound pat z}
+    (checked : (Check.patternAt (d+1) (.mk (.path p) pos) t bound).run b = .ok (pat,z)) :
+    (∃ m, (bare d p t).run b = .ok (none,m) ∧ pat = .bind ∧
+      z.patternRoles = m.observePattern pos t .binding) ∨
+    ∃ i m cs w, (bare d p t).run b = .ok (some (t,i),m) ∧
+      (Check.variantCtors t).run m = .ok (cs,w) ∧ pat = .ctor i [] ∧
+      z.patternRoles = w.observePattern pos t (.ctor t i) := by
+  have run := replayPattern checked
+  rw [Check.patternAt.eq_def] at run
+  obtain ⟨_,_,read,flow⟩ := BodyHistory.bindRun run
+  dsimp only at flow
+  rw [probeThen] at flow
+  obtain ⟨opt,m,probe,rest⟩ := BodyHistory.bindRun flow
+  have resolve : (bare d p t).run b = .ok (opt,m) := by
+    rw [bare,StateT.run_bind,read]
+    exact probe
+  cases opt with
+  | none =>
+    obtain ⟨_,_,get,rest⟩ := BodyHistory.bindRun rest
+    cases get
+    split at rest
+    · obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun rest; contradiction
+    cases rest
+    exact .inl ⟨m,resolve,rfl,rfl⟩
+  | some pair =>
+    obtain ⟨vt,i⟩ := pair
+    obtain ⟨cs,w,table,after⟩ := BodyHistory.bindRun rest
+    split at after
+    · obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun after; contradiction
+    rename_i good
+    have eq : vt = t := Classical.byContradiction fun diff =>
+      good (Bool.or_eq_true_iff.mpr (.inr (bne_iff_ne.mpr diff)))
+    subst vt
+    split at after
+    · cases after
+      exact .inr ⟨i,m,cs,w,resolve,table,rfl,rfl⟩
+    contradiction
+
 /-- The original pattern produced the checker state for this child.
 Expansion retains the exact source index and checked expectation. -/
 structure ArmSource (st : St) (d : Nat) (b : St) (e : SExpr) (xs : Arms)
