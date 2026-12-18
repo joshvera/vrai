@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodyRecords
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingFrame
 
 /-! F0019, #440. Apply the expression and record cases at the checker
 depth of each occurrence. The remaining laws are proof obligations.
@@ -851,20 +852,85 @@ theorem ordinarySibling {a : Address} {l p q : V}
       exact ⟨d,x,t,rfl,body,(innerWrites body inner).1,
         fun supported => (ordinaryInner body inner plain supported).2⟩
 
+/-- Per-value condition for the committed interval traversal. A keyed
+stamp can share its coordinates with an ordinary observation. -/
+def OrdinarySite (j : Nat) (sp : Span) (u : St) (e : SExpr) : Prop :=
+  (u.inMono || u.synthetic) = true ∨ (u.cur,e.sp.lo,e.sp.hi) ≠ (j,sp.lo,sp.hi)
+
+/-- The pilot's direct descent supplies source span separation alone. -/
+theorem OrdinarySite.other {j sp} (apart : e.sp ≠ sp) : OrdinarySite j sp u e := by
+  right
+  intro eq
+  exact apart (congrArg (fun p => Span.mk p.1 p.2) (Prod.mk.inj eq).2)
+
+/-- The body may temporarily visit another unit or recording owner.
+Use its entry support at the actual stamping point. -/
+theorem OrdinarySite.ofBody {a : Address}
+    (body : (Check.exprBodyAt i e w).run b = .ok (r,u))
+    (plain : a.owner = none) (supported : Good (⟨a,Mode.ofState b⟩ : Focus) e) :
+    OrdinarySite a.unit a.span u e := by
+  rw [← intrinsicMode body] at supported
+  cases keyed : (u.inMono || u.synthetic) with
+  | true => exact .inl keyed
+  | false => exact .inr (ordinaryApart body plain supported keyed)
+
+/-- One interval can carry the ordinary type and coercion together. -/
+def ordinaryPair (j : Nat) (sp : Span) (s : St) :=
+  (ordinaryType s j sp,ordinaryWant s j sp)
+
+theorem Trace.ordinaryPairEq {j sp} (trace : Trace i b e w r u v z)
+    (site : OrdinarySite j sp u e) : ordinaryPair j sp z = ordinaryPair j sp u := by
+  rcases site with keyed | ne
+  · obtain ⟨ty,want⟩ := trace.keyedOrdinary keyed
+    simp [ordinaryPair,ordinaryType,ordinaryWant,ty,want]
+  · have other := trace.otherSite (key := "") (u := j) (sp := sp) ne
+    exact congrArg (fun x => (x.1,x.2.2.1)) other
+
 /-- Use actual mode support for both observations. A direct site
 must be disjoint only when it can write the ordinary table. -/
 theorem Trace.ordinarySuffix {a : Address} (trace : Trace i b e w r u v z)
     (plain : a.owner = none) (supported : Good (⟨a,Mode.ofState u⟩ : Focus) e) :
     ordinaryType z a.unit a.span = ordinaryType u a.unit a.span ∧
     ordinaryWant z a.unit a.span = ordinaryWant u a.unit a.span := by
-  cases keyed : (u.inMono || u.synthetic) with
-  | true =>
-    obtain ⟨ty,want⟩ := trace.keyedOrdinary keyed
-    simp [ordinaryType,ordinaryWant,ty,want]
-  | false =>
-    have ne := ordinaryApart trace.body plain supported keyed
-    have other := trace.otherSite (key := "") (u := a.unit) (sp := a.span) ne
-    exact ⟨congrArg Prod.fst other,congrArg (fun x => x.2.2.1) other⟩
+  rw [intrinsicMode trace.body] at supported
+  exact Prod.mk.inj (trace.ordinaryPairEq (.ofBody trace.body plain supported))
+
+namespace Ordinary
+open BodyHistory.RecordingFrame
+open _root_.Surface.Check (M)
+variable {a : Address} {j : Nat} {sp : Span}
+
+/-- Delegate whole calls only with pointwise preservation at the
+actual start state. For value suffixes, allow keyed writes as well
+as writes whose coordinates differ. -/
+def policy (j : Nat) (sp : Span) : Policy where
+  checked f s := ∀ ⦃x t⦄, f.run s = .ok (x,t) → ordinaryPair j sp t = ordinaryPair j sp s
+  value s _ x _ _ := OrdinarySite j sp s x
+
+theorem keep (interval : CommittedInterval (policy j sp) b z) :
+    ordinaryPair j sp z = ordinaryPair j sp b := by
+  refine frame (p := policy j sp) (slot := ordinaryPair j sp) ⟨fun run ok => ok run,?_⟩ interval
+  intro _ _ _ _ _ _ _ _ _ visit _ _ site
+  exact visit.ordinaryPairEq site
+
+/-- Close a value interval from its body interval and caller support.
+The entry mode is sufficient even when the body crosses declarations. -/
+theorem finish (trace : Trace i b e w r u v z) (plain : a.owner = none)
+    (supported : Good (⟨a,Mode.ofState b⟩ : Focus) e)
+    (before : CommittedInterval (policy a.unit a.span) b u) :
+    CommittedInterval (policy a.unit a.span) b z :=
+  complete trace before (fun _ _ => OrdinarySite.ofBody trace.body plain supported)
+
+/-- Use the shared direct recursion once for both observations. -/
+theorem direct {leaf : SExpr → Prop} (shape : Direct leaf e)
+    (base : ∀ {x i w}, leaf x → Good (localFocus sp) x →
+      RecordingFrame.Keeps (policy j sp) (Check.exprAt i x w))
+    (source : Good (localFocus sp) e)
+    (run : (Check.exprAt i e w).run b = .ok (v,z)) :
+    ordinaryPair j sp z = ordinaryPair j sp b :=
+  keep (shape.keeps base (fun apart => OrdinarySite.other apart) source run)
+
+end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.
 The start is empty and neither the recursion check nor the effects

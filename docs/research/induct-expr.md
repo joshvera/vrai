@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 101
+# F0019 expression induction, #440 checkpoint 102
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,28 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 102, shared recording intervals
+
+Merged the induct-quant pilot at `d01552ed`. Its generic
+`RecordingFrame.Policy`, `complete`, `Direct.keeps` and `frame`
+fit the expression proofs. The pilot's `ordinaryPolicy` requires
+distinct coordinates. An instance can use the same unit and span
+as an ordinary slot, so `Ordinary.policy` accepts either a keyed
+stamp or distinct coordinates. It observes the ordinary type and
+coercion together. A whole subcall must preserve this pair at its
+actual input state.
+
+`Ordinary.finish` consumes entry support and a committed interval
+for the intrinsic body. `Ordinary.direct` uses the shared recursion
+for receivers, tuples and ranges. The audited `keyedLiteralFrame`
+applies the policy to an Int literal checked against Nat, observing
+the very same address in the ordinary tables.
+
+The pilot still needs to cover the checker schedule from `w.source`
+through `p.drained`. The inputs to `OrdinaryFrame` are unchanged.
+There are 21 open obligations, including `flatArithmeticRecording`
+and `booleanMeet`.
 
 ### Checkpoint 101, recording mode at the intrinsic stamp
 

@@ -14,6 +14,27 @@ import Pipeline.Surface.Tr.Whole.Records.BodyExprMatch
 the local, incomplete case split. -/
 open Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
 
+-- A keyed literal may narrow at exactly the protected ordinary address.
+-- The intrinsic body returns immediately, so the interval begins at entry.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem keyedLiteralFrame {b z : Check.St} {i : Nat} {sp : Span} {n : Int} {v : Check.V}
+    {name : String} (owner : b.within = some name) (keyed : (b.inMono || b.synthetic) = true)
+    (run : (Check.exprAt i (.mk (.int n) sp) (some .nat)).run b = .ok (v,z)) :
+    ordinaryPair b.cur sp z = ordinaryPair b.cur sp b := by
+  obtain ⟨d,r,u,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ d =>
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [Surface.Expr.k] at body
+    cases body
+    refine Ordinary.keep (Ordinary.finish (a := ⟨b.cur,none,sp,none,none⟩) trace rfl ?_ .empty)
+    right
+    intro live
+    have bad := live.2
+    simp [BodyHistory.Slots.Mode.owner,BodyHistory.Slots.Mode.ofState,keyed,owner] at bad
+
 -- A nested operand at two different enclosing checks uses the same
 -- occurrence, even though the boundary can have an expected type.
 open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -326,6 +347,9 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Trace.keyedOrdinary, ``Trace.ordinarySuffix,
     ``ordinaryInner, ``ordinarySibling,
     ``intrinsicMode,
+    ``OrdinarySite.other, ``OrdinarySite.ofBody, ``Trace.ordinaryPairEq,
+    ``Ordinary.keep, ``Ordinary.finish, ``Ordinary.direct,
+    ``keyedLiteralFrame,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
