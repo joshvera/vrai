@@ -89,6 +89,29 @@ example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} (input : Open Φ σ)
   change QueueAt c t input (k+2) _ (k+1) (.mk (.mk (.or [.mk .wild s]) s) body s :: rest) at first
   exact QueueAt.expand first
 
+-- The next alternative has spent one step on expansion and one
+-- on the conditional test. Its own check supplies the constructor reads.
+example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {F : TypedTLA.TyEnv → Type}
+    {alg : Alg Φ F} {out : Out Φ F} {st b u z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e body : SExpr} {s pos sp : Span} {p q : Pattern} {rest : Arms} {k d Γ c}
+    {v : Check.V} {r : PRes Φ}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e (.mk (.mk (.or [p,q]) s) body pos :: rest)) sp) z (k+3+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (lay : Front.lay c.st Front.layDepth v.ty = some σ)
+    (single : ∀ ps a, p ≠ Pattern.mk (.or ps) a)
+    (first : matchPat .testing (k+1) c p v.ty σ (fun _ => varAt c.matchVar σ) = .ok r)
+    (test : r.isTrue = false) (scan : BodyLimits.pattern c false k v.ty q = .ok ()) :
+    Matched (Γ.extend c.matchVar σ) c k q v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) := by
+  have initial := QueueAt.start (c := c) (t := v.ty)
+    (input := fun _ => varAt (Φ := Φ) c.matchVar σ) (n := k+3)
+    (xs := .mk (.mk (.or [p,q]) s) body pos :: rest)
+  have expanded : QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) (k+3)
+      (.mk (.mk (.or [p,q]) s) body pos :: rest) (k+2)
+      (.mk p body pos :: .mk q body pos :: rest) := .expand initial
+  exact stepQueuePlan selected reached expr lay (.next expanded single first test) scan
+
 -- Pick the second field by shorthand, then rename the first.
 -- The second projection still reads the original pair.
 example {Φ : TypedTLA.FnTyEnv} (s : Span) (c : Cx) (Γ : TypedTLA.TyEnv) :
@@ -167,11 +190,11 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``QueueAt.budget, ``OrderedInput.ordered, ``sequentialValue, ``flatValueDispatch,
     ``probeSlots, ``payloadReady, ``actionPayload,
     ``replayPattern,
-    ``ArmContext.scan, ``AlternativeRuns.site, ``ArmContext.expand, ``QueueAt.lookups, ``queuePlan,
+    ``ArmContext.scan, ``AlternativeRuns.site, ``ArmContext.expand, ``QueueAt.sites, ``QueueAt.lookups, ``queuePlan,
     ``InferenceOrder.bounds, ``ValuePath.room, ``valueArmLookups,
     ``valueArmPlan,
     ``ArmScan.failure,
-    ``stepArmLookups, ``stepArmPlan,
+    ``stepArmLookups, ``stepArmPlan, ``QueueAt.stepLookups, ``stepQueuePlan,
     ``armPattern, ``orderedActions, ``sequentialStep, ``boundWrite,
     ``checkedBounds, ``scannedRange, ``predicatePlan,
     ``Short.slot, ``suppliedRow, ``flatLayouts, ``flatStep, ``flatFailure, ``retryStep,

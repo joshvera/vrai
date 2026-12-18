@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordActions
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordReplay
 
 /-! F0019, #440. Locate each source arm in the selected action. Earlier
 branches can allocate types, and later branches can extend the tables
@@ -185,34 +185,17 @@ private theorem prepend {a m y next : St} {pat : IPat}
   simp only [stepPrefix,List.forIn_cons,bind_assoc,StateT.run_bind,one,okBind,StateT.run_pure]
   exact later
 
-/-- One source occurrence supplies the constructor reads on a successful
-scan and excludes a missing recording on a failed one. -/
-structure ArmScan (c : Cx) (d : Nat) (a : St) (p : Pattern) (t : CTy) (budget : Nat) : Prop where
-  known : BodyLayout.PatternKnown c p t
-  lookups : ∀ {k}, k ≤ budget → BodyLimits.pattern c false k t p = .ok () →
-    BodyStmt.Guard.Lookups c d a p t
-
-theorem ArmScan.failure {a : St} {k : Nat} {problem : BodyLimits.Problem}
-    (site : ArmScan c d a p t n)
-    (bad : BodyLimits.pattern c false k t p = .error problem) :
-    ∃ loc tag, BodyLayout.Located c loc problem ∧ problem.kind = .limit tag ∧
-      BodyLayout.PatternIssue c false k t p loc (.limit tag) := by
-  obtain ⟨loc,atSite,issue⟩ := BodyLayout.patternFailure bad
-  rcases issue.kinds with missing | ⟨tag,eq⟩
-  · exact False.elim (site.known issue missing)
-  exact ⟨loc,tag,atSite,eq,eq ▸ issue⟩
-
 /-- Split at the specified occurrence, even if two source arms coincide.
 Keep both the checked prefix and the state delivered to the branch. -/
 private theorem atArm (reg : BodyStmt.Guard.Registry c.st)
+    (home : c.unit < c.st.units.size) (clear : c.st.opaqueTys = [])
     (runs : ArmRuns d t state sp b seen (pre ++ .mk p body s :: rest) z)
     (valid : Index.State (extent b) b) (arg : Good (extent b) t)
     (result : Good (extent b) state) (unit : b.cur = c.unit) (after : Pass.Tables z c.st) :
     ∃ q a pat m y, (stepPrefix d t state pre).run b = .ok ((),q) ∧
       Check.enter.run q = .ok ((),a) ∧ (Check.patternAt d p t none).run a = .ok (pat,m) ∧
       (Check.stepBranchAt d body state).run m = .ok ((),y) ∧
-      BodyStmt.Guard.Prefixes c d a p t ∧
-      (c.unit < c.st.units.size ∧ c.st.opaqueTys = [] → BodyLayout.PatternKnown c p t) := by
+      ArmContext c a m t := by
   induction pre generalizing b seen with
   | nil =>
     cases runs with
@@ -221,8 +204,7 @@ private theorem atArm (reg : BodyStmt.Guard.Registry c.st)
         ((Pass.Safe.leave.tables leave).trans ((armTables later).trans after))
       obtain ⟨le,ok,_⟩ := Index.Safe.enter (Extent.refl _) valid enter
       have cur := (Pass.Safe.enter.progress (b := true) enter).cur.trans unit
-      exact ⟨_,_,_,_,_,rfl,enter,pattern,child,
-        BodyStmt.Guard.orderedFacts reg ok (Bound.more le arg) pattern cur post⟩
+      exact ⟨_,_,_,_,_,rfl,enter,pattern,child,reg,home,clear,ok,Bound.more le arg,cur,post⟩
   | cons arm pre ih =>
     obtain ⟨p',body',s'⟩ := arm
     cases runs with
@@ -241,6 +223,24 @@ private theorem atArm (reg : BodyStmt.Guard.Registry c.st)
         ih later ok (Bound.more le arg) (Bound.more le result) (progress.cur.trans unit)
       exact ⟨q,a,pat,m,y,prepend enter pattern child leave prior,entry,check,branch,facts⟩
 
+private theorem stepArmSite {v : V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e (pre ++ .mk p body s :: rest)) sp) z n Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) :
+    ∃ a pat m y, PatternPath rs d a p v.ty ∧
+      (Check.patternAt d p v.ty none).run a = .ok (pat,m) ∧
+      (Check.stepBranchAt d body rs.state).run m = .ok ((),y) ∧
+      top a = [] ∧ ArmContext c a m v.ty := by
+  obtain ⟨_,_,check,runs⟩ := stepMatch selected reached
+  rw [expr] at check; cases check
+  obtain ⟨reg,home,clear,valid,result,after⟩ := interval selected reached
+  obtain ⟨le,start,val⟩ := (Index.step d).exprAt _ none Good.none (Extent.refl _) valid expr
+  have cur := (((Pass.step d).exprAt _ _).progress (b := true) expr).cur.trans reached.site.frame.unit
+  obtain ⟨q,a,pat,m,y,prior,entry,pattern,child,facts⟩ :=
+    atArm reg home clear runs start (Good.val val) (Bound.more le result) cur after
+  exact ⟨a,pat,m,y,.step reached.site expr prior entry,pattern,child,by cases entry; rfl,facts⟩
+
 /-- The selected step gives constructor agreement at any scanned source
 arm. No assumption about the tables at an arbitrary sibling is needed. -/
 theorem stepArmLookups {v : V}
@@ -252,17 +252,9 @@ theorem stepArmLookups {v : V}
       (Check.patternAt d p v.ty none).run a = .ok (pat,m) ∧
       (Check.stepBranchAt d body rs.state).run m = .ok ((),y) ∧
       ArmScan c d a p v.ty n := by
-  obtain ⟨_,_,check,runs⟩ := stepMatch selected reached
-  rw [expr] at check; cases check
-  obtain ⟨reg,home,clear,valid,result,after⟩ := interval selected reached
-  obtain ⟨le,start,val⟩ := (Index.step d).exprAt _ none Good.none (Extent.refl _) valid expr
-  have cur := (((Pass.step d).exprAt _ _).progress (b := true) expr).cur.trans reached.site.frame.unit
-  obtain ⟨q,a,pat,m,y,prior,entry,pattern,child,facts⟩ :=
-    atArm reg runs start (Good.val val) (Bound.more le result) cur after
+  obtain ⟨a,pat,m,y,path,pattern,child,_,site⟩ := stepArmSite selected reached expr
   have depth := reached.site.path.guardDepth
-  exact ⟨a,pat,m,y,.step reached.site expr prior entry,pattern,child,
-    facts.2 ⟨home,clear⟩,fun le ok =>
-      BodyStmt.Guard.Prefixes.lookups home clear (by omega) ok facts.1⟩
+  exact ⟨a,pat,m,y,path,pattern,child,site.scan pattern (by omega)⟩
 
 theorem stepArmPlan {v : V} {k : Nat}
     (selected : BodyLimits.roots st = .ok rs)
@@ -274,5 +266,37 @@ theorem stepArmPlan {v : V} {k : Nat}
     Matched (Γ.extend c.matchVar σ) c k p v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) := by
   obtain ⟨_,_,_,_,_,pattern,_,sites⟩ := stepArmLookups selected reached expr
   exact armPattern pattern (sites.lookups fuel scan) lay scan
+
+/-- Each reachable step alternative was checked inside the source
+arm. Its own input scope and export constraint determine the reads. -/
+theorem QueueAt.stepLookups {v : V} {k : Nat} {queue : Arms}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e arms) sp) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (path : QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) n arms k queue) :
+    ∀ {p body pos}, _root_.Surface.Arm.mk p body pos ∈ queue →
+      ∃ j a pat m bd, k < j ∧ j ≤ d ∧ top a = [] ∧
+        (Check.patternAt j p v.ty bd).run a = .ok (pat,m) ∧ ArmContext c a m v.ty := by
+  have depth := reached.site.path.guardDepth
+  intro _ _ _ member
+  refine path.sites (d := d) (by omega) ?_ member
+  intro p body pos mem
+  obtain ⟨pre,rest,rfl⟩ := List.append_of_mem mem
+  obtain ⟨a,pat,m,_,_,check,_,fresh,site⟩ := stepArmSite selected reached expr
+  exact ⟨a,pat,m,fresh,check,site⟩
+
+theorem stepQueuePlan {v : V} {k : Nat}
+    (selected : BodyLimits.roots st = .ok rs)
+    (reached : BodyStmt.ActionReached rs (d+1) rs.state b []
+      (.mk (.match_ e arms) sp) z (n+2) Γ c alg out)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (lay : Front.lay c.st Front.layDepth v.ty = some σ)
+    (path : QueueAt c v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ)
+      n arms (k+1) (.mk p body s :: rest))
+    (scan : BodyLimits.pattern c false k v.ty p = .ok ()) :
+    Matched (Γ.extend c.matchVar σ) c k p v.ty (fun _ => varAt (Φ := Φ) c.matchVar σ) := by
+  obtain ⟨j,a,pat,m,bd,room,_,_,run,ctx⟩ := path.stepLookups selected reached expr (.head _)
+  exact armPattern (replayPattern run) ((ctx.scan run room).lookups (Nat.le_succ k) scan) lay scan
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

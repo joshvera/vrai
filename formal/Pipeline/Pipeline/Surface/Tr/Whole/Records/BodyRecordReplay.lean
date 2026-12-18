@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSites
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 
 /-! F0019, #440. Discharging the additional export checks in a later
 alternative preserves the exact pattern and checker state. -/
@@ -84,6 +83,23 @@ open BodyHistory.Index (extent Extent Good Bound)
 variable {c : Cx} {d n : Nat} {b m z : St} {t : Check.Ty} {p : Pattern}
   {ps : List Pattern} {s : Span} {pat : IPat} {names : Exports} {results : List IPat}
 
+/-- One source occurrence supplies the constructor reads on a successful
+scan and excludes a missing recording on a failed one. -/
+structure ArmScan (c : Cx) (d : Nat) (a : St) (p : Pattern) (t : Check.Ty) (budget : Nat) : Prop where
+  known : BodyLayout.PatternKnown c p t
+  lookups : ∀ {k}, k ≤ budget → BodyLimits.pattern c false k t p = .ok () →
+    BodyStmt.Guard.Lookups c d a p t
+
+theorem ArmScan.failure {a : St} {k : Nat} {problem : BodyLimits.Problem}
+    (site : ArmScan c d a p t n)
+    (bad : BodyLimits.pattern c false k t p = .error problem) :
+    ∃ loc tag, BodyLayout.Located c loc problem ∧ problem.kind = .limit tag ∧
+      BodyLayout.PatternIssue c false k t p loc (.limit tag) := by
+  obtain ⟨loc,atSite,issue⟩ := BodyLayout.patternFailure bad
+  rcases issue.kinds with missing | ⟨tag,eq⟩
+  · exact False.elim (site.known issue missing)
+  exact ⟨loc,tag,atSite,eq,eq ▸ issue⟩
+
 /-- Keep the bounds on both sides of the specific pattern check.
 Every expansion uses the state of that alternative, before scope exit. -/
 structure ArmContext (c : Cx) (b z : St) (t : Check.Ty) : Prop where
@@ -161,5 +177,40 @@ theorem ArmContext.expand {bound : Option Exports}
     obtain ⟨_,a,r,u,_,enter,check,_,_,child⟩ :=
       later.site (afterCheck site one) (p := p) member
     exact ⟨a,r,u,_,by cases enter; rfl,check,child⟩
+
+/-- The queue spends one unit to expand an alternative. The checker
+spends one level to check each of its children. Keep those decreases
+together even when the queue also skipped earlier tests. -/
+theorem QueueAt.sites {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {xs queue : Arms}
+    {k : Nat} {cx : Cx} {input : Open Φ σ}
+    (path : QueueAt cx t input n xs k queue) (depth : n < d)
+    (source : ∀ {p body pos}, _root_.Surface.Arm.mk p body pos ∈ xs →
+      ∃ a pat m, top a = [] ∧ (Check.patternAt d p t none).run a = .ok (pat,m) ∧
+        ArmContext c a m t) :
+    ∀ {p body pos}, _root_.Surface.Arm.mk p body pos ∈ queue →
+      ∃ j a pat m bd, k < j ∧ j ≤ d ∧ top a = [] ∧
+        (Check.patternAt j p t bd).run a = .ok (pat,m) ∧ ArmContext c a m t := by
+  induction path with
+  | start =>
+    intro p body pos mem
+    obtain ⟨a,pat,m,fresh,check,ctx⟩ := source mem
+    exact ⟨d,a,pat,m,none,depth,Nat.le_refl _,fresh,check,ctx⟩
+  | expand prior ih =>
+    intro p body pos mem
+    rcases List.mem_append.mp mem with first | tail
+    · obtain ⟨q,member,eq⟩ := List.mem_map.mp first
+      cases eq
+      obtain ⟨j,a,r,u,bd,room,le,fresh,check,site⟩ := ih (.head _)
+      cases j with
+      | zero => omega
+      | succ j =>
+        obtain ⟨entry,pat,m,bd,empty,run,ctx⟩ := site.expand fresh check member
+        exact ⟨j,entry,pat,m,bd,by omega,by omega,empty,run,ctx⟩
+    obtain ⟨j,a,r,u,bd,room,rest⟩ := ih (List.mem_cons_of_mem _ tail)
+    exact ⟨j,a,r,u,bd,by omega,rest⟩
+  | next prior single hit conditional ih =>
+    intro p body pos mem
+    obtain ⟨j,a,r,u,bd,room,rest⟩ := ih (List.mem_cons_of_mem _ mem)
+    exact ⟨j,a,r,u,bd,by omega,rest⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

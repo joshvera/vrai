@@ -1,5 +1,4 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReplay
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdered
 
 /-! F0019, #440. Locate the constructor table for a value pattern
 between the preceding rows in inference order and the final model. -/
@@ -232,9 +231,6 @@ theorem valueArmPlan {Φ : FnTyEnv} {raw result : V} {after : St} {τ σ : Ty}
   obtain ⟨out,fresh,spare⟩ := ok.post (scopeFrame enter frame) sep space.deeper
   exact ⟨⟨ok.state.trans visit.finalState,out⟩,fresh,spare⟩
 
-/-- The queue spends one unit to expand an alternative. The checker
-spends one level to check each of its children. Keep those decreases
-together even when the queue also skipped earlier tests. -/
 theorem QueueAt.lookups {Φ : FnTyEnv} {σ τ : Ty} {raw result : V} {after : St}
     {cx : Cx} {input : Open Φ σ} {queue : Arms}
     (selected : BodyLimits.roots st = .ok rs)
@@ -246,32 +242,15 @@ theorem QueueAt.lookups {Φ : FnTyEnv} {σ τ : Ty} {raw result : V} {after : St
     ∀ {p body pos}, _root_.Surface.Arm.mk p body pos ∈ queue →
       ∃ j a pat m bd, k < j ∧ j ≤ d ∧ top a = [] ∧
         (Check.patternAt j p t bd).run a = .ok (pat,m) ∧ ArmContext c a m t := by
-  induction path with
-  | start =>
-    intro p body pos mem
-    obtain ⟨i,index⟩ := List.mem_iff_getElem?.mp mem
-    obtain ⟨_,_,_,_,_,a,pat,m,_,_,_,_,_,_,_,enter,check,_,_,ctx,_⟩ :=
-      valueArmLookups selected visit valid expected post index recorded
-    obtain ⟨_,_,hc⟩ := visit.checked
-    have depth := (visit.path.room hc selected).2
-    exact ⟨d,a,pat,m,none,by omega,Nat.le_refl _,by cases enter; rfl,check,ctx⟩
-  | expand prior ih =>
-    intro p body pos mem
-    rcases List.mem_append.mp mem with first | tail
-    · obtain ⟨q,member,eq⟩ := List.mem_map.mp first
-      cases eq
-      obtain ⟨j,a,r,u,bd,room,le,fresh,check,site⟩ := ih (.head _)
-      cases j with
-      | zero => omega
-      | succ j =>
-        obtain ⟨entry,pat,m,bd,empty,run,ctx⟩ := site.expand fresh check member
-        exact ⟨j,entry,pat,m,bd,by omega,by omega,empty,run,ctx⟩
-    obtain ⟨j,a,r,u,bd,room,rest⟩ := ih (List.mem_cons_of_mem _ tail)
-    exact ⟨j,a,r,u,bd,by omega,rest⟩
-  | next prior single hit conditional ih =>
-    intro p body pos mem
-    obtain ⟨j,a,r,u,bd,room,rest⟩ := ih (List.mem_cons_of_mem _ mem)
-    exact ⟨j,a,r,u,bd,by omega,rest⟩
+  obtain ⟨_,_,hc⟩ := visit.checked
+  have depth := (visit.path.room hc selected).2
+  intro _ _ _ member
+  refine path.sites (d := d) (by omega) ?_ member
+  intro p body pos mem
+  obtain ⟨i,index⟩ := List.mem_iff_getElem?.mp mem
+  obtain ⟨_,_,_,_,_,a,pat,m,_,_,_,_,_,_,_,enter,check,_,_,ctx,_⟩ :=
+    valueArmLookups selected visit valid expected post index recorded
+  exact ⟨a,pat,m,by cases enter; rfl,check,ctx⟩
 
 /-- The matched test and the bindings come from the head actually
 reached, including a later alternative with an export constraint. -/
