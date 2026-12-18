@@ -45,9 +45,12 @@ structure Inferred (p : _root_.Surface.Path) (sp : Span) (args : List Arg) (s : 
     ValueRun (d+2) b (.mk (.call (.mk (.path p) sp) args) s) w z ∧
     (Check.exprBodyAt (d+2) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,a)
 
-theorem Overlap.inferred (hit : Overlap c p sp args s loc) (ok : site c s = .ok ()) :
-    ∃ b z, b.cur = c.unit ∧ Pass.During z c.st ∧ Saved c z s ∧ Inferred p sp args s b z := by
-  obtain ⟨d,b,w,z,v,a,run,unit,later,saved,call,branch⟩ := hit.checked
+/-- Retain the input and output of this exact visit for the name frame. -/
+theorem Implicit.inferredAt (ok : site c s = .ok ())
+    (run : ValueRun (d+2) b (.mk (.call (.mk (.path p) sp) args) s) w z)
+    (saved : Saved c z s)
+    (call : (Check.callExprAt (d+1) (.mk (.path p) sp) args w s).run b = .ok (v,a))
+    (branch : Implicit p args w s d b a) : Inferred p sp args s b z := by
   cases branch with
   | rational first scalar used checked =>
     exact (noRational run saved ok call first scalar used checked).elim
@@ -67,8 +70,13 @@ theorem Overlap.inferred (hit : Overlap c p sp args s loc) (ok : site c s = .ok 
           StateT.run_pure,pure_bind] at scalar
         split at scalar <;> cases scalar <;> rfl
       subst h
-      exact ⟨_,_,unit,later,saved,name,d,x,w,y,a,v,rfl,off,checked,run,by
+      exact ⟨name,d,x,w,y,a,v,rfl,off,checked,run,by
         rw [Check.exprBodyAt.eq_def]; exact call⟩
+
+theorem Overlap.inferred (hit : Overlap c p sp args s loc) (ok : site c s = .ok ()) :
+    ∃ b z, b.cur = c.unit ∧ Pass.During z c.st ∧ Saved c z s ∧ Inferred p sp args s b z := by
+  obtain ⟨d,b,w,z,v,a,run,unit,later,saved,call,branch⟩ := hit.checked
+  exact ⟨_,_,unit,later,saved,branch.inferredAt ok run saved call⟩
 
 end NamedDispatch
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
