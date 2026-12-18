@@ -11,7 +11,7 @@ open BodyHistory.RecordingFrame BodyHistory.Slots
 variable {c : Cx} {sp : Span} {k : Focus} {d : Nat} {b a m z : St} {e : SExpr}
   {raw v : V} {w : Option Check.Ty}
 
-private theorem Ready.same (src : Ready c k a)
+theorem Ready.same (src : Ready c k a)
     (names : z.names = a.names) (consts : z.consts = a.consts)
     (structs : z.genericStructs = a.genericStructs) (types : z.genericTypes = a.genericTypes)
     (impls : z.genericImpls = a.genericImpls) (builtin : z.builtinImpls = a.builtinImpls)

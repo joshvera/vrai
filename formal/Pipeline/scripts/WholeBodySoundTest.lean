@@ -1112,6 +1112,51 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked struct field and spread order, shorthand and constructor rejection"
 
 #eval show IO Unit from do
+  let bound := fun (i : Nat) =>
+    let pos : Span := ⟨i,i+1⟩
+    let pat := Pattern.mk (.path ⟨[⟨"x",pos⟩],pos⟩) pos
+    let low : SExpr := .mk (.match_ (.mk (.bool true) ⟨i-6,i-2⟩)
+      [.mk pat (.mk (.int 0) ⟨i+5,i+6⟩) ⟨i,i+6⟩]) ⟨i-12,i+8⟩
+    TypeExpr.mk (.range low (.mk (.int 1) ⟨i+11,i+12⟩) true) ⟨i-12,i+12⟩
+  let param := TypeExpr.mk (.path ⟨[⟨"T",4175,4176⟩],4175,4176⟩ []) ⟨4175,4176⟩
+  let set := TypeExpr.mk (.path ⟨[⟨"Set",4171,4174⟩],4171,4174⟩ [param]) ⟨4171,4177⟩
+  let fn : _root_.Surface.FnItem :=
+    ⟨false,.fn,⟨"pick",4180,4184⟩,none,[.mk ⟨"t",4185,4186⟩ param ⟨4185,4189⟩],bound 4210,
+      .mk [] (.mk (.int 0) ⟨4226,4227⟩) ⟨4225,4228⟩,⟨4178,4228⟩,[]⟩
+  let imp : ImplItem :=
+    { ty := ⟨"Box",4167,4170⟩, typeParams := [⟨"T",4164,4165⟩], traitPath := none
+      tyArgs := [set], traitArgs := [], items := [fn], span := ⟨4159,4229⟩ }
+  let miss := { imp with typeParams := [], tyArgs := [bound 4145], items := [] }
+  let builtin := { imp with ty := ⟨"Set",4167,4170⟩, tyArgs := [param] }
+  let seed : Check.St :=
+    { units := #[default,default], model := default, record := true, within := some "test"
+      types := #[⟨"BoxBool",.struct []⟩], typeUnits := #[1], selfTy? := some .nat
+      monoOrigin := ({} : Std.HashMap Nat (String × List Check.Ty)).insert 0 ("Box",[.set .bool])
+      genericImpls := ({} : Std.HashMap String (List (Nat × ImplItem))).insert "Box" [(1,miss),(1,imp)]
+      builtinImpls := [(1,builtin)] }
+  for generic in [true,false] do
+    let run := if generic then Check.ensureMonoAt 40 0 else discard (Check.pureMethodAt 40 (.set .bool) "pick")
+    let .ok (_,post) := run.run seed
+      | throw <| IO.userError "method registration failed"
+    let [entry] := post.pending
+      | throw <| IO.userError "method registration queued the wrong number of bodies"
+    let some (.fn [.bool] (.range ..)) := post.callables.get? entry.key
+      | throw <| IO.userError "impl substitution or return type missing from the header"
+    unless entry.unit == 1 && entry.subst == [("T",.bool)] && post.cur == 0 &&
+        post.tySubst.isEmpty && post.selfTy? == some .nat &&
+        post.patternRoles.get? (none,1,4210,4211) == some (.bool,.binding) &&
+        post.patternRoles.get? (none,1,4145,4146) == (if generic then some (.bool,.binding) else none) &&
+        (post.patternRoles.get? (none,0,4210,4211)).isNone do
+      throw <| IO.userError "impl head or signature recorded in the wrong unit or leaked its scope"
+    let .ok (_,silent) := run.run { seed with record := false }
+      | throw <| IO.userError "could not prime the method cache"
+    let .ok (_,cached) := run.run { silent with record := true }
+      | throw <| IO.userError "method cache hit failed"
+    unless cached.pending.length == 1 && cached.patternRoles.isEmpty do
+      throw <| IO.userError "method cache hit repeated the impl walk"
+  IO.println "Checked impl head and signature recording, substitution and cached dispatch"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let pairPat := fun x y (k : Nat) =>
     Pattern.mk (.tuple [named x ⟨k+1,k+2⟩,named y ⟨k+3,k+4⟩]) ⟨k,k+5⟩
@@ -4057,6 +4102,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.constantType, ``BodyStmt.Guard.Observed.Alias.reference,
   ``BodyStmt.Guard.Observed.Alias.structSteps, ``structBranchRoles,
   ``BodyStmt.Guard.Observed.Alias.Bounds.readPath, ``BodyStmt.Guard.Observed.Alias.Bounds.instantiate,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.matchHead,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.header,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.stamp,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.ensure,
+  ``BodyStmt.Guard.Observed.Alias.Bounds.pureMethod,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

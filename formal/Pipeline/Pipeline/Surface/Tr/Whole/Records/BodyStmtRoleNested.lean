@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleStruct
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleImpl
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 

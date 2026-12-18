@@ -975,6 +975,16 @@ expression position and generic paths with no member. `remainingRoleCases`
 checks the exact list still delegated to `Other` by cases on `ExprKind`.
 Only calls and methods remain.
 
+[BodyStmtRoleImpl](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleImpl.lean)
+covers the registration steps shared by these cases. `Bounds.matchHead`
+checks concrete patterns in the impl's unit and recurses on paired
+arguments. `Bounds.stamp` registers the parameter and result types under
+the matched substitution and queues the body. `Bounds.ensure` and
+`Bounds.pureMethod` recover both kinds of support from the selected impl.
+The gate checks a mismatch that still records a bound, a successful
+signature with a nested substitution, scope restoration, and cache hits
+that neither record patterns nor queue a second body.
+
 [BodyStmtRoleStruct](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleStruct.lean)
 proves `Alias.structSteps` for both field loops. Shorthand uses
 `Bounds.readPath` directly. Explicit values use the declared field type,
