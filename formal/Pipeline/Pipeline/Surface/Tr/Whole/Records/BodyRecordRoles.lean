@@ -303,4 +303,29 @@ theorem PatternPath.tupleIntervals {st : St} {rs : BodyLimits.RequestRoots st} {
   · intro x mem _ _ _ _
     exact siblings x (List.mem_append_right _ mem)
 
+open BodyStmt (Frame Separate Spare letEnv)
+open BodyStmt.Guard (Lookups Each FieldBudget Layouts Protected Reads indexed)
+
+/-- Run just the translated tuple prefix at its original budget.
+Its actual lets and returned context supply the next child's frame. -/
+theorem tuplePrefixFrame {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} {ξ : Ty}
+    {ps cs ts n results} {pre rest : List (Pattern × Check.Ty)}
+    {input : Open Φ (Front.tupTy ts)}
+    (split : List.zip ps cs = pre ++ rest)
+    (runs : (pre.mapM fun q => Check.patternAt d q.1 q.2 none).run b = .ok (results,a))
+    (sites : Each d (Lookups c d) b pre)
+    (layouts : Layouts c cs ts) (budget : FieldBudget c n pre)
+    (safe : Protected c x) (read : Reads x ξ input)
+    (frame : Frame b Γ c) (sep : Separate c) (space : Spare c) :
+    ∃ r, subPats .testing n c ts input (indexed pre) ⟨trueO,true,[],c⟩ = .ok r ∧
+      Frame a (letEnv r.lets Γ) r.cx ∧ Separate r.cx ∧ Spare r.cx := by
+  have fields := BodyStmt.Guard.ordered (i := 0) (ts := ts)
+    (BodyStmt.Guard.checked c d) (qs := pre) runs sites (by
+      intro j q t hit
+      apply BodyStmt.Guard.zipLayouts layouts ps
+      rw [split,List.getElem?_append_left (List.getElem?_eq_some_iff.mp hit).choose]
+      exact hit)
+  obtain ⟨r,run,valid⟩ := fields.run (cx := c) budget rfl rfl safe read BodyStmt.Guard.empty
+  exact ⟨r,run,valid.post frame sep space⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

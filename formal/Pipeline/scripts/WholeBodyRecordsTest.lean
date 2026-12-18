@@ -3667,6 +3667,24 @@ example {b z : Check.St} {p : _root_.Surface.Path} {l sp : Span} {t : Check.Ty}
   exact ⟨by simp only [address,flags.1,flags.2.1,flags.2.2,eff.cur],eff.record,
     congrArg Check.Body.scopes lex.1⟩
 
+open BodyStmt BodyStmt.Guard TypedTLA in
+example {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b a : Check.St} {d n : Nat}
+    {x : Var} {ξ : Ty} {p : _root_.Surface.Path} {sp : Span} {q : _root_.Surface.Pattern}
+    {t u : Check.Ty} {ts : List Ty} {v : Open Φ (Front.tupTy ts)}
+    (bind : (Check.patternAt d (.mk (.path p) sp) t none).run b = .ok (.bind,a))
+    (site : Lookups c d b (.mk (.path p) sp) t)
+    (layouts : Layouts c [t,u] ts) (budget : FieldBudget c n [(.mk (.path p) sp,t)])
+    (safe : Protected c x) (read : Reads x ξ v)
+    (frame : BodyStmt.Frame b Γ c) (sep : Separate c) (space : Spare c) :
+    ∃ r, subPats .testing n c ts v (indexed [(.mk (.path p) sp,t)]) ⟨trueO,true,[],c⟩ = .ok r ∧
+      BodyStmt.Frame a (letEnv r.lets Γ) r.cx ∧ Separate r.cx ∧ Spare r.cx := by
+  refine tuplePrefixFrame (d := d) (ps := [.mk (.path p) sp,q]) (rest := [(q,u)])
+    (results := [.bind]) rfl ?_ ?_ layouts budget safe read frame sep space
+  · simp only [List.mapM_cons,List.mapM_nil,StateT.run_bind,bind,BodyHistory.okBind,
+      StateT.run_pure,pure_bind]
+    <;> rfl
+  · exact ⟨site,fun _ _ _ => trivial⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5327,6 +5345,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``occupiedShortInterval,
     ``patternListInterval, ``PatternPath.tupleIntervals,
     ``patternListFrame,
+    ``tuplePrefixFrame,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

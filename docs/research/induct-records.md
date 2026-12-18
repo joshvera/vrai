@@ -3620,6 +3620,14 @@ for the actual prefix. Earlier tuple components may add names to the
 current scope. They preserve the receiver, outer scopes and complete
 recording mode, including the flags that select the role key.
 
+## Checkpoint 372
+
+`tuplePrefixFrame` uses the shared ordered pattern translation on
+the checker prefix. Its result supplies the child's frame with the
+actual translated lets and context. The control checks a binding
+before the second component. The prefix lookup and scan budget are
+still inputs at this step.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
