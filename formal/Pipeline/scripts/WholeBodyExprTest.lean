@@ -112,6 +112,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``retainsTypeOfTables, ``RetainsType.declaration, ``RetainsType.constructors,
     ``genericRun, ``ResolutionAt.read, ``DeclaredCtors.payload, ``nullaryAt, ``ctorTerm,
     ``atomTerm, ``VisitPath.noModelConst, ``variantAfter, ``innerSlot, ``siteNoClash, ``TypeAt.read, ``TypeAt.layout,
+    ``RootSite.covered, ``VisitPath.depth,
     ``returnedValue, ``committedGuard, ``committedReturn, ``ActionSlot.rootGuard,
     ``ActionSlot.rootReturn, ``ActionSlot.committed, ``ActionSlot.exit,
     ``RootSite.suffixSlot, ``valueLetHistory, ``actionLetHistory,

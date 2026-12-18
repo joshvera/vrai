@@ -474,21 +474,21 @@ theorem ActionSlot.exit (selected : BodyLimits.roots st = .ok rs)
   rw [Check.exprAt,StateT.run_bind,inner,BodyHistory.okBind] at run
   exact .inr ⟨y,z,run,fun mode => (keep.1 mode).2,keep.2⟩
 
-/-- Only visits outside the covered suffixes and action slots need separate
-persistence arguments. Both exits use the same narrowing proof. -/
+/-- All graph roots and reached heads and tails retain their slots.
+Only nested value visits remain, at least three checker levels below
+the outer predicate check. Both exits use the same narrowing proof. -/
 theorem TypeHistory.ofSlots (selected : BodyLimits.roots st = .ok rs)
     (scan : BodyLimits.scan st = .ok ())
     (other : ∀ {i b e w n raw u}, ValuePath rs c (i+2) b e w n →
       (Check.exprInnerAt (i+1) e w).run b = .ok (raw,u) →
-      ¬ SuffixSlot rs c (i+2) b e w → ¬ ActionSlot rs c (i+2) b e w →
+      i+2+3 < checkDepth →
       ExitSlot c u e raw w) : TypeHistory rs c := by
   intro i b e w n raw u path inner
   have exit : ExitSlot c u e raw w := by
-    by_cases covered : SuffixSlot rs c (i+2) b e w
+    rcases path.depth.2 rfl with covered | action | nested
     · exact covered.exit selected scan path inner
-    by_cases action : ActionSlot rs c (i+2) b e w
     · exact action.exit selected path inner
-    · exact other path inner covered action
+    · exact other path inner nested
   exact exit.typeAt (path.innerRecording selected inner) (innerSlot inner)
 
 end

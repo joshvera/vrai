@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 64
+# F0019 expression induction, #440 checkpoint 65
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,26 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+Checkpoint 65 isolates nested checks in `typeHistory`.
+`RootSite.covered` classifies all four graph positions.
+`VisitPath.depth` also covers reached predicate tails, action returns,
+guards and pattern guards. It proves every remaining value visit has
+checker depth at most `checkDepth - 4`. A flattened intermediate can
+keep its parent's depth, but its visit has index `false`.
+`TypeHistory.ofSlots` now asks for retention only below that boundary.
+
+The 22 named obligations in `WholeBodyExprSketch` remain open.
+The first target is `typeHistory` for nested visits, including checks
+that end at the inner write. The related `rangeRecording` needs the
+container's final width lookup even though only the bounds are visited.
+The other recording obligations are `booleanMeet`, `flatArithmeticRecording`,
+`typedPrefixRecording`, `effectiveMeet` and `pathRecorded`.
+The declaration and dispatch cases are `ctorPayload`, `constReplay`,
+`fieldOwner`, `derivedField`, `callableIdentity`, `methodDispatch` and
+`recordFields`. Scan projection and scoped expressions account for
+`scanVisits`, `setBinder`, `mapBinder`, `sequenceBinder`, `quantifierBlock`,
+`branchJoin`, `nestedBlock` and `patternFacts`.
 
 Checkpoint 64 covers ordinary values returned by `init` and `next`.
 `returnedValue` recovers the expression check from the state left by

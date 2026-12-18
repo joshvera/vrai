@@ -1088,6 +1088,69 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
 visits its syntax but only a true index can enter the checker IH. -/
 abbrev ValuePath (rs : BodyLimits.RequestRoots st) (c : Cx) := VisitPath rs c true
 
+theorem RootSite.covered (checked : Check.checkModel g model true = .ok st)
+    (entry : Entry rs step r b c (.graph g model))
+    (pos : RootSite rs r b step d u x w fuel) :
+    SuffixSlot rs c d u x w ∨ ActionSlot rs c d u x w := by
+  cases step with
+  | false => exact .inl (pos.suffixSlot checked entry)
+  | true =>
+    cases pos with
+    | guard body => exact .inr (.rootGuard checked entry body)
+    | returned body ordinary miss => exact .inr (.rootReturn checked entry body ordinary miss)
+
+private theorem statementDepth {xs n Γ}
+    (path : BodyStmt.StmtPath rs x step d b xs n Γ c) : d = checkDepth - 1 := by
+  induction path with
+  | root => rfl
+  | suffix _ _ _ ih => exact ih
+
+private theorem slotDepth {sp i kind n m t}
+    (pos : Slot c sp i b kind w n d u x t m) : d + 3 ≤ i := by
+  cases pos <;> omega
+
+set_option maxHeartbeats 1000000 in
+/-- Statement heads and tails occupy the two outermost checker depths.
+A flattened prefix may keep the parent depth, but is not a value check. -/
+theorem VisitPath.depth {actual}
+    (path : VisitPath rs c actual d b x w fuel) :
+    d < checkDepth ∧ (actual = true →
+      SuffixSlot rs c d b x w ∨ ActionSlot rs c d b x w ∨ d + 3 < checkDepth) := by
+  have positive : 0 < checkDepth := by decide
+  induction path with
+  | root checked entry pos =>
+    refine ⟨?_,fun _ => (pos.covered checked entry).imp_right Or.inl⟩
+    cases pos <;> decide
+  | predicate site =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ => .inl (.predicate site)⟩
+  | guardLet site =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ => .inl (.guardLet site)⟩
+  | guard site =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ => .inr (.inl (.guard site.path))⟩
+  | returned site ordinary miss =>
+    exact ⟨by have := statementDepth site.path; omega,fun _ =>
+      .inr (.inl (.returned site.path ordinary miss))⟩
+  | typedPrefix _ _ _ _ ih => exact ⟨ih.1,nofun⟩
+  | argument _ _ pos _ _ _ ih =>
+    have := slotDepth pos
+    exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
+  | heldField _ _ pos _ ih _ =>
+    have := slotDepth pos
+    exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
+  | probe _ _ order ih =>
+    cases order <;> exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
+  | typedSibling _ _ _ prev ih =>
+    cases prev <;> exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
+  | arithLeft _ _ _ _ left ih =>
+    cases left
+    · exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
+    · exact ⟨ih.1,by simp⟩
+  | logicLeft _ _ _ _ left ih =>
+    cases left
+    · exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
+    · exact ⟨ih.1,by simp⟩
+  | _ => exact ⟨by omega,fun _ => .inr (.inr (by omega))⟩
+
 section
 variable {s a : St} {v y : V}
 
