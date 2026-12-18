@@ -3628,6 +3628,12 @@ actual translated lets and context. The control checks a binding
 before the second component. The prefix lookup and scan budget are
 still inputs at this step.
 
+## Checkpoint 373
+
+`tuplePrefixBudget` recovers the prefix budget and the exact
+remaining fuel at the selected component. The control computes a
+two-field scan and obtains one step for the second wildcard.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -3685,6 +3685,14 @@ example {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {b a : Check.St} {d n : Nat}
     <;> rfl
   · exact ⟨site,fun _ _ _ => trivial⟩
 
+example (c : Cx) (s l r : Span) :
+    BodyStmt.Guard.FieldBudget c 3 [(.mk .wild l,.bool)] ∧
+      BodyLimits.pattern c false 1 .bool (.mk .wild r) = .ok () := by
+  exact tuplePrefixBudget (ps := [.mk .wild l,.mk .wild r]) (cs := [.bool,.bool])
+    (pos := s) (rest := []) rfl (by
+      simp [BodyLimits.pattern,BodyLimits.budget,List.zipIdx_cons,List.forIn_cons,
+        Bind.bind,Except.bind,pure,Except.pure])
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5346,6 +5354,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``patternListInterval, ``PatternPath.tupleIntervals,
     ``patternListFrame,
     ``tuplePrefixFrame,
+    ``tuplePrefixBudget,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

@@ -328,4 +328,26 @@ theorem tuplePrefixFrame {Φ : FnTyEnv} {Γ : TyEnv} {x : Var} {ξ : Ty}
   obtain ⟨r,run,valid⟩ := fields.run (cx := c) budget rfl rfl safe read BodyStmt.Guard.empty
   exact ⟨r,run,valid.post frame sep space⟩
 
+/-- The actual tuple scan bounds both the translated prefix and
+the selected child. Every preceding field consumes one step. -/
+theorem tuplePrefixBudget {ps cs n} {pre rest : List (Pattern × Check.Ty)}
+    (split : List.zip ps cs = pre ++ (p,t) :: rest)
+    (scan : BodyLimits.pattern c false (n+1) (.tuple cs) (.mk (.tuple ps) pos) = .ok ()) :
+    FieldBudget c n pre ∧ BodyLimits.pattern c false (n-1-pre.length) t p = .ok () := by
+  rw [BodyLimits.pattern.eq_def] at scan
+  have all := BodyStmt.Guard.fieldBudget (s := pos) (n := n) (cost := 1)
+    (a := c) (qs := ps.zip cs) scan
+  rw [split,Nat.add_sub_cancel] at all
+  obtain ⟨len,items⟩ := all
+  simp only [List.length_append,List.length_cons] at len
+  refine ⟨⟨by omega,?_⟩,items (p,t) pre.length ?_⟩
+  · intro q j mem
+    have hit := List.mem_zipIdx_iff_getElem?.mp mem
+    apply items
+    rw [List.mem_zipIdx_iff_getElem?,List.getElem?_append_left
+      (List.getElem?_eq_some_iff.mp hit).choose]
+    exact hit
+  · rw [List.mem_zipIdx_iff_getElem?]
+    simp
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
