@@ -1399,18 +1399,13 @@ theorem ordinaryFromBodies (st : Check.St)
       Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt d e w))
     (expr : ∀ u sp j key d, d ≤ checkDepth → ∀ e w,
       let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
-      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w))
-    (temporal : ∀ u sp, BodyExpr.Ordinary.FormulaCalls (BodyExpr.Ordinary.policy u sp)
-      ⟨u,none,sp,none,none⟩ → ∀ j e state,
-      let k := quiet ⟨u,none,sp,none,none⟩ j
-      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.temporal e state 0 false none)) :
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w)) :
     BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
       BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
   apply ordinaryFrames
   intro u sp
   have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
-  exact Rules.ofExpressions BodyExpr.Ordinary.passive values (body u sp)
-    (expr u sp) (temporal u sp)
+  exact Rules.ofExpressions BodyExpr.Ordinary.passive values (body u sp) (expr u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -2896,6 +2891,18 @@ guarded branch. The duplicate must take it. -/
       last.tyAt.get? (0,0,40) == none && last.wantAt.get? (0,0,40) == none do
     throw (IO.userError "the captured action read must narrow without a formula stamp")
   IO.println "Verified quantified fairness action capture"
+  let temporal := fun q => (Check.temporalAt 4
+    (.mk (.quant q [bind] (.mk [] call ⟨13,40⟩)) ⟨0,40⟩) .nat 0 false none).run start
+  let .ok (.all .fair,allOut) := temporal .all
+    | throw (IO.userError "expected a universal temporal fairness formula")
+  let .ok (.any .fair,exOut) := temporal .exists_
+    | throw (IO.userError "expected an existential temporal fairness formula")
+  for out in [allOut,exOut] do
+    unless (BodyBindings.visible out "x").isNone &&
+        (BodyBindings.visible out "xs").map Prod.fst == some (.set .int) &&
+        out.wantAt.get? (0,36,37) == some .nat && out.tyAt.get? (0,0,40) == none do
+      throw (IO.userError "temporal scope exit must retain the captured check but release its binder")
+  IO.println "Verified temporal quantifier scope exit"
 
 #eval show IO Unit from do
   let site : Span := ⟨1,9⟩

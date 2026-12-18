@@ -263,25 +263,24 @@ theorem formulaCalls (ok : Passive policy) (values : ValueRules policy r)
   intro i lt p t
   exact Walks.guardPattern ok values bound i (by omega) p t none
 
-/-- The fairness induction follows lists, quantified bodies and
-registered formulas. Its calls back to the value checker run in
+/-- The temporal and fairness inductions follow quantified bodies
+and registered formulas. Their calls back to the value checker run in
 ordinary declaration mode, separate from callable job modes. -/
 theorem Rules.ofExpressions (ok : Passive policy) (values : ValueRules policy r)
     (body : ∀ j d, d+2 ≤ checkDepth → ∀ e w, Good (quiet r j) e →
       Walks policy (quiet r j) (Check.exprBodyAt d e w))
     (expr : ∀ j key d, d ≤ checkDepth → ∀ e w,
       let k : Slots.Focus := ⟨r,Slots.localMode j key⟩
-      Good k e → Walks policy k (Check.exprAt d e w))
-    (temporal : BodyExpr.Ordinary.FormulaCalls policy r →
-      ∀ u e state, Good (quiet r u) e →
-        Walks policy (quiet r u) (Check.temporal e state 0 false none)) :
+      Good k e → Walks policy k (Check.exprAt d e w)) :
     Rules policy r := by
   have calls := formulaCalls ok values body
-  refine Rules.ofChecks ok values ?_ ?_ expr (temporal calls) ?_
+  refine Rules.ofChecks ok values ?_ ?_ expr ?_ ?_
   · intro d lt j e
     exact body j d (by omega) e (some .int)
   · intro j e ty
     exact body j (checkDepth-2) (by decide) e (some ty)
+  · intro u e state
+    exact BodyExpr.Ordinary.temporalFormula ok calls checkDepth state u e 0 false none
   · intro d _ u e state
     exact BodyExpr.Ordinary.fairnessEntries ok calls d state u e 0
 

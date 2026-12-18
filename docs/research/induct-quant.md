@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 111, temporal quantifiers
+
+`Rules.ofExpressions` now supplies `Ordinary.temporalFormula` with the
+same derived `FormulaCalls` as the fairness traversal. The control
+checks both temporal quantifier tags. On exit the domain remains
+visible, the binder disappears and the action's destination survives.
+Only the ordinary `body` and callable `expr` inputs remain in
+`ordinaryFromBodies`. Both still require the expression induction.
+
 ## Checkpoint 110, quantified fairness
 
 [Recording setup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSetup.lean)
