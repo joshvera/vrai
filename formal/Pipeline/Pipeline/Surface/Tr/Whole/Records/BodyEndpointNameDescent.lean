@@ -123,6 +123,37 @@ theorem NameSource.turn {target fuel} (source : NameSource c (.mk kind s))
 
 variable {fuel : Nat}
 
+/-- Retain the exact checked descendant. A second visit to the same
+expression can have a different expectation, so the saved checker
+states must be recovered from the visit being protected. -/
+theorem ChildPath.endpointVisit {target} (source : NameSource c e)
+    (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
+    (path : ChildPath i (.job c n (.value e)) j (.job c fuel (.value target)))
+    (gap : Frontier err j (.job c fuel (.value target))) :
+    (target = e ∨ ChildVisit e target) ∨ NameBoundary g m c i j (.job c fuel (.value target)) := by
+  induction i using Nat.strongRecOn generalizing e n with
+  | ind i ih =>
+    cases path with
+    | here => exact .inl (.inl rfl)
+    | down edge rest =>
+      obtain ⟨kind,s⟩ := e
+      have turn : NameTurn g m c (.mk kind s) i j (.job c fuel (.value target)) := by
+        have lt : j < i := by cases edge <;> exact Nat.lt_succ_of_le rest.depthLE
+        by_cases op : NameOperand kind
+        · exact .inl (NameOperand.step op (.down edge rest) lt gap)
+        by_cases early : ThroughRecord kind
+        · exact .inl (NameStep.records source.input early (.down edge rest) lt gap)
+        obtain ⟨rfl,pending | body | ⟨_,_,visit,tail⟩⟩ := receiverInput op early edge rest gap
+        · exact source.turn hc selected pending edge rest gap
+        · exact .inr (.callee (Nat.lt_succ_self _) body rest)
+        exact .inl ⟨_,_,_,Nat.lt_succ_self _,visit,tail⟩
+      rcases turn with ⟨_,_,_,lt,visit,tail⟩ | out
+      · rcases ih _ lt (source.descend visit) tail with (rfl | below) | out
+        · exact .inl (.inr visit)
+        · exact .inl (.inr (visit.trans below))
+        exact .inr (out.weaken (Nat.le_of_lt lt))
+      exact .inr out
+
 theorem ChildPath.endpointNames (source : NameSource c e)
     (hc : Check.checkModel g m true = .ok c.st) (selected : roots c.st = .ok rs)
     (path : ChildPath i (.job c n (.value e)) j
@@ -130,23 +161,13 @@ theorem ChildPath.endpointNames (source : NameSource c e)
     (gap : Frontier err j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s)))) :
     Unwritten c e p.span ∨
       NameBoundary g m c i j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))) := by
-  induction i using Nat.strongRecOn generalizing e n with
-  | ind i ih =>
-    cases path.receiverNames source.input hc selected gap with
-    | unwritten site => exact .inl site
-    | callee lt body rest => exact .inr (.callee lt body rest)
-    | @pending _ k x _ lt form _ via edge rest =>
-      obtain ⟨kind,loc⟩ := x
-      have here : NameSource c (.mk kind loc) :=
-        via.elim (fun eq => eq.symm ▸ source) source.descend
-      rcases here.turn hc selected form edge rest gap with ⟨_,_,_,less,visit,tail⟩ | out
-      · rcases ih _ (Nat.lt_of_lt_of_le less lt) (here.descend visit) tail with site | out
-        · left
-          rcases via with rfl | pre
-          · exact site.child visit
-          exact site.child (pre.trans visit)
-        exact .inr (out.weaken (Nat.le_trans (Nat.le_of_lt less) lt))
-      exact .inr (out.weaken lt)
+  rcases path.endpointVisit source hc selected gap with via | out
+  · obtain ⟨_,_,issue⟩ := gap.compoundIssue .call
+    have site : Unwritten c (.mk (.call (.mk (.path p) sp) args) s) p.span := Unwritten.call hc selected issue
+    rcases via with rfl | visit
+    · exact .inl site
+    exact .inl (site.child visit)
+  exact .inr out
 
 /-- Exhaustive for a nested ordinary call. Either its exact name is
 unwritten through the original writer, or the path crossed a declaration

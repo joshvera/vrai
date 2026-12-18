@@ -98,8 +98,12 @@ theorem path {p : _root_.Surface.Path}
 
 end Children
 
+/-- Explicit type arguments can allocate rows before the selected range. -/
+def PreservesIndex (s t : St) : Prop :=
+  Index.State (Index.extent s) s → Index.State (Index.extent t) t
+
 private def Batch (s t : St) (ts : List TypeExpr) : Prop :=
-  Pass.Progress true s t ∧ PathVisit.owner t = PathVisit.owner s ∧
+  Pass.Progress true s t ∧ PathVisit.owner t = PathVisit.owner s ∧ PreservesIndex s t ∧
     ∀ {k : FocusAt true}, Good k ts → State k s → State k t
 
 private theorem batch {tys} (run : (args.mapM (Check.tyAt d)).run s = .ok (tys,t)) :
@@ -107,15 +111,20 @@ private theorem batch {tys} (run : (args.mapM (Check.tyAt d)).run s = .ok (tys,t
   refine ⟨?_,PathVisit.inactiveOwner (fun {_} off h =>
     (Slots.mapMembers (fun te _ => (Slots.step d).tyAt te
       (.source (fun live => (off live).elim))) h run).1),
-    fun good h => (Slots.listMap good (Slots.step d).tyAt h run).1⟩
-  induction args generalizing s tys with
-  | nil => rw [List.mapM_nil] at run; cases run; exact .refl _
-  | cons x xs ih =>
-    rw [List.mapM_cons] at run
-    obtain ⟨_,_,one,rest⟩ := bindRun run
-    obtain ⟨_,_,more,last⟩ := bindRun rest
-    cases last
-    exact (((Pass.step d).tyAt x).progress one).trans (ih more)
+    ?_,fun good h => (Slots.listMap good (Slots.step d).tyAt h run).1⟩
+  · induction args generalizing s tys with
+    | nil => rw [List.mapM_nil] at run; cases run; exact .refl _
+    | cons x xs ih =>
+      rw [List.mapM_cons] at run
+      obtain ⟨_,_,one,rest⟩ := bindRun run
+      obtain ⟨_,_,more,last⟩ := bindRun rest
+      cases last
+      exact (((Pass.step d).tyAt x).progress one).trans (ih more)
+  intro valid
+  have safe : Index.Safe (Index.extent s) (args.mapM (Check.tyAt d)) := by
+    have _ih := Index.step d
+    checker_index
+  exact (safe (Index.Extent.refl _) valid run).2.1
 
 private theorem cut {ls rs : List TypeExpr} {tys}
     (run : ((ls ++ x :: rs).mapM (Check.tyAt d)).run s = .ok (tys,t)) :
@@ -126,16 +135,17 @@ private theorem cut {ls rs : List TypeExpr} {tys}
     obtain ⟨_,_,one,rest⟩ := bindRun run
     obtain ⟨_,_,more,last⟩ := bindRun rest
     cases last
-    exact ⟨_,_,_,⟨.refl _,rfl,fun _ h => h⟩,one,batch more⟩
+    exact ⟨_,_,_,⟨.refl _,rfl,id,fun _ h => h⟩,one,batch more⟩
   | cons y ys ih =>
     rw [List.cons_append,List.mapM_cons] at run
     obtain ⟨_,_,one,rest⟩ := bindRun run
     obtain ⟨_,_,more,last⟩ := bindRun rest
     cases last
-    obtain ⟨a,z,u,⟨pre,eq,keep⟩,inner,post⟩ := ih more
+    obtain ⟨a,z,u,⟨pre,eq,valid,keep⟩,inner,post⟩ := ih more
     refine ⟨a,z,u,⟨(((Pass.step d).tyAt y).progress one).trans pre,
       eq.trans (PathVisit.inactiveOwner (fun {_} off h =>
-        ((Slots.step d).tyAt y (.source (fun live => (off live).elim)) h one).1)),?_⟩,inner,post⟩
+        ((Slots.step d).tyAt y (.source (fun live => (off live).elim)) h one).1)),?_,?_⟩,inner,post⟩
+    · exact fun start => valid (((Index.step d).tyAt y (Index.Extent.refl _) start one).2.1)
     intro k good h
     exact keep (fun i mem => good i (.tail _ mem))
       (((Slots.step d).tyAt y (good y (.head _)) h one).1)
@@ -167,12 +177,12 @@ theorem Wrapper.children (node : Wrapper args te) (mem : x ∈ args)
 theorem Wrapper.focus (node : Wrapper args te) (mem : x ∈ args)
     (run : (Check.tyAt d te).run s = .ok (ty,t)) :
     ∃ n b z u, (Check.tyAt n x).run b = .ok (u,z) ∧
-      Pass.Progress true s b ∧ PathVisit.owner b = PathVisit.owner s ∧ Pass.During z t ∧
+      Pass.Progress true s b ∧ PathVisit.owner b = PathVisit.owner s ∧ Pass.During z t ∧ PreservesIndex s b ∧
       ∀ {pos}, VacantType x pos b z → VacantType te pos s t := by
   obtain ⟨n,tys,q,all,post,keep⟩ := node.children mem run
   obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp mem
   obtain ⟨b,z,u,before,inner,after⟩ := cut all
-  refine ⟨n,b,z,u,inner,before.1,before.2.1,after.1.during.trans post,?_⟩
+  refine ⟨n,b,z,u,inner,before.1,before.2.1,after.1.during.trans post,before.2.2.1,?_⟩
   intro pos site
   have pay (j : Nat) := Operand.focusByRole (f := fun t => walk j (.ty t))
     (List.perm_middle (a := x) (l₁ := ls) (l₂ := rs))
@@ -188,8 +198,8 @@ theorem Wrapper.focus (node : Wrapper args te) (mem : x ∈ args)
   obtain ⟨only,others⟩ := (pay j).2 room
   rw [← eq] at others
   have away : Good k (ls ++ rs) := fun t i => child.ty (fun _ => others t i)
-  have pre := before.2.2 (fun i hi => away i (List.mem_append_left _ hi)) h
-  exact keep (after.2.2 (fun i hi => away i (List.mem_append_right _ hi))
+  have pre := before.2.2.2 (fun i hi => away i (List.mem_append_left _ hi)) h
+  exact keep (after.2.2.2 (fun i hi => away i (List.mem_append_right _ hi))
     (site.keep eq only pre))
 
 /-- Paths through types, rather than through their possibly shared
@@ -202,14 +212,14 @@ inductive Nested (inner : TypeExpr) : TypeExpr → Prop where
 theorem Nested.visit (path : Nested x te)
     (run : (Check.tyAt d te).run s = .ok (ty,t)) :
     ∃ n b z u, (Check.tyAt n x).run b = .ok (u,z) ∧
-      Pass.Progress true s b ∧ PathVisit.owner b = PathVisit.owner s ∧ Pass.During z t ∧
+      Pass.Progress true s b ∧ PathVisit.owner b = PathVisit.owner s ∧ Pass.During z t ∧ PreservesIndex s b ∧
       ∀ {pos}, VacantType x pos b z → VacantType te pos s t := by
   induction path generalizing d s t ty with
-  | here => exact ⟨_,_,_,_,run,.refl _,rfl,.refl _,fun h => h⟩
+  | here => exact ⟨_,_,_,_,run,.refl _,rfl,.refl _,id,fun h => h⟩
   | child node mem _ ih =>
-    obtain ⟨_,_,_,_,child,pre,owner,post,lift⟩ := node.focus mem run
-    obtain ⟨_,_,_,_,inner,left,eq,right,keep⟩ := ih child
-    exact ⟨_,_,_,_,inner,pre.trans left,eq.trans owner,right.trans post,fun h => lift (keep h)⟩
+    obtain ⟨_,_,_,_,child,pre,owner,post,first,lift⟩ := node.focus mem run
+    obtain ⟨_,_,_,_,inner,left,eq,right,second,keep⟩ := ih child
+    exact ⟨_,_,_,_,inner,pre.trans left,eq.trans owner,right.trans post,fun valid => second (first valid),fun h => lift (keep h)⟩
 
 variable {lo hi : Expr} {inc : Bool} {site : Span}
 
@@ -218,7 +228,7 @@ application consumes a different depth from a tuple. -/
 theorem Nested.range (path : Nested (.mk (.range lo hi inc) site) te)
     (run : (Check.tyAt d te).run s = .ok (ty,t)) :
     ∃ n b z u, (Check.tyAt (n+2) (.mk (.range lo hi inc) site)).run b = .ok (u,z) ∧
-      Pass.Progress true s b ∧ PathVisit.owner b = PathVisit.owner s ∧ Pass.During z t ∧
+      Pass.Progress true s b ∧ PathVisit.owner b = PathVisit.owner s ∧ Pass.During z t ∧ PreservesIndex s b ∧
       ∀ {pos}, VacantType (.mk (.range lo hi inc) site) pos b z → VacantType te pos s t := by
   obtain ⟨n,b,z,u,inner,more⟩ := path.visit run
   match n with
@@ -240,7 +250,7 @@ theorem Nested.header {st : St} {unit o iface f}
     ∃ n b z u, (Check.tyAt (n+2) (.mk (.range lo hi inc) site)).run b = .ok (u,z) ∧
       ∀ {pos}, VacantType (.mk (.range lo hi inc) site) pos b z →
         Source st unit f pos ∧ VacantType te pos s t := by
-  obtain ⟨_,_,_,_,inner,_,_,_,lift⟩ := path.range run
+  obtain ⟨_,_,_,_,inner,_,_,_,_,lift⟩ := path.range run
   exact ⟨_,_,_,_,inner,fun site => ⟨ofSlot slot mem ((lift site).cost checkDepth),lift site⟩⟩
 
 open BodyLimits (ScanCx)
@@ -254,17 +264,18 @@ theorem Nested.letBounds {f act}
     (body : f.body = .mk (before ++ .let_ pat (some te) rhs loc :: after) tail outer) :
     ∃ n b z l r low high mid,
       (Check.tyAt (n+2) (.mk (.range lo hi inc) site)).run b = .ok (.range l r,z) ∧
+      Index.State (Index.extent b) b ∧
       (Check.boundConstAt (n+1) lo false).run b = .ok (l,mid) ∧
       (Check.boundConstAt (n+1) hi (!inc)).run mid = .ok (r,z) ∧
       ClearEndpoint c l false lo n (boundStart b) low ∧
       ClearEndpoint c r (!inc) hi n (boundStart mid) high := by
-  obtain ⟨_,_,_,run,scope,home,later,frame⟩ := annotationVisit evidence selected body
-  obtain ⟨_,_,_,_,inner,pre,eq,post,lift⟩ := path.range run
+  obtain ⟨_,_,_,run,valid,scope,home,later,frame⟩ := annotationVisit evidence selected body
+  obtain ⟨_,_,_,_,inner,pre,eq,post,transport,lift⟩ := path.range run
   obtain ⟨_,_,_,_,_,actual,more⟩ := checkedBounds (c := c) inner
     (pre.record.trans scope.active) (fun _ => (Prod.mk.inj eq).1.trans scope.within)
     (pre.cur.trans home) (post.trans later)
     (fun site => absentAt evidence (frame (lift site)))
-  exact ⟨_,_,_,_,_,_,_,_,actual,more⟩
+  exact ⟨_,_,_,_,_,_,_,_,actual,transport valid,more⟩
 
 theorem Nested.assignmentBounds {row : Check.ConstDef} {key block}
     (path : Nested (.mk (.range lo hi inc) site) te)
@@ -274,6 +285,7 @@ theorem Nested.assignmentBounds {row : Check.ConstDef} {key block}
       .let_ pat (some te) rhs loc :: after) tail block)) outer)) :
     ∃ n b z l r low high mid,
       (Check.tyAt (n+2) (.mk (.range lo hi inc) site)).run b = .ok (.range l r,z) ∧
+      Index.State (Index.extent b) b ∧
       (Check.boundConstAt (n+1) lo false).run b = .ok (l,mid) ∧
       (Check.boundConstAt (n+1) hi (!inc)).run mid = .ok (r,z) ∧
       c.st.boundOwner l = "" ∧ c.st.boundOwner r = "" ∧
@@ -281,8 +293,8 @@ theorem Nested.assignmentBounds {row : Check.ConstDef} {key block}
       ClearEndpoint {c with key := "", unit := row.valueUnit} r (!inc) hi n (boundStart mid) high := by
   obtain ⟨phase⟩ := phases hist
   obtain ⟨visit⟩ := ConstantRows.committed phase found assigned
-  obtain ⟨_,_,_,_,run,home,active,off,frame,later,keep⟩ := assignmentAnnotation visit selected assigned
-  obtain ⟨_,b,z,_,inner,pre,eq,post,lift⟩ := path.range run
+  obtain ⟨_,_,_,_,run,valid,home,active,off,frame,later,keep⟩ := assignmentAnnotation visit selected assigned
+  obtain ⟨_,b,z,_,inner,pre,eq,post,transport,lift⟩ := path.range run
   let context : ScanCx := {c with key := "", unit := row.valueUnit}
   have read {pos} (vacant : VacantType (.mk (.range lo hi inc) site) pos b z) {target : ScanCx}
       (state : target.st = c.st) (unit : target.unit = row.valueUnit)
@@ -296,7 +308,7 @@ theorem Nested.assignmentBounds {row : Check.ConstDef} {key block}
     (pre.cur.trans home) (post.trans later) read
   obtain ⟨⟨_,_,first⟩,_,_,_,last,_⟩ := intervalPresent checked
   have keepKey := post.bounds.trans frame
-  exact ⟨_,_,_,_,_,_,_,_,checked,left,right,
+  exact ⟨_,_,_,_,_,_,_,_,checked,transport valid,left,right,
     (declarationRead (c := c) phase (keepKey _ _ first).1 site).1,
     (declarationRead (c := c) phase (keepKey _ _ last).1 site).1,ends⟩
 

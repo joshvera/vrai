@@ -532,6 +532,15 @@ constructor. A typed quantifier also stores its own lower bound.
 Changing the resolution of `shift` there makes the outer scan report
 the inner name span.
 
+[RangeProtection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointInheritance.lean)
+tracks the first writer of each bound in a callable or constant block's
+let annotation. At a fresh writer, a missing dispatch record must come
+from a different source, such as a callee, a constant or a nested bound.
+A reused key points back to an earlier writer whose history is still
+needed. The control gives both endpoints the same key. Injecting a stale
+name at the upper endpoint leaves the scan unchanged. Injecting it at
+the lower endpoint reports the original inferred `Some` span.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
