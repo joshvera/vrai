@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
+import Pipeline.Surface.Tr.Whole.Records.BodyNestedValue
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1091,6 +1091,29 @@ theorem laterConstructor {c : BodyLimits.ScanCx} {d : Nat}
   exact fact last (.or (List.mem_cons_of_mem _ List.mem_cons_self)
     (.or (List.mem_cons_of_mem _ List.mem_cons_self) .here)) why
 
+/-- Two matches between the root and a literal still protect the
+literal's own recording, independently of the two arm lists. -/
+theorem nestedLiteral {c : BodyLimits.ScanCx} {lit : CollectionLiteral}
+    {s t u : Span} {xs ys : List Arm} {p i n}
+    (ok : ValueRecording c (.mk (.match_ (.mk (.match_ (.mk lit.kind s) xs) t) ys) u)) :
+    ¬ Frontier p i (.job c n (.value (.mk lit.kind s))) :=
+  ok.scrutinee.1.scrutinee.1.checkedValue.noLiteral
+
+#eval show IO Unit from do
+  let item := Expr.mk (.bool true) ⟨23,27⟩
+  let keys := Expr.mk (.set [item]) ⟨22,28⟩
+  let branch := fun lo => Arm.mk (.mk .wild ⟨lo,lo+1⟩)
+    (.mk (.bool true) ⟨lo+5,lo+9⟩) ⟨lo,lo+9⟩
+  let inner := Expr.mk (.match_ keys [branch 31]) ⟨15,42⟩
+  let outer := Expr.mk (.match_ inner [branch 45]) ⟨8,56⟩
+  let .ok (_,st) := (Check.exprAt 34 outer none).run emptyContext.st
+    | throw <| IO.userError "nested match failed to check"
+  let cx := { emptyContext.toCx with st }
+  unless BodyLimits.typed cx keys.sp == some (.set .bool) &&
+      BodyLimits.typed cx inner.sp == some .bool && BodyLimits.typed cx outer.sp == some .bool do
+    throw <| IO.userError "nested match lost the set slot or a match result"
+  IO.println "Checked a set literal beneath two match scrutinees"
+
 /-- The leading arm needs context. Selecting index 1 first must still
 check index 0, using the sibling type inferred from index 1. -/
 theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
@@ -1158,6 +1181,11 @@ end Bindings
     ``ChildPath.directResult, ``CollectionLiteral.direct, ``CollectionLiteral.uniqueKind,
     ``CollectionLiteral.next, ``CheckedValue.literalEntry, ``RecordedSuffix.literalEntry,
     ``CollectionLiteral.Entry.notEmpty, ``RootAt.noEmptyTail,
+    ``MatchSlot.costOf, ``MatchSlot.separate, ``MatchSlot.wrapInner,
+    ``InsideValue.here, ``InsideValue.scrutinee, ``InsideValue.actionScrutinee,
+    ``InsideValue.returned, ``RecordedSuffix.valueRecording, ``RecordedSuffix.actionScrutinee,
+    ``ValueRecording.checkedValue, ``ValueRecording.scrutinee, ``ValueRecording.arm,
+    ``ValueRecording.localGap, ``ValueRecording.progress, ``nestedLiteral,
     ``ValueArms.Schedule.valid, ``ValueArms.Schedule.seeded, ``ValueArms.checked,
     ``ValueArms.scrutineeGap, ``ValueArms.selected, ``laterSeed,
     ``ActionArms.checked, ``ActionArms.scrutineeGap, ``ActionArms.selected,

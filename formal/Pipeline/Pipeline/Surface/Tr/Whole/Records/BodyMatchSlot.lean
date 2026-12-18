@@ -42,7 +42,7 @@ theorem value (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) want).run b 
   refine afterFirst run first h ?_
   checker_slots
 
-private theorem wrapInner {e : Expr} {a : V}
+theorem wrapInner {e : Expr} {a : V}
     (run : (Check.exprInnerAt (d+1) e want).run b = .ok (a,z))
     (body : (Check.exprBodyAt d e want).run b = .ok (v,u))
     (h : State k u) (clear : k.clear e.sp) : State k z := by
@@ -53,21 +53,23 @@ private theorem wrapInner {e : Expr} {a : V}
 
 local notation "walk" => BodyLimits.Occurrence.visit
 
-theorem cost : Cost x.sp (walk n (.expr (.mk (.match_ x xs) s))) 1 := by
+theorem costOf {sp : Span} (inside : ∀ m, Cost sp (walk m (.expr x)) 1) :
+    Cost sp (walk n (.expr (.mk (.match_ x xs) s))) 1 := by
   cases n with
   | zero => intro a b h; contradiction
   | succ n =>
     rw [BodyLimits.Occurrence.visit]
-    exact Cost.seq growsAdd (Cost.seq (costRoot n x) (growsList fun _ => growsVisit))
+    exact Cost.seq growsAdd (Cost.seq (inside n) (growsList fun _ => growsVisit))
 
-private theorem separate (same : k.key.span = x.sp)
-    (room : Room x.sp (walk (n+1) (.expr (.mk (.match_ x xs) s))) 1) :
-    Room x.sp (walk n (.expr x)) 1 ∧ Good k xs ∧ k.clear s := by
+theorem separate {sp : Span} (same : k.key.span = sp)
+    (inside : ∀ m, Cost sp (walk m (.expr x)) 1)
+    (room : Room sp (walk (n+1) (.expr (.mk (.match_ x xs) s))) 1) :
+    Room sp (walk n (.expr x)) 1 ∧ Good k xs ∧ k.clear s := by
   rw [BodyLimits.Occurrence.visit] at room
-  have arms := growsList (sp := x.sp) (l := xs) (f := fun a => walk n (.arm a))
+  have arms := growsList (sp := sp) (l := xs) (f := fun a => walk n (.arm a))
     fun _ => growsVisit
-  obtain ⟨parent,rest⟩ := room.split growsAdd (Cost.seq (costRoot n x) arms)
-  obtain ⟨node,others⟩ := rest.split (costRoot n x) arms
+  obtain ⟨parent,rest⟩ := room.split growsAdd (Cost.seq (inside n) arms)
+  obtain ⟨node,others⟩ := rest.split (inside n) arms
   refine ⟨node,fun a mem => child.arm (d := n) ?_,?_⟩
   · intro _
     rw [same]
@@ -76,8 +78,11 @@ private theorem separate (same : k.key.span = x.sp)
   obtain ⟨l,r,hit,apart⟩ := parent.none growsAdd
   cases hit
   rw [eq,same] at apart
-  change (pin x.sp :: l).count (pin x.sp) = _ at apart
+  change (pin sp :: l).count (pin sp) = _ at apart
   simp at apart
+
+theorem cost : Cost x.sp (walk n (.expr (.mk (.match_ x xs) s))) 1 :=
+  costOf (fun m => costRoot m x)
 
 variable {mode : Mode}
 
@@ -90,7 +95,7 @@ private theorem beginMatch
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
-    obtain ⟨node,arms,clear⟩ := separate (k := save (focus mode x.sp) u) rfl room
+    obtain ⟨node,arms,clear⟩ := separate (k := save (focus mode x.sp) u) rfl (fun m => costRoot m x) room
     exact ⟨⟨atExpression h ⟨rfl,rfl⟩ rfl rfl node
       (fun r => (BodyExpr.expectedResult r).1) first,d,none,b,sv,active,first⟩,arms,clear⟩
 
