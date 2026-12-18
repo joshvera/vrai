@@ -241,6 +241,15 @@ The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
 
+### Quantifier integration at `89693470`
+
+The shared recording loop and scope modules compile here. The separate
+`BodyQuantParent.visitScope` induction still needs cases for `seqFilter`,
+`seqValue`, `ifThen`, `blockChild`, `guarded`, `subset` and `arm` when
+compiled with the expression lane's `VisitPath`. These can change the
+lexical context. See `BodyExprScope.lean` for the corresponding induction
+over local names and temporary slots. The quantifier lane owns that proof.
+
 ### ICR 12, checked fixed-width literals
 
 Whole-bodies `dce6cb2b` checks the magnitude, sign and width during

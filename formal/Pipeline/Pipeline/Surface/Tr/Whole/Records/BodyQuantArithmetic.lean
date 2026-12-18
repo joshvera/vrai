@@ -25,7 +25,7 @@ private theorem operandValue (ordinary : bvAt a x.sp = none)
         unfold Failure.immediate typed at immediate
         split at immediate <;> first | contradiction | exact ⟨_,_,by assumption⟩
       obtain ⟨_,_,hit⟩ := bits
-      obtain ⟨_,layout⟩ := BodyExpr.siteLayout scan hit
+      obtain ⟨_,layout⟩ := BodyExpr.siteLayout (BodyLimits.splitRun scan).choose_spec.1 hit
       obtain ⟨_,_,rfl⟩ := BodyExpr.bitsLayout layout rfl
       simp only [bvAt,hit,Bind.bind,Option.bind,layout] at ordinary
       contradiction

@@ -272,7 +272,7 @@ theorem PlainEndpoint.value {e : SExpr} (literal : PlainEndpoint c e) :
   · exact ⟨_,BodyExpr.intValue _ plain ordinary⟩
   · rename_i i p pos
     have value : tr (k+1) Φ Γ c (.mk (.unary .neg (.mk (.int i) p)) pos) =
-        .ok ⟨.int,Tm.intLit (-i)⟩ := by
+        .ok ⟨.int,negIntLit i⟩ := by
       change c.wantAtRec c.unit pos = none at plain
       change bvAt c pos = none at ordinary
       rw [tr,plain]

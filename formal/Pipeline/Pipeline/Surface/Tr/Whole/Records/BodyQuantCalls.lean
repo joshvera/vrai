@@ -160,15 +160,44 @@ theorem probeLayout {e : SExpr} {x : Check.Ty} {a : V}
   rw [Check.probeTy.eq_def]
   split <;> rfl
 
+/-- The expected-site scanner checks the magnitude on both routes.
+The surviving type read ties the width it checked to the argument. -/
+theorem scannedFits {e : SExpr} (scan : AtTypeScan j cx k e)
+    (lit : BodyExpr.BVLiteral τ e) (read : BodyExpr.NumericRead cx e.sp τ) :
+    BodyExpr.FitsLiteral τ e := by
+  have valid : BodyLimits.literalCheck cx e.sp e.k = .ok () := by
+    unfold AtTypeScan at scan
+    obtain ⟨_,_,visit⟩ := BodyLimits.splitRun scan
+    split at visit
+    · exact (BodyLimits.splitRun visit).choose_spec.2
+    · exact (BodyLimits.splitRun visit).choose_spec.2
+    · cases j with
+      | zero => contradiction
+      | succ i =>
+        obtain ⟨_,_,rest⟩ := BodyLimits.splitRun visit
+        obtain ⟨_,_,check⟩ := BodyLimits.splitRun rest
+        cases lit <;> exact check
+  have fits : BodyLimits.validLiteral cx e.sp e.k = true := by
+    cases h : BodyLimits.validLiteral cx e.sp e.k
+    · rw [BodyLimits.literalCheck,h] at valid
+      contradiction
+    · rfl
+  unfold BodyExpr.NumericRead at read
+  cases lit <;>
+    simp only [_root_.Surface.Expr.k,BodyLimits.validLiteral,
+      BodyLimits.fitsMagnitude,bvAt,read,Bool.and_eq_true] at fits <;>
+    exact fits
+
 /-- A directly encoded fixed-width literal spends the expected-type
 charge but never visits the child as a value. -/
 theorem probeArgument {e : SExpr} (scan : AtTypeScan j cx k e)
+    (read : BodyExpr.BVLiteral τ e → BodyExpr.NumericRead cx e.sp τ)
     (child : ¬ BodyExpr.BVLiteral τ e → ∃ a, trAt k Φ Γ cx τ e = .ok a) :
     ∃ a, trAt k Φ Γ cx τ e = .ok a := by
   by_cases lit : BodyExpr.BVLiteral τ e
   · cases k with
     | zero => contradiction
-    | succ _ => exact lit.argument
+    | succ _ => exact lit.argument (scannedFits scan lit (read lit))
   · exact child lit
 
 /-- Retain the exact receiver write and term across dispatch. The
@@ -188,8 +217,9 @@ def ContainsChildren (st : St) (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : C
         args = [.mk none key] → u.ty = .map x y → d = i+1 →
         (Check.exprAt i key (some (Check.probeTy x))).run mid = .ok (a,after) →
         Front.lay st Front.layDepth a.ty = some kt →
-        AtTypeScan j cx k key → ¬ BodyExpr.BVLiteral kt key →
-        ∃ b, trAt k Φ Γ cx kt key = .ok b
+        AtTypeScan j cx k key →
+        (BodyExpr.BVLiteral kt key → BodyStmt.TypeWrite.Survives cx after key.sp) ∧
+        (¬ BodyExpr.BVLiteral kt key → ∃ b, trAt k Φ Γ cx kt key = .ok b)
 
 theorem scannedContains
     (here : BodyExpr.ExprReached rs (d+1) before (.mk (.method r method args) sp)
@@ -233,8 +263,13 @@ theorem scannedContains
     cases result
     rw [shape] at layout read
     obtain ⟨kt,vt,rfl,keyTy,_⟩ := mapLayout layout
-    exact containsKey plain read none ⟨t,term⟩
-      (probeArgument arg (probe key x y q w kt none rfl rfl shape depth checked
-        (probeLayout checked keyTy) arg))
+    have target := probeLayout checked keyTy
+    obtain ⟨keepKey,child⟩ := probe key x y q w kt none rfl rfl shape depth checked target arg
+    refine containsKey plain read none ⟨t,term⟩ (probeArgument arg ?_ child)
+    intro lit
+    have record := (((BodyHistory.Pass.step _).exprAt _ _).run (b := true) recv).record.trans here.recording
+    obtain ⟨_,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement checked record (keepKey lit)
+    unfold BodyExpr.NumericRead
+    simp only [here.finalState,hit,Bind.bind,Option.bind,(BodyExpr.compatibleLayout ok).trans target]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

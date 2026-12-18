@@ -14,6 +14,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSupport
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSchedule
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingVisit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingPass
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingLoop
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -117,11 +119,11 @@ theorem booleanSetChildren {d l n : Nat} {st b z : Check.St} {Φ : FnTyEnv} {Γ 
     {c scanCx : Cx} {xs : List SExpr} {w : Option Check.Ty} {raw : Check.V}
     (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
     SetChildren st d l n Φ Γ c b z xs w raw True scanCx := by
-  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a v u hit _ _ _ _ _ _
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a v u hit _ _ _ _ _
   obtain ⟨⟨q,kind⟩,plain⟩ := items x (List.mem_of_getElem? hit)
   cases x
   cases kind
-  exact ⟨by intro _ lit; contradiction,fun recur => False.elim (recur .boolean plain)⟩
+  exact ⟨by intro _ lit; contradiction,fun _ recur => False.elim (recur .boolean plain)⟩
 
 /-- With the checker post-state as the recording source, both entry
 branches use absence from before the leaf. The integer write still
@@ -138,9 +140,8 @@ theorem atomicEntry {d l k : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt vt : 
   have plain : c.wantAtRec c.unit x.sp = none := by
     simpa only [Cx.wantAtRec,finalState,ordinary,instanceEq] using fresh
   apply op.entry
-  intro _
   unfold EntryInput
-  split <;> exact ⟨fun _ => keep,fun recur => False.elim (recur leaf plain)⟩
+  split <;> exact ⟨fun _ => keep,fun _ recur => False.elim (recur leaf plain)⟩
 
 open BodyHistory.Slots in
 /-- Even when the checker sees the same integer twice, a map key
@@ -202,11 +203,10 @@ theorem atomicReturnedMap {st b mid z : Check.St} {rs : BodyLimits.RequestRoots 
   intro a t σ ξ r _ _ _ _ i x y pre rest h s k m val u eq _ _ _ _ _
   obtain ⟨kx,px,ky,py⟩ := items (x,y) (by simp [eq])
   constructor
-  · intro _
-    exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur kx px)⟩
-  · intro acc key _ _ _
+  · exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur kx px)⟩
+  · intro acc key _ _
     unfold EntryInput
-    split <;> exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur ky py)⟩
+    split <;> exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur ky py)⟩
 
 /-- A matching guard or initial predicate let can infer its map
 type. Extract the actual entry checks and both surviving writes
@@ -289,9 +289,9 @@ theorem atomicStatementSet {st b mid z : Check.St} {rs : BodyLimits.RequestRoots
   intro j eq _
   cases Nat.succ.inj eq
   apply setChildrenAtVisit here
-  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _ _
+  intro vs t σ p s r _ _ _ _ _ _ i x pre rest h a val u hit _ _ _ _ _
   obtain ⟨leaf,fresh⟩ := items x (List.mem_of_getElem? hit)
-  exact ⟨fun p => False.elim (top p),fun recur => False.elim (recur leaf fresh)⟩
+  exact ⟨fun p => False.elim (top p),fun _ recur => False.elim (recur leaf fresh)⟩
 
 /-- An expected map, even with nested types, leaves all previously
 absent operand destinations absent through the whole visit. -/
@@ -331,12 +331,11 @@ theorem booleanSetEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
     (items : ∀ x ∈ xs, (∃ q, x.k = .bool q) ∧ c.wantAtRec c.unit x.sp = none) :
     EntryValue (n+2) c acc key (.mk (.set xs) sp) := by
   apply op.entry
-  intro _
   unfold EntryInput
   split
-  · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
+  · refine ⟨by intro _ lit; contradiction,fun _ _ _ => ?_⟩
     exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren items
-  · refine ⟨by intro _ lit; contradiction,fun _ _ => ?_⟩
+  · refine ⟨by intro _ lit; contradiction,fun _ _ _ => ?_⟩
     exact op.setChild rfl plain keep fun _ _ _ _ _ _ => booleanSetChildren (c := c.deeper) items
 
 /-- A nested map of Boolean pairs needs no recursive translation
@@ -366,15 +365,13 @@ theorem booleanMapEntry {d l n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {kt v
     cases kx
     cases ky
     constructor
-    · intro _
-      exact ⟨by intro _ lit; contradiction, fun recur => False.elim (recur .boolean lhs)⟩
-    · intro prior key _ _ _
+    · exact ⟨by intro _ lit; contradiction, fun _ recur => False.elim (recur .boolean lhs)⟩
+    · intro prior key _ _
       unfold EntryInput
-      split <;> exact ⟨by intro _ lit; contradiction, fun recur => False.elim (recur .boolean rhs)⟩
+      split <;> exact ⟨by intro _ lit; contradiction, fun _ recur => False.elim (recur .boolean rhs)⟩
   apply op.entry
-  intro _
   unfold EntryInput
-  split <;> exact ⟨by intro _ lit; contradiction,fun _ _ => inner rfl⟩
+  split <;> exact ⟨by intro _ lit; contradiction,fun _ _ _ => inner rfl⟩
 
 /-- Select a set element inside the value of an arbitrary map entry.
 Its post-state comes from the actual element check, even for a reused
@@ -656,10 +653,14 @@ theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
   refine ⟨fun h => False.elim (shallow h),?_⟩
   split
   · exact ⟨fun h => False.elim (shallow h),probe _ _ _ _ _ _ _ _ order,
-      fun _ _ need => False.elim (complete need)⟩
+      fun _ need => False.elim (complete need)⟩
   · intro σ layout _
-    exact ⟨fun need lhs => probeArgument lhs (probe _ _ _ _ _ _ _ σ order layout need lhs),
-      fun need => False.elim (complete need)⟩
+    obtain ⟨keep,_⟩ := order.writes here.toTrace (membershipInsideAtVisit here shallow)
+    obtain ⟨_,read,equal⟩ := (order.probe here.recording).1 keep
+    have numeric : BodyExpr.NumericRead c l.sp σ := by
+      simp only [BodyExpr.NumericRead,read,Bind.bind,Option.bind,equal,layout]
+    exact ⟨fun need lhs => probeArgument lhs (fun _ => numeric)
+      (probe _ _ _ _ _ _ _ σ order layout need lhs),fun need => False.elim (complete need)⟩
 
 /-- A plain tree on each side needs neither operand translation
 as a hypothesis, even when the probe itself is a collection. -/
@@ -1197,6 +1198,54 @@ theorem nestedTypeControl (s : Check.St) (sp : Span)
     simp [ordinarySlot,out,Std.HashMap.get?_eq_getElem?] at eq
 
 end PassFrame
+
+section DeclarationFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The spec pass may install a spec referring to an imported given.
+The lookup is unchanged for either owner and the resulting table
+has support at the unit of each declared spec. -/
+theorem givenAndSpecDestination {r : Address} {s t : Check.St}
+    (h : Active (quiet r) s)
+    (run : ((do Check.checkGivens; Check.declareSpecs) : Check.M Unit).run s = .ok ((),t)) :
+    wantSlot r t = wantSlot r s ∧ Good (quiet r) t.specs := by
+  have ok : Passive (wantPolicy r) := by
+    intro f same _ b x z done
+    cases done; exact (same b).2
+  have both : Walks (wantPolicy r) (quiet r) (do Check.checkGivens; Check.declareSpecs) :=
+    checkGivens.bind fun _ => declareSpecs ok
+  obtain ⟨kept,interval⟩ := both run h
+  exact ⟨wantFrame interval,kept.sources.specs⟩
+
+end DeclarationFrame
+
+section ScopeFrame
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- In an ordinary action with no synthetic copy the keyed observation
+is inactive. No invariant at the guard's output is an input here. -/
+theorem keyedGuardExit {g : Graph} {m : String} {st b z : Check.St}
+    {rs : BodyLimits.RequestRoots st} {w : BodyHistory.History g m st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {site pos : Span}
+    {xs : List SStmt} {tail : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q)
+    (cost : Cost site (bodySites q.item) 1)
+    (plain : (localMode v.job q.key).owner = none)
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    let r : Address := ⟨home v.job,some q.key,site,none,none⟩
+    Rules (wantPolicy r) r → wantSlot r b = wantSlot r w.source ∧ wantSlot r st = wantSlot r z := by
+  intro r rules
+  obtain ⟨_,pre,post⟩ := rules.action p selected mem hit cost rfl (.inr rfl) (fun _ => rfl)
+    action body enter loop
+  refine ⟨wantFrame pre,wantFrame (post ?_)⟩
+  intro live
+  have bad : (localMode v.job q.key).owner = some q.key := live.2
+  rw [plain] at bad; contradiction
+
+end ScopeFrame
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -2338,6 +2387,14 @@ guarded branch. The duplicate must take it. -/
     | throw (IO.userError "the fixed-width override must pay for the element")
   let .error _ := trAt 3 .empty Γ ctx (.set byte) (.mk (.set []) ⟨54,57⟩)
     | throw (IO.userError "the empty set still needs ordinary translation")
+  let c := { ctx with st.tyAt := ctx.st.tyAt.insert (0,55,56) (.bv true 8) }
+  for (i,expected) in [(127,true),(128,false),(-128,true),(-129,false)] do
+    let e : SExpr := if i < 0 then .mk (.unary .neg (.mk (.int (-i)) ⟨56,57⟩)) ⟨55,56⟩
+                     else .mk (.int i) ⟨55,56⟩
+    let set : SExpr := .mk (.set [e]) ⟨54,57⟩
+    unless (BodyLimits.immediateCheck c e).isOk == expected &&
+        (trAt 3 .empty Γ c (.set byte) set).isOk == expected do
+      throw (IO.userError s!"signed byte set lost its width check at {i}")
   IO.println "Verified literal argument allowances"
 
 #eval show IO Unit from do
@@ -2724,6 +2781,15 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``scannedFits, ``LiteralOperand.atCaller,
+    ``BodyHistory.RecordingFrame.Walks.inUnit, ``BodyHistory.RecordingFrame.Walks.enter,
+    ``BodyHistory.RecordingFrame.Walks.leave, ``BodyHistory.RecordingFrame.Walks.scope,
+    ``BodyHistory.RecordingFrame.Rules.action, ``keyedGuardExit,
+    ``BodyHistory.RecordingFrame.Walks.read, ``BodyHistory.RecordingFrame.Walks.pure,
+    ``BodyHistory.RecordingFrame.Walks.loop, ``BodyHistory.RecordingFrame.Walks.edit,
+    ``BodyHistory.RecordingFrame.declareSpecs, ``BodyHistory.RecordingFrame.Walks.arrayLoop,
+    ``BodyHistory.RecordingFrame.Walks.failure, ``BodyHistory.RecordingFrame.checkGivens,
+    ``BodyHistory.RecordingFrame.registrationPrefix, ``givenAndSpecDestination,
     ``BodyHistory.RecordingFrame.typePassive, ``BodyHistory.RecordingFrame.Rules.typeSlot,
     ``nestedTypeControl,
     ``BodyHistory.RecordingFrame.start, ``BodyHistory.RecordingFrame.selectedEntries,

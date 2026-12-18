@@ -537,7 +537,7 @@ private theorem setTreeInputs (ih : ∀ x ∈ xs, TreeStep cx Φ x)
     (keep : WritesInside cx b z (.mk (.set xs) sp)) :
     SetChildren st d l n Φ Γ c b mid xs w raw True cx := by
   intro vs t σ p s r kind lay run init loop done
-    i x pre rest h a val u hit order len prior elem last child
+    i x pre rest h a val u hit order len prior elem last
   cases elem with
   | reused pivot skip find read =>
     simp only [elementPost,pivot,Option.map_some,↓reduceIte]
@@ -570,9 +570,8 @@ private theorem mapTreeInputs (leftIH : ∀ p ∈ pairs, TreeStep cx Φ p.1)
   have rhs : WritesInside cx m u y := fun site =>
     keep (mapEntryInside false visit prior left.checked right.checked last site)
   constructor
-  · intro _
-    exact leftIH (x,y) (by simp) left scope lhs
-  · intro acc translated _ _ _
+  · exact leftIH (x,y) (by simp) left scope lhs
+  · intro acc translated _ _
     unfold EntryInput
     split <;> exact rightIH (x,y) (by simp) right scope rhs
 
@@ -588,13 +587,13 @@ theorem LiteralTree.input {l k : Nat} {cx c : Cx} {w : Option Check.Ty} {τ : Ty
     ArgumentInput l k Φ Γ cx c τ x z := by
   induction tree generalizing d l k b w v z τ Γ c with
   | atom leaf plain =>
-    refine ⟨fun _ _ => keep (.here op.checked),fun recur => False.elim (recur leaf ?_)⟩
+    refine ⟨fun _ _ => keep (.here op.checked),fun _ recur => False.elim (recur leaf ?_)⟩
     change (BodyStmt.caller c).wantAtRec (BodyStmt.caller c).unit _ = none
     rw [scope]
     exact plain
   | set plain items ih =>
     have saved := keep (.here op.checked)
-    refine ⟨fun _ _ => saved,fun _ scan => ?_⟩
+    refine ⟨fun _ _ => saved,fun _ _ scan => ?_⟩
     obtain ⟨d,l,k,rfl,rfl,rfl⟩ := operandRoom op scan
     apply op.setChild scope plain saved
     intro raw mid visit j eq _
@@ -602,7 +601,7 @@ theorem LiteralTree.input {l k : Nat} {cx c : Cx} {w : Option Check.Ty} {τ : Ty
     exact setTreeInputs ih visit scope keep
   | map plain keys values leftIH rightIH =>
     have saved := keep (.here op.checked)
-    refine ⟨fun _ _ => saved,fun _ scan => ?_⟩
+    refine ⟨fun _ _ => saved,fun _ _ scan => ?_⟩
     obtain ⟨d,l,k,rfl,rfl,rfl⟩ := operandRoom op scan
     apply op.mapChild scope plain saved
     intro raw mid visit
@@ -671,10 +670,19 @@ theorem LiteralTree.ready {τ : Ty}
       obtain rfl := Option.some.inj (show some Ty.bool = some τ from actual)
       exact ⟨_,BodyExpr.boolValue _ plain⟩
     | integer =>
-      apply BodyExpr.integerTerm body actual _ plain
-      unfold BodyExpr.NumericRead
-      erw [hit]
-      exact same
+      rename_i i pos
+      refine BodyExpr.integerTerm body actual ?_ plain ?_
+      · unfold BodyExpr.NumericRead
+        erw [hit]
+        exact same
+      · unfold BodyLimits.Scanned at scan
+        obtain ⟨_,_,rest⟩ := BodyLimits.splitRun scan
+        obtain ⟨_,_,check⟩ := BodyLimits.splitRun rest
+        change BodyLimits.literalCheck cx pos (.int i) = .ok () at check
+        cases h : BodyLimits.validLiteral cx pos (.int i)
+        · rw [BodyLimits.literalCheck,h] at check
+          contradiction
+        · rfl
   | set plain _ =>
     apply setAtTrace rfl visit record rfl layout plain read scan
     intro j eq _
