@@ -239,11 +239,11 @@ theorem Visit.destination {dst}
 
 /-- The site charges every recursive conversion except the scalar
 Nat case. For Nat the comparison terminates at the first step. -/
-theorem PartsAt.ofSite {src dst}
-    (site : BodyLimits.site c s = .ok ()) (stored : c.tyAtRec c.unit s = some src)
-    (hit : c.wantAtRec c.unit s = some dst)
+theorem PartsAt.ofSite {sc : Cx} {src dst}
+    (site : BodyLimits.site sc s = .ok ()) (stored : sc.tyAtRec sc.unit s = some src)
+    (hit : sc.wantAtRec sc.unit s = some dst)
     (layout : Front.lay c.st Front.layDepth dst = some τ) : PartsAt c 64 src dst τ := by
-  refine PartsAt.ofScan (sc := c) (s := s) ?_ layout
+  refine PartsAt.ofScan (sc := sc) (s := s) ?_ layout
   by_cases nat : dst = .nat
   · subst dst
     cases src <;> rfl
@@ -281,6 +281,28 @@ theorem Visit.tupleDestination {x j pos v σ k dst}
   have layout := (BodyExpr.compatibleLayout pair.compatible).symm.trans base.layout
   exact ⟨pair,layout,PartsAt.ofSite site base.read hit layout⟩
 
+/-- Re-enter a conversion when the current marker differs from
+this address. The marker can belong to an enclosing projection. -/
+theorem PartsAt.convert {k src dst}
+    (parts : PartsAt c 64 src dst τ)
+    (stored : c.tyAtRec c.unit s = some src) (hit : c.wantAtRec c.unit s = some dst)
+    (layout : Front.lay c.st Front.layDepth dst = some τ)
+    (fresh : (c.met != some (c.unit,s.lo,s.hi)) = true)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k s) = .ok ⟨τ,a⟩) :
+    ∃ a, tr (n+1) Φ Γ c (.mk k s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨a,run⟩ := inner
+  rw [tr.eq_def]
+  simp only [hit,fresh,stored,↓reduceIte]
+  by_cases scalar : dst == .nat
+  · have eq := eq_of_beq scalar
+    subst dst
+    change some Ty.int = some τ at layout
+    cases layout
+    obtain ⟨z,ok⟩ := natField (c.temp "n") a
+    exact ⟨z,by simp [run,ok,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
+  obtain ⟨z,ok⟩ := parts.meet a
+  exact ⟨z,by simp only [run,scalar,Bool.false_eq_true,↓reduceIte,ok,Bind.bind,Except.bind]⟩
+
 /-- Reassemble the translator's conversion wrapper from its marked
 recursive call. Scalar Nat and nested conversions share the same
 destination proof and consume a single translation step. -/
@@ -296,20 +318,7 @@ theorem Visit.converted {k dst}
     subst k
     contradiction
   obtain ⟨src,stored,_,layout,parts⟩ := here.conversionParts selected kind frames hit
-  obtain ⟨a,run⟩ := inner
-  change c.tyAtRec c.unit s = some src at stored
-  have fresh : (c.met != some (c.unit,s.lo,s.hi)) = true := by rw [here.path.unmarked]; rfl
-  rw [tr.eq_def]
-  simp only [hit,fresh,stored,↓reduceIte]
-  by_cases scalar : dst == .nat
-  · have eq := eq_of_beq scalar
-    subst dst
-    change some Ty.int = some τ at layout
-    cases layout
-    obtain ⟨z,ok⟩ := natField (c.temp "n") a
-    exact ⟨z,by simp [run,ok,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
-  obtain ⟨z,ok⟩ := parts.meet a
-  exact ⟨z,by simp only [run,scalar,Bool.false_eq_true,↓reduceIte,ok,Bind.bind,Except.bind]⟩
+  exact parts.convert stored hit layout (by rw [here.path.unmarked]; rfl) inner
 
 /-- A stored self projection needs no recursive translation
 hypothesis, even if the projected field has a destination. -/

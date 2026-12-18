@@ -2165,6 +2165,27 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
     ∃ term, natMeet c v.ty dst ⟨σ,a⟩ = .ok ⟨σ,term⟩ :=
   PartsAt.meet (here.tupleDestination roots frames base hit).2.2 a
 
+-- A tuple operand at a distinct address pays one conversion even
+-- when the parent has already installed its own marker.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b k x j pos s w raw mid result after fuel Γ c τ depth n dst v σ}
+    (here : Visit rs (d+1) b (.mk (.component (.mk k x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (base : ProjectionBase c d b (.mk k x) v mid depth (n+1) σ)
+    (hit : c.wantAtRec c.unit x = some dst)
+    (fresh : (some (c.unit,s.lo,s.hi) != some (c.unit,x.lo,x.hi)) = true)
+    (inner : ∃ a, tr n Φ Γ {c with met := some (c.unit,x.lo,x.hi)} (.mk k x) = .ok ⟨σ,a⟩) :
+    ∃ a, tr (n+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk k x) = .ok ⟨σ,a⟩ := by
+  obtain ⟨_,layout,_⟩ := here.tupleDestination roots frames base hit
+  obtain ⟨a,same,job,_⟩ := contextOf (BodyStmt.scanCx c)
+  have site := scannedValueSite same ((job _ _ _).mpr base.scan)
+  have parts : PartsAt {c with met := some (c.unit,s.lo,s.hi)} 64 v.ty dst σ :=
+    PartsAt.ofSite (c := {c with met := some (c.unit,s.lo,s.hi)}) (s := x)
+      site base.read hit layout
+  exact parts.convert base.read hit layout fresh inner
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4008,6 +4029,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.directTuple,
     ``PartsAt.ofSite, ``Visit.tupleDestination,
     ``ScanCases.component,
+    ``PartsAt.convert,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

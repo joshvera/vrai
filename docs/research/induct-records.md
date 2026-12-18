@@ -2736,6 +2736,14 @@ operand with the originating marker. Any operand conversion is
 accompanied by its actual pair, layout and comparison proof.
 The component control uses this dispatch to obtain trAt.
 
+## Checkpoint 251
+
+PartsAt.convert applies the recorded conversion at a fresh address
+even when the incoming marker belongs to the parent projection.
+The scan supplies the conversion bound and the translation context
+supplies the layout. The control uses a tuple operand with a different
+address and the operand's own destination.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
