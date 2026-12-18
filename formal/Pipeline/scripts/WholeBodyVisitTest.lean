@@ -1990,7 +1990,45 @@ last two reads are below the block tail, beyond both bindings. -/
   check (.mk (.method (read "s" 0) ⟨"push",2,6⟩ [.mk none (read "i" 7)]) ⟨0,9⟩) (.seq .int) [0,7]
   for closed in [false,true] do
     let range := Expr.mk (.range (read "i" 1) (read "i" 5) closed) ⟨1,6⟩
-    check (.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩) .int [1,5]
+    let len := Expr.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩
+    check len .int [1,5]
+    let pat := Pattern.mk (.path ⟨[⟨"n",14,15⟩],⟨14,15⟩⟩) ⟨14,15⟩
+    let body := Block.mk [.let_ pat none len ⟨0,15⟩] (read "n" 17) ⟨0,18⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let start := { b with within := some "caller", inMono, synthetic }
+      let cx : Check.St → BodyLimits.ScanCx := fun st => { emptyContext with st, key := "caller" }
+      let .ok (none,probed) := (Check.actionCallAt 46 len).run start
+        | throw <| IO.userError "range length did not take the negative action probe"
+      let .ok ((),done) := (Check.stepBlockAt 48 body .int).run start
+        | throw <| IO.userError "range length binding failed on the second pass"
+      let scan := fun st => visit 32 (cx st) 64 (.block true body)
+      let .ok () := scan done
+        | throw <| IO.userError "range length lost its endpoint after the second check"
+      for off in [1,5] do
+        let sp := Span.mk off (off+1)
+        unless BodyLimits.typed (cx probed) sp == some .int && BodyLimits.typed (cx done) sp == some .int do
+          throw <| IO.userError "range endpoint type missing in one of the passes"
+        let key := ("caller",0,off,off+1)
+        if inMono || synthetic then
+          let stale := {probed with monoTy := probed.monoTy.insert key .bool}
+          let .ok (_,again) := (Check.exprAt 46 len none).run stale
+            | throw <| IO.userError "conflicting range endpoint failed before the scan"
+          let .error ⟨.limit .siteConflict,0,"caller",pos,_⟩ := visit 32 (cx again) 64 (.value len)
+            | throw <| IO.userError "range length missed an endpoint conflict"
+          unless pos == sp do throw <| IO.userError "range length blamed the wrong endpoint"
+        else
+          let stale := {probed with tyAt := probed.tyAt.insert (0,off,off+1) .bool}
+          let .error err := (Check.exprAt 46 len none).run stale
+            | throw <| IO.userError "ordinary endpoint replay accepted conflicting types"
+          unless err.span == sp && err.msg == "check: two expressions at this span have different types" do
+            throw <| IO.userError "ordinary endpoint replay failed away from the stale write"
+      let wrapper := {done with monoClash := done.monoClash.insert ("caller",0,1,6)}
+      let .ok () := scan wrapper
+        | throw <| IO.userError "range length scanned its skipped wrapper"
+      let both := {wrapper with monoClash := (wrapper.monoClash.insert ("caller",0,5,6)).insert ("caller",0,1,2)}
+      let .error ⟨.limit .siteConflict,0,"caller",⟨1,2⟩,_⟩ := scan both
+        | throw <| IO.userError "range length did not report its lower endpoint first"
+  IO.println "Checked repeated range endpoints in action lets and lower-first conflicts"
   IO.println "Checked method receiver, push argument and both range length endpoints"
 
 #eval show IO Unit from do
@@ -2537,6 +2575,17 @@ end Bindings
     ``StatementSlot.Clash.survives,
     ``StatementSlot.Repeated.onPath,
     ``StatementSlot.Repeated.root,
+    ``BodyHistory.Slots.atExpected,
+    ``StatementSlot.ReplaySlot.here,
+    ``StatementSlot.ReplaySlot.join,
+    ``StatementSlot.Repeated.region,
+    ``StatementSlot.ReplayRegion.root,
+    ``StatementSlot.ReplaySlot.wrap,
+    ``StatementSlot.ReplaySlot.left,
+    ``StatementSlot.ReplaySlot.right,
+    ``StatementSlot.ReplayRegion.split,
+    ``StatementSlot.TwiceAt.endpoints,
+    ``StatementSlot.TwiceAt.onPath,
     ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,
