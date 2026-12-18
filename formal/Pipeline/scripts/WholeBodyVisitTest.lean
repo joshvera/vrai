@@ -2056,6 +2056,7 @@ last two reads are below the block tail, beyond both bindings. -/
   let casesToCheck : List (ExprKind × List Nat) := [
     (.setOf val [one,two] (some guard),[23,2,30]),
     (.seqOf (read "x" 2) [seq] (some guard),[2,30]),
+    (.seqOf val [seq,bind "y" 20 (.mk (.seq [read "x" 23]) ⟨22,25⟩)] (some guard),[23,2,30]),
     (.quant .all [one,two] body,[23,2]),
     (.quant .exists_ [one,two] body,[23,2]),
     (.quant .choose [one] (.mk [] guard ⟨29,32⟩),[30]),
@@ -2223,6 +2224,8 @@ end Bindings
     ``BinderVisit.Uses.room, ``BinderVisit.Schedule.select, ``BinderVisit.Schedule.value, ``BinderVisit.Schedule.block,
     ``BinderVisit.Schedule.domains, ``BinderVisit.collection, ``BinderVisit.quantified,
     ``BinderVisit.mapOrder, ``BinderVisit.map,
+    ``Requirements.domainChildren, ``Requirements.domainRecorded,
+    ``Requirements.projectChildren, ``Requirements.mapChildren, ``Requirements.quantChildren,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,
