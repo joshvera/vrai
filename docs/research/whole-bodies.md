@@ -403,9 +403,20 @@ The late drain can inherit a formula name without a signature. The
 proof requires such a name to occupy the same slot at entry, even
 when a queued method checks a nested declaration in ordinary mode.
 An uncontested member name with a missing signature must therefore
-appear during model lowering. Excluding that overlap remains open.
+appear during model lowering.
 The control checks a direct function and two specializations around
 a formula lookup, then removes the callee to test both drains.
+
+For an endpoint in an ordinary header, `Lookup.atModel` separates the
+watched name from model entries, installed spec settings and registered
+formula bodies. Even a formula in the same declaration has a separate
+body occurrence. `Lookup.Guard` keeps a signature at the watched slot
+when model settings resolve direct or generic callables, including
+behavior and action lists. The control resolves fairness in an imported
+spec at the same offsets as a header call, then moves it into the same
+unit and checks both the resolution clash and the rejected occurrence.
+Applying this invariant throughout recursive formula checks and the
+complete lowering pass remains open.
 
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyEndpointOrigin
+import Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
 
 /-! F0019, #440. Ordinary function resolutions written by expression
 checking name a function or action. Hold the signature across argument
@@ -26,22 +26,24 @@ have been resolved, without treating those formulas as functions. -/
 def Frame (r s : St) : Prop :=
   ((∀ p key, s.resAt.get? p = some (.fn key) →
     Signed s key ∨ r.resAt.get? p = some (.fn key)) ∧ SignedGetters s) ∧
-  ∀ key, Signed r key → Signed s key
+  (∀ key, Signed r key → Signed s key) ∧ s.specs = r.specs
+
+theorem Frame.specs (a : Frame r s) : s.specs = r.specs := a.2.2
 
 theorem Frame.start (h : SignedGetters s) : Frame s s :=
-  ⟨⟨fun _ _ hit => .inr hit,h⟩,fun _ => id⟩
+  ⟨⟨fun _ _ hit => .inr hit,h⟩,(fun _ => id),rfl⟩
 
 theorem Frame.refl (h : Sound s) : Frame s s := .start h.2
 
 theorem Frame.sound (a : Frame r s) (initial : Sound r) : Sound s :=
-  ⟨fun p k hit => (a.1.1 p k hit).elim id (fun old => a.2 k (initial.1 p k old)),a.1.2⟩
+  ⟨fun p k hit => (a.1.1 p k hit).elim id (fun old => a.2.1 k (initial.1 p k old)),a.1.2⟩
 
 theorem Frame.trans (a : Frame r s) (b : Frame s t) : Frame r t := by
-  refine ⟨⟨?_,b.1.2⟩,fun k h => b.2 k (a.2 k h)⟩
+  refine ⟨⟨?_,b.1.2⟩,(fun k h => b.2.1 k (a.2.1 k h)),b.specs.trans a.specs⟩
   intro p k hit
   rcases b.1.1 p k hit with signed | old
   · exact .inl signed
-  exact (a.1.1 p k old).imp_left (b.2 k)
+  exact (a.1.1 p k old).imp_left (b.2.1 k)
 
 /-- Ordinary formula installation requires freshness. A function
 or action installation preserves the existence of a signature even
@@ -61,7 +63,7 @@ theorem Frame.put {k row} (h : Frame r s)
       exact (old (by rw [absent]; rfl)).elim
     simpa only [Signed,Std.HashMap.get?_eq_getElem?] using old
   exact ⟨⟨fun p n hit => (h.1.1 p n hit).imp_left (keep n),
-    fun o name n ty mem => keep n (h.1.2 o name n ty mem)⟩,fun n old => keep n (h.2 n old)⟩
+    fun o name n ty mem => keep n (h.1.2 o name n ty mem)⟩,(fun n old => keep n (h.2.1 n old)),h.specs⟩
 
 theorem Frame.install {k c f u} (h : Frame r s)
     (ok : signature (some c) ≠ none) :
@@ -83,13 +85,13 @@ theorem Safe.noteRes (sp : Span) (value : Res) (ok : Justified r value) :
   split at run
   · split at run <;> cases run <;> exact h
   cases run
-  refine ⟨⟨?_,h.1.2⟩,h.2⟩
+  refine ⟨⟨?_,h.1.2⟩,h.2.1,h.specs⟩
   intro site k hit
   change (s.resAt.insert _ value).get? site = _ at hit
   rw [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insert] at hit
   split at hit
   · cases Option.some.inj hit
-    exact .inl (h.2 _ ok)
+    exact .inl (h.2.1 _ ok)
   exact h.1.1 site k (by rwa [Std.HashMap.get?_eq_getElem?])
 
 /-- Remember the lookup state until the following resolution write. -/
