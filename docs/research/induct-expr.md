@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 126
+# F0019 expression induction, #440 checkpoint 134
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,100 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 134, refinement settings
+
+`Ordinary.refinementStep` follows the spec lookup and its behavior
+in the declaring unit, records the map when recording is enabled,
+and checks the spec’s fairness list there. It then follows the map
+lookup in the caller’s unit. Its remaining inputs are range evaluation
+and the fairness checks on supported expressions. There are 22 open
+obligations.
+
+### Checkpoint 133, path-only action settings
+
+`Ordinary.pathCallable` isolates the non-generic path in model
+callable lookup. `modelActions` applies it to the checker’s hidden,
+inputs and environment lists. Each successful lookup must have
+passed the path test, so the interval requires neither range
+evaluation nor a method-registration hypothesis. There are 22
+open obligations.
+
+### Checkpoint 132, generic method registration
+
+`Ordinary.ensureMethods` follows the actual mono cache, origin,
+impl list, argument pairing and substitution checks. Only the
+matching impl reaches `stampMethods`. `registerInstance` discharges
+the recursive matcher by induction on its checker depth and applies
+the result to `ensureMono` at full depth.
+
+`modelCallable` now derives the method interval from the supported
+type traversal. Its only recursive input is range evaluation, the
+same input as for declaration types. The model suffix, block
+intervals and final connection to the expression cases remain.
+There are 22 open obligations.
+
+### Checkpoint 131, impl type patterns
+
+`Ordinary.matchMethodType` frames one level of the checker’s
+`matchPatAt`. A type variable reads or extends the substitution.
+For a structured match, each recursive check uses support from the
+corresponding type argument. Generic struct names are qualified in
+the impl unit. The fallback lowers the pattern under the bindings
+already accumulated there. There are 22 open obligations.
+
+### Checkpoint 130, specialized method signatures
+
+`Ordinary.monoHeader` checks parameters and return type and registers
+only a function or an action. Even a return with formula syntax gives
+no new executable formula body at this step. `stampMethods` enters the
+impl declaration with its substitution and self type, checks each
+method and appends its pending job. The later body check remains a
+separate visit. Both proofs use signature support alone.
+
+The merge of whole-bodies `014925b7` also makes the expression proofs
+select the type role where the checker induction now covers both
+type and resolution sites. There are 22 open obligations.
+
+### Checkpoint 129, callable paths in model settings
+
+`Ordinary.nameRecord` frames the two name resolution tables and the
+clash flag. `Ordinary.modelCallable` handles plain paths and uses the
+type arguments of the actual generic path for instantiation. Model
+lookup starts at full checker depth. The private generic traversal
+now includes that depth, since its type arguments and their range
+endpoints already use smaller depths.
+
+This still needs the supported range checks used in setup and the
+`ensureMono` interval for generic methods. The remaining model
+settings after behavior selection and the block intervals are still
+open. There are 22 named obligations.
+
+### Checkpoint 128, behavior settings and stateless models
+
+`Ordinary.stateless` covers the settings and refinement restrictions,
+existing State structs and allocation of an empty State. The latter
+also covers a State name whose definition is not a struct.
+`Ordinary.behaviorActions` obtains support for init and next from the
+two successful settings lookups. `behaviorStep` now uses both proofs
+directly and needs only the supported callable interval. The generic
+callable path can still instantiate types and register methods.
+There are 22 open obligations.
+
+### Checkpoint 127, model settings and spec selection
+
+`Ordinary.modelValues` proves that collecting model settings preserves
+the checker state and gives supported expressions. With contract
+feasibility disabled, the contracts branch fails before calling its
+resolver. `foundSpec` and `specValues` recover the selected spec's
+declaring unit and support for the settings read there. `selectSpec`
+passes that evidence to the actual continuation, including the case
+with no spec.
+
+`behaviorStep` separates spec, local model and stateless behavior.
+It still takes the behavior and stateless intervals as inputs. The
+rest of model lowering remains to be framed. There are 22 open
+obligations.
 
 ### Checkpoint 126, callable registration
 

@@ -2570,7 +2570,7 @@ the declaration unit, at a strictly smaller checker depth. -/
 private theorem supportedGenerics {r : Address} (ok : Passive pol)
     (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
       Walks pol (quiet r j) (Check.exprAt d e (some .int))) :
-    ∀ d, d < checkDepth → ∀ j key args s, Good (quiet r j) args →
+    ∀ d, d ≤ checkDepth → ∀ j key args s, Good (quiet r j) args →
       Walks pol (quiet r j) (Check.instGenericAt d key args s) := by
   intro d
   induction d using Nat.strongRecOn with
@@ -2597,7 +2597,7 @@ theorem genericDefinitions {r : Address} (ok : Passive pol)
     (expr : ∀ d, d+1 < checkDepth → ∀ j e, Good (quiet r j) e →
       Walks pol (quiet r j) (Check.exprAt d e (some .int))) :
     Walks pol (quiet r) Check.defineTypes :=
-  supportedDefinitions ok expr (supportedGenerics ok expr)
+  supportedDefinitions ok expr (fun d lt => supportedGenerics ok expr d (Nat.le_of_lt lt))
 end
 /-- A bare stamp leaves both coercion tables alone. The shared type
 rule and the write location suffice for the ordinary pair. -/
@@ -3281,7 +3281,8 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
   have ranges := boundChecks (pairValues plain) body
   have ty : ∀ j (t : TypeExpr), Good (quiet a j) t → ∀ n, n ≤ checkDepth →
       Walks (policy a.unit a.span) (quiet a j) (Check.tyAt n t) :=
-    fun _ _ good _ le => supportedType passive ranges (supportedGenerics passive ranges) le good
+    fun _ _ good _ le => supportedType passive ranges
+      (fun d lt => supportedGenerics passive ranges d (Nat.le_of_lt lt)) le good
   have calls := callableInterval passive ty headers reg
   have finish := declarationVisits p passive sig (fun j t good => ty j t good _ (Nat.sub_le _ _)) (by
     intro j e ty good
@@ -3296,6 +3297,544 @@ theorem setupActive {g m} {w : History g m st} (p : Phases w)
     simp [BodyEntry.recordingStart,Std.HashMap.get?_eq_getElem?] at hit
   · intro item mem; cases mem
   · exact Entries.ofRegistry sig
+section
+variable {pol : Policy} {k : Focus}
+open Check (ModelInfo)
+
+/-- The spec lookup uses the qualified path in the caller. The result
+carries its own unit for all subsequent expression checks. -/
+theorem foundSpec {p : _root_.Surface.Path} {sp : SpecItem}
+    (live : Active k b) (run : (Check.findSpec p).run b = .ok ((sp,j),z)) :
+    z = b ∧ Good (quiet k.key j) sp := by
+  rw [Check.findSpec,StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨key,_,read,tail⟩ := bindRun run
+  cases qualifyState read
+  split at tail
+  · rename_i row hit
+    cases tail
+    exact ⟨rfl,Good.forSpec (live.sources.specs _ _ hit)⟩
+  · contradiction
+
+theorem specValues {sp : SpecItem} {xs}
+    (src : Good (quiet a j) sp) (run : (Check.specSettings sp j).run b = .ok (xs,z)) :
+    z = b ∧ Good (quiet a j) xs := by
+  rw [Check.specSettings,StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨_,_,loop,last⟩ := bindRun run
+  cases last
+  refine readLoop loop (Good (quiet a j)) Good.nil ?_
+  intro e mem acc y t good one
+  have input := src.specEntries e mem
+  cases e <;> dsimp only at one <;> try (cases one; exact ⟨rfl,good⟩)
+  split at one
+  · contradiction
+  split at one
+  · contradiction
+  cases one
+  exact ⟨rfl,Good.append good (Good.cons ⟨trivial,input⟩ Good.nil)⟩
+
+open Check (err findSpec pathText specSettings) in
+theorem selectSpec {settings : Slots.Entries} {spec : Option _root_.Surface.Path}
+    {next : Option (Slots.Entries × Nat × SpecItem) → M ModelInfo} {info}
+    (live : Active (quiet a) b)
+    (run : (match spec with
+      | some p => do
+        for key in ["init", "next", "fairness"] do
+          if let some e := settings.lookup key then
+            err e.sp s!"the model's spec, {pathText p}, gives its {key}"
+        let (sp, u) ← findSpec p
+        let choice ← pure (some (← specSettings sp u, u, sp))
+        next choice
+      | none => do
+        let choice ← pure none
+        next choice : M ModelInfo).run b = .ok (info,z)) :
+    ∃ choice, Good (quiet a) choice ∧ (next choice).run b = .ok (info,z) := by
+  split at run
+  · obtain ⟨⟨⟩,_,loop,tail⟩ := bindRun run
+    obtain ⟨rfl,_⟩ := readLoop loop (fun _ => True) trivial (by
+      intro key _ _ _ _ _ one
+      split at one
+      · contradiction
+      · cases one; exact ⟨rfl,trivial⟩)
+    obtain ⟨⟨item,u⟩,_,read,remaining⟩ := bindRun tail
+    obtain ⟨rfl,source⟩ := foundSpec live read
+    obtain ⟨xs,_,values,last⟩ := bindRun remaining
+    obtain ⟨rfl,input⟩ := specValues source values
+    rw [pure_bind] at last
+    exact ⟨_,Good.some (Good.pack input source),last⟩
+  · rw [pure_bind] at run
+    exact ⟨none,Good.none,run⟩
+
+/-- A stateless model may allocate an empty state type, even when
+a non-struct named State is already present. -/
+theorem stateless (ok : Passive pol) (xs rs) :
+    Walks pol k (Check.noStates xs rs) := by
+  unfold Check.noStates
+  apply Walks.read
+  intro _ _
+  apply Walks.bind
+  · apply Walks.loop
+    intro key _ _
+    split
+    · exact Walks.failure _
+    · exact Walks.pure _
+  intro _
+  split
+  · exact Walks.failure _
+  apply Walks.read
+  intro _ _
+  split
+  · unfold Check.defOf
+    apply Walks.bind
+    · apply Walks.read; intro _ _; exact Walks.pure _
+    intro d
+    split
+    · exact Walks.pure _
+    · exact Walks.bind (allocate ok) (fun _ => Walks.pure _)
+  · exact Walks.bind (allocate ok) (fun _ => Walks.pure _)
+
+theorem behaviorActions {xs : Slots.Entries} {owner name} (src : Good k xs)
+    (call : ∀ e key, Good k e → Walks pol k (Check.callable e key)) :
+    Walks pol k (Check.behavior xs owner name) := by
+  unfold Check.behavior
+  split
+  · rename_i init first
+    apply Walks.bind (call init "init" (Good.lookup src _ first))
+    intro v
+    split
+    · split
+      · rename_i next second
+        split
+        · apply Walks.bind (call next "next" (Good.lookup src _ second))
+          intro w
+          split
+          · split
+            · intro s x t run; contradiction
+            · exact Walks.pure _
+          · exact Walks.failure _
+        · intro s x t run; contradiction
+      · split <;> intro s x t run <;> contradiction
+    · exact Walks.failure _
+  · exact Walks.failure _
+
+open Check (behavior noStates) in
+/-- Dispatch to a spec at its own unit, or to one of the two local
+model branches. Preserve the actual continuation after behavior. -/
+theorem behaviorStep {settings : Slots.Entries} {rs : List Refinement} {name : Ident}
+    {choice : Option (Slots.Entries × Nat × SpecItem)} {noSt : Bool}
+    {next : String × String × Check.Ty → M ModelInfo} {info}
+    (ok : Passive pol) (model : Good (quiet a) settings) (spec : Good (quiet a) choice)
+    (call : ∀ u e key, Good (quiet a u) e → Walks pol (quiet a u) (Check.callable e key))
+    (run : (match choice with
+      | some (ss,u,item) => Check.inUnit u (behavior ss "spec" item.name) >>= next
+      | none => if noSt then noStates settings rs >>= next
+        else behavior settings "model" name >>= next : M ModelInfo).run b = .ok (info,z)) :
+    ∃ x c, Carries pol (Active (quiet a)) b c ∧ (next x).run c = .ok (info,z) := by
+  cases choice with
+  | some value =>
+    obtain ⟨xs,u,item⟩ := value
+    obtain ⟨x,c,first,tail⟩ := bindRun run
+    have good := Good.unpack (spec _ rfl)
+    exact ⟨x,c,Walks.inUnit ok (behaviorActions good.1 (call u)) first,tail⟩
+  | none =>
+    dsimp only at run
+    split at run
+    · obtain ⟨x,c,first,tail⟩ := bindRun run
+      exact ⟨x,c,stateless ok _ _ first,tail⟩
+    · obtain ⟨x,c,first,tail⟩ := bindRun run
+      exact ⟨x,c,behaviorActions model (call 0) first,tail⟩
+
+open Check (err settingKeys) in
+/-- The regular checker rejects contracts before resolving them, so
+the settings pass is read-only for every contract resolver. -/
+theorem modelValues {resolver : SExpr → M (List Check.Contract)}
+    {out : ModelInfo × Slots.Entries × Option _root_.Surface.Path × List Refinement}
+    (live : Active (quiet a) b)
+    (run : (forIn b.model.entries (({} : ModelInfo), [], none, []) fun e acc => do
+      let (info,settings,spec,refinements) := acc
+      match e with
+      | .set k v _ =>
+        if k.text == "contracts" then
+          unless false do err k.span "`contracts` requires --contract-feasibility"
+          let info := { info with contracts := ← resolver v }
+          return .yield (info, settings, spec, refinements)
+        if !settingKeys.contains k.text then
+          err k.span s!"a model has no setting {k.text}; it has {", ".intercalate settingKeys}, spec and refines"
+        if (settings.lookup k.text).isSome then err k.span s!"{k.text} is set twice"
+        return .yield (info,settings ++ [(k.text,v)],spec,refinements)
+      | .spec p sp =>
+        if spec.isSome then err sp "spec is set twice"
+        return .yield (info,settings,some p,refinements)
+      | .refines rs sp =>
+        if !refinements.isEmpty then err sp "refines is set twice"
+        return .yield (info,settings,spec,rs)
+      | _ => return .yield acc :
+      M (ModelInfo × Slots.Entries × Option _root_.Surface.Path × List Refinement)).run b =
+        .ok (out,z)) :
+    z = b ∧ Good (quiet a) out.2.1 := by
+  refine readLoop run (fun r => Good (quiet a) r.2.1) Good.nil ?_
+  intro e mem acc y t good one
+  have entry := live.sources.model.settings e mem
+  cases e <;> dsimp only at one
+  all_goals repeat' first | split at one | contradiction
+  all_goals cases one
+  all_goals first | exact ⟨rfl,good⟩ | exact ⟨rfl,Good.append good (Good.cons ⟨trivial,entry⟩ Good.nil)⟩
+
+end
+
+section
+variable {pol : Policy} {k : Focus} {n : Nat}
+
+/-- The checker registers a specialized function or action, even when
+its return type has formula syntax. Only the signature is checked here. -/
+theorem monoHeader {f : FnItem} {key owner} (ok : Passive pol)
+    (params : Good k f.params) (ret : Good k f.ret)
+    (ty : ∀ t, Good k t → Walks pol k (Check.tyAt n t)) :
+    Walks pol k (Check.declareMonoAt (n+1) key owner f) := by
+  rw [Check.declareMonoAt.eq_def]
+  dsimp only
+  split
+  all_goals
+    apply Walks.bind
+    · apply Walks.loop
+      rintro ⟨_,t,_⟩ mem _
+      apply Walks.bind (ty t (params _ mem))
+      intro _; exact Walks.pure _
+    intro ps
+    apply Walks.bind (ty _ ret)
+    intro result
+    apply Walks.read
+    intro _ _
+    apply Walks.edit ok
+    · exact fun _ => ⟨rfl,rfl,rfl⟩
+    intro s h
+    have known : Good (quiet k.key) s.callables := by
+      intro name value hit
+      cases value with
+      | formula => exact h.sources.calls _ _ _ _ hit
+      | _ => trivial
+    have hs := h.sources
+    refine ⟨⟨hs.names,hs.consts,hs.structs,hs.types,hs.impls,hs.builtin,hs.model,hs.specs,
+      registeredBodies (Good.insert known ?_),hs.files,hs.used⟩,h.mode⟩
+    cases f.kind <;> trivial
+
+/-- The stamp queues the generated body for a later checker visit. -/
+theorem stampMethods {imp : ImplItem} {owner sub} (ok : Passive pol)
+    (src : RecordingFrame.SignatureSupport (k.home j) imp)
+    (ty : ∀ t, Good (k.home j) t → Walks pol (k.home j) (Check.tyAt n t)) :
+    Walks pol k (Check.stampImplAt (n+2) j imp owner sub) := by
+  rw [Check.stampImplAt.eq_def]
+  apply Walks.bind (printType _)
+  intro _
+  apply Walks.inDeclaration ok
+  apply Walks.withSelfTy ok
+  apply Walks.bind
+  · apply Walks.loop
+    intro f mem _
+    apply Walks.read
+    intro _ _
+    split
+    · intro s x t run; contradiction
+    obtain ⟨params,ret⟩ := src.2 f mem
+    apply Walks.bind (monoHeader ok params ret ty)
+    intro _
+    apply Walks.bind
+    · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+        (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+    intro _; exact Walks.pure _
+  intro _; exact Walks.pure _
+end
+
+section
+variable {pol : Policy} {k : Focus} {n : Nat}
+
+/-- A structured pattern recurses over just the paired arguments.
+The fallback checks the pattern in its declaration under the partial
+substitution accumulated by the earlier arguments. -/
+theorem matchMethodType {u : Nat} {params p t sub} (ok : Passive pol)
+    (src : Good (k.home u) p)
+    (ty : ∀ p, Good (k.home u) p → Walks pol (k.home u) (Check.tyAt n p))
+    (prev : ∀ p t sub, Good (k.home u) p → Walks pol k (Check.matchPatAt n u params p t sub)) :
+    Walks pol k (Check.matchPatAt (n+1) u params p t sub) := by
+  rw [Check.matchPatAt.eq_def]
+  dsimp only
+  have fallback := Walks.inDeclaration (sub := sub) (k := k) ok (ty p src)
+  split
+  · rename_i path args sp
+    split
+    · split
+      · split <;> exact Walks.pure _
+      split
+      · split
+        case' h_5 =>
+          apply Walks.read
+          intro _ _
+          split
+          case' h_1 =>
+            apply Walks.bind
+            · apply Walks.inUnit ok
+              unfold Check.q Check.unit
+              apply Walks.bind
+              · apply Walks.read; intro _ _; exact Walks.pure _
+              intro _; exact Walks.pure _
+            intro _
+        all_goals
+          apply Walks.bind (Walks.pure _)
+          intro parts
+          split
+          · split
+            · exact Walks.pure _
+            apply Walks.bind
+            · apply Walks.loop
+              rintro ⟨pat,part⟩ pos acc
+              apply Walks.bind (prev pat part _ (src.tpath _ (List.of_mem_zip pos).1))
+              intro out
+              split <;> exact Walks.pure _
+            intro _
+            split <;> exact Walks.pure _
+          · exact Walks.pure _
+      · exact Walks.bind fallback (fun _ => Walks.pure _)
+    · exact Walks.bind fallback (fun _ => Walks.pure _)
+  · exact Walks.bind fallback (fun _ => Walks.pure _)
+end
+
+section
+variable {pol : Policy} {k : Focus} {n : Nat}
+
+/-- Only a fresh origin with a matching impl can queue new bodies.
+Each matcher receives its type pattern at the impl's declaring unit. -/
+theorem ensureMethods {id} (ok : Passive pol)
+    (pat : ∀ u names p t sub, Good (k.home u) p →
+      Walks pol k (Check.matchPatAt (n+2) u names p t sub))
+    (ty : ∀ u t, Good (k.home u) t → Walks pol (k.home u) (Check.tyAt n t)) :
+    Walks pol k (Check.ensureMonoAt (n+3) id) := by
+  rw [Check.ensureMonoAt.eq_def]
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.pure _
+  apply Walks.bind
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  intro _
+  apply Walks.read
+  intro _ _
+  split
+  case h_2 => exact Walks.pure _
+  apply Walks.read
+  intro s live
+  split
+  case h_2 => exact Walks.pure _
+  rename_i impls found
+  apply Walks.bind
+  · apply Walks.loop
+    rintro ⟨u,imp⟩ mem _
+    have src := live.sources.impls _ _ found _ mem
+    dsimp only
+    split
+    · exact Walks.pure _
+    apply Walks.bind
+    · apply Walks.loop
+      rintro ⟨p,t⟩ pos acc
+      split
+      · apply Walks.bind (pat u _ p t _ (src.1 _ (List.of_mem_zip pos).1))
+        intro _; exact Walks.pure _
+      · exact Walks.pure _
+    intro sub
+    split
+    · split
+      · exact Walks.pure _
+      apply Walks.bind (stampMethods ok src (ty u))
+      intro _; exact Walks.pure _
+    · exact Walks.pure _
+  intro _; exact Walks.pure _
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+/-- Reuse the type traversal at the declaration unit for both pattern
+matching and newly stamped method signatures. -/
+theorem registerInstance (ok : Passive pol)
+    (ty : ∀ u t, Good (k.home u) t → ∀ d, d ≤ checkDepth →
+      Walks pol (k.home u) (Check.tyAt d t)) (id : Nat) :
+    Walks pol k (Check.ensureMono id) := by
+  have matcher : ∀ d, d ≤ checkDepth → ∀ u params p t sub, Good (k.home u) p →
+      Walks pol k (Check.matchPatAt d u params p t sub) := by
+    intro d
+    induction d with
+    | zero =>
+      intro _ _ _ _ _ _ _
+      rw [Check.matchPatAt.eq_def]
+      exact Walks.failure _
+    | succ d ih =>
+      intro le u params p t sub src
+      exact matchMethodType ok src (fun t good => ty u t good d (by omega))
+        (ih (by omega) u params)
+  exact ensureMethods (n := checkDepth - 3) ok (matcher _ (by decide))
+    (fun u t good => ty u t good _ (Nat.sub_le _ _))
+end
+
+section
+variable {pol : Policy} {k : Focus}
+
+/-- Resolution updates can affect the ordinary or specialized name
+table and the clash flag. None of these edits changes source support. -/
+theorem nameRecord (ok : Passive pol) (pos r) :
+    Walks pol k (Check.noteRes pos r) := by
+  intro s x t run h
+  let save := fun (v b : St) =>
+    { b with resAt := v.resAt, monoRes := v.monoRes, resClash := v.resClash }
+  have preserved : ∀ v, Carries pol (Active k) s (save v s) := by
+    intro v live
+    exact ⟨⟨live.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,live.mode⟩,
+      ok.change (save v) (fun _ => ⟨rfl,rfl,rfl⟩) s⟩
+  have same : save t s = t := by
+    simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+    repeat' first | split at run | (cases run; rfl)
+  exact same ▸ preserved t h
+
+/-- A path-only setting skips generic instantiation. Name recording
+is the only possible state change during this lookup. -/
+theorem pathCallable {e : SExpr} {p : _root_.Surface.Path} {key} (ok : Passive pol)
+    (path : e.k = .path p) : Walks pol k (Check.callable e key) := by
+  unfold Check.callable
+  rw [path]
+  dsimp only
+  apply Walks.bind (readPath _)
+  intro _
+  apply Walks.bind (nameRecord ok _ _)
+  intro _
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.pure _
+  · exact Walks.failure _
+
+/-- The checker requires a plain action path for every member of
+hidden, inputs and environment. -/
+theorem modelActions (ok : Passive pol) (e key init next state) :
+    Walks pol k (Check.actionsOf e key init next state) := by
+  unfold Check.actionsOf
+  apply Walks.bind
+  · unfold Check.reached
+    apply Walks.read
+    intro _ _
+    exact Walks.pure _
+  intro reached
+  apply Walks.bind
+  · apply Walks.loop
+    intro v _ ids
+    split
+    · rename_i p path
+      apply Walks.bind (pathCallable ok path)
+      rintro ⟨name,c⟩
+      repeat' first | (intro s x t run; contradiction) | exact Walks.pure _ | split
+    · exact Walks.failure _
+  intro _; exact Walks.pure _
+
+/-- A generic model reference uses the same range checks as setup.
+It enters method registration only if instantiation returns a definition. -/
+theorem modelCallable {e : SExpr} {what : String} (ok : Passive pol) (src : Good (quiet a j) e)
+    (ranges : ∀ d, d+1 < checkDepth → ∀ u x, Good (quiet a u) x →
+      Walks pol (quiet a u) (Check.exprAt d x (some .int))) :
+    Walks pol (quiet a j) (Check.callable e what) := by
+  have mono := registerInstance (k := quiet a j) ok (fun _ _ good _ le =>
+    supportedType ok ranges (fun d lt => supportedGenerics ok ranges d (Nat.le_of_lt lt)) le good)
+  unfold Check.callable
+  dsimp only
+  split
+  · rename_i p ts m eq
+    have good := src.ofExpr
+    rw [eq] at good
+    apply Walks.bind (readPath p)
+    intro base
+    apply Walks.read
+    intro _ _
+    split
+    · apply Walks.bind (supportedGenerics ok ranges checkDepth (Nat.le_refl _) j base ts _
+        good.takeExprKind_genericPath.2)
+      intro ty
+      split
+      · apply Walks.bind (mono _)
+        intro _
+        unfold Check.defOf
+        apply Walks.bind
+        · apply Walks.read; intro _ _; exact Walks.pure _
+        intro _
+        apply Walks.bind (nameRecord ok _ _)
+        intro _
+        apply Walks.read
+        intro _ _
+        split
+        · exact Walks.pure _
+        · exact Walks.failure _
+      · rw [eq]; exact Walks.failure _
+    · rw [eq]; exact Walks.failure _
+  · split
+    · rename_i p path
+      have plain := pathCallable (k := quiet a j) (key := what) ok path
+      unfold Check.callable at plain
+      rw [path] at plain
+      exact plain
+    · exact Walks.failure _
+end
+
+section
+variable {pol : Policy}
+
+/-- The referenced spec supplies both the behavior and the fairness
+expressions. The refinement map is resolved in the caller's unit. -/
+theorem refinementStep (ok : Passive pol)
+    (ranges : ∀ d, d+1 < checkDepth → ∀ u x, Good (quiet a u) x →
+      Walks pol (quiet a u) (Check.exprAt d x (some .int)))
+    (fair : ∀ u e state, Good (quiet a u) e →
+      Walks pol (quiet a u) (Check.fairnessIn e state 0))
+    (r state) : Walks pol (quiet a) (Check.refinement r state) := by
+  intro s x t run live
+  unfold Check.refinement at run
+  obtain ⟨⟨sp,j⟩,_,read,readTail⟩ := bindRun run
+  obtain ⟨rfl,src⟩ := foundSpec live read
+  obtain ⟨settings,_,values,second⟩ := bindRun readTail
+  obtain ⟨rfl,good⟩ := specValues src values
+  obtain ⟨⟨ik,nk,high⟩,c,action,rest⟩ := bindRun second
+  have first : Carries pol (Active (quiet a)) _ c := Walks.inUnit (k := quiet a) ok
+    (behaviorActions (owner := "spec") (name := sp.name) good
+      (fun _ _ h => modelCallable ok h ranges)) action
+  have fs : Good (quiet a j) (((settings.lookup "fairness").map Check.listOf).getD []) :=
+    Good.getD (Good.optionMap (Good.lookup good) (fun _ e => Good.listOf e)) Good.nil
+  clear run readTail second
+  refine first.trans ?_ live
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at rest
+  split at rest
+  case' isTrue =>
+    obtain ⟨mk,_,path,tail⟩ := bindRun rest
+    cases qualifyState path
+    obtain ⟨⟨⟩,b,edit,after⟩ := bindRun tail
+    have pre : Carries pol (Active (quiet a)) c b := by
+      cases edit
+      intro h
+      exact ⟨⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩,
+        ok.change (fun s => {s with refined := s.refined.push ⟨settings,j,high,ik,nk,mk⟩})
+          (fun _ => ⟨rfl,rfl,rfl⟩) c⟩
+    refine pre.trans ?_
+    replace rest := after
+  all_goals
+    obtain ⟨nf,z,loop,tail⟩ := bindRun rest
+    refine Carries.trans (Walks.inUnit ok ?_ loop) ?_
+    · apply Walks.bind
+      · apply Walks.loop
+        intro e mem _
+        apply Walks.bind (Walks.withBody ok (fair j e high (fs _ mem)))
+        intro _; exact Walks.pure _
+      intro _; exact Walks.pure _
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at tail
+    obtain ⟨_,_,path,last⟩ := bindRun tail
+    cases qualifyState path
+    dsimp only at last
+    repeat' first | split at last | (cases last; exact .refl _)
+                  | (obtain ⟨_,_,_,bad⟩ := bindRun last; contradiction)
+end
+
 end Ordinary
 
 /-- A frame for either observed table suffices at the omitted source.
