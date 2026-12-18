@@ -2651,6 +2651,16 @@ supplies the plain projection proof and a control for the marked
 case. The latter consumes three steps before the receiver. The
 recursive translation at that smaller budget remains open.
 
+## Checkpoint 241
+
+The plain and marked projections share `Visit.projectStored`.
+`Visit.markedField` separates the derived call and obtains the
+stored receiver's exact checker run, intrinsic type, layout and
+smaller scan. Its child obligation is the receiver's expected-layout
+translation at the parent marker, without a field index or a
+translation of the projection. The control reconstructs the full
+converted field from that smaller call.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

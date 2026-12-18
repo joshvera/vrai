@@ -2048,6 +2048,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   simp [BodyLimits.Failure.charge,hit] at cost
   exact .inr ⟨k,by omega,empty,child⟩
 
+-- A marked stored projection only requires the underlying receiver.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e f s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs) (frames : StructFrames st)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1) (.value (.mk (.field e f) s)))
+    (hit : c.wantAtRec c.unit s = some dst) (stored : ¬ DerivedRun d b e f raw mid)
+    (child : ∀ {v σ id}, ProjectionBase c d b e v mid (depth-1) (n-2) σ → v.ty = .def_ id →
+      ∃ term, trAt (n-2+1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} σ e = .ok term) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.field e f) s) τ :=
+  here.converted roots trivial frames hit
+    ((here.markedField roots scan hit child).resolve_left stored)
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3882,6 +3896,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``natField, ``Visit.converted,
     ``componentBudget, ``fieldBudget,
     ``Visit.fieldBranch,
+    ``Visit.projectStored, ``projectionBase, ``Visit.markedField,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
