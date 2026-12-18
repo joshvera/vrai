@@ -3628,6 +3628,29 @@ example {c : Cx} {b z : Check.St} {p : _root_.Surface.Path} {sp pos : Span}
   subst item
   exact occupiedShortInterval hit gap short child
 
+open BodyStmt.Guard.Observed in
+example {c : Cx} {st b z : Check.St} {rs : BodyLimits.RequestRoots st} {d k : Nat}
+    {t : Check.Ty} {p : _root_.Surface.Pattern} {x y : _root_.Surface.Path} {l r sp pos : Span}
+    {pat : Check.IPat}
+    (left : x.segments.length ≤ 1) (right : y.segments.length ≤ 1)
+    (hl : l ≠ sp) (hr : r ≠ sp)
+    (site : PatternPath rs (d+3) b (.mk (.tuple [.mk (.path x) l,p,.mk (.path y) r]) pos)
+      (.tuple [.bool,t,.bool]))
+    (run : (Check.patternAt (d+3) (.mk (.tuple [.mk (.path x) l,p,.mk (.path y) r]) pos)
+      (.tuple [.bool,t,.bool]) none).run b = .ok (pat,z))
+    (ok : BodyLimits.replayPattern c (k+1) (.tuple [.bool,t,.bool])
+      (.mk (.tuple [.mk (.path x) l,p,.mk (.path y) r]) pos) = none) :
+    ∃ a q m, Interval c sp b a ∧ PatternPath rs (d+2) a p t ∧
+      (Check.patternAt (d+2) p t none).run a = .ok (q,m) ∧ Interval c sp m z ∧
+      BodyLimits.replayPattern c k t p = none := by
+  refine site.tupleIntervals run ok (pre := [(.mk (.path x) l,.bool)])
+    (rest := [(.mk (.path y) r,.bool)]) rfl ?_
+  intro item mem a m result child
+  simp only [List.cons_append,List.nil_append,List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl
+  · exact shortInterval left child (.apart (.inr hl))
+  · exact shortInterval right child (.apart (.inr hr))
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5286,6 +5309,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.shortRole,
     ``AlternativeRuns.roleInterval, ``orRoleInterval,
     ``occupiedShortInterval,
+    ``patternListInterval, ``PatternPath.tupleIntervals,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

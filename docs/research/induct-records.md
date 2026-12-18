@@ -3606,6 +3606,13 @@ along the committed prefix. A repeated same-span pair of alternatives
 cannot displace that entry. This argument uses specialized occupancy
 only. An ordinary hit alone cannot rule out a later specialized write.
 
+## Checkpoint 370
+
+`PatternPath.tupleIntervals` splits the checker traversal at the
+specified component. Its prefix and suffix share the actual pattern
+scope. The control selects the middle component, retaining both
+surrounding path checks and the child's smaller replay depth.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

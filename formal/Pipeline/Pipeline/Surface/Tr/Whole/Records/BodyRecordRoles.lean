@@ -250,4 +250,43 @@ theorem occupiedShortInterval {path : _root_.Surface.Path}
   rw [BodyStmt.Guard.Observed.specificSurvives gap]
   exact hit
 
+/-- Tuple siblings are checked left to right in a shared scope.
+A previous child may have extended that scope at the next visit. -/
+theorem patternListInterval {ps : List (Pattern × Check.Ty)} {results}
+    (runs : (ps.mapM fun x => Check.patternAt d x.1 x.2 none).run b = .ok (results,z))
+    (items : ∀ x ∈ ps, ∀ {a m result}, Interval c sp b a →
+      (Check.patternAt d x.1 x.2 none).run a = .ok (result,m) → Interval c sp a m) :
+    Interval c sp b z := by
+  induction ps generalizing b results with
+  | nil => rw [List.mapM_nil] at runs; cases runs; exact .empty
+  | cons x xs ih =>
+    rw [List.mapM_cons] at runs
+    obtain ⟨_,_,head,tail⟩ := BodyHistory.bindRun runs
+    obtain ⟨_,_,rest,done⟩ := BodyHistory.bindRun tail
+    cases done
+    have first := items x (.head _) .empty head
+    refine .seq first (ih rest ?_)
+    intro y mem a m result gap
+    exact items y (.tail _ mem) (.seq first gap)
+
+/-- The tuple child selected by the source split is the only child
+exempt from the sibling proof. Equal syntax elsewhere stays covered. -/
+theorem PatternPath.tupleIntervals {st : St} {rs : BodyLimits.RequestRoots st} {ps ts k}
+    {pre rest : List (Pattern × Check.Ty)}
+    (parent : PatternPath rs (d+1) b (.mk (.tuple ps) pos) (.tuple ts))
+    (checked : (Check.patternAt (d+1) (.mk (.tuple ps) pos) (.tuple ts) none).run b = .ok (pat,z))
+    (pass : BodyLimits.replayPattern c (k+1) (.tuple ts) (.mk (.tuple ps) pos) = none)
+    (position : ps.zip ts = pre ++ (p,t) :: rest)
+    (siblings : ∀ x ∈ pre ++ rest, ∀ {a m result},
+      (Check.patternAt d x.1 x.2 none).run a = .ok (result,m) → Interval c sp a m) :
+    ∃ a q m, Interval c sp b a ∧ PatternPath rs d a p t ∧
+      (Check.patternAt d p t none).run a = .ok (q,m) ∧ Interval c sp m z ∧
+      BodyLimits.replayPattern c k t p = none := by
+  obtain ⟨_,a,q,m,_,before,site,run,after,ok⟩ := parent.tupleReplay checked pass position
+  refine ⟨a,q,m,patternListInterval before ?_,site,run,patternListInterval after ?_,ok⟩
+  · intro x mem _ _ _ _
+    exact siblings x (List.mem_append_left _ mem)
+  · intro x mem _ _ _ _
+    exact siblings x (List.mem_append_right _ mem)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
