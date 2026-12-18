@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 477
+# F0019 expression induction, #440 checkpoint 478
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 478, Replay hint-independent inner operands
+
+`Smaller.nonScalar` now applies the same comparison proof to a
+reconstructed right check when its body run is unchanged. The edge
+keeps the intrinsic check and requires the same checker value and exit
+from the unhinted check. The residual comparison requires an actual
+difference between the body runs. The gate checks 1,436 reports.
+Twelve obligations remain.
 
 ### Checkpoint 477, Recover full checks without an added conversion
 
