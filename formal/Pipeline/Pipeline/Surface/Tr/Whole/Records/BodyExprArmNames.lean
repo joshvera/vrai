@@ -133,4 +133,72 @@ theorem ArmSchedule.flatHistory {sp result t}
     state typed dest later home registry unit clear names room table flat member pick
   exact ⟨p,a,u,hint,m,row,writes,out⟩
 
+open BodyBindings (visible)
+
+/-- The first alternative's bindings are still below a later one's
+private scope. Agreement excludes a new hit in the head, and the
+saved caller stack excludes one below it. -/
+theorem siblingAbsent {name : String} (agree : Agrees u z)
+    (outer : u.body.scopes.tail = z.body.scopes) (miss : visible z name = none) :
+    visible u name = none := by
+  have head : (locals z).lookup name = none := by
+    unfold visible at miss
+    unfold locals
+    cases hz : z.body.scopes with
+    | nil => rfl
+    | cons sc rest =>
+      change sc.lookup name = none
+      cases h : sc.lookup name with
+      | none => rfl
+      | some => rw [hz,List.findSome?_cons,h] at miss; contradiction
+  have same := agree name
+  rw [project,project,head] at same
+  have absent : (locals u).lookup name = none := by
+    cases h : (locals u).lookup name <;> simp [h] at same ⊢
+  unfold visible at miss ⊢
+  rw [← outer] at miss
+  unfold locals at absent
+  cases hu : u.body.scopes with
+  | nil => rfl
+  | cons sc rest =>
+    rw [hu] at absent miss
+    change sc.lookup name = none at absent
+    rw [List.findSome?_cons,absent]
+    exact miss
+
+/-- Keep the particular later sibling's full stack for the record
+guard proof. The ordinary replay exposes only its head and header. -/
+theorem laterSibling {first : St} {ps}
+    (steps : Sibling.Visits d input first ps b z) (mem : pat ∈ ps)
+    (stack : z.body.scopes = first.body.scopes)
+    (state : Index.State (Index.extent b) b) (typed : Index.Good (Index.extent b) input) :
+    ∃ s ip m, s.cur = b.cur ∧ locals s = [] ∧
+      (Check.patternAt d pat input none).run s = .ok (ip,m) ∧
+      Index.State (Index.extent s) s ∧ Index.Good (Index.extent s) input ∧ Pass.Tables m z ∧
+      ∀ name, visible z name = none → visible m name = none := by
+  induction steps with
+  | nil => contradiction
+  | cons enter check agree leave rest ih =>
+    obtain ⟨le,valid,_⟩ := Index.Safe.enter (Index.Extent.refl _) state enter
+    have ty := Index.Bound.more le typed
+    rcases List.mem_cons.mp mem with rfl | more
+    · have tail := (Pass.Safe.leave.tables leave).trans rest.restores.2
+      refine ⟨_,_,_,?_,?_,check,valid,ty,tail,?_⟩
+      · cases enter; rfl
+      · cases enter; rfl
+      intro name miss
+      apply siblingAbsent agree
+      · cases leave
+        exact rest.restores.1.trans stack
+      unfold visible at miss ⊢
+      rwa [← stack]
+    obtain ⟨l₂,s₂,_⟩ := (Index.step d).patternAt _ _ none ty Index.Good.none
+      (Index.Extent.refl _) valid check
+    obtain ⟨l₃,s₃,_⟩ := Index.Safe.leave (Index.Extent.refl _) s₂ leave
+    obtain ⟨s,ip,m,home,ok⟩ :=
+      ih more stack s₃ (Index.Bound.more l₃ (Index.Bound.more l₂ ty))
+    cases enter
+    cases leave
+    exact ⟨s,ip,m,home.trans (congrArg Prod.fst (patternFrame check).1),ok⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

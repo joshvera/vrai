@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 232
+# F0019 expression induction, #440 checkpoint 233
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 233, missing names in a later sibling's full stack
+
+An ordered pattern uses the record lane's guard proof on the
+actual checker stack. The statement replay's head agreement
+alone says nothing about the temporary stack below that head.
+`siblingAbsent` combines agreement with the saved first stack.
+`laterSibling` follows `Sibling.Visits` to retain this absence
+implication with the checked pattern, indices and table suffix.
+It uses the statement lane's restoration theorem for each suffix.
+There are 15 open obligations.
 
 ### Checkpoint 232, one checked row for both directions
 
