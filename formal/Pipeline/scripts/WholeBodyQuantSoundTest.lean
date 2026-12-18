@@ -360,6 +360,28 @@ private theorem filteredDomain {st : St} {rs : RequestRoots st}
   have read := statementReads here shallow (by simp) (by intro _ a miss; cases miss; rfl)
   exact collectionDomainPlain here read path split (mapDomainTree _ _ _ _)
 
+/-- No filter, after an arbitrary translated prefix. The caller
+does not need to prove temporary freshness for this name. -/
+private theorem projectedBinder {st : St} {rs : RequestRoots st}
+    {b start mid z a last : St} {n l k budget : Nat} {c target : Cx} {Δ : TyEnv}
+    {raw result Φ Γ τ acc} {sp loc path name item pos : Span}
+    {x : _root_.Surface.Ident} {e : SExpr} {bs rest : List SBinder}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e bs none) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs (checkDepth-6) start bs budget Δ c a acc
+      (boolBinder x path name item pos loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (boolBinder x path name item pos loc :: rest)) :
+    BinderInputs l (checkDepth-6) k Φ Δ c target target a last
+      (.mk (.path ⟨[x],path⟩) name) (.in_ (.mk (.set [.mk (.bool true) item]) pos)) := by
+  apply projectionBinderInputs here (by unfold PendingWrite; decide) (by simp)
+    enter suffix translation
+  · refine .set trivial ?_
+    simp only [List.mem_singleton,forall_eq]
+    exact .atom .boolean trivial
+  · intro _ _ eq; cases eq
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -389,6 +411,7 @@ private theorem filteredDomain {st : St} {rs : RequestRoots st}
     ``binderRecording, ``historyAtPrefix, ``listedAtPrefix,
     ``literalBinderInputs, ``namedLiteralChildren, ``twoNamedChildren,
     ``binderDomainPlain, ``collectionWant, ``collectionDomainPlain, ``filteredDomain,
+    ``projectionBinderInputs, ``projectedBinder,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

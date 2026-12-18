@@ -437,6 +437,34 @@ theorem namedLiteralChildren (all : Bool)
   obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each mem
   exact literalBinderInputs all here shallow enter suffix translation tree (by intro _ _ eq; cases eq)
 
+/-- At a set projection, recover both recording inputs for the same
+union step. The binder writes into the incoming translation context,
+without the extra quantifier scope. -/
+theorem projectionBinderInputs {value : SExpr} {g : Option SExpr} {last : St}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+    (enter : Check.enter.run b = .ok ((),start))
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ (.mk (.set items) pos)) loc :: rest))
+    (tree : LiteralTree (fun _ => True) (.mk (.set items) pos))
+    (slots : ∀ ps site, pat = .mk (.tuple ps) site →
+      BodyStmt.TupleTargets target ∧ target.temp "b" ∉ target.live) :
+    BinderInputs l d k Φ Δ c target target a last pat (.in_ (.mk (.set items) pos)) := by
+  have idx := statementIndices here shallow
+  have path := BinderPath.collection (seq := false) (bs := bs) (g := g) (e := value) (s := sp)
+    idx.1 idx.2 enter here.body
+  have read := statementReads here shallow want (by intro _ a miss; cases miss; rfl)
+  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
+  have plain := collectionDomainPlain here read path split tree
+  have unit := congrArg Cx.unit translation.caller
+  intro t u post domain note _
+  exact ⟨historyAtPrefix here path suffix domain note unit,
+    literalAtPrefix here (by rintro (_|i) a u miss <;> cases miss <;> rfl)
+      path suffix domain plain unit,slots⟩
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.

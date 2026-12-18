@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 194, recover both records at a union prefix
+
+`projectionBinderInputs` derives `PatternHistory` and `DomainIH`
+from a reached set projection with a statement expectation, using
+the same checker suffix and `UnionPrefix`. A tuple still requires
+target separation and a fresh binder temporary. `projectedBinder`
+checks the unfiltered case at any named Boolean-set binder, without
+either tuple premise. The integration audit verified 91 reports.
+
 ## Checkpoint 193, protect literal domains through filtered projections
 
 The shared `binderDomainPlain` uses the actual binder visit to
