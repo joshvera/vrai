@@ -19,6 +19,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingIf
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
@@ -1355,6 +1356,29 @@ end GeneratedStamp
 
 section AssignmentWrites
 open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- Run both observations from the same recursive goals. There is
+no separate premise for declarations, spec registration or alias misses. -/
+theorem ordinaryFromBodies (st : Check.St)
+    (bounds : ∀ u sp d, d+3 < checkDepth → ∀ j e,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt d e (some .int)))
+    (assign : ∀ u sp j e ty,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprBodyAt (checkDepth-2) e (some ty)))
+    (calls : ∀ u sp {s t}, let k := quiet ⟨u,none,sp,none,none⟩
+      Headers k s → Check.declareCallables.run s = .ok ((),t) →
+        Carries (BodyExpr.Ordinary.policy u sp) (Active k) s t)
+    (blocks : ∀ u sp, Blocks (BodyExpr.Ordinary.policy u sp) ⟨u,none,sp,none,none⟩)
+    (model : ∀ u sp, Walks (BodyExpr.Ordinary.policy u sp)
+      (quiet ⟨u,none,sp,none,none⟩) (Check.lowerModel false)) :
+    BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
+      BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
+  apply ordinaryFrames
+  intro u sp
+  exact Rules.ofBodies BodyExpr.Ordinary.passive
+    (BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl)
+    (bounds u sp) (assign u sp) (calls u sp) (blocks u sp) (model u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -2992,6 +3016,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
+    ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,
     ``BodyHistory.RecordingFrame.definedConstants, ``wantPassive, ``assignedSlotExcluded,

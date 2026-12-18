@@ -1,5 +1,40 @@
 # Quantifiers and sets, #440
 
+## Checkpoints 87 to 91, nested conditionals and declaration passes
+
+[BodyRecordingIf](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingIf.lean)
+derives separation of the nested stamps from the children of one
+conditional. The outer stamp belongs to the enclosing value check.
+The proof follows the inference pass, row checks and peeled final
+branch, including the case where a generated stamp shares the
+protected ordinary address.
+
+[BodyRecordingPass](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingPass.lean)
+uses the expression registry's assignment evidence for an ordinary
+address. Checking only the constant's declared type would miss a write
+at its initializer. The charged route gets the same fact from the
+occurrence budget. [BodyRecordingConstants](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingConstants.lean)
+consumes that evidence at the scheduled value check in the supplying
+unit. The controls exclude an ordinary assignment at its own address
+and allow the keyed observation at the same span.
+
+[Rules.ofBodies](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSetup.lean)
+uses the expression lane's traversal of types and generic instances.
+It accounts for initial declarations, derived fields, specs, constants
+and named owners. The paired observer yields both `OrdinaryFrame`
+projections using only signature, registered-body and direct-write
+support for the history. [ordinaryFromBodies](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+exercises that result with five checker inputs still explicit. The
+focused audits cover 486 local and four integration reports.
+
+Open inputs are the bounded integer and assigned expression bodies,
+`register`, `blocks` and the body of `lowerModel false`. Thus
+`GuardSite.ofVisit` still needs checker rules, an `InsideValue`
+witness for its child and `FallbackInputs` on the generated route.
+Other remaining obligations include `ValueInputsAt.inner`, nested
+`TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, pick and frame
+obligations and final `checkedSound` composition.
+
 ## Checkpoint 86, indexed pairs and expression uses
 
 With the expression rules at `74c10b29`, `PairInputs` and both arithmetic
