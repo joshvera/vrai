@@ -1,6 +1,10 @@
-# F0019 expression induction, #440 checkpoint 262
+# F0019 expression induction, #440 checkpoint 263
 
-## Interface change request, derived field arity
+## Accepted interface change, derived field arity
+
+Whole-bodies `cd01b3672` added the caller's `callArity` limit. The
+counterexample below describes the earlier scanner. Checkpoint 263
+uses the approved scan to exclude extra getter parameters.
 
 At `136e359ce` with whole-bodies `5d67e268d`, a selected field
 read can pass the scan and fail in `inlineFn` because a getter has an
@@ -331,6 +335,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 263, receiver-only getter declarations
+
+`GetterSite.declaration` combines `invokeArity` at the scanned call
+with declaration correspondence at the committed visit. The getter
+has a receiver, an empty source parameter list and exactly one
+signature argument. This also applies after a conversion charge.
+The `derivedField` case now has the declaration at the point where
+it must inline the body. Arity alone does not establish body
+translation or the recursive retry. There are 15 open obligations.
 
 ### Checkpoint 262, indices at every nested visit
 

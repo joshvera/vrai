@@ -573,7 +573,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``BodyUse.entryBranches,
     ``getterKey, ``VisitPath.getter,
     ``ScanTrace.fieldValue, ``VisitPath.fieldBase, ``ScanTrace.resolvedField,
-    ``BodyUse.getterTerm,
+    ``GetterSite.declaration, ``BodyUse.getterTerm,
     ``cleanReceiverPath, ``VisitPath.receiverName,
     ``getterSelfScan, ``BodyUse.directGetter, ``BodyUse.getterArguments, ``BodyUse.markedFields,
     ``SavedAddress.noCrossedType, ``SavedAddress.conversion, ``VisitPath.receiverPlain,

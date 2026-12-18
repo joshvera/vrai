@@ -132,6 +132,38 @@ structure GetterSite (c : Cx) (d : Nat) (b : St) (x : SExpr) (f : Ident) (v : V)
   scanned : ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c k (.value x) ∧
     BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok ()
 
+/-- A field call supplies only its receiver. Use the actual scan for
+the number of arguments and the completed visit for the number of
+source binders. This also covers a getter reached after conversion. -/
+theorem GetterSite.declaration {ρ}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (checked : ∃ g m, Check.checkModel g m true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st) :
+    ∃ fn home t, Declaration c.st key fn home ⟨[t],false,v.ty⟩ ∧
+      fn.selfParam.isSome = true ∧ fn.params = [] := by
+  subst st
+  obtain ⟨_,_,ok⟩ := checked
+  obtain ⟨history⟩ := checkedHistory ok
+  obtain ⟨ps,sig⟩ := site.signature
+  have table : BodyHistory.signature (c.st.callables.get? key) = some ⟨ps,false,v.ty⟩ := by rw [sig]; rfl
+  obtain ⟨_,p,pos,rfl⟩ := callableCoverage history selected table
+  have decl := declarationPreservation selected pos
+  have same := Option.some.inj (decl.callable.symm.trans table)
+  rw [same] at decl
+  obtain ⟨j,q,rfl,_,call⟩ := site.scanned
+  obtain ⟨receiver,count⟩ := BodyLayout.Requirements.invokeArity decl.item sig call
+  have hasSelf : p.item.selfParam.isSome = true := receiver.symm
+  have arity : ps.length = p.item.params.length + p.item.selfParam.toList.length := decl.arity
+  rw [List.length_drop,arity,Nat.add_sub_cancel] at count
+  have empty : p.item.params = [] := List.length_eq_zero_iff.mp count.symm
+  have one : ps.length = 1 := by
+    rw [arity,empty]
+    cases h : p.item.selfParam with
+    | none => rw [h] at hasSelf; contradiction
+    | some => rfl
+  obtain ⟨t,rfl⟩ := List.length_eq_one_iff.mp one
+  exact ⟨_,_,t,decl,hasSelf,empty⟩
+
 /-- Field translation reduces to evaluating the receiver and
 inlining the selected function at the scanner's exact budget. -/
 theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}
