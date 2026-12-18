@@ -697,5 +697,63 @@ theorem LiteralBound.input {base : Cx} (saved : LiteralBound st key upper)
   cases Option.some.inj (found.symm.trans hit)
   exact False.elim (other plain)
 
+/-- Checked types with a closed, quotable enumeration. Each map
+or set can itself be a key or value of the next map. -/
+inductive Quotable (st : Check.St) : Check.Ty → Prop where
+  | bool : Quotable st .bool
+  | atoms {id : Nat} {name labels} (decl : st.types[id]? = some ⟨name,.atoms labels⟩) :
+      Quotable st (.def_ id)
+  | range {low high : String} (left : LiteralBound st low false)
+      (right : LiteralBound st high true) : Quotable st (.range low high)
+  | set {u} : Quotable st u → Quotable st (.set u)
+  | map {u v} : Quotable st u → Quotable st v → Quotable st (.map u v)
+
+theorem Quotable.domain (shape : Quotable st t) (state : c.st = st)
+    (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
+    Domain d a Φ Γ c t := by
+  induction shape generalizing Γ c with
+  | bool => exact Domain.bool
+  | atoms decl => exact Domain.atoms same clear (state.symm ▸ decl)
+  | range left right => exact Domain.range (left.endpoint state same) (right.endpoint state same)
+  | set _ ih => exact Domain.set (ih state same clear)
+  | map _ _ keys values =>
+    exact Domain.map (keys state same clear) (values state same clear)
+      (fun _ => values (c := c.deeper) state same clear)
+
+theorem Quotable.values (shape : Quotable c.st t)
+    (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
+    ListedValues d a Φ Γ c t := by
+  have closed : Domain d a Φ Γ c t := shape.domain rfl same clear
+  intro k σ count layout paid
+  cases shape with
+  | bool => exact ListedValues.bool layout paid
+  | atoms decl => exact ListedValues.atoms same clear decl layout paid
+  | range => exact Domain.listed closed .range layout paid
+  | set => exact Domain.listed closed .set layout paid
+  | map => exact Domain.listed closed .map layout paid
+
+theorem Quotable.inputs {base : Cx} (shape : Quotable base.st t)
+    (state : c.st = base.st) (clear : base.st.opaqueTys = [])
+    (layout : Front.lay c.st Front.layDepth t = some τ) :
+    TypedInputs d n Φ Γ base c t τ := by
+  induction shape generalizing n Γ c τ with
+  | bool => rw [TypedInputs]; trivial
+  | atoms decl => exact atomInputs (state.symm ▸ clear) (state.symm ▸ decl) layout
+  | range left right =>
+    rw [TypedInputs]
+    exact ⟨left.input state,right.input state⟩
+  | set _ ih =>
+    obtain ⟨σ,rfl,child⟩ := setLayout layout
+    rw [TypedInputs]
+    rintro _ eq
+    cases eq
+    exact ih state child
+  | map _ _ keys values =>
+    obtain ⟨κ,ν,rfl,left,right⟩ := mapLayout layout
+    rw [TypedInputs]
+    rintro _ _ eq
+    cases eq
+    exact ⟨keys state left,values state right,values state right⟩
+
 end Listed
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

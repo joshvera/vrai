@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 233, carry quotable domains through sets and maps
+
+A `Listed.Quotable` proof uses the final atom declarations and
+recorded literal bounds. Induction gives both listed values and
+direct typed inputs for the same shape, including the extra
+translation beneath each generated key variable. `rangeMapInputs`
+uses this for set keys and range values. The integration audit
+verified 185 reports.
+
 ## Checkpoint 232, reuse saved integer bounds at a projection
 
 `Listed.LiteralBound` records an actual integer payload and its plain

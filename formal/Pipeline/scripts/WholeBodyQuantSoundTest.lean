@@ -1138,6 +1138,23 @@ private theorem nestedBoundInputs {a : BodyLimits.ScanCx} {base c : Cx} {x : Var
     EndpointInput d k Φ (Γ.extend x (.set σ)) base c.deeper key :=
   ⟨saved.endpoint (c := c.deeper) state same, saved.input (c := c.deeper) state⟩
 
+/-- One structural witness supplies both the listed-field and
+direct-binder uses of this type. Its range is evaluated inside
+the generated key variable as well as at the original scope. -/
+private theorem rangeMapInputs {a : BodyLimits.ScanCx} {base c : Cx}
+    {Γ : TyEnv} {Φ : FnTyEnv} {τ : Ty} {d k : Nat} {low high : String}
+    (left : Listed.LiteralBound base.st low false)
+    (right : Listed.LiteralBound base.st high true)
+    (state : c.st = base.st) (same : c.st = a.st) (clear : base.st.opaqueTys = [])
+    (lay : Front.lay c.st Front.layDepth (.map (.set .bool) (.range low high)) = some τ) :
+    ListedValues d a Φ Γ c (.map (.set .bool) (.range low high)) ∧
+      TypedInputs d k Φ Γ base c (.map (.set .bool) (.range low high)) τ := by
+  have shape : Listed.Quotable base.st (.map (.set .bool) (.range low high)) :=
+    .map (.set .bool) (.range left right)
+  refine ⟨?_,shape.inputs state clear lay⟩
+  rw [← state] at shape clear
+  exact shape.values same clear
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1202,6 +1219,7 @@ private theorem nestedBoundInputs {a : BodyLimits.ScanCx} {base c : Cx} {x : Var
     ``Listed.Domain.range, ``Listed.Endpoint.literal, ``nestedLiteralRange,
     ``Listed.Domain.atoms, ``nestedAtomMap,
     ``Listed.LiteralBound.read, ``Listed.LiteralBound.endpoint, ``Listed.LiteralBound.input, ``nestedBoundInputs,
+    ``Listed.Quotable.domain, ``Listed.Quotable.values, ``Listed.Quotable.inputs, ``rangeMapInputs,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
