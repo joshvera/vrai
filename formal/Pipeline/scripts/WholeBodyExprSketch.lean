@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
+import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 
 /-! Ungated expression induction sketch for F0019, #440. Each placeholder
 names a remaining obligation. The gate checks the completed rules in
@@ -50,14 +50,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     have inputs : MeetInputs n Φ Γ c (.mk kind s) target dst := by
       sorry -- [effectiveMeet] coercion write provenance, destination layout and marked re-entry
     exact inputs.ready reached.path.unmet reached.site read want
-  have clean : FlatBoolean rs c := by
-    apply booleanOfWrites reached.selected (sites c) reached.finalState
-    intro i b op l r sp w n z path flat tree queued overlap
-    sorry -- [booleanMeet] exclude ordinary coercions at omitted formula-shaped queued methods
-  have flat : FlatArithmetic rs c := by
-    apply flatOfWrites reached.selected (sites c)
-    intro i b op l r sp w n path kind queued overlap
-    sorry -- [flatArithmeticRecording] exclude plain writes at omitted formula-shaped queued methods
+  obtain ⟨clean,flat⟩ := Ordinary.flatRecordings reached.selected (sites c) reached.finalState
   have flatTyped : FlatTyped rs c := by
     sorry -- [typedPrefixRecording] no effective meet or bit-vector read at a skipped typed prefix
   have writes : PathRecording rs c := by
