@@ -64,7 +64,7 @@ theorem Nested.here (run : (Check.exprAt d e w).run b = .ok (v,u)) :
   have snap := atExpression h ⟨rfl,rfl⟩ rfl rfl room (fun r => (expectedResult r).1) run
   exact ⟨snap,snap,(((Pass.step d).exprAt e w).run (b := true) run).record.trans active⟩
 
-private theorem encloseEither (full : Bool) {kind : ExprKind} {sites : Nat → Collect}
+theorem encloseEither (full : Bool) {kind : ExprKind} {sites : Nat → Collect}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)
     (walk : ∀ n, sitesOf (n+1) (.expr (.mk kind sp)) =
       (add .expression sp >>= fun _ => sites n))

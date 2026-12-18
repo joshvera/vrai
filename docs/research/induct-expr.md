@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 155
+# F0019 expression induction, #440 checkpoint 156
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,17 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 156, single operands through either exit
+
+`BodyExprCoverage` uses the shared `Operand.Single.visit` from #440.
+A tuple projection, Boolean negation or nonliteral minus checks its
+operand in full even when the parent stops at its inner write.
+`Anchored.descend` keeps the successful run and one caller boundary
+for all descendants, then returns the existing `Enclosed` proof for
+the child. The wrapper lemma in `BodyExprNested` is now public so
+the shared operand module can be used downstream without a cycle.
+There are 19 open obligations.
 
 ### Checkpoint 155, typed prefix recording
 
