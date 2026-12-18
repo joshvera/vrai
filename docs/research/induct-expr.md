@@ -472,8 +472,8 @@ paths, generic paths, scanner leaves and `ConstantTree`. A tree may
 combine tuples, collections, ranges, indexing, tuple projection, unary
 operators and empty blocks. Binary operands are still restricted to
 the arithmetic and Boolean chains. For example, an alias inside a
-tuple, an equality on two integers and an addition with a projected
-operand are outside that grammar. Membership and concatenation also
+tuple, equality with a projected integer operand and addition with a
+projected operand are outside that grammar. Membership and concatenation also
 remain. Struct and variant construction, fields, calls and methods,
 comprehensions, quantifiers, conditionals, matches and blocks with
 statements require separate replay or an exclusion from the check or
