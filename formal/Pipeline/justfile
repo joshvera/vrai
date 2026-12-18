@@ -412,6 +412,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked bit-vector set fields at ordinary and expected-type list budgets' "$log"
     grep -Fxq 'Checked local and self spread bases after overrides and rejected conflicting path writes' "$log"
     grep -Fxq 'Checked explicit local and self fields through a computed spread and a later name conflict' "$log"
+    grep -Fxq 'Checked negative Int and suffixed u8 fields and rejected an out-of-range magnitude' "$log"
     grep -Fxq 'Verified 258 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"

@@ -883,6 +883,26 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       unless TypedTLA.evalM elabCfg .empty vals term.tm.e == .ok (.pair (.int n) (.bool true)) do
         throw <| IO.userError "computed spread captured the override or lost the inherited field"
   IO.println "Checked explicit local and self fields through a computed spread and a later name conflict"
+  let small := { seed with
+    types := #[⟨"Small",.struct [⟨"delta",.int⟩,⟨"code",.bv false 8⟩]⟩]
+    typeUnits := #[0]
+    names := seed.names.insert "Small" (.def_ 0) }
+  let code := fun raw => _root_.Surface.Expr.mk (.struct (name "Small" ⟨2450,2455⟩) []
+    [(⟨"code",2458,2462⟩,some (.mk (.bitVec raw) ⟨2464,2469⟩)),
+     (⟨"delta",2471,2476⟩,some (.mk (.unary .neg (.mk (.int 9) ⟨2479,2480⟩)) ⟨2478,2480⟩))]
+    none) ⟨2450,2482⟩
+  checkTyped (code "255u8") none (.pair (.int (-9)) (.bv .unsigned .w8 (BitVec.ofNat 8 255)))
+    (start := small)
+  let bad := code "256u8"
+  let .ok (_,post) := (Check.exprAt 32 bad none).run small
+    | throw <| IO.userError "out-of-range field did not reach the digit scan"
+  let c := Cx.forCall post 0 "test" "test"
+  let .error ⟨.limit .bitDigits,0,"test",⟨2464,2469⟩,_⟩ := BodyLimits.Failure.visit 1000
+      ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some small⟩ 16 (.value bad)
+    | throw <| IO.userError "out-of-range field escaped the digit limit"
+  let .error _ := tr 16 .empty (fun _ => none) c bad
+    | throw <| IO.userError "out-of-range field translated as a wrapped literal"
+  IO.println "Checked negative Int and suffixed u8 fields and rejected an out-of-range magnitude"
 
 #eval show IO Unit from do
   let seed : Check.St :=

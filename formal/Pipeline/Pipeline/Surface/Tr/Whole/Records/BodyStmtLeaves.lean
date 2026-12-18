@@ -28,36 +28,36 @@ specific limit. The suffix guard supplies a separate magnitude check. -/
 def RhsLeaf (e : SExpr) : Prop :=
   (∃ tag, BodyLimits.Failure.Leaf e.k tag) ∨ ∃ raw, e.k = .bitVec raw
 
-theorem RhsLeaf.allowed {k : ExprKind}
+theorem RhsLeaf.allowed {depth : Nat} {k : ExprKind}
     (leaf : RhsLeaf (.mk k s))
-    (seen : Scanned 1000 (scanCx c) n (.value (.mk k s))) :
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk k s))) :
     charge c s < n ∧ (BodyLimits.Failure.Leaf k none ∨ ∃ raw, k = .bitVec raw) ∧
       BodyLimits.validLiteral (scanCx c) s k = true := by
-  have scan : ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ visit (999+1) a n (.value (.mk k s)) = .ok () := by
+  have scan : ∃ a : BodyLimits.ScanCx, a.toCx = scanCx c ∧ visit (depth+1) a n (.value (.mk k s)) = .ok () := by
     unfold Scanned at seen
     exact ⟨_,rfl,seen⟩
   obtain ⟨a,eq,ok⟩ := scan
-  obtain ⟨clean,room⟩ := valueSite (d := 999) ok
+  obtain ⟨clean,room⟩ := valueSite (d := depth) ok
   refine ⟨by rw [eq] at room; exact room,?_⟩
   rcases leaf with ⟨tag,h⟩ | ⟨raw,rfl⟩
   · cases tag with
     | none =>
       refine ⟨.inl h,?_⟩
-      have test := BodyLimits.Failure.leafRun (d := 999) (e := .mk k s) h clean room
-      change visit (999+1) a n (.value (.mk k s)) = BodyLimits.literalCheck a s k at test
+      have test := BodyLimits.Failure.leafRun (d := depth) (e := .mk k s) h clean room
+      change visit (depth+1) a n (.value (.mk k s)) = BodyLimits.literalCheck a s k at test
       rw [test,BodyLimits.literalCheck] at ok
       cases bad : BodyLimits.validLiteral a s k with
       | true => rw [← eq]; exact bad
       | false => rw [bad] at ok; contradiction
     | some tag =>
-      obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := 999) (e := .mk k s) h clean room
+      obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := depth) (e := .mk k s) h clean room
       rw [ok] at bad
       contradiction
   · refine ⟨.inr ⟨raw,rfl⟩,?_⟩
     rw [← eq]
     apply Classical.byContradiction
     intro bad
-    exact BodyLayout.ValueOperands.Fault.rejects (d := 999) (k := .bitVec raw)
+    exact BodyLayout.ValueOperands.Fault.rejects (d := depth) (k := .bitVec raw)
       .digits (.literal (Bool.eq_false_iff.mpr bad)) ok
 
 theorem RhsLeaf.notSet (leaf : RhsLeaf e) : ¬ ∃ es, e.k = .set es := by
@@ -150,10 +150,10 @@ private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
       rcases bypass with eq | ⟨_,eq,off⟩ <;>
         simp only [tr, *, bvAt,Bool.false_eq_true,↓reduceIte] <;> exact ⟨_,rfl⟩
 
-theorem rhsLeafReady (leaf : RhsLeaf e) (plain : c.wantAtRec c.unit e.sp = none)
+theorem rhsLeafReady {depth : Nat} (leaf : RhsLeaf e) (plain : c.wantAtRec c.unit e.sp = none)
     (run : (Check.exprAt d e w).run z = .ok (v,u))
     (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
-    (seen : Scanned 1000 (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
+    (seen : Scanned (depth+1) (scanCx c) n (.value e)) (layout : lay st layDepth v.ty = some σ) :
     BodyExpr.Ready n .empty Γ c e σ := by
   obtain ⟨k,sp⟩ := e
   obtain ⟨room,valid⟩ := leaf.allowed seen

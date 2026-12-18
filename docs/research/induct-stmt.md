@@ -789,6 +789,9 @@ two distinct field slots against a conflicting same-span pair.
 the bit-vector destination with the recorded sign and width. The records
 proof then builds the literal directly. A reversed named payload with
 signed −128 and unsigned 65535 takes four fuel and fails at three.
+For unmarked leaves outside this shortcut, `rhsLeafReady` uses the
+field's own scan depth. The gate checks a negative integer alongside
+`255u8` and rejects `256u8` at the field's digit limit.
 
 For a nested `Nat` field without a recorded conversion, `nestedField`
 recovers the source type from the surviving write. The destination
