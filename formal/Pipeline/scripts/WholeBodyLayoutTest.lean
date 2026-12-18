@@ -203,6 +203,32 @@ open _root_.Surface in
     | throw <| IO.userError "later call lost the first resolution"
   let some (.fn [] .int) := final.callables.get? "lo"
     | throw <| IO.userError "later call lost the first signature"
+  let (_,base) ← IO.ofExcept ((Check.declareCallables.run (headers [.fn lo])).mapError (·.msg))
+  let fresh := {base with
+    inMono := true, within := some "G<Bool>::make",
+    tySubst := [("T",.bool)], selfTy? := some .bool}
+  let (_,created) ← IO.ofExcept (((Check.declareMonoAt checkDepth "G<Bool>::row" .bool
+    {row with ret := second}).run fresh).mapError (·.msg))
+  let some (.fn [] (.range first "5")) := created.callables.get? "G<Bool>::row"
+    | throw <| IO.userError "generic header failed to install its own return interval"
+  let some ⟨_,"G<Bool>::make",[("T",.bool)],some .bool⟩ := created.boundNames.get? first
+    | throw <| IO.userError "new endpoint lost its specialization at registration"
+  let some (.mk (.call ..) ⟨62,66⟩,0,false) := created.boundExprs.get? first
+    | throw <| IO.userError "new endpoint lost its occurrence at registration"
+  let some (.fn "lo") := created.monoRes.get? ("G<Bool>::make",0,62,64)
+    | throw <| IO.userError "new endpoint lost its resolution at registration"
+  let (_,registered) ← IO.ofExcept (((Check.declareMonoAt checkDepth "G<Bool>::row" .bool
+    {row with ret := second}).run late).mapError (·.msg))
+  let some (.fn [] (.range shared "5")) := registered.callables.get? "G<Bool>::row"
+    | throw <| IO.userError "generic header lost the dependent return type"
+  unless shared == k && registered.callableOrder == ["G<Bool>::row"] do
+    throw <| IO.userError "generic registration changed the key or registration order"
+  let some (.mk (.call ..) ⟨32,36⟩,0,false) := registered.boundExprs.get? shared
+    | throw <| IO.userError "generic registration replaced the first call"
+  let some ⟨_,"",[],none⟩ := registered.boundNames.get? shared
+    | throw <| IO.userError "generic registration changed the first recording owner"
+  let some (.fn [] .int) := registered.callables.get? "lo"
+    | throw <| IO.userError "generic registration overwrote the first signature"
   IO.println "Checked first callable bound writer across specialization reuse"
   IO.println "Checked endpoint calls through ordered header registration"
 
@@ -1138,6 +1164,22 @@ theorem endpointNestedDispatch {g m c key d b z v p ts mem a s t recv f y}
     ∃ r, BodyLimits.resolved c p.span = some r ∧ Specialized.Target r :=
   (run.value.methodArgument (.head _)).specializedTarget hc clean
 
+open _root_.Surface BodyHistory BodyHistory.Index in
+/-- At registration the lookup and the callable suffix use the same
+indexed state, even if checking the result type installed the bound. -/
+theorem endpointBeforeRegistration {s t : Check.St} {n key owner f bound payload}
+    (valid : State (extent s) s) (ty : Good (extent s) owner)
+    (fresh : s.callables.get? key = none)
+    (run : (Check.declareMonoAt n key owner f).run s = .ok ((),t))
+    (hit : t.boundExprs.get? bound = some payload) :
+    ∃ a : Check.St, t.callableOrder = key :: a.callableOrder ∧
+      FirstWrite a bound payload (t.boundNames.get? bound) ∧
+      TypeTrail a t ∧ Pass.CallFrame a t := by
+  obtain ⟨_,_,a,mid,_,order,values,names,trail,calls⟩ :=
+    (Index.step n).declareMonoAt valid ty fresh run
+  rw [← values] at hit
+  exact ⟨a,order,by rw [← names]; exact mid.entries _ _ hit,trail,calls⟩
+
 open _root_.Surface BodyHistory BodyHistory.Pass in
 /-- An action observed by the lower endpoint can still be dispatched
 after the upper endpoint, later headers and the two pending queues.
@@ -1507,7 +1549,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BodyHistory.Pass.NewBounds.same, ``BodyHistory.Pass.NewBounds.trans,
     ``BodyHistory.Pass.firstBoundCall, ``BodyHistory.Pass.CallFrame.committed,
     ``endpointCallSnapshot, ``ChildPath.endpointCalls,
-    ``BodyHistory.Pass.Stage.calls, ``headerCalls, ``definitionHistory, ``intervalCalls, ``endpointActionSurvives]
+    ``BodyHistory.Pass.Stage.calls, ``headerCalls, ``definitionHistory, ``intervalCalls, ``endpointActionSurvives,
+    ``BodyHistory.Index.monoHeader, ``BodyHistory.Index.monoWriteFrame,
+    ``BodyHistory.Index.advance_declareMonoAt, ``BodyHistory.Index.advance_stampImplAt,
+    ``endpointBeforeRegistration]
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
