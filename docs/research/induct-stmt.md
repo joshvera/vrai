@@ -815,8 +815,11 @@ For an unmarked local or `self`, `directBase` uses the frame after all
 overrides. `RhsSuffix.body` removes the recording wrappers so the final
 resolution can be recovered at the inner name span. The control gives
 the local and receiver different values, checks both recording modes
-and rejects a conflicting write at that span. Other bases, including
-those with a conversion marker, still need recursive translation.
+and rejects a conflicting write at that span. `directReady` also handles
+unmarked leaves and empty literals, for both spread bases and explicit
+fields. The gate evaluates all four empty literal forms in fields,
+including set syntax at map type. The remaining bases, including those
+with a conversion marker, still need recursive translation.
 
 Explicit fields use the same proof at the earlier point where their
 expression ran. `Short.afterRow` and `Short.beforeRow` carry the

@@ -296,9 +296,8 @@ def Overrides (Γ : TyEnv) (c : Cx) (k i : Nat) (a m : St) (fs : List Check.Fiel
     RowChecks i fs a pre u → BodyExpr.Frame c.st u Γ c →
     (Check.exprAt i e (some f.ty)).run u = .ok (val,z) →
     RowChecks i fs z rest m → RhsSuffix c z → TypeWrite.Survives c z e.sp →
-    lay c.st layDepth val.ty = some τ → ¬ BodyRecords.DirectReceiver u c e →
+    lay c.st layDepth val.ty = some τ → ¬ DirectValue u c e →
     BodyLimits.Failure.immediate c e = false → ¬ BodyRecords.DirectBits f τ e →
-    (RhsLeaf e → c.wantAtRec c.unit e.sp ≠ none) →
     ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) → FieldValue j Γ c e τ
 
 theorem fieldValues {a m mid : St}
@@ -338,15 +337,11 @@ theorem fieldValues {a m mid : St}
     have ready : ∀ j, k = j+2 → Scanned 999 (scanCx c) j (.value e) →
         BodyExpr.Ready j .empty Γ c e τ := by
       intro j cost seen
-      by_cases direct : BodyRecords.DirectReceiver u c e
-      · exact BodyExpr.readyOfValue (by
-          cases direct <;> rintro ⟨_,bad⟩ <;> contradiction)
-          (directBase direct child suffix run seen actual)
-      by_cases leaf : RhsLeaf e ∧ c.wantAtRec c.unit e.sp = none
-      · exact rhsLeafReady leaf.1 leaf.2 run child keep seen actual
+      by_cases direct : DirectValue u c e
+      · exact directReady direct child suffix run keep seen actual
       exact fieldReady (rhsNumericRead run child keep actual)
         (work bools site layout pos earlier child run later suffix keep actual direct
-          imm pending (fun h plain => leaf ⟨h,plain⟩) j cost seen)
+          imm pending j cost seen)
     rw [imm,Bool.false_or]
     split
     · rename_i active

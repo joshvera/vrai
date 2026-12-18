@@ -214,10 +214,36 @@ theorem directBase {k τ depth}
       cases intrinsic.symm.trans laid
       exact term
 
-/-- Recursive translation is needed only for bases other than
-unmarked receivers and lexical paths. -/
+/-- Both explicit fields and spread bases have their own checked
+value scan. Direct reads, leaves and empty literals use no recursive
+translation hypothesis when there is no conversion to apply. -/
+def DirectValue (b : St) (c : Cx) (e : SExpr) : Prop :=
+  BodyRecords.DirectReceiver b c e ∨
+    (RhsLeaf e ∨ EmptyRhs e.k) ∧ c.wantAtRec c.unit e.sp = none
+
+theorem directReady {k τ depth}
+    (direct : DirectValue m c x) (frame : BodyExpr.Frame c.st m Γ c)
+    (post : RhsSuffix c u) (run : (Check.exprAt d x w).run m = .ok (v,u))
+    (slot : TypeWrite.Survives c u x.sp)
+    (seen : Scanned (depth+1) (scanCx c) k (.value x))
+    (layout : lay c.st layDepth v.ty = some τ) :
+    BodyExpr.Ready k .empty Γ c x τ := by
+  rcases direct with receiver | ⟨leaf | empty,plain⟩
+  · exact BodyExpr.readyOfValue (by
+      cases receiver <;> rintro ⟨_,bad⟩ <;> contradiction)
+      (directBase receiver frame post run seen layout)
+  · exact rhsLeafReady leaf plain run frame slot seen layout
+  · have value := rhsEmpty (m := c.met) empty (.inl plain) run frame slot seen layout
+    rw [show k - BodyLimits.Failure.charge c x.sp = k by simp [BodyLimits.Failure.charge,plain]] at value
+    apply fieldReady (rhsNumericRead run frame slot layout)
+    refine ⟨value,?_⟩
+    intro xs s sign width eq _ _ marked
+    subst x
+    exact (marked plain).elim
+
+/-- Recursive translation is needed only for the remaining bases. -/
 def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) : Prop :=
-  ¬ BodyRecords.DirectReceiver m c x → ∀ {y u τ}, BodyExpr.Frame c.st m Γ c →
+  ¬ DirectValue m c x → ∀ {y u τ}, BodyExpr.Frame c.st m Γ c →
     RhsSuffix c u →
     (Check.exprAt i x (some (.def_ id))).run m = .ok (y,u) →
     Scanned 999 (scanCx c) k (.value x) →
@@ -242,10 +268,9 @@ theorem baseTerm {y k τ}
   rw [BodyLimits.Failure.expectedSucc,regular] at passed
   have seen := (job _ _ _).mp passed
   have laid := trace.expectedLayout.trans layout
-  apply baseAt run
-  by_cases direct : BodyRecords.DirectReceiver m c x
-  · exact directBase direct frame post run seen laid
-  · exact child direct frame post run seen slot read laid
+  by_cases direct : DirectValue m c x
+  · exact (directReady direct frame post run slot seen laid).2
+  · exact baseAt run (child direct frame post run seen slot read laid)
 
 theorem Sites.extend {τ}
     (sites : Sites c d b e w z) (frame : BodyExpr.Frame c.st b Γ c) :

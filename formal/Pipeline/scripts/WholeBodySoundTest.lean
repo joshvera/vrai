@@ -903,6 +903,15 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .error _ := tr 16 .empty (fun _ => none) c bad
     | throw <| IO.userError "out-of-range field translated as a wrapped literal"
   IO.println "Checked negative Int and suffixed u8 fields and rejected an out-of-range magnitude"
+  for (kind,ty,want) in
+      [(ExprKind.tuple [],Check.Ty.tuple [],TypedTLA.Val.bool true),
+       (.seq [],.seq .bool,.seq []),(.set [],.set (.bv false 8),.set []),
+       (.set [],.map .int .bool,.map []),(.map [],.map .int .bool,.map [])] do
+    let holder := { bucket with types := #[⟨"Bucket",.struct [⟨"items",ty⟩]⟩] }
+    let row : SExpr := .mk (.struct (name "Bucket" ⟨2490,2496⟩) []
+      [(⟨"items",2499,2504⟩,some (.mk kind ⟨2506,2508⟩))] none) ⟨2490,2510⟩
+    checkTyped row none want (start := holder)
+  IO.println "Checked empty tuple, sequence, set and both map syntaxes in explicit fields"
 
 #eval show IO Unit from do
   let seed : Check.St :=
@@ -2023,6 +2032,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.moreList, ``BodyStmt.Braces.setList, ``BodyStmt.Braces.fieldReady,
   ``BodyStmt.RhsSuffix.body, ``BodyStmt.Braces.directBase,
   ``BodyStmt.Braces.Short.afterRow, ``BodyStmt.Braces.Short.beforeRow,
+  ``BodyStmt.Braces.directReady,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
