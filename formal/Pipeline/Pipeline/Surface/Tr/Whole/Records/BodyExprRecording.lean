@@ -440,4 +440,171 @@ theorem structOperands {p ts fields base pos w}
       fun i => (named i).extend
     recording_pattern
 
+theorem Below.arguments (ih : Below pol k.key n) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {args} (src : Good k args) (ps name pos) :
+    Walks pol k (Check.callArgsAt d args ps name pos) := by
+  cases d with
+  | zero => rw [Check.callArgsAt.eq_def]; exact Walks.failure _
+  | succ d => exact Walks.callArgsAt src (ih.expression values k.mode d (by omega)) _ _ _
+
+theorem Below.ensure (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) (id) : Walks pol k (Check.ensureMonoAt d id) :=
+  Walks.ensureMonoAt ok (fun i lt u =>
+    ih.type ok values i (by omega) (k.home u).mode) id
+
+/-- The action arguments of enabled and steps_to are probes. A miss
+can still have checked the receiver. -/
+theorem Below.probe (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (d : Nat) (le : d ≤ n) {e} (src : Good k e) :
+    Walks pol k (Check.actionCallAt d e) := by
+  cases d with
+  | zero => rw [Check.actionCallAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    exact Walks.actionCallAt ok src.ofExpr
+      (fun x => ih.expression values k.mode d (by omega) x none)
+      (fun _ => Below.arguments (k := k) ih values d (by omega))
+      (Below.genericAt (k := k) ih ok values d (by omega))
+      (Below.ensure (k := k) ih ok values d (by omega))
+
+private theorem reference (ok : Passive pol) (key) : Walks pol k (Check.addRef key) := by
+  unfold Check.addRef
+  apply Walks.read
+  intro _ _
+  split
+  · exact Walks.edit ok (fun _ => ⟨rfl,rfl,rfl⟩)
+      (fun _ h => ⟨h.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,h.mode⟩)
+  · exact Walks.pure _
+
+theorem callOperands {callee args pos w}
+    (ih : Below pol k.key n) (ok : Passive pol) (values : ValueRules pol k.key)
+    (src : Good k (_root_.Surface.Expr.mk (.call callee args) pos)) :
+    Walks pol k (Check.exprBodyAt (n+1) (.mk (.call callee args) pos) w) := by
+  obtain ⟨fn,inputs⟩ := src.ofExpr.takeExprKind_call
+  rw [Check.exprBodyAt.eq_def]
+  dsimp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp]
+  cases n with
+  | zero => rw [Check.callExprAt.eq_def]; exact Walks.failure _
+  | succ d =>
+    rw [Check.callExprAt.eq_def]
+    dsimp -zeta only
+    extract_lets expr ctor checkArgs action wantOption named
+    have params := Below.arguments (k := k) ih values d (by omega) inputs
+    have positional : Walks pol k (Check.positional args) := by
+      apply Walks.fromEmpty
+      intro start
+      unfold Check.positional
+      recording_pattern
+    have namedPath : Walks pol k (named ()) := by
+      unfold named
+      split
+      case h_2 => exact Walks.failure _
+      extract_lets text ts ordinary option
+      have regular : Walks pol k (ordinary ()) := by
+        apply Walks.fromEmpty
+        intro start
+        have note : ∀ sp res, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+            (Check.noteRes sp res) := fun _ _ => (nameRecord ok _ _).extend
+        have ref : ∀ key, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+            (Check.addRef key) := fun _ => (reference ok _).extend
+        have resolve : ∀ p, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+            (Check.resolveCtorAt d p w) :=
+          fun _ => (Below.constructorAt (k := k) ih ok values d (by omega) _ _).extend
+        have applyArgs : ∀ ps label, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+            (Check.callArgsAt d args ps label pos) := fun _ _ => (params _ _ _).extend
+        unfold ordinary checkArgs ctor
+        recording_pattern
+      have opt : Walks pol k (option ()) := by
+        unfold option
+        split
+        · apply Walks.bind positional
+          intro _
+          split
+          · apply Walks.bind (ih.expression values k.mode d (by omega) _ _
+              (inputs _ (.head _)).takeArg_mk)
+            intro _; exact Walks.pure _
+          · intro _ _ _ run; contradiction
+        · exact regular
+      apply Walks.bind
+      · apply Walks.fromEmpty
+        intro start
+        unfold Check.unit
+        recording_pattern
+      intro _
+      apply Walks.bind
+      · apply Walks.fromEmpty
+        intro start
+        unfold Check.scalarType? Check.q Check.unit
+        recording_pattern
+      intro _
+      split
+      · apply Walks.bind (params _ _ _)
+        intro _; exact Walks.pure _
+      clear_value text
+      split
+      · apply Walks.bind positional
+        intro _
+        split
+        · apply Walks.bind (ih.expression values k.mode d (by omega) _ _
+            (inputs _ (.head _)).takeArg_mk)
+          intro _
+          apply Walks.bind (ih.expression values k.mode d (by omega) _ _
+            (inputs _ (.tail _ (.head _))).takeArg_mk)
+          intro _
+          split
+          · exact Walks.pure _
+          · intro _ _ _ run; contradiction
+        · intro _ _ _ run; contradiction
+      · apply Walks.bind positional
+        intro _
+        split
+        · apply Walks.bind (Below.probe (k := k) ih ok values d (by omega)
+            (inputs _ (.head _)).takeArg_mk)
+          intro _
+          split
+          · apply Walks.bind (reference ok _)
+            intro _; exact Walks.pure _
+          · intro _ _ _ run; contradiction
+        · intro _ _ _ run; contradiction
+      · apply Walks.bind positional
+        intro _
+        split
+        · apply Walks.bind (Below.probe (k := k) ih ok values d (by omega)
+            (inputs _ (.head _)).takeArg_mk)
+          intro _
+          split
+          · apply Walks.bind (ih.expression values k.mode d (by omega) _ _
+              (inputs _ (.tail _ (.head _))).takeArg_mk)
+            intro _
+            apply Walks.bind (Walks.expectTy _ _ _)
+            intro _
+            apply Walks.bind (reference ok _)
+            intro _; exact Walks.pure _
+          · intro _ _ _ run; contradiction
+        · intro _ _ _ run; contradiction
+      all_goals first | exact opt | (intro _ _ _ run; contradiction)
+    split
+    · rename_i p ts mem shape
+      have good := fn.ofExpr
+      rw [shape] at good
+      apply Walks.fromEmpty
+      intro start
+      have note : ∀ sp res, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+          (Check.noteRes sp res) := fun _ _ => (nameRecord ok _ _).extend
+      have ref : ∀ key, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+          (Check.addRef key) := fun _ => (reference ok _).extend
+      have inst : ∀ key, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+          (Check.instGenericAt d key ts callee.sp) :=
+        fun _ => (Below.genericAt (k := k) ih ok values d (by omega) _ _ _
+          good.takeExprKind_genericPath.2).extend
+      have mono : ∀ id, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+          (Check.ensureMonoAt d id) := fun _ =>
+        (Below.ensure (k := k) ih ok values d (by omega) _).extend
+      have applyArgs : ∀ ps label, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+          (Check.callArgsAt d args ps label pos) := fun _ _ => (params _ _ _).extend
+      have fallback : ∀ u, Lexical.Keeps (RecordingFrame.Prefix pol k start)
+          (named u) := fun _ => namedPath.extend
+      unfold checkArgs
+      recording_pattern
+    · exact namedPath
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr.Ordinary

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 145
+# F0019 expression induction, #440 checkpoint 146
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 146, named and generic calls
+
+`callOperands` follows the actual call dispatcher. A generic struct
+method can instantiate a type and register methods before checking
+arguments. A constructor fallback can resolve an alias. The action
+probes in `enabled` and `steps_to` use the smaller fuel for their
+receiver and arguments. The target of `steps_to` is checked against
+the probed state type. There are 22 open obligations.
 
 ### Checkpoint 145, struct and named constructor operands
 
