@@ -205,12 +205,13 @@ experimental-whole-batch:
       Pipeline.Surface.Tr.Whole.Records.BodyRecordValueRead \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordValueIndex \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordValueTables \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
-    grep -Fxq 'Verified 181 records and matches axiom reports' "$log"
+    grep -Fxq 'Verified 186 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyStmtTest.lean | tee "$log"
     grep -Fxq 'Verified tuple, bound action and constant suffix controls' "$log"
     grep -Fxq 'Checked wildcard, empty tuple, Wrap shadowing and nested struct bindings' "$log"

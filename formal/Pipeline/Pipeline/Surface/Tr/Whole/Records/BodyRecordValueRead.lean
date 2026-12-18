@@ -251,6 +251,27 @@ private theorem sameConversion : BodyLimits.conversion (scanCx c) s n =
     dsimp only
     rw [ih]
 
+theorem scannedValueSite {sc : BodyLimits.ScanCx} (same : sc.toCx = scanCx c)
+    (scan : BodyLimits.Failure.visit d sc n (.value e) = .ok ()) :
+    BodyLimits.site c e.sp = .ok () := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    have site := (BodyLimits.Failure.valueSite scan).1
+    rw [same] at site
+    cases typed : c.tyAtRec c.unit e.sp with
+    | none =>
+      have raw : (scanCx c).tyAtRec (scanCx c).unit e.sp = none := typed
+      simp only [BodyLimits.site,BodyLimits.typed,typed,raw] at site ⊢
+      exact site
+    | some t =>
+      have raw : (scanCx c).tyAtRec (scanCx c).unit e.sp = some t := typed
+      obtain ⟨σ,layout⟩ := BodyExpr.siteLayout site raw
+      have lay : Front.lay c.st Front.layDepth t = some σ := layout
+      simp only [BodyLimits.site,BodyLimits.typed,typed,raw,BodyLimits.layout,layout,lay,
+        Option.isNone_some,Bool.false_eq_true,↓reduceIte,sameConversion] at site ⊢
+      exact site
+
 /-- Recover the layout and the checked source site with the translator's
 locals restored. Conversion limits depend only on types and the caller. -/
 theorem scannedSiteLayout {t : Check.Ty} {sc : BodyLimits.ScanCx}
@@ -258,22 +279,12 @@ theorem scannedSiteLayout {t : Check.Ty} {sc : BodyLimits.ScanCx}
     (scan : BodyLimits.Failure.visit d sc n (.value e) = .ok ())
     (read : c.checkTy e.sp = .ok t) :
     BodyLimits.site c e.sp = .ok () ∧ ∃ σ, Front.lay c.st Front.layDepth t = some σ := by
-  cases d with
-  | zero => contradiction
-  | succ d =>
-    have site := (BodyLimits.Failure.valueSite scan).1
-    rw [same] at site
-    have typed : c.tyAtRec c.unit e.sp = some t := by
-      rw [Cx.checkTy] at read
-      split at read <;> cases read
-      assumption
-    have raw : (scanCx c).tyAtRec (scanCx c).unit e.sp = some t := typed
-    obtain ⟨σ,layout⟩ := BodyExpr.siteLayout site raw
-    refine ⟨?_,σ,layout⟩
-    have lay : Front.lay c.st Front.layDepth t = some σ := layout
-    simp only [BodyLimits.site,BodyLimits.typed,typed,raw,BodyLimits.layout,layout,lay,
-      Option.isNone_some,Bool.false_eq_true,↓reduceIte,sameConversion] at site ⊢
-    exact site
+  have site := scannedValueSite same scan
+  have typed : c.tyAtRec c.unit e.sp = some t := by
+    rw [Cx.checkTy] at read
+    split at read <;> cases read
+    assumption
+  exact ⟨site,BodyExpr.siteLayout site typed⟩
 
 /-- Both a projection and a match check their operand at the original
 scope with no expected type. Retain its path budget separately. -/

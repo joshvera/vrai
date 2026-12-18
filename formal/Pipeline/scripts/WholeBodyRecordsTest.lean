@@ -24,6 +24,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordValuePlan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordMatchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -297,6 +298,41 @@ private def boolWildcard : SExpr :=
   let .error msg := project 8 | throw <| IO.userError "projection succeeded at eight"
   unless msg == exhausted do throw <| IO.userError msg
 
+-- A singleton needs no frame agreement between elements. The projection
+-- uses the same tuple proof at the smaller budget, including after a let.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d n depth fuel : Nat} {raw result : Check.V} {w : Option Check.Ty}
+    {x : Bool} {p q s pos : Span}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.component (.mk (.tuple [.mk (.bool x) p]) q) 0 pos) s)
+      w raw mid result after fuel Γ c τ)
+    (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.component (.mk (.tuple [.mk (.bool x) p]) q) 0 pos) s)))
+    (outer : c.wantAtRec c.unit s = none)
+    (pair : c.wantAtRec c.unit q = none)
+    (literal : c.wantAtRec c.unit p = none) :
+    BodyExpr.Ready n Φ Γ c (.mk (.component (.mk (.tuple [.mk (.bool x) p]) q) 0 pos) s) τ := by
+  refine scannedComponent selected here fits scan outer ?_
+  intro _ i a m v σ eq base test
+  cases i with
+  | zero =>
+    have body := base.body
+    rw [Check.exprBodyAt] at body
+    contradiction
+  | succ i =>
+    refine scannedTuple base (by omega) test pair ?_ ?_
+    · intro pre e t rest vs start j a z val y t' position nonempty
+      have len := congrArg List.length position
+      simp only [componentChecks,List.length_zip,List.length_map,List.length_append,
+        List.length_cons,List.length_nil] at len
+      exact False.elim (nonempty (List.length_eq_zero_iff.mp (by omega)))
+    intro j u e t a z val y t' k f mem _ _ _ visit ok
+    simp only [List.mem_singleton] at mem
+    subst e
+    exact (scannedBool visit ok literal).1
+
 -- Apply the shared induction to this visit without supplying a constructor
 -- table. The literal fixes the type and the ordered plan fixes the only body.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -319,13 +355,8 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   obtain ⟨j,m,cost,scan,_⟩ := here.path.matchScan selected plain
   refine ⟨j+1,m+2,cost,scan,?_⟩
   refine scannedValueMatch selected here (by omega) scan plain ?_ ?_ ?_
-  · intro _ i p z v u σ depth sub _
-    have expr := sub.effective
-    rw [← depth] at expr
-    have layout := sub.layout
-    rw [typed expr] at layout
-    cases layout
-    exact ⟨_,BodyExpr.boolValue (k := m) true px⟩
+  · intro _ i p z v u σ depth sub test
+    exact (scannedBool sub test px).1
   · intro _ v u expr a same cs pts names
     rw [typed expr] at names
     contradiction
@@ -603,6 +634,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.target,
     ``scannedSiteLayout, ``Visit.scrutinee,
     ``Visit.operandRead, ``Visit.operand, ``Visit.rawLayout, ``scannedComponent,
+    ``scannedValueSite, ``tupleBudget, ``tuplePosition, ``scannedTuple, ``scannedBool,
     ``resultAt, ``ValuePath.index,
     ``suffixTables, ``Visit.tables,
     ``ValuePath.scanned, ``ValuePath.matchScan,

@@ -200,10 +200,11 @@ private theorem firstFieldValue {owner f fs}
     (by rw [same]; exact regular)
   exact ⟨k,by omega,(job _ _ _).mp child⟩
 
-private theorem tupleValue {xs : List SExpr} {i : Nat}
+theorem tupleBudget {xs : List SExpr}
     (scan : Scanned (d+1) (scanCx c) n (.value (.mk (.tuple xs) s)))
-    (plain : c.wantAtRec c.unit s = none) (mem : (e,i) ∈ xs.zipIdx) :
-    ∃ k, n = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
+    (plain : c.wantAtRec c.unit s = none) :
+    xs.length + 1 < n ∧ ∀ {e i}, (e,i) ∈ xs.zipIdx →
+      ∃ k, n = k+(2+i) ∧ Scanned d (scanCx c) k (.value e) := by
   obtain ⟨a,same,job,_⟩ := contextOf (scanCx c)
   have ok := (job _ _ _).mpr scan
   obtain ⟨_,_,rest⟩ := splitRun ok
@@ -212,16 +213,18 @@ private theorem tupleValue {xs : List SExpr} {i : Nat}
   simp only [_root_.Surface.Expr.k,_root_.Surface.Expr.sp,no,Option.isSome_none,
     Bool.false_eq_true,↓reduceIte,Nat.sub_zero,Bool.not_true,Bool.and_false] at passed
   obtain ⟨_,loop,last⟩ := splitRun passed
-  have child := BodyLimits.eachScan
-    (f := fun x : SExpr × Nat => visit d a (n-1-1-x.2) (.value x.1)) loop _ mem
-  have idx := (List.getElem?_eq_some_iff.mp (List.mk_mem_zipIdx_iff_getElem?.mp mem)).choose
   have fits : n-1-xs.length ≠ 0 := by
     intro h
     rw [h] at last
     contradiction
+  refine ⟨by omega,?_⟩
+  intro e i mem
+  have child := BodyLimits.eachScan
+    (f := fun x : SExpr × Nat => visit d a (n-1-1-x.2) (.value x.1)) loop _ mem
+  have idx := (List.getElem?_eq_some_iff.mp (List.mk_mem_zipIdx_iff_getElem?.mp mem)).choose
   exact ⟨n-1-1-i,by omega,(job _ _ _).mp child⟩
 
-private theorem tuplePosition {xs : List SExpr} {w a : Option Check.Ty}
+theorem tuplePosition {xs : List SExpr} {w a : Option Check.Ty}
     {pre rest : List (SExpr × Option Check.Ty)}
     (position : componentChecks xs w = pre ++ (e,a)::rest) : (e,pre.length) ∈ xs.zipIdx := by
   have all : (componentChecks xs w).map Prod.fst = xs := by
@@ -273,7 +276,7 @@ theorem ValuePath.scanned (selected : BodyLimits.roots st = .ok rs)
   | firstField _ plain _ _ _ ih =>
     exact descend (ih (notImmediate trivial) rfl) (fun scan => firstFieldValue scan plain regular)
   | element _ plain pos _ ih =>
-    apply descend (cost := 2+_) _ (fun scan => tupleValue scan plain (tuplePosition pos))
+    apply descend (cost := 2+_) _ (fun scan => (tupleBudget scan plain).2 (tuplePosition pos))
     rw [← Nat.add_assoc]
     exact ih (notImmediate trivial) rfl
 

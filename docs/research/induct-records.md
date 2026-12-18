@@ -621,6 +621,22 @@ The gate checks the projection of the second element of a pair
 containing a Boolean wildcard match. Scan and translation succeed at
 nine units and exhaust at eight. The audit covers 181 results.
 
+## Checkpoint 15
+
+`scannedTuple` traverses the checked elements in order. Each recursive
+call gets its actual visit after the checked prefix, the expectation
+from the zipped input, and a scan at the smaller translation budget.
+`tupleBudget` also proves there is fuel for the final empty list.
+`scannedBool` discharges Boolean leaves at this budget.
+
+`PreservesTuplePrefix` remains a checker obligation for elements with a
+successor. It asks that the body and owner survive that element's
+actual check. The unit and recording flag follow from the checker
+effects. The gate composes the projection, tuple and Boolean proofs
+on a singleton, which needs no such preservation fact. It also uses
+the Boolean leaf for the wildcard match scrutinee. The audit covers
+186 results in 30 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
