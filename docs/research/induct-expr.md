@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 340
+# F0019 expression induction, #440 checkpoint 341
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 341, immediate constant replay at nested uses
+
+`ConstantCache.atPath` follows every constructor of `VisitPath`, including
+the unrecorded binary prefixes. It distinguishes inner membership probes
+from full checks, tracks conditional seeds and match rows in checker
+order, and retains the state before and after record initializers.
+
+`BodyUse.constantAssignment` now consumes this proof. It derives the
+assignment's cached type and recorded layout for either branch. The
+immediate bit-vector route needs no replay hypothesis. The remaining
+`constReplay` callback is restricted to an actual smaller ordinary
+value scan, with the committed assignment, cache equality and recorded
+layout in scope. There are still 13 named obligations.
 
 ### Checkpoint 340, cached types at statement suffixes
 

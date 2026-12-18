@@ -297,26 +297,29 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     (scan : BodyLimits.Failure.destination j (BodyLayout.PathVisit.home q key item)
       fuel t value = .ok ())
     (work : ∀ {g model} {h : History g model st} {phase : Phases h}
-        (_visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
+        (visit : BodyLayout.ConstantRows.Visit st phase.declared key item value),
       let home := BodyLayout.PathVisit.home q key item
-      BodyLayout.ValueRecording home value →
-      if BodyLimits.Failure.immediate home value then
-        ∀ ty, ConstantCache.Has key ty phase.declared → ConstantCache.Has key ty b
-      else
-        ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
-          Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
+      visit.before.constTys.get! key = v.ty →
+      BodyLayout.ValueRecording home value → RecordedLayout home value.sp τ →
+      BodyLimits.Failure.immediate home value = false →
+      ∀ k, fuel = k+2 → BodyLimits.Failure.visit j home k (.value value) = .ok () →
+        Ready k Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit) value τ) :
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       t τ value = .ok tm := by
   obtain ⟨_,_,_,phase,visit,saved,recorded⟩ := here.constantRecording same found assigned
-  have todo := work (phase := phase) visit saved
-  split at todo
-  · have cached := ConstantCache.atUse visit look fun ty hit =>
-      (ConstantCache.step key ty i).constTyAt key pos
-        (ConstantCache.Safe.noteRes _ _ (todo ty hit) write) look
-    refine immediateDestination scan (by assumption) (recorded (cached.symm ▸ raw)) ?_
+  have cached := ConstantCache.atUse visit look fun ty hit =>
+    (ConstantCache.step key ty i).constTyAt key pos
+      (ConstantCache.Safe.noteRes _ _
+        (ConstantCache.atPath phase here.selected here.path hit) write) look
+  have read := recorded (cached.symm ▸ raw)
+  cases imm : BodyLimits.Failure.immediate (BodyLayout.PathVisit.home q key item) value with
+  | true =>
+    refine immediateDestination scan imm read ?_
     change Front.lay q.st Front.layDepth t = some τ
     rwa [same]
-  · exact constantOfReady same saved layout scan (Bool.eq_false_iff.mpr (by assumption)) todo
+  | false =>
+    exact constantOfReady same saved layout scan imm
+      (work (phase := phase) visit cached saved read imm)
 
 /-- The destination shares the observed layout. After a Nat rewrite
 the final type is Nat too, but Int still witnesses the conversion. -/

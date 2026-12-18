@@ -703,6 +703,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantCache.binding,
     ``ConstantCache.statements,
     ``ConstantCache.boundary,
+    ``ConstantCache.atPath,
     ``ConstantCache.atAssignment,
     ``ConstantCache.afterValues,
     ``ConstantCache.atUse,
