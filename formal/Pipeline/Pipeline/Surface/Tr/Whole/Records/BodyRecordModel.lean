@@ -42,10 +42,10 @@ theorem ModelInputs.switch (h : ModelInputs u sp s j) (unit : Nat) :
 theorem ModelInputs.inUnit {unit} (h : ModelInputs u sp s j)
     (run : (Check.inUnit unit work).run s = .ok (x,t))
     (inside : ∀ z, work.run {s with cur := unit} = .ok (x,z) →
-      ModelInputs u sp {s with cur := unit} unit → ModelInputs u sp z unit) :
+      z.callableOrder = t.callableOrder → ModelInputs u sp {s with cur := unit} unit → ModelInputs u sp z unit) :
     ModelInputs u sp t j := by
   obtain ⟨z,body,rfl⟩ := Pass.inUnitEffect run
-  have out := (inside z body (h.switch unit)).switch j
+  have out := (inside z body rfl (h.switch unit)).switch j
   have cur : s.cur = j := h.initial.cur
   rw [cur]
   exact out
@@ -58,7 +58,7 @@ theorem ModelInputs.formula {name f b unit} {check : SExpr → M α}
     (run : (Check.inUnit unit (check (Check.blockTail f.body))).run s = .ok (x,t))
     (recurse : ∀ e, Good ((ordinaryName u sp).home unit) e →
       ∀ z, (check e).run {s with cur := unit} = .ok (x,z) →
-      ModelInputs u sp {s with cur := unit} unit → ModelInputs u sp z unit) :
+      z.callableOrder = t.callableOrder → ModelInputs u sp {s with cur := unit} unit → ModelInputs u sp z unit) :
     ModelInputs u sp t j :=
   h.inUnit run (recurse _ (Good.blockTail (h.formulas _ _ _ _ found)))
 
@@ -86,7 +86,7 @@ theorem fairnessPath {n ty d p loc} (h : ModelInputs u sp s j)
     (run : (Check.fairnessInAt (n+1) (.mk (.path p) loc) ty d).run s = .ok ((),t))
     (ih : ∀ unit e, Good ((ordinaryName u sp).home unit) e →
       ∀ a z, (Check.fairnessInAt n e ty (d+1)).run a = .ok ((),z) →
-      ModelInputs u sp a unit → ModelInputs u sp z unit) :
+      z.callableOrder = t.callableOrder → ModelInputs u sp a unit → ModelInputs u sp z unit) :
     ModelInputs u sp t j := by
   rw [Check.fairnessInAt.eq_def] at run
   dsimp only at run
@@ -208,11 +208,8 @@ theorem fairnessCall {n ty d p pos args loc} (ih : FairnessStep u sp n)
     split at rest
     · rename_i f unit found
       split at rest
-      · obtain ⟨z,body,rfl⟩ := Pass.inUnitEffect rest
-        have good := Good.blockTail (h.formulas _ _ _ _ found)
-        have out := (ih good body nd (h.switch unit)).switch j
-        rw [show s.cur = j from h.initial.cur]
-        exact out
+      · exact h.formula (check := fun e => Check.fairnessInAt n e ty (d+1)) found rest
+          (fun _ good _ body eq => ih good body (eq.symm ▸ nd))
       contradiction
     contradiction
   all_goals
@@ -222,5 +219,34 @@ theorem fairnessCall {n ty d p pos args loc} (ih : FairnessStep u sp n)
     generalize Check.liftAction = act at action ⊢
     generalize Check.liftFn = fn at view ⊢
     checker_slots
+
+/-- Induct on the formula budget. The outer checker split eliminates every
+unsupported spelling before we need any recursive hypothesis. -/
+theorem modelFairness (u sp n) : FairnessStep u sp n := by
+  induction n with
+  | zero =>
+    intro j e ty d s t src run
+    rw [Check.fairnessInAt.eq_def] at run
+    contradiction
+  | succ n ih =>
+    rintro j ⟨kind,loc⟩ ty d s t src run nd h
+    have shape := run
+    rw [Check.fairnessInAt.eq_def] at shape
+    dsimp only at shape
+    split at shape
+    · contradiction
+    split at shape <;> try contradiction
+    · rename_i items eq
+      cases eq
+      exact fairnessSequence ih src run nd h
+    · rename_i bs stmts tail bsp eq
+      cases eq
+      exact fairnessQuantified ih src run nd h
+    · rename_i p eq
+      cases eq
+      exact fairnessPath h src run (fun _ _ good _ _ body eq => ih good body (eq.symm ▸ nd))
+    · rename_i p pos args eq
+      cases eq
+      exact fairnessCall ih src run nd h
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

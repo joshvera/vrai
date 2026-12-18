@@ -2309,6 +2309,10 @@ The quantified fairness case follows the checker's successful binder pass and th
 
 Both fairness primitives preserve model inputs through the argument scan, lifted action or path, and optional changes closure. Registered calls instead follow the checker lookup at the declaring unit with the same final registration order. The control puts the named changes closure before the positional action.
 
+## Checkpoint 179
+
+The successful checker split leaves exactly sequences, universal quantifiers, paths and path calls. The unit and formula continuations now pass along equality of the inner and outer registration orders, so both path forms use the same smaller-budget proof. The nested list control needs no recursive premise.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

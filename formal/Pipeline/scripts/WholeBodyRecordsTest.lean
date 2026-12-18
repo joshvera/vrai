@@ -1186,7 +1186,8 @@ example {u unit sp name f n ty d} {s t : Check.St}
       ∀ z, (Check.fairnessInAt n e ty (d+1)).run {s with cur := unit} = .ok ((),z) →
       ModelInputs u sp {s with cur := unit} unit → ModelInputs u sp z unit) :
     t.cur = u ∧ t.resAt.get? (u,sp.lo,sp.hi) = none := by
-  have after := h.formula (check := fun e => Check.fairnessInAt n e ty (d+1)) found run ih
+  have after := h.formula (check := fun e => Check.fairnessInAt n e ty (d+1)) found run
+    (fun e good z body _ => ih e good z body)
   exact ⟨after.initial.cur,after.initial.protectedSite⟩
 
 -- A whole fairness path check, including its resolution write.
@@ -1199,7 +1200,7 @@ example {u j sp n ty d p loc} {s t : Check.St} (h : ModelInputs u sp s j)
       ∀ a z, (Check.fairnessInAt n e ty (d+1)).run a = .ok ((),z) →
       ModelInputs u sp a unit → ModelInputs u sp z unit) :
     t.resAt.get? (u,sp.lo,sp.hi) = none :=
-  (fairnessPath h src run ih).initial.protectedSite
+  (fairnessPath h src run (fun unit e good a z body _ => ih unit e good a z body)).initial.protectedSite
 
 -- The second item can use a registration from the first. Only the
 -- final order is assumed distinct.
@@ -1233,6 +1234,17 @@ example {u j sp n ty d pos name ps body cl action loc} {s t : Check.St}
       ty d).run s = .ok ((),t))
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   (fairnessCall ih src run nd h).initial.protectedSite
+
+-- The checker's actual budget also covers a nested list and a path.
+open BodyHistory.Slots in
+example {u j sp ty d e loc p pos} {s t : Check.St}
+    (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j)
+      (_root_.Surface.Expr.mk (.seq [.mk (.seq [e]) loc, .mk (.path p) pos]) loc))
+    (run : (Check.fairnessIn (.mk (.seq [.mk (.seq [e]) loc, .mk (.path p) pos]) loc)
+      ty d).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  (modelFairness u sp checkDepth src run nd h).initial.protectedSite
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3009,6 +3021,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``fairnessSequence,
     ``fairnessQuantified,
     ``fairnessCall,
+    ``modelFairness,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
