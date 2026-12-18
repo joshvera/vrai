@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 139
+# F0019 expression induction, #440 checkpoint 141
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,24 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 141, projections and operands
+
+Fields and components follow the recorded base check. Only the
+derived-field path needs a name update. Indexing takes the map key
+or sequence index type from that base. Unary checking allows the
+early fixed-width negation result. Ranges check both endpoints as
+integers. These five cases use the smaller body hypothesis directly.
+There are 22 open obligations.
+
+### Checkpoint 140, intrinsic recursion and generic references
+
+`intrinsicOfStep` makes smaller body checks available at any mode.
+`Below.type` uses that decrease to frame range bounds and revisit
+aliases at their declaration units. `genericReference` applies the
+result to the constructor path, including type instantiation and
+name recording. This case needs no additional premise for an
+executable body. There are 22 open obligations.
 
 ### Checkpoint 139, ordinary recording from recursive checks
 
