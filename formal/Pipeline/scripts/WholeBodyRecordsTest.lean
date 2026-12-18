@@ -2636,6 +2636,20 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   rw [ordered] at known
   contradiction
 
+-- The second alternative still belongs to the original source row.
+example {Φ : TypedTLA.FnTyEnv} {σ : TypedTLA.Ty} {input : Open Φ σ}
+    {c : Cx} {t : Check.Ty} {p q : _root_.Surface.Pattern} {k : Nat} {r : PRes Φ}
+    (body : SExpr) (s pos : Span)
+    (one : ∀ ps a, p ≠ _root_.Surface.Pattern.mk (.or ps) a)
+    (hit : matchPat .testing (k+1) c p t σ input = .ok r) (test : r.isTrue = false) :
+    BodyStmt.MatchRhs.Sibling.Route q k (k+3) (.mk (.or [p,q]) s) := by
+  have first := QueueAt.expand (QueueAt.start (c := c) (t := t) (input := input)
+    (n := k+3) (xs := [.mk (.mk (.or [p,q]) s) body pos]))
+  have second := QueueAt.next first one hit test
+  obtain ⟨orig,mem,route⟩ := second.route (.head _) .here
+  simp only [List.mem_singleton,_root_.Surface.Arm.mk.injEq] at mem
+  exact mem.1 ▸ route
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4293,6 +4307,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueEntry.charge, ``ValueEntry.tupleBudget,
     ``ValueEntry.tupleTerm,
     ``Visit.tupleReady,
+    ``QueueAt.route,
     ``ScanCases.translate, ``ScanCases.atValue, ``ScanCases.atMatch,
     ``fieldRun, ``fieldValue, ``scannedField,
     ``fieldResolution,

@@ -2991,6 +2991,13 @@ The constructor chain now runs at the translation context fixed by ValueEntry. T
 
 scannedValueDispatch uses the selected scan at the original caller and the translation context fixed by the same recorded entry. The Option control now requires the ordered arm plan before supplying the retry queue. It does not supply a probe refusal proof or payload translations.
 
+## Checkpoint 291
+
+`QueueAt.route` lifts a reached head to the statement lane’s
+`Sibling.Route` while retaining the original body and source span.
+The control expands a disjunction and skips a conditional first
+alternative. Both steps count toward the fuel of the original row.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

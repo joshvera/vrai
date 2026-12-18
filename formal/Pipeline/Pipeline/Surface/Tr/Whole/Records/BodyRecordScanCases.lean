@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprArmNames
 import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
@@ -685,6 +686,30 @@ theorem Visit.tupleReady {xs}
     refine (ValueEntry.marked target).tupleTerm (fuel := fuel) here (by omega) scan tuplePrefixScope ?_
     intro i a x t p m v z σ k pathFuel _ eq _ room sub child
     exact (go (mark := some (c.unit,s.lo,s.hi)) (by omega) sub room child).1
+
+open BodyStmt.MatchRhs.Sibling (Route)
+
+/-- Replay a translated queue position against its source row. A
+skipped conditional and a disjunction each consume one queue step. -/
+theorem QueueAt.route {σ : Ty} {t : Check.Ty} {xs : Arms} {k : Nat} {input : Open Φ σ} {queue : Arms}
+    (path : QueueAt c t input n xs k queue) :
+    ∀ {p body pos}, _root_.Surface.Arm.mk p body pos ∈ queue →
+      ∀ {leaf j}, Route leaf j k p →
+        ∃ orig, _root_.Surface.Arm.mk orig body pos ∈ xs ∧ Route leaf j n orig := by
+  induction path with
+  | start =>
+    intro p body pos mem leaf j route
+    exact ⟨p,mem,route⟩
+  | expand _ ih =>
+    intro p body pos mem leaf j route
+    rcases List.mem_append.mp mem with head | tail
+    · obtain ⟨q,pick,eq⟩ := List.mem_map.mp head
+      cases eq
+      exact ih (.head _) (.expand pick route)
+    exact ih (List.mem_cons_of_mem _ tail) (.skip route)
+  | next _ _ _ _ ih =>
+    intro p body pos mem leaf j route
+    exact ih (List.mem_cons_of_mem _ mem) (.skip route)
 
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
