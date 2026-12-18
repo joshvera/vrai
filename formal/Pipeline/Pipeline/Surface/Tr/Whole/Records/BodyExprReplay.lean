@@ -943,6 +943,90 @@ theorem IfFirst.replayGuard {g model yes other w hint u r v z}
   exact ProjectionReplay.guard (child start fr (facts.advance start.progress)) checked selected fr edge guard
     (step.during.trans (after.trans later)) scan room
 
+/-- An empty then-block enters a scope after the guard and leaves
+it before any later branch. The scanner and translator each pay for
+the expected block and for the block's own tail step. -/
+theorem IfFirst.replayThen {test p other w hint u r v z}
+    {mark : Option (Nat × Nat × Nat)}
+    (first : IfFirst i b w test (.mk [] x p) other u hint r)
+    (parent : Enclosed rs c (i+4) b (.mk (.if_ test (.mk [] x p) (some other)) s) w)
+    (body : (Check.exprBodyAt (i+2) (.mk (.if_ test (.mk [] x p) (some other)) s) w).run b =
+      .ok (v,z))
+    (later : BodyHistory.Pass.During z st)
+    (frame : Frame st b Γ c) (facts : VisitFacts b st c.unit)
+    (typed : ReplayHint hint) (layout : Front.lay c.st Front.layDepth r.ty = some ρ)
+    (scan : IfScan j c n test (.mk [] x p) other) (room : n ≤ k)
+    (child : ∀ {a}, Check.enter.run u = .ok ((),a) →
+      Frame st a Γ c → VisitFacts a st c.unit → ProjectionReplay rs a c Γ Φ x) :
+    ∃ t, trBlockAt k Φ Γ {c with met := mark} ρ [] x = .ok t := by
+  obtain ⟨_,_,_,start,guard,checked⟩ := id first
+  obtain ⟨_,_,block,after⟩ := start.blockAfter guard body
+  rw [checked] at block
+  cases block
+  obtain ⟨d,a,mid,rfl,enter,run,leave⟩ := emptyBlockRun (d := i) (tail := x)
+    (sp := p) (p := p) (want := hint) (before := u) (v := r) (by
+      rw [Check.exprBodyAt.eq_def]; exact checked)
+  have edge := parent.anchored.ifThen first enter (.tailValue (n := n))
+  have post := (BodyHistory.Pass.Safe.leave.progress (b := true) leave).during.trans
+    (after.trans later)
+  have fr := (frame.transport first.preserves).entered enter
+  have step := ((BodyHistory.Pass.step (d+1)).exprAt _ _).progress (b := true) guard
+  have ctx := ((facts.advance start.progress).advance step).advance
+    (BodyHistory.Pass.Safe.enter.progress enter)
+  have seen := scan.branch
+  cases j with
+  | zero => contradiction
+  | succ j =>
+    obtain ⟨m,cost⟩ := Nat.exists_eq_succ_of_ne_zero
+      (show n-1 ≠ 0 by intro eq; rw [eq] at seen; contradiction)
+    rw [cost] at seen
+    have tail : Scanned j c m (.value x) := seen
+    obtain ⟨l,rfl⟩ : ∃ l, k = l+2 := ⟨k-2,by omega⟩
+    obtain ⟨t,ok⟩ := (child enter fr ctx (mark := mark) (k := l) typed edge run post
+      layout tail (by omega)).1
+    refine ⟨t,?_⟩
+    rw [trBlockAt,BodyStmt.valueNil ok]
+    simp [STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
+
+/-- A then-branch returning the receiver needs no inference seed.
+When the receiver is nominal it supplies an exact sibling hint too. -/
+theorem IfFirst.selfHints {w test p other u hint r id}
+    (first : IfFirst i b w test (.mk [] (.mk .selfValue s) p) other u hint r)
+    (typed : ReplayHint w) (owner : b.body.selfTy = .def_ id) :
+    ReplayHint hint ∧ ReplayHint (some (inferred hint r)) := by
+  have same := first.preserves.1
+  obtain ⟨_,_,_,⟨rows,_,_,_,seed⟩,_,block⟩ := first
+  have eq : hint = w := by
+    cases seed with
+    | direct => rfl
+    | search probe =>
+      have head : (#[(test,Block.mk [] (.mk .selfValue s) p)] ++ rows)[0]! =
+          (test,Block.mk [] (.mk .selfValue s) p) := by simp [getElem!_def,← Array.getElem?_toList]
+      rw [head] at probe
+      change Except.ok (ε := Check.Diag) (false,b) = _ at probe
+      cases probe
+  subst hint
+  refine ⟨typed,?_⟩
+  cases typed with
+  | guard => exact .guard
+  | owner => exact .owner
+  | free =>
+    obtain ⟨d,a,_,_,enter,child,_⟩ := emptyBlockRun (d := i) (tail := .mk .selfValue s)
+      (sp := p) (p := p) (want := none) (before := u) (v := r) (by
+        rw [Check.exprBodyAt.eq_def]; exact block)
+    obtain ⟨l,_,_,_,trace⟩ := traceExpr child
+    have raw := trace.body
+    cases l with
+    | zero => rw [Check.exprBodyAt.eq_def] at raw; contradiction
+    | succ l =>
+      have ty : r.ty = .def_ id := by
+        rw [trace.resultEq,(selfRun raw).2]
+        cases enter
+        change u.body.selfTy = _
+        rw [same,owner]
+      rw [inferred,ty,Check.siblingTy.eq_def]
+      exact .owner
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)

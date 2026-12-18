@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 310
+# F0019 expression induction, #440 checkpoint 311
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 311, statement-free then blocks
+
+`IfFirst.replayThen` replays the block after the checked guard.
+It enters the scope, recovers the tail visit and preserves its
+recording across scope exit and the remaining checks. Both block
+steps are charged. `IfFirst.selfHints` proves that a then tail of
+nominal `self` needs no search and supplies a replayable sibling
+type. The gate verifies 1,057 expression axiom reports. The same
+14 obligations remain.
 
 ### Checkpoint 310, the guard visit after sibling inference
 

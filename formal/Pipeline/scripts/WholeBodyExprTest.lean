@@ -632,6 +632,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``IfPrefix.progress,
     ``replayIfScan,
     ``IfFirst.replayGuard,
+    ``IfFirst.replayThen,
+    ``IfFirst.selfHints,
     ``ReplayOperand.ready,
     ``BodyUse.replayComputed,
     ``Enclosed.replayRead,
