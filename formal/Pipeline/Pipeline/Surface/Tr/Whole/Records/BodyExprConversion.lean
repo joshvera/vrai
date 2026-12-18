@@ -209,6 +209,45 @@ theorem atUse {declared item value t}
 
 end ConstantCache
 
+namespace ConstantPath
+open BodyLayout.ConstantRows
+open BodyLayout.PathVisit (owner)
+open BodyHistory.Pass (Progress ResFrame)
+
+variable {g : Graph} {model key : String} {h : History g model st} {phase : Phases h}
+  {item : Check.ConstDef} {q : BodyLimits.ScanCx} {i job} {pos : Span} {r : Check.Res}
+
+/-- Keep the exact resolution written inside the assignment, including
+when a specialized caller reads its ordinary recording. The paid site
+is the name span, independently of the surrounding expression slot. -/
+theorem recorded (visit : Visit st phase.declared key item x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : item.value = some x)
+    (caller : At h i job) (state : q.st = st) (name : q.key = job.key)
+    (unit : q.unit = item.valueUnit)
+    (cost : ByRole.Cost pos (BodyLimits.Occurrence.exprSites x) 1 .resolution)
+    (pre : Progress true (entering visit.before item) a)
+    (write : (Check.noteRes pos r).run a = .ok ((),b))
+    (post : Progress true b visit.after) (mode : owner visit.after = owner a)
+    (clean : BodyLimits.Failure.resolutionClash q pos = false) :
+    q.resAtRec q.unit pos = some r := by
+  obtain ⟨entry,mem,hit⟩ := Option.bind_eq_some_iff.mp caller.position
+  have free := visit.resolutionAbsent selected assigned cost (List.mem_of_getElem? mem) hit
+  have quiet := visit.ordinary (BodyLimits.roots_spanInjective selected) key
+  have off : (a.inMono || a.synthetic) = false := by
+    rw [← (Prod.mk.inj mode).2,quiet.instance_,quiet.synthetic]
+    rfl
+  have active := ((Pass.Safe.noteRes _ _).progress (b := true) write).record.symm.trans
+    (post.record.symm.trans visit.active)
+  have wrote := (ResFrame.ordinary write active off).later (post.during.trans visit.later).resolutions
+  refine BodyLayout.PathVisit.selected (c := q) (a := a) ?_ ?_ clean
+  · rw [off,state,unit,← show a.cur = item.valueUnit from pre.cur]
+    exact wrote
+  · intro _
+    rw [state,name,unit]
+    exact free
+
+end ConstantPath
+
 /-- Conversion writes are compatible at every expression slot of
 the assignment, even for a caller with a specialized key. -/
 def ConstantPairs (q : BodyLimits.ScanCx) (e : SExpr) : Prop :=

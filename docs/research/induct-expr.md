@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 374
+# F0019 expression induction, #440 checkpoint 375
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 375, Committed name writes in constant assignments
+
+`ConstantPath.recorded` carries the actual name write through the
+rest of its assignment and the later checker passes. It uses the
+resolution cost at the name span to rule out a specialized override
+and the scanner clash check for the ordinary slot. The audit checks
+1220 reports. 13 obligations remain.
 
 ### Checkpoint 374, Nested Boolean equality control
 
