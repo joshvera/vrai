@@ -164,6 +164,8 @@ structure Stage (s t : St) (js : List Slot) : Prop where
   located : Located s → Located t
   tables : Tables s t
   bounds : BoundFrame s t
+  resolutions : ResFrame s t
+  writers : Unique t → NewBounds s t
   plan : constantPlan t = constantPlan s
   /-- The ordinary pass interleaves lazy specializations with ordinary
   header writes. Both must retain signatures read by range endpoints. -/
@@ -174,7 +176,9 @@ structure Stage (s t : St) (js : List Slot) : Prop where
 theorem Stage.append (a : Stage s t xs) (b : Stage t z ys) : Stage s z (xs ++ ys) := by
   refine ⟨a.trail.trans b.trail,b.cur.trans a.cur,b.flags.trans a.flags,
     b.clear.trans a.clear,a.ledger.trans b.ledger,b.located ∘ a.located,a.tables.trans b.tables,
-    a.bounds.trans b.bounds,b.plan.trans a.plan,
+    a.bounds.trans b.bounds,a.resolutions.trans b.resolutions,
+    fun d => (a.writers (b.trail.unique d)).trans (b.writers d) b.bounds
+      (congrArg Prod.fst b.flags) b.trail.order b.resolutions (b.calls d),b.plan.trans a.plan,
     fun d _ _ hit => b.calls d (a.calls (b.trail.unique d) hit),
     fun d => b.getters d ∘ a.getters (b.trail.unique d),?_⟩
   intro d prev h
@@ -182,7 +186,8 @@ theorem Stage.append (a : Stage s t xs) (b : Stage t z ys) : Stage s z (xs ++ ys
   exact b.run d (a.run (b.trail.unique d) h)
 
 theorem Progress.stage (e : Progress true s t) : Stage s t [] :=
-  ⟨e.toEffect.trail,e.cur,e.flags,e.clear,e.ledger,e.located,e.tables rfl,e.bounds,e.plan,
+  ⟨e.toEffect.trail,e.cur,e.flags,e.clear,e.ledger,e.located,e.tables rfl,e.bounds,
+    e.resolutions,fun d => e.writers d.order,e.plan,
     fun d => (e.growth d.order).read,fun d => e.getters.valid d.order,
     fun d _ h => by rw [List.append_nil]; exact h.effect e.toEffect d⟩
 
@@ -195,7 +200,7 @@ theorem Stage.after (a : Stage s t xs) (e : Progress true t z) : Stage s z xs :=
 theorem Stage.localUnit {i} (a : Stage {s with cur := i} t xs) :
     Stage s {t with cur := s.cur} xs := by
   refine ⟨⟨⟨a.trail.env.input,a.trail.env.names,a.trail.env.generic⟩,a.trail.order⟩,rfl,a.flags,
-    a.clear,a.ledger,a.located,?_,a.bounds,a.plan,
+    a.clear,a.ledger,a.located,?_,a.bounds,a.resolutions,fun d => a.writers ⟨d.order,d.separate⟩,a.plan,
     fun d => a.calls ⟨d.order,d.separate⟩,fun d => a.getters ⟨d.order,d.separate⟩,?_⟩
   · exact (Tables.same (s := s) (t := {s with cur := i}) rfl rfl rfl rfl rfl rfl rfl).trans
       (a.tables.trans (.same rfl rfl rfl rfl rfl rfl rfl))
@@ -224,9 +229,12 @@ theorem Stage.register {k c} (v : Valid s j) (eq : key s j.1 j.2 = k)
     change (z.callables.insert k c).get? key = some val
     rw [Std.HashMap.get?_insert,ite_eq_right (by simpa using ne),hit]
   refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.flags,e.clear,e.ledger,e.located,
-    ?_,e.bounds,e.plan,?_,?_,?_⟩
+    ?_,e.bounds,e.resolutions,?_,e.plan,?_,?_,?_⟩
   · exact (Tables.same (s := s) (t := putItem s k j) rfl rfl rfl rfl rfl rfl rfl).trans
       ((e.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl))
+  · intro d
+    exact (e.writers (prior d).order).trans (u := putCall z k c) (.same rfl) (.same rfl rfl)
+      rfl (List.suffix_refl _) (.same rfl rfl rfl) (preserve d)
   · intro d key val hit
     exact preserve d ((e.growth (prior d).order).read hit)
   · intro d h

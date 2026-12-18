@@ -107,12 +107,8 @@ theorem intervalCalls {lo hi inclusive sp l h}
   obtain ⟨mid,left,right⟩ := intervalWrites run
   obtain ⟨v,a,ln,low,put⟩ := endpointWrite left
   obtain ⟨w,b,hn,high,save⟩ := endpointWrite right
-  have first : Progress true a mid := by
-    apply boundWrite (p := Check.boundPayload lo a.cur false) (name := ln) (k := l) (y := a)
-    rw [put]; rfl
-  have last : Progress true b t := by
-    apply boundWrite (p := Check.boundPayload hi b.cur (!inclusive)) (name := hn) (k := h) (y := b)
-    rw [save]; rfl
+  have first : Progress true a mid := boundWrite left low rfl put
+  have last : Progress true b t := boundWrite right high rfl save
   have upper := ((step (d+1)).boundConstAt hi (!inclusive)).progress (b := true) right
   exact ⟨a,b,v,w,low,⟨mid,left,high⟩,(first.trans upper).toEffect.calls,last.toEffect.calls⟩
 

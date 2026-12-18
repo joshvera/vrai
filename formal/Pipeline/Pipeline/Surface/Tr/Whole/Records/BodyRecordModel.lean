@@ -966,7 +966,7 @@ local macro "model_update" : tactic => `(tactic| (
     intro b
     exact ⟨.same rfl rfl rfl (fun _ => ⟨rfl,rfl⟩) rfl rfl rfl rfl,rfl,
       .same rfl rfl,id,(fun _ => .same rfl rfl rfl rfl rfl rfl rfl),
-      .same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl⟩
+      .same rfl rfl,.same rfl rfl rfl,rfl,.same rfl,.same rfl rfl,.same rfl rfl rfl,fun _ => .same rfl⟩
   · apply Slots.modifyState
     intro b held
     apply held.plain <;> rfl))
