@@ -2317,6 +2317,10 @@ The successful checker split leaves exactly sequences, universal quantifiers, pa
 
 A successful fairAt returns the fairness tag and preserves the model inputs for subsequent temporal checking. Its only recursive operation is the completed fairnessInAt proof at the preceding budget. The control observes both the returned tag and the protected resolution at checkDepth.
 
+## Checkpoint 181
+
+Temporal path qualification is read-only. Its successful dispatch either returns directly for a state or step predicate or enters the formula at its registered unit. The fairness target already has an unconditional budget induction. The predicate closure case uses the enclosing expression for both capture and parameter support. Its control observes a step closure under a temporal operator.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

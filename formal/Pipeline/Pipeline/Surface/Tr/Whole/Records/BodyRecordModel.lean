@@ -265,4 +265,51 @@ theorem modelFair {n e ty d result}
     cases last
     exact ⟨rfl,modelFairness u sp n src check nd h⟩
 
+def TemporalStep (u : Nat) (sp : Span) (n : Nat) : Prop :=
+  ∀ ⦃j e ty d around changes s result t⦄, Good ((ordinaryName u sp).home j) e →
+    (Check.temporalAt n e ty d around changes).run s = .ok (result,t) →
+    t.callableOrder.Nodup → ModelInputs u sp s j → ModelInputs u sp t j
+
+/-- A temporal path can name a predicate directly, a temporal formula
+or a fairness formula. Only the temporal lookup needs the induction. -/
+theorem temporalPath {n ty d around changes p loc result} (ih : TemporalStep u sp n)
+    (run : (Check.temporalAt (n+1) (.mk (.path p) loc) ty d around changes).run s =
+      .ok (result,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  rw [Check.temporalAt.eq_def] at run
+  simp only [Expr.k] at run
+  split at run
+  · contradiction
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+  obtain ⟨_,_,read,rest⟩ := bindRun run
+  cases qualifyRead read
+  split at rest
+  · repeat' first | split at rest | contradiction | (cases rest; exact h)
+  · rename_i f unit found
+    exact h.formula (check := fun e => Check.temporalAt n e ty (d+1) around changes) found rest
+      (fun _ good _ body eq => ih good body (eq.symm ▸ nd))
+  · rename_i f unit found
+    exact h.formula (check := fun e => Check.fairAt n e ty (d+1)) found rest
+      (fun _ good _ body eq start => (modelFair good body (eq.symm ▸ nd) start).2)
+  contradiction
+
+theorem temporalClosure {n ty d around changes ps body loc result}
+    (src : Good ((ordinaryName u sp).home j) (Expr.mk (.closure ps body) loc))
+    (run : (Check.temporalAt (n+1) (.mk (.closure ps body) loc) ty d around changes).run s =
+      .ok (result,t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  have eff : Pass.Progress true s t :=
+    ((formulaEffects (n+1)).temporalAt _ _ _ _ _).progress run
+  rw [Check.temporalAt.eq_def] at run
+  simp only [Expr.k] at run
+  split at run
+  · contradiction
+  obtain ⟨params,expr⟩ := src.ofExpr.takeExprKind_closure
+  apply finishFormula run h eff nd
+  have read := @captures ((ordinaryName u sp).home j)
+  have lift := @formulaFunction ((ordinaryName u sp).home j)
+  generalize Check.captures = gather at read ⊢
+  generalize Check.liftFn = fn at lift ⊢
+  checker_slots
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -1255,6 +1255,15 @@ example {u j sp ty d e result} {s t : Check.St}
   obtain ⟨tag,next⟩ := modelFair (n := checkDepth) src run nd h
   exact ⟨tag,next.initial.protectedSite⟩
 
+-- A step predicate under an operator can capture from its enclosing scope.
+open BodyHistory.Slots in
+example {u j sp ty d p q body loc result} {s t : Check.St}
+    (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) (_root_.Surface.Expr.mk (.closure [p,q] body) loc))
+    (run : (Check.temporal (.mk (.closure [p,q] body) loc) ty d true none).run s = .ok (result,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  (temporalClosure (n := checkDepth - 1) src run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3032,6 +3041,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``fairnessCall,
     ``modelFairness,
     ``modelFair,
+    ``temporalPath, ``temporalClosure,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
