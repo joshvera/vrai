@@ -53,8 +53,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     intro q j item x t same free found assigned slot layout pass
     apply reached.constantAssignment same found assigned write look rawLayout layout pass
     intro g model h phase sc Δ cx d start value hint raw finish ty k j
-    intro site input seen smaller nonTree nonSingle nonAlias nonPair
-    sorry -- [constReplay] replay scoped children outside ConstantTree, aliases, single operands and ordered pairs using the assignment interval
+    intro site input seen smaller nonTree nonSingle nonAlias nonPair comparisonRest
+    sorry -- [constReplay] replay non-scalar comparisons and other remaining scoped visits in the assignment interval
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
     obtain ⟨dst,want⟩ := Option.ne_none_iff_exists'.mp plain

@@ -3419,6 +3419,39 @@ theorem comparisonVisit {op l r}
     obtain ⟨_,_,_,pair,post⟩ := dispatch.body body
     exact ⟨_,.checked kind levels trace out pair post⟩
 
+/-- No syntactic restriction on the operands. In particular either
+side can be a projection or an alias to another assignment. -/
+theorem Smaller.comparison {domain t}
+    (ih : Smaller st declared start first initial budget Φ k)
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ)
+    (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ())
+    (visit : ComparisonVisit d b w v z x domain)
+    (numeric : scalar domain = some t) : Ready k Φ Γ c x τ := by
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+  | succ j =>
+    cases visit with
+    | @checked op l r s i raw a p other mid kind levels trace out pair post =>
+      have layout := trace.intrinsicLayout.trans input.layout
+      rw [out] at layout
+      cases Option.some.inj (show some Ty.bool = some τ from layout)
+      obtain ⟨_,_,runs,lt,rt⟩ := (pairRun pair numeric).atExit (pairOrder pair)
+      have result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s) :=
+        .checked levels (.inr (.inl kind)) trace pair post
+      obtain ⟨one,two⟩ := runs.inputs result ((input.region.body trace).beforeBinary post)
+      rw [site.context input]
+      exact PairInput.compare (.inr kind) one two lt rt (input.region.resultLayout input.run input.layout)
+        input.pairs seen (ih.children site input seen)
+
+def ComparisonForm (x : SExpr) : Prop :=
+  ∃ op l r s, x = .mk (.binary op l r) s ∧ ComparisonOp op
+
+/-- On the comparison branch retain the actual checked pair for the
+remaining domain, including the join and its output state. -/
+def ComparisonRest (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St) (x : SExpr) : Prop :=
+  (¬ ComparisonForm x) ∨ ∃ domain, ComparisonVisit d b w v z x domain ∧ scalar domain = none
+
 inductive OrderedForm : SExpr → Prop where
   | range {l r closed s} : OrderedForm (.mk (.range l r closed) s)
   | index {l r s} : OrderedForm (.mk (.index l r) s)
@@ -3434,7 +3467,8 @@ def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
     BodyLimits.Failure.visit j q k (.value x) = .ok () →
     Smaller st declared start first initial budget Φ k →
     ¬ ConstantTree x → (¬ ∃ child, BodyLayout.Operand.Single x.k child) →
-    ¬ AliasRead b w v z d x → ¬ OrderedForm x → Ready k Φ Γ c x τ
+    ¬ AliasRead b w v z d x → ¬ OrderedForm x →
+    ComparisonRest d b w v z x → Ready k Φ Γ c x τ
 
 theorem replay {g model} {h : History g model st} {phase : Phases h}
     {start : BodyLimits.ScanCx} {first initial budget i job fuel} {result : Prop}
@@ -3482,7 +3516,13 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
         | range => exact Smaller.pair ih site input seen ComponentReplay.range
         | index => exact Smaller.pair ih site input seen ComponentReplay.index
         | scalar kind => exact Smaller.pair ih site input seen (ComponentReplay.scalar kind)
-      exact work site input seen ih tree child alias pair
+      by_cases form : ComparisonForm x
+      · obtain ⟨op,l,r,s,rfl,kind⟩ := form
+        obtain ⟨domain,visit⟩ := comparisonVisit kind input.run
+        cases numeric : scalar domain with
+        | some t => exact Smaller.comparison ih site input seen visit numeric
+        | none => exact work site input seen ih tree child alias pair (.inr ⟨_,visit,numeric⟩)
+      exact work site input seen ih tree child alias pair (.inl form)
     | @destination q key item value fuel j mark t Γ τ visit route state owner found assigned cached layout scan =>
       obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller
         state (owner.trans name) coercions

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 467
+# F0019 expression induction, #440 checkpoint 468
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 468, Dispatch numeric equality and less-or-equal from the checked domain
+
+`Smaller.comparison` replays both operands using their actual visits
+and the same decreasing fuel bound. This includes numeric comparisons
+whose operands lie outside the old arithmetic trees. `ComparisonRest`
+keeps a checked non-scalar domain for any remaining comparison.
+The gate checks 1,425 reports. 12 obligations remain.
 
 ### Checkpoint 467, Recover the comparison domain at the committed visit
 
