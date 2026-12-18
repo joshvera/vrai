@@ -580,6 +580,8 @@ experimental-whole-batch:
     grep -Fxq 'Checked recorded Option conversion at 63 and 64 layers' "$log"
     grep -Fxq 'Checked committed guard, disjoint write, same-site replay and duplicate syntax' "$log"
     grep -Fxq 'Checked ordinary and instance narrowing across units, end offsets and late visits' "$log"
+    grep -Fxq 'Reproduced endpoint constructor drift across declarations in both pattern forms' "$log"
+    grep -Fxq 'Reproduced endpoint binder drift after filling a forward variant' "$log"
     grep -Fxq 'Verified ordered constructor probes and six registry mutations' "$log"
     grep -Fxq 'Checked zero and one segment pattern bindings in guard suffixes' "$log"
     grep -Fxq 'Rejected an unresolved qualified pattern path' "$log"
