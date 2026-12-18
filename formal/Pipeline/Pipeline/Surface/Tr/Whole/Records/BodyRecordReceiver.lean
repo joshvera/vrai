@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLogChain
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 
 /-! F0019, #440. Read a checked local as a direct value or as the
@@ -342,12 +342,12 @@ theorem DerivedSite.dispatch {k j id : Nat} {key : String} {σ : Ty}
   have later := ((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans
     (here.during selected)
   have mem := later.getters.keep (BodyHistory.Pass.derivedFieldRow lookup)
-  have keys : BodyStmt.MethodKeys c.st := by
-    rw [here.finalState]
-    exact BodyStmt.methodKeys history selected
   constructor
-  · obtain ⟨owner,slot,eq⟩ := keys _ _ _ _ mem
-    rw [decl] at slot
+  · have saved := mem
+    rw [here.finalState] at saved
+    obtain ⟨owner,hit,eq⟩ := BodyStmt.Log.registeredFields history _ _ _ _ saved
+    have slot := (BodyHistory.Pass.registry history selected).names _ _ hit
+    rw [← here.finalState,decl] at slot
     cases slot
     have any : (c.st.derived.any fun (i,n,_) => i == id && n == f.text) = true :=
       List.any_eq_true.mpr ⟨_,mem,by simp⟩
