@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExprConstantRegion
 import Pipeline.Surface.Tr.Whole.Records.BodyExprImmediate
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtEquality
 
 /-! F0019, #440. Arithmetic constant operands use their actual checker
 intervals, even when the first source operand was checked last. -/
@@ -342,5 +343,45 @@ theorem ConstantBoolRun.comparison
       obtain ⟨_,ty⟩ := order.scalarLeft (fun run => numeric.numeric run)
       exact ⟨rfl,read,_,⟨_,ty⟩,ConstantNumber.paired order (pairRun pair ty)
         ((reg.body trace).beforeBinary post)⟩
+
+/-- Equality infers its left type except at a fixed width. All
+ordering operators translate both operands at a known layout. -/
+def comparisonExpected (op : _root_.Surface.BinaryOp) (fixed : Bool) : Bool :=
+  match op with
+  | .eq | .ne => fixed
+  | _ => true
+
+theorem NumericComparison.scan (kind : NumericComparison op)
+    (plain : q.wantAtRec q.unit s = none)
+    (passed : visit (j+1) q n (.value (.mk (.binary op l r) s)) = .ok ()) :
+    ∃ k, n = k+3 ∧
+      (ValueOperands.input q (comparisonExpected op (bits q l r)) (k+1) l).run j = .ok () ∧
+      expected j q (k+1) r = .ok () := by
+  have children : 0 < n - charge q s - 2 ∧
+      (ValueOperands.input q (comparisonExpected op (bits q l r)) (n - charge q s - 2) l).run j = .ok () ∧
+      expected j q (n - charge q s - 2) r = .ok () := by
+    rcases kind with scalarOp | equal | rfl
+    · have both := BodyStmt.Binary.operands (.inr (.inl ⟨_,scalarOp⟩)) passed
+      cases scalarOp <;> exact both
+    · have flag : BodyStmt.Binary.Equality op := by cases equal <;> simp [BodyStmt.Binary.Equality]
+      have both := BodyStmt.Binary.inferredScan (.inl flag) passed
+      cases equal <;> exact both
+    · have form : Form (.binary .le l r) := .binary (by decide)
+      have left : expected j q (n - charge q s - 2) l = .ok () :=
+        Edge.passes (child := .expected q (n - charge q s - 2) l) form (.left (atType := true)) passed
+      exact ⟨BodyStmt.Binary.expectedRoom left,left,
+        Edge.passes (child := .expected q (n - charge q s - 2) r) form .right passed⟩
+  obtain ⟨pos,left,right⟩ := children
+  obtain ⟨k,budget⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
+  rw [budget] at left right
+  exact ⟨k,by simp [charge,plain] at budget; omega,left,right⟩
+
+theorem comparisonWidth {σ : Ty} (left : RecordedLayout q l.sp σ)
+    (right : RecordedLayout q r.sp σ) :
+    bits q l r = (bvAt q l.sp <|> bvAt q r.sp).isSome := by
+  unfold RecordedLayout at left right
+  unfold bits BodyLimits.typed bvAt
+  simp only [List.any_cons,left,right]
+  cases σ <;> rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 356
+# F0019 expression induction, #440 checkpoint 357
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 357, recover comparison scans
+
+`NumericComparison.scan` extracts the expected-type scan on the
+right and the exact left scan after both operator charges. It uses
+the statement family operand scans for strict comparisons, greater
+or equal, and equality. For less or equal it follows both expected
+edges of the scanner directly.
+
+`comparisonWidth` relates the scanner bit-vector test to the
+translator lookup on the same two recorded layouts. Equality and
+inequality need this distinction because the ordinary left operand
+receives a value visit. There are 13 named obligations including
+`constReplay`.
 
 ### Checkpoint 356, numeric comparison operands in both checker orders
 

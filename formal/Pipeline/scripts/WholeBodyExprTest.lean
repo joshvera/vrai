@@ -773,6 +773,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``PairOrder.scalarLeft,
     ``ConstantRegion.beforeBinary,
     ``ConstantBoolRun.comparison,
+    ``NumericComparison.scan,
+    ``comparisonWidth,
     ``ConstantBoolChain.ready,
     ``BodyUse.constantAssignment,
     ``BodyUse.constantTerm,
