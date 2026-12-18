@@ -3539,6 +3539,14 @@ update for a binding or a nullary constructor. It covers later
 alternatives via the existing export proof. An update preserves an
 earlier entry, so this result alone does not identify the final lookup.
 
+## Checkpoint 362
+
+`ValueRuns.roleInterval` composes the statement lane's committed
+intervals across scope entry, the checked pattern, its body and scope
+exit. The induction only covers the actual sibling indices. A reversed
+pair of short paths with Boolean bodies preserves the selected read
+even if the body span coincides with the watched pattern span.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

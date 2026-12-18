@@ -291,6 +291,7 @@ experimental-whole-batch:
       Pipeline.Surface.Tr.Whole.Records.BodyRecordWantRun \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan \
+      Pipeline.Surface.Tr.Whole.Records.BodyRecordRoles \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordScope \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary \
@@ -308,7 +309,7 @@ experimental-whole-batch:
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily \
       Pipeline.Surface.Tr.Whole.Records.BodyStmtProjectionUnion
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
-    grep -Fxq 'Verified 704 records and matches axiom reports' "$log"
+    grep -Fxq 'Verified 706 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked contextual endpoints and one-key and ten-key ranges' "$log"

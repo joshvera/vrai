@@ -29,6 +29,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordResolution
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordNullary
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordRoles
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLocals
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordGuardLocals
@@ -3485,6 +3486,22 @@ example {b z : Check.St} {p : _root_.Surface.Path} {s : Span} {t : Check.Ty}
   · exact ⟨m,miss,write⟩
   cases bad
 
+open BodyStmt.Guard.Observed in
+example {c : Cx} {d : Nat} {t : Check.Ty} {b z : Check.St} {w rows}
+    {p : _root_.Surface.Path} {sp l r : Span}
+    (short : p.segments.length ≤ 1) (left : l ≠ sp) (right : r ≠ sp)
+    (runs : ValueRuns (d+2)
+      [.mk (.mk (.path p) l) (.mk (.bool true) sp) l,
+       .mk (.mk (.path p) r) (.mk (.bool false) sp) r] t b w [1,0] rows z) :
+    slot c sp z = slot c sp b := by
+  apply survives
+  apply runs.roleInterval
+  intro j mem pat body loc hit
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl
+  · cases hit; exact .shortBool short right
+  · cases hit; exact .shortBool short left
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -5135,6 +5152,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ArmLeaf.valueSource,
     ``Visit.patternAtIndex,
     ``checkedPathObservation,
+    ``SiblingRole.shortBool, ``ValueRuns.roleInterval,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,
