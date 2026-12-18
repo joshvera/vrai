@@ -27,24 +27,31 @@ def FramedProbe (c : ScanCx) (x : Expr) : Prop :=
   ∃ d b a call, (Check.actionCallAt d x).run b = .ok (some call,a) ∧
     Index.State (Index.extent b) b ∧ ∀ {e}, NamePiece b a x e → Framed c e
 
-theorem FramedProbe.inputs {pos recv} (probe : FramedProbe c x) (form : CallForm x pos recv args) :
-    (∀ {a}, recv = some a → Framed c a) ∧
-    (∀ {id e}, Arg.mk id e ∈ args → Framed c e) := by
-  obtain ⟨d,_,_,_,run,valid,lift⟩ := probe
+theorem NamePiece.probeInputs {pos recv} (valid : Index.State (Index.extent b) b)
+    (run : (Check.actionCallAt d x).run b = .ok (some call,a)) (form : CallForm x pos recv args) :
+    (∀ {r}, recv = some r → NamePiece b a x r) ∧
+    (∀ {id e}, Arg.mk id e ∈ args → NamePiece b a x e) := by
   obtain ⟨_,_,_,_,_,site,_⟩ := BodyStmt.Calls.probeWrite run
   cases site <;> cases form
   · cases d with
     | zero => rw [Check.actionCallAt] at run; contradiction
     | succ d =>
       obtain ⟨_,_,first,trace⟩ := ActionPredicate.methodTrace run valid
-      refine ⟨?_,fun hit => lift (NamePiece.methodArgument first trace hit)⟩
+      refine ⟨?_,fun hit => NamePiece.methodArgument first trace hit⟩
       intro a same
       cases same
-      exact lift (NamePiece.receiver valid first trace)
+      exact NamePiece.receiver valid first trace
   · exact ⟨fun eq => by contradiction,fun hit =>
-      lift (NamePiece.namedArgument (directTrace run valid) hit)⟩
+      NamePiece.namedArgument (directTrace run valid) hit⟩
   exact ⟨fun eq => by contradiction,fun hit =>
-    lift (NamePiece.specializedArgument (specializedTrace run valid) hit)⟩
+    NamePiece.specializedArgument (specializedTrace run valid) hit⟩
+
+theorem FramedProbe.inputs {pos recv} (probe : FramedProbe c x) (form : CallForm x pos recv args) :
+    (∀ {a}, recv = some a → Framed c a) ∧
+    (∀ {id e}, Arg.mk id e ∈ args → Framed c e) := by
+  obtain ⟨d,_,_,_,run,valid,lift⟩ := probe
+  obtain ⟨receiver,actual⟩ := NamePiece.probeInputs valid run form
+  exact ⟨fun eq => lift (receiver eq),fun hit => lift (actual hit)⟩
 
 private theorem position {ls rs : List Expr}
     (eq : Arguments.values args = ls ++ x :: rs)
@@ -67,27 +74,32 @@ theorem NameSlice.probe (part : NameSlice b z root b a x)
     (lift : ∀ {e}, NamePiece b z root e → Framed c e) : FramedProbe c x :=
   ⟨_,_,_,_,probe,part.types.valid,fun input => lift (input.under part)⟩
 
-theorem Framed.enabled (seen : Framed c (.mk (.call (.mk (.path p) sp) args) s))
+def ProbeSlice (b z : St) (root x : Expr) : Prop :=
+  ∃ d a call, (Check.actionCallAt d x).run b = .ok (some call,a) ∧ NameSlice b z root b a x
+
+theorem ProbeSlice.enabled (valid : Index.State (Index.extent b) b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,z))
     (en : Check.pathText p = "enabled") :
-    ∃ id x, args = [.mk id x] ∧ FramedProbe c x := by
-  obtain ⟨_,_,_,_,_,body,valid,_,lift⟩ := seen.body
+    ∃ id x, args = [.mk id x] ∧ ProbeSlice b z (.mk (.call (.mk (.path p) sp) args) s) x := by
   obtain ⟨_,run⟩ := ActionPredicate.callBody body
   obtain ⟨id,x,_,_,rfl,probe,last⟩ := ActionPredicate.enabled en run
-  refine ⟨_,_,rfl,NameSlice.probe ?_ probe lift⟩
+  refine ⟨_,_,rfl,_,_,_,probe,?_⟩
   exact position (ls := []) (rs := []) rfl valid (.refl _)
     ((Pass.Safe.addRef _).progress last) (fun _ h => h)
     (fun _ h => (Slots.Safe.addRef _ h last).1)
 
-theorem Framed.stepsTo (seen : Framed c (.mk (.call (.mk (.path p) sp) args) s))
+theorem ProbeSlice.stepsTo (initial : Index.State (Index.extent b) b)
+    (body : (Check.exprBodyAt (d+1) (.mk (.call (.mk (.path p) sp) args) s) w).run b = .ok (v,z))
     (st : Check.pathText p = "steps_to") :
-    ∃ id x other y, args = [.mk id x,.mk other y] ∧ FramedProbe c x ∧ Framed c y := by
-  obtain ⟨_,_,_,_,_,body,initial,_,lift⟩ := seen.body
+    ∃ id x other y, args = [.mk id x,.mk other y] ∧
+      ProbeSlice b z (.mk (.call (.mk (.path p) sp) args) s) x ∧
+      NamePiece b z (.mk (.call (.mk (.path p) sp) args) s) y := by
   obtain ⟨d,run⟩ := ActionPredicate.callBody body
   obtain ⟨id,x,other,y,_,_,_,_,rfl,probe,target,last⟩ := ActionPredicate.steps st run
   obtain ⟨_,valid,good⟩ := (Index.step d).actionCallAt _ (Index.Extent.refl _) initial probe
   have dest := Index.Good.some (Index.Good.result (Index.Good.unsome good))
   have close := (Pass.Safe.addRef _).progress (b := true) last
-  refine ⟨_,_,_,_,rfl,NameSlice.probe ?_ probe lift,lift (NamePiece.full ?_ target dest)⟩
+  refine ⟨_,_,_,_,rfl,⟨_,_,_,probe,?_⟩,NamePiece.full ?_ target dest⟩
   · refine position (ls := []) (rs := [y]) rfl initial (.refl _)
       ((Operand.interval target dest).progress.trans close) (fun _ h => h) ?_
     intro names k clean h
@@ -98,6 +110,20 @@ theorem Framed.stepsTo (seen : Framed c (.mk (.call (.mk (.path p) sp) args) s))
     (fun _ h => (Slots.Safe.addRef _ h last).1)
   intro names k clean h
   exact ((Slots.step d).actionCallAt _ (clean x List.mem_cons_self) h probe).1
+
+theorem Framed.enabled (seen : Framed c (.mk (.call (.mk (.path p) sp) args) s))
+    (en : Check.pathText p = "enabled") :
+    ∃ id x, args = [.mk id x] ∧ FramedProbe c x := by
+  obtain ⟨_,_,_,_,_,body,valid,_,lift⟩ := seen.body
+  obtain ⟨_,_,eq,_,_,_,probe,slice⟩ := ProbeSlice.enabled valid body en
+  exact ⟨_,_,eq,slice.probe probe lift⟩
+
+theorem Framed.stepsTo (seen : Framed c (.mk (.call (.mk (.path p) sp) args) s))
+    (st : Check.pathText p = "steps_to") :
+    ∃ id x other y, args = [.mk id x,.mk other y] ∧ FramedProbe c x ∧ Framed c y := by
+  obtain ⟨_,_,_,_,_,body,initial,_,lift⟩ := seen.body
+  obtain ⟨_,_,_,_,eq,⟨_,_,_,probe,slice⟩,target⟩ := ProbeSlice.stepsTo initial body st
+  exact ⟨_,_,_,_,eq,slice.probe probe lift,lift target⟩
 
 variable {i j n : Nat} {leaf : Child} {err : BodyLimits.Problem}
   {g : Graph} {m : String} {rs : BodyLimits.RequestRoots c.st}

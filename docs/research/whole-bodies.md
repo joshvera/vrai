@@ -508,6 +508,15 @@ and map comprehensions and quantifiers can enter binder domains,
 including a different stored range. The proof retains the exact
 remaining edge in each case.
 
+[NameSource.call](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointCallNames.lean)
+uses the original checker visit and the effects up to the enclosing
+exit. A specialized argument can follow a type instantiation. An
+action probe has no value slot of its own, so the proof lifts its
+receiver and arguments directly into the enclosing predicate. For
+`steps_to` it also lifts the target and carries the action signature
+past the target's writes. The controls inject stale resolutions in a
+nested argument and a target field, both separately and together.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.

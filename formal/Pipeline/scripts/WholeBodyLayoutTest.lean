@@ -337,6 +337,33 @@ private def checkRecordNames (pathAt : String → Nat → _root_.Surface.Expr)
       | throw <| IO.userError s!"member body lost its recording owner: {repr scan}"
   IO.println "Checked endpoint names in field and method receivers, arguments and range bounds"
 
+  let makeCell (i : Nat) (z : _root_.Surface.Expr) : _root_.Surface.Expr :=
+    .mk (.struct ⟨[⟨"Cell",i,i+4⟩],⟨i,i+4⟩⟩ []
+      [(⟨"x",i+5,i+6⟩,some (.mk (.int 1) ⟨i+7,i+8⟩)),
+       (⟨"y",i+9,i+10⟩,some (.mk (.int 2) ⟨i+11,i+12⟩)),
+       (⟨"z",i+13,i+14⟩,some z)] none) ⟨i,z.sp.hi+1⟩
+  let move : _root_.Surface.FnItem := ⟨false,.action,⟨"move",407,411⟩,none,
+    [.mk ⟨"n",412,413⟩ (named "Int" 415) ⟨412,418⟩],named "Cell" 421,
+    .mk [] (makeCell 427 (pathAt "n" 443)) ⟨426,446⟩,⟨400,446⟩,[]⟩
+  let withAction (decl : _root_.Surface.Item) : Graph :=
+    let graph := graphWithCell decl
+    {graph with files := graph.files.map fun file =>
+      if file.module.isNone then {file with ast := ⟨.fn move :: file.ast.items⟩} else file}
+  let nestedArg := _root_.Surface.Expr.mk (.call (pathAt "shift" 257)
+    [.mk none (project 265)]) ⟨257,290⟩
+  let moveCall := _root_.Surface.Expr.mk (.call (pathAt "move" 251) [.mk none nestedArg]) ⟨251,291⟩
+  for name in ["enabled","steps_to"] do
+    let steps := name == "steps_to"
+    let more := if steps then [_root_.Surface.Arg.mk none (makeCell 294 (project 311))] else []
+    let test := _root_.Surface.Expr.mk (.call (pathAt name 240) (.mk none moveCall :: more)) ⟨240,337⟩
+    let yes := _root_.Surface.Block.mk [] (.mk (.int 1) ⟨340,341⟩) ⟨339,343⟩
+    let bound := _root_.Surface.Expr.mk (.if_ test yes (some (.mk (.int 2) ⟨348,349⟩))) ⟨235,349⟩
+    let st ← checkNestedNames withAction bound (if steps then [257,277,323] else [257,277])
+      (if steps then [265,311] else [265])
+    let some (.fn "move") := st.resAt.get? (0,251,255)
+      | throw <| IO.userError s!"{name} lost the action resolution after checking its arguments"
+  IO.println "Checked nested endpoint call arguments and both action probes across target writes"
+
 open _root_.Surface in
 private def checkNamedBounds (lo : _root_.Surface.FnItem)
     (pathAt : String → Nat → _root_.Surface.Expr) (named : String → Nat → _root_.Surface.TypeExpr)
@@ -2403,6 +2430,7 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``ActionPredicate.specializedTrace, ``ActionPredicate.methodTrace,
     ``NamedDispatch.NameSlice.argument, ``NamedDispatch.NamePiece.methodArgument,
     ``NamedDispatch.NamePiece.namedArgument, ``NamedDispatch.NamePiece.specializedArgument,
+    ``NamedDispatch.NamePiece.probeInputs, ``NamedDispatch.ProbeSlice.enabled, ``NamedDispatch.ProbeSlice.stepsTo,
     ``NamedDispatch.FramedProbe.inputs, ``NamedDispatch.NameSlice.probe,
     ``NamedDispatch.Framed.enabled, ``NamedDispatch.Framed.stepsTo,
     ``NamedDispatch.Framed.predicatePath, ``NamedDispatch.Framed.probes,
@@ -2661,6 +2689,8 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``NameStep.matchesAt, ``ChildPath.boundMatchNames,
     ``NameStep.records, ``ChildPath.boundRecordNames,
     ``NamedDispatch.fieldInput, ``receiverInput, ``ChildPath.receiverNames, ``ChildPath.boundReceiverNames,
+    ``NameSource.descend, ``NameSource.input, ``NameSource.named, ``NameSource.noFallback,
+    ``ProbeInput.inputs, ``NameInput.enabled, ``NameInput.stepsTo, ``NameSource.call,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,

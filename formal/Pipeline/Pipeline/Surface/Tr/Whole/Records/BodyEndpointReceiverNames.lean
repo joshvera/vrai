@@ -71,7 +71,7 @@ inductive ReceiverExit (c : ScanCx) (e : Expr) (cap j : Nat) (leaf : Child) (pos
   | callee {k : Nat} {child : Child} (lt : k < cap) (body : BlockTarget c.st child)
       (rest : ChildPath k child j leaf)
   | pending {n k : Nat} {x : Expr} {child : Child} (lt : k < cap) (form : AfterReceivers x.k)
-      (input : NameInput x) (lift : ∀ {q}, Unwritten c x q → Unwritten c e q)
+      (input : NameInput x) (via : x = e ∨ ChildVisit e x)
       (edge : ChildEdge (k+1) (.job c n (.value x)) k child)
       (rest : ChildPath k child j leaf)
 
@@ -83,29 +83,34 @@ theorem ChildPath.receiverNames (seen : NameInput e)
     ReceiverExit c e i j (.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))) p.span := by
   let target := Child.job c fuel (.value (.mk (.call (.mk (.path p) sp) args) s))
   suffices walk : ∀ {t x m}, t ≤ i → NameInput x →
-      (∀ {q}, Unwritten c x q → Unwritten c e q) →
+      (x = e ∨ ChildVisit e x) →
       ChildPath t (.job c m (.value x)) j target → ReceiverExit c e i j target p.span from
-    walk (Nat.le_refl _) seen (fun h => h) path
-  intro t x v upper input lift trail
+    walk (Nat.le_refl _) seen (.inl rfl) path
+  intro t x v upper input prior trail
   induction t using Nat.strongRecOn generalizing x v with
   | ind t ih =>
     rcases trail.namesThrough NameStep.records input hc selected gap with
       done | ⟨a,f,⟨kind,loc⟩,le,lt,other,later,atInput,via,tail⟩
-    · exact .unwritten (lift done)
-    have up : ∀ {q}, Unwritten c (.mk kind loc) q → Unwritten c e q := by
-      intro q site
-      apply lift
-      rcases via with rfl | visit
-      · exact site
-      exact site.child visit
+    · rcases prior with rfl | visit
+      · exact .unwritten done
+      exact .unwritten (done.child visit)
+    have up : Expr.mk kind loc = e ∨ ChildVisit e (.mk kind loc) := by
+      rcases prior with rfl | pre
+      · exact via
+      rcases via with rfl | child
+      · exact .inr pre
+      exact .inr (pre.trans child)
     cases tail with
     | here => exact (Nat.lt_irrefl _ lt).elim
     | down edge rest =>
       obtain ⟨rfl,pending | body | ⟨_,_,visit,more⟩⟩ := receiverInput other later edge rest gap
       · exact .pending (Nat.lt_of_succ_le (Nat.le_trans le upper)) pending atInput up edge rest
       · exact .callee (Nat.lt_of_succ_le (Nat.le_trans le upper)) body rest
-      exact ih _ (Nat.lt_of_succ_le le) (Nat.le_of_succ_le (Nat.le_trans le upper))
-        (atInput.child visit) (fun site => up (site.child visit)) more
+      refine ih _ (Nat.lt_of_succ_le le) (Nat.le_of_succ_le (Nat.le_trans le upper))
+        (atInput.child visit) (.inr ?_) more
+      rcases up with rfl | pre
+      · exact visit
+      exact pre.trans visit
 
 /-- A member body leaves the endpoint. For a caller-side visit,
 only the first writer of the stored bound can supply the vacancy. -/
@@ -132,8 +137,11 @@ theorem ChildPath.boundReceiverNames {u key adj}
   cases path.receiverNames (c := endpoint c key u) input hc selected gap with
   | unwritten site => exact .inl ⟨site.writer writer selected,gap.namedRead⟩
   | callee lt body rest => exact .inr (.inl ⟨_,_,lt,body,rest⟩)
-  | pending lt form hit lift edge rest =>
-    exact .inr (.inr ⟨_,_,_,_,lt,form,hit,
-      fun site => Unwritten.writer (lift site) writer selected,edge,rest⟩)
+  | pending lt form hit via edge rest =>
+    refine .inr (.inr ⟨_,_,_,_,lt,form,hit,?_,edge,rest⟩)
+    intro pos site
+    rcases via with rfl | visit
+    · exact site.writer writer selected
+    exact Unwritten.writer (site.child visit) writer selected
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
