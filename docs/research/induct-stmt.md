@@ -1478,8 +1478,15 @@ The receiver control replays an existing conversion in both recording
 modes and distinguishes one fuel at the same site from two at a
 different site. This replay tests lookup behavior in isolation.
 
-`MatchRhs.Inputs` still needs non-leaf scrutinees at selected lets,
-all scrutinees for nested field matches, the scoped body terms at
+For a local-path scrutinee, `subjectSuffix` follows the inferred arm
+order through scope entry, pattern, value, exit and exhaustiveness.
+`subjectLocal` uses the path's inner resolution and the expression's
+outer type and conversion. The control binds `item` outside the match.
+The second arm shadows it and supplies the type of the first arm's
+empty set. Both Boolean inputs evaluate in both recording modes.
+
+`MatchRhs.Inputs` still needs scrutinees outside `SubjectLeaf` at selected
+lets, all scrutinees for nested field matches, the scoped body terms at
 reached ordered heads and the selected flat bodies under their payload
 bindings.
 

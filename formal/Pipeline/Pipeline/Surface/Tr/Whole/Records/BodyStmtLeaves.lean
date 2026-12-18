@@ -217,6 +217,33 @@ private theorem leafValue {k : ExprKind} {m : Option (Nat × Nat × Nat)}
 
 /-- A scanner child can inherit an enclosing conversion marker. It
 suppresses a second conversion only at the very same address. -/
+theorem visitedValue {q : BodyLimits.ScanCx} {depth : Nat} {m : Option (Nat × Nat × Nat)}
+    (same : q.toCx = scanCx c) (seen : visit depth q n (.value e) = .ok ())
+    (run : (Check.exprAt d e w).run z = .ok (v,u))
+    (frame : BodyExpr.Frame st z Γ c) (slot : TypeWrite.Survives c u e.sp)
+    (target : ∀ dst, c.wantAtRec c.unit e.sp = some dst → lay c.st layDepth dst = some σ)
+    (raw : ∀ {j mark}, n - charge c e.sp ≤ j →
+      (c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi)) →
+      ∃ t, tr j .empty Γ { c with met := mark } e = .ok ⟨σ,t⟩) :
+    ∃ t, tr n .empty Γ { c with met := m } e = .ok ⟨σ,t⟩ := by
+  cases depth with
+  | zero => contradiction
+  | succ depth =>
+    obtain ⟨k,sp⟩ := e
+    cases want : c.wantAtRec c.unit sp with
+    | none => exact raw (Nat.sub_le ..) (.inl want)
+    | some dst =>
+      by_cases marked : m = some (c.unit,sp.lo,sp.hi)
+      · exact raw (Nat.sub_le ..) (.inr marked)
+      obtain ⟨site,paid⟩ := valueSite seen
+      rw [same] at site paid
+      cases n with
+      | zero => exact (Nat.not_lt_zero _ paid).elim
+      | succ n =>
+        obtain ⟨_,read,_⟩ := TypeWrite.agreement run frame.recording slot
+        apply meetAt marked site read want (target dst want)
+        exact raw (by simp [Expr.sp,charge,want]) (.inr rfl)
+
 theorem RhsLeaf.visitedTerm {q : BodyLimits.ScanCx} {depth : Nat}
     {m : Option (Nat × Nat × Nat)} (leaf : RhsLeaf e)
     (same : q.toCx = scanCx c) (seen : visit depth q n (.value e) = .ok ())
@@ -230,22 +257,13 @@ theorem RhsLeaf.visitedTerm {q : BodyLimits.ScanCx} {depth : Nat}
   | succ depth =>
     obtain ⟨k,sp⟩ := e
     obtain ⟨room,valid⟩ := leaf.visited same seen
-    cases n with
-    | zero => exact (Nat.not_lt_zero _ room).elim
-    | succ n =>
-      cases want : c.wantAtRec c.unit sp with
-      | none => exact leafValue (.inl want) valid run frame slot layout
-      | some dst =>
-        by_cases marked : m = some (c.unit,sp.lo,sp.hi)
-        · exact leafValue (.inr marked) valid run frame slot layout
-        have site := (valueSite seen).1
-        rw [same] at site
-        obtain ⟨src,read,_⟩ := TypeWrite.agreement run frame.recording slot
-        apply meetAt marked site read want (target dst want)
-        simp only [charge,want,Option.isSome_some,↓reduceIte] at room
-        cases n with
-        | zero => omega
-        | succ n => exact leafValue (.inr rfl) valid run frame slot layout
+    refine visitedValue same seen run frame slot target ?_
+    intro j mark enough skip
+    have pos : 0 < n - charge c sp := by omega
+    change n - charge c sp ≤ j at enough
+    cases j with
+    | zero => omega
+    | succ j => exact leafValue skip valid run frame slot layout
 
 theorem rhsLeafReady {depth : Nat} (leaf : RhsLeaf e) (plain : c.wantAtRec c.unit e.sp = none)
     (run : (Check.exprAt d e w).run z = .ok (v,u))

@@ -14,6 +14,32 @@ variable {c : Cx} {Γ : TyEnv} {d : Nat} {u m : St} {w : Option Check.Ty} {v : V
 
 /-- Read the surviving resolution at the inner path span. Only the
 outer expression span pays for a possible recorded conversion. -/
+theorem localTerm {k τ mark s} {p : _root_.Surface.Path}
+    (localPath : BodyRecords.LocalPath m p)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (frame : BodyExpr.Frame c.st m Γ c) (post : RhsSuffix c u)
+    (run : (Check.exprAt d (.mk (.path p) s) w).run m = .ok (v,u))
+    (safe : resolutionClash c p.span = false) (layout : lay c.st layDepth v.ty = some τ) :
+    ∃ a, tr (k+2) .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨τ,a⟩ := by
+  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have body := trace.body
+  have intrinsic := trace.intrinsicLayout.trans layout
+  have later := post.body run body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    obtain ⟨x,t,info,seg,visible⟩ := localPath
+    rw [Check.exprBodyAt.eq_def] at body
+    dsimp only [Expr.k] at body
+    obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible body
+    have eff := (BodyHistory.Pass.Safe.noteRes _ _).run (b := true) note
+    have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
+    have hit := Paths.read later note (eff.record.trans frame.recording)
+      (eff.cur.trans frame.unit) (owner.trans frame.owner) safe
+    rw [ty] at intrinsic
+    rw [Paths.unwrapped .simple skip]
+    exact Paths.lexical frame intrinsic visible hit
+
 theorem localValue {src : Cx} {k τ depth mark s} {p : _root_.Surface.Path}
     (localPath : BodyRecords.LocalPath m p)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -31,24 +57,7 @@ theorem localValue {src : Cx} {k τ depth mark s} {p : _root_.Surface.Path}
   rw [← fuel] at room
   have safe : resolutionClash c p.span = false := by
     rw [resolutionClash,state,unit,key]; exact clean
-  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-  have body := trace.body
-  have intrinsic := trace.intrinsicLayout.trans layout
-  have later := post.body run body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ i =>
-    obtain ⟨x,t,info,seg,visible⟩ := localPath
-    rw [Check.exprBodyAt.eq_def] at body
-    dsimp only [Expr.k] at body
-    obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible body
-    have eff := (BodyHistory.Pass.Safe.noteRes _ _).run (b := true) note
-    have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
-    have hit := Paths.read later note (eff.record.trans frame.recording)
-      (eff.cur.trans frame.unit) (owner.trans frame.owner) safe
-    rw [ty] at intrinsic
-    obtain ⟨j,eq⟩ : ∃ j, k - charge c s = j+2 := ⟨k - charge c s - 2,by omega⟩
-    rw [eq,Paths.unwrapped .simple skip]
-    exact Paths.lexical frame intrinsic visible hit
+  rw [show k - charge c s = k - charge c s - 2 + 2 by omega]
+  exact localTerm localPath skip frame post run safe layout
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Paths

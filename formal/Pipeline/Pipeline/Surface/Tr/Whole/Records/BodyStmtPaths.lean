@@ -25,17 +25,19 @@ variable {pos : Span} {k : ExprKind}
 
 /-- The scanner charges the inner name and checks the selected table
 even when the enclosing expression has a different span. -/
+theorem visited {depth : Nat} {q : ScanCx} (form : Form k pos)
+    (ok : visit (depth+1) q n (.value (.mk k s)) = .ok ()) :
+    1 < n - charge q s ∧ resolutionClash q pos = false := by
+  have room : BodyLayout.valueBudget q n s ≠ 0 := fun h =>
+    (BodyLayout.PathVisit.Issue.spent h).rejects form ok
+  change n - charge q s - 1 ≠ 0 at room
+  exact ⟨by omega,Bool.eq_false_iff.mpr fun h =>
+    (BodyLayout.PathVisit.Issue.conflict h).rejects form ok⟩
+
 theorem scan {depth : Nat} (form : Form k pos)
     (seen : Scanned (depth+1) (scanCx c) n (.value (.mk k s))) :
-    1 < n - charge c s ∧ resolutionClash c pos = false := by
-  have step {q : ScanCx} (ok : visit (depth+1) q n (.value (.mk k s)) = .ok ()) :
-      1 < n - charge q s ∧ resolutionClash q pos = false := by
-    have room : BodyLayout.valueBudget q n s ≠ 0 := fun h =>
-      (BodyLayout.PathVisit.Issue.spent h).rejects form ok
-    change n - charge q s - 1 ≠ 0 at room
-    exact ⟨by omega,Bool.eq_false_iff.mpr fun h =>
-      (BodyLayout.PathVisit.Issue.conflict h).rejects form ok⟩
-  exact step seen
+    1 < n - charge c s ∧ resolutionClash c pos = false :=
+  visited form seen
 
 /-- A clean effective read keeps the exact tag and payload, including
 the local name. In ordinary mode the committed caller rules out an

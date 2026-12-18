@@ -2010,6 +2010,75 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
         throw <| IO.userError "source walk reported the wrong pattern collision"
   IO.println "Checked pattern occurrence budget for positional, tuple and shorthand sibling collisions"
 
+private def checkMatchSubjects (seed : Check.St)
+    (sites : SExpr → Except BodyLimits.Occurrence.Failure Unit) : IO Unit := do
+  let name := fun (text : String) (s : Span) => _root_.Surface.Path.mk [⟨text,s⟩] s
+  let pat := fun n s => Pattern.mk (.path (name n s)) s
+  let read := fun n s => _root_.Surface.Expr.mk (.path (name n s)) s
+  let first : SExpr := .mk (.set []) ⟨1724,1726⟩
+  let item : SExpr := .mk (.path (name "item" ⟨1740,1744⟩)) ⟨1740,1744⟩
+  let second : SExpr := .mk (.set [item]) ⟨1739,1745⟩
+  let branches : List _root_.Surface.Arm := [
+    .mk (.mk (.bool false) ⟨1715,1720⟩) first ⟨1715,1726⟩,
+    .mk (.mk (.path (name "item" ⟨1729,1733⟩)) ⟨1729,1733⟩) second ⟨1729,1745⟩]
+  let .ok (some 1,_) := (BodyExpr.armProbe branches).run seed
+    | throw <| IO.userError "the second arm no longer supplies the initializer type"
+  for flag in [false,true] do
+    let input : SExpr := .mk (.bool flag) ⟨1707,1712⟩
+    let init : SExpr := .mk (.match_ input branches) ⟨1700,1747⟩
+    let .ok () := sites init | throw <| IO.userError "initializer arm sites overlap"
+    for mono in [false,true] do
+      let initial := { seed with inMono := mono }
+      let .ok (_,post) := (Check.exprAt 32 init none).run initial
+        | throw <| IO.userError "inferred match initializer failed to check"
+      let cx := Cx.forCall post 0 "test" "test"
+      unless cx.tyAtRec 0 input.sp == some .bool && cx.tyAtRec 0 item.sp == some .bool &&
+          cx.tyAtRec 0 first.sp == some (.set .bool) && cx.tyAtRec 0 second.sp == some (.set .bool) do
+        throw <| IO.userError "inferred match lost scrutinee or scoped arm types"
+      let .ok () := BodyLimits.Failure.visit 1000
+          ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some initial⟩ 16 (.value init)
+        | throw <| IO.userError "inferred match failed to scan"
+      let .ok term := tr 16 .empty (fun _ => none) cx init
+        | throw <| IO.userError "inferred match failed to translate"
+      let .ok actual := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+        | throw <| IO.userError "inferred match failed to evaluate"
+      unless actual == (if flag then .set [.bool true] else .set []) do
+        throw <| IO.userError s!"match evaluated in the wrong arm or scope for {flag}: {repr actual}"
+  IO.println "Checked match initializer inference order and scoped arm evaluation"
+  -- The second arm is checked first and shadows the outer item.
+  let innerPos : Span := ⟨1708,1712⟩
+  let subject : SExpr := .mk (.path (name "item" innerPos)) ⟨1707,1713⟩
+  let localMatch : SExpr := .mk (.match_ subject branches) ⟨1700,1747⟩
+  for flag in [false,true] do
+    let code := _root_.Surface.Block.mk
+      [.let_ (pat "item" ⟨1670,1674⟩) none (.mk (.bool flag) ⟨1677,1682⟩) ⟨1666,1683⟩,
+       .let_ (pat "result" ⟨1689,1695⟩) none localMatch ⟨1685,1748⟩]
+      (read "result" ⟨1750,1756⟩) ⟨1665,1757⟩
+    let wrapped : SExpr := .mk (.block code) ⟨1665,1757⟩
+    let .ok () := sites wrapped | throw <| IO.userError "local match sites overlap"
+    for mono in [false,true] do
+      let initial := { seed with inMono := mono }
+      let .ok (_,post) := (Check.exprAt 48 wrapped none).run initial
+        | throw <| IO.userError "local match failed to check"
+      let cx := Cx.forCall post 0 "test" "test"
+      unless cx.resAtRec 0 innerPos == some (.local_ "item") &&
+          (cx.resAtRec 0 subject.sp).isNone && cx.tyAtRec 0 subject.sp == some .bool &&
+          cx.resAtRec 0 item.sp == some (.local_ "item") do
+        throw <| IO.userError "local subject or arm read lost its own recording"
+      let bound := cx.bind "item"
+      let env := fun x => if x == bound.name "item" then some TypedTLA.Ty.bool else none
+      let .error _ := tr 1 .empty env bound subject
+        | throw <| IO.userError "local subject skipped its name step"
+      let .ok ⟨.bool,_⟩ := tr 2 .empty env bound subject
+        | throw <| IO.userError "local subject failed at two fuel"
+      let .ok term := tr 32 .empty (fun _ => none) cx wrapped
+        | throw <| IO.userError "local match failed to translate"
+      let .ok result := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
+        | throw <| IO.userError "local match failed to evaluate"
+      unless result == (if flag then .set [.bool true] else .set []) do
+        throw <| IO.userError "arm binding changed the local subject"
+  IO.println "Checked local scrutinee resolution before an inferred arm shadows its name"
+
 #eval show IO Unit from do
   let seed : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
@@ -2399,36 +2468,7 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
         (cx.wantAtRec 0 ref.sp).isNone && cx.tyAtRec 0 ref.sp == some .nat do
       throw <| IO.userError "match or path changed the nested destination"
   IO.println "Checked match initializer and local path conversion slots"
-  let first : SExpr := .mk (.set []) ⟨1724,1726⟩
-  let item : SExpr := .mk (.path (name "item" ⟨1740,1744⟩)) ⟨1740,1744⟩
-  let second : SExpr := .mk (.set [item]) ⟨1739,1745⟩
-  let branches : List _root_.Surface.Arm := [
-    .mk (.mk (.bool false) ⟨1715,1720⟩) first ⟨1715,1726⟩,
-    .mk (.mk (.path (name "item" ⟨1729,1733⟩)) ⟨1729,1733⟩) second ⟨1729,1745⟩]
-  let .ok (some 1,_) := (BodyExpr.armProbe branches).run seed
-    | throw <| IO.userError "the second arm no longer supplies the initializer type"
-  for flag in [false,true] do
-    let input : SExpr := .mk (.bool flag) ⟨1707,1712⟩
-    let init : SExpr := .mk (.match_ input branches) ⟨1700,1747⟩
-    let .ok () := sites init | throw <| IO.userError "initializer arm sites overlap"
-    for mono in [false,true] do
-      let initial := { seed with inMono := mono }
-      let .ok (_,post) := (Check.exprAt 32 init none).run initial
-        | throw <| IO.userError "inferred match initializer failed to check"
-      let cx := Cx.forCall post 0 "test" "test"
-      unless cx.tyAtRec 0 input.sp == some .bool && cx.tyAtRec 0 item.sp == some .bool &&
-          cx.tyAtRec 0 first.sp == some (.set .bool) && cx.tyAtRec 0 second.sp == some (.set .bool) do
-        throw <| IO.userError "inferred match lost scrutinee or scoped arm types"
-      let .ok () := BodyLimits.Failure.visit 1000
-          ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some initial⟩ 16 (.value init)
-        | throw <| IO.userError "inferred match failed to scan"
-      let .ok term := tr 16 .empty (fun _ => none) cx init
-        | throw <| IO.userError "inferred match failed to translate"
-      let .ok actual := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
-        | throw <| IO.userError "inferred match failed to evaluate"
-      unless actual == (if flag then .set [.bool true] else .set []) do
-        throw <| IO.userError s!"match evaluated in the wrong arm or scope for {flag}: {repr actual}"
-  IO.println "Checked match initializer inference order and scoped arm evaluation"
+  checkMatchSubjects seed sites
   let flag : SExpr := .mk (.bool true) ⟨1756,1760⟩
   let yes : SExpr := .mk (.bool true) ⟨1781,1785⟩
   let wild := _root_.Surface.Pattern.mk .wild ⟨1774,1775⟩
@@ -4946,6 +4986,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.RhsLeaf.visited,
   ``BodyStmt.RhsLeaf.visitedTerm,
   ``BodyStmt.MatchRhs.subjectLeaf,
+  ``BodyStmt.visitedValue,
+  ``BodyStmt.Paths.visited,
+  ``BodyStmt.Paths.localTerm,
+  ``BodyStmt.MatchRhs.subjectSuffix,
+  ``BodyStmt.MatchRhs.subjectLocal,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
