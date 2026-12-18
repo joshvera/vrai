@@ -2022,6 +2022,63 @@ theorem Anchored.logicLeft
     cases left with
     | leaf _ first => exact (parent.foldLeft body run).enclosed first
 
+theorem FoldSite.left {t}
+    (site : FoldSite rs c b z (.mk (.binary op l r) sp))
+    (right : (Check.exprAt d r t).run a = .ok (v,z)) : FoldSite rs c b a l := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  have form : Pair l r (.mk (.binary op l r) sp) := .binary
+  have both (n : Nat) : Cost f.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+    Cost.seq (cost n) growsVisit
+  refine lift (form.enclose (x := f) both).1 ?_
+  rintro (_|n) m h active room
+  · obtain ⟨_,_,bad,_⟩ := room; contradiction
+  rw [form.walks] at room
+  obtain ⟨paid,away⟩ := (room.split growsAdd (both n)).2.split (cost n) growsVisit
+  obtain ⟨saved,snap⟩ := keep h active paid
+  have clear : Good (save (focus m f.sp) post) r :=
+    child.expr (d := n) fun _ => away.none growsVisit
+  exact ⟨((Slots.step d).exprAt _ _ clear saved right).1,snap⟩
+
+theorem FoldSite.right (site : FoldSite rs c b z (.mk (.binary op l r) sp))
+    (pre : Interval b a l) : FoldSite rs c a z r := by
+  obtain ⟨_,_,_,_,root,lift⟩ := site
+  refine ⟨_,_,_,_,root,?_⟩
+  intro f post cost keep
+  have form : Pair l r (.mk (.binary op l r) sp) := .binary
+  have both (n : Nat) : Cost f.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+    Cost.seq growsVisit (cost n)
+  refine lift (form.enclose (x := f) both).1 ?_
+  rintro (_|n) m h active room
+  · obtain ⟨_,_,bad,_⟩ := room; contradiction
+  rw [form.walks] at room
+  obtain ⟨away,paid⟩ := (room.split growsAdd (both n)).2.split growsVisit (cost n)
+  have clear : Good (focus m f.sp) l := child.expr (d := n) fun _ => away.none growsVisit
+  exact keep (pre.safe clear h) (pre.progress.record.trans active) paid
+
+/-- Follow an arbitrary number of skipped left nodes. Keep the actual
+prefix tree so a later right visit can recover its precise input. -/
+theorem FoldSite.logicalPrefix (site : FoldSite rs c b z e)
+    (tree : Spine op d j b e z) (flat : op ≠ .implies) (pos : ArithPrefix op x e) :
+    ∃ i a, Spine op d i b x a ∧ FoldSite rs c b a x := by
+  induction pos generalizing j z with
+  | here => exact ⟨_,_,tree,site⟩
+  | left _ ih =>
+    cases tree with
+    | leaf atomic => exact ((atomic.resolve_left flat) _ _ _ rfl).elim
+    | branch _ prev right => exact ih (site.left right) prev
+
+theorem FoldSite.arithmeticPrefix {t} (site : FoldSite rs c b z e)
+    (tree : ArithSpine op d t j b e v z) (pos : ArithPrefix op x e) :
+    ∃ i y a, ArithSpine op d t i b x y a ∧ FoldSite rs c b a x := by
+  induction pos generalizing j v z with
+  | here => exact ⟨_,_,_,tree,site⟩
+  | left _ ih =>
+    cases tree with
+    | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
+    | branch prev right => exact ih (site.left right) prev
+
 end Flattened
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
