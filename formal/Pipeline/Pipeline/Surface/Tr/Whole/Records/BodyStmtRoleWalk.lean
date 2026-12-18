@@ -76,4 +76,84 @@ theorem apartVisits {ps : List _root_.Surface.Pattern} {first b z : St}
     exact ⟨last,.seq (unchanged enter (by cases enter; rfl))
       (.seq body (.seq (unchanged leave (by cases leave; rfl)) tail))⟩
 
+variable {p : _root_.Surface.Pattern} {ps pre post : List _root_.Surface.Pattern}
+  {b z a m : St}
+
+abbrev alternatives (n : Nat) (ps : List _root_.Surface.Pattern) : Collect :=
+  ps.forM fun q => visit n (.pat q)
+
+theorem charged (mem : p ∈ ps) (cost : ByRole.Cost sp (visit n (.pat p)) 1 .pattern) :
+    ByRole.Cost sp (alternatives n ps) 1 .pattern := by
+  induction ps with
+  | nil => contradiction
+  | cons q qs ih =>
+    change ByRole.Cost sp (visit n (.pat q) >>= fun _ => alternatives n qs) 1 .pattern
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact ByRole.Cost.seq (i:=1) (j:=0) cost (ByRole.growsList (fun _ => ByRole.growsVisit))
+    · exact ByRole.Cost.seq (i:=0) (j:=1) ByRole.growsVisit (ih later)
+
+/-- The occurrence spent by the selected child leaves no room on
+either side, including earlier alternatives that failed to match. -/
+theorem separate (room : ByRole.Room sp (alternatives n (pre ++ p::post)) 1 .pattern)
+    (cost : ByRole.Cost sp (visit n (.pat p)) 1 .pattern) :
+    (∀ q ∈ pre, ByRole.Apart sp (visit n (.pat q)) .pattern) ∧
+    (∀ q ∈ post, ByRole.Apart sp (visit n (.pat q)) .pattern) := by
+  induction pre with
+  | nil =>
+    change ByRole.Room sp (visit n (.pat p) >>= fun _ => alternatives n post) 1 .pattern at room
+    have tail := (room.split cost (ByRole.growsList (fun _ => ByRole.growsVisit))).2
+    exact ⟨by simp, fun q mem =>
+      (tail.each (fun _ => ByRole.growsVisit) q mem).none ByRole.growsVisit⟩
+  | cons q qs ih =>
+    change ByRole.Room sp
+      (visit n (.pat q) >>= fun _ => alternatives n (qs ++ p::post)) 1 .pattern at room
+    have sides := room.split ByRole.growsVisit (charged (by simp) cost)
+    have next := ih sides.2
+    exact ⟨List.forall_mem_cons.mpr ⟨sides.1.none ByRole.growsVisit,next.1⟩,next.2⟩
+
+/-- Project only the active state through the selected check. Its
+own writes are allowed to affect the observation. -/
+private theorem selectedActive {ip}
+    (walk : WalksPatternRoles)
+    (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
+    (run : (Check.patternAt d p t none).run a = .ok (ip,m)) (start : Active k a) :
+    Active k m := by
+  let anyRole : Policy := ⟨fun _ _ => True, fun _ _ _ _ _ => True⟩
+  refine (walk (P := anyRole) (k := k) (p := p) (n := 0) (d := d)
+    (fun _ _ _ => True.intro) ?_ ?_ t none run start).1
+  · intro i lt path w b x z ok active
+    exact ⟨(resolve i lt path w ok active).1,.checked ok trivial⟩
+  · intro s ty role _ b x z ok active
+    refine ⟨?_,.checked ok trivial⟩
+    cases ok
+    exact ⟨active.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,active.mode⟩
+
+theorem branchIntervals (walk : WalksPatternRoles)
+    (resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w))
+    (step : MatchRhs.Sibling.BranchAt d t b z p ps a m)
+    (room : ByRole.Room sp (alternatives n ps) 1 .pattern)
+    (cost : ByRole.Cost sp (visit n (.pat p)) 1 .pattern)
+    (start : Active k b) :
+    Active k a ∧ Interval c sp b a ∧ Interval c sp m z := by
+  cases step with
+  | @first qs u ip run tail =>
+    have sides := separate (pre := []) (post := qs) room cost
+    have last := apartVisits walk resolve sides.2 tail (selectedActive walk resolve run start)
+    exact ⟨start,.empty,last.2⟩
+  | @later q qs f _ _ ip head atChild =>
+    obtain ⟨pre,post,v,y,_,rfl,prev,enter,run,_,leave,tail⟩ := atChild
+    have sides := separate (pre := q::pre) (post := post) room cost
+    obtain ⟨first,h⟩ := apartPattern walk resolve (sides.1 q (.head _)) head start
+    obtain ⟨before,l⟩ := apartVisits walk resolve (fun r mem => sides.1 r (.tail _ mem)) prev first
+    have opened : Active k a := by
+      cases enter
+      exact ⟨before.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,before.mode⟩
+    have checked := selectedActive walk resolve run opened
+    have closed : Active k y := by
+      cases leave
+      exact ⟨checked.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,checked.mode⟩
+    have last := apartVisits walk resolve sides.2 tail closed
+    exact ⟨opened,.seq h (.seq l (unchanged enter (by cases enter; rfl))),
+      .seq (unchanged leave (by cases leave; rfl)) last.2⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed

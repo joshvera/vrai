@@ -467,7 +467,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked retained payload rows through registry growth and rejected a changed field type' "$log"
     grep -Fxq 'Checked qualified and short constructor paths, a short binder and a changed declaration index' "$log"
     grep -Fxq 'Checked nested alternative replay, depth and the temporary binder observation in both modes' "$log"
-    grep -Fxq 'Verified 401 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 403 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"

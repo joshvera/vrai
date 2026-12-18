@@ -886,6 +886,11 @@ leaf replay in that scope and reinstalls the writes at the original
 arm entry using the checker's agreement on names. `RouteIntervals`
 asks for outside intervals only along a checked descent to a leaf
 with a successful pick. `leafBody` now covers these alternatives too.
+Within one group, `separate` spends the selected occurrence and rules
+out that role on both sides. Given the traversal and resolver premises,
+`branchIntervals` then frames the earlier checks and later checks,
+including entry and exit for a temporary scope. The selected check
+itself only has to preserve the active sources and recording mode.
 
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
