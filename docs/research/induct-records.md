@@ -1109,6 +1109,17 @@ The control uses a range field with arbitrary endpoint identities
 and a visible ordinary local. It requires only the existence of a
 binding and derives compatibility. The audit covers 275 results.
 
+## Checkpoint 48
+
+A variable read can use the last unit of `trFields`. The constructor
+case needs another unit for `trPath`. `RecordScan.shortRoom` recovers
+that requirement from the scan at the field identifier. `Short.slot`
+and `suppliedRow` now take the actual field budget, including zero.
+
+The controls translate a local Boolean shorthand at one unit of
+`trFields` and exclude a constructor shorthand at the same budget.
+The audit covers 276 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

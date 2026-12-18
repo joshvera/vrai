@@ -786,6 +786,32 @@ example {a b m : Check.St} {d : Nat} {c : Cx} {x : Ident} {gs fs lo hi}
     Short b c x ⟨x.text,.range lo hi⟩ .int :=
   rows.localShort body values (by simp) found rfl ⟨seen,ordinary,rfl,rfl⟩
 
+-- One trFields unit suffices for a local. No trPath unit is left.
+example {b m : Check.St} {d depth : Nat} {c : Cx} {x : Ident}
+    {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv}
+    (scope : BodyEntry.Scope b Γ c)
+    (rows : RowChecks d [⟨x.text,.bool⟩] b [(x,none)] m)
+    (scan : RecordScan depth 0 c [⟨x.text,.bool⟩] [(x,none)] none)
+    (seen : ∃ t info, (b.body.scopes.findSome? fun sc => sc.lookup x.text) = some (t,info))
+    (ordinary : x.text ≠ "self") :
+    ∃ xs, trFields 1 Φ Γ c [⟨x.text,.bool⟩] [.bool] [(x,none)] none = .ok xs ∧
+      xs.map (·.ty) = [.bool] := by
+  have hit : ([(x,none)] : Families.Records.Entries).find? (·.1.text == x.text) =
+      some (x,none) := by simp
+  have short : Short b c x ⟨x.text,.bool⟩ .bool :=
+    rows.localShort rfl (by simp [FieldScopes]) (by simp) hit rfl ⟨seen,ordinary,rfl,rfl⟩
+  obtain ⟨_,slot⟩ := short.slot (base := (none : Option (Tm Φ Γ (Front.tupTy [.bool]))))
+    (j := 0) scope hit (scan.shortRoom (by simp))
+  have row := Families.Records.Row.cons slot .nil
+  exact ⟨_,Families.Records.fields row,row.types⟩
+
+-- A constructor shorthand with the same budget fails the scan.
+example {c : Cx} {depth fs gs base} {x : Ident} {t i}
+    (mem : (x,none) ∈ gs) (ctor : c.resAtRec c.unit x.span = some (.ctor t i)) :
+    ¬ RecordScan depth 0 c fs gs base := by
+  intro scan
+  exact Nat.lt_irrefl _ (scan.shortRoom mem _ _ ctor)
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1350,6 +1376,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``scannedStruct,
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,
+    ``RecordScan.shortRoom,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

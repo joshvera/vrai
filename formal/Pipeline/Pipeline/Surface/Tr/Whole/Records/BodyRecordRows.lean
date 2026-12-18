@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCases
@@ -27,10 +28,31 @@ inductive Short (b : Check.St) (c : Cx) (x : Ident) (f : Check.Field) : Ty → P
       (types : c.payloadTys t = .ok pts) (index : pts[i]? = some .bool) :
       Short b c x f (Front.sumTy pts)
 
+/-- A local shorthand reads a variable directly. Only a constructor
+needs fuel for the call to trPath. -/
+def ShortRoom (c : Cx) (k : Nat) (x : Ident) : Prop :=
+  ∀ t i, c.resAtRec c.unit x.span = some (.ctor t i) → 0 < k
+
+theorem RecordScan.shortRoom {depth : Nat} {source} {x : Ident}
+    (scan : RecordScan depth k c fs gs source) (mem : (x,none) ∈ gs) :
+    ShortRoom c k x := by
+  intro t i hit
+  obtain ⟨⟨sc,same,_,all⟩,_⟩ := scan
+  have pass := all _ mem
+  have ctor : BodyLimits.resolved sc x.span = some (.ctor t i) := by
+    rw [BodyLimits.resolved,same]; exact hit
+  apply Nat.pos_of_ne_zero
+  intro zero
+  cases found : fs.find? (·.name == x.text) with
+  | none => exact BodyLayout.RecordVisit.RowIssue.rejects (.absent found) pass
+  | some f =>
+    exact BodyLayout.RecordVisit.RowIssue.rejects
+      (.shorthand found (.constructor ctor (by omega))) pass
+
 theorem Short.slot {x : Ident} {f : Check.Field} {τ : Ty} {j : Nat}
     (scope : BodyEntry.Scope b Γ c) (found : gs.find? (·.1.text == f.name) = some (x,none))
-    (h : Short b c x f τ) :
-    ∃ a, Slot (k+1) c gs base f τ j a := by
+    (h : Short b c x f τ) (room : ShortRoom c k x) :
+    ∃ a, Slot k c gs base f τ j a := by
   cases h with
   | localName visible ordinary accepted layout simple plain =>
     obtain ⟨v,σ,localVar,lay,bound⟩ := scope.visible _ _ _ visible
@@ -41,6 +63,7 @@ theorem Short.slot {x : Ident} {f : Check.Field} {τ : Ty} {j : Nat}
       exact ⟨a,.localName found localVar simple plain read⟩
     exact False.elim (ordinary self)
   | constructorName free res types index =>
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (room _ _ res))
     obtain ⟨a,hit⟩ := constructorPath (Φ := Φ) (Γ := Γ) (k := k) (sp := x.span)
       (s := x.span) (by rw [Cx.res,res]; rfl) types index
     exact ⟨a,.constructorName found free res hit (by simp [Tm.at?,Tm.cast,pure,Except.pure])⟩
@@ -49,7 +72,7 @@ def Supplied (Φ : FnTyEnv) (Γ : TyEnv) (b : Check.St) (c : Cx) (gs : Entries)
     (k : Nat) (spread : Bool) (f : Check.Field) (τ : Ty) : Prop :=
   match gs.find? (·.1.text == f.name) with
   | some (_,some e) => ∃ a, trDest k Φ Γ c f.ty τ e = .ok a
-  | some (x,none) => Short b c x f τ
+  | some (x,none) => Short b c x f τ ∧ ShortRoom c k x
   | none => spread = true
 
 /-- The two lists must have the same length. Index by the declaration,
@@ -57,13 +80,13 @@ so source order, repeated expressions and equal field types are harmless. -/
 theorem suppliedRow (scope : BodyEntry.Scope b Γ c)
     (length : fs.length = ts.length)
     (children : ∀ (i : Nat) f τ, fs[i]? = some f → ts[i]? = some τ →
-      Supplied Φ Γ b c gs (k+1) base.isSome f τ) :
-    ∃ xs, Row (k+1) c gs base 0 fs ts xs := by
+      Supplied Φ Γ b c gs k base.isSome f τ) :
+    ∃ xs, Row k c gs base 0 fs ts xs := by
   have go : ∀ (fields : List Check.Field) (types : List Ty) (j : Nat),
       fields.length = types.length →
       (∀ (i : Nat) f τ, fields[i]? = some f → types[i]? = some τ →
-        ts[j+i]? = some τ ∧ Supplied Φ Γ b c gs (k+1) base.isSome f τ) →
-      ∃ xs, Row (k+1) c gs base j fields types xs := by
+        ts[j+i]? = some τ ∧ Supplied Φ Γ b c gs k base.isSome f τ) →
+      ∃ xs, Row k c gs base j fields types xs := by
     intro fields
     induction fields with
     | nil =>
@@ -93,7 +116,7 @@ theorem suppliedRow (scope : BodyEntry.Scope b Γ c)
         | some pair =>
           obtain ⟨x,_ | e⟩ := pair
           · rw [found] at child
-            obtain ⟨_,slot⟩ := Short.slot (base := base) (j := j) (k := k) scope found child
+            obtain ⟨_,slot⟩ := Short.slot (base := base) (j := j) (k := k) scope found child.1 child.2
             exact ⟨_,.cons slot row⟩
           · rw [found] at child
             obtain ⟨_,hit⟩ := child
