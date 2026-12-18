@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyInvokeRecorded
+import Pipeline.Surface.Tr.Whole.Records.BodyNamedDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
