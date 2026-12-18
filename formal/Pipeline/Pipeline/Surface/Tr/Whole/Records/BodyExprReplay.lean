@@ -29,31 +29,29 @@ theorem ReplayOperand.regular (seen : ReplayOperand b c x) : immediate c x = fal
 
 private theorem replayExpected {q : BodyLimits.ScanCx}
     (seen : ReplayOperand b c x) (same : q.toCx = c)
-    (plain : c.wantAtRec c.unit s = none)
     (passed : expected j q (n - charge q s - 1) x = .ok ())
     (close : ∀ d fuel job, BodyLimits.Failure.visit d q fuel job = .ok () →
       Scanned d c fuel job) :
-    ∃ m, n = m+2 ∧ Scanned j c m (.value x) := by
+    ∃ m, n - charge c s = m+2 ∧ Scanned j c m (.value x) := by
   obtain ⟨_,m,rfl,paid,child⟩ := BodyRecords.expectedValueStart passed (by rw [same]; exact seen.regular)
-  have free : charge q s = 0 := by rw [same]; simp [charge,plain]
+  rw [same] at paid
   exact ⟨m+1,by omega,close _ _ _ child⟩
 
 theorem ReplayOperand.componentScan {idx pos} (seen : ReplayOperand b c x)
-    (plain : c.wantAtRec c.unit s = none)
     (scan : Scanned j c n (.value (.mk (.component x idx pos) s))) :
-    ∃ m, n = m+2 ∧ Scanned (j-1) c m (.value x) := by
+    ∃ m, n - charge c s = m+2 ∧ Scanned (j-1) c m (.value x) := by
   obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan scan
   cases j with
   | zero => contradiction
   | succ j =>
     obtain ⟨_,_,rest⟩ := splitRun ok
     obtain ⟨_,_,passed⟩ := splitRun rest
-    exact replayExpected seen same plain passed close
+    exact replayExpected seen same passed close
 
 theorem ReplayOperand.storedScan (seen : ReplayOperand b c x)
-    (plain : c.wantAtRec c.unit s = none) (stored : c.resAtRec c.unit f.span = none)
+    (stored : c.resAtRec c.unit f.span = none)
     (scan : Scanned j c n (.value (.mk (.field x f) s))) :
-    ∃ m, n = m+2 ∧ Scanned (j-1) c m (.value x) := by
+    ScanTrace.CleanName c f.span ∧ ∃ m, n - charge c s = m+2 ∧ Scanned (j-1) c m (.value x) := by
   obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan scan
   cases j with
   | zero => contradiction
@@ -66,10 +64,13 @@ theorem ReplayOperand.storedScan (seen : ReplayOperand b c x)
     rw [BodyLayout.PathVisit.resolutionRun] at read
     split at read
     · contradiction
+    rename_i clean
+    refine ⟨?_,?_⟩
+    · rw [same] at clean; exact Bool.eq_false_iff.mpr clean
     have empty : BodyLimits.resolved q f.span = none := by rw [same]; exact stored
     rw [empty] at read
     cases read; cases ret
-    exact replayExpected seen same plain child close
+    exact replayExpected seen same child close
 
 /-- Reuse the committed path for the recording and the fresh scan
 for fuel. The function environment may already include the getter. -/
@@ -130,7 +131,10 @@ theorem ReplayOperand.componentReady {idx pos} (base : ReplayOperand b c x)
   | zero => rw [Check.exprBodyAt] at raw; contradiction
   | succ d =>
     obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (scans.budgetAt path).2.1)
-    obtain ⟨k,rfl,seen⟩ := base.componentScan plain scan
+    obtain ⟨k,cost,seen⟩ := base.componentScan scan
+    change c.wantAtRec c.unit s = none at plain
+    simp [charge,plain] at cost
+    subst n
     obtain ⟨v,cs,child,ty,item⟩ := componentRun raw
     have edge := VisitPath.component path plain
     have read := history.bases selected scans.budgetAt edge child ⟨cs,ty⟩
@@ -156,7 +160,10 @@ theorem ReplayOperand.storedReady (base : ReplayOperand b c x)
   | zero => rw [Check.exprBodyAt] at raw; contradiction
   | succ d =>
     obtain ⟨p,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (scans.budgetAt path).2.1)
-    obtain ⟨k,rfl,seen⟩ := base.storedScan plain stored scan
+    obtain ⟨_,k,cost,seen⟩ := base.storedScan stored scan
+    change c.wantAtRec c.unit s = none at plain
+    simp [charge,plain] at cost
+    subst n
     obtain ⟨v,z,owner,fs,child,ty,kind,finish⟩ := fieldRun raw
     have record := fieldOwner selected frame.finalState scans path raw child ty kind
     cases finish with
@@ -387,5 +394,54 @@ theorem ReplayOperand.directProjection {g model}
     rw [miss]
     simp only [Cx.receiverFor,eq,beq_self_eq_true,↓reduceIte,self]
     exact replayBound bound
+
+private theorem replaySite (scan : Scanned j c n (.value x)) :
+    BodyLimits.site c x.sp = .ok () := by
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom scan).1)
+  obtain ⟨q,eq,ok,_⟩ := BodyRecords.openScan scan
+  rw [← eq]
+  exact (BodyLimits.Failure.valueSite ok).1
+
+theorem ReplayOperand.componentProjection {g model idx pos}
+    (base : ReplayOperand b c x) (ih : ProjectionReplay rs b c Γ Φ x)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
+    ProjectionReplay rs b c Γ Φ (.mk (.component x idx pos) s) := by
+  intro i y a ρ j n k mark atSite run later layout scan room
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  apply atSite.replayValue checked selected frame run layout scan room
+  intro m fuel enough skip
+  obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at raw; contradiction
+  | succ d =>
+    obtain ⟨k',cost,seen⟩ := base.componentScan scan
+    obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
+    obtain ⟨v,cs,child,ty,item⟩ := componentRun raw
+    have edge := atSite.component
+    have site := replaySite seen
+    have read := (edge.replayRead checked selected frame child site).1
+    obtain ⟨_,lay⟩ := siteLayout site read
+    obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) edge child
+      ((BodyRecords.bodyInterval trace).trans later) lay seen (by omega)).2
+    rw [ty] at read lay
+    obtain ⟨ts,σ,rfl,mapped,index,field⟩ := projectionLayout lay item
+    rw [trace.resultEq] at layout
+    cases field.symm.trans layout
+    rcases skip with plain | rfl
+    · exact componentValue (cx := {c with met := m}) plain read mapped index ok
+    let cx := {c with met := some (c.unit,s.lo,s.hi)}
+    change cx.tyAtRec cx.unit x.sp = some (.tuple cs) at read
+    change cs.mapM cx.lay = .ok ts at mapped
+    change trAt (l+1) Φ Γ cx _ x = .ok term at ok
+    have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+    obtain ⟨t,proj⟩ := fieldAt index term
+    refine ⟨t,?_⟩
+    change tr (l+2) Φ Γ cx _ = _
+    rw [tr.eq_def]
+    simp only [marked,Bool.false_eq_true,↓reduceIte,Cx.checkTy,read,Bind.bind,
+      Except.bind,Pure.pure,Except.pure,mapped,ok,proj]
+    split <;> rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
