@@ -190,6 +190,7 @@ experimental-whole-batch:
     set -euo pipefail
     lake build Pipeline.Surface.Tr.Whole.Records.CheckerLemmas
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
+    lake build Pipeline.Surface.Tr.Whole.Records.BodyExprLexical Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
     lake build Pipeline.Surface.Tr.Whole.Records.BodyRecords
     lake build Pipeline.Surface.Tr.Whole.Records.BodyRecordConstructors Pipeline.Surface.Tr.Whole.Records.BodyRecordGuards \
       Pipeline.Surface.Tr.Whole.Records.BodyRecordActions Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds Pipeline.Surface.Tr.Whole.Records.BodyRecordLets \
