@@ -1,5 +1,36 @@
 # Quantifiers and sets, #440
 
+## Checkpoints 105 to 109, action probes and model lowering
+
+[Probes](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingProbes.lean)
+follows the receiver, path and generic action routes. A missed generic
+lookup can retain a new instance while skipping the value arguments.
+The controls check that a later hit narrows the argument and records
+the action at the base path. At depth two, registering an empty impl
+can succeed even though there is no fuel to declare a method.
+
+[Recording setup](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSetup.lean)
+derives the local annotation and action-probe intervals from the
+job's expression checks. A written range stays in the caller's mode.
+An alias target or a specialized field uses its declaration unit.
+`Rules.ofChecks` uses `Ordinary.modelLowering` with the same bound
+checks as type registration. A direct fairness entry starts at
+`checkDepth`. A fairness formula spends a step before the same
+entry check. The [gate](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks that difference on a resolved action and exercises both frame
+projections without a premise for `lowerModel false`.
+
+The remaining inputs to `ordinaryFromBodies` are `bounds`, `assign`,
+`expr`, `temporal` and `fairness`. These are recursive checker
+obligations. The three registry premises of `OrdinaryFrame` are
+unchanged. `GuardSite.ofVisit` still needs the corresponding rules
+for the instance and fallback, `InsideValue` and generated
+`FallbackInputs`. Translation still needs `ValueInputsAt.inner`,
+nested `TypeWrite.Survives`, `NeedsChildren`, `DomainIH`, picks,
+frame preservation, general child translations and the final
+`checkedSound` composition. The focused audits cover 551 reports
+and four integration reports.
+
 ## Checkpoints 99 to 104, action dispatch and nested snapshots
 
 [Steps](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyRecordingSteps.lean)

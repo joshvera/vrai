@@ -1403,17 +1403,19 @@ theorem ordinaryFromBodies (st : Check.St)
     (expr : ∀ u sp j key d, d ≤ checkDepth → ∀ e w,
       let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
       Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w))
-    (model : ∀ u sp, Walks (BodyExpr.Ordinary.policy u sp)
-      (quiet ⟨u,none,sp,none,none⟩) (Check.lowerModel false)) :
+    (temporal : ∀ u sp j e state,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.temporal e state 0 false none))
+    (fairness : ∀ u sp d, d = checkDepth-1 ∨ d = checkDepth → ∀ j e state,
+      let k := quiet ⟨u,none,sp,none,none⟩ j
+      Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.fairnessInAt d e state 0)) :
     BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
       BodyExpr.OrdinaryFrame BodyExpr.ordinaryWant st := by
   apply ordinaryFrames
   intro u sp
   have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
-  exact Rules.ofBodies BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
-    (Blocks.ofChildren BodyExpr.Ordinary.passive values (bounds u sp) fun j key =>
-      BlockCalls.ofExpressions BodyExpr.Ordinary.passive values (bounds u sp)
-        (expr u sp j key)) (model u sp)
+  exact Rules.ofChecks BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
+    (expr u sp) (temporal u sp) (fairness u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -2861,6 +2863,25 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified shallow generic registration"
 
 #eval show IO Unit from do
+  let start := { ctx.st with
+    units := #[default], cur := 0, record := true
+    callables := ctx.st.callables.insert "go" (.action [.int] .int) }
+  let op : SExpr := .mk (.path ⟨[⟨"weakly_fair",0,11⟩],⟨0,11⟩⟩) ⟨0,11⟩
+  let action : SExpr := .mk (.path ⟨[⟨"go",12,14⟩],⟨12,14⟩⟩) ⟨12,14⟩
+  let e : SExpr := .mk (.call op [.mk none action]) ⟨0,15⟩
+  let .ok ((),direct) := (Check.fairnessInAt 1 e .int 0).run start
+    | throw (IO.userError "one level must suffice for a direct fairness entry")
+  if ((Check.fairAt 1 e .int 0).run start).isOk then
+    throw (IO.userError "the formula must consume a level before checking the entry")
+  let .ok (.fair,wrapped) := (Check.fairAt 2 e .int 0).run start
+    | throw (IO.userError "two levels must suffice for a fairness formula")
+  for out in [direct,wrapped] do
+    unless out.resAt.get? (0,12,14) == some (.fn "go") && out.tyAt.get? (0,0,15) == none &&
+        out.wantAt.get? (0,0,15) == none do
+      throw (IO.userError "fairness must resolve its action without a value stamp")
+  IO.println "Verified direct and wrapped fairness entry depths"
+
+#eval show IO Unit from do
   let site : Span := ⟨1,9⟩
   let base := { ctx.st with
     units := #[default], record := true, cur := 0, patTy := ∅
@@ -3409,6 +3430,8 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.BlockCalls.statement, ``BodyHistory.RecordingFrame.BlockCalls.domain,
     ``BodyHistory.RecordingFrame.BlockCalls.binders, ``BodyHistory.RecordingFrame.Blocks.ofCalls,
     ``BodyHistory.RecordingFrame.Walks.declarationType, ``BodyHistory.RecordingFrame.Rules.ofBodies,
+    ``BodyHistory.RecordingFrame.Walks.rangeInput, ``BodyHistory.RecordingFrame.Walks.fairAt,
+    ``BodyHistory.RecordingFrame.Rules.ofChecks,
     ``BodyHistory.RecordingFrame.ordinaryFrames, ``ordinaryFromBodies,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofRegistry,
     ``BodyHistory.RecordingFrame.AssignmentSources.ofCharge,
