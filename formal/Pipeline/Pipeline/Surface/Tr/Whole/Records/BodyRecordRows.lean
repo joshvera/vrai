@@ -49,6 +49,36 @@ theorem RecordScan.shortRoom {depth : Nat} {source} {x : Ident}
     exact BodyLayout.RecordVisit.RowIssue.rejects
       (.shorthand found (.constructor ctor (by omega))) pass
 
+/-- Constants and atoms have named limits. An admitted shorthand
+has a conflict-free local or constructor resolution at its own span. -/
+theorem RecordScan.shortResolution {depth : Nat} {source} {x : Ident}
+    (scan : RecordScan depth k c fs gs source) (mem : (x,none) ∈ gs) :
+    BodyLimits.Failure.resolutionClash (BodyStmt.scanCx c) x.span = false ∧
+    ((∃ name, c.resAtRec c.unit x.span = some (.local_ name)) ∨
+      ∃ t i, c.resAtRec c.unit x.span = some (.ctor t i) ∧ 0 < k) := by
+  obtain ⟨sc,same,_,all⟩ := scan.1
+  have pass := all _ mem
+  cases found : fs.find? (·.name == x.text) with
+  | none => exact (BodyLayout.RecordVisit.RowIssue.rejects (.absent found) pass).elim
+  | some f =>
+    have excludes : ∀ {kind}, BodyLayout.RecordVisit.ShortIssue sc (k+1) x f.ty kind → False :=
+      fun why => BodyLayout.RecordVisit.RowIssue.rejects (.shorthand found why) pass
+    have clean : BodyLimits.Failure.resolutionClash sc x.span = false :=
+      Bool.eq_false_iff.mpr fun clash => excludes (.conflict clash)
+    refine ⟨by rw [← same]; exact clean,?_⟩
+    cases hit : BodyLimits.resolved sc x.span with
+    | none => exact (excludes (.unresolved clean hit)).elim
+    | some res =>
+      have read : c.resAtRec c.unit x.span = some res := by
+        rw [BodyLimits.resolved,same] at hit
+        exact hit
+      cases res with
+      | local_ => exact .inl ⟨_,read⟩
+      | ctor => exact .inr ⟨_,_,read,scan.shortRoom mem _ _ read⟩
+      | const => exact (excludes (.constant hit)).elim
+      | atom => exact (excludes (.atom hit)).elim
+      | fn => exact (excludes (.function clean hit)).elim
+
 theorem Short.slot {x : Ident} {f : Check.Field} {τ : Ty} {j : Nat}
     (scope : BodyEntry.Scope b Γ c) (found : gs.find? (·.1.text == f.name) = some (x,none))
     (h : Short b c x f τ) (room : ShortRoom c k x) :

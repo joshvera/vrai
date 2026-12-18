@@ -392,6 +392,14 @@ example {g model st owner tag label t u fs} {id i : Nat} {cs : List Check.Ctor}
   have names := (checkedPublications history).variant slot _ (List.mem_of_getElem? hit)
   simp at names
 
+-- Any admitted shorthand at zero path fuel must resolve locally.
+example {c : Cx} {depth fs gs base} {x : Ident}
+    (scan : RecordScan depth 0 c fs gs base) (mem : (x,none) ∈ gs) :
+    ∃ name, c.resAtRec c.unit x.span = some (.local_ name) := by
+  rcases (scan.shortResolution mem).2 with localHit | ⟨_,_,_,fuel⟩
+  · exact localHit
+  · omega
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2112,6 +2120,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``destinationExpected, ``DirectBits.ofImmediate, ``ExplicitSite.bits,
     ``localPathRun, ``FieldCheck.localShort, ``RowChecks.localShort,
     ``RecordScan.shortRoom,
+    ``RecordScan.shortResolution,
     ``expressionScope, ``tuplePrefixScope, ``fieldScopes, ``Construction.checkedScope, ``RowChecks.checkedLocalShort,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,

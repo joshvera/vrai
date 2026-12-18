@@ -1757,6 +1757,15 @@ shorthands. The shared induction now handles those payloads before
 calling `ScanCases.rows`. The control uses only the final lookup and
 local shorthand evidence alongside the visit, scan and induction.
 
+## Checkpoint 115
+
+The shorthand scan excludes constants and atoms by their named
+limits and rejects resolution conflicts. `RecordScan.shortResolution`
+returns the remaining local or constructor read at the identifier
+span. The control forces a local read at zero path fuel. This result
+classifies the final recording. Agreement with the checker path at
+the field position is still required.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
