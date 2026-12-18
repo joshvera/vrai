@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 176
+# F0019 expression induction, #440 checkpoint 177
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 177, conditional guard input
+
+`IfChain.shared` converts the visit cursor to #440’s `Chain`.
+`IfChain.resume` uses `Chain.unique` to align the flattened rows,
+nested spans and stripped alternative with the actual checker run.
+`IfSeed.resume` recovers the continuation at the guard input even
+when a later block or the final alternative ran first. The remaining
+`typeHistory` proof needs slot preservation through this continuation.
+There are 19 open obligations.
 
 ### Checkpoint 176, sequence comprehension leaves
 
