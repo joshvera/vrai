@@ -194,11 +194,10 @@ theorem modelChecks (tables : Tables (site c sp) c.st) (j) :
   have impossible : none = some c.key := live.2
   contradiction
 
-theorem SiteWalk.inUnit {u : Nat} {α} {f : M α}
-    (inner : SiteWalk c sp {k with mode.cur := u} f) :
-    SiteWalk c sp k (Check.inUnit u f) := by
-  intro b x z run start
-  obtain ⟨a,call,rfl⟩ := Pass.inUnitEffect run
+theorem SiteWalk.unitStep {u : Nat} {b a : St}
+    (inside : Carries (policy c sp) (Ready c {k with mode.cur := u}) {b with cur := u} a) :
+    Carries (policy c sp) (Ready c k) b {a with cur := b.cur} := by
+  intro start
   have unit : b.cur = k.mode.cur := congrArg Mode.cur start.1.mode
   have enter : Ready c {k with mode.cur := u} {b with cur := u} := by
     refine ⟨⟨start.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,?_⟩
@@ -207,9 +206,10 @@ theorem SiteWalk.inUnit {u : Nat} {α} {f : M α}
     · intro pos h
       have q := start.2 pos h
       exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
-  obtain ⟨post,steps⟩ := inner call enter
+  obtain ⟨post,steps⟩ := inside enter
   refine ⟨⟨⟨post.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,?_⟩,
-    .seq (unchanged (b := b) (z := { b with cur := u }) (f := modify (fun s => { s with cur := u })) (y := ()) rfl rfl)
+    .seq (unchanged (b := b) (z := { b with cur := u })
+        (f := modify (fun s => { s with cur := u })) (y := ()) rfl rfl)
       (.seq steps (unchanged (b := a) (z := { a with cur := b.cur })
         (f := modify (fun s => { s with cur := b.cur })) (y := ()) rfl rfl))⟩
   · change {Mode.ofState a with cur := b.cur} = _
@@ -217,6 +217,13 @@ theorem SiteWalk.inUnit {u : Nat} {α} {f : M α}
   · intro pos h
     have q := post.2 pos h
     exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
+
+theorem SiteWalk.inUnit {u : Nat} {α} {f : M α}
+    (inner : SiteWalk c sp {k with mode.cur := u} f) :
+    SiteWalk c sp k (Check.inUnit u f) := by
+  intro b x z run
+  obtain ⟨a,call,rfl⟩ := Pass.inUnitEffect run
+  exact unitStep (u := u) (inner call)
 
 theorem LocalChecks.names {bs : List _root_.Surface.Binder}
     (checks : LocalChecks c sp k) (good : Good (localSite c sp k.mode) bs) (whose) :

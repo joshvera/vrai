@@ -3896,6 +3896,33 @@ open BodyHistory.Slots in
   IO.println "Checked lifted function and fairness action captures, pattern writes and scope restoration"
 
 #eval show IO Unit from do
+  let seed : Check.St := { units := #[default,default], model := default, record := true }
+  let name := fun (n : String) (s : Span) => _root_.Surface.Expr.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let closure := fun (i : Nat) =>
+    let arg := TypeExpr.mk (.path ⟨[⟨"Bool",i+2,i+6⟩],i+2,i+6⟩ []) ⟨i+2,i+6⟩
+    let pat := Pattern.mk (.path ⟨[⟨"x",i+16,i+17⟩],i+16,i+17⟩) ⟨i+16,i+17⟩
+    let body : SExpr := .mk (.match_ (name "s" ⟨i+13,i+14⟩)
+      [.mk pat (name "x" ⟨i+21,i+22⟩) ⟨i+16,i+22⟩]) ⟨i+7,i+24⟩
+    _root_.Surface.Expr.mk (.closure [.mk ⟨"s",i,i+1⟩ arg ⟨i,i+6⟩] body) ⟨i-1,i+24⟩
+  let ref := name "condition" ⟨5010,5019⟩
+  let ret := TypeExpr.mk (.path ⟨[⟨"Fairness",4860,4868⟩],4860,4868⟩ []) ⟨4860,4868⟩
+  for op in ["weakly_fair","strongly_fair"] do
+    let tail : SExpr := .mk (.call (name op ⟨4870,4883⟩)
+      [.mk (some ⟨"changes",4885,4892⟩) (closure 4900),.mk none (closure 4930)]) ⟨4870,4955⟩
+    let fn : _root_.Surface.FnItem := ⟨false,.fn,⟨"condition",4840,4849⟩,none,[],ret,
+      .mk [] tail ⟨4869,4956⟩,⟨4837,4956⟩,[]⟩
+    let b := { seed with callables := seed.callables.insert "condition" (.formula fn true 1) }
+    for e in [ref,.mk (.call ref []) ⟨5010,5021⟩] do
+      let .ok (_,post) := (Check.fair e .bool 0).run b
+        | throw <| IO.userError s!"imported {op} failed with named changes first"
+      unless post.cur == 0 && post.patternRoles.size == 2 &&
+          [4916,4946].all (fun i => post.patternRoles.get? (none,1,i,i+1) == some (.bool,.binding)) do
+        throw <| IO.userError s!"imported {op} lost a closure binding or its declaring unit"
+    let .error _ := (Check.fair (.mk (.call ref [.mk none (closure 4930)]) ⟨5010,5021⟩) .bool 0).run b
+      | throw <| IO.userError "imported fairness accepted a spurious argument"
+  IO.println "Checked imported fairness paths and calls with action and changes closures"
+
+#eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
   let q := Pattern.mk (.path ⟨[⟨"other",⟨2116,2121⟩⟩],⟨2116,2121⟩⟩) ⟨2116,2121⟩
@@ -4498,6 +4525,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.modelChecks,
   ``BodyStmt.Guard.Observed.SiteWalk.inUnit,
   ``BodyStmt.Guard.Observed.LocalChecks.names,
+  ``BodyStmt.Guard.Observed.Model.Registry.advance,
+  ``BodyStmt.Guard.Observed.Model.Walk.bind,
+  ``BodyStmt.Guard.Observed.Model.Walk.inUnit,
+  ``BodyStmt.Guard.Observed.Model.fairness,
+  ``BodyStmt.Guard.Observed.Model.fair,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

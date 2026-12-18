@@ -1286,6 +1286,16 @@ and requires failure without the captured local.
 The gate checks a domain that matches on an earlier typed binder in
 two different units and rejects the reversed order.
 
+Pattern support for signatures leaves formula bodies unconstrained.
+`Model.Registry` keeps their support separately. `Model.Walk.bind`
+uses the suffix to recover duplicate-free callable order at the
+intermediate state, then applies `BodyRecords.FormulaLog.progress`.
+`Model.fairness` follows imported paths and calls, lists, quantified
+domains and both primitives under that registry. The gate checks both
+closure writes with `changes` first, and rejects a nonempty argument
+list on a named fairness call. Initial formula support at model entry
+and the rest of model lowering still need composition.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.
