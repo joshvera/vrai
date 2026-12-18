@@ -511,6 +511,23 @@ private theorem LiteralTree.transport {p q : Span → Prop} (tree : LiteralTree 
 
 variable {xs : List SExpr} {setPos : Span} {j n : Nat} {Φ : FnTyEnv} {Γ : TyEnv}
 
+private theorem plainGuardChildren {mid : St}
+    (lhs : LiteralTree (fun site => c.wantAtRec c.unit site = none) l)
+    (rhs : LiteralTree (fun site => c.wantAtRec c.unit site = none) (.mk (.set xs) setPos))
+    (shallow : ¬ PendingWrite (d+4)) :
+    ProbeChildren d j n Φ Γ c b mid l (.mk (.set xs) setPos) (PendingWrite (d+4))
+      (NeedsChildren c (d+4)) := by
+  have done {x} (tree : LiteralTree (fun site => c.wantAtRec c.unit site = none) x) :
+      ¬ NeedsChildren c (d+4) x := by
+    intro need
+    exact need.elim shallow fun absent => absent tree
+  intro x m t start expected y u order
+  refine ⟨fun h => False.elim (shallow h),?_⟩
+  split
+  · exact ⟨fun h => False.elim (shallow h),fun _ h => False.elim (done lhs h),
+      fun _ h => False.elim (done rhs h)⟩
+  · exact fun _ _ _ => ⟨fun h => False.elim (done lhs h),fun h => False.elim (done rhs h)⟩
+
 /-- This is the child obligation of `ValueInputs.remaining` for literal
 set membership. Neither scanner branch needs a child translation or
 a final-state lookup premise at statement depth. -/
@@ -525,16 +542,7 @@ theorem guardChildren {mid : St}
       (NeedsChildren c (d+4)) := by
   have plain := fun site => guardPlain (site := site) (c := c)
     (lhs.transport (fun _ _ => trivial)) (rhs.transport (fun _ _ => trivial)) shape run
-  have done {x} (tree : LiteralTree (GuardSite c b z tail) x) :
-      ¬ NeedsChildren c (d+4) x := by
-    intro need
-    exact need.elim shallow fun absent => absent (tree.transport plain)
-  intro x m t start expected y u order
-  refine ⟨fun h => False.elim (shallow h),?_⟩
-  split
-  · exact ⟨fun h => False.elim (shallow h),fun _ h => False.elim (done lhs h),
-      fun _ h => False.elim (done rhs h)⟩
-  · exact fun _ _ _ => ⟨fun h => False.elim (done lhs h),fun h => False.elim (done rhs h)⟩
+  exact plainGuardChildren (lhs.transport plain) (rhs.transport plain) shallow
 
 /-- At the reached guard, recover the parent lookup as well. The suffix
 starts at precisely the output of the guard's own checker visit. -/
@@ -556,5 +564,46 @@ theorem framedGuardReady {st m mid : St} {rs : BodyLimits.RequestRoots st} {raw 
   intro i eq _
   cases Nat.succ.inj eq
   exact probeChildrenAtVisit here (guardChildren lhs rhs shape run shallow)
+
+open BodyHistory in
+open BodyHistory.Slots (home) in
+/-- Discharge a reached first guard using its recorded action schedule.
+Only generated guards need registry inputs. Neither operand requires
+a separate visit witness, a coercion lookup or a child translation. -/
+theorem scheduledGuardReady {g : Graph} {model : String} {history : BodyHistory.History g model c.st}
+    {rs : BodyLimits.RequestRoots c.st} {job : BodyHistory.Visit} {q : BodyHistory.Block}
+    {i : Nat} {stmt : Span} {rest : List SStmt} {mid out : St} {raw : V}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
+    (scan : BodyLimits.Scanned (j+1) c (n+2)
+      (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)))
+    (p : Phases history) (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: rest) tail).run b = .ok ((),z))
+    (parent : Slots.generated job.job = true → FallbackInputs history (home job.job) sp)
+    (lhs : LiteralTree (fun s => Slots.generated job.job = true →
+      FallbackInputs history (home job.job) s) l)
+    (rhs : LiteralTree (fun s => Slots.generated job.job = true →
+      FallbackInputs history (home job.job) s) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  have read {e post} (child : BodyLayout.InsideValue b out
+      (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) e post)
+      (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+      c.wantAtRec c.unit e.sp = none :=
+    membershipDestination p here.selected atPos hit action body enter loop run child unit key
+      (lhs.transport (fun _ _ => trivial)) (rhs.transport (fun _ _ => trivial)) fallback
+  apply scannedMembership here (read (.here run) parent) scan
+  intro k eq probe
+  cases Nat.succ.inj eq
+  obtain ⟨_,_,_,_,_,_,_,order⟩ := probe
+  obtain ⟨left,right⟩ := order.observe (q := fun site => c.wantAtRec c.unit site = none)
+    here.toTrace lhs rhs read
+  exact probeChildrenAtVisit here (plainGuardChildren left right (by unfold PendingWrite; omega))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

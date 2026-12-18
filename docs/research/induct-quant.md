@@ -1,5 +1,23 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 124, literal membership in a scheduled guard
+
+[scheduledGuardReady](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
+proves `Ready` for a reached first membership guard with a literal
+set domain and plain literal trees. It uses the schedule, the scan
+and the actual entry and loop. The suffix may contain arbitrary
+statements and return. The gate's `directGuardReady` needs no
+registry inputs and includes a following statement. Both variants
+derive the nested `InsideValue` witnesses, destination lookups and
+child obligations. The focused audit covers 585 declarations.
+
+Generated guards still take `FallbackInputs` for the root and each
+operand site. Connecting the schedule to general reached statement
+paths is open. Outside this guard class the outstanding work includes
+`ValueInputsAt.inner`, nested `TypeWrite.Survives`, `NeedsChildren`,
+`DomainIH`, picks, frame preservation, general child translations
+and composition into `checkedSound`.
+
 ## Checkpoint 123, actual probe visits on both sides
 
 [ProbeOrder.observe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)

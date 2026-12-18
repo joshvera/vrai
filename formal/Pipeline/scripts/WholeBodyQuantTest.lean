@@ -1336,6 +1336,35 @@ theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
   exact membershipDestination p selected atPos hit action body enter loop run
     (.here run) unit key lhs rhs fallback
 
+/-- With an ordinary job the schedule suffices even for nested
+operands followed by another statement and an arbitrary return. -/
+theorem directGuardReady {g : Graph} {model : String} {c : Cx} {b mid out z : Check.St}
+    {history : BodyHistory.History g model c.st} {rs : BodyLimits.RequestRoots c.st}
+    {job : Visit} {q : BodyHistory.Block} {i j n : Nat} {raw v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {l tail : SExpr} {xs : List SExpr} {sp setPos stmt pos : Span}
+    {next : SStmt} {more : List SStmt}
+    (here : BodyExpr.ExprReached rs (checkDepth-4) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)
+      (some .bool) raw mid v out (n+2) Φ Γ c .bool)
+    (scan : BodyLimits.Scanned (j+1) c (n+2)
+      (.value (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)))
+    (p : Phases history) (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (direct : Slots.generated job.job = false)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: next :: more) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
+      (.require (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) stmt :: next :: more) tail).run b =
+        .ok ((),z))
+    (lhs : LiteralTree (fun _ => True) l)
+    (rhs : LiteralTree (fun _ => True) (.mk (.set xs) setPos)) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp) .bool := by
+  apply scheduledGuardReady here scan p atPos hit unit key action body enter loop
+  · simp [direct]
+  · simpa [direct] using lhs
+  · simpa [direct] using rhs
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3614,7 +3643,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
     ``BodyHistory.RecordingFrame.Rules.inactive, ``inactiveObservation,
     ``guardResume, ``guardSuffix, ``guardDestination, ``membershipDestination,
-    ``GuardSite.ofVisit, ``scheduledGuardPlain,
+    ``GuardSite.ofVisit, ``scheduledGuardPlain, ``scheduledGuardReady, ``directGuardReady,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,
