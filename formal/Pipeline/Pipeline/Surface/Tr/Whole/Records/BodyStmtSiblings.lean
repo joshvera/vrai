@@ -16,7 +16,7 @@ variable {st b z u : St} {Γ : TyEnv} {c : Cx} {q : ScanCx} {d n i : Nat}
   {v y p h : V} {σ τ : Ty} {w : Option Check.Ty} {s : Span}
   {x l r : SExpr} {op : BinaryOp} {mark : Option (Nat × Nat × Nat)}
 
-private theorem probe {test} (run : (Check.needsContext x).run b = .ok (test,z)) : z = b := by
+theorem contextUnchanged {test} (run : (Check.needsContext x).run b = .ok (test,z)) : z = b := by
   have one : (BodyExpr.seedIndex [x] [0]).run b =
       .ok (if test then none else some 0,z) := by
     unfold BodyExpr.seedIndex
@@ -72,7 +72,7 @@ theorem siblings (run : (Check.pairAt (d+1) l r).run b = .ok ((p,h),z)) :
   rw [Check.pairAt.eq_def] at run
   dsimp only at run
   obtain ⟨_,_,first,more⟩ := bindRun run
-  cases probe first
+  cases contextUnchanged first
   split at more
   · rename_i lit
     obtain ⟨_,_,rhs,more⟩ := bindRun more
@@ -88,9 +88,9 @@ theorem siblings (run : (Check.pairAt (d+1) l r).run b = .ok ((p,h),z)) :
         (fun _ _ => ((BodyExpr.compatibleLayout ok).trans BodyExpr.siblingLayout).symm) layout
   · rename_i other
     obtain ⟨_,_,a,more⟩ := bindRun more
-    cases probe a
+    cases contextUnchanged a
     obtain ⟨_,_,again,more⟩ := bindRun more
-    cases probe again
+    cases contextUnchanged again
     rw [first] at again
     cases again
     split at more

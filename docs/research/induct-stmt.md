@@ -611,6 +611,13 @@ the scan at its nested depth, and applies the tail hypothesis only
 after the full prefix. Reads, individual child terms, and scope after
 each binding remain hypotheses. The gate reads a tuple component
 through a subsequent named binding.
+`Conditional.fromBody` recovers the flattened rows and checker schedule
+for each value conditional. A pending row can already have a result only
+if the checker selected that block for type inference. `Prefix.past`
+relates every completed result to the original block visit. The final
+alternative can also run before any test. The gate exercises both orders,
+an explicit annotation, and rejection without a seed. The schedule keeps
+the actual sibling join for the separate layout proof.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded

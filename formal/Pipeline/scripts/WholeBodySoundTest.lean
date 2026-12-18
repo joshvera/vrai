@@ -478,7 +478,7 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let start : Check.St :=
     { units := #[default], model := default, record := true, within := some "test" }
   let .ok (v,st) := (Check.exprAt 32 e w).run start
-    | throw <| IO.userError "typed binary failed to check"
+    | throw <| IO.userError "initializer failed to check"
   let c := Cx.forCall st 0 "test" "test"
   let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
   let fuel := if boundary == 0 then 16 else boundary
@@ -489,13 +489,13 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (fuel-1) (.value e)
       | throw <| IO.userError s!"undercharged typed chain at {fuel-1}"
   let .ok () := BodyLimits.Failure.visit 1000 a fuel (.value e)
-    | throw <| IO.userError s!"typed binary scan failed at {fuel}"
+    | throw <| IO.userError s!"initializer scan failed at {fuel}"
   let .ok term := tr fuel .empty (fun _ => none) c e
-    | throw <| IO.userError "typed binary failed to translate"
+    | throw <| IO.userError "initializer failed to translate"
   unless some term.ty == Front.lay st Front.layDepth v.ty do
-    throw <| IO.userError "typed binary lost its checked layout"
+    throw <| IO.userError "initializer lost its checked layout"
   let .ok value := TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e
-    | throw <| IO.userError "typed binary failed to evaluate"
+    | throw <| IO.userError "initializer failed to evaluate"
   let agrees := match value,result with
     | .set xs,.set ys => xs.length == ys.length && ys.all xs.contains
     | _,_ => value == result
@@ -576,6 +576,24 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   checkTyped (block [first,next] (read "z" ⟨438,439⟩)) (some .bool) (.bool false)
   IO.println "Checked nested block scope through tuple and name bindings"
 
+#eval show IO Unit from do
+  let cond := fun (k : Nat) (flag : Bool) (t e : SExpr) =>
+    _root_.Surface.Expr.mk (.if_ (.mk (.bool flag) ⟨k+3,k+8⟩)
+      (.mk [] t ⟨k+9,k+17⟩) (some e)) ⟨k,562⟩
+  let empty : SExpr := .mk (.set []) ⟨511,513⟩
+  let one : SExpr := .mk (.set [.mk (.int 1) ⟨532,533⟩]) ⟨531,534⟩
+  let other : SExpr := .mk (.set []) ⟨555,557⟩
+  let last : SExpr := .mk (.set [.mk (.int 2) ⟨556,557⟩]) ⟨555,558⟩
+  let wrap := fun v => _root_.Surface.Expr.mk (.block (.mk [] v ⟨553,560⟩)) ⟨553,560⟩
+  checkTyped (cond 500 true empty (wrap other)) (some (.set .int)) (.set [])
+  checkTyped (cond 500 false empty (cond 520 true one (wrap other))) none (.set [.int 1])
+  checkTyped (cond 500 false empty (wrap last)) none (.set [.int 2])
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  let .error _ := (Check.exprAt 32 (cond 500 true empty (wrap other)) none).run start
+    | throw <| IO.userError "a chain of empty sets inferred a type without a seed"
+  IO.println "Checked conditional inference from later blocks and the final alternative"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -604,6 +622,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Binary.Fold.spine, ``BodyStmt.Binary.Fold.nextTerm, ``BodyStmt.Binary.Fold.terms, ``BodyStmt.Binary.Fold.rhsTyped,
   ``BodyStmt.Binary.Member.bitTerm, ``BodyStmt.Binary.Member.memberLayouts, ``BodyStmt.Binary.Member.rhsMember,
   ``BodyStmt.Nested.sequence, ``BodyStmt.Nested.block, ``BodyStmt.Nested.rhsBlock,
+  ``BodyStmt.Conditional.start, ``BodyStmt.Conditional.Prefix.pending, ``BodyStmt.Conditional.Prefix.past, ``BodyStmt.Conditional.fromBody,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
