@@ -173,4 +173,57 @@ theorem BooleanFields.children (values : BooleanFields c gs)
   exact False.elim (pending v s (Option.some.inj eq) plain
     (congrArg Check.Field.ty (site.sameDeclaration unique)))
 
+def FieldValues (d depth k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (a m : St)
+    (fs : List Check.Field) (gs : Entries) : Prop :=
+  ExplicitChildren d depth k c a m fs gs (PendingField Φ Γ c depth k)
+
+/-- Only the context actually selected by the translated base needs
+field proofs. The scan and checker start for the base are fixed. -/
+def ExplicitRow (d depth k id : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (τ : Ty)
+    (a m mid : St) (fs : List Check.Field) (gs : Entries) : Option SExpr → Prop
+  | none => FieldValues d depth k Φ Γ c a m fs gs
+  | some e => ∀ {v}, (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid) →
+    AtTypeScan depth (scanCx c) (k+1) e →
+    ∃ term, trAt (k+1) Φ Γ c τ e = .ok term ∧
+      ((∃ name, term.e = .var name) → FieldValues d depth k Φ Γ c a m fs gs) ∧
+      ((∀ name, term.e ≠ .var name) →
+        FieldValues d depth k Φ (Γ.extend (c.temp "base") τ) c.deeper a m fs gs)
+
+theorem RecordScan.explicitRow {ts : List Ty} (scan : RecordScan depth k c fs gs base)
+    (rows : RowChecks d fs a gs m) (finish : RowFinish d id fs gs m base mid)
+    (explicit : AllExplicit gs)
+    (children : ExplicitRow d depth k id Φ Γ c (Front.tupTy ts) a m mid fs gs base) :
+    BodyExpr.RowChildren Φ Γ c k fs ts gs base := by
+  cases base with
+  | none => exact scan.explicitFields rows finish explicit (closeExplicit children)
+  | some e =>
+    cases finish with
+    | update check =>
+      obtain ⟨term,run,simple,computed⟩ := children check (scan.2 _ rfl)
+      have deeper : RecordScan depth k c.deeper fs gs (some e) := scan
+      exact ⟨term,run,
+        fun var => scan.explicitFields rows (.update check) explicit (closeExplicit (simple var)),
+        fun bound => deeper.explicitFields rows (.update check) explicit
+          (closeExplicit (computed bound))⟩
+
+/-- No declaration-order lookup, layout, local scan or inherited
+projection is supplied by the caller. -/
+theorem scannedExplicit
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs)
+    (rows : RowChecks d fs a gs m) (finish : RowFinish d id fs gs m base mid)
+    (explicit : AllExplicit gs)
+    (children : a.body = b.body → a.within = b.within →
+      ExplicitRow d (depth-1) (n-2) id Φ Γ c τ a m mid fs gs base) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs base) s) τ := by
+  obtain ⟨_,ts,rfl,layout,_⟩ := here.structLayout selected plain ty decl rows finish
+  obtain ⟨k,rfl,pass⟩ := structBudget layout scan
+  apply BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
+  exact BodyExpr.rowTerm layout (pass.explicitRow rows finish explicit
+    (children start.scope.1 start.scope.2)) p args
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

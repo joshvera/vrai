@@ -658,6 +658,37 @@ example {a m : Check.St} {d depth k id : Nat} {c : Cx}
     (base := (none : Option (Tm Φ Γ (Front.tupTy [.bool,.bool])))) rfl rfl terms
   exact ⟨_,Families.Records.fields row,row.types⟩
 
+-- An arbitrary Boolean override list can use either kind of spread.
+-- Only the base term remains, at the actual check and scan.
+example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w e gs}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (plain : c.wantAtRec c.unit s = none)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some e)) s)))
+    (values : BooleanFields c gs)
+    (unique : ∀ {a id fs}, RowStart d p args b a → raw.ty = .def_ id →
+      a.types[id]!.kind = .struct fs → (fs.map (·.name)).Nodup)
+    (child : ∀ {a m id fs v}, RowStart d p args b a → RowChecks d fs a gs m →
+      (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid) →
+      BodyLimits.AtTypeScan (depth-1) (BodyStmt.scanCx c) (n-2+1) e →
+      ∃ term, trAt (n-2+1) Φ Γ c τ e = .ok term) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some e)) s) τ := by
+  have run := here.body
+  rw [Check.exprBodyAt.eq_def] at run
+  dsimp only [Expr.k] at run
+  cases (structChecks run).1 with
+  | record start decl rows finish =>
+    refine scannedExplicit here selected plain scan rfl start decl rows finish values.explicit ?_
+    intro _ _ v check passed
+    obtain ⟨term,base⟩ := child start rows check passed
+    have names := unique start rfl decl
+    have deeper : BooleanFields c.deeper gs := values
+    exact ⟨term,base,fun _ => values.children names,fun _ => deeper.children names⟩
+
 -- Every nonfinal element of this tuple must leave a frame for the
 -- next one. The scan supplies the budget after each earlier element.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
@@ -1217,6 +1248,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``destinationValue, ``RecordScan.explicit, ``fieldDestination,
     ``ExplicitSite.value, ``RecordScan.explicitFields,
     ``ExplicitSite.boolean, ``ExplicitSite.sameDeclaration, ``closeExplicit, ``BooleanFields.explicit, ``BooleanFields.children,
+    ``RecordScan.explicitRow, ``scannedExplicit,
     ``instGenericScope, ``RowStart.scope, ``Construction.scope,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,

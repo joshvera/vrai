@@ -1037,6 +1037,20 @@ with arbitrary values and spans and no supplied child translations.
 Immediate bitvectors and nested Nat without a recording still need
 destination proofs. The audit covers 264 results.
 
+## Checkpoint 43
+
+`scannedExplicit` derives `Ready` from a selected struct visit,
+the source-order checker branches, and the remaining children.
+`ExplicitRow` asks for a base translation only at the actual
+spread check and expected-type scan. The translated base determines
+whether the written entries use the original environment or the
+one extended with the base temporary. Inherited slots require no
+child terms in either branch.
+
+The update control inverts the checker and leaves just the base
+translation for arbitrary unconverted Boolean overrides when the
+declaration names are unique. The audit covers 266 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
