@@ -129,7 +129,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
       exact go.storedTerm history fields plain stored reached.toFrame reached.path checked
     · refine ⟨target,rawLayout,reached.getterTerm (scans c) plain stored ?_⟩
       intro id key ps ρ j q receiver layout hit method signature same seen call
-      refine reached.getterArguments receiver layout seen ?_
+      refine reached.getterArguments (mark := c.met) receiver layout seen ?_
       intro unconverted
       refine reached.pendingGetter go receiver layout plain hit seen ?_
       intro recv translated

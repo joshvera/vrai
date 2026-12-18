@@ -264,6 +264,16 @@ and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
 
+### Checkpoint 253, caller markers on direct getter operands
+
+`BodyUse.directGetter` reads self and local path receivers with the
+caller's marker. Only the marker changes, so the same bindings, layout
+and name recording suffice. As in the records lane at `dbc4702ee`,
+`getterArguments` now uses that marker for both the receiver and the
+pending inline call. The ordinary field branch specializes it to
+`c.met`. Applying the converted field scan to an expression visit is
+still part of `effectiveMeet`. There are 15 open obligations.
+
 ### Checkpoint 252, marked suffixed literals
 
 `BodyUse.markedSuffix` uses the checked width and signedness for the
