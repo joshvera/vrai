@@ -935,6 +935,12 @@ indices without any equality of constructor tables across declarations.
 hypotheses for each source arm. The checker's two recording wrappers
 are covered by the committed expression trace.
 
+`Inputs.replay` applies the recursive hypotheses to the scrutinee
+and checked arm schedule. It returns the scoped flat bodies needed
+by dispatch. The ordered fallback still takes `OrderedChildren`.
+This composition is separate from the older `rhsMatch` entry point
+while the ordered replay proof is pending.
+
 `Window.push` recovers the original binding state, including the role
 write, from a singleton miss and the checked probe. `Window.fieldStep`
 installs this local at the payload index or skips a wildcard. It needs

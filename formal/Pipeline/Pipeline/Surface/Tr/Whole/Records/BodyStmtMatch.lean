@@ -1121,6 +1121,45 @@ def Inputs (scanDepth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SEx
         (OrderedChildren scanDepth q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
         (FlatChildren scanDepth q Γ c y.ty τ (n-2) arms d a w r.ty)
 
+/-- Consume the recursive inputs at the checked match. Only the
+ordered fallback still asks for scoped translation hypotheses in
+the result. The flat branch supplies its installed body translations. -/
+theorem Inputs.replay {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel}
+    {base : Cx} {y : V} {start : St}
+    (children : Inputs scanDepth c Γ (n+2) d start x arms s w τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : StmtReached rs act dep b xs tail fuel Γ base)
+    (context : c.st = base.st ∧ c.unit = base.unit)
+    (slot : SlotInSuffix (.mk (.match_ x arms) s) z (if act then rs.state else .bool)
+      tail act dep b xs)
+    (trace : BodyExpr.Trace (d+1) start (.mk (.match_ x arms) s) w raw m v z)
+    (valid : RhsIndices start w) (slots : RhsSlots c start z (.mk (.match_ x arms) s))
+    (tags : Tags.Valid c.st) (fresh : BodyExpr.MatchScope c) (frame : BodyExpr.Frame c.st start Γ c)
+    (first : (Check.exprAt d x none).run start = .ok (y,a))
+    (schedule : BodyExpr.ArmSchedule d arms y.ty s a w raw m)
+    (same : q.toCx = scanCx { c with met := none })
+    (subject : visit scanDepth q (n+1) (.value x) = .ok ())
+    (layout : lay c.st layDepth y.ty = some σ)
+    (all : ArmVisits c start m x s arms)
+    (plan : (BodyLayout.ArmPlan.plan q x.sp false y.ty (n+1) arms).run scanDepth q false y.ty = .ok ())
+    (declaration : ∀ id, y.ty = .def_ id → c.st.types[id]? = m.types[id]?)
+    (depth : n+2 ≤ d) (intervals : MatchIntervals q.toCx d start z x arms) :
+    ∃ term, tr (n+1) .empty Γ c x = .ok ⟨σ,term⟩ ∧
+      Branches scanDepth q Γ c y.ty τ n arms x.sp term
+        (OrderedChildren scanDepth q Γ c y.ty σ τ (n+1) arms d a w raw.ty)
+        (FlatBodies scanDepth q Γ c τ n arms (BodyLimits.ctors q y.ty)) := by
+  obtain ⟨_,_,_,run⟩ := trace.continuation
+  have after := frame.transport (BodyExpr.exprPreserves first)
+  obtain ⟨term,child,work⟩ :=
+    children run valid slots fresh frame after first schedule same subject layout all plan
+  refine ⟨term,child,work.1,?_⟩
+  intro cs pts table fields known ctors scanned
+  obtain ⟨le,state,val⟩ :=
+    (Index.step d).exprAt _ none Index.Good.none (Index.Extent.refl _) valid.1 first
+  exact replayFlatHeads selected here context slot tags same table fresh after first schedule
+    trace plan ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val) declaration depth
+    known intervals (work.2 table fields known ctors scanned)
+
 theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))

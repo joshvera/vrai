@@ -3104,6 +3104,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.selectedSlotRoom, ``BodyStmt.Guard.Observed.ArmCalls.around,
   ``BodyStmt.MatchRhs.ArmIntervals.ofSchedule,
   ``BodyStmt.MatchRhs.replayFlatHeads,
+  ``BodyStmt.MatchRhs.Inputs.replay,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
