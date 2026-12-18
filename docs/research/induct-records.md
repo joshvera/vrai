@@ -2054,6 +2054,14 @@ This excludes rational, float, character and string receivers even
 when the enclosing call is never scanned as a value. The control
 checks the string case.
 
+## Checkpoint 148
+
+`ordinaryInput` derives the static-only flag from the committed visit,
+the exact statement prefix, the annotation and the negative probe.
+`LocalConflict.ordinaryDispatch` retains it on the same value visit
+whose recording and action scan were recovered earlier. The ordinary
+probe projects to the shared `ProbedValue` unchanged.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

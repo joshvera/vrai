@@ -124,9 +124,24 @@ theorem actionFrame {stmt}
     exact ⟨checked,valid,localUnit.trans loc,(StatementSlot.during more).trans tables,
       BodyStmt.Guard.registered w selected,unit ▸ Pass.unitAt visit,Pass.noOpaque w⟩
 
-/-- A failed checker probe suffices. In particular, no boundKey = none
-premise is used to obtain the receiver replay. -/
-theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
+/-- Keep ordinary mode at the state where the value call starts.
+This excludes the extra builtin methods enabled by static checking. -/
+def OrdinaryProbe (sc : ScanCx) (e : SExpr) : Prop :=
+  ∃ d b a w v z, (Check.actionCallAt d e).run b = .ok (none,a) ∧
+    (Check.exprAt d e w).run a = .ok (v,z) ∧ a.staticOnly = false ∧
+    Index.Good (Index.extent b) w ∧ Operand.Region sc b z e true
+
+theorem OrdinaryProbe.value (input : OrdinaryProbe sc e) : ProbedValue sc e := by
+  obtain ⟨_,_,_,_,_,_,test,expr,_,rest⟩ := input
+  exact ⟨_,_,_,_,_,_,test,expr,rest⟩
+
+private theorem ordinaryPrefix {start prior} (pre : TailSlot.Prefix d true b start prior)
+    (off : start.staticOnly = false) : b.staticOnly = false := by
+  induction pre with
+  | here => exact off
+  | next first _ ih => exact ih ((BodyStmt.headEffect first).staticOnly.trans off)
+
+theorem ordinaryInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
     (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail true (d+1) b (.let_ p ann e sp :: ss) n Γ c)
@@ -135,7 +150,16 @@ theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
     (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
     (probe : (Check.actionCallAt d e).run u = .ok (none,m))
     (ordinary : BodyLimits.Failure.draw? e = none) :
-    ProbedValue sc e := by
+    OrdinaryProbe sc e := by
+  have mode : b.staticOnly = false := by
+    obtain ⟨_,_,w,_,_,_,_,_,pos,_,_,_,_,enter,pre⟩ := actionPrefix hc selected path
+    have eq := Pass.modesAt pos
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at eq
+    apply ordinaryPrefix pre
+    cases enter
+    exact congrArg (fun f => f.2.1) eq
+  have off := (((Pass.step d).actionCallAt _).run (b := true) probe).staticOnly.trans
+    ((BodyBindings.annotationPass read).staticOnly.trans mode)
   obtain ⟨checked,valid,home,later,registry,ready⟩ := actionFrame hc selected path ctx head
   cases checked with
   | step annotation intro post =>
@@ -151,7 +175,7 @@ theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
       cases test
       obtain ⟨before,dest⟩ := inputStart valid read
       rw [post] at later
-      refine ⟨_,_,_,_,_,_,probe,expr,dest,registry,ready,before,
+      refine ⟨_,_,_,_,_,_,probe,expr,off,dest,registry,ready,before,
         (BodyBindings.annotationPass read).cur.trans home,(writesDuring _ _).trans later,?_⟩
       intro y a site _
       apply actionSaved hc selected path ctx
@@ -174,6 +198,20 @@ theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
           rw [expr] at visit
           cases visit
           exact ⟨finish.symm ▸ afterWrites _ held,snap⟩
+
+/-- A failed checker probe suffices. In particular, no boundKey = none
+premise is used to obtain the receiver replay. -/
+theorem negativeInput {p : Pattern} {ann : Option TypeExpr} {sp : Span} {w u m}
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (path : StmtPath rs tail true (d+1) b (.let_ p ann e sp :: ss) n Γ c)
+    (ctx : sc.toCx = scanCx c)
+    (head : (Check.stepStmtAt (d+1) (.let_ p ann e sp)).run b = .ok ((),z))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (w,u))
+    (probe : (Check.actionCallAt d e).run u = .ok (none,m))
+    (ordinary : BodyLimits.Failure.draw? e = none) :
+    ProbedValue sc e :=
+  (ordinaryInput hc selected path ctx head read probe ordinary).value
 
 open BodyLimits.Failure (visit CallForm inlineAction boundKey inherited)
 open BodyLimits (splitRun Scanned)
@@ -349,13 +387,13 @@ private theorem noOneOf (ordinary : BodyLimits.Failure.draw? e = none) :
 
 /-- Both sides of a putative disagreement now share one scan context,
 the same dispatch span and the same operand. -/
-theorem LocalConflict.dispatch {name : String} (bad : LocalConflict rs name)
+theorem LocalConflict.ordinaryDispatch {name : String} (bad : LocalConflict rs name)
     (hc : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
     ∃ sc : ScanCx, sc.st = st ∧ ∃ n e pos recv args key ps t,
       CallSite e pos recv args ∧ sc.resAtRec sc.unit pos = some (.fn key) ∧
       sc.st.callables.get? key = some (.action ps t) ∧
-      BodyStmt.Calls.Clear sc pos ∧ ProbedValue sc e ∧
+      BodyStmt.Calls.Clear sc pos ∧ OrdinaryProbe sc e ∧
       visit 1000 sc (n+2) (.action e) = .ok () := by
   obtain ⟨_,tail,d,b,p,ann,e,sp,ss,n,Γ,c,z,w,u,m,key,recv,args,fn,unit,ps,t,
     path,head,read,probe,ordinary,called,sig⟩ := bad.bound hc selected passed
@@ -367,12 +405,24 @@ theorem LocalConflict.dispatch {name : String} (bad : LocalConflict rs name)
   obtain ⟨eq,clear⟩ := keyRead site found
   rw [eq.trans classified] at found
   obtain ⟨sc,ctx,action,_⟩ := openScan (scanned.bound (noOneOf ordinary) found table).2.2
-  have input := negativeInput hc selected path ctx head read probe ordinary
+  have input := ordinaryInput hc selected path ctx head read probe ordinary
   refine ⟨sc,?_,n,e,pos,recv,args,key,ps,t,site,?_,?_,?_,input,action⟩
   all_goals rw [ctx]
   · exact state
   · exact hit
   · exact table
   · exact clear
+
+theorem LocalConflict.dispatch {name : String} (bad : LocalConflict rs name)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ sc : ScanCx, sc.st = st ∧ ∃ n e pos recv args key ps t,
+      CallSite e pos recv args ∧ sc.resAtRec sc.unit pos = some (.fn key) ∧
+      sc.st.callables.get? key = some (.action ps t) ∧
+      BodyStmt.Calls.Clear sc pos ∧ ProbedValue sc e ∧
+      visit 1000 sc (n+2) (.action e) = .ok () := by
+  obtain ⟨_,state,_,_,_,_,_,_,_,_,site,hit,table,clear,input,scan⟩ :=
+    bad.ordinaryDispatch hc selected passed
+  exact ⟨_,state,_,_,_,_,_,_,_,_,site,hit,table,clear,input.value,scan⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

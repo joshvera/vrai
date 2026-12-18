@@ -828,6 +828,16 @@ example {g : Graph} {model : String} {sc : BodyLimits.ScanCx}
   change none = some σ at layout
   cases layout
 
+-- The checker starts the value pass after the probe in ordinary mode.
+example {g : Graph} {model : String} {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    (bad : LocalConflict rs "(step)") (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ d b a e w v z, (Check.actionCallAt d e).run b = .ok (none,a) ∧
+      (Check.exprAt d e w).run a = .ok (v,z) ∧ a.staticOnly = false := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,input,_⟩ := bad.ordinaryDispatch hc selected passed
+  obtain ⟨_,_,_,_,_,_,test,expr,mode,_⟩ := input
+  exact ⟨_,_,_,_,_,_,_,test,expr,mode⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2572,6 +2582,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``actionReceiverVisit, ``primaryAgreement,
     ``LocalConflict.special,
     ``methodReceiverLayout,
+    ``OrdinaryProbe.value, ``ordinaryInput, ``LocalConflict.ordinaryDispatch,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
