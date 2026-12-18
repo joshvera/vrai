@@ -4070,15 +4070,39 @@ theorem numericHint {src t : Check.Ty} (need : Check.needsCoerce src t = true)
       rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
       simp only [_root_.Surface.Expr.k,bv,dec]
 
+/-- When the arm loop starts with a target, it never seeds a sibling
+join. The result before expectedV is already the requested type. -/
+theorem matchExit {xs t}
+    (run : (Check.exprBodyAt (d+1) (.mk (.match_ x xs) s) (some t)).run b = .ok (v,z)) :
+    Check.needsCoerce v.ty t = false := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,joined,_⟩ := BodyRecords.valueMatchTrace run
+  have same : t = v.ty := Option.some.inj joined
+  rw [same,Check.needsCoerce.eq_def,ite_eq_left (beq_self_eq_true _)]
+
+theorem guardedRefused {xs q}
+    (seen : BodyLimits.Failure.expected d q n (.mk (.guardedMatch x xs) s) = .ok ()) :
+    False := by
+  have regular : BodyLimits.Failure.immediate q.toCx (.mk (.guardedMatch x xs) s) = false := by
+    unfold BodyLimits.Failure.immediate
+    dsimp only [_root_.Surface.Expr.k]
+    split <;> first | rfl | contradiction
+  obtain ⟨i,m,_,_,visit⟩ := BodyRecords.expectedValueStart seen regular
+  have site := BodyLimits.Failure.valueSite visit
+  obtain ⟨_,bad⟩ := BodyLimits.Failure.leafRun (d := i) (c := q)
+    (e := .mk (.guardedMatch x xs) s) .guarded site.1 site.2
+  rw [visit] at bad
+  contradiction
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling : _root_.Surface.ExprKind → Prop
   | .binary ..
   | .struct .. | .call ..
-  | .if_ .. | .match_ .. | .guardedMatch .. => True
+  | .if_ .. => True
   | _ => False
 
-theorem pendingSibling {t}
+theorem pendingSibling {t q j k}
+    (seen : BodyLimits.Failure.expected j q k x = .ok ())
     (inner : (Check.exprInnerAt d x (some t)).run b = .ok (v,z))
     (ok : Check.compatible v.ty t = true)
     (need : Check.needsCoerce v.ty t = true)
@@ -4105,6 +4129,8 @@ theorem pendingSibling {t}
       case mapOf =>
         rw [Check.exprBodyAt.eq_def] at body
         exact mapOfExit body ok
+      case match_ => exact matchExit body
+      case guardedMatch => exact (guardedRefused seen).elim
       case block =>
         rw [Check.exprBodyAt.eq_def] at body
         exact checkedBlockExit body
@@ -4229,8 +4255,10 @@ theorem Smaller.nonScalar {domain}
             exact siblingPath (Γ := Γ) (c := q.toCx)
               (site.childScope (mark := q.met) (depth := q.tempDepth) input edge.interval.1)
               inner need bare
+          obtain ⟨_,_,_,rhsScan⟩ := NumericComparison.scan (.inr kind) plain seen
+          have pending := pendingSibling rhsScan inner ok need contextual notPath
           exact .inr (.sibling kind levels trace pair post other order lhs inner ok need
-            bare (pendingSibling inner ok need contextual notPath) left edge right good hit layouts)
+            bare pending left edge right good hit layouts)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need
