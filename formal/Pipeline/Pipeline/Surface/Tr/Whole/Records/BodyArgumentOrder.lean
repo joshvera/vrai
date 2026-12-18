@@ -14,7 +14,7 @@ variable {b z : St} {args : List Arg} {ps : List Check.Ty} {n : Index.Extent}
 
 def values (args : List Arg) := args.map fun (.mk _ e) => e
 
-private theorem positional {v} (ok : (Check.positional args).run b = .ok (v,z)) : b = z := by
+theorem positional {v} (ok : (Check.positional args).run b = .ok (v,z)) : b = z := by
   unfold Check.positional at ok
   induction args with
   | nil => cases ok; rfl
