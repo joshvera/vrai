@@ -48,46 +48,60 @@ private theorem growsArgs {p : Span} {m : Nat} :
 
 /-- The receiver is checked before the method arguments for both
 value calls and action probes. Keep it through the same suffix. -/
-theorem receiverRegion {u : St} {full : Bool}
-    (reg : Operand.Region c b z (.mk (.method x f args) s) full)
+theorem receiverWindow {u : St} (valid : Index.State (Index.extent b) b)
     (later : Pass.During u z)
     (safe : ∀ {k : Focus}, Good k args → State k u → State k z) :
-    Operand.Region c b u x true := by
-  refine ⟨reg.registry,reg.ready,reg.valid,reg.home,later.trans reg.tables,?_⟩
-  intro y u site _
-  apply reg.keep
-  · refine ⟨site.later.trans later,?_,?_⟩
-    · intro m
-      cases m with
-      | zero => intro _ _ bad; contradiction
-      | succ m =>
-        rw [BodyLimits.Occurrence.visit]
-        exact Cost.seq growsAdd (Cost.seq (site.cost m) (Cost.seq growsAdd growsArgs))
-    intro mode m k h active room
+    Conditions.Window b z (.expr (.mk (.method x f args) s)) b u (.expr x) := by
+  refine ⟨.refl _,later,fun _ => id,valid,?_⟩
+  intro y cost
+  refine ⟨?_,?_,?_⟩
+  · intro m
     cases m with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | zero => intro _ _ bad; contradiction
     | succ m =>
-      rw [BodyLimits.Occurrence.visit] at room
-      have both := (room.split growsAdd (Cost.seq (site.cost m) (Cost.seq growsAdd growsArgs))).2
-      obtain ⟨focus,after⟩ := both.split (site.cost m) (Cost.seq growsAdd growsArgs)
-      obtain ⟨hit,snap⟩ := site.protect h active focus
-      refine ⟨safe ?_ hit,snap⟩
-      rintro ⟨_,e⟩ mem
-      have away := (after.split growsAdd growsArgs).2
-      exact child.expr (d := m) fun _ =>
-        (away.each (by rintro ⟨_,_⟩; exact growsVisit) _ mem).none growsVisit
-  · intro _ m room eq
+      change Cost y.sp (walk (m+1) (.expr (.mk (.method x f args) s))) 1
+      rw [BodyLimits.Occurrence.visit]
+      exact Cost.seq growsAdd (Cost.seq (cost m) (Cost.seq growsAdd growsArgs))
+  · intro root same
+    cases same
+    intro m room eq
     cases m with
     | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
     | succ m =>
       rw [BodyLimits.Occurrence.visit] at room
       obtain ⟨before,_,hit,apart⟩ :=
-        (room.split growsAdd (Cost.seq (site.cost m) (Cost.seq growsAdd growsArgs))).1.none growsAdd
+        (room.split growsAdd (Cost.seq (cost m) (Cost.seq growsAdd growsArgs))).1.none growsAdd
       cases hit
       change s = y.sp at eq
       rw [eq] at apart
       change (pin y.sp :: before).count (pin y.sp) = _ at apart
       simp at apart
+
+  intro m room
+  cases m with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ m =>
+    simp only [Conditions.Part.node] at room
+    rw [BodyLimits.Occurrence.visit] at room
+    have both := (room.split growsAdd (Cost.seq (cost m) (Cost.seq growsAdd growsArgs))).2
+    obtain ⟨focus,after⟩ := both.split (cost m) (Cost.seq growsAdd growsArgs)
+    refine ⟨⟨m,focus⟩,?_⟩
+    intro k same
+    refine ⟨id,safe ?_⟩
+    rintro ⟨_,e⟩ mem
+    have away := (after.split growsAdd growsArgs).2
+    apply child.expr (d := m)
+    intro _
+    rw [same]
+    exact (away.each (by rintro ⟨_,_⟩; exact growsVisit) _ mem).none growsVisit
+
+theorem receiverRegion {u : St} {full : Bool}
+    (reg : Operand.Region c b z (.mk (.method x f args) s) full)
+    (later : Pass.During u z)
+    (safe : ∀ {k : Focus}, Good k args → State k u → State k z) :
+    Operand.Region c b u x true := by
+  exact (receiverWindow (x := x) (f := f) (s := s) (args := args) reg.valid later
+    (fun good => safe good)).operand reg
 
 theorem receiverOfRun {u : St} {full : Bool}
     (reg : Operand.Region c b z (.mk (.method x f args) s) full)
