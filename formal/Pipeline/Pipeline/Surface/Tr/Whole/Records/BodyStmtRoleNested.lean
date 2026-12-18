@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleArms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindow
+import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Nested alias endpoints can themselves match on values.
 Decrease checker depth through both the arms and recursive resolver calls. -/
@@ -15,7 +16,9 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
 def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | .map .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
-  | _ => True
+  | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
+  | .try_ _ | .genericPath _ _ none => False
+  | kind => Recursive kind
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
   ∀ i, i+4 < d → ∀ u (e : SExpr) w, Good (quiet k.key u) e →
@@ -284,6 +287,8 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
           (∀ hint, Branches c sp k (d-1) r hint)
       | .typed _ => ∀ x cost, Want.TypedLeaf op w e x cost →
           ∀ hint, Branches c sp k (d-cost) x hint
+    | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
+    | .try_ _ | .genericPath _ _ none => True
     | _ => Intrinsic c sp k (d+3) e w
   | _,_,_ => True
 
@@ -453,6 +458,19 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
             cases depth with
             | zero => intro _ _ _ _ h; rw [Check.exprInnerAt] at h; contradiction
             | succ n => exact fun {hint _ _ _} h => (input hint).inner h
+      case _ | _ | _ | _ | _ | _ =>
+        intro _ _ _ run
+        exact False.elim (BodyLayout.NonValue.bodyImpossible (by constructor) run)
+      case _ arg =>
+        intro _ _ _ run
+        rw [Check.exprBodyAt.eq_def] at run
+        contradiction
+      case _ p ts =>
+        intro _ _ _ run
+        rw [Check.exprBodyAt.eq_def] at run
+        simp only [_root_.Surface.Expr.k] at run
+        obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun run
+        contradiction
       exact calls recurs _ rfl
 
 theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.st)
@@ -543,10 +561,12 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
             fun _ => ih (j-1) (by omega) (by omega) form.2 sites.2⟩
         · intro x cost leaf hint
           exact ih (j-cost) (by omega) (by omega) (leaf.good src.ofExpr) (leaf.good away.ofExpr)
-      apply calls _ (by omega) u _ w src away
-      dsimp only [_root_.Surface.Expr.k]
+      all_goals try exact True.intro
+      intro recurs
+      apply calls _ (by omega) u _ w src away _ recurs
+      dsimp only [_root_.Surface.Expr.k] at recurs ⊢
       unfold Remaining
-      split <;> first | trivial | grind
+      split <;> first | exact recurs | grind
 
 theorem Other.intrinsic (calls : Other c sp k d) (support : Tables (site c sp) c.st)
     (limit : d ≤ checkDepth) {i} (lt : i+4 < d)

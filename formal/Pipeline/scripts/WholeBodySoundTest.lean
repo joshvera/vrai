@@ -2925,6 +2925,33 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
   simp [Alias.Branches,_root_.Surface.Expr.k,BodyStmt.Want.binaryOrder,regular,literal,paired]
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
+open BodyStmt.Guard.Observed in
+/-- Enumerate the recursive endpoints still delegated by the alias
+walk, independently of its exclusion list. -/
+theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
+    Alias.Remaining kind ↔
+    match kind with
+    | .path .. | .genericPath _ _ (some _) | .struct .. | .call .. | .method ..
+    | .quant .. | .setOf .. | .seqOf .. | .mapOf .. | .guardedMatch .. => True
+    | _ => False := by
+  cases kind <;> try rfl
+  case if_ _ _ alt => cases alt <;> rfl
+  case genericPath _ _ name => cases name <;> rfl
+
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+theorem nonValueRoles (c : Cx) (s : Span) (k : Focus) (d : Nat)
+    (w : Option Check.Ty) (kind : _root_.Surface.ExprKind)
+    (bad : BodyLayout.NonValue kind ∨ (∃ p ts, kind = .genericPath p ts none) ∨
+      ∃ x, kind = .try_ x) : Alias.Branches c s k d (.mk kind s) w := by
+  match d with
+  | 0 | 1 | 2 => simp only [Alias.Branches]
+  | d+3 =>
+    rw [Alias.Branches]
+    rcases bad with form | ⟨_,_,rfl⟩ | ⟨_,rfl⟩
+    · cases form <;> first | exact True.intro | intro bad; contradiction
+    · exact True.intro
+    · exact True.intro
+
 open BodyHistory.Slots BodyStmt.Guard.Observed in
 /-- The final empty else block is unwrapped. Its tail runs at test
 depth while the then tail spends one step on blockAt. -/
@@ -3687,6 +3714,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.conditionalSteps,
   ``BodyStmt.Guard.Observed.Alias.closeIf,
   ``ifBranchRoles,
+  ``remainingRoleCases, ``nonValueRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -970,6 +970,11 @@ spans in another unit while tracking resolver calls back into the
 watched unit. The gate checks that the second unit records the binding
 and leaves the caller's slot empty. `Alias.Other.bounds` reduces the
 remaining endpoint obligation to the forms in `Alias.Remaining`.
+`nonValueRoles` removes impossible value checks, including `try_` in
+expression position and generic paths with no member. `remainingRoleCases`
+checks the exact list still delegated to `Other` by cases on `ExprKind`.
+It includes ordinary and generic member paths, structs, calls, methods,
+quantifiers, the three comprehensions and guarded matches.
 
 `Alias.Branches.intrinsic` uses the same induction for the initializer's
 scrutinee and arm bodies. It asks for the scrutinee without a hint and
