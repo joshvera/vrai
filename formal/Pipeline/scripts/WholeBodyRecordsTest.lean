@@ -32,6 +32,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordBranchScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
@@ -928,6 +929,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``DerivedRun.notStoredSelf,
     ``ScopeValue.preserves, ``closePrefix,
     ``noteScope, ``pathScope,
+    ``exprMode,
     ``suffixInterval, ``Visit.during, ``Visit.survives,
     ``DerivedRun.committed, ``DerivedRun.read, ``DerivedRead.present,
     ``openScan, ``fieldCallScan,

@@ -852,6 +852,20 @@ constructors without a supplied scope transition. The scope result
 also applies to constants and atoms, whose translation remains
 separate. The audit covers 226 results in 38 modules.
 
+## Checkpoint 29
+
+`exprMode` proves that every successful expression check preserves the
+unit, callable owner, specialization flag and synthetic flag. It uses
+the slot theorem at a specialized address above the current unit and
+all recorded clashes. Ordinary declaration checks cannot target that
+address. Only the mode equality is used, with no freshness or source
+span assumption on the visit.
+
+`closePrefix` now obtains the owner from each effective checker run.
+For expressions outside `ScopeValue`, the remaining `PendingScope`
+obligation is just equality of the two bodies. The audit covers 227
+results in 39 modules.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

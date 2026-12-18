@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordTupleScan
@@ -111,7 +112,7 @@ theorem ScopeValue.preserves {st : St} {rs : BodyLimits.RequestRoots st} {Γ : T
   scopeRun shape here.effective
 
 def PendingScope (e : SExpr) (a y : St) : Prop :=
-  ¬ScopeValue e → y.body = a.body ∧ y.within = a.within
+  ¬ScopeValue e → y.body = a.body
 
 theorem closePrefix {st : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
     {c : Cx} {xs : List SExpr} {fuel : Nat}
@@ -120,6 +121,7 @@ theorem closePrefix {st : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   intro pre e t rest vs a i p m v y σ pos next checked dep visit
   by_cases form : ScopeValue e
   · exact form.preserves visit
-  · exact other pos next checked dep visit form
+  · exact ⟨other pos next checked dep visit form,
+      congrArg BodyHistory.Slots.Mode.within (exprMode visit.effective)⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
