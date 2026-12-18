@@ -8,6 +8,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantMethods
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCalls
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
+import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantBinders
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantQuote
@@ -421,12 +422,12 @@ theorem mapInSetWrite {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
   cases check with
   | reused pivot skip find read =>
     obtain ⟨_,_,_,_,call,site⟩ := innerWrite read
-    exact ⟨_,_,_,_,call,setInsideAtVisit here items shallow
+    exact ⟨_,_,_,_,call,setInsideAtVisit here shallow
       (setDescendantInside here.toTrace hit init loop order prior
         (.reused pivot skip find ⟨read,site⟩) last)⟩
   | fresh diff read =>
     obtain ⟨_,_,_,_,call,site⟩ := innerWrite read
-    exact ⟨_,_,_,_,call,setInsideAtVisit here items shallow
+    exact ⟨_,_,_,_,call,setInsideAtVisit here shallow
       (setDescendantInside here.toTrace hit init loop order prior
         (.fresh diff ⟨read,site⟩) last)⟩
 
@@ -532,6 +533,29 @@ theorem suffixProbeFallback {b mid z : Check.St} {d : Nat} {w : Option Check.Ty}
   change (z.monoWant.get? _).orElse (fun _ => z.wantAt.get? _) = some t
   rw [ordinary,mono,miss,prior]
   rfl
+
+/-- A Boolean statement can use the intrinsic write of a fixed-width
+probe even though the literal-set path skips its expected check. -/
+theorem guardProbeWrite {st b a mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {sp : Span} {l r : SExpr} {raw v x y : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp)
+      (some .bool) raw mid v z n Φ Γ c .bool)
+    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
+    (first : (Check.exprInnerAt d l (some .int)).run b = .ok (x,a))
+    (bits : Check.isBv x.ty = true)
+    (last : (Check.exprAt d r (some (.set x.ty))).run a = .ok (y,mid)) :
+    BodyStmt.TypeWrite.Survives c a l.sp := by
+  have ty : BodyHistory.Index.Good (BodyHistory.Index.extent a) x.ty := by
+    generalize x.ty = t at bits ⊢
+    cases t <;> try contradiction
+    exact BodyHistory.Index.Nominal.scalar (by trivial)
+  have pair : BodyLayout.Operand.Pair l r (.mk (.binary .in_ l r) sp) := .binary
+  obtain ⟨site,proper⟩ := pair.left (.intrinsic first) (BodyLayout.Operand.interval last
+    (BodyHistory.Index.Good.some (BodyHistory.Index.Nominal.set ty)))
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  exact membershipInsideAtVisit here (by unfold PendingWrite; omega)
+    (BodyLayout.Operand.wrap ⟨_,.inl run⟩ here.body site proper)
 
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
@@ -1964,6 +1988,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``membershipInsideAtVisit, ``guardProbeWrite,
     ``intrinsicProbeTables, ``ProbeOrder.tables, ``membershipTables, ``suffixProbeFallback,
     ``LiteralTree.tables, ``LiteralTree.wantAtRec,
     ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,

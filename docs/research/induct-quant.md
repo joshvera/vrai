@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 53, membership in predicates and guards
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+carries a protected descendant through the actual statement prefix
+and suffix for both predicates and actions. This covers Boolean
+guards and predicate tails after bindings. `membershipInsideAtVisit`
+uses that fact at either statement depth. The set proof now also
+works for empty sets.
+
+The [guard control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the intrinsic probe write followed by the literal set check
+to derive survival at the probe's own post-state. The audits cover
+322 local results and four integration results. Deriving the operand
+writes for every `ProbeOrder` remains separate.
+
 ## Checkpoint 52, literal membership and coercion tables
 
 [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)

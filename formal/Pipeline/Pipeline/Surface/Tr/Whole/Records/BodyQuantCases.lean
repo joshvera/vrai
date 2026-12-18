@@ -64,40 +64,54 @@ private structure SuffixWrite (act : Bool) (ret : Check.Ty) (d : Nat) (b : St) (
     State k b → b.record = true → Room e.sp (suffixSites n xs tail) 1 →
     Suffixes d ret tail u act out b xs → State (save k z) u ∧ Recorded k e z
 
-private theorem SuffixWrite.next {a : St} {stmt : SStmt}
-    (head : (Check.stepStmtAt d stmt).run a = .ok ((),b))
-    (slot : SuffixWrite true ret d b xs tail e z) :
-    SuffixWrite true ret d a (stmt :: xs) tail e z where
+private theorem SuffixWrite.next {act : Bool} {a : St} {stmt : SStmt}
+    (head : (if act then Check.stepStmtAt d stmt else BodyStmt.binding d stmt).run a = .ok ((),b))
+    (slot : SuffixWrite act ret d b xs tail e z) :
+    SuffixWrite act ret d a (stmt :: xs) tail e z where
   cost n := by rw [suffixCons]; exact Cost.seq growsStmt (slot.cost n)
   protect := by
     intro mode n u out k h active room trace
     rw [suffixCons] at room
     obtain ⟨front,rest⟩ := room.split growsStmt (slot.cost n)
     obtain ⟨prior,flag⟩ := afterHead (child.stmt fun _ => front.none growsStmt) h
-      (act := true) (d := d) (stmt := stmt) head
+      (act := act) (d := d) (stmt := stmt) head
     cases trace with
     | cons run _ more =>
-      change (Check.stepStmtAt _ _).run _ = _ at run
       rw [head] at run
       cases run
       exact slot.protect prior (flag.trans active) rest more
 
-private theorem SuffixWrite.guard {s : Span} {v}
-    (run : (Check.exprAt d e (some .bool)).run b = .ok (v,z)) :
-    SuffixWrite true ret (d+1) b (.require e s :: xs) tail e z where
-  cost n := by rw [suffixCons,statements]; exact Cost.seq (costRoot _ _) growsSuffix
+private theorem SuffixWrite.predicate {parent : SExpr} {out : St} {v}
+    (run : (Check.exprAt d parent (some ret)).run b = .ok (v,out))
+    (child : InsideValue b out parent e z) :
+    SuffixWrite false ret d b [] parent e z where
+  cost n := by rw [suffixNil]; exact child.cost n
   protect := by
-    intro mode n u out k h active room trace
+    intro mode n u actual k h active room trace
+    rw [suffixNil] at room
+    cases trace with
+    | value test =>
+      rw [run] at test
+      cases test
+      exact child.protect h active room
+
+private theorem SuffixWrite.guard {parent : SExpr} {out : St} {s : Span} {v}
+    (run : (Check.exprAt d parent (some .bool)).run b = .ok (v,out))
+    (child : InsideValue b out parent e z) :
+    SuffixWrite true ret (d+1) b (.require parent s :: xs) tail e z where
+  cost n := by rw [suffixCons,statements]; exact Cost.seq (child.cost n) growsSuffix
+  protect := by
+    intro mode n u actual k h active room trace
     rw [suffixCons,statements] at room
-    obtain ⟨node,rest⟩ := room.split (costRoot _ _) growsSuffix
-    have saved := snapshot h active node run
+    obtain ⟨node,rest⟩ := room.split (child.cost n) growsSuffix
+    obtain ⟨held,saved⟩ := child.protect h active node
     cases trace with
     | cons _ hd more =>
       cases hd with
       | guard test =>
         rw [run] at test
         cases test
-        exact ⟨afterSuffix more (rest.none growsSuffix) saved.atNode,saved⟩
+        exact ⟨afterSuffix more (rest.none growsSuffix) held,saved⟩
 
 private theorem SuffixWrite.returned {a : St} {v} (ordinary : BodyExpr.Ordinary e)
     (check : (Check.actionCallAt d e).run b = .ok (none,a))
@@ -252,18 +266,16 @@ private theorem committedRoot {action : Bool} {g : Graph} {model : String} {r : 
   obtain ⟨state,unit,root,_⟩ := BodySound.requestedContext entry.requested
   exact keep.survives state (unit.trans (keep.unit.trans home).symm) (root.trans owner.symm)
 
-private theorem actionPath {g : Graph} {model : String} {Γ : TyEnv} {step : Bool}
+private theorem statementPath {g : Graph} {model : String} {Γ : TyEnv} {step : Bool}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
-    (path : StmtPath rs tail step d b xs n Γ c) (act : step = true)
-    (slot : SuffixWrite true rs.state d b xs tail e z) :
+    (path : StmtPath rs tail step d b xs n Γ c)
+    (slot : SuffixWrite step (if step then rs.state else .bool) d b xs tail e z) :
     BodyStmt.TypeWrite.Survives c z e.sp := by
   induction path with
   | root entry body =>
-    subst step
     exact committedRoot history selected entry body slot
   | suffix _ head move ih =>
     have same := BodyStmt.moveCaller move
-    rw [act] at head
     have keep := ih (slot.next head)
     change BodyStmt.TypeWrite.Survives (BodyStmt.caller _) z e.sp
     rw [same]
@@ -313,9 +325,9 @@ theorem returnedEntryWrite {a s m u last out : St} {sp : Span} {Γ : TyEnv}
   obtain ⟨history⟩ := checkedHistory hc
   obtain ⟨_,_,_,run⟩ := visit.continuation
   obtain ⟨key,value⟩ := mapWrites visit prior left right later
-  exact ⟨actionPath history selected path rfl
+  exact ⟨statementPath history selected path
       (.returnedChild (by trivial) check (mapProbe check) run key),
-    actionPath history selected path rfl
+    statementPath history selected path
       (.returnedChild (by trivial) check (mapProbe check) run value)⟩
 
 end Statements
@@ -341,17 +353,17 @@ theorem visitSurvives {v : Check.V}
     | firstLet body => exact rootSlot checked selected scan entry body (.value rfl run)
     | returned body ordinary probe =>
       exact graphRoot checked selected entry body (.returned ordinary probe run)
-    | guard body => exact graphRoot checked selected entry body (.guard run)
+    | guard body => exact graphRoot checked selected entry body (.guard run (.here run))
   | predicate site => exact site.survives selected (.result rfl run)
   | guardLet site => exact site.survives selected (.matching run)
   | returned site ordinary probe =>
     obtain ⟨_,_,checked⟩ := site.checked
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact actionPath history selected site.path rfl (.returned ordinary probe run)
+    exact statementPath history selected site.path (.returned ordinary probe run)
   | guard site =>
     obtain ⟨_,_,checked⟩ := site.checked
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact actionPath history selected site.path rfl (.guard run)
+    exact statementPath history selected site.path (.guard run (.here run))
   | arithLeft parent _ _ _ _ | logicLeft parent _ _ _ _ =>
     have depth := visitDepth parent
     have eq := eq_of_beq actualEq.symm
@@ -363,14 +375,13 @@ theorem visitSurvives {v : Check.V}
     have depth := visitDepth parent
     exact other (by unfold PendingWrite; omega)
 
-/-- At the first two levels a non-Boolean collection check is a
-return, a matching guard, or the first predicate let. Recover the
-exact suffix and the committed caller in each case. -/
+/-- At statement depth, protect a descendant through the actual
+predicate or action suffix. A return also has a call probe. -/
 private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
     (selected : BodyLimits.roots st = .ok rs)
     (path : BodyExpr.ValuePath rs c d b parent w n)
     (run : (Check.exprAt d parent w).run b = .ok (v,out))
-    (shallow : ¬ PendingWrite d) (other : w ≠ some .bool)
+    (shallow : ¬ PendingWrite d)
     (same : ∀ a, (Check.actionCallAt d parent).run a = .ok (none,b) → a = b)
     (child : InsideValue b out parent e z) :
     BodyStmt.TypeWrite.Survives c z e.sp := by
@@ -384,17 +395,25 @@ private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
       exact graphRoot checked selected entry body
         (.returnedChild ordinary probe (same _ probe) run child)
     | firstLet body => exact graphRoot checked selected entry body (.firstLet run child)
-    | predicate | guard => exact False.elim (other rfl)
+    | predicate body => exact graphRoot checked selected entry body (.predicate run child)
+    | guard body => exact graphRoot checked selected entry body (.guard run child)
   | returned site ordinary probe =>
     obtain ⟨_,_,checked⟩ := site.checked
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact actionPath history selected site.path rfl
+    exact statementPath history selected site.path
       (.returnedChild ordinary probe (same _ probe) run child)
-  | predicate | guard => exact False.elim (other rfl)
+  | predicate site =>
+    obtain ⟨_,_,checked⟩ := site.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    exact statementPath history selected site.path (.predicate run child)
+  | guard site =>
+    obtain ⟨_,_,checked⟩ := site.checked
+    obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+    exact statementPath history selected site.path (.guard run child)
   | guardLet site =>
     obtain ⟨_,_,checked⟩ := site.checked
     obtain ⟨history⟩ := BodyHistory.checkedHistory checked
-    exact actionPath history selected site.path rfl (.matching run child)
+    exact statementPath history selected site.path (.matching run child)
   | arithLeft parent _ _ _ _ | logicLeft parent _ _ _ _ =>
     have depth := visitDepth parent
     have eq := eq_of_beq actualEq.symm
@@ -405,6 +424,21 @@ private theorem childAtVisit {out : St} {parent : SExpr} {v : Check.V}
   | logicRight parent _ _ _ _ =>
     have depth := visitDepth parent
     omega
+
+/-- Membership in a predicate, guard, binding or return can use
+the committed write of any child protected through its check. -/
+theorem membershipInsideAtVisit {l r : SExpr} {sp : Span} {raw mid result Φ Γ τ}
+    (here : ExprReached rs (d+2) b (.mk (.binary .in_ l r) sp) w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) :
+    WritesInside c b z (.mk (.binary .in_ l r) sp) := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  intro e post site
+  apply childAtVisit here.selected here.path run shallow _ site
+  intro a check
+  rw [Check.actionCallAt.eq_def] at check
+  simp only [_root_.Surface.Expr.k] at check
+  cases check
+  rfl
 
 private theorem completeArgument {l j : Nat} {Φ Γ τ} {p : Prop} {target : Cx}
     (input : ArgumentInput l j Φ Γ c target τ e z p)
@@ -435,14 +469,8 @@ theorem mapInsideAtVisit {pairs : List (SExpr × SExpr)} {sp : Span} {post : St}
     (shallow : ¬ PendingWrite (d+3))
     (site : InsideValue b z (.mk (.map pairs) sp) e post) :
     BodyStmt.TypeWrite.Survives c post e.sp := by
-  have other : w ≠ some .bool := by
-    intro same
-    have accepts := here.accepts .bool same
-    obtain ⟨_,_,_,kind,_⟩ := mapPairsRun here.body
-    rw [kind] at accepts
-    contradiction
   obtain ⟨_,_,_,run⟩ := here.continuation
-  exact childAtVisit here.selected here.path run shallow other (fun _ => mapProbe) site
+  exact childAtVisit here.selected here.path run shallow (fun _ => mapProbe) site
 
 /-- At a statement visit, the actual checker prefix determines
 the two operand post-states, including for inferred maps. -/
@@ -491,23 +519,16 @@ private theorem setProbe {a : St} {sp xs}
     cases check
     rfl
 
-/-- A nonempty set at statement depth preserves any recording
+/-- A set at statement depth preserves any recording
 protected through its actual checker interval. -/
 theorem setInsideAtVisit {xs : List SExpr} {sp : Span} {post : St}
     {raw mid result Φ Γ τ}
     (here : ExprReached rs (d+1) b (.mk (.set xs) sp) w raw mid result z n Φ Γ c τ)
-    (items : xs ≠ [])
     (shallow : ¬ PendingWrite (d+3))
     (site : InsideValue b z (.mk (.set xs) sp) e post) :
     BodyStmt.TypeWrite.Survives c post e.sp := by
-  obtain ⟨_,_,_,kind⟩ := nonemptySetRun items here.body
-  have other : w ≠ some .bool := by
-    intro same
-    have accepts := here.accepts .bool same
-    rw [kind] at accepts
-    contradiction
   obtain ⟨_,_,_,run⟩ := here.continuation
-  exact childAtVisit here.selected here.path run shallow other (fun _ => setProbe) site
+  exact childAtVisit here.selected here.path run shallow (fun _ => setProbe) site
 
 /-- Use the committed write at the checker-selected occurrence,
 including an element checked before the loop and reused later. -/
@@ -524,7 +545,7 @@ theorem setChildrenAtVisit {l : Nat} {xs : List SExpr} {sp : Span}
     cases op with
     | reused found skip find read => exact .reused found skip find read.checked
     | fresh diff read => exact .fresh diff read.checked
-  exact setInsideAtVisit here (by rintro rfl; contradiction) shallow
+  exact setInsideAtVisit here shallow
     (setElementInside here.toTrace hit init loop order prior checked last)
 
 private theorem collectionWrite {raw mid v n Φ Γ τ}
@@ -550,9 +571,9 @@ theorem LiteralTree.collection {l : Nat} {raw mid result Φ Γ τ}
   | atom leaf _ => exact False.elim (group leaf)
   | set plain _ =>
     apply scannedSetLiteral here plain keep scan
-    intro j eq items
+    intro j eq _
     subst d
-    exact tree.setInputs here.toTrace fun site => setInsideAtVisit here items shallow site
+    exact tree.setInputs here.toTrace fun site => setInsideAtVisit here shallow site
   | map plain _ _ =>
     apply scannedMapLiteral here plain keep scan
     exact tree.mapInputs here.toTrace fun site => mapInsideAtVisit here shallow site
