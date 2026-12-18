@@ -3751,6 +3751,21 @@ theorem middleProbeExhausted {visit : BodyLimits.ValueVisit} {a : BodyLimits.Sca
     (left := [.mk p (.in_ e) sp]) (p := p) (sp := sp) (e := e) scan rfl (by simp) read rfl
   exact (by decide : ¬ closedCost (.set (.set .bool)) ≤ 4) (scannedClosedCost size)
 
+/-- Raising the probe budget preserves both successful enumeration
+and the refusal that selects the symbolic union for a listed type. -/
+theorem raisedProbe (Γ : TyEnv) (c : Cx) (k : Nat) :
+    tyDom (k+5) .empty Γ c (.set (.set .bool)) = tyDom 5 .empty Γ c (.set (.set .bool)) ∧
+    tyDom (k+5) .empty Γ c (.option .bool) = tyDom 1 .empty Γ c (.option .bool) := by
+  obtain ⟨_,_,hit⟩ := (nestedProbeBudget Γ c).2
+  constructor
+  · apply Fuel.domain (by omega)
+    rw [hit]
+    exact nofun
+  · apply Fuel.domain (by omega)
+    rw [tyDom.eq_def]
+    exact fun bad => (by decide : "translator: a binder over this type" ≠ exhausted)
+      (Except.error.inj bad)
+
 /-- A singleton map checks the expression domain against the map's
 key type and the value against its value type. The general binder loop
 would check the domain without this key expectation. -/
@@ -4215,6 +4230,7 @@ theorem tupleValueContexts :
     ``setLayout, ``finalBinder, ``setComprehension, ``keyFields,
     ``closedDomain, ``closedBudget, ``nestedProbeBudget, ``scannedClosedCost, ``nestedProbeScan,
     ``unionSizeAtPrefix, ``middleProbeExhausted,
+    ``Fuel.domain, ``raisedProbe,
     ``UnionPrefix.separate, ``unionBinders, ``twoBinderProjection,
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,

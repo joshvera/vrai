@@ -1,5 +1,14 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 201, lift completed domain probes to larger budgets
+
+`Fuel.domain` projects the existing adjacent-budget induction
+for `tyDom`. Only a completed call can be lifted. A refusal stays
+the same refusal, so a retry can still choose the symbolic union.
+`raisedProbe` checks both a nested powerset and an option at
+larger budgets. The quantifier audit verified 697 reports and
+all 53 gate markers.
+
 ## Checkpoint 200, supply named literal inputs throughout a set comprehension
 
 `namedProjectionInputs` supplies `UnionInputs` for all named

@@ -390,6 +390,14 @@ theorem atType {Φ Γ cx k k' τ e t} (le : k ≤ k')
   (stable (fun n => trAt n Φ Γ cx τ e) (fun n => (steps n).trAt Φ Γ cx τ e)
     le (by rw [hit]; exact nofun)).trans hit
 
+/-- A typed union can revisit the same domain with a larger budget.
+Keep completed refusals as well as successes, since the caller may
+select the symbolic union after a refusal. -/
+theorem domain {Φ Γ cx k k' t} (le : k ≤ k')
+    (done : tyDom k Φ Γ cx t ≠ fuelErr) :
+    tyDom k' Φ Γ cx t = tyDom k Φ Γ cx t :=
+  stable (fun n => tyDom n Φ Γ cx t) (fun n => (steps n).tyDom Φ Γ cx t) le done
+
 theorem block {Φ Γ cx k k' ss e} (le : k ≤ k')
     (done : trBlock k Φ Γ cx ss e ≠ fuelErr) :
     trBlock k' Φ Γ cx ss e = trBlock k Φ Γ cx ss e :=
