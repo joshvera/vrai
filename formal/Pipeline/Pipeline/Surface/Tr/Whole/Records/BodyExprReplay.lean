@@ -901,6 +901,48 @@ theorem ReplayOperand.notProjection {g model}
       ((BodyRecords.bodyInterval trace).trans later) (by rw [arg]; rfl) seen (by omega)).2
     exact readyOfValue (by simp [_root_.Surface.Expr.k]) ⟨_,negation plain ok⟩
 
+/-- Retain the charge at the conditional itself, including a marker
+installed by an enclosing projection. The scanner then pays for the
+two expected-type checks and the then-block at the same depth. -/
+theorem replayIfScan {yes other}
+    (scan : Scanned j c n (.value (.mk (.if_ x yes (some other)) s))) :
+    IfScan (j-1) c (n - charge c s - 1) x yes other := by
+  obtain ⟨q,rfl,job,atType,_⟩ := BodyRecords.contextOf c
+  have ok := (job _ _ _).mpr scan
+  cases j with
+  | zero => contradiction
+  | succ j =>
+    obtain ⟨_,_,rest⟩ := splitRun ok
+    obtain ⟨_,_,passed⟩ := splitRun rest
+    obtain ⟨_,test,branches⟩ := splitRun passed
+    obtain ⟨_,block,tail⟩ := splitRun branches
+    have testScan := (atType j (n - charge q s - 1) x).mp test
+    exact ⟨ScanTrace.atTypeRoom testScan,testScan,(job _ _ _).mp block,(atType _ _ _).mp tail⟩
+
+/-- Recover the guard from the first branch the checker actually
+visited. Cross the then-block and the rest of the chain before using
+the final recording, even when a sibling supplied the initial hint. -/
+theorem IfFirst.replayGuard {g model yes other w hint u r v z}
+    {mark : Option (Nat × Nat × Nat)}
+    (first : IfFirst i b w x yes other u hint r)
+    (parent : Enclosed rs c (i+4) b (.mk (.if_ x yes (some other)) s) w)
+    (body : (Check.exprBodyAt (i+2) (.mk (.if_ x yes (some other)) s) w).run b = .ok (v,z))
+    (later : BodyHistory.Pass.During z st)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs)
+    (frame : Frame st b Γ c) (facts : VisitFacts b st c.unit)
+    (scan : IfScan j c n x yes other) (room : n ≤ k)
+    (child : ∀ {a}, IfPrefix i b w x yes other a hint →
+      Frame st a Γ c → VisitFacts a st c.unit → ProjectionReplay rs a c Γ Φ x) :
+    ∃ t, trAt k Φ Γ {c with met := mark} .bool x = .ok t := by
+  obtain ⟨_,_,_,start,guard,_⟩ := first
+  obtain ⟨_,_,block,after⟩ := start.blockAfter guard body
+  have step := ((BodyHistory.Pass.step i).blockAt _ _).progress (b := true) block
+  have edge := parent.anchored.ifGuard start guard
+  have fr := frame.transport start.preserves
+  exact ProjectionReplay.guard (child start fr (facts.advance start.progress)) checked selected fr edge guard
+    (step.during.trans (after.trans later)) scan room
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)

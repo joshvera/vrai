@@ -173,7 +173,7 @@ open BodyHistory.Pass (Progress Safe step)
 private theorem exprProgress {x w v} (run : (Check.exprAt d x w).run b = .ok (v,a)) :
     Progress true b a := ((step d).exprAt x w).progress run
 
-private theorem IfPrefix.progress {w test yes other hint}
+theorem IfPrefix.progress {w test yes other hint}
     (start : IfPrefix d b w test yes other a hint) : Progress true b a := by
   obtain ⟨_,_,_,_,seed⟩ := start
   cases seed with
