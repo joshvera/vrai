@@ -803,6 +803,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``scalarConversion,
     ``ConstantPairs.numericConversion,
     ``NumberReplay.sub,
+    ``bitwiseAt,
+    ``NumberReplay.bitwise,
     ``NumberReplay.binary,
     ``ConstantPairs.source,
     ``ConstantArithmeticChain.replay,

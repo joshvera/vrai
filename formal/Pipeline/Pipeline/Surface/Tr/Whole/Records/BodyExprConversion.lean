@@ -644,6 +644,26 @@ theorem NumberReplay.sub {q key item l r}
       exact left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) ls
         (fun regular seen => il left lp regular seen le)
 
+theorem NumberReplay.bitwise {q key item op l r}
+    (kind : ScalarOp op false) (il : NumberReplay q key item Φ Γ l)
+    (ir : NumberReplay q key item Φ Γ r) : NumberReplay q key item Φ Γ (.mk (.binary op l r) s) := by
+  intro τ j n m mark step pairs _ scan room
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+  | succ j =>
+    obtain ⟨⟨sign,width,rfl⟩,read,left,rl,right⟩ := step.bitwise kind
+    have plain := pairs.plain .bits read (BodyLimits.Failure.valueSite scan).1
+    obtain ⟨k,rfl,ls,rs⟩ := ConstantNumber.scan (.inr (.inl ⟨_,kind⟩)) scan
+    obtain ⟨lp,rp⟩ := pairs.split .binary
+    obtain ⟨fuel,rfl⟩ : ∃ fuel, m = fuel+3 := ⟨m-3,by omega⟩
+    have le : k ≤ fuel := by omega
+    let cx := BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit
+    obtain ⟨_,lhs⟩ := left.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) ls
+      (fun regular seen => il left lp regular seen le)
+    obtain ⟨_,rhs⟩ := right.argument (Φ := Φ) (Γ := Γ) (c := cx) (m := fuel) rs
+      (fun regular seen => ir right rp regular seen le)
+    exact bitwiseAt (c := cx) kind plain rl lhs rhs
+
 theorem NumberReplay.binary {q key item op l r}
     (kind : Arithmetic op) (il : NumberReplay q key item Φ Γ l)
     (ir : NumberReplay q key item Φ Γ r) : NumberReplay q key item Φ Γ (.mk (.binary op l r) s) := by
@@ -652,7 +672,7 @@ theorem NumberReplay.binary {q key item op l r}
   | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
   | succ j =>
     obtain ⟨t,source,layout,dispatch,left,right,read⟩ := step.binary kind
-    obtain ⟨k,rfl,ls,rs⟩ := ConstantNumber.scan kind scan
+    obtain ⟨k,rfl,ls,rs⟩ := ConstantNumber.scan (.inr (.inr kind)) scan
     obtain ⟨lp,rp⟩ := pairs.split .binary
     refine constantArithmeticValue (k := k) room ?_ ?_
     · apply pairs.numericConversion (BodyLimits.Failure.valueSite scan).1

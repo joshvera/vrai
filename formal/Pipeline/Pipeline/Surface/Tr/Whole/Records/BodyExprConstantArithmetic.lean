@@ -439,27 +439,29 @@ variable {j m n : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
 
 /-- Unlike Boolean operands, an arithmetic operand may be an immediate
 bit-vector literal. Keep the expected-type scans, including at fuel one. -/
-theorem ConstantNumber.scan (kind : Arithmetic op)
+theorem ConstantNumber.scan (kind : BodyStmt.Binary.Both op)
     (passed : visit (j+1) q n (.value (.mk (.binary op l r) s)) = .ok ()) :
     ∃ k, n = charge q s + (k+3) ∧
       expected j q (k+1) l = .ok () ∧ expected j q (k+1) r = .ok () := by
-  have other : op ≠ .in_ := by cases kind <;> decide
-  obtain ⟨site,room⟩ := valueSite passed
-  simp only [_root_.Surface.Expr.sp] at site room
-  rw [Form.run (.binary other) site room] at passed
-  have children :
-      (expected j q (valueBudget q n s - 1) l >>= fun _ =>
-       expected j q (valueBudget q n s - 1) r) = .ok () := by
-    cases kind <;> exact passed
-  obtain ⟨_,left,right⟩ := BodyLimits.splitRun children
-  cases eq : valueBudget q n s - 1 with
-  | zero =>
-    obtain ⟨_,fail⟩ := BodyLimits.Failure.expectedZero (d := j) (c := q) (e := l)
-    rw [eq,fail] at left
-    contradiction
-  | succ k =>
-    rw [eq] at left right
-    exact ⟨k,by unfold valueBudget at eq; omega,left,right⟩
+  obtain ⟨pos,left,right⟩ := BodyStmt.Binary.operands kind passed
+  obtain ⟨k,budget⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
+  rw [budget] at left right
+  exact ⟨k,by omega,left,right⟩
+
+/-- A fixed-width operand can be an immediate literal. Both arguments
+use trAt even when the scan leaves no fuel for a separate value visit. -/
+theorem bitwiseAt {sign width k} {a b : Tm Φ Γ (.bv sign width)}
+    (kind : ScalarOp op false) (plain : c.wantAtRec c.unit s = none)
+    (read : RecordedLayout c l.sp (.bv sign width))
+    (lhs : trAt (k+1) Φ Γ c (.bv sign width) l = .ok a)
+    (rhs : trAt (k+1) Φ Γ c (.bv sign width) r = .ok b) :
+    Ready (k+3) Φ Γ c (.mk (.binary op l r) s) (.bv sign width) := by
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  have bits : (bvAt c l.sp <|> bvAt c r.sp) = some (sign,width) := by
+    unfold RecordedLayout at read
+    rw [bvAt,read]; rfl
+  cases kind <;> rw [tr,plain,trBinary] <;>
+    simp only [bits,lhs,rhs] <;> exact ⟨_,rfl⟩
 
 theorem ConstantNumber.argument (step : ConstantNumber q x τ)
     (passed : expected j q (n+1) x = .ok ())

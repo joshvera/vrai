@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 365
+# F0019 expression induction, #440 checkpoint 366
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 366, XOR and shift translation
+
+`NumberReplay.bitwise` derives conversion absence from the recorded
+fixed-width result and uses the two expected-type scans, including
+immediate arguments at the minimum budget. Arithmetic and bitwise
+operands now share `BodyStmt.Binary.operands` through
+`ConstantNumber.scan`. The next step is syntax induction.
 
 ### Checkpoint 365, paired bitwise constant operands
 
