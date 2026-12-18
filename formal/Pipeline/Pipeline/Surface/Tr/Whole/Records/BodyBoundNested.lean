@@ -17,6 +17,10 @@ private theorem display (ty : Check.Ty) : Keeps (· = s) (Check.showTy ty) := by
   all_goals try unfold Check.defOf
   all_goals lexical_effect
 
+theorem shownTypes {tys : List Check.Ty} {names}
+    (run : (tys.mapM Check.showTy).run s = .ok (names,t)) : t = s :=
+  BodyExpr.Lexical.listMap (fun a _ => display a) rfl run
+
 private theorem resultPreserves {l r}
     (ok : (Check.resultTy l r).run s = .ok (ty,t)) : t.boundExprs = s.boundExprs := by
   unfold Check.resultTy at ok

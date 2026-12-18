@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyBoundNested
+import Pipeline.Surface.Tr.Whole.Records.BodyBoundGeneric
 import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRange
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
 
