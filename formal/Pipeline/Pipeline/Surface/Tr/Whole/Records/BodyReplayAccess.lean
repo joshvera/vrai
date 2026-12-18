@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyReplayPath
 
-/-! F0019, #440. Follow a repeated field or index receiver. Each key
+/-! F0019, #440. Follow repeated projections, unary operations and indices. Each key
 is checked against the type inferred for its own collection visit. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.StatementSlot
 open _root_.Surface
@@ -11,6 +11,33 @@ open Operand
 
 variable {c : ScanCx} {b u a z h q t : St} {x y r : Expr} {s : Span} {f : Ident}
   {w w' : Option Check.Ty} {i j n : Nat} {leaf : Child} {err : BodyLimits.Problem}
+
+variable {kind : ExprKind}
+
+/-- The two parent visits may use different expected types. Projection
+and unary operands are inferred without an expectation on both passes. -/
+theorem TwiceAt.single (twice : TwiceAt c (.mk kind s) w w') (form : Single kind x)
+    (scan : ∀ a, kind ≠ .unary .neg (.mk (.int a) x.sp)) : TwiceAt c x none none := by
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,reg⟩ := twice
+  obtain ⟨_,_,_,first,body,post⟩ := checkedBody one
+  obtain ⟨_,_,_,second,body',post'⟩ := checkedBody two
+  obtain ⟨_,left⟩ := form.visit scan body
+  obtain ⟨_,right⟩ := form.visit scan body'
+  refine ⟨_,_,_,_,_,_,_,_,left,right,reg.registry,reg.ready,reg.priorValid,reg.valid,
+    reg.home,reg.owner,post.trans reg.between,reg.sameUnit,reg.sameFlag,reg.sameOwner,
+    post'.trans reg.tables,?_⟩
+  intro y t slot
+  obtain ⟨cost,child,proper⟩ := form.enclose (sp := s) (y := y) slot.cost
+  apply reg.keep
+  refine ReplaySlot.wrap ⟨slot.later,cost,?_⟩ proper first body second body'
+  intro mode m k start active room
+  exact slot.protect start active (child m room)
+
+theorem TwiceAt.singlePath (twice : TwiceAt c (.mk kind s) w w') (form : Single kind x)
+    (path : ChildPath i (.job c n (.value (.mk kind s))) j leaf) (gap : Frontier err j leaf) :
+    TwiceAt c x none none ∧ ∃ k fuel, i = k+1 ∧ ChildPath k (.job c fuel (.value x)) j leaf := by
+  obtain ⟨scan,rest⟩ := form.child path gap
+  exact ⟨twice.single form scan,rest⟩
 
 theorem TwiceAt.index (twice : TwiceAt c (.mk (.index x r) s) w w') :
     TwiceAt c x none none ∧ ∃ k k', TwiceAt c r (some k) (some k') := by

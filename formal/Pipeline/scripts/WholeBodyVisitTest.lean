@@ -2044,6 +2044,58 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
           | throw <| IO.userError "indexed receiver skipped the derived body or used the caller key"
   IO.println "Checked repeated direct and derived fields with sequence and Boolean map indices"
 
+-- A method receiver can contain a projected map key. An i8 minimum
+-- is immediate, but a suffixed bitvector still visits its operand.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let part := fun i => Expr.mk (.component (read "p" 3) i ⟨5,6⟩) ⟨3,6⟩
+  let byte := Expr.mk (.bitVec "1u8") ⟨3,6⟩
+  let examples := [(Check.Ty.int, UnaryOp.neg, part 0), (.bool,.not,part 1),
+    (.bv true 8,.neg,.mk (.int 128) ⟨3,6⟩), (.bv false 8,.neg,byte), (.bv false 8,.not,byte)]
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  for (dest,op,arg) in examples do
+    let .ok (_,bound) := (do
+      Check.bind "p" (.tuple [.int,.bool])
+      Check.bind "m" (.map dest (.seq .int))).run emptyContext.st
+      | throw <| IO.userError "binding the tuple and map failed"
+    let key := Expr.mk (.unary op arg) ⟨2,6⟩
+    let indexed := Expr.mk (.index (read "m" 0) key) ⟨0,7⟩
+    let root := Expr.mk (.method indexed ⟨"len",8,11⟩ []) ⟨0,13⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "unary key did not take the negative probe"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "unary key failed during the second receiver visit"
+      let skipped := arg.k matches .int _
+      for state in [probed,done] do
+        unless BodyLimits.typed (cx state) key.sp == some dest &&
+            BodyLimits.typed (cx state) arg.sp == (if skipped then none else some dest) do
+          throw <| IO.userError "unexpected recording for the unary key or operand"
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let marked := {done with monoClash := done.monoClash.insert ("caller",0,3,6)}
+      if op == .not && Check.isBv dest then
+        for st in [done,marked] do
+          let .error ⟨.limit .bitNot,0,"caller",⟨2,6⟩,_⟩ := scan st
+            | throw <| IO.userError "bitvector inversion should stop before the conflicting operand"
+        continue
+      let .ok () := scan done
+        | throw <| IO.userError "recorded unary key was refused"
+      if let .component .. := arg.k then
+        replayRead probed root "p" ⟨3,4⟩
+      if skipped then
+        let .ok () := scan marked
+          | throw <| IO.userError "the signed minimum visited the skipped magnitude"
+        let .error ⟨.limit .siteConflict,0,"caller",⟨2,6⟩,_⟩ :=
+            scan {marked with monoClash := marked.monoClash.insert ("caller",0,2,6)}
+          | throw <| IO.userError "the signed minimum skipped the unary expression itself"
+      else
+        let .error ⟨.limit .siteConflict,0,"caller",⟨3,6⟩,_⟩ := scan marked
+          | throw <| IO.userError "unary replay skipped a required operand"
+  IO.println "Checked repeated tuple projections, unary keys and skipped signed magnitudes"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -2687,6 +2739,10 @@ end Bindings
     ``StatementSlot.TwiceAt.pathChild,
     ``Operand.indexExpected,
     ``StatementSlot.checkedBody,
+    ``Operand.Single.enclose,
+    ``Operand.Single.child,
+    ``StatementSlot.TwiceAt.single,
+    ``StatementSlot.TwiceAt.singlePath,
     ``StatementSlot.TwiceAt.index,
     ``StatementSlot.TwiceAt.indexPath,
     ``StatementSlot.ReplaySlot.field,
