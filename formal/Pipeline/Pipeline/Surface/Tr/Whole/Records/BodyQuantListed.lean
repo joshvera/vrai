@@ -537,6 +537,20 @@ theorem closedAtoms (what : String) (offset count : Nat) :
 
 end Listed
 
+/-- The outer union probe may quote the atoms after installing a
+domain variable. Its length still equals the number of labels in
+the declaration used by tyDom. -/
+theorem atomOuterCount {id : Nat} {name labels} (Δ : TyEnv)
+    (decl : c.st.types[id]? = some ⟨name,.atoms labels⟩) :
+    ∃ xs, outerElems (n+1) Φ Γ c (.def_ id) .atom Δ = .ok xs ∧ xs.length = labels.length := by
+  let base := (c.st.atomBases.lookup labels).getD 0
+  obtain ⟨xs,run,len⟩ := closedCount (Listed.closedAtoms (Φ := Φ) (Γ := Γ)
+    "a comprehension's outer binder" base labels.length) Δ
+  refine ⟨xs,?_,by simpa only [List.length_map,List.length_range] using len⟩
+  rw [outerElems,tyDom.eq_def]
+  simp only [decl,Bind.bind,Except.bind,pure,Except.pure]
+  exact run
+
 /-- Inside a listed product or sum, the nominal atom domain is
 evaluated and quoted. Each label contributes exactly one value,
 even if another type has labels of the same name. -/

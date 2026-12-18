@@ -23,7 +23,7 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 
 -- State::test projects x in the first unannotated let. When a second
 -- binder shadows x, its name and domain have distinct source spans.
-private def sample (bs : List Binder) (nominals : List Item) : Graph :=
+private def sample (bs : List Binder) (nominals : List Item) (settings : List ModelEntry) : Graph :=
   let rhs := Expr.mk (.setOf (.mk (.path (path "x" 389)) ⟨389,390⟩) bs none) ⟨388,442⟩
   let pred : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
     .mk [.let_ (.mk (.path (path "s" 383)) ⟨383,384⟩) none rhs ⟨379,443⟩]
@@ -40,7 +40,7 @@ private def sample (bs : List Binder) (nominals : List Item) : Graph :=
     .struct ⟨ident "State" 33,[],[⟨ident "x" 41,ty "Int" 45,⟨41,60⟩⟩],[],⟨26,62⟩⟩,
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
             tyArgs := [], span := ⟨63,451⟩, items := [init,next,pred] },
-    .model ⟨ident "demo" 475,none,[entry "init" 482,entry "next" 510,test],⟨469,580⟩⟩]
+    .model ⟨ident "demo" 475,none,[entry "init" 482,entry "next" 510] ++ settings ++ [test],⟨469,580⟩⟩]
   ⟨"sets.spock",".",["demo"],[("demo",none)],[⟨"sets.spock",some "sets",⟨items ++ nominals⟩⟩]⟩
 
 #eval show IO Unit from do
@@ -75,11 +75,14 @@ private def sample (bs : List Binder) (nominals : List Item) : Graph :=
     ("nominal row",[typed (ty "Row" 400),binder 426],some (.def_ 1)),
     ("nominal variant",[typed (ty "Tag" 400),binder 426],some (.def_ 2)),
     ("computed range",[typed interval,binder 426],none)]
-  for (label,bs,expected) in cases do
-    let more := match expected with
-      | some (.def_ _) => [row,tag]
-      | _ => []
-    let st ← IO.ofExcept ((Check.checkModel (sample bs more) "demo" true).mapError (·.msg))
+  let check (label : String) (bs : List Binder) (expected : Option Check.Ty)
+      (atoms : Option (List Ident)) : IO Unit := do
+    let (more,settings) := match atoms,expected with
+      | some labels,_ => ([Item.type ⟨ident "Hue" 605,[],.atoms,⟨598,610⟩⟩],
+          [ModelEntry.atoms (ident "Hue" 535) labels ⟨530,549⟩])
+      | none,some (.def_ _) => ([row,tag],[])
+      | _,_ => ([],[])
+    let st ← IO.ofExcept ((Check.checkModel (sample bs more settings) "demo" true).mapError (·.msg))
     let .ok rs := BodyLimits.roots st | throw <| IO.userError "missing request roots"
     let [test] := rs.tests | throw <| IO.userError "expected one requested predicate"
     let r := test.val
@@ -102,7 +105,12 @@ private def sample (bs : List Binder) (nominals : List Item) : Graph :=
       let .range low high := actual | throw <| IO.userError "expected range keys"
       unless BodyLimits.boundValue c low == some 1 && BodyLimits.boundValue c high == some 7 do
         throw <| IO.userError "expected bounds 1 and 1 + 2 * 3"
-    if let .def_ _ := actual then
+    if let some labels := atoms then
+      let some (Check.TypeDef.mk _ (.atoms names)) := st.types[1]?
+        | throw <| IO.userError "missing atom declaration"
+      unless names == labels.map (·.text) && c.patTyRec c.unit ⟨426,427⟩ == some .bool do
+        throw <| IO.userError s!"wrong atom labels or inner binder ({label})"
+    else if let .def_ _ := actual then
       let some ⟨_,.struct [⟨"a",.bool⟩,⟨"b",.option .bool⟩]⟩ := st.types[1]?
         | throw <| IO.userError "wrong row fields"
       let some ⟨_,.variant [⟨"Empty",[]⟩,⟨"Full",[⟨"0",.def_ 1⟩]⟩]⟩ := st.types[2]?
@@ -110,17 +118,24 @@ private def sample (bs : List Binder) (nominals : List Item) : Graph :=
     if let .mk _ (.type _) _ :: _ :: _ := bs then
       let Γ := Pipeline.Model.selfTy layout
       let σ ← IO.ofExcept (c.lay actual)
-      match actual, BodyQuant.outerElems 995 .empty Γ c actual σ Γ with
+      let Δ := Γ.extend (c.temp "mapDomain") (.set σ)
+      match actual, BodyQuant.outerElems 995 .empty Γ c actual σ Δ with
       | .range .., .ok xs =>
         unless xs.length == 7 do throw <| IO.userError s!"expected 7 integers, got {xs.length}"
       | .bool, .ok [_,_] => pure ()
+      | .def_ 1, .ok xs =>
+        let some labels := atoms | throw <| IO.userError "unexpected direct row enumeration"
+        unless xs.length == labels.length do
+          throw <| IO.userError s!"expected {labels.length} atoms, got {xs.length}"
       | .map .., .ok xs =>
         -- For each Boolean key, omit it or choose one of four sets.
         unless xs.length == 25 do throw <| IO.userError s!"expected 25 maps, got {xs.length}"
-      | .tuple .., .error msg | .option .., .error msg | .def_ .., .error msg =>
+      | .def_ _, .error msg | .tuple .., .error msg | .option .., .error msg =>
+        if atoms.isSome && actual == .def_ 1 then throw <| IO.userError "atom probe refused"
         if msg == exhausted then throw <| IO.userError s!"listed probe exhausted ({label})"
         let xs ← IO.ofExcept (tyVals 994 .empty Γ c actual σ)
         let count := match actual with
+          | .option (.tuple [.bool,.def_ 1]) => 1 + 2 * (atoms.getD []).length
           | .option (.tuple _) => 5
           | .option _ => 3
           | .def_ 1 => 6
@@ -132,6 +147,14 @@ private def sample (bs : List Binder) (nominals : List Item) : Graph :=
     let .ok ⟨.set .bool,_⟩ := tr 997 .empty (Pipeline.Model.selfTy layout) c rhs
       | throw <| IO.userError s!"initializer did not translate ({label})"
     let _ ← IO.ofExcept (trModel st)
+  for (label,bs,expected) in cases do check label bs expected none
+  let pair := TypeExpr.mk (.tuple [ty "Bool" 408,ty "Hue" 413]) ⟨407,417⟩
+  let nested := TypeExpr.mk (.path (path "Option" 400) [pair]) ⟨400,418⟩
+  for labels in [[],[ident "A" 541,ident "B" 543,ident "C" 545]] do
+    check "direct atoms" [typed (ty "Hue" 400),binder 426] (some (.def_ 1)) (some labels)
+    check "nested atoms" [typed nested,binder 426]
+      (some (.option (.tuple [.bool,.def_ 1]))) (some labels)
+  IO.println "Verified direct and nested atom binders with empty and populated domains"
   IO.println "Verified selected singleton and shadowing set initializers"
   IO.println "Verified mixed typed and literal union binders"
 
@@ -897,6 +920,17 @@ private theorem atomProjectionDomain {c : Cx}
   · exact .bool
   exact .atoms decl
 
+/-- An empty atom domain succeeds under the actual probe temporary
+with the last available tyDom dispatch. -/
+private theorem emptyAtomProbe {c : Cx} {id : Nat} {name : String}
+    {Φ : FnTyEnv} {Γ : TyEnv} (decl : c.st.types[id]? = some ⟨name,.atoms []⟩) :
+    outerElems 1 Φ Γ c (.def_ id) .atom
+      (Γ.extend (c.temp "mapDomain") (.set .atom)) = .ok [] := by
+  obtain ⟨xs,read,len⟩ := atomOuterCount (n := 0) (Φ := Φ) (Γ := Γ)
+    (Γ.extend (c.temp "mapDomain") (.set .atom)) decl
+  rw [List.eq_nil_of_length_eq_zero len] at read
+  exact read
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -948,6 +982,7 @@ private theorem atomProjectionDomain {c : Cx}
     ``Listed.closedAtoms, ``twoAtomValues,
     ``ListedValues.atoms, ``listedAtomPair, ``atomValuesShort,
     ``atomProjectionDomain,
+    ``atomOuterCount, ``emptyAtomProbe,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

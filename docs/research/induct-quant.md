@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 220, check atom probes under the union temporary
+
+`atomOuterCount` transfers the exact label count into the quote
+environment of an outer probe. An empty atom type already succeeds
+at fuel one. The selected predicate checks now quote under the
+`mapDomain` temporary and run the full translation with a shadowing
+literal binder. With zero and three atom labels the direct probe
+returns zero and three values. The optional pair has one and seven
+values. Both pattern recordings are checked. The integration audit
+verified 144 reports.
+
+The public `ResumingReads` and `firstLetReads` in `BodyQuantDomainWant`
+are available to the statement family. Their signatures are unchanged.
+
+Open work includes `ListedValues` for ranges and nested set and map
+fields, general computed `EndpointInput`, the remaining
+`ProjectionInputs.body` cases and the general `ExpressionInputs`,
+`BindingInputs` and `ActionInputs` of `soundOfChildren`. Pattern replay
+across declarations awaits the shared #440 change.
+
 ## Checkpoint 219, supply projection inputs from recorded atom types
 
 The local shape judgments now cover Boolean and atom leaves. They
