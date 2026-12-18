@@ -4,7 +4,8 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Slots
 open _root_.Surface
 open BodyLimits.Occurrence
 open _root_.Surface.Check (St M)
-variable {α β κ : Type} [Support α] [Support β] {n : Focus}
+variable {ρ : Bool}
+variable {α β κ : Type} [Support α] [Support β] {n : FocusAt ρ}
 
 namespace Good
 

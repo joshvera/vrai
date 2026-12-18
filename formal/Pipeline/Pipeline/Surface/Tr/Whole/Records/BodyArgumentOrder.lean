@@ -66,7 +66,7 @@ theorem order {vs}
 argument list. Track their effect on an arbitrary protected slot. -/
 structure Frame (b z : St) : Prop where
   progress : Pass.Progress true b z
-  safe : ∀ {k}, State k b → State k z
+  safe : ∀ {k : Focus}, State k b → State k z
 
 variable {α β : Type} {a : St}
 
@@ -75,7 +75,7 @@ theorem Frame.trans (h : Frame b a) (k : Frame a z) : Frame b z :=
   ⟨h.progress.trans k.progress,fun s => k.safe (h.safe s)⟩
 
 theorem frame [Support α] {p : M α} {v}
-    (early : Pass.Safe p) (later : ∀ {k}, Slots.Safe k p)
+    (early : Pass.Safe p) (later : ∀ {k : Focus}, Slots.Safe k p)
     (run : p.run b = .ok (v,z)) : Frame b z :=
   ⟨early.progress run,fun h => (later h run).1⟩
 
@@ -90,7 +90,7 @@ namespace Covers
 variable {p : M α} {f : α → M β}
 
 theorem before [Support α] [Index.Bound α] (index : Index.Safe n p)
-    (early : Pass.Safe p) (later : ∀ {k}, Slots.Safe k p)
+    (early : Pass.Safe p) (later : ∀ {k : Focus}, Slots.Safe k p)
     (next : ∀ x m, n ≤ m → Index.Good m x → Covers m args (f x)) :
     Covers n args (p >>= f) := by
   intro b le valid v z run
@@ -106,7 +106,7 @@ theorem read {f : St → M α}
   fun {b} le valid => next b le valid (Index.Extent.refl _) valid
 
 theorem after [Support β] (hit : Covers n args p)
-    (early : ∀ x, Pass.Safe (f x)) (later : ∀ {k} x, Slots.Safe k (f x)) :
+    (early : ∀ x, Pass.Safe (f x)) (later : ∀ {k : Focus} x, Slots.Safe k (f x)) :
     Covers n args (p >>= f) := by
   intro b le valid v z run
   obtain ⟨x,_,start,post⟩ := bindRun run
@@ -144,7 +144,7 @@ theorem selfCall {v : V} {m : Ident} {key : String} {out}
 
 theorem viaSelf {v : V} {m : Ident} {key : String} {f : Option V → M V}
     (none : ∀ (b z : St) (a : V), (f .none).run b ≠ .ok (a,z))
-    (some : ∀ x, Pass.Safe (f (.some x))) (safe : ∀ {k} x, Slots.Safe k (f (.some x))) :
+    (some : ∀ x, Pass.Safe (f (.some x))) (safe : ∀ {k : Focus} x, Slots.Safe k (f (.some x))) :
     Covers n args (Check.selfCallAt d v m key args s >>= f) := by
   intro b le valid a z run
   obtain ⟨x,_,first,last⟩ := bindRun run
@@ -179,7 +179,7 @@ theorem branch {q : Prop} [Decidable q] {p' : M α}
 /-- The maps intrinsic checks its two set arguments directly, in order. -/
 theorem pair {x y : Expr} {i j} {f : V → V → M V}
     (early : ∀ a b, Pass.Safe (f a b))
-    (later : ∀ {k} a b, Slots.Safe k (f a b)) :
+    (later : ∀ {k : Focus} a b, Slots.Safe k (f a b)) :
     Covers n [.mk i x,.mk j y] (do
       let a ← Check.exprAt d x none
       let b ← Check.exprAt d y none
@@ -293,7 +293,7 @@ theorem named {p : _root_.Surface.Path} {sp w}
 /-- Instantiation visits the callee's type arguments before the value
 arguments. Preserve a slot when it lies outside those type arguments. -/
 def Prepared (ts : List TypeExpr) (args : List Arg) (b z : St) : Prop :=
-  ∃ a, Pass.Progress true b a ∧ (∀ {k}, Good k ts → State k b → State k a) ∧ Trace args a z
+  ∃ a, Pass.Progress true b a ∧ (∀ {k : Focus}, Good k ts → State k b → State k a) ∧ Trace args a z
 
 private theorem instantiate {key : String} {ts : List TypeExpr} {sp : Span}
     {g : Check.Ty → M V} {u : St} {v}

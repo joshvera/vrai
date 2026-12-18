@@ -19,7 +19,7 @@ private theorem checkedArgs {vs ps label loc r}
     (run : (Check.callArgsAt d args ps label s).run b = .ok (vs,u))
     (note : (Check.noteRes loc r).run u = .ok ((),z)) : Trace args b z :=
   ⟨_,_,.refl _,valid,order run valid types,
-    frame (Pass.Safe.noteRes _ _) (fun {_} => Slots.Safe.noteRes _ _) note⟩
+    frame (Pass.Safe.noteRes _ _) (fun {k} => Slots.Safe.noteRes (k := k) _ _ trivial) note⟩
 
 theorem direct (ok : Probe c (.mk (.call (.mk (.path p) sp) args) s))
     (hit : Arg.mk id e ∈ args) : ValueRecording c e := by
@@ -94,7 +94,7 @@ theorem specialized {ts mem}
       rw [← walks]
       rfl
     intro k m away state
-    exact ((Slots.step d).instGenericAt _ _ _ away.expr.ofExpr (pre.safe state) inst).1
+    exact ((Slots.step d).instGenericAt _ _ _ away.expr.ofExpr.2 (pre.safe state) inst).1
 
 variable {x : Expr} {f : Ident}
 

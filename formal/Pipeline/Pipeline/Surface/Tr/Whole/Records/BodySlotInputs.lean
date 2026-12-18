@@ -5,7 +5,8 @@ open _root_.Surface
 open BodyLimits.Occurrence
 
 open _root_.Surface.Check (St M)
-variable {k : Focus} {s t : St} {u : Nat}
+variable {ρ : Bool}
+variable {k : FocusAt ρ} {s t : St} {u : Nat}
 
 /-- Declarations may install a new syntax source but cannot edit
 the input units or a recording during that installation. -/
@@ -19,7 +20,7 @@ theorem State.register (h : State k s)
     (model : Good k t.model) (specs : Good k t.specs) (calls : Good k t.callables) :
     State k t :=
   ⟨⟨names,consts,structs,types,impls,builtin,model,specs,calls,units.symm ▸ h.files⟩,
-    mode.trans h.mode,Address.same h ordinary mono clash,h.outside,h.vacant.same res⟩
+    mode.trans h.mode,Address.same h ordinary mono clash res,h.outside,h.vacant.same res⟩
 
 local instance aliasAt : Support (TypeExpr × Nat) := ⟨fun k p => Good (k.home p.2) p.1⟩
 local instance settingAt : Support (String × ModelEntry) := ⟨fun k p => Good (k.home 0) p.2⟩

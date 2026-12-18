@@ -65,10 +65,12 @@ instance : Support File := ⟨fun k f => Good k f.items⟩
 instance : Support Check.SrcUnit := ⟨fun k u =>
   Good (k.home k.mode.cur) u.file ∧ Good k u.used⟩
 
-def Files (k : Focus) (units : Array Check.SrcUnit) : Prop :=
+variable {ρ : Bool}
+
+def Files (k : FocusAt ρ) (units : Array Check.SrcUnit) : Prop :=
   ∀ u : Nat, Good (k.home u) units[u]!
 
-structure Tables (k : Focus) (s : St) : Prop where
+structure Tables (k : FocusAt ρ) (s : St) : Prop where
   names : Good k s.names
   consts : Good k s.consts
   structs : Good k s.genericStructs
@@ -150,17 +152,26 @@ theorem Vacant.note {sp r} (h : Vacant o s) (ok : Outside o m)
   intro present
   exact ok key eq (mode ▸ (noteSite run (h key eq p selected) present).1)
 
-structure State (k : Focus) (s : St) : Prop extends Tables k s where
+/-- At a name site, preserve absence for just the selected owner and
+unit. A declaration entered in ordinary mode cannot write that table. -/
+def Protected (ρ : Bool) (a : Address) (s : St) : Prop :=
+  if ρ then ∀ key, a.owner = some key →
+    s.monoRes.get? (key,a.unit,a.span.lo,a.span.hi) = none
+  else a.stored s
+
+structure State (k : FocusAt ρ) (s : St) : Prop extends Tables k s where
   mode : Mode.ofState s = k.mode
-  stored : k.key.stored s
+  protectedSite : Protected ρ k.key s
   outside : Outside k.key.reserved k.mode
   vacant : Vacant k.key.reserved s
 
 instance : Support St := ⟨State⟩
 
-variable {k : Focus} {s t : St} {m : Mode}
+variable {k : FocusAt ρ} {s t : St} {m : Mode}
 
-theorem Tables.change (h : Tables k s) : Tables ⟨k.key,m⟩ s :=
+theorem State.stored {k : Focus} (h : State k s) : k.key.stored s := h.protectedSite
+
+theorem Tables.change (h : Tables k s) : Tables (⟨k.key,m⟩ : FocusAt ρ) s :=
   ⟨h.names,h.consts,h.structs,h.types,h.impls,h.builtin,h.model,h.specs,h.calls,h.files⟩
 
 theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names = s.names)
@@ -171,7 +182,7 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
     (ordinary : t.tyAt = s.tyAt) (mono : t.monoTy = s.monoTy)
     (clash : t.monoClash = s.monoClash) (units : t.units = s.units)
     (res : t.monoRes = s.monoRes) (allowed : Outside k.key.reserved m) :
-    State ⟨k.key,m⟩ t := by
+    State (⟨k.key,m⟩ : FocusAt ρ) t := by
   have ht := h.toTables.change (m := m)
   refine ⟨?_,eq,?_,allowed,h.vacant.same res⟩
   · constructor <;> first
@@ -185,9 +196,8 @@ theorem State.restore (h : State k s) (eq : Mode.ofState t = m) (names : t.names
       | rw [specs]; exact ht.specs
       | rw [calls]; exact ht.calls
       | rw [units]; exact ht.files
-  · change k.key.stored t
-    unfold Address.stored
-    rw [ordinary,mono,clash]; exact h.stored
+  · unfold Protected Address.stored
+    rw [ordinary,mono,clash,res]; exact h.protectedSite
 
 theorem State.plain (h : State k s) (names : t.names = s.names) (consts : t.consts = s.consts)
     (structs : t.genericStructs = s.genericStructs) (types : t.genericTypes = s.genericTypes)

@@ -66,7 +66,7 @@ private theorem nextRegion (reg : Region c b z (.block (.mk (x :: ss) t s)))
     rw [suffixCons] at room
     obtain ⟨first,rest⟩ := room.split growsStmt (cost n)
     obtain ⟨prior,flag⟩ := afterHead (act := false) (stmt := x) (d := d)
-      (child.stmt fun _ => first.none growsStmt) h head
+      (child.stmt (k := k) (d := n) fun _ => first.none growsStmt) h head
     apply site.protect (n := n+1) prior (flag.trans active)
     simp only [Part.node,blockSites]
     exact rest
