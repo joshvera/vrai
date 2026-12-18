@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordVisit
-import Pipeline.Surface.Tr.Whole.Records.BodyMembership
+import Pipeline.Surface.Tr.Whole.Records.BodyRemaining
 import Pipeline.Surface.Tr.Whole.Records.BodyActionControl
 
 /-! F0019, #440. Follow the failing job across action calls, argument
@@ -92,12 +91,9 @@ inductive Frontier (err : Problem) : Nat → Child → Prop where
   | record {cx : ScanCx} (kind : err.kind = .missingRecord) (loc : Located cx z err)
       (why : RecordVisit.Issue cx (valueBudget cx fuel s) s path rows z .missingRecord) :
       Frontier err (i+1) (.job cx fuel (.value (.mk (.struct path args rows base) s)))
-  | value {cx : ScanCx} {x : Expr} (more : ValueRest cx fuel x) (other : ¬ ValueBranch x.k)
-      (notLiteral : ¬ ∃ a : CollectionLiteral, x.k = a.kind)
-      (notOperand : ¬ ValueOperands.Form x.k)
-      (notMember : ¬ ∃ a b, x.k = .binary .in_ a b)
-      (notPath : ¬ ∃ pos, PathVisit.Form x.k pos)
-      (notRecord : ¬ ∃ p ts fs b, x.k = .struct p ts fs b) :
+  | nonValue {cx : ScanCx} (form : NonValue k) (kind : err.kind = .missingRecord)
+      (loc : Located cx s err) : Frontier err (i+1) (.job cx fuel (.value (.mk k s)))
+  | value {cx : ScanCx} {x : Expr} (more : ValueRest cx fuel x) (pending : PendingForm x.k) :
       Frontier err (i+1) (.job cx fuel (.value x))
   | action (more : ControlRest cx fuel err x) :
       Frontier err (i+1) (.job cx (fuel+1) (.action x))
@@ -349,7 +345,12 @@ private theorem nextDepth {st rs} (hc : Check.checkModel g m true = .ok st)
         rw [eq] at why
         exact localFault loc eq (.record why)
       exact .up (.record edge) (go _ edge.state err)
-    exact .inr ⟨_,_,.here,.value more form literal operand member path record,bad⟩
+    rcases remainingValue more.more form literal operand member path record with pending | nonValue
+    · exact .inr ⟨_,_,.here,.value more pending,bad⟩
+    obtain ⟨k,s⟩ := x
+    change NonValue k at nonValue
+    obtain ⟨loc,miss⟩ := nonValue.missing more.clean more.room bad
+    exact .inr ⟨_,_,.here,.nonValue nonValue miss loc,bad⟩
   | action x =>
     cases n with
     | zero =>
