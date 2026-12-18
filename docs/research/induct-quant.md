@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 31, checked subtraction operands
+
+[BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)
+recovers the pair six checker steps below an integer subtraction
+endpoint when the left operand is not itself a subtraction.
+An integer result of `binaryValuesAt` forces an integer scalar on
+the left. The pair check gives the same scalar on the right.
+The proof uses survival at those two writes to rule out fixed
+widths. The larger value budget stays with the left operand even
+when the right runs first. The parent coercion read and translations
+of non-plain children at their own visits remain explicit.
+
+The [right-first proof](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the product before the literal in `4 - (5 * 6)`. It needs
+neither a product width premise nor a child term. The set difference
+control checks without an integer expectation and fails at the
+whole expression when used as a bound. A left-nested difference
+uses `typedChainAt` and still needs a separate argument.
+The audits cover 245 local results and four integration results.
+
 ## Checkpoint 30, integer subtraction
 
 [BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)

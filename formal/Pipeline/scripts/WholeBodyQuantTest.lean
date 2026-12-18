@@ -147,6 +147,14 @@ theorem sumEndpointInput {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
   exact scannedRange rfl lower upper (low.input literal read keep)
     (high.literalArithmetic rfl .add plain left right)
 
+private theorem productBeforeLiteral {i : Int} {arg pos : Span} {y z : SExpr} {s : Check.St} :
+    ¬ BodyExpr.LeftFirst s (.mk (.int i) arg) (.mk (.binary .mul y z) pos) := by
+  rintro ⟨_,test,_,probe,no,_⟩
+  have answer : (Check.needsContext (.mk (.binary .mul y z) pos)).run s = .ok (false,s) := rfl
+  rw [answer] at probe
+  cases probe
+  exact no rfl
+
 /-- A literal plus a product checks the product first. The left
 literal's surviving write is required only after that exact run. -/
 theorem rightFirstEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
@@ -169,20 +177,43 @@ theorem rightFirstEndpoint {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
     EndpointInput d n Φ Γ base c key := by
   apply w.arithmeticPair state .add (by intro h; contradiction) plain
   intro b e want v out position run _
-  have notLeft (s : Check.St) :
-      ¬ BodyExpr.LeftFirst s (.mk (.int i) arg) (.mk (.binary .mul y z) pos) := by
-    rintro ⟨_,test,_,probe,no,_⟩
-    have answer : (Check.needsContext (.mk (.binary .mul y z) pos)).run s = .ok (false,s) := rfl
-    rw [answer] at probe
-    cases probe
-    exact no rfl
   cases position with
-  | lhs order | sibling order _ => exact False.elim (notLeft _ order)
+  | lhs order | sibling order _ => exact False.elim (productBeforeLiteral order)
   | rhs _ _ =>
     exact ⟨(survival _ _ run).1,fun scan _ =>
       literalArithmeticValue state .mul product first second scan⟩
   | inferred order prior =>
     exact ⟨(survival _ _ prior).2 _ _ _ order run,fun _ other => False.elim (other lit)⟩
+
+/-- The right product is checked first but gets the smaller value
+budget. Survival is needed only at its own write and the subsequent
+literal write. -/
+theorem rightFirstDifference {base c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {key : String} {i : Int} {y z : SExpr} {u d n : Nat} {arg pos root : Span} {adj : Bool}
+    (w : EndpointWrite c key
+      (.mk (.binary .sub (.mk (.int i) arg) (.mk (.binary .mul y z) pos)) root) u adj)
+    (state : c.st = base.st)
+    (plain : (endpointCx c key u).wantAtRec u root = none)
+    (product : (endpointCx c key u).wantAtRec u pos = none)
+    (lit : PlainEndpoint (endpointCx c key u) (.mk (.int i) arg))
+    (first : PlainEndpoint (endpointCx c key u) y)
+    (second : PlainEndpoint (endpointCx c key u) z)
+    (survival : ∀ p m, (Check.exprAt (w.depth-6) (.mk (.binary .mul y z) pos) none).run
+        { w.before with body := Check.freshBody (.const false) } = .ok (p,m) →
+      BodyStmt.TypeWrite.Survives (endpointCx c key u) m pos ∧
+      ∀ want v b, BodyExpr.RightFirst { w.before with body := Check.freshBody (.const false) }
+        (.mk (.int i) arg) (.mk (.binary .mul y z) pos) p want →
+        (Check.exprAt (w.depth-6) (.mk (.int i) arg) want).run m = .ok (v,b) →
+        BodyStmt.TypeWrite.Survives (endpointCx c key u) b arg) :
+    EndpointInput d n Φ Γ base c key := by
+  apply w.subtractionPair state (by intro h; contradiction) plain
+  constructor
+  · intro _ _ _ _ order
+    exact False.elim (productBeforeLiteral order)
+  · intro p l q r want order rhs lhs _ _
+    obtain ⟨prod,next⟩ := survival _ _ rhs
+    exact ⟨⟨next _ _ _ order lhs,fun _ other => False.elim (other lit)⟩,
+      ⟨prod,fun paid _ => literalArithmeticValue state .mul product first second paid⟩⟩
 
 /-- A product on the left of a difference uses the larger value
 budget. Neither operand needs an assumed translation. -/
@@ -557,6 +588,16 @@ private def plainBound (c : Cx) (e : SExpr) : Bool :=
   let .ok () := domainWalk 3 changed 7 lhs
     | throw <| IO.userError "width probe charged the left operand twice"
   IO.println "Verified asymmetric subtraction endpoint visits"
+  let sets : SExpr := .mk (.binary .sub (.mk (.set [x]) ⟨120,123⟩)
+    (.mk (.set [z]) ⟨128,131⟩)) ⟨120,131⟩
+  let .ok (value,_) := (Check.exprAt 31 sets none).run input
+    | throw <| IO.userError "set difference did not check without the integer expectation"
+  let .set _ := value.ty | throw <| IO.userError "set difference lost its set type"
+  let .error err := (Check.boundConstAt 32 sets false).run input
+    | throw <| IO.userError "set difference was accepted as an integer bound"
+  let ⟨120,131⟩ := err.span
+    | throw <| IO.userError "expected the integer mismatch at the whole set difference"
+  IO.println "Verified subtraction endpoint operand types"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -1318,6 +1359,7 @@ theorem tupleValueContexts :
     ``PlainEndpoint.value, ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
     ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
     ``EndpointWrite.arithmeticChain, ``threeTermEndpoint,
+    ``EndpointWrite.subtractionPair, ``rightFirstDifference,
     ``subtractionVisits, ``EndpointWrite.subtraction, ``productDifferenceEndpoint,
     ``arithmeticVisits, ``EndpointWrite.literalArithmetic,
     ``EndpointWrite.computed, ``sumEndpointInput,

@@ -400,4 +400,110 @@ theorem EndpointWrite.arithmeticChain
     body := Check.freshBody (.const false) }) visit.record tree inputs).2.2 scan
   rwa [ite_eq_right (show h+4 ≠ h by omega)] at term
 
+/-- A subtraction producing an integer scalar cannot have selected
+the fixed-width, decimal or set branch. -/
+private theorem subtractionInt {p q : V}
+    (run : (Check.binaryValuesAt i .sub p q sp).run b = .ok (v,z))
+    (int : scalar v.ty = some .int) : scalar p.ty = some .int := by
+  by_cases numeric : Check.isInt p.ty = true
+  · cases eq : p.ty <;> rw [eq] at numeric <;> first | contradiction | rfl
+  cases i with
+  | zero => rw [Check.binaryValuesAt] at run; contradiction
+  | succ i =>
+    rw [Check.binaryValuesAt.eq_def] at run
+    have keep : (BinaryOp.sub == BinaryOp.union || BinaryOp.sub == BinaryOp.concat) = false := rfl
+    simp only [numeric,keep,Bool.false_and,Bool.false_eq_true,↓reduceIte] at run
+    repeat' first
+      | solve | cases run; exact int
+      | solve
+        | obtain ⟨_,_,same,next⟩ := BodyHistory.bindRun run
+          cases same
+          simp only [numeric] at next
+          cases next
+          exact int
+      | solve
+        | obtain ⟨_,_,fail,_⟩ := BodyHistory.bindRun run
+          obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun fail
+          contradiction
+      | split at run
+
+private theorem checkedSubtraction
+    (single : BodyExpr.sameLeft .sub x ≠ true)
+    (check : (Check.exprAt j (.mk (.binary .sub x y) sp) (some .int)).run b = .ok (v,z)) :
+    ∃ i, j = i+6 ∧ CheckedPair i b x y .int := by
+  obtain ⟨k,raw,m,depth,trace⟩ := BodyExpr.traceExpr check
+  have int : scalar raw.ty = some .int := trace.scalarEq.symm.trans trace.scalarExpected
+  have body := trace.body
+  cases k with
+  | zero => rw [Check.exprBodyAt.eq_1] at body; contradiction
+  | succ k =>
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    cases k with
+    | zero => rw [Check.binaryAt] at body; contradiction
+    | succ k =>
+      have run : (if BodyExpr.sameLeft .sub x then Check.typedChainAt k .sub x y (some .int) sp
+          else Check.defaultBinaryAt k .sub x y (some .int) sp).run b = .ok (raw,m) := by
+        rw [Check.binaryAt.eq_def] at body
+        exact body
+      rw [ite_eq_right single] at run
+      cases k with
+      | zero => rw [Check.defaultBinaryAt] at run; contradiction
+      | succ k =>
+        have pair : (Check.pairAt k x y >>= fun pq =>
+            Check.binaryValuesAt k .sub pq.1 pq.2 sp).run b = .ok (raw,m) := by
+          rw [Check.defaultBinaryAt.eq_def] at run
+          exact run
+        obtain ⟨⟨p,q⟩,a,first,next⟩ := BodyHistory.bindRun pair
+        cases k with
+        | zero => rw [Check.pairAt] at first; contradiction
+        | succ i =>
+          exact ⟨i,depth,BodyExpr.pairRun first (subtractionInt next int)⟩
+
+/-- Keep the two post-states in syntax order. The checker can visit the
+right first, whereas the translator always gives the left the larger
+budget. A repeated operand must still use the appropriate position. -/
+def SubtractionInputs (i d n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (a : ScanCx) (c : Cx)
+    (b : St) (x y : SExpr) : Prop :=
+  let inputs := fun l r =>
+    OperandInput d (n-2) Φ Γ a c x l ∧ OperandInput d (n-3) Φ Γ a c y r
+  (∀ {p l q r}, BodyExpr.LeftFirst b x y →
+    (Check.exprAt i x none).run b = .ok (p,l) →
+    (Check.exprAt i y (some (Check.siblingTy p.ty))).run l = .ok (q,r) →
+    scalar p.ty = some .int → scalar q.ty = some .int → inputs l r) ∧
+  (∀ {p l q r want}, BodyExpr.RightFirst b x y q want →
+    (Check.exprAt i y none).run b = .ok (q,r) →
+    (Check.exprAt i x want).run r = .ok (p,l) →
+    scalar p.ty = some .int → scalar q.ty = some .int → inputs l r)
+
+private theorem binaryOriginal {e : SExpr} {exclusive : Bool}
+    (payload : BodyLayout.PayloadOf e exclusive (.mk (.binary op x y) sp) adjust) :
+    e = .mk (.binary op x y) sp := by cases payload; rfl
+
+/-- A non-chain subtraction with an integer expectation checks both
+operands as integer scalars. Only their actual writes have to survive. -/
+theorem EndpointWrite.subtractionPair
+    (visit : EndpointWrite c key (.mk (.binary .sub x y) sp) u adjust)
+    (state : c.st = base.st) (single : BodyExpr.sameLeft .sub x ≠ true)
+    (plain : (endpointCx c key u).wantAtRec u sp = none)
+    (children : SubtractionInputs (visit.depth-6) (d-1) (n-4) Φ Γ
+      (boundScope base key u) (endpointCx c key u)
+      { visit.before with body := Check.freshBody (.const false) } x y) :
+    EndpointInput d n Φ Γ base c key := by
+  have check := visit.check
+  rw [binaryOriginal visit.payload] at check
+  obtain ⟨i,depth,pair⟩ := checkedSubtraction single check
+  rw [depth] at children
+  have on : ({ visit.before with body := Check.freshBody (.const false) } : St).record = true :=
+    visit.record
+  cases pair with
+  | left order lhs _ rhs lt rt =>
+    obtain ⟨l,r⟩ := children.1 order lhs rhs lt rt
+    exact visit.subtraction state plain (l.ordinary lhs on lt)
+      (r.ordinary rhs (operandRecord lhs on) rt) l.2 r.2
+  | right order rhs lhs lt rt =>
+    obtain ⟨l,r⟩ := children.2 order rhs lhs lt rt
+    exact visit.subtraction state plain (l.ordinary lhs (operandRecord rhs on) lt)
+      (r.ordinary rhs on rt) l.2 r.2
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
