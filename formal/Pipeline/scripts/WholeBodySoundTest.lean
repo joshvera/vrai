@@ -909,6 +909,37 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   IO.println "Checked local set domains through named and tuple binder suffixes and conflicting body reads"
 
 #eval show IO Unit from do
+  let pat := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
+  let ref := fun (x : String) (pos sp : Span) =>
+    _root_.Surface.Expr.mk (.path ⟨[⟨x,pos⟩],pos⟩) sp
+  let first : SBinder := .mk (pat "x" ⟨4,5⟩)
+    (.type (.mk (.path ⟨[⟨"Bool",8,12⟩],⟨8,12⟩⟩ []) ⟨8,12⟩)) ⟨4,12⟩
+  let item := fun x y (k : Nat) pos => _root_.Surface.Binder.mk (pat x ⟨k,k+1⟩)
+    (.in_ (.mk (.set [ref y pos ⟨k+6,k+9⟩]) ⟨k+5,k+10⟩)) ⟨k,k+10⟩
+  let shared : Span := ⟨21,22⟩
+  for all in [true,false] do
+    let make := fun x pos => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_)
+        [first,item x "x" 14 shared,item "z" x 26 pos]
+        (.mk [] (ref "z" ⟨39,40⟩ ⟨39,40⟩) ⟨38,41⟩)) ⟨0,41⟩
+    for mono in [true,false] do
+      let start : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test", inMono := mono }
+      checkTyped (make "x" shared) none (.bool (!all)) (start := start)
+      checkTyped (make "y" ⟨33,34⟩) none (.bool (!all)) (start := start)
+      let conflict := make "y" shared
+      let .ok (_,after) := (Check.exprAt 32 conflict none).run start
+        | throw <| IO.userError "conflicting singleton reads failed before the scan"
+      let scan : BodyLimits.ScanCx :=
+        ⟨BodyStmt.scanCx (Cx.forCall after 0 "test" "test"),Thunk.mk fun _ => some start⟩
+      let .error ⟨.limit .siteConflict,_,_,atName,_⟩ :=
+          BodyLimits.Failure.visit 1000 scan 16 (.value conflict)
+        | throw <| IO.userError "conflicting singleton reads passed the scan"
+      unless atName == shared do
+        throw <| IO.userError "singleton conflict reported at the wrong span"
+  IO.println "Checked singleton local domains before shadowing and conflicting later domain reads"
+
+#eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
   let read : SExpr := .mk (.path ⟨[⟨"x",46,47⟩],⟨46,47⟩⟩) ⟨46,47⟩
   let typed : SBinder := .mk (named "x" ⟨5,6⟩)
@@ -2579,6 +2610,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Quantified.beforeLeave, ``BodyStmt.Quantified.afterBinders, ``BodyStmt.Quantified.directTail,
   ``BodyStmt.Quantified.booleanValues, ``BodyStmt.Quantified.statements,
   ``BodyStmt.Quantified.domainLog, ``BodyStmt.Quantified.localDomain,
+  ``BodyStmt.Quantified.singletonChildren,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtLocalPath
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtSingleton
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyPatternHistory
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
@@ -115,42 +115,6 @@ theorem domainLog {start a u m last : St} {prior rest : List SBinder}
     exact (saved.before (((Log.step d).letPatternAt _ _ _).run parts)).before
       ((Log.Safe.bind _ _ _).run bind)
 
-/-- A local set needs the layout of the enclosing collection. Its
-element layout alone does not supply the extra layer of layout fuel. -/
-theorem localDomain {target : Cx} {p : _root_.Surface.Path} {t : Check.Ty}
-    (same : (target.st,target.unit,target.key) = (c.st,c.unit,c.key))
-    (frame : BodyExpr.Frame target.st b Γ target) (post : RhsSuffix target z)
-    (visible : BodyRecords.LocalPath b p) (plain : c.wantAtRec c.unit s = none)
-    (keep : BodyQuant.WritesInside (scanCx {c with met := none}) b z (.mk (.path p) s)) :
-    BodyQuant.DomainIH depth d n .empty Γ (scanCx {c with met := none}) target b z
-      (.in_ (.mk (.path p) s)) t := by
-  intro σ element i v _ checked kind seen
-  cases depth with
-  | zero => contradiction
-  | succ depth =>
-    have paid := seen
-    unfold Scanned at paid
-    obtain ⟨site,_⟩ := BodyLimits.Failure.valueSite paid
-    obtain ⟨_,hit,_,equal⟩ := TypeWrite.agreement checked frame.recording (keep (.here checked))
-    rw [equal rfl,kind] at hit
-    change c.tyAtRec c.unit s = some (.set t) at hit
-    change BodyLimits.site (scanCx {c with met := none}) s = .ok () at site
-    obtain ⟨τ,layout⟩ := BodyExpr.siteLayout site hit
-    change lay c.st layDepth (.set t) = some τ at layout
-    obtain ⟨_,rfl,inner⟩ := BodyQuant.setLayout layout
-    obtain ⟨state,unit,key⟩ : target.st = c.st ∧ target.unit = c.unit ∧ target.key = c.key := by
-      simpa only [Prod.mk.injEq] using same
-    rw [state,inner] at element
-    have result : lay target.st layDepth v.ty = some (.set σ) := by
-      rw [state,kind,← Option.some.inj element]
-      exact layout
-    have free : target.wantAtRec target.unit s = none := by
-      rw [Cx.wantAtRec,state,unit,key]; exact plain
-    have term := Paths.localValue (src := {c with met := none}) (mark := target.met)
-      visible (.inl free) frame post checked seen same result
-    simpa only [charge,free,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero]
-      using term
-
 /-- A type domain uses the checked type, so aliases of Bool are
 included. Literal sets use the scanner's ordinary reads throughout. -/
 inductive DirectDomain (c : Cx) (a : St) : _root_.Surface.Domain → Check.Ty → Prop where
@@ -158,8 +122,8 @@ inductive DirectDomain (c : Cx) (a : St) : _root_.Surface.Domain → Check.Ty �
   | literal {xs sp t}
       (tree : BodyQuant.LiteralTree (fun p => c.wantAtRec c.unit p = none) (.mk (.set xs) sp)) :
       DirectDomain c a (.in_ (.mk (.set xs) sp)) t
-  | name {p sp t} (visible : BodyRecords.LocalPath a p) (plain : c.wantAtRec c.unit sp = none) :
-      DirectDomain c a (.in_ (.mk (.path p) sp)) t
+  | localSet {kind sp t} (shape : LocalSet c a kind) (plain : c.wantAtRec c.unit sp = none) :
+      DirectDomain c a (.in_ (.mk kind sp)) t
 
 /-- The scanner keeps the statement caller. The translator installs
 the preceding binders and may carry an outer conversion marker. -/
@@ -218,7 +182,7 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
         exact BodyQuant.DomainIH.literalSet tree
           (Prod.ext suffix.sameState (Prod.ext translated.unit suffix.owner))
           suffix.frame.recording (keep slice)
-      | name visible plain =>
+      | localSet shape plain =>
         have slice := BinderPath.namesAt (path.along split pre checked)
         have post : RhsSuffix c b := ⟨slice.types.post.trans during,
           domainLog binders later split pre head note write⟩
@@ -227,7 +191,7 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
             suffix.frame.unit,suffix.frame.owner,suffix.frame.recording,
             slice.types.pre.toEffect.staticOnly.trans ordinary⟩
         exact localDomain (Prod.ext suffix.sameState (Prod.ext translated.unit suffix.owner))
-          active (afterBinders post suffix.sameState suffix.owner) visible plain (keep slice)
+          active (afterBinders post suffix.sameState suffix.owner) shape plain (keep slice)
     exact domain direct
   rw [split] at entries
   have site := BodyQuant.scanAtPrefix (mode := .set) (fuel := n) rfl entries cost

@@ -547,7 +547,8 @@ selects the scanner entry at the exact prefix length. `BinderScan.domain`
 uses that entry for the checked layout and domain, including Boolean
 type domains. `quantNameBinding` and `tupleBinding` then install the
 locals. `DirectDomain` eliminates the operand hypothesis for Boolean
-type domains, unmarked literal set trees and unmarked local set paths.
+type domains, unmarked literal set trees, unmarked local set paths
+and unmarked singleton sets containing a local read.
 `BinderPath.Path.along`
 identifies the value visit after its checked prefix. `RhsSlots` protects
 its nested recordings, which `BodyQuant.DomainIH.literalSet` uses for
@@ -562,6 +563,14 @@ from the scanned type slot and reads the resolution at the path span.
 The gate uses a third binder to shadow the set name after the read.
 It covers both named and tuple binders in both recording modes and
 rejects a body read of a different name at the domain's path span.
+
+For `{x}`, `Quantified.singletonChildren` uses `BodyQuant.ElementCheck`
+to identify the sole operand check. Whether inference checks it early
+or the loop visits it directly, the read starts in the binder prefix
+and ends at the exit of the set body. `BodyQuant.setAtTrace` then
+translates the set. The gate checks a binder reading the previous
+`x` before shadowing it and rejects conflicting local names at one
+path span.
 
 The statement path and preceding record fields preserve the caller's
 recording mode. For an ordinary owner, `Slots.tablesAt` excludes
