@@ -2001,7 +2001,7 @@ last two reads are below the block tail, beyond both bindings. -/
   let fn : FnItem := ⟨false,.fn,⟨"pick",30,34⟩,some ⟨.move,35,39⟩,
     [.mk ⟨"n",41,42⟩ (ty "Int" 44) ⟨41,47⟩,.mk ⟨"b",49,50⟩ (ty "Bool" 52) ⟨49,56⟩],
     ty "Bool" 61,.mk [] (.mk (.bool true) ⟨68,72⟩) ⟨66,74⟩,⟨27,74⟩,[]⟩
-  let start := emptyContext.st
+  let start := {emptyContext.st with units := #[default,default]}
   let st := { start with
     types := #[⟨"R",.struct [⟨"flag",.bool⟩]⟩]
     fnDefs := start.fnDefs.insert key (fn,0)
@@ -2038,8 +2038,17 @@ last two reads are below the block tail, beyond both bindings. -/
         | throw <| IO.userError "instance replay rejected before recording the conflict"
       unless again.monoClash.contains ("caller",0,0,1) do
         throw <| IO.userError "instance replay missed a conflicting receiver type"
-      let .error ⟨.limit .siteConflict,0,"caller",⟨0,1⟩,_⟩ := visit 32 (cx again) 64 (.value root)
-        | throw <| IO.userError "conflicting receiver replay escaped its site"
+      -- Reuse the offsets in another unit after leaving the caller's scope.
+      let .ok (_,later) := (Check.inDeclaration 1 []
+        (Check.exprAt 46 (.mk (.bool true) ⟨0,1⟩) none)).run again
+        | throw <| IO.userError "later declaration did not check"
+      unless later.tyAt.get? (1,0,1) == some .bool do
+        throw <| IO.userError "later declaration did not visit the same offsets in unit 1"
+      let .error ⟨.limit .siteConflict,0,"caller",⟨0,1⟩,_⟩ := visit 32 (cx later) 64 (.value root)
+        | throw <| IO.userError "conflicting receiver replay escaped its site after a later check"
+      for other in [{(cx later).toCx with unit := 1}, {(cx later).toCx with key := "other"}] do
+        let .ok () := BodyLimits.site other ⟨0,1⟩
+          | throw <| IO.userError "receiver conflict leaked to another owner or unit"
     else
       let stale := {probed with tyAt := probed.tyAt.insert (0,0,1) .int}
       let .error err := (Check.exprAt 46 root none).run stale
@@ -2522,6 +2531,11 @@ end Bindings
     ``MethodVisit.receiverRegion,
     ``StatementSlot.ProbedValue.receiver,
     ``StatementSlot.replay,
+    ``BodyHistory.Pass.ClashFrame.same,
+    ``BodyHistory.Pass.ClashFrame.trans,
+    ``BodyHistory.Pass.Progress.mark,
+    ``StatementSlot.Clash.survives,
+    ``StatementSlot.Repeated.onPath,
     ``StatementSlot.Repeated.root,
     ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,

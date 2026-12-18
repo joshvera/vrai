@@ -20,12 +20,12 @@ theorem sameFields {b : Bool} {s t : St} (input : Stable s t) (cur : t.cur = s.c
     (origin : t.monoOrigin = s.monoOrigin) (cache : t.aliasTys = s.aliasTys)
     (values : t.boundExprs = s.boundExprs) (owners : t.boundNames = s.boundNames)
     (plain : t.resAt = s.resAt) (mono : t.monoRes = s.monoRes) (clash : t.resClash = s.resClash)
-    (plan : constantPlan t = constantPlan s) :
+    (plan : constantPlan t = constantPlan s) (marks : t.monoClash = s.monoClash) :
     Progress b s t :=
   ⟨.same input cur flags (fun _ => ⟨names,generic⟩) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,
     (fun _ => .same (congrArg BodyLimits.Cache.Source.units input) names kinds globals types origin cache),
-    .same values owners,.same plain mono clash,plan⟩
+    .same values owners,.same plain mono clash,plan,.same marks⟩
 
 theorem arrayMap {b r} {α β : Type} {xs : Array α} {step : α → M β}
     (h : ∀ a, From b r (step a)) : From b r (xs.mapM step) := by
@@ -40,16 +40,21 @@ theorem beforeHeaders {s t : St} (input : Stable s t) (cur : t.cur = s.cur)
     (clear : t.opaqueTys = s.opaqueTys)
     (values : t.boundExprs = s.boundExprs) (owners : t.boundNames = s.boundNames)
     (plain : t.resAt = s.resAt) (mono : t.monoRes = s.monoRes) (clash : t.resClash = s.resClash)
-    (plan : constantPlan t = constantPlan s) :
+    (plan : constantPlan t = constantPlan s) (marks : t.monoClash = s.monoClash) :
     Progress false s t :=
   ⟨.same input cur flags (by simp) order calls defs queue,clear,.same order queue,
     by unfold Located; rw [impls,builtin,queue,show t.units = s.units from congrArg BodyLimits.Cache.Source.units input]; exact id,by simp,
-    .same values owners,.same plain mono clash,plan⟩
+    .same values owners,.same plain mono clash,plan,.same marks⟩
 
 theorem arrayLoop {b r} {α β : Type} {xs : Array α} {init : β} {step : α → β → M (ForInStep β)}
     (h : ∀ a c, From b r (step a c)) : From b r (forIn xs init step) := by
   rw [← Array.forIn_toList]
   exact loop h
+
+open Lean Meta Elab Tactic in
+private def writeStep (g : MVarId) : TacticM Unit := do
+  if let some [] ← observing? (g.applyConst ``Progress.mark) then return
+  for goal in ← g.applyConst ``sameFields do goal.refl
 
 open Lean Meta Elab Tactic in
 private def writeProof (g : MVarId) : TacticM Unit := do
@@ -62,14 +67,14 @@ private def writeProof (g : MVarId) : TacticM Unit := do
         let m ← mkFreshExprMVar (← mkAppM ``Progress
           #[t.getAppArgs[0]!,ty.appArg!,t.appArg!])
         let proof ← mkAppM ``Progress.trans #[decl.toExpr,m]
-        for goal in ← m.mvarId!.applyConst ``sameFields do goal.refl
+        writeStep m.mvarId!
         g.assign proof
         return
       catch _ => continue
   if t.getAppArgs[0]!.isConstOf ``Bool.false then
     for goal in ← g.applyConst ``beforeHeaders do goal.refl
     return
-  for goal in ← g.applyConst ``sameFields do goal.refl
+  writeStep g
 
 open Lean in
 private def stepRule (head : Name) : Name :=
