@@ -76,7 +76,8 @@ theorem fourOperands {c : BodyLimits.ScanCx} {g m cut d n}
     {op : _root_.Surface.BinaryOp} {y z w : SExpr} {i p a b s}
     (kind : IntegerOp op) (hc : Check.checkModel g m true = .ok c.st)
     (hy : SignedBound y) (hz : SignedBound z) (hw : SignedBound w)
-    (clear : ∀ sp ∈ [a,b], BodyLimits.typed c sp = none ∧ c.wantAtRec c.unit sp = none)
+    (clear : ∀ sp ∈ [a,b], c.st.tyAt.get? (c.unit,sp.lo,sp.hi) = none ∧
+      (c.key ≠ "" → c.st.monoTy.get? (c.key,c.unit,sp.lo,sp.hi) = none))
     (seen : IntegerVisit c cut (.mk (.binary op
       (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s))
     (ok : visit d c n (.value (.mk (.binary op
@@ -84,9 +85,9 @@ theorem fourOperands {c : BodyLimits.ScanCx} {g m cut d n}
     IntegerTerm c n (.mk (.binary op
       (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s) := by
   refine seen.chain kind hc ?_ ok ?_
-  · intro sp prior _
-    apply Or.inr
-    apply clear
+  · intro sp prior
+    suffices mem : sp ∈ [a,b] from
+      IntegerOp.Root.unwritten hc (clear sp mem).1 (clear sp mem).2
     cases prior with
     | here => simp
     | earlier prev =>
@@ -140,6 +141,30 @@ open _root_.Surface in
       let .ok (_,false) := translate (cost+2) | throw <| IO.userError s!"{repr op} failed fold"
       let .error why := translate (cost+1) | throw <| IO.userError s!"{repr op} accepted short fold"
       unless why == exhausted do throw <| IO.userError s!"{repr op} failed for {why}"
+      -- Repeat the type visit under the other owner. An old entry at
+      -- the first prefix survives, and the second prefix stays empty.
+      for lower in [true,false] do
+        let alt := _root_.Surface.Expr.mk (.int (if lower then 100 else 0))
+          (if lower then ⟨28,31⟩ else ⟨0,1⟩)
+        let range := _root_.Surface.TypeExpr.mk
+          (.range (if lower then bound else alt) (if lower then alt else bound) lower) ⟨0,31⟩
+        let spec := "G<Int>::make"
+        let seeded := { st with
+          tyAt := st.tyAt.insert (0,10,16) .bool
+          monoTy := st.monoTy.insert (spec,0,10,16) .nat }
+        let (ty,one) ← IO.ofExcept (((Check.tyAt checkDepth range).run seeded).mapError (·.msg))
+        let other := { one with inMono := owner.isNone, within := if owner.isNone then some spec else none }
+        let (again,two) ← IO.ofExcept (((Check.tyAt checkDepth range).run other).mapError (·.msg))
+        unless ty == again do throw <| IO.userError s!"{repr op} changed the shared range"
+        for state in [one,two] do
+          unless state.tyAt.get? (0,10,16) == some .bool &&
+              state.monoTy.get? (spec,0,10,16) == some .nat &&
+              !state.monoClash.contains (spec,0,10,16) do
+            throw <| IO.userError s!"{repr op} rewrote an inherited prefix"
+          unless (state.tyAt.get? (0,10,20)).isNone && (state.monoTy.get? (spec,0,10,20)).isNone &&
+              (state.wantAt.get? (0,10,20)).isNone && (state.monoWant.get? (spec,0,10,20)).isNone do
+            throw <| IO.userError s!"{repr op} wrote a skipped prefix on range replay"
+  IO.println "Checked skipped prefix slots across repeated lower and upper bounds"
   IO.println "Checked flattened endpoint visits and fuel in both recording tables"
 
 theorem nestedRange {c : BodyLimits.ScanCx} {lo hi : String} :
@@ -3284,6 +3309,12 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``EndpointRegion.integerLast, ``EndpointRegion.arithmeticOperand,
     ``EndpointRegion.subtractionStep, ``EndpointRegion.subtractionOperand,
     ``IntegerVisit.atPosition, ``IntegerOp.fold, ``IntegerVisit.chain, ``fourOperands,
+    ``BodyExpr.Coercion.checked, ``Skipped.under, ``Accumulator.same,
+    ``Accumulator.spine, ``Accumulator.typed, ``Accumulator.cost,
+    ``Accumulator.skipped, ``Skipped.bound, ``Accumulator.bound,
+    ``Skipped.lower, ``Skipped.upper, ``Accumulator.range,
+    ``SkippedType.keyedAt, ``SkippedType.ordinaryAt, ``SkippedType.absent,
+    ``EndpointRun.skippedKeyed, ``IntegerOp.Root.unwritten,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
