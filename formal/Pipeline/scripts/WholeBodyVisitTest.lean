@@ -149,6 +149,30 @@ positional constructor at the same child cannot pass the checker. -/
     | throw <| IO.userError "negative action probe lost the tuple RHS type"
   IO.println "Checked tuple RHS recording after a negative action probe"
 
+#eval show IO Unit from do
+  let pair := Check.Ty.tuple [.bool,.bool]
+  let path : _root_.Surface.Path := ⟨[⟨"pair",12,16⟩],⟨12,16⟩⟩
+  let rhs := Expr.mk (.call (.mk (.path path) path.span) []) ⟨12,18⟩
+  let pat := Pattern.mk (.tuple [drawName,.mk .wild ⟨8,9⟩]) ⟨4,10⟩
+  for mono in [false,true] do
+    let start := { emptyContext.st with
+      within := some "run", inMono := mono
+      callables := emptyContext.st.callables.insert "pair" (.action [] pair) }
+    let .ok ((),st) := (Check.stepStmtAt 20 (.let_ pat none rhs ⟨0,19⟩)).run start
+      | throw <| IO.userError "tuple action failed the step checker"
+    let cx := { emptyContext.toCx with st, key := "run" }
+    let none := BodyLimits.typed cx rhs.sp
+      | throw <| IO.userError "positive action probe unexpectedly checked a value"
+    let some "pair" := boundKey cx rhs
+      | throw <| IO.userError "lost action dispatch at the path span"
+    if mono then
+      let none := boundKey { cx with key := "other" } rhs
+        | throw <| IO.userError "another owner inherited the specialized action"
+    let pureOnly := { st with callables := st.callables.insert "pair" (.fn [] pair) }
+    let none := boundKey { cx with st := pureOnly } rhs
+      | throw <| IO.userError "a value signature dispatched as an action"
+  IO.println "Checked ordinary and specialized tuple action dispatch"
+
 /-- Predicate lets must record their RHS even if the scan later fails. -/
 theorem predicateRhs {g : Graph} {model : String} {st : Check.St}
     {rs : BodyLimits.RequestRoots st} {r : BodyLimits.Root} {i : Nat}
@@ -178,7 +202,7 @@ end Bindings
     ``BodyLimits.Failure.Maps.run, ``BodyLimits.Failure.picksRun,
     ``PickLimit.rejects, ``picksFailure, ``lastPick,
     ``bindingKnown, ``stepKnown, ``suffixKnown, ``RootAt.checkedSuffix, ``RootAt.knownLet,
-    ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs,
+    ``letSlot, ``RootAt.typedOrProbe, ``predicateRhs, ``ProbeAt.signature, ``ProbeAt.gap,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
   for name in names do
     for ax in ← Lean.collectAxioms name do
