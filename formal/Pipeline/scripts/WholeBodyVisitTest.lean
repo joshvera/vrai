@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyMatchSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -529,6 +529,14 @@ theorem secondLiteralEntry {c : BodyLimits.ScanCx} {d : Nat} {x y : Expr} {s : S
       | throw <| IO.userError "Boolean layout should refuse an empty literal"
     let .ok () := run (typed t) 2 k
       | throw <| IO.userError "empty literal should fit its recorded layout"
+    let e := Expr.mk k ⟨0,16⟩
+    let .ok (_,value) := (Check.exprAt 20 e (some t)).run start
+      | throw <| IO.userError "empty value did not check at its destination"
+    let .ok ((),action) := (Check.stepAt 21 e t).run start
+      | throw <| IO.userError "empty action result did not check at its destination"
+    for post in [value,action] do
+      let .ok () := run post 2 k
+        | throw <| IO.userError "empty literal lost its checked type before the scan"
   IO.println "Checked literal entry budgets, nested map values and empty layouts"
 
 /-- At three units, equality can still visit the raw left value.
@@ -711,6 +719,8 @@ theorem spreadLimit {c : BodyLimits.ScanCx} {d : Nat} {s z : Span} {x : Expr}
   let run := fun n k => visit 10 emptyContext n (.value (.mk k ⟨0,9⟩))
   for k in [ExprKind.if_ x b none,.any [] (.arms []),.random ⟨"v",1,2⟩ x b,
       .within 1 b,.lambda .pipe [] none x,.closure [] x,.hole] do
+    let .error _ := (Check.exprAt 20 (.mk k ⟨0,9⟩) none).run emptyContext.st
+      | throw <| IO.userError "checker accepted non-value syntax as a value"
     let .error ⟨.missingRecord,_,_,⟨0,9⟩,_⟩ := run 1 k
       | throw <| IO.userError "non-value syntax should keep the missing-record diagnostic"
     let .error ⟨.limit .bodyFuel,_,_,⟨0,9⟩,_⟩ := run 0 k
@@ -1143,6 +1153,11 @@ end Bindings
     ``MatchSlot.cost, ``MatchSlot.actionSnapshot, ``MatchSlot.valueSnapshot,
     ``MatchSlot.insideAction, ``MatchSlot.insideValue, ``MatchSlot.read, ``expressionTables,
     ``RecordedSuffix.noMatchGap, ``MatchSlot.source, ``RootAt.matchDescent,
+    ``BodyHistory.Slots.snapshot, ``NonValue.impossible, ``TailSlot.result,
+    ``RecordedSuffix.checkedValue, ``CheckedValue.isValue, ``CheckedValue.noLiteral,
+    ``ChildPath.directResult, ``CollectionLiteral.direct, ``CollectionLiteral.uniqueKind,
+    ``CollectionLiteral.next, ``CheckedValue.literalEntry, ``RecordedSuffix.literalEntry,
+    ``CollectionLiteral.Entry.notEmpty, ``RootAt.noEmptyTail,
     ``ValueArms.Schedule.valid, ``ValueArms.Schedule.seeded, ``ValueArms.checked,
     ``ValueArms.scrutineeGap, ``ValueArms.selected, ``laterSeed,
     ``ActionArms.checked, ``ActionArms.scrutineeGap, ``ActionArms.selected,
