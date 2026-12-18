@@ -1215,27 +1215,54 @@ private theorem namedSeparate (sep : Separate cx) (x : String) :
   · exact tupleSeparate (ps := []) (sp := default) cx
   · exact sep
 
-private theorem namedBinding {mode : BodyLimits.Mode} {u : St}
+/-- A named domain uses the element type that the checker bound.
+Only a type domain also translates that type from the pattern table. -/
+def NamedDomain (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (s u : St) (x : _root_.Surface.Ident) (pos : Span) (dom : _root_.Surface.Domain)
+    (t : Check.Ty) : Prop :=
+  ∀ b m, (checkDomain d dom).run s = .ok (t,b) →
+    (Check.notePat pos t).run b = .ok ((),m) → (Check.bind x.text t).run m = .ok ((),u) →
+    DomainIH l d k Φ Γ cx cx s b dom t ∧
+    (∀ te, dom = .type te → PatternHistory m cx pos)
+
+/-- Both uses of a sum domain read the same pattern entry. For a
+value domain the checked element layout comes from the enclosing
+choice or from the surviving set expression in a sum. -/
+theorem namedBinding {mode : BodyLimits.Mode} {u : St}
     (initial : BodyStmt.Frame s Γ cx)
     (other : (mode == .sequence) = false)
     (scan : NamedScan mode cx k l [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] block)
     (run : (checkDomain d dom).run s = .ok (t,b))
     (note : (Check.notePat pos t).run b = .ok ((),m))
     (write : (Check.bind x.text t).run m = .ok ((),u))
-    (inputs : BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u
-      (.mk (.path ⟨[x],path⟩) pos) dom) :
-    ∃ σ, DomainChild k Φ Γ cx pos dom t σ ∧ Front.lay cx.st Front.layDepth t = some σ ∧
+    (inputs : NamedDomain l d k Φ Γ cx s u x pos dom t)
+    (element : ∀ e, dom = .in_ e → BodyLimits.Scanned l cx k (.value e) →
+      ∃ σ, Front.lay cx.st Front.layDepth t = some σ) :
+    ∃ σ stored, DomainChild k Φ Γ cx pos dom stored σ ∧
+      (∀ te, dom = .type te → stored = t) ∧ Front.lay cx.st Front.layDepth t = some σ ∧
       BodyStmt.Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ) ((cx.quantVar x.text).bind x.text) := by
-  obtain ⟨hist,domain,_⟩ := inputs t b m run note (.name write)
+  obtain ⟨domain,hist⟩ := inputs b m run note write
   have frame := afterNote (checkDomainFrame initial run) note
   obtain ⟨a,same,entries,child⟩ := scan.entry
   have site := scanAtPrefix (left := []) (n := k+1) other entries rfl
-  obtain ⟨σ,value,layout,_⟩ := site.domain same (congrArg Cx.st same.symm)
-    (congrArg Cx.unit same.symm) (congrArg Cx.key same.symm) child run note frame hist domain
+  have typed : ∃ σ stored, DomainChild k Φ Γ cx pos dom stored σ ∧
+      (∀ te, dom = .type te → stored = t) ∧ Front.lay cx.st Front.layDepth t = some σ := by
+    cases dom with
+    | in_ e =>
+      have paid := child k e (site.2.2.2.1 e rfl)
+      obtain ⟨σ,layout⟩ := element e rfl paid
+      obtain ⟨i,v,depth,expr,set⟩ := domainValue run
+      obtain ⟨stored,value⟩ := site.valueDomain same (domain σ layout i v depth expr set paid)
+      exact ⟨σ,stored,value,by intros; contradiction,layout⟩
+    | type te =>
+      obtain ⟨σ,value,layout,_⟩ := site.domain same (congrArg Cx.st same.symm)
+        (congrArg Cx.unit same.symm) (congrArg Cx.key same.symm) child run note frame (hist te rfl) domain
+      exact ⟨σ,t,value,fun _ _ => rfl,layout⟩
+  obtain ⟨σ,stored,value,eq,layout⟩ := typed
   obtain ⟨_,_,_,hit,_,scope,_⟩ :=
     quantNameBinding (Φ := Φ) (k := k) (pos := path) (sp := pos) frame write layout
   cases hit
-  exact ⟨_,value,layout,scope⟩
+  exact ⟨σ,stored,value,eq,layout,scope⟩
 
 private theorem chooseRun :
     Check.exprBodyAt (d+1) (.mk (.quant .choose whole block) sp) w =
@@ -1252,7 +1279,7 @@ structure ChooseChildren (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
   domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
         .ok (([t],[]),u) →
-      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom
+      NamedDomain l d k Φ Γ cx s u x pos dom t
   body : ∀ s t u a y, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] false).run s =
         .ok (([t],[]),u) →
@@ -1296,13 +1323,14 @@ theorem chooseAtUse
   obtain ⟨a,q,block,ret⟩ := bindRun rest
   obtain ⟨t,b,m,run,note,write,eq⟩ := nameRun (bindersRun ▸ binders)
   cases eq
-  obtain ⟨σ,value,layout,scope⟩ := namedBinding (binderEntry here entry) (by rfl)
-    visits run note write (domain s t u entry binders)
   have result : ({ty := t} : V) = raw ∧ q = y := by
     cases ret
     exact ⟨rfl,rfl⟩
   obtain ⟨rfl,rfl⟩ := result
   have same := (here.finish.layout st Front.layDepth).symm.trans here.layout
+  obtain ⟨σ,_,value,_,layout,scope⟩ := namedBinding (binderEntry here entry) (by rfl)
+    visits run note write (domain s t u entry binders)
+    (fun _ _ _ => ⟨τ,by rw [here.finalState]; exact same⟩)
   rw [here.finalState] at layout
   cases Option.some.inj (layout.symm.trans same)
   rw [← here.finalState] at layout
@@ -1453,7 +1481,7 @@ structure SumChildren (l d k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
   domain : ∀ s t u, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
         .ok (([t],[]),u) →
-      BinderInputs l d k Φ Γ cx cx (cx.quantVar x.text) s u (.mk (.path ⟨[x],path⟩) pos) dom
+      NamedDomain l d k Φ Γ cx s u x pos dom t
   body : ∀ s t b m u a y σ, Check.enter.run before = .ok ((),s) →
       (Check.bindersAt (d+1) [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] true).run s =
         .ok (([t],[]),u) →
@@ -1507,7 +1535,17 @@ theorem scannedSum
   obtain ⟨t,b,m,run,note,write,rfl⟩ := nameRun (bindersRun ▸ ordinary)
   have inputs := domain s t u entry binders
   have initial := binderEntry here.useBody entry
-  obtain ⟨σ,value,layout,scope⟩ := namedBinding initial (by rfl) visits run note write inputs
+  obtain ⟨σ,stored,value,eq,layout,scope⟩ := namedBinding initial (by rfl) visits run note write inputs
+    (by
+      intro e form paid
+      subst dom
+      obtain ⟨i,p,depth,expr,set⟩ := domainValue run
+      obtain ⟨_,hit,_,typed⟩ := BodyStmt.TypeWrite.agreement expr initial.recording
+        (keep s e i p b entry rfl depth expr)
+      rw [typed rfl,set] at hit
+      obtain ⟨_,lay⟩ := scannedLayout paid hit
+      obtain ⟨σ,_,layout⟩ := setLayout lay
+      exact ⟨σ,layout⟩)
   have recScope := sumFrame free (afterNote (checkDomainFrame initial run) note) write layout
   obtain ⟨simple,step,second⟩ := body s t b m u a y σ entry binders run note write block num
     leave layout scope recScope (namedSeparate (visitScope Γ here.path).2.2.1 x.text) visits.body
@@ -1521,6 +1559,7 @@ theorem scannedSum
     obtain ⟨i,p,depth,expr,set⟩ := domainValue run
     exact second i p depth expr set (child k e (site.2.2.2.1 e rfl))
   | type te =>
+    cases eq te rfl
     exact typedChild (c := cx.deeper) site base (congrArg Cx.st base).symm
       (congrArg Cx.unit base).symm (congrArg Cx.key base).symm value.1 layout second
 

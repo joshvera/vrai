@@ -1,5 +1,26 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 165, use the checked element layout for choice and sum
+
+`NamedDomain` requires `PatternHistory` only for type domains.
+For an expression domain, `namedBinding` uses the recorded entry
+from the scan and the checked element layout for the new variable.
+Choice supplies that layout from the intrinsic result. Sum obtains
+it from the existing surviving set visit, which also rules out
+sequences. The two translations in sum use the same stored entry.
+For type domains the proof retains equality with the checked type.
+
+`namedValueBinding` verifies the post-binding frame for a checked
+set child without assuming a pattern history. The focused audit
+verified 674 reports and 53 output checks.
+
+Open obligations include `DomainIH`, `PatternHistory` for type and
+general pattern domains, tuple-key translation and recording,
+temporary freshness, picks, nested operand recordings, nonliteral
+children, `NeedsChildren` and `checkedSound`. Expression history
+covers `exprInnerAt`. The remaining pattern writes use separate
+`patTy`, `monoPat` and conflict entries.
+
 ## Checkpoint 164, use the scanned pattern read for expression-backed map keys
 
 For a named map, `layoutAtUse` supplies the parent read from

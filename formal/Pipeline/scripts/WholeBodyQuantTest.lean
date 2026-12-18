@@ -1688,6 +1688,34 @@ theorem namedMapAtValueDomain {st b mid out : Check.St} {rs : BodyLimits.Request
     intro _ need _
     exact (need .boolean leaf).elim
 
+/-- The recorded pattern type is existential, but the post-binding
+environment must have the checked element layout, even under shadowing.
+This applies to both choice and sum. -/
+theorem namedValueBinding {s b m u : Check.St} {cx : Cx} {l d k : Nat}
+    {Φ : FnTyEnv} {Γ : TyEnv} {x : _root_.Surface.Ident} {pos path binder : Span}
+    {e : SExpr} {t : Check.Ty} {σ : Ty} {mode : BodyLimits.Mode} {block : _root_.Surface.Block}
+    (initial : BodyStmt.Frame s Γ cx)
+    (other : (mode == .sequence) = false)
+    (scan : NamedScan mode cx k l [.mk (.mk (.path ⟨[x],path⟩) pos) (.in_ e) binder] block)
+    (run : (checkDomain d (.in_ e)).run s = .ok (t,b))
+    (note : (Check.notePat pos t).run b = .ok ((),m))
+    (write : (Check.bind x.text t).run m = .ok ((),u))
+    (layout : Front.lay cx.st Front.layDepth t = some σ)
+    (child : BodyLimits.Scanned l cx k (.value e) → BodyExpr.Ready k Φ Γ cx e (.set σ)) :
+    (∃ stored, DomainChild k Φ Γ cx pos (.in_ e) stored σ) ∧
+      BodyStmt.Frame u (Γ.extend ((cx.quantVar x.text).name x.text) σ)
+        ((cx.quantVar x.text).bind x.text) := by
+  have inputs : NamedDomain l d k Φ Γ cx s u x pos (.in_ e) t := by
+    intro z a dom pat bind
+    refine ⟨?_,by intros; contradiction⟩
+    intro τ lay i v depth expr set paid
+    cases Option.some.inj (layout.symm.trans lay)
+    exact (child paid).1
+  obtain ⟨τ,stored,term,_,lay,frame⟩ :=
+    namedBinding initial other scan run note write inputs (fun _ _ _ => ⟨σ,layout⟩)
+  cases Option.some.inj (layout.symm.trans lay)
+  exact ⟨⟨stored,term⟩,frame⟩
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -4073,6 +4101,7 @@ theorem tupleValueContexts :
     ``widthAtUse, ``widthProbeDomain, ``pendingScan, ``widthPending, ``widthChoice,
     ``UnionPrefix.caller, ``FilterRun.frame, ``ProjectionVisits.inputs, ``plainBooleanProjection,
     ``plainBooleanNameMap, ``BinderScan.valueDomain, ``namedMapAtValueDomain,
+    ``namedBinding, ``namedValueBinding,
     ``pendingAtUse, ``optionSetJoin, ``choiceAtJoin,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``noSumInner, ``sumReached,
     ``widthProbeNoTrace,
