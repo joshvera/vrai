@@ -684,8 +684,9 @@ writes over the caller's outer scopes. The gate evaluates both
 uses the same `fieldStep` for shorthand, renamed binders and wildcards.
 It recovers the declaration index at each visit in pattern order. The
 gate checks both siblings of `A{y: _, x} | B{y: x, x: _} => x`.
-This discharges `NamedWrites`. The remaining flat premises are
-`ConstructorNames` for nominal rows and recursive translation of the body.
+This discharges `NamedWrites`. `flatHeads` now takes constructor names from the
+checked type table. Only recursive translation of the selected arm in its
+installed scope remains in `FlatChildren`.
 
 [`Tags.direct` and `Tags.specialized`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagNames.lean)
 prove that the two constructor loops return lists with distinct names.

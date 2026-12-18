@@ -278,8 +278,7 @@ private theorem tableAgreement (same : q.toCx = scanCx { c with met := none }) :
       obtain ⟨_,kind⟩ := decl
       cases kind <;> rfl
 
-/-- Flat bodies need distinct constructor names on the checked nominal
-row and a recursive translation in the installed scope. -/
+/-- Recursively translate the selected arm in its installed scope. -/
 def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
     (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
     (w : Option Check.Ty) (target : Check.Ty) : Prop :=
@@ -290,7 +289,6 @@ def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
     ∀ {p site u z hint}, _root_.Surface.Arm.mk p e site ∈ arms →
       patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds) →
       BodyExpr.RowAt d arms t target a w p e u z hint → ArmIndices c.st t u z hint →
-      ConstructorNames c.st t ∧
       let role := if binds.isEmpty then "ignore" else "p"
       let pair := fieldLets (Φ := .empty) c ts (generated role) binds
       let env := letEnv pair.1 (Δ.extend (generated role) (Front.tupTy ts))
@@ -298,7 +296,7 @@ def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
         (Check.exprAt d e hint).run z = .ok (y,last) → BodyExpr.LayoutEq y.ty target →
         ∃ b, trAt n .empty env pair.2 τ e = .ok b
 
-theorem flatHeads {cs} (same : q.toCx = scanCx { c with met := none })
+theorem flatHeads {cs} (tags : Tags.Valid c.st) (same : q.toCx = scanCx { c with met := none })
     (table : c.ctorInfo t = .ok cs) (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
     (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
     (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) t)
@@ -310,7 +308,6 @@ theorem flatHeads {cs} (same : q.toCx = scanCx { c with met := none })
   intro Δ k rest ts binds e reached fields pick scan
   obtain ⟨p,site,mem,found⟩ := BodyExpr.pickedArm pick
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
-  obtain ⟨names,child⟩ := work reached fields pick scan mem found row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
   have opened := (after.transport pre.restore).entered entered
   obtain ⟨_,run⟩ := row.pattern
@@ -322,7 +319,7 @@ theorem flatHeads {cs} (same : q.toCx = scanCx { c with met := none })
     rw [← show Guard.rows (BodyLimits.ctors q t) = cs from rows]
     exact List.mem_map.mpr ⟨k,reached.source.2 _ List.mem_cons_self,rfl⟩
   obtain ⟨_,writes,exported⟩ := flatWrites flat found run depth empty valid.state valid.input
-    opened.unit valid.tables registry unit clear names table member
+    opened.unit valid.tables registry unit clear (tags.names t) table member
   let role := if binds.isEmpty then "ignore" else "p"
   have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
   have held := opened.held fresh (reached.source.1.keep fresh role kind (Front.tupTy ts))
@@ -334,8 +331,9 @@ theorem flatHeads {cs} (same : q.toCx = scanCx { c with met := none })
   dsimp only
   rw [show (if binds.isEmpty then generated "ignore" else generated "p") = generated role by
     unfold role; split <;> rfl]
-  exact child ⟨post.scope,same,post.unit,post.owner,post.recording,
-    row.mode.trans opened.ordinary⟩ run layout
+  exact work reached fields pick scan mem found row valid
+    ⟨post.scope,same,post.unit,post.owner,post.recording,
+      row.mode.trans opened.ordinary⟩ run layout
 
 private theorem headScan {p : _root_.Surface.Pattern} {sp}
     (same : q.toCx = scanCx { c with met := none })
@@ -519,7 +517,7 @@ def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
         (OrderedChildren q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
         (FlatChildren q Γ c y.ty τ (n-2) arms d a w r.ty)
 
-theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
+theorem rhsMatch (tags : Tags.Valid c.st) (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.match_ x arms) s) w).run b = .ok (v,z))
@@ -570,7 +568,8 @@ theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
         ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
         (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
         (by omega) layout (work.1 use retry),
-       fun names fields known ctors scanned => flatHeads scanner names marked after schedule
+       fun names fields known ctors scanned =>
+         flatHeads (c := { c with met := mark }) tags scanner names marked after schedule
          ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
          (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
          (by omega) known (work.2 names fields known ctors scanned)⟩
