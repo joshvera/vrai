@@ -265,6 +265,32 @@ def RetryTerm (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (key : String)
   let own := {a with recs := [(key,σ,τ)], self := some sv}
   RetryBlock n (Φ.extend key σ τ) ((Γ.extend (a.temp "args") σ).extend sv σ) own body τ
 
+/-- A statement-free getter can use the same tail proof for a direct
+variable, a temporary let and the self parameter unpacked on retry.
+A direct variable may have been widened by HasTypeM.sub. -/
+def Tail (n : Nat) (Φ : FnTyEnv) (a : Cx) (ρ : Ty) (x : SExpr) (τ : Ty) : Prop :=
+  ∀ (Δ : TyEnv) (v : Var), HasTypeM Φ Δ (.var v) ρ →
+    ∃ b, tr n Φ Δ {a with self := some v} x = .ok ⟨τ,b⟩
+
+theorem Tail.ordinary {a : Cx} {recv : Tm Φ Γ ρ} {p : Span}
+    (term : Tail n Φ a ρ x τ) : BodyTerm (n+1) a recv (.mk [] x p) τ := by
+  unfold BodyTerm
+  dsimp only
+  split <;> simp only [block,Check.hasTryLet,List.any_nil,Bool.false_eq_true,↓reduceIte,trBlock.eq_def]
+  · rename_i v eq
+    have typed := recv.ok
+    rw [eq] at typed
+    exact term Γ v typed
+  · exact term (Γ.extend (a.temp "receiver") ρ) (a.temp "receiver") (.var (by simp [TyEnv.extend]))
+
+theorem Tail.retry {p : Span}
+    (term : Tail n (Φ.extend key σ τ) {scope c key home with recs := [(key,σ,τ)]} σ x τ) :
+    RetryTerm (n+1) Φ Γ c key home σ τ (.mk [] x p) := by
+  let a := scope c key home
+  let sv := a.temp "receiver"
+  simp only [RetryTerm,RetryBlock,Check.hasTryLet,List.any_nil,Bool.false_eq_true,↓reduceIte,trBlock.eq_def]
+  exact term ((Γ.extend (a.temp "args") σ).extend sv σ) sv (.var (by simp [TyEnv.extend]))
+
 theorem installedCall (arg : Tm (Φ.extend key σ τ) Γ σ) :
     ∃ v, Tm.call key arg τ = .ok v := by
   have read : Φ.extend key σ τ key = some (σ,τ) := by simp [FnTyEnv.extend]

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 313
+# F0019 expression induction, #440 checkpoint 314
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,19 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 314, receiver bindings for statement-free getters
+
+`GetterInline.Tail` takes a typed receiver variable. A direct read
+supplies the original typing derivation, which can include subtyping.
+A computed receiver supplies the binding introduced by the temporary
+let. Recursive retry binds the unpacked parameter under the extended
+function signature. Both paths spend one block step before the tail.
+`Tail.boolean` proves the unmarked Boolean literal case.
+
+The gate verifies 1,066 expression axiom reports. The 14 named
+obligations still include `derivedField` for getter bodies and
+receivers outside the replay induction.
 
 ### Checkpoint 313, conditional receivers in the retry induction
 

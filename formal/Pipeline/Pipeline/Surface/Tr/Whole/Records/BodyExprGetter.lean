@@ -425,6 +425,12 @@ theorem GetterSite.parameterLayout {ρ fn home t}
   obtain rfl := GetterOwner.parameter history selected own decl receiver empty
   exact ⟨rfl,site.layout⟩
 
+theorem GetterInline.Tail.boolean {Φ : FnTyEnv} {ρ : Ty} {u : Bool}
+    (plain : c.wantAtRec c.unit s = none) :
+    GetterInline.Tail (n+1) Φ c ρ (.mk (.bool u) s) .bool := by
+  intro Δ name _
+  exact ⟨_,boolValue u (cx := {c with self := some name}) plain⟩
+
 /-- Reduce a visited field to the callee block and return conversion.
 An already active predicate takes the retry route immediately. An
 inactive getter can also request a retry from within its body. -/
