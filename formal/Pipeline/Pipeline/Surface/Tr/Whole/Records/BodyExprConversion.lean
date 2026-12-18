@@ -3812,11 +3812,56 @@ theorem siblingPath {t : Check.Ty} {p : _root_.Surface.Path}
           rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
           exact optionPathRun pick other
 
+/-- A full check consumes the requested conversion. Compatible sequences
+cannot need an element conversion, even though coerceTy leaves them alone. -/
+theorem checkedExit {t : Check.Ty} (run : (Check.exprAt d x (some t)).run b = .ok (v,z)) :
+    Check.needsCoerce v.ty t = false := by
+  obtain ⟨_,raw,_,_,trace⟩ := traceExpr run
+  have ok := trace.accepts t rfl
+  rw [show v = Check.coerce raw t from trace.resultEq]
+  have same : Check.needsCoerce t t = false := by
+    rw [Check.needsCoerce.eq_def,ite_eq_left (beq_self_eq_true _)]
+  unfold Check.coerce
+  cases need : Check.needsCoerce raw.ty t with
+  | false => exact need
+  | true =>
+    simp only [Bool.not_true, Bool.false_eq_true,↓reduceIte]
+    split
+    · rename_i narrow
+      have eq := eq_of_beq (Bool.and_eq_true_iff.mp narrow).2
+      subst t
+      split <;> first | exact same | split <;> exact same
+    · rename_i narrow
+      have target : Check.coerceTy raw.ty t = t := by
+        generalize raw.ty = u at need ok narrow ⊢
+        unfold Check.coerceTy
+        simp only [need,Bool.not_true,Bool.false_eq_true,↓reduceIte,narrow]
+        rw [Check.needsCoerce.eq_def] at need
+        split at need
+        · contradiction
+        · rename_i diff
+          split at need <;> try rfl
+          · rw [Check.compatible.eq_def, ite_eq_right diff] at ok
+            simp [Check.isInt,need] at ok
+          · contradiction
+      change Check.needsCoerce (Check.coerceTy raw.ty t) t = false
+      rwa [target]
+
+theorem checkedItems {ts : List Check.Ty} {xs vs}
+    (items : Items d b xs (ts.map some) z vs) :
+    Check.needsCoerceAny (vs.map (·.ty)) ts = false := by
+  induction ts generalizing b xs vs with
+  | nil => cases items; rfl
+  | cons t ts ih =>
+    cases items with
+    | cons run rest =>
+      simp only [List.map_cons,Check.needsCoerceAny,checkedExit run,ih rest,Bool.false_or]
+
 /-- Sibling checks cannot convert a collection literal at its root.
-Set and map checks already consume the hint internally. A sequence
+Tuple, set and map checks already consume the hint internally. A sequence
 conversion would violate element compatibility. -/
 def CollectionLiteralKind : _root_.Surface.ExprKind → Prop
-  | .set .. | .seq .. | .map .. => True
+  | .tuple .. | .set .. | .seq .. | .map .. => True
   | _ => False
 
 theorem collectionExit {kind t}
@@ -3825,6 +3870,25 @@ theorem collectionExit {kind t}
     (ok : Check.compatible v.ty t = true) :
     Check.needsCoerce v.ty t = false := by
   cases kind <;> try exact False.elim form
+  case tuple xs =>
+    obtain ⟨vs,items,ty⟩ := tupleRun body
+    rw [ty]
+    cases t <;> try rfl
+    rename_i ts
+    rw [Check.needsCoerce.eq_def]
+    split
+    · rfl
+    · change ((vs.map (·.ty)).length == ts.length && Check.needsCoerceAny (vs.map (·.ty)) ts) = false
+      simp only [tupleWants] at items
+      split at items
+      · rw [checkedItems items,Bool.and_false]
+      · rename_i diff
+        have len : ∀ {a b xs ws vs}, Items d a xs ws b vs → vs.length = xs.length := by
+          intro a b xs ws vs h
+          induction h with
+          | nil => rfl
+          | cons _ _ ih => exact congrArg Nat.succ ih
+        simp [len items,Ne.symm (mt (beq_iff_eq.mpr) diff)]
   case set => exact BodyQuant.setNoCoerce body t rfl
   case map => exact BodyQuant.mapNoCoerce body t rfl
   case seq xs =>

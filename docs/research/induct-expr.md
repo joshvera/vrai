@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 484
+# F0019 expression induction, #440 checkpoint 485
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 485, Tuple components consume their hints
+
+`checkedExit` proves that a successful full check leaves no pending
+coercion to the expected type. `checkedItems` applies this along the
+state-threaded list of tuple components. Equal arities use those checks,
+and unequal arities fail the length test in `needsCoerce`. This removes
+tuple literals from `ComparisonRest.sibling`. The gate checks 1,444
+reports. Twelve named obligations remain.
 
 ### Checkpoint 484, Exclude converting set, sequence and map literals
 
