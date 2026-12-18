@@ -3011,9 +3011,9 @@ accepts the two arms. Translation uses the resulting recorded tables.
 
 `scannedValueMatch` accepts either recorded entry. It debits conversion
 before locating the scrutinee and hands both dispatch strategies the
-same marked caller. A Boolean wildcard control closes the scrutinee,
-ordered test and body under a recorded destination without a constructor
-lookup hypothesis.
+same caller. The Boolean wildcard control now uses a caller entry
+without assuming a conversion on the Boolean result (checkpoint 331).
+It needs no constructor lookup hypothesis.
 
 ## Checkpoint 294
 
@@ -3291,6 +3291,14 @@ Visit.booleanArms uses the checker's arm permutation to recover each
 source literal. It discharges both queues without requiring a plain
 destination lookup per body. The Boolean wildcard control now supplies
 only the outer and scrutinee lookups.
+
+## Checkpoint 331
+
+Visit.booleanMatch combines the checked scrutinee and both arm queues
+at the entry budget. The wildcard controls no longer assume either
+child lookup. The earlier fixed destination on a Boolean result was
+too strong. An enclosing marker can be inherited even when the
+match itself needs no conversion.
 
 ## Enumeration from the checker
 
