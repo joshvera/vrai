@@ -31,21 +31,19 @@ structure Inputs (r : Address) : Prop where
   fairness : ∀ d, d = checkDepth-1 ∨ d = checkDepth → ∀ j e state, Good (Slots.quiet r j) e →
     Walks (wantPolicy r) (Slots.quiet r j) (Check.fairnessInAt d e state 0)
 
+theorem Inputs.calls (input : Inputs r) (job key) : LocalRules ⟨r,localMode job key⟩ :=
+  ⟨input.bound,input.body job key,input.step job key⟩
+
 /-- Only the expression body is recursive here. The successful run
 pays for both the intrinsic stamp and the expected-value check. -/
 theorem Inputs.expr (input : Inputs r) (j key d) (le : d ≤ checkDepth) (e w) :
     let k : Focus := ⟨r,localMode j key⟩
     Good k e → Walks (wantPolicy r) k (Check.exprAt d e w) := by
-  intro k src start value finish run
-  obtain ⟨i,_,_,rfl,_⟩ := BodyExpr.traceExpr run
-  exact Walks.exprAt (BodyQuant.wantValues r) src (input.body j key i le e w src) run
+  exact (input.calls j key).expr d le e w
 
 theorem Inputs.schedule (input : Inputs r) : Rules (wantPolicy r) r :=
   .ofChecks (BodyQuant.wantPassive r) (BodyQuant.wantValues r) input.bound input.assign
     input.expr input.temporal input.fairness
-
-theorem Inputs.calls (input : Inputs r) (job key) : LocalRules ⟨r,localMode job key⟩ :=
-  ⟨input.bound,input.expr job key,input.step job key⟩
 
 /-- Run the interior only up to the initializer's own stamp. -/
 def BodyInterval (r : Address) (d : Nat) (z : St) (e : SExpr) (w : Option Check.Ty) : Prop :=

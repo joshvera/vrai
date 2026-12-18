@@ -1027,6 +1027,31 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
             cx.tyAtRec 0 branch == some (.set .int) && (cx.wantAtRec 0 branch).isNone do
           throw <| IO.userError "the branch stamp changed a conditional destination"
   IO.println "Checked conditional conversion slots with direct and later branch inference"
+  let membership : Span := ⟨1240,1298⟩
+  let target := _root_.Surface.Expr.mk (.int 1) ⟨1290,1291⟩
+  for (tail,domain) in [(ExprKind.selfValue,ExprKind.set [target]),
+      (.bitVec "1i8",.set [target]),(.selfValue,.set []),
+      (.selfValue,.range (.mk (.int 0) ⟨1286,1287⟩) target true)] do
+    let inner : Span := ⟨1260,1264⟩
+    let nested : SExpr := .mk (.block (.mk [typed "inner" 1244 "Nat" inner]
+      (.mk .selfValue ⟨1268,1272⟩) ⟨1242,1274⟩)) ⟨1242,1274⟩
+    let tuple : SExpr := .mk (.tuple [nested,.mk tail ⟨1275,1279⟩]) ⟨1241,1280⟩
+    let lhs : SExpr := .mk (.component tuple 1 ⟨1281,1282⟩) ⟨1241,1282⟩
+    let rhs : SExpr := .mk domain ⟨1285,1294⟩
+    let expr : SExpr := .mk (.binary .in_ lhs rhs) membership
+    let .ok () := sites expr | throw <| IO.userError "membership sites overlap"
+    for mono in [false,true] do
+      let initial : Check.St :=
+        { units := #[default], model := default, record := true, within := some "test",
+          inMono := mono, body := { ctx := .action, hasSelf := true, selfTy := .int } }
+      let inside ← match (Check.exprBodyAt 32 expr (some .bool)).run initial with
+        | .ok (_,post) => pure post
+        | .error err => throw <| IO.userError s!"membership at {err.span.lo} failed with {err.msg}"
+      let cx := Cx.forCall inside 0 "test" "test"
+      unless cx.wantAtRec 0 inner == some .nat && (cx.wantAtRec 0 membership).isNone &&
+          (cx.wantAtRec 0 lhs.sp).isNone && (cx.wantAtRec 0 rhs.sp).isNone do
+        throw <| IO.userError "a membership probe changed an unrelated destination"
+  IO.println "Checked nested conversion slots for all membership probe orders"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩
@@ -1100,6 +1125,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Want.collectionWalk, ``BodyStmt.Want.FramedBody.walk,
   ``BodyStmt.Want.OperandBody.carries,
   ``BodyStmt.Want.conditionalWalk,
+  ``BodyStmt.Want.LocalRules.inner, ``BodyStmt.Want.membershipWalk,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

@@ -24,9 +24,23 @@ endpoints can run in the declaration unit even inside a method. -/
 structure LocalRules (k : Focus) : Prop where
   bound : ∀ i, i+3 < checkDepth → ∀ j x, Good (quiet k.key j) x →
     Walks (wantPolicy k.key) (quiet k.key j) (Check.exprBodyAt i x (some .int))
-  expr : ∀ i, i ≤ checkDepth → ∀ x w, Good k x →
-    Walks (wantPolicy k.key) k (Check.exprAt i x w)
+  body : ∀ i, i+2 ≤ checkDepth → ∀ x w, Good k x →
+    Walks (wantPolicy k.key) k (Check.exprBodyAt i x w)
   step : ∀ x ret, Good k x → Walks (wantPolicy k.key) k (Check.stepAt (checkDepth-1) x ret)
+
+/-- A literal-set membership probe may stop between the intrinsic
+stamp and the expected-value check. -/
+theorem LocalRules.inner (rules : LocalRules k) (le : d+1 ≤ checkDepth) (src : Good k e) :
+    Walks (wantPolicy k.key) k (Check.exprInnerAt d e w) := by
+  cases d with
+  | zero => rw [Check.exprInnerAt]; exact Walks.failure _
+  | succ d => exact Walks.exprInnerAt (BodyQuant.wantValues _) src (rules.body d le _ _ src)
+
+theorem LocalRules.expr (rules : LocalRules k) (d : Nat) (le : d ≤ checkDepth) (e w)
+    (src : Good k e) : Walks (wantPolicy k.key) k (Check.exprAt d e w) := by
+  intro start value finish run
+  obtain ⟨i,_,_,rfl,_⟩ := BodyExpr.traceExpr run
+  exact Walks.exprAt (BodyQuant.wantValues _) src (rules.body i le e w src) run
 
 theorem LocalRules.calls (rules : LocalRules k) :
     BlockCalls (wantPolicy k.key) k checkDepth :=
@@ -267,7 +281,37 @@ theorem conditionalWalk {test yes other} (rules : LocalRules k)
       exact Walks.ifExprAt (rules.expr d (by omega))
         (rules.calls.value (BodyQuant.wantPassive _) (by omega)) (BodyQuant.wantValues _) src
 
+theorem membershipWalk {l r : SExpr} (rules : LocalRules k)
+    (src : Good k (ExprKind.binary .in_ l r)) (le : d ≤ checkDepth) :
+    Walks (wantPolicy k.key) k (Check.exprBodyAt d (.mk (.binary .in_ l r) s) w) := by
+  obtain ⟨left,right⟩ := src.takeExprKind_binary
+  match d with
+  | 0 => rw [Check.exprBodyAt]; exact Walks.failure _
+  | 1 =>
+    rw [Check.exprBodyAt.eq_def]
+    change Walks _ k (Check.binaryAt 0 .in_ l r w s)
+    rw [Check.binaryAt]; exact Walks.failure _
+  | i+2 =>
+    intro b value z run
+    rw [Check.exprBodyAt.eq_def] at run
+    change (Check.binaryAt (i+1) .in_ l r w s).run b = .ok (value,z) at run
+    obtain ⟨_,_,_,_,_,_,_,_,order⟩ := BodyQuant.probeRun run
+    have check := rules.expr i (by omega)
+    cases order with
+    | literal _ lhs width rhs =>
+      refine (rules.inner (by omega) left lhs).trans (Carries.trans ?_ (check r _ right rhs))
+      rcases BodyQuant.literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+      · exact Carries.refl _
+      · exact Walks.expectedInt meet
+    | infer _ test lhs rhs =>
+      cases BodyExpr.contextProbe test
+      exact (check l _ left lhs).trans (check r _ right rhs)
+    | known _ test rhs _ lhs =>
+      cases BodyExpr.contextProbe test
+      exact (check r _ right rhs).trans (check l _ left lhs)
+
 inductive FramedBody : SExpr → Prop where
+  | membership {l r sp} : FramedBody (.mk (.binary .in_ l r) sp)
   | conditional {test yes other sp} : FramedBody (.mk (.if_ test yes (some other)) sp)
   | scope {e : SExpr} : ScopedBody e → FramedBody e
   | operands {e : SExpr} : OperandBody (fun _ => True) e → FramedBody e
@@ -277,6 +321,7 @@ theorem FramedBody.walk (shape : FramedBody e) (rules : LocalRules k)
     (src : Good k e.k) (le : d ≤ checkDepth) :
     Walks (wantPolicy k.key) k (Check.exprBodyAt d e w) := by
   cases shape with
+  | membership => exact membershipWalk rules src le
   | conditional => exact conditionalWalk rules src le
   | scope h => exact h.walk rules src le
   | operands h =>

@@ -749,8 +749,13 @@ sequence contains a block with a Nat conversion.
 
 `Want.conditionalWalk` uses the shared `Walks.ifExprAt` rule. The gate
 checks an inner Nat conversion and the nested branch stamp under a
-supplied type and with a later branch chosen for inference. Other
-non-leaves still need the interval before the outer stamp.
+supplied type and with a later branch chosen for inference.
+`Want.membershipWalk` follows the committed `BodyQuant.ProbeOrder`.
+For literal domains, the bit-vector case stops at the intrinsic stamp
+and the integer case also checks the expected value. The gate checks
+a conversion inside the element for both literal cases, the empty set
+and a range checked before the element. Other non-leaves still need
+the interval before the outer stamp.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can
