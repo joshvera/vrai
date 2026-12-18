@@ -1493,6 +1493,14 @@ theorem memberProbeAndExit {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.R
   simp only [_root_.Surface.Expr.k] at body
   exact ⟨(probeRun (d := d) (l := l) (r := domain) (sp := sp) (want := w) body).2,run⟩
 
+/-- These constructors are dispatched before the quantifier lane's
+pending rules. Keep the standalone controls independent of that index. -/
+theorem directCollectionCases (c : Cx) (t : Check.Ty) (l r : SExpr)
+    (xs : List SExpr) (pairs : List (SExpr × SExpr)) :
+    ¬ BodyExpr.Pending c t (.binary .in_ l r) ∧
+    ¬ BodyExpr.Pending c t (.set xs) ∧ ¬ BodyExpr.Pending c t (.map pairs) := by
+  exact ⟨id,id,id⟩
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3873,6 +3881,7 @@ theorem tupleValueContexts :
     ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
     ``visitSurvives, ``matchingCollectionLayout, ``returnedCollectionWrite, ``pendingCollectionWrites,
+    ``directCollectionCases, ``setLiteralAtVisit, ``mapLiteralAtVisit,
     ``membershipReached, ``membershipAtUse, ``memberProbeAndExit,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``widthProbeNoTrace,
     ``scannedMembership, ``innerDepth, ``statementReached, ``ValueInputs.cases,

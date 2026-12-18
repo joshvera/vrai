@@ -1,5 +1,26 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 145, distinguish direct expression cases from pending cases
+
+Correction to the integration notes for checkpoints 134, 140 and 144.
+[BodyExpr.Pending](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyExprCases.lean)
+excludes binary membership and both collection literal forms. The
+expression induction already uses `Descent.memberTerm`, `setTerm` and
+`mapTerm` for those constructors. The local `ValueInputsAt.remaining`
+clauses for them could never be invoked. Removing them leaves the
+shared rules and the actual quantifier and comprehension cases intact.
+
+The separate proofs `selectedMembership`, `membershipAtUse`,
+`setLiteralAtVisit` and `mapLiteralAtVisit` take no `Pending` premise.
+The control `directCollectionCases` proves all three exclusions.
+The focused controls verified 638 quantifier axiom reports, 53 output
+checks, seven integration reports and both method checks.
+
+Nested recordings and `NeedsChildren` remain premises of the separate
+collection results. The pending lane still needs coercing joins and
+width probes for applicable syntax, `DomainIH`, picks, comprehension
+recordings, frame preservation, child translations and `checkedSound`.
+
 ## Checkpoint 144, discharge the intrinsic membership case
 
 [membershipReached](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
@@ -9,6 +30,9 @@ the left operand only supplied a width. `membershipAtUse` consumes the
 body induction, scan, parent lookup and probe-order children. The new
 control recovers the actual probe schedule and full exit for arbitrary
 hint, domain and depth.
+
+This is a standalone membership rule. The shared expression induction
+uses `Descent.memberTerm` directly (see checkpoint 145).
 
 The lane-local `ValueInputsAt.inner` now asks for a translation only
 at a proven nested depth with an `InnerCause`. Its caller derives
@@ -73,8 +97,8 @@ gate verified seven axiom reports. Recovering the full trace from
 ## Checkpoint 140, discharge literal membership at predicate depth
 
 [literalPredicateInputs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
-discharges the membership branch of `ValueInputsAt.remaining` and the
-parent lookup at predicate depth. The predicate and guard proofs now
+supplies the scan, operand obligations and parent lookup at predicate
+depth for the standalone membership proof. The predicate and guard proofs now
 share the traversal of the actual probe order. In the predicate case
 each operand lookup follows from `predicateMemberPlain`.
 
@@ -157,8 +181,8 @@ prefix and the destination lookup are still open.
 ## Checkpoint 134, selected guards in the membership induction
 
 [literalGuardInputs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
-supplies the precise membership case of `ValueInputsAt.remaining`
-and the parent destination equality. It keeps operand fuel tied to
+supplies the standalone membership scan, operand obligations
+and parent destination equality. It keeps operand fuel tied to
 the actual expression visit.
 [selectedGuard](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
 uses `Selected.input.state` to exclude an action return and consumes
@@ -871,8 +895,8 @@ Only a matching write needs `NoDestination`. The proof handles the
 ordinary insertion and the first instance insertion separately.
 
 For a literal membership guard and a direct return, `guardChildren`
-discharges the `ProbeChildren` case of `ValueInputs.remaining` at
-statement depth. `framedGuardReady` obtains the parent and both operand
+supplies the standalone `ProbeChildren` obligations at statement
+depth. `framedGuardReady` obtains the parent and both operand
 lookups without assuming final absence or either operand translation.
 `GuardSite` still requires source separation and the prefix and suffix
 intervals outside this action at the instance key and ordinary fallback.
@@ -1494,8 +1518,8 @@ matching guards. The proof bounds checker depth by induction on
 `VisitPath`. A flattened left prefix can retain its parent's depth
 only at a skipped visit. The true visit index excludes that case.
 
-`ValueInputs.remaining` now asks for the outer type write for set and
-map literals and comprehensions only under `PendingWrite`, at deeper
+The literal and comprehension rules ask for the outer type write
+only under `PendingWrite`, at deeper
 positions or at an action guard or return with an expected type.
 The [layout check](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
 uses the recorded type at a matching guard with no survival hypothesis.
@@ -2039,9 +2063,9 @@ selects the same branch as the translator's first available bit width.
 
 [BodyQuantSound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
 now derives `BodySound.Expressions` from `ExpressionInputs`.
-`ValueInputs.cases` discharges plain set literals, map literals and
-membership inside `BodyExpr.Cases.remaining` using the reached parent,
-lookup and scan facts and the child premises. Changed expectations,
+The standalone proofs for set literals, map literals and membership
+use the reached parent, lookup and scan facts and the child premises.
+The current expression induction handles these directly (see checkpoint 145). Changed expectations,
 the other pending expressions, observation laws and action probes remain
 inputs. The selected result is conditional on these and the remaining
 statement and layout premises.

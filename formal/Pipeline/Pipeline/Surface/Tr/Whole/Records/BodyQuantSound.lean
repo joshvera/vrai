@@ -94,8 +94,7 @@ theorem selectedMembership {p : Input} {rs : RequestRoots p.st} {d n : Nat} {c :
   obtain ⟨_,_,_,_,path⟩ := guardPath state here.path (by omega) rfl
   exact reachedGuardReady here path lhs rhs
 
-/-- The action-depth specialization at the indices used by the
-membership branch of `ValueInputsAt.remaining`. -/
+/-- Specialize to guards at the successor budget of a body use. -/
 theorem selectedGuard {p : Input} {rs : RequestRoots p.st} {i n : Nat} {c : Cx}
     {b mid out : St} {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
     {l : SExpr} {xs : List SExpr} {sp setPos : Span}

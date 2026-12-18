@@ -690,9 +690,9 @@ private theorem plainGuardChildren {mid : St}
       fun _ h => False.elim (done rhs h)⟩
   · exact fun _ _ _ => ⟨fun h => False.elim (done lhs h),fun h => False.elim (done rhs h)⟩
 
-/-- This is the child obligation of `ValueInputs.remaining` for literal
-set membership. Neither scanner branch needs a child translation or
-a final-state lookup premise at statement depth. -/
+/-- The operand obligations for literal membership in a guard.
+Neither scanner branch needs a child translation or a final-state
+lookup premise at statement depth. -/
 theorem guardChildren {mid : St}
     (lhs : LiteralTree (GuardSite c b z tail) l)
     (rhs : LiteralTree (GuardSite c b z tail) (.mk (.set xs) setPos))
@@ -917,9 +917,8 @@ theorem reachedGuardReady {st mid out : St} {rs : BodyLimits.RequestRoots st} {r
   obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
   exact pathGuardReady here path scan lhs rhs
 
-/-- The membership branch of ValueInputsAt.remaining, plus the
-absence of a parent coercion. The guard path, scan and all operand
-lookups follow from this expression occurrence at action depth. -/
+/-- The membership scan, operand obligations and absence of a parent
+coercion follow from this expression occurrence at action depth. -/
 theorem literalGuardInputs {st mid out : St} {rs : BodyLimits.RequestRoots st} {raw : V}
     {i : Nat} {τ : Ty} (state : rs.state ≠ .bool)
     (here : BodyExpr.ExprReached rs (i+1) b (.mk (.binary .in_ l (.mk (.set xs) setPos)) sp)

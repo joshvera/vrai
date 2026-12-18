@@ -1377,8 +1377,38 @@ theorem collectionOfScan {l : Nat} {raw mid result Φ Γ τ}
   · exact tree.collection group here pending scan
   exact rest (.inr tree)
 
-end Recording
+/-- Standalone set-literal translation. The expression induction
+handles set literals directly, outside its pending cases. -/
+theorem setLiteralAtVisit {i j : Nat} {xs : List SExpr} {sp : Span} {r u v Φ Γ τ}
+    (here : ExprReached rs (i+1) b (.mk (.set xs) sp) w r u v z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit sp = none)
+    (keep : PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp)
+    (scan : Scanned (j+1) c (n+1) (.value (.mk (.set xs) sp)))
+    (items : NeedsChildren c (i+3) (.mk (.set xs) sp) → ∀ d, i = d+1 → xs ≠ [] →
+      SetChildren st d j n Φ Γ c b u xs w r (PendingWrite (i+3))) :
+    Ready (n+1) Φ Γ c (.mk (.set xs) sp) τ := by
+  apply collectionOfScan here (by intro leaf; cases leaf) scan
+  intro need
+  apply scannedSetLiteral here plain (collectionWrite here keep) scan
+  intro d eq nonempty
+  subst i
+  exact setChildrenAtVisit here (items need d rfl nonempty)
 
+/-- Standalone map-literal translation at the actual scan budget. -/
+theorem mapLiteralAtVisit {i j : Nat} {pairs : List (SExpr × SExpr)} {sp : Span} {r u v Φ Γ τ}
+    (here : ExprReached rs (i+1) b (.mk (.map pairs) sp) w r u v z (n+1) Φ Γ c τ)
+    (plain : c.wantAtRec c.unit sp = none)
+    (keep : PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp)
+    (scan : Scanned (j+1) c (n+1) (.value (.mk (.map pairs) sp)))
+    (items : NeedsChildren c (i+3) (.mk (.map pairs) sp) →
+      MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3))) :
+    Ready (n+1) Φ Γ c (.mk (.map pairs) sp) τ := by
+  apply collectionOfScan here (by intro leaf; cases leaf) scan
+  intro need
+  exact scannedMapLiteral here plain (collectionWrite here keep) scan
+    (mapChildrenAtVisit here (items need))
+
+end Recording
 
 open BodyExpr (BodyUse IfScan IfFirst IfBranches MatchHistory MeetInputs RowWork NestedScopes)
 
@@ -1505,8 +1535,8 @@ theorem membershipReached {l domain : SExpr} {sp : Span} {u : St} {r v : Check.V
     | zero => rw [Check.binaryAt.eq_1] at body; contradiction
     | succ j => exact (probeRun (d := j) (sp := sp) (l := l) (r := domain) (want := w) body).1
 
-/-- Both the full-visit and body-use inductions discharge the same
-membership obligation. Nested visits still need the actual scan,
+/-- Standalone membership translation from a body use. This takes
+no pending-syntax premise. Nested visits still need the actual scan,
 the parent lookup and the probe-order children. -/
 theorem membershipAtUse {i j k : Nat} {l domain : SExpr} {sp : Span} {u : St}
     {r v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
@@ -1574,21 +1604,6 @@ structure ValueInputsAt (rs : RequestRoots st) (c : Cx) : Prop extends BodyExpr.
         (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
         ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
           MapProjectionInputs rs j i n Φ Γ c b u whole key value w
-    | .mk (.set xs) sp =>
-        (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          (NeedsChildren c (i+3) e → ∀ d, i = d+1 → xs ≠ [] →
-            SetChildren st d j n Φ Γ c b u xs w r (PendingWrite (i+3)))
-    | .mk (.map pairs) sp =>
-        (PendingWrite (i+3) → BodyStmt.TypeWrite.Survives c z sp) ∧
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          (NeedsChildren c (i+3) e →
-            MapChildren st i j n Φ Γ c b u pairs w r (PendingWrite (i+3)))
-    | .mk (.binary .in_ a domain) _ =>
-        ∃ j, Scanned (j+1) c (n+1) (.value e) ∧
-          ∀ d, i = d+1 → ProbeRun d b a domain u →
-            ProbeChildren d j (n-1) Φ Γ c b u a domain (PendingWrite (i+3))
-              (NeedsChildren c (i+3))
     | .mk (.method recv m args) _ =>
         if m.text = "contains" ∨ m.text = "contains_key" then
           ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d, i = d+1 →
@@ -1628,20 +1643,6 @@ private theorem ValueInputsAt.rules {c : Cx} (inputs : ValueInputsAt rs c) :
       exact scannedSum here plain scan inputs
     · obtain ⟨keep,j,scan,inputs⟩ := children
       exact scannedMapProjection here plain (collectionWrite here keep) scan inputs
-    · obtain ⟨keep,j,scan,items⟩ := children
-      apply collectionOfScan here (by intro leaf; cases leaf) scan
-      intro need
-      apply scannedSetLiteral here plain (collectionWrite here keep) scan
-      intro d eq nonempty
-      subst i
-      exact setChildrenAtVisit here (items need d rfl nonempty)
-    · obtain ⟨keep,j,scan,pairs⟩ := children
-      apply collectionOfScan here (by intro leaf; cases leaf) scan
-      intro need
-      exact scannedMapLiteral here plain (collectionWrite here keep) scan
-        (mapChildrenAtVisit here (pairs need))
-    · obtain ⟨j,scan,operands⟩ := children
-      exact membershipAtUse use plain scan operands
     · split at children
       · rename_i name
         obtain ⟨j,scan,operands⟩ := children
