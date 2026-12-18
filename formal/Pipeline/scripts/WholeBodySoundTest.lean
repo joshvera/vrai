@@ -1008,6 +1008,16 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
   let dom : SExpr := .mk (.match_ (read "x" ⟨3850,3851⟩) [.mk (pat "a" ⟨3854,3855⟩)
     (.mk (.set [.mk (.int 1) ⟨3860,3861⟩]) ⟨3859,3862⟩) ⟨3854,3862⟩]) ⟨3844,3864⟩
   let named : SBinder := .mk (pat "y" ⟨3839,3840⟩) (.in_ dom) ⟨3839,3864⟩
+  let model := { start with units := #[default,default], within := none }
+  for u in [0,1] do
+    let .ok ([.bool,.int],post) := (Check.inUnit u (Check.names [typed,named] "formula")).run model
+      | throw <| IO.userError s!"formula binder prefix failed in unit {u}"
+    unless post.cur == 0 && post.patternRoles.get? (none,u,3854,3855) == some (.bool,.binding) &&
+        (post.patternRoles.get? (none,1-u,3854,3855)).isNone do
+      throw <| IO.userError s!"formula lost its home unit or restored the wrong caller from {u}"
+  let .error _ := (Check.inUnit 1 (Check.names [named,typed] "formula")).run model
+    | throw <| IO.userError "formula domain read a later binder"
+  IO.println "Checked formula binder prefixes and pattern roles in the declaring unit"
   for tuple in [false,true] do
     let key : SExpr := if tuple then .mk (.tuple [x,y]) ⟨3801,3807⟩ else x
     let kt := if tuple then Check.Ty.tuple [.bool,.int] else .bool
@@ -4485,6 +4495,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.SiteWalk.withBody,
   ``BodyStmt.Guard.Observed.LocalChecks.liftFn,
   ``BodyStmt.Guard.Observed.LocalChecks.liftAction,
+  ``BodyStmt.Guard.Observed.modelChecks,
+  ``BodyStmt.Guard.Observed.SiteWalk.inUnit,
+  ``BodyStmt.Guard.Observed.LocalChecks.names,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

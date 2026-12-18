@@ -18,7 +18,7 @@ private theorem domain {e : SExpr} (checks : LocalChecks c sp k) (limit : d ≤ 
   | zero => rw [Check.valueDomainAt.eq_def]; exact atSite (Walks.failure _)
   | succ d => exact Alias.valueDomain (checks.value (by omega) good _)
 
-private theorem binders {bs : List SBinder} (checks : LocalChecks c sp k)
+theorem binders {bs : List SBinder} (checks : LocalChecks c sp k)
     (limit : d ≤ checkDepth) (good : Good (localSite c sp k.mode) bs) :
     SiteWalk c sp k (Check.bindersAt d bs false) := by
   cases d with

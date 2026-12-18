@@ -183,5 +183,51 @@ theorem liftAction (checks : LocalChecks c sp k)
 
 end LocalChecks
 
+/-- Ordinary formula visits cannot record at an instance expression
+address. They still need ordinary pattern support in every visited unit. -/
+def modelFocus (c : Cx) (j : Nat) : Focus :=
+  quiet ⟨c.unit,some c.key,default,none,none⟩ j
+
+theorem modelChecks (tables : Tables (site c sp) c.st) (j) :
+    LocalChecks c sp (modelFocus c j) := by
+  refine ⟨tables,fun live => ?_⟩
+  have impossible : none = some c.key := live.2
+  contradiction
+
+theorem SiteWalk.inUnit {u : Nat} {α} {f : M α}
+    (inner : SiteWalk c sp {k with mode.cur := u} f) :
+    SiteWalk c sp k (Check.inUnit u f) := by
+  intro b x z run start
+  obtain ⟨a,call,rfl⟩ := Pass.inUnitEffect run
+  have unit : b.cur = k.mode.cur := congrArg Mode.cur start.1.mode
+  have enter : Ready c {k with mode.cur := u} {b with cur := u} := by
+    refine ⟨⟨start.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,?_⟩
+    · change {Mode.ofState b with cur := u} = _
+      rw [start.1.mode]
+    · intro pos h
+      have q := start.2 pos h
+      exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
+  obtain ⟨post,steps⟩ := inner call enter
+  refine ⟨⟨⟨post.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,?_⟩,?_⟩,
+    .seq (unchanged (b := b) (z := { b with cur := u }) (f := modify (fun s => { s with cur := u })) (y := ()) rfl rfl)
+      (.seq steps (unchanged (b := a) (z := { a with cur := b.cur })
+        (f := modify (fun s => { s with cur := b.cur })) (y := ()) rfl rfl))⟩
+  · change {Mode.ofState a with cur := b.cur} = _
+    rw [post.1.mode,unit]
+  · intro pos h
+    have q := post.2 pos h
+    exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
+
+theorem LocalChecks.names {bs : List _root_.Surface.Binder}
+    (checks : LocalChecks c sp k) (good : Good (localSite c sp k.mode) bs) (whose) :
+    SiteWalk c sp k (Check.names bs whose) := by
+  rw [Check.names,show checkDepth = (checkDepth-1)+1 from rfl,Check.namesAt.eq_def]
+  apply SiteWalk.bind (checks.binders (d := checkDepth-1) (by decide) good)
+  rintro ⟨tys,parts⟩
+  dsimp only
+  split
+  · exact SiteWalk.ret _
+  · intro _ _ _ run; cases run
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
 

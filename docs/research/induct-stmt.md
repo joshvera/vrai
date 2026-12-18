@@ -1281,6 +1281,11 @@ follow the parameter checks and the fresh body. The action uses
 and block-wrapped matches, checks the outer scope after each call,
 and requires failure without the captured local.
 
+`SiteWalk.inUnit` frames both unit switches around a supported visit.
+`LocalChecks.names` reuses the action binder walk for formula domains.
+The gate checks a domain that matches on an earlier typed binder in
+two different units and rejects the reversed order.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.
