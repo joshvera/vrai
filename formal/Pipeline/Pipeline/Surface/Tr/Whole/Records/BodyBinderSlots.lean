@@ -9,7 +9,7 @@ open _root_.Surface.Check (St V)
 open BodyHistory BodyHistory.Slots Operand
 open BodyLimits (ScanCx)
 open BodyLimits.Occurrence (Node add)
-open Conditions (Part Inside)
+open Conditions (Part)
 local notation "walk" => BodyLimits.Occurrence.visit
 
 namespace BinderVisit
@@ -78,16 +78,16 @@ theorem Step.extract (step : Step b n z) (use : Uses n p) :
   | value run valid dest => cases use; exact ⟨_,_,_,run,valid,dest⟩
   | type => cases use
 
-theorem Uses.cost (use : Uses n p) (site : Inside b z p y u) :
+theorem Uses.cost (use : Uses n p) (cost : ∀ i, Cost y.sp (walk i p.node) 1) :
     Cost y.sp (walk m n) 1 := by
   cases use with
-  | expr | block => exact site.cost _
+  | expr | block => exact cost _
   | domain =>
     cases m with
     | zero => intro _ _ bad; contradiction
-    | succ m => rw [BodyLimits.Occurrence.visit]; exact Cost.seq growsVisit (site.cost m)
+    | succ m => rw [BodyLimits.Occurrence.visit]; exact Cost.seq growsVisit (cost m)
 
-theorem Uses.room (use : Uses n p) (site : Inside b z p y u)
+theorem Uses.room (use : Uses n p) (cost : ∀ i, Cost y.sp (walk i p.node) 1)
     (room : Room y.sp (walk m n) 1) : ∃ d, Room y.sp (walk d p.node) 1 := by
   cases use with
   | expr | block => exact ⟨m,room⟩
@@ -96,46 +96,44 @@ theorem Uses.room (use : Uses n p) (site : Inside b z p y u)
     | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
     | succ m =>
       rw [BodyLimits.Occurrence.visit] at room
-      exact ⟨m,(room.split growsVisit (site.cost m)).2⟩
+      exact ⟨m,(room.split growsVisit (cost m)).2⟩
 
-structure Schedule (c : ScanCx) (root : Expr) (xs : List Node) : Prop where
-  checked : ∃ b z, Region c b z root false ∧ Visits b xs z
+structure Schedule (b z : St) (root : Expr) (xs : List Node) : Prop where
+  checked : Visits b xs z
   order : ∃ source extra : List Node, source.Perm (xs ++ extra) ∧ ∀ m,
     walk (m+1) (.expr root) = (do add .expression root.sp; source.forM (walk m))
 
 variable {root : Expr}
 
-theorem Schedule.select (schedule : Schedule c root xs) (hit : n ∈ xs) (use : Uses n p) :
-    ∃ a u d w v, Conditions.Region c a u p ∧ (Part.run d w p).run a = .ok (v,u) ∧
-      Index.Good (Index.extent a) w := by
-  obtain ⟨⟨b,z,reg,visits⟩,source,extra,perm,order⟩ := schedule
+/-- Retain the actual interval so a second visit can be paired
+with it before committing to a final recording. -/
+def Selected (b z : St) (root : Expr) (p : Part) : Prop :=
+  ∃ a u d w v, Conditions.Window b z (.expr root) a u p ∧ (Part.run d w p).run a = .ok (v,u) ∧
+    Index.Good (Index.extent a) w
+
+theorem Schedule.select (schedule : Schedule b z root xs) (hit : n ∈ xs) (use : Uses n p) :
+    Selected b z root p := by
+  obtain ⟨visits,source,extra,perm,order⟩ := schedule
   obtain ⟨ls,rs,rfl⟩ := List.mem_iff_append.mp hit
   obtain ⟨a,u,pre,step,post⟩ := visits.select
   obtain ⟨d,w,v,run,valid,dest⟩ := step.extract use
-  refine ⟨a,u,d,w,v,⟨reg.registry,reg.ready,valid,pre.progress.cur.trans reg.home,
-    post.progress.during.trans reg.tables,?_⟩,run,dest⟩
-  intro y t site
+  refine ⟨a,u,d,w,v,⟨pre.progress,post.progress.during,?_,valid,?_⟩,run,dest⟩
+  · intro k off
+    exact pre.safe (m := 0) (fun _ _ on => (off on).elim)
+  intro y cost
   have reorder : source.Perm (n :: ((ls ++ rs) ++ extra)) :=
     perm.trans (List.perm_middle.append_right extra)
-  have cut := fun m => focusItem (f := walk m) reorder (fun _ => growsVisit) (use.cost site)
-  apply reg.keep
-  · refine ⟨site.later.trans post.progress.during,?_,?_⟩
-    · intro m
-      cases m with
-      | zero => intro _ _ bad; contradiction
-      | succ m => rw [order]; exact Cost.seq growsAdd (cut m).1
-    intro mode m k h active room
+  have cut := fun m => focusItem (f := walk m) reorder (fun _ => growsVisit) (use.cost (y := y) cost)
+  refine ⟨?_,?_,?_⟩
+  · intro m
     cases m with
-    | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+    | zero => intro _ _ bad; contradiction
     | succ m =>
-      rw [order] at room
-      obtain ⟨here,away⟩ := (cut m).2 (room.split growsAdd (cut m).1).2
-      obtain ⟨j,part⟩ := use.room site here
-      have other := fun x (i : x ∈ ls ++ rs) => away x (List.mem_append_left _ i)
-      have prior := pre.safe (k := k) (m := m) (fun x i _ => other x (List.mem_append_left _ i)) h
-      obtain ⟨held,snap⟩ := site.protect prior (pre.progress.record.trans active) part
-      exact ⟨post.safe (m := m) (fun x i _ => other x (List.mem_append_right _ i)) held,snap⟩
-  · intro _ m room same
+      simp only [Part.node,order]
+      exact Cost.seq growsAdd (cut m).1
+  · intro e eq
+    cases eq
+    intro m room same
     cases m with
     | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
     | succ m =>
@@ -145,48 +143,90 @@ theorem Schedule.select (schedule : Schedule c root xs) (hit : n ∈ xs) (use : 
       rw [same] at apart
       change (pin y.sp :: before).count (pin y.sp) = _ at apart
       simp at apart
+  intro m room
+  cases m with
+  | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
+  | succ m =>
+    simp only [Part.node,order] at room
+    obtain ⟨here,away⟩ := (cut m).2 (room.split growsAdd (cut m).1).2
+    refine ⟨use.room (y := y) cost here,?_⟩
+    intro k same
+    have other : ∀ x ∈ ls ++ rs, child k (walk m x) := by
+      intro x i _
+      rw [same]
+      exact away x (List.mem_append_left _ i)
+    exact ⟨pre.safe (m := m) (fun x i => other x (List.mem_append_left _ i)),
+      post.safe (m := m) (fun x i => other x (List.mem_append_right _ i))⟩
 
-theorem Schedule.value {e} (schedule : Schedule c root xs) (hit : n ∈ xs) (use : Uses n (.expr e)) :
-    ValueRecording c e := by
-  obtain ⟨_,_,_,_,_,reg,run,dest⟩ := schedule.select hit use
-  exact reg.value run dest
+/-- The same source part is visited in every successful run, even
+when the destination type or remaining checker depth changes. -/
+def CheckedPart (root : Expr) (p : Part) : Prop :=
+  ∀ {d b v w z}, Index.State (Index.extent b) b → Index.Good (Index.extent b) w →
+    (Check.exprBodyAt (d+1) root w).run b = .ok (v,z) → Selected b z root p
 
-theorem Schedule.block {t} (schedule : Schedule c root xs) (hit : .block t ∈ xs) :
-    Conditions.BlockRecording c t := schedule.select hit .block
+theorem CheckedPart.recorded (hit : CheckedPart root p) (ok : ValueRecording c root) :
+    match p with
+    | .expr e => ValueRecording c e
+    | .block t => Conditions.BlockRecording c t := by
+  obtain ⟨_,_,_,_,_,body,dest,reg⟩ := Region.body ok
+  obtain ⟨_,_,_,_,_,part,run,good⟩ := hit reg.valid dest body
+  cases p with
+  | expr => exact (part.operand reg).checked run good
+  | block =>
+    refine ⟨_,_,_,_,_,⟨reg.registry,reg.ready,part.valid,part.pre.cur.trans reg.home,
+      part.post.trans reg.tables,?_⟩,run,good⟩
+    intro y t site
+    obtain ⟨inside,proper⟩ := part.inside site
+    exact reg.keep ⟨inside.later,inside.cost,inside.protect⟩ (fun _ => proper _ rfl)
 
-def Recorded (c : ScanCx) (bs : List Binder) :=
-  ∀ {p e s}, Binder.mk p (.in_ e) s ∈ bs → ValueRecording c e
+def Domains (root : Expr) (bs : List Binder) :=
+  ∀ {p e s}, Binder.mk p (.in_ e) s ∈ bs → CheckedPart root (.expr e)
 
-theorem Schedule.domains {bs} (schedule : Schedule c root (inputs bs ++ xs)) : Recorded c bs :=
-  fun hit => schedule.value (List.mem_append_left _ (List.mem_map_of_mem hit)) .domain
+theorem Schedule.domains {bs q e s} (schedule : Schedule b z root (inputs bs ++ xs))
+    (hit : Binder.mk q (.in_ e) s ∈ bs) : Selected b z root (.expr e) :=
+  schedule.select (List.mem_append_left _ (List.mem_map_of_mem hit)) .domain
 
 variable {bs : List Binder} {s : Span} {e : Expr} {g : Option Expr}
     {seq : Bool} {q : Quant} {body : _root_.Surface.Block}
 
-theorem collection (ok : ValueRecording c (.mk (collect seq e bs g) s)) :
-    Recorded c bs ∧ ValueRecording c e ∧ ∀ f, g = some f → ValueRecording c f := by
-  obtain ⟨_,_,_,_,_,run,dest,reg⟩ := Region.body ok
-  have schedule : Schedule c (.mk (collect seq e bs g) s) (inputs bs ++ result g e) := by
-    refine ⟨⟨_,_,reg,comprehension reg.valid dest run⟩,
+theorem collection :
+    let root := Expr.mk (collect seq e bs g) s
+    Domains root bs ∧ CheckedPart root (.expr e) ∧ ∀ f, g = some f → CheckedPart root (.expr f) := by
+  have schedule : ∀ {d b v w z}, Index.State (Index.extent b) b → Index.Good (Index.extent b) w →
+      (Check.exprBodyAt (d+1) (.mk (collect seq e bs g) s) w).run b = .ok (v,z) →
+      Schedule b z (.mk (collect seq e bs g) s) (inputs bs ++ result g e) := by
+    intro d b v w z valid dest run
+    refine ⟨comprehension valid dest run,
       .expr e :: (inputs bs ++ g.toList.map Node.expr),[],?_,?_⟩
     · simp only [result,List.append_nil,← List.append_assoc]
       exact List.perm_append_comm (l₁ := [Node.expr e])
     intro m
     cases seq <;> cases g <;> simp only [collect,Bool.false_eq_true,↓reduceIte] <;> rw [BodyLimits.Occurrence.visit] <;>
       simp [Expr.sp,inputs,List.forM_append,List.forM_map]
-  refine ⟨schedule.domains,schedule.value (List.mem_append_right _ (by simp [result])) .expr,?_⟩
-  rintro f rfl
-  exact schedule.value (List.mem_append_right _ (by simp [result])) .expr
+  refine ⟨?_,?_,?_⟩
+  · intro p x loc hit d b v w z valid dest run
+    exact (schedule valid dest run).domains hit
+  · intro d b v w z valid dest run
+    exact (schedule valid dest run).select (List.mem_append_right _ (by simp [result])) .expr
+  rintro f rfl d b v w z valid dest run
+  exact (schedule valid dest run).select (List.mem_append_right _ (by simp [result])) .expr
 
-theorem quantified (ok : ValueRecording c (.mk (.quant q bs body) s)) :
-    Recorded c bs ∧ Conditions.BlockRecording c body := by
-  obtain ⟨_,_,_,_,_,run,_,reg⟩ := Region.body ok
-  have schedule : Schedule c (.mk (.quant q bs body) s) (inputs bs ++ [.block body]) := by
-    refine ⟨⟨_,_,reg,quantifier reg.valid run⟩,inputs bs ++ [.block body],[],by simp,?_⟩
+theorem quantified :
+    let root := Expr.mk (.quant q bs body) s
+    Domains root bs ∧ CheckedPart root (.block body) := by
+  have schedule : ∀ {d b v w z}, Index.State (Index.extent b) b →
+      (Check.exprBodyAt (d+1) (.mk (.quant q bs body) s) w).run b = .ok (v,z) →
+      Schedule b z (.mk (.quant q bs body) s) (inputs bs ++ [.block body]) := by
+    intro d b v w z valid run
+    refine ⟨quantifier valid run,inputs bs ++ [.block body],[],by simp,?_⟩
     intro m
     rw [BodyLimits.Occurrence.visit]
     simp [Expr.sp,inputs,List.forM_append,List.forM_map]
-  exact ⟨schedule.domains,schedule.block (List.mem_append_right _ List.mem_cons_self)⟩
+  constructor
+  · intro p x loc hit d b v w z valid _ run
+    exact (schedule valid run).domains hit
+  intro d b v w z valid _ run
+  exact (schedule valid run).select (List.mem_append_right _ List.mem_cons_self) .block
 
 end BinderVisit
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout

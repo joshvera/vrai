@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyReplayPredicate
+import Pipeline.Surface.Tr.Whole.Records.BodyReplayBinder
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Restart a recursive path at the committed visit for
