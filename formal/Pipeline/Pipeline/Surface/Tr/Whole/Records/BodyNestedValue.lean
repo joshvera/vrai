@@ -84,7 +84,7 @@ structure ValueRecording (c : ScanCx) (e : Expr) : Prop where
   visit : ∃ d b w v z, (Check.exprAt d e w).run b = .ok (v,z) ∧
     Index.State (Index.extent b) b ∧ Index.Good (Index.extent b) w ∧ b.cur = c.unit ∧
     Pass.During z c.st ∧
-    ∀ {y u}, InsideValue b z e y u → u.record = true ∧ BodyStmt.TypeWrite.Survives c.toCx u y.sp
+    ∀ {y u}, InsideValue b z e y u → Saved c u y.sp
 
 theorem RecordedSuffix.valueRecording {g m} {f : FnItem} {rs : RequestRoots c.st} {act ss}
     (evidence : RecordedSuffix g m c f act ss e)
@@ -110,7 +110,7 @@ theorem RecordedSuffix.actionScrutinee {g m} {f : FnItem} {rs : RequestRoots c.s
 namespace ValueRecording
 theorem checkedValue (ok : ValueRecording c e) : CheckedValue c e := by
   obtain ⟨d,_,_,_,_,run,_,_,_,_,keep⟩ := ok.visit
-  obtain ⟨record,stable⟩ := keep (.here run)
+  obtain ⟨record,stable,_⟩ := keep (.here run)
   have active := (((Pass.step d).exprAt _ _).run (b := true) run).record.symm.trans record
   obtain ⟨_,hit,_⟩ := BodyStmt.TypeWrite.agreement run active stable
   exact ⟨⟨_,_,_,_,_,run⟩,_,hit⟩

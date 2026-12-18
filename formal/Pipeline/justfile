@@ -258,7 +258,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked nested statement prefix fuel and missing guard records' "$log"
     grep -Fxq 'Checked value match arm visits with a later inference seed and an expected type' "$log"
     grep -Fxq 'Checked a set literal beneath two match scrutinees' "$log"
-    grep -Fxq 'Verified 336 body visit axiom reports' "$log"
+    grep -Fxq 'Verified 342 body visit axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyLimitsTest.lean 2>&1 | tee "$log"
     grep -Fxq 'Checked folded exclusive keys, checked overflow and unused receivers' "$log"
     grep -Fxq 'Checked receiver and shadowed local map key counts at 1000, 46 and 1' "$log"
