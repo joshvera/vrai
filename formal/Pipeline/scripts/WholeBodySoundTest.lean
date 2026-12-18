@@ -969,6 +969,40 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     unless evalAt 2 == .ok result && evalAt (-1) == .err do
       throw <| IO.userError s!"collection field changed the values or accepted a negative Nat {repr (evalAt 2)}"
   IO.println "Checked tuple, set and sequence fields at the last element conversion and fuel boundary"
+  let indexed := { bucket with
+    types := #[⟨"Bucket",.struct [⟨"items",.map .int .nat⟩,⟨"flag",.bool⟩]⟩]
+    body := { ctx := .fn, hasSelf := true, selfTy := .int } }
+  let key : SExpr := .mk .selfValue ⟨2572,2576⟩
+  let value : SExpr := .mk .selfValue ⟨2578,2582⟩
+  let entries : SExpr := .mk (.map
+    [(.mk (.int 1) ⟨2566,2567⟩,.mk (.int 8) ⟨2569,2570⟩),(key,value)]) ⟨2565,2583⟩
+  let base : SExpr := .mk (.struct (name "Bucket" ⟨2587,2593⟩) []
+    [(⟨"items",2596,2601⟩,some (.mk (.map []) ⟨2603,2605⟩)),
+     (⟨"flag",2607,2611⟩,some (.mk (.bool true) ⟨2613,2617⟩))] none) ⟨2587,2619⟩
+  let update : SExpr := .mk (.struct (name "Bucket" ⟨2550,2556⟩) []
+    [(⟨"items",2558,2563⟩,some entries)] (some base)) ⟨2550,2621⟩
+  let .ok (_,post) := (Check.exprAt 32 update none).run indexed
+    | throw <| IO.userError "map override failed to check"
+  let c := Cx.forCall post 0 "test" "test"
+  let x := c.name "receiver"
+  let cx := { c with self := some x }
+  unless cx.wantAtRec 0 value.sp == some .nat && (cx.wantAtRec 0 key.sp).isNone do
+    throw <| IO.userError "map override confused the key and value destinations"
+  let .ok () := BodyLimits.Failure.visit 1000
+      ⟨BodyStmt.scanCx cx,Thunk.mk fun _ => some indexed⟩ 16 (.value update)
+    | throw <| IO.userError "map override failed its scan"
+  let env : TypedTLA.TyEnv := fun y => if y == x then some .int else none
+  let .ok term := tr 16 .empty env cx update
+    | throw <| IO.userError "map override failed under the base and entry bindings"
+  let evalAt := fun n => TypedTLA.evalM elabCfg .empty
+    (fun y => if y == x then some (.int n) else none) term.tm.e
+  let .ok (.pair (.map rows) (.bool true)) := evalAt 2
+    | throw <| IO.userError "map override lost its inherited flag"
+  unless rows.length == 2 && rows.contains (.int 1,.int 8) && rows.contains (.int 2,.int 2) do
+    throw <| IO.userError "map entry binding captured the receiver"
+  unless evalAt 1 == .err && evalAt (-1) == .err do
+    throw <| IO.userError "map override admitted a duplicate key or negative Nat value"
+  IO.println "Checked map fields under a computed base and duplicate-key guard"
 
 #eval show IO Unit from do
   let seed : Check.St :=
@@ -2093,6 +2127,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.localValue, ``BodyStmt.Braces.convertedReady,
   ``BodyStmt.listValues, ``BodyStmt.Braces.listReady, ``BodyStmt.Braces.fieldTerm,
   ``BodyStmt.Braces.fromParts,
+  ``BodyStmt.EntrySpace.deeper,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

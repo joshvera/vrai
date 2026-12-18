@@ -48,7 +48,7 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .set (x::xs) => ListChildren 999 c Γ mark (d-4) b (x::xs) (BodyExpr.setWant w) (n-1)
   | .seq (x::xs) => ListChildren 999 c Γ mark (d-4) b (x::xs) (BodyExpr.seqWant w) (n-1)
   | .map xs => ∀ {κ υ}, σ = .map κ υ →
-      RowChildren { c with met := mark } Γ (n-1) (d-3) b xs
+      RowChildren 999 { c with met := mark } Γ (n-1) (d-3) b xs
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
   | .binary op l r =>
     if BodyExpr.Paired op l then Binary.PairChildren { c with met := mark } Γ (n-2) (d-6) b l r
@@ -102,11 +102,11 @@ theorem rhsRaw (tags : MatchRhs.Tags.Valid c.st) (space : EntrySpace c)
   · rename_i p args gs h
     change k = .struct p args gs none at h
     subst k
-    exact Braces.rhsStruct fresh published marker run frame tables indices sites seen read reads work
+    exact Braces.rhsStruct space fresh published marker run frame tables indices sites seen read reads work
   · rename_i p args gs x h
     change k = .struct p args gs (some x) at h
     subst k
-    exact Braces.rhsSpread fresh published marker run frame tables sites seen layout reads work
+    exact Braces.rhsSpread space fresh published marker run frame tables sites seen layout reads work
   · rename_i xs h
     change k = .tuple xs at h
     subst k

@@ -235,6 +235,10 @@ Other field forms need their ordinary translation. -/
 def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
     (w : Option Check.Ty) (τ : Ty) : Prop :=
   match e.k with
+  | .map (x::xs) => Parts k Γ c e τ fun mark =>
+      ∀ {κ υ}, τ = .map κ υ →
+        RowChildren 998 { c with met := mark } Γ (k - charge c e.sp - 1) (d-3) b (x::xs)
+          (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
   | .tuple (x::xs) => Parts k Γ c e τ fun mark =>
       TupleChildren 998 c Γ mark (d-3) b (x::xs) (BodyExpr.tupleWants (x::xs) w)
         (k - charge c e.sp - 1)
@@ -242,7 +246,7 @@ def FieldWork (k d : Nat) (Γ : TyEnv) (c : Cx) (b : St) (e : SExpr)
   | .seq (x::xs) => ListWork k d Γ c b true x xs e.sp w τ
   | _ => ∃ a, tr k .empty Γ c e = .ok ⟨τ,a⟩
 
-theorem fieldTerm {k τ}
+theorem fieldTerm {k τ} (space : EntrySpace c)
     (fresh : c.met = none) (frame : BodyExpr.Frame c.st m Γ c)
     (run : (Check.exprAt d e w).run m = .ok (v,u))
     (slot : TypeWrite.Survives c u e.sp)
@@ -253,6 +257,13 @@ theorem fieldTerm {k τ}
   obtain ⟨kind,s⟩ := e
   unfold FieldWork at work
   split at work
+  · rename_i x xs eq
+    change kind = .map (x::xs) at eq
+    subst kind
+    apply BodyExpr.readyOfValue (by rintro ⟨_,h⟩; cases h)
+    exact fromParts fresh frame run slot seen work
+      (fun skip children => rhsMap space fresh skip run frame
+        (rhsNumericRead run frame slot layout) seen layout children)
   · rename_i x xs eq
     change kind = .tuple (x::xs) at eq
     subst kind
@@ -267,7 +278,7 @@ theorem fieldTerm {k τ}
     change kind = .seq (x::xs) at eq
     subst kind
     exact listReady (seq := true) (x := x) (xs := xs) fresh frame run slot seen layout work
-  · rename_i _ noSet _
+  · rename_i _ _ noSet _
     apply fieldReady (rhsNumericRead run frame slot layout)
     refine ⟨work,?_⟩
     intro ys pos sign width eq _ ne

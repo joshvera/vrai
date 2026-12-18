@@ -516,9 +516,10 @@ theorem StmtPath.receiverFresh {st : St} {rs : BodyLimits.RequestRoots st} {e st
     simp only [generated,String.toList_append] at first
     cases first
 
-/-- Map entries suspend the caller under one generated key/value buffer. -/
+/-- A computed spread can put a map field one temporary deeper.
+The entry role is free at either depth. -/
 theorem StmtPath.entryFresh {st : St} {rs : BodyLimits.RequestRoots st} {e step d xs}
-    (path : StmtPath rs e step d b xs n Γ c) : c.temp "entry" ∉ c.live := by
+    (path : StmtPath rs e step d b xs n Γ c) (a : Cx) : a.temp "entry" ∉ c.live := by
   apply path.unusedRole
   all_goals
     intro post eq

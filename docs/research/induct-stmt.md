@@ -819,6 +819,13 @@ asks for those visits in the original context. Two applications of
 collection forms with a final Int receiver at a Nat destination. Both
 need ten fuel, preserve the values for 2 and reject −1.
 
+For nonempty map fields, `rhsMap` consumes the checked row positions at
+depth 998. `StmtPath.entryFresh` excludes the generated entry name at
+any temporary depth, so `EntrySpace.deeper` carries freshness through a
+computed spread. The control reads the receiver as both key and value,
+checks the inherited flag and both entries, and rejects a duplicate
+key and a negative Nat value separately.
+
 `baseAt` derives the expected-type translation of a spread base from
 its ordinary translation. A nonempty set cannot check against a nominal
 owner. An empty set can, and uses ordinary translation even if a single
