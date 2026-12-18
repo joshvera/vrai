@@ -304,4 +304,43 @@ theorem constantArithmeticValue {k}
       dsimp only [marked,here] at raw
       exact ⟨b,by simp [raw,converted,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]⟩
 
+/-- The result computation follows the pair. Carry the protected
+slot across that computation before splitting the two checks. -/
+theorem ConstantRegion.beforeBinary {p y}
+    (reg : ConstantRegion q b z x false)
+    (post : (Check.binaryValuesAt d op p y s).run a = .ok (v,z)) :
+    ConstantRegion q b a x false := by
+  refine ⟨reg.slots.before post ((Pass.step d).binaryValuesAt _ _ _ _)
+    (fun _ => (Slots.step d).binaryValuesAt _ _ _ _),?_⟩
+  intro child cost proper keep
+  exact reg.vacant (y := child) cost proper fun h room =>
+    ((Slots.step d).binaryValuesAt _ _ _ _ (keep h room) post).1
+
+theorem ConstantBoolRun.comparison
+    (step : ConstantBoolRun q (.mk (.binary op l r) s) τ)
+    (kind : NumericComparison op) (numeric : ConstantArithmeticChain l) :
+    τ = .bool ∧ RecordedLayout q s .bool ∧
+      ∃ t, (∃ src, scalar src = some t) ∧ ScalarOperand q l t ∧ ScalarOperand q r t := by
+  cases step with
+  | flattened flat =>
+    rcases flat with rfl | rfl <;> rcases kind with h | h | h <;> cases h
+  | actual run _ reg read =>
+    obtain ⟨i,raw,_,_,trace⟩ := traceExpr run
+    have body := trace.body
+    cases i with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      obtain ⟨result,_,_,_,_,pair,post⟩ := kind.body body
+      obtain ⟨_,hit,ok⟩ := reg.read run
+      have layout : Front.lay q.st Front.layDepth raw.ty = some τ := by
+        unfold RecordedLayout at read
+        rw [hit] at read
+        exact trace.intrinsicLayout.trans ((compatibleLayout ok).symm.trans read)
+      rw [result] at layout
+      cases (Option.some.inj (show some Ty.bool = some τ from layout))
+      have order := pairOrder pair
+      obtain ⟨_,ty⟩ := order.scalarLeft (fun run => numeric.numeric run)
+      exact ⟨rfl,read,_,⟨_,ty⟩,ConstantNumber.paired order (pairRun pair ty)
+        ((reg.body trace).beforeBinary post)⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

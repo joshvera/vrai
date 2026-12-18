@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 355
+# F0019 expression induction, #440 checkpoint 356
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,18 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 356, numeric comparison operands in both checker orders
+
+`NumericComparison.body` exposes the successful pair check and the
+following result computation for all six comparisons. The left
+operand has a full check even when the right operand ran first.
+`PairOrder.scalarLeft` follows its scalar type through a pair join.
+
+`ConstantBoolRun.comparison` uses these facts to recover the Boolean
+result and both scalar operands. This rules out the subset branch
+of less-or-equal for numeric inputs. Translation and scanner fuel
+remain under `constReplay`, one of 13 named obligations.
 
 ### Checkpoint 355, operand layouts independent of the binary result
 

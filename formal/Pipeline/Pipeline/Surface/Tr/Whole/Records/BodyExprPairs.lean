@@ -483,6 +483,41 @@ theorem equalityRun (kind : EqualityOp op)
   obtain ⟨i,p,q,a,rfl,pair,next⟩ := defaultPair (.inr (.inl kind)) run
   exact ⟨equalityValues kind next,i,p,q,a,rfl,pairOrder pair⟩
 
+/-- Ordering and equality all check a pair. A Boolean result alone
+does not distinguish scalar operands from sets or other values. -/
+def NumericComparison (op : BinaryOp) : Prop := ScalarOp op true ∨ ComparisonOp op
+
+theorem NumericComparison.body (kind : NumericComparison op)
+    (run : (Check.exprBodyAt (d+1) (.mk (.binary op l r) sp) w).run s = .ok (v,z)) :
+    v.ty = .bool ∧ ∃ i p q a, (Check.pairAt (i+1) l r).run s = .ok ((p,q),a) ∧
+      (Check.binaryValuesAt (i+1) op p q sp).run a = .ok (v,z) := by
+  obtain ⟨_,_,_,_,_,pair,post⟩ := defaultPair (kind.imp_left fun cmp => ⟨_,cmp⟩) run
+  refine ⟨?_,_,_,_,_,pair,post⟩
+  rcases kind with cmp | equal | rfl
+  · obtain ⟨_,_,out⟩ := scalarValues cmp post
+    exact out
+  · exact equalityValues equal post
+  · exact (lessValues post).1
+
+/-- A scalar left operand stays scalar even when pairCheckedV
+erases its type. The left operand has an exprAt run in every order. -/
+theorem PairOrder.scalarLeft (order : PairOrder d s l r p q z)
+    (numeric : ∀ {b w x a}, (Check.exprAt d l w).run b = .ok (x,a) →
+      ∃ t, scalar x.ty = some t) : ∃ t, scalar p.ty = some t := by
+  cases order with
+  | inferred _ _ lhs => exact numeric lhs
+  | literal _ _ lhs join =>
+    rw [← (checkedPair join).2.1]
+    exact numeric lhs
+  | left _ lhs rest =>
+    cases d with
+    | zero => rw [Check.pairRhsAt] at rest; contradiction
+    | succ i =>
+      rw [Check.pairRhsAt.eq_def] at rest
+      obtain ⟨_,_,_,join⟩ := bindRun rest
+      rw [← (checkedPair join).2.1]
+      exact numeric lhs
+
 /-- Only the branch selected by the context probes can supply a path.
 The Boolean marks the left operand in source order. The second
 position in checker order fixes the state after the first operand. -/
