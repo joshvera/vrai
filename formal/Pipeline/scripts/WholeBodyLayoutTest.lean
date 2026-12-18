@@ -239,6 +239,33 @@ open _root_.Surface in
     [.mk ⟨"n",58,59⟩ second ⟨58,70⟩],named "State" 74,
     .mk [] (.mk (.struct ⟨[⟨"State",82,87⟩],⟨82,87⟩⟩ [] [] none) ⟨82,90⟩) ⟨80,92⟩,⟨49,92⟩,[]⟩
   let law := {lo with name := ⟨"law",96,99⟩, ret := named "Temporal" 101}
+  -- Type definitions run before any ordinary callable is registered.
+  let early : _root_.Surface.StructItem :=
+    ⟨⟨"Cell",20,24⟩,[],[⟨⟨"x",29,30⟩,bounds,⟨29,40⟩⟩],[],⟨20,42⟩⟩
+  let (_,declared) ← IO.ofExcept (Check.declareTypes.run (headers [.fn lo,.struct early])
+    |>.mapError (·.msg))
+  let .error earlyErr := Check.defineTypes.run declared
+    | throw <| IO.userError "a field bound inherited a future callable"
+  unless earlyErr.span == ref.sp && earlyErr.msg == "there's no function lo" do
+    throw <| IO.userError s!"field bound failed before the early lookup: {earlyErr.msg}"
+  let collision := _root_.Surface.Item.fn { law with name := lo.name }
+  let .error duplicate := Check.declareCallables.run (headers [.fn lo,.fn row,collision])
+    | throw <| IO.userError "a formula replaced the function used in the range"
+  unless duplicate.span == lo.name.span && duplicate.msg == "lo is defined twice" do
+    throw <| IO.userError s!"missed the formula registration conflict: {duplicate.msg}"
+  let constant : _root_.Surface.ConstItem := ⟨⟨"N",51,52⟩,named "Int" 54,
+    some (.mk (.call again []) ⟨62,66⟩),⟨49,67⟩⟩
+  for items in [[.fn lo,.fn row,.fn law,.const constant],[.const constant,.fn law,.fn lo,.fn row]] do
+    let ([],out) ← IO.ofExcept (BodyHistory.declarations.run (headers items) |>.mapError (·.msg))
+      | throw <| IO.userError "constant check failed after ordinary header registration"
+    for path in [ref.sp,again.sp] do
+      let some (.fn "lo") := out.resAt.get? (0,path.lo,path.hi)
+        | throw <| IO.userError "missing ordinary name after checking constants"
+    let some (.fn [] .int) := out.callables.get? "lo"
+      | throw <| IO.userError "registered function signature disappeared"
+    let some (.formula _ false 0) := out.callables.get? "law"
+      | throw <| IO.userError "fresh formula was not retained"
+  IO.println "Checked endpoint signatures across type definitions, registration, formulas and constant values"
   for firstAction in [true,false] do
     let pair := if firstAction then [move,row] else [row,move]
     let main := headers ((lo :: pair ++ [law]).map _root_.Surface.Item.fn)
@@ -2134,6 +2161,10 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Requirements.fieldInvocation, ``Requirements.methodInvocation,
     ``NamedDispatch.HeaderName.Prefix.origin, ``NamedDispatch.HeaderName.receiverOrigin,
     ``NamedDispatch.HeaderName.fieldOrigin, ``NamedDispatch.HeaderName.methodOrigin,
+    ``NamedDispatch.HeaderName.Lookup.Safe.noteRes, ``NamedDispatch.HeaderName.Lookup.step,
+    ``NamedDispatch.HeaderName.Lookup.defined, ``NamedDispatch.HeaderName.Lookup.registered,
+    ``NamedDispatch.HeaderName.Lookup.declared, ``NamedDispatch.HeaderName.Lookup.excludes,
+    ``NamedDispatch.HeaderName.Lookup.empty, ``NamedDispatch.HeaderName.Lookup.memberAfter,
     ``headerReplay, ``sharedAnnotationMembers, ``NamedDispatch.absentAt, ``NamedDispatch.annotationBounds,
     ``NamedDispatch.ClearEndpoint.noDispatch,
     ``NamedDispatch.ClearEndpoint.noMember, ``endpointAnnotationMembers,
