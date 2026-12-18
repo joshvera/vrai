@@ -1303,6 +1303,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ConstantPath.collectExit,
     ``ConstantPath.mapProjection,
     ``ConstantPath.mapOfExit,
+    ``ConstantPath.numericHint,
     ``ConstantPath.replay,
     ``BodyUse.constantTerm,
     ``BodyUse.constantRead,

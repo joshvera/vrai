@@ -4040,10 +4040,40 @@ theorem mapOfExit {key bs t}
     change (Check.needsCoerce kt k || Check.needsCoerce y.ty vt) = false
     simpa [checkedExit item] using keyOk
 
+/-- Numeric literals only inspect bit-vector, float or rational hints.
+None of those types can be the destination of a pending conversion. -/
+def NumericForm : _root_.Surface.ExprKind → Prop
+  | .int .. | .floatLit .. | .unary .. => True
+  | _ => False
+
+theorem numericHint {src t : Check.Ty} (need : Check.needsCoerce src t = true)
+    (form : NumericForm x.k) :
+    Check.exprBodyAt d x (some t) = Check.exprBodyAt d x none := by
+  have bv : ∀ n sp, Check.bvWant n (some t) sp = Check.bvWant n none sp := by
+    intro n sp
+    cases t <;> try rfl
+    cases src <;> try contradiction
+    rw [Check.needsCoerce.eq_def] at need
+    split at need <;> contradiction
+  have dec : ∀ raw, Check.decimalType? raw (some t) = Check.decimalType? raw none := by
+    intro raw
+    cases t <;> try rfl
+    all_goals cases src <;> try contradiction
+    rw [Check.needsCoerce.eq_def] at need
+    split at need <;> contradiction
+  cases d with
+  | zero => rw [Check.exprBodyAt,Check.exprBodyAt]
+  | succ d =>
+    obtain ⟨kind,s⟩ := x
+    cases kind <;> try exact False.elim form
+    all_goals
+      rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def]
+      simp only [_root_.Surface.Expr.k,bv,dec]
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
 def PendingSibling : _root_.Surface.ExprKind → Prop
-  | .int .. | .floatLit .. | .unary .. | .binary ..
+  | .binary ..
   | .struct .. | .call ..
   | .if_ .. | .match_ .. | .guardedMatch .. => True
   | _ => False
@@ -4052,7 +4082,7 @@ theorem pendingSibling {t}
     (inner : (Check.exprInnerAt d x (some t)).run b = .ok (v,z))
     (ok : Check.compatible v.ty t = true)
     (need : Check.needsCoerce v.ty t = true)
-    (contextual : ¬ IgnoresHint x)
+    (contextual : ¬ (IgnoresHint x ∨ NumericForm x.k))
     (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling x.k := by
   have other := siblingCollection inner ok need
   cases d with
@@ -4065,7 +4095,8 @@ theorem pendingSibling {t}
       obtain ⟨kind,s⟩ := x
       cases kind <;> first
         | exact True.intro
-        | exact False.elim (contextual True.intro)
+        | exact False.elim (contextual (.inl True.intro))
+        | exact False.elim (contextual (.inr True.intro))
         | exact False.elim (other True.intro)
         | exact False.elim (notPath _ _ rfl)
         | refine False.elim (Bool.noConfusion (show true = false from need.symm.trans ?_))
@@ -4189,7 +4220,10 @@ theorem Smaller.nonScalar {domain}
           · have rhs := intrinsicUnhinted inner bare
             exact .inl (finish left ⟨_,_,_,.inner result order lhs inner (.inr ⟨rfl,rhs⟩),
               rhs,Index.Good.none,right⟩ same inferred)
-          have contextual : ¬ IgnoresHint r := fun h => bare (by rw [ignoresHint h])
+          have contextual : ¬ (IgnoresHint r ∨ NumericForm r.k) := by
+            rintro (plain | numeric)
+            · exact bare (by rw [ignoresHint plain])
+            · exact bare (by rw [numericHint need numeric])
           have notPath : ∀ p pos, r ≠ .mk (.path p) pos := by
             rintro p pos rfl
             exact siblingPath (Γ := Γ) (c := q.toCx)
