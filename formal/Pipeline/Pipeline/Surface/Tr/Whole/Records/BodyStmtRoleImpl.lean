@@ -28,7 +28,7 @@ theorem Bounds.matchHead {p names t sub} (work : Bounds c sp k n)
   | zero => rw [Check.matchPatAt.eq_def]; exact atSite (Walks.failure _)
   | succ d ih =>
     have fallback : SiteWalk c sp k (Check.inDeclaration u sub (Check.tyAt d p)) :=
-      SiteWalk.declaration (work.type support limit (by omega) src away)
+      SiteWalk.declaration (work.type support (by omega) (by omega) src away)
     rw [Check.matchPatAt.eq_def]
     dsimp only
     split
@@ -94,11 +94,11 @@ theorem Bounds.header {f : _root_.Surface.FnItem} {key owner} (work : Bounds c s
       apply SiteWalk.bind
       · apply SiteWalk.loop
         rintro ⟨_,t,_⟩ mem _
-        apply SiteWalk.bind (work.type (i := i) (t := t) support limit (by omega)
+        apply SiteWalk.bind (work.type (i := i) (t := t) support (by omega) (by omega)
           (params _ mem) (sites _ mem))
         intro _; exact SiteWalk.ret _
       intro ps
-      apply SiteWalk.bind (work.type support limit (by omega) ret last)
+      apply SiteWalk.bind (work.type support (by omega) (by omega) ret last)
       intro result
       apply SiteWalk.read
       intro _ _

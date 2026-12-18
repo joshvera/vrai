@@ -70,8 +70,10 @@ theorem Bounds.range {i lo hi closed loc} (calls : Bounds c sp k d) (lt : i+2 < 
     exact (calls.endpoint lt src.trange.1 away.trange.1 left).trans
       (calls.endpoint lt src.trange.2 away.trange.2 right)
 
+/-- The bound counts three enclosing calls. A top-level type itself
+can use the full checker depth. -/
 theorem Bounds.type {i t} (calls : Bounds c sp k d)
-    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth) (lt : i+2 < d)
+    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth+3) (lt : i+2 < d)
     (src : Good (⟨k.key,mode⟩ : Focus) (t : _root_.Surface.TypeExpr)) (away : Good ((site c sp).home mode.cur) t) :
     SiteWalk c sp (⟨k.key,mode⟩ : Focus) (Check.tyAt i t) := by
   induction i using Nat.strongRecOn generalizing t mode with
@@ -117,7 +119,7 @@ theorem Bounds.type {i t} (calls : Bounds c sp k d)
         exact SiteWalk.list (fun t h => ih i (by omega) (by omega) (src.ttuple t h) (away.ttuple t h)) items
 
 theorem Bounds.targets (calls : Bounds c sp k d)
-    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth) : Targets c sp k d := by
+    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth+3) : Targets c sp k d := by
   intro i lt b key target home m t _ _ _ _ src away _ ready _ _ run
   exact (calls.type support limit lt src away run ready).2
 

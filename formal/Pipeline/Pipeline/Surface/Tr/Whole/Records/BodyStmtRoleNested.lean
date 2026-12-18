@@ -1180,7 +1180,7 @@ theorem supportedIntrinsic (support : Tables (site c sp) c.st)
     exact ih h (by omega) (by omega) good disjoint
 
 theorem supportedBounds (support : Tables (site c sp) c.st)
-    (limit : d ≤ checkDepth) : Bounds c sp k d :=
+    (limit : d ≤ checkDepth+3) : Bounds c sp k d :=
   fun _ lt m _ src away => supportedIntrinsic (k := ⟨k.key,m⟩) support (by omega) src away
 
 /-- The enclosing match consumes its own expression slot. Its
@@ -1190,7 +1190,7 @@ theorem supportedCalls {n : Nat} (support : Tables (site c sp) c.st)
     (src : Good k (_root_.Surface.ExprKind.match_ x arms)) (limit : d ≤ checkDepth) :
     ArmCalls c sp k d (n+1) arms ∧
       (ByRole.Apart sp (visit ((n+1)+1) (.expr x)) .pattern → Intrinsic c sp k d x none) := by
-  have bounds := supportedBounds (k := k) support limit
+  have bounds := supportedBounds (k := k) support (by omega) (d := d)
   refine ⟨⟨⟨support,?_⟩,limit,bounds⟩,?_⟩
   · intro row mem away hint
     have good : Good ((site c sp).home k.mode.cur) (armBody row) :=

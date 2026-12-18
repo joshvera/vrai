@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleNeighbors
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleNested
 
 /-! F0019, #440. Split each actual checker visit into the receiver,
 block, and the restoration of the job's previous scope. -/
@@ -25,6 +26,24 @@ def OwnerSteps (c : Cx) (sp : Span) (v : Visit) : Prop :=
   ∀ name pair t z, v.job = .ordinary (home v.job) (some name,pair) →
     (Check.namedType name).run (v.job.localState v.before) = .ok (t,z) →
     Interval c sp (v.job.localState v.before) z
+
+/-- The receiver uses namedType at the full checker depth. Only an
+uncached alias target can demand a recursive type check here. -/
+theorem ownerAtVisit {g m} {w : History g m c.st} {k : Focus}
+    (mem : v ∈ w.visits) (support : Tables (site c sp) c.st)
+    (active : BodyHistory.RecordingFrame.Active k (v.job.localState v.before)) :
+    OwnerSteps c sp v := by
+  intro name pair t z _ run
+  have walk : SiteWalk c sp k (Check.namedType name) := by
+    unfold Check.namedType
+    apply Alias.byName
+    intro i lt key nm
+    cases i with
+    | zero => intro _ _ _ h; rw [Check.typeNamedAt.eq_def] at h; contradiction
+    | succ i =>
+      have work := Alias.supportedBounds (k := k) (d := checkDepth+3) support (by omega)
+      exact atSite ((work.targets support (by omega)).chain support (by omega) (by omega))
+  exact (walk run ⟨active,backedOfReady (Sites.Ready.visit mem)⟩).2
 
 theorem OwnerSteps.owner {o y} (steps : OwnerSteps c sp v)
     (run : v.job.owner.run (v.job.localState v.before) = .ok (o,y)) :
@@ -85,11 +104,16 @@ theorem aroundBlock {g m} {w : History g m c.st} {rs : BodyLimits.RequestRoots c
     (cost : ByRole.Cost sp (bodySites q.item) 1 .pattern)
     (setup : Interval c sp w.source ph.declared)
     (model : Interval c sp ph.defined ph.lowered)
-    (own : ∀ j ∈ w.visits, OwnerSteps c sp j)
+    (support : Tables (site c sp) c.st)
+    (active : ∀ j ∈ w.visits, ∃ k, BodyHistory.RecordingFrame.Active k (j.job.localState j.before))
     (others : ∀ j ∈ w.visits, Neighbor c.unit c.key sp j → ∀ r, blockAt j = some r →
       ∀ d, (checkBlock r.sig r.item).run r.start = .ok ((),d) → Interval c sp r.start d) :
     Interval c sp (BodyEntry.recordingStart c.st) q.start ∧
       ∃ d, (checkBlock q.sig q.item).run q.start = .ok ((),d) ∧ Interval c sp d c.st := by
+  have own : ∀ j ∈ w.visits, OwnerSteps c sp j := by
+    intro j mem
+    obtain ⟨_,ready⟩ := active j mem
+    exact ownerAtVisit mem support ready
   have jobs := aroundJobs ph selected atQ pos cost setup model (by
     intro j mem apart
     rw [← unit,← key] at apart

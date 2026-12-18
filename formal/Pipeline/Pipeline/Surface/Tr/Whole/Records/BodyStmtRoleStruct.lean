@@ -22,8 +22,8 @@ theorem Bounds.readPath {p} (work : Bounds c sp k n) (support : Tables (site c s
       | zero => rw [Check.constTyAt.eq_def]; exact atSite (Walks.failure _)
       | succ i =>
         apply constantType support
-        exact fun _ _ good sites => work.type support limit (by omega) good sites
-    · have targets := work.targets support limit
+        exact fun _ _ good sites => work.type support (by omega) (by omega) good sites
+    · have targets := work.targets support (by omega)
       exact atSite ((targets.intervals support limit).resolve support limit m (by omega) p w)
 
 /-- Arguments use the caller's unit. A new instance checks its fields
@@ -36,8 +36,8 @@ theorem Bounds.instantiate {args key} (work : Bounds c sp k n)
   | zero => rw [Check.instGenericAt.eq_def]; exact atSite (Walks.failure _)
   | succ m =>
     have below (i) (small : i ≤ m) (home) : AtHome c sp k i home :=
-      fun _ good apart => work.type support limit (by omega) good apart
-    apply genericAt (fun _ good apart => work.type (mode := k.mode) support limit (by omega) good apart) _ src away
+      fun _ good apart => work.type support (by omega) (by omega) good apart
+    apply genericAt (fun _ good apart => work.type (mode := k.mode) support (by omega) (by omega) good apart) _ src away
     intro tys
     cases m with
     | zero => rw [Check.instTysAt.eq_def]; exact atSite (Walks.failure _)
@@ -67,7 +67,7 @@ theorem structSteps {p : _root_.Surface.Path} {ts fields base}
       intro _; exact SiteWalk.ret _
   have fallback : SiteWalk c sp k (ctor ()) := by
     unfold ctor
-    have targets := work.targets support limit
+    have targets := work.targets support (by omega)
     apply SiteWalk.bind (atSite ((targets.intervals support limit).resolve support limit d (by omega) _ _))
     intro _
     split

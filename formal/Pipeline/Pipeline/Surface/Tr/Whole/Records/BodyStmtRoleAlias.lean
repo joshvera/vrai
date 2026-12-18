@@ -99,7 +99,7 @@ def Targets (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
     (Check.tyAt i target).run a = .ok (t,m) → Interval c sp a m
 
 theorem Targets.visit {i key t} (targets : Targets c sp k d)
-    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth)
+    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth+3)
     (lt : i+2 < d) (active : Active k b)
     (decl : b.names.get? key = some (.alias target home))
     (miss : b.aliasTys.get? key = none) (fresh : b.aliasStack.contains key ≠ true)
@@ -141,7 +141,7 @@ theorem Targets.visit {i key t} (targets : Targets c sp k d)
 /-- A bare alias can advance to a different key at the same depth.
 Walk the actual list of steps, including a possible cache hit there. -/
 theorem Targets.chain {i key name} (targets : Targets c sp k d)
-    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth)
+    (support : Tables (site c sp) c.st) (limit : d ≤ checkDepth+3)
     (lt : i+2 < d) :
     Walks (scopedRole c sp) k (Check.typeNamedAt (i+1) key name) := by
   rw [Check.typeNamedAt.eq_def]
@@ -231,7 +231,7 @@ theorem Alias.Targets.intervals (targets : Alias.Targets c sp k d)
   intro i lt key name b z t target home active _ _ _ _ _ _ run
   cases i with
   | zero => rw [Check.typeNamedAt.eq_def] at run; contradiction
-  | succ i => exact (atSite (targets.chain support limit lt) run active).2
+  | succ i => exact (atSite (targets.chain support (by omega) lt) run active).2
 
 theorem AliasIntervals.resolve (aliases : AliasIntervals c sp k d)
     (supported : Tables (site c sp) c.st) (limit : d ≤ checkDepth) :

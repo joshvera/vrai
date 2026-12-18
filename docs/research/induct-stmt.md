@@ -1159,7 +1159,11 @@ the intervals for setup, model lowering and the other jobs.
 `Log.VisitRoute` preserves the owner input, mark, block run and scope
 restoration. `aroundBlock` uses that route for the selected job and
 both lists of neighbors. The job wrappers are discharged, leaving the
-actual named receiver checks and neighboring block runs.
+neighboring block runs and source support for each receiver.
+`ownerAtVisit` checks the receiver at full checker depth, including
+uncached alias targets. The extra three steps in `Bounds.type` count
+the enclosing calls in the proof. The checker and scanner limits are
+unchanged.
 
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows

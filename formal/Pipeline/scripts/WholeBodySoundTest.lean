@@ -4279,6 +4279,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.visitSides,
   ``BodyStmt.Guard.Observed.wholeVisit,
   ``BodyStmt.Guard.Observed.aroundBlock,
+  ``BodyStmt.Guard.Observed.ownerAtVisit,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

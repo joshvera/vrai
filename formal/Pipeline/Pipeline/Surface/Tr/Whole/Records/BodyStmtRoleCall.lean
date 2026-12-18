@@ -98,7 +98,7 @@ theorem callSteps (work : Bounds c sp k (d+2)) (support : Tables (site c sp) c.s
       let pre := Carries (policy c sp) (Ready c k) start
       have note := fun pos res => extend (c := c) (sp := sp) (k := k) (b := start) (SiteWalk.note pos res)
       have ref := fun key => extend (c := c) (sp := sp) (k := k) (b := start) (addRef key)
-      have targets := work.targets support limit
+      have targets := work.targets support (by omega)
       have resolve := fun p => extend (b := start) (atSite
         ((targets.intervals support limit).resolve support limit d (by omega) p w))
       have applyArgs := fun ps label => extend (b := start) (params ps label loc)
