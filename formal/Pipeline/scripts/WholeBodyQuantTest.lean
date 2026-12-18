@@ -286,6 +286,34 @@ private def memberFits (n : Nat) (bits : Bool) (kind : _root_.Surface.ExprKind) 
   IO.println "Verified all membership check orders"
 
 #eval show IO Unit from do
+  let start := { ctx.st with units := #[default], record := true }
+  let first : SExpr := .mk (.bitVec "2i8") ⟨38,41⟩
+  let neg : SExpr := .mk (.unary .neg (.mk (.int 1) ⟨44,45⟩)) ⟨43,45⟩
+  let fixed : SExpr := .mk (.bitVec "1i8") ⟨43,46⟩
+  for (last,n) in [(neg,6),(fixed,7)] do
+    let xs := [first,last]
+    let domain : SExpr := .mk (.set xs) ⟨37,47⟩
+    let e : SExpr := .mk (.binary .in_ (.mk (.int 1) ⟨32,33⟩) domain) ⟨32,47⟩
+    let .ok (some 0,_) := (findPivot xs).run start
+      | throw (IO.userError "expected the first signed literal to be prechecked")
+    let (_,z) ← IO.ofExcept (((Check.exprAt 32 e none).run start).mapError (·.msg))
+    let c : Cx := { ctx with st := z }
+    let scan : BodyLimits.ScanCx := { c with source := Thunk.mk fun _ => some z }
+    for x in xs do
+      unless c.tyAtRec c.unit x.sp == some (.bv true 8) do
+        throw (IO.userError "missing signed type at a set element")
+    let .error { kind := .limit .bodyFuel, .. } := BodyLimits.boundVisit scan (n-1) e
+      | throw (IO.userError "the short membership budget should fail the scan")
+    let .ok () := BodyLimits.boundVisit scan n e
+      | throw (IO.userError "the exact membership budget should pass the scan")
+    let .error short := tr (n-1) .empty (fun _ => none) c e
+      | throw (IO.userError "the last set element lost its fuel charge")
+    unless short == exhausted do throw (IO.userError short)
+    let result ← IO.ofExcept (tr n .empty (fun _ => none) c e)
+    unless result.ty == .bool do throw (IO.userError "wrong mixed-set probe type")
+  IO.println "Verified membership element fuel"
+
+#eval show IO Unit from do
   let b : _root_.Surface.Block := .mk [] test ⟨19,21⟩
   for q in [_root_.Surface.Quant.all, .exists_] do
     unless !fits 6 (.quant q [] b) && fits 7 (.quant q [] b) &&
@@ -669,6 +697,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``setElementTerms, ``ProbeOrder.right, ``checkedBitChildren,
     ``ProbeOrder.domain, ``ProbeOrder.probe, ``ProbeOrder.layouts, ``ProbeOrder.bits,
     ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,

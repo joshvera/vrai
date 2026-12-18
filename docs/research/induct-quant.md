@@ -1,5 +1,27 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 15, mixed set membership
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+uses `setElementTerms` for a standalone literal and for a set visited
+directly at a fixed-width element type. A recursive child now receives
+the exact prefix, actual element check or prechecked result, suffix,
+and indexed type scan. A directly encoded positive or negative integer
+needs no child proof at a fixed width.
+
+In [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean),
+`ProbeOrder.right` retains the set's input state and expectation for
+each order. `checkedBitChildren` inverts that check down to the
+`sameTypeAt` loop. A nonempty set at operand fuel `k` visits element
+`i` at `k-2-i`. Empty sets still take the ordinary expected-type path.
+
+The [fuel controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+start with a prechecked signed byte. At the second position, an
+unsuffixed negative integer needs six units for the complete probe.
+A suffixed byte needs seven. Both scanner and translator reject one
+less in each case. The local audit covers 199 results. The five
+integration checks and the general body induction remain open.
+
 ## Checkpoint 14, membership layouts
 
 [BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)

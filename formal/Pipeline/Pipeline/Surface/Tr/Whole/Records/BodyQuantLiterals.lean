@@ -302,7 +302,24 @@ def SetChildren (st : St) (d l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       pre.length = i → (setLoop d xs p pre (setSeed (elementWant w) p)).run s = .ok (h,b) →
       ElementCheck d xs before s p i x b h.1 v u →
       (setLoop d xs p rest (advanceSet h v)).run u = .ok (r,after) →
-      AtTypeScan l cx (n-1-i) x → ∃ a, trAt (n-1-i) Φ Γ cx σ x = .ok a
+      AtTypeScan l cx (n-1-i) x → ¬ BodyExpr.BVLiteral σ x →
+      ∃ a, trAt (n-1-i) Φ Γ cx σ x = .ok a
+
+/-- A set used by membership can bypass translation of the outer set.
+It still uses the same checked prefix, element and suffix as a value
+literal. Direct fixed-width literals need no recursive hypothesis. -/
+theorem setElementTerms {t : Check.Ty} {vs : List V}
+    (run : (Check.sameTypeAt (d+1) xs (elementWant w)).run before = .ok ((vs,t),after))
+    (kind : raw.ty = .set t) (layout : Front.lay st Front.layDepth t = some τ)
+    (each : ∀ i x, xs[i]? = some x → AtTypeScan l cx (n-1-i) x)
+    (children : SetChildren st d l n Φ Γ cx before after xs w raw) :
+    Elements n Φ Γ cx τ xs := by
+  obtain ⟨p,s,r,init,loop,done⟩ := setLoopRun run
+  intro i x hit
+  obtain ⟨pre,rest,h,b,v,u,eq,len,prior,check,last⟩ := elementVisit hit init loop
+  have scan := each i x hit
+  exact probeArgument scan (children vs t τ p s r kind layout run init loop done
+    i x pre rest h b v u hit eq len prior check last scan)
 
 /-- Empty braces use the recorded layout directly. Only a nonempty
 literal enters sameTypeAt and can reuse a preliminary element check. -/
@@ -332,11 +349,6 @@ theorem scannedSetLiteral
   cases d with
   | zero => rw [Check.sameTypeAt] at run; contradiction
   | succ j =>
-    obtain ⟨p,s,r,init,loop,done⟩ := setLoopRun run
-    apply setLiteral plain read enough
-    intro i x hit
-    obtain ⟨pre,rest,h,b,v,u,eq,len,prior,check,last⟩ := elementVisit hit init loop
-    exact children j rfl nil vs t σ p s r kind lay run init loop done
-      i x pre rest h b v u hit eq len prior check last (each i x hit)
+    exact setLiteral plain read enough (setElementTerms run kind lay each (children j rfl nil))
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

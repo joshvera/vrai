@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
+import Pipeline.Surface.Tr.Whole.Records.BodyQuantLiterals
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 
 /-! F0019, #440. Membership has three checking orders. A literal set
@@ -19,31 +19,37 @@ def literalType (l : SExpr) (v : V) : Check.M Check.Ty := do
     pure Check.Ty.int
 
 /-- Index both operand writes in source order, regardless of which one
-ran first. The middle index is the source element type. -/
+ran first. Keep the element type and the right operand's input
+state and expectation for descent into the set. -/
 inductive ProbeOrder (d : Nat) (b : St) (l r : SExpr) (z : St) :
-    V → St → Check.Ty → V → St → Prop where
+    V → St → Check.Ty → St → Option Check.Ty → V → St → Prop where
   | literal {v m a t u}
       (lit : Check.literalSet r = true)
       (left : (Check.exprInnerAt d l (some (Check.probeTy .int))).run b = .ok (v,m))
       (width : (literalType l v).run m = .ok (t,u))
       (right : (Check.exprAt d r (some (.set t))).run u = .ok (a,z)) :
-      ProbeOrder d b l r z v m t a z
+      ProbeOrder d b l r z v m t u (some (.set t)) a z
   | infer {s v m a}
       (lit : Check.literalSet r ≠ true)
       (test : (Check.needsContext r).run b = .ok (true,s))
       (left : (Check.exprAt d l none).run s = .ok (v,m))
       (right : (Check.exprAt d r (some (.set v.ty))).run m = .ok (a,z)) :
-      ProbeOrder d b l r z v m v.ty a z
+      ProbeOrder d b l r z v m v.ty m (some (.set v.ty)) a z
   | known {s v m a t}
       (lit : Check.literalSet r ≠ true)
       (test : (Check.needsContext r).run b = .ok (false,s))
       (right : (Check.exprAt d r none).run s = .ok (v,m))
       (element : v.ty = .set t)
       (left : (Check.exprAt d l (some (Check.probeTy t))).run m = .ok (a,z)) :
-      ProbeOrder d b l r z a z t v m
+      ProbeOrder d b l r z a z t s none v m
 
 def ProbeRun (d : Nat) (b : St) (l r : SExpr) (z : St) : Prop :=
-  ∃ x m t y u, ProbeOrder d b l r z x m t y u
+  ∃ x m t start expected y u, ProbeOrder d b l r z x m t start expected y u
+
+variable {x y : V} {m u start : St} {t : Check.Ty} {expected : Option Check.Ty}
+
+private theorem ProbeOrder.run (order : ProbeOrder d before l r after x m t start expected y u) :
+    ProbeRun d before l r after := ⟨x,m,t,start,expected,y,u,order⟩
 
 theorem literalProbe {v : V} {t : Check.Ty}
     (run : (literalType l v).run before = .ok (t,after)) :
@@ -67,13 +73,13 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
     · rename_i bv
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun more
       cases done
-      refine ⟨rfl,_,_,_,_,_,.literal lit left ?_ right⟩
+      refine ⟨rfl,ProbeOrder.run (.literal lit left ?_ right)⟩
       rw [literalType,ite_eq_left bv] <;> rfl
     · rename_i int
       obtain ⟨_,u,expect,rest⟩ := BodyHistory.bindRun more
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun rest
       cases done
-      refine ⟨rfl,_,_,_,_,_,.literal lit left ?_ right⟩
+      refine ⟨rfl,ProbeOrder.run (.literal lit left ?_ right)⟩
       rw [literalType,ite_eq_right int,StateT.run_bind,expect] <;> rfl
   · simp only [lit,pure_bind] at run
     obtain ⟨test,s,probe,more⟩ := BodyHistory.bindRun run
@@ -83,7 +89,7 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
       obtain ⟨v,m,left,rest⟩ := BodyHistory.bindRun more
       obtain ⟨a,z,right,done⟩ := BodyHistory.bindRun rest
       cases done
-      exact ⟨rfl,_,_,_,_,_,.infer lit probe left right⟩
+      exact ⟨rfl,ProbeOrder.run (.infer lit probe left right)⟩
     | false =>
       simp only [Bool.false_eq_true,↓reduceIte] at more
       obtain ⟨v,m,right,rest⟩ := BodyHistory.bindRun more
@@ -92,11 +98,13 @@ theorem probeRun (run : (Check.binaryAt (d+1) .in_ l r want sp).run before =
         try simp only [bind_assoc,pure_bind] at rest
         obtain ⟨a,z,left,done⟩ := BodyHistory.bindRun rest
         cases done
-        exact ⟨rfl,_,_,_,_,_,.known lit probe right elem left⟩
+        exact ⟨rfl,ProbeOrder.run (.known lit probe right elem left)⟩
       · obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun rest
         first | contradiction | (obtain ⟨_,_,bad,_⟩ := BodyHistory.bindRun bad; contradiction)
 
-variable {x y : V} {m u : St} {t : Check.Ty}
+theorem ProbeOrder.right (order : ProbeOrder d before l r after x m t start expected y u) :
+    (Check.exprAt d r expected).run start = .ok (y,u) := by
+  cases order <;> assumption
 
 private theorem recorded {e : SExpr} {w : Option Check.Ty}
     (run : (Check.exprAt d e w).run before = .ok (x,m))
@@ -118,7 +126,7 @@ private theorem exprRecord {e : SExpr} {w : Option Check.Ty}
 
 /-- With a known set the right operand is read before the probe. In
 the two remaining orders it is checked under the element expectation. -/
-theorem ProbeOrder.domain (order : ProbeOrder d before l r after x m t y u)
+theorem ProbeOrder.domain (order : ProbeOrder d before l r after x m t start expected y u)
     (record : before.record = true) (keep : BodyStmt.TypeWrite.Survives cx u r.sp) :
     (∃ a, cx.tyAtRec cx.unit r.sp = some a ∧
       Front.lay cx.st Front.layDepth a = Front.lay cx.st Front.layDepth y.ty) ∧
@@ -140,7 +148,7 @@ theorem ProbeOrder.domain (order : ProbeOrder d before l r after x m t y u)
 
 /-- A literal set uses the inner probe write. In particular a fixed-width
 probe in this order need never pass an integer expectation. -/
-theorem ProbeOrder.probe (order : ProbeOrder d before l r after x m t y u)
+theorem ProbeOrder.probe (order : ProbeOrder d before l r after x m t start expected y u)
     (record : before.record = true) :
     (BodyStmt.TypeWrite.Survives cx m l.sp → ∃ a, cx.tyAtRec cx.unit l.sp = some a ∧
       Front.lay cx.st Front.layDepth a = Front.lay cx.st Front.layDepth x.ty) ∧
@@ -183,7 +191,7 @@ theorem bitSetLayout {j} {a : Check.Ty} (scan : BitSetScan j cx k r)
 
 /-- The domain scan supplies the set layout for every probe,
 including a left-driven or literal set whose checker result is coerced. -/
-theorem ProbeOrder.layouts {j : Nat} (order : ProbeOrder d before l r after x m t y u)
+theorem ProbeOrder.layouts {j : Nat} (order : ProbeOrder d before l r after x m t start expected y u)
     (record : before.record = true) (keep : BodyStmt.TypeWrite.Survives cx u r.sp)
     (scan : BodyLimits.Scanned j cx k (.value r) ∨ BitSetScan j cx k r) :
     ∃ σ, Front.lay cx.st Front.layDepth x.ty = some σ ∧
@@ -197,7 +205,7 @@ theorem ProbeOrder.layouts {j : Nat} (order : ProbeOrder d before l r after x m 
 
 /-- The recorded set layout cannot select a width. The first width
 therefore comes from the probe, including in the literal-first order. -/
-theorem ProbeOrder.bits {j s w} (order : ProbeOrder d before l r after x m t y u)
+theorem ProbeOrder.bits {j s w} (order : ProbeOrder d before l r after x m t start expected y u)
     (record : before.record = true)
     (domain : BodyStmt.TypeWrite.Survives cx u r.sp)
     (probe : BodyStmt.TypeWrite.Survives cx m l.sp)
@@ -336,6 +344,47 @@ theorem literalChildren {j} (lit : Check.literalSet r = true) :
       exact False.elim (other (List.all_eq_true.mp all e mem))
   · contradiction
 
+/-- When the bit-set shortcut fires, descend at the right operand's
+actual checker state. The element loop has its own depth and budget. -/
+def BitInputs (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (τ : Ty)
+    (start : St) (expected : Option Check.Ty) (r : SExpr) (y : V) (u : St) : Prop :=
+  match r.k with
+  | .set (a::xs) => ∀ i raw z, d = i+4 → BodyExpr.Trace (i+2) start r expected raw z y u →
+      SetChildren cx.st i j (k-1) Φ Γ cx start z (a::xs) expected raw
+  | _ => BodyLimits.AtTypeScan j cx k r → ∃ b, trAt k Φ Γ cx (.set τ) r = .ok b
+
+theorem checkedBitChildren {j : Nat}
+    (right : (Check.exprAt d r expected).run start = .ok (y,u))
+    (layout : Front.lay cx.st Front.layDepth y.ty = some (.set τ))
+    (scan : BitSetScan j cx k r)
+    (children : BitInputs d j k Φ Γ cx τ start expected r y u) :
+    BitChildren j k Φ Γ cx τ r := by
+  obtain ⟨kind,pos⟩ := r
+  cases kind <;> try exact children
+  case set xs =>
+    cases xs with
+    | nil => exact children
+    | cons a xs =>
+      obtain ⟨i,raw,z,depth,trace⟩ := BodyExpr.traceExpr right
+      cases i with
+      | zero =>
+        have bad := trace.body
+        rw [Check.exprBodyAt.eq_1] at bad
+        contradiction
+      | succ i =>
+        obtain ⟨vs,t,run,shape⟩ := nonemptySetRun (by simp) trace.body
+        have typed := trace.intrinsicLayout.trans layout
+        rw [shape] at typed
+        obtain ⟨σ,eq,lay⟩ := setLayout typed
+        cases eq
+        cases i with
+        | zero => rw [Check.sameTypeAt] at run; contradiction
+        | succ i =>
+          obtain ⟨_,_,each⟩ := scan
+          have terms := setElementTerms run shape lay (n := k-1) each
+            (children i raw z depth trace)
+          exact fun h e hit _ _ => terms h e hit
+
 /-- A range supplies the probe type. The two endpoint checks run inside
 the right operand, before its recording and the left operand check. -/
 structure RangeVisit (d : Nat) (before after : St) (l lo hi : SExpr)
@@ -361,7 +410,7 @@ theorem rangeVisit (run : ProbeRun d before l (.mk (.range lo hi inc) pos) after
     Nonempty (RangeVisit d before after l lo hi inc pos) := by
   have test : (Check.needsContext (.mk (.range lo hi inc) pos)).run before =
       .ok (false,before) := rfl
-  obtain ⟨a,_,t,v,mid,order⟩ := run
+  obtain ⟨a,_,t,_,_,v,mid,order⟩ := run
   cases order with
   | literal lit => contradiction
   | infer _ check => rw [test] at check; cases check
@@ -410,7 +459,7 @@ def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
       (BodyLimits.AtTypeScan j cx k l → ∃ u, trAt k Φ Γ cx .int l = .ok u) ∧
       (BodyLimits.AtTypeScan j cx k lo → ∃ u, trAt k Φ Γ cx .int lo = .ok u) ∧
       (BodyLimits.AtTypeScan j cx k hi → ∃ u, trAt k Φ Γ cx .int hi = .ok u)
-  | _ => ∀ x m t y u, ProbeOrder d before l r after x m t y u →
+  | _ => ∀ x m t start expected y u, ProbeOrder d before l r after x m t start expected y u →
     BodyStmt.TypeWrite.Survives cx u r.sp ∧
     match bvAt cx l.sp <|> bvAt cx r.sp with
     | some (s,w) => BodyStmt.TypeWrite.Survives cx m l.sp ∧
@@ -418,7 +467,7 @@ def ProbeChildren (d j k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
           BodyLimits.AtTypeScan j cx k l → ¬ BodyExpr.BVLiteral (.bv s w) l →
           ∃ a, trAt k Φ Γ cx (.bv s w) l = .ok a) ∧
         (Front.lay cx.st Front.layDepth y.ty = some (.set (.bv s w)) →
-          Check.literalSet r ≠ true → BitChildren j k Φ Γ cx (.bv s w) r)
+          Check.literalSet r ≠ true → BitInputs d j k Φ Γ cx (.bv s w) start expected r y u)
     | none => ∀ σ, Front.lay cx.st Front.layDepth x.ty = some σ →
         Front.lay cx.st Front.layDepth y.ty = some (.set σ) →
         (BodyLimits.AtTypeScan j cx k l → ∃ a, trAt k Φ Γ cx σ l = .ok a) ∧
@@ -442,8 +491,8 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
       change kind = _ at eq
       subst kind
       exact False.elim (ordinary _ _ _ _ rfl)
-    · obtain ⟨x,m,t,y,u,order⟩ := run
-      obtain ⟨domain,terms⟩ := children x m t y u order
+    · obtain ⟨x,m,t,start,expected,y,u,order⟩ := run
+      obtain ⟨domain,terms⟩ := children x m t start expected y u order
       rw [probeBits_eq] at right
       cases hit : (bvAt cx l.sp <|> bvAt cx r.sp) with
       | some pair =>
@@ -454,7 +503,7 @@ theorem probeChildren {j} (scan : ProbeScans j cx k l r)
         refine ⟨probeArgument left (lhs lt left),bitSetTerm right ?_⟩
         by_cases literal : Check.literalSet r = true
         · exact literalChildren literal
-        · exact rhs rt literal
+        · exact checkedBitChildren order.right rt right (rhs rt literal)
       | none =>
         rw [hit] at terms right
         change BodyLimits.Scanned j cx k (.value r) at right
