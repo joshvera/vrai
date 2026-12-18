@@ -177,6 +177,7 @@ theorem Visits.select (h : Visits b (ls ++ p :: rs) z) :
       exact ⟨_,_,_,_,_,.cons run dest pre,hit,good,post⟩
 
 structure Inside (b z : St) (p : Part) (y : Expr) (u : St) : Prop where
+  later : Pass.During u z
   cost : ∀ n, Cost y.sp (walk n p.node) 1
   protect : ∀ {mode n}, let k := focus mode y.sp
     State k b → b.record = true → Room y.sp (walk n p.node) 1 →
@@ -228,7 +229,8 @@ theorem Scheduled.select {branches : Array Row} {nested : Array Span}
       omega
     exact ⟨none,by omega,by omega,by omega⟩
   apply reg.keep
-  · constructor
+  · refine ⟨site.later.trans (post.progress.trans
+      (closePass.progress (b := true) closeRun)).during,?_,?_⟩
     · intro n; exact (budget n).weaker (by omega)
     · intro mode n k h active room
       obtain ⟨off,left,right,le⟩ := apart n room
@@ -246,7 +248,7 @@ theorem Region.value (reg : Region c b z (.expr root))
     (run : (Check.exprAt d root w).run b = .ok (v,z)) (dest : Index.Good (Index.extent b) w) :
     ValueRecording c root := by
   have direct : Operand.Region c b z root true :=
-    ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,fun h _ => reg.keep ⟨h.cost,h.protect⟩⟩
+    ⟨reg.registry,reg.ready,reg.valid,reg.home,reg.tables,fun h _ => reg.keep ⟨h.later,h.cost,h.protect⟩⟩
   exact direct.checked run dest
 
 def BlockRecording (c : ScanCx) (t : _root_.Surface.Block) :=
@@ -297,7 +299,7 @@ theorem block {t s} (ok : ValueRecording c (.mk (.block t) s)) : BlockRecording 
     intro m
     rw [BodyLimits.Occurrence.visit]
   apply reg.keep
-  · constructor
+  · refine ⟨site.later,?_,?_⟩
     · intro m
       cases m with
       | zero => intro _ _ h; contradiction

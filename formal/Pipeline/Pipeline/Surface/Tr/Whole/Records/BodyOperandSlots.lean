@@ -71,7 +71,7 @@ theorem Pair.left (pair : Pair l r e) (site : InsideValue b a l x u)
   have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
     fun n => Cost.seq (site.cost n) growsVisit
   obtain ⟨whole,proper⟩ := pair.enclose (x := x) cost
-  refine ⟨⟨whole,?_⟩,proper⟩
+  refine ⟨⟨site.later.trans last.progress.during,whole,?_⟩,proper⟩
   intro mode m k h active room
   cases m with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -86,7 +86,7 @@ theorem Pair.right (pair : Pair l r e) (first : Interval b a l)
   have cost : ∀ n, Cost x.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
     fun n => Cost.seq growsVisit (site.cost n)
   obtain ⟨whole,proper⟩ := pair.enclose (x := x) cost
-  refine ⟨⟨whole,?_⟩,proper⟩
+  refine ⟨⟨site.later,whole,?_⟩,proper⟩
   intro mode m k h active room
   cases m with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
@@ -99,7 +99,10 @@ theorem Pair.right (pair : Pair l r e) (first : Interval b a l)
 theorem wrap (run : ValueRun d b e want z)
     (body : (Check.exprBodyAt d e want).run b = .ok (raw,a))
     (site : InsideValue b a e x u) (proper : Proper e x) : InsideValue b z e x u := by
-  refine ⟨site.cost,?_⟩
+  obtain ⟨_,_,checked,post⟩ := run.body
+  rw [body] at checked
+  cases checked
+  refine ⟨site.later.trans post,site.cost,?_⟩
   intro mode n k h active room
   obtain ⟨held,snap⟩ := site.protect h active room
   exact ⟨run.finish body held (fun _ => proper n room),snap⟩

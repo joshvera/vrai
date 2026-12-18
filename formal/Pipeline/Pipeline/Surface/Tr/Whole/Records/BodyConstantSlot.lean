@@ -93,6 +93,32 @@ theorem Visit.finalTyped {j q} (v : Visit st p.declared k row x)
   obtain ⟨t,hit,ok,_⟩ := BodyStmt.TypeWrite.agreement v.run (flag.record.symm.trans v.active) stable
   exact ⟨t,hit,ok⟩
 
+/-- Restore the assignment scope and follow the remaining scheduled
+values. No intermediate resolution can disappear on this interval. -/
+theorem Visit.toDeclared (v : Visit st p.declared k row x)
+    (site : InsideValue (entering v.before row) v.after x y u) :
+    Pass.ResFrame u p.declared :=
+  site.later.resolutions.trans ((Pass.ResFrame.same rfl rfl rfl).trans
+    (v.suffixChecks.progress valueSafe).resolutions)
+
+/-- The single disjointness check at the end of declarations covers
+all nested snapshots, including the ones taken before later siblings. -/
+theorem Visit.recordingOfDeclared {j q} (v : Visit st p.declared k row x)
+    (selected : BodyLimits.roots st = .ok rs) (assigned : row.value = some x)
+    (caller : At w j q) {c : BodyLimits.ScanCx} (state : c.st = st)
+    (owner : c.key = q.key) (unit : c.unit = row.valueUnit)
+    (free : NoOverlap c p.declared) : ValueRecording c x := by
+  obtain ⟨_,run⟩ := ValueRun.full v.run
+  obtain ⟨valid,want⟩ := v.indices
+  refine ⟨?_,?_,_,_,_,_,run,valid,want,unit.symm,?_,?_⟩
+  · rw [state]; exact BodyStmt.Guard.registered w selected
+  · rw [state,unit]; exact ⟨(v.location assigned).1,Pass.noOpaque w⟩
+  · rw [state]; exact v.later
+  · intro y u site
+    obtain ⟨active,stable⟩ := v.survives selected assigned site caller (c := c.toCx) state owner unit
+    refine ⟨active,stable,?_⟩
+    exact fun _ => free.earlier (v.toDeclared site)
+
 /-- For an ordinary caller the resolution table is also unshadowed,
 so recursive scanner steps can reuse the assignment's complete visit. -/
 theorem Visit.ordinaryRecording {j q job} (v : Visit st p.declared k row x)
@@ -105,17 +131,9 @@ theorem Visit.ordinaryRecording {j q job} (v : Visit st p.declared k row x)
   rw [pos, Option.bind_some] at hit
   have free := Slots.ordinaryVacant p (BodyLimits.roots_spanInjective selected)
     (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) (List.mem_of_getElem? pos) hit plain
-  obtain ⟨_,run⟩ := ValueRun.full v.run
-  obtain ⟨valid,want⟩ := v.indices
-  refine ⟨?_,?_,_,_,_,_,run,valid,want,unit.symm,?_,?_⟩
-  · rw [state]; exact BodyStmt.Guard.registered w selected
-  · rw [state,unit]; exact ⟨(v.location assigned).1,Pass.noOpaque w⟩
-  · rw [state]; exact v.later
-  · intro y u site
-    obtain ⟨active,stable⟩ := v.survives selected assigned site caller (c := c.toCx) state owner unit
-    refine ⟨active,stable,?_⟩
-    intro _ name _
-    rw [state,owner]
-    exact free name
+  apply v.recordingOfDeclared selected assigned caller state owner unit
+  intro name _
+  rw [state,owner]
+  exact free name
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout.ConstantRows
