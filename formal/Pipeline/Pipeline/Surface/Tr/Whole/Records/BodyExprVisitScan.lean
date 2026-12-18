@@ -1199,12 +1199,12 @@ theorem arm {v t σ original u m hint cx j k r out}
     (recorded : c.checkTy x.sp = .ok t) (input : Front.lay c.st Front.layDepth t = some σ)
     (row : RowAt i arms y.ty v.ty a w original e u m hint)
     (scope : ArmContext c t σ arms original e (k+1) cx)
-    (scanned : AtTypeScan j c (k+1) e ∧ k+1 < n)
+    (scanned : SelectedArmScan j c k n e a m cx)
     (checked : (Check.exprAt i e hint).run m = .ok (r,out))
     (layout : Front.lay st Front.layDepth r.ty = some τ) (visit : ¬ BVLiteral τ e) :
     VisitScan cx k e := by
   have same : scanCx cx = scanCx c := by unfold scanCx; rw [scope.sameCaller]
-  have pass := canonicalExpected.mpr scanned.1
+  have pass := canonicalExpected.mpr scanned.seen
   rw [← same] at pass
   exact checkedChild (n := k+1) selected
     (.arm path plain child schedule recorded input row scope scanned checked layout visit)

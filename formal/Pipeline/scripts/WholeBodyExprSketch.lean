@@ -266,13 +266,7 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
   | quant => sorry -- [quantifierBlock] quantified block induction and bound owner identity
   | struct p args gs base =>
     refine ⟨target,rawLayout,?_⟩
-    rcases reached.path.localsOrArm reached.selected reached.scan with free | conflict
-    · refine reached.allRows history (scans c) plain free go ?_
-      intro _ _ j a e t k path
-      exact atScope _
-    by_cases pending : Pending c r.ty (.struct p args gs base)
-    · sorry -- [recordFields] reverse visibility at the selected match arm
-    refine reached.recordTerm go history plain pending ?_ reached.rowWork
+    refine reached.checkedRecord history (scans c) plain go ?_
     intro _ _ j a e t k path
     exact atScope _
   | if_ test yes tail =>

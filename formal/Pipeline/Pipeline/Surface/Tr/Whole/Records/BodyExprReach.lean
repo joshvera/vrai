@@ -1068,6 +1068,15 @@ inductive NameVisit (d : Nat) (tail : SExpr) (want : Option Check.Ty) :
       (pos : NameVisit d tail want (c.bind x.text) m ss (n-1) cx a y w k) :
       NameVisit d tail want c b (.let_ (.mk (.path ⟨[x],q⟩) p) ann e s :: ss) n cx a y w k
 
+/-- Keep the reverse name correspondence produced by the same arm
+selection as the scan. A flat pick alone does not identify the source
+row when two arms have syntactically identical bodies. -/
+structure SelectedArmScan (j : Nat) (c : Cx) (k n : Nat) (e : SExpr) (a m : St) (cx : Cx) : Prop where
+  seen : BodyLimits.AtTypeScan j c (k+1) e
+  smaller : k+1 < n
+  reflects : (∀ name, BodyBindings.visible a name = none → c.locals.lookup name = none) →
+    ∀ name, BodyBindings.visible m name = none → cx.locals.lookup name = none
+
 /-- A path starts in an actual recording, with the very graph that
 supplies the selected entry. Child edges retain the parent occurrence. -/
 inductive VisitPath (rs : BodyLimits.RequestRoots st) :
@@ -1295,7 +1304,7 @@ inductive VisitPath (rs : BodyLimits.RequestRoots st) :
       (recorded : c.checkTy x.sp = .ok t) (input : Front.lay c.st Front.layDepth t = some σ)
       (row : RowAt i arms y.ty v.ty a w original e u m hint)
       (cx : ArmContext c t σ arms original e (k+1) c')
-      (scanned : BodyLimits.AtTypeScan j c (k+1) e ∧ k+1 < n)
+      (scanned : SelectedArmScan j c k n e a m c')
       (checked : (Check.exprAt i e hint).run m = .ok (r,out))
       (layout : Front.lay st Front.layDepth r.ty = some τ) (visit : ¬ BVLiteral τ e) :
       VisitPath rs c' true i m e hint k

@@ -393,14 +393,11 @@ private theorem namedLocals {tail ss cx e t}
     (plain : u.structLets = false) : ReflectsLocals u cx :=
   (pos.locals (pos.progress.structLets.symm.trans plain) prev).2
 
-/-- All expression edges except pattern binding preserve absence
-directly. A failure must include a transition at a checked arm. -/
-theorem VisitPath.localsOrArm {actual e} (path : VisitPath rs c actual d b e w n)
+/-- Reverse visibility at each visited scope. The match edge carries
+the correspondence proved for the selected source row. -/
+theorem VisitPath.locals {actual e} (path : VisitPath rs c actual d b e w n)
     (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
-    ReflectsLocals b c ∨ ArmLocalConflict rs := by
-  by_cases noConflict : ArmLocalConflict rs
-  · exact .inr noConflict
-  left
+    ReflectsLocals b c := by
   have plain : ∀ {cx actual i u y t k}, VisitPath rs cx actual i u y t k → u.structLets = false :=
     fun p => congrArg (fun bits => bits.2.2) (p.facts selected).modes
   induction path with
@@ -450,13 +447,15 @@ theorem VisitPath.localsOrArm {actual e} (path : VisitPath rs c actual d b e w n
     | head _ _ _ run => exact ih.restore (exprPreserves run).1
     | later _ tree => exact restoreLocals ih tree.lexicalEq
   | arithRight _ _ _ _ tree ih | logicRight _ _ _ _ tree ih => exact restoreLocals ih tree.lexicalEq
-  | arm parent direct child schedule recorded input row scope scan run layout visit ih =>
-    apply Classical.byContradiction
-    intro bad
-    exact noConflict ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-      parent,child,schedule,recorded,input,row,scope,
-      .arm parent direct child schedule recorded input row scope scan run layout visit,ih,bad⟩
+  | arm _ _ child _ _ _ _ _ scan _ _ _ ih =>
+    exact scan.reflects (ih.restore (exprPreserves child).1)
   | _ => assumption
+
+/-- The earlier conflict split always resolves to the first case. -/
+theorem VisitPath.localsOrArm {actual e} (path : VisitPath rs c actual d b e w n)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ReflectsLocals b c ∨ ArmLocalConflict rs :=
+  .inl (path.locals selected passed)
 
 /-- No arm check can erase a name that was visible after the
 scrutinee. The pattern writes only into the new head scope. -/

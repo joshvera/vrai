@@ -575,7 +575,7 @@ theorem VisitPath.checkerRoom {actual} (path : VisitPath rs c actual d b x w n) 
     omega
   | argument _ _ pos _ _ _ ih => exact slotFuel pos ih
   | heldField _ _ _ _ _ ih | guarded _ _ _ _ _ _ ih => exact ih
-  | arm _ _ _ _ _ _ _ _ seen _ _ _ ih => have := seen.2; omega
+  | arm _ _ _ _ _ _ _ _ seen _ _ _ ih => have := seen.smaller; omega
   | probe _ _ order ih => cases order <;> omega
   | typedSibling _ _ _ prev ih => cases prev <;> omega
   | arithLeft _ _ _ _ left ih | logicLeft _ _ _ _ left ih => cases left <;> omega
@@ -601,46 +601,88 @@ theorem VisitPath.entryRoom {actual} (path : VisitPath rs c actual d b x w n) :
 /-- Recover the arm translation directly from the committed match,
 including the checker state after the arms and the final tag table.
 Only the input indices and the relative fuel bound are local. -/
+theorem ScopedDescent.plannedBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp} {τ : Ty}
+    (descend : ScopedDescent rs d Φ Γ c)
+    (plain : c.wantAtRec c.unit sp = none) (initial : Frame st b Γ c)
+    (path : ValuePath rs c (d+3) b (.mk (.match_ x arms) sp) w (n+1))
+    (resultLayout : Front.lay st Front.layDepth y.ty = some τ)
+    (valid : RhsIndices b w) (room : n+1 ≤ d)
+    (later : arms ≠ [] → Pass.Tables z c.st) :
+    MatchBranches d n Φ Γ c τ b x arms sp w y z := by
+  intro k v a t σ s fuel child schedule origin recorded layout _
+  subst n
+  obtain ⟨_,_,checked⟩ := path.checkedModel
+  obtain ⟨history⟩ := checkedHistory checked
+  have registry : BodyStmt.Guard.Registry c.st := by
+    rw [initial.finalState]
+    exact BodyStmt.Guard.registered history descend.selected
+  have names : ConstructorNames c.st v.ty := by
+    rw [initial.finalState]
+    exact (BodyStmt.MatchRhs.Tags.checked checked).names _
+  have clear : c.st.opaqueTys = [] := by rw [initial.finalState]; exact path.noOpaque
+  obtain ⟨first,ty⟩ := matchIndices valid child
+  have scan : ArmScan c t k arms :=
+    (descend.budget path).2.2.2 plain k t rfl recorded
+  by_cases empty : arms = []
+  · subst arms
+    refine scan.plan (by intro i _; rw [clear]; rfl) layout ?_ ?_ s
+    · intro queue
+      apply queue.orderedWithin
+      intro q e fuel j fromArms
+      obtain ⟨_,_,_,mem,_⟩ := fromArms
+      simp at mem
+    intro cs table known Δ ctor ts binds e j env member fields pick
+    contradiction
+  refine scan.checkedPlan schedule first.1 ty first.2 (later empty) path.matchScope
+    (initial.transport (exprPreserves child)) registry (path.unitBound descend.selected)
+    clear names origin layout room ?_ s
+  intro p e u m hint fuel j Δ cx row scope paid scanned frame back
+  obtain ⟨r,last,run,lay⟩ := row.body
+  have target := (lay st Front.layDepth).trans resultLayout
+  cases fuel with
+  | zero => contradiction
+  | succ i =>
+    by_cases lit : BVLiteral τ e
+    · exact lit.argument (descend.bounds.arm path plain child schedule recorded layout
+        row scope scanned run target lit)
+    have visit := VisitPath.arm path plain child schedule recorded layout row scope
+      ⟨scanned,Nat.lt_succ_of_le paid,back⟩ run target lit
+    exact ((descend.arm scope visit Δ).ready (Nat.le_refl _) visit frame run
+      (fun _ _ _ _ => target)).2
+
+/-- A committed expression provides its checker exit directly. -/
 theorem BodyUse.checkedBranches {Φ : FnTyEnv} {Γ : TyEnv} {sp result out} {τ : Ty}
     (here : BodyUse rs (d+1) b (.mk (.match_ x arms) sp) w y z result out (n+1) Φ Γ c τ)
     (descend : ScopedDescent rs d Φ Γ c)
     (plain : c.wantAtRec c.unit sp = none)
     (valid : RhsIndices b w) (room : n+1 ≤ d) :
     MatchBranches d n Φ Γ c τ b x arms sp w y z := by
-  intro k v a t σ s fuel child schedule origin recorded layout _
-  subst n
-  obtain ⟨_,_,checked⟩ := here.path.checkedModel
-  obtain ⟨history⟩ := checkedHistory checked
-  have registry : BodyStmt.Guard.Registry c.st := by
-    rw [here.finalState]
-    exact BodyStmt.Guard.registered history here.selected
-  have names : ConstructorNames c.st v.ty := by
-    rw [here.finalState]
-    exact (BodyStmt.MatchRhs.Tags.checked checked).names _
-  have clear : c.st.opaqueTys = [] := by rw [here.finalState]; exact here.path.noOpaque
-  have later : Pass.Tables z c.st := by
-    rw [here.finalState]
-    exact (here.path.afterExit here.selected here.finish.body).toTables
-  obtain ⟨first,ty⟩ := matchIndices valid child
-  have scan : ArmScan c t k arms :=
-    (descend.budget here.path).2.2.2 plain k t rfl recorded
-  refine scan.checkedPlan schedule first.1 ty first.2 later here.path.matchScope
-    (here.toFrame.transport (exprPreserves child)) registry (here.path.unitBound here.selected)
-    clear names origin layout room ?_ s
-  intro p e u m hint fuel j Δ cx row scope paid scanned frame _
-  obtain ⟨r,last,run,lay⟩ := row.body
-  have target := (lay st Front.layDepth).trans
-    ((here.finish.layout st Front.layDepth).symm.trans here.layout)
-  cases fuel with
-  | zero => contradiction
-  | succ i =>
-    by_cases lit : BVLiteral τ e
-    · exact lit.argument (descend.bounds.arm here.path plain child schedule recorded layout
-        row scope scanned run target lit)
-    have visit := VisitPath.arm here.path plain child schedule recorded layout row scope
-      ⟨scanned,Nat.lt_succ_of_le paid⟩ run target lit
-    exact ((descend.arm scope visit Δ).ready (Nat.le_refl _) visit frame run
-      (fun _ _ _ _ => target)).2
+  refine descend.plannedBranches plain here.toFrame here.path
+    ((here.finish.layout st Front.layDepth).symm.trans here.layout) valid room ?_
+  intro _
+  rw [here.finalState]
+  exact (here.path.afterExit here.selected here.finish.body).toTables
+
+/-- Even a caller with only the arm schedule can recover the exit
+before applying the same selected-row proof. No pattern history
+assumption is needed for the selected bodies. -/
+theorem ScopedDescent.matchBranches {x : SExpr} {arms : List _root_.Surface.Arm}
+    {Φ : FnTyEnv} {Γ : TyEnv} {cx : Cx} {sp : Span} {τ : Ty}
+    {before after : St} {want : Option Check.Ty} {v : V}
+    (descend : ScopedDescent rs d Φ Γ cx)
+    (plain : cx.wantAtRec cx.unit sp = none) (frame : Frame st before Γ cx)
+    (path : ValuePath rs cx (d+3) before (.mk (.match_ x arms) sp) want (n+1))
+    (resultLayout : Front.lay st Front.layDepth v.ty = some τ)
+    (_history : PatternHistory d n cx before x arms sp want v after) :
+    MatchBranches d n Φ Γ cx τ before x arms sp want v after := by
+  intro k y a t σ s fuel child schedule
+  have room := path.checkerRoom
+  refine descend.plannedBranches plain frame path resultLayout (path.indices descend.selected)
+    (by omega) ?_ fuel child schedule
+  intro live
+  obtain ⟨_,body⟩ := schedule.exit child live
+  rw [frame.finalState]
+  exact (path.afterExit descend.selected body).toTables
 
 /-- A match at statement depth has both inputs to checkedBranches.
 The action sites sit one checker level below the predicate sites. -/
@@ -1076,6 +1118,16 @@ theorem BodyUse.allRows {base}
   | variant start ctor ctors rows complete note =>
     cases ty
     exact here.braceTerm start ctor ctors rows note complete rfl history trace plain free go
+
+/-- All checker-supported brace expressions, including shorthand
+under a selected match arm and spreads evaluated into a temporary. -/
+theorem BodyUse.checkedRecord {base}
+    (here : BodyUse rs (d+1) b (.mk (.struct p args gs base) sp) w raw mid result z n Φ Γ c τ)
+    (history : TypeHistory rs c) (trace : ScanTrace rs c)
+    (plain : c.wantAtRec c.unit sp = none)
+    (go : Descent rs d Φ Γ c) (under : ∀ x, base = some x → BaseDescent rs d Φ c) :
+    ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) sp) = .ok ⟨τ,term⟩ :=
+  here.allRows history trace plain (here.path.locals here.selected here.scan) go under
 
 end NamedRow
 

@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 530
+# F0019 expression induction, #440 checkpoint 531
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,20 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 531, recordFields closed through selected arm visibility
+
+Both match routes use ScopedDescent.plannedBranches in BodyExprIndices.
+ArmScan.checkedPlan supplies the reverse visibility proof for the very
+row it selects, including ordered retries and repeated arm bodies.
+SelectedArmScan retains it alongside the local scan and strict budget.
+VisitPath.locals now derives reverse visibility at every expression
+scope. The frozen reachability and selection interface is unchanged.
+
+BodyUse.checkedRecord translates struct and named variant initializers
+including shorthand, explicit fields and struct spreads. The expression
+sketch applies it without a pending-row exception. The gate verifies
+1,509 distinct expression reports. Eleven named obligations remain.
 
 ### Checkpoint 530, recordFields, recover the arm schedule exit
 
