@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtIntervals
 
 /-! F0019, #440. A spread is checked after the explicit entries.
 Its exit is the exit of the struct body, before the two outer writes. -/
@@ -77,34 +78,34 @@ theorem nominalRead {raw mid}
   rw [eq] at ok
   exact read.trans (congrArg some (nominal ok))
 
-open BodyLimits (ScanCx)
-open BodyLimits.Failure (visit expected)
+open BodyLimits (Scanned AtTypeScan)
 open Front (lay layDepth)
 
 /-- Only the recursive translation remains for the base. In particular,
 the caller must supply the successful value scan at the smaller fuel. -/
 def BaseChild (Γ : TyEnv) (c : Cx) (k i : Nat) (m : St) (x : SExpr) (id : Nat) : Prop :=
-  ∀ {y u q τ}, BodyExpr.Frame c.st m Γ c →
+  ∀ {y u τ}, BodyExpr.Frame c.st m Γ c →
     (Check.exprAt i x (some (.def_ id))).run m = .ok (y,u) →
-    ScanCx.toCx q = scanCx { c with met := none } → visit 999 q k (.value x) = .ok () →
+    Scanned 999 (scanCx c) k (.value x) →
     lay c.st layDepth y.ty = some τ → ∃ a, trAt (k+1) .empty Γ c τ x = .ok a
 
-theorem baseTerm {y k q τ}
+theorem baseTerm {y k τ}
     (frame : BodyExpr.Frame c.st m Γ c)
     (run : (Check.exprAt d x (some (.def_ id))).run m = .ok (y,u))
     (slot : TypeWrite.Survives c u x.sp)
-    (caller : ScanCx.toCx q = scanCx { c with met := none })
-    (passed : expected 999 q (k+1) x = .ok ())
+    (scan : AtTypeScan 999 (scanCx c) (k+1) x)
     (layout : lay c.st layDepth (.def_ id) = some τ)
     (child : BaseChild Γ c k d m x id) :
     ∃ a, trAt (k+1) .empty Γ c τ x = .ok a := by
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
   have read := nominalRead trace frame.recording slot (nominal (trace.accepts _ rfl))
-  have found : BodyLimits.typed (scanCx { c with met := none }) x.sp = some (.def_ id) := read
+  obtain ⟨q,caller,job,atType,_⟩ := BodyRecords.contextOf (scanCx c)
+  have passed := (atType _ _ _).mpr scan
+  have found : BodyLimits.typed (scanCx c) x.sp = some (.def_ id) := read
   have regular : BodyLimits.Failure.immediate q x = false := by
     simp only [BodyLimits.Failure.immediate,caller,found]
   rw [BodyLimits.Failure.expectedSucc,regular] at passed
-  exact child frame run caller passed (trace.expectedLayout.trans layout)
+  exact child frame run ((job _ _ _).mp passed) (trace.expectedLayout.trans layout)
 
 theorem Sites.extend {τ}
     (sites : Sites c d b e w z) (frame : BodyExpr.Frame c.st b Γ c) :
@@ -116,5 +117,48 @@ theorem Sites.extend {τ}
     simp [TyEnv.extend,ne]
   have saved := (root.preserve ext).scope
   exact ⟨⟨saved.receiver,saved.visible⟩,rfl,frame.unit,frame.owner,frame.recording,frame.ordinary⟩
+
+/-- A nominal initializer cannot enter the conversion branch. Preserve
+the precise marker used at this invocation of the translator. -/
+def Unmarked (c : Cx) (mark : Option (Nat × Nat × Nat)) (d : Nat)
+    (b : St) (e : SExpr) (w : Option Check.Ty) (v : V) (z : St) : Prop :=
+  ∀ {i raw mid id}, d = i+2 → BodyExpr.Trace i b e w raw mid v z →
+    raw.ty = .def_ id → c.wantAtRec c.unit e.sp = none ∧ mark = c.met
+
+theorem unmarked {mark}
+    (outside : Want.Outside c d b e w v z) (sep : Want.Separated e)
+    (ordinary : ¬ RhsLeaf e) (marker : c.wantAtRec c.unit e.sp = none → mark = c.met) :
+    Unmarked c mark d b e w v z := by
+  intro i raw mid id depth trace kind
+  subst d
+  obtain ⟨a,inner,check,run⟩ := trace.continuation
+  suffices plain : c.wantAtRec c.unit e.sp = none from ⟨plain,marker plain⟩
+  cases want : c.wantAtRec c.unit e.sp with
+  | none => rfl
+  | some dst =>
+    apply False.elim
+    apply outside.exclude sep want run
+    by_cases after : Want.atState c e.sp z = some dst
+    case neg => exact .inl after
+    refine .inr ⟨after,?_⟩
+    by_cases prior : Want.atState c e.sp b = some dst
+    · exact .inl prior
+    refine .inr ⟨prior,ordinary,i,raw,mid,rfl,trace,?_⟩
+    rw [← Want.inner trace.body inner]
+    suffices z = a by rw [← this]; exact after
+    cases w with
+    | none => cases check; rfl
+    | some t =>
+      have ok := trace.accepts t rfl
+      have same : Check.Ty.def_ id = t := by
+        rw [kind,Check.compatible.eq_def] at ok
+        split at ok
+        · exact eq_of_beq (by assumption)
+        · cases t <;> contradiction
+      subst t
+      simp [Check.expectedV,Check.expectTy,kind,TypeWrite.compatibleSelf,Check.needsCoerce,
+        Check.narrowsToNat,show (Check.Ty.def_ id == Check.Ty.nat) = false from rfl] at check
+      split at check <;> simp only [StateT.run_bind,StateT.run_get,pure_bind] at check
+      all_goals repeat' first | split at check | cases check | rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Braces

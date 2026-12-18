@@ -746,8 +746,14 @@ recording wrappers preserve the nominal owner. `rhsSpread` inverts
 the checker through the last written entry, rules out a variant,
 and recovers the base's actual input, layout and smaller value scan.
 Computed rows retain the source scope under a fresh temporary. The
-remaining inputs are the recursive base translation at that scan and
-the selected field row. Direct variant injection remains open.
+shared recording frame excludes earlier, nested and later destination
+writes. A nominal result also passes its own expected-type check without
+a conversion. This lets `rhsSpread` use `structBudget` at the original
+fuel. For an all-explicit row, `overrides` derives inherited projections
+and consumes the records lane's `FieldValues` only for written entries.
+The gate checks a fully inherited row and a Boolean override. Recursive
+base and field translations, shorthand rows and direct variant injection
+remain open.
 
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays

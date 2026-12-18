@@ -1467,6 +1467,18 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
       | throw <| IO.userError "spread lost the override"
     unless flag == computed do throw <| IO.userError "spread inherited from the wrong base"
   IO.println "Checked variable and computed struct spreads with inherited and overridden fields"
+  let inheritBox := fun fields => _root_.Surface.Expr.mk
+    (.struct (name "Box" ⟨2230,2233⟩) [] fields (some box)) ⟨2230,2250⟩
+  let inherited := inheritBox []
+  let .ok (_,copied) := (Check.exprAt 32 inherited (some (.def_ 0))).run start
+    | throw <| IO.userError "fully inherited row failed its declared expectation"
+  let copiedCx := Cx.forCall copied 0 "test" "test"
+  unless (copiedCx.wantAtRec 0 inherited.sp).isNone && (copiedCx.wantAtRec 0 box.sp).isNone do
+    throw <| IO.userError "nominal update introduced a conversion"
+  checkTyped inherited (some (.def_ 0)) (.pair (.int 7) (.bool true)) (start := start)
+  let overrideFlag := inheritBox [(⟨"flag",2235,2239⟩,some (.mk (.bool false) ⟨2240,2245⟩))]
+  checkTyped overrideFlag none (.pair (.int 7) (.bool false)) (start := start)
+  IO.println "Checked fully inherited and Boolean override rows at nominal type"
   let swap := _root_.Surface.Pattern.mk (.named ctorPath
     [(⟨"p",1803,1804⟩,none),(⟨"flag",1806,1810⟩,none)] false) ⟨1800,1811⟩
   let rows := [_root_.Surface.Arm.mk swap (read "p" ⟨1816,1817⟩) ⟨1800,1817⟩]
@@ -1711,6 +1723,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Braces.room, ``BodyStmt.Braces.shape, ``BodyStmt.Braces.writtenExplicit, ``BodyStmt.Braces.rhsStruct,
   ``BodyStmt.Braces.update,
   ``BodyStmt.Braces.sites, ``BodyStmt.Braces.nominalRead, ``BodyStmt.Braces.baseTerm, ``BodyStmt.Braces.rhsSpread,
+  ``BodyStmt.Braces.unmarked, ``BodyStmt.Braces.overrides,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
