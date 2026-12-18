@@ -282,6 +282,32 @@ theorem nestedCallSlots {generic plain : _root_.Surface.Path} {ts : List _root_.
       (ChildVisit.trans (ChildVisit.specializedArgument (.head _))
         (ChildVisit.namedArgument enabled steps (.head _))))
 
+open _root_.Surface NamedDispatch in
+/-- A specialized action has no receiver. Its actual still belongs
+to the caller, even when the checker instantiates the callee. -/
+theorem enabledActual {c : BodyLimits.ScanCx} {p generic : _root_.Surface.Path}
+    {ts : List _root_.Surface.TypeExpr} {member : Ident} {arg : _root_.Surface.Expr}
+    {s sp a h : Span} (en : Check.pathText p = "enabled")
+    (seen : Framed c (.mk (.call (.mk (.path p) sp)
+      [.mk none (.mk (.call (.mk (.genericPath generic ts (some member)) h) [.mk none arg]) a)]) s)) :
+    Framed c arg := by
+  obtain ⟨_,_,eq,probe⟩ := seen.enabled en
+  cases eq
+  exact (probe.inputs .function).2 (.head _)
+
+open _root_.Surface NamedDispatch in
+/-- The method receiver and actual precede the target. The target's
+own interval crosses the entire probe in the opposite direction. -/
+theorem stepsToInputs {c : BodyLimits.ScanCx} {p : _root_.Surface.Path} {f : Ident}
+    {recv arg target : _root_.Surface.Expr} {s sp a : Span} (st : Check.pathText p = "steps_to")
+    (seen : Framed c (.mk (.call (.mk (.path p) sp)
+      [.mk none (.mk (.method recv f [.mk none arg]) a),.mk none target]) s)) :
+    Framed c recv ∧ Framed c arg ∧ Framed c target := by
+  obtain ⟨_,_,_,_,eq,probe,last⟩ := seen.stepsTo st
+  cases eq
+  obtain ⟨first,actual⟩ := probe.inputs .method
+  exact ⟨first rfl,actual (.head _),last⟩
+
 open _root_.Surface in
 /-- The second tuple child spends an extra unit. Child zero still has
 one unit at this budget, while child one fails at its own span. -/
@@ -459,6 +485,14 @@ theorem missingGuardConstructor {p : Input} {rs : BodyLimits.RequestRoots p.st}
     ``NamedDispatch.ChildVisit.namedArgument, ``NamedDispatch.ChildVisit.specializedArgument,
     ``Frontier.compoundIssue, ``NamedDispatch.methodInput, ``NamedDispatch.namedInput,
     ``NamedDispatch.Framed.calls, ``nestedCallSlots,
+    ``Arguments.frameAt, ``ActionPredicate.callBody, ``ActionPredicate.directTrace,
+    ``ActionPredicate.specializedTrace, ``ActionPredicate.methodTrace,
+    ``NamedDispatch.NameSlice.argument, ``NamedDispatch.NamePiece.methodArgument,
+    ``NamedDispatch.NamePiece.namedArgument, ``NamedDispatch.NamePiece.specializedArgument,
+    ``NamedDispatch.FramedProbe.inputs, ``NamedDispatch.NameSlice.probe,
+    ``NamedDispatch.Framed.enabled, ``NamedDispatch.Framed.stepsTo,
+    ``NamedDispatch.Framed.predicatePath, ``NamedDispatch.Framed.probes,
+    ``enabledActual, ``stepsToInputs,
     ``requestCases, ``requestFailure, ``requestPending, ``requestLocalized,
     ``BodyLimits.Failure.expectedZero, ``BodyLimits.Failure.expectedSucc,
     ``BodyLimits.Failure.guardRun, ``BodyLimits.Failure.matchRun,
