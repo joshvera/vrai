@@ -490,5 +490,67 @@ theorem typedOrder {p q u} (selected : roots st = .ok rs) (history : TypeHistory
 
 end Ordered
 
+section Chains
+variable {l r : SExpr} {op : _root_.Surface.BinaryOp} {actual : Bool}
+
+theorem firstHint {ty} (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (path : ValuePath rs c i b x (some ty) m)
+    (run : (Check.exprAt i x (some ty)).run b = .ok (y,z)) (ok : AtTypeScan d c n x)
+    (apart : ∀ sg width, Check.compatible (.bv sg width) ty ≠ true) :
+    Failure.immediate c x = false := by
+  obtain ⟨_,_,_,rfl,trace⟩ := traceExpr run
+  obtain ⟨_,inner,_⟩ := trace.continuation
+  have exclude {sg width} (hit : typed c x.sp = some (.bv sg width)) : False := by
+    have accept := trace.accepts _ rfl
+    rw [sourceWidth selected history path inner ok hit] at accept
+    exact apart _ _ accept
+  unfold Failure.immediate
+  split <;> first | rfl | exact False.elim (exclude (by assumption))
+
+private theorem binaryOff {sp} :
+    Failure.immediate c (.mk (.binary op l r) sp) = false := by
+  unfold Failure.immediate
+  split <;> first | rfl | contradiction
+
+/-- A skipped accumulator is itself binary. At the first actual
+left operand the checker supplies the unhinted run instead. -/
+theorem arith {j t p} (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
+    (seen : VisitScan c n (.mk (.binary op l r) s)) (kind : Arithmetic op)
+    (chain : actual = true → sameLeft op l = true) (plain : c.wantAtRec c.unit s = none)
+    (left : ArithSpine op i t j b l p a) :
+    VisitScan c (n-3) l ∧ VisitScan c (n-3) r := by
+  have mode : PairPlan op l r c false := by
+    cases kind <;> exact ⟨by decide,by simp,fun _ _ _ => rfl⟩
+  refine pairVisits seen plain mode ?_
+  intro k lhs _
+  left
+  have path := VisitPath.arithLeft parent kind chain plain left
+  cases left with
+  | branch => exact binaryOff
+  | leaf _ run _ =>
+    rw [show (i == i) = true by simp] at path
+    exact firstFree selected history path run lhs
+
+theorem logic {j} (selected : roots st = .ok rs) (history : TypeHistory rs c)
+    (parent : VisitPath rs c actual (i+4) b (.mk (.binary op l r) s) w n)
+    (seen : VisitScan c n (.mk (.binary op l r) s)) (kind : Logical op)
+    (plain : c.wantAtRec c.unit s = none) (ordinary : op = .implies → j = i)
+    (left : Spine op i j b l a) :
+    VisitScan c (n-3) l ∧ VisitScan c (n-3) r := by
+  have mode : PairPlan op l r c false := by
+    rcases kind with rfl | rfl | rfl <;> exact ⟨by decide,by simp,fun _ _ _ => rfl⟩
+  refine pairVisits seen plain mode ?_
+  intro k lhs _
+  left
+  have path := VisitPath.logicLeft parent kind plain ordinary left
+  cases left with
+  | branch => exact binaryOff
+  | leaf _ run =>
+    rw [show (i == i) = true by simp] at path
+    exact firstHint selected history path run lhs (by intro _ _ h; contradiction)
+
+end Chains
+
 end VisitScan
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

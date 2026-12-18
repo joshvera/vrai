@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 442
+# F0019 expression induction, #440 checkpoint 443
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 443, flattened Boolean and arithmetic visits
+
+`VisitScan.arith` and `VisitScan.logic` give both child scans for an
+actual operation or a skipped accumulator. A binary left prefix cannot
+be an immediate literal. At a leaf the first checker run has either no
+hint or a Boolean hint, so its retained type excludes the shortcut.
+The expression audit checks 1,380 reports. There are 13 obligations.
 
 ### Checkpoint 442, pair order and comparison visits
 
