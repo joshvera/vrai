@@ -2096,6 +2096,63 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
           | throw <| IO.userError "unary replay skipped a required operand"
   IO.println "Checked repeated tuple projections, unary keys and skipped signed magnitudes"
 
+-- Drive both visits through a negative action probe. A map index supplies
+-- an expected type, while a direct collection receiver has none.
+#eval show IO Unit from do
+  let read := fun name off =>
+    let sp := Span.mk off (off+1)
+    Expr.mk (.path ⟨[⟨name,off,off+1⟩],sp⟩) sp
+  let x := read "x" 2
+  let y := read "y" 6
+  let z := read "z" 10
+  let cx : Check.St → BodyLimits.ScanCx := fun st => {emptyContext with st, key := "caller"}
+  let check := fun (t u : Check.Ty) (op : BinaryOp) (lhs : Expr) (chain : Bool)
+      (dest : Option Check.Ty) => do
+    let .ok (_,bound) := (do
+      Check.bind "x" t
+      Check.bind "y" u
+      Check.bind "z" t
+      Check.bind "m" (.map (dest.getD .bool) (.seq .int))).run emptyContext.st
+      | throw <| IO.userError "binding the binary operands and map failed"
+    let pair := Expr.mk (.binary op lhs y) ⟨2,7⟩
+    let expr := if chain then Expr.mk (.binary op pair z) ⟨2,11⟩ else pair
+    let recv := if dest.isSome then Expr.mk (.index (read "m" 0) expr) ⟨0,12⟩ else expr
+    let root := Expr.mk (.method recv ⟨"len",13,16⟩ []) ⟨0,18⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError s!"negative probe failed for {repr op}"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError s!"receiver replay failed for {repr op}"
+      for state in [probed,done] do
+        unless BodyLimits.typed (cx state) lhs.sp == some t &&
+            BodyLimits.typed (cx state) y.sp == some u do
+          throw <| IO.userError s!"lost an operand recording for {repr op}"
+        if chain then
+          let middle := if op == .implies then some Check.Ty.bool else none
+          unless BodyLimits.typed (cx state) pair.sp == middle &&
+              BodyLimits.typed (cx state) z.sp == some t do
+            throw <| IO.userError s!"wrong prefix or final operand recording for {repr op}"
+        if u == .option .nat then
+          unless ((cx state).toCx.wantAtRec 0 y.sp).isNone do
+            throw <| IO.userError "intrinsic Option Nat was coerced during receiver checking"
+      let .ok () := visit 48 (cx done) 96 (.value root)
+        | throw <| IO.userError s!"scan failed after both visits for {repr op}"
+      if let .path .. := lhs.k then replayRead probed root "x" x.sp
+      replayRead probed root "y" y.sp
+      if chain then replayRead probed root "z" z.sp
+  for op in [BinaryOp.and,.or,.implies] do check .bool .bool op x true (some .bool)
+  for op in [BinaryOp.add,.mul,.div,.rem,.sub] do
+    check .int .int op x true (some .int)
+    check (.bv false 8) (.bv false 8) op x true (some (.bv false 8))
+  for (op,t) in [(.union,Check.Ty.set .bool),(.intersect,.set .bool),(.concat,.seq .bool)] do
+    check t t op x true none
+    check t t op x true (some t)
+  check (.option .int) (.option .nat) .eq x false (some .bool)
+  check (.bv false 8) (.bv false 8) .eq (.mk (.int 0) ⟨2,3⟩) false (some .bool)
+  check (.seq .bool) (.seq .bool) .eq (.mk (.seq []) ⟨2,4⟩) false (some .bool)
+  IO.println "Checked repeated binary inference, intrinsic operands and flattened left chains"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -2748,6 +2805,46 @@ end Bindings
     ``StatementSlot.ReplaySlot.field,
     ``StatementSlot.TwiceAt.field,
     ``StatementSlot.TwiceAt.fieldPath,
+    ``Operand.Direct.defaultRun,
+    ``Operand.wantBool,
+    ``Operand.wantScalar,
+    ``Operand.Chain.peel,
+    ``Operand.Chain.first,
+    ``Operand.Chain.checked,
+    ``StatementSlot.ReplaySlot.atValue,
+    ``StatementSlot.Clash.later,
+    ``StatementSlot.Slice.trans,
+    ``StatementSlot.Slice.before,
+    ``StatementSlot.Slice.after,
+    ``StatementSlot.Slice.finish,
+    ``StatementSlot.Slice.sibling,
+    ``StatementSlot.Slice.reverse,
+    ``StatementSlot.ReplayRegion.slice,
+    ``StatementSlot.Piece.full,
+    ``StatementSlot.Piece.inner,
+    ``StatementSlot.Piece.under,
+    ``StatementSlot.Piece.before,
+    ``StatementSlot.Piece.after,
+    ``StatementSlot.Pieces.before,
+    ``StatementSlot.Pieces.context,
+    ``StatementSlot.Pieces.reversed,
+    ``StatementSlot.Pieces.sibling,
+    ``StatementSlot.Pieces.pair,
+    ``StatementSlot.Pieces.ordinary,
+    ``StatementSlot.Position.descend,
+    ``StatementSlot.Spine.visits,
+    ``StatementSlot.Spine.logical,
+    ``StatementSlot.Spine.arithmetic,
+    ``StatementSlot.Spine.top,
+    ``StatementSlot.Spine.pieces,
+    ``StatementSlot.Pieces.peel,
+    ``StatementSlot.Position.typed,
+    ``StatementSlot.TwiceAt.replayed,
+    ``StatementSlot.Replayed.onPath,
+    ``StatementSlot.CheckedPiece.value,
+    ``StatementSlot.Replayed.child,
+    ``StatementSlot.CheckedPiece.binary,
+    ``StatementSlot.Replayed.binaryPath,
     ``StatementSlot.Remaining.methodPath,
     ``StatementSlot.negative,
     ``StatementSlot.Checked.stepLet,
