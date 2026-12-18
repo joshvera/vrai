@@ -37,6 +37,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordDispatch
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBuiltin
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAbsence
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordModel
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordNameSite
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordNameHead
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPathScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
@@ -49,6 +51,8 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordConversion
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordInduction
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordShortSlot
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordScanCases
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordAlternatives
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordBounds
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordLets
@@ -1564,6 +1568,227 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
     rw [p.visits]
     exact List.mem_append_left _ (List.mem_append_left _ mem)
   exact ordinaryAbsent p roots full hit cost (fun _ => keep)
+
+-- An absent specialized slot falls back to the same absent ordinary site.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {i} {q : BodyHistory.Block} {sp : Span} {c : Cx}
+    (roots : BodyLimits.roots st = .ok rs) (pos : At w i q)
+    (state : c.st = st) (owner : c.key = q.key) (unit : c.unit = q.start.cur)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) (keep : KeepsName q sp) :
+    c.resAtRec c.unit sp = none := by
+  obtain ⟨specialized,ordinary⟩ := recordedAbsent roots pos cost keep
+  rw [Cx.resAtRec,state,owner,unit,specialized]
+  exact ordinary
+
+-- A preceding statement changes the state used by the selected head.
+open BodyHistory.Slots in
+example {d n : Nat} {b a z : Check.St} {first stmt : SStmt} {ss : List SStmt}
+    {tail : SExpr} {k : FocusAt true} {ret out}
+    (prior : (Check.stepStmtAt d first).run b = .ok ((),a))
+    (site : NameHead d a stmt k.key.span) (h : State k b)
+    (room : ByRole.Room k.key.span (suffixSites n (first :: stmt :: ss) tail) 1 .resolution)
+    (trace : BodyStmt.Suffixes d ret tail z true out b (first :: stmt :: ss)) :
+    State k z :=
+  site.suffix (prior := [first]) (ss := ss) (.next prior .here) h room trace
+
+-- The callee expression and the whole call may have distinct spans.
+example {g model st} {rs : BodyLimits.RequestRoots st} {d b tail stmt ss n Γ c}
+    {p : _root_.Surface.Path} {loc args s}
+    (hc : Check.checkModel g model true = .ok st) (roots : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true d b (stmt :: ss) n Γ c)
+    (site : NameHead d b stmt p.span) :
+    calledAction c (.mk (.call (.mk (.path p) loc) args) s) = none := by
+  simp only [calledAction,site.absent hc roots path]
+
+-- Unannotated let with the actual post-binding state and a nested payload.
+example {g model st} {rs : BodyLimits.RequestRoots st} {d b tail ss n Γ c}
+    {p : _root_.Surface.Path} {loc x s pat sp t a i y last z raw} {ws : List BodyBindings.Write}
+    (hc : Check.checkModel g model true = .ok st) (roots : BodyLimits.roots st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true (d+1) b
+      (.let_ pat none (.mk (.call (.mk (.path p) loc) [.mk none x]) s) sp :: ss) n Γ c)
+    (head : (Check.stepStmtAt (d+1)
+      (.let_ pat none (.mk (.call (.mk (.path p) loc) [.mk none x]) s) sp)).run b = .ok ((),t))
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) [.mk none x]) s)).run b =
+      .ok (none,a))
+    (payload : (Check.exprAt i x none).run a = .ok (y,last))
+    (run : BodyLayout.ValueRun (i+2) a (.mk (.call (.mk (.path p) loc) [.mk none x]) s) none z)
+    (body : (Check.exprBodyAt (i+2) (.mk (.call (.mk (.path p) loc) [.mk none x]) s) none).run a =
+      .ok (raw,last))
+    (post : t = ws.foldl BodyBindings.push z) : c.resAtRec c.unit p.span = none :=
+  (inferredHead head (want := none) rfl test payload run body post).absent hc roots path
+
+-- A qualified option call cannot borrow the resolution of an action.
+example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
+    {g model d b tail ss n Γ c} {p : _root_.Surface.Path}
+    {loc args s pat ann sp t want u a key ps ty}
+    (hc : Check.checkModel g model true = .ok sc.st) (roots : BodyLimits.roots sc.st = .ok rs)
+    (path : BodyStmt.StmtPath rs tail true (d+1) b
+      (.let_ pat ann (.mk (.call (.mk (.path p) loc) args) s) sp :: ss) n Γ c)
+    (ctx : sc.toCx = BodyStmt.scanCx c)
+    (head : (Check.stepStmtAt (d+1)
+      (.let_ pat ann (.mk (.call (.mk (.path p) loc) args) s) sp)).run b = .ok ((),t))
+    (read : (ann.mapM (Check.tyAt d)).run b = .ok (want,u))
+    (test : (Check.actionCallAt d (.mk (.call (.mk (.path p) loc) args) s)).run u =
+      .ok (none,a))
+    (name : Check.pathText p = "Option::Some")
+    (clear : BodyStmt.Calls.Clear sc p.span)
+    (action : sc.st.callables.get? key = some (.action ps ty)) :
+    sc.resAtRec sc.unit p.span ≠ some (.fn key) :=
+  implicitAgreement hc roots path ctx head read test (by rw [name]; decide) clear action
+
+-- An internal step binder cannot appear only in the translator's scope.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Γ c d b e w n}
+    (path : ValuePath rs Γ c d b e w n)
+    (roots : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ())
+    (absent : BodyBindings.visible b "(step)" = none) : c.locals.lookup "(step)" = none :=
+  path.reflectsLocals roots passed _ absent
+
+-- Even a free shorthand named like the step slot needs no exception.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs base s w raw mid result after fuel Γ c τ} {fs : List Check.Field}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (free : ∀ f ∈ fs, BodyBindings.visible b f.name = none) :
+    DirectRow b c fs gs := by
+  apply Classical.byContradiction
+  intro bad
+  obtain ⟨f,mem,_,_,_,_,hit,_⟩ := here.uncoveredShort roots bad
+  exact nomatch (free f mem).symm.trans hit
+
+-- A local shorthand with nested Nat can run its checked conversion.
+example {depth k c fs gs base} {x : Ident} {f : Check.Field} {name τ}
+    {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} (term : Tm Φ Γ τ)
+    (scan : RecordScan depth k c fs gs base) (mem : (x,none) ∈ gs)
+    (first : fs.find? (·.name == x.text) = some f)
+    (hit : c.resAtRec c.unit x.span = some (.local_ name))
+    (nested : natNested f.ty = true) (layout : c.lay f.ty = .ok τ) :
+    ∃ src value, c.tyAtRec c.unit x.span = some src ∧
+      natMeet c src f.ty ⟨τ,term⟩ = .ok ⟨τ,value⟩ := by
+  obtain ⟨src,read,parts⟩ := scan.shortParts mem first hit nested layout
+  obtain ⟨value,run⟩ := parts.meet term
+  exact ⟨src,value,read,run⟩
+
+-- Reduce an actual singleton row to the shared local read.
+example {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat} {c : Cx}
+    {x : Ident} {f : Check.Field} {τ v a}
+    (name : x.text = f.name) (localVar : c.locals.lookup f.name = some v)
+    (read : shortRead Φ Γ c x f τ v = .ok ⟨τ,a⟩) :
+    trFields (k+1) Φ Γ c [f] [τ] [(x,none)] none = .ok [⟨τ,a⟩] := by
+  rw [trFields]
+  simp only [List.zip_cons_cons,List.zip_nil_left,List.zipIdx_cons,List.zipIdx_nil,
+    List.mapM_cons,List.mapM_nil,List.find?_cons,name,beq_self_eq_true,localVar]
+  change (shortRead Φ Γ c x f τ v >>= fun item => do
+    let rest ← pure []
+    pure (item :: rest)) = _
+  rw [read]
+  rfl
+
+-- The receiver branch requires both a miss and the local resolution.
+example {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} {k : Nat} {c : Cx}
+    {x : Ident} {f : Check.Field} {τ v a}
+    (name : x.text = f.name) (miss : c.locals.lookup f.name = none)
+    (hit : c.resAtRec c.unit x.span = some (.local_ f.name))
+    (receiver : c.receiverFor f.name = some v)
+    (read : shortRead Φ Γ c x f τ v = .ok ⟨τ,a⟩) :
+    trFields (k+1) Φ Γ c [f] [τ] [(x,none)] none = .ok [⟨τ,a⟩] := by
+  rw [trFields]
+  simp only [List.zip_cons_cons,List.zip_nil_left,List.zipIdx_cons,List.zipIdx_nil,
+    List.mapM_cons,List.mapM_nil,List.find?_cons,name,beq_self_eq_true,miss,hit,receiver]
+  have eq : (some (Check.Res.local_ f.name) == some (Check.Res.local_ f.name)) = true := by
+    change (f.name == f.name) = true
+    simp
+  rw [eq,ite_eq_left rfl]
+  change (shortRead Φ Γ c x f τ v >>= fun item => do
+    let rest ← pure []
+    pure (item :: rest)) = _
+  rw [read]
+  rfl
+
+-- A computed spread can have a shorthand override whose source is
+-- an unshadowed constructor or a receiver in the enclosing scope.
+example {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d b p args gs e s w raw mid result after fuel Γ c τ depth k fs id a m σ}
+    {f : Check.Field} {x : Ident}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : RecordScan depth k c fs gs (some e))
+    (route : FieldRoute d b p args gs w id (some e) fs a m mid)
+    (rows : RowChecks d fs a gs m)
+    (first : fs.find? (·.name == f.name) = some f)
+    (found : gs.find? (·.1.text == f.name) = some (x,none))
+    (layout : c.lay f.ty = .ok σ) : ShortSource b c.deeper x f σ :=
+  (here.shortSource roots scan route rows first found layout).deeper
+
+-- Source order is reversed. No explicit child proof is needed.
+open TypedTLA in
+example {Φ : FnTyEnv} {Γ : TyEnv} {d depth k id c b a m mid} {x y : Ident}
+    {f g : Check.Field} {τ σ : Ty}
+    (left : x.text = f.name) (right : y.text = g.name) (diff : x.text ≠ y.text)
+    (scan : RecordScan depth k c [f,g] [(y,none),(x,none)] none)
+    (layF : c.lay f.ty = .ok τ) (layG : c.lay g.ty = .ok σ)
+    (scope : BodyEntry.Scope b Γ c)
+    (rows : RowChecks d [f,g] a [(y,none),(x,none)] m)
+    (finish : RowFinish d id [f,g] [(y,none),(x,none)] m none mid)
+    (shorts : ShortSources b c [f,g] [(y,none),(x,none)]) :
+    ∃ xs, trFields (k+1) Φ Γ c [f,g] [τ,σ] [(y,none),(x,none)] none = .ok xs ∧
+      xs.map (·.ty) = [τ,σ] := by
+  refine scan.orderedRow ?_ scope rows finish rfl ?_ ?_ shorts
+  · rw [List.mapM_cons,layF,List.mapM_cons,layG]; rfl
+  · intro _ _ _ _ _ site
+    have mem := List.mem_of_find?_eq_some site.found
+    simp at mem
+  · simp [← left,← right,diff]
+
+-- Neither the spread form nor the override kind is supplied by the caller.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs e s w raw mid result after fuel Γ c τ depth n fs id a m v}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
+      (.value (.mk (.struct p args gs (some e)) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (decl : a.types[id]!.kind = .struct fs) (rows : RowChecks d fs a gs m)
+    (check : (Check.exprAt d e (some (.def_ id))).run m = .ok (v,mid)) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some e)) s) τ :=
+  here.orderedRecord roots plain fits scan smaller ty start decl rows (.update check)
+
+-- Constructor identity comes from the recorded path, including for
+-- payload rows whose shorthand fields require a destination conversion.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs s w raw mid result after fuel Γ c τ depth n id a m u i cs}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs none) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs none) s)))
+    (smaller : SmallerValues rs Φ Γ c (d+1))
+    (ty : raw.ty = .def_ id) (start : RowStart d p args b a)
+    (ctor : (Check.resolveCtorAt d p w).run a = .ok (some (.def_ id,i),u))
+    (ctors : (Check.variantCtors (.def_ id)).run u = .ok (cs,u))
+    (rows : RowChecks d (cs.getD [])[i]!.fields u gs m)
+    (complete : CompleteRow (cs.getD [])[i]!.fields gs)
+    (note : (Check.noteRes p.span (.ctor (.def_ id) i)).run m = .ok ((),mid)) :
+    ∃ term, trAt (n+1) Φ Γ c τ (.mk (.struct p args gs none) s) = .ok term :=
+  (here.orderedVariant (Φ := Φ) roots plain fits scan smaller ty start ctor ctors rows complete note).2
+
+-- The induction no longer asks the caller for a row classification,
+-- field translations, receiver exclusions or a translated spread.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b p args gs base s w raw mid result after fuel Γ c τ depth n}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs base) s) w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n (.value (.mk (.struct p args gs base) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) :
+    ∃ term, tr n Φ Γ c (.mk (.struct p args gs base) s) = .ok ⟨τ,term⟩ :=
+  (here.orderedStruct (Φ := Φ) roots plain fits scan smaller).1
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -3367,6 +3592,21 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``modelPredicates,
     ``modelLowering,
     ``modelExit, ``ordinaryAbsent,
+    ``recordedAbsent,
+    ``NameHead.costSuffix, ``NameHead.suffix,
+    ``NameHead.absent,
+    ``inferredHead,
+    ``implicitAgreement,
+    ``negativeAgreement, ``noLocalConflict, ``ValuePath.reflectsLocals,
+    ``Visit.uncoveredShort,
+    ``RecordScan.shortParts,
+    ``RecordScan.readVar,
+    ``Visit.visibleShort,
+    ``Visit.shortSource, ``ShortSource.deeper,
+    ``RecordScan.orderedRow,
+    ``Visit.orderedRecord,
+    ``Visit.orderedVariant,
+    ``Visit.orderedStruct,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
