@@ -17,7 +17,7 @@ def Remaining : _root_.Surface.ExprKind → Prop
   | .match_ .. | .tuple .. | .range .. | .component .. | .index .. | .unary .. | .field .. => False
   | .map .. | .set .. | .seq .. | .binary .. | .block .. | .if_ _ _ (some _) => False
   | .if_ _ _ none | .any .. | .random .. | .within .. | .lambda .. | .closure ..
-  | .try_ _ | .genericPath _ _ none => False
+  | .try_ _ | .genericPath _ _ none | .quant .. => False
   | kind => Recursive kind
 
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
@@ -47,6 +47,100 @@ theorem letNames (d : Nat) (p t plain) : SiteWalk c sp k (Check.letPatternAt d p
         (Check.structPattern id fs path xs rest loc) :=
       fun id fs path xs rest loc => (Walks.structPattern id fs path xs rest loc).extend
     recording_pattern
+
+/-- A quantified binder records a pattern type, but the role table
+belongs to match patterns. This remains true in specialized bodies. -/
+theorem binderNote (pos t) : SiteWalk c sp k (Check.notePat pos t) := by
+  intro b x z run src
+  have eq : z = { b with patTy := z.patTy, monoPat := z.monoPat, typeClash := z.typeClash } := by
+    unfold Check.notePat at run
+    rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    repeat' first | split at run | (cases run; rfl)
+  refine ⟨?_,unchanged run (by rw [eq])⟩
+  rw [eq]
+  refine ⟨⟨src.1.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,src.1.mode⟩,?_⟩
+  intro p h
+  have q := src.2 p h
+  exact ⟨q.names,q.consts,q.structs,q.types,q.impls,q.builtin,q.model,q.specs,q.calls,q.files⟩
+
+/-- A binder checks its domain before installing names. Thread both
+the inferred types and the forbidden tuple projections through the
+actual loop, with the sequence flag supplied by the enclosing form. -/
+theorem binderSteps {bs : List SBinder} {seq : Bool}
+    (domain : ∀ p e pos, .mk p (.in_ e) pos ∈ bs →
+      SiteWalk c sp k (Check.valueDomainAt d e none seq))
+    (typed : ∀ p t pos, .mk p (.type t) pos ∈ bs →
+      SiteWalk c sp k (Check.domainWantAt d (.type t) none)) :
+    SiteWalk c sp k (Check.bindersAt (d+1) bs seq) := by
+  rw [Check.bindersAt.eq_def]
+  dsimp only
+  apply SiteWalk.bind _ (fun _ => SiteWalk.ret _)
+  apply SiteWalk.loop
+  rintro ⟨p,dom,pos⟩ mem ⟨tys,parts⟩
+  cases dom <;> dsimp only
+  case' in_ e => apply SiteWalk.bind (domain p e pos mem)
+  case' type t => apply SiteWalk.bind (typed p t pos mem)
+  all_goals
+    intro t
+    apply SiteWalk.bind (binderNote _ _)
+    intro _
+  case' in_ =>
+    split
+    · exact atSite (Walks.failure _)
+  all_goals
+    split
+    · split
+      · exact (atSite (rolePassive.bindName _ _ _)).bind fun _ => SiteWalk.ret _
+      · exact atSite (Walks.failure _)
+    · apply SiteWalk.bind (atSite (rolePassive.bindName _ _ _))
+      intro _
+      exact (letNames _ _ _ _).bind fun _ => SiteWalk.ret _
+    · exact atSite (Walks.failure _)
+
+private theorem finiteQuery (t : Check.Ty) (seen : List Nat) (n : Nat) :
+    SiteWalk c sp k (Check.finite.go t seen n) := by
+  apply atSite
+  apply Walks.query
+  intro b
+  induction n generalizing t seen with
+  | zero => rw [Check.finite.go.eq_def]; intro _ _ _ _ run; contradiction
+  | succ n ih =>
+    rw [Check.finite.go.eq_def]
+    dsimp only
+    cases t <;> dsimp only <;> try unfold Check.defOf
+    all_goals recording_pattern
+
+theorem typedDomain {t} (ty : SiteWalk c sp k (Check.tyAt d t)) :
+    SiteWalk c sp k (Check.domainWantAt (d+1) (.type t) w) := by
+  rw [Check.domainWantAt.eq_def]
+  apply SiteWalk.bind ty
+  intro a
+  split
+  · intro _ _ _ run; cases run
+  · apply SiteWalk.bind (finiteQuery a [] checkDepth)
+    intro _
+    split
+    · exact SiteWalk.ret _
+    · intro _ _ _ run
+      obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun run
+      contradiction
+
+theorem valueDomain {seq : Bool}
+    (input : SiteWalk c sp k (Check.exprAt d e (if seq then none else w.map .set))) :
+    SiteWalk c sp k (Check.valueDomainAt (d+1) e w seq) := by
+  rw [Check.valueDomainAt.eq_def]
+  apply SiteWalk.bind input
+  intro v
+  split
+  · exact SiteWalk.ret _
+  · split
+    · exact SiteWalk.ret _
+    · intro _ _ _ run
+      obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun run
+      contradiction
+  · intro _ _ _ run
+    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun run
+    contradiction
 
 theorem scope {α : Type} {f : Check.M α} (body : SiteWalk c sp k f) :
     SiteWalk c sp k (Check.scope f) := by
@@ -198,6 +292,28 @@ def BlockInputs (c : Cx) (sp : Span) (k : Focus) (d : Nat)
     (∀ p ann rhs pos, _root_.Surface.Stmt.let_ p ann rhs pos ∈ ss →
       (∀ t, ann = some t → SiteWalk c sp k (Check.tyAt d t)) ∧ ∀ hint, child rhs hint) ∧ child tail w
 
+def BinderInputs (c : Cx) (sp : Span) (k : Focus) (d : Nat)
+    (child : SExpr → Option Check.Ty → Prop) (bs : List SBinder) : Prop :=
+  (∀ p e pos, .mk p (.in_ e) pos ∈ bs → child e none) ∧
+    ∀ p t pos, .mk p (.type t) pos ∈ bs → SiteWalk c sp k (Check.tyAt d t)
+
+theorem quantSteps {bs : List SBinder} {q : _root_.Surface.Quant} {body}
+    (groups : SiteWalk c sp k (Check.bindersAt d bs (q == .sum)))
+    (value : SiteWalk c sp k (Check.blockAt d body (if q == .sum then none else some .bool))) :
+    SiteWalk c sp k (Check.exprBodyAt (d+1) (.mk (.quant q bs body) loc) w) := by
+  rw [Check.exprBodyAt.eq_def]
+  cases q <;> apply scope <;> apply SiteWalk.bind groups <;> rintro ⟨tys,parts⟩
+  all_goals
+    apply SiteWalk.bind value
+    intro v
+    first | exact SiteWalk.ret _ | skip
+  by_cases integral : Check.isInt v.ty = true
+  · simp only [integral,↓reduceIte]; exact SiteWalk.ret _
+  · simp only [integral]
+    intro _ _ _ run
+    obtain ⟨_,_,_,bad⟩ := BodyHistory.bindRun run
+    contradiction
+
 private theorem matchSites
     (away : Good ((site c sp).home u) (_root_.Surface.Expr.mk (.match_ x arms) loc)) :
     ∃ n, u = c.unit →
@@ -271,6 +387,9 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     | .map pairs => ∀ pair ∈ pairs, (∀ hint, Branches c sp k d pair.1 hint) ∧
         (∀ hint, Branches c sp k d pair.2 hint)
     | .set items | .seq items => ∀ item ∈ items, ∀ hint, Branches c sp k (d-1) item hint
+    | .quant q bs body =>
+        BinderInputs c sp k (d-2) (Branches c sp k (d-2)) bs ∧
+        BlockInputs c sp k (d-1) (Branches c sp k (d-1)) body (if q == .sum then none else some .bool)
     | .block b => BlockInputs c sp k (d-1) (Branches c sp k (d-1)) b w
     | .if_ _ _ (some _) => ∀ rs ps last, Chain e rs ps last →
         (∀ r ∈ rs, Branches c sp k (d-1) r.1 (some .bool) ∧
@@ -314,6 +433,28 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           Want.ElementWalk (policy c sp) (Ready c k) (j-1) item := by
         intro hint b y z run
         exact (below (Nat.sub_le _ _) (work hint) good).walk run
+      have binders {bs seq}
+          (work : BinderInputs c sp k (j-2) (Branches c sp k (j-2)) bs)
+          (good : Good ((site c sp).home k.mode.cur) bs) :
+          SiteWalk c sp k (Check.bindersAt j bs seq) := by
+        match j with
+        | 0 => rw [Check.bindersAt.eq_def]; exact atSite (Walks.failure _)
+        | 1 =>
+          apply binderSteps
+          · intro p e pos mem
+            rw [Check.valueDomainAt.eq_def]
+            exact atSite (Walks.failure _)
+          · intro p t pos mem
+            rw [Check.domainWantAt.eq_def]
+            exact atSite (Walks.failure _)
+        | i+2 =>
+          apply binderSteps
+          · intro p e pos mem
+            apply valueDomain
+            simp only [Option.map_none,ite_self]
+            exact (below (by omega) (work.1 p e pos mem)
+              (good _ mem).takeBinder_mk.2.takeDomain_in_).walk
+          · exact fun p t pos mem => typedDomain (work.2 p t pos mem)
       have block {i b hint} (le : i ≤ j)
           (work : BlockInputs c sp k (i-1) (Branches c sp k (i-1)) b hint)
           (good : Good ((site c sp).home k.mode.cur) b) :
@@ -407,6 +548,9 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
           obtain ⟨i,_,rfl,_,order⟩ := BodyExpr.seqRun run
           exact Want.siblingSteps order fun item mem =>
             element (calls item mem) (away.ofExpr.takeExprKind_seq item mem)
+      case _ q bs body =>
+        obtain ⟨groups,tail⟩ := away.ofExpr.takeExprKind_quant
+        exact quantSteps (binders calls.1 groups) (block (Nat.le_refl _) calls.2 tail)
       case _ b =>
         rw [Check.exprBodyAt.eq_def]
         exact block (Nat.le_refl _) calls away.ofExpr.takeExprKind_block
@@ -485,6 +629,16 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
       have child {item hint} (good : Good (quiet k.key u) item)
           (apart : Good ((site c sp).home u) item) : Branches c sp (quiet k.key u) j item hint :=
         ih j (by omega) (by omega) good apart
+      have binders {bs : List SBinder} (good : Good (quiet k.key u) bs)
+          (apart : Good ((site c sp).home u) bs) :
+          BinderInputs c sp (quiet k.key u) (j-2) (Branches c sp (quiet k.key u) (j-2)) bs := by
+        constructor
+        · intro p e pos mem
+          exact ih (j-2) (by omega) (by omega)
+            (good _ mem).takeBinder_mk.2.takeDomain_in_ (apart _ mem).takeBinder_mk.2.takeDomain_in_
+        · intro p t pos mem
+          exact bounds.type support (by omega) (by omega)
+            (good _ mem).takeBinder_mk.2.takeDomain_type (apart _ mem).takeBinder_mk.2.takeDomain_type
       have block {m b hint} (small : m ≤ j) (good : Good (quiet k.key u) b)
           (apart : Good ((site c sp).home u) b) :
           BlockInputs c sp (quiet k.key u) (m-1) (Branches c sp (quiet k.key u) (m-1)) b hint := by
@@ -539,6 +693,10 @@ theorem Other.branches (calls : Other c sp k d) (support : Tables (site c sp) c.
         intro item mem hint
         exact ih (j-1) (by omega) (by omega) (src.ofExpr.takeExprKind_seq item mem)
           (away.ofExpr.takeExprKind_seq item mem)
+      case _ q bs body =>
+        obtain ⟨groups,tail⟩ := src.ofExpr.takeExprKind_quant
+        obtain ⟨sites,last⟩ := away.ofExpr.takeExprKind_quant
+        exact ⟨binders groups sites,block (Nat.le_refl _) tail last⟩
       case _ b =>
         exact block (Nat.le_refl _) src.ofExpr.takeExprKind_block away.ofExpr.takeExprKind_block
       case _ test yes other =>

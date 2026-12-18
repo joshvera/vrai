@@ -943,6 +943,24 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
         throw <| IO.userError "resolution conflict reported at the wrong span"
   IO.println "Checked quantified local resolution after both scope exits and rejected conflicting path spans"
   IO.println "Checked Boolean quantifier initializer scope, fuel and computed spread overrides"
+  let pat := fun (n : String) (s : Span) => Pattern.mk (.path ⟨[⟨n,s⟩],s⟩) s
+  let typed : SBinder := .mk (pat "x" ⟨4,5⟩)
+    (.type (.mk (.path ⟨[⟨"Bool",7,11⟩],⟨7,11⟩⟩ []) ⟨7,11⟩)) ⟨4,11⟩
+  let dom : SExpr := .mk (.match_ readX [.mk (pat "a" ⟨33,34⟩)
+    (.mk (.set [.mk (.bool true) ⟨39,43⟩]) ⟨38,44⟩) ⟨33,44⟩]) ⟨23,46⟩
+  let named : SBinder := .mk (pat "y" ⟨14,15⟩) (.in_ dom) ⟨14,46⟩
+  let predicate : SExpr := .mk (.match_ (.mk (.path ⟨[⟨"y",55,56⟩],⟨55,56⟩⟩) ⟨55,56⟩)
+    [.mk (pat "b" ⟨59,60⟩) (.mk (.bool false) ⟨64,69⟩) ⟨59,69⟩]) ⟨49,71⟩
+  let root : SExpr := .mk (.quant .all [typed,named] (.mk [] predicate ⟨48,72⟩)) ⟨0,72⟩
+  let .ok (_,st) := (Check.exprAt 40 root none).run seed
+    | throw <| IO.userError "typed binder and nested matches failed to check"
+  for i in [4,14] do
+    unless st.patTy.get? (0,i,i+1) == some .bool && (st.patternRoles.get? (none,0,i,i+1)).isNone do
+      throw <| IO.userError "quantified binder lost its type or acquired a match role"
+  for i in [33,59] do
+    unless st.patternRoles.get? (none,0,i,i+1) == some (.bool,.binding) do
+      throw <| IO.userError "quantifier lost a domain or predicate match"
+  IO.println "Checked binder type notes and match roles in quantified domains and predicates"
 
 #eval show IO Unit from do
   let named := fun (x : String) (s : Span) => Pattern.mk (.path ⟨[⟨x,s⟩],s⟩) s
@@ -2925,6 +2943,28 @@ theorem probeBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Pat
   simp [Alias.Branches,_root_.Surface.Expr.k,BodyStmt.Want.binaryOrder,regular,literal,paired]
   all_goals simp [Intrinsic,Recursive,_root_.Surface.Expr.k]
 
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- A typed binder and a value domain share a depth. The predicate
+tail uses one more checker step and inherits a Boolean expectation. -/
+theorem quantBranchRoles (c : Cx) (s : Span) (k : Focus) (p q : _root_.Surface.Pattern)
+    (t : _root_.Surface.TypeExpr) (input tail : SExpr)
+    (ty : SiteWalk c s k (Check.tyAt 9 t)) (dom : Alias.Branches c s k 9 input none)
+    (body : Alias.Branches c s k 10 tail (some .bool)) :
+    Alias.Branches c s k 14 (.mk (.quant .all [.mk p (.type t) s,.mk q (.in_ input) s]
+      (.mk [] tail s)) s) none := by
+  rw [Alias.Branches]
+  refine ⟨⟨?_,?_⟩,⟨by simp,body⟩⟩
+  · intro a e pos mem
+    simp only [List.mem_cons,List.not_mem_nil,or_false,_root_.Surface.Binder.mk.injEq] at mem
+    rcases mem with ⟨_,bad,_⟩ | ⟨_,h,_⟩
+    · contradiction
+    · cases h; exact dom
+  · intro a x pos mem
+    simp only [List.mem_cons,List.not_mem_nil,or_false,_root_.Surface.Binder.mk.injEq] at mem
+    rcases mem with ⟨_,h,_⟩ | ⟨_,bad,_⟩
+    · cases h; exact ty
+    · contradiction
+
 open BodyStmt.Guard.Observed in
 /-- Enumerate the recursive endpoints still delegated by the alias
 walk, independently of its exclusion list. -/
@@ -2932,7 +2972,7 @@ theorem remainingRoleCases (kind : _root_.Surface.ExprKind) :
     Alias.Remaining kind ↔
     match kind with
     | .path .. | .genericPath _ _ (some _) | .struct .. | .call .. | .method ..
-    | .quant .. | .setOf .. | .seqOf .. | .mapOf .. | .guardedMatch .. => True
+    | .setOf .. | .seqOf .. | .mapOf .. | .guardedMatch .. => True
     | _ => False := by
   cases kind <;> try rfl
   case if_ _ _ alt => cases alt <;> rfl
@@ -3715,6 +3755,11 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.closeIf,
   ``ifBranchRoles,
   ``remainingRoleCases, ``nonValueRoles,
+  ``BodyStmt.Guard.Observed.Alias.binderNote,
+  ``BodyStmt.Guard.Observed.Alias.binderSteps,
+  ``BodyStmt.Guard.Observed.Alias.typedDomain,
+  ``BodyStmt.Guard.Observed.Alias.valueDomain,
+  ``BodyStmt.Guard.Observed.Alias.quantSteps, ``quantBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
