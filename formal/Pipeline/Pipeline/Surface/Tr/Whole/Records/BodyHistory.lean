@@ -194,7 +194,7 @@ private def report (f : M Unit) (es : Errors) : M Errors := do
     return es ++ [e]
   return es
 
-private theorem collected (f : M Unit) :
+theorem collected (f : M Unit) :
     (Check.collect f).run s = match f.run s with
       | .error d => .ok (some d,s)
       | .ok (_,z) => .ok (none,z) := by

@@ -664,6 +664,11 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       throw <| IO.userError "dropping N did not isolate its assignment recording"
     let some row := checked.consts.get? "K"
       | throw <| IO.userError "referenced constant is missing"
+    let wrong := { row with value := some (.mk (.bool false) ⟨40,41⟩) }
+    let .ok ([_],recovered) := Check.defineConsts.run {ready with consts := ready.consts.insert "K" wrong}
+      | throw <| IO.userError "failed assignment did not collect one diagnostic"
+    unless (recovered.tyAt.get? (0,40,41)).isNone && (recovered.tyAt.get? (0,2,3)).isSome do
+      throw <| IO.userError "constant recovery kept a failed recording or lost a successful one"
     unless checked.constOrder.contains "K" && checked.constOrder.contains "N" do
       throw <| IO.userError "constant assignment missing from the checking schedule"
     unless row.fromModel == fromModel && row.value.isSome &&
@@ -2155,6 +2160,8 @@ end Bindings
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
     ``ConstantRows.scheduled, ``ConstantRows.definition, ``ConstantRows.assignment, ``ConstantRows.checked, ``ConstantRows.value,
+    ``ConstantRows.passes, ``ConstantRows.Visits.cut, ``ConstantRows.Visits.progress,
+    ``ConstantRows.expression, ``ConstantRows.committed,
     ``BodyHistory.Pass.installConstants,
     ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
