@@ -1654,6 +1654,19 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
   obtain ⟨f,mem,_,_,_,_,hit,_⟩ := here.uncoveredShort roots bad
   exact nomatch (free f mem).symm.trans hit
 
+-- A local shorthand with nested Nat can run its checked conversion.
+example {depth k c fs gs base} {x : Ident} {f : Check.Field} {name τ}
+    {Φ : TypedTLA.FnTyEnv} {Γ : TypedTLA.TyEnv} (term : Tm Φ Γ τ)
+    (scan : RecordScan depth k c fs gs base) (mem : (x,none) ∈ gs)
+    (first : fs.find? (·.name == x.text) = some f)
+    (hit : c.resAtRec c.unit x.span = some (.local_ name))
+    (nested : natNested f.ty = true) (layout : c.lay f.ty = .ok τ) :
+    ∃ src value, c.tyAtRec c.unit x.span = some src ∧
+      natMeet c src f.ty ⟨τ,term⟩ = .ok ⟨τ,value⟩ := by
+  obtain ⟨src,read,parts⟩ := scan.shortParts mem first hit nested layout
+  obtain ⟨value,run⟩ := parts.meet term
+  exact ⟨src,value,read,run⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3463,6 +3476,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``implicitAgreement,
     ``negativeAgreement, ``noLocalConflict, ``ValuePath.reflectsLocals,
     ``Visit.uncoveredShort,
+    ``RecordScan.shortParts,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

@@ -39,4 +39,34 @@ theorem Visit.uncoveredShort
     generalize f.ty = ty at ne ⊢
     cases ty <;> first | rfl | exact (ne rfl).elim
 
+variable {x : Ident} {f : Check.Field} {k : Nat}
+
+/-- The shorthand scan compares the type recorded at the identifier
+with the declaration, even when the whole record has a different span. -/
+theorem RecordScan.shortParts {name : String}
+    (scan : RecordScan depth k c fs gs base) (mem : (x,none) ∈ gs)
+    (first : fs.find? (·.name == x.text) = some f)
+    (hit : c.resAtRec c.unit x.span = some (.local_ name))
+    (nested : natNested f.ty = true) (layout : c.lay f.ty = .ok τ) :
+    ∃ src, c.tyAtRec c.unit x.span = some src ∧ PartsAt c 64 src f.ty τ := by
+  obtain ⟨sc,same,_,all⟩ := scan.1
+  have pass := all _ mem
+  have read : BodyLimits.resolved sc x.span = some (.local_ name) := by
+    rw [BodyLimits.resolved,same]; exact hit
+  have clean := (scan.shortResolution mem).1
+  rw [← same] at clean
+  open BodyLayout in
+    simp only [RecordVisit.row,first,RecordVisit.shorthand,PathVisit.resolutionRun,clean,
+      Bool.false_eq_true,↓reduceIte,Bind.bind,Except.bind,read,nested] at pass
+  cases source : BodyLimits.typed sc x.span with
+  | none => rw [source] at pass; contradiction
+  | some src =>
+    rw [source] at pass
+    refine ⟨src,?_,PartsAt.ofScan (sc := sc) (s := x.span) pass ?_⟩
+    · rw [BodyLimits.typed,same] at source
+      exact source
+    rw [Cx.lay] at layout
+    split at layout <;> cases layout
+    assumption
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

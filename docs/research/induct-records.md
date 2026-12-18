@@ -2445,6 +2445,10 @@ negativeAgreement keeps the same action head across method, generic and direct d
 
 Visit.uncoveredShort applies noLocalConflict to every failed direct row. It returns an actual supplied shorthand, its visible checker binding and either the self spelling or a destination mentioning Nat. An entirely free row needs no exception for internal spellings.
 
+## Checkpoint 213
+
+RecordScan.shortParts reads the source type at the exact shorthand identifier. The successful comparison and destination layout yield PartsAt at depth 64. No equality between the field's span and the record's span is needed.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
