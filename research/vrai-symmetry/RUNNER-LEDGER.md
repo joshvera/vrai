@@ -4,6 +4,33 @@ Count aggregate hosted Linux job time for pilot workflows, including setup,
 log scans, failed attempts and cancellations. Independent checks triggered by
 repository pushes are outside this ledger. Times below are seconds.
 
+## Public keep projection regressions, 2026-12-18
+
+The [#431 public requirement](https://github.com/vrai-lang/vrai/issues/431#issuecomment-7828066351)
+reports approximately 27,013 seconds available. Each dispatch of the
+`vocab` recipe reserved 1,740 seconds (1 minute registration, 26 minutes
+for the public checks and 2 minutes for log scanning). All four fit
+before dispatch. Job charges below include failures.
+
+| Run | Revision | Registration + checks + scan (s) | Total (s) | Result |
+|---|---|---:|---:|---|
+| [50211936358](https://github.com/vrai-lang/vrai/actions/runs/50211936358) | `21db911f` | 7 + 173 + 5 | 185 | Test path collision, no M4/M5 evidence. Rust reproduced the incorrect Spec at step 0. |
+| [50213766508](https://github.com/vrai-lang/vrai/actions/runs/50213766508) | `540c0835` | 13 + 171 + 13 | 197 | Baseline on unchanged `3cfcc717` implementation. Both controls returned unpack errors. Rust failure reproduced. |
+| [50214778019](https://github.com/vrai-lang/vrai/actions/runs/50214778019) | `e8edf1c6` | 12 + 217 + 6 | 235 | Both controls rejected at step 4. Rust reported Unmodelled at step 1. |
+| [50215512577](https://github.com/vrai-lang/vrai/actions/runs/50215512577) | `8945c410` | 12 + 562 + 10 | 584 | Full public regression passed. |
+
+Total **1,201 seconds (20m01s)**. Subtracting from the reported opening
+balance leaves approximately **25,812 seconds (430m12s)**.
+
+M4 produced `prior.initial` and the raw discrepancy `prior after keep`.
+M5 produced `witness.row` and `actual problem`. Both pairs reproduced in
+fresh processes. All 29 raw perturbations and 15 projected perturbations
+reproduced with named steps and fields. The clean panel matched all 84
+schedules, 12 obligations and 256 seeds (10000 through 10255). The six
+V1 pairs passed in both orders. M2 rejected 9,3 twice and matched 3,9.
+These are public regression results only. The [scoring draft](SCORING-DRAFT.md)
+has no effect on the registration.
+
 ## V2 clean checkpoint
 
 Josh approved 30 additional hosted Linux runner-minutes for V2 on
