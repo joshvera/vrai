@@ -2101,6 +2101,15 @@ method case of a first shorthand conflict. `LocalConflict.directOnly`
 keeps the actual probe, scan and resolution for the four remaining
 direct names. The scanner rules out maps, enabled and steps_to.
 
+## Checkpoint 154
+
+The ordinary-mode scalar query returns none even at a rational
+constructor name. After excluding the three scanner intrinsics, a
+successful direct value call either writes a resolution distinct from
+the action or checks exactly one unnamed argument with no expectation
+for inferred `Some` or `Option::Some`. The latter alternative also rules
+out every contextual option expectation.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

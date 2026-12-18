@@ -182,6 +182,24 @@ private theorem noted {r : Res} {v : St → V} (hit : r ≠ .fn key) :
   exact ⟨_,_,.refl _,hit,note⟩
 end ValueDispatch
 
+-- The ordinary and unrestricted call checks share the constructor and
+-- function tail after every early return has been excluded.
+local macro "direct_writes " uniq:ident act:ident : tactic => `(tactic|
+  repeat' first
+    | contradiction
+    | solve | intro b v z h; contradiction
+    | with_reducible apply found
+      intro eq; cases eq
+    | with_reducible apply noted
+      apply ValueDispatch.distinct _ $uniq $act <;> assumption
+    | with_reducible apply reading
+      case safe => intro; checker_effect
+      intro x frame
+    | with_reducible apply before
+      · checker_effect
+      intro x
+    | split)
+
 set_option maxHeartbeats 650000 in
 set_option maxRecDepth 4096 in
 theorem ValueDispatch.direct {w loc ps t}
@@ -199,21 +217,7 @@ theorem ValueDispatch.direct {w loc ps t}
     beq_eq_false_iff_ne.mpr fromInt,beq_eq_false_iff_ne.mpr someName,
     beq_eq_false_iff_ne.mpr option,Bool.false_or,Bool.false_and,Bool.false_eq_true,↓reduceIte]
   have _ih := Pass.step d
-  repeat' first
-    | contradiction
-    | solve | intro b v z h; contradiction
-    | with_reducible apply found
-      intro eq; cases eq
-    | with_reducible apply noted
-      apply distinct _ unique action <;> assumption
-    | with_reducible apply reading
-      case safe => intro; checker_effect
-      intro x frame
-    | with_reducible apply before
-      · checker_effect
-      intro x
-    | split
-  done
+  direct_writes unique action
 
 theorem directAgreement {rs : BodyLimits.RequestRoots sc.st} {loc ps t}
     (selected : BodyLimits.roots sc.st = .ok rs)
@@ -540,5 +544,72 @@ theorem methodReceiverLayout {g : Graph} {model : String}
     ⟨g,model,hc⟩ selected (by rw [action]; rfl)
   have receiver := (actionReceiverVisit scan hit decl action).2
   exact BodyExpr.siteLayout (BodyLimits.Failure.valueSite receiver).1 typed
+
+namespace ValueDispatch
+
+private theorem ordinaryScalar {b : St} (off : b.staticOnly = false) :
+    (Check.scalarType? "Rational").run b = .ok (none,b) := by
+  simp [Check.scalarType?,Check.q,Check.unit,StateT.run_bind,StateT.run_get,off]
+  rfl
+
+private theorem viaWrites {g : M V} {b v z} (run : g.run b = .ok (v,z))
+    (later : During z st) (h : Writes st key sp g) :
+    ∃ a r, Progress true b a ∧ r ≠ .fn key ∧ (Check.noteRes sp r).run a = .ok ((),z) :=
+  h run later
+
+end ValueDispatch
+
+set_option maxHeartbeats 650000 in
+set_option maxRecDepth 4096 in
+theorem ValueDispatch.directOrdinary {b : St} {v z w loc ps t}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    (off : b.staticOnly = false)
+    (maps : Check.pathText p ≠ "maps") (enabled : Check.pathText p ≠ "enabled")
+    (steps : Check.pathText p ≠ "steps_to")
+    (run : (Check.callExprAt (d+1) (.mk (.path p) loc) args w s).run b = .ok (v,z))
+    (later : During z st) :
+    (Check.pathText p ∈ ["Some","Option::Some"] ∧
+      (∀ inner, w ≠ some (.option inner)) ∧
+      ∃ x y, args = [.mk none x] ∧ (Check.exprAt d x none).run b = .ok (y,z)) ∨
+    ∃ a r, Progress true b a ∧ r ≠ .fn key ∧ (Check.noteRes p.span r).run a = .ok ((),z) := by
+  rw [Check.callExprAt.eq_def] at run
+  dsimp only [_root_.Surface.Expr.k] at run
+  obtain ⟨_,_,unit,rest⟩ := bindRun run
+  cases unit
+  obtain ⟨_,_,scalar,tail⟩ := bindRun rest
+  rw [ordinaryScalar off] at scalar
+  cases scalar
+  clear rest run
+  simp only [show ((none : Option Check.Ty) == some .rational) = false from rfl,
+    Bool.and_false,Bool.false_eq_true,↓reduceIte] at tail
+  split at tail <;> try contradiction
+  all_goals try solve | obtain ⟨_,_,bad,_⟩ := bindRun tail; contradiction
+  split at tail
+  case' h_1 => simp only [Bool.not_true,Bool.and_false,Bool.false_eq_true,↓reduceIte] at tail
+  case' h_2 =>
+    rename_i different
+    split at tail
+    case isTrue =>
+      rename_i cond
+      left
+      refine ⟨by simpa using cond,different,?_⟩
+      obtain ⟨_,_,pos,rest⟩ := bindRun tail
+      split at rest
+      · rename_i label x
+        cases label with
+        | some id => contradiction
+        | none =>
+          cases pos
+          obtain ⟨_,_,check,done⟩ := bindRun rest
+          cases done
+          exact ⟨_,_,rfl,check⟩
+      obtain ⟨_,_,bad,_⟩ := bindRun rest
+      contradiction
+  all_goals
+    refine Or.inr (viaWrites tail later ?_)
+    clear tail
+    have _ih := Pass.step d
+    direct_writes unique action
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -902,6 +902,27 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {name g model}
   obtain ⟨sc,state,_,p,loc,args,s,key,_,_,_,hit,_,_,input,_⟩ := bad.directOnly hc roots passed
   exact ⟨sc,state,p,loc,args,s,key,input,hit⟩
 
+-- Both rational spellings and contextual Some must record a resolution.
+example {st b z : Check.St} {p : _root_.Surface.Path} {d loc args w s v key ps t}
+    (unique : st.callableOrder.Nodup)
+    (action : st.callables.get? key = some (.action ps t))
+    (off : b.staticOnly = false)
+    (kind : Check.pathText p = "Rational::new" ∨ Check.pathText p = "Rational::from_int" ∨
+      (Check.pathText p = "Some" ∧ ∃ inner, w = some (Check.Ty.option inner)))
+    (run : (Check.callExprAt (d+1) (.mk (.path p) loc) args w s).run b = .ok (v,z))
+    (later : BodyHistory.Pass.During z st) :
+    ∃ a r, r ≠ Check.Res.fn key ∧ (Check.noteRes p.span r).run a = .ok ((),z) := by
+  have other : Check.pathText p ≠ "maps" ∧ Check.pathText p ≠ "enabled" ∧
+      Check.pathText p ≠ "steps_to" := by
+    rcases kind with eq | eq | ⟨eq,_⟩ <;> rw [eq] <;> decide
+  rcases ValueDispatch.directOrdinary unique action off other.1 other.2.1 other.2.2 run later with
+    ⟨names,absent,_⟩ | ⟨a,r,_,ne,note⟩
+  · rcases kind with eq | eq | ⟨_,inner,eq⟩
+    · rw [eq] at names; simp at names
+    · rw [eq] at names; simp at names
+    exact (absent inner eq).elim
+  exact ⟨a,r,ne,note⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2652,6 +2673,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``builtinMethod,
     ``methodMissAt, ``methodAgreement,
     ``LocalConflict.directOnly,
+    ``ValueDispatch.directOrdinary,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
