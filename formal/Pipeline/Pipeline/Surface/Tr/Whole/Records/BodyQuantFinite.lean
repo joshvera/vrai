@@ -932,19 +932,26 @@ theorem LiteralBound.input {base : Cx} (saved : LiteralBound st key upper)
 
 /-- The listed dispatch spends one step before reading the column.
 Canonicalizing the successful terms does not lose any child values. -/
-theorem Values.optionDomain (values : Values d a Φ Γ c (.option t)) :
-    Domain d a Φ Γ c (.option t) := by
+theorem Values.structuralDomain (shape : (∃ cs, t = .tuple cs) ∨ (∃ u, t = .option u))
+    (values : Values d a Φ Γ c t) : Domain d a Φ Γ c t := by
   intro n τ m lay scan
   cases n with
   | zero => have := scan.size; contradiction
   | succ k =>
-    have layout : c.lay (.option t) = .ok τ := by rw [Cx.lay,lay]; rfl
-    obtain ⟨ts,xs,run,col,count⟩ := values (n := k) lay scan
+    have layout : c.lay t = .ok τ := by rw [Cx.lay,lay]; rfl
+    have dispatch : Sizing.ofType a (k+1) .typeDom t = Sizing.ofType a k .tyVals t := by
+      rcases shape with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;> rfl
+    rw [dispatch] at scan
+    obtain ⟨ts,xs,run,col,count⟩ := values lay scan
     obtain ⟨dom,len⟩ := col.domain
     refine ⟨_,_,?_,dom,by rw [len,count]⟩
     rw [typeDom.eq_def]
-    simp only [↓reduceIte,layout,Bind.bind,Except.bind,run]
-    rfl
+    rcases shape with ⟨_,rfl⟩ | ⟨_,rfl⟩ <;>
+      simp only [↓reduceIte,layout,Bind.bind,Except.bind,run] <;> rfl
+
+theorem Values.optionDomain (values : Values d a Φ Γ c (.option t)) :
+    Domain d a Φ Γ c (.option t) :=
+  Values.structuralDomain (.inr ⟨_,rfl⟩) values
 
 /-- Checked types with a closed, quotable enumeration. Each map
 or set can itself be a key or value of the next map. -/
@@ -954,6 +961,7 @@ inductive Quotable (st : Check.St) : Check.Ty → Prop where
       Quotable st (.def_ id)
   | range {low high : String} (left : LiteralBound st low false)
       (right : LiteralBound st high true) : Quotable st (.range low high)
+  | tuple {cs : List Check.Ty} : (∀ u ∈ cs, Quotable st u) → Quotable st (.tuple cs)
   | option {u} : Quotable st u → Quotable st (.option u)
   | set {u} : Quotable st u → Quotable st (.set u)
   | map {u v} : Quotable st u → Quotable st v → Quotable st (.map u v)
@@ -976,6 +984,10 @@ theorem Quotable.enumeration (shape : Quotable st t) (state : c.st = st)
   | map _ _ keys values =>
     exact direct (Domain.map (keys state same clear).1 (values state same clear).1
       (fun _ => (values (c := c.deeper) state same clear).1)) (.direct .map)
+  | @tuple cs _ fields =>
+    have vals : Values d a Φ Γ c (.tuple cs) :=
+      Values.tuple (fun u mem => (fields u mem state same clear).2)
+    exact ⟨Values.structuralDomain (.inl ⟨_,rfl⟩) vals,vals⟩
   | @option u _ ih =>
     have vals : Values d a Φ Γ c (.option u) := Values.option (ih state same clear).2
     exact ⟨Values.optionDomain vals,vals⟩
@@ -997,6 +1009,11 @@ theorem Quotable.inputs {base : Cx} (shape : Quotable base.st t)
   induction shape generalizing n Γ c τ with
   | bool => rw [TypedInputs]; trivial
   | atoms decl => exact atomInputs (state.symm ▸ clear) (state.symm ▸ decl) layout
+  | tuple fields _ =>
+    refine listedInputs (.inl ⟨_,rfl⟩) layout ?_
+    intro a owner
+    rw [← state] at fields clear
+    exact Quotable.values (.tuple fields) (state.trans (congrArg Cx.st owner.symm)) clear
   | option inner _ =>
     refine listedInputs (.inr ⟨_,rfl⟩) layout ?_
     intro a owner

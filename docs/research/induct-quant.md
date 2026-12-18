@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 245, use tuple domains inside closed collections
+
+`Listed.Values.structuralDomain` handles both tuple and option
+dispatch. A `Quotable.tuple` now supplies direct and listed inputs
+beneath collections. The selected first-let control shadows the
+binder after enumerating an optional set of Boolean and atom pairs.
+It checks two alternatives for no labels and 65 for three labels.
+The integration audit verified 223 reports.
+
+Open inputs include `Listed.Endpoint` for computed bounds, closed
+nominal record and variant quotation inside collections and the
+`soundOfChildren` premises `BodyLayout.Remaining`, `ExpressionInputs`,
+`BodyStmt.RhsChildren`, `BindingInputs` and `ActionInputs`.
+
 ## Checkpoint 244, derive tuple columns from the checked product scan
 
 `Listed.ProductColumns.ofScan` recovers each child column in

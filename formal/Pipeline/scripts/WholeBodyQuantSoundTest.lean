@@ -178,6 +178,7 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
         if msg == exhausted then throw <| IO.userError s!"listed probe exhausted ({label})"
         let xs ← IO.ofExcept (tyVals 994 .empty Γ c actual σ)
         let count := match actual with
+          | .option (.set (.tuple [.bool,.def_ 1])) => 1 + 2 ^ (2 * (atoms.getD []).length)
           | .option (.set (.option (.def_ 1))) => 1 + 2 ^ ((atoms.getD []).length + 1)
           | .option (.map (.option .bool) .bool) => 28
           | .option (.tuple [.bool,.def_ 1]) => 1 + 2 * (atoms.getD []).length
@@ -202,10 +203,14 @@ private def sample (bs : List Binder) (nominals : List Item) (settings : List Mo
   for (label,bs,expected) in cases do check label bs expected none
   let pair := TypeExpr.mk (.tuple [ty "Bool" 408,ty "Hue" 413]) ⟨407,417⟩
   let nested := TypeExpr.mk (.path (path "Option" 400) [pair]) ⟨400,418⟩
+  let entry := TypeExpr.mk (.tuple [ty "Bool" 412,ty "Hue" 417]) ⟨411,421⟩
+  let entries := TypeExpr.mk (.path (path "Set" 407) [entry]) ⟨407,422⟩
   let atomMap := TypeExpr.mk (.path (path "Map" 407) [ty "Hue" 411,ty "Hue" 415]) ⟨407,419⟩
   let atomOption := TypeExpr.mk (.path (path "Option" 400) [atomMap]) ⟨400,420⟩
   for labels in [[],[ident "A" 541,ident "B" 543,ident "C" 545]] do
     check "direct atoms" [typed (ty "Hue" 400),binder 426] (some (.def_ 1)) (some labels)
+    check "set of tuple rows" [typed (optional 400 entries),binder 426]
+      (some (.option (.set (.tuple [.bool,.def_ 1])))) (some labels)
     check "set of optional atoms" [typed (optional 400 atomSet),binder 426]
       (some (.option (.set (.option (.def_ 1))))) (some labels)
     check "optional atom map" [typed atomOption,binder 426]
@@ -1476,6 +1481,29 @@ private theorem singleFieldTerms {c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} {n : Nat}
   · simp only [List.zip_cons_cons,List.zip_nil_left,List.mapM_cons,Listed.column,run]; rfl
   · simpa using small
 
+/-- Both empty and populated atom tables give a selected predicate
+whose outer option lists sets of actual heterogeneous tuple rows. -/
+private theorem tupleSetChildren {p : Input} {rs : RequestRoots p.st} {r : Whole2.Ref}
+    {pat : _root_.Surface.Pattern} {ss : List SStmt} {tail : SExpr} {te : _root_.Surface.TypeExpr}
+    {sp loc pos value p₁ b₁ p₂ e₂ s₂ b₂ : Span}
+    {i : Nat} {name labels} (decl : p.st.types[i]? = some ⟨name,.atoms labels⟩)
+    (selected : BodySound.Selected p rs) (mem : r ∈ p.predicates)
+    (lay : Front.lay p.st Front.layDepth rs.state = some p.S)
+    (recorded : let c := (Cx.forCall p.st r.unit r.key r.decl.name.text).bindState r.decl
+      c.patTyRec c.unit p₁ = some (.option (.set (.tuple [.bool,.def_ i]))))
+    (body : r.decl.body = .mk (.let_ pat none (.mk (.setOf (.mk (.path ⟨[⟨"x",value⟩],value⟩) value)
+      [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+       boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] none) sp) loc :: ss) tail pos) :
+    CheckedUnion p rs r [.mk (.mk (.path ⟨[⟨"x",p₁⟩],p₁⟩) p₁) (.type te) b₁,
+      boolBinder ⟨"x",p₂⟩ p₂ p₂ e₂ s₂ b₂] := by
+  refine typedShadowChildren (.field (.quotable (.option (.set (.tuple ?_)))))
+    selected mem lay recorded body
+  intro u hit
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at hit
+  rcases hit with rfl | rfl
+  · exact .bool
+  · exact .atoms decl
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -1553,6 +1581,7 @@ private theorem singleFieldTerms {c : Cx} {Φ : FnTyEnv} {Γ : TyEnv} {n : Nat}
     ``Listed.ProductColumns.pack, ``emptyProducts,
     ``Listed.tupleTerms, ``Listed.ProductColumns.ofScan, ``Listed.Values.tuple, ``tupleColumnCount,
     ``unitTupleTerms, ``singleFieldTerms,
+    ``Listed.Values.structuralDomain, ``tupleSetChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do
