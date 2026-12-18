@@ -2495,6 +2495,20 @@ private def replayInputs (bound : Check.St) (inner : Expr) (reads : List (String
             throw <| IO.userError "repeated probe acquired a value slot"
           unless (boundKey (cx st) act).map Check.Res.fn == some expected do
             throw <| IO.userError "repeated probe lost its action signature"
+      if probe.isNone then
+        let missing := fun (st : Check.St) (atSite : Span) => do
+          let .error ⟨.missingRecord,0,"caller",loc,_⟩ :=
+              visit 32 {emptyContext with st, key := "caller"} 64 (.value root)
+            | throw <| IO.userError "repeated call ignored a missing declaration"
+          unless loc == atSite do throw <| IO.userError s!"wrong call lookup at {loc.lo}"
+        match expected with
+        | .fn key =>
+          missing {done with fnDefs := done.fnDefs.erase key} pos
+          missing {done with callables := done.callables.erase key} pos
+        | .ctor (.def_ i) _ =>
+          let types := done.types.modify i fun t => {t with kind := .variant []}
+          missing {done with types} inner.sp
+        | _ => pure ()
       if probe.isSome then
         let owner := if done.monoRes.contains ("caller",0,pos.lo,pos.hi) then some "caller" else none
         let stale := {done with resClash := done.resClash.insert (owner,0,pos.lo,pos.hi)}
@@ -3187,6 +3201,47 @@ private def replayInputs (bound : Check.St) (inner : Expr) (reads : List (String
   IO.println "Checked single binder map key omission and tuple key inner scope"
   IO.println "Checked repeated dependent domains, filters, map keys and quantified let inputs"
 
+-- A typed binder can reuse a bound first checked under a different
+-- specialization. The caller owns the domain, the writer owns the endpoint.
+#eval show IO Unit from do
+  let lower := Expr.mk (.int 1) ⟨11,12⟩
+  let upper := Expr.mk (.block (.mk [] (.mk (.int 4) ⟨16,17⟩) ⟨15,18⟩)) ⟨15,18⟩
+  let ty := TypeExpr.mk (.range lower upper true) ⟨11,18⟩
+  let writer := {emptyContext.st with
+    units := #[default,default], cur := 1
+    within := some "writer", inMono := true, tySubst := [("T",.int)], selfTy? := some .int}
+  let (.range lo hi,st) ← IO.ofExcept (((Check.tyAt 40 ty).run writer).mapError (·.msg))
+    | throw <| IO.userError "writer did not record a range"
+  let caller := {st with cur := 0, within := some "caller", tySubst := [("T",.bool)], selfTy? := some .bool}
+  let p := Pattern.mk (.path ⟨[⟨"i",8,9⟩],⟨8,9⟩⟩) ⟨8,9⟩
+  let bs := [Binder.mk p (.type ty) ⟨8,18⟩]
+  let q := Expr.mk (.quant .all bs (.mk [] (.mk (.bool true) ⟨22,26⟩) ⟨21,27⟩)) ⟨2,27⟩
+  let root := Expr.mk (.method (.mk (.seq [q]) ⟨1,28⟩) ⟨"len",29,32⟩ []) ⟨1,34⟩
+  let (none,probed) ← IO.ofExcept (((Check.actionCallAt 46 root).run caller).mapError (·.msg))
+    | throw <| IO.userError "typed receiver resolved to an action"
+  let (_,done) ← IO.ofExcept (((Check.exprAt 46 root none).run probed).mapError (·.msg))
+  let cx : BodyLimits.ScanCx := {emptyContext with st := done, key := "caller"}
+  let scan := fun st => visit 48 {cx with st} 80 (.value root)
+  let .ok () := scan done | throw <| IO.userError "repeated range binder failed to scan"
+  for (key,e) in [(lo,lower),(hi,upper)] do
+    let some (_,1,_) := done.boundExprs.get? key | throw <| IO.userError "lost first bound unit"
+    let dest := endpoint cx key 1
+    let some scope := dest.source.get | throw <| IO.userError "missing range writer scope"
+    unless dest.key == "writer" && scope.tySubst == writer.tySubst && scope.selfTy? == writer.selfTy? do
+      throw <| IO.userError "range endpoint inherited the caller scope"
+    let erased := {done with boundExprs := done.boundExprs.erase key}
+    let .error ⟨.missingRecord,0,"caller",⟨8,18⟩,_⟩ := scan erased
+      | throw <| IO.userError s!"missing bound {key} did not blame the binder"
+    let sized := Sizing.ofType {cx with st := erased} 20 .typeDom (.range lo hi)
+    let .error .missingRecord := sized.result | throw <| IO.userError "missing range still counted"
+    unless sized.targets == (if key == lo then [(lo,16)] else [(lo,16),(hi,16)]) do
+      throw <| IO.userError "wrong failing endpoint or remaining budget"
+    let clash := {done with monoClash := done.monoClash.insert ("writer",1,e.sp.lo,e.sp.hi)}
+    let .error ⟨.limit .siteConflict,1,"writer",loc,_⟩ := scan clash
+      | throw <| IO.userError "range endpoint skipped the writer's conflict"
+    unless loc == e.sp do throw <| IO.userError "wrong range endpoint conflict span"
+  IO.println "Checked repeated callable lookups and typed range bound ownership"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -3516,6 +3571,29 @@ end Bindings
     ``Requirements.binderChild,
     ``StatementSlot.Replayed.binderPart,
     ``StatementSlot.Replayed.binderPath,
+    ``Requirements.Gaps.pure,
+    ``Requirements.Gaps.bind,
+    ``Requirements.Gaps.loop,
+    ``Requirements.Gaps.branch,
+    ``Requirements.Gaps.ask,
+    ``Requirements.Gaps.pay,
+    ``Requirements.Gaps.limit,
+    ``Requirements.Gaps.stopped,
+    ``Requirements.invokeGap,
+    ``Requirements.fieldGap,
+    ``Requirements.methodGap,
+    ``Requirements.callGap,
+    ``Sizing.missingSource,
+    ``Requirements.domainGap,
+    ``Requirements.projectGap,
+    ``Requirements.mapGap,
+    ``Requirements.quantGap,
+    ``ChildPath.depthLE,
+    ``StatementSlot.Replayed.lookup,
+    ``ChildPath.nonliteral,
+    ``ChildPath.boundSource,
+    ``CompoundLookup.source,
+    ``StatementSlot.Replayed.binderFailure,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,

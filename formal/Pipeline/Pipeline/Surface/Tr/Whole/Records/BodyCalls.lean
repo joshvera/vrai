@@ -462,6 +462,102 @@ private theorem methodTargets : Targets c (method (source c) n s x f args) := by
 theorem callsTargets {k : ExprKind} : Targets c (calls (source c) n s k) := by
   cases k <;> first | exact Targets.pure | exact fieldTargets | exact callTargets | exact methodTargets
 
+/-- Name lookup is total on a missing resolution. A local gap
+requires a selected function or a selected constructor. -/
+inductive CallGap (c : ScanCx) (site : Span) : Span → Prop where
+  | invoke (read : resolved c site = some (.fn name)) (why : InvokeGap c name) :
+      CallGap c site site
+  | ctor (read : resolved c site = some (.ctor t i))
+      (missing : (BodyLimits.ctors c t)[i]? = none) : CallGap c site loc
+
+private theorem lookupGap {b} {allowed : Span → Prop} :
+    Gaps allowed (lookup (source c) s b) := by
+  unfold lookup resolve
+  simp only [source,Bind.bind,next,Pure.pure,done,fault,Gaps]
+  split <;> simp
+  cases b <;> split <;> simp
+
+private theorem invoked {loc} (read : resolved c s = some (.fn key))
+    (bad : (invoke (source c) n s key recv args).issue loc .missingRecord) :
+    CallGap c s loc := by
+  obtain ⟨rfl,why⟩ := invokeGap bad
+  exact .invoke read why
+
+theorem fieldGap : Gaps (CallGap c f.span) (field (source c) n x f) := by
+  unfold field
+  rintro loc (bad | ⟨r,hit,more⟩)
+  · exact lookupGap bad
+  have read := (lookupSource (child := .job c n (.value x))).2 hit
+  dsimp only at more
+  split at more
+  · rcases more with bad | ⟨_,_,inv⟩
+    · contradiction
+    exact invoked read inv
+  contradiction
+
+private theorem receiverGap {b r} (read : resolved c f.span = r) :
+    Gaps (CallGap c f.span) (receiver (source c) n x f args b r) := by
+  unfold receiver
+  refine Gaps.bind Gaps.ask ?_
+  intro _
+  split
+  · exact fun _ => invoked read
+  refine Gaps.branch ?_ Gaps.stopped
+  apply Gaps.bind
+  · apply Gaps.loop
+    rintro ⟨_,_⟩ _ _
+    exact Gaps.bind Gaps.ask (fun _ => Gaps.pure)
+  exact fun _ => Gaps.pure
+
+theorem methodGap : Gaps (CallGap c f.span) (method (source c) n s x f args) := by
+  unfold method
+  rintro loc (bad | ⟨r,hit,more⟩)
+  · exact lookupGap bad
+  have read := (lookupSource (child := .job c n (.value x))).2 hit
+  dsimp only at more
+  split at more
+  case' h_1 =>
+    split at more
+    · rcases more with bad | ⟨_,_,bad | ⟨_,_,bad⟩⟩ <;> contradiction
+  all_goals exact receiverGap read more
+
+private theorem namedGap : Gaps (CallGap c p.span) (named (source c) n s x args p) := by
+  unfold named
+  rintro loc (bad | ⟨r,hit,more⟩)
+  · exact lookupGap bad
+  have read := (lookupSource (child := .job c n (.value x))).2 hit
+  dsimp only at more
+  split at more
+  · exact invoked read more
+  · rename_i _ t i
+    split at more
+    · rename_i ctor found
+      have clean : Gaps (CallGap c p.span) (do
+          for (.mk _ a,f) in args.zip ctor.fields do (source c).ask (.argument c (n-2) f.ty a) rfl) := by
+        apply Gaps.bind
+        · apply Gaps.loop
+          rintro ⟨⟨_,_⟩,_⟩ _ _
+          exact Gaps.bind Gaps.ask (fun _ => Gaps.pure)
+        exact fun _ => Gaps.pure
+      exact clean more
+    rename_i missing
+    apply CallGap.ctor read
+    cases eq : (BodyLimits.ctors c t)[i]? with
+    | none => rfl
+    | some => exact False.elim (missing _ eq)
+  split at more <;> simp [source,Bind.bind,next,fault,require] at more
+
+theorem callGap (head : (∃ sp, x = .mk (.path p) sp) ∨
+    ∃ sp ts mem, x = .mk (.genericPath p ts (some mem)) sp) :
+    Gaps (CallGap c p.span) (call (source c) n s x args) := by
+  rcases head with ⟨_,rfl⟩ | ⟨_,_,_,rfl⟩
+  all_goals
+    unfold call
+    dsimp only [Expr.k]
+    rintro loc (bad | ⟨_,rfl,more⟩)
+    · contradiction
+    exact namedGap more
+
 end Requirements
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
