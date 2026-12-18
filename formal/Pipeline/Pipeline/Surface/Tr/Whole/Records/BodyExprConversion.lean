@@ -1578,6 +1578,51 @@ theorem ComponentReplay.index {q : BodyLimits.ScanCx} {key}
         simp only [_root_.Surface.Expr.sp,hit]
         cases kind <;> simp [off,first,last,STm.at,Tm.at?,Tm.cast,Bind.bind,Except.bind,pure,Except.pure]
 
+/-- The base has no checker hint, but translation projects from a
+product at the recorded tuple layout. Keep the source component
+index even when a singleton tuple erases to its only field. -/
+theorem ComponentReplay.component {q : BodyLimits.ScanCx} {idx pos}
+    (child : ComponentReplay q Φ Γ x) :
+    ComponentReplay q Φ Γ (.mk (.component x idx pos) s) := by
+  intro d b w v z τ j n mark depth run _ reg pairs layout scan
+  obtain ⟨i,raw,mid,_,trace⟩ := traceExpr run
+  have body := trace.body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at body; contradiction
+  | succ i =>
+    cases j with
+    | zero => rw [BodyLimits.Failure.visit] at scan; contradiction
+    | succ j =>
+      obtain ⟨base,cs,check,ty,item⟩ := componentRun body
+      have region := (reg.body trace).single .component
+      have read := region.unhinted check
+      have seen : BodyLimits.Failure.expected j q (valueBudget q n s) x = .ok () :=
+        BodyLayout.ValueOperands.Edge.passes .projection (.one (atType := true)) scan
+      obtain ⟨ρ,baseLayout⟩ := siteLayout (BodyStmt.expectedSite seen) read
+      rw [ty] at read baseLayout
+      apply readyOfValue (by simp [_root_.Surface.Expr.k])
+      apply ConstantSource.value (pairs.source reg run) (reg.resultLayout run layout) scan
+      intro k next enough skip
+      let cx := {q.toCx with met := next, tempDepth := depth, locals := [], self := none}
+      obtain ⟨ts,σ,rfl,mapped,atIndex,field⟩ := projectionLayout (c := cx) baseLayout item
+      cases Option.some.inj (field.symm.trans (trace.intrinsicLayout.trans layout))
+      obtain ⟨t,term⟩ := child.expected (mark := next) (depth := depth) check Index.Good.none region
+        (pairs.single .component) (ty.symm ▸ baseLayout) seen
+      have translated := Fuel.atType enough term
+      change trAt k Φ Γ cx (Front.tupTy ts) x = _ at translated
+      change cx.tyAtRec cx.unit x.sp = some (.tuple cs) at read
+      change ∃ u, tr (k+1) Φ Γ cx _ = .ok ⟨_,u⟩
+      have bypass : cx.wantAtRec cx.unit s = none ∨
+          ∃ dst, cx.wantAtRec cx.unit s = some dst ∧ (cx.met != some (cx.unit,s.lo,s.hi)) = false :=
+        BodyStmt.skipMeeting (c := q.toCx) (s := s) (mark := next) skip
+      rcases bypass with plain | ⟨_,hit,off⟩
+      · exact componentValue plain read mapped atIndex translated
+      rw [tr.eq_def]
+      simp only [show (_root_.Surface.Expr.mk (.component x idx pos) s).sp = s from rfl,
+        hit,off,Bool.false_eq_true,↓reduceIte,Cx.checkTy,read,
+        Bind.bind,Except.bind,Pure.pure,Except.pure,mapped,translated]
+      exact fieldAt atIndex t
+
 /-- A conversion on the product changes the marker inherited by
 every component. Even a singleton product must use its own recorded
 source to reconstruct that conversion. -/
@@ -1947,6 +1992,7 @@ inductive ConstantTree : SExpr → Prop where
   | range {lo hi closed s} : ConstantTree lo → ConstantTree hi →
       ConstantTree (.mk (.range lo hi closed) s)
   | index {x key s} : ConstantTree x → ConstantTree key → ConstantTree (.mk (.index x key) s)
+  | component {x i p s} : ConstantTree x → ConstantTree (.mk (.component x i p) s)
   | map {ps s} : (∀ e ∈ entries ps, ConstantTree e) → ConstantTree (.mk (.map ps) s)
 
 theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
@@ -1954,6 +2000,7 @@ theorem ConstantTree.replay {q key item} (tree : ConstantTree x) :
   induction tree generalizing Γ with
   | range _ _ left right => exact ComponentReplay.range left right
   | index _ _ base key => exact ComponentReplay.index base key
+  | component _ base => exact ComponentReplay.component base
   | map _ ih => exact ComponentReplay.map (fun e mem Δ => ih e mem (Γ := Δ))
   | tuple _ ih => exact ComponentReplay.tuple (fun e mem => ih e mem)
   | @seq xs _ _ ih =>

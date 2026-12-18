@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 417
+# F0019 expression induction, #440 checkpoint 418
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 418, replay tuple projections
+
+`ComponentReplay.component` uses the exact type of the unhinted
+base to map its fields and select the source index. The
+`constantNestedProjection` control projects a singleton tuple out of
+a two-field tuple and then selects its only element. The gate checks
+1,287 expression reports with 13 obligations remaining.
 
 ### Checkpoint 417, replay map and sequence indexing
 

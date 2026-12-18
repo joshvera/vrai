@@ -69,6 +69,28 @@ theorem constantNestedIndex {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   obtain rfl := List.mem_singleton.mp member
   exact .number (.digits .pos)
 
+-- Select the second field, then project from the singleton product
+-- stored there. The two product layouts erase differently.
+open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
+theorem constantNestedProjection {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f g h : Span} :
+    let one := Expr.mk (.tuple [.mk (.int 7) a]) b
+    let two := Expr.mk (.tuple [.mk (.bool true) c,one]) d
+    let selected := Expr.mk (.component two 1 e) f
+    ComponentReplay (BodyLayout.PathVisit.home q key item) Φ Γ
+      (.mk (.component selected 0 g) h) := by
+  intro one two selected
+  apply ConstantTree.replay
+  refine .component (.component (.tuple ?_))
+  intro x mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl
+  · exact .boolean .literal
+  apply ConstantTree.tuple
+  intro y member
+  obtain rfl := List.mem_singleton.mp member
+  exact .number (.digits .pos)
+
 -- A repeated key forces the second value under the guard. Replay
 -- supplies translation even though evaluating this map must fail.
 open Surface Pipeline.Surface.Tr TypedTLA Pipeline.Surface.Tr.Fragment.Whole.Records in
@@ -1065,10 +1087,12 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ComponentReplay.range,
     ``ConstantRegion.unhinted,
     ``ComponentReplay.index,
+    ``ComponentReplay.component,
     ``ComponentReplay.tuple,
     ``componentDigits,
     ``constantRangeList,
     ``constantNestedIndex,
+    ``constantNestedProjection,
     ``ConstantTree.replay,
     ``constantNestedTuple,
     ``ConstantPath.replay,
