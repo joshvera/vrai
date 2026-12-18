@@ -69,7 +69,10 @@ theorem Safe.declarations {s t : St}
   obtain ⟨_,ia,_⟩ := Safe.declareTypes (Extent.refl _) (recordingInitial s) types
   obtain ⟨_,ib,_⟩ := Safe.declareConsts _ (Extent.refl _) ia consts
   obtain ⟨_,ic,_⟩ := Safe.checkGivens (Extent.refl _) ib givens
-  obtain ⟨_,id',_⟩ := Safe.defineTypes (Extent.refl _) ic defs
+  have owners : Pass.Owners (BodyEntry.recordingStart s) :=
+    ⟨rfl,by intro name i hit; simp [BodyEntry.recordingStart] at hit⟩
+  have id' := definitionIndices
+    (Pass.definitionFills defs (Pass.beforeDefinition owners types consts givens)).2 ic
   obtain ⟨_,ie⟩ := Safe.declareCallables env id' calls
   obtain ⟨_,if',_⟩ := Safe.declareDerived (Extent.refl _) ie derived
   obtain ⟨_,ig,_⟩ := Safe.declareSpecs (Extent.refl _) if' specs

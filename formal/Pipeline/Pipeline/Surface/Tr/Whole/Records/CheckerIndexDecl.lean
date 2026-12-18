@@ -45,15 +45,42 @@ theorem Safe.fields a : Safe k (Check.fields a) := by
   unfold Check.fields
   checker_index
 
-theorem Safe.setKind a b (_b : Good k b) : Safe k (Check.setKind a b) := by
-  unfold Check.setKind
-  apply modifyState
-  intro s h hs
-  exact ⟨by simp only [extent,Array.size_modify]; rfl,by checker_index⟩
-
-theorem Safe.defineTypes : Safe k (Check.defineTypes) := by
-  unfold Check.defineTypes
+private theorem fill {s t : St} {id key kind} (ok : State (extent s) s)
+    (good : Good (extent s) kind)
+    (_blank : Pass.OrderedTypes s.units → Pass.Reserved s.types id key)
+    (write : (Check.setKind id kind).run s = .ok ((),t)) :
+    State (extent t) t := by
+  cases write
+  simp only [extent,Array.size_modify]
   checker_index
+
+/-- Unlike an arbitrary setKind, each write in this traversal targets
+the reserved row of the current declaration. -/
+theorem definitionIndices {s t : St} (steps : Pass.Fills s t)
+    (valid : State (extent s) s) : State (extent t) t := by
+  induction steps with
+  | refl => exact valid
+  | trans _ _ left right => exact right (left valid)
+  | unit =>
+    cases valid
+    constructor <;> assumption
+  | fields read blank write =>
+    obtain ⟨_,ok,fs⟩ := Safe.fields _ (Extent.refl _) valid read
+    exact fill ok (Good.makeRecords fs) blank write
+  | @ctors s t z id key ds x cs owner read blank write =>
+    have allocated : Good (extent s) (Check.Ty.def_ id) := by checker_index
+    have safe : Safe (extent s)
+        (forIn (ds.zip (List.range ds.length)) [] (Pass.extendVariant x id)) := by
+      unfold Pass.extendVariant
+      checker_index
+    obtain ⟨_,ok,rows⟩ := safe (Extent.refl _) valid read
+    exact fill ok (Good.makeVariants rows) blank write
+  | @mark s t id xs run =>
+    have safe : Safe (extent s) (Pass.markPlain id xs) := by
+      unfold Pass.markPlain
+      checker_index
+    exact (safe (Extent.refl _) valid run).2.1
+  | alias read => exact (Safe.namedType _ (Extent.refl _) valid read).2.1
 
 theorem Safe.declareConsts a : Safe k (Check.declareConsts a) := by
   unfold Check.declareConsts
