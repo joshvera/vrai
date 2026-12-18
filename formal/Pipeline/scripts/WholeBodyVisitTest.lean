@@ -772,8 +772,21 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
       throw <| IO.userError "specialized caller shadowed the ordinary constant assignment"
     let .ok ([],partialRun) := Check.defineConsts.run {ready with constOrder := ["K"]}
       | throw <| IO.userError "single constant control failed"
-    unless (partialRun.tyAt.get? (0,40,41)).isSome && (partialRun.tyAt.get? (0,1,5)).isNone do
-      throw <| IO.userError "dropping N did not isolate its assignment recording"
+    let .ok (_,intrinsic) := (Check.exprInnerAt checkDepth x (some .nat)).run ready
+      | throw <| IO.userError "failed to observe the intrinsic constant type"
+    let saved := fun st => BodyHistory.RecordingFrame.ordinarySlot 0 x.sp st
+    unless saved intrinsic == some .int && saved partialRun == some .nat &&
+        saved done == saved partialRun && saved both == saved partialRun &&
+        (partialRun.tyAt.get? (0,1,5)).isNone do
+      throw <| IO.userError "later checks lost K's post-expectedV Nat slot"
+    let overlap := { reader with body := .mk [] (.mk (.bool true) x.sp) ⟨70,75⟩ }
+    let .ok ([],generated) := Check.drainPending.run {queued with
+        callables := done.callables.insert owner (.fn [] .bool)
+        pending := [⟨0,.def_ 0,owner,overlap,[("T",.int)]⟩]}
+      | throw <| IO.userError "generated same-span write did not check"
+    unless generated.monoTy.get? (owner,0,40,41) == some .bool &&
+        saved generated == some .nat do
+      throw <| IO.userError "generated Bool overwrote the ordinary Nat slot"
     let some row := checked.consts.get? "K"
       | throw <| IO.userError "referenced constant is missing"
     let wrong := { row with value := some (.mk (.bool false) ⟨40,41⟩) }
@@ -2273,6 +2286,11 @@ end Bindings
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
     ``BodyHistory.Slots.modelEntry, ``BodyHistory.Slots.itemRoom, ``BodyHistory.Slots.bodyRoom,
     ``ConstantRows.assignmentItem, ``ConstantRows.Assignment.room,
+    ``BodyHistory.RecordingFrame.ordinaryBody, ``BodyHistory.RecordingFrame.ordinaryFrame,
+    ``ConstantRows.separate, ``ConstantRows.Assignment.other, ``ConstantRows.Assignment.support,
+    ``ConstantRows.Visit.initial, ``ConstantRows.Visit.apart, ``ConstantRows.Visit.otherValues,
+    ``ConstantRows.Visit.throughJobs, ``ConstantRows.Visit.beforeValue, ``ConstantRows.Visit.afterValue,
+    ``ConstantRows.Visit.ordinaryStable, ``ConstantRows.Visit.survives,
     ``ConstantRows.Visit.location, ``ConstantRows.Visit.sourceRoom,
     ``ConstantRows.scheduleWithOrigins, ``ConstantRows.scheduledSources, ``ConstantRows.origin,
     ``ConstantRows.schedule, ``ConstantRows.install, ``ConstantRows.declared,
