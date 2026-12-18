@@ -285,6 +285,31 @@ def ProbeBudget (n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (t : Check.Ty)
   if typed then tyDom n Φ Γ c t ≠ .error exhausted
   else c.closedValues t = true → closedCost t ≤ n
 
+/-- The union scan starts directly at tyDom. At each powerset the
+scanner and the translator both spend a step on the type dispatcher
+before the next tyDom. This lower bound uses no cardinality estimate. -/
+theorem scannedClosedCost {visit : BodyLimits.ValueVisit} {a : BodyLimits.ScanCx}
+    {t : Check.Ty} {count : Nat}
+    (size : BodyLimits.sizeOfDomain visit a sp k .tyDom t = .ok count) :
+    closedCost t ≤ k := by
+  induction k using Nat.strongRecOn generalizing t count with
+  | ind k ih =>
+    cases k with
+    | zero => contradiction
+    | succ k =>
+      cases t <;> try exact Nat.succ_le_succ (Nat.zero_le _)
+      case set t =>
+        rw [BodyLimits.sizeOfDomain] at size
+        obtain ⟨count,inner,_⟩ := BodyLimits.splitRun size
+        rw [closedCost]
+        match k with
+        | 0 | 1 => contradiction
+        | j+2 =>
+          cases t <;> try exact Nat.le_add_left 3 j
+          case set t =>
+            have sub := ih (j+1) (by omega) (t := .set t) (count := count) inner
+            omega
+
 /-- One checked nonfinal binder. Use the suffix once in the environment
 chosen by the probe, including the binder's own writes and lets. -/
 theorem outerBinder {b : SBinder} {t : Check.Ty} {σ : Ty} {typed : Bool}

@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 196, bound the extra union probe from the size scan
+
+`scannedClosedCost` follows the direct `.tyDom` size scan.
+A powerset spends an additional dispatch before recursion on
+its element. This bound is independent of the computed count.
+`nestedProbeScan` excludes every count at fuel four for a set
+of sets of Booleans. At five it derives nonexhaustion from the
+successful scan with count sixteen. The quantifier audit verified
+693 reports and all 53 gate markers.
+
 ## Checkpoint 195, discharge the final named union step
 
 `singleProjectionInputs` recovers the selected suffix from the
