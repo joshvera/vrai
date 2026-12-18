@@ -4844,6 +4844,61 @@ theorem someSuffix {p : _root_.Surface.Path} {u tn last}
   · rw [List.mem_singleton.mp h] at ends
     exact (by decide : ¬ "None".toList <:+ "Option::Some".toList) ends
 
+/-- If a qualified alias yields an option constructor, the checker
+selected the unary payload, even if evaluating the alias installed a
+callable under that same name. -/
+theorem someIndex {p : _root_.Surface.Path} {elem i}
+    (cold : ColdAlias b p)
+    (name : Check.pathText p ∈ ["Some","Option::Some"])
+    (pick : (Check.resolveCtorAt d p none).run b = .ok (some (.option elem,i),a)) :
+    i = 1 := by
+  obtain ⟨u,tn,last,target,home,path,decl,_⟩ := cold
+  have notNone := someSuffix path name
+  cases d with
+  | zero => rw [Check.resolveCtorAt] at pick; contradiction
+  | succ d =>
+    have scope : (Check.scopedPath p).run b = .ok ((u,[tn,last]),b) := by rw [← path]; rfl
+    rw [Check.resolveCtorAt.eq_def] at pick
+    simp only [StateT.run_bind,scope,okBind,StateT.run_get,pure_bind] at pick
+    split at pick <;> simp only [StateT.run_bind,StateT.run_get,pure_bind,decl] at pick
+    all_goals
+      obtain ⟨⟨ty,m⟩,_,rest⟩ := bindResult pick
+      rw [BodyStmt.Guard.variantRun,okBind] at rest
+      split at rest
+      case h_2 => cases rest
+      rename_i cs rows
+      split at rest <;> try contradiction
+      rename_i j index
+      cases rest
+      cases rows
+      obtain ⟨lt,hit,_⟩ := List.findIdx?_eq_some_iff_getElem.mp index
+      cases i with
+      | zero => exact (notNone (eq_of_beq hit).symm).elim
+      | succ n => simp at lt; omega
+
+/-- Recover the actual payload visit, including the parameter hint and
+the exit immediately before the constructor resolution is recorded. -/
+theorem oneArgument {args elem label vs}
+    (run : (Check.callArgsAt d args [elem] label s).run b = .ok (vs,z)) :
+    ∃ n id x y, d = n+1 ∧ args = [.mk id x] ∧ vs = [y] ∧
+      (Check.exprAt n x (some elem)).run b = .ok (y,z) := by
+  cases d with
+  | zero => rw [Check.callArgsAt] at run; contradiction
+  | succ d =>
+    rw [Check.callArgsAt.eq_def] at run
+    dsimp only at run
+    obtain ⟨_,_,pos,rest⟩ := bindRun run
+    cases BodyLayout.Arguments.positional pos
+    split at rest
+    · contradiction
+    rename_i ok
+    have len : args.length = 1 := by simpa using ok
+    obtain ⟨⟨id,x⟩,rfl⟩ := List.length_eq_one_iff.mp len
+    simp only [List.zip_cons_cons,List.mapM_cons] at rest
+    obtain ⟨y,_,checked,done⟩ := bindRun rest
+    cases done
+    exact ⟨_,_,_,_,rfl,rfl,rfl,checked⟩
+
 /-- A Some spelling can reach an installed function or a constructor.
 Only a cold qualified alias can supply a result whose indices have
 not already been established at entry. -/

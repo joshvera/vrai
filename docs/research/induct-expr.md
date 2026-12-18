@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 512
+# F0019 expression induction, #440 checkpoint 513
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,10 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 513, selected option payload
+
+`someIndex` recovers constructor index 1 from the qualified lookup and its spelling. `oneArgument` recovers the single checked expression, its exact hint, fuel and exit from a successful unary argument check. The expression gate checks 1,486 reports. Twelve named obligations remain.
 
 ### Checkpoint 512, scope and constructor spelling
 
