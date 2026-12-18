@@ -234,12 +234,9 @@ theorem StatementSlot.ProbedValue.descend {w : History g m st} {idx q}
         | body _ target => exact (BlockTarget.body target).follow hc selected le rest gap bad
   exact (input.single repeatVisit).afterCalls hc selected caller rfl key le path gap bad
 
-/-- Only the separate Result checker loop and non-direct action
-tails remain after descending through all the ordinary statements. -/
+/-- Only non-direct action tails remain after descending through
+the ordinary statements and Result checker loop. -/
 inductive OpenBlock (g : Graph) (m : String) (c : ScanCx) (i j : Nat) (leaf : Child) : Prop where
-  | result {b fuel k child} (seen : RecordedResult g m c b)
-      (edge : ChildEdge i (.job c fuel (.block false b)) k child)
-      (path : ChildPath k child j leaf) : OpenBlock g m c i j leaf
   | action {xs tail site n k} {f : FnItem} (shape : f.body = Block.mk xs tail site)
       (seen : RecordedSuffix g m c f true xs tail) (other : BodyLimits.directValue tail.k = false)
       (lt : k < i) (path : ChildPath k (.job c n (.action tail)) j leaf) :
@@ -251,7 +248,6 @@ theorem CallRest.afterProbes (stop : CallRest g m c i j leaf)
     OpenBlock g m c i j leaf ∨ ValueFrontier g m st i j leaf err := by
   subst st
   cases stop with
-  | result seen edge path => exact .inl (.result seen edge path)
   | action shape seen other lt path => exact .inl (.action shape seen other lt path)
   | statement shape seen _ lt plan need path =>
     have checked := seen.statement selected shape
