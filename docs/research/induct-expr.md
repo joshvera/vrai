@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 167
+# F0019 expression induction, #440 checkpoint 168
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 168, collection seed preservation
+
+`ListPosition.keep` compares the recorded position with the successful
+schedule. The seed's descendants survive the entire loop because a
+fresh check cannot use the cached index. For a later element, the
+seed must be at a different index, so its check preserves the input
+slot and recording flag. Conflicting seed choices contradict the
+same search result. There are 19 open obligations.
 
 ### Checkpoint 167, collection loop preservation
 

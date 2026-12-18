@@ -444,6 +444,50 @@ theorem StepPosition.keep {n m post} (pos : StepPosition d xs pre b is w j a t)
       cases same
       exact ih rest (List.nodup_cons.mp unique).2 slot room (fun _ mem => apart _ (List.mem_cons_of_mem _ mem)) h active
 
+/-- A contextual collection has no seed. Without a context, the
+deterministic search cannot both fail and select an index. -/
+private theorem NoSeed.excludes (order : NoSeed xs none b)
+    (pick : (seedIndex xs (List.range xs.length)).run b = .ok (some i,b)) : False := by
+  rcases order with bad | empty
+  · exact bad rfl
+  rw [pick] at empty
+  cases empty
+
+theorem ListPosition.keep {n m post} (pos : ListPosition d xs b w j a t)
+    (plan : Schedule d xs b ty z w) (slot : Nested d a xs[j]! t x post)
+    (room : Room x.sp (xs.forM fun e => BodyLimits.Occurrence.visit n (.expr e)) 1)
+    (h : State (focus m x.sp) b) (active : b.record = true) :
+    State (save (focus m x.sp) post) z ∧ Snapshot (focus m x.sp) post := by
+  obtain ⟨here,apart⟩ := (pos.isolate slot).2 room
+  cases pos with
+  | direct order loop =>
+    cases plan with
+    | seed pick => exact (order.excludes pick).elim
+    | direct _ steps => exact loop.keep steps List.nodup_range slot here apart h active
+  | first pick =>
+    cases plan with
+    | direct order => exact (order.excludes pick).elim
+    | seed other seed _ steps =>
+      rw [pick] at other
+      cases other
+      obtain ⟨saved,snap⟩ := slot.keep h active here seed
+      refine ⟨steps.preserve ?_ saved,snap⟩
+      intro i mem fresh
+      exact child.expr (d := n) fun _ => apart i mem (Ne.symm (fresh _ _ rfl))
+  | later pick seed loop =>
+    cases plan with
+    | direct order => exact (order.excludes pick).elim
+    | seed other first _ steps =>
+      rw [pick] at other
+      cases other
+      rw [seed] at first
+      cases first
+      refine loop.keep steps List.nodup_range slot here apart ?_
+        ((((Pass.step d).exprAt _ _).run (b := true) seed).record.trans active)
+      refine ((Slots.step d).exprAt _ _ ?_ h seed).1
+      exact child.expr (d := n) fun _ => apart _ ((seedIndexRun pick).2 _ rfl)
+        (loop.freshAt.2 _ _ rfl)
+
 end Lists
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
