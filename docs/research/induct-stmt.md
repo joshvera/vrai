@@ -864,7 +864,7 @@ use this installation step. The latter still needs the outside intervals
 and the recursive body translation.
 
 [`BodyStmtRoleWalk`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtRoleWalk.lean)
-states `WalksPatternRoles` as an **open premise**. The shared
+states `WalksPatternRoles`. The shared
 `Passive` permits updates that replace the role table. Its use in
 pattern, scope and resolver traversal prevents applying it directly.
 `RolePassive` adds preservation of that table. For the statement policy
@@ -878,6 +878,11 @@ constructor probe and checks the committed role update separately.
 Tuple and positional children follow the zipped input. Alternatives
 check their first branch in the current scope and their tail in fresh
 scopes. An empty list uses the checker's default wildcard.
+`structSources` identifies every checked struct row with a source
+field, including shorthand. `namedRoles` covers the struct and variant
+loops. `patternRoles` proves the traversal rule by induction on checker
+depth. Each recursive call inherits only the writes charged to its
+own subpattern.
 
 `ReplayAt.alternative` and `Sibling.Route.replayed` descend from the
 selected arm to a leaf. Each expansion spends a level in both the

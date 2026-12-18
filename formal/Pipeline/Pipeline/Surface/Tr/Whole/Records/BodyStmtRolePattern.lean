@@ -164,4 +164,175 @@ theorem alternativeRoles (ok : RolePassive P)
     recording_pattern
   intro _; exact Walks.pure _
 
+open BodyHistory (bindRun)
+
+private theorem fieldsAcc {α β : Type} {xs : List α} {init last : β}
+    {body : α → β → M (ForInStep β)} {b z : St} (Q : β → Prop)
+    (run : (forIn xs init body).run b = .ok (last,z)) (start : Q init)
+    (step : ∀ x ∈ xs, ∀ a, Q a → ∀ u s m, (body x a).run u = .ok (s,m) →
+      match s with | .done a | .yield a => Q a) : Q last := by
+  induction xs generalizing init b with
+  | nil => rw [List.forIn_nil] at run; cases run; exact start
+  | cons x xs ih =>
+    rw [List.forIn_cons] at run
+    obtain ⟨s,m,head,tail⟩ := bindRun run
+    have ok := step x (.head _) init start b s m head
+    cases s with
+    | done => cases tail; exact ok
+    | yield => exact ih tail ok (fun y mem => step y (.tail _ mem))
+
+variable {xs : Named} {path : _root_.Surface.Path} {rest : Bool}
+
+/-- Every checked struct row refers to an explicit field pattern
+or the implicit path at the source identifier. -/
+theorem structSources {b z : St} {id fs rows}
+    (run : (Check.structPattern id fs path xs rest sp).run b = .ok (rows,z)) :
+    ∀ row ∈ rows, row.2.1 ∈ xs.map (fun x => shorthand x.1 x.2) := by
+  unfold Check.structPattern at run
+  obtain ⟨_,_,_,run⟩ := bindRun run
+  obtain ⟨_,_,_,run⟩ := bindRun run
+  obtain ⟨_,_,_,run⟩ := bindRun run
+  dsimp -zeta only at run
+  extract_lets -underBinder +onlyGivenNames name go at run
+  have actual : ∃ owner a, (go owner).run a = .ok (rows,z) := by
+    clear_value go
+    repeat' first | contradiction | (rw [pure_bind] at run; exact ⟨_,_,run⟩) | split at run
+  clear run
+  obtain ⟨owner,a,run⟩ := actual
+  dsimp -zeta only [go] at run
+  extract_lets -underBinder +onlyGivenNames check at run
+  have ready : (check ()).run a = .ok (rows,z) := by
+    clear_value check
+    split at run
+    · obtain ⟨_,_,bad,_⟩ := bindRun run; contradiction
+    exact run
+  clear run
+  dsimp -zeta only [check] at ready
+  extract_lets -underBinder +onlyGivenNames visitFields at ready
+  have visited : (visitFields ()).run a = .ok (rows,z) := by
+    clear_value visitFields
+    split at ready
+    · exact ready
+    obtain ⟨_,_,bad,_⟩ := bindRun ready; contradiction
+  clear ready
+  dsimp -zeta only [visitFields] at visited
+  obtain ⟨last,m,loop,done⟩ := bindRun visited
+  have collected := fieldsAcc (fun acc => ∀ row ∈ acc.1.toList,
+    row.2.1 ∈ xs.map (fun x => shorthand x.1 x.2)) loop (by simp) (by
+      intro x mem acc prev u step a h
+      dsimp only at h
+      repeat' first | contradiction | split at h
+      all_goals
+        cases h
+        intro row member
+        rw [Array.toList_push] at member
+        rcases List.mem_append.mp member with earlier | last
+        · exact prev _ earlier
+        · cases List.mem_singleton.mp last
+          exact List.mem_map_of_mem mem)
+  dsimp only at done
+  repeat' first | contradiction | split at done | (cases done; exact collected)
+
+theorem namedRoles
+    (resolve : Walks P k (Check.resolveCtorAt d path (some t)))
+    (writes : RoleWrites P k (.mk (.named path xs rest) sp))
+    (children : ∀ q ∈ xs.map (fun x => shorthand x.1 x.2), ∀ t,
+      Walks P k (Check.patternAt d q t bound)) :
+    Walks P k (Check.patternAt (d+1) (.mk (.named path xs rest) sp) t bound) := by
+  rw [Check.patternAt.eq_def]
+  dsimp only
+  apply Walks.bind (Walks.structFields _)
+  intro struct
+  split
+  · intro b v z run
+    obtain ⟨rows,a,plan,steps⟩ := bindRun run
+    apply Carries.trans (Walks.structPattern _ _ _ _ _ _ plan)
+    suffices Walks P k _ from this steps
+    apply Walks.bind
+    · apply Walks.loop
+      intro row mem acc
+      apply Walks.bind (children _ (structSources plan row mem) _)
+      intro _; exact Walks.pure _
+    intro _; exact Walks.pure _
+  apply Walks.bind resolve
+  intro ctor
+  split
+  · split
+    · intro b v z run
+      obtain ⟨_,_,_,bad⟩ := bindRun run
+      contradiction
+    apply Walks.bind
+    · apply Walks.fromEmpty
+      intro s
+      recording_pattern
+    intro cs
+    apply Walks.bind
+    · apply Walks.loop
+      rintro ⟨f,q⟩ mem acc
+      dsimp only
+      split
+      · split
+        · exact Walks.failure _
+        have sub := children (shorthand f q) (List.mem_map_of_mem mem)
+        cases q <;> apply Walks.bind (sub _) <;> intro _ <;> exact Walks.pure _
+      exact Walks.failure _
+    intro subs
+    apply Walks.fromEmpty
+    intro s
+    recording_role
+    all_goals exact writeStep writes (by assumption)
+  exact Walks.failure _
+
+theorem RoleWrites.child {q : _root_.Surface.Pattern} (writes : RoleWrites P k p)
+    (sub : ∀ s, Charged s q → Charged s p) : RoleWrites P k q :=
+  fun s cost => writes _ (sub s cost)
+
+private theorem recordedPattern (ok : RolePassive P)
+    (resolve : ∀ i, i < d → ∀ path w, Walks P k (Check.resolveCtorAt i path w))
+    (writes : RoleWrites P k p) :
+    Walks P k (Check.patternAt d p t bound) := by
+  induction d generalizing p t bound with
+  | zero => rw [Check.patternAt.eq_def]; exact Walks.failure _
+  | succ d ih =>
+    have next := fun {q ty names} (steps : RoleWrites P k q) =>
+      ih (p := q) (t := ty) (bound := names) (fun i lt => resolve i (by omega)) steps
+    obtain ⟨kind,pos⟩ := p
+    cases kind with
+    | wild | int | bitVec | bool =>
+      rw [Check.patternAt.eq_def]
+      dsimp only
+      apply Walks.fromEmpty
+      intro s
+      recording_pattern
+    | path path => exact pathRoles ok (resolve d (by omega) _ _) writes
+    | named path xs rest =>
+      apply namedRoles (resolve d (by omega) _ _) writes
+      intro q mem ty
+      exact next (writes.child (fun s cost => namedChildCharge mem cost))
+    | tuple ps | positional _ ps | or ps =>
+      first
+      | apply tupleRoles
+      | apply positionalRoles (resolve d (by omega) _ _) writes
+      | apply alternativeRoles ok
+      intro q mem _
+      apply next
+      apply writes.child
+      intro s cost n
+      cases n with
+      | zero => intro x y run; rw [visit] at run; contradiction
+      | succ n =>
+        rw [visit.eq_def]
+        exact ByRole.Cost.seq (i := 0) (j := 1) ByRole.growsAdd (charged mem (cost n))
+
+/-- The shared walk consumes only charged role updates. Failed probes
+restart their handler at the original state. -/
+theorem patternRoles : WalksPatternRoles := by
+  intro P k n d p ok resolve write t bound
+  apply recordedPattern ok resolve
+  intro s cost ty role
+  apply write
+  rintro ⟨x,y,run,eq⟩
+  have paid := cost n x y run
+  omega
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
