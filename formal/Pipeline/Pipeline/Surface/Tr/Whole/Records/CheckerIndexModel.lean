@@ -131,4 +131,35 @@ theorem recordingInitial (st : St) :
     | (intro k; simp only [BodyEntry.recordingStart,Std.HashMap.get?_empty]; exact Good.none)
     | (intro k v hit; simp [BodyEntry.recordingStart] at hit)
 
+/-- The index at the exact entry to ordinary header registration. -/
+theorem registrationInput {s a b c d : St}
+    (types : Check.declareTypes.run (BodyEntry.recordingStart s) = .ok ((),a))
+    (consts : (Check.declareConsts false).run a = .ok ((),b))
+    (givens : Check.checkGivens.run b = .ok ((),c))
+    (defs : Check.defineTypes.run c = .ok ((),d)) : State (extent d) d := by
+  obtain ⟨_,ia,_⟩ := Safe.declareTypes (Extent.refl _) (recordingInitial s) types
+  obtain ⟨_,ib,_⟩ := Safe.declareConsts _ (Extent.refl _) ia consts
+  obtain ⟨_,ic,_⟩ := Safe.checkGivens (Extent.refl _) ib givens
+  have owners : Pass.Owners (BodyEntry.recordingStart s) :=
+    ⟨rfl,by intro name i hit; simp [BodyEntry.recordingStart] at hit⟩
+  exact definitionIndices
+    (Pass.definitionFills defs (Pass.beforeDefinition owners types consts givens)).2 ic
+
+/-- The registration environment comes from this recording's type
+definitions. No bound or header is recovered from a second body run. -/
+
+theorem registrationEnv {s a b c d : St}
+    (types : Check.declareTypes.run (BodyEntry.recordingStart s) = .ok ((),a))
+    (consts : (Check.declareConsts false).run a = .ok ((),b))
+    (givens : Check.checkGivens.run b = .ok ((),c))
+    (defs : Check.defineTypes.run c = .ok ((),d)) : HeaderEnv d := by
+  have init := Pass.Safe.declareTypes _ (.refl _) types
+  have front := (Pass.Safe.checkGivens.progress givens).trans (Pass.Safe.defineTypes _ (.refl _) defs)
+  have same := ((init.toEffect.trans (Pass.installConstants consts).1).trans front.toEffect).input
+  refine ⟨d,?_,.refl _⟩
+  rw [show BodyEntry.recordingStart d = BodyEntry.recordingStart s from sameInput same]
+  unfold beforeHeaders
+  rw [StateT.run_bind,types,okBind,StateT.run_bind,consts,okBind,StateT.run_bind,givens,okBind]
+  exact defs
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index

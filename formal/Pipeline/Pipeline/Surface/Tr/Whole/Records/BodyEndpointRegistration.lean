@@ -141,17 +141,8 @@ theorem Written.registration (hit : Written u t s z) (valid : Valid s)
     have used : Written u t (Pass.putItem _ k j) b := ⟨hit.1,hit.2⟩
     exact used.header (by cases valid; constructor <;> assumption) types
 
-theorem Passes.headerEnv (h : Passes st z) : Index.HeaderEnv h.defined := by
-  have init := Pass.Safe.declareTypes _ (.refl _) h.typesRun
-  have front := (Pass.Safe.checkGivens.progress h.givenRun).trans
-    (Pass.Safe.defineTypes _ (.refl _) h.defineRun)
-  have same := ((init.toEffect.trans (Pass.installConstants h.constantsRun).1).trans front.toEffect).input
-  refine ⟨h.defined,?_,.refl _⟩
-  rw [show BodyEntry.recordingStart h.defined = BodyEntry.recordingStart st from Index.sameInput same]
-  unfold Index.beforeHeaders
-  rw [StateT.run_bind,h.typesRun,okBind,StateT.run_bind,h.constantsRun,okBind,
-    StateT.run_bind,h.givenRun,okBind]
-  exact h.defineRun
+theorem Passes.headerEnv (h : Passes st z) : Index.HeaderEnv h.defined :=
+  Index.registrationEnv h.typesRun h.constantsRun h.givenRun h.defineRun
 
 theorem Passes.registrationWriter (h : Passes st z)
     (hit : Written u t h.defined h.registered) :

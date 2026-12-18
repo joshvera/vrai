@@ -207,12 +207,26 @@ theorem Visits.index {f keys} (h : Visits f s keys t)
   | nil => exact valid
   | cons one _ ih => exact ih ((safe _ _ valid) (Extent.refl _) valid one).2.1
 
+/-- Type definitions fill reserved rows and registration uses the resulting
+declaration environment. Both steps require the actual recording prefix. -/
+theorem headersValid {st : St} (run : headers.run (BodyEntry.recordingStart st) = .ok ((),s)) :
+    State (extent s) s := by
+  unfold headers at run
+  obtain ⟨⟨⟩,_,types,rest⟩ := bindRun run
+  obtain ⟨⟨⟩,_,consts,rest⟩ := bindRun rest
+  obtain ⟨⟨⟩,_,givens,rest⟩ := bindRun rest
+  obtain ⟨⟨⟩,_,defs,rest⟩ := bindRun rest
+  obtain ⟨⟨⟩,_,calls,rest⟩ := bindRun rest
+  obtain ⟨⟨⟩,_,derived,specs⟩ := bindRun rest
+  have valid := registrationInput types consts givens defs
+  have env := registrationEnv types consts givens defs
+  obtain ⟨_,registered⟩ := Index.Safe.declareCallables env valid calls
+  obtain ⟨_,ready,_⟩ := Index.Safe.declareDerived (Extent.refl _) registered derived
+  exact (Index.Safe.declareSpecs (Extent.refl _) ready specs).2.1
+
 theorem Visit.prefixIndex {st declared k row x} (v : Visit st declared k row x) :
     State (extent v.before) v.before := by
-  have safe : Index.Safe (extent (BodyEntry.recordingStart st)) headers := by
-    unfold headers
-    checker_index
-  have start := (safe (Extent.refl _) (recordingInitial st) v.setup).2.1
+  have start := headersValid v.setup
   apply v.prefixChecks.index
   · intro a key valid
     unfold checkValue
