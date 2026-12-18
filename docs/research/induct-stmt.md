@@ -698,6 +698,12 @@ preserve it at table writes. `Tags.install` uses the exact returned list
 when the loop also preserves the table invariant during field elaboration.
 Proving preservation throughout the checker run remains open.
 
+[`Tags.defineTypes`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtTagDeclarations.lean)
+proves preservation across the ordinary declaration pass given preservation
+by `Check.ty` and `Check.namedType`. It applies `Tags.install` at the
+variant write and checks struct replacement, aliases and field elaboration
+in the same invariant.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
