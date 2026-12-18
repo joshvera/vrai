@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleWalk
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindowEntry
 import Pipeline.Surface.Tr.Whole.Records.BodyExprCoverage
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSteps
 
@@ -16,13 +17,56 @@ variable {c : Cx} {sp loc : Span} {k : Focus} {n d : Nat} {t target : Check.Ty}
   {arms : List _root_.Surface.Arm} {is : List Nat} {b a u m z : St}
   {w hint : Option Check.Ty} {x e : SExpr} {p : _root_.Surface.Pattern}
 
+/-- Only uncached alias bodies can add a pattern observation during
+constructor resolution. The entry has to be present in the active
+source table and a successful lookup must fill the corresponding key. -/
+def AliasIntervals (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
+  ∀ i, i+1 < d → ∀ key name {b z t target home},
+    Active k b → b.names.get? key = some (.alias target home) →
+    Good (quiet k.key home) target →
+    b.aliasTys.get? key = none → z.aliasTys.get? key = some t →
+    (Check.typeNamedAt i key name).run b = .ok (t,z) → Interval c sp b z
+
+theorem AliasIntervals.resolve (aliases : AliasIntervals c sp k d) (limit : d ≤ checkDepth) :
+    ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w) := by
+  intro i lt path w
+  cases i with
+  | zero => rw [Check.resolveCtorAt.eq_def]; exact Walks.failure _
+  | succ i =>
+    apply Walks.resolveCtorAt
+    intro key name
+    cases i with
+    | zero => rw [Check.typeNamedAt.eq_def]; exact Walks.failure _
+    | succ i =>
+      intro b t z run active
+      have call : Walks (BodyQuant.wantPolicy k.key) k (Check.typeNamedAt (i+1) key name) :=
+        BodyExpr.Ordinary.typeNamed (BodyQuant.wantPassive _)
+          (Walks.declarationType (BodyQuant.wantPassive _) (BodyQuant.wantValues _)
+            (Want.localRules k).bound i (by omega))
+      refine ⟨(call run active).1,?_⟩
+      by_cases same : z.patternRoles = b.patternRoles
+      · exact unchanged run same
+      obtain ⟨target,home,decl,miss⟩ := Annotation.namedRoleMiss run same
+      have source : Good (quiet k.key home) target := active.sources.names _ _ decl
+      have step := BodyHistory.Pass.step i
+      have cached := (BodyHistory.Pass.aliasRun step.bareAliasStepAt step.tyAt run).2.2.2
+      exact aliases _ lt _ _ active decl source miss (cached target home decl) run
+
 /-- The recursive calls needed for one role. Only ask for expression
 walks at source arms whose body does not contain that pattern site. -/
-structure ArmCalls (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
+structure ArmInputs (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
     (arms : List _root_.Surface.Arm) : Prop where
-  resolve : ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w)
+  aliases : AliasIntervals c sp k d
   body : ∀ row ∈ arms, ByRole.Apart sp (visit n (.expr (armBody row))) .pattern →
     ∀ w, Walks (policy c sp) k (Check.exprAt d (armBody row) w)
+
+structure ArmCalls (c : Cx) (sp : Span) (k : Focus) (d n : Nat)
+    (arms : List _root_.Surface.Arm) : Prop extends ArmInputs c sp k d n arms where
+  limit : d ≤ checkDepth
+
+theorem ArmCalls.resolve (calls : ArmCalls c sp k d n arms) :
+    ∀ i, i < d → ∀ path w, Walks (policy c sp) k (Check.resolveCtorAt i path w) :=
+  calls.aliases.resolve calls.limit
 
 private theorem armParts {row : _root_.Surface.Arm}
     (away : ByRole.Apart sp (visit (n+1) (.arm row)) .pattern) :

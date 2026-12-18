@@ -20,6 +20,12 @@ variable {st b a z u m : St} {c : Cx} {Γ : TyEnv} {n d : Nat}
   {x y e : SExpr} {s : Span} {w : Option Check.Ty} {v raw : V} {σ : Ty}
   {arms : List _root_.Surface.Arm} {mark : Option (Nat × Nat × Nat)}
 
+theorem StmtPath.checkerDepth {rs : BodyLimits.RequestRoots st} {tail step xs}
+    (path : StmtPath rs tail step d b xs n Γ c) : d = checkDepth-1 := by
+  induction path with
+  | root => rfl
+  | suffix _ _ _ ih => exact ih
+
 theorem StmtPath.valid {rs : BodyLimits.RequestRoots st} {tail step xs} {g model}
     (history : BodyHistory.History g model st) (selected : BodyLimits.roots st = .ok rs)
     (path : StmtPath rs tail step d b xs n Γ c) : Index.State (Index.extent b) b := by
@@ -1044,14 +1050,14 @@ structure MatchSteps (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
     (arms : List _root_.Surface.Arm) (f : Slots.Focus) : Prop where
   calls : ∀ p e loc, _root_.Surface.Arm.mk p e loc ∈ arms →
     ∀ sp, Charged sp p →
-      ArmCalls cx sp f d (checkDepth-3) arms ∧
+      ArmInputs cx sp f d (checkDepth-3) arms ∧
       (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit ((checkDepth-3)+1) (.expr x)) .pattern →
         Walks (policy cx sp) f (Check.exprAt d x none)) ∧
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st
 
 def MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
     (arms : List _root_.Surface.Arm) : Prop :=
-  ∃ f : Slots.Focus, RecordingFrame.Active f b ∧ MatchSteps cx d b m x arms f
+  d ≤ checkDepth ∧ ∃ f : Slots.Focus, RecordingFrame.Active f b ∧ MatchSteps cx d b m x arms f
 
 theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {base : Cx} {y result : V} {start : St}
@@ -1067,12 +1073,12 @@ theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fu
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
     (row : BodyExpr.RowAt d arms y.ty raw.ty a w p e u z hint) :
     ArmIntervals cx d u z p := by
-  obtain ⟨f,active,steps⟩ := intervals
+  obtain ⟨limit,f,active,steps⟩ := intervals
   have calls := steps.calls p e loc mem
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   exact ArmIntervals.ofSchedule (level := checkDepth-3) first schedule row
     (Guard.Observed.selectedSlotRoom selected here slot) active
-    (fun sp cost => ⟨(calls sp cost).1,(calls sp cost).2.1⟩)
+    (fun sp cost => ⟨⟨(calls sp cost).1,limit⟩,(calls sp cost).2.1⟩)
     (fun sp cost => by
       obtain ⟨left,right⟩ := (calls sp cost).2.2
       exact ⟨left,.seq (.finish trace inner meet trivial) right⟩)
@@ -1378,7 +1384,8 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
   obtain ⟨term,child,branches⟩ := children.replayLet selected here beginRhs trace frame first
     schedule scanner subject layout plan (by omega) (by
       rw [same]
-      exact ⟨_,Want.activeAt selected here beginRhs run,steps⟩)
+      have depth := here.path.checkerDepth
+      exact ⟨by split at depth <;> omega,_,Want.activeAt selected here beginRhs run,steps⟩)
   have result := rhsNumericRead run frame (here.rhsSlot selected beginRhs run) output
   have clear := (here.rhsTables selected beginRhs run).visible
   have armsOk := dispatch (c := { c with met := mark }) (term := term) scanner clear layout plan branches

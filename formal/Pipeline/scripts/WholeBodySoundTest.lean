@@ -3152,6 +3152,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.structSources,
   ``BodyStmt.Guard.Observed.namedRoles,
   ``BodyStmt.Guard.Observed.patternRoles,
+  ``BodyStmt.Annotation.namedRoleMiss, ``BodyStmt.Guard.Observed.AliasIntervals.resolve,
+  ``BodyStmt.StmtPath.checkerDepth,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

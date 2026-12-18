@@ -925,8 +925,12 @@ uses that separation at actual checker visits. `ArmCalls.sibling` follows
 entry, pattern, body and exit. `earlier` and `later` apply this step to
 the checked prefix and suffix with their actual inferred expectations.
 The expression premise is restricted to disjoint bodies of source arms.
-The pattern walk now follows from `patternRoles`. Resolver and disjoint
-expression walks remain open.
+The pattern walk follows from `patternRoles`. `AliasIntervals.resolve`
+uses the actual checker depth and the shared declaration traversal to
+preserve active sources. `namedRoleMiss` rules out a role change on a
+scalar fallback, a direct type definition or an alias cache hit. Only
+successful uncached alias visits that fill their key still need a
+role interval. Disjoint expression walks also remain open.
 
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows
@@ -972,8 +976,8 @@ and recording intervals remain inputs to this theorem.
 `Want.activeAt` recovers the active recording state immediately after
 the annotation and action probe, before checking the initializer.
 `Inputs.translateLet` uses this state for the scrutinee and every arm.
-`MatchSteps` still requires the role walks and the two outer intervals
-for each charged pattern site.
+`MatchSteps` still requires the uncached alias intervals, disjoint
+expression walks and two outer intervals for each charged pattern site.
 
 `ArmIntervals.descend` retains every charged role through expansion,
 including sites nested in a payload. `orderedRoute` pairs the reached
