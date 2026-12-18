@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyExprTyped
 import Pipeline.Surface.Tr.Whole.Records.BodyExprAddress
 import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
@@ -156,6 +157,145 @@ theorem Nested.bitProbe (literal : Check.literalSet r = true)
   cases done
   exact ⟨((Slots.step (d+1)).exprAt _ _ (child.expr fun _ => right.none growsVisit)
     snap.1 last).1,snap⟩
+
+variable {op : BinaryOp}
+
+/-- Binary checks which dispatch to pairAt instead of propagating a
+collection hint or evaluating an accumulator. -/
+def UsesPair (op : BinaryOp) (l : SExpr) (w : Option Check.Ty) : Prop :=
+  Paired op l ∨ ComparisonOp op ∨
+    (TypedOp op ∧ sameLeft op l ≠ true ∧ (w.map Check.isSetOrSeq).getD false ≠ true)
+
+private theorem pairBody (kind : UsesPair op l w)
+    (run : (Check.exprBodyAt (d+4) (.mk (.binary op l r) sp) w).run b = .ok (y,z)) :
+    ∃ p q a, (Check.pairAt (d+1) l r).run b = .ok ((p,q),a) ∧
+      (Check.binaryValuesAt (d+1) op p q sp).run a = .ok (y,z) := by
+  rw [Check.exprBodyAt.eq_def] at run
+  simp only [_root_.Surface.Expr.k] at run
+  have single : (Check.defaultBinaryAt (d+2) op l r w sp).run b = .ok (y,z) := by
+    rw [Check.binaryAt.eq_def] at run
+    rcases kind with (⟨_,kind⟩ | ⟨kind,atomic⟩) | (kind | rfl) | ⟨kind,atomic,_⟩
+    · cases kind <;> exact run
+    · unfold sameLeft at atomic
+      dsimp only at run
+      generalize l.k = lk at atomic run
+      cases kind <;> cases lk <;> first | exact run | rw [ite_eq_right atomic] at run; exact run
+    · cases kind <;> exact run
+    · exact run
+    · have branch : (if sameLeft op l then Check.typedChainAt (d+2) op l r w sp
+          else Check.defaultBinaryAt (d+2) op l r w sp).run b = .ok (y,z) := by cases kind <;> exact run
+      rwa [ite_eq_right atomic] at branch
+  have both : (Check.pairAt (d+1) l r >>= fun pq =>
+        Check.binaryValuesAt (d+1) op pq.1 pq.2 sp).run b = .ok (y,z) := by
+    rw [Check.defaultBinaryAt.eq_def] at single
+    rcases kind with (⟨_,kind⟩ | ⟨kind,_⟩) | (kind | rfl) | ⟨kind,_,infer⟩
+    · cases kind <;> exact single
+    · cases kind <;> exact single
+    · cases kind <;> exact single
+    · exact single
+    · dsimp only at single
+      cases kind <;> simp only [infer,Bool.true_and,Bool.false_eq_true,↓reduceIte] at single <;>
+        exact single
+  obtain ⟨⟨_,_⟩,_,pair,next⟩ := bindRun both
+  exact ⟨_,_,_,pair,next⟩
+
+private theorem siblingEnd {p q}
+    (order : LeftFirst b l r)
+    (lhs : (Check.exprAt (d+2) l none).run b = .ok (v,a))
+    (inner : (Check.exprInnerAt (d+1) r (some (Check.siblingTy v.ty))).run a = .ok (y,u))
+    (pair : (Check.pairAt (d+3) l r).run b = .ok ((p,q),z)) : z = u := by
+  obtain ⟨_,_,left,right,no,first⟩ := order
+  rw [Check.pairAt.eq_def] at pair
+  dsimp only at pair
+  unfold literalFirst at no
+  rw [StateT.run_bind,right,okBind,ite_eq_right no,StateT.run_bind,left,okBind,
+    StateT.run_bind,right,okBind,ite_eq_right first,StateT.run_bind,lhs,okBind,
+    Check.pairRhsAt.eq_def] at pair
+  dsimp only at pair
+  rw [StateT.run_bind,inner,okBind] at pair
+  exact joinedState pair
+
+theorem Nested.sibling (kind : UsesPair op l w) (order : LeftFirst b l r)
+    (lhs : (Check.exprAt (d+2) l none).run b = .ok (v,a))
+    (inner : (Check.exprInnerAt (d+1) r (some (Check.siblingTy v.ty))).run a = .ok (y,u)) :
+    Nested (d+8) b (.mk (.binary op l r) sp) w r u := by
+  apply enclose (sites := both l r) (by noAction) (fun _ => rfl)
+    (fun n => Cost.seq growsVisit (costRoot n r))
+  intro n m val out h active room body
+  obtain ⟨left,right⟩ := Room.split room growsVisit (costRoot n r)
+  have prior := ((Slots.step (d+2)).exprAt _ _ (child.expr fun _ => left.none growsVisit) h lhs).1
+  have flag := (((Pass.step (d+2)).exprAt _ _).run (b := true) lhs).record.trans active
+  have snap := snapshotInner prior flag right inner
+  obtain ⟨_,_,_,pair,last⟩ := pairBody kind body
+  rw [siblingEnd order lhs inner pair] at last
+  exact ⟨((Slots.step (d+3)).binaryValuesAt _ _ _ _ snap.1 last).1,snap⟩
+
+private theorem spineSame (tree : TypedOp.Spine op d w b l v a) : sameLeft op l = true := by
+  cases tree <;> simp [sameLeft,Expr.k] <;> cases op <;> rfl
+
+/-- When the right operand is checked against an accumulator, replay
+the entire prefix at its original depth. It fixes the accumulator and
+cannot write the address of the right operand. -/
+private theorem beforeSibling (infer : (w.map Check.isSetOrSeq).getD false ≠ true)
+    (tree : TypedOp.Spine op d w b l v a) (other : TypedOp.Spine op d w b l y z)
+    (good : Good k l) (h : State k b) (active : b.record = true) :
+    v = y ∧ a = z ∧ State k a ∧ a.record = true := by
+  induction tree generalizing y z with
+  | @start s a l r sp p q v atomic pair next =>
+    cases other with
+    | extend left => exact False.elim (atomic (spineSame left))
+    | start _ both finish =>
+      rw [pair] at both
+      cases both
+      rw [next] at finish
+      cases finish
+      have kids : Good k l ∧ Good k r := good.ofExpr
+      rw [TypedOp.first,ite_eq_right infer] at pair
+      have pre := ((Slots.step d).pairAt _ _ kids.1 kids.2 h pair).1
+      have flag := (((Pass.step d).pairAt _ _).run (b := true) pair).record.trans active
+      exact ⟨rfl,rfl,((Slots.step d).binaryValuesAt _ _ _ _ pre next).1,
+        (((Pass.step d).binaryValuesAt _ _ _ _).run (b := true) next).record.trans flag⟩
+  | @extend t s a l r sp prev p q v tree pair next ih =>
+    cases other with
+    | start atomic => exact False.elim (atomic (spineSame tree))
+    | extend left both finish =>
+      have kids : Good k l ∧ Good k r := good.ofExpr
+      obtain ⟨rfl,rfl,prior,on⟩ := ih left kids.1
+      rw [pair] at both
+      cases both
+      rw [next] at finish
+      cases finish
+      rw [TypedOp.next,ite_eq_right infer] at pair
+      have pre := ((Slots.step d).pairRhsAt _ _ kids.2 prior pair).1
+      have flag := (((Pass.step d).pairRhsAt _ _).run (b := true) pair).record.trans on
+      exact ⟨rfl,rfl,((Slots.step d).binaryValuesAt _ _ _ _ pre next).1,
+        (((Pass.step d).binaryValuesAt _ _ _ _).run (b := true) next).record.trans flag⟩
+
+theorem Nested.typedSibling {i} (kind : TypedOp op)
+    (prev : TypedOp.Sibling op w b l r i (d+2) v a)
+    (inner : (Check.exprInnerAt (d+1) r (some (Check.siblingTy v.ty))).run a = .ok (y,u)) :
+    Nested (i+5) b (.mk (.binary op l r) sp) w r u := by
+  cases prev with
+  | head atomic infer order lhs =>
+    exact .sibling (.inr (.inr ⟨kind,atomic,infer⟩)) order lhs inner
+  | later infer prefixRun =>
+    apply enclose (sites := both l r) (by noAction) (fun _ => rfl)
+      (fun n => Cost.seq growsVisit (costRoot n r))
+    intro n m val out h active room body
+    obtain ⟨left,right⟩ := Room.split room growsVisit (costRoot n r)
+    obtain ⟨i,depth,tree⟩ := TypedOp.recover kind body
+    cases depth
+    cases tree with
+    | start atomic => exact False.elim (atomic (spineSame prefixRun))
+    | extend other pair last =>
+      have good : Good (focus m r.sp) l := child.expr fun _ => left.none growsVisit
+      obtain ⟨rfl,rfl,prior,flag⟩ := beforeSibling infer prefixRun other good h active
+      have snap := snapshotInner prior flag right inner
+      rw [TypedOp.next,ite_eq_right infer,Check.pairRhsAt.eq_def] at pair
+      dsimp only at pair
+      rw [StateT.run_bind,inner,okBind] at pair
+      rw [joinedState pair] at last
+      exact ⟨((Slots.step (d+2)).binaryValuesAt _ _ _ _ snap.1 last).1,snap⟩
 
 private theorem onLeft {kind : ExprKind}
     (quiet : ∀ {i s a}, (Check.actionCallAt i (.mk kind sp)).run s = .ok (none,a) → a = s)

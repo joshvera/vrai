@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 69
+# F0019 expression induction, #440 checkpoint 70
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,23 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 70, inner writes on the right of a pair
+
+`Nested.sibling` follows the actual left-first context probes, the
+left check and the right inner write through `pairCheckedV` and
+`binaryValuesAt`. It covers comparisons, scalar operations, single
+arithmetic operations and inferred typed pairs. `Nested.typedSibling`
+also follows a right operand after an accumulator prefix. Induction
+on that prefix proves both agreement on its result and preservation
+of the still-empty right address.
+
+Together with checkpoint 69 this proves direct `RetainedSlot` for the
+inner-write cases when the enclosing expression has an `Enclosed`
+path. The gate instantiates the result at `VisitPath.typedSibling`.
+Coverage of arbitrary parents (including the intermediate prefixes
+with visit index `false`) is still needed for `typeHistory`. The count
+remains 22. The frozen statement and checker judgments are unchanged.
 
 ### Checkpoint 69, direct retention after an inner write
 

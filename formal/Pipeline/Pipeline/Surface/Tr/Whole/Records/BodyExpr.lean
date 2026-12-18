@@ -442,6 +442,23 @@ theorem InnerSite.bitProbe {r}
   obtain ⟨_,_,_,_,root,lift⟩ := outer.lift
   exact ⟨_,_,_,_,root,lift (.bitProbe literal inner bits)⟩
 
+theorem InnerSite.sibling {op l start y}
+    (outer : Enclosed rs c (d+8) start (.mk (.binary op l x) sp) w)
+    (kind : UsesPair op l w) (order : LeftFirst start l x)
+    (lhs : (Check.exprAt (d+2) l none).run start = .ok (y,b))
+    (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
+    InnerSite rs c x a := by
+  obtain ⟨_,_,_,_,root,lift⟩ := outer.lift
+  exact ⟨_,_,_,_,root,lift (.sibling kind order lhs inner)⟩
+
+theorem InnerSite.typedSibling {i op l start y}
+    (outer : Enclosed rs c (i+5) start (.mk (.binary op l x) sp) w)
+    (kind : TypedOp op) (prev : TypedOp.Sibling op w start l x i (d+2) y b)
+    (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
+    InnerSite rs c x a := by
+  obtain ⟨_,_,_,_,root,lift⟩ := outer.lift
+  exact ⟨_,_,_,_,root,lift (.typedSibling kind prev inner)⟩
+
 theorem InnerSite.retained (selected : BodyLimits.roots st = .ok rs)
     (path : ValuePath rs c (d+2) b x w n)
     (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,a))

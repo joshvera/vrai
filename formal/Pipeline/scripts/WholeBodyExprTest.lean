@@ -49,6 +49,21 @@ example {st b a z : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   (InnerSite.bitProbe outer literal inner bits).retained selected
     (.probe parent plain (.bits literal inner bits rhs)) inner
 
+-- An inferred chain has no expectedV for its sibling, even after an
+-- accumulator prefix. Recover the address at that exact post-state.
+open Surface Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Whole.Records in
+example {st start b a : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
+    {d n i : Nat} {op : BinaryOp} {x l : Expr} {s : Span} {w} {v y : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (parent : ValuePath rs c (i+5) start (.mk (.binary op l x) s) w n)
+    (outer : Enclosed rs c (i+5) start (.mk (.binary op l x) s) w)
+    (kind : TypedOp op) (plain : c.wantAtRec c.unit s = none)
+    (prev : TypedOp.Sibling op w start l x i (d+2) y b)
+    (inner : (Check.exprInnerAt (d+1) x (some (Check.siblingTy y.ty))).run b = .ok (v,a)) :
+    RetainedSlot c a x.sp :=
+  (InnerSite.typedSibling outer kind prev inner).retained selected
+    (.typedSibling parent kind plain prev) inner
+
 -- A one-field tuple can hide the direct bit-vector set layout.
 open Surface Pipeline.Surface.Tr in
 example (a : Check.Ty) (c : Cx) (s w)
@@ -153,6 +168,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``savedAddress, ``SavedAddress.full, ``SavedAddress.inner,
     ``snapshotInner, ``Nested.bitProbe, ``InnerSite.bitProbe,
     ``InnerSite.retained,
+    ``Nested.sibling, ``InnerSite.sibling, ``Nested.typedSibling,
+    ``InnerSite.typedSibling,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
