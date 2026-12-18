@@ -3038,6 +3038,33 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st}
       (hint = none → t = y.ty) :=
   here.path.slotAgreement selected trivial (ValueSlot.arm expr row run record) run record
 
+-- A payload read uses the local expression's recorded destination.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b e xs s w raw mid result after fuel Γ τ k v u cs pts env ctor p rest ts path pos depth dst}
+    {parent c : Cx} {sc : BodyLimits.ScanCx}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ parent τ)
+    (context : c = {parent with met := some (parent.unit,s.lo,s.hi)})
+    (fits : k+2 ≤ fuel)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (table : c.ctorInfo v.ty = .ok cs) (flat : flatNames c v.ty xs = true)
+    (chain : ValueChain c k xs Γ (cs.zip pts) env ((ctor,p)::rest))
+    (hit : ctorArm ctor.1 (ctor.2.map c.patternField) k xs =
+      .ok ([(0,"x")],.mk (.path path) pos))
+    (fields : ctor.2.mapM (c.lay ·.ty) = .ok ts) (slot : p = Front.payloadTy ts)
+    (same : sc.toCx = ValueScan.scanCx c)
+    (passed : BodyLimits.Failure.expected depth sc k (.mk (.path path) pos) = .ok ())
+    (dest : c.wantAtRec c.unit pos = some dst) :
+    Front.lay c.st Front.layDepth dst = some τ := by
+  obtain ⟨_,_,_,_,row,_,frame,_,_⟩ := chain.payloadFrame (Φ := Φ)
+    selected here context fits expr table flat hit fields slot
+  obtain ⟨_,_,scan⟩ := armPathScan same passed
+  subst c
+  obtain ⟨_,_,_,layout,_⟩ :=
+    here.armDestination (mark := some (parent.unit,s.lo,s.hi)) selected expr row frame rfl scan dest
+  exact layout
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4706,6 +4733,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.armDuring,
     ``Visit.armFree,
     ``Visit.armLocal,
+    ``Visit.armDestination,
     ``Visit.closeArm,
     ``ArmTrace.receiver,
     ``ArmTrace.pending,

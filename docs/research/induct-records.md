@@ -3203,6 +3203,14 @@ handles both earlier and later arms. During.viaValueRun carries the
 result through the enclosing match. The control reads a compatible
 type for the actual checked row and the exact result without a hint.
 
+## Checkpoint 319
+
+Visit.armDestination transports the checked arm's stored type and
+destination to the context installed by translation. Only the caller
+must agree. The proof uses the value scan to supply PartsAt and the
+arm result layout from RowAt. The named payload control reads the
+destination at the path expression's span inside a marked match.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

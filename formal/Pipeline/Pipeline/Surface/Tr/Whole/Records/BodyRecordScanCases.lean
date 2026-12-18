@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordArmSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyExprIndices
 import Pipeline.Surface.Tr.Fuel
 import Pipeline.Surface.Tr.Whole.Records.BodyExprDispatch
@@ -1005,6 +1006,37 @@ theorem Visit.armFree {xs v u pat body a m hint y out}
     exact parent.trans (child.trans (pat.trans ((prefixRecording pre).trans first))).symm
   apply here.noShadow selected trivial
   exact (congrArg (fun flags => flags.2.1 || flags.2.2) same).trans off
+
+/-- Recover the recorded conversion in the installed arm context.
+Caller equality leaves the local bindings and temporary depth free. -/
+theorem Visit.armDestination {xs v u pat body a m hint Δ dst mark} {cx : Cx}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u))
+    (row : BodyExpr.RowAt d xs v.ty raw.ty u w pat body a m hint)
+    (frame : BodyStmt.Frame m Δ cx)
+    (caller : BodyStmt.caller cx = BodyStmt.caller {c with met := mark})
+    (scan : Scanned depth (scanCx cx) n (.value body))
+    (hit : cx.wantAtRec cx.unit body.sp = some dst) :
+    ∃ src, cx.tyAtRec cx.unit body.sp = some src ∧ ConversionPair src dst ∧
+      Front.lay cx.st Front.layDepth dst = some τ ∧ PartsAt cx 64 src dst τ := by
+  obtain ⟨y,out,run,layout⟩ := row.body
+  have saved : c.wantAtRec c.unit body.sp = some dst :=
+    (congrArg (fun q => q.wantAtRec q.unit body.sp) caller.symm).trans hit
+  have same : scanCx cx = scanCx c := by
+    change scanCx (BodyStmt.caller cx) = scanCx c
+    rw [caller]
+    rfl
+  rw [same] at scan
+  obtain ⟨q,base,jobs,_⟩ := contextOf (scanCx c)
+  have site := scannedValueSite base ((jobs _ _ _).mpr scan)
+  have slot := ValueSlot.arm (s := s) expr row run frame.recording
+  obtain ⟨src,stored,pair,target⟩ := here.slotDestination selected trivial slot run
+    frame.recording ((layout st Front.layDepth).trans here.rawLayout) site saved
+  have final : Front.lay cx.st Front.layDepth dst = some τ :=
+    (congrArg (fun q => Front.lay q.st Front.layDepth dst) caller).trans target
+  exact ⟨src,(congrArg (fun q => q.tyAtRec q.unit body.sp) caller).trans stored,pair,final,
+    PartsAt.ofSite site stored saved final⟩
 
 /-- The row's body runs at the installed pattern state. Recover its
 layout, suffix and recording mode without a separate path visit. -/
