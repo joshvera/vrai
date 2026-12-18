@@ -125,15 +125,14 @@ private theorem terminal {r : Check.Res} {e : SExpr}
 
 /-- Generic members select a nullary constructor. The index comes
 from the actual instantiated variant, including a cache hit. -/
-theorem generic {ts name}
+theorem genericTerm {ts name}
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.genericPath p ts (some name)) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
-    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.genericPath p ts (some name)) s)))
+    (clean : resolutionClash c p.span = false)
     (layout : lay st layDepth v.ty = some σ) :
-    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
+    ∃ t, tr (n+2) .empty Γ { c with met := mark }
       (.mk (.genericPath p ts (some name)) s) = .ok ⟨σ,t⟩ := by
-  obtain ⟨room,clean⟩ := scan .generic seen
   obtain ⟨i,raw,m,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
   have intrinsic := trace.intrinsicLayout.trans layout
@@ -145,8 +144,20 @@ theorem generic {ts name}
     obtain ⟨_,_,_,cs,j,_,_,_,decl,found,empty,note⟩ := BodyExpr.genericRun body
     have bound : j < cs.length := (List.findIdx?_eq_some_iff_getElem.mp found).choose
     have hit := terminal frame post body note clean
-    rw [show n-charge c s = n-charge c s-2+2 by omega,unwrapped .member skip]
+    rw [unwrapped .member skip]
     exact constructorTerm post intrinsic hit decl note empty bound
+
+theorem generic {ts name}
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.genericPath p ts (some name)) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.genericPath p ts (some name)) s)))
+    (layout : lay st layDepth v.ty = some σ) :
+    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark }
+      (.mk (.genericPath p ts (some name)) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨room,clean⟩ := scan .generic seen
+  rw [show n-charge c s = n-charge c s-2+2 by omega]
+  exact genericTerm skip run frame tables clean layout
 
 open BodyLayout.PathVisit (home Edge Issue)
 
@@ -210,16 +221,16 @@ private theorem constantTerm {key}
 
 /-- The check writes a constant's name before consulting its type.
 The other successful reads end at the write itself. -/
-theorem plain
+theorem plainTerm
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,z))
     (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
-    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.path p) s)))
-    (layout : lay st layDepth v.ty = some σ) (recorded : BodyExpr.NumericRead c s σ)
-    (child : ConstantChild depth c Γ mark (n-charge c s-2) p s σ) :
-    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨σ,t⟩ := by
-  obtain ⟨room,clean⟩ := scan .plain seen
-  rw [show n-charge c s = n-charge c s-2+2 by omega,unwrapped .simple skip]
+    (clean : resolutionClash c p.span = false)
+    (layout : lay st layDepth v.ty = some σ)
+    (constant : ∀ {key}, c.resAtRec c.unit p.span = some (.const key) →
+      ∃ tm, trPath (n+1) .empty Γ { c with met := mark } p.span s = .ok ⟨σ,tm⟩) :
+    ∃ t, tr (n+2) .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨σ,t⟩ := by
+  rw [unwrapped .simple skip]
   obtain ⟨i,raw,m,rfl,trace⟩ := BodyExpr.traceExpr run
   have body := trace.body
   have intrinsic := trace.intrinsicLayout.trans layout
@@ -248,7 +259,20 @@ theorem plain
       have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
       have hit := read after note (eff.record.trans frame.recording) (eff.cur.trans frame.unit)
         (owner.trans frame.owner) clean
-      exact constantTerm hit seen recorded child
+      exact constant hit
+
+theorem plain
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (run : (Check.exprAt d (.mk (.path p) s) w).run b = .ok (v,z))
+    (frame : BodyExpr.Frame st b Γ c) (tables : RhsTables c b z)
+    (seen : Scanned (depth+1) (scanCx c) n (.value (.mk (.path p) s)))
+    (layout : lay st layDepth v.ty = some σ) (recorded : BodyExpr.NumericRead c s σ)
+    (child : ConstantChild depth c Γ mark (n-charge c s-2) p s σ) :
+    ∃ t, tr (n-charge c s) .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨σ,t⟩ := by
+  obtain ⟨room,clean⟩ := scan .plain seen
+  rw [show n-charge c s = n-charge c s-2+2 by omega]
+  exact plainTerm skip run frame tables clean layout fun hit =>
+    constantTerm hit seen recorded child
 
 end Paths
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt

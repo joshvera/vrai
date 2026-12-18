@@ -1967,6 +1967,21 @@ private def checkPathFields (table : Check.St) (genericDef : _root_.Surface.Type
     | throw <| IO.userError "failed to instantiate the generic field type"
   let .ok (_,warm) := (Check.exprAt 32 val none).run warm
     | throw <| IO.userError "failed to stamp the field constant"
+  -- Return the subject from an irrefutable arm so that the result
+  -- distinguishes the two constructor indices, even on a cache hit.
+  let matched := fun (subject : SExpr) =>
+    let binder := Pattern.mk (.path (name "picked" ⟨1820,1826⟩)) ⟨1820,1826⟩
+    let read := _root_.Surface.Expr.mk (.path (name "picked" ⟨1830,1836⟩)) ⟨1829,1837⟩
+    _root_.Surface.Expr.mk (.match_ subject [.mk binder read ⟨1820,1837⟩]) ⟨1615,1839⟩
+  checkTyped (matched tag) none (.inr (.bool false)) (start := table)
+  for input in [withGeneric,warm] do
+    checkTyped (matched member) none (.inl (.bool false)) (start := input)
+  let .ok (_,post) := (Check.exprAt 32 (matched keyExpr) none).run warm
+    | throw <| IO.userError "constant scrutinee failed to check"
+  let cx := Cx.forCall post 0 "test" "test"
+  let .error "translator: the constant K needs itself" :=
+      tr 16 .empty (fun _ => none) { cx with consts := ["K"] } (matched keyExpr)
+    | throw <| IO.userError "constant scrutinee bypassed the active stack"
   let packet := { warm with
     types := warm.types.push ⟨"Packet",.struct
       [⟨"flag",.bool⟩,⟨"mode",.def_ 0⟩,⟨"value",.def_ 1⟩]⟩
@@ -3081,6 +3096,7 @@ private def checkMatchSubjects (seed : Check.St)
     let .ok _ := tr 2 .empty (fun _ => none) cx tag
       | throw <| IO.userError "singleton nullary constructor did not translate"
     checkPathFields table genericDef member val keyExpr tag
+  IO.println "Checked plain and generic nullary match subjects with fresh and cached instances"
   IO.println "Checked constant, nullary and generic constructor fields in both recording modes"
   IO.println "Checked local, constant and generic initializer paths at separate name and type spans"
   let wrapSite : Span := ⟨1490,1575⟩
@@ -4991,6 +5007,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Paths.localTerm,
   ``BodyStmt.MatchRhs.subjectSuffix,
   ``BodyStmt.MatchRhs.subjectLocal,
+  ``BodyStmt.Paths.plainTerm,
+  ``BodyStmt.Paths.genericTerm,
+  ``BodyStmt.MatchRhs.subjectPath,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

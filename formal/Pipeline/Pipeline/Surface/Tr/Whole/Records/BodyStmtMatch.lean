@@ -1217,11 +1217,44 @@ theorem subjectSuffix {y : V}
         ((((Log.step d).exprAt _ _).run check).trans ((Log.Safe.leave.run leave).trans ih)))
   exact (progress steps).trans ((Log.Safe.exhaustive _ _ _).run done)
 
-/-- Local names are decided at the checker state before the first
-arm, irrespective of names bound by subsequent patterns. -/
-inductive SubjectLeaf (start : St) : SExpr → Prop where
-  | literal {e : SExpr} : RhsLeaf e → SubjectLeaf start e
-  | path {p : _root_.Surface.Path} {s : Span} : BodyRecords.LocalPath start p → SubjectLeaf start (.mk (.path p) s)
+/-- Charge the expression's conversion separately from the name step.
+A successful path scan checks the resolution clash at the inner span. -/
+theorem subjectPath {k : ExprKind} {pos : Span} {y : V}
+    (form : BodyLayout.PathVisit.Form k pos)
+    (frame : BodyExpr.Frame st b Γ c)
+    (first : (Check.exprAt d (.mk k s) none).run b = .ok (y,a))
+    (same : q.toCx = scanCx c)
+    (subject : visit scanDepth q n (.value (.mk k s)) = .ok ())
+    (slot : TypeWrite.Survives c a s)
+    (target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some σ)
+    (rawPath : ∀ {j inner}, (c.wantAtRec c.unit s = none ∨ inner = some (c.unit,s.lo,s.hi)) →
+      BodyLimits.Failure.resolutionClash c pos = false →
+      ∃ term, tr (j+2) .empty Γ { c with met := inner } (.mk k s) = .ok ⟨σ,term⟩) :
+    ∃ term, tr n .empty Γ { c with met := mark } (.mk k s) = .ok ⟨σ,term⟩ := by
+  refine visitedValue same subject first frame slot target ?_
+  intro j inner enough skip
+  cases scanDepth with
+  | zero => contradiction
+  | succ i =>
+    obtain ⟨room,clean⟩ := Paths.visited form subject
+    rw [same] at room clean
+    change 1 < n - charge c s at room
+    change n - charge c s ≤ j at enough
+    rw [show j = j-2+2 by omega]
+    exact rawPath skip clean
+
+/-- Local names are decided before the first arm. A plain constructor
+cannot take the constant branch. Generic members resolve through the
+actual instance, with no recursive value to translate. -/
+inductive SubjectLeaf (start : St) (c : Cx) : SExpr → Prop where
+  | literal {e : SExpr} : RhsLeaf e → SubjectLeaf start c e
+  | path {p : _root_.Surface.Path} {s : Span} :
+      BodyRecords.LocalPath start p → SubjectLeaf start c (.mk (.path p) s)
+  | plain {p : _root_.Surface.Path} {s : Span} :
+      (∀ key, c.resAtRec c.unit p.span ≠ some (.const key)) →
+      SubjectLeaf start c (.mk (.path p) s)
+  | generic {p ts name} {s : Span} :
+      SubjectLeaf start c (.mk (.genericPath p ts (some name)) s)
 
 theorem subjectLocal {p : _root_.Surface.Path} {y : V}
     (path : BodyRecords.LocalPath b p)
@@ -1233,17 +1266,8 @@ theorem subjectLocal {p : _root_.Surface.Path} {y : V}
     (layout : lay c.st layDepth y.ty = some σ)
     (target : ∀ dst, c.wantAtRec c.unit s = some dst → lay c.st layDepth dst = some σ) :
     ∃ term, tr n .empty Γ { c with met := mark } (.mk (.path p) s) = .ok ⟨σ,term⟩ := by
-  refine visitedValue same subject first frame slot target ?_
-  intro j inner enough skip
-  cases scanDepth with
-  | zero => contradiction
-  | succ i =>
-    obtain ⟨room,clean⟩ := Paths.visited .plain subject
-    rw [same] at room clean
-    change 1 < n - charge c s at room
-    change n - charge c s ≤ j at enough
-    rw [show j = j-2+2 by omega]
-    exact Paths.localTerm path skip (by rw [frame.finalState]; exact frame) post first clean layout
+  exact subjectPath .plain frame first same subject slot target fun skip clean =>
+    Paths.localTerm path skip (by rw [frame.finalState]; exact frame) post first clean layout
 
 /-- A selected match-let keeps the first checked operand's address,
 even when later arms also read the subject. At a converted leaf the
@@ -1259,8 +1283,8 @@ theorem subjectLeaf {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel po
     (first : (Check.exprAt d x none).run start = .ok (y,a))
     (same : q.toCx = scanCx c)
     (subject : visit scanDepth q n (.value x) = .ok ())
-    (layout : lay c.st layDepth y.ty = some σ) (post : RhsSuffix c a)
-    (leaf : SubjectLeaf start x) :
+    (layout : lay c.st layDepth y.ty = some σ) (tables : RhsTables c start a)
+    (leaf : SubjectLeaf start c x) :
     ∃ term, tr n .empty Γ { c with met := mark } x = .ok ⟨σ,term⟩ := by
   have full : ValueRun (d+1) start (.mk (.match_ x arms) s) w z := ⟨v,.inl run⟩
   obtain ⟨slot,q',saved,unit,key⟩ := here.rhsAddress selected beginRhs run trivial
@@ -1270,7 +1294,16 @@ theorem subjectLeaf {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel po
     | literal lit =>
       exact lit.visitedTerm same subject first frame slot (by rw [← frame.finalState]; exact layout) target
     | path localPath =>
-      exact subjectLocal localPath frame post first same subject slot layout target
+      exact subjectLocal localPath frame tables.toRhsSuffix first same subject slot layout target
+    | plain other =>
+      refine subjectPath .plain frame first same subject slot target ?_
+      intro j inner skip clean
+      exact Paths.plainTerm skip first frame tables clean (by rw [← frame.finalState]; exact layout)
+        fun hit => (other _ hit).elim
+    | generic =>
+      refine subjectPath .generic frame first same subject slot target ?_
+      intro j inner skip clean
+      exact Paths.genericTerm skip first frame tables clean (by rw [← frame.finalState]; exact layout)
   intro dst want
   obtain ⟨_,_,hc⟩ := here.checked
   obtain ⟨history⟩ := checkedHistory hc
@@ -1319,8 +1352,8 @@ at the checked visits. The result exposes the translated heads and
 bodies needed by dispatch. -/
 theorem Inputs.replay {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel}
     {base : Cx} {y : V} {start : St}
-    (children : Inputs scanDepth c Γ (n+2) d start x arms s w τ (¬ SubjectLeaf start x))
-    (provided : SubjectLeaf start x → ∃ term, tr (n+1) .empty Γ c x = .ok ⟨σ,term⟩)
+    (children : Inputs scanDepth c Γ (n+2) d start x arms s w τ (¬ SubjectLeaf start base x))
+    (provided : SubjectLeaf start base x → ∃ term, tr (n+1) .empty Γ c x = .ok ⟨σ,term⟩)
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act dep b xs tail fuel Γ base)
     (context : c.st = base.st ∧ c.unit = base.unit)
@@ -1346,7 +1379,7 @@ theorem Inputs.replay {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel}
   have after := frame.transport (BodyExpr.exprPreserves first)
   obtain ⟨recurse,branches⟩ :=
     children run valid slots fresh frame after first schedule same subject layout all plan
-  obtain ⟨term,child⟩ := (Classical.em (SubjectLeaf start x)).elim provided recurse
+  obtain ⟨term,child⟩ := (Classical.em (SubjectLeaf start base x)).elim provided recurse
   have work := branches term child
   obtain ⟨le,state,val⟩ :=
     (Index.step d).exprAt _ none Index.Good.none (Index.Extent.refl _) valid.1 first
@@ -1372,7 +1405,7 @@ expression trace. In an action it also fixes the negative action probe.
 The declaration row used by replay comes from this same checker run. -/
 theorem Inputs.replayLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel pos}
     {y : V} {start : St}
-    (children : Inputs scanDepth { c with met := mark } Γ (n+2) d start x arms s w τ (¬ SubjectLeaf start x))
+    (children : Inputs scanDepth { c with met := mark } Γ (n+2) d start x arms s w τ (¬ SubjectLeaf start c x))
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act (if act then (d+3)+1 else d+3) b
       (.let_ p ann (.mk (.match_ x arms) s) pos :: xs) tail fuel Γ c)
@@ -1412,7 +1445,8 @@ theorem Inputs.replayLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail fu
   have all : ArmVisits c start m x s arms := visits eq run trace.body frame tables valid slots
   have rows : TypeRows q.toCx m := by rw [eq]; exact tables.during.rows
   have post := subjectSuffix trace.body first schedule tables.toRhsSuffix
-  have provided := subjectLeaf (mark := mark) selected here beginRhs run frame first eq subject layout post
+  have provided := subjectLeaf (mark := mark) selected here beginRhs run frame first eq subject layout
+    { tables with toRhsSuffix := post }
   exact children.replay provided selected here ⟨rfl,rfl⟩ slot trace valid slots tags
     ⟨scope.active,scope.separate,scope.spare,scope.self,scope.locals,scope.flat⟩
     ⟨⟨frame.scope.receiver,frame.scope.visible⟩,rfl,frame.unit,frame.owner,frame.recording,frame.ordinary⟩
@@ -1458,7 +1492,7 @@ private theorem scannedSubject {y : V} (mark : Option (Nat × Nat × Nat))
 subject scan, dispatch plan and matching scope from the reached let. -/
 theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail fuel pos}
     {start : St}
-    (children : Inputs (scanDepth+1) { c with met := mark } Γ (n-charge c s) d start x arms s w τ (¬ SubjectLeaf start x))
+    (children : Inputs (scanDepth+1) { c with met := mark } Γ (n-charge c s) d start x arms s w τ (¬ SubjectLeaf start c x))
     (selected : BodyLimits.roots st = .ok rs)
     (here : StmtReached rs act (if act then (d+3)+1 else d+3) b
       (.let_ p ann (.mk (.match_ x arms) s) pos :: xs) tail fuel Γ c)

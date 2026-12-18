@@ -1485,6 +1485,15 @@ outer type and conversion. The control binds `item` outside the match.
 The second arm shadows it and supplies the type of the first arm's
 empty set. Both Boolean inputs evaluate in both recording modes.
 
+Plain paths with no recorded constant and generic members are also
+in `SubjectLeaf`. `subjectPath` splits the name step from the outer
+conversion charge. `plainTerm` uses the committed constructor index and
+the retained declaration, and `genericTerm` uses the instance returned
+by the checker. Neither relies on an unchanged global constructor table.
+An arm that returns its binding distinguishes `Quiet` at index one from
+`Maybe<Int>::Absent` at index zero, including on instance reuse. A
+constant on the active stack still fails inside the same match.
+
 `MatchRhs.Inputs` still needs scrutinees outside `SubjectLeaf` at selected
 lets, all scrutinees for nested field matches, the scoped body terms at
 reached ordered heads and the selected flat bodies under their payload
