@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyCollectionSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -124,12 +125,10 @@ inductive Remaining (c : ScanCx) (j : Nat) (leaf : Child) : Prop where
       (read : BodyLimits.typed c x.sp = some ty) (visit : ValueArms.Visit c d ty q body)
       (parent : ValueRecording c (.mk (.match_ x xs) s))
       (path : ChildPath k (.expected c n body) j leaf) : Remaining c j leaf
-  | setItem {n k pos x xs child} (ok : ValueRecording c (.mk (.set (x :: xs)) pos))
-      (item : CollectionLiteral.Entry c n (.values .set (x :: xs)) child)
-      (path : ChildPath k child j leaf) : Remaining c j leaf
   | child {i : Nat} {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
+      (notLiteral : ∀ a : CollectionLiteral, kind ≠ a.kind)
       (edge : ChildEdge i (.job c n (.value (.mk kind sp))) k child)
       (path : ChildPath k child j leaf) : Remaining c j leaf
 
@@ -158,7 +157,11 @@ theorem memberChild {x y sp k child} (ok : ValueRecording c (.mk (.binary .in_ x
       cases flag
       · exact ih (Nat.lt_succ_self _) hit path
       · exact next hit path
-  | entry row => cases source with | literal hit => exact .setItem hit row path
+  | entry row =>
+    cases source with
+    | literal hit =>
+      obtain ⟨_,_,item,rest⟩ := CollectionLiteral.itemRecording hit row path gap
+      exact ih (Nat.lt_succ_self _) item rest
 
 theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok c.st)
     (path : ChildPath i (.job c n (.value e)) j leaf)
@@ -196,8 +199,12 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
       by_cases member : ∃ l r, kind = .binary .in_ l r
       · obtain ⟨l,r,rfl⟩ := member
         exact memberChild ok edge rest gap fun lt hit tail => ih _ lt hit tail
+      by_cases literal : ∃ a : CollectionLiteral, kind = a.kind
+      · obtain ⟨rfl,_,rfl,entry⟩ := CollectionLiteral.fromEdge literal edge
+        obtain ⟨_,_,item,tail⟩ := CollectionLiteral.itemRecording ok entry rest gap
+        exact ih _ (Nat.lt_succ_self _) item tail
       exact .child ok (fun x xs eq => branch ⟨x,xs,eq⟩) form
-        (fun l r eq => member ⟨l,r,eq⟩) edge rest
+        (fun l r eq => member ⟨l,r,eq⟩) (fun a eq => literal ⟨a,eq⟩) edge rest
 
 end ValueRecording
 
