@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyChoiceInput
+import Pipeline.Surface.Tr.Whole.Records.BodySetInput
 
 /-! F0019, #440. The action forms that branch, sequence or draw.
 The condition goes through the expected-type visit.
@@ -6,7 +6,7 @@ A random outcome is a value block. Its domain runs first. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLayout
 open _root_.Surface
 open BodyLimits (Problem ScanCx splitRun directValue)
-open BodyLimits.Failure (visit expected choiceRun choiceBody ChoiceMap choiceOrdinary setInput)
+open BodyLimits.Failure (visit expected choiceRun choiceBody ChoiceMap choiceOrdinary setInput typeSize)
 
 inductive ControlChild (c : ScanCx) (n : Nat) : Expr → Child → Prop where
   | block : ControlChild c n (.mk (.block b) s) (.job c n (.block true b))
@@ -19,14 +19,23 @@ inductive ControlChild (c : ScanCx) (n : Nat) : Expr → Child → Prop where
   | pick {bs : List Binder} (item : (b,i) ∈ bs.zipIdx) (shape : ChoiceMap b keys vals)
       (edge : PickChild c (n-i-1) keys vals next) :
       ControlChild c n (.mk (.any bs body) s) next
+  | domainValue {bs : List Binder} (item : (.mk q (.in_ x) pos,i) ∈ bs.zipIdx)
+      (plain : ¬ ∃ keys vals, ChoiceMap (.mk q (.in_ x) pos) keys vals) :
+      ControlChild c n (.mk (.any bs body) s) (.job c (n-i-2) (.value x))
   | choice : ControlChild c n (.mk (.any bs (.block b)) s) (.job c (n-bs.length-1) (.block true b))
   | arm (mem : z ∈ x :: ys) :
       ControlChild c n (.mk (.any bs (.arms (x :: ys))) s) (.job c (n-bs.length-1) (.action z))
 
 inductive ControlRest (d : Nat) (c : ScanCx) (n : Nat) (p : Problem) : Expr → Prop where
   | matching : ControlRest d c n p (.mk (.match_ x arms) s)
-  | input {bs : List Binder} (item : (b,i) ∈ bs.zipIdx) (plain : ¬ ∃ keys vals, ChoiceMap b keys vals)
-      (bad : setInput d c (n-i) b = .error p) : ControlRest d c n p (.mk (.any bs body) s)
+  | missing {bs : List Binder} (item : (.mk q dom pos,i) ∈ bs.zipIdx)
+      (plain : ¬ ∃ keys vals, ChoiceMap (.mk q dom pos) keys vals)
+      (loc : Located c z p) (kind : p.kind = .missingRecord)
+      (why : SetIssue c (n-i) q pos z .missingRecord) : ControlRest d c n p (.mk (.any bs body) s)
+  | typed {bs : List Binder} (item : (.mk q (.type te) pos,i) ∈ bs.zipIdx)
+      (read : c.patTyRec c.unit q.sp = some ty)
+      (bad : typeSize (valueAt d) c pos (n-i-2) ty = .error p) :
+      ControlRest d c n p (.mk (.any bs body) s)
 
 inductive EmptyChoice (n : Nat) : Expr → Prop where
   | spent {bs : List Binder} (short : n ≤ bs.length) : EmptyChoice n (.mk (.any bs (.arms [])) s)
@@ -35,6 +44,9 @@ inductive ChoiceFault (c : ScanCx) (n : Nat) : Expr → Span → BodyLimits.Tag 
   | empty {x : Expr} (why : EmptyChoice n x) : ChoiceFault c n x x.sp .bodyFuel
   | pick {bs : List Binder} (item : (b,i) ∈ bs.zipIdx) (shape : ChoiceMap b keys vals)
       (why : PickFault c (n-i-1) keys t) : ChoiceFault c n (.mk (.any bs body) s) keys.sp t
+  | binder {bs : List Binder} (item : (.mk q dom pos,i) ∈ bs.zipIdx)
+      (plain : ¬ ∃ keys vals, ChoiceMap (.mk q dom pos) keys vals)
+      (why : SetIssue c (n-i) q pos z (.limit t)) : ChoiceFault c n (.mk (.any bs body) s) z t
 
 variable {c : ScanCx} {d n : Nat} {x y : Expr} {b : Block} {s : Span} {name : Ident}
   {child : Child} {p : Problem}
@@ -71,6 +83,11 @@ theorem ControlChild.passes (edge : ControlChild c n x child)
     have pass := inputPass item ok
     rw [shape.run] at pass
     exact edge.passes pass
+  | domainValue item plain =>
+    have pass := inputPass item ok
+    rw [choiceOrdinary plain] at pass
+    obtain ⟨_,_,tail⟩ := (setPassed (splitRun pass).choose_spec.1).2
+    exact tail
   | choice =>
     rw [choiceRun] at ok
     exact (splitRun ok).choose_spec.2
@@ -95,6 +112,10 @@ theorem ChoiceFault.rejects {loc tag} (why : ChoiceFault c n x loc tag) :
   intro ok
   cases why with
   | empty why => exact why.rejects ok
+  | binder item plain why =>
+    have pass := inputPass item ok
+    rw [choiceOrdinary plain] at pass
+    exact (setPassed (splitRun pass).choose_spec.1).1 why
   | pick item shape why =>
     have pass := inputPass item ok
     rw [shape.run] at pass
@@ -137,8 +158,21 @@ theorem controlFailure (other : directValue x.k = false) (plain : ¬ IsCall x)
         exact .inr (.inl ⟨_,.pick item shape edge,child⟩)
       rw [choiceOrdinary map] at input
       rcases failedBind input with bad | ⟨_,_,impossible⟩
-      · exact .inr (.inr (.input item map bad))
-      contradiction
+      case inr => contradiction
+      obtain ⟨q,dom,pos⟩ := b
+      rcases setFailed bad with ⟨z,loc,why⟩ | ⟨ty,read,tail⟩
+      · rcases why.kinds with miss | ⟨t,eq⟩
+        · rw [miss] at why
+          exact .inr (.inr (.missing item map loc miss why))
+        rw [eq] at why
+        exact .inl ⟨_,_,loc,eq,.binder item map why⟩
+      cases dom with
+      | in_ => exact .inr (.inl ⟨_,.domainValue item map,tail⟩)
+      | type =>
+        rw [BodyLimits.Failure.setTail] at tail
+        rcases failedBind tail with fail | ⟨_,_,impossible⟩
+        · exact .inr (.inr (.typed item read fail))
+        contradiction
     cases body with
     | block => exact .inr (.inl ⟨_,.choice,rest⟩)
     | arms xs =>

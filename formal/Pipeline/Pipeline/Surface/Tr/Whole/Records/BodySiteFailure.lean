@@ -105,7 +105,7 @@ inductive SiteLimit (a : Cx) (sp : Span) (depth : Nat) : BodyLimits.Tag → Prop
       (other : (w != .nat) = true) (path : Comparison depth t w) :
       SiteLimit a sp depth .natDepth
 
-private theorem typeFailure {table : Check.TypeSite}
+theorem typeFailure {table : Check.TypeSite}
     (bad : typeSite c s table = .error p) :
     Located c s p ∧ p.kind = .limit .siteConflict ∧ TypeConflict c s table := by
   letI : Decidable (TypeConflict c s table) := by unfold TypeConflict; dsimp only; infer_instance
@@ -255,7 +255,7 @@ theorem Diagnosis.missing {kind} (why : Diagnosis st t kind {depth := d, checks 
   · exact faultMissing fault (Nat.le_refl _) (by intro _ mem; contradiction)
   · exact depth.missing
 
-private theorem clean {table} (ok : typeSite c s table = .ok ()) : ¬ TypeConflict c s table := by
+theorem TypeConflict.excluded {table} (ok : typeSite c s table = .ok ()) : ¬ TypeConflict c s table := by
   letI : Decidable (TypeConflict c s table) := by unfold TypeConflict; dsimp only; infer_instance
   change (if TypeConflict c s table then _ else pure ()) = _ at ok
   split at ok <;> first | contradiction | assumption
@@ -273,8 +273,8 @@ theorem SiteLimit.rejects {tag} (why : SiteLimit c s 64 tag) : site c s ≠ .ok 
   cases why with
   | conflict table used bad =>
     rcases used with rfl | rfl
-    · exact clean expr bad
-    · exact clean want bad
+    · exact TypeConflict.excluded expr bad
+    · exact TypeConflict.excluded want bad
   | instanceClash bad => rw [clash] at bad; contradiction
   | shape read why =>
     rw [read] at rest

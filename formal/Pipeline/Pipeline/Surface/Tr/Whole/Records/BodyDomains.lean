@@ -203,4 +203,45 @@ def domains (visit : ValueVisit) (c : ScanCx) (fuel : Nat) (mode : Mode) (bs : L
         | .ok (.closed _) => pure ()
   return true
 
+namespace Failure
+
+/-- Expose the domain size probe only at the entry used by a type binder. -/
+def typeSize (v : ValueVisit) (c : ScanCx) (s : Span) (n : Nat) (t : CTy) :=
+  sizeOfDomain v c s n .typeDom t
+
+def setTail (v : ValueVisit) (c : ScanCx) (s : Span) (n : Nat) (t : CTy) :
+    Domain → Result
+  | .type _ => do let _ ← typeSize v c s n t
+  | .in_ x => v c n x
+
+def setBinder (v : ValueVisit) (c : ScanCx) (n : Nat) (p : Pattern)
+    (dom : Domain) (s : Span) : Result := do
+  budget c s n "binder"
+  typeSite c p.sp .pattern
+  let some t := c.patTyRec c.unit p.sp | missing c p.sp "binder type"
+  layout c p.sp t
+  if (simple p).isNone then pattern c true (n-1) t p
+  setTail v c s (n-2) t dom
+
+theorem singletonRun {v : ValueVisit} {c : ScanCx} {n : Nat} {p : Pattern}
+    {dom : Domain} {s : Span} :
+    domains v c n .set [.mk p dom s] = (do setBinder v c n p dom s; pure true) := by
+  simp only [domains,List.zipIdx_cons,List.zipIdx_nil,List.forIn_cons,List.forIn_nil,
+    Nat.sub_zero,setBinder,bind_assoc,show (Mode.set == Mode.sequence) = false from rfl,
+    show (Mode.set == Mode.sum) = false from rfl,show (Mode.set == Mode.union) = false from rfl,
+    Bool.false_and,Bool.false_eq_true,↓reduceIte]
+  congr 2
+  funext _
+  congr 2
+  funext _
+  split <;> try rfl
+  cases dom with
+  | type =>
+    split <;> simp only [setTail,typeSize,bind_assoc,pure_bind]
+  | in_ =>
+    split <;> simp only [setTail,bind_assoc] <;>
+      split <;> simp only [bind_assoc,pure_bind]
+
+end Failure
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits
