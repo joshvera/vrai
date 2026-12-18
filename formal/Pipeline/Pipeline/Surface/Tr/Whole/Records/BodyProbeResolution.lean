@@ -84,12 +84,17 @@ private theorem inactive (s : St) : ∃ k : Focus, State k s ∧ ¬ k.live := by
     have le := List.le_max_of_mem (show s.cur ∈ us from List.mem_cons_self)
     exact Nat.not_succ_le_self _ (Nat.le_trans (Nat.le_of_eq hit.1.symm) le)⟩
 
-theorem exprOwner {d e w} : Preserves (Check.exprAt d e w) := by
-  intro b v z run
+theorem inactiveOwner {b z : St}
+    (keep : ∀ {k : Focus}, ¬ k.live → State k b → State k z) : owner z = owner b := by
   obtain ⟨k,h,off⟩ := inactive b
-  have after := ((Slots.step d).exprAt _ _ (Or.inr (fun l => (off l).elim)) h run).1
+  have after := keep off h
   have eq := after.mode.trans h.mode.symm
   exact congrArg (fun m : Mode => (m.within,m.instance_ || m.synthetic)) eq
+
+theorem exprOwner {d e w} : Preserves (Check.exprAt d e w) := by
+  intro b v z run
+  exact inactiveOwner fun {_} off h =>
+    ((Slots.step d).exprAt _ _ (Or.inr (fun l => (off l).elim)) h run).1
 
 end PathVisit
 

@@ -1947,25 +1947,38 @@ last two reads are below the block tail, beyond both bindings. -/
     ctors := .ofList [("A",[(1,0)])] }
   let .ok (_,bound) := (do
       Check.bind "b" .bool
+      Check.bind "q" .bool
       Check.bind "r" (.def_ 0)).run st
     | throw <| IO.userError "failed to bind literal inputs"
   let read := fun name i => Expr.mk (.path ⟨[⟨name,i,i+1⟩],⟨i,i+1⟩⟩) ⟨i,i+1⟩
-  let rows : List RecordVisit.Row := [(⟨"a",4,5⟩,some (read "b" 7)),(⟨"b",10,11⟩,none),
-    (⟨"c",13,14⟩,some (read "b" 16))]
+  let rows (clash : Bool) : List RecordVisit.Row := [(⟨"a",4,5⟩,some (read "b" 7)),(⟨"b",10,11⟩,none),
+    (⟨"c",13,14⟩,some (read "q" (if clash then 10 else 16)))]
   for (name,base) in [("R",some (read "r" 21)),("A",none)] do
-    let root := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] rows base) ⟨0,24⟩
-    let .ok (_,z) := (Check.exprAt 40 root none).run bound
-      | throw <| IO.userError s!"failed to check {name} literal"
-    let cx := { emptyContext with st := z, key := "caller" }
-    let .ok () := visit 32 cx 64 (.value root)
-      | throw <| IO.userError s!"failed to scan {name} literal"
-    for i in [7,10,16] ++ (if base.isSome then [21] else []) do
-      let erased := {cx with st := {z with resAt := z.resAt.erase (0,i,i+1)}}
-      let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 erased 64 (.value root)
-        | throw <| IO.userError s!"missed erased literal input {name} at {i}"
-      unless sp == Span.mk i (i+1) do
-        throw <| IO.userError s!"wrong missing literal site for {name} at {i}"
+    for (mono,syn) in [(false,false),(true,false),(false,true)] do
+      let start := {bound with within := some "caller", inMono := mono, synthetic := syn}
+      for clash in [false,true] do
+        let root := Expr.mk (.struct ⟨[⟨name,0,1⟩],⟨0,1⟩⟩ [] (rows clash) base) ⟨0,24⟩
+        let .ok (_,z) := (Check.exprAt 40 root none).run start
+          | throw <| IO.userError s!"failed to check {name} literal"
+        let cx := { emptyContext with st := z, key := "caller" }
+        let scan := visit 32 cx 64 (.value root)
+        if clash then
+          let .error ⟨.limit .siteConflict,0,"caller",⟨10,11⟩,_⟩ := scan
+            | throw <| IO.userError s!"later {name} field silently changed shorthand resolution"
+        else
+          let some (.local_ "b") := BodyLimits.resolved cx ⟨10,11⟩
+            | throw <| IO.userError s!"lost {name} shorthand after later visits"
+          let .ok () := scan | throw <| IO.userError s!"failed to scan {name} literal"
+          for i in [7,10,16] ++ (if base.isSome then [21] else []) do
+            let erased := {z with
+              resAt := z.resAt.erase (0,i,i+1)
+              monoRes := z.monoRes.erase ("caller",0,i,i+1)}
+            let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 {cx with st := erased} 64 (.value root)
+              | throw <| IO.userError s!"missed erased literal input {name} at {i}"
+            unless sp == Span.mk i (i+1) do
+              throw <| IO.userError s!"wrong missing literal site for {name} at {i}"
   IO.println "Checked mixed literal fields and final spread recordings in checker order"
+  IO.println "Checked ordinary, specialized and synthetic shorthand resolution and collisions"
 
 end Bindings
 
@@ -2076,6 +2089,9 @@ end Bindings
     ``ActionPredicate.Origin.noFallback,
     ``RecordVisit.trace, ``RecordVisit.Visits.progress, ``RecordVisit.Visits.safe, ``RecordVisit.Visits.select,
     ``RecordVisit.recorded, ``RecordVisit.edgeOf, ``RecordVisit.descend,
+    ``PathVisit.inactiveOwner, ``RecordVisit.ShortRun.frame, ``RecordVisit.Visits.ownerEq,
+    ``RecordVisit.Visits.shorthand, ``RecordVisit.committedShorthand, ``RecordVisit.noMissingShorthand,
+    ``RecordVisit.remaining,
     ``ValueRecording.paired, ``ValueRecording.lookup, ``ValueRecording.descend,
     ``BodyHistory.Slots.atIntrinsic, ``BodyHistory.Slots.Write.active,
     ``BodyHistory.Slots.Committed.read, ``InsideValue.intrinsic, ``Operand.intrinsicInterval,

@@ -32,8 +32,10 @@ inductive ShortIssue (c : ScanCx) (n : Nat) (x : Ident) (t : Check.Ty) : BodyLim
   | comparison (hit : resolved c x.span = some (.local_ name)) (nested : natNested t = true)
       (read : typed c x.span = some src) (why : Comparison 64 src t) :
       ShortIssue c n x t (.limit .natDepth)
-  | unresolved (miss : resolved c x.span = none) : ShortIssue c n x t .missingRecord
-  | function (hit : resolved c x.span = some (.fn key)) : ShortIssue c n x t .missingRecord
+  | unresolved (clean : resolutionClash c x.span = false) (miss : resolved c x.span = none) :
+      ShortIssue c n x t .missingRecord
+  | function (clean : resolutionClash c x.span = false) (hit : resolved c x.span = some (.fn key)) :
+      ShortIssue c n x t .missingRecord
 
 variable {c : ScanCx} {d n : Nat} {x : Ident} {t : Check.Ty} {p : Problem}
   {kind : BodyLimits.Kind} {child : Child}
@@ -51,7 +53,7 @@ theorem ShortIssue.rejects (why : ShortIssue c n x t kind) : shorthand c n x t �
   simp only [Bind.bind,Except.bind] at ok
   cases why with
   | conflict clash => exact clean clash
-  | constant hit | atom hit | unresolved hit | function hit => rw [hit] at ok; contradiction
+  | constant hit | atom hit | unresolved _ hit | function _ hit => rw [hit] at ok; contradiction
   | constructor hit zero => rw [hit,zero] at ok; contradiction
   | untyped hit nested miss =>
     simp only [hit,nested,miss,↓reduceIte] at ok
@@ -67,16 +69,17 @@ theorem shortFailure (bad : shorthand c n x t = .error p) :
   · cases bad
     exact ⟨⟨rfl,rfl,rfl⟩,.conflict (by assumption)⟩
   simp only [Bind.bind,Except.bind] at bad
+  have clean : resolutionClash c x.span = false := Bool.eq_false_iff.mpr (by assumption)
   cases hit : resolved c x.span with
   | none =>
     rw [hit] at bad
     cases bad
-    exact ⟨⟨rfl,rfl,rfl⟩,.unresolved hit⟩
+    exact ⟨⟨rfl,rfl,rfl⟩,.unresolved clean hit⟩
   | some res =>
     cases res <;> rw [hit] at bad
     case const => cases bad; exact ⟨⟨rfl,rfl,rfl⟩,.constant hit⟩
     case atom => cases bad; exact ⟨⟨rfl,rfl,rfl⟩,.atom hit⟩
-    case fn => cases bad; exact ⟨⟨rfl,rfl,rfl⟩,.function hit⟩
+    case fn => cases bad; exact ⟨⟨rfl,rfl,rfl⟩,.function clean hit⟩
     case ctor =>
       dsimp only at bad
       unfold budget at bad
