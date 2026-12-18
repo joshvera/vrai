@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 285
+# F0019 expression induction, #440 checkpoint 286
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 286, discharge receiver layout agreement at retry
+
+`GetterSite.parameterLayout` identifies the actual declared
+parameter with the receiver id. `GetterSite.inlineTerm` now uses
+the receiver layout directly in the recursive binding, replay
+environment and retry block. `derivedField` still needs computed
+receiver replay, body translation and the inactive return or retry
+branches. 15 open.
 
 ### Checkpoint 285, getter parameter identity in the selected model
 

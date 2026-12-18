@@ -419,6 +419,22 @@ theorem GetterSite.retry {ρ σ τ fn home t} {i e hint k}
     GetterInline.retryScan call decl.item sig receiver param layout localUnit path.pureCaller.1 active
   exact ⟨ret,arg,paid,j,close replay,seen⟩
 
+/-- The scanner's parameter and the translated receiver share the
+same nominal type, hence the same layout even on recursive retry. -/
+theorem GetterSite.parameterLayout {ρ fn home t}
+    (site : GetterSite c d b x f v z n id key ρ)
+    (checked : ∃ g m, Check.checkModel g m true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (finalState : c.st = st)
+    (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩)
+    (receiver : fn.selfParam.isSome = true) (empty : fn.params = []) :
+    t = .def_ id ∧ Front.lay c.st Front.layDepth t = some ρ := by
+  have own := site.owner checked selected finalState
+  subst st
+  obtain ⟨_,_,ok⟩ := checked
+  obtain ⟨history⟩ := checkedHistory ok
+  obtain rfl := GetterOwner.parameter history selected own decl receiver empty
+  exact ⟨rfl,site.layout⟩
+
 /-- Reduce a visited field to the callee block and return conversion.
 An already active predicate takes the retry route immediately. An
 inactive getter can also request a retry from within its body. -/
@@ -426,7 +442,8 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
     (site : GetterSite c d b x f v z n id key ρ)
     (decl : Declaration c.st key fn home ⟨[t],false,v.ty⟩)
     (receiver : fn.selfParam.isSome = true) (empty : fn.params = [])
-    (path : ValuePath rs c (i+2) b e hint k) (finalState : c.st = st)
+    (path : ValuePath rs c (i+2) b e hint k) (selected : BodyLimits.roots st = .ok rs)
+    (finalState : c.st = st)
     (layout : Front.lay st Front.layDepth v.ty = some τ) (recv : Tm Φ Γ ρ)
     (retry : ∀ j, BodyLimits.Scanned j c (n-1) (.value x) →
       (¬ BodyRecords.DirectOperand b x →
@@ -436,15 +453,14 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
       let done := ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩
       let a := GetterInline.scope c key home
       (home = c.unit → key = c.key → t = rs.state → v.ty = .bool →
-        ∀ σ j, Front.lay c.st Front.layDepth t = some σ → 4 < n →
+        ∀ j, 4 < n →
           BodyLimits.Scanned j c (n-1) (.value x) →
           BodyLimits.Failure.visit j
-            {BodyLimits.Failure.callScope c key fn home with recs := [(key,σ,τ)]}
+            {BodyLimits.Failure.callScope c key fn home with recs := [(key,ρ,τ)]}
             (n-4) (.block false fn.body) = .ok () →
-          ρ = σ ∧
           (¬ BodyRecords.DirectOperand b x →
-            ∃ u, tr (n-1) (Φ.extend key σ τ) Γ c x = .ok ⟨ρ,u⟩) ∧
-          GetterInline.RetryTerm (n-4) Φ Γ c key home σ τ fn.body) ∧
+            ∃ u, tr (n-1) (Φ.extend key ρ τ) Γ c x = .ok ⟨ρ,u⟩) ∧
+          GetterInline.RetryTerm (n-4) Φ Γ c key home ρ τ fn.body) ∧
       (∀ j, GetterInline.Inactive c key home → 2 < n →
         BodyLimits.Failure.visit j
           (BodyLimits.Failure.callScope (if home != c.unit then {c with stack := [], recs := []} else c)
@@ -453,7 +469,8 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
           (GetterInline.ReturnScan c key home v.ty fn.body ∧
             GetterInline.BodyTerm (n-2) a recv fn.body τ))) :
     ∃ b, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,b⟩ := by
-  obtain ⟨_,⟨σ,param⟩,foreign,bodyScan⟩ := site.checks decl receiver
+  obtain ⟨_,_,foreign,bodyScan⟩ := site.checks decl receiver
+  have param := (site.parameterLayout path.checkedModel selected finalState decl receiver empty).2
   obtain ⟨ps,sig⟩ := site.signature
   have one := decl.callable
   rw [sig] at one
@@ -462,7 +479,7 @@ theorem GetterSite.inlineTerm {Φ : FnTyEnv} {Γ : TyEnv} {ρ τ : Ty} {fn home 
   rcases site.routes decl path finalState bodyScan with
     ⟨localUnit,same,state,boolean⟩ | ⟨off,room,j,seen⟩
   · obtain ⟨ret,arg,room,j,second,block⟩ := site.retry decl receiver path param layout localUnit same
-    obtain ⟨rfl,computed,term⟩ := rest.1 localUnit same state boolean σ j param room second block
+    obtain ⟨computed,term⟩ := rest.1 localUnit same state boolean j room second block
     have replay := retry j second computed
     have left : n-1 = n-4+3 := by omega
     rw [left] at replay
