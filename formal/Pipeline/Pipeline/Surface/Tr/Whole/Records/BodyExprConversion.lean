@@ -1485,6 +1485,35 @@ inductive OrderedHints (l r : SExpr) (out base : Check.Ty) :
   | index {s key} (dom : Domain out base key) :
       OrderedHints l r out base (.mk (.index l r) s) none (some key)
 
+/-- Keep the result computation separate from the two operand runs.
+The pair may have changed the operand values at the join. Its output
+state is exactly the input to the binary operation. -/
+inductive BinaryResult (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St)
+    (l r : SExpr) (i : Nat) (mid : St) : SExpr → Prop where
+  | checked {op s raw a p y} (levels : d = i+6) (kind : UsesPair op l w)
+      (trace : Trace (i+4) b (.mk (.binary op l r) s) w raw a v z)
+      (pair : (Check.pairAt (i+1) l r).run b = .ok ((p,y),mid))
+      (post : (Check.binaryValuesAt (i+1) op p y s).run mid = .ok (raw,a)) :
+      BinaryResult d b w v z l r i mid (.mk (.binary op l r) s)
+
+/-- The final owner comes from the whole expression. Transport a
+cache entry from the pair exit through both subsequent computations. -/
+theorem BinaryResult.interval {l r i mid}
+    (result : BinaryResult d b w v z l r i mid x) :
+    BodyLayout.Operand.Pair l r x ∧ Pass.Progress true mid z ∧
+    BodyLayout.PathVisit.owner z = BodyLayout.PathVisit.owner b ∧
+    (∀ {name ty}, ConstantCache.Has name ty mid → ConstantCache.Has name ty z) := by
+  cases result with
+  | @checked op pos raw a p arg _ _ trace _ post =>
+    have full := trace.continuation.choose_spec.2.2
+    have run : BodyLayout.ValueRun (i+4) b (.mk (.binary op l r) pos) w z := ⟨v,.inl full⟩
+    have later := (run.afterBody trace.body).1
+    have combine := ((Pass.step (i+1)).binaryValuesAt _ _ _ _).progress (b := true) post
+    refine ⟨.binary,combine.trans later,BodyLayout.PathVisit.exprOwner full,?_⟩
+    intro name ty hit
+    exact ConstantCache.throughResult trace
+      ((ConstantCache.step name ty (i+1)).binaryValuesAt _ _ _ _ hit post)
+
 structure PairChecks (d : Nat) (b : St) (parent : SExpr) (w : Option Check.Ty) (v : V) (z : St)
     (l r : SExpr) (i : Nat) (wl wr : Option Check.Ty) (lv : V) (a : St) (rv : V) (mid : St) : Prop where
   levels : d = i+3
