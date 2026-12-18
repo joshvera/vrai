@@ -2203,6 +2203,23 @@ example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
   have inner := (laws.field roots here fits scan hit go).resolve_left stored
   exact (here.converted (Φ := Φ) roots trivial hit inner).2
 
+-- A self receiver need not have a source local. Neither the
+-- operand translation nor a missing conversion is supplied here.
+open TypedTLA in
+example {st : Check.St} {rs : BodyLimits.RequestRoots st} {Φ : FnTyEnv}
+    {d b x j pos s w raw mid result after fuel Γ c τ depth n dst}
+    (here : Visit rs (d+1) b (.mk (.component (.mk .selfValue x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (roots : BodyLimits.roots st = .ok rs)
+    (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) (n+1)
+      (.value (.mk (.component (.mk .selfValue x) j pos) s)))
+    (hit : c.wantAtRec c.unit s = some dst) :
+    BodyExpr.Ready (n+1) Φ Γ c (.mk (.component (.mk .selfValue x) j pos) s) τ := by
+  apply here.converted roots trivial hit
+  refine here.markedComponent roots scan hit ?_
+  intro v σ cs base ty item
+  exact (here.tupleSelf (Φ := Φ) roots base ty item).2
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -4051,6 +4068,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ProjectionBase.ready, ``Visit.tupleArgument,
     ``ScanCases.field,
     ``Visit.tupleLocal,
+    ``ProjectionBase.selfInner, ``Visit.tupleSelf,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

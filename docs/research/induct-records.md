@@ -2790,6 +2790,14 @@ the path span and applies that conversion at the expression span.
 The converted component control now succeeds without assuming that
 the local's destination is absent.
 
+## Checkpoint 257
+
+The self operand has a positive value budget even after charging
+its conversion. `ProjectionBase.selfInner` obtains this from the
+operand scan and reads the receiver slot under the chosen marker.
+The control translates a converted component of self without a
+destination premise for the operand or a recursive translation.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

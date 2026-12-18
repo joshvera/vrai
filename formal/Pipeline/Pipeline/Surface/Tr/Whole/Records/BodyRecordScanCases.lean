@@ -165,10 +165,12 @@ theorem Visit.receiverPlain {x : SExpr} {f v id σ k}
 
 /-- The checker obtains self from the receiver slot, independent
 of the conversion marker at the enclosing projection. -/
-theorem ProjectionBase.selfValue {v σ mark}
+theorem ProjectionBase.selfInner {v σ mark}
     (base : ProjectionBase c d b (.mk .selfValue s) v mid depth n σ)
-    (scope : BodyEntry.Scope b Γ c) (plain : c.wantAtRec c.unit s = none) :
-    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk .selfValue s) σ := by
+    (scope : BodyEntry.Scope b Γ c)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi)) :
+    BodyExpr.Ready (n - BodyLimits.Failure.charge c s) Φ Γ {c with met := mark}
+      (.mk .selfValue s) σ := by
   obtain ⟨j,r,m,_,trace⟩ := BodyExpr.traceExpr base.run
   have checked := trace.body
   cases j with
@@ -179,9 +181,36 @@ theorem ProjectionBase.selfValue {v σ mark}
     obtain ⟨x,t,name,layout,bound⟩ := scope.receiver has
     rw [← ty,← result,base.layout] at layout
     cases layout
-    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (valueRoom base.scan).2)
-    exact BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction)
-      ⟨_,BodyExpr.receiver (cx := {c with met := mark}) plain name bound⟩
+    obtain ⟨a,same,ok,_⟩ := openScan base.scan
+    cases depth with
+    | zero => contradiction
+    | succ depth =>
+      have paid := (BodyLimits.Failure.valueSite ok).2
+      rw [same] at paid
+      obtain ⟨k,budget⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (Nat.sub_pos_of_lt paid))
+      change n - BodyLimits.Failure.charge c s = _ at budget
+      rw [budget]
+      refine BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨⟨.var x,.var bound⟩,?_⟩
+      rcases skip with plain | rfl
+      · exact BodyExpr.receiver (cx := {c with met := mark}) plain name bound
+      let cx := {c with met := some (c.unit,s.lo,s.hi)}
+      have marked : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx]
+      change cx.self = some x at name
+      change tr (k+1) Φ Γ cx _ = _
+      rw [tr]
+      simp only [marked,Bool.false_eq_true,↓reduceIte,name]
+      have value : Tm.var (Φ := Φ) (Γ := Γ) x = .ok ⟨σ,⟨.var x,.var bound⟩⟩ := by
+        unfold Tm.var
+        split <;> rename_i eq <;> rw [bound] at eq <;> cases eq
+        rfl
+      split <;> exact value
+
+theorem ProjectionBase.selfValue {v σ mark}
+    (base : ProjectionBase c d b (.mk .selfValue s) v mid depth n σ)
+    (scope : BodyEntry.Scope b Γ c) (plain : c.wantAtRec c.unit s = none) :
+    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk .selfValue s) σ := by
+  simpa [BodyLimits.Failure.charge,plain] using
+    base.selfInner (Φ := Φ) (mark := mark) scope (.inl plain)
 
 /-- Both direct receivers are read from the same checked scope.
 The converted parent supplies the marker for the smaller call. -/
@@ -420,6 +449,23 @@ theorem Visit.tupleLocal {p x j pos v σ k cs}
   apply here.tupleArgument selected base ty item
   dsimp only [Expr.sp]
   apply (here.localBase (Φ := Φ) selected (.inr ⟨_,_,rfl⟩) base seen ?_).1
+  by_cases plain : c.wantAtRec c.unit x = none
+  · exact .inl plain
+  right
+  simp [Option.isSome_iff_ne_none,plain]
+
+/-- A tuple-valued self expression uses the receiver slot even if
+the checker recorded a destination at the operand's address. -/
+theorem Visit.tupleSelf {x j pos v σ k cs}
+    (here : Visit rs (d+1) b (.mk (.component (.mk .selfValue x) j pos) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (base : ProjectionBase c d b (.mk .selfValue x) v mid depth k σ)
+    (ty : v.ty = .tuple cs) (item : cs[j]? = some raw.ty) :
+    BodyExpr.Ready k Φ Γ {c with met := some (c.unit,s.lo,s.hi)} (.mk .selfValue x) σ := by
+  apply here.tupleArgument selected base ty item
+  dsimp only [Expr.sp]
+  apply (base.selfInner (Φ := Φ) here.frame.scope ?_).1
   by_cases plain : c.wantAtRec c.unit x = none
   · exact .inl plain
   right
