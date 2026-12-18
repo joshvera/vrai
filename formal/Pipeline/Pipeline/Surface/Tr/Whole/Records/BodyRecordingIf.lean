@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingNodes
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPairs
 import Pipeline.Surface.Tr.Whole.Records.BodyIfChain
 
 /-! F0019, #440. Conditional expressions stamp every nested else-if at
@@ -85,5 +86,86 @@ theorem Walks.conditionalClose {first vs v}
           first | exact .inl rfl | exact .inr ⟨Bool.eq_false_iff.mpr (by assumption),rfl⟩
       · intro _; exact Walks.pure _
     · exact Walks.pure _
+
+variable {d : Nat} {w : Option Check.Ty}
+  (expr : ∀ e hint, Good k e → Walks policy k (Check.exprAt d e hint))
+  (block : ∀ t hint, Good k t → Walks policy k (Check.blockAt d t hint))
+
+private theorem rowSource (src : ∀ r ∈ rows.toList, Good k r.1 ∧ Good k r.2)
+    {i : Nat} (mem : i ∈ List.range rows.size) : Good k rows[i]!.1 ∧ Good k rows[i]!.2 := by
+  rw [getElem!_pos rows i (List.mem_range.mp mem)]
+  exact src _ (List.getElem_mem (l := rows.toList) (n := i) (by simpa using List.mem_range.mp mem))
+
+include expr block in
+private theorem completeIf {a prior}
+    (rules : ValueRules policy k.key) (src : ∀ r ∈ rows.toList, Good k r.1 ∧ Good k r.2)
+    (good : Good k sites) (final : Good k last) :
+    Walks policy k (BodyLayout.Conditions.complete d rows sites last a prior) := by
+  unfold BodyLayout.Conditions.complete
+  apply Walks.bind
+  · unfold BodyLayout.Conditions.loop
+    apply Walks.loop
+    intro i mem acc
+    obtain ⟨test,yes⟩ := rowSource src mem
+    apply Walks.bind (expr _ _ test)
+    intro _
+    split
+    · apply Walks.bind (block _ _ yes)
+      intro _
+      dsimp only
+      split <;> exact Walks.pure _
+    · exact Walks.pure _
+  · intro out
+    cases prior with
+    | some => exact (Walks.pure _).bind fun _ => Walks.conditionalClose rules good
+    | none => exact (expr _ _ final).bind fun _ => Walks.conditionalClose rules good
+
+theorem Walks.needsContext {e} : Walks policy k (Check.needsContext e) := by
+  intro s x t run
+  cases BodyExpr.contextProbe run
+  exact .refl _
+
+include expr block in
+private theorem checkIf
+    (rules : ValueRules policy k.key) (src : ∀ r ∈ rows.toList, Good k r.1 ∧ Good k r.2)
+    (good : Good k sites) (final : Good k last) :
+    Walks policy k (BodyLayout.Conditions.check d rows sites last w) := by
+  unfold BodyLayout.Conditions.check
+  apply Walks.bind Walks.needsContext
+  intro flag
+  split
+  · intro s x t run
+    obtain ⟨pick,a,lookup,step⟩ := bindRun run
+    obtain ⟨rfl,index⟩ := BodyExpr.contextIndexRun
+      (fun i => BodyLayout.Conditions.tail rows[i]!.2) lookup
+    cases pick with
+    | some i =>
+      obtain ⟨y,b,early,rest⟩ := bindRun step
+      exact (block _ _ (rowSource src (index i rfl)).2 early).trans
+        (completeIf expr block rules src good final rest)
+    | none =>
+      obtain ⟨probe,b,look,choose⟩ := bindRun step
+      cases BodyExpr.contextProbe look
+      cases probe with
+      | false =>
+        obtain ⟨y,u,early,rest⟩ := bindRun choose
+        exact (expr _ _ final early).trans (completeIf expr block rules src good final rest)
+      | true =>
+        simp only [Bool.not_true,Bool.false_eq_true,↓reduceIte] at choose
+        exact completeIf expr block rules src good final choose
+  · exact completeIf expr block rules src good final
+
+include expr block in
+/-- A successful value conditional has an actual chain. Any branch
+checked early to infer a type, including the unwrapped final else,
+contributes its committed interval before the remaining rows. -/
+theorem Walks.ifExprAt {test yes other}
+    (rules : ValueRules policy k.key)
+    (src : Good k (ExprKind.if_ test yes (some other))) :
+    Walks policy k (Check.ifExprAt (d+1) (.mk (.if_ test yes (some other)) sp) w) := by
+  intro s v t run
+  obtain ⟨rs,ps,last,chain,body⟩ := BodyLayout.Conditions.checked run
+  obtain ⟨branches,spans,final⟩ := conditionalSources chain src
+  exact checkIf expr block rules branches spans final body
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame

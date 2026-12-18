@@ -1394,6 +1394,24 @@ theorem ordinaryConditionalCollision {sp : Span} {s t : Check.St} {v : Check.V}
   cases done
   simp [ordinarySlot]
 
+/-- Target the outer conditional's own slot. There is room for that
+occurrence once, so only the nested stamps need disjointness. -/
+theorem conditionalBeforeStamp {u n d : Nat} {sp : Span} {w : Option Check.Ty}
+    {c : SExpr} {yes : _root_.Surface.Block} {other : SExpr} {s t : Check.St} {v : Check.V}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.if_ c yes (some other)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (expr : ∀ e hint, Good (quiet ⟨u,none,sp,none,none⟩ u) e →
+      Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) (Check.exprAt d e hint))
+    (block : ∀ b hint, Good (quiet ⟨u,none,sp,none,none⟩ u) b →
+      Walks (typePolicy u sp) (quiet ⟨u,none,sp,none,none⟩ u) (Check.blockAt d b hint))
+    (run : (Check.exprBodyAt (d+2) (.mk (.if_ c yes (some other)) sp) w).run s = .ok (v,t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  rw [Check.exprBodyAt.eq_def] at run
+  have src := BodyHistory.Slots.children (k := quiet ⟨u,none,sp,none,none⟩ u) room rfl
+  have rules := typeValues (r := ⟨u,none,sp,none,none⟩) rfl
+  have out := Walks.ifExprAt expr block rules src run start
+  exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
 end ConditionalWrites
 
 open BodyHistory.RecordingFrame in
@@ -2940,6 +2958,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``BodyHistory.RecordingFrame.Walks.needsContext, ``BodyHistory.RecordingFrame.Walks.ifExprAt,
+    ``conditionalBeforeStamp,
     ``BodyHistory.RecordingFrame.conditionalSources, ``BodyHistory.RecordingFrame.Walks.conditionalClose,
     ``generatedConditional, ``ordinaryConditionalCollision,
     ``BodyHistory.RecordingFrame.Walks.expectedInt, ``literalProbeInterval,
