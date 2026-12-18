@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 180
+# F0019 expression induction, #440 checkpoint 181
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 181, terminal alternative input
+
+`IfPrefix.terminal` excludes an early then-block when the conditional
+has just one guard. `ElsePosition.guardInput` identifies the state
+at that guard. It is the early alternative’s output when that
+alternative supplied the sibling type, and the initial state otherwise.
+The alternative’s recording still needs to survive the suffix.
+There are 19 open obligations.
 
 ### Checkpoint 180, first conditional guard coverage
 

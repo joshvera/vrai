@@ -1195,6 +1195,58 @@ theorem Anchored.ifGuard
   obtain ⟨yesPost,rowsPost,stamps,lastPost⟩ := clear (k := save (focus m f.sp) post) rfl
   exact ⟨afterGuardSlot rest guard saved yesPost rowsPost stamps lastPost,snap⟩
 
+/-- With no further conditions there is no later then-block to seed
+inference. The only possible early value is the final alternative. -/
+theorem IfPrefix.terminal (start : IfPrefix d b w e yes other a hint)
+    (stop : FinalElse other) :
+    (a = b ∧ hint = w) ∨ (w = none ∧ ∃ y,
+      (Check.exprAt d (ifElse other) none).run b = .ok (y,a) ∧
+      hint = some (Check.siblingTy y.ty)) := by
+  obtain ⟨rows,_,last,chain,seed⟩ := start
+  obtain ⟨rfl,rfl⟩ := chain.final stop
+  cases seed with
+  | direct => exact .inl ⟨rfl,rfl⟩
+  | @search pick _ _ probe infer choice first =>
+    subst w
+    cases pick with
+    | some i =>
+      unfold ifIndex at choice
+      rw [show (#[(e,yes)] ++ (#[] : IfRows)).size = 1 from rfl,
+        List.range_succ_eq_map,List.findM?] at choice
+      obtain ⟨_,_,test,rest⟩ := bindRun choice
+      obtain ⟨_,_,seen,done⟩ := bindRun test
+      rw [probe] at seen
+      cases seen
+      cases done
+      cases rest
+    | none =>
+      obtain ⟨flag,_,result⟩ := first
+      cases flag with
+      | true => exact .inl result
+      | false => exact .inr ⟨rfl,result⟩
+
+/-- Identify the guard input from the selected alternative. An early
+alternative supplies the sibling hint, a late one preserves the input. -/
+theorem ElsePosition.guardInput {y t result m}
+    (pos : ElsePosition d b w yes other u hint y a t result)
+    (start : IfPrefix d b w e yes other m hint) (stop : FinalElse other) :
+    (t = none ∧ (Check.exprAt d (ifElse other) none).run b = .ok (result,m)) ∨
+      (t = some (inferred hint y) ∧ m = b) := by
+  have exactStart := start.terminal stop
+  cases pos with
+  | early infer seed run =>
+    rcases exactStart with ⟨_,same⟩ | ⟨_,_,hit,_⟩
+    · rw [same,infer] at seed
+      contradiction
+    rw [run] at hit
+    cases hit
+    exact .inl ⟨rfl,run⟩
+  | later order _ _ =>
+    rcases exactStart with ⟨same,_⟩ | ⟨infer,_,_,seed⟩
+    · exact .inr ⟨rfl,same⟩
+    rw [order,infer] at seed
+    contradiction
+
 end Conditionals
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
