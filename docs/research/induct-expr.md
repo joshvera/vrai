@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 137
+# F0019 expression induction, #440 checkpoint 138
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,24 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 138, temporal calls and syntax
+
+`temporalFormula` follows the checker fuel through operators,
+closures, quantified bodies and installed formulas. `temporalCall`
+handles the nested `eventually` operand of probability properties,
+history predicates, branching and linear operators, and both
+fairness primitives. The frame follows only successful runs.
+There are 22 open obligations.
+
+For the shared recording traversal, the temporal and fairness
+arguments of `Rules.ofChecks` now follow from `FormulaCalls`. The
+remaining action call needed by a fairness closure is
+`Check.stepBranchAt checkDepth` in the model unit. A public corollary
+of the private `actions` induction in `BodyRecordingActions` would
+supply it by applying `Walks.stepBranchAt` to the step and block
+results at `checkDepth - 1`. This would reuse the same `BlockCalls` and
+pattern checks as `Blocks.ofCalls`.
 
 ### Checkpoint 137, fairness entries and formulas
 
