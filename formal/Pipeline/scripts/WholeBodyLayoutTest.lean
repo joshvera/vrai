@@ -109,22 +109,23 @@ theorem fourOperands {c : BodyLimits.ScanCx} {g m cut d n}
           | last => exact hy
     exact form.term hc child visitOk
 
-/- Either side of a range in a later let can contain the skipped node.
+/- Either side of a nested range in a later let can contain the skipped node.
 The body, selection and check supply its entire setup history. -/
 open _root_.Surface BodyHistory BodyHistory.Slots in
 theorem beforeAnnotation {g m st} {hist : History g m st} {rs : BodyLimits.RequestRoots st}
-    {u f xs tail loc pat value sp lo hi inc ann op l r s t d b z low high}
+    {u f xs tail loc pat value sp lo hi inc ann op l r s t d b z te ty}
     (p : Phases hist) (selected : BodyLimits.roots st = .ok rs)
     (mem : f ∈ sourceFns st u) (regular : Pass.formulaClass f = none)
     (body : f.body = .mk xs tail loc)
-    (stmt : _root_.Surface.Stmt.let_ pat (some (.mk (.range lo hi inc) ann)) value sp ∈ xs)
+    (stmt : _root_.Surface.Stmt.let_ pat (some te) value sp ∈ xs)
     (prior : Accumulator op l t) (kind : IntegerOp op)
     (side : _root_.Surface.Expr.mk (.binary op l r) s ∈ [lo,hi])
+    (path : NamedDispatch.HeaderName.Nested (.mk (.range lo hi inc) ann) te)
     (valid : Index.State (Index.extent b) b)
-    (run : (Check.tyAt (d+2) (.mk (.range lo hi inc) ann)).run b = .ok (.range low high,z)) :
+    (run : (Check.tyAt d te).run b = .ok (ty,z)) :
     PrefixEmpty p.declared u t :=
   (PrefixEmpty.body p selected mem regular
-    ((prior.range kind valid side run).letCost body stmt)).2
+    ((Early.skippedNested prior kind side path valid run).letCost body stmt)).2
 
 /- The two skipped nodes of the preceding example need no table
 hypotheses when the chain is the checked assignment of a constant. -/
@@ -583,6 +584,36 @@ private def checkWriterNames (named : String → Nat → _root_.Surface.TypeExpr
     let .error ⟨.missingRecord,0,"",⟨250,254⟩,"absent"⟩ := scan both
       | throw <| IO.userError s!"missed stale first-writer name: {repr (scan both)}"
   IO.println "Checked shared endpoint names in nested callable and constant annotations"
+
+open _root_.Surface in
+#eval show IO Unit from do
+  let rangeAt (i : Nat) (left : Bool) : _root_.Surface.TypeExpr × _root_.Surface.Expr × _root_.Surface.Expr :=
+    let x := _root_.Surface.Expr.mk (.int 1) ⟨i,i+1⟩
+    let y := _root_.Surface.Expr.mk (.int 2) ⟨i+4,i+5⟩
+    let z := _root_.Surface.Expr.mk (.int 3) ⟨i+8,i+9⟩
+    let child := if left then _root_.Surface.Expr.mk (.binary .add x y) ⟨i,i+5⟩
+      else _root_.Surface.Expr.mk (.binary .add y z) ⟨i+4,i+9⟩
+    let sum := _root_.Surface.Expr.mk
+      (if left then .binary .add child z else .binary .add x child) ⟨i,i+9⟩
+    let other := _root_.Surface.Expr.mk (.int 10) ⟨i+12,i+14⟩
+    (.mk (.range sum other true) ⟨i,i+14⟩, child, sum)
+  for first in [true,false] do
+    let (l,lc,ls) := rangeAt 20 first
+    let (r,rc,rs) := rangeAt 50 (!first)
+    let inner := _root_.Surface.TypeExpr.mk (.path ⟨[⟨"Result",10,16⟩],⟨10,16⟩⟩ [l,r]) ⟨10,65⟩
+    let outer := _root_.Surface.TypeExpr.mk (.tuple [inner]) ⟨9,66⟩
+    let s : Check.St := { units := #[default], model := default, record := true }
+    let (_,out) ← IO.ofExcept (((Check.tyAt checkDepth outer).run s).mapError (·.msg))
+    unless out.types.size == s.types.size+1 do throw <| IO.userError "Result was not allocated"
+    let (_,warm) ← IO.ofExcept (((Check.tyAt checkDepth outer).run out).mapError (·.msg))
+    unless warm.types.size == out.types.size do throw <| IO.userError "Result was allocated twice"
+    for st in [out,warm] do
+      let c := BodyLimits.stateScope st 0
+      for (child,sum,skipped) in [(lc,ls,first),(rc,rs,!first)] do
+        unless (BodyLimits.typed c sum.sp).isSome && (BodyLimits.typed c child.sp).isNone == skipped &&
+            (c.wantAtRec 0 child.sp).isNone do
+          throw <| IO.userError s!"unexpected nested arithmetic recording at {repr child.sp}"
+  IO.println "Checked skipped prefixes across nested Result arguments and cached allocation"
 
 open _root_.Surface in
 private def checkDefinitionSlots (scenario : _root_.Surface.Item → Graph) : IO Unit := do
@@ -3403,6 +3434,11 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``Early.Seen.one, ``Early.Seen.fields, ``Early.Seen.positional, ``Early.Seen.variants,
     ``Early.Written.typeNamed, ``Early.Written.named, ``Early.Written.definitions,
     ``Early.Passes.fills, ``Early.Passes.definitionWriter, ``Early.FillWriter.visit, ``Early.beforeBodies,
+    ``BoundOrigin.bareCall, ``BoundOrigin.resultTables,
+    ``Early.Written.cut, ``Early.Written.changed, ``Early.arguments,
+    ``Early.Written.endpoint, ``Early.Written.range, ``Early.Written.nested, ``Early.skippedNested,
+    ``Early.Environment.refl, ``Early.Environment.advance, ``Early.Environment.declaration,
+    ``Early.Source.more, ``Early.Written.source, ``Early.FillWriter.source,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
