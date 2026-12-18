@@ -224,7 +224,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked ordinary and instance atom keys with a nonzero base' "$log"
     grep -Fxq 'Checked imported map keys and constant stack exclusion' "$log"
     grep -Fxq 'Checked empty, repeated, distinct and symbolic map choices' "$log"
-    grep -Fxq 'Verified 755 statement axiom reports' "$log"
+    grep -Fxq 'Verified 757 statement axiom reports' "$log"
     grep -Fxq 'Checked tuple coercions, literal narrowing and instance type conflicts' "$log"
     lake env lean -j1 scripts/WholeBodySoundTest.lean | tee "$log"
     grep -Fxq 'Verified 33 checked body soundness axiom reports' "$log"

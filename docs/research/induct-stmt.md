@@ -2,7 +2,7 @@
 
 [BodyStmt](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmt.lean)
 uses the actual checker runs underneath [the proposed statement](whole-bodies.md).
-The `experimental-whole-batch` recipe builds it and checks all 755 named
+The `experimental-whole-batch` recipe builds it and checks all 757 named
 theorems with [the axiom audit](../../formal/Pipeline/scripts/WholeBodyStmtTest.lean).
 Theorems `valueInduction` and `actionInduction` prove
 statement composition conditional on the indicated child hypotheses.
@@ -540,8 +540,11 @@ value at the recorded destination. The scanner reads the same value
 unit and retains its count through the declaration check. The gate
 evaluates an imported set containing two references to the same Bool
 constant and checks that the caller alone cannot resolve them.
-`Picks.KeyChildren` still needs initializer agreement, other endpoints
-and elements, outer conversions and other key expressions.
+`Picks.initializerCount` uses the same deduplication proof one level
+deeper for plain Int, Bool and atom sets. It keeps the caller's
+observation stack separate from the translator's recursion check.
+`Picks.KeyChildren` still needs other initializers, endpoints and
+elements, outer conversions and other key expressions.
 `statementCases` composes these proofs with the inline and tail children.
 
 [`invocations`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtChildren.lean)

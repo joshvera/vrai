@@ -306,6 +306,32 @@ ordinary and instance recordings with a nonzero atom base. -/
       throw <| IO.userError "atom keys used the wrong base or index"
   IO.println "Checked ordinary and instance atom keys with a nonzero base"
 
+private def scalarCx := Picks.constantCx (ctx { start with
+    units := #[default,default]
+    tyAt := (start.tyAt.insert (1,14,18) .bool).insert (1,13,19) (.set .bool) }) "leaf::K" 1
+
+example : Picks.ScalarInitializer scalarCx (.set .bool) .bool
+    (.mk (.set [literal]) ⟨13,19⟩) := by
+  have read : scalarCx.tyAtRec 1 ⟨13,19⟩ = some (.set .bool) := by
+    simp [scalarCx,Picks.constantCx,Cx.tyAtRec,ctx,Cx.forCall,start]
+  refine ⟨rfl,rfl,.inr (.inl rfl),[literal],⟨13,19⟩,rfl,?_,?_,?_,?_⟩
+  · simp [scalarCx,Picks.constantCx,Cx.wantAtRec,ctx,Cx.forCall,start]
+  · have eq : scalarCx.tyAtRec scalarCx.unit ⟨13,19⟩ = some (.set .bool) := read
+    simp only [Cx.tyAt,Cx.checkTy,eq]
+    rfl
+  · change (scalarCx.tyAtRec 1 ⟨13,19⟩).any Check.isBv = false
+    rw [read]
+    rfl
+  · intro e mem
+    obtain rfl := List.mem_singleton.mp mem
+    refine .bool ?_ ?_
+    · simp [scalarCx,Picks.constantCx,Cx.wantAtRec,ctx,Cx.forCall,start]
+    · change (scalarCx.tyAtRec 1 ⟨14,18⟩).any Check.isBv = false
+      simp [scalarCx,Picks.constantCx,Cx.tyAtRec,ctx,Cx.forCall,start,Std.HashMap.getElem_insert,Check.isBv]
+
+example (c : Cx) (e : SExpr) : ¬ Picks.ScalarInitializer c (.set .nat) .int e :=
+  fun h => Bool.noConfusion h.1
+
 /- The reader and initializer have separate recording units.
 Only the initializer's unit resolves the repeated constant B. -/
 #eval show IO Unit from do
@@ -2233,6 +2259,7 @@ open Pipeline.Surface.Tr.Fragment.Whole.Records in
     ``Picks.exclusive, ``Picks.rangeCount, ``Picks.literalEnd, ``Picks.observedInterval,
     ``Picks.rangeTranslation, ``Picks.observations,
     ``Picks.setSlot, ``Picks.constantTerm, ``Picks.constantCount, ``Picks.constantTranslation,
+    ``Picks.literalCount, ``Picks.initializerCount,
     ``Picks.literalMembers, ``Picks.literalSize, ``Picks.atomElement, ``Picks.plainElement,
     ``Picks.scalarElements, ``Picks.observedLiteral, ``Picks.literalTranslation,
     ``Picks.observedEmpty, ``Picks.count, ``Picks.Operand.room,

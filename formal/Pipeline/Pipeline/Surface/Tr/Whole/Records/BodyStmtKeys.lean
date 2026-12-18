@@ -243,6 +243,12 @@ private theorem literalTerm {s : Span} {i : Int} {a : Tm Φ Γ .int} {n k}
       cases shape <;> simp only [trAt] at term <;> rw [tr,plain,noBv] at term <;>
         exact (Except.ok.inj term).symm
 
+private theorem literalObservation {s : Span} {i : Int} {k : ExprKind}
+    (shape : Literal k i) (depth : Nat) (a : Cx) :
+    observe (depth+1) a [] none (.mk k s) =
+      (BodyLimits.checked i >>= BodyLimits.Observation.finish a s) := by
+  cases shape <;> rw [BodyLimits.observe_mk,BodyLimits.Observation.step] <;> rfl
+
 /-- A plain integer endpoint agrees even if only its predecessor fits. -/
 theorem literalEnd {s : Span} {i : Int} {incl : Bool} {a : Tm Φ Γ .int} {n k}
     (shape : Literal k i)
@@ -255,10 +261,7 @@ theorem literalEnd {s : Span} {i : Int} {incl : Bool} {a : Tm Φ Γ .int} {n k}
   obtain ⟨rfl,fit⟩ := integerEnd (Φ := Φ) (Γ := Γ) (incl := incl) (i := i) hit
   have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
   have ty : typed (scanCx c) s = some .int := read
-  have seen : observe 999 (scanCx c) [] none (.mk k s) =
-      (BodyLimits.checked y >>= BodyLimits.Observation.finish (scanCx c) s) := by
-    cases shape <;> rw [BodyLimits.observe_mk,BodyLimits.Observation.step] <;> rfl
-  rw [seen]
+  rw [literalObservation shape 998]
   by_cases ok : inI64b y = true
   · simp only [BodyLimits.checked,ok,↓reduceIte,Bind.bind,Except.bind,
       BodyLimits.Observation.finish,raw,ty]
@@ -434,10 +437,14 @@ theorem literalSize {vs : List BodyLimits.Fact} {xs : List Val} (distinct : xs.N
   obtain ⟨v,hit,eq⟩ := cover x mem
   exact List.mem_filterMap.mpr ⟨v,List.mem_eraseDups.mpr hit,eq⟩
 
-def Element (c : Cx) (e : SExpr) (t : Tm Φ Γ κ) : Prop :=
+variable {depth : Nat} {stack : List String}
+
+/-- The scanner keeps the caller's constant stack when entering a value.
+The translator adds the constant. Both read the same unit and instance. -/
+def Element (c : Cx) (depth : Nat) (stack : List String) (e : SExpr) (t : Tm Φ Γ κ) : Prop :=
   ∀ x, evalM elabCfg .empty (fun _ => none) t.e = .ok x →
     (∃ a : Tm Φ Γ κ, quoteAt κ x = some a) →
-    ∃ v, observe 999 (scanCx c) [] none e = .ok v ∧ scalarValue c v = some x
+    ∃ v, observe (depth+1) (scanCx {c with consts := stack}) [] none e = .ok v ∧ scalarValue c v = some x
 
 /-- Resolution is read at the path span. The expression's span is used
 separately for the conversion and bit-vector checks. -/
@@ -472,19 +479,22 @@ private theorem atomTerm {n tid i k s} {t : Tm Φ Γ .atom}
 theorem atomElement {n tid i k s} {t : Tm Φ Γ .atom}
     (atom : AtomRead c k tid i) (plain : c.wantAtRec c.unit s = none)
     (slot : (typed (scanCx c) s).any Check.isBv = false)
-    (term : trAt n Φ Γ c .atom (.mk k s) = .ok t) : Element c (.mk k s) t := by
+    (term : trAt n Φ Γ c .atom (.mk k s) = .ok t) : Element c depth stack (.mk k s) t := by
   have eq := atomTerm atom plain term
   subst t
   intro x hit _
   cases hit
   refine ⟨.atom tid i,?_,rfl⟩
-  have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
+  let view := scanCx {c with consts := stack}
+  have raw : view.wantAtRec view.unit s = none := plain
+  have ordinary : (typed view s).any Check.isBv = false := slot
   cases atom with
   | path read | member read =>
-    have found : BodyLimits.resolved (scanCx c) _ = some (.atom tid i) := read
+    have found : BodyLimits.resolved view _ = some (.atom tid i) := read
+    unfold view at raw ordinary found
     rw [BodyLimits.observe_mk,BodyLimits.Observation.step]
     simp only [BodyLimits.Observation.read,found,Bind.bind,Except.bind,pure,Except.pure,
-      BodyLimits.Observation.finish,raw,slot,Bool.false_eq_true,↓reduceIte]
+      BodyLimits.Observation.finish,raw,ordinary,Bool.false_eq_true,↓reduceIte]
 
 inductive PlainElement (c : Cx) : Ty → SExpr → Prop where
   | int {e : SExpr} (lit : PlainInt c e) : PlainElement c .int e
@@ -497,20 +507,30 @@ inductive PlainElement (c : Cx) : Ty → SExpr → Prop where
       PlainElement c .atom (.mk k s)
 
 theorem plainElement {n} {t : Tm Φ Γ κ}
-    (simple : PlainElement c κ e) (term : trAt n Φ Γ c κ e = .ok t) : Element c e t := by
+    (simple : PlainElement c κ e) (term : trAt n Φ Γ c κ e = .ok t) : Element c depth stack e t := by
   cases simple with
   | int lit =>
     obtain ⟨k,i,s,rfl,shape,plain,read⟩ := lit
-    have endpoint := literalEnd (incl := true) shape plain read term
     intro x hit _
     have form := literalTerm shape plain read term
     subst t
     simp only [Tm.intLit,evalM,elabCfg,IntMode.chk] at hit
     split at hit <;> cases hit
-    exact ⟨.int i,endpoint i (IntMode.chk_of elabCfg.ints (inI64b_iff.mp (by assumption))),rfl⟩
+    refine ⟨.int i,?_,rfl⟩
+    have ok : inI64b i = true := by assumption
+    let view := scanCx {c with consts := stack}
+    have raw : view.wantAtRec view.unit s = none := plain
+    have ty : typed view s = some .int := read
+    unfold view at raw ty
+    rw [literalObservation shape depth]
+    simp only [BodyLimits.checked,ok,↓reduceIte,Bind.bind,Except.bind,
+      BodyLimits.Observation.finish,raw,ty]
+    rfl
   | atom read plain slot => exact atomElement read plain slot term
   | @bool b s plain slot =>
-    have raw : (scanCx c).wantAtRec (scanCx c).unit s = none := plain
+    let view := scanCx {c with consts := stack}
+    have raw : view.wantAtRec view.unit s = none := plain
+    have ordinary : (typed view s).any Check.isBv = false := slot
     cases n with
     | zero => rw [trAt] at term; contradiction
     | succ n =>
@@ -523,20 +543,22 @@ theorem plainElement {n} {t : Tm Φ Γ κ}
         intro x hit _
         cases hit
         refine ⟨.bool b,?_,rfl⟩
+        unfold view at raw ordinary
         rw [BodyLimits.observe_mk,BodyLimits.Observation.step]
         simp only [Bind.bind,Except.bind,pure,Except.pure,BodyLimits.Observation.finish,
-          raw,slot,Bool.false_eq_true,↓reduceIte]
+          raw,ordinary,Bool.false_eq_true,↓reduceIte]
 
-def Elements (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (κ : Ty) (n : Nat) (es : List SExpr) : Prop :=
+def Elements (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (depth : Nat) (stack : List String)
+    (κ : Ty) (n : Nat) (es : List SExpr) : Prop :=
   ∀ i e, es[i]? = some e → ∀ t : Tm Φ Γ κ,
-    trAt (n-(i+1)) Φ Γ c κ e = .ok t → ¬ PlainElement c κ e → Element c e t
+    trAt (n-(i+1)) Φ Γ c κ e = .ok t → ¬ PlainElement c κ e → Element c depth stack e t
 
 theorem scalarElements {es : List SExpr} {n} {ts : List (Tm Φ Γ κ)}
-    (children : Elements Φ Γ c κ n es)
+    (children : Elements Φ Γ c depth stack κ n es)
     (terms : trListAt n Φ Γ c κ es = .ok ts)
     (xs : List Val) (run : evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs))
     (quotes : ∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a) :
-    ∃ vs, es.mapM (observe 999 (scanCx c) [] none) = .ok vs ∧
+    ∃ vs, es.mapM (observe (depth+1) (scanCx {c with consts := stack}) [] none) = .ok vs ∧
       vs.all BodyLimits.Observation.scalar = true ∧
       ∀ t ∈ ts, ∀ x, evalM elabCfg .empty (fun _ => none) t.e = .ok x →
         ∃ v ∈ vs, scalarValue c v = some x := by
@@ -559,13 +581,13 @@ theorem scalarElements {es : List SExpr} {n} {ts : List (Tm Φ Γ κ)}
           rw [tail] at terms
           cases terms
           obtain ⟨x,ys,ev,more,rfl⟩ := consValue run
-          have here : Element c e t := by
+          have here : Element c depth stack e t := by
             by_cases simple : PlainElement c κ e
             · exact plainElement simple first
             exact children 0 e rfl t first simple
           obtain ⟨v,seen,value⟩ := here x ev
             (quotes x (mem_canonSet.mpr List.mem_cons_self))
-          have later : Elements Φ Γ c κ n es := by
+          have later : Elements Φ Γ c depth stack κ n es := by
             intro i a mem b hit
             apply children (i+1) a mem b
             rwa [show n+1-(i+1+1) = n-(i+1) by omega]
@@ -582,31 +604,28 @@ theorem scalarElements {es : List SExpr} {n} {ts : List (Tm Φ Γ κ)}
             obtain ⟨b,hit,eq⟩ := cover a mem z val
             exact ⟨b,List.mem_cons_of_mem _ hit,eq⟩
 
-/-- Only evaluated, quotable elements need scalar observations.
-Empty target sets never reach the cardinality test. -/
-theorem observedLiteral {es : List SExpr} {s : Span} {d b u v n}
-    {ts : List (Tm Φ Γ κ)}
-    (input : Operand c Γ d b (.mk (.set es) s) none v u n κ)
-    (elements : ∀ xs, evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs) →
-      xs ≠ [] → (∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a) →
-      ∃ vs, es.mapM (observe 999 (scanCx c) [] none) = .ok vs ∧
-        vs.all BodyLimits.Observation.scalar = true ∧
-        ∀ t ∈ ts, ∀ x, evalM elabCfg .empty (fun _ => none) t.e = .ok x →
-          ∃ v ∈ vs, scalarValue c v = some x) :
-    Observed c (.mk (.set es) s) (setLit κ ts) := by
-  intro xs run many quotes strategy ok
-  obtain ⟨vs,seen,scalar,cover⟩ := elements xs run many quotes
+/-- The evaluator at an initializer has one less step than at a root
+operand. The same count proof applies at either observation depth. -/
+theorem literalCount {es : List SExpr} {s : Span} {n} {xs : List Val} {ts : List (Tm Φ Γ κ)}
+    (slot : (typed (scanCx c) s).any Check.isBv = false)
+    (terms : trListAt n Φ Γ c κ es = .ok ts)
+    (run : evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs))
+    (quotes : ∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a)
+    (children : Elements Φ Γ c depth stack κ n es) :
+    let result := observe (depth+2) (scanCx {c with consts := stack}) [] none (.mk (.set es) s)
+    result = .error .unknown ∨ ∃ m, result = .ok (.count m) ∧ xs.length ≤ m := by
+  obtain ⟨vs,seen,scalar,cover⟩ := scalarElements children terms xs run quotes
   obtain ⟨distinct,source⟩ := literalMembers run
-  rw [BodyLimits.enumeration_eq,BodyLimits.observe_mk,BodyLimits.Observation.step] at ok
-  simp only [seen,scalar,Bind.bind,Except.bind,↓reduceIte,pure,Except.pure] at ok
-  rcases finishCount (s := s) (n := vs.eraseDups.length) (setSlot input) with hit | fail
-  · rw [hit] at ok
-    cases ok
-    apply literalSize (c := c) distinct
+  dsimp only
+  rw [BodyLimits.observe_mk,BodyLimits.Observation.step]
+  simp only [seen,scalar,Bind.bind,Except.bind,↓reduceIte,pure,Except.pure]
+  rcases finishCount (s := s) (n := vs.eraseDups.length)
+      (a := scanCx {c with consts := stack}) slot with hit | fail
+  · refine .inr ⟨_,hit,literalSize (c := c) distinct ?_⟩
     intro x mem
     obtain ⟨t,elem,value⟩ := source x mem
     exact cover t elem x value
-  · rw [fail] at ok; contradiction
+  · exact .inl fail
 
 /-- Keep element agreement conditional on the successful closed read.
 A strict failure in a sibling can select symbolic fallback instead. -/
@@ -614,7 +633,23 @@ def SetChildren (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (κ : Ty) (n : Nat) (es : L
   ∀ ts xs, trListAt n Φ Γ c κ es = .ok ts →
     evalM elabCfg .empty (fun _ => none) (setLit κ ts).e = .ok (.set xs) →
     xs ≠ [] → (∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a) →
-    Elements Φ Γ c κ n es
+    Elements Φ Γ c 998 c.consts κ n es
+
+theorem observedLiteral {es : List SExpr} {s : Span} {d b u v n j}
+    {ts : List (Tm Φ Γ κ)}
+    (input : Operand c Γ d b (.mk (.set es) s) none v u n κ)
+    (terms : trListAt j Φ Γ c κ es = .ok ts)
+    (elements : SetChildren Φ Γ c κ j es) :
+    Observed c (.mk (.set es) s) (setLit κ ts) := by
+  intro xs run many quotes strategy ok
+  rw [BodyLimits.enumeration_eq] at ok
+  rcases literalCount (s := s) (setSlot input) terms run quotes
+      (elements ts xs terms run many quotes) with fail | ⟨m,hit,size⟩
+  · change observe 1000 (scanCx c) [] none (.mk (.set es) s) = .error .unknown at fail
+    rw [fail] at ok; contradiction
+  · change observe 1000 (scanCx c) [] none (.mk (.set es) s) = .ok (.count m) at hit
+    rw [hit] at ok; cases ok
+    exact size
 
 theorem literalTranslation {es : List SExpr} {s : Span} {d b u v n}
     (input : Operand c Γ d b (.mk (.set es) s) none v u n κ)
@@ -632,9 +667,7 @@ theorem literalTranslation {es : List SExpr} {s : Span} {d b u v n}
     | ok ts =>
       rw [terms] at term
       cases term
-      apply observedLiteral input
-      intro xs run many quotes
-      exact scalarElements (children ts xs terms run many quotes) terms xs run quotes
+      exact observedLiteral input terms children
 
 theorem observedEmpty (empty : dom.e = .setEmpty) : Observed c e dom := by
   intro xs run many

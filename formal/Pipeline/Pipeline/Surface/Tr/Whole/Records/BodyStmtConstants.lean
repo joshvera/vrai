@@ -108,6 +108,73 @@ theorem constantCount {defn : Check.ConstDef} {value : SExpr} {answer : BodyLimi
     · simp only [fail] at ok
       contradiction
 
+private theorem simpleDest {ty : Check.Ty} {e : SExpr}
+    (direct : natNested ty = false) (ordinary : (ty == .nat) = false)
+    (term : trDest n Φ Γ c ty (.set κ) e = .ok dom) :
+    trAt (n-1) Φ Γ c (.set κ) e = .ok dom := by
+  cases n with
+  | zero => rw [trDest] at term; contradiction
+  | succ n =>
+    rw [trDest] at term
+    simp only [direct,natDest,ordinary,Bool.false_eq_true,↓reduceIte,Bind.bind,
+      Except.bind,pure,Except.pure,Bool.not_false] at term
+    split at term <;> cases h : trAt n Φ Γ c (.set κ) e <;>
+      rw [h] at term <;> cases term <;> exact h
+
+private theorem typedSet {es : List SExpr}
+    (shape : κ = .int ∨ κ = .bool ∨ κ = .atom)
+    (plain : c.wantAtRec c.unit s = none) (layout : c.tyAt s = .ok (.set κ))
+    (term : trAt n Φ Γ c (.set κ) (.mk (.set es) s) = .ok dom) :
+    ∃ ts, trListAt (n-2) Φ Γ c κ es = .ok ts ∧ dom = setLit κ ts := by
+  cases n with
+  | zero => rw [trAt] at term; contradiction
+  | succ n =>
+    have raw : tr n Φ Γ c (.mk (.set es) s) = .ok ⟨.set κ,dom⟩ := by
+      cases result : tr n Φ Γ c (.mk (.set es) s) with
+      | error =>
+        rcases shape with rfl | rfl | rfl <;> simp only [trAt,result] at term <;> contradiction
+      | ok val =>
+        obtain ⟨τ,t⟩ := val
+        have eq : t.at? (.set κ) "an expression" = .ok dom := by
+          rcases shape with rfl | rfl | rfl <;> simp only [trAt,result] at term <;> exact term
+        unfold Tm.at? at eq
+        split at eq <;> try contradiction
+        rename_i same
+        subst τ
+        cases eq
+        rfl
+    cases n with
+    | zero => rw [tr] at raw; contradiction
+    | succ n =>
+      rw [tr,plain,layout] at raw
+      simp only [Bind.bind,Except.bind] at raw
+      cases terms : trListAt n Φ Γ c κ es with
+      | error => rw [terms] at raw; contradiction
+      | ok ts =>
+        rw [terms] at raw
+        cases raw
+        exact ⟨ts,terms,rfl⟩
+
+/-- A closed literal initializer with no nested Nat conversion needs
+no additional expression cases. -/
+def ScalarInitializer (c : Cx) (ty : Check.Ty) (κ : Ty) (value : SExpr) : Prop :=
+  natNested ty = false ∧ (ty == .nat) = false ∧ (κ = .int ∨ κ = .bool ∨ κ = .atom) ∧
+  ∃ es s, value = .mk (.set es) s ∧ c.wantAtRec c.unit s = none ∧ c.tyAt s = .ok (.set κ) ∧
+    (typed (scanCx c) s).any Check.isBv = false ∧ ∀ e ∈ es, PlainElement c κ e
+
+theorem initializerCount {ty : Check.Ty} {value : SExpr} {u : Nat} {xs : List Val}
+    (simple : ScalarInitializer (constantCx c key u) ty κ value)
+    (dest : trDest n Φ Γ (constantCx c key u) ty (.set κ) value = .ok dom)
+    (run : evalM elabCfg .empty (fun _ => none) dom.e = .ok (.set xs))
+    (quotes : ∀ x ∈ xs, ∃ a : Tm Φ Γ κ, quoteAt κ x = some a) :
+    let result := observe 999 {scanCx c with unit := u} [] none value
+    result = .error .unknown ∨ ∃ m, result = .ok (.count m) ∧ xs.length ≤ m := by
+  obtain ⟨direct,ordinary,shape,es,s,rfl,plain,layout,slot,all⟩ := simple
+  obtain ⟨ts,terms,rfl⟩ := typedSet shape plain layout (simpleDest direct ordinary dest)
+  refine literalCount (depth := 997) (stack := c.consts) (s := s) slot terms run quotes ?_
+  intro i e mem t term other
+  exact (other (all _ (List.mem_of_getElem? mem))).elim
+
 /-- The hypothesis concerns only the initializer at its actual
 destination, with the scanner in the value's unit and no lexical bindings.
 The enclosing read supplies the declaration type and the recorded type
@@ -117,6 +184,7 @@ def ConstantValues (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (κ : Ty) (s : Span)
   ∀ defn value ty declared, c.st.consts.get? key = some defn → defn.value = some value →
     c.consts.contains key = false → c.checkTy s = .ok ty → c.tyAt s = .ok (.set κ) →
     c.st.constTys.get? key = some declared →
+    ¬ ScalarInitializer (constantCx c key defn.valueUnit) ty κ value →
     ∀ dom : Tm Φ Γ (.set κ),
     trDest n Φ Γ (constantCx c key defn.valueUnit) ty (.set κ) value = .ok dom →
     ∀ xs, evalM elabCfg .empty (fun _ => none) dom.e = .ok (.set xs) →
@@ -133,9 +201,13 @@ theorem constantTranslation {d b v u}
     Observed c (.mk k s) dom := by
   obtain ⟨defn,value,ty,found,body,fresh,raw,layout,dest⟩ := constantTerm path plain read term
   intro xs run many quotes answer ok
-  have child := children defn value ty
-  obtain ⟨m,rfl,size⟩ := constantCount (n := xs.length) path plain read (setSlot input) found body
-    (fun declared h => child declared found body fresh raw layout h dom dest xs run many quotes) ok
-  exact size
+  suffices bound : ∃ m, answer = .closed m ∧ xs.length ≤ m by
+    obtain ⟨_,rfl,size⟩ := bound
+    exact size
+  refine constantCount path plain read (setSlot input) found body ?_ ok
+  intro declared h
+  by_cases simple : ScalarInitializer (constantCx c key defn.valueUnit) ty κ value
+  · exact initializerCount simple dest run quotes
+  exact children defn value ty declared found body fresh raw layout h simple dom dest xs run many quotes
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Picks
