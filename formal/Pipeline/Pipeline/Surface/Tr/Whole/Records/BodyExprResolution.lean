@@ -721,4 +721,65 @@ theorem IntervalGap.terminalElse {test y result}
 
 end Conditionals
 
+theorem IntervalGap.seqFilter (gap : IntervalGap rs d a e (some .bool))
+    (parent : ValuePath rs c (d+3) b (.mk (.seqOf x [] (some e)) sp) w n)
+    (enter : Check.enter.run b = .ok ((),a)) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,_,start,guard,value,_,leave⟩ := seqLeafRun body
+  rw [enter] at start
+  cases start
+  cases guard with
+  | present hit =>
+    exact gap.missing (.ofFull hit ((intervalOf value ((Pass.step d).exprAt _ _)).trans
+      ((intervalOf leave Pass.Safe.leave).trans post)))
+
+theorem IntervalGap.seqValue {filter} (gap : IntervalGap rs d u e (seqWant w))
+    (parent : ValuePath rs c (d+3) b (.mk (.seqOf e [] filter) sp) w n)
+    (enter : Check.enter.run b = .ok ((),a)) (guard : FilterRun d a filter u) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,_,start,actual,value,_,leave⟩ := seqLeafRun body
+  rw [enter] at start
+  cases start
+  have after := (intervalOf leave Pass.Safe.leave).trans post
+  cases guard with
+  | absent => cases actual; exact gap.missing (.ofFull value after)
+  | present run =>
+    cases actual with
+    | present hit =>
+      rw [run] at hit
+      cases hit
+      exact gap.missing (.ofFull value after)
+
+theorem RowEnd.interval {base ty} (term : RowEnd d base ty a z) : Pass.During a z := by
+  cases base with
+  | none =>
+    change a = z at term
+    cases term
+    exact .refl _
+  | some x =>
+    obtain ⟨_,run⟩ := term
+    exact intervalOf run ((Pass.step d).exprAt _ _)
+
+/-- The same interval applies to a field under a held base, a
+guarded map value and a direct argument. A struct initializer still
+has to cross the remaining fields and any spread check. -/
+theorem IntervalGap.argument {i m} (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c i b (.mk kind sp) w (n+1))
+    (pos : Slot c sp i b kind w n d a e t m) : False := by
+  cases pos with
+  | initializer body _ term _ _ run rest =>
+    have post := (gap.parents (by omega) parent).after rfl body
+    exact gap.missing (.ofFull run (rest.progress.during.trans (term.interval.trans post)))
+  | spread body _ run =>
+    exact gap.missing (.ofFull run ((gap.parents (by omega) parent).after rfl body))
+  | fallback first last pos =>
+    obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+    have exit := pos.exitInterval first last.1 body post
+    rw [last.2] at exit
+    exact gap.missing exit
+  | entry pos => exact gap.mapElement parent pos
+  | seq pos => exact gap.seqElement parent pos
+  | set pos _ => exact gap.setElement parent pos
+  | member order _ pos => exact gap.memberElement parent order pos
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

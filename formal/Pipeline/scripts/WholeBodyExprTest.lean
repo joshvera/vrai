@@ -501,6 +501,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``NameVisit.exitInterval, ``NameVisit.blockInterval, ``IntervalGap.blockChild,
     ``IfPrefix.blockAfter, ``IntervalGap.ifGuard, ``IntervalGap.ifThen,
     ``ElsePosition.exitInterval, ``IntervalGap.terminalElse,
+    ``IntervalGap.seqFilter, ``IntervalGap.seqValue, ``RowEnd.interval,
+    ``IntervalGap.argument,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
