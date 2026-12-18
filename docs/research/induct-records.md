@@ -2168,6 +2168,13 @@ restores the caller's unit and substitutions. `resolutionInactive`
 discharges the block obligation for another unit or a queued
 specialization, even if the latter revisits the same source body.
 
+## Checkpoint 162
+
+The queue induction retains the protected ordinary resolution
+at every input after popping a job and at the final state. This
+covers new instances scheduled by earlier jobs in the same drain.
+A late-drain control uses the exact recorded block entry.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

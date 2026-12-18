@@ -265,4 +265,23 @@ theorem resolutionInactive (run : Completed v) (h : State (ordinaryName u sp) v.
     contradiction
   exact (Slots.Safe.checkBlock good start checked).1
 
+/-- Every queued checker input is after the pop, including fresh
+jobs scheduled during the drain. Retain both the inputs and the exit. -/
+theorem resolutionDrain {n b z xs} (run : (queue n).run b = .ok (xs,z))
+    (completed : ∀ j ∈ xs, Completed j) (h : State (ordinaryName u sp) b) :
+    State (ordinaryName u sp) z ∧ ∀ j ∈ xs, State (ordinaryName u sp) j.before := by
+  let inv := fun (s : St) (vs : List BodyHistory.Visit) =>
+    State (ordinaryName u sp) s ∧ ∀ j ∈ vs, State (ordinaryName u sp) j.before
+  suffices inv z ([] ++ xs) from this
+  refine (drain (P := inv) (Q := Completed) ?_ run ⟨h,by simp⟩ completed).2
+  intro s prev mb ms t _ prior checked
+  have popped : State (ordinaryName u sp) {s with pending := ms} :=
+    prior.1.restore prior.1.mode rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl .free
+  refine ⟨resolutionInactive checked popped (.inr rfl),?_⟩
+  intro j mem
+  rcases List.mem_append.mp mem with left | right
+  · exact prior.2 _ left
+  cases List.mem_singleton.mp right
+  exact popped
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

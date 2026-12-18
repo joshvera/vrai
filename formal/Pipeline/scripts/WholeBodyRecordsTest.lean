@@ -1015,6 +1015,17 @@ example {g model st} {w : History g model st} {v : BodyHistory.Visit} {u} {sp : 
   have checked := w.completed v (by rw [p.visits,List.append_assoc]; exact List.mem_append_right _ mem)
   exact (resolutionInactive checked initial (.inr ((queueOrder p).methods v mem).1)).protectedSite
 
+-- The late drain starts at the result of model lowering. A task
+-- enqueued during this drain is covered by the same visit induction.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {v : BodyHistory.Visit} {u} {sp : Span}
+    {q : BodyHistory.Block} (p : Phases w) (mem : v ∈ p.late)
+    (hit : blockAt v = some q) (initial : State (ordinaryName u sp) p.lowered) :
+    q.start.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have held := resolutionDrain p.second
+    (fun j m => w.completed j (by rw [p.visits]; exact List.mem_append_right _ m)) initial
+  exact (resolutionEntry hit (held.2 v mem)).protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2773,6 +2784,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``specializedStart, ``specializedAbsent,
     ``resolutionEntry,
     ``resolutionVisit, ``resolutionInactive,
+    ``resolutionDrain,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
