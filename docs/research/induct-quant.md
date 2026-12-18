@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 118, both guard lookups
+
+`guardDestination` reads the keyed and ordinary destinations from
+the same committed history. Only the owner active during the guard
+needs the interval from action entry to the end of the guard. The
+inactive observation covers the whole block. Both lookups reduce to
+the empty tables at recording start.
+
+This proof allows any following statements and return. It takes
+`Intrinsic` at each address, generated `FallbackInputs`, the local
+guard interval and an `InsideValue` witness for the selected site.
+
 ## Checkpoint 117, inactive guard observations
 
 For a different recording owner, `Rules.inactive` uses the entire

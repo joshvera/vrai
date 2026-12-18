@@ -3590,7 +3590,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.activeOfSaved, ``BodyHistory.RecordingFrame.actionStates,
     ``BodyHistory.RecordingFrame.BlockCalls.suffix, ``BodyHistory.RecordingFrame.Walks.actionSuffix,
     ``BodyHistory.RecordingFrame.Rules.inactive, ``inactiveObservation,
-    ``guardResume, ``guardSuffix, ``GuardSite.ofVisit, ``scheduledGuardPlain,
+    ``guardResume, ``guardSuffix, ``guardDestination, ``GuardSite.ofVisit, ``scheduledGuardPlain,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,

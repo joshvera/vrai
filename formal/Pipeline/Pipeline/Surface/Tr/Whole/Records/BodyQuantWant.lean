@@ -354,6 +354,56 @@ theorem guardSuffix {xs : List SStmt} {owner : Option String}
   rw [Slots.modeUnit,live] at start
   exact (Walks.actionSuffix (wantPassive _) (wantValues _) bodies rest last start).2
 
+/-- The local guard interval is needed only at its actual owner.
+Both final lookups start empty. Selection and the committed schedule
+supply the prefix, the rest of the action and all later visits. -/
+theorem guardDestination {xs : List SStmt}
+    (p : Phases history) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : history.visits[i]? = some job) (hit : blockAt job = some q)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk (.require parent stmt :: xs) tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result (.require parent stmt :: xs) tail).run b =
+      .ok ((),z))
+    (run : (Check.exprAt (checkDepth-2) parent (some .bool)).run b = .ok (v,out))
+    (child : BodyLayout.InsideValue b out parent e u)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (first : let mode := Slots.localMode job.job q.key
+      CommittedInterval (wantPolicy ⟨home job.job,mode.owner,e.sp,none,none⟩) b out)
+    (bodies : ∀ owner, owner = some q.key ∨ owner = none →
+      let a : Address := ⟨home job.job,owner,e.sp,none,none⟩
+      BodyExpr.Ordinary.Intrinsic (wantPolicy a) a)
+    (fallback : Slots.generated job.job = true → FallbackInputs history (home job.job) e.sp) :
+    c.wantAtRec c.unit e.sp = none := by
+  have plain := BodyStmt.plainAt (atBlockOf atPos hit)
+  obtain ⟨cost,slot⟩ := guardLocal plain action body enter run child
+  have observe (owner) (which : owner = some q.key ∨ owner = none) :
+      CommittedInterval (wantPolicy ⟨home job.job,owner,e.sp,none,none⟩) history.source c.st := by
+    have rules := Rules.ofIntrinsic (wantPassive _) (wantValues _) (bodies owner which)
+    by_cases live : (Slots.localMode job.job q.key).owner = owner
+    · have indexed : Slots.generated job.job = true → owner = some q.key :=
+        fun gen => live.symm.trans (Slots.monoOwner gen)
+      obtain ⟨pre,post⟩ := rules.charged p selected atPos hit cost slot which.symm indexed
+        action body enter loop
+      have rest := guardSuffix p selected atPos hit action body enter loop run child live
+        (bodies owner which)
+      subst owner
+      exact .seq pre (.seq first (.seq rest post))
+    · exact inactiveObservation p selected (List.mem_of_getElem? atPos) hit cost which live
+        rules fallback
+  have read (owner) (which : owner = some q.key ∨ owner = none) :
+      wantSlot ⟨home job.job,owner,e.sp,none,none⟩ c.st = none := by
+    rw [wantFrame (observe owner which)]
+    have initial := recordingStartOfStable (w := history) (resolvedInputStability history)
+    have ordinary : history.source.wantAt = ∅ := by rw [initial]; rfl
+    have keyed : history.source.monoWant = ∅ := by rw [initial]; rfl
+    cases owner <;> simp [wantSlot,ordinary,keyed]
+  change (wantSlot (wantAddress c e.sp (some c.key)) c.st).orElse
+    (fun _ => wantSlot (wantAddress c e.sp none) c.st) = none
+  rw [key]
+  simp only [wantAddress,unit,read _ (.inl rfl),read _ (.inr rfl)]
+  rfl
+
 /-- Both sides of the guard come from the committed schedule. The
 return is disjoint because this occurrence already spends the block's
 single source charge. -/
