@@ -782,4 +782,60 @@ theorem IntervalGap.argument {i m} (gap : IntervalGap rs d a e t)
   | set pos _ => exact gap.setElement parent pos
   | member order _ pos => exact gap.memberElement parent order pos
 
+theorem ArmSteps.interval {arms input target is rows}
+    (steps : ArmSteps d arms input target b is w z rows) : Pass.During b z := by
+  induction steps with
+  | nil => exact .refl _
+  | cons enter pat run leave _ _ ih =>
+    exact (intervalOf enter Pass.Safe.enter).trans
+      ((intervalOf pat ((Pass.step d).patternAt _ _ _)).trans
+        ((intervalOf run ((Pass.step d).exprAt _ _)).trans
+          ((intervalOf leave Pass.Safe.leave).trans ih)))
+
+theorem IntervalGap.arm {p arms y m target} (gap : IntervalGap rs d u e hint)
+    (parent : ValuePath rs c (d+3) b (.mk (.match_ x arms) sp) w n)
+    (first : (Check.exprAt d x none).run b = .ok (y,m))
+    (row : RowAt d arms y.ty target m w p e a u hint) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,scrut,plan⟩ := matchRun body
+  rw [first] at scrut
+  cases scrut
+  obtain ⟨_,_,checked,_⟩ := row.body
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,leave,later,finish⟩ := row.suffix plan checked
+  exact gap.missing (.ofFull checked ((intervalOf leave Pass.Safe.leave).trans
+    (later.interval.trans ((intervalOf finish (Pass.Safe.exhaustive _ _ _)).trans post))))
+
+/-- In a left-first pair the right operand stops at intrinsic typing.
+A right-first pair checks both operands with the full wrapper. -/
+theorem PairOrder.exitInterval {p q left} (pair : PairOrder d b l r p q z)
+    (pos : PairPosition d b l r left a e t) (post : Pass.During z st) :
+    ExitInterval st d a e t := by
+  cases pos with
+  | lhs order =>
+    obtain ⟨_,_,lhs,rhs⟩ := pair.leftRuns order
+    exact .ofFull lhs ((intervalOf rhs ((Pass.step d).pairRhsAt _ _)).trans post)
+  | sibling order lhs =>
+    obtain ⟨_,_,_,rfl,_⟩ := traceExpr lhs
+    obtain ⟨_,_,first,rhs⟩ := pair.leftRuns order
+    rw [lhs] at first
+    cases first
+    rw [Check.pairRhsAt.eq_def] at rhs
+    obtain ⟨_,_,inner,join⟩ := bindRun rhs
+    cases joinedState join
+    exact .ofInner inner post
+  | inferred order rhs =>
+    obtain ⟨_,lhs⟩ := pair.rightRun order rhs
+    exact .ofFull lhs post
+  | rhs order rhs =>
+    obtain ⟨_,lhs⟩ := pair.rightRun order rhs
+    exact .ofFull rhs ((intervalOf lhs ((Pass.step d).exprAt _ _)).trans post)
+
+theorem IntervalGap.paired {op left} (gap : IntervalGap rs d a e t)
+    (parent : ValuePath rs c (d+6) b (.mk (.binary op l r) sp) w n)
+    (kind : UsesPair op l w) (pos : PairPosition d b l r left a e t) : False := by
+  obtain ⟨_,_,body,post⟩ := (gap.parents (by omega) parent).body parent
+  obtain ⟨_,_,_,pair,finish⟩ := kind.body body
+  have tail := intervalOf finish ((Pass.step (d+1)).binaryValuesAt _ _ _ _)
+  exact gap.missing ((pairOrder pair).exitInterval pos (tail.trans post))
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

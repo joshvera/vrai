@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 218
+# F0019 expression induction, #440 checkpoint 219
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 219, match arms and paired operands
+
+`IntervalGap.arm` follows the selected row through scope exit,
+the remaining arms in checker order and exhaustiveness. For
+`PairOrder.exitInterval`, a left-first pair uses the intrinsic
+right check. A right-first pair uses both full wrappers. The
+interval for an ordinary pair includes the final binary operation.
+There are 18 open obligations.
 
 ### Checkpoint 218, argument and sequence intervals
 
