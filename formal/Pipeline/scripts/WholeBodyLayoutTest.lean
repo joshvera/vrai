@@ -2984,6 +2984,32 @@ theorem fairnessTailApart {bs loc pos bsp depth} {err : BodyLimits.Problem}
   · exact ⟨_,.next (.quant rfl) .here,.path rfl same⟩
   exact ⟨_,.here,used⟩
 
+open _root_.Surface BodyHistory BoundOrigin.Flow.Lower in
+/-- A setting in a spec and the tail of a fairness function in that
+unit use separate resolution slots, even when the spec is imported. -/
+theorem importedFairnessApart {g m st} (h : History g m st)
+    {rs : BodyLimits.RequestRoots st} (selected : BodyLimits.roots st = .ok rs)
+    {err : BodyLimits.Problem} {item : _root_.Surface.SpecItem} {id x pos} {f : _root_.Surface.FnItem}
+    {p : _root_.Surface.Path} (spec : _root_.Surface.Item.spec item ∈ st.units[err.unit]!.file.items)
+    (setting : _root_.Surface.ModelEntry.set id x pos ∈ item.entries)
+    (listed : BodyExpr.Registry.Listed st err.unit f) (paid : Spent err x)
+    (tail : (Check.blockTail f.body).k = .path p) : p.span ≠ err.span :=
+  fun same => Root.apart h (BodyLimits.roots_spanInjective selected)
+    (.spec spec setting) (.formula listed) paid ⟨_,.here,.path tail same⟩
+
+open _root_.Surface BodyHistory BoundOrigin.Flow.Lower in
+/-- The two settings need not come from distinct model declarations. -/
+theorem modelSettingsApart {g m st} (h : History g m st)
+    {rs : BodyLimits.RequestRoots st} (selected : BodyLimits.roots st = .ok rs)
+    {err : BodyLimits.Problem} {id x pos id' y pos' ts field}
+    {p : _root_.Surface.Path} (unit : err.unit = 0)
+    (one : _root_.Surface.ModelEntry.set id x pos ∈ st.model.entries)
+    (two : _root_.Surface.ModelEntry.set id' y pos' ∈ st.model.entries)
+    (paid : Spent err x) (head : y.k = .genericPath p ts (some field)) : p.span ≠ err.span := by
+  have src : Root st err.unit x := unit.symm ▸ Root.model one
+  have free := paid.exterior h (BodyLimits.roots_spanInjective selected) src
+  exact fun same => free _ _ (.model two) unit.symm ⟨_,.here,.generic head same⟩
+
 open _root_.Surface in
 /-- Recover a constant assignment from a path in the receiver of a
 method. The resolution and expression can have distinct source spans. -/
@@ -3401,6 +3427,11 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``BoundOrigin.Flow.Lower.origin,
     ``BoundOrigin.Flow.Lower.Child.clean, ``BoundOrigin.Flow.Lower.Reference.clean,
     ``BoundOrigin.Flow.Lower.Spent.noReference, ``fairnessTailApart,
+    ``NamedDispatch.HeaderName.inItem, ``BoundOrigin.Flow.Lower.Root.site,
+    ``BoundOrigin.Flow.Lower.Site.room, ``BoundOrigin.Flow.Lower.Site.apart,
+    ``BoundOrigin.Flow.Lower.Root.apart, ``BoundOrigin.Flow.Lower.Spent.exterior,
+    ``BoundOrigin.Flow.Lower.Exterior.free, ``BoundDispatch.exterior,
+    ``importedFairnessApart, ``modelSettingsApart,
     ``BoundDispatch.operand, ``BoundOrigin.Flow.Lower.Direct.arguments,
     ``BoundOrigin.Flow.Lower.Reference.used, ``BoundOrigin.Flow.Lower.Spent.used,
     ``BoundOrigin.Flow.Lower.charged, ``modelGenericHead,
