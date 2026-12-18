@@ -73,17 +73,18 @@ theorem VisitPath.fieldBase
   exact (exactTy rfl) ▸ read
 
 /-- A nonempty resolution rules out a stored hit. For a getter,
-the receiver and inline call use the same context and budget. -/
-theorem ScanTrace.resolvedField {name}
+the receiver and inline call use the same context and budget after paying for any conversion. -/
+theorem ScanTrace.resolvedField {name k}
     (scan : ScanTrace rs c)
     (path : ValuePath rs c (d+3) b (.mk (.field x f) s) w (n+1))
-    (plain : c.wantAtRec c.unit s = none) (present : c.resAtRec c.unit f.span ≠ none)
+    (paid : n+1 - BodyLimits.Failure.charge c s = k+1)
+    (present : c.resAtRec c.unit f.span ≠ none)
     (read : c.tyAtRec c.unit x.sp = some (.def_ id))
     (decl : c.st.types[id]? = some ⟨name,.struct fs⟩) :
     fs.find? (·.name == f.text) = none ∧
     ∀ {key}, c.resAtRec c.unit f.span = some (.fn key) →
-      ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c n (.value x) ∧
-        BodyLimits.Failure.inlineCall j q n f.span key (some x) [] = .ok () := by
+      ∃ j, ∃ q : BodyLimits.ScanCx, q.toCx = c ∧ BodyLimits.Scanned j c k (.value x) ∧
+        BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () := by
   obtain ⟨_|j,h⟩ := scan.fieldValue path
   · contradiction
   obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan h
@@ -113,18 +114,20 @@ theorem ScanTrace.resolvedField {name}
       exact False.elim (miss (List.any_eq_true.mpr ⟨fd,List.mem_of_find?_eq_some found,valid⟩))
   intro key resolved
   cases Option.some.inj (hit.symm.trans resolved)
-  have free : q.wantAtRec q.unit s = none := by rw [same]; exact plain
-  simp only [_root_.Surface.Expr.sp,free,Option.isSome_none,Bool.false_eq_true,
-    ↓reduceIte,Nat.sub_zero,Nat.succ_sub_one] at branch
+  have left : n+1 - BodyLimits.Failure.charge q s = k+1 := by rw [same]; exact paid
   obtain ⟨_,child,call⟩ := BodyLimits.splitRun branch
+  rw [← show n+1 - BodyLimits.Failure.charge q s - 1 = k by rw [left,Nat.succ_sub_one]]
   exact ⟨j,q,same,close _ _ _ child,call⟩
 
 /-- Field translation reduces to evaluating the receiver and
 inlining the selected function at the scanner's exact budget. -/
-theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
+theorem BodyUse.getterTerm {k} {mark : Option (Nat × Nat × Nat)}
+    {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
     (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
     (scan : ScanTrace rs c)
-    (plain : c.wantAtRec c.unit s = none) (present : c.resAtRec c.unit f.span ≠ none)
+    (paid : n+1 - BodyLimits.Failure.charge c s = k+1)
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
+    (present : c.resAtRec c.unit f.span ≠ none)
     (invoke : ∀ {id key ps ρ j} {q : BodyLimits.ScanCx},
       (∃ base m, (Check.exprAt d x none).run b = .ok (base,m) ∧ base.ty = .def_ id ∧
         (Check.noteRes f.span (.fn key)).run m = .ok ((),z)) →
@@ -132,11 +135,11 @@ theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
       c.resAtRec c.unit f.span = some (.fn key) →
       c.derivedKey (.def_ id) f.text = some key →
       c.st.callables.get? key = some (.fn ps v.ty) →
-      q.toCx = c → BodyLimits.Scanned j c n (.value x) →
-      BodyLimits.Failure.inlineCall j q n f.span key (some x) [] = .ok () →
-      ∃ recv, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ ∧
-        ∃ t, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩) :
-    ∃ t, tr (n+1) Φ Γ c (.mk (.field x f) s) = .ok ⟨τ,t⟩ := by
+      q.toCx = c → BodyLimits.Scanned j c k (.value x) →
+      BodyLimits.Failure.inlineCall j q k f.span key (some x) [] = .ok () →
+      ∃ recv, tr k Φ Γ {c with met := mark} x = .ok ⟨ρ,recv⟩ ∧
+        ∃ t, inlineFn k Φ Γ {c with met := mark} key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩) :
+    ∃ t, tr (k+1) Φ Γ {c with met := mark} (.mk (.field x f) s) = .ok ⟨τ,t⟩ := by
   obtain rfl := here.functions
   have path := here.path
   have body := here.finish.body
@@ -151,7 +154,7 @@ theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
     | derived _ _ note => exact ((Pass.Safe.noteRes _ _).tables note).trans post
   obtain ⟨name,decl⟩ := (retainsTypeOfTables later (.def_ owner)).declaration kind
     (by intro bad; contradiction)
-  obtain ⟨absent,dispatch⟩ := scan.resolvedField path plain present read decl
+  obtain ⟨absent,dispatch⟩ := scan.resolvedField path paid present read decl
   cases finish with
   | stored hit => rw [absent] at hit; contradiction
   | @derived key miss lookup note =>
@@ -166,7 +169,7 @@ theorem BodyUse.getterTerm {Φ : FnTyEnv} {Γ : TyEnv} {result out} {τ : Ty}
     obtain ⟨recv,translated,done⟩ := invoke ⟨_,_,child,ty,note⟩ layout hit method sig same seen call
     have visible : c.st.opaqueTys.contains owner = false := by
       rw [here.finalState,path.noOpaque]; rfl
-    exact BodyStmt.Fields.derivedTerm (.inl plain) read visible decl layout miss method
+    exact BodyStmt.Fields.derivedTerm (c := {c with met := mark}) skip read visible decl layout miss method
       translated done
 
 open BodyHistory.Pass (ResFrame)
@@ -217,33 +220,36 @@ theorem getterSelfScan {j ρ}
     (plain : c.wantAtRec c.unit s = none)
     (read : c.tyAtRec c.unit s = some y.ty)
     (layout : Front.lay c.st Front.layDepth y.ty = some ρ) :
-    BodyLimits.Scanned (j+1) (BodyStmt.scanCx c) n (.value (.mk .selfValue s)) := by
+    BodyLimits.Scanned (j+1) (BodyRecords.ValueScan.scanCx c) n (.value (.mk .selfValue s)) := by
   have ty : BodyLimits.typed c s = some y.ty := read
-  have ty' : BodyLimits.typed (BodyStmt.scanCx c) s = some y.ty := read
-  have view : BodyLimits.site (BodyStmt.scanCx c) s = BodyLimits.site c s := by
-    have want : (BodyStmt.scanCx c).wantAtRec (BodyStmt.scanCx c).unit s = none := plain
-    have lay : Front.lay (BodyStmt.scanCx c).st Front.layDepth y.ty = some ρ := layout
+  have ty' : BodyLimits.typed (BodyRecords.ValueScan.scanCx c) s = some y.ty := read
+  have view : BodyLimits.site (BodyRecords.ValueScan.scanCx c) s = BodyLimits.site c s := by
+    have want : (BodyRecords.ValueScan.scanCx c).wantAtRec
+        (BodyRecords.ValueScan.scanCx c).unit s = none := plain
+    have lay : Front.lay (BodyRecords.ValueScan.scanCx c).st Front.layDepth y.ty = some ρ := layout
     simp only [BodyLimits.site,ty,ty',want,plain,BodyLimits.layout,lay,layout,
       Option.isNone_some,Bool.false_eq_true,↓reduceIte]
     rfl
   change (BodyLimits.site c s >>= fun _ => BodyLimits.budget c s
     (n - (if (c.wantAtRec c.unit s).isSome then 1 else 0)) "expression" >>= fun _ =>
     Except.ok ()) = .ok () at scan
-  change (BodyLimits.site (BodyStmt.scanCx c) s >>= fun _ => BodyLimits.budget c s
+  change (BodyLimits.site (BodyRecords.ValueScan.scanCx c) s >>= fun _ => BodyLimits.budget c s
     (n - (if (c.wantAtRec c.unit s).isSome then 1 else 0)) "expression" >>= fun _ =>
     Except.ok ()) = .ok ()
   rwa [view]
 
 /-- Read direct receivers in the enclosing lexical frame, with
-the receiver's own scan budget and lookup address. -/
+the receiver's own scan budget and lookup address. The caller's
+conversion marker changes neither the binding nor the resolution. -/
 theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
+    {mark : Option (Nat × Nat × Nat)}
     (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
     (child : (Check.exprAt d x none).run b = .ok (y,a))
     (note : (Check.noteRes f.span (.fn key)).run a = .ok ((),z))
     (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
     (scan : BodyLimits.Scanned j c n (.value x))
     (direct : BodyRecords.DirectReceiver b c x) :
-    ∃ t, tr n Φ Γ c x = .ok ⟨ρ,t⟩ := by
+    ∃ t, tr n Φ Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
   cases direct with
   | self plain =>
     cases j with
@@ -252,7 +258,7 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ :
       have base : BodyRecords.ProjectionBase c d b (.mk .selfValue _) y a (j+1) n ρ :=
         ⟨child,here.path.fieldBase here.selected child,
           getterSelfScan scan plain (here.path.fieldBase here.selected child) layout,layout⟩
-      exact (base.selfValue (Φ := Φ) (mark := c.met) here.scope plain).1
+      exact (base.selfValue (Φ := Φ) (mark := mark) here.scope plain).1
   | @path p pos seen plain =>
     obtain ⟨x,t,info,seg,hit⟩ := seen
     obtain ⟨i,r,m,eq,trace⟩ := traceExpr child
@@ -271,7 +277,9 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ :
     obtain ⟨room,found⟩ := here.path.receiverName here.selected here.finalState here.finish.body
       step.2 later same scan
     obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
-    obtain ⟨σ,lay,translated⟩ := lexicalRead (k := k) (Φ := Φ) here.toFrame plain found hit
+    have marked : Frame st b Γ {c with met := mark} :=
+      { here.toFrame with scope := ⟨here.scope.receiver,here.scope.visible⟩ }
+    obtain ⟨σ,lay,translated⟩ := lexicalRead (k := k) (Φ := Φ) marked plain found hit
     rw [here.finalState,typed,step.1] at layout
     cases lay.symm.trans layout
     exact translated
@@ -279,20 +287,22 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ :
 /-- Inlining consumes the exact translated receiver. The remaining
 receiver premise applies only outside the two direct forms. -/
 theorem BodyUse.getterArguments {Φ : FnTyEnv} {Γ : TyEnv} {result out j} {τ ρ : Ty}
+    {mark : Option (Nat × Nat × Nat)}
     (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (n+1) Φ Γ c τ)
     (base : ∃ y a, (Check.exprAt d x none).run b = .ok (y,a) ∧ y.ty = .def_ id ∧
       (Check.noteRes f.span (.fn key)).run a = .ok ((),z))
     (layout : Front.lay c.st Front.layDepth (.def_ id) = some ρ)
     (scan : BodyLimits.Scanned j c n (.value x))
-    (rest : c.wantAtRec c.unit x.sp = none → BodyRecords.PendingCall Φ Γ c b n x key ρ τ) :
-    ∃ recv, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ ∧
-      ∃ t, inlineFn n Φ Γ c key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩ := by
+    (rest : c.wantAtRec c.unit x.sp = none →
+      BodyRecords.PendingCall Φ Γ {c with met := mark} b n x key ρ τ) :
+    ∃ recv, tr n Φ Γ {c with met := mark} x = .ok ⟨ρ,recv⟩ ∧
+      ∃ t, inlineFn n Φ Γ {c with met := mark} key (some ⟨ρ,recv⟩) (some x) [] = .ok ⟨τ,t⟩ := by
   obtain ⟨y,a,child,ty,note⟩ := base
   have plain := here.path.receiverPlain here.selected child ty (here.path.fieldBase here.selected child) scan
   have rest := rest plain
-  have value : ∃ recv, tr n Φ Γ c x = .ok ⟨ρ,recv⟩ := by
+  have value : ∃ recv, tr n Φ Γ {c with met := mark} x = .ok ⟨ρ,recv⟩ := by
     by_cases direct : BodyRecords.DirectOperand b x
-    · exact here.directGetter child note (by rw [ty]; exact layout) scan (direct.receiver plain)
+    · exact here.directGetter (mark := mark) child note (by rw [ty]; exact layout) scan (direct.receiver plain)
     exact rest.receiver direct
   obtain ⟨recv,term⟩ := value
   exact ⟨recv,term,rest.invoke recv term⟩

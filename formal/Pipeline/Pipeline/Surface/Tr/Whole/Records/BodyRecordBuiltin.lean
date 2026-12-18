@@ -8,12 +8,12 @@ open _root_.Surface.Check (St M V)
 open BodyHistory (bindRun)
 open BodyLimits.Failure (inherited)
 
-variable {ty : Check.Ty} {name : String} {n d : Nat} {args : List Arg} {s : Span}
+variable {ty : Check.Ty} {name : String} {n d : Nat} {args : List _root_.Surface.Arg} {s : Span}
 
 /-- Each success of a builtin must cause the action scan to veto a
 resolution inherited at the member span. -/
 def Recognized (ty : Check.Ty) (name : String) (n : Nat) : Prop :=
-  ∀ {c : Cx} {x : SExpr} {f : Ident} {args : List Arg} {s : Span},
+  ∀ {c : Cx} {x : SExpr} {f : Ident} {args : List _root_.Surface.Arg} {s : Span},
     BodyLimits.typed c x.sp = some ty → f.text = name → args.length = n →
     inherited c (.mk (.method x f args) s) = true
 
@@ -68,12 +68,12 @@ namespace Builtin
 /-- A successful ordinary tail either has the exact builtin arity or
 finishes with a resolution write distinct from the action. -/
 def Outcome (key : String) (ty : Check.Ty) (f : Ident)
-    (args : List Arg) (b z : St) : Prop :=
+    (args : List _root_.Surface.Arg) (b z : St) : Prop :=
   Recognized ty f.text args.length ∨
     ∃ a r, Progress true b a ∧ r ≠ Res.fn key ∧ (Check.noteRes f.span r).run a = .ok ((),z)
 
 def Checks (st : St) (key : String) (ty : Check.Ty) (f : Ident)
-    (args : List Arg) (g : M V) : Prop :=
+    (args : List _root_.Surface.Arg) (g : M V) : Prop :=
   ∀ {b v z}, b.staticOnly = false → g.run b = .ok (v,z) → During z st →
     (∃ σ, Front.lay st Front.layDepth ty = some σ) → Outcome key ty f args b z
 
@@ -386,7 +386,7 @@ theorem directCost {loc : Span} :
         (argumentsGrow (args := args) (n := n)))
 
 theorem directArguments {loc : Span}
-    (room : k.live → ByRole.Room k.key.span
+    (room : FocusFor.live k → ByRole.Room k.key.span
       (walk n (.expr (.mk (.call (.mk (.path p) loc) args) s))) 1 .resolution)
     (eq : k.key.span = p.span) : Good k args := by
   have apart : child k (args.forM fun (.mk _ e) => walk (n-1) (.expr e)) := by

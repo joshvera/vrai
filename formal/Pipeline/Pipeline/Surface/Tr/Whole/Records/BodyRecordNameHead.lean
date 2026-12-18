@@ -119,7 +119,7 @@ theorem NameHead.absent (site : NameHead d b stmt sp)
   rw [Cx.resAtRec,state,← key,← unit,specialized]
   exact ordinary
 
-variable {p : _root_.Surface.Path} {loc s : Span} {pat : Pattern} {ann : Option TypeExpr}
+variable {p : _root_.Surface.Path} {loc s : Span} {pat : _root_.Surface.Pattern} {ann : Option _root_.Surface.TypeExpr}
   {x : SExpr} {u t : St} {want : Option Check.Ty}
 
 private theorem nameWrites (ws : List BodyBindings.Write) (h : State k z) :
@@ -183,7 +183,7 @@ private theorem stepMode {start} (pre : TailSlot.Prefix d true b start prior)
 The inferred branch must use the very same annotation, probe and
 binding writes that produced this head's post-state. -/
 theorem implicitAgreement {sc : ScanCx} {rs : BodyLimits.RequestRoots sc.st}
-    {args : List Arg} {key ps ty}
+    {args : List _root_.Surface.Arg} {key ps ty}
     (hc : Check.checkModel g model true = .ok sc.st)
     (selected : BodyLimits.roots sc.st = .ok rs)
     (path : StmtPath rs tail true (d+1) b

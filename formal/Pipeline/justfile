@@ -248,9 +248,9 @@ experimental-whole-batch:
     grep -Fxq 'Verified direct and wrapped fairness entry depths' "$log"
     grep -Fxq 'Verified quantified fairness action capture' "$log"
     grep -Fxq 'Verified temporal quantifier scope exit' "$log"
-    grep -Fxq 'Verified 691 quantifier axiom reports' "$log"
+    grep -Fxq 'Verified 695 quantifier axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyQuantSoundTest.lean | tee "$log"
-    grep -Fxq 'Verified 93 quantifier integration axiom reports' "$log"
+    grep -Fxq 'Verified 99 quantifier integration axiom reports' "$log"
     lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Pipeline.Surface.Tr.Whole.Records.BodyLimits Pipeline.Surface.Tr.Whole.Records.JointReach Surface.Json
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExprLexical Pipeline.Surface.Tr.Whole.Records.BodyExprRestores
     lake build Pipeline.Surface.Tr.Whole.Records.BodyExprWrites Pipeline.Surface.Tr.Whole.Records.BodyExprAddress Pipeline.Surface.Tr.Whole.Records.BodyExprRegistry
@@ -303,7 +303,7 @@ experimental-whole-batch:
       Pipeline.Surface.Tr.Whole.Records.BodyRecordQueueScan Pipeline.Surface.Tr.Whole.Records.BodyRecordLocalScan
     lake build Pipeline.Surface.Tr.Whole.Records.BodyStmtFamily
     lake env lean -j1 scripts/WholeBodyRecordsTest.lean | tee "$log"
-    grep -Fxq 'Verified 620 records and matches axiom reports' "$log"
+    grep -Fxq 'Verified 629 records and matches axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyObservationTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked contextual endpoints and one-key and ten-key ranges' "$log"
@@ -500,7 +500,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked layout depths, cycles, siblings, abstract types, widths and missing declarations' "$log"
     grep -Fxq 'Checked distinct, shared and exclusive endpoint recordings' "$log"
     grep -Fxq 'Checked nested endpoint writes and retained specialization scopes' "$log"
-    grep -Fxq 'Verified 448 generated layout axiom reports' "$log"
+    grep -Fxq 'Verified 464 generated layout axiom reports' "$log"
     lake env lean -j1 scripts/WholeBodyVisitTest.lean 2>&1 | tee "$log"
     if grep -q '^PANIC ' "$log"; then exit 1; fi
     grep -Fxq 'Checked choice name, scope and Nat refusal order' "$log"

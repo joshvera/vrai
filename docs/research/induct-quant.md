@@ -1,5 +1,54 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 200, supply named literal inputs throughout a set comprehension
+
+`namedProjectionInputs` supplies `UnionInputs` for all named
+literal sets at expected statement sites. It recovers the domain,
+pattern and probe obligations at each prefix from the reached
+expression and union scan. It still asks for mapDomain freshness
+at the root if the list can have a nonfinal step. The filter and
+projection themselves remain separate translation obligations.
+`shadowingUnionChildren` uses the result with a second occurrence
+of the same name. The integration audit verified 99 reports.
+
+## Checkpoint 199, transport a free slot through named union binders
+
+`UnionPrefix.namedSpace` follows the actual translator steps.
+Named binders install source variables and preserve the temporary
+depth, even when they shadow earlier names. `middleUnionSpace`
+applies this fact to `unionPreserves` in the middle of three
+identical binders. The only freshness input is at the root of
+the prefix. The integration audit verified 97 reports.
+
+## Checkpoint 198, pay for expression probes from the translated prefix
+
+`UnionScan.expressionProbe` matches the type from `binderDom`
+to the size scan by the actual `UnionPrefix`. Changes to locals
+and temporary depth preserve this lookup and closedness. It
+supplies `ProbeBudget` for a nonfinal expression binder, including
+after an arbitrary prefix. `paidUnionStep` derives nonexhaustion
+in that scope. The integration audit verified 95 reports.
+
+## Checkpoint 197, recover the nonfinal probe at its exact index
+
+The private domain scan induction now retains the extra `.tyDom`
+size result alongside the existing `BinderScan`. The public
+`unionSizeAtPrefix` projects it for a nonfinal, closed expression
+domain. `middleProbeExhausted` repeats the same binder twice
+before the final binder. The first probe would have five units
+but the second has only four. That precludes a successful scan.
+The quantifier audit verified 695 reports and all 53 gate markers.
+
+## Checkpoint 196, bound the extra union probe from the size scan
+
+`scannedClosedCost` follows the direct `.tyDom` size scan.
+A powerset spends an additional dispatch before recursion on
+its element. This bound is independent of the computed count.
+`nestedProbeScan` excludes every count at fuel four for a set
+of sets of Booleans. At five it derives nonexhaustion from the
+successful scan with count sixteen. The quantifier audit verified
+693 reports and all 53 gate markers.
+
 ## Checkpoint 195, discharge the final named union step
 
 `singleProjectionInputs` recovers the selected suffix from the

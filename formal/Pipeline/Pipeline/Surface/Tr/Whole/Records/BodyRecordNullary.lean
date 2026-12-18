@@ -11,13 +11,13 @@ open _root_.Surface.Check (St V)
 open BodyHistory (bindRun)
 open BodyHistory.Pass (Progress Tables Safe step)
 open BodyLimits (Scanned)
-open BodyStmt (scanCx)
+open ValueScan (scanCx)
 open BodyStmt.Guard (variants variantRun rows)
 
 variable {st b mid after : St} {rs : BodyLimits.RequestRoots st} {Γ : TyEnv}
   {Φ : FnTyEnv} {c : Cx} {w : Option Check.Ty} {raw result : V} {τ : Ty}
   {depth d n fuel : Nat} {p : _root_.Surface.Path} {s : Span}
-  {args : List TypeExpr} {member : Option Ident}
+  {args : List _root_.Surface.TypeExpr} {member : Option Ident}
 
 def NullaryRun (b mid : St) (pos : Span) (t : Check.Ty) : Prop :=
   ∃ a cs i name, Progress true b a ∧ variants a t = some cs ∧

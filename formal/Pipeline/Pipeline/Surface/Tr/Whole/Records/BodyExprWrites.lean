@@ -83,6 +83,11 @@ In synthetic mode the checker skips even the ordinary typed log. -/
 theorem innerSlot (run : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
     SlotWritten z x.sp v.ty := (innerEffects run).1
 
+/-- A conflicting instance can retain its older type. The scan still
+finds an occupied slot even before ruling out site conflicts. -/
+theorem innerActive (run : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
+    ActiveType z x.sp := (innerEffects run).2.1
+
 set_option maxHeartbeats 1500000 in
 theorem CoercionsTyped.expected (previous : CoercionsTyped b) (active : ActiveType b x.sp)
     (run : (Check.expectedV x v w).run b = .ok (y,z)) : CoercionsTyped z := by

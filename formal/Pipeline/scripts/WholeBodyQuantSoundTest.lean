@@ -399,6 +399,68 @@ private theorem singleUnionChildren {st : St} {rs : RequestRoots st}
   simp only [List.mem_singleton,forall_eq]
   exact .atom .boolean trivial
 
+/-- A translated expression binder before another binder receives
+a second allowance for enumeration, in the actual translated scope. -/
+private theorem paidUnionStep {st : St} {rs : RequestRoots st}
+    {start a : St} {d budget l k : Nat} {c target : Cx} {Γ Δ : TyEnv}
+    {Φ : FnTyEnv} {pat : _root_.Surface.Pattern} {acc t} {loc : Span}
+    {bs rest : List SBinder} {next : SBinder} {e value : SExpr}
+    {σ : Ty} {term : Tm Φ Δ (.set σ)}
+    (scan : UnionScan c (budget+1) l bs value)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ e) loc :: next :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ e) loc :: next :: rest))
+    (read : binderDom (k+1) Φ Δ target pat.sp (.in_ e) = .ok (⟨.set σ,term⟩,t,false))
+    (closed : target.closedValues t = true) :
+    tyDom (k+1) Φ Δ target t ≠ .error exhausted := by
+  have paid := scan.expressionProbe suffix translation read (by simp)
+  exact (closedBudget closed).2 (paid closed)
+
+/-- The union environment is allowed to shadow an earlier mapDomain
+temporary. It must preserve every source variable still in scope. -/
+private theorem middleUnionSpace {Φ : FnTyEnv} {Γ Δ : TyEnv}
+    {c target : Cx} {x : _root_.Surface.Ident} {budget k : Nat}
+    {path name item pos loc : Span} {t : Check.Ty} {σ : Ty}
+    (step : UnionPrefix Φ Γ c (List.replicate 3 (boolBinder x path name item pos loc))
+      budget (k+1) Δ target [boolBinder x path name item pos loc,boolBinder x path name item pos loc])
+    (free : c.temp "mapDomain" ∉ c.live) :
+    BodyStmt.Preserves target Δ (unionBase (k+1) Φ Δ target t σ false
+      [boolBinder x path name item pos loc]) := by
+  apply unionPreserves
+  intro _ _ _ _
+  apply step.namedSpace _ _ free
+  intro p dom site mem
+  have eq := (List.mem_replicate.mp mem).2
+  cases eq
+  exact ⟨_,_,_,rfl⟩
+
+/-- Two independent source positions can bind the same name. The
+first probe is charged before the second binding shadows that name. -/
+private theorem shadowingUnionChildren {st : St} {rs : RequestRoots st}
+    {b start mid z : St} {n budget l : Nat} {c : Cx} {raw result Φ Γ τ}
+    {sp s₁ s₂ p₁ p₂ a₁ a₂ e₁ e₂ b₁ b₂ : Span}
+    {x : _root_.Surface.Ident} {e : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (checkDepth-6+2) b (.mk (.setOf e
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] g) sp)
+      (some rs.state) raw mid result z n Φ Γ c τ)
+    (enter : Check.enter.run b = .ok ((),start))
+    (scan : UnionScan c (budget+1) l
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] e)
+    (free : c.temp "mapDomain" ∉ c.live) :
+    UnionChildren rs (checkDepth-6) start
+      [boolBinder x p₁ a₁ e₁ s₁ b₁,boolBinder x p₂ a₂ e₂ s₂ b₂] budget Φ Γ c := by
+  apply scan.children here.finalState
+  refine namedProjectionInputs here (by unfold PendingWrite; decide) (by simp) enter scan ?_
+    (fun _ => free)
+  intro p dom loc mem
+  simp only [List.mem_cons,List.not_mem_nil,or_false,boolBinder] at mem
+  rcases mem with eq | eq <;> cases eq
+  all_goals
+    refine ⟨_,_,_,_,_,rfl,rfl,.set trivial ?_⟩
+    simp only [List.mem_singleton,forall_eq]
+    exact .atom .boolean trivial
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -430,6 +492,9 @@ private theorem singleUnionChildren {st : St} {rs : RequestRoots st}
     ``binderDomainPlain, ``collectionWant, ``collectionDomainPlain, ``filteredDomain,
     ``projectionBinderInputs, ``projectedBinder,
     ``singleProjectionInputs, ``singleUnionChildren,
+    ``UnionScan.expressionProbe, ``paidUnionStep,
+    ``UnionPrefix.namedSpace, ``middleUnionSpace,
+    ``namedProjectionInputs, ``shadowingUnionChildren,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

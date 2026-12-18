@@ -2862,6 +2862,75 @@ the interface used by the expression lane at `2171883b8`. The ordinary
 getter case uses this proof in `ScanCases.translate`. Conversion-marked
 getter calls and the inline body proof remain open.
 
+## Checkpoint 266
+
+The field scan now retains the recorded conversion charge through
+dispatch. `getterBudget` gives both the receiver and inline call the
+same remaining budget. The marked control exercises a positive charge
+and the nested ordinary control still spends one unit per getter.
+
+## Checkpoint 267
+
+`DerivedRun.site` recovers the method key, receiver layout and two
+scan jobs at the post-conversion budget. The ordinary field proof
+uses the same extraction as the marked control, including the exact
+resolution write following the receiver.
+
+## Checkpoint 268
+
+`DerivedSite.project` consumes one call with the caller's marker
+shared by the receiver and the inlined body. The ordinary proof
+selects the existing marker. The marked control sets it to the field
+span, so dispatch does not charge the conversion twice.
+
+## Checkpoint 269
+
+`DerivedSite.receiver` and `DerivedSite.finish` allow the caller's
+marker to vary while keeping dispatch in the original checked context.
+A marked direct operand still needs only the inline body. The shared
+`PendingCall` has the same parameters as before.
+
+## Checkpoint 270
+
+`ScanCases.translate` handles every field before the general marked
+case. A derived read uses the recovered site, callable registration,
+receiver conversion absence and direct operand proof. The remaining
+`convertedCall` obligation covers computed receivers under the field
+marker and inlining on the translated term. The control consumes the
+marked result through the enclosing conversion.
+
+## Checkpoint 271
+
+The tuple-self control is conditional on a tuple component visit.
+A separate control starts at a requested state method with a nominal
+state. From the committed entry and frame it derives the checker
+result for self and the translated variable under a field marker.
+It assumes neither a component visit nor a receiver translation.
+
+## Checkpoint 272
+
+`Visit.converted` no longer assumes a fresh marker. When it already
+matches this span, `Enclosing.more` uses `Fuel.atType` and excludes
+the expected-type literal shortcuts to recover the result at the
+larger budget. Otherwise the ordinary conversion proof applies.
+This prepares for nested receivers under an outer marker.
+
+## Checkpoint 273
+
+`ValueScan.atStatement` proves that clearing the translator's
+conversion marker gives precisely the statement's selected scan
+context. The control changes the receiver's translation marker
+while retaining the original scan. This uses the committed request
+and each actual statement transition.
+
+## Checkpoint 274
+
+Use the statement scan throughout the records induction, including when a caller conversion has marked the translation context. Visit.saved carries the ordinary pattern table vacancy from the selected committed run into the scan. The control asks for that vacancy at a field visit under a caller marker.
+
+## Checkpoint 275
+
+A getter with a recorded destination descends with the caller's marker and two fewer units. ValuePath.marker tracks the recorded destination through further children. DerivedSite.markedReceiverReady supplies the computed receiver by induction, including a nested field in the control. ScanCases.convertedCall now asks only for inlining on the receiver term returned by tr.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

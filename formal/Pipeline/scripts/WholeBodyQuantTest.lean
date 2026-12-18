@@ -3726,6 +3726,31 @@ theorem nestedProbeBudget (Γ : TyEnv) (c : Cx) :
   rw [ite_eq_left (show closedCost (.set (.set .bool)) ≤ 5 by decide)] at high
   exact ⟨low,high⟩
 
+/-- The accepted scan covers the translator's exact cutoff. At four
+units no count can be returned. Five give sixteen values and rule
+out exhaustion of the independent outer enumeration probe. -/
+theorem nestedProbeScan (visit : BodyLimits.ValueVisit) (a : BodyLimits.ScanCx)
+    (sp : Span) (Γ : TyEnv) :
+    (∀ count, BodyLimits.sizeOfDomain visit a sp 4 .tyDom (.set (.set .bool)) ≠ .ok count) ∧
+    BodyLimits.sizeOfDomain visit a sp 5 .tyDom (.set (.set .bool)) = .ok 16 ∧
+    tyDom 5 .empty Γ a.toCx (.set (.set .bool)) ≠ .error exhausted := by
+  have size : BodyLimits.sizeOfDomain visit a sp 5 .tyDom (.set (.set .bool)) = .ok 16 := rfl
+  refine ⟨?_,size,(closedBudget rfl).2 (scannedClosedCost size)⟩
+  intro count hit
+  exact (by decide : ¬ closedCost (.set (.set .bool)) ≤ 4) (scannedClosedCost hit)
+
+/-- The probe of a middle expression binder uses one unit less
+than the first, even if both are identical. Only four remain here. -/
+theorem middleProbeExhausted {visit : BodyLimits.ValueVisit} {a : BodyLimits.ScanCx}
+    {p : _root_.Surface.Pattern} {e : SExpr} {sp : Span} {last : SBinder}
+    {done : Bool} (read : a.patTyRec a.unit p.sp = some (.set (.set .bool))) :
+    BodyLimits.domains visit a 6 .union
+      [.mk p (.in_ e) sp,.mk p (.in_ e) sp,last] ≠ .ok done := by
+  intro scan
+  obtain ⟨count,size⟩ := unionSizeAtPrefix (fuel := 5) (n := 4) (bs := [last])
+    (left := [.mk p (.in_ e) sp]) (p := p) (sp := sp) (e := e) scan rfl (by simp) read rfl
+  exact (by decide : ¬ closedCost (.set (.set .bool)) ≤ 4) (scannedClosedCost size)
+
 /-- A singleton map checks the expression domain against the map's
 key type and the value against its value type. The general binder loop
 would check the domain without this key expectation. -/
@@ -4188,7 +4213,8 @@ theorem tupleValueContexts :
     ``AnyPrefix.separate, ``separatedNameBinding, ``anyRejectsCapture, ``anyReachesShadow,
     ``oneOf, ``anyBinders, ``anyStep, ``setRun,
     ``setLayout, ``finalBinder, ``setComprehension, ``keyFields,
-    ``closedDomain, ``closedBudget, ``nestedProbeBudget,
+    ``closedDomain, ``closedBudget, ``nestedProbeBudget, ``scannedClosedCost, ``nestedProbeScan,
+    ``unionSizeAtPrefix, ``middleProbeExhausted,
     ``UnionPrefix.separate, ``unionBinders, ``twoBinderProjection,
     ``unionPreserves, ``unionNameBinding, ``unionSlots,
     ``outerProbe, ``outerBinder, ``outerRetryBoundary, ``outerBoolName,

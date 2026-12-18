@@ -490,6 +490,99 @@ theorem singleProjectionInputs {value : SExpr} {g : Option SExpr}
   intro _ _ _ _ _
   exact ⟨fun ne => False.elim (ne rfl),fun _ _ => rfl⟩
 
+private theorem closedAtState {left right : Cx} (same : left.st = right.st)
+    (t : Check.Ty) : left.closedValues t = right.closedValues t := by
+  cases t <;> try rfl
+  case def_ => rw [Cx.closedValues,Cx.closedValues,same]
+  case set u => exact closedAtState same u
+termination_by structural t
+
+/-- Match the expression binder's returned type to the one used by
+the scan. The actual translated prefix may have changed locals and
+temporary depth, both irrelevant to this probe. -/
+theorem UnionScan.expressionProbe {value : SExpr} {typed : Bool}
+    {σ : Ty} {term : Tm Φ Δ (.set σ)}
+    (scan : UnionScan c (budget+1) l bs value)
+    (suffix : LocalBinders rs d start bs budget Δ c a acc
+      (.mk pat (.in_ e) loc :: rest) (k+1) Φ Δ target)
+    (translation : UnionPrefix Φ Γ c bs budget (k+1) Δ target
+      (.mk pat (.in_ e) loc :: rest))
+    (read : binderDom (k+1) Φ Δ target pat.sp (.in_ e) = .ok (⟨.set σ,term⟩,t,typed))
+    (later : rest ≠ []) :
+    ProbeBudget (k+1) Φ Δ target t typed := by
+  rw [binderDom] at read
+  cases hit : target.patTyRec target.unit pat.sp with
+  | none => rw [hit] at read; contradiction
+  | some actual =>
+    rw [hit] at read
+    cases trm : tr k Φ Δ target e <;> simp only [trm,Bind.bind,Except.bind,pure,Except.pure] at read
+    · contradiction
+    cases read
+    intro closed
+    obtain ⟨prior,split,_,cost⟩ := suffix.prefixRun
+    obtain ⟨base,same,entries,_⟩ := scan.entries
+    rw [split] at entries
+    have caller := translation.caller.trans (congrArg BodyStmt.caller same.symm)
+    have state := congrArg Cx.st caller
+    change target.st = base.st at state
+    change (BodyStmt.caller target).patTyRec (BodyStmt.caller target).unit pat.sp = _ at hit
+    rw [caller] at hit
+    rw [closedAtState state] at closed
+    obtain ⟨_,size⟩ := unionSizeAtPrefix entries cost later hit closed
+    exact scannedClosedCost size
+
+/-- A named union step adds a source variable and keeps the temporary
+depth. The initial free slot therefore survives every such prefix,
+including shadowing and repeated use of the mapDomain slot. -/
+theorem UnionPrefix.namedSpace (role : String)
+    (path : UnionPrefix Φ Γ c bs budget k Δ target rest)
+    (names : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+      ∃ x loc name, p = .mk (.path ⟨[x],loc⟩) name)
+    (free : c.temp role ∉ c.live) : target.temp role ∉ target.live := by
+  suffices rest ⊆ bs ∧ target.temp role ∉ target.live from this.2
+  induction path with
+  | start => exact ⟨fun _ h => h,free⟩
+  | @step n Δ before p dom pos rest t σ typed x ls next u prior read paid bind ready sep ih =>
+    obtain ⟨y,_,_,rfl⟩ := names (ih.1 List.mem_cons_self)
+    rw [bindPat] at bind
+    cases bind
+    refine ⟨fun _ h => ih.1 (List.mem_cons_of_mem _ h),?_⟩
+    change before.temp role ∉ before.name y.text :: before.live
+    exact fun mem => (List.mem_cons.mp mem).elim (before.temp_ne_name before role _) ih.2
+
+/-- Supply the full union induction for named literal domains.
+The root slot is needed only for a possible nonfinal binder.
+Each probe and pattern read comes from the same scanned prefix. -/
+theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.setOf value bs g) sp)
+      w raw mid result z n Φ Γ c τ)
+    (shallow : ¬ PendingWrite (d+4)) (want : w ≠ none)
+    (enter : Check.enter.run b = .ok ((),start))
+    (scan : UnionScan c (budget+1) l bs value)
+    (each : ∀ ⦃p dom site⦄, _root_.Surface.Binder.mk p dom site ∈ bs →
+      ∃ x path name values atSet, p = .mk (.path ⟨[x],path⟩) name ∧
+        dom = .in_ (.mk (.set values) atSet) ∧
+        LiteralTree (fun _ => True) (.mk (.set values) atSet))
+    (free : 1 < bs.length → c.temp "mapDomain" ∉ c.live) :
+    UnionInputs rs l d start bs budget Φ Γ c := by
+  intro a last h r p dom site rest k Δ target suffix translation _
+  obtain ⟨prior,split,_,_⟩ := suffix.prefixRun
+  have mem : _root_.Surface.Binder.mk p dom site ∈ bs := split.symm ▸ List.mem_append_right _ (.head _)
+  obtain ⟨_,_,_,_,_,rfl,rfl,tree⟩ := each mem
+  refine ⟨projectionBinderInputs here shallow want enter suffix translation tree
+    (by intro _ _ eq; cases eq),?_⟩
+  intro t σ typed term read
+  refine ⟨scan.expressionProbe suffix translation read,unionPreserves ?_⟩
+  intro later _ _ _
+  apply translation.namedSpace
+  · intro q y pos member
+    obtain ⟨x,path,name,_,_,eq,_⟩ := each member
+    exact ⟨x,path,name,eq⟩
+  · apply free
+    rw [split,List.length_append,List.length_cons]
+    have : rest.length ≠ 0 := fun eq => later (List.length_eq_zero_iff.mp eq)
+    omega
+
 end
 
 /-- A domain in the pending queue has no single-visit certificate.

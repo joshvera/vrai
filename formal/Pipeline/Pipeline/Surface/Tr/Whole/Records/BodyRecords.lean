@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtCost
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyDispatch
 import Pipeline.Surface.Tr.Families.Records
@@ -17,6 +18,40 @@ variable {st : St} {rs : BodyLimits.RequestRoots st}
   {d k : Nat} {sp : Span} {before after : St} {want : Option CTy} {v : V}
 
 open BodyStmt (Ready letEnv wrapAction StmtReached)
+
+section
+variable {c : Cx} {b : St} {fuel : Nat}
+
+/-- Statement selection ran before the translator installed any
+conversion marker. Keep that same scan during receiver descent. -/
+def ValueScan.scanCx (c : Cx) : Cx := BodyStmt.scanCx {c with met := none}
+
+private theorem unmarkedRequest {step r} (req : BodyEntry.Requested rs step r c) :
+    c.met = none := by
+  have bound : c = (Cx.forCall st r.unit r.key r.fn.name.text).bindState r.fn → c.met = none := by
+    rintro rfl
+    unfold Cx.bindState
+    split <;> rfl
+  cases step with
+  | false => exact bound req.2
+  | true =>
+    rcases req with ⟨_,_,rfl⟩ | ⟨_,_,ctx⟩
+    · rfl
+    exact bound ctx
+
+theorem ValueScan.unmarkedStatements {tail step ss}
+    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c) : c.met = none := by
+  induction path with
+  | root entry _ => exact unmarkedRequest entry.requested
+  | suffix _ _ move ih => exact (congrArg Cx.met (BodyStmt.moveCaller move)).trans ih
+
+theorem ValueScan.atStatement {tail step ss}
+    (path : BodyStmt.StmtPath rs tail step d b ss fuel Γ c) :
+    ValueScan.scanCx c = BodyStmt.scanCx c := by
+  unfold ValueScan.scanCx
+  rw [← ValueScan.unmarkedStatements path]
+
+end
 
 /-- Coverage may return a later visit of this key. Only the committed
 visit fixes the state at the head of the record's enclosing block. -/
@@ -340,6 +375,11 @@ inductive ValuePath (rs : BodyLimits.RequestRoots st) :
       (plain : c.wantAtRec c.unit s = none)
       (resolved : c.resAtRec c.unit f.span = some (.fn key)) :
       ValuePath rs Γ c i b e none n
+  | markedGetter {Γ c i b e f s w n key dst}
+      (parent : ValuePath rs Γ c (i+3) b (.mk (.field e f) s) w (n+2))
+      (hit : c.wantAtRec c.unit s = some dst)
+      (resolved : c.resAtRec c.unit f.span = some (.fn key)) :
+      ValuePath rs Γ {c with met := some (c.unit,s.lo,s.hi)} i b e none n
   | component {Γ c i b e j pos s w n}
       (parent : ValuePath rs Γ c (i+3) b (.mk (.component e j pos) s) w (n+2))
       (plain : c.wantAtRec c.unit s = none) :
