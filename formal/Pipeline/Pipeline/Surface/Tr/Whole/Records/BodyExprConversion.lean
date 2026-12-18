@@ -2747,113 +2747,146 @@ theorem assignmentInput {declared key item mark} {q : BodyLimits.ScanCx}
   · intro name t info bad
     contradiction
 
-/-- Paths, scanner leaves and constant trees with aggregates, reads,
-ranges and covered operators are discharged before reaching this continuation. -/
+/-- A value job starts at the exact assigned tree left by destination
+dispatch. Keep the original route and scan when entering a child. -/
+inductive ValueSite (st declared : St) (start : BodyLimits.ScanCx) (first : String)
+    (initial : Check.Ty) (budget : Nat) :
+    BodyLimits.ScanCx → TyEnv → Cx → Nat → St → SExpr → Option Check.Ty → V → St → Ty → Nat → Prop where
+  | assignment {q : BodyLimits.ScanCx} {key item value fuel j mark t Γ τ k}
+      (visit : Visit st declared key item value)
+      (route : Route st declared start first initial budget q key (visit.before.constTys.get! key) fuel)
+      (state : q.st = st) (owner : q.key = start.key)
+      (found : q.st.consts.get? key = some item) (assigned : item.value = some value)
+      (cached : Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ)
+      (scan : BodyLimits.Failure.destination j (home q key item) fuel t value = .ok ())
+      (regular : BodyLimits.Failure.immediate (home q key item) value = false)
+      (other : ∀ p s, value ≠ .mk (.path p) s)
+      (nonGeneric : ∀ p args member s, value ≠ .mk (.genericPath p args member) s)
+      (nonLeaf : ∀ tag, ¬ BodyLimits.Failure.Leaf value.k tag)
+      (spent : fuel = k+2) :
+      ValueSite st declared start first initial budget (home q key item) Γ
+        (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+        checkDepth (entering visit.before item) value (some (visit.before.constTys.get! key))
+        visit.result visit.after τ k
+
+/-- Both translations spend the same fuel. A destination can follow
+an alias in another unit or enter its checked tree. Value jobs keep
+their own environment, recording interval and layout. -/
+inductive Job (st declared : St) (start : BodyLimits.ScanCx) (first : String)
+    (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) : Nat → Prop → Prop where
+  | destination {q : BodyLimits.ScanCx} {key item value fuel j mark t Γ τ}
+      (visit : Visit st declared key item value)
+      (route : Route st declared start first initial budget q key (visit.before.constTys.get! key) fuel)
+      (state : q.st = st) (owner : q.key = start.key)
+      (found : q.st.consts.get? key = some item) (assigned : item.value = some value)
+      (cached : Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ)
+      (layout : Front.lay q.st Front.layDepth t = some τ)
+      (scan : BodyLimits.Failure.destination j (home q key item) fuel t value = .ok ()) :
+      Job st declared start first initial budget Φ fuel
+        (∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
+          t τ value = .ok tm)
+  | value {q Γ c d b x w v z τ k j}
+      (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
+      (input : ValueInput q Γ c d b x w v z τ)
+      (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ()) :
+      Job st declared start first initial budget Φ k (Ready k Φ Γ c x τ)
+
+def Smaller (st declared : St) (start : BodyLimits.ScanCx) (first : String)
+    (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (fuel : Nat) : Prop :=
+  ∀ k, k < fuel → ∀ {result : Prop}, Job st declared start first initial budget Φ k result → result
+
+/-- Only the checked value cases left by dispatch need a step proof.
+Recursion for the step is available at strictly smaller budgets. -/
 def Remaining (st declared : St) (start : BodyLimits.ScanCx) (first : String)
-    (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) : Prop :=
-  ∀ {q : BodyLimits.ScanCx} {key item value fuel j mark t}
-      (visit : Visit st declared key item value),
-    let atValue := home q key item
-    Route st declared start first initial budget q key (visit.before.constTys.get! key) fuel →
-    q.st = st → q.key = start.key → q.st.consts.get? key = some item → item.value = some value →
-    Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ →
-    BodyLimits.Failure.destination j atValue fuel t value = .ok () →
-    BodyLayout.ValueRecording atValue value →
-    ValueInput atValue Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
-      checkDepth (entering visit.before item) value (some (visit.before.constTys.get! key))
-      visit.result visit.after τ →
-    BodyLimits.Failure.immediate atValue value = false →
-    ¬ ConstantTree value →
-    (∀ p s, value ≠ .mk (.path p) s) →
-    (∀ p args member s, value ≠ .mk (.genericPath p args member) s) →
-    (∀ tag, ¬ BodyLimits.Failure.Leaf value.k tag) →
-    ∀ k, fuel = k+2 → BodyLimits.Failure.visit j atValue k (.value value) = .ok () →
-      Ready k Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit) value τ
+    (initial : Check.Ty) (budget : Nat) (Φ : FnTyEnv) : Prop :=
+  ∀ {q Γ c d b x w v z τ k j},
+    ValueSite st declared start first initial budget q Γ c d b x w v z τ k →
+    ValueInput q Γ c d b x w v z τ →
+    BodyLimits.Failure.visit j q k (.value x) = .ok () →
+    Smaller st declared start first initial budget Φ k →
+    ¬ ConstantTree x → Ready k Φ Γ c x τ
 
 theorem replay {g model} {h : History g model st} {phase : Phases h}
-    {start q : BodyLimits.ScanCx} {first initial budget i job key item value fuel j mark t}
+    {start : BodyLimits.ScanCx} {first initial budget i job fuel} {result : Prop}
     (selected : BodyLimits.roots st = .ok rs) (caller : At h i job)
     (name : start.key = job.key) (coercions : CoercionsTyped st)
-    (work : Remaining st phase.declared start first initial budget Φ Γ τ)
-    (visit : Visit st phase.declared key item value)
-    (route : Route st phase.declared start first initial budget q key (visit.before.constTys.get! key) fuel)
-    (state : q.st = st) (owner : q.key = start.key)
-    (found : q.st.consts.get? key = some item) (assigned : item.value = some value)
-    (cached : Front.lay st Front.layDepth (visit.before.constTys.get! key) = some τ)
-    (layout : Front.lay q.st Front.layDepth t = some τ)
-    (scan : BodyLimits.Failure.destination j (home q key item) fuel t value = .ok ()) :
-    ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {q.toCx with met := mark} key item.valueUnit)
-      t τ value = .ok tm := by
-  induction fuel using Nat.strongRecOn generalizing q key item value j mark t with
+    (work : Remaining st phase.declared start first initial budget Φ)
+    (request : Job st phase.declared start first initial budget Φ fuel result) : result := by
+  induction fuel using Nat.strongRecOn generalizing result with
   | ind fuel ih =>
-    obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller
-      state (owner.trans name) coercions
-    have read := record cached
-    apply destination visit region pairs read layout scan
-    intro atValue saved regular nonBool nonNumber k spent seen
-    rcases dispatch visit with other | ⟨p,s,d,raw,z,rfl,trace,path⟩
-    · by_cases generic : ∃ p args member s, value = .mk (.genericPath p args member) s
-      case neg =>
-        by_cases product : ∃ s, value = .mk (.tuple []) s
-        · obtain ⟨s,rfl⟩ := product
-          cases j with
-          | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
-          | succ j => exact emptyProduct (q := home q key item) visit pairs source read seen
-        have input := assignmentInput (Γ := Γ) (mark := mark) visit region pairs read
-        by_cases tree : ConstantTree value
-        · exact tree.replay (q := q) (key := key) (item := item) (mark := mark) (depth := q.tempDepth)
+    cases request with
+    | @value q Γ c d b x w v z τ fuel j site input seen =>
+      by_cases tree : ConstantTree x
+      · cases site with
+        | @assignment q key item value fuel j mark t _ _ _ visit _ _ _ _ _ _ _ _ _ _ _ _ =>
+          exact tree.replay (q := q) (key := key) (item := item) (mark := mark) (depth := q.tempDepth)
             input.run input.good input.region input.pairs input.layout seen
-        exact work visit route state owner found assigned cached scan saved input
-          regular tree other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩)
-          (fun _ => noLeaf visit seen nonBool nonNumber) k spent seen
-      obtain ⟨p,args,member,s,rfl⟩ := generic
-      obtain ⟨d,raw,z,_,trace⟩ := traceExpr visit.run
-      have body := trace.body
-      cases d with
-      | zero => rw [Check.exprBodyAt] at body; contradiction
-      | succ d =>
-        cases member with
-        | none =>
-          rw [Check.exprBodyAt.eq_def] at body
-          dsimp only [_root_.Surface.Expr.k] at body
-          obtain ⟨_,_,_,rest⟩ := bindRun body
+      exact work site input seen ih tree
+    | @destination q key item value fuel j mark t Γ τ visit route state owner found assigned cached layout scan =>
+      obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller
+        state (owner.trans name) coercions
+      have read := record cached
+      apply destination visit region pairs read layout scan
+      intro atValue _ regular nonBool nonNumber k spent seen
+      rcases dispatch visit with other | ⟨p,s,d,raw,z,rfl,trace,path⟩
+      · by_cases generic : ∃ p args member s, value = .mk (.genericPath p args member) s
+        case neg =>
+          by_cases product : ∃ s, value = .mk (.tuple []) s
+          · obtain ⟨s,rfl⟩ := product
+            cases j with
+            | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+            | succ j => exact emptyProduct (q := home q key item) visit pairs source read seen
+          have input := assignmentInput (Γ := Γ) (mark := mark) visit region pairs read
+          exact ih k (by omega) (.value (.assignment visit route state owner found assigned cached scan
+            regular other (fun p args m s eq => generic ⟨p,args,m,s,eq⟩)
+            (fun _ => noLeaf visit seen nonBool nonNumber) spent) input seen)
+        obtain ⟨p,args,member,s,rfl⟩ := generic
+        obtain ⟨d,raw,z,_,trace⟩ := traceExpr visit.run
+        have body := trace.body
+        cases d with
+        | zero => rw [Check.exprBodyAt] at body; contradiction
+        | succ d =>
+          cases member with
+          | none =>
+            rw [Check.exprBodyAt.eq_def] at body
+            dsimp only [_root_.Surface.Expr.k] at body
+            obtain ⟨_,_,_,rest⟩ := bindRun body
+            contradiction
+          | some m =>
+            cases j with
+            | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+            | succ j =>
+              obtain ⟨_,_,hit,bound,empty,rows⟩ := genericRead (q := home q key item)
+                visit selected assigned caller state (owner.trans name) rfl trace seen
+              rw [← state] at rows
+              exact nullaryReady (q := home q key item) .member trace source read seen
+                hit bound empty rows
+      cases j with
+      | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+      | succ j =>
+        cases path with
+        | local_ _ visible _ =>
+          change (none : Option (Check.Ty × Check.Opaque)) = some _ at visible
           contradiction
-        | some m =>
-          cases j with
-          | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
-          | succ j =>
-            obtain ⟨_,_,hit,bound,empty,rows⟩ := genericRead (q := home q key item)
-              visit selected assigned caller state (owner.trans name) rfl trace seen
-            rw [← state] at rows
-            exact nullaryReady (q := home q key item) .member trace source read seen
-              hit bound empty rows
-    cases j with
-    | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
-    | succ j =>
-      cases path with
-      | local_ _ visible _ =>
-        change (none : Option (Check.Ty × Check.Opaque)) = some _ at visible
-        contradiction
-      | ctor pick decl empty note =>
-        exact ctorReady (q := home q key item) visit selected assigned caller state
-          (owner.trans name) rfl trace pick decl empty note source read seen
-      | atom _ labels entry ty _ note =>
-        obtain ⟨_,_,row⟩ := AtomTable.finalRow visit selected labels entry
-        exact atomReady (q := home q key item) visit selected assigned caller state
-          (owner.trans name) rfl trace ty note source read seen row
-      | const _ _ _ note lookup =>
-        refine ready (q := home q key item) visit selected assigned caller state (owner.trans name) rfl
-          trace note lookup source read seen ?_
-        intro i m row x u next other less free hit body _ lay actual pass
-        have smaller : m < fuel := by omega
-        have link := Route.alias visit route found assigned trace note lookup free smaller
-        rw [← ConstantCache.atAlias visit other trace lookup] at link
-        change Front.lay q.st Front.layDepth _ = _ at actual
-        rw [state] at actual
-        exact ih m smaller other link state owner hit body actual lay pass
+        | ctor pick decl empty note =>
+          exact ctorReady (q := home q key item) visit selected assigned caller state
+            (owner.trans name) rfl trace pick decl empty note source read seen
+        | atom _ labels entry ty _ note =>
+          obtain ⟨_,_,row⟩ := AtomTable.finalRow visit selected labels entry
+          exact atomReady (q := home q key item) visit selected assigned caller state
+            (owner.trans name) rfl trace ty note source read seen row
+        | const _ _ _ note lookup =>
+          refine ready (q := home q key item) visit selected assigned caller state (owner.trans name) rfl
+            trace note lookup source read seen ?_
+          intro i m row x u next other less free hit body _ lay actual pass
+          have smaller : m < fuel := by omega
+          have link := Route.alias visit route found assigned trace note lookup free smaller
+          rw [← ConstantCache.atAlias visit other trace lookup] at link
+          change Front.lay q.st Front.layDepth _ = _ at actual
+          rw [state] at actual
+          exact ih m smaller (.destination other link state owner hit body actual lay pass)
 
 end ConstantPath
-
 /-- Start recursive replay with the type from the body lookup. Only
 a terminal visit reached through this assignment can require work. -/
 theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fuel value pos i pathSpan}
@@ -2867,7 +2900,7 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
     (scan : BodyLimits.Failure.destination j (BodyLayout.PathVisit.home q key item)
       fuel t value = .ok ())
     (work : ∀ {g model} {h : History g model st} {phase : Phases h},
-      ConstantPath.Remaining st phase.declared q key v.ty fuel Φ Γ τ) :
+      ConstantPath.Remaining st phase.declared q key v.ty fuel Φ) :
     ∃ tm, trDest fuel Φ Γ (BodyStmt.Picks.constantCx {c with met := mark} key item.valueUnit)
       t τ value = .ok tm := by
   obtain ⟨_,_,h,phase,visit,_,_,caller,state,name,typed⟩ :=
@@ -2877,8 +2910,9 @@ theorem BodyUse.constantAssignment {q : BodyLimits.ScanCx} {key item mark t j fu
       (ConstantCache.Safe.noteRes _ _
         (ConstantCache.atPath phase here.selected here.path hit) write) look
   subst c
-  exact ConstantPath.replay here.selected caller name typed (work (phase := phase)) visit
-    (by rw [cached]; exact .root) state rfl found assigned (by rw [cached]; exact raw) layout scan
+  exact ConstantPath.replay here.selected caller name typed (work (phase := phase))
+    (.destination visit (by rw [cached]; exact .root) state rfl found assigned
+      (by rw [cached]; exact raw) layout scan)
 
 /-- A marked path owes the inner translation with the conversion
 already paid. An ordinary path keeps the original marker and fuel. -/

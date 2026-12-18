@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 451
+# F0019 expression induction, #440 checkpoint 452
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 452, one fuel induction for destinations and values
+
+`ConstantPath.replay` now inducts on the fuel of a checked translation
+job. A direct alias still follows `Route.alias` with a smaller destination
+budget and the committed cache equality. An ordinary assignment enters
+the value job with two fewer units. Each job has its own environment and
+result layout. The remaining step receives the smaller-job hypothesis,
+the actual scan and `ValueInput`. Child visits still need to be connected.
+The gate checks 1,398 reports. 12 obligations remain.
 
 ### Checkpoint 451, retain scoped assignment inputs
 

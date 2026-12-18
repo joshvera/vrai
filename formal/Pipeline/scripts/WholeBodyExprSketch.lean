@@ -52,9 +52,8 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     apply reached.constantTerm (scans c) read write look
     intro q j item x t same free found assigned slot layout pass
     apply reached.constantAssignment same found assigned write look rawLayout layout pass
-    intro g model h phase sc name row value budget depth mark dest visit home
-    intro route state owner declared body cached destination saved input
-    intro regular nonTree other nonGeneric nonLeaf k spent seen
+    intro g model h phase sc Δ cx d start value hint raw finish ty k j
+    intro site input seen smaller nonTree
     sorry -- [constReplay] replay scoped children outside paths, leaves and ConstantTree using the assignment interval
   by_cases plain : c.wantAtRec c.unit s = none
   case neg =>
