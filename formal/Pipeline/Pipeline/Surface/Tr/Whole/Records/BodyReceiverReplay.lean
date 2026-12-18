@@ -118,6 +118,10 @@ structure ReplayRegion (c : ScanCx) (b u a z : St) (e : Expr) : Prop where
   valid : Index.State (Index.extent a) a
   home : a.cur = c.unit
   owner : (a.inMono || a.synthetic) = true → a.within = some c.key
+  between : Pass.During u a
+  sameUnit : b.cur = a.cur
+  sameFlag : b.record = a.record
+  sameOwner : PathVisit.owner b = PathVisit.owner a
   tables : Pass.During z c.st
   keep : ∀ {y t}, ReplaySlot b u a z e y t → Saved c t y.sp
 
@@ -128,9 +132,12 @@ def TwiceAt (c : ScanCx) (x : Expr) (w w' : Option Check.Ty) : Prop :=
 theorem Repeated.region (twice : Repeated c x) : TwiceAt c x none none := by
   obtain ⟨_,_,_,_,_,_,_,_,first,bridge,second,valid,owner,reg⟩ := twice
   have pre := (interval first Index.Good.none).progress
+  have same := PathVisit.inactiveOwner (b := _) (z := _) fun {_} _ h => bridge.safe h
   exact ⟨_,_,_,_,_,_,_,_,first,second,reg.registry,reg.ready,valid,
     bridge.progress.cur.trans (pre.cur.trans reg.home),
-    owner,reg.tables,fun slot => reg.keep (slot.join bridge pre) (by simp)⟩
+    owner,bridge.progress.during,(bridge.progress.cur.trans pre.cur).symm,
+    (bridge.progress.record.trans pre.record).symm,(same.trans (PathVisit.exprOwner first)).symm,
+    reg.tables,fun slot => reg.keep (slot.join bridge pre) (by simp)⟩
 
 theorem ReplayRegion.root (reg : ReplayRegion c b u a z x)
     (first : (Check.exprAt d x w).run b = .ok (v,u))
