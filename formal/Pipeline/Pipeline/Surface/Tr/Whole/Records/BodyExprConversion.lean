@@ -4409,10 +4409,58 @@ theorem structExit {p args gs base t}
         obtain ⟨_,rfl,other⟩ := ctorTarget pick need
         exact (depends (run.trans (optionStructRun run other).symm)).elim
 
+/-- A hint that can require coercion is never nominal. Outside options
+it leaves both constructor lookup and the special Some call unchanged. -/
+theorem callHint {src t : Check.Ty} {args}
+    (need : Check.needsCoerce src t = true)
+    (miss : ∀ elem, t ≠ .option elem) :
+    Check.callExprAt d x args (some t) s = Check.callExprAt d x args none s := by
+  have nominal : ∀ id, t ≠ .def_ id := by
+    rintro id rfl
+    cases src <;> try contradiction
+    rw [Check.needsCoerce.eq_def] at need
+    split at need <;> contradiction
+  cases d with
+  | zero => rw [Check.callExprAt,Check.callExprAt]
+  | succ d =>
+    have ctor : ∀ p, Check.resolveCtorAt d p (some t) = Check.resolveCtorAt d p none := by
+      intro p
+      cases d with
+      | zero => rw [Check.resolveCtorAt,Check.resolveCtorAt]
+      | succ d =>
+        rw [Check.resolveCtorAt.eq_def,Check.resolveCtorAt.eq_def]
+        cases t <;> first
+          | exact (nominal _ rfl).elim
+          | exact (miss _ rfl).elim
+          | rfl
+    rw [Check.callExprAt.eq_def,Check.callExprAt.eq_def]
+    simp only [ctor]
+    cases t <;> first | exact (miss _ rfl).elim | rfl
+
+theorem callPending {args src t}
+    (need : Check.needsCoerce src t = true)
+    (depends : (Check.exprBodyAt (d+1) (.mk (.call x args) s) (some t)).run b ≠
+      (Check.exprBodyAt (d+1) (.mk (.call x args) s) none).run b) :
+    (∃ elem, t = .option elem) ∧ ∃ p, x.k = .path p := by
+  rw [Check.exprBodyAt.eq_def,Check.exprBodyAt.eq_def] at depends
+  dsimp only [_root_.Surface.Expr.k] at depends
+  constructor
+  · apply Classical.byContradiction
+    intro miss
+    exact depends (by rw [callHint need (fun _ eq => miss ⟨_,eq⟩)])
+  cases d with
+  | zero => rw [Check.callExprAt,Check.callExprAt] at depends; contradiction
+  | succ d =>
+    rw [Check.callExprAt.eq_def,Check.callExprAt.eq_def] at depends
+    obtain ⟨kind,sp⟩ := x
+    cases kind <;> try exact (depends rfl).elim
+    case path => exact ⟨_,rfl⟩
+
 /-- Remaining syntax in a hint-dependent right operand that still needs a
 conversion after its intrinsic check. -/
-def PendingSibling : _root_.Surface.ExprKind → Prop
-  | .call .. | .if_ .. => True
+def PendingSibling (t : Check.Ty) : _root_.Surface.ExprKind → Prop
+  | .call callee _ => (∃ elem, t = .option elem) ∧ ∃ p, callee.k = .path p
+  | .if_ .. => True
   | _ => False
 
 theorem pendingSibling {left q j k}
@@ -4423,7 +4471,7 @@ theorem pendingSibling {left q j k}
     (depends : (Check.exprBodyAt (d-1) x (some (Check.siblingTy left))).run b ≠
       (Check.exprBodyAt (d-1) x none).run b)
     (contextual : ¬ (IgnoresHint x ∨ NumericForm x.k))
-    (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling x.k := by
+    (notPath : ∀ p pos, x ≠ .mk (.path p) pos) : PendingSibling (Check.siblingTy left) x.k := by
   have other := siblingCollection inner ok need
   cases d with
   | zero => rw [Check.exprInnerAt] at inner; contradiction
@@ -4439,6 +4487,7 @@ theorem pendingSibling {left q j k}
         | exact False.elim (contextual (.inr True.intro))
         | exact False.elim (other True.intro)
         | exact False.elim (notPath _ _ rfl)
+        | exact callPending need depends
         | refine False.elim (Bool.noConfusion (show true = false from need.symm.trans ?_))
       case struct => exact structExit body depends
       case binary => exact binaryExit body ok depends
@@ -4504,7 +4553,7 @@ inductive ComparisonRest (q : BodyLimits.ScanCx) (d : Nat) (b : St) (w : Option 
       (need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) = true)
       (depends : (Check.exprBodyAt (i-2) r (some (Check.siblingTy lv.ty))).run u ≠
         (Check.exprBodyAt (i-2) r none).run u)
-      (pending : PendingSibling r.k)
+      (pending : PendingSibling (Check.siblingTy lv.ty) r.k)
       (left : PairInput q d b (.mk (.binary op l r) s) w v z l r i l lv)
       (edge : PairEdge d b (.mk (.binary op l r) s) w v z l r i u r (some (Check.siblingTy lv.ty)) rv mid)
       (right : ConstantRegion q u mid r true)

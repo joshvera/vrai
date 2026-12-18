@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 495
+# F0019 expression induction, #440 checkpoint 496
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 496, Calls with a converting sibling hint
+
+`callHint` proves that a converting hint outside options leaves the
+checker call unchanged. `callPending` narrows the remaining call to a
+path callee with an option hint. The special Some dispatch still needs
+separate treatment. The gate checks 1,467 reports. Twelve named
+obligations remain.
 
 ### Checkpoint 495, Struct and variant comparison siblings
 
