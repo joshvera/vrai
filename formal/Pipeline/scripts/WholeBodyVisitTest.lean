@@ -2226,6 +2226,52 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
         | throw <| IO.userError "unpack lookup ran before the conflicting RHS"
   IO.println "Checked repeated conditional inference, peeled tails and conflicts before unpacking"
 
+-- A direct receiver infers from the binding arm. A map key instead
+-- supplies the type before either arm. The source order stays fixed.
+#eval show IO Unit from do
+  let path := fun name off => _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let .ok (_,bound) := (do
+    Check.bind "x" .bool
+    Check.bind "m" (.map (.seq .bool) (.seq .int))).run emptyContext.st
+    | throw <| IO.userError "failed to bind the match input and map"
+  let empty := Arm.mk (.mk (.bool false) ⟨12,17⟩) (.mk (.seq []) ⟨21,23⟩) ⟨12,23⟩
+  let seed := Arm.mk (.mk (.path (path "y" 25)) ⟨25,26⟩)
+    (.mk (.seq [read "y" 31,read "x" 34]) ⟨30,36⟩) ⟨25,36⟩
+  let choice := Expr.mk (.match_ (read "x" 8) [empty,seed]) ⟨2,38⟩
+  let .ok (some 1,_) := ((List.range 2).findM?
+      (ValueArms.infer (ValueArms.plain [empty,seed]))).run bound
+    | throw <| IO.userError "the repeated match no longer needs its second arm for inference"
+  for recv in [choice,Expr.mk (.index (read "m" 0) choice) ⟨0,39⟩] do
+    let root := Expr.mk (.method recv ⟨"len",40,43⟩ []) ⟨0,45⟩
+    for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+      let initial := {bound with within := some "caller", inMono, synthetic}
+      let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+        | throw <| IO.userError "negative action probe failed on a match receiver"
+      let .ok (_,done) := (Check.exprAt 46 root none).run probed
+        | throw <| IO.userError "second visit to the match receiver failed"
+      let cx := fun st => {emptyContext with st, key := "caller"}
+      let scan := fun st => visit 32 (cx st) 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "repeated match failed to scan"
+      for st in [probed,done] do
+        let .ok (none,_) := (Check.lookup "y").run st
+          | throw <| IO.userError "match binding escaped its arm"
+        unless BodyLimits.typed (cx st) ⟨8,9⟩ == some .bool &&
+            BodyLimits.typed (cx st) ⟨21,23⟩ == some (.seq .bool) &&
+            BodyLimits.typed (cx st) ⟨30,36⟩ == some (.seq .bool) do
+          throw <| IO.userError "a match visit lost its scrutinee or an arm type"
+      for (name,off) in [("x",8),("y",31),("x",34)] do
+        replayRead probed root name ⟨off,off+1⟩
+      let missing := {done with
+        tyAt := done.tyAt.erase (0,8,9)
+        monoTy := done.monoTy.erase ("caller",0,8,9)}
+      let .error ⟨.missingRecord,0,"caller",⟨8,9⟩,_⟩ := scan missing
+        | throw <| IO.userError "match ignored its missing scrutinee type"
+      let clash := {missing with monoClash := missing.monoClash.insert ("caller",0,8,9)}
+      let .error ⟨.limit .siteConflict,0,"caller",⟨8,9⟩,_⟩ := scan clash
+        | throw <| IO.userError "match consulted the type before scanning the scrutinee"
+  IO.println "Checked repeated match scrutinees, scoped arm seeds and conflicts before type lookup"
+
 -- Drive both visits through a negative action probe. A map index supplies
 -- an expected type, while a direct collection receiver has none.
 #eval show IO Unit from do
@@ -3299,6 +3345,14 @@ end Bindings
     ``StatementSlot.Replayed.noUnpackGap,
     ``StatementSlot.ReplayedBlock.descend,
     ``StatementSlot.Replayed.branchPath,
+    ``ValueArms.Schedule.interval,
+    ``ValueArms.entered,
+    ``StatementSlot.conflictBeforeMissing,
+    ``StatementSlot.Replayed.arm,
+    ``StatementSlot.ReplaySlot.scrutinee,
+    ``StatementSlot.ReplayRegion.scrutinee,
+    ``StatementSlot.Replayed.scrutinee,
+    ``StatementSlot.Replayed.matchPath,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
