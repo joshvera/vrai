@@ -979,6 +979,18 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
     p.declared.resAt.get? (home v.job,sp.lo,sp.hi) = none :=
   (resolutionSetup p roots mem hit cost).protectedSite
 
+-- When the specialized slot stays empty, the real translator lookup
+-- reads exactly the ordinary table, even for a generated callable.
+open BodyHistory BodyHistory.Slots in
+example {c : Cx} {g model i} {w : History g model c.st}
+    {rs : BodyLimits.RequestRoots c.st} {q : BodyHistory.Block} {sp : Span}
+    (roots : BodyLimits.roots c.st = .ok rs) (pos : At w i q) (key : c.key = q.key)
+    (keep : ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
+      State (specializedName q c.unit sp) q.start → State (specializedName q c.unit sp) z) :
+    c.resAtRec c.unit sp = c.st.resAt.get? (c.unit,sp.lo,sp.hi) := by
+  rw [Cx.resAtRec,key,specializedAbsent roots pos keep]
+  rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2734,6 +2746,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``inferredPreserves,
     ``directCost, ``directArguments,
     ``resolutionSetup,
+    ``specializedStart, ``specializedAbsent,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

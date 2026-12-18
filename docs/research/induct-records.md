@@ -2143,6 +2143,15 @@ budget and the actual assignment units to show that the ordinary
 resolution slot is empty after headers and constant assignments.
 This conclusion is about the declaration pass, before body visits.
 
+## Checkpoint 159
+
+For every indexed block, `specializedStart` proves that its own
+specialized table starts empty at the chosen unit and span. A final
+hit originates in this visit by key uniqueness. A final miss is
+preserved backwards by the checker resolution frame. Given preservation
+through the recorded block, `specializedAbsent` leaves the translator
+with only the ordinary fallback.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

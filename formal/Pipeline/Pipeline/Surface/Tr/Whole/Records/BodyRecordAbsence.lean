@@ -67,4 +67,46 @@ theorem resolutionSetup (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
   have room := otherItem inj line.unit line.source cost decl (by cases src <;> simp [functions])
   exact (src.roomAt room).none ByRole.growsVisit
 
+def specializedName (q : BodyHistory.Block) (u : Nat) (sp : Span) : FocusAt true :=
+  ⟨⟨u,some q.key,sp,none,none⟩,Mode.ofState q.start⟩
+
+/-- The selected visit starts with an empty specialized name slot.
+A final hit has to originate in this very visit. A final miss rules
+out an earlier hit by the resolution frame of the recorded interval. -/
+theorem specializedStart {i} (selected : BodyLimits.roots st = .ok rs) (pos : At w i q) :
+    State (specializedName q u sp) q.start := by
+  refine ⟨Tables.inactive _ (fun _ h => nomatch h.2),rfl,?_,.free,fun _ h => nomatch h⟩
+  obtain ⟨v,idx,hit⟩ := Option.bind_eq_some_iff.mp pos.position
+  have mem := List.mem_of_getElem? idx
+  obtain ⟨ph⟩ := phases w
+  by_cases missing : st.monoRes.get? (q.key,u,sp.lo,sp.hi) = none
+  · obtain ⟨_,_,run,after⟩ := callableInterval (w.completed v mem) hit
+    have safe : Pass.Safe (checkBlock q.sig q.item) := by
+      unfold checkBlock
+      split <;> checker_effect
+    have later := (safe.progress (b := true) run).during.trans
+      (after.trans (((Pass.intervals ph).cut v mem).2))
+    have kept := (later.resolutions (some q.key) (u,sp.lo,sp.hi) (.inr missing)).2
+    change q.start.monoRes.get? (q.key,u,sp.lo,sp.hi) = none
+    cases read : q.start.monoRes.get? (q.key,u,sp.lo,sp.hi) with
+    | none => rfl
+    | some r => exact nomatch missing.symm.trans (kept r read)
+  exact (resolutionAt ph (BodyLimits.roots_spanInjective selected)
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem hit missing).empty
+
+/-- Preserve the empty specialized site through the selected body.
+Visit-key uniqueness excludes a later write from any other body. -/
+theorem specializedAbsent {i} (selected : BodyLimits.roots st = .ok rs) (pos : At w i q)
+    (keep : ∀ z, (checkBlock q.sig q.item).run q.start = .ok ((),z) →
+      State (specializedName q u sp) q.start → State (specializedName q u sp) z) :
+    st.monoRes.get? (q.key,u,sp.lo,sp.hi) = none := by
+  apply Classical.byContradiction
+  intro hit
+  obtain ⟨v,idx,body⟩ := Option.bind_eq_some_iff.mp pos.position
+  obtain ⟨ph⟩ := phases w
+  obtain ⟨z,run,present⟩ := (resolutionAt ph (BodyLimits.roots_spanInjective selected)
+    (Pass.unique (BodyLimits.roots_distinctDeclarations selected))
+    (List.mem_of_getElem? idx) body hit).created
+  exact present (keep z run (specializedStart selected pos)).protectedSite
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
