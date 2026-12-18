@@ -68,8 +68,10 @@ theorem committedShorthand (ok : ValueRecording c (.mk (.struct p ts rows base) 
       have eq := Prod.mk.inj (mode.trans ((inactiveOwner fun _ => finish.safe).trans same))
       have wrote := (Pass.Safe.noteRes _ _).progress (b := true) note
       have on := wrote.record.symm.trans (tail.record.symm.trans active)
-      refine ⟨r,PathVisit.selected (a := a) ?_ (fun off => free (eq.2.trans off)) clean,val⟩
-      rw [← pre.cur.trans (start.cur.trans unit)]
+      have home := pre.cur.trans (start.cur.trans unit)
+      refine ⟨r,PathVisit.selected (a := a) ?_
+        (atRecordedSite free note on tail.during.resolutions eq.2 home) clean,val⟩
+      rw [← home]
       split
       · rename_i special
         have within := eq.1.symm.trans (stable.1 (eq.2.trans special)).1
