@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyExpr
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
+import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 
 /-! F0019, #440. Lift expression visits through either checker exit
 while retaining one enclosing statement for all descendants. -/
@@ -146,7 +147,7 @@ theorem Anchored.memberBound {l lo hi incl p j start t mid hint}
       (fun full {_ _} slot => During.rangeContainer full slot)
   exact container.endpoint pos
 
-/-- Sufficient evidence for a complete child check below a value
+/-- Sufficient evidence for a child check below a value
 visit. Each alternative uses the actual checker input. -/
 inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
     St → SExpr → Option Check.Ty → Prop where
@@ -176,19 +177,14 @@ inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
       (order : MemberOrder (d+3) b l (.mk (.range lo hi incl) p) j start t mid hint)
       (pos : (x = lo ∧ a = mid) ∨ (x = hi ∧ ∃ y, (Check.exprAt d lo (some .int)).run mid = .ok (y,a))) :
       DirectParent rs c d a x (some .int)
-
-theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
-  intro edge
-  cases edge with
-  | single parent form scan => exact gap.single parent form scan
-  | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
-  | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
-  | indexKey parent base dom =>
-    exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
-  | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
-  | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
-  | memberBound parent order pos =>
-    exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
+  | probe {i b l r sp w n a t u hint}
+      (parent : ValuePath rs c (i+4) b (.mk (.binary .in_ l r) sp) w n)
+      (order : MemberOrder i b l r d a t u hint) :
+      DirectParent rs c d a l t
+  | container {b l r sp w n j a t u hint}
+      (parent : ValuePath rs c (d+4) b (.mk (.binary .in_ l r) sp) w n)
+      (order : MemberOrder d b l r j a t u hint) :
+      DirectParent rs c d u r hint
 
 section Membership
 open BodyHistory
@@ -301,6 +297,59 @@ theorem Anchored.memberProbe
   · exact (parent.descend (fun _ => ⟨_,_,lhs⟩) fun full {_ _} slot =>
       During.memberProbe full rhs (.inr ⟨rfl,rfl,_,_,lhs,finish⟩) slot).anchored
 
+/-- The domain always receives a full check, even when the preceding
+probe stops at the inner write or translation selects set entries. -/
+theorem During.memberContainer {post} (full : Bool)
+    (order : MemberOrder d b l r j a t u hint)
+    (slot : Nested d u r hint x post) :
+    During b (.mk (.binary .in_ l r) sp)
+      (if full then Check.exprAt (d+4) (.mk (.binary .in_ l r) sp) w
+       else Check.exprInnerAt (d+3) (.mk (.binary .in_ l r) sp) w) x post := by
+  have pair : Pair l r (.mk (.binary .in_ l r) sp) := .binary
+  apply encloseEither full (sites := fun n => walk n (.expr l) >>= fun _ => walk n (.expr r))
+    (by rintro (_|i) s z miss <;> cases miss <;> rfl) (fun _ => pair.walks)
+    (fun n => Cost.seq growsVisit (slot.cost n))
+  intro n m v out h active room body
+  obtain ⟨left,right⟩ := room.split growsVisit (slot.cost n)
+  have apart : ∀ {q : Focus}, q.key.span = x.sp → Good q l :=
+    fun eq => child.expr (d := n) fun _ => by rw [eq]; exact left.none growsVisit
+  obtain ⟨_,_,rhs,steps⟩ := order.stages
+  rcases steps with ⟨_,finish,first⟩ | ⟨rfl,_,_,_,lhs,finish⟩
+  · rw [finish body]
+    rcases first with ⟨_,lhs⟩ | ⟨_,_,_,_,inner,_⟩
+    · have pre := ((Slots.step j).exprAt _ _ (apart rfl) h lhs).1
+      exact slot.keep pre ((((Pass.step j).exprAt _ _).run (b := true) lhs).record.trans active) right rhs
+    · have frame := intrinsicInterval inner (Index.Good.some (Index.Nominal.scalar (by trivial)))
+      exact slot.keep (frame.safe (apart rfl) h) (frame.progress.record.trans active) right rhs
+  · rw [finish body]
+    obtain ⟨saved,snap⟩ := slot.keep h active right rhs
+    exact ⟨((Slots.step j).exprAt _ _ (apart rfl) saved lhs).1,snap⟩
+
+theorem Anchored.memberContainer
+    (parent : Anchored rs c (d+4) b (.mk (.binary .in_ l r) sp) w)
+    (order : MemberOrder d b l r j a t u hint) :
+    Enclosed rs c d u r hint := by
+  obtain ⟨_,_,rhs,_⟩ := order.stages
+  exact parent.descend (fun _ => ⟨_,_,rhs⟩) fun full {_ _} slot =>
+    During.memberContainer full order slot
+
 end Membership
+
+theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
+  intro edge
+  cases edge with
+  | single parent form scan => exact gap.single parent form scan
+  | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
+  | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
+  | indexKey parent base dom =>
+    exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
+  | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
+  | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
+  | memberBound parent order pos =>
+    exact gap.missing ((gap.parents (by omega) parent).memberBound order pos).anchored
+  | probe parent order =>
+    exact gap.missing ((gap.parents (by cases order <;> omega) parent).memberProbe order)
+  | container parent order =>
+    exact gap.missing ((gap.parents (by omega) parent).memberContainer order).anchored
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

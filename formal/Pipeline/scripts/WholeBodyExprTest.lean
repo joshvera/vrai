@@ -426,6 +426,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``MemberOrder.rangeInput, ``Anchored.memberBound,
     ``MemberOrder.stages,
     ``During.memberProbe, ``Anchored.memberProbe,
+    ``During.memberContainer, ``Anchored.memberContainer,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
