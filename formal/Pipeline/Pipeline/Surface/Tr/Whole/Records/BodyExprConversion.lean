@@ -377,6 +377,34 @@ def ConstantSource (c : Cx) (sp : Span) (result : Check.Ty) : Prop :=
     ∀ dst, BodyLimits.site c sp = .ok () → c.wantAtRec c.unit sp = some dst →
       BodyRecords.ConversionPair src dst
 
+/-- Neither the expected type nor the stored source may change a
+nominal identity. Consequently the expression slot is unconverted,
+even if a specialized caller falls back to the ordinary type. -/
+theorem ConstantSource.nominal {id t} (source : ConstantSource c s y.ty)
+    (trace : Trace d b x (some t) v a y z) (kind : v.ty = .def_ id)
+    (site : BodyLimits.site c s = .ok ()) :
+    c.tyAtRec c.unit s = some (.def_ id) ∧ c.wantAtRec c.unit s = none := by
+  have accepted := trace.accepts t rfl
+  rw [kind,Check.compatible.eq_def] at accepted
+  have same : Check.Ty.def_ id = t := by
+    split at accepted
+    · exact eq_of_beq (by assumption)
+    · cases t <;> contradiction
+  subst t
+  obtain ⟨src,stored,ok,pairs⟩ := source
+  have result : y.ty = .def_ id := by
+    simp [trace.resultEq,Check.coerce,kind,Check.needsCoerce]
+  rw [result,Check.compatible.eq_def] at ok
+  have exactType : src = .def_ id := by
+    split at ok
+    · exact eq_of_beq (by assumption)
+    · cases src <;> contradiction
+  subst src
+  refine ⟨stored,?_⟩
+  cases want : c.wantAtRec c.unit s with
+  | none => rfl
+  | some dst => exact (BodyRecords.nominalSource (pairs dst site want).source).elim
+
 /-- A recursive alias changes the scan unit and constant stack. The
 recording depends only on the committed visit, state and caller key. -/
 theorem ConstantPath.recording {q : BodyLimits.ScanCx} {key item value}

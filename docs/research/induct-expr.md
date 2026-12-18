@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 385
+# F0019 expression induction, #440 checkpoint 386
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 386, nominal assignment slots
+
+`ConstantSource.nominal` uses compatibility in both directions
+of the recording chain to identify the expected and stored types.
+A nominal source cannot participate in a recorded conversion.
+The 13 named obligations are unchanged.
 
 ### Checkpoint 385, atom resolution in a committed assignment
 
