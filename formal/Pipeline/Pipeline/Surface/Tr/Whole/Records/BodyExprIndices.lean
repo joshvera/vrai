@@ -267,6 +267,58 @@ theorem rightIndices {op l}
 
 end TypedOp
 
+theorem tupleIndices {xs} {i : Extent} (good : Good i w) : Good i (tupleWants xs w) := by
+  unfold tupleWants
+  split
+  · split
+    · exact Good.listMap (Good.tupleTy (Good.unsome good)) fun _ h => Good.some h
+    · exact Good.listMap (fun _ _ => trivial) fun _ _ => Good.none
+  · exact Good.listMap (fun _ _ => trivial) fun _ _ => Good.none
+
+theorem Element.indices {xs ws m} (pos : Element d b xs ws n a x hint m)
+    (valid : Index.State (extent b) b) (hints : Good (extent b) ws) : RhsIndices a hint := by
+  induction pos with
+  | here => exact ⟨valid,(Good.uncons hints).1⟩
+  | later run _ ih =>
+    obtain ⟨first,rest⟩ := Good.uncons hints
+    obtain ⟨le,state,_⟩ := (Index.step d).exprAt _ _ first (Extent.refl _) valid run
+    exact ih state (Bound.more le rest)
+
+theorem seqIndices {i : Extent} (good : Good i w) : Good i (seqWant w) := by
+  unfold seqWant
+  split
+  · exact Good.some (Good.seqTy (Good.unsome good))
+  exact Good.none
+
+theorem FilterRun.indices {filter} (path : FilterRun d b filter a) (valid : RhsIndices b w) :
+    RhsIndices a (seqWant w) := by
+  cases path with
+  | absent => exact ⟨valid.1,seqIndices valid.2⟩
+  | present run =>
+    obtain ⟨le,state,_⟩ := (Index.step d).exprAt _ (some .bool)
+      (Good.some (Index.Nominal.scalar trivial)) (Extent.refl _) valid.1 run
+    exact ⟨state,seqIndices (Bound.more le valid.2)⟩
+
+theorem enterIndices (enter : Check.enter.run b = .ok ((),a))
+    (valid : RhsIndices b w) : RhsIndices a w := by
+  obtain ⟨le,state,_⟩ := Index.Safe.enter (Extent.refl _) valid.1 enter
+  exact ⟨state,Bound.more le valid.2⟩
+
+/-- At a let RHS the annotation supplies a fresh hint. Passing the
+whole binding preserves the enclosing block's result hint instead. -/
+theorem NameVisit.indices {tail ss cx m} (pos : NameVisit d tail w c b ss n cx a x hint m)
+    (valid : RhsIndices b w) : RhsIndices a hint := by
+  induction pos with
+  | tailValue => exact valid
+  | rhs _ read => exact BodyLayout.StatementSlot.inputStart valid.1 read
+  | later head _ ih =>
+    have safe : ∀ i stmt, Index.Safe i (BodyStmt.binding d stmt) := by
+      have _ih := Index.step d
+      intro i stmt
+      cases stmt <;> unfold BodyStmt.binding <;> checker_index
+    obtain ⟨le,state,_⟩ := safe _ _ (Extent.refl _) valid.1 head
+    exact ih ⟨state,Bound.more le valid.2⟩
+
 theorem statementRoom {step tail ss Γ} (path : StmtPath rs tail step d b ss n Γ c) :
     n+4 ≤ d ∧ d < checkDepth := by
   induction path with
