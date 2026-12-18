@@ -1272,6 +1272,38 @@ theorem chargedActionLookups {g : Graph} {m : String} {st b z u : Check.St}
 
 end ChargedAction
 
+section GuardSchedule
+open BodyHistory BodyHistory.RecordingFrame BodyHistory.Slots
+
+/-- The checked membership guard pays for its own site. Even a
+generated guard supplies neither outside interval, nor an assumption
+that the unrelated return is free of coercions. -/
+theorem scheduledGuardPlain {g : Graph} {m : String} {b z : Check.St} {c : Cx}
+    {rs : BodyLimits.RequestRoots c.st} {w : BodyHistory.History g m c.st}
+    {i : Nat} {job : Visit} {q : BodyHistory.Block} {sp stmt pos : Span} {l r tail : SExpr}
+    (p : Phases w) (selected : BodyLimits.roots c.st = .ok rs)
+    (atPos : w.visits[i]? = some job) (hit : blockAt job = some q)
+    (unit : c.unit = home job.job) (key : c.key = q.key)
+    (action : q.sig.action = true)
+    (body : q.item.body = .mk [.require (.mk (.binary .in_ l r) sp) stmt] tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result
+      [.require (.mk (.binary .in_ l r) sp) stmt] tail).run b = .ok ((),z))
+    (lhs : LiteralTree (fun _ => True) l) (rhs : LiteralTree (fun _ => True) r)
+    (shape : DirectResult tail)
+    (rules : ∀ owner, owner = some q.key ∨ owner = none →
+      let a : Address := ⟨home job.job,owner,sp,none,none⟩
+      Rules (wantPolicy a) a)
+    (fallback : Slots.generated job.job = true → FallbackInputs w (home job.job) sp) :
+    c.wantAtRec c.unit sp = none := by
+  obtain ⟨_,first,_⟩ := BodyStmt.stepsCons loop
+  obtain ⟨_,run⟩ := BodyStmt.guardRun (d := checkDepth-2) first
+  exact guardPlain (d := checkDepth-6) lhs rhs shape loop
+    (GuardSite.ofVisit p selected atPos hit unit key action body enter loop run
+      (.here run) rules fallback)
+
+end GuardSchedule
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2806,6 +2838,8 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``guardLocal, ``BodyHistory.RecordingFrame.atBlockOf, ``BodyHistory.RecordingFrame.Rules.fallback,
+    ``GuardSite.ofVisit, ``scheduledGuardPlain,
     ``BodyHistory.RecordingFrame.actionExit, ``BodyHistory.RecordingFrame.Rules.charged,
     ``chargedActionLookups,
     ``scannedFits, ``LiteralOperand.atCaller,

@@ -46,6 +46,21 @@ theorem Walks.scope {f : M α} (ok : Passive policy) (inner : Walks policy k f) 
   obtain ⟨_,_,first,call,last⟩ := scopeRun run
   exact (Walks.enter ok first).trans ((inner call).trans (Walks.leave ok last))
 
+private theorem afterSteps {xs : List SStmt} {tail : SExpr} {pos : Span}
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z))
+    (run : (checkBlock q.sig q.item).run q.start = .ok ((),t)) :
+    Check.leave.run z = .ok ((),t) := by
+  simp only [checkBlock,action,↓reduceIte,body] at run
+  rw [Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at run
+  obtain ⟨_,_,entered,steps,left⟩ := scopeRun run
+  rw [enter] at entered
+  cases entered
+  rw [loop] at steps
+  cases steps
+  exact left
+
 /-- End the prefix after entry, and start the suffix before leave.
 This rule requires no preservation of the observation across the
 step loop. Its input and output are pinned by the checker equations. -/
@@ -81,13 +96,7 @@ theorem Rules.action {rs : BodyLimits.RequestRoots st} {site pos : Span}
       Active ⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ finish := by
     intro off
     exact (rules.blocks (j := v.job) (q := q) start (.inl fun live => (off live).elim) call).1
-  simp only [checkBlock,action,↓reduceIte,body] at call
-  rw [Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at call
-  obtain ⟨_,_,entered,steps,left⟩ := scopeRun call
-  rw [enter] at entered
-  cases entered
-  rw [loop] at steps
-  cases steps
+  have left := afterSteps action body enter loop call
   obtain ⟨inside,first⟩ := Walks.enter rules.passive enter start
   refine ⟨inside,.seq pre first,fun final => ?_⟩
   by_cases live : (⟨⟨home v.job,name,site,none,none⟩,localMode v.job q.key⟩ : Focus).live
@@ -117,6 +126,18 @@ private theorem activeOfSaved {u} (h : Slots.State (Slots.save k u) t) : Active 
     case impl =>
       have impl := Slots.Good.Item_impl ok
       exact ⟨impl.1,fun f member => ⟨(impl.2 f member).1,(impl.2 f member).2.1⟩⟩
+
+theorem atBlockOf {i : Nat} (atPos : w.visits[i]? = some v) (hit : blockAt v = some q) :
+    At w i q := by
+  obtain ⟨_,sig,_,_,found⟩ := checkedAt w atPos
+  cases sig with
+  | none => rw [hit] at found; contradiction
+  | some =>
+    obtain ⟨q',visit,_⟩ := found
+    have same := visit.position
+    rw [atPos,Option.bind_some,hit] at same
+    cases same
+    exact visit
 
 /-- For the one charged occurrence we have a stronger, local type
 proof. Use it only on that visit to recover the sources and mode for
@@ -162,28 +183,12 @@ theorem actionExit {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
       (fun bad => by rw [hit] at bad; contradiction) ?_
     intro q' eq prior t run
     cases Option.some.inj (hit.symm.trans eq)
-    have atBlock : At w i q := by
-      obtain ⟨_,sig,_,_,found⟩ := checkedAt w atPos
-      cases sig with
-      | none => rw [hit] at found; contradiction
-      | some =>
-        obtain ⟨q',visit,_⟩ := found
-        have same := visit.position
-        rw [atPos,Option.bind_some,hit] at same
-        cases same
-        exact visit
-    have flags := Pass.modesAt atBlock
+    have flags := Pass.modesAt (atBlockOf atPos hit)
     rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at flags
     have saved := (localRun mode prior (congrArg Prod.fst flags) room t run).1
     refine ⟨saved,?_⟩
     have exit := activeOfSaved (k := k) saved
-    simp only [checkBlock,action,↓reduceIte,body] at run
-    rw [Check.stepBlock,show checkDepth = (checkDepth-1)+1 from rfl,BodyStmt.stepBlockRun] at run
-    obtain ⟨_,_,entered,steps,left⟩ := scopeRun run
-    rw [enter] at entered
-    cases entered
-    rw [loop] at steps
-    cases steps
+    have left := afterSteps action body enter loop run
     cases left
     exact ⟨exit.sources.same rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,exit.mode⟩
   exact result.2
@@ -211,5 +216,47 @@ theorem Rules.charged {rs : BodyLimits.RequestRoots st} {pos : Span} {i : Nat}
   unfold Slots.focus at exit
   rw [Slots.modeUnit,own] at exit
   exact exit
+
+/-- A generated action can share a span with an ordinary observation.
+Its fallback uses the ordinary registry inputs, with separation charged
+only to direct jobs. Split the schedule even here, so the caller gets
+intervals at the two ends of the step loop. -/
+theorem Rules.fallback {site pos : Span} {xs : List SStmt} {tail : SExpr}
+    (rules : Rules policy ⟨home v.job,none,site,none,none⟩) (p : Phases w)
+    (mem : v ∈ w.visits) (hit : blockAt v = some q) (gen : Slots.generated v.job = true)
+    (sig : Entries (quiet ⟨home v.job,none,site,none,none⟩) st)
+    (registered : ∀ j f, f ∈ (Pass.items st j).map (·.2.2) →
+      Good (quiet ⟨home v.job,none,site,none,none⟩ j) f.body)
+    (direct : ∀ a ∈ w.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
+      home a.job = home v.job → Slots.Apart site (Slots.bodySites block.item))
+    (action : q.sig.action = true) (body : q.item.body = .mk xs tail pos)
+    (enter : Check.enter.run q.start = .ok ((),b))
+    (loop : (BodyStmt.steps (checkDepth-1) q.sig.result xs tail).run b = .ok ((),z)) :
+    CommittedInterval policy w.source b ∧ CommittedInterval policy z st := by
+  let r : Address := ⟨home v.job,none,site,none,none⟩
+  obtain ⟨setup,bodies⟩ := ordinarySources (k := quiet r) p rfl sig registered direct
+  have gaps := rules.gaps p sig setup
+  obtain ⟨xs,ys,order⟩ := List.append_of_mem mem
+  have rest : ∀ a ∈ xs ++ ys, Carries policy (Active (quiet r)) a.before a.after := by
+    intro a ha
+    have listed : a ∈ w.visits := by
+      rw [order]
+      exact List.mem_append.mpr ((List.mem_append.mp ha).imp_right (List.mem_cons_of_mem _))
+    exact visits rules.passive rules.named rules.blocks a listed (w.completed a listed) (bodies a listed)
+  obtain ⟨⟨before,pre⟩,post⟩ := gaps.outside order rest
+  have owner : OwnerInput policy r v.job := by
+    cases job : v.job <;> rw [job] at gen
+    · contradiction
+    · trivial
+  obtain ⟨start,first,t,call,resume⟩ :=
+    openVisit rules.passive owner (w.completed v mem) before hit
+  have exit := (rules.blocks (q := q) (j := v.job) start (bodies v mem q hit) call).1
+  obtain ⟨after,last⟩ := resume exit
+  have left := afterSteps action body enter loop call
+  cases left
+  exact ⟨.seq pre (.seq first (Walks.enter rules.passive enter start).2),
+    .seq (rules.passive.change
+      (fun a => { a with body := {a.body with scopes := a.body.scopes.tail} })
+      (fun _ => ⟨rfl,rfl,rfl⟩) z) (.seq last (.seq (post after) (rules.passive.output p)))⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.RecordingFrame
