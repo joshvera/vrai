@@ -1212,6 +1212,15 @@ example {u j sp n ty d a b loc} {s t : Check.St}
     t.resAt.get? (u,sp.lo,sp.hi) = none :=
   (fairnessSequence ih src run nd h).initial.protectedSite
 
+-- A quantified body protects the watched name after checking its binders.
+open BodyHistory.Slots in
+example {u j sp n ty d bs tail bsp loc} {s t : Check.St}
+    (ih : FairnessStep u sp n) (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) (_root_.Surface.Expr.mk (.quant .all bs (.mk [] tail bsp)) loc))
+    (run : (Check.fairnessInAt (n+1) (.mk (.quant .all bs (.mk [] tail bsp)) loc) ty d).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  (fairnessQuantified ih src run nd h).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2985,6 +2994,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ModelInputs.switch, ``ModelInputs.inUnit, ``ModelInputs.formula,
     ``ModelInputs.note, ``fairnessPath,
     ``fairnessSequence,
+    ``fairnessQuantified,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

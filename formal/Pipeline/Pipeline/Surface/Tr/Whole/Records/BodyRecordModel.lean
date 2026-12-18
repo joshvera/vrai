@@ -157,4 +157,27 @@ theorem fairnessSequence {n ty d items loc} (ih : FairnessStep u sp n)
   cases last
   exact fairnessLoop (ty := ty) (d := d) ih (Good.takeExprKind_seq src.ofExpr) loop nd h
 
+theorem fairnessQuantified {n ty d bs stmts tail bsp loc} (ih : FairnessStep u sp n)
+    (src : Good ((ordinaryName u sp).home j)
+      (Expr.mk (.quant .all bs (.mk stmts tail bsp)) loc))
+    (run : (Check.fairnessInAt (n+1) (.mk (.quant .all bs (.mk stmts tail bsp)) loc)
+      ty d).run s = .ok ((),t))
+    (nd : t.callableOrder.Nodup) (h : ModelInputs u sp s j) : ModelInputs u sp t j := by
+  rw [Check.fairnessInAt.eq_def] at run
+  dsimp only at run
+  split at run
+  · contradiction
+  split at run <;> try contradiction
+  rename_i bs' ss' tail' bsp' eq
+  cases eq
+  split at run
+  case isFalse =>
+    obtain ⟨_,_,bad,_⟩ := bindRun run
+    contradiction
+  obtain ⟨_,a,names,body⟩ := bindRun run
+  obtain ⟨args,block⟩ := Good.takeExprKind_quant src.ofExpr
+  have before := (((formulaEffects n).fairnessInAt _ _ _).run (b := true) body).order.sublist.nodup nd
+  have next := h.step names before (Pass.Safe.names _ _) (Slots.Safe.names _ _ args)
+  exact ih block.unwrapBlock.2 body nd next.1
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -2301,6 +2301,10 @@ registration log. Its final uniqueness therefore suffices at each
 earlier item. The control covers a two-item sequence with no premise
 about the intermediate table or the scopes at the second check.
 
+## Checkpoint 177
+
+The quantified fairness case follows the checker's successful binder pass and then the tail of that very block. A nonempty statement list fails before the recursive check. The order after that check bounds registration at the intermediate state. The control specializes the result to a statement-free quantified body.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
