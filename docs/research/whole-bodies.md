@@ -452,6 +452,15 @@ has strictly smaller depth. The nested field controls distinguish
 an untyped receiver at intrinsic dispatch from a conflicting record
 at an element of the receiver.
 
+[ChildPath.callBound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyEndpointNamed.lean)
+follows a call at the bound writer to a checked argument or callee
+body at smaller depth. The checker expects Int at the writer, which
+excludes both inferred options and implicit Rational results. A
+nested call can have a different expectation. For such a call,
+`EndpointValue.nestedCall` keeps the checker interval for an unwritten
+name and the lookup that failed. The control puts conflicts on both
+the argument and the callee body and checks that the argument wins.
+
 A separate control makes a sibling call share the name span of a nested
 builtin. This leaves an ordinary entry without
 a clash, and the occurrence check rejects the shared span.
