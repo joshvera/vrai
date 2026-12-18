@@ -1392,7 +1392,7 @@ theorem drawWrapper {k : Focus} {x one : Ident} {path pat fn pos arg sp}
   exact wantFrame ((pre.trans (Walks.bindName (wantPassive k.key) _ _ _ write)) start).2
 
 /-- Run both observations from the same recursive goals. There is
-no separate premise for probes, callable registration, specs or alias misses. -/
+no separate premise for local types, probes, registration or alias misses. -/
 theorem ordinaryFromBodies (st : Check.St)
     (bounds : ∀ u sp d, d+3 < checkDepth → ∀ j e,
       let k := quiet ⟨u,none,sp,none,none⟩ j
@@ -1403,9 +1403,6 @@ theorem ordinaryFromBodies (st : Check.St)
     (expr : ∀ u sp j key d, d ≤ checkDepth → ∀ e w,
       let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
       Good k e → Walks (BodyExpr.Ordinary.policy u sp) k (Check.exprAt d e w))
-    (ty : ∀ u sp j key d, d ≤ checkDepth → ∀ a,
-      let k : Focus := ⟨⟨u,none,sp,none,none⟩,localMode j key⟩
-      Good k a → Walks (BodyExpr.Ordinary.policy u sp) k (Check.tyAt d a))
     (model : ∀ u sp, Walks (BodyExpr.Ordinary.policy u sp)
       (quiet ⟨u,none,sp,none,none⟩) (Check.lowerModel false)) :
     BodyExpr.OrdinaryFrame BodyExpr.ordinaryType st ∧
@@ -1415,8 +1412,8 @@ theorem ordinaryFromBodies (st : Check.St)
   have values := BodyExpr.Ordinary.pairValues (a := ⟨u,none,sp,none,none⟩) rfl
   exact Rules.ofBodies BodyExpr.Ordinary.passive values (bounds u sp) (assign u sp)
     (Blocks.ofChildren BodyExpr.Ordinary.passive values (bounds u sp) fun j key =>
-      BlockCalls.ofChildren BodyExpr.Ordinary.passive values (bounds u sp)
-        (expr u sp j key) (ty u sp j key)) (model u sp)
+      BlockCalls.ofExpressions BodyExpr.Ordinary.passive values (bounds u sp)
+        (expr u sp j key)) (model u sp)
 
 /-- The constant value at the protected ordinary address itself must
 rule out the signature premise, even if its type is disjoint. -/
@@ -3401,6 +3398,7 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.exhaustive, ``ifActionAtRoot,
     ``BodyHistory.RecordingFrame.Walks.expectTy, ``BodyHistory.RecordingFrame.Walks.actionReturn,
     ``BodyHistory.RecordingFrame.Walks.stepAt,
+    ``BodyHistory.RecordingFrame.Walks.focusType, ``BodyHistory.RecordingFrame.BlockCalls.ofExpressions,
     ``BodyHistory.RecordingFrame.Walks.ensureMonoAt, ``BodyHistory.RecordingFrame.BlockCalls.ofChildren,
     ``BodyHistory.RecordingFrame.Walks.callArgsAt, ``BodyHistory.RecordingFrame.Walks.actionCallAt,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
