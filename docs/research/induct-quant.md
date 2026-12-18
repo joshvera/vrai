@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 33, collection type writes at statement positions
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+derives `BodyStmt.TypeWrite.Survives` from selection and the committed
+expression slot at predicate tails, initial unannotated value lets and
+matching guards. The proof bounds checker depth by induction on
+`VisitPath`. A flattened left prefix can retain its parent's depth
+only at a skipped visit. The true visit index excludes that case.
+
+`ValueInputs.remaining` now asks for the outer type write for set and
+map literals and comprehensions only under `PendingWrite`, at deeper
+positions or at an action guard or return with an expected type.
+The [layout check](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+uses the recorded type at a matching guard with no survival hypothesis.
+The control keeps the obligation for a nested child and an action
+return. The audits cover 250 local results and four integration results.
+The inner operand writes, coercion reads and child translations are
+separate obligations.
+
 ## Checkpoint 32, flattened subtraction
 
 [BodyQuantArithmetic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantArithmetic.lean)

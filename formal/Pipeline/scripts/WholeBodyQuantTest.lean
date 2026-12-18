@@ -54,6 +54,24 @@ theorem repeatedArm {b m : Check.St} {state : Check.Ty} {e : SExpr} {d : Nat}
   cases head
   rfl
 
+/-- At the depth of a matching guard the checker has no expectation.
+The committed collection layout follows without a recording premise. -/
+theorem matchingCollectionLayout {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d n : Nat} {e : SExpr} {raw v : Check.V} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {τ : Ty}
+    (here : BodyExpr.ExprReached rs d b e none raw mid v z n Φ Γ c τ)
+    (depth : d+2 = checkDepth-2) : c.tyAt e.sp = .ok τ := by
+  obtain ⟨_,_,_,run⟩ := here.continuation
+  apply reachedLayout here (visitSurvives here.selected here.scan here.path run ?_)
+  rintro (short | ⟨_,expected⟩)
+  · omega
+  · exact False.elim (expected rfl)
+
+/-- Neither a nested value nor an action return gets the matching
+guard's recording argument from the depth test. -/
+theorem pendingCollectionWrites (state : Check.Ty) :
+    PendingWrite (checkDepth-4) none ∧ PendingWrite (checkDepth-2) (some state) :=
+  ⟨.inl (by decide),.inr ⟨rfl,by simp⟩⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -1405,6 +1423,7 @@ theorem tupleValueContexts :
     ``ProbeOrder.domain, ``ProbeOrder.probe, ``ProbeOrder.layouts, ``ProbeOrder.bits,
     ``bitSetLayout, ``scannedLayout, ``probeLayout, ``probeArgument, ``rangeVisit, ``RangeVisit.noBits,
     ``membershipScan, ``probeBits_eq, ``bitSetTerm, ``literalChildren, ``probeChildren,
+    ``visitSurvives, ``matchingCollectionLayout, ``pendingCollectionWrites,
     ``scannedMembership, ``ValueInputs.cases,
     ``mapVisits, ``setVisits, ``mapPairsRun, ``pairVisit, ``scannedMapLiteral,
     ``nonemptySetRun, ``setLoopRun, ``elementVisit, ``scannedSetLiteral,
