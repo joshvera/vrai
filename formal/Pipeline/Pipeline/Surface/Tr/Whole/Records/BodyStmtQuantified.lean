@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLocalPath
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtMatch
 import Pipeline.Surface.Tr.Whole.Records.BodyPatternHistory
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantCases
@@ -177,20 +178,68 @@ theorem checkedDomains {rs : RequestRoots c.st} {start : St} {block : SBlock}
     exact (BodyQuant.tupleBinding (Φ := .empty) scope sep targets free bind parts
       layout (pattern rfl) (Nat.le_refl _)).1
 
+/-- Leaving a checker scope restores names and keeps the resolution log. -/
+theorem beforeLeave {a u : St} (post : RhsSuffix c u)
+    (leave : Check.leave.run a = .ok ((),u)) : RhsSuffix c a :=
+  post.before (BodyHistory.Pass.Safe.leave.progress (b := true) leave).during
+    (Log.Safe.leave.run leave)
+
+/-- The final binder can rename the lexical context. The selected key
+and final state still identify the same resolution history. -/
+theorem afterBinders {target : Cx} {a : St} (post : RhsSuffix c a)
+    (state : target.st = c.st) (key : target.key = c.key) : RhsSuffix target a := by
+  refine ⟨by rw [state]; exact post.during,⟨by rw [state]; exact post.retained.toHistory,?_⟩⟩
+  rw [state,key]
+  exact post.retained.fallback
+
+inductive DirectTail (b : St) (target : Cx) : SExpr → Prop where
+  | literal {flag sp} (plain : target.wantAtRec target.unit sp = none) :
+      DirectTail b target (.mk (.bool flag) sp)
+  | name {p sp} (visible : BodyRecords.LocalPath b p)
+      (plain : target.wantAtRec target.unit sp = none) : DirectTail b target (.mk (.path p) sp)
+
+/-- Peel the block scope at the actual final binder state. An empty
+scope preserves the local lookup even for shadowed tuple components. -/
+theorem directTail {target : Cx}
+    (same : (target.st,target.unit,target.key) = (c.st,c.unit,c.key))
+    (frame : BodyExpr.Frame target.st b Γ target) (post : RhsSuffix target z)
+    (body : (Check.blockAt (d+1) (.mk [] tail pos) (some .bool)).run b = .ok (v,z))
+    (seen : Scanned (depth+1) (scanCx c) (n+1) (.value tail))
+    (direct : DirectTail b target tail) :
+    ∃ t, tr (n+1) .empty Γ target tail = .ok ⟨.bool,t⟩ := by
+  cases direct with
+  | literal plain => exact ⟨_,BodyExpr.boolValue _ plain⟩
+  | @name p sp visible plain =>
+    rw [blockRun] at body
+    obtain ⟨a,u,enter,inside,leave⟩ := BodyHistory.scopeRun body
+    obtain ⟨y,r,run,ret⟩ := BodyHistory.bindRun inside
+    cases ret
+    simp only [values,List.forIn_nil,pure_bind] at run
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run
+    have active := Branches.entered frame enter
+    have loc : BodyRecords.LocalPath a p := by cases enter; exact visible
+    have term := Paths.localValue (mark := target.met) loc (.inl plain) active
+      (beforeLeave post leave) run seen same trace.boolLayout
+    simpa only [charge,plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero]
+      using term
+
 /-- The Boolean body is checked after the final binder. An empty
 statement list exposes a single expression at the remaining fuel. -/
-def BlockChildren (depth j : Nat) (caller target : Cx) (Δ : TyEnv)
+def BlockChildren (depth j : Nat) (b : St) (caller target : Cx) (Δ : TyEnv)
     (xs : List SStmt) (tail : SExpr) : Prop :=
   match xs with
   | [] =>
     Scanned (depth-1) caller (j-2) (.value tail) →
-    (¬ ∃ flag sp, tail = .mk (.bool flag) sp ∧ target.wantAtRec target.unit sp = none) →
+    ¬ DirectTail b target tail →
     ∃ t, tr (j-2) .empty Δ target tail = .ok ⟨.bool,t⟩
   | _ :: _ => ∃ t, trBlock (j-1) .empty Δ target xs tail = .ok ⟨.bool,t⟩
 
 theorem scopedBlock {j : Nat} {target : Cx}
-    (seen : Scanned depth c (j-1) (.block false (.mk xs tail pos)))
-    (children : BlockChildren depth j c target Γ xs tail) :
+    (same : (target.st,target.unit,target.key) = (c.st,c.unit,c.key))
+    (frame : BodyExpr.Frame target.st b Γ target) (post : RhsSuffix target z)
+    (body : (Check.blockAt (d+1) (.mk xs tail pos) (some .bool)).run b = .ok (v,z))
+    (seen : Scanned depth (scanCx c) (j-1) (.block false (.mk xs tail pos)))
+    (children : BlockChildren depth j b (scanCx c) target Γ xs tail) :
     ∃ t, trBlockAt j .empty Γ target .bool xs tail = .ok t := by
   cases depth with
   | zero => contradiction
@@ -216,10 +265,9 @@ theorem scopedBlock {j : Nat} {target : Cx}
           cases k with
           | zero => contradiction
           | succ k =>
-            by_cases direct : ∃ flag sp, tail = .mk (.bool flag) sp ∧
-                target.wantAtRec target.unit sp = none
-            · obtain ⟨flag,sp,rfl,plain⟩ := direct
-              exact ⟨_,valueNil (BodyExpr.boolValue flag plain)⟩
+            by_cases direct : DirectTail b target tail
+            · obtain ⟨t,term⟩ := directTail (n := k) (depth := depth) same frame post body seen direct
+              exact ⟨t,valueNil term⟩
             obtain ⟨t,term⟩ := children seen direct
             exact ⟨t,valueNil term⟩
     obtain ⟨t,term⟩ := block
@@ -243,7 +291,7 @@ def Inputs (depth : Nat) (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St)
     ∀ j Δ target, LocalBinders rs d start bs budget Δ c m result [] j .empty Δ target →
       QuantPrefix .empty Γ c bs budget j Δ target [] →
       Scanned depth (scanCx {c with met := none}) (j-1) (.block false block) →
-      BlockChildren depth j (scanCx {c with met := none}) target Δ xs tail
+      BlockChildren depth j m (scanCx {c with met := none}) target Δ xs tail
 
 theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
@@ -267,9 +315,10 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
   change some Ty.bool = some σ at intrinsic
   cases intrinsic
   rw [BodyQuant.booleanRun all] at checked
-  obtain ⟨start,_,enter,inside,_⟩ := BodyHistory.scopeRun checked
+  obtain ⟨start,_,enter,inside,exitScope⟩ := BodyHistory.scopeRun checked
   obtain ⟨⟨ts,parts⟩,m,binders,more⟩ := BodyHistory.bindRun inside
-  obtain ⟨a,u,body,_⟩ := BodyHistory.bindRun more
+  obtain ⟨a,u,body,done⟩ := BodyHistory.bindRun more
+  cases done
   obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show i ≠ 0 by
     rintro rfl; rw [Check.bindersAt] at binders; contradiction)
   have path := BinderPath.quantified indices.1 enter trace.body
@@ -305,7 +354,16 @@ theorem rhsBoolean (all : Bool) (support : Support c) (fresh : c.met = none)
       obtain ⟨prior,eq,_,cost⟩ := suffix.prefixRun
       have scan := visit.body
       rw [eq,List.append_nil,show k+2-1-prior.length-2 = j-1 by omega] at scan
-      exact scopedBlock scan (block j Δ target suffix prefixRun scan))
+      have post := beforeLeave (tables.body run trace.body).toRhsSuffix exitScope
+      have mode := ((BodyHistory.Pass.step (i+1)).bindersAt _ _).run (b := true) binders
+      have active : BodyExpr.Frame target.st m Δ target :=
+        ⟨⟨suffix.frame.scope.receiver,suffix.frame.scope.visible⟩,rfl,suffix.frame.unit,
+          suffix.frame.owner,suffix.frame.recording,
+          mode.staticOnly.trans (by cases enter; exact frame.ordinary)⟩
+      exact scopedBlock (c := {cx with met := none})
+        (Prod.ext suffix.sameState (Prod.ext prefixRun.unit suffix.owner)) active
+        (afterBinders post suffix.sameState suffix.owner) body scan
+        (block j Δ target suffix prefixRun scan))
   have bypass : cx.wantAtRec cx.unit s = none ∨
       ∃ dst, cx.wantAtRec cx.unit s = some dst ∧ (cx.met != some (cx.unit,s.lo,s.hi)) = false :=
     skipMeeting skip

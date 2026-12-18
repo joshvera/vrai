@@ -2,7 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyStmtBinaryTerms
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuples
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtQuantified
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
-import Pipeline.Surface.Tr.Whole.Records.BodyRecordReceiver
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtLocalPath
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtIntervals
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
@@ -464,38 +464,6 @@ theorem baseAt {y k τ}
       rw [ty] at setTy
       contradiction
 
-/-- The name resolution survives the row even when the enclosing
-expression spends one step on a recorded conversion. -/
-theorem localValue {k τ depth mark s} {p : _root_.Surface.Path}
-    (localPath : BodyRecords.LocalPath m p)
-    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
-    (frame : BodyExpr.Frame c.st m Γ c) (post : RhsSuffix c u)
-    (run : (Check.exprAt d (.mk (.path p) s) w).run m = .ok (v,u))
-    (seen : Scanned (depth+1) (scanCx c) k (.value (.mk (.path p) s)))
-    (layout : lay c.st layDepth v.ty = some τ) :
-    ∃ a, tr (k - BodyLimits.Failure.charge c s) .empty Γ { c with met := mark }
-      (.mk (.path p) s) = .ok ⟨τ,a⟩ := by
-  obtain ⟨room,clean⟩ := Paths.scan .plain seen
-  obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
-  have body := trace.body
-  have intrinsic := trace.intrinsicLayout.trans layout
-  have later := post.body run body
-  cases i with
-  | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ i =>
-    obtain ⟨x,t,info,seg,visible⟩ := localPath
-    rw [Check.exprBodyAt.eq_def] at body
-    dsimp only [Expr.k] at body
-    obtain ⟨ty,note⟩ := BodyRecords.localPathRun seg visible body
-    have eff := (BodyHistory.Pass.Safe.noteRes _ _).run (b := true) note
-    have owner := congrArg Prod.fst (BodyLayout.PathVisit.resOwner note)
-    have hit := Paths.read later note (eff.record.trans frame.recording)
-      (eff.cur.trans frame.unit) (owner.trans frame.owner) clean
-    rw [ty] at intrinsic
-    obtain ⟨j,eq⟩ : ∃ j, k - BodyLimits.Failure.charge c s = j+2 := ⟨k - BodyLimits.Failure.charge c s - 2,by omega⟩
-    rw [eq,Paths.unwrapped .simple skip]
-    exact Paths.lexical frame intrinsic visible hit
-
 /-- A direct spread reads the frame after the explicit fields. The
 path resolution belongs to the name span, independently of the type
 and conversion slots on the enclosing expression. -/
@@ -509,7 +477,7 @@ theorem directBase {k τ depth}
   cases direct with
   | path loc plain =>
     simpa only [BodyLimits.Failure.charge,plain,Option.isSome_none,Bool.false_eq_true,
-      ↓reduceIte,Nat.sub_zero] using localValue (mark := c.met) loc (.inl plain) frame post run seen layout
+      ↓reduceIte,Nat.sub_zero] using Paths.localValue (mark := c.met) loc (.inl plain) frame post run seen rfl layout
   | self plain =>
     obtain ⟨i,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
     have body := trace.body
@@ -579,7 +547,7 @@ theorem convertedReady {k τ depth}
         subst kind
         change c.wantAtRec c.unit s = some dst at want
         simpa only [Expr.sp,BodyLimits.Failure.charge,want,Option.isSome_some,↓reduceIte] using
-          localValue (mark := some (c.unit,s.lo,s.hi)) loc (.inr rfl) frame post run seen layout
+          Paths.localValue (mark := some (c.unit,s.lo,s.hi)) loc (.inr rfl) frame post run seen rfl layout
     obtain ⟨src,source,_⟩ := TypeWrite.agreement run frame.recording slot
     obtain ⟨j,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt (BodyRecords.valueRoom seen).2)
     obtain ⟨kind,s⟩ := x

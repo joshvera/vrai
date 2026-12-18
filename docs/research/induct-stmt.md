@@ -568,11 +568,20 @@ The gate reads both a shadowed name and the second tuple's synthetic
 slot after a source binding named `(tuple)`.
 
 `Quantified.scopedBlock` spends one step on the expected Boolean type
-and one on the empty statement list. It translates an unmarked Boolean
-literal directly. With one typed Boolean binder, both quantifiers
-succeed at six fuel and fail at five. Other domain terms, nonempty
-statement sequences and the remaining tail expressions still need
-child translations. The one-binder set fixture needs eight fuel.
+and one on the empty statement list. With one typed Boolean binder and
+a literal tail, both quantifiers succeed at six fuel and fail at five.
+`Quantified.directTail` also translates a local Boolean path visible
+after the last binder. Both cases require an empty conversion slot.
+The two scope exits preserve the selected resolution history.
+`Paths.localValue` uses that history for both spread bases and
+quantifier tails. The final state, unit and key agree even when the
+translator renames the binder scope. In both recording modes the gate
+checks that the inner path span retains the local name and rejects a
+second name at the same span with `siteConflict`.
+
+Other domain terms, nonempty statement sequences and the remaining
+tail expressions still need child translations. The one-binder set
+fixture needs eight fuel.
 The second fixture adds a binder whose domain reads the first and
 needs nine. Both reject one less in the scanner and translator.
 The checker also rejects the second binder alone and a non-Boolean

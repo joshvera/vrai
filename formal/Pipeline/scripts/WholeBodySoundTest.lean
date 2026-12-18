@@ -838,6 +838,29 @@ private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Uni
       | throw <| IO.userError "second domain read a missing prefix binder"
     let .error _ := (Check.exprAt 32 (make [x] (.mk (.int 1) ⟨34,35⟩)) none).run seed
       | throw <| IO.userError "quantifier accepted an integer body"
+    for mono in [false,true] do
+      let start := { seed with inMono := mono }
+      let tail := fun (slot : Span) =>
+        _root_.Surface.Expr.mk (.path ⟨[⟨"y",slot⟩],slot⟩) ⟨33,36⟩
+      let root := make [x,y] (tail readY.sp)
+      checkTyped root none (.bool (!all)) 9 start
+      let .ok (_,after) := (Check.exprAt 32 root none).run start
+        | throw <| IO.userError "quantified local failed to check"
+      let cx := Cx.forCall after 0 "test" "test"
+      unless cx.resAtRec 0 readY.sp == some (.local_ "y") &&
+          (cx.resAtRec 0 (tail readY.sp).sp).isNone do
+        throw <| IO.userError "quantified local lost its inner name span"
+      let conflict := make [x,y] (tail readX.sp)
+      let .ok (_,bad) := (Check.exprAt 32 conflict none).run start
+        | throw <| IO.userError "shared binder name span did not reach the scanner"
+      let scan : BodyLimits.ScanCx :=
+        ⟨BodyStmt.scanCx (Cx.forCall bad 0 "test" "test"),Thunk.mk fun _ => some start⟩
+      let .error ⟨.limit .siteConflict,_,_,slot,_⟩ :=
+          BodyLimits.Failure.visit 1000 scan 9 (.value conflict)
+        | throw <| IO.userError "different quantified locals shared a resolution slot"
+      unless slot == readX.sp do
+        throw <| IO.userError "resolution conflict reported at the wrong span"
+  IO.println "Checked quantified local resolution after both scope exits and rejected conflicting path spans"
   IO.println "Checked Boolean quantifier initializer scope, fuel and computed spread overrides"
 
 #eval show IO Unit from do
@@ -2482,7 +2505,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.RhsSuffix.body, ``BodyStmt.Braces.directBase,
   ``BodyStmt.Braces.Short.afterRow, ``BodyStmt.Braces.Short.beforeRow,
   ``BodyStmt.Braces.directReady,
-  ``BodyStmt.Braces.localValue, ``BodyStmt.Braces.convertedReady,
+  ``BodyStmt.Paths.localValue, ``BodyStmt.Braces.convertedReady,
   ``BodyStmt.listValues, ``BodyStmt.Braces.listReady, ``BodyStmt.Braces.fieldTerm,
   ``BodyStmt.Braces.fromParts,
   ``BodyStmt.EntrySpace.deeper,
@@ -2495,6 +2518,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.StmtPath.binderSpace, ``BodyStmt.BinderSpace.bindPat,
   ``BodyStmt.Quantified.prefixSpace, ``BodyStmt.StmtPath.tupleNamespaces,
   ``BodyStmt.Quantified.scopedBlock,
+  ``BodyStmt.Quantified.beforeLeave, ``BodyStmt.Quantified.afterBinders, ``BodyStmt.Quantified.directTail,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
