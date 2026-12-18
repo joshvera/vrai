@@ -1039,6 +1039,59 @@ theorem DirectWritesApart.body (apart : DirectWritesApart k w)
   intro live
   exact apart v mem q hit direct live.1
 
+/-- The local scope is entered after owner resolution. The lookup
+and parameter checks preserve its unit. Instance dispatch marks the
+block as keyed even when its span matches an ordinary address. -/
+theorem blockMode {v : Visit} {q : BodyHistory.Block} (hit : blockAt v = some q) :
+    q.start.cur = home v.job ∧
+    (Slots.generated v.job = true → (Mode.ofState q.start).owner = some q.key) := by
+  unfold blockAt at hit
+  cases read : lookup v with
+  | error _ => rw [read] at hit; contradiction
+  | ok data =>
+    obtain ⟨name,sig,z⟩ := data
+    rw [read] at hit
+    cases sig with
+    | none => contradiction
+    | some a =>
+      change (enter v.job name a z).toOption = some q at hit
+      cases entered : enter v.job name a z with
+      | error _ => rw [entered] at hit; contradiction
+      | ok block =>
+        rw [entered] at hit
+        cases hit
+        constructor
+        · have unit := (Pass.entered entered).2.2.1
+          unfold lookup at read
+          obtain ⟨⟨_,y⟩,key,last⟩ := bindResult read
+          have keep : Pass.Effect true (v.job.localState v.before) y := by
+            refine Pass.Safe.run ?_ key
+            cases v.job <;> unfold Job.key <;> checker_effect
+          have state := (Prod.mk.inj (Prod.mk.inj (Except.ok.inj last)).2).2
+          rw [← state] at unit
+          exact unit.trans (keep.cur.trans (by cases v.job <;> rfl))
+        · unfold enter at entered
+          obtain ⟨⟨_,_⟩,_,rest⟩ := bindResult entered
+          obtain ⟨⟨_,_⟩,_,last⟩ := bindResult rest
+          cases last
+          cases v.job <;> intro gen
+          · contradiction
+          · rfl
+
+/-- Ordinary frame support for every committed body, with its actual
+recording mode. The ordinary/direct case uses source disjointness,
+while queued jobs cannot write in that namespace. -/
+theorem DirectWritesApart.committed (apart : DirectWritesApart k w)
+    (plain : k.key.owner = none) {v : Visit} (mem : v ∈ w.visits)
+    {q : BodyHistory.Block} (hit : blockAt v = some q) :
+    Good (⟨k.key, Mode.ofState q.start⟩ : Focus) q.item.body := by
+  obtain ⟨unit,keyed⟩ := blockMode hit
+  apply child.block (d := checkDepth)
+  rintro ⟨cur,owner⟩
+  cases gen : Slots.generated v.job with
+  | false => exact apart v mem q hit gen (unit.symm.trans cur)
+  | true => exact False.elim (Option.some_ne_none q.key ((keyed gen).symm.trans (owner.trans plain)))
+
 end
 
 /-- At a formula lookup, only actual direct headers supply a body.

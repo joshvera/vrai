@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 97
+# F0019 expression induction, #440 checkpoint 98
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -240,6 +240,20 @@ applicable recording observations.
 The shared guard and pattern-guard proofs use `Cases.stable` to carry
 the checker state across a value visit. This is now a theorem derived
 from `exprPreserves`. The old stability premise remains removed.
+
+### Checkpoint 98, committed block recording modes
+
+`Registry.blockMode` follows the real job key lookup and owner check
+to recover the unit at block entry. For a generated job it also
+recovers the installed instance key. `DirectWritesApart.committed`
+therefore supplies body support in the actual starting mode for
+**every** committed block at a protected ordinary address. It uses
+source disjointness for a direct job. For a queued job the owner
+prevents an ordinary write, even if the source span is identical.
+
+The support proof concerns entry to the block. A change of mode
+inside a declaration still needs support at the new unit and owner.
+The committed interval remains open, with 21 named obligations.
 
 ### Checkpoint 97, direct header signatures
 
