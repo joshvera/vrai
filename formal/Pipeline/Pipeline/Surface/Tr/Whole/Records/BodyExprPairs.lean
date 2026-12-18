@@ -177,6 +177,25 @@ private theorem sameExpected {w} (compat : Check.compatible v.ty w = true)
   split <;> simp only [StateT.run_bind,StateT.run_get,pure_bind]
   repeat' first | rfl | split
 
+/-- Reuse the actual inner exit as the full visit exit only when
+expectedV cannot change either the result or the recording. -/
+theorem siblingExpected {t : Check.Ty}
+    (inner : (Check.exprInnerAt (d-1) x (some (Check.siblingTy t))).run s = .ok (v,z))
+    (positive : 0 < d)
+    (ok : Check.compatible v.ty (Check.siblingTy t) = true)
+    (clear : Check.needsCoerce v.ty (Check.siblingTy t) = false) :
+    (Check.exprAt d x (some (Check.siblingTy t))).run s = .ok (v,z) := by
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    have nat : (Check.siblingTy t == Check.Ty.nat) = false := by
+      cases t <;> simp only [Check.siblingTy] <;> rfl
+    rw [Check.exprAt.eq_def]
+    dsimp only
+    rw [show d+1-1 = d from rfl] at inner
+    rw [StateT.run_bind,inner,BodyHistory.okBind]
+    exact sameExpected ok ⟨nat,by simp [Check.narrowsToNat,nat],clear⟩
+
 theorem pairRhsScalar {p q}
     (run : (Check.pairRhsAt d v x).run s = .ok ((p,q),z)) :
     scalar v.ty = scalar p.ty := by
@@ -491,6 +510,11 @@ private theorem lessValues
       obtain ⟨_,_,fail,_⟩ := bindRun run
       obtain ⟨_,_,_,bad⟩ := bindRun fail
       contradiction
+
+theorem subsetDomain
+    (run : (Check.binaryValuesAt (d+1) .le p q sp).run s = .ok (v,z))
+    (other : scalar p.ty = none) : ∃ t, p.ty = .set t :=
+  (lessValues run).2.resolve_left fun ⟨_,numeric⟩ => by rw [other] at numeric; contradiction
 
 theorem lessRun
     (run : (Check.exprBodyAt (d+1) (.mk (.binary .le l r) sp) w).run s = .ok (v,z)) :

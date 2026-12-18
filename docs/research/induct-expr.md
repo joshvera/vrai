@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 469
+# F0019 expression induction, #440 checkpoint 470
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 470, Isolate converting siblings and subset visits
+
+`Smaller.nonScalar` replays non-scalar equality and inequality for
+right-first pairs and for left-first pairs where the sibling needs
+no coercion. `siblingExpected` reconstructs the latter full check at
+the recorded exit. The remaining equality case retains the actual
+inner run and positive coercion test. `subsetDomain` confines the
+other remaining comparison to set inclusion. The gate checks 1,429
+reports. 12 obligations remain, including `constReplay`.
 
 ### Checkpoint 469, Replay equality using recorded operand layouts
 

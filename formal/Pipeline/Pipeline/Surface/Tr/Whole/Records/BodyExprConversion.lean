@@ -3504,10 +3504,65 @@ theorem Smaller.comparison {domain t}
 def ComparisonForm (x : SExpr) : Prop :=
   ∃ op l r s, x = .mk (.binary op l r) s ∧ ComparisonOp op
 
-/-- On the comparison branch retain the actual checked pair for the
-remaining domain, including the join and its output state. -/
-def ComparisonRest (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St) (x : SExpr) : Prop :=
-  (¬ ComparisonForm x) ∨ ∃ domain, ComparisonVisit d b w v z x domain ∧ scalar domain = none
+/-- The remaining comparisons either need the deeper subset context,
+or an inner sibling whose missing wrapper would record a conversion. -/
+inductive ComparisonRest (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St) :
+    SExpr → Prop where
+  | other {x : SExpr} (outside : ¬ ComparisonForm x) : ComparisonRest d b w v z x
+  | subset {l r s t} (visit : ComparisonVisit d b w v z (.mk (.binary .le l r) s) (.set t)) :
+      ComparisonRest d b w v z (.mk (.binary .le l r) s)
+  | sibling {op l r s i raw a p other mid lv rv u} (kind : EqualityOp op)
+      (levels : d = i+6) (trace : Trace (i+4) b (.mk (.binary op l r) s) w raw a v z)
+      (pair : (Check.pairAt (i+1) l r).run b = .ok ((p,other),mid))
+      (post : (Check.binaryValuesAt (i+1) op p other s).run mid = .ok (raw,a))
+      (domain : scalar p.ty = none) (order : LeftFirst b l r)
+      (lhs : (Check.exprAt i l none).run b = .ok (lv,u))
+      (inner : (Check.exprInnerAt (i-1) r (some (Check.siblingTy lv.ty))).run u = .ok (rv,mid))
+      (compatible : Check.compatible rv.ty (Check.siblingTy lv.ty) = true)
+      (need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) = true) :
+      ComparisonRest d b w v z (.mk (.binary op l r) s)
+
+theorem Smaller.nonScalar {domain}
+    (ih : Smaller st declared start first initial budget Φ k)
+    (site : ValueSite st declared start first initial budget q Γ c d b x w v z τ k)
+    (input : ValueInput q Γ c d b x w v z τ)
+    (seen : BodyLimits.Failure.visit j q k (.value x) = .ok ())
+    (visit : ComparisonVisit d b w v z x domain)
+    (other : scalar domain = none) :
+    Ready k Φ Γ c x τ ∨ ComparisonRest d b w v z x := by
+  cases j with
+  | zero => rw [BodyLimits.Failure.visit] at seen; contradiction
+  | succ j =>
+    cases visit with
+    | @checked op l r s i raw a p y mid kind levels trace out pair post =>
+      rcases kind with equal | rfl
+      case inr =>
+        obtain ⟨t,eq⟩ := subsetDomain post other
+        have visit : ComparisonVisit d b w v z (.mk (.binary .le l r) s) p.ty :=
+          .checked (.inr rfl) levels trace out pair post
+        rw [eq] at visit
+        exact .inr (.subset visit)
+      have finish {lv rv} (runs : PairRuns i b l r lv rv mid)
+          (same : LayoutEq lv.ty rv.ty) : Ready k Φ Γ c (.mk (.binary op l r) s) τ := by
+        have layout := trace.intrinsicLayout.trans input.layout
+        rw [out] at layout
+        cases Option.some.inj (show some Ty.bool = some τ from layout)
+        have result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s) :=
+          .checked levels (.inr (.inl (.inl equal))) trace pair post
+        obtain ⟨one,two⟩ := runs.inputs result ((input.region.body trace).beforeBinary post)
+        rw [site.context input]
+        exact PairInput.equality equal one two same (input.region.resultLayout input.run input.layout)
+          input.pairs seen (ih.children site input seen)
+      cases BodyStmt.Binary.siblings pair with
+      | right order rhs lhs same _ => exact .inl (finish (.right order rhs lhs) same)
+      | @left lv rv u order lhs inner ok _ =>
+        cases need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) with
+        | true => exact .inr (.sibling equal levels trace pair post other order lhs inner ok need)
+        | false =>
+          obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
+          have rhs := siblingExpected inner (by omega) ok need
+          exact .inl (finish (.left order lhs rhs)
+            (fun _ _ => ((compatibleLayout ok).trans siblingLayout).symm))
 
 inductive OrderedForm : SExpr → Prop where
   | range {l r closed s} : OrderedForm (.mk (.range l r closed) s)
@@ -3578,8 +3633,11 @@ theorem replay {g model} {h : History g model st} {phase : Phases h}
         obtain ⟨domain,visit⟩ := comparisonVisit kind input.run
         cases numeric : scalar domain with
         | some t => exact Smaller.comparison ih site input seen visit numeric
-        | none => exact work site input seen ih tree child alias pair (.inr ⟨_,visit,numeric⟩)
-      exact work site input seen ih tree child alias pair (.inl form)
+        | none =>
+          rcases Smaller.nonScalar ih site input seen visit numeric with ready | pending
+          · exact ready
+          exact work site input seen ih tree child alias pair pending
+      exact work site input seen ih tree child alias pair (.other form)
     | @destination q key item value fuel j mark t Γ τ visit route state owner found assigned cached layout scan =>
       obtain ⟨region,pairs,source,record⟩ := recording (τ := τ) visit selected assigned caller
         state (owner.trans name) coercions
