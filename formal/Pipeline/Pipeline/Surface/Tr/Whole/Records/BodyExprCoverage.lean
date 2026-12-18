@@ -2296,6 +2296,54 @@ theorem VisitPath.typedPair
     cases same
     exact ⟨_,_,tree,root.children body⟩
 
+/-- A kept expectation checks both operands in source order. A later
+right operand starts at the unique exit of its typed prefix. -/
+theorem VisitGap.typedLeft (gap : VisitGap rs c d b l (w.map (Check.operandTy op)))
+    (parent : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (keep : (w.map Check.isSetOrSeq).getD false = true)
+    (atomic : sameLeft op l ≠ true) : False := by
+  obtain ⟨_,_,tree,site⟩ := parent.typedPair kind (gap.parents (by omega))
+  cases tree with
+  | extend left => exact atomic (spineSame left)
+  | start _ pair combine =>
+    cases (TypedOp.values kind combine).1
+    rw [TypedOp.first,if_pos keep] at pair
+    obtain ⟨_,_,lhs,rest⟩ := bindRun pair
+    obtain ⟨_,_,rhs,done⟩ := bindRun rest
+    cases done
+    exact gap.missing ((site.left (FoldStep.full rhs)).enclosed lhs).anchored
+
+theorem VisitGap.typedRight (gap : VisitGap rs c d a r (some (Check.operandTy op v.ty)))
+    (parent : VisitPath rs c actual (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (keep : (w.map Check.isSetOrSeq).getD false = true)
+    (prev : (sameLeft op l ≠ true ∧
+      (Check.exprAt d l (w.map (Check.operandTy op))).run b = .ok (v,a)) ∨
+      TypedOp.Spine op d w b l v a) : False := by
+  obtain ⟨_,_,tree,site⟩ := parent.typedPair kind (gap.parents (by omega))
+  cases tree with
+  | start atomic pair combine =>
+    cases (TypedOp.values kind combine).1
+    rcases prev with ⟨_,lhs⟩ | left
+    · rw [TypedOp.first,if_pos keep] at pair
+      obtain ⟨_,_,first,rest⟩ := bindRun pair
+      rw [lhs] at first
+      cases first
+      obtain ⟨_,_,rhs,done⟩ := bindRun rest
+      cases done
+      have flag := (((Pass.step d).exprAt _ _).run (b := true) lhs).record
+      exact gap.missing ((site.right (FoldStep.full lhs) flag).enclosed rhs).anchored
+    · exact atomic (spineSame left)
+  | extend other pair combine =>
+    cases (TypedOp.values kind combine).1
+    rcases prev with ⟨atomic,_⟩ | left
+    · exact atomic (spineSame other)
+    obtain ⟨rfl,rfl⟩ := left.sameExit other
+    rw [TypedOp.next,if_pos keep] at pair
+    obtain ⟨_,_,rhs,done⟩ := bindRun pair
+    cases done
+    have pre : FoldStep b a l := fun good h => typedChildren left good.ofExpr h
+    exact gap.missing ((site.right pre left.progress.record).enclosed rhs).anchored
+
 end Flattened
 
 theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by

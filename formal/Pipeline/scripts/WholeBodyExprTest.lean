@@ -472,6 +472,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``FoldSite.typedPrefix, ``VisitPath.typedSite,
     ``PairSite, ``Anchored.children, ``FoldSite.children,
     ``PairSite.left, ``PairSite.right, ``VisitPath.typedPair,
+    ``typedChildren, ``spineSame, ``TypedOp.Spine.sameExit,
+    ``TypedOp.Spine.progress, ``VisitGap.typedLeft, ``VisitGap.typedRight,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
