@@ -35,7 +35,7 @@ It cannot read another query's results. A mismatch prevents root selection.
 
 | Checker fields | Obligation |
 | --- | --- |
-| 11 occurrence and conflict tables | Recording only, under the existing occurrence and conflict checks |
+| 12 occurrence and conflict tables | Recording only, under the existing occurrence and conflict checks |
 | 2 bound tables | Check effective identity on reuse and compare the retained payload and provenance with replay |
 | 12 declaration indexes and caches | Compare with declaration-scoped fresh resolution |
 | 5 ordered multimaps | Compare complete lists in declaration or body order |

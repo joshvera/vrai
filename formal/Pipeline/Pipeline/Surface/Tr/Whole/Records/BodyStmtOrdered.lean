@@ -70,7 +70,7 @@ private theorem barePost
     (run : (Check.patternAt (d+1) (.mk (.path path) s) t none).run b = .ok (pat,z))
     {i j x y} (whereAt : Check.scopedPath.go b b.cur path.segments = (j,[y,x]))
     (actual : (Check.resolveCtorAt d path (some t)).run b = .ok (some (t,i),m)) :
-    m = z := by
+    Tables m z := by
   rw [Check.patternAt.eq_def] at run
   obtain ⟨cs,u,read,flow⟩ := bindRun run
   rw [variantRun] at read
@@ -107,7 +107,7 @@ private theorem barePost
     split at after
     · obtain ⟨_,_,_,bad⟩ := bindRun after; contradiction
     split at after
-    · cases after; rfl
+    · cases after; exact .same rfl rfl rfl rfl rfl rfl rfl
     · contradiction
 
 open BodyLayout (PatternKnown FieldsKnown)
@@ -244,7 +244,7 @@ theorem orderedFacts (reg : Registry a.st)
       have before := ((step _).patternAt _ _ _).tables checked
       apply prefixOf cur (before.trans after) (allocated bounded) reg
       intro i u j x y whereAt hit
-      rw [barePost checked whereAt hit]; exact after
+      exact (barePost checked whereAt hit).trans after
     case tuple ps =>
       suffices ∀ cs, t = .tuple cs → Each d (Prefixes a d) b (ps.zip cs) ∧
           (Ready a → FieldsKnown a (ps.zip cs)) from
@@ -273,8 +273,11 @@ theorem orderedFacts (reg : Registry a.st)
       obtain ⟨cs,u,ctors,fields⟩ := bindRun rest
       split at fields
       · contradiction
-      obtain ⟨subs,_,checks,done⟩ := bindRun fields
+      obtain ⟨subs,w,checks,done⟩ := bindRun fields
       cases done
+      have after : Tables w a.st := by
+        refine Tables.trans ?_ after
+        exact .same rfl rfl rfl rfl rfl rfl rfl
       obtain ⟨probes,keys⟩ := atCtor
           (children := fun fs => ps.zip (fs.map (·.ty))) cur start bounded reg resolve ctors (by
         intro localUnit hs payload
@@ -306,9 +309,9 @@ theorem orderedFacts (reg : Registry a.st)
       obtain ⟨cs,u,ctors,fields⟩ := bindRun rest
       let k := (cs.getD [])[i]!
       obtain ⟨last,w,checks,done⟩ := bindRun fields
-      have back : z = w := by
-        repeat' first | split at done | contradiction | (cases done; rfl)
-      subst w
+      have back : Tables w z := by
+        repeat' first | split at done | contradiction | (cases done; exact .same rfl rfl rfl rfl rfl rfl rfl)
+      have after := back.trans after
       obtain ⟨probes,keys⟩ := atCtor
           (children := fun fs => namedSites fs xs) cur start bounded reg resolve ctors (by
         intro localUnit hs payload

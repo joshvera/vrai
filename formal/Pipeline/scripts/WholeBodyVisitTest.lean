@@ -481,7 +481,13 @@ theorem orderedLimit {c : BodyLimits.ScanCx} {d : Nat} {x : Expr}
   exact .test (.arm (.test .here))
 
 #eval show IO Unit from do
-  let start := emptyContext.st
+  let inner := Check.Ty.option .bool
+  let outer := Check.Ty.option inner
+  let roles := emptyContext.st.patternRoles
+    |>.insert (none,0,13,17) (outer,.ctor outer 0)
+    |>.insert (none,0,24,34) (outer,.ctor outer 1)
+    |>.insert (none,0,29,33) (inner,.ctor inner 0)
+  let start := { emptyContext.st with patternRoles := roles }
   let src := Expr.mk .selfValue ⟨6,10⟩
   let path := fun name i => _root_.Surface.Path.mk [⟨name,i,i+4⟩] ⟨i,i+4⟩
   let absent := Pattern.mk (.path (path "None" 13)) ⟨13,17⟩
@@ -515,6 +521,12 @@ theorem orderedLimit {c : BodyLimits.ScanCx} {d : Nat} {x : Expr}
     | throw <| IO.userError "a flat probe should exhaust at the first alternative"
   let .ok () := opt 4 [alt]
     | throw <| IO.userError "a flat probe should fit with one more unit"
+  let changed := { start with tyAt := start.tyAt.insert (0,6,10) outer
+                              patternRoles := roles.insert (none,0,29,33) (inner,.binding) }
+  let alternatives := [Arm.mk (.mk (.or [last,somePat nested]) ⟨24,43⟩) good ⟨24,68⟩]
+  let .error ⟨.limit .patternReplay,0,_,⟨29,33⟩,_⟩ := visit 12 { emptyContext with st := changed }
+      20 (.action (.mk (.match_ src alternatives) ⟨0,70⟩))
+    | throw <| IO.userError "a wildcard hid a changed nested alternative"
   IO.println "Checked action match scrutinee, flat prefix and ordered retry"
 
 /-- A recorded conversion consumes one unit before a value match.
@@ -3936,6 +3948,7 @@ end Bindings
     ``BodyLimits.Failure.singletonRun, ``setRun, ``SetIssue.kinds, ``setPassed, ``setFailed,
     ``typeFailure, ``TypeConflict.excluded, ``wildcardBudget,
     ``Sizing.accounts, ``typedBudget, ``typedEndpoint,
+    ``ArmPlan.replayIssue, ``ArmPlan.replaySource,
     ``ArmPlan.orderedRun, ``ArmPlan.matchRun, ``ArmPlan.Issue.kinds, ``ArmPlan.Issue.rejects,
     ``ArmPlan.Reaches.passes, ``ArmPlan.failure, ``ArmPlan.passed, ``orderedLimit,
     ``ValueBranch.run, ``BranchIssue.kinds, ``BranchIssue.rejects,

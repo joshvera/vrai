@@ -2362,7 +2362,7 @@ private def endpointCtorGraph (other : String) (p : Path) (bare : Bool) : Graph 
     ⟨ident other 9,.none,⟨9,10⟩⟩],⟨0,11⟩⟩
   { g with files := g.files ++ [⟨"leaf.spock",some "leaf",⟨[v]⟩⟩] }
 
--- #440 change request. Keep the failing observations explicit until the ruling.
+-- Check the original constructor index even when replay loses the global singleton.
 open Pipeline.Surface.Tr in
 private def checkEndpointCtor (other : String) (joined bare : Bool) : IO Unit := do
   let p := if joined then path "leaf::A" 520 else leafPath "A" 520
@@ -2375,7 +2375,8 @@ private def checkEndpointCtor (other : String) (joined bare : Bool) : IO Unit :=
     | throw <| IO.userError "wrong endpoint next signature"
   let (state,S) ← IO.ofExcept (stateOf st)
   let owners := if other == "A" then [(0,0),(2,0)] else [(0,0)]
-  unless st.ctors.get? "leaf::A" == some owners &&
+  unless st.patternRoles.get? (none,0,520,if bare then 527 else 529) ==
+      some (.def_ 0,.ctor (.def_ 0) 0) && st.ctors.get? "leaf::A" == some owners &&
       st.resAt.get? (0,510,517) == some (.ctor (.def_ 0) 0) &&
       st.tyAt.get? (0,510,517) == some (.def_ 0) && state == .def_ 1 && rs.state == state &&
       rs.initial.key == "State::init" && rs.next.key == "State::next" && rs.tests.isEmpty &&
@@ -2386,9 +2387,10 @@ private def checkEndpointCtor (other : String) (joined bare : Bool) : IO Unit :=
   let .ok () := scanRoot st true rs.next | throw <| IO.userError "endpoint next failed"
   let drift := other == "A" && !joined
   match scan st with
-  | .error ⟨.missingRecord,0,"",⟨520,529⟩,"positional constructor"⟩ =>
-    unless drift && !bare do throw <| IO.userError "unexpected positional failure"
-  | .ok () => unless !drift || bare do throw <| IO.userError "lost positional failure"
+  | .error ⟨.limit .patternReplay,0,"",⟨520,hi⟩,_⟩ =>
+    unless drift && hi == (if bare then 527 else 529) do
+      throw <| IO.userError "wrong constructor replay site"
+  | .ok () => if drift then throw <| IO.userError "lost constructor disagreement"
   | .error e => throw <| IO.userError s!"unexpected endpoint failure {repr e}"
   match typeOkOf st state S rs.initial.unit, trModel st with
   | .error "translator: pattern: unknown constructor", .error "translator: pattern: unknown constructor" =>
@@ -2402,15 +2404,19 @@ private def checkEndpointCtor (other : String) (joined bare : Bool) : IO Unit :=
       | throw <| IO.userError "earlier singleton did not resolve to Tag"
     let .error _ := (Check.resolveCtor p (some (.def_ 0))).run { st with cur := 0 }
       | throw <| IO.userError "final constructor key should be ambiguous"
+    -- Mutating a declaration also invalidates cache coherence. Isolate the
+    -- bound scan here, using the unmodified selection from above.
+    let .ok () := bounds boundVisit (stateScope prior rs.initial.unit) rs.initial.site 400 rs.state
+      | throw <| IO.userError "restoring the singleton did not restore the bound scan"
     let _ ← IO.ofExcept (trModel prior)
 
 #eval show IO Unit from do
   for bare in [true,false] do
     for (other,joined) in [("B",false),("A",true),("A",false)] do
       checkEndpointCtor other joined bare
-  IO.println "Reproduced endpoint constructor drift across declarations in both pattern forms"
+  IO.println "Checked endpoint constructor replay in both pattern forms"
 
-private def forwardEndpointGraph (binder : String) (early : Bool) : Graph :=
+private def forwardEndpointGraph (binder : String) (early : Bool) (unused := false) : Graph :=
   let tag := Item.type ⟨ident "Tag" 2, [], .variant [
     ⟨ident "A" 9,.none,⟨9,10⟩⟩,⟨ident "B" 13,.none,⟨13,14⟩⟩],⟨0,17⟩⟩
   let k := Item.const ⟨ident "K" 460, ty "Tag" 470, some (ref "B" 490), ⟨450,505⟩⟩
@@ -2418,6 +2424,7 @@ private def forwardEndpointGraph (binder : String) (early : Bool) : Graph :=
   let cond := Expr.mk (.binary .eq (ref binder 540) (ref binder 545)) ⟨540,546⟩
   let tail := Expr.mk (.if_ cond (.mk [] (.mk (.int 2) ⟨550,551⟩) ⟨549,552⟩)
     (some (.mk (.int 1) ⟨560,561⟩))) ⟨537,561⟩
+  let tail := if unused then Expr.mk (.int 2) ⟨550,551⟩ else tail
   let arm := Arm.mk (.mk (.path p) ⟨520,521⟩) tail ⟨520,561⟩
   let hi := Expr.mk (.match_ (ref "K" 510) [arm]) ⟨504,565⟩
   let field := TypeExpr.mk (.range (.mk (.int 0) ⟨500,501⟩) hi true) ⟨500,565⟩
@@ -2425,30 +2432,36 @@ private def forwardEndpointGraph (binder : String) (early : Bool) : Graph :=
   if early then g else { g with files := g.files.map fun f => { f with ast := ⟨f.ast.items ++ [tag]⟩ } }
 
 open Pipeline.Surface.Tr in
-private def checkForwardEndpoint (binder : String) : IO Unit := do
-  let g := forwardEndpointGraph binder false
+private def checkForwardEndpoint (binder : String) (unused := false) : IO Unit := do
+  let g := forwardEndpointGraph binder false unused
   let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
   let .ok rs := roots st | throw <| IO.userError "forward endpoint selection failed"
-  let .ok () := scan st | throw <| IO.userError "forward endpoint failed scanning"
+  match scan st with
+  | .error ⟨.limit .patternReplay,0,"",⟨520,521⟩,_⟩ =>
+    unless binder == "A" do throw <| IO.userError "stable binder refused"
+  | .ok () => if binder == "A" then throw <| IO.userError "binder reinterpreted as constructor"
+  | .error e => throw <| IO.userError s!"unexpected forward endpoint failure {repr e}"
   let (state,S) ← IO.ofExcept (stateOf st)
-  unless st.resAt.get? (0,540,541) == some (.local_ binder) &&
-      st.resAt.get? (0,545,546) == some (.local_ binder) &&
+  let read := if unused then none else some (Check.Res.local_ binder)
+  unless st.patternRoles.get? (none,0,520,521) == some (.def_ 1,.binding) &&
+      st.resAt.get? (0,540,541) == read && st.resAt.get? (0,545,546) == read &&
       st.tyAt.get? (0,510,511) == some (.def_ 1) && st.ctors.get? "A" == some [(1,0)] &&
       st.effects.isEmpty && st.opaqueTys.isEmpty && st.wantAt.isEmpty && st.monoWant.isEmpty do
     throw <| IO.userError "lost forward endpoint binder or completed variant"
   match typeOkOf st state S rs.initial.unit, trModel st with
   | .error "translator: no local A", .error "translator: no local A" =>
-    unless binder == "A" do throw <| IO.userError "unrelated binder disappeared"
-  | .ok (some _), .ok _ => unless binder == "y" do throw <| IO.userError "lost forward drift"
+    unless binder == "A" && !unused do throw <| IO.userError "unrelated binder disappeared"
+  | .ok (some _), .ok _ => unless binder == "y" || unused do throw <| IO.userError "lost forward drift"
   | _, _ => throw <| IO.userError "unexpected forward endpoint translation result"
 
 #eval show IO Unit from do
   checkForwardEndpoint "y"
   checkForwardEndpoint "A"
+  checkForwardEndpoint "A" true
   let .error e := Check.checkModel (forwardEndpointGraph "A" true) "demo" true
     | throw <| IO.userError "early variant failed to distinguish a constructor from a binder"
   unless e.msg.contains "doesn't cover `B`" do throw <| IO.userError e.msg
-  IO.println "Reproduced endpoint binder drift after filling a forward variant"
+  IO.println "Checked endpoint binder replay with used and unused locals"
 
 -- A tuple binder precedes the generic constructor. Its first field binds
 -- by shorthand, the second forces an alias in the imported unit. The
@@ -2886,6 +2899,19 @@ private def checkPayload (action : Bool) (imported := false) : IO Unit := do
           st.resAt.get? (0,641,hi) == some (.local_ name) &&
           typeAt 641 hi .bool st && typeAt 680 685 .bool st do
         throw <| IO.userError s!"{label} missing selected root or arm recordings"
+      if nested && !bad then
+        let lo := if form == .shorthand then 616 else 622
+        let child := (ident name lo).span
+        let slot := (none,0,lo,child.hi)
+        let some (ty,.ctor owner i) := st.patternRoles.get? slot
+          | throw <| IO.userError s!"{label} missing payload decision"
+        for wrong in [(ty,Check.PatternRole.binding),(.bool,.ctor owner i),
+            (ty,.ctor .bool i),(ty,.ctor owner (i+1))] do
+          let .error ⟨.limit .patternReplay,0,k,sp,_⟩ :=
+              scan { st with patternRoles := st.patternRoles.insert slot wrong }
+            | throw <| IO.userError s!"{label} lost replay disagreement"
+          unless k == key && sp == child do
+            throw <| IO.userError s!"{label} wrong payload replay location"
       let report := scan st
       let result := Pipeline.Surface.Tr.trModel st
       match nested && bad, report, result with
