@@ -829,6 +829,12 @@ installs this local at the payload index or skips a wildcard. It needs
 the child's intervals and replay without any agreement on the tables
 between declarations.
 
+`Window.positionalWrites` and `Window.namedWrites` follow the same
+checked list through these steps. Each probe keeps its declaration
+index until the lexical write. The control checks two writes around
+a wildcard, reverses their indices with named fields, and rejects an
+absent field even when its pattern is a wildcard.
+
 The positional and named field proofs keep the actual checker runs
 and their successive role observations. The lexical `FieldWrites`
 derivation uses the final role table at both ends, so its end state

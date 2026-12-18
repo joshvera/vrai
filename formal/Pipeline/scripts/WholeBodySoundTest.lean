@@ -2814,6 +2814,27 @@ private def checkPayloadSpans (sites : SExpr → Except BodyLimits.Occurrence.Fa
       | _,_,_ => throw <| IO.userError "flat probe disagreed with original singleton path"
   IO.println "Checked flat binding and constructor rejection with distinct identifier, path and pattern spans"
 
+#eval show IO Unit from do
+  let st : Check.St := { units := #[default], model := default }
+  let cx := Cx.forCall st 0 "test" "test"
+  let fs : List Check.Field := [⟨"a",.bool⟩,⟨"b",.int⟩,⟨"c",.int⟩]
+  let parent : _root_.Surface.Path := ⟨[⟨"A",⟨2280,2281⟩⟩],⟨2280,2281⟩⟩
+  let span : Span := ⟨2280,2300⟩
+  let x : Ident := ⟨"x",⟨2297,2298⟩⟩
+  let y : Ident := ⟨"c",⟨2283,2284⟩⟩
+  let bind := fun (v : Ident) => Pattern.mk (.path ⟨[v],v.span⟩) v.span
+  let wild := Pattern.mk .wild ⟨2291,2292⟩
+  let pick := fun k => patBinds "A" (fs.map cx.patternField) 1 (.mk k span)
+  let named := fun key => pick (.named parent [(y,none),(⟨key,⟨2288,2289⟩⟩,some wild),
+    (⟨"a",⟨2294,2295⟩⟩,some (bind x))] false)
+  let some (.ok [(0,"c"),(2,"x")]) := pick (.positional parent [bind y,wild,bind x])
+    | throw <| IO.userError "positional wildcard shifted a binding"
+  let some (.ok [(2,"c"),(0,"x")]) := named "b"
+    | throw <| IO.userError "named bindings were sorted by declaration index"
+  let some (.error _) := named "absent"
+    | throw <| IO.userError "missing wildcard field silently disappeared"
+  IO.println "Checked source-ordered payload writes across wildcards, reordering and a missing named field"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -2976,6 +2997,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.replayPositional, ``BodyStmt.MatchRhs.replayNamed, ``BodyStmt.MatchRhs.replayTuple,
   ``BodyStmt.Guard.Observed.Window.push,
   ``BodyStmt.Guard.Observed.Window.fieldStep,
+  ``BodyStmt.Guard.Observed.Window.positionalWrites, ``BodyStmt.Guard.Observed.Window.namedWrites,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

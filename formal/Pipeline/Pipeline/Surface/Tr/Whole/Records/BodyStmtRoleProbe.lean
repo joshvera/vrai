@@ -123,10 +123,11 @@ theorem namedProbes {name values} (unit : c.unit < c.st.units.size)
 
 variable {p : _root_.Surface.Path} {name : String} {n : Nat} {binds : List (Nat × String)}
 
-theorem positionalPick (unit : c.unit < c.st.units.size)
-    (distinct : (probes (ps.zip (fs.map (·.ty)))).Nodup)
+private theorem positionalResults
     (pick : patBinds name (fs.map c.patternField) (n+1) (.mk (.positional p ps) sp) =
-      some (.ok binds)) : Binders c (ps.zip (fs.map (·.ty))) := by
+      some (.ok binds)) :
+    ∃ values, ((ps.zip (fs.map c.patternField)).zipIdx).mapM Probe.positional = .ok values ∧
+      values.filterMap id = binds := by
   rw [patBinds] at pick
   dsimp only at pick
   split at pick
@@ -138,14 +139,22 @@ theorem positionalPick (unit : c.unit < c.st.units.size)
       pure (bs.filterMap id) : E (List (Nat × String))) = some (.ok binds) at pick
     cases result : ((ps.zip (fs.map c.patternField)).zipIdx).mapM Probe.positional with
     | error => rw [result] at pick; cases pick
-    | ok bs => exact positionalProbes unit distinct result
+    | ok bs => rw [result] at pick; cases pick; exact ⟨bs,rfl,rfl⟩
   · simp only [bne_iff_ne.mpr length,↓reduceIte] at pick
     cases pick
 
-theorem namedPick {other : Bool} (unit : c.unit < c.st.units.size)
-    (distinct : (probes (namedSites fs xs)).Nodup)
+theorem positionalPick (unit : c.unit < c.st.units.size)
+    (distinct : (probes (ps.zip (fs.map (·.ty)))).Nodup)
+    (pick : patBinds name (fs.map c.patternField) (n+1) (.mk (.positional p ps) sp) =
+      some (.ok binds)) : Binders c (ps.zip (fs.map (·.ty))) := by
+  obtain ⟨_,out,_⟩ := positionalResults pick
+  exact positionalProbes unit distinct out
+
+private theorem namedResults {other : Bool}
     (pick : patBinds name (fs.map c.patternField) (n+1) (.mk (.named p xs other) sp) =
-      some (.ok binds)) : Binders c (namedSites fs xs) := by
+      some (.ok binds)) :
+    ∃ values, xs.mapM (Probe.named name (fs.map c.patternField)) = .ok values ∧
+      values.filterMap id = binds := by
   rw [patBinds] at pick
   dsimp only at pick
   split at pick
@@ -155,7 +164,14 @@ theorem namedPick {other : Bool} (unit : c.unit < c.st.units.size)
     pure (bs.filterMap id) : E (List (Nat × String))) = some (.ok binds) at pick
   cases result : xs.mapM (Probe.named name (fs.map c.patternField)) with
   | error => rw [result] at pick; cases pick
-  | ok bs => exact namedProbes unit distinct result
+  | ok bs => rw [result] at pick; cases pick; exact ⟨bs,rfl,rfl⟩
+
+theorem namedPick {other : Bool} (unit : c.unit < c.st.units.size)
+    (distinct : (probes (namedSites fs xs)).Nodup)
+    (pick : patBinds name (fs.map c.patternField) (n+1) (.mk (.named p xs other) sp) =
+      some (.ok binds)) : Binders c (namedSites fs xs) := by
+  obtain ⟨_,out,_⟩ := namedResults pick
+  exact namedProbes unit distinct out
 
 variable {b m z snapshot : Check.St} {d : Nat} {pos : Span} {pat : Check.IPat}
 
@@ -219,5 +235,110 @@ theorem Window.fieldStep {q : _root_.Surface.Pattern} {f : Check.Field} {value}
       simp [Probe.positional,Probe.bindField,Cx.patternField,hit] at out
       cases out
       exact .cons index after
+
+/-- Indices refer to declaration order. The list itself stays in
+source order, including wildcard visits with no lexical write. -/
+private inductive Projection (c : Cx) (fs : List Check.Field) :
+    List (_root_.Surface.Pattern × Check.Ty) → List (Option (Nat × String)) → Prop
+  | nil : Projection c fs [] []
+  | cons {f : Check.Field} {j : Nat} {q : _root_.Surface.Pattern} {value qs values}
+      (index : fs[j]? = some f)
+      (out : Probe.positional ((q,c.patternField f),j) = .ok value)
+      (tail : Projection c fs qs values) :
+      Projection c fs ((q,f.ty)::qs) (value::values)
+
+private theorem Projection.writes {qs values pats}
+    (proj : Projection c fs qs values) (unit : c.unit < c.st.units.size)
+    (checks : (checkList (d+2) qs).run b = .ok (pats,z))
+    (windows : Each (d+2) (Window c (d+2)) b qs)
+    (replayed : Children c (n+1) qs) :
+    BodyExpr.FieldWrites fs (values.filterMap id) (withRoles snapshot b) (withRoles snapshot z) := by
+  unfold checkList at checks
+  induction proj generalizing b pats with
+  | nil => cases checks; exact .nil
+  | cons index out _ ih =>
+    rw [List.mapM_cons] at checks
+    obtain ⟨pat,m,head,rest⟩ := BodyHistory.bindRun checks
+    obtain ⟨_,_,tail,last⟩ := BodyHistory.bindRun rest
+    cases last
+    rw [Each] at windows
+    exact Window.fieldStep windows.1 unit index head (replayed _ _ (.head _)) out
+      (ih tail (windows.2 pat m head) (fun q t mem => replayed q t (.tail _ mem)))
+
+private theorem positionalProjection {all : List Check.Field} {values}
+    (cursor : ∀ j f, fs[j]? = some f → all[i+j]? = some f)
+    (picked : ((ps.zip (fs.map c.patternField)).zipIdx i).mapM Probe.positional = .ok values) :
+    Projection c all (ps.zip (fs.map (·.ty))) values := by
+  induction ps generalizing fs i values with
+  | nil => cases picked; exact .nil
+  | cons q ps ih =>
+    cases fs with
+    | nil =>
+      simp only [List.map_nil,List.zip_nil_right] at picked ⊢
+      cases picked
+      exact .nil
+    | cons f fs =>
+      simp only [List.map_cons,List.zip_cons_cons,List.zipIdx_cons,List.mapM_cons,
+        Bind.bind,Except.bind] at picked ⊢
+      split at picked <;> try contradiction
+      rename_i v head
+      split at picked <;> try contradiction
+      rename_i vs tail
+      cases picked
+      refine .cons (cursor 0 f rfl) head (ih ?_ tail)
+      intro j g hit
+      rw [show i+1+j = i+(j+1) by omega]
+      exact cursor (j+1) g hit
+
+private theorem namedProjection {values}
+    (picked : xs.mapM (Probe.named name (fs.map c.patternField)) = .ok values) :
+    Projection c fs (namedSites fs xs) values := by
+  induction xs generalizing values with
+  | nil => cases picked; exact .nil
+  | cons pair xs ih =>
+    obtain ⟨x,q⟩ := pair
+    simp only [List.mapM_cons,Bind.bind,Except.bind] at picked
+    split at picked <;> try contradiction
+    rename_i v head
+    split at picked <;> try contradiction
+    rename_i vs tail
+    cases picked
+    cases index : fs.findIdx? (·.name == x.text) with
+    | none =>
+      have noField : (fs.map c.patternField).findIdx? (·.1 == x.text) = none := by
+        simpa [List.findIdx?_map,Cx.patternField,Function.comp_def] using index
+      rw [List.findIdx?_eq_fst_find?_zipIdx] at noField
+      simp only [Option.map_eq_none_iff] at noField
+      simp [Probe.named,noField] at head
+    | some j =>
+      obtain ⟨f,found,direct,hit,_⟩ := fieldFound index
+      rw [asPositional found] at head
+      have sites : namedSites fs ((x,q)::xs) = (shorthand x q,f.ty) :: namedSites fs xs := by
+        simp [namedSites,direct]
+      rw [sites]
+      exact .cons hit head (ih tail)
+
+theorem Window.positionalWrites {pats depth}
+    (unit : c.unit < c.st.units.size)
+    (checks : (checkList (d+2) (ps.zip (fs.map (·.ty)))).run b = .ok (pats,z))
+    (windows : Each (d+2) (Window c (d+2)) b (ps.zip (fs.map (·.ty))))
+    (replayed : Children c (n+1) (ps.zip (fs.map (·.ty))))
+    (pick : patBinds name (fs.map c.patternField) (depth+1) (.mk (.positional p ps) sp) =
+      some (.ok binds)) :
+    BodyExpr.FieldWrites fs binds (withRoles snapshot b) (withRoles snapshot z) := by
+  obtain ⟨_,out,rfl⟩ := positionalResults pick
+  have proj := positionalProjection (all := fs) (fun j f h => by simpa using h) out
+  exact proj.writes unit checks windows replayed
+
+theorem Window.namedWrites {pats depth other}
+    (unit : c.unit < c.st.units.size)
+    (checks : (checkList (d+2) (namedSites fs xs)).run b = .ok (pats,z))
+    (windows : Each (d+2) (Window c (d+2)) b (namedSites fs xs))
+    (replayed : Children c (n+1) (namedSites fs xs))
+    (pick : patBinds name (fs.map c.patternField) (depth+1) (.mk (.named p xs other) sp) =
+      some (.ok binds)) :
+    BodyExpr.FieldWrites fs binds (withRoles snapshot b) (withRoles snapshot z) := by
+  obtain ⟨_,out,rfl⟩ := namedResults pick
+  exact (namedProjection out).writes unit checks windows replayed
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Guard.Observed
