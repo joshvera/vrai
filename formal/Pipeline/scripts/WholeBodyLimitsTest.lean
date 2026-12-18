@@ -678,6 +678,36 @@ private def observe (label : String) (g : Graph) (recorded : Check.St → Bool)
       unless some reason == wanted do
         throw <| IO.userError s!"{label} got {reason}, expected {wanted}"
 
+-- The initializer reads a declared getter through a record literal.
+-- Keep the checked resolution and definition when deleting the signature.
+#eval show IO Unit from do
+  let body := Expr.mk (.field (.mk .selfValue ⟨386,390⟩) (ident "flag" 391)) ⟨386,395⟩
+  let fn : FnItem := ⟨false,.fn,ident "extra" 366,some ⟨.move,372,376⟩,[],ty "Bool" 379,
+    .mk [] body ⟨385,396⟩,⟨363,396⟩,[]⟩
+  let decl := Item.struct ⟨ident "R" 340,[],[⟨ident "flag" 345,ty "Bool" 351,⟨345,355⟩⟩],
+    [fn],⟨333,398⟩⟩
+  let recv := Expr.mk (.struct (path "R" 114) []
+    [(ident "flag" 118,some (.mk (.bool true) ⟨124,128⟩))] none) ⟨114,130⟩
+  let access := Expr.mk (.field recv (ident "extra" 131)) ⟨114,136⟩
+  let g := graph (ty "Bool" 44) (some access) [decl]
+  let key := "R::extra"
+  let .ok st := Check.checkModel g "demo" true
+    | throw <| IO.userError "derived getter failed recording"
+  let .ok rs := roots st | throw <| IO.userError "derived getter failed selection"
+  let some (.fn [.def_ owner] .bool) := st.callables.get? key
+    | throw <| IO.userError "missing checked getter signature"
+  let .ok (some (k,.bool),_) := (Check.derivedField owner "extra").run st
+    | throw <| IO.userError "owner lost its getter"
+  unless k == key && st.resAt.get? (0,131,136) == some (.fn key) do
+    throw <| IO.userError "getter declaration and field resolution disagree"
+  let .ok () := scan st | throw <| IO.userError "registered getter failed scanning"
+  let .ok _ := Pipeline.Surface.Tr.trModel st
+    | throw <| IO.userError "registered getter failed translation"
+  let missing := { st with callables := st.callables.erase key }
+  let .error ⟨.missingRecord,0,"State::init",⟨131,136⟩,_⟩ := scanRoot missing true rs.initial
+    | throw <| IO.userError "missing getter signature did not fail at the field name"
+  IO.println "Checked derived getter registration and missing signature at the field name"
+
 -- The graph can spell the empty name with zero segments or one empty
 -- segment. The suffix always reads a singleton identifier.
 private def pathGuard (p : Path) (name : String) : Graph :=
