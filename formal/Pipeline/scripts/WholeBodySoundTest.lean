@@ -1523,6 +1523,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.MatchRhs.HeadAt.route, ``BodyStmt.MatchRhs.Sibling.chosen,
   ``BodyStmt.MatchRhs.Sibling.Route.checked,
   ``BodyStmt.MatchRhs.Sibling.Visits.select,
+  ``BodyStmt.MatchRhs.flatHeads,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

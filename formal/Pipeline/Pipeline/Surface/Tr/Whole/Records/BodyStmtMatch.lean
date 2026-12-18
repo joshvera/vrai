@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtArmReplay
+import Pipeline.Surface.Tr.Whole.Records.BodyExprPattern
 import Pipeline.Surface.Tr.Whole.Records.BodyArmSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyLetSlot
 
@@ -263,6 +264,52 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
   exact ⟨out.scope,ok.state.trans after.finalState,out.unit,out.owner,out.recording,
     row.mode.trans start.ordinary⟩
 
+/-- The remaining flat obligations concern the selected field writes
+and the recursive body in the context installed by those writes. -/
+def FlatChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
+    (n : Nat) (arms : List _root_.Surface.Arm) (d : Nat) (a : St)
+    (w : Option Check.Ty) (target : Check.Ty) : Prop :=
+  ∀ {Δ} {k : Check.Ctor} {rest ts binds e}, FlatAt Γ c τ n arms (BodyLimits.ctors q t) Δ (k::rest) →
+    k.fields.mapM (c.lay ·.ty) = .ok ts →
+    ctorArm k.name (k.fields.map c.patternField) n arms = .ok (binds,e) →
+    BodyLimits.Failure.expected 999 q n e = .ok () →
+    ∀ {p site u z hint}, _root_.Surface.Arm.mk p e site ∈ arms →
+      patBinds k.name (k.fields.map c.patternField) n p = some (.ok binds) →
+      BodyExpr.RowAt d arms t target a w p e u z hint → ArmIndices c.st t u z hint →
+      (∃ m, BodyExpr.FieldWrites k.fields binds u m ∧ BodyExpr.Exports m z) ∧
+      let role := if binds.isEmpty then "ignore" else "p"
+      let pair := fieldLets (Φ := .empty) c ts (generated role) binds
+      let env := letEnv pair.1 (Δ.extend (generated role) (Front.tupTy ts))
+      ∀ {y last}, BodyExpr.Frame c.st z env pair.2 →
+        (Check.exprAt d e hint).run z = .ok (y,last) → BodyExpr.LayoutEq y.ty target →
+        ∃ b, trAt n .empty env pair.2 τ e = .ok b
+
+theorem flatHeads (fresh : BodyExpr.MatchScope c) (after : BodyExpr.Frame c.st a Γ c)
+    (schedule : BodyExpr.ArmSchedule d arms t s a w raw m)
+    (indices : RhsIndices a w) (typed : Index.Good (Index.extent a) t)
+    (later : Pass.Tables m c.st)
+    (work : FlatChildren q Γ c t τ n arms d a w raw.ty) :
+    FlatBodies q Γ c τ n arms (BodyLimits.ctors q t) := by
+  intro Δ k rest ts binds e reached fields pick scan
+  obtain ⟨p,site,mem,found⟩ := BodyExpr.pickedArm pick
+  obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
+  obtain ⟨⟨_,writes,exported⟩,child⟩ := work reached fields pick scan mem found row valid
+  obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
+  have opened := (after.transport pre.restore).entered entered
+  let role := if binds.isEmpty then "ignore" else "p"
+  have kind : role = "ignore" ∨ role = "p" := by unfold role; split <;> simp
+  have held := opened.held fresh (reached.source.1.keep fresh role kind (Front.tupTy ts))
+  have read : Δ.extend (generated role) (Front.tupTy ts) (generated role) =
+      some (Front.tupTy ts) := by simp [TyEnv.extend]
+  obtain ⟨_,installed,same⟩ := writes.install (Φ := .empty) fields held fresh.separate read
+  have post := exported.frame installed
+  obtain ⟨_,_,run,layout⟩ := row.body
+  dsimp only
+  rw [show (if binds.isEmpty then generated "ignore" else generated "p") = generated role by
+    unfold role; split <;> rfl]
+  exact child ⟨post.scope,same,post.unit,post.owner,post.recording,
+    row.mode.trans opened.ordinary⟩ run layout
+
 private theorem headScan {p : _root_.Surface.Pattern} {sp}
     (same : q.toCx = scanCx { c with met := none })
     (single : ∀ ps pos, p ≠ .mk (.or ps) pos)
@@ -373,20 +420,22 @@ theorem UsesOrdered.excludesCovered {cs pts} {term : Tm .empty Γ σ}
 /-- Ordered arms require only the scanned pattern and its scoped body.
 Flat arms require the bodies at the selected payload projections. -/
 def Branches (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (τ : Ty)
-    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) (term : Tm .empty Γ σ) (onRetry : Prop) : Prop :=
+    (k : Nat) (arms : List _root_.Surface.Arm) (s : Span) (term : Tm .empty Γ σ)
+    (onRetry onFlat : Prop) : Prop :=
   let retry := ordered q s t (k+1) arms
   (UsesOrdered Γ c t τ k arms term → retry.run 999 q false t = .ok () → onRetry) ∧
   ∀ {cs pts}, c.ctorInfo t = .ok cs → BodyExpr.Payloads c cs pts →
     flatNames c t arms = true → BodyLimits.ctors q t ≠ [] →
     (BodyLayout.ArmPlan.flat q k arms retry (BodyLimits.ctors q t)).run 999 q false t = .ok () →
-    FlatBodies q Γ c τ k arms (BodyLimits.ctors q t)
+    onFlat
 
 theorem dispatch {term : Tm .empty Γ σ}
     (same : q.toCx = scanCx { c with met := none })
     (visible : c.st.opaqueTys = [])
     (layout : lay c.st layDepth t = some σ)
     (ok : (BodyLayout.ArmPlan.plan q s false t (n+1) arms).run 999 q false t = .ok ())
-    (branches : Branches q Γ c t τ n arms s term (Heads q Γ c t σ τ (n+1) arms)) :
+    (branches : Branches q Γ c t τ n arms s term (Heads q Γ c t σ τ (n+1) arms)
+      (FlatBodies q Γ c τ n arms (BodyLimits.ctors q t))) :
     BodyExpr.ArmPlan .empty Γ c t τ n arms term := by
   have table := tableAgreement (t := t) same
   unfold BodyLayout.ArmPlan.plan at ok
@@ -455,6 +504,7 @@ def Inputs (c : Cx) (Γ : TyEnv) (n d : Nat) (b : St) (x : SExpr)
     ∃ term, tr (n-1) .empty Γ c x = .ok ⟨σ,term⟩ ∧
       Branches q Γ c y.ty τ (n-2) arms x.sp term
         (OrderedChildren q Γ c y.ty σ τ (n-2+1) arms d a w r.ty)
+        (FlatChildren q Γ c y.ty τ (n-2) arms d a w r.ty)
 
 theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
     (bounds : c.unit < c.st.units.size ∧ n+3 ≤ d)
@@ -506,7 +556,10 @@ theorem rhsMatch (fresh : c.met = none) (scope : BodyExpr.MatchScope c)
       ⟨fun use retry => orderedHeads scanner marked after schedule
         ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
         (tables.body run body).during.toTables tables.registry bounds.1 tables.visible
-        (by omega) layout (work.1 use retry),work.2⟩
+        (by omega) layout (work.1 use retry),
+       fun names fields known ctors scanned => flatHeads marked after schedule
+         ⟨state,Index.Bound.more le valid.2⟩ (Index.Good.val val)
+         (tables.body run body).during.toTables (work.2 names fields known ctors scanned)⟩
     rw [show n-charge c s = n-charge c s-2+2 by omega]
     exact translate (c := { c with met := mark }) skip
       (BodyExpr.collectionRead (cx := c) result) checked child armsOk

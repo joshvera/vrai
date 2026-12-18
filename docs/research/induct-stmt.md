@@ -649,6 +649,12 @@ agreement through enclosing alternatives. This discharges
 `AlternativeReplay`. The gate exercises both levels of a nested later
 sibling over all four Boolean pairs.
 
+`flatHeads` uses the expression family's `pickedArm` to select the
+source row. The frame follows from `FieldWrites.install` under the
+actual chain of sum temporaries. The remaining flat obligations are
+the correspondence between selected field indices and checker writes,
+and the recursive translation in that scope.
+
 [`rhsEmpty`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtEmpty.lean)
 also handles empty tuples, sequences, sets and maps. The scanner pays
 for the list terminator and distinguishes set syntax at map type.
