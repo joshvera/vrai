@@ -845,6 +845,21 @@ example {c : Cx} {x : SExpr} {f : Ident} {arg : _root_.Surface.Arg} {s : Span}
     BodyLimits.Failure.inherited c (.mk (.method x f [arg]) s) = true :=
   Recognized.modifier (name := "wrapping_add") (by decide +kernel) typed name rfl
 
+-- Only the ordinary branch can run. The static arm is arbitrary.
+example {st : Check.St} {key : String} {f : Ident} {args d s b w}
+    {static : Check.M Check.V} (name : f.text = "to_int") :
+    Builtin.Checks st key (.bv b w) f args (do
+      if (← get).staticOnly then static
+      else
+        let _ ← Check.callArgsAt d args [] f.text s
+        pure { ty := .int }) := by
+  apply Builtin.Checks.read
+  intro a off
+  simp only [off,Bool.false_eq_true,↓reduceIte]
+  apply Builtin.Checks.builtin
+  rw [name]
+  exact Recognized.toInt
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2591,6 +2606,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``methodReceiverLayout,
     ``OrdinaryProbe.value, ``ordinaryInput, ``LocalConflict.ordinaryDispatch,
     ``builtinArity, ``Recognized.modifier, ``Recognized.cast, ``Recognized.toInt,
+    ``ValueDispatch.viaSelf, ``Builtin.Checks.builtin, ``Builtin.Checks.read, ``Builtin.Checks.halt, ``Builtin.Checks.choose, ``Builtin.Checks.before, ``Builtin.Checks.viaSelf,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

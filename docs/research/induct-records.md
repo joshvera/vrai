@@ -2070,6 +2070,14 @@ test for that count, the receiver’s recorded type and the member text.
 The first cases cover bitvector modifiers, conversion to Int and numeric
 casts, without exporting or changing the scanner’s private test.
 
+## Checkpoint 150
+
+`Builtin.Checks` follows ordinary-mode continuations using the receiver
+layout, actual argument check and final checker tables. It distinguishes
+a recognized builtin from a final non-action write. The fallback reuses
+the earlier self-call proof. The control adds a bitvector method after
+the static-only test without proving a separate prefix or suffix result.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

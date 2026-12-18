@@ -272,7 +272,7 @@ theorem ValueDispatch.selfCall {r : V} {f : Ident} {k : String} {ps t}
     exact ⟨_,first.trans ((Pass.Safe.addRef _).progress ref),
       distinct frame unique action hit,note⟩
 
-private theorem viaSelf {r : V} {f : Ident} {k : String} {ps t} {next : Option V → M V}
+theorem ValueDispatch.viaSelf {r : V} {f : Ident} {k : String} {ps t} {next : Option V → M V}
     (unique : st.callableOrder.Nodup)
     (action : st.callables.get? key = some (.action ps t))
     (missing : ∀ {b z v}, (next none).run b ≠ .ok (v,z))
