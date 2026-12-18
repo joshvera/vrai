@@ -2947,6 +2947,10 @@ Visit.markedField passes the actual absence of a derived resolution and the rema
 
 Visit.componentProjection takes the expected-layout result of the smaller visit directly. The component control drops its ScanCases assumption, including when the tuple has a conversion of its own. The induction no longer needs a separate computed operand premise for either projection.
 
+## Checkpoint 280
+
+Both computed getter branches now use ScanCases.inlineGetter. The recorded destination determines the caller marker and the remaining budget. The existing plain and marked getter controls exercise both reductions. Inlining on the exact returned receiver is still open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

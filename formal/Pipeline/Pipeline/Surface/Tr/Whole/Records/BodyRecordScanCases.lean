@@ -665,15 +665,15 @@ theorem Visit.scannedStruct {p args gs base}
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
-  convertedCall : ∀ {Γ c d b e field s w r m v z f τ depth n dst id key σ ps},
-    Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n+1 ≤ f →
-    Scanned depth (scanCx c) (n+1) (.value (.mk (.field e field) s)) →
-    c.wantAtRec c.unit s = some dst → 1 < n →
-    DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
+  inlineGetter : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ ps},
+    Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
+    Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) →
+    let remaining := n - BodyLimits.Failure.charge c s
+    let caller := if (c.wantAtRec c.unit s).isSome then {c with met := some (c.unit,s.lo,s.hi)} else c
+    1 < remaining → DerivedSite c d b e field r m (depth-1) (remaining-1) id key σ →
     c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
-    ∀ base : Tm Φ Γ σ, tr (n-1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)} e = .ok ⟨σ,base⟩ →
-      ∃ a, inlineFn (n-1) Φ Γ {c with met := some (c.unit,s.lo,s.hi)}
-        key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
+    ∀ base : Tm Φ Γ σ, tr (remaining-1) Φ Γ caller e = .ok ⟨σ,base⟩ →
+      ∃ a, inlineFn (remaining-1) Φ Γ caller key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
   marked : ∀ {Γ c d b e w r m v z f τ depth n dst},
     Visit rs (d+1) b e w r m v z f Γ c τ → n+1 ≤ f →
     Scanned depth (scanCx c) (n+1) (.value e) → c.wantAtRec c.unit e.sp = some dst →
@@ -691,13 +691,6 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+1) b e w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value e) → c.wantAtRec c.unit e.sp = none →
     OtherValue b c e.k → SmallerValues rs Φ Γ c d → BodyExpr.Ready n Φ Γ c e τ
-  derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ ps},
-    Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
-    Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
-    1 < n → DerivedSite c d b e field r m (depth-1) (n-1) id key σ →
-    c.wantAtRec c.unit e.sp = none → c.st.callables.get? key = some (.fn ps r.ty) →
-    ∀ base : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,base⟩ →
-      ∃ a, inlineFn (n-1) Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
   arms : ∀ {Γ c d b e xs s w r m v z f τ depth n},
     Visit rs (d+1) b (.mk (.match_ e xs) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)) → c.wantAtRec c.unit s = none →
@@ -715,8 +708,10 @@ theorem ScanCases.pending {f id key σ ps} (laws : ScanCases rs Φ)
     (free : c.wantAtRec c.unit e.sp = none)
     (sig : c.st.callables.get? key = some (.fn ps raw.ty))
     (go : SmallerValues rs Φ Γ c d) : PendingCall Φ Γ c b (n-1) e key σ τ :=
-  ⟨fun _ => (site.receiverReady here plain (by omega) go).1,
-    laws.derived here fits scan plain enough site free sig⟩
+  ⟨fun _ => (site.receiverReady here plain (by omega) go).1,by
+    have invoke := laws.inlineGetter (id := id) (key := key) (σ := σ) (ps := ps) here fits scan
+    simp [BodyLimits.Failure.charge,plain] at invoke
+    exact invoke enough site free sig⟩
 
 /-- Take the expected-layout translation from the smaller visit.
 Its own conversion, if any, belongs to that child. -/
@@ -772,8 +767,11 @@ theorem ScanCases.markedGetter {x f dst} (laws : ScanCases rs Φ)
   simp [BodyLimits.Failure.charge,hit] at paid
   obtain ⟨room,id,key,σ,site⟩ := paid
   have call := site.finish (Φ := Φ) (mark := some (c.unit,s.lo,s.hi)) selected here
-    (fun free _ sig => ⟨fun _ => (site.markedReceiverReady here hit (by omega) go).1,
-      laws.convertedCall here fits scan hit room site free sig⟩)
+    (fun free ps sig => ⟨fun _ => (site.markedReceiverReady here hit (by omega) go).1,
+      by
+        have invoke := laws.inlineGetter (id := id) (key := key) (σ := σ) (ps := ps) here fits scan
+        simp [BodyLimits.Failure.charge,hit] at invoke
+        exact invoke room site free sig⟩)
   have projected := site.project here (.inr rfl) call
   rw [Nat.sub_add_cancel (by omega : 1 ≤ n)] at projected
   exact projected
