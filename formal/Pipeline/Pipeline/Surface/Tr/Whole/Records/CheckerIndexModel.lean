@@ -117,4 +117,17 @@ theorem Safe.lowerModel a : Safe k (Check.lowerModel a) := by
   unfold Check.lowerModel
   checker_index
 
+theorem recordingInitial (st : St) :
+    State (extent (BodyEntry.recordingStart st)) (BodyEntry.recordingStart st) := by
+  constructor
+  all_goals first
+    | rfl
+    | exact Owned.quiet rfl rfl
+    | exact Good.nil
+    | exact Good.none
+    | exact Good.fresh
+    | exact Good.toArray Good.nil
+    | (intro k; simp only [BodyEntry.recordingStart,Std.HashMap.get?_empty]; exact Good.none)
+    | (intro k v hit; simp [BodyEntry.recordingStart] at hit)
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory.Index
