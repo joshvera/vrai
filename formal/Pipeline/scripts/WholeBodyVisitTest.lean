@@ -1991,6 +1991,36 @@ Its two operand resolutions must survive the later empty-set check. -/
       throw <| IO.userError "scanner reported a different random child"
   IO.println "Checked random domain and outcome resolutions across the draw binding"
 
+-- The second binder reads the first. Test both forms of choice body
+-- and distinguish a missing binder recording from a domain child.
+#eval show IO Unit from do
+  let path := fun name off => _root_.Surface.Path.mk [⟨name,off,off+1⟩] ⟨off,off+1⟩
+  let read := fun name off => Expr.mk (.path (path name off)) ⟨off,off+1⟩
+  let binder := fun name prev off => Binder.mk
+    (.mk (.path (path name off)) ⟨off,off+1⟩)
+    (.in_ (.mk (.set [read prev (off+4)]) ⟨off+3,off+6⟩)) ⟨off,off+6⟩
+  let .ok (_,start) := (Check.bind "b" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the outer choice input"
+  let bs := [binder "x" "b" 3, binder "y" "x" 10]
+  for body in [AnyBody.arms [read "x" 19,read "y" 23],
+      .block (.mk [.require (read "x" 19) ⟨18,21⟩] (read "y" 23) ⟨17,25⟩)] do
+    let root := Expr.mk (.any bs body) ⟨0,26⟩
+    let .ok ((),st) := (Check.stepAt 64 root .bool).run start
+      | throw <| IO.userError "action choice with dependent binders did not check"
+    let cx := { emptyContext with st }
+    let .ok () := visit 48 cx 96 (.action root)
+      | throw <| IO.userError "scanner rejected a recorded choice"
+    for off in [7,14,19,23] do
+      let broken := { cx with st := { st with resAt := st.resAt.erase (0,off,off+1) } }
+      let .error ⟨.missingRecord,0,_,pos,_⟩ := visit 48 broken 96 (.action root)
+        | throw <| IO.userError s!"missed deleted choice resolution at {off}"
+      unless pos == Span.mk off (off+1) do
+        throw <| IO.userError "choice failure reported at the wrong child"
+    let missing := { cx with st := { st with patTy := st.patTy.erase (0,10,11) } }
+    let .error ⟨.missingRecord,0,_,⟨10,11⟩,_⟩ := visit 48 missing 96 (.action root)
+      | throw <| IO.userError "choice lost the second binder failure location"
+  IO.println "Checked dependent action choices, both body forms and missing pattern slots"
+
 /- A nested block shadows the input after reading it on the RHS. The
 last two reads are below the block tail, beyond both bindings. -/
 #eval show IO Unit from do
@@ -3764,6 +3794,22 @@ end Bindings
     ``ActionSlot.arm,
     ``BinderVisit.random,
     ``ActionSlot.random,
+    ``BinderVisit.Visits.segment,
+    ``BinderVisit.Segment.window,
+    ``StatementSlot.mapInputs,
+    ``StatementSlot.picked,
+    ``BinderVisit.Segment.append,
+    ``Choices.walks,
+    ``Choices.Arms.segment,
+    ``Choices.Body.segment,
+    ``Choices.Arms.select,
+    ``Choices.checked,
+    ``Choices.trace,
+    ``Choices.Trace.domain,
+    ``Choices.Trace.outcome,
+    ``Choices.Trace.arm,
+    ``Choices.Trace.pick,
+    ``Choices.missing,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
