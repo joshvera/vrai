@@ -3390,9 +3390,9 @@ example {st b z : Check.St} {rs : BodyLimits.RequestRoots st}
 
 -- The empty set needs a sibling type. The second body supplies it
 -- before the checker visits the first source arm.
-example (s t : Span) {u b : Check.St} {order : List Nat} :
-    let xs : Arms := [.mk (.mk (.bool true) s) (.mk (.set []) s) s,
-      .mk (.mk (.bool false) t) (.mk (.set [.mk (.bool true) t]) t) t]
+private theorem secondSetSeed (s t left right item l r : Span) {u b : Check.St} {order : List Nat} :
+    let xs : Arms := [.mk (.mk (.bool true) s) (.mk (.set []) left) l,
+      .mk (.mk (.bool false) t) (.mk (.set [.mk (.bool true) item]) right) r]
     InferenceOrder xs none u b order → order = [1,0] ∧ b = u := by
   intro xs picked
   obtain ⟨seed,run,eq⟩ := picked.probes
@@ -3449,6 +3449,29 @@ example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
     (.expand (ps := [.mk (.bool true) first,.mk (.bool false) last]) (s := s)
       (.source (.head _)) (.tail _ (.head _))) selected here
   exact ⟨scr.ty,_,_,_,_,_,_,_,path,src.leaf,src.pattern,src.child,src.layout⟩
+
+-- No order, result type or earlier body run is supplied. The empty
+-- set gets an expected type from the later nonempty set.
+example {Γ : TypedTLA.TyEnv} {c : Cx} {τ : TypedTLA.Ty}
+    {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st}
+    {e : SExpr} {s t left right item l r sp : Span} {d n} {raw result : Check.V}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e
+      [.mk (.mk (.bool true) s) (.mk (.set []) left) l,
+       .mk (.mk (.bool false) t) (.mk (.set [.mk (.bool true) item]) right) r]) sp)
+      none raw mid result after n Γ c τ) :
+    ∃ ty a pat m hint v y, PatternPath rs d a (.mk (.bool true) s) ty ∧
+      (Check.patternAt d (.mk (.bool true) s) ty none).run a = .ok (pat,m) ∧
+      (Check.exprAt d (.mk (.set []) left) (some hint)).run m = .ok (v,y) := by
+  obtain ⟨scr,_,_,order,_,a,pat,m,w,v,y,_,picked,prior,_,path,run,child,_⟩ :=
+    here.patternAtIndex (i := 0) (p := .mk (.bool true) s) (body := .mk (.set []) left)
+      (loc := l) selected rfl
+  obtain ⟨rfl,_⟩ := secondSetSeed s t left right item l r picked
+  cases prior with
+  | next _ _ _ _ _ later =>
+    cases later with
+    | here => exact ⟨scr.ty,a,pat,m,_,v,y,path,run,child⟩
+    | next _ _ _ _ _ stop => cases stop
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -5098,6 +5121,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Origin.sourceRun,
     ``ArmLeaf.stepSource,
     ``ArmLeaf.valueSource,
+    ``Visit.patternAtIndex,
     ``PatternPath.tupleReplay,
     ``ValueChain.probeAt, ``ValueChain.reaches, ``ValueChain.issue,
     ``ValueRetry.ordered, ``ValueRetry.paid, ``ValueRetry.scan,

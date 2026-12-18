@@ -3524,6 +3524,14 @@ pattern path and replay from the selected match. The control uses the
 second Boolean alternative and obtains the body check in the actual
 pattern result state, with the checker-chosen expectation and layout.
 
+## Checkpoint 360
+
+`Visit.patternAtIndex` recovers the full replay depth, scope entry,
+pattern result and expected body check without losing the original
+index. The empty-set control derives the nonempty sibling's earlier
+visit from the selected match and proves the first body's expectation
+is present.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

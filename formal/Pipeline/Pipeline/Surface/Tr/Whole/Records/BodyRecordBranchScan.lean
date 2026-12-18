@@ -14,6 +14,19 @@ variable {st b : St} {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx} {d depth k : Nat}
   {e body : SExpr} {xs : Arms} {want : Option Check.Ty} {t : Check.Ty}
   {τ : Ty} {p : Pattern} {pos : Span} {a : ScanCx}
 
+private theorem Visit.armPlan {raw result v : V} {mid after u : St} {fuel}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) pos) want raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (expr : (Check.exprAt d e none).run b = .ok (v,u)) :
+    ∃ j m, ∃ sc : ScanCx, sc.toCx = ValueScan.scanCx c ∧
+      (BodyLayout.ArmPlan.plan sc e.sp false v.ty (m+1) xs).run j sc false v.ty = .ok () := by
+  obtain ⟨depth,n,_,scan⟩ := here.path.scanned selected
+    (by simp only [immediate,_root_.Surface.Expr.k]; split <;> first | contradiction | rfl) rfl
+  obtain ⟨k,fee,mark,rfl,entry⟩ := scannedEntry scan
+  obtain ⟨j,m,rfl,rfl,_⟩ := entry.matchStart scan
+  obtain ⟨a,same,_,plan⟩ := entry.matchScan scan (valueScrutineeRead selected here expr)
+  exact ⟨j,m,a,same,plan⟩
+
 /-- The selected value visit supplies the replay result even if a
 destination consumed a scan step or a flat probe skipped the leaf. -/
 theorem Visit.replayLeaf {raw result v : V} {mid after u : St} {fuel}
@@ -22,13 +35,32 @@ theorem Visit.replayLeaf {raw result v : V} {mid after u : St} {fuel}
     (expr : (Check.exprAt d e none).run b = .ok (v,u))
     {loc} (leaf : ArmLeaf xs (.mk p body loc)) :
     ∃ j, j < checkDepth ∧ BodyLimits.replayPattern (ValueScan.scanCx c) (j+1) v.ty p = none := by
-  obtain ⟨depth,n,_,scan⟩ := here.path.scanned selected
-    (by simp only [immediate,_root_.Surface.Expr.k]; split <;> first | contradiction | rfl) rfl
-  obtain ⟨k,fee,mark,rfl,entry⟩ := scannedEntry scan
-  obtain ⟨j,m,rfl,rfl,_⟩ := entry.matchStart scan
-  obtain ⟨a,same,_,plan⟩ := entry.matchScan scan (valueScrutineeRead selected here expr)
+  obtain ⟨_,_,a,same,plan⟩ := here.armPlan selected expr
   rw [← same]
   exact leaf.replayed plan
+
+/-- An indexed source arm starts after its actual inference prefix.
+The body receives the post-state of that very pattern occurrence. -/
+theorem Visit.patternAtIndex {raw result : V} {mid after : St} {fuel i loc}
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) pos) want raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (index : xs[i]? = some (.mk p body loc)) :
+    ∃ v u start order q a pat m w r y,
+      (Check.exprAt d e none).run b = .ok (v,u) ∧
+      InferenceOrder xs want u start order ∧ BeforeRow d xs v.ty i q w start want order ∧
+      Check.enter.run q = .ok ((),a) ∧ PatternPath rs d a p v.ty ∧
+      (Check.patternAt d p v.ty none).run a = .ok (pat,m) ∧
+      (Check.exprAt d body w).run m = .ok (r,y) ∧ lay st layDepth r.ty = some τ ∧
+      BodyLimits.replayPattern (ValueScan.scanCx c) checkDepth v.ty p = none := by
+  obtain ⟨v,u,start,order,_,_,q,a,pat,m,w,r,y,expr,picked,_,_,_,prior,enter,run,child,layout⟩ :=
+    valueArmLayout here index
+  refine ⟨v,u,start,order,q,a,pat,m,w,r,y,expr,picked,prior,enter,
+    picked.patternPath here.path index expr prior enter,run,child,layout,?_⟩
+  obtain ⟨_,_,sc,same,plan⟩ := here.armPlan selected expr
+  have clear := scannedReplay plan
+  unfold BodyLimits.replaySite at clear
+  rw [← same]
+  exact List.findSome?_eq_none_iff.mp clear _ (List.mem_of_getElem? index)
 
 /-- A selected action supplies both the source branch and the replay
 comparison at its checked scrutinee type. The arm loop starts in the
