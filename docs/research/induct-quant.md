@@ -1,5 +1,26 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 160, derive projection operands in the final binder scope
+
+`UnionPrefix.caller` preserves the caller used for lookup even when
+a tuple binding changes local names and temporary depth. The filter
+runs in the final prefix frame. `FilterRun.frame` transports that
+frame to the actual start of the projected value.
+
+`ProjectionVisits.inputs` uses the two expected-site scans and
+checker runs to apply the existing `LiteralOperand.atCaller` proof.
+The pending set comprehension now asks for `ArgumentInput` at each
+operand, including the relevant literal recordings, coercion cases
+and nonliteral children. `plainBooleanProjection` discharges both
+operands for a plain true filter and false value with no premise
+about either translation. The focused gate verified 666 reports
+and 53 output checks.
+
+Open work includes `DomainIH`, `PatternHistory`, tuple and temporary
+freshness, picks, operand recordings, nonliteral child translations,
+`NeedsChildren` and `checkedSound`. The caller and filter results do
+not establish absence of coercions at an arbitrary nested site.
+
 ## Checkpoint 159, restore the outer frame after a tuple key
 
 `keyScope` composes the binding view of `bindersAt` with

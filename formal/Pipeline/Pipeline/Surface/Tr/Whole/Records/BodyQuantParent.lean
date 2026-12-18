@@ -857,11 +857,30 @@ theorem scannedAnyOrdinary {start : St} {Δ : TyEnv} {rest} {done : Bool}
     (anyUnit (cx := cx) path) here.owner child path.separate here.frame head inputs
   exact ⟨t,σ,value,bind Δ (fun _ _ => rfl)⟩
 
-private theorem unionUnit {bs} {Δ : TyEnv}
-    (path : UnionPrefix Φ Γ cx whole budget n Δ c bs) : c.unit = cx.unit := by
+/-- Bindings change the local names and temporary depth, while both
+the guard and projection read the scanner's original caller. -/
+theorem UnionPrefix.caller {bs} {Δ : TyEnv}
+    (path : UnionPrefix Φ Γ cx whole budget n Δ c bs) :
+    BodyStmt.caller c = BodyStmt.caller cx := by
   induction path with
   | start => rfl
-  | step _ _ _ bind _ _ ih => exact (bindUnit bind).trans ih
+  | step _ _ _ bind _ _ ih => exact (bindCaller bind).trans ih
+
+theorem FilterRun.frame {filter : Option SExpr}
+    (run : FilterRun d s b filter) (initial : BodyStmt.Frame s Γ c) :
+    BodyStmt.Frame b Γ c := by
+  cases filter with
+  | none =>
+    change b = s at run
+    exact run.symm ▸ initial
+  | some f =>
+    obtain ⟨_,check⟩ := run
+    exact frameAfterDomain initial (BodyExpr.exprPreserves check)
+
+private theorem unionUnit {bs} {Δ : TyEnv}
+    (path : UnionPrefix Φ Γ cx whole budget n Δ c bs) : c.unit = cx.unit := by
+  have same := congrArg Cx.unit path.caller
+  exact same
 
 /-- The induction hypotheses at an actual union step. A nonfinal
 binder may install mapDomain before the binding writes. -/

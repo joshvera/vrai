@@ -1686,6 +1686,46 @@ theorem widthPending {i j : Nat} {u : St} {r v : Check.V}
     · exact children
   · exact children
 
+/-- Use the scanner's caller for recordings and the final binder
+environment for translation. The guard runs first when present. -/
+structure ProjectionVisits (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
+    (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (before after : St) (whole : List SBinder)
+    (value : SExpr) (filter : Option SExpr) (w : Option Check.Ty) : Prop where
+  domains : ∀ s, Check.enter.run before = .ok ((),s) →
+      UnionInputs rs l d s whole budget Φ Γ cx
+  body : ∀ s r m u a y σ, Check.enter.run before = .ok ((),s) →
+      (Check.bindersAt (d+1) whole false).run s = .ok (r,m) →
+      FilterRun (d+1) m u filter → Check.leave.run y = .ok ((),after) →
+      ∀ j Δ c, LocalBinders rs d s whole budget Δ cx m r [] j Φ Δ c →
+      UnionPrefix Φ Γ cx whole budget j Δ c [] →
+      BodyStmt.Frame u Δ c →
+      LiteralOperand (d+1) l (j+1) cx u value (elementWant w) a y σ →
+      (∀ f v, filter = some f →
+        LiteralOperand (d+1) l (j+1) cx m f (some .bool) v u .bool →
+        ArgumentInput l (j+1) Φ Δ cx c .bool f u) ∧
+      ArgumentInput l (j+1) Φ Δ cx c σ value y
+
+theorem ProjectionVisits.inputs {l budget : Nat} {Φ : FnTyEnv} {Γ : TyEnv}
+    {u : St} {whole : List SBinder} {value : SExpr} {filter : Option SExpr}
+    (visits : ProjectionVisits rs l d budget Φ Γ c b u whole value filter w)
+    (state : c.st = st) :
+    ProjectionInputs rs l d budget Φ Γ c b u whole value filter w := by
+  refine ⟨visits.domains,?_⟩
+  intro s r m start a y σ enter run guard checked layout leave j Δ cx bound path tests scan
+  have frame := guard.frame bound.frame
+  have op : LiteralOperand (d+1) l (j+1) c start value (elementWant w) a y σ :=
+    ⟨checked,frame.recording,by rwa [state],scan⟩
+  obtain ⟨test,project⟩ := visits.body s r m start a y σ enter run guard leave
+    j Δ cx bound path frame op
+  refine ⟨?_,op.atCaller path.caller project⟩
+  intro f eq
+  subst filter
+  obtain ⟨v,checked⟩ := guard
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr checked
+  have operand : LiteralOperand (d+1) l (j+1) c m f (some .bool) v start .bool :=
+    ⟨checked,bound.frame.recording,trace.expectedLayout.trans rfl,tests f rfl⟩
+  exact operand.atCaller path.caller (test f v rfl operand)
+
 /-- The same operand obligations serve a full check and a coercing
 sibling join. Only the separate width probe can discard all collection
 projections before their children are visited. -/
@@ -1700,7 +1740,7 @@ def PendingChildren (rs : RequestRoots st) (i n : Nat) (Φ : FnTyEnv) (Γ : TyEn
         BooleanInputs rs j d k Φ Γ c b whole ss tail pos
   | .mk (.setOf value whole filter) _ =>
       ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k, i = d+1 → n = k+1 →
-        ProjectionInputs rs j d k Φ Γ c b u whole value filter w
+        ProjectionVisits rs j d k Φ Γ c b u whole value filter w
   | .mk (.quant .choose whole (.mk ss tail bsp)) _ =>
       ∃ j, Scanned (j+1) c (n+1) (.value e) ∧ ∀ d k x path pos dom binder, i = d+1 → n = k+1 →
         whole = [.mk (.mk (.path ⟨[x],path⟩) pos) dom binder] →
@@ -1738,7 +1778,8 @@ theorem pendingAtUse {i : Nat} {u : St} {r v : Check.V}
     exact scannedBoolean false (booleanReached use (booleanResult false use.finish.body))
       plain scan inputs
   · obtain ⟨j,scan,parts⟩ := children
-    exact setAtUse use plain read scan parts
+    exact setAtUse use plain read scan fun d k depth fuel =>
+      (parts d k depth fuel).inputs use.finalState
   · obtain ⟨j,scan,inputs⟩ := children
     exact chooseAtUse use plain scan inputs
   · obtain ⟨j,scan,inputs⟩ := children

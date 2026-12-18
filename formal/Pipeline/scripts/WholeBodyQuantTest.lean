@@ -1594,6 +1594,34 @@ theorem choiceAtJoin {st b mid out : Check.St} {c : Cx} {rs : BodyLimits.Request
   cases Nat.succ.inj fuel
   exact children j scan x path pos dom binder form
 
+/-- The checked prefix and two plain sites suffice for a literal guard
+and projection. There is no guard translation, projected value or
+post-filter frame among these premises. -/
+theorem plainBooleanProjection {st b out : Check.St} {rs : BodyLimits.RequestRoots st}
+    {cx : Cx} {l d budget : Nat} {Φ : FnTyEnv} {Γ : TyEnv} {whole : List SBinder}
+    {w : Option Check.Ty} {test val : Span}
+    (state : cx.st = st)
+    (domains : ∀ s, Check.enter.run b = .ok ((),s) →
+      UnionInputs rs l d s whole budget Φ Γ cx)
+    (guardPlain : cx.wantAtRec cx.unit test = none)
+    (valuePlain : cx.wantAtRec cx.unit val = none) :
+    ProjectionInputs rs l d budget Φ Γ cx b out whole
+      (.mk (.bool false) val) (some (.mk (.bool true) test)) w := by
+  refine ProjectionVisits.inputs ⟨domains,?_⟩ state
+  intro s r m u a y σ entry run guard leave j Δ c bound path frame value
+  have same (p : Span) : c.wantAtRec c.unit p = cx.wantAtRec cx.unit p := by
+    have eq := congrArg (fun ctx : Cx => ctx.wantAtRec ctx.unit p) path.caller
+    exact eq
+  constructor
+  · intro f v eq checked
+    cases eq
+    refine ⟨fun _ h => by contradiction,?_⟩
+    intro _ need _
+    exact (need .boolean ((same test).trans guardPlain)).elim
+  · refine ⟨fun _ h => by contradiction,?_⟩
+    intro _ need _
+    exact (need .boolean ((same val).trans valuePlain)).elim
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -3977,6 +4005,7 @@ theorem tupleValueContexts :
     ``directCollectionCases, ``setLiteralAtVisit, ``mapLiteralAtVisit,
     ``membershipReached, ``membershipAtUse, ``memberProbeAndExit,
     ``widthAtUse, ``widthProbeDomain, ``pendingScan, ``widthPending, ``widthChoice,
+    ``UnionPrefix.caller, ``FilterRun.frame, ``ProjectionVisits.inputs, ``plainBooleanProjection,
     ``pendingAtUse, ``optionSetJoin, ``choiceAtJoin,
     ``innerCause, ``noBooleanInner, ``booleanReached, ``noSumInner, ``sumReached,
     ``widthProbeNoTrace,
