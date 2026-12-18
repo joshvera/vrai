@@ -1,5 +1,18 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 163, derive tuple-map values after the last field write
+
+`KeyPrefix.caller` preserves the recording caller across the key
+alias and every projected field, including shadowing. `KeyOperand.term`
+takes its recording flag from the frame at the end of that exact
+prefix. It consumes the value scan at its own remaining fuel and
+uses `ArgumentInput` in the projected environment.
+
+`plainBooleanTupleValue` needs no child translation. The constant
+cycle and captured-receiver controls still run. The focused check
+verified 670 reports and 53 output checks. Key translation, key
+type survival and temporary freshness remain separate obligations.
+
 ## Checkpoint 162, derive the named map value in the bound environment
 
 The single-name branch of `scannedMapName` packages the value check,

@@ -1641,6 +1641,23 @@ theorem plainBooleanNameMap {st b out : Check.St} {cx : Cx} {l d k : Nat}
   intro _ need _
   exact (need .boolean plain).elim
 
+/-- The tuple value uses the same Boolean rule even after every key
+field is in scope. No value translation or bound-context read is needed. -/
+theorem plainBooleanTupleValue {start finish : Check.St} {cx : Cx} {l d k : Nat}
+    {Φ : FnTyEnv} {Γ : TyEnv} {val : Span} {w : Option Check.Ty}
+    {v : Check.V} {cs : List Check.Ty} {names : List String} {kt vt : Ty}
+    (run : (Check.exprAt d (.mk (.bool false) val) w).run start = .ok (v,finish))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some vt)
+    (paid : BodyLimits.AtTypeScan l cx k (.mk (.bool false) val))
+    (plain : cx.wantAtRec cx.unit val = none) :
+    KeyValue k Φ Γ cx cs names start kt vt (.mk (.bool false) val) := by
+  refine KeyOperand.term ?_ run layout paid
+  intro ts shape fields Δ c path frame separate read
+  refine ⟨fun _ h => by contradiction,?_⟩
+  intro _ need _
+  have same := congrArg (fun q : Cx => q.wantAtRec q.unit val) path.caller
+  exact (need .boolean (same.trans plain)).elim
+
 end GuardSchedule
 
 section DeclarationEntry
@@ -4042,6 +4059,7 @@ theorem tupleValueContexts :
     ``namedRoom, ``namedScan, ``sumNotSequence,
     ``booleanResult, ``sumResult, ``mapProjectionResult, ``chooseAtUse, ``scannedChoose, ``scannedSum,
     ``KeyPrefix.consts, ``KeyPrefix.spare, ``tupleValueContexts,
+    ``KeyPrefix.caller, ``KeyOperand.term, ``plainBooleanTupleValue,
     ``BinderScan.domain, ``BinderScan.separated, ``scannedAnyOrdinary, ``scannedUnionChildren,
     ``tupleBinding, ``binderWrite, ``QuantPrefix.unit, ``domainValue,
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,

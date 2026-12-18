@@ -1052,6 +1052,36 @@ theorem tupleRead {keys : List SExpr} {cs : List Check.Ty} {r : History}
   rw [Cx.checkTy,eq]
   rfl
 
+/-- Projecting the key changes the names, environment and temporary
+depth. It leaves the recording caller fixed for the value walk. -/
+theorem KeyPrefix.caller {ts names whole i Δ}
+    (path : KeyPrefix Γ cx ts whole i names Δ c) :
+    BodyStmt.caller c = BodyStmt.caller cx := by
+  induction path with
+  | start => rfl
+  | field _ _ ih => exact ih
+
+/-- The value runs after all key writes, in exactly the context built
+by trBinds. The scan still refers to the original map occurrence. -/
+def KeyOperand (l k : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx)
+    (cs : List Check.Ty) (names : List String) (start finish : St)
+    (kt vt : Ty) (value : SExpr) : Prop :=
+  ∀ ts, kt = Front.tupTy ts → cs.mapM cx.lay = .ok ts →
+    ∀ Δ c, KeyPrefix Γ cx ts names names.length [] Δ c →
+      BodyStmt.Frame start Δ c → Separate c → Δ (cx.temp "mapKey") = some kt →
+      ArgumentInput l k Φ Δ cx c vt value finish
+
+theorem KeyOperand.term {cs names start finish kt vt}
+    (child : KeyOperand l k Φ Γ cx cs names start finish kt vt value)
+    (run : (Check.exprAt d value w).run start = .ok (v,finish))
+    (layout : Front.lay cx.st Front.layDepth v.ty = some vt)
+    (paid : BodyLimits.AtTypeScan l cx k value) :
+    KeyValue k Φ Γ cx cs names start kt vt value := by
+  intro ts ty fields Δ c path frame separate read
+  have op : LiteralOperand d l k cx start value w v finish vt :=
+    ⟨run,frame.recording,layout,paid⟩
+  exact op.atCaller path.caller (child ts ty fields Δ c path frame separate read)
+
 structure TupleMapInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
     (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (before after : St)
     (whole : List SBinder) (keys : List SExpr) (key : Span) (value : SExpr)
@@ -1076,7 +1106,7 @@ structure TupleMapInputs (rs : BodyLimits.RequestRoots st) (l d budget : Nat)
         (∀ Δ c, LocalBinders rs d u whole budget Δ cx m r [] k Φ Δ c →
           UnionPrefix Φ Γ cx whole budget k Δ c [] →
           ∃ t, trAt (k+1) Φ Δ c σ (.mk (.tuple keys) key) = .ok t) ∧
-        KeyValue k Φ Γ cx cs (whole.filterMap mapBinderName) last σ ξ value)
+        KeyOperand l k Φ Γ cx cs (whole.filterMap mapBinderName) last y σ ξ value)
 
 /-- The union checks the tuple one unit above the value. The second
 scope installs the key alias and replays the projections at that
@@ -1107,8 +1137,9 @@ theorem scannedTupleMap {keys : List SExpr}
   obtain ⟨stored,inputs,ih⟩ := children s u r m a z' out cs j endState b y σ ξ
     entry inner run visit shape exit slot fields body leave keyTy valTy
   have record : u.record = true := by cases entry; cases inner; exact here.recording
+  obtain ⟨keyTerm,child⟩ := ih k rfl pos project paid
   exact ⟨tupleRead record run visit shape stored,union.children here.finalState inputs,
-    ih k rfl pos project paid⟩
+    keyTerm,child.term body (by rwa [here.finalState]) paid⟩
 
 /-- The key and binders are the original syntax. The scanner chooses
 the name or tuple rule before the corresponding children are requested. -/
