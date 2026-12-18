@@ -23,7 +23,7 @@ theorem sites (f : FnItem) :
     (by intro p; cases p; rfl)]
   simp [List.forM_append,List.forM_map]
 
-private theorem inItem (room : ByRole.Room sp (itemSites i) n .resolution)
+theorem inItem (room : ByRole.Room sp (itemSites i) n .resolution)
     (mem : f ∈ functions i) :
     ByRole.Room sp ((functions i).forM functionSites) n .resolution := by
   cases i <;> try contradiction
