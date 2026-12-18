@@ -113,7 +113,7 @@ step dispatch below.
 | `.method`, `methodExprAt` | Call the resolved receiver declaration, use the method table or call the selected pure implementation. Check `ReceiverForm` and `ForeignMethod`, then `CallArity` for ordinary pure calls or `RecursiveSignature` and `NatRecursion` on recursive pure calls. A method name alone never selects an intrinsic. |
 | `.unary`, `.binary`, `.range` | Value by the finite operator table below, or two Int endpoints producing Set(Int) with inclusive or exclusive upper endpoint. |
 | `.if_`, `ifExprAt` | Value by Bool guards and branch blocks with final else. Recover nested spans and common result under expected type or inferred sibling join. Reject missing else. |
-| `.match_`, `needsContextAt` | Value by checked scrutinee and exhaustive scoped arms. Restore source order after context-driven inference, then apply flat or sequential match. |
+| `.match_`, `needsContextAt` | Value by checked scrutinee and exhaustive scoped arms. Restore source order after context-driven inference. Check `PatternReplay` on all arms, including alternatives and nested or shorthand fields, before flat or sequential matching. |
 | `.block`, `blockAt` | Value by scoped let list then checked tail. Preserve the checker's loss of literal status after a statement. |
 | `.quant` | Value by the four quantifier rows below. |
 | `.any`, `.random` | Reject in value position. Use step rules at an action tail. |

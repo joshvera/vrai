@@ -108,6 +108,13 @@ private theorem tupleCase {cs : List CTy} (ih : Induction a d)
       mapped,Bind.bind,Except.bind]
     exact run
 
+private theorem Valid.recorded {r : PRes Φ} (h : Valid x ξ b u c r)
+    (same : Lexical u z) : Valid x ξ b z c r := by
+  refine ⟨⟨h.state,h.unit,h.keep,?_⟩,h.trivial,h.test,h.ready⟩
+  intro outer Δ frame sep spare
+  obtain ⟨next,sep',spare'⟩ := h.postAt outer frame sep spare
+  exact ⟨(same.under outer).frame next,sep',spare'⟩
+
 private theorem positionalCase (ih : Induction a d)
     (h : (Check.patternAt (d+1) (.mk (.positional path ps) s) t none).run b = .ok (pat,z))
     (sites : Lookups a (d+1) b (.mk (.positional path ps) s) t) :
@@ -152,7 +159,7 @@ private theorem positionalCase (ih : Induction a d)
     cases n
     · exact False.elim (Nat.not_lt_zero _ budget.1)
     obtain ⟨r,run,post⟩ := orderedFields.payload budget same unit input index mapped
-    refine ⟨r,?_,post.before lex⟩
+    refine ⟨r,?_,(post.before lex).recorded ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩⟩
     rw [matchPat.eq_def]
     have hit := (sameCtor same unit).trans ctor
     change ctorOf c t path = .ok (some (i,k.fields,pts)) at hit
@@ -182,9 +189,8 @@ private theorem namedCase {xs : Named} {other : Bool} (ih : Induction a d)
   obtain ⟨cs,u,ctors,fields⟩ := bindRun rest
   let k := (cs.getD [])[i]!
   obtain ⟨after,w,checks,last⟩ := bindRun fields
-  have back : z = w := by
-    repeat' first | split at last | contradiction | (cases last; rfl)
-  subst w
+  have back : Lexical w z := by
+    repeat' first | split at last | contradiction | (cases last; exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩)
   obtain ⟨lex,table,children⟩ := sites resolve ctors
   intro Φ c x ξ τ v n same unit layout safe input scan
   obtain ⟨pts,ts,ctor,rfl,index,mapped,items⟩ := table.2 τ layout
@@ -200,7 +206,7 @@ private theorem namedCase {xs : Named} {other : Bool} (ih : Induction a d)
     cases n
     · exact False.elim (Nat.not_lt_zero _ budget.1)
     obtain ⟨r,run,post⟩ := orderedFields.payload budget same unit input index mapped
-    refine ⟨r,?_,post.before lex⟩
+    refine ⟨r,?_,(post.before lex).recorded back⟩
     have noStruct : ∀ id, t = .def_ id → ∀ name fs,
         c.st.types[id]? ≠ some ⟨name,.struct fs⟩ := by
       rintro id rfl name fs row
@@ -258,7 +264,9 @@ private theorem pathCase
     | succ n =>
       rw [← same] at layout
       exact ⟨_,guardName ((sameCtor same unit).trans miss) one,
-        (named (y := Check.pathText path) layout input).before lex⟩
+        (named (b := { m with patternRoles := m.observePattern s t .binding })
+          (y := Check.pathText path) layout input).before
+          ⟨lex.owner,lex.unit,lex.record,lex.receiver,lex.selfTy,lex.locals⟩⟩
   | some pair =>
     obtain ⟨vt,i⟩ := pair
     obtain ⟨ctors,w,table,after⟩ := bindRun rest
@@ -284,9 +292,9 @@ private theorem pathCase
       simp only [hit,Bind.bind,Except.bind]
       rw [List.isEmpty_iff.mp nil] at mapped
       cases mapped
-      obtain ⟨r,run,post⟩ := Fields.payload (n := k+1) (b := z) (fs := []) (subs := [])
+      obtain ⟨r,run,post⟩ := Fields.payload (n := k+1) (b := { w with patternRoles := w.observePattern s t (.ctor t i) }) (fs := []) (subs := [])
         (a := a) (ts := []) .nil ⟨Nat.succ_pos _,by simp⟩ same unit input index rfl
-      exact ⟨r,run,post.before lex⟩
+      exact ⟨r,run,post.before ⟨lex.owner,lex.unit,lex.record,lex.receiver,lex.selfTy,lex.locals⟩⟩
     · contradiction
 
 private theorem tupleType

@@ -257,6 +257,13 @@ structure BoundInfo where
   subst : List (String × Ty)
   selfTy? : Option Ty
 
+/-- A test pattern can introduce a local even on a variant. Preserve the
+decision from the visit, before later declarations complete the variant. -/
+inductive PatternRole where
+  | binding
+  | ctor (owner : Ty) (index : Nat)
+  deriving BEq, Repr
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
@@ -375,6 +382,15 @@ structure St where
   /-- A conflicting type, pattern or destination survives restoring the old value.
   Keep this separate from the resolution history at the same span. -/
   typeClash : Std.HashSet (TypeSite × Option String × Nat × Nat × Nat) := {}
+  /-- The pattern's own span, including synthesized shorthand. -/
+  patternRoles : Std.HashMap (Option String × Nat × Nat × Nat) (Ty × PatternRole) := {}
+
+/-- As with recordBound, retain the first observation. Reusing a range
+must not replace its original occurrence or its recording owner. -/
+def St.observePattern (s : St) (sp : Span) (t : Ty) (role : PatternRole) :=
+  if !s.record then s.patternRoles else
+  let owner := if s.inMono || s.synthetic then s.within else none
+  s.patternRoles.insertIfNew (owner,s.cur,sp.lo,sp.hi) (t,role)
 
 /-- Compare before insertion, in the table that actually receives the write.
 A nonnegative literal narrows in place, so the expected predecessor there
