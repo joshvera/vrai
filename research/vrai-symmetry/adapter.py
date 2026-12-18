@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 from typing import Any, TextIO
 
+from projection import Projection
 from schedules import PANELS, SLOTS
 
 Json = dict[str, Any]
@@ -15,41 +16,6 @@ Json = dict[str, Any]
 def require(ok: bool, why: str) -> None:
     if not ok:
         raise ValueError(why)
-
-
-def item(entry: Json, initial: bool = False) -> Json:
-    outer, inner = entry["pos"]
-    kind, tag = entry["state"]
-    return {"pos": {"outer": outer, "inner": inner},
-            "parent": "Initial" if initial else {0: "P", 1: "Q"}[outer],
-            "key": {2: "K", 3: "L"}[kind], "rep": {0: "A", 1: "B"}[tag]}
-
-
-def prior(parents: list[Json], initial: list[list]) -> list[Json]:
-    rows = []
-    for parent in parents:
-        if parent["state"][0] in (2, 3):
-            (held,) = (held for _, state, held in initial if state == parent["state"])
-            rows.append({"item": item(parent, True), "violated": not held})
-    return rows
-
-
-def publication(snapshot: Json, initial: list[list], problem: Json | None) -> Json:
-    violations = [ident for ident, _ in snapshot["violations"]]
-    roots = not snapshot["parents"]
-    frontier = [{"item": item(row, roots), "violated": row["id"] in violations}
-                for row in snapshot["rows"]]
-    witness = []
-    if problem is not None:
-        *parents, child = problem["trace"]
-        index = None
-        if not roots:
-            (parent,) = parents
-            (index,) = (i for i, p in enumerate(snapshot["parents"]) if p["state"] == parent["state"])
-        (row,) = (row for row in snapshot["rows"] if row["state"] == child["state"]
-                  and (roots or row["pos"][0] == index))
-        witness.append({"item": item(row, roots), "violated": True})
-    return {"prior": prior(snapshot["parents"], initial), "frontier": frontier, "witness": witness}
 
 
 def send(stream: TextIO, line: str) -> None:
@@ -105,25 +71,25 @@ def drive(driver: Path, binary: Path, fixture: Path, panel: str, order: str, out
                     data = json.loads(response)
                     raw.append(data)
                     print(json.dumps([request, data]), file=log, flush=True)
+                    project = Projection(i, roots)
                     if command == "begin":
                         phase, active = "Open", request["args"][0]
                         pending = [SLOTS[k] for k in PANELS[panel].columns]
-                        result = {**empty, "prior": prior(data["parents"], data["initial"])}
+                        initial = project.checks(data, "initial")
+                        result = {**empty, "prior": project.prior(data, initial)}
                     elif command in pending:
                         pending.remove(command)
-                        arrivals.append({"worker": {0: "Left", 1: "Right"}[data["worker"]],
-                                         "item": item(data, roots)})
-                        for row in data["inserted"]:
-                            ((_, state, held),) = data["checks"]
-                            require(state == row["state"], "provisional state mismatch")
-                            provisional.append({"item": item(row, roots), "violated": not held})
+                        arrival, inserted = project.delivery(data)
+                        arrivals.append(arrival)
+                        provisional.extend(inserted)
                     elif command == "finish":
                         require(not pending, "incomplete batch")
                         phase, provisional = "Closed", []
-                        result = publication(data["barrier"], raw[0]["initial"], data["problem"])
+                        problem = project.read(data, "problem")
+                        result = project.publication(project.read(data, "barrier"), initial, problem)
                     elif command == "inspect":
                         phase = "Inspected"
-                        observed = publication(data, raw[0]["initial"], raw[-2]["problem"])
+                        observed = project.publication(data, initial, problem)
                     else:
                         raise ValueError(command)
                 event["state"] = {"phase": phase, "panel": active, "pending": pending.copy(),
