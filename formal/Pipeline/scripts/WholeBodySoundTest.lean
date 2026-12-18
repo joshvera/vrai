@@ -611,15 +611,15 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
     | .binary _ l _ =>
       unless (c.tyAtRec 0 l.sp).isNone && (c.wantAtRec 0 l.sp).isNone do
         throw <| IO.userError "flattened prefix unexpectedly recorded"
-    | .match_ .. =>
+    | .match_ .. | .quant .. =>
       let .error msg := tr (fuel-1) .empty (fun _ => none) c e
-        | throw <| IO.userError s!"match translated below its expected boundary at {fuel-1}"
+        | throw <| IO.userError s!"initializer translated below its expected boundary at {fuel-1}"
       unless msg == exhausted do
-        throw <| IO.userError s!"match refused for the wrong reason at {fuel-1}: {msg}"
+        throw <| IO.userError s!"initializer refused for the wrong reason at {fuel-1}: {msg}"
     | .if_ .. =>
       let .error _ := tr (fuel-1) .empty (fun _ => none) c e
         | throw <| IO.userError s!"conditional translated below its expected boundary at {fuel-1}"
-    | _ => throw <| IO.userError "expected a binary, conditional or match initializer"
+    | _ => throw <| IO.userError "unexpected initializer for a fuel boundary check"
     let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a (fuel-1) (.value e)
       | throw <| IO.userError s!"undercharged initializer at {fuel-1}"
   let .ok () := BodyLimits.Failure.visit 1000 a fuel (.value e)
@@ -793,6 +793,26 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let .ok () := BodyLimits.site selected s
     | throw <| IO.userError "unselected ordinary type clash rejected a specialized read"
   IO.println "Checked nested conditional type writes and conflicting sites"
+
+#eval show IO Unit from do
+  let x : SBinder := .mk (.mk (.path ⟨[⟨"x",4,5⟩],⟨4,5⟩⟩) ⟨4,5⟩)
+    (.in_ (.mk (.set [.mk (.bool true) ⟨10,14⟩,.mk (.bool false) ⟨15,20⟩]) ⟨9,21⟩)) ⟨4,21⟩
+  let readX : SExpr := .mk (.path ⟨[⟨"x",29,30⟩],⟨29,30⟩⟩) ⟨29,30⟩
+  let y : SBinder := .mk (.mk (.path ⟨[⟨"y",23,24⟩],⟨23,24⟩⟩) ⟨23,24⟩)
+    (.in_ (.mk (.set [readX]) ⟨28,31⟩)) ⟨23,31⟩
+  let readY : SExpr := .mk (.path ⟨[⟨"y",34,35⟩],⟨34,35⟩⟩) ⟨34,35⟩
+  let seed : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for all in [false,true] do
+    let make := fun bs tail => _root_.Surface.Expr.mk
+      (.quant (if all then .all else .exists_) bs (.mk [] tail ⟨33,36⟩)) ⟨0,36⟩
+    checkTyped (make [x] (.mk (.path ⟨[⟨"x",34,35⟩],⟨34,35⟩⟩) ⟨34,35⟩)) none (.bool (!all)) 8
+    checkTyped (make [x,y] readY) (some .bool) (.bool (!all)) 9
+    let .error _ := (Check.exprAt 32 (make [y] readY) none).run seed
+      | throw <| IO.userError "second domain read a missing prefix binder"
+    let .error _ := (Check.exprAt 32 (make [x] (.mk (.int 1) ⟨34,35⟩)) none).run seed
+      | throw <| IO.userError "quantifier accepted an integer body"
+  IO.println "Checked Boolean quantifier initializer scope and fuel"
 
 private def checkMatchRow (flag : SExpr) (value : Bool) (source : Span) : IO Unit := do
   let seed : Check.St :=
@@ -2264,7 +2284,7 @@ private def audited : List Lean.Name := [
   ``BodyHistory.Pass.modesAt, ``BodyStmt.headEffect, ``checkedModes, ``noStaticSuffix,
   ``BodyStmt.valueBindings, ``BodyStmt.actionLets, ``BodyStmt.guardCases, ``BodyStmt.remainder,
   ``BodyExpr.parsedMagnitude, ``BodyStmt.rhsNumericRead, ``BodyStmt.rhsLeafReady,
-  ``BodyStmt.RhsLeaf.notSet, ``BodyStmt.markedLeaf, ``BodyStmt.StmtPath.unmet,
+  ``BodyStmt.RhsLeaf.notSet, ``BodyStmt.markedLeaf, ``BodyStmt.StmtPath.noRecs,
   ``BodyStmt.RhsLeaf.allowed, ``BodyStmt.Want.inner, ``BodyStmt.Want.expected,
   ``BodyStmt.Want.beforeExpected, ``BodyStmt.Want.leaf, ``BodyStmt.Want.origin,
   ``BodyStmt.Want.Outside.exclude,
@@ -2373,6 +2393,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Binary.rhsBinary,
   ``BodyStmt.Braces.nestedSlot,
   ``BodyStmt.MatchSpace.deeper, ``BodyStmt.Braces.rowIndices, ``BodyStmt.Braces.RowIndices.after,
+  ``BodyStmt.Quantified.scans, ``BodyStmt.Quantified.rhsBoolean,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

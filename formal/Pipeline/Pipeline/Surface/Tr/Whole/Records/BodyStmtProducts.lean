@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtBraces
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtQuantified
 
 /-! F0019, #440. Initializer translations by expression form. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt
@@ -38,13 +39,17 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
   | .unary .neg x => MinusOperand 999 { c with met := mark } Γ (n-1) (d-3) b x
   | .range lo hi _ => Endpoints 999 { c with met := mark } Γ (n-1) (d-3) b lo hi
   | .match_ x arms => MatchRhs.Inputs 999 { c with met := mark } Γ n (d-3) b x arms e.sp w σ
+  | .quant .all bs block =>
+    Quantified.Inputs 999 { c with met := mark } Γ n (d-4) b true bs block e.sp
+  | .quant .exists_ bs block =>
+    Quantified.Inputs 999 { c with met := mark } Γ n (d-4) b false bs block e.sp
   | .block blk => Nested.Inputs { c with met := mark } Γ (n-1) 998 (d-4) b w blk σ
   | .if_ test yes (some no) =>
     Conditional.Inputs 999 { c with met := mark } Γ n (d-4) b w test yes no e.sp σ
   | _ => ¬ BodyLayout.NonValue e.k → (¬ ∃ p ts, e.k = .genericPath p ts none) →
       ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
 
-theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c)
+theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c) (support : Quantified.Support c)
     (fresh : c.met = none) (depth : n+5 ≤ d)
     (skip : c.wantAtRec c.unit e.sp = none ∨ mark = some (c.unit,e.sp.lo,e.sp.hi))
     (run : (Check.exprAt d e w).run b = .ok (v,z)) (frame : BodyExpr.Frame st b Γ c)
@@ -127,6 +132,16 @@ theorem rhsRaw (space : EntrySpace c) (ms : MatchSpace c)
     subst k
     exact MatchRhs.rhsMatch ms.tags fresh ms.scope ⟨ms.unit,by omega⟩ skip run frame tables
       indices slots seen read work
+  · rename_i bs block h
+    change k = .quant .all bs block at h
+    subst k
+    cases block
+    exact Quantified.rhsBoolean true support fresh skip run frame indices seen layout work
+  · rename_i bs block h
+    change k = .quant .exists_ bs block at h
+    subst k
+    cases block
+    exact Quantified.rhsBoolean false support fresh skip run frame indices seen layout work
   · rename_i blk h
     change k = .block blk at h
     subst k
