@@ -3437,6 +3437,14 @@ type used by replay. The control recovers the binding or constructor
 role in a later alternative without a separate scan, type read, or
 assumption about the final constructor table.
 
+## Checkpoint 348
+
+`QueueAt.patternPassed` follows the reached prefix back to the
+successful ordered plan. A failed test there would give the same
+pattern issue, including its location and kind, at the original plan.
+The control passes a nullary constructor before testing a binder in
+the value translator's deeper scope.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

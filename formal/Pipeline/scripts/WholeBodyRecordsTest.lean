@@ -4821,18 +4821,21 @@ example {Φ : TypedTLA.FnTyEnv} (input : Open Φ .bool)
 -- A nullary constructor test can fall through to a whole-value
 -- binder. The value translator has entered its temporary scope.
 example {Φ : TypedTLA.FnTyEnv} (input : Open Φ (.sum .bool .bool))
-    (c : Cx) (s : Span) (left right : SExpr)
+    (c : Cx) (s loc : Span) (left right : SExpr)
     (sc : BodyLimits.ScanCx) (same : sc.toCx = ValueScan.scanCx c) :
     let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
-    let q := Pattern.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+    let q := Pattern.mk (.path ⟨[⟨"x",loc⟩],loc⟩) loc
     let xs : Arms := [.mk p left s,.mk q right s]
-    BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.ordered sc s (.option .bool) 4 xs) 2 right := by
+    BodyLayout.ArmPlan.Reaches (BodyLayout.ArmPlan.ordered sc s (.option .bool) 4 xs) 2 right ∧
+    (∀ depth, (BodyLayout.ArmPlan.ordered sc s (.option .bool) 4 xs).run depth sc false
+      (.option .bool) = .ok () → BodyLimits.pattern c false 2 (.option .bool) q = .ok ()) := by
   intro p q xs
   obtain ⟨r,hit,test⟩ : ∃ r, matchPat .testing 3 c.deeper p (.option .bool) _ input =
       .ok r ∧ r.isTrue = false := ⟨_,rfl,rfl⟩
   have later : QueueAt c.deeper (.option .bool) input 4 xs 3 [.mk q right s] :=
     .next (body := left) (pos := s) .start (fun _ _ eq => by unfold p at eq; cases eq) hit test
-  exact later.reaches same (fun _ _ eq => by unfold q at eq; cases eq)
+  have single : ∀ ps z, q ≠ Pattern.mk (.or ps) z := by intro _ _ eq; unfold q at eq; cases eq
+  exact ⟨later.reaches same single,fun _ ok => later.patternPassed same same single ok⟩
 
 -- Pick the second field by shorthand, then rename the first.
 -- The second projection still reads the original pair.
@@ -4937,6 +4940,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueEntry.matchStart,
     ``scanFlatNames, ``scannedValueDispatch,
     ``QueueAt.reaches, ``QueueLimit.issue,
+    ``QueueAt.patternPassed,
     ``scannedValueQueue, ``orderedPlan, ``scannedOrderedStepMatch,
     ``scannedStepMatch,
     ``scannedValueMatch,

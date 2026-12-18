@@ -98,6 +98,32 @@ private theorem scannedIssue {b : Bool} {loc reason}
   | fields fs short => exact .fields (scannedFields fs) short
   | child fs hit _ ih => exact .child (scannedFields fs) hit ih
 
+private theorem QueueAt.patternIssue {loc reason}
+    (path : QueueAt cx t input n xs (k+1) (.mk p body pos :: rest))
+    (source : sc.toCx = scanCx c) (same : sc.toCx = scanCx cx)
+    (single : ∀ ps z, p ≠ Pattern.mk (.or ps) z)
+    (why : PatternIssue c false k t p loc reason) :
+    ArmPlan.Issue sc t (ArmPlan.ordered sc s t n xs) loc reason := by
+  refine path.lift (s := s) same (fun a => ArmPlan.Issue sc t a loc reason)
+    (fun _ _ _ _ more => .test (.arm more)) ?_
+  obtain ⟨_,eq⟩ := orderedHead sc s t k body pos rest single
+  rw [eq]
+  exact .pattern (by rw [source]; exact scannedIssue why)
+
+/-- An ordered scan includes the pattern at the actual queue head.
+This holds even when the shared scanner has cleared the target locals. -/
+theorem QueueAt.patternPassed {step : Bool} {depth}
+    (path : QueueAt cx t input n xs (k+1) (.mk p body pos :: rest))
+    (source : sc.toCx = scanCx c) (same : sc.toCx = scanCx cx)
+    (single : ∀ ps z, p ≠ Pattern.mk (.or ps) z)
+    (ok : (ArmPlan.ordered sc s t n xs).run depth sc step t = .ok ()) :
+    BodyLimits.pattern c false k t p = .ok () := by
+  cases test : BodyLimits.pattern c false k t p with
+  | ok => rfl
+  | error problem =>
+    obtain ⟨loc,_,why⟩ := BodyLayout.patternFailure test
+    exact False.elim ((path.patternIssue source same single why).rejects ok)
+
 /-- Preserve the exact location and named limit of a failed pattern
 or empty budget through earlier tests in the ordered plan. -/
 theorem QueueLimit.issue {loc tag}
@@ -108,12 +134,7 @@ theorem QueueLimit.issue {loc tag}
   | spent path =>
     exact path.lift (s := s) same (fun a => ArmPlan.Issue sc t a s (.limit .bodyFuel))
       (fun _ _ _ _ more => .test (.arm more)) .spent
-  | @pattern m q e z tail problem loc tag path single _ _ _ problemAt =>
-    refine path.lift (s := s) same (fun a => ArmPlan.Issue sc t a loc (.limit tag))
-      (fun _ _ _ _ more => .test (.arm more)) ?_
-    obtain ⟨_,eq⟩ := orderedHead sc s t m e z tail single
-    rw [eq]
-    exact .pattern (by rw [source]; exact scannedIssue problemAt)
+  | pattern path single _ _ _ problemAt => exact path.patternIssue source same single problemAt
 
 open _root_.Surface.Check (St V)
 open BodyHistory
