@@ -1,5 +1,20 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 58, plain probes
+
+[BodyQuantProbe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantProbe.lean)
+proves `ProbeOrder.literalArgument` for a plain literal tree on
+the left. Each order supplies the actual checker prefix and suffix
+around the operand, including when the domain runs first. On the
+literal-set branch, a plain tree under the integer expectation cannot
+have intrinsic bit-vector type. This recovers the actual call to
+`expectedV`. An explicitly suffixed probe remains outside this proof.
+
+The [two-tree guard](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+requires no operand translations or write survival hypotheses. The
+audits cover 336 local results and four integration results. Applying
+the probe proof in the general parent case remains separate.
+
 ## Checkpoint 57, literal membership domains
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

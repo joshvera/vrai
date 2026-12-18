@@ -226,40 +226,50 @@ open BodyLayout (InsideValue)
 open BodyLayout.Operand (Pair Proper)
 local notation "walk" => BodyLimits.Occurrence.visit
 
-/-- The source walk is left-to-right. The checker can instead check
-the domain first, or adjust the probe after its intrinsic write. -/
-private theorem ProbeOrder.leftInside
-    (order : ProbeOrder d before l r after x m t start expected y u) :
-    InsideValue before after (.mk (.binary .in_ l r) sp) l m ∧
-      Proper (.mk (.binary .in_ l r) sp) l := by
+/-- Follow the left operand's actual interval. The domain may run
+before or after it, but the occurrence walk stays in source order. -/
+private theorem leftThrough {a z post : St} {e : SExpr}
+    (site : InsideValue a z l e post)
+    (pre : ∀ {q : Focus}, Good q r → State q before → State q a)
+    (flag : before.record = true → a.record = true)
+    (later : ∀ {q : Focus}, Good q r → State q z → State q after) :
+    InsideValue before after (.mk (.binary .in_ l r) sp) e post ∧
+      Proper (.mk (.binary .in_ l r) sp) e := by
   have pair : Pair l r (.mk (.binary .in_ l r) sp) := .binary
-  have cost : ∀ n, Cost l.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
-    fun n => Cost.seq (costRoot n l) growsVisit
-  obtain ⟨whole,proper⟩ := pair.enclose (x := l) cost
+  have cost : ∀ n, Cost e.sp (walk n (.expr l) >>= fun _ => walk n (.expr r)) 1 :=
+    fun n => Cost.seq (site.cost n) growsVisit
+  obtain ⟨whole,proper⟩ := pair.enclose (x := e) cost
   refine ⟨⟨whole,?_⟩,proper⟩
   intro mode n k h active room
   cases n with
   | zero => obtain ⟨_,_,bad,_⟩ := room; contradiction
   | succ n =>
     rw [pair.walks] at room
-    obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (costRoot n l) growsVisit
-    have good : ∀ {q : Focus}, q.key.span = l.sp → Good q r :=
+    obtain ⟨focus,away⟩ := (room.split growsAdd (cost n)).2.split (site.cost n) growsVisit
+    have good : ∀ {q : Focus}, q.key.span = e.sp → Good q r :=
       fun eq => child.expr (d := n) fun _ => by rw [eq]; exact away.none growsVisit
-    cases order with
-    | literal _ left width right =>
-      obtain ⟨held,snap⟩ := (InsideValue.intrinsic left).protect h active focus
-      refine ⟨((Slots.step d).exprAt _ _ (good rfl) ?_ right).1,snap⟩
-      rcases literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
-      · exact held
-      · exact (Slots.Safe.expectedInt _ _ held meet).1
-    | infer _ test left right =>
-      have pre := (Slots.Safe.needsContext _ h test).1
-      obtain ⟨held,snap⟩ := (InsideValue.here left).protect pre (contextRecord test active) focus
-      exact ⟨((Slots.step d).exprAt _ _ (good rfl) held right).1,snap⟩
-    | known _ test right _ left =>
-      have pre := (Slots.Safe.needsContext _ h test).1
-      have input := ((Slots.step d).exprAt _ _ (good rfl) pre right).1
-      exact (InsideValue.here left).protect input (exprRecord right (contextRecord test active)) focus
+    obtain ⟨held,snap⟩ := site.protect (pre (good rfl) h) (flag active) focus
+    exact ⟨later (good rfl) held,snap⟩
+
+private theorem ProbeOrder.leftInside
+    (order : ProbeOrder d before l r after x m t start expected y u) :
+    InsideValue before after (.mk (.binary .in_ l r) sp) l m ∧
+      Proper (.mk (.binary .in_ l r) sp) l := by
+  cases order with
+  | literal _ left width right =>
+    refine leftThrough (.intrinsic left) (fun _ => id) id ?_
+    intro q good held
+    refine ((Slots.step d).exprAt _ _ good ?_ right).1
+    rcases literalProbe width with ⟨_,_,rfl⟩ | ⟨_,_,_,meet⟩
+    · exact held
+    · exact (Slots.Safe.expectedInt _ _ held meet).1
+  | infer _ test left right =>
+    exact leftThrough (.here left) (fun _ h => (Slots.Safe.needsContext _ h test).1)
+      (contextRecord test) (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
+  | known _ test right _ left =>
+    exact leftThrough (.here left) (fun good h => ((Slots.step d).exprAt _ _ good
+      (Slots.Safe.needsContext _ h test).1 right).1)
+      (fun h => exprRecord right (contextRecord test h)) (fun _ => id)
 
 /-- Retain an arbitrary descendant of the domain. This includes an
 element visited before the set loop to establish the element type. -/
@@ -310,6 +320,93 @@ theorem ProbeOrder.writes {v : V} {z : St}
   intro e post child
   obtain ⟨rhs,proper⟩ := order.rightInside (sp := sp) child
   exact keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body rhs proper)
+
+/-- With the literal-set probe expectation, a plain integer does
+not acquire a width. Explicitly suffixed literals are outside this
+tree and can stop at the intrinsic call. -/
+private theorem LiteralTree.noIntrinsicWidth {plain : Span → Prop}
+    (tree : LiteralTree plain l)
+    (left : (Check.exprInnerAt d l (some (Check.probeTy .int))).run before = .ok (x,m)) :
+    Check.isBv x.ty ≠ true := by
+  cases d with
+  | zero => rw [Check.exprInnerAt] at left; contradiction
+  | succ d =>
+    obtain ⟨_,body⟩ := BodyExpr.innerRun left
+    cases d with
+    | zero => rw [Check.exprBodyAt] at body; contradiction
+    | succ i =>
+      cases tree with
+      | atom leaf _ =>
+        cases leaf with
+        | boolean =>
+          rw [Check.exprBodyAt.eq_def] at body
+          simp only [_root_.Surface.Expr.k] at body
+          cases body
+          exact Bool.false_ne_true
+        | integer =>
+          rcases BodyExpr.intRun body with kind | ⟨s,w,kind,target⟩
+          · rw [kind]; exact Bool.false_ne_true
+          · rw [kind] at target; cases target
+      | @set xs pos _ _ =>
+        by_cases empty : xs = []
+        · subst xs
+          rw [Check.exprBodyAt.eq_def] at body
+          simp only [_root_.Surface.Expr.k,List.isEmpty_nil,↓reduceIte,Check.probeTy] at body
+          cases body
+          exact Bool.false_ne_true
+        obtain ⟨_,_,_,kind⟩ := nonemptySetRun empty body
+        rw [kind]; exact Bool.false_ne_true
+      | map =>
+        obtain ⟨_,_,_,kind,_⟩ := mapPairsRun body
+        rw [kind]; exact Bool.false_ne_true
+
+/-- Translate a plain probe under the actual input state and
+expectation. In the literal-set branch use a full visit only after
+recovering the checker's expected-value call. -/
+theorem ProbeOrder.literalArgument {v : V} {z : St} {j : Nat}
+    (order : ProbeOrder d before l r after x m t start expected y u)
+    (visit : BodyExpr.Trace (d+2) before (.mk (.binary .in_ l r) sp) want raw after v z)
+    (active : before.record = true)
+    (keep : WritesInside cx before z (.mk (.binary .in_ l r) sp))
+    (tree : LiteralTree (fun pos => cx.wantAtRec cx.unit pos = none) l)
+    (layout : Front.lay cx.st Front.layDepth x.ty = some τ)
+    (scan : BodyLimits.AtTypeScan j cx k l) :
+    ∃ a, trAt k Φ Γ cx τ l = .ok a := by
+  apply probeArgument scan
+  intro child
+  obtain ⟨_,_,_,run⟩ := visit.continuation
+  have applyLeft {a out : St} {i target val}
+      (left : (Check.exprAt i l target).run a = .ok (val,out))
+      (ty : Front.lay cx.st Front.layDepth val.ty = some τ)
+      (pre : ∀ {q : Focus}, Good q r → State q before → State q a)
+      (flag : before.record = true → a.record = true)
+      (later : ∀ {q : Focus}, Good q r → State q out → State q after) :
+      ∃ a, trAt k Φ Γ cx τ l = .ok a := by
+    have op : LiteralOperand i j k cx a l target val out τ := ⟨left,flag active,ty,scan⟩
+    apply op.argument (.inl rfl) child
+    apply tree.input op rfl
+    intro e post site
+    obtain ⟨inside,proper⟩ := leftThrough (sp := sp) site pre flag later
+    exact keep (BodyLayout.Operand.wrap ⟨_,.inl run⟩ visit.body inside proper)
+  cases order with
+  | literal _ left width right =>
+    rcases literalProbe width with ⟨bits,_,_⟩ | ⟨_,_,value,meet⟩
+    · exact False.elim (tree.noIntrinsicWidth left bits)
+    have full : (Check.exprAt (d+1) l (some (Check.probeTy .int))).run before =
+        .ok (value,start) := by
+      rw [Check.exprAt,StateT.run_bind,left,BodyHistory.okBind]
+      exact meet
+    obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr full
+    have actual := (BodyExpr.compatibleLayout ((BodyExpr.expectedResult meet).1 _ rfl)).symm.trans layout
+    exact applyLeft full (trace.expectedLayout.trans actual) (fun _ => id) id
+      (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
+  | infer _ test left right =>
+    exact applyLeft left layout (fun _ h => (Slots.Safe.needsContext _ h test).1)
+      (contextRecord test) (fun good h => ((Slots.step d).exprAt _ _ good h right).1)
+  | known _ test right _ left =>
+    exact applyLeft left layout (fun good h => ((Slots.step d).exprAt _ _ good
+      (Slots.Safe.needsContext _ h test).1 right).1)
+      (fun h => exprRecord right (contextRecord test h)) (fun _ => id)
 
 end Recording
 

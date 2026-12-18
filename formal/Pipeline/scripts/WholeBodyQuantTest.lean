@@ -654,6 +654,25 @@ theorem setGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
     exact ⟨fun lhs => probeArgument lhs (probe _ _ _ _ _ _ _ σ order layout lhs),
       fun need => False.elim (complete need)⟩
 
+/-- A plain tree on each side needs neither operand translation
+as a hypothesis, even when the probe itself is a collection. -/
+theorem literalSetGuardReady {st b mid z : Check.St} {rs : BodyLimits.RequestRoots st}
+    {d j n : Nat} {sp pos : Span} {l : SExpr} {xs : List SExpr} {raw v : Check.V}
+    {Φ : FnTyEnv} {Γ : TyEnv} {c : Cx}
+    (here : BodyExpr.ExprReached rs (d+2) b (.mk (.binary .in_ l (.mk (.set xs) pos)) sp)
+      (some .bool) raw mid v z (n+2) Φ Γ c .bool)
+    (depth : d+4 = checkDepth-2 ∨ d+4 = checkDepth-1)
+    (plain : c.wantAtRec c.unit sp = none)
+    (left : LiteralTree (fun s => c.wantAtRec c.unit s = none) l)
+    (tree : LiteralTree (fun s => c.wantAtRec c.unit s = none) (.mk (.set xs) pos))
+    (scan : BodyLimits.Scanned (j+1) c (n+2)
+      (.value (.mk (.binary .in_ l (.mk (.set xs) pos)) sp))) :
+    BodyExpr.Ready (n+2) Φ Γ c (.mk (.binary .in_ l (.mk (.set xs) pos)) sp) .bool := by
+  apply setGuardReady here depth plain tree scan
+  intro x m t start expected y u σ order layout lhs _
+  exact order.literalArgument here.toTrace here.recording
+    (membershipInsideAtVisit here (by unfold PendingWrite; omega)) left layout lhs
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2085,6 +2104,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``ProbeOrder.literalArgument, ``literalSetGuardReady,
     ``LiteralTree.bitInputs, ``setGuardReady,
     ``mapAtTrace, ``setAtTrace, ``LiteralTree.ready, ``guardDomainValue,
     ``probeChildrenAtVisit, ``plainRangeGuard,
