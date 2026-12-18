@@ -468,6 +468,8 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``VisitPath.arithmeticSite,
     ``VisitGap.logicLeft, ``VisitGap.logicRight, ``VisitGap.arithLeft,
     ``VisitGap.arithRight,
+    ``typedNext, ``FoldStep.full, ``FoldStep.typed,
+    ``FoldSite.typedPrefix, ``VisitPath.typedSite,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,

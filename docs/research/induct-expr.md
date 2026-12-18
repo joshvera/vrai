@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 201
+# F0019 expression induction, #440 checkpoint 202
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,14 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 202, skipped typed accumulators
+
+`FoldStep` covers both a direct right check and a typed step followed
+by its binary value check. `VisitPath.typedSite` uses that preservation
+to recover the actual typed accumulator at a skipped prefix with its
+original expectation and depth. Individual typed operand positions
+still need to use that interval. There are 19 open obligations.
 
 ### Checkpoint 201, operand gaps under skipped binary parents
 

@@ -1996,10 +1996,24 @@ theorem FoldSite.enclosed (site : FoldSite rs c b z e)
   intro x u slot
   exact lift slot.cost fun h active room => slot.keep h active room run
 
-theorem Anchored.foldLeft {t y}
-    (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
-    (body : (Check.exprBodyAt (d+2) (.mk (.binary op l r) sp) w).run b = .ok (v,z))
-    (right : (Check.exprAt d r t).run a = .ok (y,z)) : FoldSite rs c b a l := by
+/-- A later operand can be checked directly or against a typed
+accumulator. Its interval includes any subsequent value check. -/
+def FoldStep (a z : St) (r : SExpr) : Prop :=
+  ∀ {k : Focus}, Good k r → State k a → State k z
+
+theorem FoldStep.full (run : (Check.exprAt d r w).run a = .ok (v,z)) :
+    FoldStep a z r := fun good h => ((Slots.step d).exprAt _ _ good h run).1
+
+theorem FoldStep.typed {p q y s}
+    (pair : (TypedOp.next op d w v r).run a = .ok ((p,q),s))
+    (combine : (Check.binaryValuesAt d op p q sp).run s = .ok (y,z)) :
+    FoldStep a z r := fun good h =>
+  ((Slots.step d).binaryValuesAt _ _ _ _ (typedNext good h pair) combine).1
+
+theorem Anchored.foldLeft
+    (parent : Anchored rs c (d+2) b (.mk (.binary op l r) sp) w)
+    (body : (Check.exprBodyAt d (.mk (.binary op l r) sp) w).run b = .ok (v,z))
+    (right : FoldStep a z r) : FoldSite rs c b a l := by
   obtain ⟨full,_,_,_,_,_,root,lift⟩ := parent
   refine ⟨_,_,_,_,root,?_⟩
   intro f post cost keep
@@ -2015,7 +2029,7 @@ theorem Anchored.foldLeft {t y}
   obtain ⟨saved,snap⟩ := keep h active paid
   have clear : Good (save (focus m f.sp) post) r :=
     child.expr (d := n) fun _ => away.none growsVisit
-  exact ⟨((Slots.step d).exprAt _ _ clear saved right).1,snap⟩
+  exact ⟨right clear saved,snap⟩
 
 theorem Anchored.logicLeft
     (parent : Anchored rs c (d+4) b (.mk (.binary op l r) sp) w)
@@ -2028,11 +2042,11 @@ theorem Anchored.logicLeft
   | branch regular prev run =>
     cases left.sameExit prev (fun _ => rfl) regular
     cases left with
-    | leaf _ first => exact (parent.foldLeft body run).enclosed first
+    | leaf _ first => exact (parent.foldLeft body (FoldStep.full run)).enclosed first
 
-theorem FoldSite.left {t}
+theorem FoldSite.left
     (site : FoldSite rs c b z (.mk (.binary op l r) sp))
-    (right : (Check.exprAt d r t).run a = .ok (v,z)) : FoldSite rs c b a l := by
+    (right : FoldStep a z r) : FoldSite rs c b a l := by
   obtain ⟨_,_,_,_,root,lift⟩ := site
   refine ⟨_,_,_,_,root,?_⟩
   intro f post cost keep
@@ -2047,7 +2061,7 @@ theorem FoldSite.left {t}
   obtain ⟨saved,snap⟩ := keep h active paid
   have clear : Good (save (focus m f.sp) post) r :=
     child.expr (d := n) fun _ => away.none growsVisit
-  exact ⟨((Slots.step d).exprAt _ _ clear saved right).1,snap⟩
+  exact ⟨right clear saved,snap⟩
 
 theorem FoldSite.right (site : FoldSite rs c b z (.mk (.binary op l r) sp))
     (pre : Interval b a l) : FoldSite rs c a z r := by
@@ -2075,7 +2089,7 @@ theorem FoldSite.logicalPrefix (site : FoldSite rs c b z e)
   | left _ ih =>
     cases tree with
     | leaf atomic => exact ((atomic.resolve_left flat) _ _ _ rfl).elim
-    | branch _ prev right => exact ih (site.left right) prev
+    | branch _ prev right => exact ih (site.left (FoldStep.full right)) prev
 
 theorem FoldSite.arithmeticPrefix {t} (site : FoldSite rs c b z e)
     (tree : ArithSpine op d t j b e v z) (pos : ArithPrefix op x e) :
@@ -2085,7 +2099,7 @@ theorem FoldSite.arithmeticPrefix {t} (site : FoldSite rs c b z e)
   | left _ ih =>
     cases tree with
     | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
-    | branch prev right => exact ih (site.left right) prev
+    | branch prev right => exact ih (site.left (FoldStep.full right)) prev
 
 /-- The ancestor has the same checker depth as the skipped node.
 Recover its checked left prefix at that depth, not at translation fuel. -/
@@ -2128,7 +2142,7 @@ theorem VisitPath.logicalSite {hint}
   cases tree with
   | branch _ prev right =>
     have ne : op ≠ .implies := by rcases flat with rfl | rfl <;> decide
-    obtain ⟨_,_,target,site⟩ := (root.foldLeft body right).logicalPrefix prev ne pos
+    obtain ⟨_,_,target,site⟩ := (root.foldLeft body (FoldStep.full right)).logicalPrefix prev ne pos
     cases target with
     | leaf atomic => exact ((atomic.resolve_left ne) _ _ _ rfl).elim
     | branch rule left last => exact ⟨_,.branch rule left last,site⟩
@@ -2149,7 +2163,7 @@ theorem VisitPath.arithmeticSite {hint}
   cases same
   cases tree with
   | branch prev right =>
-    obtain ⟨_,_,_,target,site⟩ := (root.foldLeft body right).arithmeticPrefix prev pos
+    obtain ⟨_,_,_,target,site⟩ := (root.foldLeft body (FoldStep.full right)).arithmeticPrefix prev pos
     cases target with
     | leaf atomic => exact (atomic (by cases op <;> rfl)).elim
     | branch left last ty join => exact ⟨_,_,_,.branch left last ty join,site⟩
@@ -2167,7 +2181,7 @@ theorem VisitGap.logicLeft (gap : VisitGap rs c d b l (some .bool))
     | branch regular prev run =>
       cases left.sameExit prev (fun _ => rfl) regular
       cases left with
-      | leaf _ lhs => exact gap.missing ((site.left run).enclosed lhs).anchored
+      | leaf _ lhs => exact gap.missing ((site.left (FoldStep.full run)).enclosed lhs).anchored
 
 theorem VisitGap.logicRight (gap : VisitGap rs c d a r (some .bool))
     (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
@@ -2198,7 +2212,7 @@ theorem VisitGap.arithLeft {t} (gap : VisitGap rs c d b l none)
     | branch prev run =>
       obtain ⟨rfl,rfl⟩ := left.sameExit prev
       cases left with
-      | leaf _ lhs => exact gap.missing ((site.left run).enclosed lhs).anchored
+      | leaf _ lhs => exact gap.missing ((site.left (FoldStep.full run)).enclosed lhs).anchored
 
 theorem VisitGap.arithRight {t} (gap : VisitGap rs c d a r (some t))
     (parent : VisitPath rs c actual (d+4) b (.mk (.binary op l r) sp) w n)
@@ -2214,6 +2228,34 @@ theorem VisitGap.arithRight {t} (gap : VisitGap rs c d a r (some t))
       obtain ⟨rfl,rfl⟩ := left.sameExit prev
       have pre := intervalSpine (BodyLayout.StatementSlot.Spine.arithmetic left).visits
       exact gap.missing ((site.right pre).enclosed run).anchored
+
+theorem FoldSite.typedPrefix (site : FoldSite rs c b z e)
+    (tree : TypedOp.Spine op d w b e v z) (pos : ArithPrefix op x e) :
+    ∃ y a, TypedOp.Spine op d w b x y a ∧ FoldSite rs c b a x := by
+  induction pos generalizing v z with
+  | here => exact ⟨_,_,tree,site⟩
+  | left inside ih =>
+    cases tree with
+    | start atomic => exact (atomic inside.same).elim
+    | extend prev pair combine => exact ih (site.left (FoldStep.typed pair combine)) prev
+
+theorem VisitPath.typedSite
+    (path : VisitPath rs c false (d+5) b (.mk (.binary op l r) sp) w n)
+    (kind : TypedOp op) (parents : ∀ {e m}, ValuePath rs c (d+5) b e w m →
+      Anchored rs c (d+5) b e w) :
+    ∃ y z, TypedOp.Spine op d w b (.mk (.binary op l r) sp) y z ∧
+      FoldSite rs c b z (.mk (.binary op l r) sp) := by
+  obtain ⟨_,_,_,_,_,depth,parent,pos⟩ := path.typedAncestor rfl kind
+    (ArithPrefix.here (by cases op <;> rfl))
+  cases depth
+  have root := parents parent
+  obtain ⟨_,_,body⟩ := root.bodyRun
+  obtain ⟨_,same,tree⟩ := TypedOp.recover kind body
+  cases same
+  cases tree with
+  | start atomic => exact (atomic pos.same).elim
+  | extend prev pair combine =>
+    exact (root.foldLeft body (FoldStep.typed pair combine)).typedPrefix prev pos
 
 end Flattened
 
