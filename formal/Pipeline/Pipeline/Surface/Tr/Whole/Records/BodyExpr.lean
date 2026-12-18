@@ -2990,16 +2990,21 @@ def RangeRecording (rs : BodyLimits.RequestRoots st) (c : Cx) : Prop :=
 
 /-- A range never requests contextual typing. Only the container-first
 schedule can produce this membership check. -/
-theorem MemberOrder.rangeRun {lo hi incl p j a t u hint}
+theorem MemberOrder.rangeInput {lo hi incl p j a t u hint}
     (order : MemberOrder i before l (.mk (.range lo hi incl) p) j a t u hint) :
-    ∃ y z, (Check.exprAt i (.mk (.range lo hi incl) p) none).run before = .ok (y,z) := by
+    u = before ∧ ∃ y z, (Check.exprAt i (.mk (.range lo hi incl) p) none).run before = .ok (y,z) := by
   cases order with
   | bits literal | ints literal => contradiction
   | context _ probe =>
     have no : (Check.needsContext (.mk (.range lo hi incl) p)).run before = .ok (false,before) := rfl
     rw [no] at probe
     cases probe
-  | container _ _ rhs => exact ⟨_,_,rhs⟩
+  | container _ _ rhs => exact ⟨rfl,_,_,rhs⟩
+
+theorem MemberOrder.rangeRun {lo hi incl p j a t u hint}
+    (order : MemberOrder i before l (.mk (.range lo hi incl) p) j a t u hint) :
+    ∃ y z, (Check.exprAt i (.mk (.range lo hi incl) p) none).run before = .ok (y,z) :=
+  order.rangeInput.2
 
 theorem VisitSite.rangeSlot {lo hi incl p z}
     (site : VisitSite rs cx (i+4) before (.mk (.binary .in_ l (.mk (.range lo hi incl) p)) sp) want)
