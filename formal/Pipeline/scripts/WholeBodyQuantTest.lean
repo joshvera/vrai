@@ -2175,6 +2175,24 @@ theorem literalRangeSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
     intro key side e u adjust hit _ nonliteral
     exact False.elim (nonliteral (literal key side e u adjust hit))
 
+/-- A stored negative literal uses the outer span. Its saved check
+supplies the width even with different scanner and caller contexts. -/
+theorem storedNegative {a c : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {g : Graph} {model key : String} {d n u : Nat} {i : Int} {s pos : Span} {adj : Bool}
+    (hc : Check.checkModel g model true = .ok c.st) (state : c.st = a.st)
+    (hit : c.st.boundExprs.get? key =
+      some (.mk (.unary .neg (.mk (.int i) s)) pos,u,adj))
+    (plain : (endpointCx c key u).wantAtRec u pos = none) :
+    EndpointInput d n Φ Γ a c key := by
+  apply computedInput hc state hit (by intro _ _ h; cases h)
+  intro seen paid
+  have lit := seen.literal hc state rfl plain paid
+  have visit : EndpointVisit d (n-4) a key :=
+    ⟨_,_,adj,by rw [← state]; exact hit,paid⟩
+  obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt visit.room)
+  rw [eq]
+  exact lit.value
+
 /-- The same endpoint key can supply both sides of a range. Select
 one writer from the checker before asking for its recording to survive. -/
 theorem sharedEndpointRange {a : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
@@ -4235,6 +4253,8 @@ theorem tupleValueContexts :
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``PlainEndpoint.value, ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
+    ``EndpointInteger.ofRun, ``EndpointInteger.ordinary, ``EndpointInteger.literal,
+    ``computedInput, ``storedNegative,
     ``literalArithmeticValue, ``EndpointWrite.arithmeticPair, ``rightFirstEndpoint,
     ``EndpointWrite.arithmeticChain, ``threeTermEndpoint,
     ``EndpointWrite.subtractionChain, ``threeDifferences,

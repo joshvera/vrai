@@ -1,5 +1,15 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 206, read computed integer endpoints from the saved interval
+
+`computedInput` uses #440's `endpointRun` to match the stored
+expression with its original integer check. `EndpointInteger.ordinary`
+applies `EndpointRegion.agreement` at a clean site. Both an unchanged
+type and narrowing to Nat give the integer layout. `storedNegative`
+therefore needs only the hit, the checked model, the shared state and
+the outer coercion read. Folded exclusive literals are outside this
+inverse. The quantifier audit verified 707 reports and 53 markers.
+
 ## Checkpoint 205, use both probes in selected predicate initializers
 
 `checkedProjectionInputs` now handles named binders mixing literal

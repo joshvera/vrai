@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantParent
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantProbe
+import Pipeline.Surface.Tr.Whole.Records.BodyEndpointChildren
 
 /-! F0019, #440. Arithmetic operands of a computed range bound.
 Keep the scanner's saved annotation scope through every descent. -/
@@ -722,5 +723,74 @@ theorem EndpointWrite.subtractionChain
     have tree := differenceTree run
     exact differenceTerms state (b := { visit.before with body := Check.freshBody (.const false) })
       visit.record tree int (children i raw m depth trace tree) scan
+
+section
+open BodyHistory BodyLayout
+variable {g : Graph} {model : String}
+
+/-- Keep the intrinsic integer check and the interval that connects it
+to the saved endpoint scope. A recursive operand can have a different
+expectation from its parent. -/
+def EndpointInteger (a : ScanCx) (x : SExpr) : Prop :=
+  ∃ i b w v z, (Check.exprBodyAt i x w).run b = .ok (v,z) ∧
+    scalar v.ty = some .int ∧
+    ∃ last, ValueRun i b x w last ∧ EndpointRegion a b last
+
+theorem EndpointInteger.ofRun (region : EndpointRegion a b z)
+    (run : (Check.exprAt i x w).run b = .ok (v,z))
+    (int : scalar v.ty = some .int) : EndpointInteger a x := by
+  obtain ⟨j,raw,mid,rfl,trace⟩ := BodyExpr.traceExpr run
+  have full : ValueRun j b x w z := ⟨_,.inl run⟩
+  exact ⟨_,_,_,_,_,trace.body,trace.scalarEq.symm.trans int,_,full,region⟩
+
+theorem EndpointInteger.ordinary (seen : EndpointInteger a x)
+    (hc : Check.checkModel g model true = .ok a.st)
+    (clean : site a x.sp = .ok ()) : bvAt a x.sp = none := by
+  obtain ⟨_,_,_,raw,_,body,int,_,visit,region⟩ := seen
+  have layout : Front.lay a.st Front.layDepth raw.ty = some .int :=
+    (BodyExpr.scalarLayout int a.st).trans rfl
+  rcases region.agreement visit hc clean body with read | ⟨_,read⟩
+  · unfold typed at read
+    simp only [bvAt,read,Bind.bind,Option.bind,layout]
+  · unfold typed at read
+    rw [bvAt,read]
+    rfl
+
+/-- The scan excludes conflicting recordings. Integer narrowing changes
+neither the layout nor the branch of the literal translator. -/
+theorem EndpointInteger.literal (seen : EndpointInteger (boundScope base key u) x)
+    (hc : Check.checkModel g model true = .ok c.st) (state : c.st = base.st)
+    (shape : Check.untypedLiteral x = true)
+    (plain : (endpointCx c key u).wantAtRec u x.sp = none)
+    (paid : domainWalk d (boundScope base key u) n x = .ok ()) :
+    PlainEndpoint (endpointCx c key u) x := by
+  cases d with
+  | zero => contradiction
+  | succ =>
+    exact ⟨shape,plain,(endpointWidth state _).symm.trans
+      (seen.ordinary (hc.trans (congrArg Except.ok state)) (Failure.valueSite paid).1)⟩
+
+/-- Use the stored key to recover the checked expression. A folded
+exclusive endpoint is an integer literal and has no such inverse. -/
+theorem computedInput (hc : Check.checkModel g model true = .ok c.st)
+    (state : c.st = base.st) (hit : c.st.boundExprs.get? key = some (x,u,adjust))
+    (other : ∀ i s, x ≠ .mk (.int i) s)
+    (child : EndpointInteger (boundScope base key u) x →
+      domainWalk d (boundScope base key u) (n-4) x = .ok () →
+      ∃ t, tr (n-4) Φ Γ (endpointCx c key u) x = .ok ⟨.int,t⟩) :
+    EndpointInput d n Φ Γ base c key := by
+  intro e j flag found paid _
+  cases Option.some.inj (found.symm.trans hit)
+  have stored : base.st.boundExprs.get? key = some (x,u,adjust) := by rw [← state]; exact hit
+  obtain ⟨_,_,_,_,run⟩ := endpointRun (c := ⟨base,Thunk.mk fun _ => none⟩)
+    (hc.trans (congrArg Except.ok state)) stored other
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr run.checked
+  obtain ⟨v,term⟩ := child (.ofRun run.region run.checked trace.scalarExpected) paid
+  have seen : EndpointVisit d (n-4) base key := ⟨x,u,adjust,stored,paid⟩
+  have room := seen.room
+  rw [show n-3 = n-4+1 by omega]
+  exact ⟨v,BodyExpr.intAt term⟩
+
+end
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant
