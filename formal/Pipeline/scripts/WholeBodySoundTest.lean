@@ -2863,6 +2863,24 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
     unless warm.types.size == 1 && warm.aliasTys.get? "D" == some (.def_ 0) &&
         warm.patternRoles.size == cold.patternRoles.size do
       throw <| IO.userError "generic cache hit duplicated a type or binding"
+    -- Retain the identical range key but leave both role slots empty.
+    let .ok (some (.def_ 0,0),silent) := (Check.resolveCtorAt 40 path none).run
+        { generic with record := false }
+      | throw <| IO.userError "failed to prime the instance without recording"
+    unless silent.patternRoles.isEmpty && silent.types.size == 1 && !silent.monoTypes.isEmpty &&
+        (silent.aliasTys.get? "D").isNone do
+      throw <| IO.userError "cache control needs a primed instance and an unchecked second alias"
+    let .ok (some (.def_ 0,0),cached) := (Check.resolveCtorAt 40 path none).run
+        { silent with record := true }
+      | throw <| IO.userError "primed alias did not resolve"
+    unless cached.patternRoles.isEmpty do
+      throw <| IO.userError "an alias hit repeated the argument or payload check"
+    let .ok (some (.def_ 0,1),replayed) := (Check.resolveCtorAt 40 dPath none).run cached
+      | throw <| IO.userError "second alias did not resolve the primed instance"
+    unless replayed.types.size == 1 && replayed.patternRoles.size == 1 &&
+        slot replayed pos == some (.bool,.binding) do
+      throw <| IO.userError "an instance hit must check its argument and skip its payload"
+  IO.println "Checked argument reevaluation on an instance hit and no replay on an alias hit"
   IO.println "Checked generic alias arguments and both payload forms on a miss and a hit"
   IO.println "Checked local trait and imported alias dispatch inside Result arguments"
   IO.println "Checked disjoint and colliding lower-bound patterns during uncached alias resolution"

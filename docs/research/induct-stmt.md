@@ -957,9 +957,11 @@ observations at distinct units.
 On a miss, `Alias.instanceAt` selects the struct, alias or variant row
 from the checker tables. `SiteWalk.declaration` switches to its unit
 and actual type substitution, then restores the caller. Named fields
-and positional payloads use the recursive type proof. The only
-expression inputs left inside alias resolution are the disjoint
-integer bounds.
+and positional payloads use the recursive type proof. The gate primes
+the instance with recording off. With recording on, the cached alias
+leaves both pattern slots empty. A second alias for the same instance
+records the argument alone. The only expression inputs left inside
+alias resolution are the disjoint integer bounds.
 
 `Alias.Other.intrinsic` handles nested matches in those bounds by
 induction on checker depth. `ArmCalls.whole` visits the scrutinee and

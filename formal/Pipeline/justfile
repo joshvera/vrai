@@ -344,6 +344,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked disjoint and colliding lower-bound patterns during uncached alias resolution' "$log"
     grep -Fxq 'Checked local trait and imported alias dispatch inside Result arguments' "$log"
     grep -Fxq 'Checked generic alias arguments and both payload forms on a miss and a hit' "$log"
+    grep -Fxq 'Checked argument reevaluation on an instance hit and no replay on an alias hit' "$log"
     grep -Fxq 'Checked signed bit digits and empty magnitude exclusion' "$log"
     grep -Fxq 'Checked scalar and set receiver conversions at three and four fuel' "$log"
     grep -Fxq 'Checked empty initializer layouts and list terminator fuel' "$log"
