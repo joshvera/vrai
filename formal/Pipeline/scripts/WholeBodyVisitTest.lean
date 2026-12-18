@@ -1,7 +1,7 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyPatternReplay
 import Lean.CoreM
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Records.BodyArmSource
+import Pipeline.Surface.Tr.Whole.Records.BodyActionArms
+import Pipeline.Surface.Tr.Whole.Records.BodyValueArms
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1065,6 +1065,51 @@ theorem replayPayload {d : Nat} {b z : Check.St} {t : Check.Ty} {ip}
       (.option t) none).run b = .ok (ip,z) :=
   PatternReplay.erase run
 
+/-- Even when the tested constructor is in the second branch of
+an inner or-pattern, its lookups come from its own checker scope. -/
+theorem laterConstructor {c : BodyLimits.ScanCx} {d : Nat}
+    {b z : Check.St} {ip : Check.IPat} {t : Check.Ty} {first second last : Pattern}
+    (reg : BodyStmt.Guard.Registry c.st)
+    (state : BodyHistory.Index.State (BodyHistory.Index.extent b) b)
+    (valid : BodyHistory.Index.Good (BodyHistory.Index.extent b) t)
+    (run : (Check.patternAt d (.mk (.or [first,
+      .mk (.or [second,last]) ⟨12,27⟩]) ⟨4,27⟩) t none).run b = .ok (ip,z))
+    (unit : b.cur = c.unit) (later : BodyHistory.Pass.Tables z c.st)
+    (ready : c.unit < c.st.units.size ∧ c.st.opaqueTys = []) :
+    PatternKnown c last t := by
+  have fact := PatternReplay.alternatives (cx := c) reg state valid run unit later ready
+  intro n loc kind why
+  exact fact last (.or (List.mem_cons_of_mem _ List.mem_cons_self)
+    (.or (List.mem_cons_of_mem _ List.mem_cons_self) .here)) why
+
+/-- The leading arm needs context. Selecting index 1 first must still
+check index 0, using the sibling type inferred from index 1. -/
+theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
+    (size : xs.length = 2) (plan : ValueArms.Schedule xs b none z order)
+    (search : ((List.range xs.length).findM? (ValueArms.infer (ValueArms.plain xs))).run b =
+      .ok (some 1,u)) : order = [1,0] := by
+  rw [(plan.seeded search).2,size]
+  rfl
+
+#eval show IO Unit from do
+  let src := Expr.mk (.bool false) ⟨6,11⟩
+  let empty := Arm.mk (.mk (.bool false) ⟨14,19⟩) (.mk (.set []) ⟨23,25⟩) ⟨14,25⟩
+  let seed := Arm.mk (.mk .wild ⟨27,28⟩)
+    (.mk (.set [.mk (.bool true) ⟨33,37⟩]) ⟨32,38⟩) ⟨27,38⟩
+  let run := fun arms want => (Check.exprBodyAt 32
+    (.mk (.match_ src arms) ⟨0,40⟩) want).run emptyContext.st
+  let .ok (some 1,_) := ((List.range 2).findM?
+      (ValueArms.infer (ValueArms.plain [empty,seed]))).run emptyContext.st
+    | throw <| IO.userError "expected the second arm to supply the set type"
+  for want in [none,some (Check.Ty.set .bool)] do
+    let .ok (v,st) := run [empty,seed] want
+      | throw <| IO.userError "match failed to check the context-dependent arm"
+    let cx := { emptyContext.toCx with st }
+    unless v.ty == .set .bool && BodyLimits.typed cx ⟨23,25⟩ == some (.set .bool) &&
+        BodyLimits.typed cx ⟨32,38⟩ == some (.set .bool) do
+      throw <| IO.userError "source-order match recordings were lost"
+  IO.println "Checked value match arm visits with a later inference seed and an expected type"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1085,6 +1130,10 @@ end Bindings
     ``RootAt.recordedSuffix, ``Requirements.StatementPlan.localGap, ``recordedCall,
     ``actionFrontier, ``pureFrontier, ``helperRhs, ``inlineGuard,
     ``BodyHistory.Slots.letSnapshot, ``BodyHistory.Slots.fromResultStmt,
+    ``ValueArms.Schedule.valid, ``ValueArms.Schedule.seeded, ``ValueArms.checked,
+    ``ValueArms.scrutineeGap, ``ValueArms.selected, ``laterSeed,
+    ``ActionArms.checked, ``ActionArms.scrutineeGap, ``ActionArms.selected,
+    ``PatternReplay.alternatives, ``MatchGap.checked, ``laterConstructor,
     ``PatternReplay.erase, ``PatternReplay.known, ``replayPayload,
     ``ArmPlan.Alternative.trans, ``ArmPlan.traced, ``ArmPlan.Reaches.source, ``ArmPlan.Issue.source,
     ``ArmPlan.AlternativesKnown.or, ``Frontier.actionMatch, ``Frontier.valueMatch,
