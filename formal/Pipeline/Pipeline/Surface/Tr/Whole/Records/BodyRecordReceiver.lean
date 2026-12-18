@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtFields
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordFieldScan
 
 /-! F0019, #440. Read a checked local as a direct value or as the
@@ -56,7 +57,7 @@ private theorem pathResolution {kind : ExprKind} {pos : Span} {r : Check.Res}
     (form : BodyLayout.PathVisit.Form kind pos)
     (recorded : BodyLimits.Failure.resolutionClash c pos = false → c.resAtRec c.unit pos = some r)
     (scan : Scanned depth (scanCx c) n (.value (.mk kind s))) :
-    1 < n ∧ c.resAtRec c.unit pos = some r := by
+    1 < n - BodyLimits.Failure.charge c s ∧ c.resAtRec c.unit pos = some r := by
   obtain ⟨a,same,ok,_⟩ := openScan scan
   cases depth with
   | zero => contradiction
@@ -75,6 +76,7 @@ private theorem pathResolution {kind : ExprKind} {pos : Span} {r : Check.Res}
     intro short
     have empty : BodyLayout.valueBudget a n s = 0 := by
       unfold BodyLayout.valueBudget
+      rw [show BodyLimits.Failure.charge a s = BodyLimits.Failure.charge c s by rw [same]; rfl]
       omega
     rw [empty] at paid
     contradiction
@@ -112,7 +114,8 @@ private theorem Visit.pathWrite {kind : ExprKind} {pos : Span} {a u : St} {r : C
     (later : During u c.st) (mode : owner after = owner a) :
     1 < n ∧ c.resAtRec c.unit pos = some r := by
   have enc : Enclosing kind := by cases form <;> trivial
-  exact pathResolution form (here.writtenAt selected enc pre note later mode) scan
+  obtain ⟨paid,hit⟩ := pathResolution form (here.writtenAt selected enc pre note later mode) scan
+  exact ⟨by omega,hit⟩
 
 /-- Specialize to a path whose last checker action writes its resolution. -/
 theorem Visit.finalPathWrite {kind : ExprKind} {pos : Span} {a : St} {r : Check.Res}
@@ -165,7 +168,7 @@ private theorem localResolution {name : String}
     (later : During mid c.st)
     (free : (b.inMono || b.synthetic) = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s))) :
-    1 < n ∧ c.resAtRec c.unit p.span = some (.local_ name) := by
+    1 < n - BodyLimits.Failure.charge c s ∧ c.resAtRec c.unit p.span = some (.local_ name) := by
   have wrote : ResFrame.Wrote b c.st (if b.inMono || b.synthetic then some c.key else none)
       (c.unit,p.span.lo,p.span.hi) (.local_ name) := by
     rw [← frame.unit]
@@ -184,37 +187,47 @@ private theorem localValue (mark : Option (Nat × Nat × Nat))
     (later : During mid c.st)
     (ordinary : (owner mid).2 = false → ∀ site, c.st.monoRes.get? (c.key,site) = none)
     (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
-    (plain : c.wantAtRec c.unit s = none) :
-    BodyExpr.Ready n Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
+    (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi)) :
+    BodyExpr.Ready (n - BodyLimits.Failure.charge c s) Φ Γ {c with met := mark} (.mk (.path p) s) τ := by
   obtain ⟨name,info,visible,note⟩ := localRun seen body
   obtain ⟨room,res⟩ := localResolution frame note later
     (fun off => ordinary ((Prod.mk.inj (resOwner note)).2.trans off)) scan
   obtain ⟨x,σ,read,lay,bound⟩ := frame.scope.visible name _ info visible
   rw [layout] at lay
   cases lay
-  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  obtain ⟨k,budget⟩ : ∃ k, n - BodyLimits.Failure.charge c s = k+2 :=
+    ⟨n - BodyLimits.Failure.charge c s - 2,by omega⟩
+  rw [budget]
   refine BodyExpr.readyOfValue (by rintro ⟨_,bad⟩; contradiction) ⟨⟨.var x,.var bound⟩,?_⟩
   let cx := {c with met := mark}
-  change cx.wantAtRec cx.unit s = none at plain
+  have path : tr (k+2) Φ Γ cx (.mk (.path p) s) = trPath (k+1) Φ Γ cx p.span s := by
+    rw [tr]
+    rcases skip with plain | marked
+    · change cx.wantAtRec cx.unit s = none at plain
+      rw [plain]
+    have same : (cx.met != some (cx.unit,s.lo,s.hi)) = false := by simp [cx,marked]
+    simp only [same,Bool.false_eq_true,↓reduceIte]
+    split <;> rfl
   change cx.resAtRec cx.unit p.span = some (.local_ name) at res
+  change tr (k+2) Φ Γ cx _ = _
+  rw [path,trPath]
+  simp only [Cx.res,res,Bind.bind,Except.bind,Pure.pure,Except.pure]
+  have varRead : Tm.var (Φ := Φ) (Γ := Γ) x = .ok ⟨τ,⟨.var x,.var bound⟩⟩ := by
+    unfold Tm.var
+    split
+    · rename_i t hit
+      cases bound.symm.trans hit
+      rfl
+    · rename_i hit
+      rw [bound] at hit
+      contradiction
   rcases read with found | ⟨miss,rfl,self⟩
-  · exact BodyExpr.localRead plain res found bound
+  · change cx.locals.lookup name = some x at found
+    rw [found]; exact varRead
   change cx.locals.lookup "self" = none at miss
   change cx.self = some x at self
-  change tr (k+2) Φ Γ cx _ = _
-  rw [tr,plain]
-  change trPath (k+1) Φ Γ cx p.span s = _
-  rw [trPath]
-  simp only [Cx.res,res,Bind.bind,Except.bind,Pure.pure,Except.pure,miss,
-    Cx.receiverFor,beq_self_eq_true,↓reduceIte,self]
-  unfold Tm.var
-  split
-  · rename_i t hit
-    cases bound.symm.trans hit
-    rfl
-  · rename_i hit
-    rw [bound] at hit
-    contradiction
+  simp only [miss,Cx.receiverFor,beq_self_eq_true,↓reduceIte,self]
+  exact varRead
 
 private theorem Visit.midFree
     (here : Visit rs d b e w raw mid result after fuel Γ c τ)
@@ -233,8 +246,9 @@ theorem scannedLocal
     (scan : Scanned depth (scanCx c) n (.value (.mk (.path p) s)))
     (plain : c.wantAtRec c.unit s = none) :
     BodyExpr.Ready n Φ Γ c (.mk (.path p) s) τ :=
-  localValue c.met here.frame seen here.body (by rw [here.finalState,here.rawLayout])
-    (here.during selected) (here.midFree selected trivial) scan plain
+  by simpa [BodyLimits.Failure.charge,plain] using
+    localValue (Φ := Φ) c.met here.frame seen here.body (by rw [here.finalState,here.rawLayout])
+      (here.during selected) (here.midFree selected trivial) scan (.inl plain)
 
 /-- The marked projection's smaller local receiver reads the
 resolution at its own path span, before the parent's recording. -/
@@ -244,12 +258,12 @@ theorem Visit.localBase {x v σ k mark parent}
     (edge : (∃ f, parent = .field (.mk (.path p) x) f) ∨
       ∃ j pos, parent = .component (.mk (.path p) x) j pos)
     (base : ProjectionBase c d b (.mk (.path p) x) v mid depth k σ)
-    (seen : LocalPath b p) (plain : c.wantAtRec c.unit x = none) :
-    BodyExpr.Ready k Φ Γ {c with met := mark} (.mk (.path p) x) σ := by
+    (seen : LocalPath b p) (skip : c.wantAtRec c.unit x = none ∨ mark = some (c.unit,x.lo,x.hi)) :
+    BodyExpr.Ready (k - BodyLimits.Failure.charge c x) Φ Γ {c with met := mark} (.mk (.path p) x) σ := by
   obtain ⟨i,r,m,eq,trace⟩ := BodyExpr.traceExpr base.run
   have same : r = v := trace.resultEq.symm
   have later := (bodyInterval trace).trans (here.during selected)
-  refine localValue mark here.frame seen trace.body (same.symm ▸ base.layout) later ?_ base.scan plain
+  refine localValue mark here.frame seen trace.body (same.symm ▸ base.layout) later ?_ base.scan skip
   intro off
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   have mode := (expectedOwner meet).trans (innerOwner trace.body inner)
@@ -261,6 +275,19 @@ inductive DirectReceiver (b : St) (c : Cx) : SExpr → Prop where
   | self {s : Span} (plain : c.wantAtRec c.unit s = none) : DirectReceiver b c (.mk .selfValue s)
   | path {p : _root_.Surface.Path} {s : Span} (seen : LocalPath b p) (plain : c.wantAtRec c.unit s = none) :
       DirectReceiver b c (.mk (.path p) s)
+
+/-- A local or self operand is identified by the checker scope.
+A destination at this address does not change the binding. -/
+inductive DirectOperand (b : St) : SExpr → Prop where
+  | self {s : Span} : DirectOperand b (.mk .selfValue s)
+  | path {p : _root_.Surface.Path} {s : Span} (seen : LocalPath b p) :
+      DirectOperand b (.mk (.path p) s)
+
+theorem DirectOperand.receiver (direct : DirectOperand b e)
+    (free : c.wantAtRec c.unit e.sp = none) : DirectReceiver b c e := by
+  cases direct with
+  | self => exact .self free
+  | path seen => exact .path seen free
 
 theorem DerivedSite.receiver {k j id : Nat} {key : String} {σ : Ty}
     (site : DerivedSite c d b e f raw mid j k id key σ)
@@ -290,32 +317,49 @@ theorem DerivedSite.receiver {k j id : Nat} {key : String} {σ : Ty}
     have later := (bodyInterval trace).trans
       (((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans
         (here.during selected))
-    refine (localValue c.met here.frame seen trace.body layout later ?_ site.scan.1 plain).1
+    rename_i path pos
+    have free : k - BodyLimits.Failure.charge c pos = k := by
+      simp [BodyLimits.Failure.charge,plain]
+    rw [← free]
+    refine (localValue c.met here.frame seen trace.body layout later ?_ site.scan.1 (.inl plain)).1
     intro off
     obtain ⟨_,inner,meet,_⟩ := trace.continuation
     have same := (resOwner note).trans ((expectedOwner meet).trans (innerOwner trace.body inner))
     exact here.midFree selected trivial ((Prod.mk.inj same).2.trans off)
 
-/-- Remaining obligations never request the translation of a direct
-receiver. Inlining uses the very term returned by the receiver run. -/
-structure PendingCall (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (b : St) (k id : Nat)
-    (e : SExpr) (f : Ident) (key : String) (σ τ : Ty) : Prop where
-  method : c.derivedKey (.def_ id) f.text = some key
-  receiver : ¬ DirectReceiver b c e → ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩
-  invoke : ∀ base : Tm Φ Γ σ, tr k Φ Γ c e = .ok ⟨σ,base⟩ →
-    ∃ a, inlineFn k Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
-
-theorem DerivedSite.finish {k j id : Nat} {key : String} {σ : Ty}
+/-- The retained getter row determines both the reconstructed key
+and the function result recorded at this particular field visit. -/
+theorem DerivedSite.dispatch {k j id : Nat} {key : String} {σ : Ty}
     (site : DerivedSite c d b e f raw mid j k id key σ)
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ)
-    (rest : PendingCall Φ Γ c b k id e f key σ τ) :
-    DerivedCall Φ Γ c k id e f key σ τ := by
-  have recv : ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩ := by
-    by_cases direct : DirectReceiver b c e
-    · exact site.receiver selected here direct
-    exact rest.receiver direct
-  obtain ⟨base,term⟩ := recv
-  exact ⟨rest.method,base,term,rest.invoke base term⟩
+    (here : Visit rs (d+1) b (.mk (.field e f) s) w raw mid result after fuel Γ c τ) :
+    c.derivedKey (.def_ id) f.text = some key ∧
+      ∃ ps, c.st.callables.get? key = some (.fn ps raw.ty) := by
+  obtain ⟨_,_,name,_,_,_,_,_,lookup,note,decl⟩ := site.checked
+  obtain ⟨_,_,checked⟩ := here.checked
+  obtain ⟨history⟩ := BodyHistory.checkedHistory checked
+  have later := ((BodyHistory.Pass.Safe.noteRes _ _).progress (b := true) note).during.trans
+    (here.during selected)
+  have mem := later.getters.keep (BodyHistory.Pass.derivedFieldRow lookup)
+  have keys : BodyStmt.MethodKeys c.st := by
+    rw [here.finalState]
+    exact BodyStmt.methodKeys history selected
+  constructor
+  · obtain ⟨owner,slot,eq⟩ := keys _ _ _ _ mem
+    rw [decl] at slot
+    cases slot
+    have any : (c.st.derived.any fun (i,n,_) => i == id && n == f.text) = true :=
+      List.any_eq_true.mpr ⟨_,mem,by simp⟩
+    simp [Cx.derivedKey,any,decl,eq]
+  rw [here.finalState] at later ⊢
+  exact later.derivedField history (BodyLimits.roots_distinctDeclarations selected) lookup
+
+/-- Remaining obligations never request the translation of a direct
+receiver. Inlining uses the very term returned by the receiver run. -/
+structure PendingCall (Φ : FnTyEnv) (Γ : TyEnv) (c : Cx) (b : St) (k : Nat)
+    (e : SExpr) (key : String) (σ τ : Ty) : Prop where
+  receiver : ¬ DirectOperand b e → ∃ base, tr k Φ Γ c e = .ok ⟨σ,base⟩
+  invoke : ∀ base : Tm Φ Γ σ, tr k Φ Γ c e = .ok ⟨σ,base⟩ →
+    ∃ a, inlineFn k Φ Γ c key (some ⟨σ,base⟩) (some e) [] = .ok ⟨τ,a⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
