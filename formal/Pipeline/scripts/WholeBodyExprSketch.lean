@@ -39,13 +39,9 @@ example (visit : ExprReached rs d before e want v after result out (k+1) Φ Γ c
     intro scope
     apply VisitSites.ofGaps
     intro cx i start x hint fuel path gap
-    by_cases single : hint = none ∧ ∃ kind sp w n,
-        ValuePath rs cx (i+2+3) start (.mk kind sp) w n ∧
-        BodyLayout.Operand.Single kind x ∧
-        ∀ j, kind ≠ .unary .neg (.mk (.int j) x.sp)
-    · obtain ⟨rfl,_,_,_,_,parent,form,scan⟩ := single
-      exact gap.single parent form scan
-    sorry -- [typeHistory] exclude the remaining first gaps through other parents and flattened prefixes
+    by_cases direct : DirectParent rs cx (i+2) start x hint
+    · exact gap.noDirect direct
+    sorry -- [typeHistory] exclude first gaps outside the direct parents, including flattened prefixes
   have histories : ∀ scope, TypeHistory rs scope := fun scope =>
     VisitSites.history (sites scope) reached.selected reached.scan
   have history : TypeHistory rs c := histories c

@@ -130,4 +130,41 @@ theorem VisitGap.minus (gap : VisitGap rs c d b e none)
   intro i eq
   exact nonliteral i (congrArg _root_.Surface.Expr.k (ExprKind.unary.inj eq).2)
 
+/-- Sufficient evidence for a complete child check three levels below
+a value visit. Each alternative uses the actual checker input. -/
+inductive DirectParent (rs : BodyLimits.RequestRoots st) (c : Cx) (d : Nat) :
+    St → SExpr → Option Check.Ty → Prop where
+  | single {kind sp b x w n}
+      (parent : ValuePath rs c (d+3) b (.mk kind sp) w n)
+      (form : BodyLayout.Operand.Single kind x)
+      (scan : ∀ j, kind ≠ .unary .neg (.mk (.int j) x.sp)) :
+      DirectParent rs c d b x none
+  | field {f sp b x w n} (parent : ValuePath rs c (d+3) b (.mk (.field x f) sp) w n) :
+      DirectParent rs c d b x none
+  | indexed {r sp b x w n} (parent : ValuePath rs c (d+3) b (.mk (.index x r) sp) w n) :
+      DirectParent rs c d b x none
+  | indexKey {l sp w n b x v a k ty}
+      (parent : ValuePath rs c (d+3) b (.mk (.index l x) sp) w n)
+      (base : (Check.exprAt d l none).run b = .ok (v,a)) (dom : Domain ty v.ty k) :
+      DirectParent rs c d a x (some k)
+  | endpoint {l r incl sp w n b a x}
+      (parent : ValuePath rs c (d+3) b (.mk (.range l r incl) sp) w n)
+      (pos : (x = l ∧ a = b) ∨ (x = r ∧ ∃ y, (Check.exprAt d l (some .int)).run b = .ok (y,a))) :
+      DirectParent rs c d a x (some .int)
+  | item {xs sp w n b i a x t j}
+      (parent : ValuePath rs c (d+3) b (.mk (.tuple xs) sp) w n)
+      (pos : Element d b xs (tupleWants xs w) i a x t j) :
+      DirectParent rs c d a x t
+
+theorem VisitGap.noDirect (gap : VisitGap rs c d b e w) : ¬ DirectParent rs c d b e w := by
+  intro edge
+  cases edge with
+  | single parent form scan => exact gap.single parent form scan
+  | field parent => exact gap.missing (gap.parents (by omega) parent).field.anchored
+  | indexed parent => exact gap.missing (gap.parents (by omega) parent).indexed.anchored
+  | indexKey parent base dom =>
+    exact gap.missing ((gap.parents (by omega) parent).indexKey base dom).anchored
+  | endpoint parent pos => exact gap.missing ((gap.parents (by omega) parent).endpoint pos).anchored
+  | item parent pos => exact gap.missing ((gap.parents (by omega) parent).item pos).anchored
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr

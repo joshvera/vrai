@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 159
+# F0019 expression induction, #440 checkpoint 160
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 160, direct parent exclusions
+
+`DirectParent` groups sufficient evidence for a complete child check
+three levels below its parent. `VisitGap.noDirect` discharges this
+alternative in the sketch. It covers projections, both unary cases,
+stored field receivers, index receivers and keys, range endpoints and
+tuple items. It does not assert that every visit has such a parent.
+There are 19 open obligations, including `typeHistory` for the rest.
 
 ### Checkpoint 159, fields, indexes, endpoints and tuple items
 

@@ -422,6 +422,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``Anchored.indexed, ``During.indexKey, ``Anchored.indexKey,
     ``During.endpoint, ``Anchored.endpoint, ``During.item,
     ``Anchored.item,
+    ``VisitGap.noDirect,
     ``Nested.here, ``Nested.component, ``Nested.field, ``Nested.unary, ``Nested.indexed,
     ``Nested.indexKey, ``Nested.endpoint, ``Nested.item,
     ``unaryEnd, ``committedPredicate, ``committedLet,
