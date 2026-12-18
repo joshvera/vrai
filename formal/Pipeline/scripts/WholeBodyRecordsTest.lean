@@ -1108,6 +1108,19 @@ example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
     Good ((ordinaryName (home v.job) sp).home j) (Check.blockTail f.body) :=
   Good.blockTail (queuedFormulas p roots (List.mem_append_right _ mem) hit cost found)
 
+-- The same source can be specialized several times before lowering.
+-- None of those keyed checks creates an ordinary fallback.
+open BodyHistory BodyHistory.Slots in
+example {g model st} {w : History g model st} {rs : BodyLimits.RequestRoots st}
+    {v : BodyHistory.Visit} {q : BodyHistory.Block} {sp : Span}
+    (p : Phases w) (roots : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.early) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) :
+    q.start.resAt.get? (home v.job,sp.lo,sp.hi) = none ∧
+    p.defined.resAt.get? (home v.job,sp.lo,sp.hi) = none := by
+  obtain ⟨last,inputs⟩ := queuedBeforeModel p roots (List.mem_append_left _ mem) hit cost
+  exact ⟨(resolutionEntry hit (inputs v mem)).protectedSite,last.protectedSite⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2873,6 +2886,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``directExit,
     ``afterModel, ``lookupAbsent,
     ``queuedUnlisted, ``queuedFormulas,
+    ``queuedBeforeModel,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

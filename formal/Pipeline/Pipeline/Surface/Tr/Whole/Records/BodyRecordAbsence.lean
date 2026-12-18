@@ -572,4 +572,38 @@ theorem queuedFormulas (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
     cost ((fromFile st _).subset listed) ?_⟩
   exact fun eq => queuedUnlisted p selected mem (eq.symm ▸ listed)
 
+private theorem directListed (p : Phases w) (mem : v ∈ p.direct) :
+    Listed st (home v.job) v.job.item := by
+  have jobs := Pass.direct p.calls
+  have env := jobs.effect.toEffect.env.trans (Pass.logs p).1.env
+  have pos := List.mem_map_of_mem (f := BodyHistory.Visit.job) mem
+  rw [jobs.jobs] at pos
+  obtain ⟨⟨u,h⟩,atSlot,job⟩ := List.mem_map.mp pos
+  obtain ⟨j,_,found⟩ := List.mem_flatMap.mp atSlot
+  obtain ⟨entry,listed,eq⟩ := List.mem_map.mp found
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+  rw [← job]
+  unfold Listed
+  rw [env.itemsEq]
+  exact List.mem_map.mpr ⟨entry,listed,rfl⟩
+
+/-- The ordinary fallback for a queued body is already empty at
+model entry. This needs no preservation premise for a direct block. -/
+theorem queuedBeforeModel (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ p.early ++ p.late) (hit : blockAt v = some q)
+    (cost : ByRole.Cost sp (bodySites q.item) 1 .resolution) :
+    State (ordinaryName (home v.job) sp) p.defined ∧
+      ∀ j ∈ p.early, State (ordinaryName (home v.job) sp) j.before := by
+  have initial := resolutionSetup p selected (queuedMem p mem) hit cost
+  have line := queuedLine p mem
+  rw [(line.block _ hit).2.1] at cost
+  apply resolutionDrain p.first (fun j m => w.completed j (queuedMem p (List.mem_append_left _ m)))
+  apply resolutionDirect p initial
+  intro j direct
+  apply resolutionOther p selected line.source cost (directMem p direct)
+  intro same _ item
+  have listed := directListed p direct
+  rw [same,← item] at listed
+  exact queuedUnlisted p selected mem listed
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

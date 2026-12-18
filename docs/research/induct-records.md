@@ -2224,6 +2224,14 @@ each formula registration, even at the same unit as a late job,
 has a body disjoint from the queued method's resolution occurrence.
 The control projects this to the formula tail used by lowering.
 
+## Checkpoint 169
+
+The direct job list comes from exactly the recorded header pass.
+A queued method has no entry there, so no direct job competes with
+its name. `queuedBeforeModel` supplies an empty ordinary slot after
+the first drain for either queue and at every early job input. The
+control checks both observations for an early job.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
