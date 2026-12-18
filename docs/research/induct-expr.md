@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 234
+# F0019 expression induction, #440 checkpoint 237
 
 ## Accepted ICR #8, recorded option conversions
 
@@ -263,6 +263,45 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 237, shared arm continuation
+
+`ArmScan.checkedPlan` supplies both the forward frame and reverse
+visibility to one child continuation. It uses the queue proof on
+an ordered dispatch or retry, and `ArmSchedule.selectedFlat` on
+a constructor hit. Neither case takes an abstract pattern history
+or assumes that an arbitrary `ArmContext` identifies its row.
+
+This proves the arm plan given the checker indices, table suffix,
+registry, caller scope, type and fuel facts in its signature.
+Supplying them from the committed visit and carrying local absence
+to shorthand reads are still open. There are 15 open obligations.
+
+### Checkpoint 236, route costs from the queue
+
+`QueueScan.orderedFrom` lets the existing ordered induction retain
+source information at the remaining queue fuel. The original
+`QueueScan.ordered` specializes it to `FromArms`. The new
+`QueueScan.routed` lifts a route from a pending queue item back
+to its source arm, accounting for both skip and expansion steps.
+
+`QueueScan.checkedOrdered` applies the selected-row result at each
+visited head. It supplies the original row, actual arm context,
+body scan, frame and reverse visibility to the child translation.
+It needs depth for the initial queue only. There are 15 open
+obligations.
+
+### Checkpoint 235, checked ordered heads
+
+`ArmSchedule.selectedOrdered` selects the row by source membership
+and route. It uses `Sibling.Route.checked` and `Sibling.installed`
+for the guard frame over the caller's outer scopes, and
+`RowAt.orderedLocals` for reverse visibility. Both directions use
+the same row and the same translated pattern. This avoids requiring
+the later sibling's temporary checker stack to equal the arm entry.
+
+The existing queue induction still forgets the route cost when
+expanding alternatives. There are 15 open obligations.
 
 ### Checkpoint 234, ordered pattern bindings
 
