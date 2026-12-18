@@ -2020,6 +2020,15 @@ survives by the shared `CallFrame.read` argument, so the member note
 differs from a selected action. A missing definition key leaves the
 exact receiver and lookup equations for builtin dispatch.
 
+## Checkpoint 144
+
+`methodMiss` uses the argument trace to retain the exact depth and
+state of the second receiver visit. The shared replay and the successful
+receiver site scan recover its recorded type. For a supposed action
+resolution the primary write is impossible, leaving a definition-key
+miss on that same type. The earlier probe's result need not be assumed
+equal to this value.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

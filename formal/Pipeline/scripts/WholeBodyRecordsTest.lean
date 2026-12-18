@@ -768,6 +768,21 @@ example {st b z u a : Check.St} {rs : BodyLimits.RequestRoots st}
   rw [definition] at miss
   cases miss
 
+-- The miss concerns the committed receiver type at the second visit.
+example {sc : BodyLimits.ScanCx} {rs : BodyLimits.RequestRoots sc.st}
+    {x f args s key ps t ty}
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : BodyLayout.StatementSlot.ProbedValue sc (.mk (.method x f args) s))
+    (clear : BodyStmt.Calls.Clear sc f.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (hit : sc.resAtRec sc.unit f.span = some (.fn key))
+    (accepted : BodyLimits.site sc x.sp = .ok ())
+    (typed : BodyLimits.typed sc x.sp = some ty) :
+    ∃ i u m, (Check.defKey?At i ty).run u = .ok (none,m) := by
+  obtain ⟨i,_,_,u,m,_,miss,_,read⟩ := methodMiss selected input clear action hit accepted
+  rw [Option.some.inj (typed.symm.trans read)]
+  exact ⟨i,u,m,miss⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2508,6 +2523,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueDispatch.direct, ``directAgreement,
     ``ValueDispatch.selfCall,
     ``ValueDispatch.primary,
+    ``methodMiss,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

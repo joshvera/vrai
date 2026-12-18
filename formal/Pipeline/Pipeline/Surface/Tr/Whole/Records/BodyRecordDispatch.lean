@@ -84,33 +84,42 @@ theorem ValueDispatch.generic {w loc ps t}
 
 variable {sc : ScanCx} {pos : Span} {e : SExpr}
 
+private theorem excludeNote {b u z a : St} {w raw r}
+    (run : ValueRun d b e w z) (body : (Check.exprBodyAt d e w).run b = .ok (raw,u))
+    (unit : b.cur = sc.unit) (later : During z sc.st) (saved : Saved sc z e.sp)
+    (clear : BodyStmt.Calls.Clear sc pos) (pre : Progress true b a) (ne : r ≠ Res.fn key)
+    (note : (Check.noteRes pos r).run a = .ok ((),u)) :
+    sc.resAtRec sc.unit pos ≠ some (.fn key) := by
+  obtain ⟨active,stable,free⟩ := saved
+  obtain ⟨post,mode⟩ := run.afterBody body
+  have ownerEq := Prod.mk.inj (mode.trans (resOwner note))
+  have on := ((Pass.Safe.noteRes _ _).progress (b := true) note).record.symm.trans
+    (post.record.symm.trans active)
+  have recorded : resolved sc pos = some r := by
+    refine PathVisit.selected (a := a) ?_
+      (atRecordedSite free note on post.during.resolutions ownerEq.2 (pre.cur.trans unit)) clear
+    rw [← pre.cur.trans unit]
+    split
+    · rename_i special
+      have within := ownerEq.1.symm.trans (stable.1 (ownerEq.2.trans special)).1
+      exact (ResFrame.specialized note on special within).later (post.during.trans later).resolutions
+    · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later
+        (post.during.trans later).resolutions
+  exact fun hit => ne (Option.some.inj (recorded.symm.trans hit))
+
 /-- Use the post-probe value recording to select a resolution at the
 member or path span. The expression's own span may be different. -/
 theorem ValueDispatch.exclude
     (input : ProbedValue sc e) (clear : BodyStmt.Calls.Clear sc pos)
     (writes : ∀ i w, Writes sc.st key pos (Check.exprBodyAt (i+1) e w)) :
     sc.resAtRec sc.unit pos ≠ some (.fn key) := by
-  obtain ⟨d,b,w,z,run,unit,later,active,stable,free⟩ := input.root
-  obtain ⟨_,_,body,_⟩ := run.body
-  obtain ⟨post,mode⟩ := run.afterBody body
+  obtain ⟨d,b,w,z,run,unit,later,saved⟩ := input.root
+  obtain ⟨_,_,body,post⟩ := run.body
   cases d with
   | zero => rw [Check.exprBodyAt] at body; contradiction
   | succ d =>
-    obtain ⟨a,r,pre,ne,note⟩ := writes d w body (post.during.trans later)
-    have ownerEq := Prod.mk.inj (mode.trans (resOwner note))
-    have on := ((Pass.Safe.noteRes _ _).progress (b := true) note).record.symm.trans
-      (post.record.symm.trans active)
-    have recorded : resolved sc pos = some r := by
-      refine PathVisit.selected (a := a) ?_
-        (atRecordedSite free note on post.during.resolutions ownerEq.2 (pre.cur.trans unit)) clear
-      rw [← pre.cur.trans unit]
-      split
-      · rename_i special
-        have within := ownerEq.1.symm.trans (stable.1 (ownerEq.2.trans special)).1
-        exact (ResFrame.specialized note on special within).later (post.during.trans later).resolutions
-      · exact (ResFrame.ordinary note on (Bool.eq_false_iff.mpr (by assumption))).later
-          (post.during.trans later).resolutions
-    exact fun hit => ne (Option.some.inj (recorded.symm.trans hit))
+    obtain ⟨a,r,pre,ne,note⟩ := writes d w body (post.trans later)
+    exact excludeNote run body unit later saved clear pre ne note
 
 theorem genericAgreement {rs : BodyLimits.RequestRoots sc.st} {loc ps t}
     (selected : BodyLimits.roots sc.st = .ok rs)
@@ -344,5 +353,84 @@ theorem ValueDispatch.primary {ps t b v z}
         intro x
       | split
     done
+
+open BodyHistory.Slots BodyLayout.Operand
+
+/-- Retain the index of the value receiver from the argument trace.
+The negative probe and the value call begin at different states. -/
+private theorem traceRegion {b u z : St}
+    (reg : Region sc b z (.mk (.method x f args) s) false)
+    (trace : Arguments.Trace args u z) :
+    Region sc b u x true := by
+  obtain ⟨_,_,pre,_,order,post⟩ := trace
+  apply MethodVisit.receiverRegion reg (pre.progress.trans (order.progress.trans post.progress)).during
+  intro k good h
+  apply post.safe
+  refine order.safe ?_ (pre.safe h)
+  intro e mem
+  obtain ⟨⟨_,y⟩,hit,rfl⟩ := List.mem_map.mp mem
+  exact (good _ hit).takeArg_mk
+
+private theorem probeRoot {b a z : St} {w v}
+    (test : (Check.actionCallAt d e).run b = .ok (none,a))
+    (expr : (Check.exprAt d e w).run a = .ok (v,z))
+    (reg : Region sc b z e true) : Saved sc z e.sp := by
+  have first := ((Pass.step d).actionCallAt _).progress (b := true) test
+  refine reg.keep (x := e) ⟨.refl _,fun n => costRoot n e,?_⟩ (by simp)
+  intro mode n k h active room
+  have start := (probe (children room rfl) h test).1
+  exact (InsideValue.here expr).protect start (first.record.trans active) room
+
+/-- The remaining branch is indexed by the actual second receiver
+visit. Its type, rather than the probe's earlier result, is recorded. -/
+theorem methodMiss {rs : BodyLimits.RequestRoots sc.st} {ps t}
+    (selected : BodyLimits.roots sc.st = .ok rs)
+    (input : ProbedValue sc (.mk (.method x f args) s))
+    (clear : Clear sc f.span)
+    (action : sc.st.callables.get? key = some (.action ps t))
+    (hit : sc.resAtRec sc.unit f.span = some (.fn key))
+    (accepted : BodyLimits.site sc x.sp = .ok ()) :
+    ∃ i a r u m, (Check.exprAt i x none).run a = .ok (r,u) ∧
+      (Check.defKey?At i r.ty).run u = .ok (none,m) ∧
+      Saved sc u x.sp ∧ BodyLimits.typed sc x.sp = some r.ty := by
+  obtain ⟨j,b,a,w,v,z,test,expr,_,reg⟩ := input
+  have saved := probeRoot test expr reg
+  have home := (((Pass.step j).actionCallAt _).run (b := true) test).cur.trans reg.home
+  obtain ⟨i,run⟩ := ValueRun.full expr
+  obtain ⟨raw,out,body,post⟩ := run.body
+  have method := body
+  cases i with
+  | zero => rw [Check.exprBodyAt] at method; contradiction
+  | succ i =>
+    rw [Check.exprBodyAt.eq_def] at method
+    dsimp only [_root_.Surface.Expr.k] at method
+    cases i with
+    | zero => rw [Check.methodExprAt] at method; contradiction
+    | succ i =>
+      have unique := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+      rcases ValueDispatch.primary unique.order action method (post.trans reg.tables) with
+        ⟨_,_,pre,ne,note⟩ | ⟨r,u,m,second,none⟩
+      · exact (excludeNote run body home reg.tables saved clear pre ne note hit).elim
+      have valid := ((Index.step j).actionCallAt _ (Index.Extent.refl _) reg.valid test).2.1
+      obtain ⟨_,_,check,trace⟩ := Arguments.method method valid
+      rw [second] at check
+      cases check
+      have full : Region sc b out (.mk (.method x f args) s) false :=
+        ⟨reg.registry,reg.ready,reg.valid,reg.home,post.trans reg.tables,
+          fun site proper => reg.keep
+            ⟨site.later.trans post,site.cost,by
+              intro mode n k start active room
+              obtain ⟨held,snap⟩ := site.protect start active room
+              exact ⟨run.finish body held (fun _ => proper rfl n room),snap⟩⟩ (by simp)⟩
+      have recv := traceRegion full trace
+      obtain ⟨within,flags⟩ := Prod.mk.inj (PathVisit.exprOwner expr)
+      have owner := fun active => within.symm.trans (saved.stable.1 (flags.trans active)).1
+      have clean : ¬ Clash u x.sp := fun bad =>
+        (SiteLimit.instanceClash (bad.survives second home owner recv.tables)).rejects accepted
+      obtain ⟨_,_,_,first,bridge⟩ := negativeReceiver test
+      have kept := recv.keep (replay first bridge second clean) (by simp)
+      have record := (((Pass.step i).exprAt _ _).run (b := true) second).record.symm.trans kept.active
+      obtain ⟨_,typed,_,eq⟩ := BodyStmt.TypeWrite.agreement second record kept.stable
+      exact ⟨i,a,r,u,m,second,none,kept,by rw [← eq rfl]; exact typed⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
