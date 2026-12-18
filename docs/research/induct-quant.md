@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 141, one rule for selected statement membership
+
+[selectedMembership](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantSound.lean)
+uses the reached visit's depth bound and the absence of a pending
+nested write to select the guard or predicate proof. The selected
+state excludes a Boolean action return. The caller supplies neither an
+exact depth nor a successor budget. Both cases require the Boolean
+expectation, a literal probe and a set of literal trees.
+
+The existing action specialization and a predicate control with
+arbitrary residual fuel use the same rule. The focused integration
+gate verified seven axiom reports. Recovering the full trace from
+`BodyUse` at those depths remains separate.
+
 ## Checkpoint 140, discharge literal membership at predicate depth
 
 [literalPredicateInputs](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantWant.lean)
