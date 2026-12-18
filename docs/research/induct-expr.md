@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 302
+# F0019 expression induction, #440 checkpoint 303
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,23 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 303, empty blocks in recursive getter receivers
+
+`ReplayOperand` indexes each child by its checker state. For a block
+without statements, the tail starts in the scope created by `enter`.
+`replayBlockScan` accounts for the expression and block fuel charges
+after any conversion. `ReplayOperand.blockProjection` uses that tail
+visit under the extended function environment and carries the recording
+through `leave` and the enclosing expression.
+
+The gate checks that `{ self }` belongs to this family. The selected
+recursive getter `{ self }.test` translates, and the receiver alone
+exhausts fuel at 2 and succeeds at 3 under the installed signature.
+The gate verified 1,035 expression axiom reports. All 1,102 required
+imports are reachable from the preceding build targets. The sketch
+retains 14 named obligations, including other computed receivers under
+`derivedField`.
 
 ### Checkpoint 302, ordinary getter return conversions
 

@@ -14,18 +14,43 @@ variable {st b a : St} {rs : BodyLimits.RequestRoots st} {c : Cx} {i k n j : Nat
   {s : Span} {x : SExpr} {f : Ident} {Φ : FnTyEnv} {Γ : TyEnv} {ρ : Ty} {y : V}
 
 /-- Named projections have nominal bases, so their checks exclude a
-conversion. A tuple can contain a convertible component. -/
-inductive ReplayOperand (b : St) (c : Cx) : SExpr → Prop where
-  | direct {e} (seen : BodyRecords.DirectOperand b e) : ReplayOperand b c e
-  | stored {e} {f : Ident} {s} (base : ReplayOperand b c e)
+conversion. The checker state changes on entry to an empty block,
+while the translator keeps its lexical context. -/
+inductive ReplayOperand : St → Cx → SExpr → Prop where
+  | direct {b c e} (seen : BodyRecords.DirectOperand b e) : ReplayOperand b c e
+  | stored {b c e} {f : Ident} {s} (base : ReplayOperand b c e)
       (absent : c.resAtRec c.unit f.span = none) : ReplayOperand b c (.mk (.field e f) s)
-  | component {e idx pos s} (base : ReplayOperand b c e) :
+  | component {b c e idx pos s} (base : ReplayOperand b c e) :
       ReplayOperand b c (.mk (.component e idx pos) s)
+  | block {b c u e p s} (enter : Check.enter.run b = .ok ((),u))
+      (tail : ReplayOperand u c e) : ReplayOperand b c (.mk (.block (.mk [] e p)) s)
 
 theorem ReplayOperand.regular (seen : ReplayOperand b c x) : immediate c x = false := by
   cases seen with
   | direct h => cases h <;> simp [immediate, _root_.Surface.Expr.k]
-  | stored | component => simp [immediate, _root_.Surface.Expr.k]
+  | stored | component | block => simp [immediate, _root_.Surface.Expr.k]
+
+/-- The retry scanner enters the block at the paid budget and
+visits its tail one step later. Neither scope has a fixed root depth. -/
+theorem replayBlockScan {p}
+    (scan : Scanned j c n (.value (.mk (.block (.mk [] x p)) s))) :
+    ∃ m, n - charge c s = m+2 ∧ Scanned (j-2) c m (.value x) := by
+  obtain ⟨q,same,ok,close⟩ := BodyRecords.openScan scan
+  cases j with
+  | zero => contradiction
+  | succ j =>
+    obtain ⟨_,_,rest⟩ := splitRun ok
+    obtain ⟨_,_,passed⟩ := splitRun rest
+    change BodyLimits.Failure.visit j q (n - charge q s - 1)
+      (.block false (.mk [] x p)) = .ok () at passed
+    cases j with
+    | zero => contradiction
+    | succ j =>
+      obtain ⟨m,paid⟩ := Nat.exists_eq_succ_of_ne_zero
+        (show n - charge q s - 1 ≠ 0 by intro h; rw [h] at passed; contradiction)
+      rw [paid] at passed
+      rw [same] at paid
+      exact ⟨m,by omega,close j m (.value x) passed⟩
 
 private theorem replayExpected {q : BodyLimits.ScanCx}
     (seen : ReplayOperand b c x) (same : q.toCx = c)
@@ -393,13 +418,52 @@ theorem Enclosed.nominalPlain {g model id}
     rw [ty] at pair
     exact (BodyRecords.nominalSource pair.source).elim
 
+/-- A block without statements still enters and leaves a checker
+scope. Replay its tail at that entry and transport the later writes
+through the leave and the enclosing expression's own recording. -/
+theorem ReplayOperand.blockProjection {g model p u}
+    (enter : Check.enter.run b = .ok ((),u))
+    (ih : ProjectionReplay rs u c Γ Φ x)
+    (checked : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c) :
+    ProjectionReplay rs b c Γ Φ (.mk (.block (.mk [] x p)) s) := by
+  intro i y a ρ j n k mark atSite run later layout scan room
+  apply readyOfValue (by simp [_root_.Surface.Expr.k])
+  apply atSite.replayValue checked selected frame run layout scan room
+  intro m fuel enough skip
+  obtain ⟨d,r,z,rfl,trace⟩ := traceExpr run
+  have raw := trace.body
+  cases d with
+  | zero => rw [Check.exprBodyAt] at raw; contradiction
+  | succ d =>
+    obtain ⟨h,_,mid,rfl,start,child,leave⟩ := emptyBlockRun raw
+    rw [enter] at start
+    cases start
+    have edge := atSite.anchored.blockChild enter (.tailValue (n := n))
+    obtain ⟨k',cost,seen⟩ := replayBlockScan scan
+    obtain ⟨l,rfl⟩ : ∃ l, fuel = l+2 := ⟨fuel-2,by omega⟩
+    have post := ((BodyHistory.Pass.Safe.leave.progress (b := true) leave).during).trans
+      ((BodyRecords.bodyInterval trace).trans later)
+    rw [trace.resultEq] at layout
+    obtain ⟨term,ok⟩ := (ih (mark := m) (k := l) edge child post layout seen (by omega)).1
+    refine ⟨term,?_⟩
+    rcases skip with plain | rfl
+    · exact BodyStmt.valueBlock p s plain (BodyStmt.valueNil ok)
+    have marked : (some (c.unit,s.lo,s.hi) != some (c.unit,s.lo,s.hi)) = false := by simp
+    rw [tr.eq_def]
+    simp only [marked,Bool.false_eq_true,↓reduceIte]
+    split <;> exact BodyStmt.valueNil ok
+
 theorem ReplayOperand.ready {g model} (chain : ReplayOperand b c x)
     (checked : Check.checkModel g model true = .ok st)
     (selected : BodyLimits.roots st = .ok rs) (frame : Frame st b Γ c)
     (facts : VisitFacts b st c.unit) : ProjectionReplay rs b c Γ Φ x := by
   induction chain with
   | direct leaf => exact directProjection leaf checked selected frame facts
-  | component base ih => exact base.componentProjection ih checked selected frame
-  | stored base absent ih => exact base.storedProjection absent ih checked selected frame facts
+  | component base ih => exact base.componentProjection (ih frame facts) checked selected frame
+  | stored base absent ih => exact base.storedProjection absent (ih frame facts) checked selected frame facts
+  | block enter _ ih =>
+    exact blockProjection enter (ih (frame.entered enter)
+      (facts.advance (BodyHistory.Pass.Safe.enter.progress enter))) checked selected frame
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyExpr
