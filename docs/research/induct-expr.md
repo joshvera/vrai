@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 473
+# F0019 expression induction, #440 checkpoint 474
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,16 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 474, Set inclusion from the shared fuel induction
+
+`Smaller.nonScalar` uses the inferred layout from the actual pair
+order to select the set branch. Both ordinary replay and replay under
+the right-set temporary now come from `Smaller.children`. This removes
+the general subset case from `ComparisonRest`. For equality and set
+inclusion the residual comparison is the left-first inner sibling
+whose expected wrapper would write a conversion. The gate checks
+1,433 reports. Twelve obligations remain.
 
 ### Checkpoint 473, Paired operands under generated bindings
 

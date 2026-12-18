@@ -3593,14 +3593,12 @@ theorem Smaller.comparison {domain t}
 def ComparisonForm (x : SExpr) : Prop :=
   ∃ op l r s, x = .mk (.binary op l r) s ∧ ComparisonOp op
 
-/-- The remaining comparisons either need the deeper subset context,
-or an inner sibling whose missing wrapper would record a conversion. -/
+/-- Only a left-first comparison whose missing sibling wrapper
+would record a conversion still needs a comparison step. -/
 inductive ComparisonRest (d : Nat) (b : St) (w : Option Check.Ty) (v : V) (z : St) :
     SExpr → Prop where
   | other {x : SExpr} (outside : ¬ ComparisonForm x) : ComparisonRest d b w v z x
-  | subset {l r s t} (visit : ComparisonVisit d b w v z (.mk (.binary .le l r) s) (.set t)) :
-      ComparisonRest d b w v z (.mk (.binary .le l r) s)
-  | sibling {op l r s i raw a p other mid lv rv u} (kind : EqualityOp op)
+  | sibling {op l r s i raw a p other mid lv rv u} (kind : ComparisonOp op)
       (levels : d = i+6) (trace : Trace (i+4) b (.mk (.binary op l r) s) w raw a v z)
       (pair : (Check.pairAt (i+1) l r).run b = .ok ((p,other),mid))
       (post : (Check.binaryValuesAt (i+1) op p other s).run mid = .ok (raw,a))
@@ -3624,34 +3622,34 @@ theorem Smaller.nonScalar {domain}
   | succ j =>
     cases visit with
     | @checked op l r s i raw a p y mid kind levels trace out pair post =>
-      rcases kind with equal | rfl
-      case inr =>
-        obtain ⟨t,eq⟩ := subsetDomain post other
-        have visit : ComparisonVisit d b w v z (.mk (.binary .le l r) s) p.ty :=
-          .checked (.inr rfl) levels trace out pair post
-        rw [eq] at visit
-        exact .inr (.subset visit)
       have finish {lv rv} (runs : PairRuns i b l r lv rv mid)
-          (same : LayoutEq lv.ty rv.ty) : Ready k Φ Γ c (.mk (.binary op l r) s) τ := by
+          (same : LayoutEq lv.ty rv.ty) (inferred : LayoutEq lv.ty p.ty) :
+          Ready k Φ Γ c (.mk (.binary op l r) s) τ := by
         have layout := trace.intrinsicLayout.trans input.layout
         rw [out] at layout
         cases Option.some.inj (show some Ty.bool = some τ from layout)
         have result : BinaryResult d b w v z l r i mid (.mk (.binary op l r) s) :=
-          .checked levels (.inr (.inl (.inl equal))) trace pair post
+          .checked levels (.inr (.inl kind)) trace pair post
         obtain ⟨one,two⟩ := runs.inputs result ((input.region.body trace).beforeBinary post)
+        have read := input.region.resultLayout input.run input.layout
         rw [site.context input]
-        exact PairInput.equality equal one two same (input.region.resultLayout input.run input.layout)
-          input.pairs seen (ih.children site input seen)
+        rcases kind with equal | rfl
+        · exact PairInput.equality equal one two same read input.pairs seen
+            (ih.children site input seen)
+        obtain ⟨t,eq⟩ := subsetDomain post other
+        rw [eq] at inferred
+        exact PairInput.subset one two same inferred read input.pairs seen
+          (ih.children site input seen) (fun _ => ih.children site input seen)
       cases BodyStmt.Binary.siblings pair with
-      | right order rhs lhs same _ => exact .inl (finish (.right order rhs lhs) same)
-      | @left lv rv u order lhs inner ok _ =>
+      | right order rhs lhs same inferred => exact .inl (finish (.right order rhs lhs) same inferred)
+      | @left lv rv u order lhs inner ok inferred =>
         cases need : Check.needsCoerce rv.ty (Check.siblingTy lv.ty) with
-        | true => exact .inr (.sibling equal levels trace pair post other order lhs inner ok need)
+        | true => exact .inr (.sibling kind levels trace pair post other order lhs inner ok need)
         | false =>
           obtain ⟨_,_,_,cost,_⟩ := traceExpr lhs
           have rhs := siblingExpected inner (by omega) ok need
           exact .inl (finish (.left order lhs rhs)
-            (fun _ _ => ((compatibleLayout ok).trans siblingLayout).symm))
+            (fun _ _ => ((compatibleLayout ok).trans siblingLayout).symm) inferred)
 
 inductive OrderedForm : SExpr → Prop where
   | range {l r closed s} : OrderedForm (.mk (.range l r closed) s)
