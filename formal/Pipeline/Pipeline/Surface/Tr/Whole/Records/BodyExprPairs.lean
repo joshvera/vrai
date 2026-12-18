@@ -442,6 +442,27 @@ theorem joinedState {u} (h : (Check.pairCheckedV v y sp).run s = .ok ((p,q),u)) 
   obtain ⟨_,rfl⟩ := compatibleRun ok
   split at done <;> cases done <;> rfl
 
+/-- A Boolean first operand determines the sibling context exactly.
+Checking the right operand against Bool adds no conversion or write. -/
+theorem booleanRhs (run : (Check.pairRhsAt d v x).run s = .ok ((p,q),z))
+    (ty : v.ty = .bool) :
+    ∃ u, (Check.exprAt d x (some .bool)).run s = .ok (u,z) := by
+  cases d with
+  | zero => rw [Check.pairRhsAt] at run; contradiction
+  | succ d =>
+    rw [Check.pairRhsAt.eq_def] at run
+    obtain ⟨y,a,inner,join⟩ := bindRun run
+    cases joinedState join
+    have ok := (checkedPair join).1
+    simp only [ty,Check.siblingTy] at inner ok
+    have right : y.ty = .bool := by
+      cases h : y.ty <;> rw [h] at ok <;> first | rfl | contradiction
+    refine ⟨y,?_⟩
+    rw [Check.exprAt.eq_def]
+    dsimp only
+    rw [StateT.run_bind,inner,BodyHistory.okBind]
+    exact sameExpected ok (by rw [right]; exact ⟨rfl,rfl,rfl⟩)
+
 /-- The result pair may use an erased common type. It still has
 the layout of the first value supplied to pairCheckedV. -/
 theorem joinedLeftLayout {u} (h : (Check.pairCheckedV v y sp).run s = .ok ((p,q),u)) :

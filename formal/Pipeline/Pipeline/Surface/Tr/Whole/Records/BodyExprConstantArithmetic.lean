@@ -601,6 +601,50 @@ theorem ConstantNumber.bitwise (step : ConstantNumber q (.mk (.binary op l r) s)
       obtain ⟨left,rl⟩ := lhs.number layout
       exact ⟨bitsLayout layout ty,read,left,rl,(rhs.number layout).1⟩
 
+/-- Only the first operand is checked without a hint in all orders.
+A Boolean result for that visit fixes the other operand's layout. -/
+def BoolCheck (x : SExpr) : Prop :=
+  ∀ {d b v z}, (Check.exprAt d x none).run b = .ok (v,z) → v.ty = .bool
+
+def BooleanOperand (q : ScanCx) (x : SExpr) : Prop :=
+  ConstantBoolRun q x .bool ∧ RecordedLayout q x.sp .bool
+
+theorem ConstantRegion.boolean (reg : ConstantRegion q b z x true)
+    (run : (Check.exprAt d x w).run b = .ok (v,z))
+    (good : Index.Good (Index.extent b) w)
+    (layout : Front.lay q.st Front.layDepth v.ty = some .bool) : BooleanOperand q x := by
+  have hit := reg.resultLayout run layout
+  exact ⟨.actual run good reg hit,hit⟩
+
+theorem ConstantBoolRun.paired {p y}
+    (order : PairOrder d b l r p y z)
+    (reg : ConstantRegion q b z (.mk (.binary op l r) s) false)
+    (left : BoolCheck l) (right : BoolCheck r) :
+    BooleanOperand q l ∧ BooleanOperand q r := by
+  cases order with
+  | left _ lhs rest =>
+    have ty := left lhs
+    obtain ⟨_,rhs⟩ := booleanRhs rest ty
+    obtain ⟨one,two⟩ := reg.split .binary (BodyLayout.Operand.interval lhs Index.Good.none)
+      (BodyLayout.Operand.interval rhs (wantBool _))
+    obtain ⟨_,_,_,_,trace⟩ := traceExpr rhs
+    exact ⟨one.boolean lhs Index.Good.none (by rw [ty]; rfl),
+      two.boolean rhs (wantBool _) trace.boolLayout⟩
+  | inferred _ rhs lhs =>
+    have ty := right rhs
+    rw [ty] at lhs
+    obtain ⟨one,two⟩ := reg.reverse .binary (BodyLayout.Operand.interval rhs Index.Good.none)
+      (BodyLayout.Operand.interval lhs (wantBool _))
+    obtain ⟨_,_,_,_,trace⟩ := traceExpr lhs
+    exact ⟨one.boolean lhs (wantBool _) trace.boolLayout,
+      two.boolean rhs Index.Good.none (by rw [ty]; rfl)⟩
+  | literal _ rhs lhs join =>
+    cases joinedState join
+    obtain ⟨one,two⟩ := reg.reverse .binary (BodyLayout.Operand.interval rhs Index.Good.none)
+      (BodyLayout.Operand.interval lhs Index.Good.none)
+    exact ⟨one.boolean lhs Index.Good.none (by rw [left lhs]; rfl),
+      two.boolean rhs Index.Good.none (by rw [right rhs]; rfl)⟩
+
 theorem ConstantBoolRun.comparison
     (step : ConstantBoolRun q (.mk (.binary op l r) s) τ)
     (kind : NumericComparison op) (numeric : ConstantArithmeticChain l) :

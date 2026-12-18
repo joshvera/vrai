@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 369
+# F0019 expression induction, #440 checkpoint 370
 
 ## Accepted interface change, unmarked nested Nat returns
 
@@ -435,6 +435,15 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 370, Boolean operands in either checker order
+
+`booleanRhs` turns the inner sibling visit into an expected Boolean
+check at the same exit, using the compatibility proof from the join.
+`ConstantBoolRun.paired` splits the recording interval in the order
+the checker used, then returns both visits and their recorded Boolean
+layouts in source order. The input `BoolCheck` concerns only visits
+that receive no expected type.
 
 ### Checkpoint 369, bitwise AND and OR on numeric constants
 
