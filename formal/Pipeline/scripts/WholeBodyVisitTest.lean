@@ -1,5 +1,6 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
 import Pipeline.Surface.Tr.Whole.Records.BodyPathWrite
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
@@ -631,6 +632,24 @@ theorem constantValueLimit {c : BodyLimits.ScanCx} {d : Nat} {key : String}
   let path : _root_.Surface.Path := ⟨[⟨"K",2,3⟩],⟨2,3⟩⟩
   let start := emptyContext.st
   let x := Expr.mk (.int 7) ⟨40,41⟩
+  -- Force the declaration schedule to follow a forward dependency.
+  let dep := Item.const ⟨⟨"N",0,1⟩,natName,some (.mk (.path path) ⟨2,3⟩),⟨0,4⟩⟩
+  let k : Ident := ⟨"K",10,11⟩
+  let source := fun value => Item.const ⟨k,natName,value,⟨9,43⟩⟩
+  let declared := fun value entries =>
+    let unit : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨[dep,source value]⟩ }
+    (Check.declareConsts false).run {start with units := #[unit], model := { start.model with entries }}
+  for fromModel in [false,true] do
+    let .ok (_,checked) := declared (if fromModel then none else some x)
+        (if fromModel then [.const k x ⟨50,60⟩] else [])
+      | throw <| IO.userError "forward constant reference did not check"
+    let some row := checked.consts.get? "K"
+      | throw <| IO.userError "referenced constant is missing"
+    unless row.fromModel == fromModel && row.value.isSome &&
+        ((checked.consts.get? "N").bind (·.value)).isSome do
+      throw <| IO.userError "constant schedule lost a value or its owner"
+  let .error _ := declared none []
+    | throw <| IO.userError "constant without a value passed declaration checking"
   let item := { (default : Check.ConstDef) with value := some x, valueUnit := 1 }
   let st := { start with
     units := #[default,default]
@@ -1240,7 +1259,8 @@ end Bindings
     ``BodyHistory.Pass.ResFrame.specialized, ``BodyHistory.Pass.ResFrame.note,
     ``BodyHistory.Pass.ResFrame.Wrote.later, ``BodyHistory.callableInterval,
     ``MatchSlot.actionAfter, ``MatchSlot.valueAfter, ``expressionInterval,
-    ``BodyHistory.Slots.visitKeys, ``BodyHistory.Slots.ordinaryExcludes,
+    ``ConstantRows.declared,
+    ``BodyHistory.Slots.Outside.plain, ``BodyHistory.Slots.Vacant.same,
     ``BodyHistory.Slots.Vacant.note, ``BodyHistory.Slots.preserveWhen,
     ``BodyHistory.Slots.Chain.vacant, ``BodyHistory.Slots.ordinaryVacant,
     ``PathVisit.resOwner, ``PathVisit.inDecl, ``PathVisit.constOwner,
@@ -1320,6 +1340,8 @@ end Bindings
     ``Requirements.inputRun, ``GuardRest.follow, ``OpenVisit.missingRecord, ``nestedCallLimit,
     ``initialGuardTry, ``predicateLetTry, ``nextMapPick,
     ``guardFailure, ``RequestLimit.rejects, ``visitFailure, ``guardReads]
+  unless names.eraseDups.length == names.length do
+    throwError "duplicate theorem in body visit axiom audit"
   for name in names do
     for ax in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
