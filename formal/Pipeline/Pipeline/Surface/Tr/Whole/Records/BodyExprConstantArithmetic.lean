@@ -195,6 +195,17 @@ theorem NumericChecks.sub (left : NumericChecks l) :
       exact left.spine tree
   · exact left.spine tree
 
+/-- XOR and the two shifts have a fixed-width result of the same
+source type as both operands, in either checker order. -/
+theorem ScalarOp.bitsRun (kind : ScalarOp op false)
+    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
+    ∃ i, d = i+3 ∧ (∃ sign width, v.ty = .bv sign width) ∧ CheckedPair i b l r v.ty := by
+  obtain ⟨i,t,depth,out,pair⟩ := scalarRun kind body
+  change Check.isBv t = true ∧ v.ty = t at out
+  obtain ⟨bits,rfl⟩ := out
+  refine ⟨i,depth,?_,pair⟩
+  cases eq : v.ty <;> rw [eq] at bits <;> first | contradiction | exact ⟨_,_,rfl⟩
+
 /-- Numeric literal trees, including typed subtraction. -/
 inductive ConstantArithmeticChain : SExpr → Prop where
   | digits {kind sp} (lit : ScanLiteral kind) : ConstantArithmeticChain (.mk kind sp)
@@ -203,30 +214,46 @@ inductive ConstantArithmeticChain : SExpr → Prop where
       ConstantArithmeticChain (.mk (.unary .neg (.mk (.bitVec text) p)) sp)
   | binary {op l r sp} (kind : Arithmetic op) (left : ConstantArithmeticChain l)
       (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
+  | bitwise {op l r sp} (kind : ScalarOp op false) (left : ConstantArithmeticChain l)
+      (right : ConstantArithmeticChain r) : ConstantArithmeticChain (.mk (.binary op l r) sp)
   | sub {l r sp} (left : ConstantArithmeticChain l) (right : ConstantArithmeticChain r) :
       ConstantArithmeticChain (.mk (.binary .sub l r) sp)
 
-/-- For a subtraction chain, the left operand may itself be a skipped
-prefix. All other numeric constructors require a full check. -/
-theorem ConstantArithmeticChain.checks (chain : ConstantArithmeticChain x) : NumericChecks x := by
-  induction chain
-  case sub left _ il _ => exact il.sub
-  all_goals
-    rintro d w b v z (run | tree)
-    case inr =>
-      have same := spineSame tree
-      first | contradiction | cases ‹ScanLiteral _› <;> contradiction | cases ‹Arithmetic _› <;> contradiction
-    obtain ⟨i,_,_,_,trace⟩ := traceExpr run
+private theorem numericFull
+    (single : sameLeft .sub x ≠ true)
+    (numeric : ∀ {d w b v z}, (Check.exprBodyAt (d+1) x w).run b = .ok (v,z) →
+      ∃ t, scalar v.ty = some t) : NumericChecks x := by
+  rintro d w b v z (run | tree)
+  · obtain ⟨i,_,_,_,trace⟩ := traceExpr run
     rw [trace.scalarEq]
     have body := trace.body
     cases i with
     | zero => rw [Check.exprBodyAt] at body; contradiction
-    | succ i =>
-      first
-      | exact numericScalar (by trivial) body
-      | exact numericScalar (by cases ‹ScanLiteral _› <;> trivial) body
-      | obtain ⟨_,ty,_⟩ := arithmeticRun ‹Arithmetic _› body
-        exact ⟨_,ty⟩
+    | succ i => exact numeric body
+  · exact (single (spineSame tree)).elim
+
+/-- For a subtraction chain, the left operand may itself be a skipped
+prefix. All other numeric constructors require a full check. -/
+theorem ConstantArithmeticChain.checks (chain : ConstantArithmeticChain x) : NumericChecks x := by
+  induction chain with
+  | sub _ _ il _ => exact il.sub
+  | digits lit =>
+    apply numericFull (by cases lit <;> intro h <;> contradiction)
+    exact fun run => numericScalar (by cases lit <;> trivial) run
+  | suffix | minusSuffix =>
+    apply numericFull (by intro h; contradiction)
+    exact fun run => numericScalar (by trivial) run
+  | binary kind _ _ _ _ =>
+    apply numericFull (by cases kind <;> intro h <;> contradiction)
+    intro _ _ _ _ _ run
+    obtain ⟨_,ty,_⟩ := arithmeticRun kind run
+    exact ⟨_,ty⟩
+  | bitwise kind _ _ _ _ =>
+    apply numericFull (by cases kind <;> intro h <;> contradiction)
+    intro _ _ _ _ _ run
+    obtain ⟨_,_,⟨_,_,ty⟩,_⟩ := kind.bitsRun run
+    rw [ty]
+    exact ⟨_,rfl⟩
 
 /-- Equality and less-or-equal allow nonscalar inputs in general.
 Recover the scalar type from the checked left operand itself. -/
@@ -533,17 +560,6 @@ theorem ConstantRegion.beforeBinary {p y}
   intro child cost proper keep
   exact reg.vacant (y := child) cost proper fun h room =>
     ((Slots.step d).binaryValuesAt _ _ _ _ (keep h room) post).1
-
-/-- XOR and the two shifts have a fixed-width result of the same
-source type as both operands, in either checker order. -/
-theorem ScalarOp.bitsRun (kind : ScalarOp op false)
-    (body : (Check.exprBodyAt (d+1) (.mk (.binary op l r) s) w).run b = .ok (v,z)) :
-    ∃ i, d = i+3 ∧ (∃ sign width, v.ty = .bv sign width) ∧ CheckedPair i b l r v.ty := by
-  obtain ⟨i,t,depth,out,pair⟩ := scalarRun kind body
-  change Check.isBv t = true ∧ v.ty = t at out
-  obtain ⟨bits,rfl⟩ := out
-  refine ⟨i,depth,?_,pair⟩
-  cases eq : v.ty <;> rw [eq] at bits <;> first | contradiction | exact ⟨_,_,rfl⟩
 
 /-- The operator has a real recording even inside arithmetic or
 subtraction. Keep the actual order and exit of the paired checks. -/

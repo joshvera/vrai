@@ -36,6 +36,19 @@ theorem constantMixedArithmetic {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
   apply ConstantArithmeticChain.replay
   exact .binary .add (.binary .add .suffix (.digits .pos)) (.binary .rem (.digits .pos) .suffix)
 
+-- The XOR infers its left literal from the right. Both shifts then
+-- check their counts against the width of the preceding result.
+open Surface Pipeline.Surface.Tr TypedTLA in
+theorem constantShiftChain {q key item} {Φ : FnTyEnv} {Γ : TyEnv}
+    {a b c d e f g : Span} {text : String} :
+    let mixed := Expr.mk (.binary .xor (.mk (.int 1) a) (.mk (.bitVec text) b)) c
+    let shifted := Expr.mk (.binary .shl mixed (.mk (.int 2) d)) e
+    NumberReplay q key item Φ Γ (.mk (.binary .shr shifted (.mk (.int 1) f)) g) := by
+  intro mixed shifted
+  apply ConstantArithmeticChain.replay
+  exact .bitwise .shr (.bitwise .shl (.bitwise .xor (.digits .pos) .suffix) (.digits .pos))
+    (.digits .pos)
+
 -- The first pair obtains its width from the suffix on the right.
 -- The next subtraction reuses the accumulator without a prefix slot.
 open Surface Pipeline.Surface.Tr TypedTLA in
@@ -812,6 +825,7 @@ example (c : Cx) (visit : Nat → Expr → Prop) (pat : Pattern) (p s : Span) (b
     ``ScalarOperand.layout,
     ``ScalarOperand.number,
     ``ConstantArithmeticChain.checks,
+    ``constantShiftChain,
     ``constantSubtractionChain,
     ``ConstantArithmeticChain.numeric,
     ``NumericComparison.body,
