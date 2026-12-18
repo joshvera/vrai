@@ -2276,6 +2276,14 @@ body. `formulaAction` uses the step branch, including its probes.
 The control extracts both inputs from one supported closure occurrence
 and reads the slot after the actual action run.
 
+## Checkpoint 174
+
+Index model inputs by the current unit, keeping the protected site
+fixed. `ModelInputs.formula` follows the actual formula registration,
+runs the recursive proof on its tail in the declared unit and restores
+the caller's unit. The control reads the ordinary name after a fairness
+reference at smaller fuel.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

@@ -1174,6 +1174,21 @@ example {u sp ps body loc state} {s t : Check.St}
   obtain ⟨args,action⟩ := Good.takeExprKind_closure src.ofExpr
   exact ((formulaAction state args action) start checked).1.protectedSite
 
+-- Cross-unit fairness reference. The recursive check is at the
+-- registration's home, while the watched name stays in the caller.
+open BodyHistory.Slots in
+example {u unit sp name f n ty d} {s t : Check.St}
+    (h : ModelInputs u sp s u)
+    (found : s.callables.get? name = some (.formula f true unit))
+    (run : (Check.inUnit unit (Check.fairnessInAt n (Check.blockTail f.body) ty (d+1))).run s =
+      .ok ((),t))
+    (ih : ∀ e, Good ((ordinaryName u sp).home unit) e →
+      ∀ z, (Check.fairnessInAt n e ty (d+1)).run {s with cur := unit} = .ok ((),z) →
+      ModelInputs u sp {s with cur := unit} unit → ModelInputs u sp z unit) :
+    t.cur = u ∧ t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have after := h.formula (check := fun e => Check.fairnessInAt n e ty (d+1)) found run ih
+  exact ⟨after.initial.cur,after.initial.protectedSite⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2944,6 +2959,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``directFormulas, ``modelInputs,
     ``ModelInputs.progress, ``ModelInputs.step, ``modelCallable, ``modelBehavior, ``modelActions, ``modelExpectation, ``modelNoStates,
     ``formulaFunction, ``formulaAction,
+    ``ModelInputs.switch, ``ModelInputs.inUnit, ``ModelInputs.formula,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

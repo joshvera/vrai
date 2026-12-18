@@ -724,8 +724,8 @@ theorem directFormulas (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
 
 /-- Inputs to model lowering for either kind of recorded visit.
 The direct-block premise is used only for an actual direct job. -/
-structure ModelInputs (u : Nat) (sp : Span) (s : St) : Prop where
-  initial : State (ordinaryName u sp) s
+structure ModelInputs (u : Nat) (sp : Span) (s : St) (unit : Nat := 0) : Prop where
+  initial : State ((ordinaryName u sp).home unit) s
   log : FormulaLog s s
   formulas : ∀ name f b j, s.callables.get? name = some (.formula f b j) →
     Good ((ordinaryName u sp).home j) f.body
@@ -749,18 +749,18 @@ theorem modelInputs (p : Phases w) (selected : BodyLimits.roots st = .ok rs)
 /-- A committed continuation sees the updated state and only formulas
 that were already registered at its input. No equality of the full
 callable tables is required when the checker queues new methods. -/
-theorem ModelInputs.progress {s t : St} (initial : ModelInputs u sp s)
+theorem ModelInputs.progress {s t : St} {unit} (initial : ModelInputs u sp s unit)
     (eff : Pass.Progress true s t) (nd : t.callableOrder.Nodup)
-    (held : State (ordinaryName u sp) t) : ModelInputs u sp t := by
+    (held : State ((ordinaryName u sp).home unit) t) : ModelInputs u sp t unit := by
   have log := initial.log.progress eff nd
   exact ⟨held,⟨log.ledger,log.signatures,fun _ _ _ _ => id⟩,
     fun k f b j hit => initial.formulas k f b j (log.previous k f b j hit)⟩
 
-theorem ModelInputs.step {s t : St} {α : Type} [Support α] {work : Check.M α} {x}
-    (initial : ModelInputs u sp s) (run : work.run s = .ok (x,t))
+theorem ModelInputs.step {s t : St} {α : Type} [Support α] {work : Check.M α} {x unit}
+    (initial : ModelInputs u sp s unit) (run : work.run s = .ok (x,t))
     (nd : t.callableOrder.Nodup) (effects : Pass.Safe work)
-    (safe : Slots.Safe (ordinaryName u sp) work) :
-    ModelInputs u sp t ∧ Good (ordinaryName u sp) x := by
+    (safe : Slots.Safe ((ordinaryName u sp).home unit) work) :
+    ModelInputs u sp t unit ∧ Good ((ordinaryName u sp).home unit) x := by
   obtain ⟨held,out⟩ := safe initial.initial run
   exact ⟨initial.progress (effects.progress run) nd held,out⟩
 
