@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtWindowEntry
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtFlatScope
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTagModel
@@ -1039,14 +1040,18 @@ theorem leafBody {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endStat
 open Guard.Observed RecordingFrame in
 /-- Remaining recording obligations at the boundaries of the match.
 All source arms run in the checker, even those skipped by dispatch. -/
-structure MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
-    (arms : List _root_.Surface.Arm) : Prop where
+structure MatchSteps (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
+    (arms : List _root_.Surface.Arm) (f : Slots.Focus) : Prop where
   calls : ∀ p e loc, _root_.Surface.Arm.mk p e loc ∈ arms →
-    ∃ f : Slots.Focus, Active f b ∧ ∀ sp, Charged sp p →
+    ∀ sp, Charged sp p →
       ArmCalls cx sp f d (checkDepth-3) arms ∧
       (Slots.ByRole.Apart sp (BodyLimits.Occurrence.visit ((checkDepth-3)+1) (.expr x)) .pattern →
         Walks (policy cx sp) f (Check.exprAt d x none)) ∧
       Interval cx sp (BodyEntry.recordingStart cx.st) b ∧ Interval cx sp m cx.st
+
+def MatchIntervals (cx : Cx) (d : Nat) (b m : St) (x : SExpr)
+    (arms : List _root_.Surface.Arm) : Prop :=
+  ∃ f : Slots.Focus, RecordingFrame.Active f b ∧ MatchSteps cx d b m x arms f
 
 theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fuel endState}
     {base : Cx} {y result : V} {start : St}
@@ -1062,7 +1067,8 @@ theorem MatchIntervals.row {rs : BodyLimits.RequestRoots st} {act dep xs tail fu
     (mem : _root_.Surface.Arm.mk p e loc ∈ arms)
     (row : BodyExpr.RowAt d arms y.ty raw.ty a w p e u z hint) :
     ArmIntervals cx d u z p := by
-  obtain ⟨f,active,calls⟩ := intervals.calls p e loc mem
+  obtain ⟨f,active,steps⟩ := intervals
+  have calls := steps.calls p e loc mem
   obtain ⟨_,inner,meet,_⟩ := trace.continuation
   exact ArmIntervals.ofSchedule (level := checkDepth-3) first schedule row
     (Guard.Observed.selectedSlotRoom selected here slot) active
@@ -1356,7 +1362,8 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
     (budget : n-charge c s ≤ fuel)
     (skip : c.wantAtRec c.unit s = none ∨ mark = some (c.unit,s.lo,s.hi))
     (output : lay st layDepth v.ty = some τ)
-    (intervals : MatchIntervals (scanCx c) d start z x arms) :
+    (steps : MatchSteps (scanCx c) d start z x arms
+      ⟨BodyQuant.wantAddress c s none,Slots.Mode.ofState start⟩) :
     ∃ term, tr (n-charge c s) .empty Γ { c with met := mark }
       (.mk (.match_ x arms) s) = .ok ⟨τ,term⟩ := by
   obtain ⟨i,r,m,depth,trace⟩ := BodyExpr.traceExpr run
@@ -1369,7 +1376,9 @@ theorem Inputs.translateLet {rs : BodyLimits.RequestRoots st} {act p ann xs tail
   rw [show n-charge c s-1 = n-charge c s-2+1 by omega] at subject plan
   rw [show n-charge c s = n-charge c s-2+2 by omega] at children ⊢
   obtain ⟨term,child,branches⟩ := children.replayLet selected here beginRhs trace frame first
-    schedule scanner subject layout plan (by omega) (by rw [same]; exact intervals)
+    schedule scanner subject layout plan (by omega) (by
+      rw [same]
+      exact ⟨_,Want.activeAt selected here beginRhs run,steps⟩)
   have result := rhsNumericRead run frame (here.rhsSlot selected beginRhs run) output
   have clear := (here.rhsTables selected beginRhs run).visible
   have armsOk := dispatch (c := { c with met := mark }) (term := term) scanner clear layout plan branches

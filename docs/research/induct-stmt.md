@@ -958,6 +958,12 @@ The result read follows from slot survival and the supplied layout.
 The conversion marker, caller frame, fuel bound, recursive translations
 and recording intervals remain inputs to this theorem.
 
+`Want.activeAt` recovers the active recording state immediately after
+the annotation and action probe, before checking the initializer.
+`Inputs.translateLet` uses this state for the scrutinee and every arm.
+`MatchSteps` still requires the role walks and the two outer intervals
+for each charged pattern site.
+
 `ArmIntervals.descend` retains every charged role through expansion,
 including sites nested in a payload. `orderedRoute` pairs the reached
 head with its successful scan and uses `scannedLookup` to discharge
