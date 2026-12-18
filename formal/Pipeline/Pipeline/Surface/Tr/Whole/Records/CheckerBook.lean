@@ -165,19 +165,20 @@ structure Stage (s t : St) (js : List Slot) : Prop where
   tables : Tables s t
   bounds : BoundFrame s t
   plan : constantPlan t = constantPlan s
+  getters : Unique t → Getters s → Getters t
   run : Unique t → ∀ {xs}, Book s xs → Book t (xs ++ js)
 
 theorem Stage.append (a : Stage s t xs) (b : Stage t z ys) : Stage s z (xs ++ ys) := by
   refine ⟨a.trail.trans b.trail,b.cur.trans a.cur,b.flags.trans a.flags,
     b.clear.trans a.clear,a.ledger.trans b.ledger,b.located ∘ a.located,a.tables.trans b.tables,
-    a.bounds.trans b.bounds,b.plan.trans a.plan,?_⟩
+    a.bounds.trans b.bounds,b.plan.trans a.plan,fun d => b.getters d ∘ a.getters (b.trail.unique d),?_⟩
   intro d prev h
   rw [← List.append_assoc]
   exact b.run d (a.run (b.trail.unique d) h)
 
 theorem Progress.stage (e : Progress true s t) : Stage s t [] :=
   ⟨e.toEffect.trail,e.cur,e.flags,e.clear,e.ledger,e.located,e.tables rfl,e.bounds,e.plan,
-    fun d _ h => by rw [List.append_nil]; exact h.effect e.toEffect d⟩
+    fun d => e.getters.valid d.order,fun d _ h => by rw [List.append_nil]; exact h.effect e.toEffect d⟩
 
 theorem Stage.before (e : Progress true s t) (a : Stage t z xs) : Stage s z xs :=
   e.stage.append a
@@ -188,7 +189,7 @@ theorem Stage.after (a : Stage s t xs) (e : Progress true t z) : Stage s z xs :=
 theorem Stage.localUnit {i} (a : Stage {s with cur := i} t xs) :
     Stage s {t with cur := s.cur} xs := by
   refine ⟨⟨⟨a.trail.env.input,a.trail.env.names,a.trail.env.generic⟩,a.trail.order⟩,rfl,a.flags,
-    a.clear,a.ledger,a.located,?_,a.bounds,a.plan,?_⟩
+    a.clear,a.ledger,a.located,?_,a.bounds,a.plan,fun d => a.getters ⟨d.order,d.separate⟩,?_⟩
   · exact (Tables.same (s := s) (t := {s with cur := i}) rfl rfl rfl rfl rfl rfl rfl).trans
       (a.tables.trans (.same rfl rfl rfl rfl rfl rfl rfl))
   intro d prev h
@@ -203,17 +204,27 @@ theorem Stage.register {k c} (v : Valid s j) (eq : key s j.1 j.2 = k)
     (fresh : s.callables.get? k = none) (e : Progress true (putItem s k j) z)
     (shape : Shape j.2.2.2 c) : Stage s (putCall z k c) [j] := by
   have env : Env s z := ⟨e.input,(e.names rfl).1,(e.names rfl).2⟩
-  refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.flags,e.clear,e.ledger,e.located,?_,e.bounds,e.plan,?_⟩
-  · exact (Tables.same (s := s) (t := putItem s k j) rfl rfl rfl rfl rfl rfl rfl).trans
-      ((e.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl))
-  intro d prev h
-  have dz : Unique z := Trail.unique (t := putCall z k c) ⟨⟨rfl,rfl,rfl⟩,List.suffix_refl _⟩ d
   have vz := env.valid.mpr v
   have kz := (env.keyEq _ _).trans eq
-  have holds := e.outside k (by rw [← kz]; exact dz.outside vz)
-  have ready := ((h.putItem (j := j) fresh).effect e.toEffect dz)
-  exact ready.putCall vz kz (holds.1.trans fresh)
-    (holds.2.trans (by simp [putItem])) shape
+  have prior (d : Unique (putCall z k c)) : Unique z :=
+    Trail.unique (t := putCall z k c) ⟨⟨rfl,rfl,rfl⟩,List.suffix_refl _⟩ d
+  have holds (d : Unique (putCall z k c)) :=
+    e.outside k (by rw [← kz]; exact (prior d).outside vz)
+  refine ⟨⟨⟨e.input,env.names,env.generic⟩,e.order⟩,e.cur,e.flags,e.clear,e.ledger,e.located,?_,e.bounds,e.plan,?_,?_⟩
+  · exact (Tables.same (s := s) (t := putItem s k j) rfl rfl rfl rfl rfl rfl rfl).trans
+      ((e.tables rfl).trans (.same rfl rfl rfl rfl rfl rfl rfl))
+  · intro d h
+    have miss := (holds d).1.trans fresh
+    have known : Getters z := e.getters.valid (prior d).order h
+    apply known.transfer (t := putCall z k c) rfl
+    intro key val hit
+    have ne : k ≠ key := by rintro rfl; rw [miss] at hit; contradiction
+    change (z.callables.insert k c).get? key = some val
+    rw [Std.HashMap.get?_insert,ite_eq_right (by simpa using ne),hit]
+  intro d prev h
+  have ready := ((h.putItem (j := j) fresh).effect e.toEffect (prior d))
+  exact ready.putCall vz kz ((holds d).1.trans fresh)
+    ((holds d).2.trans (by simp [putItem])) shape
 
 end Pass
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyHistory

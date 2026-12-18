@@ -38,15 +38,16 @@ structure During (s t : St) : Prop extends Tables s t where
   constants : t.consts = s.consts
   calls : CallFrame s t
   clashes : ClashFrame s t
+  getters : GetterFrame s t
 
 theorem Progress.during (e : Progress true s t) : During s t :=
-  ⟨e.tables rfl,e.clear,e.bounds,e.resolutions,e.constants,e.toEffect.calls,e.clashes⟩
+  ⟨e.tables rfl,e.clear,e.bounds,e.resolutions,e.constants,e.toEffect.calls,e.clashes,e.getters⟩
 
-theorem During.refl (s : St) : During s s := ⟨.refl _,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl⟩
+theorem During.refl (s : St) : During s s := ⟨.refl _,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl⟩
 
 theorem During.trans (a : During s t) (b : During t u) : During s u :=
   ⟨a.toTables.trans b.toTables,b.clear.trans a.clear,a.bounds.trans b.bounds,
-    a.resolutions.trans b.resolutions,b.constants.trans a.constants,a.calls.trans b.calls,a.clashes.trans b.clashes⟩
+    a.resolutions.trans b.resolutions,b.constants.trans a.constants,a.calls.trans b.calls,a.clashes.trans b.clashes,a.getters.trans b.getters b.calls.order⟩
 
 structure Interval (s t : St) (xs : List Visit) : Prop where
   total : During s t
@@ -67,7 +68,7 @@ private theorem queueInterval {n} (run : (queue n).run s = .ok (xs,t))
     run ⟨.refl _,by simp⟩ visits).2
   intro b prev mb ms z _ before job
   have pop : During b {b with pending := ms} :=
-    ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl⟩
+    ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl⟩
   have check : Progress true {b with pending := ms} z :=
     (Safe.job (.instanceOf mb)).progress job
   exact before.append ⟨pop.trans check.during,by
@@ -88,12 +89,55 @@ theorem intervals (p : Phases w) : Interval p.declared st w.visits := by
     (show Pass.Safe Check.markRecursion by unfold Check.markRecursion; checker_effect).progress p.finish
   have out : During w.final st := by
     apply (show ∀ z : St, z = {w.final with effects := st.effects} → During w.final z from ?_) _ w.output
-    rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl⟩
+    rintro z rfl; exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl⟩
   have post := finish.during.trans out
   have endPart : Interval p.defined st p.late :=
     ⟨middle.during.trans (last.total.trans post),
       fun v h => ⟨middle.during.trans (last.cut v h).1,(last.cut v h).2.trans post⟩⟩
   exact (ordinary.append first).append endPart
+
+/-- Getter declarations start empty. Check each install, then keep it
+through both drains, ordinary bodies and model lowering. -/
+theorem registeredGetters (w : History g m st)
+    (selected : BodyLimits.Declaration.Distinct st) : Getters st := by
+  obtain ⟨p⟩ := phases w
+  have distinct := unique selected
+  have declared := (direct p.calls).effect.toEffect.trail.unique ((logs p).1.unique distinct)
+  apply (intervals p).total.getters.valid distinct.order
+  apply (setupWithGetters p.setup).1 declared
+  rw [recordingStartOfStable (w := w) (resolvedInputStability w)]
+  simp [Getters,BodyEntry.recordingStart]
+
+theorem During.getter {o name key ty} (later : During s st)
+    (w : History g m st) (selected : BodyLimits.Declaration.Distinct st)
+    (row : (o,name,key,ty) ∈ s.derived) :
+    ∃ ps, st.callables.get? key = some (.fn ps ty) :=
+  registeredGetters w selected (later.getters.keep row)
+
+theorem derivedFieldRow {o name key ty}
+    (lookup : (Check.derivedField o name).run s = .ok (some (key,ty),t)) :
+    (o,name,key,ty) ∈ t.derived := by
+  unfold Check.derivedField at lookup
+  obtain ⟨_,_,query,ret⟩ := bindRun lookup
+  cases query
+  rw [StateT.run_pure] at ret
+  obtain ⟨l,⟨owner,n,k,res⟩,r,rows,found,_⟩ :=
+    List.findSome?_eq_some_iff.mp (Prod.mk.inj (Except.ok.inj ret)).1
+  dsimp only at found
+  split at found
+  case isFalse => contradiction
+  cases Option.some.inj found
+  rename_i test
+  simp only [Bool.and_eq_true,beq_iff_eq] at test
+  rw [← (Prod.mk.inj (Except.ok.inj ret)).2,rows,test.1,test.2]
+  simp
+
+/-- Consume the exact lookup exposed by the checked field case. -/
+theorem During.derivedField {o name key ty} (later : During s st)
+    (w : History g m st) (selected : BodyLimits.Declaration.Distinct st)
+    (lookup : (Check.derivedField o name).run s = .ok (some (key,ty),s)) :
+    ∃ ps, st.callables.get? key = some (.fn ps ty) :=
+  later.getter w selected (derivedFieldRow lookup)
 
 theorem noOpaque (w : History g m st) : st.opaqueTys = [] := by
   obtain ⟨p⟩ := phases w
@@ -183,7 +227,7 @@ private theorem localEnd {v : Visit} (h : Completed v) :
     obtain ⟨o,i,f⟩ := hdr
     obtain ⟨z,run,rfl⟩ := inUnitEffect (i := unit) (f := Check.defineCallable o i f)
       (s := b) (t := a) (a := ()) h
-    exact ⟨z,run,⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl⟩⟩
+    exact ⟨z,run,⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl⟩⟩
   | instanceOf mb =>
     obtain ⟨z,run,rfl⟩ := inUnitEffect (i := mb.unit)
       (f := Check.withSubst mb.subst (Check.defineMono mb)) (s := b) (t := a) (a := ()) h
@@ -191,7 +235,7 @@ private theorem localEnd {v : Visit} (h : Completed v) :
       StateT.run_pure] at run
     obtain ⟨⟨_,y⟩,good,last⟩ := bindResult run
     cases last
-    exact ⟨y,uncatch good (fun _ => ⟨_,rfl⟩),⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl⟩⟩
+    exact ⟨y,uncatch good (fun _ => ⟨_,rfl⟩),⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl⟩⟩
 
 /-- Both the state before the block and its actual result lie between
 the visit endpoints. The checker restores body, Self and substitution. -/
@@ -239,7 +283,7 @@ theorem callableInterval {v : Visit} {p : Block} (h : Completed v) (pos : blockA
     have actual := uncatch done (fun _ => ⟨_,rfl⟩)
     refine ⟨d,actual,?_⟩
     apply During.trans _ (cleanup.during.trans out)
-    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl⟩
+    exact ⟨.same rfl rfl rfl rfl rfl rfl rfl,rfl,.same rfl rfl,.same rfl rfl rfl,rfl,.same rfl rfl,.same rfl,.same rfl rfl⟩
 
 theorem callableTables {v : Visit} {p : Block} (h : Completed v) (pos : blockAt v = some p) :
     Tables v.before p.start ∧ ∃ z, (checkBlock p.sig p.item).run p.start =
