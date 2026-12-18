@@ -23,7 +23,7 @@ private def entry (x : String) (o : Nat) : ModelEntry :=
 
 -- State::test projects x in the first unannotated let. When a second
 -- binder shadows x, its name and domain have distinct source spans.
-private def sample (bs : List Binder) : Graph :=
+private def sample (bs : List Binder) (nominals : List Item) : Graph :=
   let rhs := Expr.mk (.setOf (.mk (.path (path "x" 389)) ⟨389,390⟩) bs none) ⟨388,442⟩
   let pred : FnItem := ⟨false,.fn,ident "test" 350,some ⟨.move,355,359⟩,[],ty "Bool" 373,
     .mk [.let_ (.mk (.path (path "s" 383)) ⟨383,384⟩) none rhs ⟨379,443⟩]
@@ -41,7 +41,7 @@ private def sample (bs : List Binder) : Graph :=
     .impl { ty := ident "State" 68, typeParams := [], traitPath := none, traitArgs := [],
             tyArgs := [], span := ⟨63,451⟩, items := [init,next,pred] },
     .model ⟨ident "demo" 475,none,[entry "init" 482,entry "next" 510,test],⟨469,580⟩⟩]
-  ⟨"sets.spock",".",["demo"],[("demo",none)],[⟨"sets.spock",some "sets",⟨items⟩⟩]⟩
+  ⟨"sets.spock",".",["demo"],[("demo",none)],[⟨"sets.spock",some "sets",⟨items ++ nominals⟩⟩]⟩
 
 #eval show IO Unit from do
   let binder (i : Nat) : Binder :=
@@ -58,6 +58,12 @@ private def sample (bs : List Binder) : Graph :=
   let mul := Expr.mk (.binary .mul (.mk (.int 2) ⟨408,409⟩) (.mk (.int 3) ⟨412,413⟩)) ⟨408,413⟩
   let hi := Expr.mk (.binary .add (.mk (.int 1) ⟨404,405⟩) mul) ⟨404,413⟩
   let interval := TypeExpr.mk (.range (.mk (.int 1) ⟨400,401⟩) hi true) ⟨400,413⟩
+  let maybe := TypeExpr.mk (.path (path "Option" 630) [ty "Bool" 637]) ⟨630,642⟩
+  let row := Item.struct ⟨ident "Row" 605,[],
+    [⟨ident "a" 611,ty "Bool" 614,⟨611,618⟩⟩,⟨ident "b" 627,maybe,⟨627,642⟩⟩],[],⟨598,644⟩⟩
+  let tag := Item.type ⟨ident "Tag" 655,[],.variant [
+    ⟨ident "Empty" 665,.none,⟨665,670⟩⟩,
+    ⟨ident "Full" 675,.positional [ty "Row" 680],⟨675,684⟩⟩],⟨650,685⟩⟩
   -- For the computed range, recover the generated bound keys from the pattern.
   let cases : List (String × List Binder × Option Check.Ty) := [
     ("single",[binder 396],some .bool), ("shadow",[binder 396,binder 426],some .bool),
@@ -66,9 +72,14 @@ private def sample (bs : List Binder) : Graph :=
     ("listed option",[typed opt,binder 426],some (.option .bool)),
     ("option pair",[typed somePair,binder 426],some (.option (.tuple [.bool,.bool]))),
     ("nested tuple",[typed tuple,binder 426],some (.tuple [.bool,.tuple [.bool,.bool]])),
+    ("nominal row",[typed (ty "Row" 400),binder 426],some (.def_ 1)),
+    ("nominal variant",[typed (ty "Tag" 400),binder 426],some (.def_ 2)),
     ("computed range",[typed interval,binder 426],none)]
   for (label,bs,expected) in cases do
-    let st ← IO.ofExcept ((Check.checkModel (sample bs) "demo" true).mapError (·.msg))
+    let more := match expected with
+      | some (.def_ _) => [row,tag]
+      | _ => []
+    let st ← IO.ofExcept ((Check.checkModel (sample bs more) "demo" true).mapError (·.msg))
     let .ok rs := BodyLimits.roots st | throw <| IO.userError "missing request roots"
     let [test] := rs.tests | throw <| IO.userError "expected one requested predicate"
     let r := test.val
@@ -91,6 +102,11 @@ private def sample (bs : List Binder) : Graph :=
       let .range low high := actual | throw <| IO.userError "expected range keys"
       unless BodyLimits.boundValue c low == some 1 && BodyLimits.boundValue c high == some 7 do
         throw <| IO.userError "expected bounds 1 and 1 + 2 * 3"
+    if let .def_ _ := actual then
+      let some ⟨_,.struct [⟨"a",.bool⟩,⟨"b",.option .bool⟩]⟩ := st.types[1]?
+        | throw <| IO.userError "wrong row fields"
+      let some ⟨_,.variant [⟨"Empty",[]⟩,⟨"Full",[⟨"0",.def_ 1⟩]⟩]⟩ := st.types[2]?
+        | throw <| IO.userError "wrong variant fields"
     if let .mk _ (.type _) _ :: _ :: _ := bs then
       let Γ := Pipeline.Model.selfTy layout
       let σ ← IO.ofExcept (c.lay actual)
@@ -101,12 +117,14 @@ private def sample (bs : List Binder) : Graph :=
       | .map .., .ok xs =>
         -- For each Boolean key, omit it or choose one of four sets.
         unless xs.length == 25 do throw <| IO.userError s!"expected 25 maps, got {xs.length}"
-      | .tuple .., .error msg | .option .., .error msg =>
+      | .tuple .., .error msg | .option .., .error msg | .def_ .., .error msg =>
         if msg == exhausted then throw <| IO.userError s!"listed probe exhausted ({label})"
         let xs ← IO.ofExcept (tyVals 994 .empty Γ c actual σ)
         let count := match actual with
           | .option (.tuple _) => 5
           | .option _ => 3
+          | .def_ 1 => 6
+          | .def_ 2 => 7
           | _ => 8
         unless xs.length == count do
           throw <| IO.userError s!"expected {count} listed values, got {xs.length} ({label})"
@@ -624,7 +642,7 @@ private theorem mixedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Who
   · refine ⟨_,_,_,rfl,?_⟩
     intro t read
     rw [Option.some.inj (read.symm.trans recorded)]
-    exact .map .bool (.set .bool)
+    exact .map (.field .bool) (.set (.field .bool))
   · refine ⟨_,_,_,rfl,_,_,rfl,.set trivial ?_⟩
     simp only [List.mem_singleton,forall_eq]
     exact .atom .boolean trivial
@@ -696,7 +714,7 @@ private theorem listedUnionChildren {p : Input} {rs : RequestRoots p.st} {r : Wh
   · refine ⟨_,_,_,rfl,?_⟩
     intro t read
     rw [Option.some.inj (read.symm.trans recorded)]
-    refine .option (.tuple ?_)
+    refine .field (.option (.tuple ?_))
     simp only [List.mem_cons,List.not_mem_nil,or_false,or_self,forall_eq]
     exact .bool
   · refine ⟨_,_,_,rfl,_,_,rfl,.set trivial ?_⟩
@@ -785,6 +803,30 @@ private theorem scannedNominalVariant {a : BodyLimits.ScanCx} {c : Cx}
   scannedTypeDomain size rfl same lay (nominalInputs same (.inr ⟨_,_,tags⟩) lay
     fun _ state => listedVariantValues hc state row tags)
 
+/-- The declarations and first pattern recording in the nominal
+variant fixture supply the type-domain premise of selectedProjection. -/
+private theorem nominalProjectionDomain {c : Cx}
+    {p : _root_.Surface.Pattern} {te : _root_.Surface.TypeExpr}
+    {record variant : String} {rid vid : Nat}
+    (row : c.st.types[rid]? = some ⟨record,.struct [⟨"a",.bool⟩,⟨"b",.option .bool⟩]⟩)
+    (tags : c.st.types[vid]? = some ⟨variant,
+      .variant [⟨"Empty",[]⟩,⟨"Full",[⟨"0",.def_ rid⟩]⟩]⟩)
+    (recorded : c.patTyRec c.unit p.sp = some (.def_ vid)) :
+    ProjectionDomain c p (.type te) := by
+  intro t read
+  rw [Option.some.inj (read.symm.trans recorded)]
+  refine .field (.variant tags ?_)
+  simp only [List.mem_cons,List.not_mem_nil,or_false]
+  rintro _ (rfl | rfl) t mem
+  · contradiction
+  · simp at mem
+    cases mem
+    apply BooleanField.record row
+    simp only [List.map_cons,List.map_nil,List.mem_cons,List.not_mem_nil,or_false]
+    rintro _ (rfl | rfl)
+    · exact .bool
+    exact .option .bool
+
 #eval show Lean.CoreM Unit from do
   let names := [``savedAtExit, ``booleanExpected, ``membershipSavedAtVisit,
     ``membershipProbeRecording, ``nestedProbe, ``domainInconclusive, ``actionChildren,
@@ -830,6 +872,7 @@ private theorem scannedNominalVariant {a : BodyLimits.ScanCx} {c : Cx}
     ``Listed.branches, ``variantSuffix,
     ``ListedValues.variant, ``listedVariantValues,
     ``nominalInputs, ``scannedNominalVariant,
+    ``BooleanField.inputs, ``nominalProjectionDomain,
     ``expressionChildren, ``soundOfChildren]
   for name in names do
     for ax in ← Lean.collectAxioms name do

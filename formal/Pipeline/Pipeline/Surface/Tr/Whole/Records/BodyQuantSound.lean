@@ -593,41 +593,37 @@ theorem UnionScan.probeAt {origin : Cx} {value : SExpr} {dom : _root_.Surface.Do
 
 /-- Use the checked type after substitution. Listed fields have their
 own enumeration, while outer sets and maps recurse through typeDom. -/
-inductive BooleanCollection : Check.Ty → Prop where
-  | bool : BooleanCollection .bool
-  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, BooleanField t) → BooleanCollection (.tuple cs)
-  | option {u : Check.Ty} : BooleanField u → BooleanCollection (.option u)
-  | set {u : Check.Ty} : BooleanCollection u → BooleanCollection (.set u)
-  | map {u v : Check.Ty} : BooleanCollection u → BooleanCollection v → BooleanCollection (.map u v)
+inductive BooleanCollection (st : St) : Check.Ty → Prop where
+  | field {t : Check.Ty} : BooleanField st t → BooleanCollection st t
+  | set {u : Check.Ty} : BooleanCollection st u → BooleanCollection st (.set u)
+  | map {u v : Check.Ty} : BooleanCollection st u → BooleanCollection st v →
+      BooleanCollection st (.map u v)
 
-theorem BooleanCollection.inputs {base : Cx} (shape : BooleanCollection t)
+theorem BooleanCollection.inputs {base : Cx} (shape : BooleanCollection base.st t)
+    (state : c.st = base.st) (clear : base.st.opaqueTys = [])
     (layout : Front.lay c.st Front.layDepth t = some τ) :
     TypedInputs l k Φ Γ base c t τ := by
   induction shape generalizing k Γ c τ with
-  | bool => rw [TypedInputs]; trivial
-  | tuple fields =>
-    exact listedInputs (.inl ⟨_,rfl⟩) layout fun _ _ => (BooleanField.tuple fields).values
-  | option field =>
-    exact listedInputs (.inr ⟨_,rfl⟩) layout fun _ _ => (BooleanField.option field).values
+  | field field => exact field.inputs state clear layout
   | set _ ih =>
     obtain ⟨σ,rfl,child⟩ := setLayout layout
     rw [TypedInputs]
     rintro _ eq
     cases eq
-    exact ih child
+    exact ih state child
   | map _ _ key val =>
     obtain ⟨κ,ν,rfl,left,right⟩ := mapLayout layout
     rw [TypedInputs]
     rintro _ _ eq
     cases eq
-    exact ⟨key left,val right,val right⟩
+    exact ⟨key state left,val state right,val state right⟩
 
 /-- Expression domains are literal sets. Classify type domains at
 the pattern slot retained by the selected checker run. -/
 def ProjectionDomain (c : Cx) (p : _root_.Surface.Pattern) : _root_.Surface.Domain → Prop
   | .in_ e => ∃ items pos, e = .mk (.set items) pos ∧
       LiteralTree (fun _ => True) (.mk (.set items) pos)
-  | .type _ => ∀ t, c.patTyRec c.unit p.sp = some t → BooleanCollection t
+  | .type _ => ∀ t, c.patTyRec c.unit p.sp = some t → BooleanCollection c.st t
 
 /-- Supply the full union induction for mixed named domains.
 Only a nonfinal expression binder can require the root slot.
@@ -664,7 +660,11 @@ theorem namedProjectionInputs {value : SExpr} {g : Option SExpr}
       have site := scanAtPrefix (mode := .union) rfl entries cost
       have saved := site.recorded same (suffix.sameState.trans here.finalState.symm)
         unit suffix.owner suffix.frame domain note hist
-      exact ⟨hist,fun _ layout => (shape t saved).inputs layout,by intro _ _ eq; cases eq⟩
+      obtain ⟨_,_,hc⟩ := here.path.checkedModel
+      obtain ⟨history⟩ := checkedHistory hc
+      have clear : c.st.opaqueTys = [] := by rw [here.finalState]; exact Pass.noOpaque history
+      exact ⟨hist,fun _ layout => (shape t saved).inputs
+        (suffix.sameState.trans here.finalState.symm) clear layout,by intro _ _ eq; cases eq⟩
   · intro t σ typed term read
     apply scan.probeAt suffix translation read
     intro e eq later _ _ _
@@ -709,7 +709,9 @@ theorem firstLetUnionChildren {value : SExpr} {g : Option SExpr}
     | type te =>
       have saved := checked.recorded same (suffix.sameState.trans here.finalState.symm)
         unit suffix.owner suffix.frame domain note history
-      exact fun _ layout => (shape t saved).inputs layout
+      obtain ⟨run⟩ := checkedHistory hc
+      exact fun _ layout => (shape t saved).inputs (base := BodyStmt.scanCx c)
+        (suffix.sameState.trans here.finalState.symm) (Pass.noOpaque run) layout
   obtain ⟨t,σ,term,bind⟩ := checked.separated same
     (suffix.sameState.trans here.finalState.symm) unit
     suffix.owner child translation.separate suffix.frame head cleared

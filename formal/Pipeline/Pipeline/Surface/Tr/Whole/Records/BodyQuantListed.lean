@@ -314,20 +314,6 @@ theorem listedInputs (shape : (∃ cs, t = .tuple cs) ∨ (∃ u, t = .option u)
       simp only [↓reduceIte,layout,Bind.bind,Except.bind,run]
       rfl
 
-/-- Fields whose enumerations are closed under the product and
-constructor operations. Sets and maps use a different dispatch when
-they occur inside a listed field. -/
-inductive BooleanField : Check.Ty → Prop where
-  | bool : BooleanField .bool
-  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, BooleanField t) → BooleanField (.tuple cs)
-  | option {t : Check.Ty} : BooleanField t → BooleanField (.option t)
-
-theorem BooleanField.values (shape : BooleanField t) : ListedValues d a Φ Γ c t := by
-  induction shape with
-  | bool => exact ListedValues.bool
-  | tuple _ ih => exact ListedValues.tuple ih
-  | option _ ih => exact ListedValues.option ih
-
 section
 variable {id : Nat} {name : String} {fs : List Check.Field}
 
@@ -483,5 +469,43 @@ theorem nominalInputs {id : Nat} (same : c.st = base.st)
     rw [typeDom.eq_def]
     rcases decl with ⟨_,_,hit⟩ | ⟨_,_,hit⟩ <;>
       simp only [hit,↓reduceIte,layout,Bind.bind,Except.bind,run] <;> rfl
+
+/-- Boolean leaves may be nested through tuple, option, record and
+variant fields. Each nominal edge is indexed by the exact checked
+declaration. No constructor name lookup is performed. -/
+inductive BooleanField (st : Check.St) : Check.Ty → Prop where
+  | bool : BooleanField st .bool
+  | tuple {cs : List Check.Ty} : (∀ t ∈ cs, BooleanField st t) → BooleanField st (.tuple cs)
+  | option {t : Check.Ty} : BooleanField st t → BooleanField st (.option t)
+  | record {id : Nat} {name fs} (decl : st.types[id]? = some ⟨name,.struct fs⟩)
+      (each : ∀ t ∈ fs.map (·.ty), BooleanField st t) : BooleanField st (.def_ id)
+  | variant {id : Nat} {name ks} (decl : st.types[id]? = some ⟨name,.variant ks⟩)
+      (each : ∀ k ∈ ks, ∀ t ∈ k.fields.map (·.ty), BooleanField st t) : BooleanField st (.def_ id)
+
+theorem BooleanField.values (shape : BooleanField c.st t)
+    (same : c.st = a.st) (clear : c.st.opaqueTys = []) :
+    ListedValues d a Φ Γ c t := by
+  induction shape with
+  | bool => exact ListedValues.bool
+  | tuple _ ih => exact ListedValues.tuple ih
+  | option _ ih => exact ListedValues.option ih
+  | record decl _ ih => exact ListedValues.record same clear decl ih
+  | variant decl _ ih => exact ListedValues.variant same clear decl ih
+
+theorem BooleanField.inputs (shape : BooleanField base.st t)
+    (state : c.st = base.st) (clear : base.st.opaqueTys = [])
+    (lay : Front.lay c.st Front.layDepth t = some τ) :
+    TypedInputs d n Φ Γ base c t τ := by
+  rw [← state] at shape clear
+  have values : ∀ a : ScanCx, c.st = a.st → ListedValues d a Φ Γ c t :=
+    fun _ same => shape.values same clear
+  have structural : ∀ a : ScanCx, a.toCx = base → ListedValues d a Φ Γ c t :=
+    fun a owner => values a (state.trans (congrArg Cx.st owner.symm))
+  cases shape with
+  | bool => rw [TypedInputs]; trivial
+  | tuple => exact listedInputs (.inl ⟨_,rfl⟩) lay structural
+  | option => exact listedInputs (.inr ⟨_,rfl⟩) lay structural
+  | record decl => exact nominalInputs state (.inl ⟨_,_,decl⟩) lay values
+  | variant decl => exact nominalInputs state (.inr ⟨_,_,decl⟩) lay values
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

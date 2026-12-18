@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 215, use checked nominal fields in selected binders
+
+Each nominal edge in `BooleanField` now uses the declaration at its
+type ID in the final checked state. `BooleanField.inputs` composes
+records and variants with options and tuples. The selected projection
+proofs recover the common checker state and absence of opaque types
+from the reached path. They do not transport a constructor name lookup
+across declarations.
+
+The selected first-let controls check the recorded row and tag payloads
+and a later literal binder shadowing the typed one. The probe declines
+both nominal types without exhaustion. Listed enumeration produces six
+rows and seven tagged values, and both models translate. The integration
+audit verified 132 reports.
+
+Open work includes `ListedValues` for atoms, ranges and nested set
+and map fields, general computed `EndpointInput`, the remaining
+`ProjectionInputs.body` cases and the general `ExpressionInputs`,
+`BindingInputs` and `ActionInputs` needed by `soundOfChildren`.
+
 ## Checkpoint 214, dispatch a scanned nominal binder to listed values
 
 `nominalInputs` relates the type-domain dispatches through the
