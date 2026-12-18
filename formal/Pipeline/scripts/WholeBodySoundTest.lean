@@ -392,6 +392,34 @@ destination takes two steps, then the conversion and receiver one each. -/
           | throw <| IO.userError "inference order reversed the comparison"
   IO.println "Checked both inference orders for ten numeric operators"
 
+#eval show IO Unit from do
+  let start : Check.St :=
+    { units := #[default], model := default, record := true, within := some "test" }
+  for op in [_root_.Surface.BinaryOp.and,.or,.implies,.add,.mul,.div,.rem] do
+    let logic := op == .and || op == .or || op == .implies
+    let x : SExpr := .mk (if logic then .bool false else .int 11) ⟨151,153⟩
+    let y : SExpr := .mk (if logic then .bool true else .int 4) ⟨156,157⟩
+    let z : SExpr := .mk (if logic then .bool false else .int 2) ⟨160,161⟩
+    let l : SExpr := .mk (.binary op x y) ⟨151,157⟩
+    let e : SExpr := .mk (.binary op l z) ⟨151,161⟩
+    let .ok (_,st) := (Check.exprAt 32 e none).run start
+      | throw <| IO.userError s!"chain failed to check {repr op}"
+    let c := Cx.forCall st 0 "test" "test"
+    unless (c.tyAtRec 0 l.sp).isSome == (op == .implies) do
+      throw <| IO.userError s!"unexpected chain intermediate recording {repr op}"
+    let a : BodyLimits.ScanCx := ⟨BodyStmt.scanCx c,Thunk.mk fun _ => some start⟩
+    let .error ⟨.limit .bodyFuel,_,_,_,_⟩ := BodyLimits.Failure.visit 1000 a 6 (.value e)
+      | throw <| IO.userError s!"undercharged nested binary {repr op}"
+    let .ok () := BodyLimits.Failure.visit 1000 a 7 (.value e)
+      | throw <| IO.userError s!"overcharged nested binary {repr op}"
+    let .ok term := tr 7 .empty (fun _ => none) c e
+      | throw <| IO.userError s!"chain failed to translate {repr op}"
+    match op,TypedTLA.evalM elabCfg .empty (fun _ => none) term.tm.e with
+    | .and,.ok (.bool false) | .or,.ok (.bool true) | .implies,.ok (.bool false)
+    | .add,.ok (.int 17) | .mul,.ok (.int 88) | .div,.ok (.int 1) | .rem,.ok (.int 1) => pure ()
+    | _,_ => throw <| IO.userError s!"wrong chain result {repr op}"
+  IO.println "Checked logical and arithmetic chains at the nested fuel boundary"
+
 private def audited : List Lean.Name := [
   ``BodyLimits.scanRoom, ``dispatch, ``rootLookup, ``start, ``site, ``actionStart, ``valueStart, ``predicateArity,
   ``actionBlock, ``predicateBlock, ``InputFor.occurrence, ``InputFor.tables, ``casesOfInput,
@@ -413,6 +441,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.operandScan, ``BodyStmt.rhsComponent,
   ``BodyStmt.rhsIndex,
   ``BodyStmt.Binary.operands, ``BodyStmt.Binary.number, ``BodyStmt.Binary.numericTerms, ``BodyStmt.Binary.rhsPair,
+  ``BodyStmt.Binary.logicalChain, ``BodyStmt.Binary.arithmeticChain, ``BodyStmt.Binary.rhsChain,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

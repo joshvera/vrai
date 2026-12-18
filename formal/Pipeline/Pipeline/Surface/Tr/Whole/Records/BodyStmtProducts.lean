@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyStmtPairs
+import Pipeline.Surface.Tr.Whole.Records.BodyStmtChains
 import Pipeline.Surface.Tr.Whole.Records.BodyValueTail
 
 /-! F0019, #440. Tuple initializers outside expression roots. -/
@@ -153,6 +153,8 @@ def RhsRaw (n : Nat) (Γ : TyEnv) (c : Cx) (mark : Option (Nat × Nat × Nat))
         (BodyExpr.mapWants w).1 (BodyExpr.mapWants w).2 κ υ
   | .binary op l r =>
     if BodyExpr.Paired op l then Binary.PairChildren { c with met := mark } Γ (n-2) (d-6) b l r
+    else if BodyExpr.Logical op ∨ BodyExpr.Arithmetic op then
+      Binary.ChainChildren { c with met := mark } Γ n (d-4) b op l r e.sp σ
     else ∃ a, tr n .empty Γ { c with met := mark } e = .ok ⟨σ,a⟩
   | .index x key => IndexChildren { c with met := mark } Γ (n-1) (d-3) b x key
   | .component x _ _ => ComponentBase { c with met := mark } Γ (n-1) (d-3) b x
@@ -193,7 +195,9 @@ theorem rhsRaw (space : EntrySpace c) (fresh : c.met = none)
     subst k
     split at work
     · exact Binary.rhsPair (by assumption) fresh skip run frame seen layout work
-    · exact work
+    · split at work
+      · exact Binary.rhsChain (by assumption) (by assumption) fresh skip run frame seen layout work
+      · exact work
   · rename_i x key h
     change k = .index x key at h
     subst k

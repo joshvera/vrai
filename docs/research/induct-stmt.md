@@ -569,6 +569,12 @@ XOR and single add, multiply, divide and remainder operations. Each
 operand needs recording survival and its expected-type translation.
 The controls infer a signed byte from either side and check both the
 three-fuel rejection and four-fuel translation.
+`Binary.rhsChain` follows the initial checked operand and the right
+siblings of flattened arithmetic, `and` and `or`. Implication keeps a
+checked left child. Intermediate branches still require absence of a
+conversion and, for arithmetic, absence of a bit-vector override.
+The gate checks all seven operators at six and seven fuel and evaluates
+the translated terms, including left-associated division and implication.
 `checkedRhsForm` excludes `BodyLayout.NonValue` (including an `if`
 without an `else`) and generic paths without a member. The other
 non-leaves still need their value translation. When a recorded
