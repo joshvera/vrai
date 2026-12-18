@@ -70,6 +70,78 @@ open _root_.Surface in
       unless why == exhausted do throw <| IO.userError s!"{repr op} failed for {why}"
   IO.println "Checked five arithmetic endpoint budgets in both recording tables"
 
+/- Exercise two successive skipped prefixes with independent operands. -/
+open _root_.Surface BodyLimits.Failure in
+theorem fourOperands {c : BodyLimits.ScanCx} {g m cut d n}
+    {op : _root_.Surface.BinaryOp} {y z w : SExpr} {i p a b s}
+    (kind : IntegerOp op) (hc : Check.checkModel g m true = .ok c.st)
+    (hy : SignedBound y) (hz : SignedBound z) (hw : SignedBound w)
+    (clear : ∀ sp ∈ [a,b], BodyLimits.typed c sp = none ∧ c.wantAtRec c.unit sp = none)
+    (seen : IntegerVisit c cut (.mk (.binary op
+      (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s))
+    (ok : visit d c n (.value (.mk (.binary op
+      (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s)) = .ok ()) :
+    IntegerTerm c n (.mk (.binary op
+      (.mk (.binary op (.mk (.binary op (.mk (.int i) p) y) a) z) b) w) s) := by
+  refine seen.chain kind hc ?_ ok ?_
+  · intro sp prior _
+    apply Or.inr
+    apply clear
+    cases prior with
+    | here => simp
+    | earlier prev =>
+      cases prev with
+      | here => simp
+      | earlier rest => cases rest
+  · intro e j k pos _ child visitOk
+    have form : SignedBound e := by
+      cases pos with
+      | first bad => exact False.elim (bad trivial _ _ _ rfl)
+      | last => exact hw
+      | prior _ prev =>
+        cases prev with
+        | first bad => exact False.elim (bad trivial _ _ _ rfl)
+        | last => exact hz
+        | prior _ leaf =>
+          cases leaf with
+          | first => exact .literal
+          | last => exact hy
+    exact form.term hc child visitOk
+
+open _root_.Surface in
+#eval show IO Unit from do
+  for owner in ([none,some "G<Int>::make"] : List (Option String)) do
+    for op in [_root_.Surface.BinaryOp.add,.sub,.mul,.div,.rem] do
+      let x := _root_.Surface.Expr.mk (.int 24) ⟨10,12⟩
+      let y := _root_.Surface.Expr.mk (.int 3) ⟨15,16⟩
+      let z := _root_.Surface.Expr.mk (.int 2) ⟨19,20⟩
+      let w := _root_.Surface.Expr.mk (.int 1) ⟨23,24⟩
+      let first := _root_.Surface.Expr.mk (.binary op x y) ⟨10,16⟩
+      let second := _root_.Surface.Expr.mk (.binary op first z) ⟨10,20⟩
+      let bound := _root_.Surface.Expr.mk (.binary op second w) ⟨10,24⟩
+      let st : Check.St := { units := #[default], model := default, record := true,
+                             inMono := owner.isSome, within := owner }
+      let (key,out) ← IO.ofExcept (((Check.boundConstAt checkDepth bound false).run st).mapError (·.msg))
+      let c := BodyLimits.stateScope out 0
+      let scope := endpoint c key 0
+      for mid in [first,second] do
+        unless (BodyLimits.typed scope mid.sp).isNone && (scope.wantAtRec scope.unit mid.sp).isNone do
+          throw <| IO.userError s!"{repr op} recorded a skipped prefix at {repr mid.sp}"
+      for e in [x,y,z,w,bound] do
+        unless (BodyLimits.typed scope e.sp).isSome do
+          throw <| IO.userError s!"{repr op} missing visit at {repr e.sp}"
+      -- Subtraction saves one unit on each descent to a left prefix.
+      let cost : Nat := if op == .sub then 8 else 10
+      let scan := fun n => BodyLimits.boundVisit scope n bound
+      let translate := fun n => trBound n .empty (fun _ => none) c key
+      let .ok () := scan cost | throw <| IO.userError s!"{repr op} failed scan: {repr (scan cost)}"
+      let .error ⟨.limit .bodyFuel,0,_,_,_⟩ := scan (cost-1)
+        | throw <| IO.userError s!"{repr op} missed short fold budget: {repr (scan (cost-1))}"
+      let .ok (_,false) := translate (cost+2) | throw <| IO.userError s!"{repr op} failed fold"
+      let .error why := translate (cost+1) | throw <| IO.userError s!"{repr op} accepted short fold"
+      unless why == exhausted do throw <| IO.userError s!"{repr op} failed for {why}"
+  IO.println "Checked flattened endpoint visits and fuel in both recording tables"
+
 theorem nestedRange {c : BodyLimits.ScanCx} {lo hi : String} :
     Path c 4 (.map .bool (.map .int (.option (.range lo hi)))) 1 (.range lo hi) :=
   .child (.child (.child .here rfl .value) rfl .value) rfl .option
@@ -3209,6 +3281,9 @@ theorem endpointLengthInputs {c key d b z v lo hi closed sp f args s}
     ``IntegerOp.values, ``EndpointRegion.integerDefault, ``IntegerVisit.direct,
     ``IntegerOp.Numeric.none, ``IntegerOp.inputs, ``IntegerOp.unwrapped,
     ``IntegerOp.term, ``IntegerVisit.binary,
+    ``EndpointRegion.integerLast, ``EndpointRegion.arithmeticOperand,
+    ``EndpointRegion.subtractionStep, ``EndpointRegion.subtractionOperand,
+    ``IntegerVisit.atPosition, ``IntegerOp.fold, ``IntegerVisit.chain, ``fourOperands,
     ``SignedBound.term, ``signedResult,
     ``Path.term, ``Path.range, ``construct, ``casesOfScan,
     ``result, ``families, ``nestedRange, ``literalResult,
