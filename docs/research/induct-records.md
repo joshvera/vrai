@@ -470,8 +470,21 @@ layout, and the smaller translations.
 The gate audits 156 public results in 24 records modules. It checks
 conditional fallthrough from `None` to a whole-value binder, the inner
 span of a spent alternative, and ordered step retry after translating
-the first constructor. Value dispatch still needs the common induction
-for variants and nonvariants, and a local scan at each visit.
+the first constructor.
+
+## Value match induction
+
+`valueMatchStart` derives both budgets from the enclosing scan. Even an
+empty arm list requires one unit for the match and one for its scrutinee.
+The gate rules out a successful scan at one unit.
+
+`scannedValueMatch` uses the actual scrutinee call in `valueMatch` and
+extends the checked path with `ValuePath.scrutinee`. The smaller
+induction supplies the recorded type, layout and term before arm
+inference reorders the queue. Nonvariants use the ordered proof directly.
+Variants also use that proof when constructor dispatch retries. The
+remaining inputs include the enclosing scan, the type and table facts
+at the visit, and the translations at the smaller budgets.
 
 ## Enumeration from the checker
 

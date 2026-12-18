@@ -275,4 +275,71 @@ theorem scannedStepMatch {v : V}
         exact False.elim ((stop.issue known direct).rejects plan)
       exact False.elim ((limit.issue same same).rejects (failure.scan same paid known direct plan))
 
+/-- The scrutinee induction follows the checker call before inference
+reorders any arms. Its recorded type and layout determine the payload
+table or the direct ordered strategy. Both use the same checked visit. -/
+theorem scannedValueMatch {want : Option Check.Ty} {raw result : V} {after : St}
+    (selected : BodyLimits.roots st = .ok rs)
+    (here : Visit rs (d+1) b (.mk (.match_ e xs) s) want raw z result after n Γ c τ)
+    (scan : BodyLimits.Scanned depth (scanCx c) n (.value (.mk (.match_ e xs) s)))
+    (valid : Index.State (extent b) b) (expected : Good (extent b) want)
+    (post : Pass.Tables z c.st)
+    (plain : c.wantAtRec c.unit s = none) (target : c.tyAt s = .ok τ)
+    (child : n-1 < n → ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
+      ValuePath rs Γ c d b e none (n-1) →
+      BodyLimits.Scanned (depth-1) (scanCx c) (n-1) (.value e) →
+      c.checkTy e.sp = .ok v.ty ∧ ∃ σ, Front.lay c.st Front.layDepth v.ty = some σ ∧
+        ∃ x : Tm Φ Γ σ, tr (n-1) Φ Γ c e = .ok ⟨σ,x⟩)
+    (payload : n-2 < n → ∀ {v u}, (Check.exprAt d e none).run b = .ok (v,u) →
+      ∀ {a : ScanCx}, a.toCx = scanCx c →
+      ∀ {cs pts}, c.ctorInfo v.ty = .ok cs → c.payloadTys v.ty = .ok pts →
+      flatNames c v.ty xs = true → ∀ env ctor p rest binds body pat pos fuel ts,
+      ValueChain c (n-2) xs Γ (cs.zip pts) env ((ctor,p)::rest) →
+      ctorArm ctor.1 (ctor.2.map c.patternField) (n-2) xs = .ok (binds,body) →
+      BodyLimits.Failure.expected (depth-1) a (n-2) body = .ok () →
+      ValueBranch st d b e xs want v.ty τ (.mk pat body pos) → CheckedHead d v.ty pat →
+      (∀ ps sp, pat ≠ Pattern.mk (.or ps) sp) →
+      fuel ≤ n-2 → patBinds ctor.1 (ctor.2.map c.patternField) fuel pat = some (.ok binds) →
+      ctor.2.mapM (c.lay ·.ty) = .ok ts → p = Front.payloadTy ts →
+      BodyStmt.Guard.Layouts c (ctor.2.map (·.ty)) ts →
+      let x := if binds.isEmpty then generated "ignore" else generated "p"
+      let pair := fieldLets (Φ := Φ) c ts x binds
+      ∃ y, trAt (n-2) Φ (letEnv pair.1 (env.extend x p)) pair.2 τ body = .ok y)
+    (ordered : ∀ {v u σ}, (Check.exprAt d e none).run b = .ok (v,u) →
+      Front.lay c.st Front.layDepth v.ty = some σ →
+      ∀ {a : ScanCx}, a.toCx = scanCx c → ∀ {k p body pos rest r},
+      QueueAt c.deeper v.ty (fun _ => varAt (Φ := Φ) (c.temp "ms") σ)
+        (n-1) xs (k+1) (.mk p body pos :: rest) →
+      k < n-1 → (∀ ps z, p ≠ Pattern.mk (.or ps) z) →
+      BodyLimits.Failure.expected (depth-1) a k body = .ok () →
+      ValueBranch st d b e xs want v.ty τ (.mk p body pos) →
+      BodyLimits.pattern c false k v.ty p = .ok () →
+      matchPat .testing k c.deeper p v.ty σ (fun _ => varAt (c.temp "ms") σ) = .ok (r : PRes Φ) →
+      Ready r.lets (Γ.extend (c.temp "ms") σ) →
+      ∃ y, trAt k Φ (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx τ body = .ok y) :
+    ∃ y, tr n Φ Γ c (.mk (.match_ e xs) s) = .ok ⟨τ,y⟩ := by
+  obtain ⟨j,k,rfl,rfl,test⟩ := valueMatchStart scan plain
+  obtain ⟨v,u,_,_,_,_,expr,_⟩ := valueMatch here
+  have path : ValuePath rs Γ c d b e none (k+1) := .scrutinee here.path plain
+  obtain ⟨read,σ,layout,x,term⟩ := child (by omega) expr path test
+  have recorded : ∀ {w y}, (Check.exprAt d e none).run b = .ok (w,y) → w.ty = v.ty := by
+    intro w y other
+    rw [expr] at other
+    cases other
+    rfl
+  have queue : ∀ a : ScanCx, a.toCx = scanCx c →
+      (ArmPlan.ordered a e.sp v.ty (k+1) xs).run j a false v.ty = .ok () →
+      OrderedInput Φ st d b e xs want v.ty τ σ c (k+1) Γ :=
+    fun _ same plan => scannedValueQueue selected here valid expected post recorded layout same
+      plan (ordered expr layout same)
+  cases names : c.ctorInfo v.ty with
+  | error _ =>
+    have miss := notVariant names
+    obtain ⟨a,same,_,plan⟩ := valueMatchScan scan plain read
+    rw [orderedPlan same (.inl miss)] at plan
+    exact sequentialValue here recorded plain target read term miss (queue a same plan)
+  | ok cs =>
+    exact scannedValueDispatch here scan recorded plain target read layout names
+      (fun _ _ _ => ⟨x,term⟩) (fun _ same _ types => payload (by omega) expr same names types) queue
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
