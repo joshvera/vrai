@@ -231,14 +231,18 @@ theorem Entered.value {src e} (entry : Entered b z src e) (reg : Region c b z sr
 
 /-- A child reached inside the body has a proper span even before
 the parent has written its own type. -/
-theorem Entered.fromBody {root e : Expr} (entry : Entered b z (.expr root) e)
-    (reg : Operand.Region c b z root false) : ValueRecording c e := by
-  obtain ⟨_,_,_,_,_,part,body,expected⟩ := entry
-  refine Operand.Region.checked ?_ body expected
+theorem Window.operand {root e : Expr} {full}
+    (part : Window b z (.expr root) a u (.expr e)) (reg : Operand.Region c b z root full) :
+    Operand.Region c a u e true := by
   refine ⟨reg.registry,reg.ready,part.valid,part.pre.cur.trans reg.home,part.post.trans reg.tables,?_⟩
   intro y t site _
   obtain ⟨inside,proper⟩ := part.inside (x := y) (t := t) ⟨site.later,site.cost,site.protect⟩
   exact reg.keep ⟨inside.later,inside.cost,inside.protect⟩ (fun _ => proper _ rfl)
+
+theorem Entered.fromBody {root e : Expr} {full} (entry : Entered b z (.expr root) e)
+    (reg : Operand.Region c b z root full) : ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,part,body,expected⟩ := entry
+  exact (part.operand reg).checked body expected
 
 /-- Only ordinary let statements can occur in a checked value block.
 The pattern is known from the check after the RHS, independently of

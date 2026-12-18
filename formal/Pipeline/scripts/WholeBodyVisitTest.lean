@@ -2471,6 +2471,38 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
     check (.set []) (.map .bool .int) [] wrap
   IO.println "Checked repeated collection inference, empty literals and key-before-value map order"
 
+-- Wrap the whole call in a receiver. A top-level action probe
+-- alone would not visit the actuals of a pure call.
+private def replayCallInputs (bound : Check.St) (call : Expr) (reads : List (String × Nat))
+    (target : Option (Span × String) := none) : IO Unit := do
+  let recv := Expr.mk (.seq [call]) ⟨0,24⟩
+  let root := Expr.mk (.method recv ⟨"len",25,28⟩ []) ⟨0,30⟩
+  for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
+    let initial := {bound with within := some "caller", inMono, synthetic}
+    let .ok (none,probed) := (Check.actionCallAt 46 root).run initial
+      | throw <| IO.userError "negative action probe failed on a nested call"
+    let .ok (_,done) := (Check.exprAt 46 root none).run probed
+      | throw <| IO.userError "nested call failed on its second visit"
+    let cx := fun st => {emptyContext with st, key := "caller"}
+    if let some (pos,key) := target then
+      for st in [probed,done] do
+        let some (.fn actual) := BodyLimits.resolved (cx st) pos
+          | throw <| IO.userError s!"nested call lost its key {key}"
+        unless actual == key do throw <| IO.userError s!"expected {key}, got {actual}"
+    for (name,off) in reads do
+      replayRead probed root name ⟨off,off+1⟩
+    for stack in [[]] ++ target.toList.map (fun (_,key) => ["caller",key]) do
+      let scan := fun st => visit 32 {emptyContext with st, key := "caller", stack} 64 (.value root)
+      let .ok () := scan done | throw <| IO.userError "repeated call failed to scan"
+      for (_,off) in reads do
+        let erased := {done with
+          resAt := done.resAt.erase (0,off,off+1)
+          monoRes := done.monoRes.erase ("caller",0,off,off+1)}
+        let .error ⟨.missingRecord,0,"caller",pos,_⟩ := scan erased
+          | throw <| IO.userError s!"nested call skipped a deleted input at {off}"
+        unless pos == Span.mk off (off+1) do
+          throw <| IO.userError s!"nested call blamed the wrong input at {off}"
+
 #eval show IO Unit from do
   let .ok (_,a) := (Check.bind "i" .int).run emptyContext.st
     | throw <| IO.userError "failed to bind range endpoint"
@@ -2491,11 +2523,14 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
       let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 broken 64 (.value root)
         | throw <| IO.userError s!"method skipped deleted read at {off}"
       unless sp == Span.mk off (off+1) do throw <| IO.userError "method blamed the wrong read"
-  check (.mk (.method (read "s" 0) ⟨"push",2,6⟩ [.mk none (read "i" 7)]) ⟨0,9⟩) (.seq .int) [0,7]
+  let push := Expr.mk (.method (read "s" 0) ⟨"push",2,6⟩ [.mk none (read "i" 7)]) ⟨0,9⟩
+  check push (.seq .int) [0,7]
+  replayCallInputs b push [("s",0),("i",7)]
   for closed in [false,true] do
     let range := Expr.mk (.range (read "i" 1) (read "i" 5) closed) ⟨1,6⟩
     let len := Expr.mk (.method range ⟨"len",8,11⟩ []) ⟨0,13⟩
     check len .int [1,5]
+    replayCallInputs b len [("i",1),("i",5)]
     let pat := Pattern.mk (.path ⟨[⟨"n",14,15⟩],⟨14,15⟩⟩) ⟨14,15⟩
     let body := Block.mk [.let_ pat none len ⟨0,15⟩] (read "n" 17) ⟨0,18⟩
     for (inMono,synthetic) in [(false,false),(true,false),(false,true)] do
@@ -2641,6 +2676,8 @@ private def replayRead (probed : Check.St) (root : Expr) (name : String) (pos : 
       let .error ⟨.missingRecord,0,"caller",sp,_⟩ := visit 32 { cx with st } 64 (.value root)
         | throw <| IO.userError "method argument scan missed a deleted caller resolution"
       unless sp == Span.mk off (off+1) do throw <| IO.userError "wrong method argument blamed"
+  replayCallInputs b root [("r",0),("n",7),("b",10)] (some (⟨2,6⟩,key))
+  IO.println "Checked nested method receivers, range endpoints and argument replay through dispatch and retry"
   IO.println "Checked both method arguments through ordinary dispatch and recursive retry"
 
 #eval show IO Unit from do
@@ -3413,6 +3450,16 @@ end Bindings
     ``RecordVisit.Edge.input,
     ``StatementSlot.CheckedPiece.recordInput,
     ``StatementSlot.Replayed.recordPath,
+    ``Conditions.Window.operand,
+    ``MethodVisit.receiverWindow,
+    ``Arguments.window,
+    ``Arguments.entered,
+    ``Arguments.methodInput,
+    ``Arguments.methodEntered,
+    ``Arguments.namedEntered,
+    ``StatementSlot.Replayed.method,
+    ``StatementSlot.CheckedPiece.methodArgument,
+    ``StatementSlot.Replayed.methodPath,
     ``Conditions.schedule, ``Conditions.countCost, ``Conditions.countPositive,
     ``Conditions.countRoom, ``Conditions.Chain.cost, ``Conditions.Visits.progress,
     ``Conditions.Visits.indices, ``Conditions.Visits.safe, ``Conditions.Visits.select,
