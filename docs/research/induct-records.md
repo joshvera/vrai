@@ -2038,6 +2038,14 @@ out disagreement for both nominal and option receivers. No separate
 assumption about the outcome of the definition lookup is required.
 Non-nominal methods and the four special direct names remain open.
 
+## Checkpoint 146
+
+`LocalConflict.special` combines direct and primary agreement with
+the first conflict on the action path. The direct branch now names the
+four exceptional spellings. The method branch retains a recorded type
+and eliminates definitions and options. Both still retain the original
+action scan, the value replay and the declaration read.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

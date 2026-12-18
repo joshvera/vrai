@@ -463,4 +463,41 @@ theorem primaryAgreement {g : Graph} {model : String}
       obtain ⟨_,_,_,bad⟩ := bindRun miss
       cases bad
 
+/-- Direct calls that can return without a resolution, or a receiver
+whose definition lookup is empty at the value check. -/
+theorem LocalConflict.special {name : String} {g : Graph} {model : String}
+    {rs : BodyLimits.RequestRoots st} (bad : LocalConflict rs name)
+    (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    ∃ sc : ScanCx, sc.st = st ∧ ∃ n e pos args key ps t,
+      ((∃ p loc s, e = .mk (.call (.mk (.path p) loc) args) s ∧ pos = p.span ∧
+        Check.pathText p ∈ ["Some","Option::Some","Rational::new","Rational::from_int"]) ∨
+       (∃ x f s ty, e = .mk (.method x f args) s ∧ pos = f.span ∧
+        BodyLimits.typed sc x.sp = some ty ∧ (∀ id, ty ≠ .def_ id) ∧
+        (∀ inner, ty ≠ .option inner))) ∧
+      inherited sc e = false ∧ sc.resAtRec sc.unit pos = some (.fn key) ∧
+      sc.st.callables.get? key = some (.action ps t) ∧ Clear sc pos ∧
+      ProbedValue sc e ∧ visit 1000 sc (n+2) (.action e) = .ok () := by
+  obtain ⟨sc,state,n,e,pos,args,key,ps,t,shape,veto,hit,sig,clear,input,scan⟩ :=
+    bad.remaining hc selected passed
+  subst st
+  refine ⟨sc,rfl,n,e,pos,args,key,ps,t,?_,veto,hit,sig,clear,input,scan⟩
+  rcases shape with ⟨p,loc,s,rfl,rfl⟩ | ⟨x,f,s,rfl,rfl⟩
+  · refine .inl ⟨p,loc,s,rfl,rfl,?_⟩
+    apply Classical.byContradiction
+    intro other
+    simp only [List.mem_cons,List.not_mem_nil,or_false,not_or] at other
+    exact directAgreement selected input clear sig veto other.1 other.2.1 other.2.2.1 other.2.2.2 hit
+  · obtain ⟨_,_,decl,_⟩ := BodyStmt.Calls.declarationAt (k := key) (sig := ⟨ps,true,t⟩)
+      ⟨g,model,hc⟩ selected (by rw [sig]; rfl)
+    have recv := (actionReceiverVisit (d := 999) scan hit decl sig).2
+    obtain ⟨_,_,r,_,_,_,_,_,typed⟩ :=
+      methodMiss selected input clear sig hit (BodyLimits.Failure.valueSite (d := 998) recv).1
+    have absent := primaryAgreement (d := 998) hc selected input clear sig scan
+    refine .inr ⟨x,f,s,r.ty,rfl,rfl,typed,?_,?_⟩
+    · intro id eq
+      exact absent (.inl ⟨id,by rw [typed,eq]⟩) hit
+    intro inner eq
+    exact absent (.inr ⟨inner,by rw [typed,eq]⟩) hit
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

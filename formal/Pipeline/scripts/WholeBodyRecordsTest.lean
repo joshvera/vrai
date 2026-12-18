@@ -797,6 +797,22 @@ example {g : Graph} {model : String} {sc : BodyLimits.ScanCx}
     sc.resAtRec sc.unit f.span ≠ some (.fn key) :=
   primaryAgreement (d := 998) hc selected input clear action scan (.inr ⟨_,option⟩)
 
+-- A remaining method conflict must have a recorded non-nominal type,
+-- even if the receiver was checked twice.
+example {g : Graph} {model : String} {st : Check.St} {rs : BodyLimits.RequestRoots st}
+    (bad : LocalConflict rs "(step)") (hc : Check.checkModel g model true = .ok st)
+    (selected : BodyLimits.roots st = .ok rs) (passed : BodyLimits.scan st = .ok ()) :
+    (∃ sc : BodyLimits.ScanCx, ∃ q loc args s,
+      Check.pathText q ∈ ["Some","Option::Some","Rational::new","Rational::from_int"] ∧
+      BodyLayout.StatementSlot.ProbedValue sc (.mk (.call (.mk (.path q) loc) args) s)) ∨
+    (∃ sc : BodyLimits.ScanCx, ∃ x f args s ty,
+      BodyLayout.StatementSlot.ProbedValue sc (.mk (.method x f args) s) ∧
+      BodyLimits.typed sc x.sp = some ty ∧ (∀ id, ty ≠ .def_ id) ∧ (∀ t, ty ≠ .option t)) := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,shape,_,_,_,_,input,_⟩ := bad.special hc selected passed
+  rcases shape with ⟨_,_,_,rfl,_,names⟩ | ⟨_,_,_,_,rfl,_,typed,rest⟩
+  · exact .inl ⟨_,_,_,_,_,names,input⟩
+  exact .inr ⟨_,_,_,_,_,_,input,typed,rest⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2539,6 +2555,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ValueDispatch.primary,
     ``methodMiss,
     ``actionReceiverVisit, ``primaryAgreement,
+    ``LocalConflict.special,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
