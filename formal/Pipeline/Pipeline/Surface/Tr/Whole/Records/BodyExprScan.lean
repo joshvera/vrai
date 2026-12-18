@@ -764,8 +764,32 @@ theorem firstSequence {x b bs f}
   unfold left at checked
   simpa only [plain,Option.isSome_none,Bool.false_eq_true,↓reduceIte,Nat.sub_zero] using checked
 
-private theorem seqLeafRoom {x filter}
-    (h : Scanned (d+1) c n (.value (.mk (.seqOf x [] filter) s))) : 2 < n := by
+/-- The expected-type shortcut cannot consume a parent with children. -/
+theorem composite {actual i b w kind} (trace : ScanTrace rs c)
+    (path : VisitPath rs c actual i b (.mk kind s) w n) (other : ¬ ScanLiteral kind) :
+    ∃ j, Scanned (j+1) c n (.value (.mk kind s)) := by
+  have seen : ∃ j, Scanned j c n (.value (.mk kind s)) := by
+    cases trace.visits path with
+    | value ok => exact ⟨_,ok⟩
+    | expected ok _ =>
+      rcases typedVisit ok with value | ⟨_,lit,_⟩
+      · exact ⟨_,value⟩
+      · exact (other lit).elim
+  obtain ⟨_|j,ok⟩ := seen
+  · contradiction
+  exact ⟨_,ok⟩
+
+theorem indexScan {x key} (h : Scanned (d+1) c n (.value (.mk (.index x key) s))) :
+    ∃ fuel, AtTypeScan d c fuel key := by
+  change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
+  obtain ⟨_,_,flow⟩ := splitOK h
+  obtain ⟨_,_,pair⟩ := splitOK flow
+  obtain ⟨_,_,arg⟩ := splitOK pair
+  exact ⟨left c s n - 1,arg⟩
+
+theorem seqLeafScan {x filter}
+    (h : Scanned (d+1) c n (.value (.mk (.seqOf x [] filter) s))) :
+    ∃ fuel, fuel ≤ n-2 ∧ AtTypeScan d c fuel x := by
   change (site c s >>= fun _ => budget c s (left c s n) "expression" >>= _) = .ok () at h
   obtain ⟨_,_,flow⟩ := splitOK h
   obtain ⟨_,_,tail⟩ := splitOK flow
@@ -775,10 +799,7 @@ private theorem seqLeafRoom {x filter}
   cases reached
   change ((budget c x.sp (left c s n - 1 - 1) "expected type" >>= _) >>= _) = Except.ok () at body
   obtain ⟨_,check,_⟩ := splitOK body
-  obtain ⟨_,cost,_⟩ := splitOK check
-  have pos := enough cost
-  unfold left at pos
-  omega
+  exact ⟨left c s n - 1 - 1,by unfold left; omega,check⟩
 
 private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
     (reach : VisitPath rs c actual i b (.mk kind s) w n)
@@ -801,7 +822,10 @@ private theorem nodes {actual i b kind w} (trace : ScanTrace rs c)
   case mapOf => exact mapBinders ok
   case seqOf _ bs _ =>
     cases bs
-    · exact seqLeafRoom ok
+    · obtain ⟨_,le,check⟩ := seqLeafScan ok
+      have := atTypeRoom check
+      change 2 < n
+      omega
     · obtain ⟨room,first,steps⟩ := firstSequence ok
       exact ⟨room,first,fun plain => ⟨d,steps plain⟩⟩
   case block b => cases b; exact blockReads ok
