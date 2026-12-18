@@ -1,5 +1,25 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 25, the first endpoint write
+
+[BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)
+uses `BodyLayout.endpointSource` to recover the integer check behind a
+saved bound. Recording stays on through both instance queues. The
+original expression and the stored payload share a span even if the
+checker folded an exclusive literal. When the type write at that span
+survives, the checked integer layout excludes a fixed-width read.
+A literal then needs only the separate no-coercion read. Survival is
+required for the selected writer alone. Computed endpoints still need
+their child translations.
+
+The [controls](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+use one write for both sides of a range. An exclusive `6` followed
+by an inclusive `5` in another unit keeps the first span and owner.
+A coercion at the later site has no effect. A coercion at the first
+site blocks the plain translation. The minimum signed 64-bit integer
+retains the exclusive flag and gives an empty range without underflow.
+The audits cover 230 local results and four integration results.
+
 ## Checkpoint 24, plain integer range endpoints
 
 [BodyQuantParent](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantParent.lean)

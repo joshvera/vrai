@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyQuantLookup
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantActions
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantKeys
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtTuple
+import Pipeline.Surface.Tr.Whole.Records.BodyLayoutRecorded
 
 /-! F0019, #440. Derive binder transitions from the parent visit,
 the domain scan and the ordered checker writes. -/
@@ -279,6 +280,93 @@ theorem PlainEndpoint.term {e : SExpr} (literal : PlainEndpoint c e) :
     exact ⟨_,BodyExpr.intAt value⟩
   · contradiction
 
+open BodyHistory BodyHistory.Pass in
+private theorem drainRecord {xs : List Visit}
+    (run : (queue n).run s = .ok (xs,z))
+    (writes : ∀ v ∈ xs, Effect true v.before v.after) :
+    z.record = s.record :=
+  (drain (xs := []) (P := fun a _ => a.record = s.record)
+    (Q := fun v => Effect true v.before v.after)
+    (fun _ on step => step.record.trans on) run rfl writes).2
+
+open BodyHistory BodyHistory.Pass in
+private theorem finalRecord {g : Graph} {model : String}
+    (hc : Check.checkModel g model true = .ok st) : st.record = true := by
+  obtain ⟨w⟩ := checkedHistory hc
+  obtain ⟨p⟩ := phases w
+  have writes := Pass.completed w
+  rw [p.visits] at writes
+  obtain ⟨pre,late⟩ := List.forall_mem_append.mp writes
+  have start : p.declared.record = true := by
+    have eq := (setupRun p.setup).2.1
+    rw [recordingStartOfStable (w := w) (resolvedInputStability w)] at eq
+    exact congrArg Prod.fst eq
+  have finish : Effect true p.drained w.final :=
+    (show Pass.Safe Check.markRecursion by unfold Check.markRecursion; checker_effect).run p.finish
+  have last := congrArg St.record w.output
+  calc
+    st.record = w.final.record := last
+    _ = p.drained.record := finish.record
+    _ = p.lowered.record := drainRecord p.second late
+    _ = p.defined.record := (Pass.model p).record
+    _ = p.beforeEarly.record := drainRecord p.first (List.forall_mem_append.mp pre).2
+    _ = p.declared.record := (direct p.calls).effect.record
+    _ = true := start
+
+/-- Retain the expression check that produced the saved payload. An
+exclusive literal can be folded, and reusing the key at a later site
+does not give that site ownership of the recorded span. -/
+structure EndpointWrite (c : Cx) (key : String) (e : SExpr) (u : Nat) (adjust : Bool) where
+  hit : c.st.boundExprs.get? key = some (e,u,adjust)
+  original : SExpr
+  exclusive : Bool
+  payload : BodyLayout.PayloadOf original exclusive e adjust
+  depth : Nat
+  before : St
+  stable : BodyHistory.Stable before c.st
+  record : before.record = true
+  unit : before.cur = u
+  value : V
+  after : St
+  check : (Check.exprAt depth original (some .int)).run
+    { before with body := Check.freshBody (.const false) } = .ok (value,after)
+  saved : after.cur = u
+  fresh : after.boundExprs.get? key = none
+  name : String
+  out : St
+  bound : (Check.boundConstAt (depth+1) original exclusive).run before = .ok (key,out)
+  write : Check.recordBound { after with body := before.body } (e,u,adjust) name = .ok (key,out)
+  owner : c.st.boundNames.get? key = some (after.boundInfo name)
+
+theorem endpointWrite {g : Graph} {model key : String} {e : SExpr} {u : Nat} {adjust : Bool}
+    (hc : Check.checkModel g model true = .ok c.st)
+    (hit : c.st.boundExprs.get? key = some (e,u,adjust)) :
+    Nonempty (EndpointWrite c key e u adjust) := by
+  obtain ⟨i,x,dec,b,v,a,post,name,out,stable,flags,bound,run,rfl,unit,saved,_,payload,fresh,write,owner⟩ :=
+    BodyLayout.endpointSource hc hit
+  have on : b.record = true := (congrArg Prod.fst flags).symm.trans (finalRecord hc)
+  exact ⟨⟨hit,x,dec,payload,i,b,stable,on,unit,v,a,run,saved,fresh,name,out,bound,write,owner⟩⟩
+
+private theorem payloadSpan {a b : SExpr} {i j} (payload : BodyLayout.PayloadOf a i b j) :
+    a.sp = b.sp := by cases payload <;> rfl
+
+/-- The expected integer layout rules out a width on the outer span
+provided that this write survives. A coercion remains a separate read. -/
+theorem EndpointWrite.plain {key : String} {e : SExpr} {u : Nat} {adjust : Bool}
+    (visit : EndpointWrite c key e u adjust)
+    (literal : Check.untypedLiteral e = true)
+    (plain : (endpointCx c key u).wantAtRec u e.sp = none)
+    (keep : BodyStmt.TypeWrite.Survives (endpointCx c key u) visit.after e.sp) :
+    PlainEndpoint (endpointCx c key u) e := by
+  refine ⟨literal,plain,?_⟩
+  have span : visit.original.sp = e.sp := payloadSpan visit.payload
+  rw [← span] at keep ⊢
+  obtain ⟨t,read,compat,_⟩ := BodyStmt.TypeWrite.agreement visit.check visit.record keep
+  obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr visit.check
+  have int : Front.lay (endpointCx c key u).st Front.layDepth t = some .int :=
+    (BodyExpr.compatibleLayout compat).trans trace.intLayout
+  simp only [bvAt,read,Bind.bind,Option.bind,int]
+
 /-- Plain literals need no child translation. A computed endpoint,
 coercion or fixed-width read retains its actual visit obligation. -/
 def EndpointInput (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx) (key : String) : Prop :=
@@ -286,6 +374,18 @@ def EndpointInput (l n : Nat) (Φ : FnTyEnv) (Γ : TyEnv) (base c : Cx) (key : S
     domainWalk l (boundScope base key u) (n-4) e = .ok () →
     ¬ PlainEndpoint (endpointCx c key u) e →
     ∃ v, trAt (n-3) Φ Γ (endpointCx c key u) .int e = .ok v
+
+/-- Match the single stored payload before using its surviving
+record. No hypothesis is needed for other possible writer states. -/
+theorem EndpointWrite.input {key : String} {e : SExpr} {u : Nat} {adjust : Bool}
+    (visit : EndpointWrite c key e u adjust)
+    (literal : Check.untypedLiteral e = true)
+    (plain : (endpointCx c key u).wantAtRec u e.sp = none)
+    (keep : BodyStmt.TypeWrite.Survives (endpointCx c key u) visit.after e.sp) :
+    EndpointInput l n Φ Γ cx c key := by
+  intro f j flag found _ other
+  cases Option.some.inj (found.symm.trans visit.hit)
+  exact False.elim (other (visit.plain literal plain keep))
 
 theorem EndpointInput.term {key : String} {e : SExpr} {u : Nat} {adjust : Bool}
     (other : EndpointInput l (k+5) Φ Γ cx c key)

@@ -110,6 +110,24 @@ theorem literalRangeSets {a : BodyLimits.ScanCx} {Φ : FnTyEnv} {Γ : TyEnv}
     intro key side e u adjust hit _ nonliteral
     exact False.elim (nonliteral (literal key side e u adjust hit))
 
+/-- The same endpoint key can supply both sides of a range. Select
+one writer from the checker before asking for its recording to survive. -/
+theorem sharedEndpointRange {a : Cx} {Φ : FnTyEnv} {Γ : TyEnv}
+    {g : Graph} {model key : String} {d n : Nat}
+    (hc : Check.checkModel g model true = .ok a.st)
+    (scan : EndpointVisit d (n-4) a key) :
+    ∃ e u adjust, ∃ w : EndpointWrite a key e u adjust,
+      Check.untypedLiteral e = true →
+      (endpointCx a key u).wantAtRec u e.sp = none →
+      BodyStmt.TypeWrite.Survives (endpointCx a key u) w.after e.sp →
+      ∃ v, typeDom n Φ Γ a (.range key key) = .ok ⟨.set .int,v⟩ := by
+  obtain ⟨e,u,adjust,hit,paid⟩ := scan
+  have seen : EndpointVisit d (n-4) a key := ⟨e,u,adjust,hit,paid⟩
+  obtain ⟨w⟩ := endpointWrite (c := a) hc hit
+  refine ⟨e,u,adjust,w,?_⟩
+  intro lit plain keep
+  exact scannedRange rfl seen seen (w.input lit plain keep) (w.input lit plain keep)
+
 namespace ScanExample
 
 private def x : _root_.Surface.Ident := ⟨"x",10,11⟩
@@ -239,6 +257,41 @@ private def plainBound (c : Cx) (e : SExpr) : Bool :=
   if plainBound (saved st) (.mk (.unary .neg neg) ⟨39,42⟩) then
     throw <| IO.userError "nested negation still requires a child translation"
   IO.println "Verified plain integer endpoint translations"
+
+#eval show IO Unit from do
+  let input := { ctx.st with
+    units := #[default,default], record := true, cur := 1, inMono := true, within := some "First" }
+  let sp : Span := ⟨50,51⟩
+  let .ok (k,one) := (Check.boundConstAt 8 (.mk (.int 6) sp) true).run input
+    | throw <| IO.userError "exclusive bound check failed"
+  let later := { one with cur := 0, within := some "Later" }
+  let .ok (j,two) := (Check.boundConstAt 8 (.mk (.int 5) ⟨60,61⟩) false).run later
+    | throw <| IO.userError "equivalent inclusive bound check failed"
+  let some (.mk (.int 5) saved,1,false) := two.boundExprs.get? j
+    | throw <| IO.userError "shared bound lost its folded payload or unit"
+  unless k == j && saved == sp && two.boundOwner j == "First" do
+    throw <| IO.userError "later reference displaced the original bound"
+  let first := endpointCx { ctx with st := two } j 1
+  let some .int := first.tyAtRec 1 saved | throw <| IO.userError "lost the checked integer type"
+  unless plainBound first (.mk (.int 5) saved) do
+    throw <| IO.userError "folded endpoint lost its ordinary read"
+  let run := fun (s : Check.St) key =>
+    trBound 3 .empty (fun _ => none) { ctx with st := s, key := "Later" } key
+  let other := { two with monoWant := two.monoWant.insert ("Later",0,60,61) .nat }
+  let .ok (v,false) := run other j | throw <| IO.userError "read the later specialization"
+  let .intLit 5 := v.e | throw <| IO.userError "exclusive bound was decremented twice"
+  let clash := { two with monoWant := two.monoWant.insert ("First",1,50,51) .nat }
+  let .error _ := run clash j | throw <| IO.userError "ignored the original coercion"
+  let bottom : Int := -(2^63)
+  let .ok (m,last) := (Check.boundConstAt 8 (.mk (.int bottom) ⟨70,90⟩) true).run two
+    | throw <| IO.userError "minimum exclusive bound check failed"
+  let .ok (hi,true) := run last m | throw <| IO.userError "minimum bound folded too early"
+  let .intLit i := hi.e | throw <| IO.userError "minimum bound was not an integer"
+  unless i == bottom do throw <| IO.userError "minimum bound changed before exclusion"
+  let (lo',hi') := exclBounds v hi
+  let .intLit 1 := lo'.e | throw <| IO.userError "missing empty range lower endpoint"
+  let .intLit 0 := hi'.e | throw <| IO.userError "minimum bound underflowed"
+  IO.println "Verified folded and shared range endpoint writes"
 
 private def sumDomain (ty : Check.Ty) : Except BodyLimits.Problem Bool :=
   let st := { ctx.st with tyAt := ctx.st.tyAt.insert (0,14,15) ty }
@@ -998,6 +1051,7 @@ theorem tupleValueContexts :
     ``scannedChildren, ``scannedBoolean, ``tupleAliasShadow, ``booleanScan,
     ``PatternTrail.refl, ``patternLookup, ``domainScans, ``scanAtPrefix,
     ``PlainEndpoint.term, ``EndpointInput.term, ``literalRangeSets,
+    ``endpointWrite, ``EndpointWrite.plain, ``EndpointWrite.input, ``sharedEndpointRange,
     ``powersetDomain, ``mapTypeDomain, ``scannedTypeDomain, ``mapRangeSets,
     ``sizedVisits, ``BinderScan.sizedVisits,
     ``scannedRange, ``EndpointVisit.room, ``rangeVisits, ``BinderScan.rangeVisits,
