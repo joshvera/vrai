@@ -14,14 +14,11 @@ variable {g : Graph} {model : String} {st b z u : St} {h : History g model st}
   {d i n : Nat} {w : Option Check.Ty} {x : V} {s : Span} {r : Address}
   {q : BodyHistory.Block} {v : Visit} {c : Cx} {Γ : TyEnv}
 
-/-- Checker rules and source inputs do not refer to the value of
+/-- Checker rules do not refer to the value of
 either lookup or to the two intervals being constructed. -/
-structure Inputs (h : History g model st) (r : Address) : Prop where
+structure Inputs (r : Address) : Prop where
   schedule : Rules (wantPolicy r) r
   calls : ∀ job key, LocalRules ⟨r,localMode job key⟩
-  fallback : ∀ {i : Nat} {v q}, h.visits[i]? = some v → blockAt v = some q →
-    home v.job = r.unit → Slots.Cost r.span (Slots.bodySites q.item) 1 →
-    Slots.generated v.job = true → r.owner = none → OrdinaryInput h r
 
 theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok rs)
     (visit : At h i q) (pos : h.visits[i]? = some v) (hit : blockAt v = some q)
@@ -30,7 +27,7 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
     (site : Window q.sig.action (checkDepth-1) b xs tail e z u)
     (run : (Check.exprAt d e w).run z = .ok (x,u))
     (addr : r = ⟨home v.job,r.owner,e.sp,none,none⟩)
-    (owner : r.owner = none ∨ r.owner = some q.key) (input : Inputs h r) :
+    (owner : r.owner = none ∨ r.owner = some q.key) (input : Inputs r) :
     Interval r h.source z ∧ Interval r u st := by
   have mem := List.mem_of_getElem? pos
   have plain := plainAt visit
@@ -40,7 +37,7 @@ theorem Window.intervals (ph : Phases h) (selected : BodyLimits.roots st = .ok r
   have span : r.span = e.sp := congrArg Address.span addr
   have charge : Slots.Cost r.span (Slots.bodySites q.item) 1 := span.symm ▸ cost
   obtain ⟨start,pre,finish,call,post⟩ := boundary ph selected mem hit charge
-    (by rw [span]; exact addr) owner input.schedule (input.fallback pos hit unit.symm charge)
+    (by rw [span]; exact addr) owner input.schedule
   obtain ⟨a,_,trace,leave⟩ := Slots.ordinarySuffixRun plain (Slots.ordinaryRoot root) body enter call
   have row := Slots.lines ph (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
   have room := Slots.sourceRoom (BodyLimits.roots_spanInjective selected) row.unit row.source e.sp
@@ -68,7 +65,7 @@ theorem alongPath (witness : History g model st) (selected : BodyLimits.roots st
     (site : Window act depth b xs tail e z u)
     (run : (Check.exprAt d e w).run z = .ok (x,u))
     (addr : r = ⟨c.unit,r.owner,e.sp,none,none⟩)
-    (owner : r.owner = none ∨ r.owner = some c.key) (input : Inputs witness r) :
+    (owner : r.owner = none ∨ r.owner = some c.key) (input : Inputs r) :
     Interval r witness.source z ∧ Interval r u c.st := by
   induction path with
   | suffix _ head move ih =>
@@ -100,7 +97,7 @@ def Pending (c : Cx) (d : Nat) (z : St) (e : SExpr)
     (w : Option Check.Ty) (x : V) (u : St) : Prop :=
   ∀ owner, owner = some c.key ∨ owner = none →
     let r := wantAddress c e.sp owner
-    (∀ {g model} (h : History g model c.st), Inputs h r) ∧
+    Inputs r ∧
     (¬ RhsLeaf e → ¬ LiteralTree (fun _ => True) e → ¬ DirectBody e →
       ∀ {i v m}, d = i+2 → BodyExpr.Trace i z e w v m x u → Interval r z m)
 
@@ -122,9 +119,8 @@ theorem Pending.outside {p : _root_.Surface.Pattern} {ann : Ann}
   · rw [recordingStartOfStable (w := witness) (resolvedInputStability witness)]; rfl
   intro owner own
   obtain ⟨input,inner⟩ := pending owner own
-  rw [here.finalState] at input
   have pair := alongPath (r := wantAddress c e.sp owner) witness selected here.path site
-    run rfl own.symm (input witness)
+    run rfl own.symm input
   exact ⟨pair.1,pair.2,inner⟩
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.Want

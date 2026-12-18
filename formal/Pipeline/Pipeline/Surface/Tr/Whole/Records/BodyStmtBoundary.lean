@@ -14,13 +14,39 @@ variable {g : Graph} {m : String} {st u : St} {h : History g m st}
   {v : Visit} {q : BodyHistory.Block} {rs : BodyLimits.RequestRoots st}
   {r : Address} {e : SExpr} {i : Nat}
 
-/-- Only a generated visit needs separate support at the ordinary address.
-The selected body pays for a keyed occurrence, not an ordinary one. -/
-structure OrdinaryInput (h : History g m st) (r : Address) : Prop where
-  signatures : BodyExpr.Registry.SignatureSupport (quiet r) st
-  registered : ∀ j f, f ∈ (Pass.items st j).map (·.2.2) → Good (quiet r j) f.body
-  direct : ∀ a ∈ h.visits, ∀ block, blockAt a = some block → Slots.generated a.job = false →
-    home a.job = r.unit → Slots.Apart r.span (Slots.bodySites block.item)
+/-- Both queue drains retain the stamped impl that supplied a method.
+Its own signature is usable. Its body cannot occur in the ordinary
+headers, even when the method has formula-shaped return syntax. -/
+theorem generatedInput (p : Phases h) (selected : BodyLimits.roots st = .ok rs)
+    (mem : v ∈ h.visits) (hit : blockAt v = some q)
+    (unit : r.unit = home v.job) (cost : Slots.Cost r.span (Slots.bodySites q.item) 1)
+    (gen : Slots.generated v.job = true) :
+    BodyExpr.Registry.SignatureSupport (quiet r) st ∧
+    BodyExpr.Registry.RegisteredBodySupport (quiet r) st ∧
+    BodyExpr.Registry.DirectWritesApart (quiet r) h := by
+  have inj := BodyLimits.roots_spanInjective selected
+  have uniq := Pass.unique (BodyLimits.roots_distinctDeclarations selected)
+  have row := Slots.lines p uniq mem
+  have origin := (BodyExpr.Registry.schedule p (BodyExpr.Registry.registered p)).2
+    v (BodyExpr.generatedMember p mem gen)
+  obtain ⟨imp,⟨⟨lt,src⟩,stamp⟩,method⟩ := origin
+  rw [(row.block _ hit).2.1] at cost
+  have apart : ∀ f, f ∈ (Pass.items st (home v.job)).map (·.2.2) →
+      Slots.Apart r.span (Slots.bodySites f) :=
+    fun _ listed => BodyExpr.headerApart inj lt src method cost stamp listed
+  refine ⟨BodyExpr.Registry.entryInputs (k := quiet r) inj lt src method cost unit,?_,?_⟩
+  · intro j f listed
+    apply Slots.child.block (d := checkDepth)
+    intro live
+    have same : j = home v.job := live.1.trans unit
+    subst j
+    exact apart f listed
+  · intro a listed block found plain same
+    have direct := Sites.directHeader listed plain
+    change home a.job = r.unit at same
+    rw [same,unit] at direct
+    rw [((Slots.lines p uniq listed).block _ found).2.1]
+    exact apart _ direct
 
 /-- The exit obligation is only about the sources and mode needed by
 the remaining checker calls. It imposes no condition on the slot. -/
@@ -34,8 +60,7 @@ theorem boundary (p : Phases h) (selected : BodyLimits.roots st = .ok rs)
     (cost : Slots.Cost r.span (Slots.bodySites q.item) 1)
     (addr : r = ⟨home v.job,r.owner,r.span,none,none⟩)
     (owner : r.owner = none ∨ r.owner = some q.key)
-    (rules : Rules (wantPolicy r) r)
-    (fallback : Slots.generated v.job = true → r.owner = none → OrdinaryInput h r) :
+    (rules : Rules (wantPolicy r) r) :
     Boundary h r v q := by
   by_cases indexed : Slots.generated v.job = true → r.owner = some q.key
   · have row := Slots.lines p (Pass.unique (BodyLimits.roots_distinctDeclarations selected)) mem
@@ -55,7 +80,8 @@ theorem boundary (p : Phases h) (selected : BodyLimits.roots st = .ok rs)
     intro off
     exact indexed fun on => (off on).elim
   have plain := owner.resolve_right (fun eq => indexed fun _ => eq)
-  obtain ⟨sig,registered,direct⟩ := fallback gen plain
+  have unit : r.unit = home v.job := congrArg Address.unit addr
+  obtain ⟨sig,registered,direct⟩ := generatedInput p selected mem hit unit cost gen
   obtain ⟨setup,bodies⟩ := ordinarySources (k := quiet r) p plain (.ofRegistry sig) registered direct
   have gaps := rules.gaps p (.ofRegistry sig) (.ofRegistry p sig) setup
   obtain ⟨xs,ys,order⟩ := List.append_of_mem mem

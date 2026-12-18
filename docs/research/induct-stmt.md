@@ -682,8 +682,11 @@ constructs the intervals for both the caller key and the ordinary fallback.
 Each covers the prefix from empty tables and the suffix after the check.
 [`Want.boundary`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtBoundary.lean)
 splits the successful schedule at the selected callable using the shared
-recording rules. At generated visits the ordinary fallback still needs
-signature, registration and direct-body support (`Want.OrdinaryInput`).
+recording rules. For a generated visit, `Want.generatedInput` uses
+`BodyExpr.Registry.schedule` to recover the stamped impl from either queue.
+`BodyExpr.Registry.entryInputs` and `BodyExpr.headerApart` separate its signature
+from direct bodies even for Temporal and Fairness spellings. The same
+signature support covers constant assignments.
 `Want.resumeAt` recovers the sources and mode at the initializer exit
 from the existing type-slot proof. The conversion itself may change
 the observed destination.

@@ -177,6 +177,30 @@ destination takes two steps, then the conversion and receiver one each. -/
       throw <| IO.userError "generic miss skipped instantiation or checked a value argument"
   IO.println "Checked conversion placement on negative method and generic action probes"
 
+
+/- Vary only the impl classification. A spelling that denotes a formula
+in a direct signature can name a type parameter in the queued method. -/
+#eval show IO Unit from do
+  for name in ["T","Temporal","Fairness"] do
+    let id : _root_.Surface.Ident := ⟨name,⟨2,10⟩⟩
+    let ret : _root_.Surface.TypeExpr := .mk (.path ⟨[id],id.span⟩ []) id.span
+    let value : SExpr := .mk (.int 1) ⟨40,41⟩
+    let fn : _root_.Surface.FnItem := ⟨false,.fn,⟨"value",⟨20,25⟩⟩,none,[],ret,
+      .mk [] value ⟨39,42⟩,⟨19,42⟩,[]⟩
+    for queued in [false,true] do
+      let imp : ImplItem :=
+        { ty := ⟨"Box",⟨12,15⟩⟩, typeParams := if queued then [id] else [],
+          traitPath := none, tyArgs := [], traitArgs := [], items := [fn], span := ⟨0,43⟩ }
+      let unit : Check.SrcUnit := { (default : Check.SrcUnit) with file := ⟨[.impl imp]⟩ }
+      let st : Check.St := { units := #[unit], model := default }
+      let .ok (stamped,_) := (Check.monoImpl imp).run st
+        | throw <| IO.userError "method classification failed"
+      let .ok (headers,_) := Check.fnItems.run st
+        | throw <| IO.userError "method header pass failed"
+      unless stamped == queued && headers.length == (if queued then 0 else 1) do
+        throw <| IO.userError s!"unexpected ordinary header set for {name}"
+  IO.println "Checked ordinary header exclusion for queued methods and formula spellings"
+
 #eval show IO Unit from do
   let name : Span := ⟨44,48⟩
   let receiver : SExpr := .mk .selfValue ⟨49,53⟩
@@ -972,6 +996,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Calls.negativeGeneric, ``BodyStmt.Want.LocalRules.probe,
   ``BodyStmt.Want.LocalRules.head,
   ``BodyStmt.Want.LocalRules.action,
+  ``BodyStmt.Want.generatedInput,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
