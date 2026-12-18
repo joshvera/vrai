@@ -229,6 +229,17 @@ theorem Entered.value {src e} (entry : Entered b z src e) (reg : Region c b z sr
   obtain ⟨_,_,_,_,_,win,run,good⟩ := entry
   exact (win.region reg).value run good
 
+/-- A child reached inside the body has a proper span even before
+the parent has written its own type. -/
+theorem Entered.fromBody {root e : Expr} (entry : Entered b z (.expr root) e)
+    (reg : Operand.Region c b z root false) : ValueRecording c e := by
+  obtain ⟨_,_,_,_,_,part,body,expected⟩ := entry
+  refine Operand.Region.checked ?_ body expected
+  refine ⟨reg.registry,reg.ready,part.valid,part.pre.cur.trans reg.home,part.post.trans reg.tables,?_⟩
+  intro y t site _
+  obtain ⟨inside,proper⟩ := part.inside (x := y) (t := t) ⟨site.later,site.cost,site.protect⟩
+  exact reg.keep ⟨inside.later,inside.cost,inside.protect⟩ (fun _ => proper _ rfl)
+
 /-- Only ordinary let statements can occur in a checked value block.
 The pattern is known from the check after the RHS, independently of
 the type the scanner will recover for that RHS. -/
