@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodyIfPath
+import Pipeline.Surface.Tr.Whole.Records.BodyBlockSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyTypedChain
 import Pipeline.Surface.Tr.Whole.Records.BodyMemberSlots
 import Pipeline.Surface.Tr.Whole.Records.BodySingleSlots
@@ -126,8 +126,6 @@ inductive Remaining (c : ScanCx) (j : Nat) (leaf : Child) : Prop where
       (read : BodyLimits.typed c x.sp = some ty) (visit : ValueArms.Visit c d ty q body)
       (parent : ValueRecording c (.mk (.match_ x xs) s))
       (path : ChildPath k (.expected c n body) j leaf) : Remaining c j leaf
-  | block {b n k} (ok : Conditions.BlockRecording c b)
-      (path : ChildPath k (.job c n (.block false b)) j leaf) : Remaining c j leaf
   | child {i : Nat} {kind sp n} (ok : ValueRecording c (.mk kind sp))
       (different : ∀ x xs, kind ≠ .match_ x xs) (other : ¬ ValueOperands.Form kind)
       (notMember : ∀ l r, kind ≠ .binary .in_ l r)
@@ -181,7 +179,9 @@ theorem descend (ok : ValueRecording c e) (hc : Check.checkModel g m true = .ok 
     · obtain ⟨_,lt,hit⟩ := Conditions.reduce conditional ok path gap
       cases hit with
       | value child tail => exact ih _ lt child tail
-      | block body tail => exact .block body tail
+      | block body tail =>
+        obtain ⟨_,_,_,less,hit,rest⟩ := body.descend tail gap
+        exact ih _ (Nat.lt_trans less lt) hit rest
     cases path with
     | here => exact .lookup ok rfl (ok.lookup hc gap bad)
     | down edge rest =>
