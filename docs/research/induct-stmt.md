@@ -611,8 +611,13 @@ pattern. Both facts use the allocation extent at that visit.
 `StmtPath.matchBounds` obtains the unit bound from the committed
 callable. The statement budget leaves enough checker depth for
 `Guard.orderedPrefixes` and `Prefixes.lookups` at every direct head.
-Only expanded alternatives still need `AlternativeReplay`. The
-scrutinee and arm terms remain recursive obligations.
+For a chain of first alternatives, `Leading.checked` follows the
+actual pattern checks. Each expansion spends one unit of fuel. The
+remaining sibling checks restore the first alternative's lexical
+state and preserve its constructor tables. The gate repeats the
+two-position `ms` control inside an outer alternative. Later siblings
+still need `AlternativeReplay` to relate their temporary scopes to the
+shared body. Scrutinee and arm terms remain recursive obligations.
 
 `FlatAt` reaches a later constructor only through a translated branch
 and the actual sum layout of the remaining constructors. `UsesOrdered`

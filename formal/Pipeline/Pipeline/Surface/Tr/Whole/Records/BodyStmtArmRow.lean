@@ -76,4 +76,59 @@ theorem checkedRow {sp result p e site}
   rw [eq] at test body
   exact ⟨u,m,hint,⟨⟨pre,i,post,s,site,perm,start,eq,enter⟩,test,body⟩,ok⟩
 
+private theorem remainder {f : Check.M Check.IPat} {ip}
+    (run : f.run b = .ok (ip,z)) (lex : BodyExpr.Lexical.Safe f) (eff : Pass.Safe f) :
+    BodyExpr.Preserves b z ∧ Pass.Tables b z := by
+  obtain ⟨body,owner⟩ := lex.run run
+  have post := eff.run (b := true) run
+  exact ⟨⟨body,post.cur,owner,post.record,post.staticOnly⟩,eff.tables run⟩
+
+set_option maxHeartbeats 800000 in
+private theorem firstRun {p ps sp ip}
+    (run : (Check.patternAt (d+1) (.mk (.or (p::ps)) sp) t none).run b = .ok (ip,z)) :
+    ∃ v u, (Check.patternAt d p t none).run b = .ok (v,u) ∧
+      BodyExpr.Preserves u z ∧ Pass.Tables u z := by
+  rw [Check.patternAt.eq_def] at run
+  dsimp only at run
+  obtain ⟨_,_,read,rest⟩ := bindRun run
+  cases read
+  obtain ⟨v,u,head,rest⟩ := bindRun rest
+  refine ⟨v,u,head,remainder rest ?_ ?_⟩
+  · have ih := BodyExpr.Lexical.step d
+    lexical_effect
+  · have ih := Pass.step d
+    checker_effect
+
+/-- Follow only first alternatives. Each expansion consumes one unit
+from the queue budget, leaving enough depth for a lookup at the leaf. -/
+inductive Leading (leaf : _root_.Surface.Pattern) (k : Nat) :
+    Nat → _root_.Surface.Pattern → Prop where
+  | direct {n} (lt : k < n) : Leading leaf k n leaf
+  | first {n p ps sp} (child : Leading leaf k n p) :
+      Leading leaf k (n+1) (.mk (.or (p::ps)) sp)
+
+theorem Leading.checked {p leaf k n ip} {c : Cx}
+    (path : Leading leaf k n p)
+    (run : (Check.patternAt d p t none).run b = .ok (ip,z)) (room : n ≤ d)
+    (valid : Index.State (Index.extent b) b) (input : Index.Good (Index.extent b) t)
+    (home : b.cur = c.unit) (post : Pass.Tables z c.st) (registry : Guard.Registry c.st)
+    (unit : c.unit < c.st.units.size) (clear : c.st.opaqueTys = [])
+    (scan : BodyLimits.pattern c false k t leaf = .ok ()) :
+    ∃ j pat last, (Check.patternAt j leaf t none).run b = .ok (pat,last) ∧
+      Guard.Lookups c j b leaf t ∧ BodyExpr.Preserves last z := by
+  induction path generalizing d ip z with
+  | direct lt =>
+    have facts := Guard.orderedPrefixes registry valid input run home post
+    exact ⟨d,ip,z,run,facts.lookups unit clear (Nat.lt_of_lt_of_le lt room) scan,
+      rfl,rfl,rfl,rfl,rfl⟩
+  | first child ih =>
+    cases d with
+    | zero => omega
+    | succ d =>
+      obtain ⟨_,_,head,⟨body,cur,owner,record,mode⟩,later⟩ := firstRun run
+      obtain ⟨j,pat,last,check,look,lex,home',name,log,flag⟩ :=
+        ih head (by omega) (later.trans post)
+      exact ⟨j,pat,last,check,look,body.trans lex,cur.trans home',owner.trans name,
+        record.trans log,mode.trans flag⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyStmt.MatchRhs

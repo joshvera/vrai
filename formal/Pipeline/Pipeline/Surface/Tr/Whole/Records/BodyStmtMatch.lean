@@ -202,11 +202,11 @@ def Heads (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : Ty)
       (∃ a, r.cond (Γ.extend (c.temp "ms") σ) = .ok a) ∧
       ∃ b, Matching.Bound (fun Δ => trAt k .empty Δ r.cx τ e) r.lets (Γ.extend (c.temp "ms") σ) b
 
-/-- A direct head uses the recorded pattern check. An expanded head
-needs the same incoming scope and the exports of the original row. -/
+/-- Later alternatives must recover the same incoming scope and the
+exports of the original row. Direct and leading heads use the actual run. -/
 def AlternativeReplay (q : ScanCx) (u z : St) (original p : _root_.Surface.Pattern)
-    (t : Check.Ty) : Prop :=
-  original ≠ p → ∃ j start pat last, BodyExpr.Preserves u start ∧
+    (t : Check.Ty) (n k : Nat) : Prop :=
+  ¬ Leading p k n original → ∃ j start pat last, BodyExpr.Preserves u start ∧
     (Check.patternAt j p t none).run start = .ok (pat,last) ∧
     Guard.Lookups q.toCx j start p t ∧ BodyExpr.Exports last z
 
@@ -223,7 +223,7 @@ def OrderedChildren (q : ScanCx) (Γ : TyEnv) (c : Cx) (t : Check.Ty) (σ τ : T
       BodyLayout.ArmPlan.Alternative original p →
       BodyExpr.RowAt d arms t target a w original e u z hint →
       ArmIndices c.st t u z hint →
-      AlternativeReplay q u z original p t ∧
+      AlternativeReplay q u z original p t n k ∧
       ∀ {r : PRes .empty} {y m},
         matchPat .testing k c.deeper p t σ (fun _ => varAt (c.temp "ms") σ) = .ok r →
         BodyExpr.Frame c.st z (letEnv r.lets (Γ.extend (c.temp "ms") σ)) r.cx →
@@ -241,7 +241,7 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
     (work : OrderedChildren q Γ c t σ τ n arms d a w raw.ty) :
     Heads q Γ c t σ τ n arms := by
   intro p e k reached single scan expected
-  obtain ⟨smaller,original,site,mem,choice⟩ := reached.source
+  obtain ⟨_,original,site,mem,choice⟩ := reached.source
   obtain ⟨u,z,hint,row,valid⟩ := checkedRow schedule indices.1 typed indices.2 later mem
   obtain ⟨replay,child⟩ := work reached single scan expected mem choice row valid
   obtain ⟨_,_,_,_,_,_,pre,_,entered⟩ := row.start
@@ -249,17 +249,17 @@ theorem orderedHeads (same : q.toCx = scanCx { c with met := none })
   have checked : ∃ j b pat last, BodyExpr.Preserves u b ∧
       (Check.patternAt j p t none).run b = .ok (pat,last) ∧
       Guard.Lookups q.toCx j b p t ∧ BodyExpr.Exports last z := by
-    by_cases eq : original = p
-    · subst original
-      obtain ⟨pat,run⟩ := row.pattern
-      have facts := Guard.orderedPrefixes (a := q.toCx) (by rw [same]; exact registry)
-        valid.state valid.input run (by rw [same]; exact start.unit)
-        (by rw [same]; exact valid.tables)
-      have look := facts.lookups (by rw [same]; exact unit) (by rw [same]; exact clear)
-        (Nat.lt_of_lt_of_le smaller depth) scan
-      exact ⟨d,u,pat,z,⟨rfl,rfl,rfl,rfl,rfl⟩,run,look,
-        ⟨rfl,rfl,rfl,rfl,rfl,fun _ _ _ hit => ⟨_,hit⟩⟩⟩
-    exact replay eq
+    by_cases path : Leading p k n original
+    · obtain ⟨_,run⟩ := row.pattern
+      obtain ⟨j,pat,last,check,look,lex,cur,owner,record,_⟩ :=
+        path.checked (c := q.toCx) run depth valid.state valid.input
+          (by rw [same]; exact start.unit) (by rw [same]; exact valid.tables)
+          (by rw [same]; exact registry) (by rw [same]; exact unit) (by rw [same]; exact clear) scan
+      refine ⟨j,u,pat,last,⟨rfl,rfl,rfl,rfl,rfl⟩,check,look,
+        cur,owner,record,by rw [lex],by rw [lex],?_⟩
+      intro x ty info hit
+      exact ⟨info,by rw [← lex]; exact hit⟩
+    exact replay path
   obtain ⟨j,b,pat,last,preserve,test,look,exported⟩ := checked
   let v : Open .empty σ := fun _ => varAt (c.temp "ms") σ
   obtain ⟨r,hit,ok⟩ := Guard.checked q.toCx j test look (c := c.deeper) (v := v)

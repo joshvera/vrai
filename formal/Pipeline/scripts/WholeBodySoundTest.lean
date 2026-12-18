@@ -1187,14 +1187,16 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
   let either := Pattern.mk (.or [
     .mk (.tuple [.mk (.bool true) ⟨2031,2035⟩,pat "ms" ⟨2037,2039⟩]) ⟨2030,2040⟩,
     .mk (.tuple [pat "ms" ⟨2044,2046⟩,.mk (.bool true) ⟨2048,2052⟩]) ⟨2043,2053⟩]) ⟨2030,2053⟩
-  for (l,r,result) in [(true,true,true),(true,false,false),(false,true,false),(false,false,true)] do
-    let pair : SExpr := .mk (.tuple [.mk (.bool l) ⟨2010,2015⟩,
-      .mk (.bool r) ⟨2017,2022⟩]) ⟨2009,2023⟩
-    let expr : SExpr := .mk (.match_ pair [
-      .mk either (read "ms" ⟨2057,2059⟩) ⟨2030,2059⟩,
-      .mk (.mk .wild ⟨2062,2063⟩) (.mk (.bool true) ⟨2067,2071⟩) ⟨2062,2071⟩]) ⟨2000,2073⟩
-    let .ok () := sites expr | throw <| IO.userError "tuple alternative sites overlap"
-    checkTyped expr none (.bool result)
+  let nestedEither := Pattern.mk (.or [either]) ⟨2029,2054⟩
+  for pattern in [either,nestedEither] do
+    for (l,r,result) in [(true,true,true),(true,false,false),(false,true,false),(false,false,true)] do
+      let pair : SExpr := .mk (.tuple [.mk (.bool l) ⟨2010,2015⟩,
+        .mk (.bool r) ⟨2017,2022⟩]) ⟨2009,2023⟩
+      let expr : SExpr := .mk (.match_ pair [
+        .mk pattern (read "ms" ⟨2057,2059⟩) ⟨2029,2059⟩,
+        .mk (.mk .wild ⟨2062,2063⟩) (.mk (.bool true) ⟨2067,2071⟩) ⟨2062,2071⟩]) ⟨2000,2073⟩
+      let .ok () := sites expr | throw <| IO.userError "tuple alternative sites overlap"
+      checkTyped expr none (.bool result)
   IO.println "Checked ordered alternatives binding ms from different tuple positions"
   let q : BodyLimits.ScanCx := ⟨BodyStmt.scanCx (Cx.forCall seed 0 "test" "test"),
     Thunk.mk fun _ => some seed⟩
@@ -1479,6 +1481,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.StmtPath.matchBounds,
   ``BodyStmt.MatchRhs.FlatAt.source,
   ``BodyStmt.MatchRhs.UsesOrdered.excludesCovered,
+  ``BodyStmt.MatchRhs.Leading.checked,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

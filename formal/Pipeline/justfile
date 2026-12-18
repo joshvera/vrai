@@ -340,7 +340,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked reordered flat projections under a source binder named p' "$log"
     grep -Fxq 'Checked that an ordered wildcard skips an unaffordable suffix' "$log"
     grep -Fxq 'Checked ordered alternatives binding ms from different tuple positions' "$log"
-    grep -Fxq 'Verified 191 checked body soundness axiom reports' "$log"
+    grep -Fxq 'Verified 192 checked body soundness axiom reports' "$log"
     lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
