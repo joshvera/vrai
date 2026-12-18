@@ -1605,6 +1605,15 @@ heads, replacing the two specialized helpers and `Visit.updateNames`.
 The shorthand condition is still `LocalShort`, excluding `self`,
 nonlocal paths and destinations needing Nat conversion.
 
+## Checkpoint 99
+
+A spread with all overrides written now goes straight from the recorded visit
+and smaller value induction to `Visit.explicitUpdate`. Membership of a
+successful shorthand lookup would contradict `AllExplicit`. The shared
+`ScanCases.translate` only calls `rows` for construction or updates containing
+a shorthand. The gate checks arbitrary written rows and arbitrary bases.
+The records audit checks 352 results.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

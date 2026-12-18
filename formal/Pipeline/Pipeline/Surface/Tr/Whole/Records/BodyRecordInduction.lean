@@ -557,6 +557,21 @@ theorem Visit.updateInputs {spread : SExpr}
   · intro _ _ _ _ _ _ absent
     contradiction
 
+/-- A checked spread with written overrides needs only the smaller
+value induction, for both variable and computed bases. -/
+theorem Visit.explicitUpdate {spread : SExpr}
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some spread)) s)
+      w raw mid result after fuel Γ c τ)
+    (selected : BodyLimits.roots st = .ok rs)
+    (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
+    (scan : Scanned depth (scanCx c) n (.value (.mk (.struct p args gs (some spread)) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1))
+    (written : AllExplicit gs) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some spread)) s) τ := by
+  refine scannedStruct here selected plain fits scan smaller (here.updateInputs selected plain ?_)
+  intro _ _ _ _ _ _ x _ found
+  exact (written x (List.mem_of_find?_eq_some found)).elim
+
 /-- Open obligations at actual visits. In particular, neither branch
 strategy takes a translation of a match or its scrutinee as input. -/
 structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop where
@@ -572,7 +587,7 @@ structure ScanCases (rs : BodyLimits.RequestRoots st) (Φ : FnTyEnv) : Prop wher
     Visit rs (d+2) b (.mk (.struct p args gs base) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.struct p args gs base) s)) →
     c.wantAtRec c.unit s = none → SmallerValues rs Φ Γ c (d+1) →
-    StructInputs d n Φ Γ c τ b p args gs base s w r m
+    (base = none ∨ ¬ AllExplicit gs) → StructInputs d n Φ Γ c τ b p args gs base s w r m
   derived : ∀ {Γ c d b e field s w r m v z f τ depth n id key σ},
     Visit rs (d+1) b (.mk (.field e field) s) w r m v z f Γ c τ → n ≤ f →
     Scanned depth (scanCx c) n (.value (.mk (.field e field) s)) → c.wantAtRec c.unit s = none →
@@ -613,7 +628,7 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
   case path =>
     exact scannedPath selected visit test plain fun unseen reads =>
       laws.other visit room test plain ⟨unseen,reads⟩ go
-  case struct =>
+  case struct p args gs base =>
     cases j with
     | zero =>
       rw [Check.exprBodyAt.eq_def] at checked
@@ -621,7 +636,15 @@ theorem ScanCases.translate (laws : ScanCases rs Φ)
       rw [Check.structExprAt] at checked
       contradiction
     | succ d =>
-      exact scannedStruct visit selected plain room test go (laws.rows visit room test plain go)
+      cases base with
+      | none =>
+        exact scannedStruct visit selected plain room test go
+          (laws.rows visit room test plain go (.inl rfl))
+      | some spread =>
+        by_cases written : AllExplicit gs
+        · exact visit.explicitUpdate selected plain room test go written
+        · exact scannedStruct visit selected plain room test go
+            (laws.rows visit room test plain go (.inr written))
   case field =>
     refine scannedField selected visit room test plain ?_ ?_
     · intro run

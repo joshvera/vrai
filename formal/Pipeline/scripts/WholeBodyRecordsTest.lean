@@ -1125,7 +1125,7 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   apply missing
   exact ⟨⟨rfl,_,[],id,name,_,rfl,record,.inl ⟨_,path,self,owner⟩,by simp⟩,by rw [regular]; rfl⟩
 
--- Construction with only local shorthands needs no field expression
+-- Construction with local fields and written values needs no extra
 -- hypothesis, even when instantiation changes the checker state.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
@@ -1257,25 +1257,19 @@ example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
   scannedStruct here selected plain fits scan smaller
     (here.updateInputs selected plain locals)
 
--- The general struct case can never send an update to a variant
--- obligation. The empty row needs no translation premises.
+-- Written overrides on any spread need only the smaller value induction.
 example {st b mid after : Check.St} {rs : BodyLimits.RequestRoots st} {c : Cx}
     {Γ : TypedTLA.TyEnv} {Φ : TypedTLA.FnTyEnv} {τ : TypedTLA.Ty}
-    {d depth n fuel : Nat} {raw result : Check.V} {p args s w e}
+    {d depth n fuel : Nat} {raw result : Check.V} {p args s w e gs}
     (selected : BodyLimits.roots st = .ok rs)
-    (here : Visit rs (d+2) b (.mk (.struct p args [] (some e)) s)
+    (here : Visit rs (d+2) b (.mk (.struct p args gs (some e)) s)
       w raw mid result after fuel Γ c τ)
     (plain : c.wantAtRec c.unit s = none) (fits : n ≤ fuel)
     (scan : BodyLimits.Scanned depth (BodyStmt.scanCx c) n
-      (.value (.mk (.struct p args [] (some e)) s)))
-    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) :
-    BodyExpr.Ready n Φ Γ c (.mk (.struct p args [] (some e)) s) τ := by
-  refine scannedStruct here selected plain fits scan smaller ⟨?_,?_⟩
-  · intro a id fs m _ _ _ rows _ _ body within
-    intro bad
-    exact (bad (.inl (by simp [AllExplicit]))).elim
-  · intro a t i u cs m impossible
-    contradiction
+      (.value (.mk (.struct p args gs (some e)) s)))
+    (smaller : ∀ {Δ cx}, SmallerValues rs Φ Δ cx (d+1)) (written : AllExplicit gs) :
+    BodyExpr.Ready n Φ Γ c (.mk (.struct p args gs (some e)) s) τ :=
+  here.explicitUpdate selected plain fits scan smaller written
 
 -- At exactly two destination units a negated bitvector literal
 -- gets one expected-type unit and no recursive value visit.
@@ -1934,6 +1928,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``FieldOrigin.names, ``FieldOrigin.later,
     ``instStructOrigin, ``instGenericOrigin,
     ``Visit.updateInputs,
+    ``Visit.explicitUpdate,
     ``DistinctPrefix.later, ``reservedNames, ``definedNames, ``ordinaryNames,
     ``updateOwner, ``updateSource, ``Visit.publications,
     ``Visit.registeredNames,
