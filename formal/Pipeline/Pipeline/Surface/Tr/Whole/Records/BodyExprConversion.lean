@@ -516,6 +516,43 @@ theorem Steps.seedChecks {xs pre ty is} (steps : Steps d xs pre ty b is w z)
     have val := Index.Good.second (Index.Good.unsome seed)
     exact ih valid (Index.Good.some (Index.Good.getD hint (Index.Good.val val))) seed
 
+/-- Context probes leave the input state unchanged by seedIndexRun.
+Move the actual seed check to the front, omitting exactly its index
+from the loop. The permutation retains every source occurrence. -/
+theorem Schedule.seedChecks {xs ty} (plan : Schedule d xs b ty z w)
+    (valid : Index.State (Index.extent b) b) (hint : Index.Good (Index.extent b) w) :
+    ∃ ys, xs.Perm ys ∧ SeedChecks d ty b ys z := by
+  have indices : ((List.range xs.length).map fun i => xs[i]!) = xs := by
+    apply List.ext_getElem (by simp)
+    intro i _ lt
+    simp [List.getElem?_eq_getElem lt]
+  cases plan with
+  | direct _ steps =>
+    refine ⟨_,?_,steps.seedChecks valid hint Index.Good.none⟩
+    rw [pendingIndices,indices]
+  | seed pick run shape steps =>
+    obtain ⟨_,next,val⟩ := (Index.step d).exprAt _ _ Index.Good.none (Index.Extent.refl _) valid run
+    have tail := steps.seedChecks next (Index.Good.some (Index.Good.siblingTy (Index.Good.val val)))
+      (Index.Good.some (Index.Good.makePair trivial val))
+    refine ⟨_,?_,.cons run Index.Good.none shape tail⟩
+    have perm := (List.perm_cons_erase ((seedIndexRun pick).2 _ rfl)).map fun i => xs[i]!
+    rw [List.nodup_range.erase_eq_filter,indices,List.map_cons] at perm
+    exact perm
+
+/-- Select the checker interval for a source element even if it
+provided the seed. Both its retained and vacant slots are protected
+by the actual prefix and suffix in checker order. -/
+theorem ConstantRegion.collectionItem {q : BodyLimits.ScanCx} {kind xs ty}
+    (reg : ConstantRegion q b z (.mk kind s) false)
+    (form : Elements kind xs) (plan : Schedule d xs b ty z w)
+    (hint : Index.Good (Index.extent b) w) (mem : x ∈ xs) :
+    ∃ a u t v, (Check.exprAt d x t).run a = .ok (v,u) ∧
+      Index.Good (Index.extent a) t ∧ ConstantRegion q a u x true ∧ LayoutEq v.ty ty := by
+  obtain ⟨_,perm,visits⟩ := plan.seedChecks reg.slots.valid hint
+  obtain ⟨_,_,_,_,_,_,rfl,first,run,good,shape,last⟩ :=
+    visits.select x (perm.mem_iff.mp mem)
+  exact ⟨_,_,_,_,run,good,reg.element form perm first last,shape⟩
+
 /-- Keep the checker states of the tuple run. A hint from the
 original list is still allocated after each previous component. -/
 theorem Items.order {xs ws vs} (items : Items d b xs ws z vs)
