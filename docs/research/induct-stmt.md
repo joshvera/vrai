@@ -1198,7 +1198,11 @@ Inside the selected block, `LocalChecks.remaining` follows the checked
 suffix after the let, given a disjoint pattern scan. `beforeMatch` checks
 the annotation and derives that a match cannot dispatch as an action.
 `installed` carries the observation through the actual binding writes.
-The split at the selected let still needs the occurrence budget.
+`matchLetRoom` spends the single pattern occurrence on the initializer.
+`MatchCut.binding` uses the remaining zero budgets for the annotation
+and suffix. `MatchCut.before` extends the split through each earlier
+checked statement. The control overlaps each neighboring pattern in
+turn and keeps a same-span expression throughout.
 
 `ArmCalls.around` cuts the schedule at the selected pattern. The
 scrutinee and earlier rows precede entry. The body, exit, later rows

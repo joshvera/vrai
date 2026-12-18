@@ -3794,6 +3794,28 @@ theorem excludesAliasCollision {c : Cx} {p : _root_.Surface.Pattern} {x e hi : S
         throw <| IO.userError s!"neighbor wrote another owner's pattern at {i}, mono={mono}"
   IO.println "Checked empty ordinary slots across queued and synthetic actions"
 
+open BodyHistory.Slots in
+#eval show IO Unit from do
+  let watched : Span := ⟨4600,4601⟩
+  let name := fun (s : Span) => Pattern.mk (.path ⟨[⟨"x",s⟩],s⟩) s
+  let expr := fun (s : Span) (i : Nat) =>
+    _root_.Surface.Expr.mk (.match_ (.mk (.bool true) ⟨i,i+4⟩)
+      [.mk (name s) (.mk (.int 0) ⟨i+12,i+13⟩) ⟨i+6,i+13⟩]) ⟨i-6,i+14⟩
+  for where_ in ["separate","prefix","binder","annotation","suffix","tail"] do
+    let site := fun place i => if where_ == place then watched else (⟨i,i+1⟩ : Span)
+    let prior : SStmt := .requireLet (name (site "prefix" 4520)) (.mk (.bool true) ⟨4524,4528⟩) ⟨4510,4529⟩
+    let lower := expr (site "annotation" 4550) 4544
+    let ann := TypeExpr.mk (.range lower (.mk (.int 1) ⟨4562,4563⟩) true) ⟨4538,4563⟩
+    let selected : SStmt := .let_ (name (site "binder" 4535)) (some ann)
+      (expr watched 4594) ⟨4530,4610⟩
+    let later : SStmt := .let_ (name (site "suffix" 4620)) none (.mk (.int 0) watched) ⟨4615,4626⟩
+    let some ((),keys) := (suffixSites 10 [prior,selected,later] (expr (site "tail" 4650) 4644)).run []
+      | throw <| IO.userError s!"match-let occurrence walk failed at {where_}"
+    unless keys.count (ByRole.pin watched .pattern) == (if where_ == "separate" then 1 else 2) &&
+        keys.count (ByRole.pin watched .expression) == 1 do
+      throw <| IO.userError s!"wrong match-let occurrence charge at {where_}"
+  IO.println "Checked match-let pattern charges across the prefix, binder, annotation and suffix"
+
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
@@ -4379,6 +4401,9 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.LocalChecks.remaining,
   ``BodyStmt.Guard.Observed.LocalChecks.installed,
   ``BodyStmt.Guard.Observed.LocalChecks.beforeMatch,
+  ``BodyStmt.Guard.Observed.matchLetRoom,
+  ``BodyStmt.Guard.Observed.MatchCut.binding,
+  ``BodyStmt.Guard.Observed.MatchCut.before,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
