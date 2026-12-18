@@ -1449,6 +1449,15 @@ any number of declarations, even if the two type expressions differ.
 Generic instantiation and transport to the selected type table remain
 separate steps.
 
+## Checkpoint 80
+
+`declarationRun` opens the successful substitution scope and
+identifies the input and output tables of the enclosed check.
+`genericFieldNames` uses the shared type-checking effect for each
+field to recover uniqueness, source order and preservation of every
+earlier row. The control follows the empty reservation used for a
+recursive generic struct across that run.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

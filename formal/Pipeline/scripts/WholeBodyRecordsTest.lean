@@ -213,6 +213,15 @@ example {b z : Check.St} {fs : List Check.Field} {f g : _root_.Surface.FieldDecl
   rw [names] at unique
   simp [same] at unique
 
+-- Nested generic field types may append more rows. The reservation
+-- made before the field pass must still be present afterwards.
+example {b z : Check.St} {i d unit : Nat} {name sub decls fs}
+    (reserved : b.types[i]? = some ⟨name,.struct []⟩)
+    (run : (Check.inDeclaration unit sub (declaredAt d decls)).run b = .ok (fs,z)) :
+    z.types[i]? = some ⟨name,.struct []⟩ ∧ (fs.map (·.name)).Nodup := by
+  obtain ⟨unique,_,rows⟩ := genericFieldNames run
+  exact ⟨(rows i (Array.getElem?_eq_some_iff.mp reserved).1).trans reserved,unique⟩
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -1846,6 +1855,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``valueMatchTrace,
     ``RowChecks.scope, ``RowChecks.atField, ``structChecks,
     ``declaredNames, ``fieldNames,
+    ``declarationRun, ``genericFieldNames,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,

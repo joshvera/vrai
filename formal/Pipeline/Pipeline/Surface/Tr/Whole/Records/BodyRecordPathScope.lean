@@ -22,9 +22,13 @@ private theorem KeepsScope.bind {f : M α} {k : α → M β}
   obtain ⟨x,m,h,t⟩ := bindRun run
   exact ⟨(next x t).1.trans (first h).1,(next x t).2.trans (first h).2⟩
 
-private theorem declarationScope {i sub} {f : M α} :
-    KeepsScope (Check.inDeclaration i sub f) := by
-  intro a x z run
+/-- Recover the actual check under the declaration's substitution
+and the two type tables across the scope restoration. -/
+theorem declarationRun {i sub} {f : M α} {a z : St} {x : α}
+    (run : (Check.inDeclaration i sub f).run a = .ok (x,z)) :
+    z.body = a.body ∧ z.within = a.within ∧
+      ∃ u v, f.run u = .ok (x,v) ∧ u.cur = i ∧ u.tySubst = sub ∧
+        u.types = a.types ∧ v.types = z.types := by
   simp only [Check.inDeclaration,StateT.run_bind,StateT.run_get,StateT.run_modify,
     pure_bind,StateT.run_pure] at run
   obtain ⟨⟨_,_⟩,inside,last⟩ := bindResult run
@@ -42,9 +46,16 @@ private theorem declarationScope {i sub} {f : M α} :
   have h := uncatch selfRun (fun _ => ⟨_,rfl⟩)
   simp only [Check.withBody,StateT.run_bind,StateT.run_get,StateT.run_modify,
     pure_bind,StateT.run_pure] at h
-  obtain ⟨⟨_,_⟩,_,finish⟩ := bindResult h
+  obtain ⟨⟨_,_⟩,inner,finish⟩ := bindResult h
   cases finish
-  exact ⟨rfl,rfl⟩
+  have ok := uncatch inner (fun _ => ⟨_,rfl⟩)
+  exact ⟨rfl,rfl,_,_,ok,rfl,rfl,rfl,rfl⟩
+
+private theorem declarationScope {i sub} {f : M α} :
+    KeepsScope (Check.inDeclaration i sub f) := by
+  intro a x z run
+  obtain ⟨body,owner,_⟩ := declarationRun run
+  exact ⟨body,owner⟩
 
 private theorem aliasScope {x} : KeepsScope (Check.typeNamedAt d key x) := by
   intro a v z run
