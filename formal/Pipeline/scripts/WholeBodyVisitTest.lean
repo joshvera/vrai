@@ -1,7 +1,7 @@
 import Lean.CoreM
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BodyConstantRows
-import Pipeline.Surface.Tr.Whole.Records.BodyPathWrite
+import Pipeline.Surface.Tr.Whole.Records.BodyLogicalSlots
 import Pipeline.Surface.Tr.Whole.Records.BodyCallPath
 
 /-! F0019, #440. Check the first failure in a selected root before
@@ -1222,6 +1222,26 @@ theorem laterSeed {xs : List Arm} {b z u : Check.St} {order : List Nat}
     throw <| IO.userError "action arms overwrote the scrutinee or lost the last branch"
   IO.println "Checked value match arm visits with a later inference seed and an expected type"
 
+#eval show IO Unit from do
+  let .ok (_,start) := (Check.bind "x" .bool).run emptyContext.st
+    | throw <| IO.userError "failed to bind the middle operand"
+  let x := Expr.mk (.path ⟨[⟨"x",8,9⟩],⟨8,9⟩⟩) ⟨8,9⟩
+  for op in [BinaryOp.and, .or, .implies] do
+    let lhs := Expr.mk (.binary op (.mk (.bool true) ⟨0,4⟩) x) ⟨0,9⟩
+    let root := Expr.mk (.binary op lhs (.mk (.bool false) ⟨13,18⟩)) ⟨0,18⟩
+    let .ok (_,st) := (Check.exprAt 40 root none).run start
+      | throw <| IO.userError "logical chain did not check"
+    let cx := { emptyContext with st }
+    let middle := if op == .implies then some Check.Ty.bool else none
+    unless BodyLimits.typed cx.toCx lhs.sp == middle &&
+        BodyLimits.typed cx.toCx root.sp == some .bool &&
+        BodyLimits.typed cx.toCx x.sp == some .bool &&
+        st.resAt.get? (0,8,9) == some (.local_ "x") do
+      throw <| IO.userError "logical chain did not retain the checked operands"
+    let .ok () := visit 24 cx 32 (.value root)
+      | throw <| IO.userError "scanner required a skipped intermediate recording"
+  IO.println "Checked flattened logical chains and the ordinary implication visit"
+
 end Bindings
 
 #eval show Lean.CoreM Unit from do
@@ -1269,6 +1289,10 @@ end Bindings
     ``PathVisit.afterConst, ``PathVisit.Form.committed, ``PathVisit.selected,
     ``PathVisit.Form.noClash,
     ``PathVisit.plainWrites, ``PathVisit.genericWrites, ``PathVisit.Form.writes,
+    ``Operand.interval, ``Operand.Pair.chain, ``Operand.Pair.left, ``Operand.Pair.right,
+    ``Operand.wrap, ``Operand.Region.body, ``Operand.Region.split, ``Operand.Region.checked,
+    ``Operand.binaryClear, ``Operand.expected, ``Operand.binaryStep, ``Operand.intervalSpine,
+    ``Operand.throughSpine, ``ValueRecording.logical,
     ``PathVisit.Form.recorded, ``PathVisit.Form.remaining,
     ``MatchSlot.costOf, ``MatchSlot.separate, ``MatchSlot.wrapInner,
     ``InsideValue.here, ``InsideValue.scrutinee, ``InsideValue.actionScrutinee,
