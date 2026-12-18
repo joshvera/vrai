@@ -1364,6 +1364,13 @@ lists. `Inputs.translateLet` and the gate's `matchLetReads` now take
 inline probability predicate after the setting checks, preserves a
 prior binding and rejects a one-state step constraint.
 
+`BodyCharge.file` separates signature and field types from the
+selected pattern even when they belong to the same declaration.
+`BodyCharge.initial` recovers pattern support at the source state,
+including givens in importing files and inherited model settings.
+The gate moves only a range-bound pattern onto a match-let site,
+once in an alias and once in a parameter type.
+
 `Intrinsic.walk` uses the actual expression trace to open the body
 two checker steps below the call. `Ready.stamp` and `Ready.expected`
 preserve source support through the final type and conversion writes.

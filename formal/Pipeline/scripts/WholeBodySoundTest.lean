@@ -4161,6 +4161,26 @@ open BodyHistory.Slots in
     throw <| IO.userError s!"unexpected step constraint diagnostic: {wrong.msg}"
   IO.println "Checked model setting visits, predicate arities and survival through property lowering"
 
+  -- Hold every expression span fixed. Move only the pattern inside
+  -- the range bound onto the selected initializer's binding.
+  for collision in [false,true] do
+    let i := if collision then 5347 else 6241
+    let lo : SExpr := .mk (.match_ (.mk (.bool true) ⟨6234,6238⟩)
+      [.mk (bindAt "x" i) (.mk (.int 0) ⟨6246,6247⟩) ⟨6241,6247⟩]) ⟨6228,6249⟩
+    let bound := TypeExpr.mk (.range lo (.mk (.int 1) ⟨6252,6253⟩) true) ⟨6228,6253⟩
+    let aliasItem := _root_.Surface.Item.type ⟨⟨"Limit",6220,6225⟩,[],.alias bound,⟨6215,6254⟩⟩
+    let fn : _root_.Surface.FnItem := ⟨false,.fn,⟨"test",6210,6214⟩,none,
+      [.mk ⟨"p",6224,6225⟩ bound ⟨6224,6253⟩],stateAt 6258,
+      .mk [] (.mk (.struct ⟨[⟨"Cell",6265,6269⟩],6265,6269⟩ [] [] none) ⟨6265,6271⟩)
+        ⟨6263,6273⟩,⟨6207,6273⟩,[]⟩
+    for header in [aliasItem,.fn fn] do
+      match BodyLimits.Occurrence.check [⟨[.fn initial,header]⟩] 0 with
+      | .ok () => if collision then throw <| IO.userError "header reused the match-let binding site"
+      | .error (.alias 0 (.pattern,5347,5348)) =>
+        unless collision do throw <| IO.userError "disjoint header lost its pattern budget"
+      | _ => throw <| IO.userError "unexpected declaration occurrence diagnostic"
+  IO.println "Checked pattern disjointness across range declarations, signatures and a match-let"
+
 #eval show IO Unit from do
   let s : Span := ⟨2111,2115⟩
   let p := Pattern.mk (.path ⟨[⟨"None",s⟩],s⟩) s
@@ -4804,6 +4824,8 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Model.predicates,
   ``BodyStmt.Guard.Observed.Model.lowering,
   ``BodyStmt.Guard.Observed.Model.phaseInputsOfSetup,
+  ``BodyStmt.Guard.Observed.BodyCharge.file,
+  ``BodyStmt.Guard.Observed.BodyCharge.initial,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]
