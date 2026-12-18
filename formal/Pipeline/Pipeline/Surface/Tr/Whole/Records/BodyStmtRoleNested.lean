@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Whole.Records.BodyStmtRoleArms
+import Pipeline.Surface.Tr.Whole.Records.BodyExprProjection
 
 /-! F0019, #440. Nested alias endpoints can themselves match on values.
 Decrease checker depth through both the arms and recursive resolver calls. -/
@@ -11,9 +12,13 @@ open BodyExpr (armBody)
 variable {c : Cx} {sp loc : Span} {k : Focus} {d u : Nat} {x e : SExpr}
   {arms : List _root_.Surface.Arm} {w : Option Check.Ty}
 
+def Remaining : _root_.Surface.ExprKind → Prop
+  | .match_ .. | .tuple .. | .range .. | .component .. | .index .. => False
+  | _ => True
+
 def Other (c : Cx) (sp : Span) (k : Focus) (d : Nat) : Prop :=
   ∀ i, i+4 < d → ∀ u (e : SExpr) w, Good (quiet k.key u) e →
-    Good ((site c sp).home u) e → (∀ x arms, e.k ≠ .match_ x arms) →
+    Good ((site c sp).home u) e → Remaining e.k →
     Intrinsic c sp (quiet k.key u) i e w
 
 private theorem matchSites
@@ -44,6 +49,10 @@ def Branches (c : Cx) (sp : Span) (k : Focus) : Nat → SExpr → Option Check.T
     match e.k with
     | .match_ x arms =>
       Branches c sp k d x none ∧ ∀ row ∈ arms, ∀ hint, Branches c sp k d (armBody row) hint
+    | .tuple items => ∀ item ∈ items, ∀ hint, Branches c sp k d item hint
+    | .range lo hi _ => Branches c sp k d lo (some .int) ∧ Branches c sp k d hi (some .int)
+    | .component base .. => Branches c sp k d base none
+    | .index base key => Branches c sp k d base none ∧ ∀ t, Branches c sp k d key (some t)
     | _ => Intrinsic c sp k (d+3) e w
   | _,_,_ => True
 
@@ -58,20 +67,50 @@ theorem Branches.intrinsic (calls : Branches c sp k d e w)
     | zero => intro _ _ _ run; rw [Check.exprBodyAt.eq_def] at run; contradiction
     | succ j =>
       subst d
+      have smaller : ∀ i, i < j → Bounds c sp k i := fun i lt => bounds i (by omega)
+      have child {item hint} (work : Branches c sp k j item hint)
+          (good : Good ((site c sp).home k.mode.cur) item) : Intrinsic c sp k j item hint :=
+        ih j (by omega) work (by omega) smaller good
+      obtain ⟨kind,loc⟩ := e
       rw [Branches] at calls
-      split at calls
-      case _ x arms eq =>
-        obtain ⟨kind,loc⟩ := e
-        change kind = _ at eq
-        subst kind
+      dsimp only [_root_.Surface.Expr.k] at calls
+      split at calls <;> try subst kind
+      case _ x arms =>
         obtain ⟨n,separate⟩ := matchSites away
         obtain ⟨input,sites⟩ := away.ofExpr.takeExprKind_match_
-        have smaller : ∀ i, i < j → Bounds c sp k i := fun i lt => bounds i (by omega)
         have children : ArmCalls c sp k j n arms := by
           refine ⟨⟨support,?_⟩,by omega,bounds j (by omega)⟩
           rintro ⟨p,body,pos⟩ mem _ hint
-          exact ih j (by omega) (calls.2 _ mem hint) (by omega) smaller (sites _ mem)
-        exact children.whole (ih j (by omega) calls.1 (by omega) smaller input) separate
+          exact child (calls.2 _ mem hint) (sites _ mem)
+        exact children.whole (child calls.1 input) separate
+      case _ items =>
+        rw [Check.exprBodyAt.eq_def]
+        dsimp only [_root_.Surface.Expr.k]
+        apply SiteWalk.bind
+        · apply SiteWalk.list
+          rintro ⟨item,hint⟩ mem
+          have source := (List.of_mem_zip mem).1
+          exact (child (calls item source hint) (away.ofExpr.takeExprKind_tuple item source)).walk
+        intro _
+        exact SiteWalk.ret _
+      case _ lo hi inc =>
+        obtain ⟨left,right⟩ := away.ofExpr.takeExprKind_range
+        rw [Check.exprBodyAt.eq_def]
+        dsimp only [_root_.Surface.Expr.k]
+        apply SiteWalk.bind (child calls.1 left).walk
+        intro _
+        apply SiteWalk.bind (child calls.2 right).walk
+        intro _
+        exact SiteWalk.ret _
+      case _ base idx pos =>
+        intro _ _ _ run
+        obtain ⟨_,_,first,_⟩ := BodyExpr.componentRun run
+        exact (child calls away.ofExpr.takeExprKind_component).walk first
+      case _ base key =>
+        obtain ⟨receiver,index⟩ := away.ofExpr.takeExprKind_index
+        intro _ _ _ run
+        obtain ⟨_,_,ty,_,first,_,second⟩ := BodyExpr.indexRun run
+        exact ((child calls.1 receiver).walk first).trans ((child (calls.2 ty) index).walk second)
       exact calls recurs _ rfl
 
 theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
@@ -82,18 +121,38 @@ theorem Other.branches (calls : Other c sp k d) {i} (lt : i+4 < d)
     match i with
     | 0 | 1 | 2 => exact True.intro
     | j+3 =>
+      have child {item hint} (good : Good (quiet k.key u) item)
+          (apart : Good ((site c sp).home u) item) : Branches c sp (quiet k.key u) j item hint :=
+        ih j (by omega) (by omega) good apart
+      obtain ⟨kind,loc⟩ := e
       rw [Branches]
-      split
-      case _ x arms eq =>
-        obtain ⟨kind,loc⟩ := e
-        change kind = _ at eq
-        subst kind
+      dsimp only [_root_.Surface.Expr.k]
+      split <;> try subst kind
+      case _ x arms =>
         obtain ⟨subject,rows⟩ := src.ofExpr.takeExprKind_match_
         obtain ⟨input,sites⟩ := away.ofExpr.takeExprKind_match_
-        refine ⟨ih j (by omega) (by omega) subject input,?_⟩
+        refine ⟨child subject input,?_⟩
         rintro ⟨p,body,pos⟩ mem hint
-        exact ih j (by omega) (by omega) (rows _ mem) (sites _ mem)
-      exact calls _ lt u e w src away (by assumption)
+        exact child (rows _ mem) (sites _ mem)
+      case _ items =>
+        intro item mem hint
+        exact child (src.ofExpr.takeExprKind_tuple item mem)
+          (away.ofExpr.takeExprKind_tuple item mem)
+      case _ lo hi inc =>
+        obtain ⟨left,right⟩ := src.ofExpr.takeExprKind_range
+        obtain ⟨low,high⟩ := away.ofExpr.takeExprKind_range
+        exact ⟨child left low,child right high⟩
+      case _ base idx pos =>
+        exact child src.ofExpr.takeExprKind_component away.ofExpr.takeExprKind_component
+      case _ base key =>
+        obtain ⟨receiver,index⟩ := src.ofExpr.takeExprKind_index
+        obtain ⟨first,second⟩ := away.ofExpr.takeExprKind_index
+        exact ⟨child receiver first,
+          fun _ => child index second⟩
+      apply calls _ lt u _ w src away
+      dsimp only [_root_.Surface.Expr.k]
+      unfold Remaining
+      split <;> first | trivial | grind
 
 theorem Other.intrinsic (calls : Other c sp k d) (support : Tables (site c sp) c.st)
     (limit : d ≤ checkDepth) {i} (lt : i+4 < d)

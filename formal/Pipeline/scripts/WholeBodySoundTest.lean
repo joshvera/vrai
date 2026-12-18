@@ -2719,6 +2719,18 @@ theorem nestedBranchRoles (c : Cx) (s t : Span) (k : Focus) (p q : _root_.Surfac
     Alias.Branches c s k 12 (.mk (.match_ inner [.mk q inner s]) s) w := by
   simp [Alias.Branches,_root_.Surface.Expr.k,BodyExpr.armBody,Intrinsic,Recursive]
 
+open BodyHistory.Slots BodyStmt.Guard.Observed in
+/-- In a tuple containing a range and an indexed read, a projected
+literal key leaves only the path to the collection to be proved. -/
+theorem indexedBranchRoles (c : Cx) (s : Span) (k : Focus) (p : _root_.Surface.Path)
+    (w : Option Check.Ty) (base : Intrinsic c s k 9 (.mk (.path p) s) none) :
+    let zero : SExpr := .mk (.int 0) s
+    let key : SExpr := .mk (.component (.mk (.tuple [zero,zero]) s) 0 s) s
+    Alias.Branches c s k 15 (.mk (.tuple [.mk (.range zero zero true) s,
+      .mk (.index (.mk (.path p) s) key) s]) s) w := by
+  simp [Alias.Branches,_root_.Surface.Expr.k,Intrinsic,Recursive] at base ⊢
+  exact base
+
 open BodyHistory.Slots BodyLimits.Occurrence BodyStmt.Guard.Observed in
 /-- A lower-bound match at home cannot bind the watched pattern in a
 supported alias, regardless of the spans of the surrounding expressions. -/
@@ -3328,6 +3340,7 @@ private def audited : List Lean.Name := [
   ``BodyStmt.Guard.Observed.Alias.Branches.intrinsic,
   ``BodyStmt.Guard.Observed.Alias.Other.branches,
   ``BodyStmt.Guard.Observed.Alias.Sources.calls,
+  ``indexedBranchRoles,
   ``BodyStmt.rhsMeet, ``BodyStmt.rhsValue,
   ``BodyStmt.firstLetPath, ``BodyStmt.rhsChildren, ``BodyStmt.statementCases,
   ``withFamilyLayouts, ``initial, ``next, ``test, ``checkedSoundOf, ``translationOrProblem, ``withLayouts, ``rejectMovedTest, ``rejectMissingTest]

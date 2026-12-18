@@ -967,7 +967,7 @@ all arms in inference order. `unitPattern` permits coincident pattern
 spans in another unit while tracking resolver calls back into the
 watched unit. The gate checks that the second unit records the binding
 and leaves the caller's slot empty. `Alias.Other.bounds` reduces the
-remaining endpoint obligation to non-match bodies.
+remaining endpoint obligation to the forms in `Alias.Remaining`.
 
 `Alias.Branches.intrinsic` uses the same induction for the initializer's
 scrutinee and arm bodies. It asks for the scrutinee without a hint and
@@ -975,6 +975,12 @@ the arm bodies for every hint. The control
 `nestedBranchRoles` places a match in both positions. Literal leaves
 leave no expression obligations. `Alias.Sources.calls` uses occurrence
 separation to supply the pattern support for those visits.
+
+Tuples follow the checker's zipped expectations and ranges visit both
+integer endpoints. `BodyExpr.componentRun` and `BodyExpr.indexRun`
+supply the actual receiver and key visits. `indexedBranchRoles` checks
+that a range paired with an indexed read using a projected literal key
+leaves only the collection path to prove.
 
 For a range alias `A` with lower bound `match true { x => 0 }` and
 upper bound `1`, the checker can resolve `A::K` to no constructor and
