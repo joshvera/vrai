@@ -22,6 +22,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordingConstants
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingBlocks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingStatements
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingChoices
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordingDomains
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordingSetup
 import Pipeline.Surface.Tr.Whole.Records.BodyIntrinsicSlot
 import Pipeline.Surface.Tr.Whole.Records.BodyQuantValues
@@ -1476,6 +1477,37 @@ theorem anyArmsBeforeWrite {u n d : Nat} {sp : Span} {bs : List SBinder}
   have out := Walks.anyStepAt (body := .arms arms) (typePassive u sp)
     (binders pair.1) branches run start
   exact ordinaryFrame out.2 (fun call allowed => allowed call)
+
+/-- The generic binder loop discharges the complete binder premise,
+even when one domain can read a name installed by a previous one. -/
+theorem anyArmsFromDomains {u n d : Nat} {sp : Span} {bs : List SBinder}
+    {arms : List SExpr} {ret : Check.Ty} {s t : Check.St}
+    (room : Room sp (BodyLimits.Occurrence.visit n (.expr (.mk (.any bs (.arms arms)) sp))) 1)
+    (start : Active (quiet ⟨u,none,sp,none,none⟩ u) s)
+    (run : (Check.stepAt (d+3) (.mk (.any bs (.arms arms)) sp) ret).run s = .ok ((),t)) :
+    let k := quiet ⟨u,none,sp,none,none⟩ u
+    let walk := fun {α : Type} (f : Check.M α) => Walks (typePolicy u sp) k f
+    (∀ e, Good k e → walk (Check.exprAt d e none)) →
+    (∀ a, Good k a → walk (Check.tyAt d a)) →
+    (∀ p a, walk (Check.letPatternAt (d+1) p a .none)) →
+    (∀ e, Good k e → walk (Check.stepAt (d+1) e ret)) →
+    (∀ b, Good k b → walk (Check.stepBlockAt (d+1) b ret)) →
+    ordinarySlot u sp t = ordinarySlot u sp s := by
+  intro k walk expr ty tuple step block
+  exact anyArmsBeforeWrite room start run
+    (fun src => Walks.binderDomains (typePassive u sp) src expr ty tuple) step block
+
+/-- A pattern and a value may share their span in either recording
+mode. A note can set the clash flag without touching the value. -/
+theorem patternAtValue {u : Nat} {sp : Span} {s t : Check.St} {ty : Check.Ty}
+    {mode : Mode} {owner : Option String}
+    (start : Active ⟨⟨u,none,sp,none,none⟩,mode⟩ s)
+    (run : (Check.notePat sp ty).run s = .ok ((),t)) :
+    ordinarySlot u sp t = ordinarySlot u sp s ∧
+    wantSlot ⟨u,owner,sp,none,none⟩ t = wantSlot ⟨u,owner,sp,none,none⟩ s := by
+  have read := Walks.notePat (typePassive u sp) sp ty run start
+  have want := Walks.notePat (wantPassive ⟨u,owner,sp,none,none⟩) sp ty run start
+  exact ⟨ordinaryFrame read.2 (fun call allowed => allowed call),wantFrame want.2⟩
 
 end ChoiceWrites
 
@@ -3119,6 +3151,9 @@ theorem tupleValueContexts :
     ``BodyHistory.RecordingFrame.Walks.valueDomainAt, ``BodyHistory.RecordingFrame.Walks.randomStepAt,
     ``BodyHistory.RecordingFrame.Walks.stepBranchAt, ``BodyHistory.RecordingFrame.Walks.anyStepAt,
     ``randomBeforeWrite, ``anyArmsBeforeWrite,
+    ``BodyHistory.RecordingFrame.Walks.notePat, ``BodyHistory.RecordingFrame.Walks.domainWantAt,
+    ``BodyHistory.RecordingFrame.Walks.bindersAt, ``BodyHistory.RecordingFrame.Walks.namesAt,
+    ``BodyHistory.RecordingFrame.Walks.binderDomains, ``anyArmsFromDomains, ``patternAtValue,
     ``BodyHistory.RecordingFrame.Walks.stepBlockAt, ``BodyHistory.RecordingFrame.Walks.blockAt,
     ``BodyHistory.RecordingFrame.Walks.bindName, ``BodyHistory.RecordingFrame.Walks.propagate,
     ``BodyHistory.RecordingFrame.Walks.resultStmt, ``BodyHistory.RecordingFrame.Walks.fnBlock,
