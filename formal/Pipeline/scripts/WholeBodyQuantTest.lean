@@ -885,6 +885,24 @@ theorem freeVisitStart {u : Nat} {f : _root_.Surface.FnItem} {b z : Check.St}
     q.start.wantAt = b.wantAt ∧ q.start.monoWant = b.monoWant :=
   visitStartTables hit (by trivial)
 
+/-- At a skipped named method the signature lookup failed before
+owner resolution. A missing lookup survives without an owner law. -/
+theorem skippedMethodLookup {g : Graph} {model : String} {st b z : Check.St}
+    {w : BodyHistory.History g model st} {i unit : Nat}
+    {name : _root_.Surface.Ident} {f : _root_.Surface.FnItem}
+    {c : Cx} {pos : Span}
+    (here : w.visits[i]? = some ⟨.ordinary unit (some name,none,f),b,z⟩)
+    (skip : BodyHistory.blockAt ⟨.ordinary unit (some name,none,f),b,z⟩ = none)
+    (missing : ({ c with st := b } : Cx).wantAtRec c.unit pos = none) :
+    ({ c with st := z } : Cx).wantAtRec c.unit pos = none := by
+  obtain ⟨left,right⟩ := scheduledVisitTables here (by
+    intro q hit
+    rw [skip] at hit
+    contradiction)
+  have ordinary : z.wantAt = b.wantAt := left
+  have mono : z.monoWant = b.monoWant := right
+  simpa only [Cx.wantAtRec,ordinary,mono] using missing
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2363,6 +2381,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``skippedVisitTables, ``scheduledVisitTables, ``skippedMethodLookup,
     ``visitStartTables, ``instanceVisitLookup, ``freeVisitStart,
     ``literalVisitTables, ``literalEntryTables, ``committedGuardAbsence, ``predicateVisitFallback,
     ``checkedProbeTables, ``matchingGuardTables,

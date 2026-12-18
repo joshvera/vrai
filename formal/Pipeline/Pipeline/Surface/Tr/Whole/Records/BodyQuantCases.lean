@@ -511,6 +511,49 @@ theorem visitStartTables (hit : blockAt v = some q) (owner : OwnerTables v) :
         have same := ownerTablesAt owner read
         cases v.job <;> exact same
 
+/-- Dispatch stops at a missing signature. In particular it does not
+resolve a named owner or install parameters on this path. -/
+theorem skippedVisitTables {k sigState} (done : Completed v)
+    (skip : lookup v = .ok (k,none,sigState)) :
+    v.after.wantAt = v.before.wantAt ∧ v.after.monoWant = v.before.monoWant := by
+  obtain ⟨_,run,ordinary,mono⟩ := definitionTables done
+  rw [dispatch_eq,dispatch] at run
+  obtain ⟨key,b,read,body⟩ := bindRun run
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at body
+  simp only [lookup,read,okBind] at skip
+  dsimp only at body
+  have missing : signature (b.callables.get? key) = none :=
+    (Prod.mk.inj (Prod.mk.inj (Except.ok.inj skip)).2).1
+  rw [missing] at body
+  cases body
+  rw [ordinary,mono,keyState read]
+  cases v.job <;> exact ⟨rfl,rfl⟩
+
+/-- Only a dispatched block needs an owner law and a body check.
+The input to the action return is fixed by the actual head loop. -/
+def LiteralJob (v : BodyHistory.Visit) : Prop :=
+  ∀ q, blockAt v = some q → OwnerTables v ∧
+    (q.sig.action = true ∨ q.sig.result = .bool) ∧
+    ∃ xs tail sp b, q.item.body = .mk xs tail sp ∧ Check.enter.run q.start = .ok ((),b) ∧
+      if q.sig.action then
+        (∀ stmt ∈ xs, LiteralStep stmt) ∧ ∀ a,
+          (actionHeads (checkDepth-1) xs).run b = .ok ((),a) → LiteralReturn q.sig.result a tail
+      else (∀ stmt ∈ xs, LiteralLet stmt) ∧ LiteralCheck tail
+
+theorem scheduledVisitTables (pos : history.visits[i]? = some v) (job : LiteralJob v) :
+    v.after.wantAt = v.before.wantAt ∧ v.after.monoWant = v.before.monoWant := by
+  obtain ⟨_,sig,_,read,checked⟩ := checkedAt history pos
+  cases sig with
+  | none => exact skippedVisitTables (history.completed _ (List.mem_of_getElem? pos)) read
+  | some sig =>
+    obtain ⟨p,visit,_⟩ := checked
+    have hit := visit.position
+    rw [pos] at hit
+    obtain ⟨owner,mode,_,_,_,_,body,enter,literal⟩ := job p hit
+    obtain ⟨first,second⟩ := visitStartTables hit owner
+    obtain ⟨ordinary,mono⟩ := literalVisitTables visit pos mode body enter literal
+    exact ⟨ordinary.trans first,mono.trans second⟩
+
 end VisitTables
 
 /-- Protect a particular expression write through the actual

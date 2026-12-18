@@ -1,5 +1,19 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 67, coercion tables across scheduled jobs
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+proves `scheduledVisitTables` from the actual position in the history.
+A missing signature ends dispatch before owner resolution. Otherwise
+`LiteralJob` supplies the owner law and the supported body syntax
+for the dispatched block. Together these cover the visit from its
+input to its output.
+
+The [skipped method control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+needs no owner lookup premise despite the named owner in the header.
+The audits cover 358 local and four integration results. The passes
+between visits still need separate treatment.
+
 ## Checkpoint 66, coercion tables before scope entry
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
