@@ -2494,6 +2494,14 @@ successful site check excludes both kinds of conflicting type write.
 `Visit.nominalOverlap` reduces this case to the queued formula overlap.
 The invariant still needs transport through the recording run.
 
+## Checkpoint 223
+
+The checker can write intermediate types when flattening an if-chain.
+An ordinary replacement that changes a recorded source sets the
+expression conflict flag. A keyed join keeps the previous source.
+`ConversionSources.inner` handles both recording modes, including
+intrinsic conflicts and checks with recording disabled.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

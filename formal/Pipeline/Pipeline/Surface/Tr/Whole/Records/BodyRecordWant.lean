@@ -78,4 +78,110 @@ theorem Visit.nominalOverlap {st : St} {rs : BodyLimits.RequestRoots st}
     valid.crossed here.site (here.readDef selected kind ty) nominalSource hit
   exact here.typeOverlap selected kind specific ordinary
 
+local instance : LawfulBEq Check.TypeSite where
+  eq_of_beq := by intro a b h; cases a <;> cases b <;> first | rfl | contradiction
+  rfl := by intro a; cases a <;> rfl
+
+private theorem afterClean {table owner ty k}
+    (clean : (s.afterType table owner sp ty).contains k = false) :
+    s.typeClash.contains k = false := by
+  cases table <;> cases owner <;> simp only [Check.St.afterType] at clean <;>
+    split at clean <;> first | exact clean |
+      (rw [Std.HashSet.contains_insert] at clean; exact (Bool.or_eq_false_iff.mp clean).2)
+
+-- Writes at pattern sites and writes of destinations may extend
+-- typeClash but do not change either expression type.
+private theorem ordinaryClean {table owner ty}
+    (h : ConversionSources s) (k) : CoveredWant (s.tyAt.get? k) (s.wantAt.get? k)
+    ((s.afterType table owner sp ty).contains (.expression,none,k)) := by
+  intro hit
+  obtain ⟨src,typed,allow⟩ := h.1 k hit
+  exact ⟨src,typed,fun clean => allow (afterClean clean)⟩
+
+/-- The ordinary flattened-if write replaces the old type. Any
+incompatible replacement makes the expression slot unusable. -/
+theorem ConversionSources.joinPlain (h : ConversionSources s) :
+    ConversionSources {s with
+      tyAt := s.tyAt.insert (s.cur,sp.lo,sp.hi) t,
+      typeClash := s.afterType .expression none sp t} := by
+  refine ⟨?_,h.2⟩
+  intro k hit
+  obtain ⟨src,typed,allow⟩ := ordinaryClean (table := .expression) (sp := sp)
+    (owner := none) (ty := t) h k hit
+  dsimp only
+  rw [Std.HashMap.get?_insert]
+  split
+  · rename_i eq
+    cases eq_of_beq eq
+    refine ⟨_,rfl,fun clean => ?_⟩
+    have same : src = t := by
+      apply Classical.byContradiction
+      intro diff
+      simp only [Check.St.afterType] at clean
+      rw [typed,Option.any_some,ite_eq_left (bne_iff_ne.mpr diff),
+        Std.HashSet.contains_insert,beq_self_eq_true,Bool.true_or] at clean
+      contradiction
+    exact same ▸ allow clean
+  exact ⟨_,typed,allow⟩
+
+/-- A keyed join never replaces a recorded source. -/
+theorem ConversionSources.joinKeyed {key} (h : ConversionSources s) :
+    ConversionSources {s with
+      monoTy := s.monoTy.insertIfNew (key,s.cur,sp.lo,sp.hi) t,
+      typeClash := s.afterType .expression (some key) sp t} := by
+  refine ⟨ordinaryClean h,?_⟩
+  intro k hit
+  obtain ⟨src,typed,allow⟩ := h.2 k hit
+  refine ⟨_,?_,allow⟩
+  dsimp only
+  simp only [Std.HashMap.get?_eq_getElem?,Std.HashMap.getElem?_insertIfNew] at typed ⊢
+  split
+  · rename_i written
+    have eq := eq_of_beq written.1
+    subst k
+    exact (written.2 (Std.HashMap.mem_iff_isSome_getElem?.mpr (by rw [typed]; rfl))).elim
+  exact typed
+
+set_option maxHeartbeats 1500000 in
+/-- The intrinsic write either agrees with the old slot, fills an
+empty slot, or records a keyed conflict. It never installs a new
+destination. -/
+theorem ConversionSources.inner {d x w v}
+    (pre : ConversionSources s)
+    (body : (Check.exprBodyAt d x w).run b = .ok (v,s))
+    (inner : (Check.exprInnerAt (d+1) x w).run b = .ok (v,z)) :
+    ConversionSources z := by
+  rw [Check.exprInnerAt,StateT.run_bind,body,BodyHistory.okBind] at inner
+  clear body
+  cases on : s.record <;> cases inst : s.inMono <;> cases syn : s.synthetic
+  all_goals
+    repeat' first
+      | split at inner
+      | simp only [StateT.run_bind,StateT.run_get,StateT.run_set,StateT.run_pure,
+          Check.unit,pure_bind,on,inst,syn,Bool.false_and,Bool.true_and,Bool.false_or,
+          Bool.true_or,Bool.not_true,Bool.not_false,Bool.false_eq_true,↓reduceIte] at inner
+  all_goals first | contradiction | cases inner
+  all_goals try exact pre
+  all_goals
+    first | refine ⟨pre.1,?_⟩ | refine ⟨?_,pre.2⟩
+    intro k hit
+    dsimp only at hit ⊢
+    first
+    | (guard_hyp k : Nat × Nat × Nat; obtain ⟨src,typed,allow⟩ := pre.1 k hit)
+    | obtain ⟨src,typed,allow⟩ := pre.2 k hit
+  all_goals try
+    rw [Std.HashSet.contains_insert]
+    exact ⟨_,typed,fun clean => allow (Bool.or_eq_false_iff.mp clean).2⟩
+  all_goals
+    rw [Std.HashMap.get?_insert]
+    split
+    · rename_i eq
+      cases eq_of_beq eq
+      simp_all only [Option.some.injEq,bne_iff_ne,reduceCtorEq,forall_eq']
+      all_goals
+        rename_i old _ diff
+        have same : old = v.ty := Classical.byContradiction diff
+        exact ⟨_,rfl,same ▸ allow⟩
+    exact ⟨_,typed,allow⟩
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

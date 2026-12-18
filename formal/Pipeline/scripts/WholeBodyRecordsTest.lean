@@ -1815,6 +1815,22 @@ example : CoveredWant (some .int) (some .nat) false :=
 example : CoveredWant (some .nat) (some .nat) false :=
   fun _ => ⟨_,rfl,fun _ => .inl rfl⟩
 
+-- A flattened conditional cannot turn an existing ordinary
+-- conversion into a clean nominal conversion.
+example {s : Check.St} {sp : Span} {id : Nat} (h : ConversionSources s)
+    (hit : s.wantAt.get? (s.cur,sp.lo,sp.hi) ≠ none) :
+    (s.afterType .expression none sp (.def_ id)).contains
+      (.expression,none,s.cur,sp.lo,sp.hi) = true := by
+  have post := h.joinPlain (sp := sp) (t := .def_ id)
+  obtain ⟨_,read,allow⟩ := post.1 _ hit
+  dsimp only at read
+  rw [Std.HashMap.get?_insert,ite_eq_left (beq_self_eq_true _)] at read
+  cases read
+  cases clean : (s.afterType .expression none sp (.def_ id)).contains
+      (.expression,none,s.cur,sp.lo,sp.hi)
+  · exact (nominalSource (allow clean)).elim
+  · rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3634,6 +3650,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.orderedStruct,
     ``Visit.typeOverlap,
     ``nominalSource, ``ConversionSources.crossed, ``Visit.nominalOverlap,
+    ``ConversionSources.joinPlain, ``ConversionSources.joinKeyed, ``ConversionSources.inner,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,
