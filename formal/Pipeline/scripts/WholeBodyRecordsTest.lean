@@ -1343,6 +1343,26 @@ example {u j sp n p ty d around changes pos msg result} {s t : Check.St}
     (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none :=
   ((temporalRegistered (j := j) ih p [] ty d around changes pos msg).preserve run nd h).initial.protectedSite
 
+-- An eventually goal supplies its own predicate support, even for a
+-- compound predicate. No support for the inner expression is assumed.
+open BodyHistory.Slots in
+example {u j sp n ty d loc e} {s t : Check.St} (ih : TemporalStep u sp n)
+    (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j)
+      ([_root_.Surface.Arg.mk none (.mk (.call (.mk (.path ⟨[⟨"eventually",loc⟩],loc⟩) loc)
+        [.mk none e]) loc)]))
+    (run : (Check.temporalAt n e ty d true none).run s = .ok (.state true,t))
+    (nd : t.callableOrder.Nodup) : t.resAt.get? (u,sp.lo,sp.hi) = none := by
+  have valid := temporalProbability ih src ty d loc
+  apply (ModelInputs.initial (valid.preserve (s := s) (x := .prob) ?_ nd h)).protectedSite
+  change (do
+    match ← Check.temporalAt n e ty d true none with
+    | .state true => pure Check.T.prob
+    | _ => Check.err e.sp "probability reachability needs a closed predicate of one state"
+    : Check.M Check.T).run s = _
+  rw [StateT.run_bind,run]
+  rfl
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -3128,6 +3148,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ModelCheck.bind, ``temporalArgument, ``temporalHistory, ``temporalBranch,
     ``temporalHistoryArgs,
     ``temporalRegistered,
+    ``temporalProbability,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

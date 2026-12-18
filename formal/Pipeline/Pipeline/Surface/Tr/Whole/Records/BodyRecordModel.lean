@@ -620,4 +620,44 @@ theorem temporalRegistered {n} (ih : TemporalStep u sp n)
     contradiction
   contradiction
 
+private theorem modelErr {pos msg} : ModelCheck u sp j (Check.err pos msg : M α) :=
+  modelError
+
+/-- The probability checker extracts exactly the unnamed argument of
+eventually. Only that expression is checked recursively, without a bound. -/
+theorem temporalProbability {n} {args : List Arg} (ih : TemporalStep u sp n)
+    (src : Good ((ordinaryName u sp).home j) args) (ty d pos) :
+    ModelCheck u sp j (do
+      let [.mk _ a] := args | Check.err pos "a probability property takes one `eventually(P)` argument"
+      let goal ← match a.k with
+        | .call (.mk (.path ep) _) eargs =>
+          if ep.segments.length == 1 && Check.pathText ep == "eventually" then
+            match eargs with
+            | [.mk none v] => pure v
+            | _ => Check.err a.sp "eventually(P) takes one state predicate"
+          else Check.err a.sp "a probability property needs `eventually(P)`"
+        | _ => Check.err a.sp "a probability property needs `eventually(P)`"
+      match ← Check.temporalAt n goal ty d true none with
+      | .state true => pure Check.T.prob
+      | _ => Check.err goal.sp "probability reachability needs a closed predicate of one state") := by
+  split
+  case h_2 => exact modelErr
+  have outer := (src _ (.head _)).takeArg_mk.ofExpr
+  split
+  · rename_i ep loc eargs eq
+    rw [eq] at outer
+    have children := outer.takeExprKind_call.2
+    split
+    · split
+      · have inner := (children _ (.head _)).takeArg_mk
+        rw [pure_bind]
+        apply ModelCheck.bind (temporalArgument ih inner _ _ _)
+        intro result
+        split
+        · exact modelPure _
+        exact modelErr
+      · exact modelError
+    · exact modelError
+  · exact modelError
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords

@@ -2349,6 +2349,10 @@ The history loop traverses the checker's range of argument indices in order. Eac
 
 The fallback call branch takes its formula body and unit directly from the qualified lookup. It uses the smaller temporal proof for a temporal target and the completed fairness proof for a fairness target. The control specializes to zero arguments without assuming a particular registration or body.
 
+## Checkpoint 189
+
+The probability branch obtains the inner predicate from the actual one-element argument lists, including the unnamed inner argument. The recursive check has no inherited bound and must return a closed state predicate. The control observes resolution after a successful eventually goal.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and
