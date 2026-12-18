@@ -1473,6 +1473,37 @@ guarded branch. The duplicate must take it. -/
   IO.println "Verified literal recording positions"
 
 #eval show IO Unit from do
+  let b := { ctx.st with units := #[default], cur := 0, record := true }
+  let left : SExpr := .mk (.bool true) ⟨11,15⟩
+  let right : SExpr := .mk (.bool true) ⟨24,28⟩
+  let a : SExpr := .mk (.int 1) ⟨18,19⟩
+  let x : SExpr := .mk (.int 2) ⟨31,32⟩
+  let y : SExpr := .mk (.int 3) ⟨34,35⟩
+  let first : SExpr := .mk (.set [a]) ⟨17,20⟩
+  let last : SExpr := .mk (.set [x,y]) ⟨30,36⟩
+  let e : SExpr := .mk (.map [(left,first),(right,last)]) ⟨10,37⟩
+  let (_,z) ← IO.ofExcept (((Check.exprAt 32 e none).run b).mapError (·.msg))
+  let c := { ctx with st := z }
+  let Γ : TyEnv := fun _ => none
+  let empty := Tm.mapEmpty (Φ := .empty) (Γ := Γ) .bool (.set .int)
+  let m ← IO.ofExcept (trEntries 12 .empty Γ c .bool (.set .int) [(left,first)] empty)
+  let key ← IO.ofExcept (trAt 10 .empty Γ c .bool right)
+  if (entryChoice m key).val then throw (IO.userError "the repeated key must guard the nested set")
+  let result ← IO.ofExcept (tr 13 .empty Γ c e)
+  unless result.ty == .map .bool (.set .int) do
+    throw (IO.userError "guarded set translation changed the map layout")
+  let prior := { b with
+    inMono := true, within := some c.key
+    wantAt := (b.wantAt.insert (0,18,19) .nat).insert (0,31,32) .int
+    monoWant := b.monoWant.insert (c.key,0,31,32) .nat }
+  let (_,post) ← IO.ofExcept (((Check.exprAt 32 e none).run prior).mapError (·.msg))
+  let read := ({ c with st := post } : Cx).wantAtRec 0
+  unless read a.sp == some .nat && read x.sp == some .nat && read y.sp == none &&
+      post.wantAt.get? (0,31,32) == some .int && post.monoWant.get? (c.key,0,18,19) == none do
+    throw (IO.userError "nested checking changed a prior destination, fallback or missing lookup")
+  IO.println "Verified nested literal coercion tables"
+
+#eval show IO Unit from do
   let pos : Span := ⟨75,76⟩
   let x : SExpr := .mk (.int 7) pos
   let b := { ctx.st with units := #[default], record := true, cur := 0 }
@@ -1904,6 +1935,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``LiteralTree.tables, ``LiteralTree.wantAtRec,
     ``pivotInBounds, ``LiteralTree.probe, ``LiteralTree.pivotState, ``deferredPivot,
     ``collectionOfScan, ``singletonChildObligation, ``receiverChildObligation,
     ``LiteralTree.input, ``LiteralTree.setInputs, ``LiteralTree.mapInputs, ``LiteralTree.collection, ``nestedStatementMap,

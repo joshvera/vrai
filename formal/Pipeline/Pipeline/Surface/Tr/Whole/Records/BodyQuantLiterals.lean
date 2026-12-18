@@ -314,28 +314,57 @@ private theorem intNeutral {i : Int} {m : St}
     · left
       cases t <;> first | rfl | contradiction
 
+private theorem literalVisit {x : SExpr}
+    (run : (Check.exprAt d x w).run before = .ok (v,after)) :
+    ∃ j r m, BodyExpr.Trace (j+1) before x w r m v after := by
+  obtain ⟨j,r,m,_,visit⟩ := BodyExpr.traceExpr run
+  cases j with
+  | zero =>
+    have bad := visit.body
+    rw [Check.exprBodyAt] at bad
+    contradiction
+  | succ j => exact ⟨j,r,m,visit⟩
+
 /-- At an integer or Boolean leaf the entire visit preserves both
 coercion tables, including literal narrowing and fixed-width checks. -/
 theorem atomicTables {x : SExpr} (leaf : Atomic x)
     (run : (Check.exprAt d x w).run before = .ok (v,after)) :
     after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
-  obtain ⟨j,r,m,_,trace⟩ := BodyExpr.traceExpr run
+  obtain ⟨j,r,m,trace⟩ := literalVisit run
   have body := trace.body
-  cases j with
-  | zero => rw [Check.exprBodyAt] at body; contradiction
-  | succ j =>
-    cases leaf with
-    | boolean =>
-      rw [Check.exprBodyAt.eq_def] at body
-      simp only [_root_.Surface.Expr.k] at body
-      cases body
-      apply destinationTables trace
-      intro t _
-      left
-      cases t <;> rfl
-    | integer =>
-      obtain ⟨rfl,neutral⟩ := intNeutral trace
-      exact destinationTables trace neutral
+  cases leaf with
+  | boolean =>
+    rw [Check.exprBodyAt.eq_def] at body
+    simp only [_root_.Surface.Expr.k] at body
+    cases body
+    apply destinationTables trace
+    intro t _
+    left
+    cases t <;> rfl
+  | integer =>
+    obtain ⟨rfl,neutral⟩ := intNeutral trace
+    exact destinationTables trace neutral
+
+private abbrev PreservesWants (x : SExpr) : Prop :=
+  ∀ {d : Nat} {w : Option Check.Ty} {before after : St} {v : V},
+    (Check.exprAt d x w).run before = .ok (v,after) →
+      after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant
+
+private theorem pairTablesOf {a r : PairHistory}
+    (keys : ∀ p ∈ pairs, PreservesWants p.1)
+    (values : ∀ p ∈ pairs, PreservesWants p.2)
+    (run : (pairLoop d pairs a).run before = .ok (r,after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  induction pairs generalizing a before with
+  | nil => cases run; exact ⟨rfl,rfl⟩
+  | cons p pairs ih =>
+    obtain ⟨x,y⟩ := p
+    obtain ⟨k,m,v,u,key,value,rest⟩ := pairCons.mp run
+    obtain ⟨k1,k2⟩ := keys (x,y) (by simp) key
+    obtain ⟨v1,v2⟩ := values (x,y) (by simp) value
+    obtain ⟨r1,r2⟩ := ih (fun p h => keys p (List.mem_cons_of_mem _ h))
+      (fun p h => values p (List.mem_cons_of_mem _ h)) rest
+    exact ⟨r1.trans (v1.trans k1),r2.trans (v2.trans k2)⟩
 
 /-- The exact map prefix may infer different expectations at each
 index. No expectation at an atomic key or value changes either
@@ -344,16 +373,8 @@ theorem pairTables {a r : PairHistory}
     (atoms : ∀ p ∈ pairs, Atomic p.1 ∧ Atomic p.2)
     (run : (pairLoop d pairs a).run before = .ok (r,after)) :
     after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
-  induction pairs generalizing a before with
-  | nil => cases run; exact ⟨rfl,rfl⟩
-  | cons p pairs ih =>
-    obtain ⟨x,y⟩ := p
-    obtain ⟨k,m,v,u,key,value,rest⟩ := pairCons.mp run
-    obtain ⟨left,right⟩ := atoms (x,y) (by simp)
-    obtain ⟨k1,k2⟩ := atomicTables left key
-    obtain ⟨v1,v2⟩ := atomicTables right value
-    obtain ⟨r1,r2⟩ := ih (fun p h => atoms p (List.mem_cons_of_mem _ h)) rest
-    exact ⟨r1.trans (v1.trans k1),r2.trans (v2.trans k2)⟩
+  exact pairTablesOf (fun p mem => atomicTables (atoms p mem).1)
+    (fun p mem => atomicTables (atoms p mem).2) run
 
 /-- A recursive operand is checked at this exact position, including
 the state that will be read for its type. A direct integer at bit
@@ -1185,11 +1206,6 @@ theorem setNoDestination
     rw [known]
     exact sameDestination _
 
-private abbrev PreservesWants (x : SExpr) : Prop :=
-  ∀ {d : Nat} {before after : St} {w : Option Check.Ty} {v : V},
-    (Check.exprAt d x w).run before = .ok (v,after) →
-      after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant
-
 private theorem loopTables {p : Pivot} {indices : List Nat} {a r : SetHistory}
     (each : ∀ i ∈ indices, PreservesWants xs[i]!)
     (loop : (setLoop d xs p indices a).run before = .ok (r,after)) :
@@ -1236,20 +1252,20 @@ theorem setTables {vs : List V} {t : Check.Ty}
   exact setTablesOf (plain := fun _ => True) (fun x mem => .atom (atoms x mem) trivial)
     (fun x mem => atomicTables (atoms x mem)) run
 
-/-- Pointwise preservation for a whole literal includes the
-ordinary fallback and every instance key at every unit. -/
-theorem atomicMapTables
+private theorem mapVisitTables
     (visit : BodyExpr.Trace (d+1) before (.mk (.map pairs) sp) w raw after v z)
-    (atoms : ∀ p ∈ pairs, Atomic p.1 ∧ Atomic p.2) :
+    (keys : ∀ p ∈ pairs, PreservesWants p.1)
+    (values : ∀ p ∈ pairs, PreservesWants p.2) :
     z.wantAt = before.wantAt ∧ z.monoWant = before.monoWant := by
   obtain ⟨_,_,_,_,loop⟩ := mapPairsRun visit.body
-  obtain ⟨base,mono⟩ := pairTables atoms loop
+  obtain ⟨base,mono⟩ := pairTablesOf keys values loop
   obtain ⟨ordinary,instanceEq⟩ := destinationTables visit (mapNoDestination visit.body)
   exact ⟨ordinary.trans base,instanceEq.trans mono⟩
 
-theorem atomicSetTables
+private theorem setVisitTables {plain : Span → Prop}
     (visit : BodyExpr.Trace (d+1) before (.mk (.set xs) sp) w raw after v z)
-    (atoms : ∀ x ∈ xs, Atomic x) :
+    (items : ∀ x ∈ xs, LiteralTree plain x)
+    (each : ∀ x ∈ xs, PreservesWants x) :
     z.wantAt = before.wantAt ∧ z.monoWant = before.monoWant := by
   obtain ⟨ordinary,instanceEq⟩ := destinationTables visit (setNoDestination visit.body)
   rw [ordinary,instanceEq]
@@ -1265,6 +1281,48 @@ theorem atomicSetTables
   obtain ⟨_,_,run,_⟩ := nonemptySetRun empty visit.body
   cases d with
   | zero => rw [Check.sameTypeAt] at run; contradiction
-  | succ d => exact setTables atoms run
+  | succ d => exact setTablesOf items each run
+
+/-- Pointwise preservation for a whole literal includes the
+ordinary fallback and every instance key at every unit. -/
+theorem atomicMapTables
+    (visit : BodyExpr.Trace (d+1) before (.mk (.map pairs) sp) w raw after v z)
+    (atoms : ∀ p ∈ pairs, Atomic p.1 ∧ Atomic p.2) :
+    z.wantAt = before.wantAt ∧ z.monoWant = before.monoWant := by
+  exact mapVisitTables visit (fun p mem => atomicTables (atoms p mem).1)
+    (fun p mem => atomicTables (atoms p mem).2)
+
+theorem atomicSetTables
+    (visit : BodyExpr.Trace (d+1) before (.mk (.set xs) sp) w raw after v z)
+    (atoms : ∀ x ∈ xs, Atomic x) :
+    z.wantAt = before.wantAt ∧ z.monoWant = before.monoWant := by
+  exact setVisitTables (plain := fun _ => True) visit (fun x mem => .atom (atoms x mem) trivial)
+    (fun x mem => atomicTables (atoms x mem))
+
+/-- A whole tree preserves both tables for any initial contents.
+No assumption about coercion lookups at the tree's spans is needed. -/
+theorem LiteralTree.tables {plain : Span → Prop} {x : SExpr}
+    (tree : LiteralTree plain x)
+    (run : (Check.exprAt d x w).run before = .ok (v,after)) :
+    after.wantAt = before.wantAt ∧ after.monoWant = before.monoWant := by
+  induction tree generalizing d before after w v with
+  | atom leaf _ => exact atomicTables leaf run
+  | set _ items each =>
+    obtain ⟨_,_,_,visit⟩ := literalVisit run
+    exact setVisitTables visit items each
+  | map _ _ _ keys values =>
+    obtain ⟨_,_,_,visit⟩ := literalVisit run
+    exact mapVisitTables visit keys values
+
+/-- Preserve the instance lookup and its ordinary fallback at any
+unit and span, even when the caller already has a destination. -/
+theorem LiteralTree.wantAtRec {plain : Span → Prop} {x : SExpr}
+    (tree : LiteralTree plain x)
+    (run : (Check.exprAt d x w).run before = .ok (v,after))
+    (c : Cx) (unit : Nat) (pos : Span) :
+    ({ c with st := after } : Cx).wantAtRec unit pos =
+      ({ c with st := before } : Cx).wantAtRec unit pos := by
+  obtain ⟨ordinary,mono⟩ := tree.tables run
+  simp only [Cx.wantAtRec,ordinary,mono]
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyQuant

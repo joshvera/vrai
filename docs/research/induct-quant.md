@@ -1,5 +1,24 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 51, nested coercion tables
+
+[BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
+proves `LiteralTree.tables` by induction on arbitrarily nested sets
+and maps with Boolean or integer leaves. The two map operands use
+their actual target types and successive states. The set proof uses
+the pivot search and loop from checkpoint 50. No initial absence is
+required. `LiteralTree.wantAtRec` consequently preserves the lookup
+at any unit and span, including an ordinary fallback on an instance
+miss. A pre-existing coercion can still be visible after the check.
+
+The [duplicate-key control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the second update against the translated prefix, verifies it
+takes the guarded branch, and translates the map of integer sets.
+A separate run with prior destinations checks instance precedence,
+fallback and absence. The audits cover 316 local results and four
+integration results. Coercion reads before and after the tree still
+need to be connected to the committed caller.
+
 ## Checkpoint 50, nested set pivot selection
 
 [BodyQuantLiterals](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantLiterals.lean)
