@@ -9,6 +9,131 @@ statement composition conditional on the indicated child hypotheses.
 The selected run supplies the let lookup equations. Neither induction
 asserts whole-model soundness.
 
+## Interface change request for #440, receiver shadowing in map key counts
+
+At `ebd21964` (whole-bodies `3e2eb2f3`), the scanner accepts a selected
+initializer whose first and only statement runs out of translation fuel.
+This blocks `ActionLetChildren.draw`. The `Picks.Terms` bound requires
+fewer than 998 closed keys here. The scanner counts one and the
+translator enumerates 1,000.
+
+### Reproducer
+
+In model `demo`, constants `a` and `b` denote distinct atoms of `Tag`.
+The initializer draws `m` from `one_of(maps(a.keys(), {1}))` and
+returns `State { x: 1 }`. The method binds a local named `self` to `b`,
+then compares the **receiver node** `.selfValue` with `a`. The true
+branch returns the inclusive range from 0 to `hi`, the false branch
+the singleton range from 0 to 0. This is a graph input. No source
+parser is needed.
+
+I ran these cases with `lane_lean.py` using the
+[graph helpers in WholeBodyLimits](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean#L19).
+All three passed `Check.checkModel g "demo" true`, `roots`,
+`entryAt` on both selected actions and `stateOf`. The requests are
+`State::init` and `State::next` with no predicates or effects.
+
+| Local | hi | Scanner count | Closed keys | Scan | Selected init and whole model |
+| --- | ---: | ---: | ---: | --- | --- |
+| `self` | 999 | 1 | 1,000 | success | both out of fuel |
+| `test` | 999 | 1,000 | 1,000 | `bodyFuel` | both out of fuel |
+| `self` | 45 | 1 | 46 | success | both succeed |
+
+Renaming just the binder to `test` gives the expected diagnostic at
+unit 0, `State::init`, span `⟨11030,11038⟩`, with detail
+`closed map keys at zero remaining fuel`. The smaller range isolates the
+wrong count even when translation succeeds.
+
+<details>
+<summary>Lean fixture in namespace WholeBodyLimits</summary>
+
+```lean
+private def keyCall : Expr := .mk (.method (ref "a" 11030) (ident "keys" 11032) []) ⟨11030,11038⟩
+
+private def shadowGraph (shadow : String) (hi : Int) : Graph :=
+  let decl := Item.type ⟨ident "Tag" 10, [], .atoms, ⟨5,14⟩⟩
+  let tags := ModelEntry.atoms (ident "Tag" 403) [ident "A" 410, ident "B" 413] ⟨398,416⟩
+  let ca := Item.const ⟨ident "a" 355,ty "Tag" 358,none,⟨349,362⟩⟩
+  let va := ModelEntry.const (ident "a" 425) (ref "A" 429) ⟨419,431⟩
+  let cb := Item.const ⟨ident "b" 366,ty "Tag" 369,none,⟨363,373⟩⟩
+  let vb := ModelEntry.const (ident "b" 435) (ref "B" 439) ⟨432,441⟩
+  let local_ := Stmt.let_ (.mk (.path (path shadow 510)) ⟨510,514⟩) none (ref "b" 517) ⟨506,519⟩
+  let cond := Expr.mk (.binary .eq (.mk .selfValue ⟨525,529⟩) (ref "a" 533)) ⟨525,534⟩
+  let range (o : Nat) (h : Int) := Expr.mk (.range (.mk (.int 0) ⟨o,o+1⟩)
+    (.mk (.int h) ⟨o+4,o+7⟩) true) ⟨o,o+7⟩
+  let body := Expr.mk (.if_ cond (.mk [] (range 540 hi) ⟨538,548⟩)
+    (some (range 555 0))) ⟨521,563⟩
+  let fn : FnItem := ⟨false,.fn,ident "keys" 461,some ⟨.move,466,470⟩,[],
+    applied "Set" 475 (ty "Int" 479),.mk [local_] body ⟨500,565⟩,⟨458,565⟩,[]⟩
+  let impl := Item.impl { ty := ident "Tag" 450, typeParams := [], traitPath := none,
+                          traitArgs := [], tyArgs := [], span := ⟨445,568⟩, items := [fn] }
+  let vals := Expr.mk (.set [.mk (.int 1) ⟨11042,11043⟩]) ⟨11041,11044⟩
+  let maps := Expr.mk (.call (ref "maps" 11025) [.mk none keyCall,.mk none vals]) ⟨11025,11045⟩
+  let pick := Expr.mk (.call (ref "one_of" 11018) [.mk none maps]) ⟨11018,11046⟩
+  let draw := Stmt.let_ (.mk (.path (path "m" 11014)) ⟨11014,11015⟩) none pick ⟨11010,11047⟩
+  let tail := Expr.mk (.struct (path "State" 12000) []
+    [(ident "x" 12008, some (.mk (.int 1) ⟨12011,12012⟩))] none) ⟨12000,12014⟩
+  graph (ty "Int" 45) none [decl,ca,cb,impl] (initBody := some (.mk [draw] tail ⟨99,12016⟩))
+    (settings := [tags,va,vb])
+
+#eval show IO Unit from do
+  for (x,hi) in [("self",999), ("test",999), ("self",45)] do
+    let g := shadowGraph x hi
+    let st ← IO.ofExcept ((Check.checkModel g "demo" true).mapError (·.msg))
+    let .ok rs := roots st | throw <| IO.userError "selection failed"
+    let r := rs.initial
+    unless r.key == "State::init" && rs.next.key == "State::next" &&
+        rs.tests.isEmpty && st.effects.isEmpty do throw <| IO.userError "unexpected requests"
+    let c := Pipeline.Surface.Tr.Cx.forCall st r.unit r.key r.fn.name.text
+    let (_,ty) ← IO.ofExcept (Pipeline.Surface.Tr.stateOf st)
+    for root in [rs.initial,rs.next] do
+      let _ ← IO.ofExcept ((entryAt st root.key).mapError (·.msg))
+    let init := Pipeline.Surface.Tr.stepActOf st ty (r.fn,r.unit,r.key) (fun _ => none) false
+    match init with
+    | .ok _ => IO.println "init ok"
+    | .error msg => IO.println s!"init {msg}"
+    let .ok a := Pipeline.Surface.Tr.tr 998 .empty (fun _ => none) c keyCall
+      | throw <| IO.userError "no keys"
+    let .ok ks := Pipeline.Surface.Tr.closedElems (Φ := .empty) (Γ := fun _ => none) "maps" .int a.tm.e
+      | throw <| IO.userError "no quotes"
+    IO.println s!"actual {ks.length}"
+    IO.println s!"{x} {hi} scan {repr (scan st)}"
+    match enumeration c keyCall with
+    | .error e => IO.println e
+    | .ok (.closed n) => IO.println s!"closed {n}"
+    | .ok (.fallback msg) => IO.println s!"fallback {msg}"
+    match Pipeline.Surface.Tr.trModel st with
+    | .ok _ => IO.println "translated"
+    | .error reason => IO.println reason
+```
+
+</details>
+
+### Cause and requested change
+
+[The checker](../../formal/Surface/Surface/Check/Expr.lean#L882)
+reads `.selfValue` from the method receiver. The
+[translator](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1091)
+keeps that receiver in `Cx.self`, separate from ordinary locals.
+[BodyLimits.observe](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean#L99)
+instead puts the receiver into the local association list under
+`"self"`. The binding prepends `("self", B)`, so the observer takes
+the false branch. [The picks scanner](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean#L304)
+then budgets for one iteration. Starting at 1,000, `trBlockA` passes
+999 to `trOneOfMaps`, which passes 998 to
+[`trPicks`](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1302).
+The actual key list cannot fit.
+
+Please carry the receiver separately in the observer. Preserve it
+through blocks and branches, reset it at constants and receiver-free
+calls, and install the actual receiver on method entry. Read
+`.selfValue` only from that slot. Keep lexical lookup for ordinary
+paths, including a path named `self` and its receiver fallback.
+No graph restriction or translator change is needed. Recheck other
+uses of `observe`, including range bounds. Both large cases should
+report `bodyFuel`, and both scanner and translator should count 46 in
+the small case. This change belongs in the reviewed limits implementation.
+
 ## Calls with no dispatch write
 
 [StmtReached.inherited](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtReads.lean)
