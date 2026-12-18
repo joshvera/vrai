@@ -1128,6 +1128,53 @@ private def checkTyped (e : SExpr) (w : Option Check.Ty) (result : TypedTLA.Val)
         (cx.wantAtRec 0 ref.sp).isNone && cx.tyAtRec 0 ref.sp == some .nat do
       throw <| IO.userError "match or path changed the nested destination"
   IO.println "Checked match initializer and local path conversion slots"
+  let genericDef : _root_.Surface.TypeItem :=
+    ⟨⟨"Maybe",1580,1585⟩,[⟨"T",1586,1587⟩],.variant [
+      ⟨⟨"Absent",1590,1596⟩,.none,⟨1590,1596⟩⟩,
+      ⟨⟨"Present",1600,1607⟩,.positional [.mk (.path (name "T" ⟨1608,1609⟩) [])
+        ⟨1608,1609⟩],⟨1600,1610⟩⟩],⟨1580,1611⟩⟩
+  let family := name "Maybe" ⟨1620,1625⟩
+  let argTy : _root_.Surface.TypeExpr := .mk (.path (name "Int" ⟨1628,1631⟩) []) ⟨1628,1631⟩
+  let member : SExpr := .mk (.genericPath family [argTy] (some ⟨"Absent",1634,1640⟩)) ⟨1620,1640⟩
+  let .ok () := sites member | throw <| IO.userError "generic member sites overlap"
+  for mono in [false,true] do
+    let initial := { seed with
+      inMono := mono
+      genericTypes := seed.genericTypes.insert "Maybe" (genericDef,0) }
+    let .ok (_,warm) := (Check.exprBodyAt 32 member none).run initial
+      | throw <| IO.userError "generic member failed to instantiate"
+    let .ok (_,again) := (Check.exprBodyAt 32 member none).run warm
+      | throw <| IO.userError "generic member failed on a cached instance"
+    for inside in [warm,again] do
+      let cx := Cx.forCall inside 0 "test" "test"
+      unless inside.types.size == 1 && cx.resAtRec 0 family.span == some (.ctor (.def_ 0) 0) &&
+          (cx.wantAtRec 0 member.sp).isNone && (cx.tyAtRec 0 member.sp).isNone do
+        throw <| IO.userError "generic resolution changed an initializer slot before its stamp"
+  IO.println "Checked generic member slots on initial and cached instantiation"
+  let wrapSite : Span := ⟨1490,1575⟩
+  let record : SExpr := .mk (.struct (name "Box" ⟨1490,1493⟩) []
+    [(⟨"n",1494,1495⟩,some body),
+     (⟨"flag",1552,1556⟩,some (.mk (.bool true) ⟨1558,1562⟩))] none) wrapSite
+  let call : SExpr := .mk (.call (read "use" ⟨1490,1493⟩) [.mk none body]) wrapSite
+  let receiver : SExpr := .mk (.seq [body]) ⟨1500,1551⟩
+  let method : SExpr := .mk (.method receiver ⟨"len",1552,1555⟩ []) wrapSite
+  for rhs in [record,call,method] do
+    let .ok () := sites rhs | throw <| IO.userError "wrapper sites overlap"
+    let .error (.alias 0 (.expression,1534,1538)) := sites (.mk rhs.k convert)
+      | throw <| IO.userError "initializer shared its nested conversion span"
+    for mono in [false,true] do
+      let initial := { start with
+        inMono := mono
+        callables := start.callables.insert "use" (.fn [.int] .int)
+        body := { ctx := .action, hasSelf := true, selfTy := .int } }
+      let inside ← match (Check.exprBodyAt 48 rhs none).run initial with
+        | .ok (_,post) => pure post
+        | .error err => throw <| IO.userError s!"initializer at {err.span.lo} failed with {err.msg}"
+      let cx := Cx.forCall inside 0 "test" "test"
+      unless cx.wantAtRec 0 convert == some .nat && (cx.wantAtRec 0 wrapSite).isNone &&
+          (cx.tyAtRec 0 wrapSite).isNone && (cx.tyAtRec 0 body.sp).isSome do
+        throw <| IO.userError "field, actual or receiver changed the parent destination"
+  IO.println "Checked nested conversion slots in struct fields, call arguments and method receivers"
   let pair : SExpr := .mk (.tuple [.mk (.bool true) ⟨804,808⟩,.mk (.bool false) ⟨809,814⟩]) ⟨803,815⟩
   let seq : SExpr := .mk (.seq [pair]) ⟨802,816⟩
   let idx : SExpr := .mk (.index seq (.mk (.int 0) ⟨817,818⟩)) ⟨802,819⟩

@@ -779,6 +779,10 @@ The remaining interior intervals in `Want.Pending` are generic members,
 struct literals, calls and methods. Only the initializer's children are
 disjoint from the protected address.
 The whole-expression induction needs disjointness of the root as well.
+The gate checks constructor resolution on an initial and cached generic
+instance. It places the same nested Nat conversion inside a struct field,
+a call argument and a method receiver. Each control checks both owners
+and rejects a root that shares its nested conversion span.
 [`Want.origin`](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyStmtWant.lean)
 separates a later write from a destination already visible at entry and
 one introduced during the intrinsic body check. Only non-leaves can
