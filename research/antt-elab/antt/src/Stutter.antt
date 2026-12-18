@@ -1,0 +1,63 @@
+-- Hand port of TypedTLA's StutterMap lemmas (Temporal.lean 98-150, Past.lean 38-75).
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Nat use add-zero, add-suc, le_refl
+from native.Decide use dec_le
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ◌≡◌, sym
+
+-- Lean writes `f (i + 1)`; a native `i + 1` is stuck here, so the port writes `suc i`.
+pub record StutterMap (f : ℕ → ℕ) : Type 0 where
+  pub zero0 : f 0 ≡ 0
+  pub step : (i : ℕ) → (f (suc i) ≡ f i) ⊎ (f (suc i) ≡ suc (f i))
+  pub unbounded : (n : ℕ) → (i : ℕ) × (n ≤ f i)
+
+pub mono_from : {f : ℕ → ℕ} → StutterMap f → (i k : ℕ) → f i ≤ f (i + k)
+mono_from hf i zero = rw add-zero (le_refl _)
+mono_from hf i (suc k) = rw add-suc (omega (mono_from hf i k, hf.step (i + k)))
+
+pub mono : {f : ℕ → ℕ} → StutterMap f → {i j : ℕ} → i ≤ j → f i ≤ f j
+mono hf {i} {j} h = let e : i + (j - i) ≡ j = omega in rw e at (mono_from hf i (j - i))
+
+-- Lean: induction on n, inner induction on k, by_cases, rcases step, omega.
+surj_up : {f : ℕ → ℕ} → StutterMap f → (n k : ℕ) → suc n ≤ f k → (i : ℕ) × (f i ≡ suc n)
+surj_up hf n zero h = absurd (omega hf.zero0)
+surj_up {f} hf n (suc m) h = elim (dec_le (suc n) (f m)) [
+    yes p ↦ surj_up hf n m p
+  | no q ↦ elim (hf.step m) [ inl s ↦ absurd omega | inr s ↦ (suc m, omega) ] ]
+
+pub surj : {f : ℕ → ℕ} → StutterMap f → (n : ℕ) → (i : ℕ) × (f i ≡ n)
+surj hf zero = (0, hf.zero0)
+surj hf (suc n) = let u = hf.unbounded (suc n) in surj_up hf n u.0 u.1
+
+last_up : {f : ℕ → ℕ} → StutterMap f → (n k : ℕ) → suc n ≤ f k →
+  (i : ℕ) × (f i ≡ n) × (f (suc i) ≡ suc n)
+last_up hf n zero h = absurd (omega hf.zero0)
+last_up {f} hf n (suc m) h = elim (dec_le (suc n) (f m)) [
+    yes p ↦ last_up hf n m p
+  | no q ↦ elim (hf.step m) [ inl s ↦ absurd omega | inr s ↦ (m, omega, omega) ] ]
+
+-- Every `n` has a last index sent to it.
+pub last : {f : ℕ → ℕ} → StutterMap f → (n : ℕ) → (i : ℕ) × (f i ≡ n) × (f (suc i) ≡ suc n)
+last hf n = let u = surj hf (suc n) in last_up hf n u.0 (omega u.1)
+
+-- Past.lean StutterMap.ivt; Lean inducts on `a ≤ b`, the port on `k` with `b = a + k`.
+ivt_from : {f : ℕ → ℕ} → StutterMap f → (a k n : ℕ) → f a ≤ n → n ≤ f (a + k) →
+  (m : ℕ) × (a ≤ m) × (m ≤ a + k) × (f m ≡ n)
+ivt_from hf a zero n lo hi = (a, le_refl a, omega, omega (rw add-zero at hi))
+ivt_from {f} hf a (suc k) n lo hi = elim (dec_le n (f (a + k))) [
+    yes p ↦ let r = ivt_from hf a k n lo p in (r.0, r.1, omega, r.3)
+  | no q ↦ let hi' = rw add-suc at hi in
+      elim (hf.step (a + k)) [ inl s ↦ absurd omega | inr s ↦ (suc (a + k), omega, omega, omega) ] ]
+
+pub ivt : {f : ℕ → ℕ} → StutterMap f → {a b n : ℕ} → a ≤ b → f a ≤ n → n ≤ f b →
+  (m : ℕ) × (a ≤ m) × (m ≤ b) × (f m ≡ n)
+ivt hf {a} {b} {n} hab lo hi =
+  let e : a + (b - a) ≡ b = omega in
+  let r = ivt_from hf a (b - a) n lo (rw e hi) in (r.0, r.1, omega, r.3)
+
+-- Past.lean StutterMap.last_lt
+pub last_lt : {f : ℕ → ℕ} → StutterMap f → {b n : ℕ} → n < f b →
+  (j : ℕ) × (j < b) × (f j ≡ n) × (f (suc j) ≡ suc n)
+last_lt {f} hf {b} {n} h = let l = last hf n in elim (dec_le (suc l.0) b) [
+    yes p ↦ (l.0, p, l.1, l.2)
+  | no q ↦ absurd (omega (mono hf {i = b} {j = l.0} omega, l.1)) ]

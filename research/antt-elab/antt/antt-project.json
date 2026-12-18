@@ -1,0 +1,1 @@
+{"name": "tac", "src": "src", "mounts": {"native": "RATTLE/antt/lib/native", "std": "RATTLE/antt/lib"}, "native-extensions": ["nat"]}

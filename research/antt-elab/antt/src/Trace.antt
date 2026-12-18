@@ -1,0 +1,108 @@
+-- Hand port of TypedTLA/Trace.lean (stuttering trace conformance, frontier simulation).
+-- Lean's `Prop` predicates are `Type 0` families here; `∃` is a Σ-type, `∨` is `⊎`.
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc, cons≢nil, concat-ne-nil
+from std.Option use Option, none, some
+from std.Logic use ◌⊎◌, inl, inr, ◌↔◌, ◌≢◌
+from std.Path use ◌≡◌, refl, sym, ap, subst, ◌∙◌
+
+pub record LabeledSystem (S L : Type 0) : Type 1 where
+  pub init : S → Type 0
+  pub nextLabel : Option L → S → S → Type 0
+
+pub record Observation (S L : Type 0) : Type 1 where
+  pub matchesState : S → Type 0
+  pub label : Option L
+
+pub stepAllowed : {S L : Type 0} → LabeledSystem S L → Option L → S → S → Type 0
+stepAllowed M none s s' = M.nextLabel none s s' ⊎ (s' ≡ s)
+stepAllowed M (some l) s s' = M.nextLabel (some l) s s'
+
+pub data WitnessPath {S L : Type 0} (M : LabeledSystem S L) : List (Observation S L) → S → Type 1 where
+  init : {e₀ : Observation S L} {s₀ : S} → M.init s₀ → e₀.matchesState s₀ → WitnessPath M [ e₀ ] s₀
+  step : {obs : List (Observation S L)} {e : Observation S L} {s s' : S} →
+    WitnessPath M obs s → e.matchesState s' → stepAllowed M e.label s s' →
+    WitnessPath M (obs ++ [ e ]) s'
+
+pub Conforms : {S L : Type 0} → LabeledSystem S L → List (Observation S L) → Type 1
+Conforms {S} M obs = (s : S) × WitnessPath M obs s
+
+pub frontierStep : {S L : Type 0} → LabeledSystem S L → (S → Type 0) → Observation S L → S → Type 0
+frontierStep {S} M F e s' = e.matchesState s' × ((s : S) × F s × stepAllowed M e.label s s')
+
+pub frontierFrom : {S L : Type 0} → LabeledSystem S L → (S → Type 0) → List (Observation S L) → S → Type 0
+frontierFrom M F [] = F
+frontierFrom M F (e ∷ rest) = frontierFrom M (frontierStep M F e) rest
+
+pub frontier : {S L : Type 0} → LabeledSystem S L → List (Observation S L) → S → Type 0
+frontier M [] = λ _. ⊥
+frontier M (e₀ ∷ rest) = frontierFrom M (λ s. M.init s × e₀.matchesState s) rest
+
+frontierFrom_append : {S L : Type 0} (M : LabeledSystem S L) (F : S → Type 0) (xs ys : List (Observation S L)) →
+  frontierFrom M F (xs ++ ys) ≡ frontierFrom M (frontierFrom M F xs) ys
+unfolding frontierFrom
+frontierFrom_append M F [] ys = refl
+frontierFrom_append M F (x ∷ xs) ys = frontierFrom_append M (frontierStep M F x) xs ys
+
+frontier_snoc : {S L : Type 0} (M : LabeledSystem S L) (obs : List (Observation S L)) → obs ≢ [] →
+  (e : Observation S L) → frontier M (obs ++ [ e ]) ≡ frontierStep M (frontier M obs) e
+unfolding frontier frontierFrom frontierStep
+frontier_snoc M [] h e = absurd (h refl)
+frontier_snoc M (e₀ ∷ rest) h e = frontierFrom_append M (λ s. M.init s × e₀.matchesState s) rest [ e ]
+
+witness_nonempty : {S L : Type 0} {M : LabeledSystem S L} {obs : List (Observation S L)} {s : S} →
+  WitnessPath M obs s → obs ≢ []
+witness_nonempty (init {e₀} hi hm) = cons≢nil
+witness_nonempty (step {obs} {e} w hm hs) = concat-ne-nil e obs
+
+-- The port's forward direction folds the frontier from the front; Lean inducts on snoc.
+fwd : {S L : Type 0} (M : LabeledSystem S L) (F : S → Type 0) (obs₀ rest : List (Observation S L)) →
+  ((s : S) → F s → WitnessPath M obs₀ s) → (s : S) → frontierFrom M F rest s → WitnessPath M (obs₀ ++ rest) s
+unfolding frontierFrom frontierStep
+fwd M F obs₀ [] k s h = rw (append-nil obs₀) (k s h)
+fwd M F obs₀ (e ∷ rest) k s h =
+  rw (append_assoc obs₀ [ e ] rest) at
+    (fwd M (frontierStep M F e) (obs₀ ++ [ e ]) rest (λ s' fs. step (k fs.1.0 fs.1.1) fs.0 fs.1.2) s h)
+
+back : {S L : Type 0} {M : LabeledSystem S L} {obs : List (Observation S L)} {s : S} →
+  WitnessPath M obs s → frontier M obs s
+unfolding frontier frontierFrom frontierStep
+back (init hi hm) = (hi, hm)
+back {M = M} (step {obs} {e} {s} {s'} w hm hs) =
+  subst (λ P. P s') (sym (frontier_snoc M obs (witness_nonempty w) e)) (hm, (s, back w, hs))
+
+pub frontier_mem_iff_witness : {S L : Type 0} (M : LabeledSystem S L) (obs : List (Observation S L)) (s : S) →
+  frontier M obs s ↔ WitnessPath M obs s
+unfolding frontier frontierFrom frontierStep
+frontier_mem_iff_witness M [] s = (λ h. absurd h, λ w. absurd (witness_nonempty w refl))
+frontier_mem_iff_witness M (e₀ ∷ rest) s =
+  (fwd M (λ s. M.init s × e₀.matchesState s) [ e₀ ] rest (λ s p. init p.0 p.1) s, back)
+
+-- Theorem 5.1
+pub frontier_sound_and_complete : {S L : Type 0} (M : LabeledSystem S L) (obs : List (Observation S L)) →
+  ((s : S) × frontier M obs s) ↔ Conforms M obs
+unfolding Conforms
+frontier_sound_and_complete M obs =
+  (λ p. (p.0, (frontier_mem_iff_witness M obs p.0).0 p.1),
+   λ p. (p.0, (frontier_mem_iff_witness M obs p.0).1 p.1))
+
+empty_from : {S L : Type 0} (M : LabeledSystem S L) (F : S → Type 0) → ((s : S) → ¬ F s) →
+  (rest : List (Observation S L)) → (s : S) → ¬ frontierFrom M F rest s
+unfolding frontierFrom frontierStep
+empty_from M F h [] = h
+empty_from M F h (e ∷ rest) = empty_from M (frontierStep M F e) (λ s fs. h fs.1.0 fs.1.1) rest
+
+-- Monotonicity of frontier emptiness
+pub frontier_empty_monotone : {S L : Type 0} (M : LabeledSystem S L) (obs suffix : List (Observation S L)) →
+  obs ≢ [] → ((s : S) → ¬ frontier M obs s) → (s : S) → ¬ frontier M (obs ++ suffix) s
+unfolding frontier frontierFrom frontierStep
+frontier_empty_monotone M [] suffix hne hemp = absurd (hne refl)
+frontier_empty_monotone M (e₀ ∷ rest) suffix hne hemp =
+  rw (frontierFrom_append M (λ s. M.init s × e₀.matchesState s) rest suffix)
+    (empty_from M (frontier M (e₀ ∷ rest)) hemp suffix)
+
+-- Unenabled action label discipline
+pub unenabled_label_cannot_step : {S L : Type 0} (M : LabeledSystem S L) (F : S → Type 0)
+  (e : Observation S L) (l : L) → e.label ≡ some l → ((s s' : S) → F s → ¬ M.nextLabel (some l) s s') →
+  (s' : S) → ¬ frontierStep M F e s'
+unfolding frontierStep stepAllowed
+unenabled_label_cannot_step M F e l hl hd s' fs = hd fs.1.0 s' fs.1.1 (rw hl at fs.1.2)
