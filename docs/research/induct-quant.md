@@ -1,5 +1,17 @@
 # Quantifiers and sets, #440
 
+## Checkpoint 61, action guard prefixes
+
+[BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)
+splits an action suffix at the input to its return. `literalActionPrefix`
+preserves both coercion tables across the actual loop of `require`
+checks on literal trees and literal membership. It keeps the run of
+the remaining step at that same state, with no restriction on the return.
+
+The [repeated guard control](../../formal/Pipeline/scripts/WholeBodyQuantTest.lean)
+checks the lookup after both occurrences. The return itself can still
+write a coercion. The audits cover 343 local and four integration results.
+
 ## Checkpoint 60, unannotated value suffixes
 
 [BodyQuantCases](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyQuantCases.lean)

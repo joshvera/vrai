@@ -726,6 +726,29 @@ theorem literalLetAbsence {b z : Check.St} {d : Nat} {v : Check.V}
     (.member (.inr ⟨_,_,rfl⟩) domain)
   simpa only [Cx.wantAtRec,ordinary,mono] using clear
 
+/-- Two occurrences of the same guard can precede an arbitrary step.
+Preserve the lookup only as far as the input to that step. -/
+theorem repeatedGuardLookup {b z : Check.St} {d : Nat} {ret : Check.Ty}
+    {l r tail : SExpr} {sp s pos : Span} {c : Cx}
+    (plain : b.structLets = false)
+    (probe : LiteralTree (fun _ => True) l) (domain : LiteralTree (fun _ => True) r)
+    (run : (BodyStmt.steps d ret
+      [.require (.mk (.binary .in_ l r) sp) s,.require (.mk (.binary .in_ l r) sp) s]
+      tail).run b = .ok ((),z)) :
+    ∃ a, (actionHeads d
+        [.require (.mk (.binary .in_ l r) sp) s,.require (.mk (.binary .in_ l r) sp) s]).run b =
+          .ok ((),a) ∧
+      (Check.stepAt d tail ret).run a = .ok ((),z) ∧
+      ({ c with st := a } : Cx).wantAtRec c.unit pos =
+        ({ c with st := b } : Cx).wantAtRec c.unit pos := by
+  obtain ⟨a,loop,last,ordinary,mono⟩ := literalActionPrefix (BodyStmt.actionSuffixes plain run)
+    (by
+      intro stmt mem
+      simp only [List.mem_cons,List.not_mem_nil,or_false,or_self] at mem
+      subst stmt
+      exact .guard (.member (.inl probe) domain))
+  exact ⟨a,loop,last,by simp only [Cx.wantAtRec,ordinary,mono]⟩
+
 /-- The direct branch works even if introducing an entry variable would
 overwrite the receiver. This tests the local entry obligation only. -/
 theorem firstEntryReceiver {c : Cx} {Γ : TyEnv} {pos : Span}
@@ -2157,6 +2180,7 @@ theorem tupleValueContexts :
 
 #eval show Lean.CoreM Unit from do
   let names := [
+    ``literalActionPrefix, ``repeatedGuardLookup,
     ``LiteralCheck.tables, ``literalSuffixTables, ``literalLetAbsence,
     ``RangeVisit.order, ``computedUpperGuard,
     ``ProbeOrder.literalArgument, ``literalSetGuardReady,

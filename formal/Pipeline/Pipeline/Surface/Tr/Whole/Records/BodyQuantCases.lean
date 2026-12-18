@@ -116,6 +116,44 @@ theorem literalSuffixTables {v : Check.V}
           rw [post,(bindingTables _ _).1,(bindingTables _ _).2]
           exact LiteralCheck.tables first rhs
 
+/-- Action heads for which the checker needs no coercion write. -/
+inductive LiteralStep : SStmt → Prop where
+  | guard {test sp} (check : LiteralCheck test) : LiteralStep (.require test sp)
+
+private theorem LiteralStep.tables {stmt : SStmt} (ok : LiteralStep stmt)
+    (head : BodyStmt.Head b z true d stmt) :
+    z.wantAt = b.wantAt ∧ z.monoWant = b.monoWant := by
+  cases ok with
+  | guard check =>
+    cases head with
+    | guard test => exact check.tables test
+
+/-- The same loop as in `BodyStmt.steps`, stopping just before the tail. -/
+def actionHeads (d : Nat) (xs : List SStmt) : Check.M Unit := do
+  for stmt in xs do Check.stepStmtAt d stmt
+
+/-- Split the successful suffix at the actual input to the return.
+The return may change either table, even on a negative action probe. -/
+theorem literalActionPrefix (trace : Suffixes d ret tail z true none b xs)
+    (heads : ∀ stmt ∈ xs, LiteralStep stmt) :
+    ∃ a, (actionHeads d xs).run b = .ok ((),a) ∧
+      (Check.stepAt d tail ret).run a = .ok ((),z) ∧
+      a.wantAt = b.wantAt ∧ a.monoWant = b.monoWant := by
+  induction xs generalizing b with
+  | nil =>
+    cases trace with
+    | action run => exact ⟨b,rfl,run,rfl,rfl⟩
+  | cons stmt rest ih =>
+    cases trace with
+    | cons run hd more =>
+      obtain ⟨a,loop,last,left,right⟩ := ih more (fun x h => heads x (List.mem_cons_of_mem _ h))
+      obtain ⟨ordinary,mono⟩ := (heads stmt List.mem_cons_self).tables hd
+      refine ⟨a,?_,last,left.trans ordinary,right.trans mono⟩
+      change (Check.stepStmtAt d stmt).run b = _ at run
+      unfold actionHeads at loop ⊢
+      simp only [List.forIn_cons,StateT.run_bind,run,BodyHistory.okBind]
+      exact loop
+
 /-- Protect a particular expression write through the actual
 statement suffix, including pattern bindings and the tail. -/
 private structure SuffixWrite (act : Bool) (ret : Check.Ty) (d : Nat) (b : St) (xs : List SStmt)
