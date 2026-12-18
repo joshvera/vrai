@@ -1242,6 +1242,29 @@ theorem visit {v : Visit} (done : Completed v)
       cases h : v.job <;> rw [h] at clear <;> cases clear <;> rfl
     exact finish.trans (checked.trans (start.trans before))
 
+/-- A nominal row resolves immediately to its own id. This is the
+value consumed when initializing the receiver parameter list. -/
+theorem nominalOwner {key : String} {id n : Nat} {name : Ident}
+    (hit : b.names.get? key = some (.def_ id)) :
+    (Check.typeNamedAt (n+1) key name).run b = .ok (.def_ id,b) := by
+  rw [Check.typeNamedAt.eq_def]
+  dsimp only
+  erw [Std.Legacy.Range.forIn_eq_forIn_range']
+  have steps : ([:checkDepth] : Std.Legacy.Range).size = (checkDepth - 1) + 1 := by decide
+  rw [steps,List.range'_succ,List.forIn_cons]
+  simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,StateT.run_pure,
+    pure_bind,hit,List.foldl_nil,List.contains_nil,Bool.not_false,↓reduceIte]
+  rw [List.filter_eq_self.mpr (by simp)]
+  rfl
+
+theorem namedReceiver {name : Ident} {id}
+    (hit : b.names.get? (b.units[b.cur]!.pre ++ name.text) = some (.def_ id)) :
+    (Check.namedType name).run b = .ok (.def_ id,b) := by
+  unfold Check.namedType
+  rw [show checkDepth = (checkDepth - 2) + 1 + 1 from rfl,Check.namedTypeAt.eq_def]
+  simp only [Check.q,Check.unit,StateT.run_bind,StateT.run_get,StateT.run_pure,pure_bind]
+  exact nominalOwner hit
+
 private theorem ownerRead {key : String} {name : Ident} {ty : Check.Ty} {n : Nat}
     (ready : ∀ te u, b.names.get? key = some (.alias te u) →
       ∃ t, b.aliasTys.get? key = some t)
@@ -1254,14 +1277,7 @@ private theorem ownerRead {key : String} {name : Ident} {ty : Check.Ty} {n : Nat
       rw [Pass.aliasCached hit cache name n] at run
       cases run; rfl
     | def_ id =>
-      rw [Check.typeNamedAt.eq_def] at run
-      dsimp only at run
-      erw [Std.Legacy.Range.forIn_eq_forIn_range'] at run
-      have steps : ([:checkDepth] : Std.Legacy.Range).size = (checkDepth - 1) + 1 := by decide
-      rw [steps,List.range'_succ,List.forIn_cons] at run
-      simp only [StateT.run_bind,StateT.run_get,StateT.run_modify,StateT.run_pure,
-        pure_bind,hit,List.foldl_nil,List.contains_nil,Bool.not_false,↓reduceIte] at run
-      rw [List.filter_eq_self.mpr (by simp)] at run
+      rw [nominalOwner hit] at run
       cases run; rfl
   | none =>
     rw [Check.typeNamedAt.eq_def] at run
@@ -1726,7 +1742,7 @@ private theorem prepared {j xs returns} (run : (prepareLoop j xs).run b = .ok (r
         obtain ⟨_,_,read,put⟩ := bindRun run
         cases read; cases put
         exact ⟨pre.1.trans ⟨rfl,rfl,rfl⟩,pre.2.1,pre.2.2.1.trans (.same rfl rfl rfl rfl rfl rfl rfl),
-        pre.2.2.2.trans (.same rfl rfl)⟩
+          pre.2.2.2.trans (.same rfl rfl)⟩
       · exact Lexical.ret
 
 /-- Both the table history and the recording proof use these same
