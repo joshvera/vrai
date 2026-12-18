@@ -85,7 +85,7 @@ inductive Visits (op : BinaryOp) (d : Nat) : Nat → St → Expr → St → Prop
       (good : Index.Good (Index.extent a) w) :
       Visits op d (d+4) s (.mk (.binary op l r) sp) z
 
-private theorem wantBool (s : St) : Index.Good (Index.extent s) (some Check.Ty.bool) :=
+theorem wantBool (s : St) : Index.Good (Index.extent s) (some Check.Ty.bool) :=
   Index.Good.some (Index.Nominal.scalar (by trivial))
 
 theorem logicalVisits (tree : BodyExpr.Spine op d k b e z) : Visits op d k b e z := by
@@ -93,7 +93,7 @@ theorem logicalVisits (tree : BodyExpr.Spine op d k b e z) : Visits op d k b e z
   | leaf _ run => exact .leaf run (wantBool _)
   | branch _ _ run ih => exact .branch ih run (wantBool _)
 
-private theorem wantScalar {u t : Check.Ty} (s : St) (ty : BodyExpr.scalar u = some t) :
+theorem wantScalar {u t : Check.Ty} (s : St) (ty : BodyExpr.scalar u = some t) :
     Index.Good (Index.extent s) (some t) := by
   cases u <;> simp only [BodyExpr.scalar] at ty <;> cases ty <;>
     exact Index.Good.some (Index.Nominal.scalar (by trivial))

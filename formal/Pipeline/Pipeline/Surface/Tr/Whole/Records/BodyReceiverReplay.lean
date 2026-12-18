@@ -66,13 +66,22 @@ structure ReplaySlot (b u a z : St) (e y : Expr) (t : St) : Prop where
 
 variable {w w' : Option Check.Ty} {y : Expr} {t : St}
 
-theorem ReplaySlot.here (first : (Check.exprAt d x w).run b = .ok (v,u))
-    (second : (Check.exprAt i x w').run a = .ok (r,z))
+theorem ReplaySlot.atValue (first : ValueRun d b x w u) (second : ValueRun i a x w' z)
     (clean : ¬ Clash z x.sp) : ReplaySlot b u a z x x z := by
+  have startVisit : InsideValue b u x x u := by
+    obtain ⟨_,run|run⟩ := first
+    · exact .here run
+    exact .intrinsic run
   refine ⟨.refl _,fun n => costRoot n x,?_⟩
   intro mode n k start active room
-  refine ⟨u,(snapshot start active room first).atNode,?_⟩
+  refine ⟨u,(startVisit.protect start active room).1,?_⟩
   intro held record
+  obtain ⟨_,second|second⟩ := second
+  case inr =>
+    obtain ⟨_,body⟩ := BodyExpr.innerRun second
+    have before := (insideBody (children (k := save k u) room rfl) held body).1
+    have node : State (save k z) z := captureAgain (k := save k u) before clean body second
+    exact ⟨node,node,_,_,_,_,record,.inr second⟩
   suffices h : State (save k z) z from ⟨h,h,_,_,_,_,record,.inl second⟩
   obtain ⟨_,_,_,_,trace⟩ := BodyExpr.traceExpr second
   obtain ⟨m,inner,meet,_⟩ := trace.continuation
@@ -84,6 +93,13 @@ theorem ReplaySlot.here (first : (Check.exprAt d x w).run b = .ok (v,u))
     exact clean ⟨flags.trans flag,key,owner.trans within,by rw [post.cur]; exact post.clashes _ bad⟩
   exact Slots.atExpected (k := k) trace.accepts
     (captureAgain (k := save k u) before clear trace.body inner) meet
+
+theorem ReplaySlot.here (first : (Check.exprAt d x w).run b = .ok (v,u))
+    (second : (Check.exprAt i x w').run a = .ok (r,z))
+    (clean : ¬ Clash z x.sp) : ReplaySlot b u a z x x z := by
+  obtain ⟨_,left⟩ := ValueRun.full first
+  obtain ⟨_,right⟩ := ValueRun.full second
+  exact .atValue left right clean
 
 theorem ReplaySlot.join (slot : ReplaySlot b u a z x y t) (bridge : Arguments.Frame u a)
     (first : Pass.Progress true b u) : InsideValue b z x y t := by
@@ -99,16 +115,24 @@ theorem replay (first : (Check.exprAt d x none).run b = .ok (v,u))
 
 /-- Use the receiver's owner and unit at the instant of the second
 write. Later visits need not be in the same unit or callable. -/
+theorem Clash.later (bad : Clash z x.sp)
+    (unit : z.cur = a.cur) (same : PathVisit.owner z = PathVisit.owner a)
+    (home : a.cur = c.unit) (owner : (a.inMono || a.synthetic) = true → a.within = some c.key)
+    (later : Pass.During z c.st) :
+    c.st.monoClash.contains (c.key,c.unit,x.sp.lo,x.sp.hi) = true := by
+  obtain ⟨active,key,hit,mark⟩ := bad
+  obtain ⟨within,flags⟩ := Prod.mk.inj same
+  have eq := Option.some.inj (hit.symm.trans (within.trans (owner (flags.symm.trans active))))
+  rw [eq,unit.trans home] at mark
+  exact later.clashes _ mark
+
 theorem Clash.survives (bad : Clash z x.sp)
     (second : (Check.exprAt i x w).run a = .ok (r,z))
     (home : a.cur = c.unit) (owner : (a.inMono || a.synthetic) = true → a.within = some c.key)
     (later : Pass.During z c.st) :
     c.st.monoClash.contains (c.key,c.unit,x.sp.lo,x.sp.hi) = true := by
-  obtain ⟨active,key,hit,mark⟩ := bad
-  obtain ⟨within,flags⟩ := Prod.mk.inj (PathVisit.exprOwner second)
-  have eq := Option.some.inj (hit.symm.trans (within.trans (owner (flags.symm.trans active))))
-  rw [eq,(((Pass.step i).exprAt _ _).run (b := true) second).cur.trans home] at mark
-  exact later.clashes _ mark
+  exact bad.later (((Pass.step i).exprAt _ _).run (b := true) second).cur
+    (PathVisit.exprOwner second) home owner later
 
 /-- The two visits may be separated by siblings on both sides.
 Only the second interval supplies the recording used for translation. -/
@@ -128,13 +152,14 @@ structure ReplayRegion (c : ScanCx) (b u a z : St) (e : Expr) : Prop where
 
 def TwiceAt (c : ScanCx) (x : Expr) (w w' : Option Check.Ty) : Prop :=
   ∃ b u a z d i v r, (Check.exprAt d x w).run b = .ok (v,u) ∧
-    (Check.exprAt i x w').run a = .ok (r,z) ∧ ReplayRegion c b u a z x
+    (Check.exprAt i x w').run a = .ok (r,z) ∧ Index.Good (Index.extent b) w ∧
+    Index.Good (Index.extent a) w' ∧ ReplayRegion c b u a z x
 
 theorem Repeated.region (twice : Repeated c x) : TwiceAt c x none none := by
   obtain ⟨_,_,_,_,_,_,_,_,first,bridge,second,valid,owner,reg⟩ := twice
   have pre := (interval first Index.Good.none).progress
   have same := PathVisit.inactiveOwner (b := _) (z := _) fun {_} _ h => bridge.safe h
-  exact ⟨_,_,_,_,_,_,_,_,first,second,reg.registry,reg.ready,reg.valid,valid,
+  exact ⟨_,_,_,_,_,_,_,_,first,second,Index.Good.none,Index.Good.none,reg.registry,reg.ready,reg.valid,valid,
     bridge.progress.cur.trans (pre.cur.trans reg.home),
     owner,bridge.progress.during,(bridge.progress.cur.trans pre.cur).symm,
     (bridge.progress.record.trans pre.record).symm,(same.trans (PathVisit.exprOwner first)).symm,
@@ -156,7 +181,7 @@ theorem Repeated.root (twice : Repeated c x) :
     ∃ i a r z, (Check.exprAt i x none).run a = .ok (r,z) ∧ a.cur = c.unit ∧
       Pass.During z c.st ∧ ((Saved c z x.sp ∧ BodyLimits.typed c x.sp = some r.ty) ∨
         c.st.monoClash.contains (c.key,c.unit,x.sp.lo,x.sp.hi) = true) := by
-  obtain ⟨_,_,_,_,_,_,_,_,first,second,reg⟩ := twice.region
+  obtain ⟨_,_,_,_,_,_,_,_,first,second,_,_,reg⟩ := twice.region
   refine ⟨_,_,_,_,second,reg.home,reg.tables,?_⟩
   rcases reg.root first second with ⟨saved,_,hit,_,same⟩ | clash
   · exact .inl ⟨saved,by rw [same rfl] at hit; exact hit⟩

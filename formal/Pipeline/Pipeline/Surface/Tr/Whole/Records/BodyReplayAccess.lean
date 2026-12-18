@@ -18,12 +18,12 @@ variable {kind : ExprKind}
 and unary operands are inferred without an expectation on both passes. -/
 theorem TwiceAt.single (twice : TwiceAt c (.mk kind s) w w') (form : Single kind x)
     (scan : ∀ a, kind ≠ .unary .neg (.mk (.int a) x.sp)) : TwiceAt c x none none := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,_,reg⟩ := twice
   obtain ⟨_,_,_,first,body,post⟩ := checkedBody one
   obtain ⟨_,_,_,second,body',post'⟩ := checkedBody two
   obtain ⟨_,left⟩ := form.visit scan body
   obtain ⟨_,right⟩ := form.visit scan body'
-  refine ⟨_,_,_,_,_,_,_,_,left,right,reg.registry,reg.ready,reg.priorValid,reg.valid,
+  refine ⟨_,_,_,_,_,_,_,_,left,right,Index.Good.none,Index.Good.none,reg.registry,reg.ready,reg.priorValid,reg.valid,
     reg.home,reg.owner,post.trans reg.between,reg.sameUnit,reg.sameFlag,reg.sameOwner,
     post'.trans reg.tables,?_⟩
   intro y t slot
@@ -41,7 +41,7 @@ theorem TwiceAt.singlePath (twice : TwiceAt c (.mk kind s) w w') (form : Single 
 
 theorem TwiceAt.index (twice : TwiceAt c (.mk (.index x r) s) w w') :
     TwiceAt c x none none ∧ ∃ k k', TwiceAt c r (some k) (some k') := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,_,reg⟩ := twice
   obtain ⟨_,_,_,first,body,_⟩ := checkedBody one
   obtain ⟨_,_,_,second,body',_⟩ := checkedBody two
   obtain ⟨_,_,_,_,base,dom,key⟩ := BodyExpr.indexRun body
@@ -50,7 +50,8 @@ theorem TwiceAt.index (twice : TwiceAt c (.mk (.index x r) s) w w') :
     (interval base Index.Good.none) (interval key (indexExpected reg.priorValid base dom))
     (interval base' Index.Good.none) (interval key' (indexExpected reg.valid base' dom'))
     (PathVisit.exprOwner base) (PathVisit.exprOwner base')
-  exact ⟨⟨_,_,_,_,_,_,_,_,base,base',left⟩,_,_,_,_,_,_,_,_,_,_,key,key',right⟩
+  exact ⟨⟨_,_,_,_,_,_,_,_,base,base',Index.Good.none,Index.Good.none,left⟩,_,_,_,_,_,_,_,_,_,_,key,key',
+    indexExpected reg.priorValid base dom,indexExpected reg.valid base' dom',right⟩
 
 theorem TwiceAt.indexPath (twice : TwiceAt c (.mk (.index x r) s) w w')
     (path : ChildPath i (.job c n (.value (.mk (.index x r) s))) j leaf)
@@ -102,12 +103,12 @@ theorem ReplaySlot.field (slot : ReplaySlot b u a z x y t)
 
 theorem TwiceAt.field (twice : TwiceAt c (.mk (.field x f) s) w w') :
     TwiceAt c x none none := by
-  obtain ⟨_,_,_,_,_,_,_,_,one,two,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,one,two,_,_,reg⟩ := twice
   obtain ⟨_,_,_,first,body,post⟩ := checkedBody one
   obtain ⟨_,_,_,second,body',post'⟩ := checkedBody two
   obtain ⟨_,_,recv,after,safe⟩ := FieldVisit.check body
   obtain ⟨_,_,recv',after',safe'⟩ := FieldVisit.check body'
-  refine ⟨_,_,_,_,_,_,_,_,recv,recv',reg.registry,reg.ready,reg.priorValid,reg.valid,
+  refine ⟨_,_,_,_,_,_,_,_,recv,recv',Index.Good.none,Index.Good.none,reg.registry,reg.ready,reg.priorValid,reg.valid,
     reg.home,reg.owner,after.trans (post.trans reg.between),reg.sameUnit,reg.sameFlag,
     reg.sameOwner,after'.trans (post'.trans reg.tables),?_⟩
   intro y t slot

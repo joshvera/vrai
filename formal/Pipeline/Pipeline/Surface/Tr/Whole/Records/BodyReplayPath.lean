@@ -62,7 +62,7 @@ theorem TwiceAt.pathRemaining {loc} (twice : TwiceAt c (.mk kind sp) w w')
     (failed : visit (i+1) c n (.value (.mk kind sp)) = .error err)
     (missing : err.kind = .missingRecord)
     (bad : PathVisit.Issue c (valueBudget c n sp) sp pos loc .missingRecord) : False := by
-  obtain ⟨_,_,_,_,_,_,_,_,first,second,reg⟩ := twice
+  obtain ⟨_,_,_,_,_,_,_,_,first,second,_,_,reg⟩ := twice
   rcases reg.root first second with ⟨saved,_,ty,_⟩ | clash
   · obtain ⟨_,value,present,_,_,read⟩ := reg.path form first second saved (form.noClash hc failed missing)
     exact bad.impossible hc value present read ⟨_,ty⟩
