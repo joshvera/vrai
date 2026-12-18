@@ -1567,6 +1567,15 @@ ordinary case. Earlier publication remains open for an inferred key
 in the final table or an explicit hit at the actual lowered arguments.
 The control now concludes readiness of the complete update.
 
+## Checkpoint 95
+
+`FieldPublication` records the successful field loop and the write
+at its index, or the empty list of a reservation. `PublishedRows`
+checks every struct row, independently of its lookup key. The
+nested allocation control shows that writing back to an outer row
+preserves the inner row's evidence. Lifting this property through
+the complete recorded run remains open.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

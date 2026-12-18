@@ -36,6 +36,7 @@ import Pipeline.Surface.Tr.Whole.Records.BodyRecordOwner
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordPatternScope
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordDeclarations
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordOrdinary
+import Pipeline.Surface.Tr.Whole.Records.BodyRecordPublication
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordRowChecks
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordStructScan
 import Pipeline.Surface.Tr.Whole.Records.BodyRecordExplicit
@@ -278,6 +279,19 @@ example {g model st key id name label t u fs}
     False := by
   have unique := ordinaryNames history hit row
   simp at unique
+
+-- Checking a generic field can allocate another struct. Updating
+-- the reservation leaves the nested row's publication available.
+example {b m z : Check.St} {i j name unit sub d decls fs gs}
+    (checked : (Check.inDeclaration unit sub (declaredAt d decls)).run b = .ok (fs,m))
+    (prior : PublishedRows m.types)
+    (posted : (Check.setKind i (.struct fs)).run m = .ok ((),z))
+    (inner : m.types[j]? = some ⟨name,.struct gs⟩) (other : i ≠ j) :
+    FieldPublication j gs := by
+  have written := PublishedRows.generic checked prior posted
+  apply written (name := name)
+  cases posted
+  simp only [Array.getElem?_modify,ite_eq_right other,inner]
 
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
@@ -1977,6 +1991,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``Visit.registeredNames,
     ``Visit.expectedOrigin, ``cachedGenericState,
     ``Visit.genericUpdateInputs,
+    ``FieldPublication.names, ``PublishedRows.distinct, ``PublishedRows.push, ``PublishedRows.write, ``PublishedRows.generic,
     ``mappedFields, ``recordLayout, ``RowChecks.tables, ``RowFinish.tables,
     ``Visit.readDef, ``Visit.structLayout,
     ``contextOf, ``structBudget,
