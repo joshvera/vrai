@@ -1189,6 +1189,18 @@ example {u unit sp name f n ty d} {s t : Check.St}
   have after := h.formula (check := fun e => Check.fairnessInAt n e ty (d+1)) found run ih
   exact ⟨after.initial.cur,after.initial.protectedSite⟩
 
+-- A whole fairness path check, including its resolution write.
+-- Only the smaller-depth formula call is delegated.
+open BodyHistory.Slots in
+example {u j sp n ty d p loc} {s t : Check.St} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) (_root_.Surface.Expr.mk (.path p) loc))
+    (run : (Check.fairnessInAt (n+1) (.mk (.path p) loc) ty d).run s = .ok ((),t))
+    (ih : ∀ unit e, Good ((ordinaryName u sp).home unit) e →
+      ∀ a z, (Check.fairnessInAt n e ty (d+1)).run a = .ok ((),z) →
+      ModelInputs u sp a unit → ModelInputs u sp z unit) :
+    t.resAt.get? (u,sp.lo,sp.hi) = none :=
+  (fairnessPath h src run ih).initial.protectedSite
+
 -- A checked guarded value arm is excluded by the selected scan.
 example {d n : Nat} {c : Cx} {x arms s}
     (covered : BodyLimits.Scanned d c n (.value (.mk (.guardedMatch x arms) s))) : False :=
@@ -2960,6 +2972,7 @@ example (outer : List (List (String × Check.Ty × Check.Opaque))) (key : String
     ``ModelInputs.progress, ``ModelInputs.step, ``modelCallable, ``modelBehavior, ``modelActions, ``modelExpectation, ``modelNoStates,
     ``formulaFunction, ``formulaAction,
     ``ModelInputs.switch, ``ModelInputs.inUnit, ``ModelInputs.formula,
+    ``ModelInputs.note, ``fairnessPath,
     ``Visit.freeShort, ``Visit.directRow,
     ``guardLocalsAt, ``matchingGuardLocals, ``LocalConflict.step,
     ``namedGuardChecks, ``guardNamedLocals,

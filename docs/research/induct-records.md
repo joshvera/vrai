@@ -2284,6 +2284,15 @@ runs the recursive proof on its tail in the declared unit and restores
 the caller's unit. The control reads the ordinary name after a fairness
 reference at smaller fuel.
 
+## Checkpoint 175
+
+The fairness path case now begins with the successful checker
+run. Qualification preserves the input, then the checker writes a
+resolution at the path's own span. `ModelInputs.note` retains the
+formula registry through this write. The path case recurses on the
+registered tail with one less fuel and increased formula depth.
+The control observes the ordinary slot after returning to the caller.
+
 ## Enumeration from the checker
 
 [Syntax](../../formal/Surface/Surface/Syntax.lean#L47) and

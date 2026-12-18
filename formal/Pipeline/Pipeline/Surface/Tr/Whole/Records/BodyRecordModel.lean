@@ -62,4 +62,45 @@ theorem ModelInputs.formula {name f b unit} {check : SExpr → M α}
     ModelInputs u sp t j :=
   h.inUnit run (recurse _ (Good.blockTail (h.formulas _ _ _ _ found)))
 
+private theorem qualifyRead {p : Path} {key}
+    (run : (Check.qualify p).run s = .ok (key,t)) : t = s := by
+  simp only [Check.qualify,Check.scopedPath,StateT.run_bind,StateT.run_get,
+    StateT.run_pure,pure_bind] at run
+  repeat' first
+    | split at run
+    | rw [StateT.run_bind,StateT.run_get,pure_bind] at run
+    | (cases run; rfl)
+
+theorem ModelInputs.note {pos r} (h : ModelInputs u sp s j)
+    (free : ((ordinaryName u sp).home j).named pos)
+    (run : (Check.noteRes pos r).run s = .ok ((),t)) : ModelInputs u sp t j := by
+  have safe := (Slots.Safe.noteRes _ _ free h.initial run).1
+  simp only [Check.noteRes,StateT.run_bind,StateT.run_get,pure_bind] at run
+  repeat' first | split at run |
+    (cases run; exact ⟨safe,⟨h.log.ledger,h.log.signatures,h.log.previous⟩,h.formulas⟩)
+
+/-- A path in a fairness expression records its own name before
+looking up the registered body. Recurse at the body's actual unit. -/
+theorem fairnessPath {n ty d p loc} (h : ModelInputs u sp s j)
+    (src : Good ((ordinaryName u sp).home j) (Expr.mk (.path p) loc))
+    (run : (Check.fairnessInAt (n+1) (.mk (.path p) loc) ty d).run s = .ok ((),t))
+    (ih : ∀ unit e, Good ((ordinaryName u sp).home unit) e →
+      ∀ a z, (Check.fairnessInAt n e ty (d+1)).run a = .ok ((),z) →
+      ModelInputs u sp a unit → ModelInputs u sp z unit) :
+    ModelInputs u sp t j := by
+  rw [Check.fairnessInAt.eq_def] at run
+  dsimp only at run
+  split at run
+  · contradiction
+  obtain ⟨key,a,read,rest⟩ := bindRun run
+  cases qualifyRead read
+  obtain ⟨⟨⟩,b,write,next⟩ := bindRun rest
+  have after := h.note (Good.takeExprKind_path src.ofExpr) write
+  rw [StateT.run_bind,StateT.run_get,pure_bind] at next
+  split at next
+  · rename_i item unit found
+    exact after.formula (check := fun e => Check.fairnessInAt n e ty (d+1)) found next
+      (fun e good => ih unit e good _)
+  contradiction
+
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyRecords
