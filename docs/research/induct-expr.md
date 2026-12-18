@@ -1,4 +1,4 @@
-# F0019 expression induction, #440 checkpoint 272
+# F0019 expression induction, #440 checkpoint 273
 
 ## Accepted interface change, derived field arity
 
@@ -335,6 +335,13 @@ bypass a recursive visit. `DirectLiteralBounds` retains the actual parent
 and checker evidence for each slot, index, match arm, sequence result
 and literal member. Its proof still needs to connect the scanned width
 to the target width at these sites. There are 22 open obligations.
+
+### Checkpoint 273, direct receiver replay
+
+`BodyUse.replayGetter` translates self and local operands under the
+extended function environment and reduced budget. It reuses the
+lexical context and the receiver's own scan. A computed operand
+still needs translation at the new indices. 15 obligations remain.
 
 ### Checkpoint 272, second receiver scan at a field visit
 

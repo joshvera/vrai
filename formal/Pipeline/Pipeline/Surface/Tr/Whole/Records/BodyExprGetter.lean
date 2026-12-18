@@ -487,7 +487,7 @@ theorem getterSelfScan {j ρ}
 /-- Read direct receivers in the enclosing lexical frame, with
 the receiver's own scan budget and lookup address. The caller's
 conversion marker changes neither the binding nor the resolution. -/
-theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {τ ρ : Ty}
+theorem BodyUse.directGetter {Φ Ψ : FnTyEnv} {Γ : TyEnv} {result out j parent} {τ ρ : Ty}
     {mark : Option (Nat × Nat × Nat)}
     (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (parent+1) Φ Γ c τ)
     (child : (Check.exprAt d x none).run b = .ok (y,a))
@@ -495,7 +495,7 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {
     (layout : Front.lay c.st Front.layDepth y.ty = some ρ)
     (scan : BodyLimits.Scanned j c n (.value x))
     (direct : BodyRecords.DirectReceiver b c x) :
-    ∃ t, tr n Φ Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
+    ∃ t, tr n Ψ Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
   cases direct with
   | self plain =>
     cases j with
@@ -504,7 +504,7 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {
       have base : BodyRecords.ProjectionBase c d b (.mk .selfValue _) y a (j+1) n ρ :=
         ⟨child,here.path.fieldBase here.selected child,
           getterSelfScan scan plain (here.path.fieldBase here.selected child) layout,layout⟩
-      exact (base.selfValue (Φ := Φ) (mark := mark) here.scope plain).1
+      exact (base.selfValue (Φ := Ψ) (mark := mark) here.scope plain).1
   | @path p pos seen plain =>
     obtain ⟨x,t,info,seg,hit⟩ := seen
     obtain ⟨i,r,m,eq,trace⟩ := traceExpr child
@@ -525,10 +525,26 @@ theorem BodyUse.directGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent} {
     obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
     have marked : Frame st b Γ {c with met := mark} :=
       { here.toFrame with scope := ⟨here.scope.receiver,here.scope.visible⟩ }
-    obtain ⟨σ,lay,translated⟩ := lexicalRead (k := k) (Φ := Φ) marked plain found hit
+    obtain ⟨σ,lay,translated⟩ := lexicalRead (k := k) (Φ := Ψ) marked plain found hit
     rw [here.finalState,typed,step.1] at layout
     cases lay.symm.trans layout
     exact translated
+
+/-- The retry reads self or a local under the extended function
+environment. Only computed receivers need another translation proof. -/
+theorem BodyUse.replayGetter {Φ : FnTyEnv} {Γ : TyEnv} {result out j parent}
+    {τ ρ σ ret : Ty} {mark : Option (Nat × Nat × Nat)}
+    (here : BodyUse rs (d+1) b (.mk (.field x f) s) w v z result out (parent+1) Φ Γ c τ)
+    (site : GetterSite c d b x f v z n id key ρ)
+    (scan : BodyLimits.Scanned j c (n-1) (.value x))
+    (rest : ¬ BodyRecords.DirectOperand b x →
+      ∃ t, tr (n-1) (Φ.extend key σ ret) Γ {c with met := mark} x = .ok ⟨ρ,t⟩) :
+    ∃ t, tr (n-1) (Φ.extend key σ ret) Γ {c with met := mark} x = .ok ⟨ρ,t⟩ := by
+  by_cases direct : BodyRecords.DirectOperand b x
+  · obtain ⟨y,a,child,ty,note⟩ := site.child
+    have plain := here.path.receiverPlain here.selected child ty (here.path.fieldBase here.selected child) scan
+    exact here.directGetter child note (by rw [ty]; exact site.layout) scan (direct.receiver plain)
+  exact rest direct
 
 /-- Inlining consumes the exact translated receiver. The remaining
 receiver premise applies only outside the two direct forms. -/
